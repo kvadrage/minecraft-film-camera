@@ -541,6 +541,22 @@ const OPS = {
     bench: (o) => bench(o),
     devbench: (o) => devbench(o),
     snap: (o) => snapshotEntities(o.scene).length,
+    /** {n, off?} N extra cows in a grid in front of the house camera (frozen), or remove them (off). Then op snap. */
+    herd(o) {
+        const d = dim();
+        for (const e of d.getEntities({ tags: ["cap_herd"] })) { try { e.remove(); } catch { /* gone */ } }
+        if (o.off) return 0;
+        const out = [];
+        for (let k = 0; k < (o.n ?? 30); k++) {
+            const x = -7.5 + (k % 6) * 3, z = 113.5 + Math.floor(k / 6) * 2.2;
+            let e;
+            try { e = d.spawnEntity("minecraft:cow<minecraft:spawn_adult>", { x, y: G + 1, z }); } catch { e = d.spawnEntity("minecraft:cow", { x, y: G + 1, z }); }
+            e.addTag("cap_herd");
+            try { e.addEffect("slowness", 20000000, { amplifier: 255, showParticles: false }); } catch { /* */ }
+            out.push(e.id);
+        }
+        return out.length;
+    },
     who: () => world.getAllPlayers().map((p) => ({ name: p.name, id: p.id, at: { x: r2(p.location.x), y: r2(p.location.y), z: r2(p.location.z) }, mode: String(p.getGameMode()) })),
     /**
      * The retail reference (spikes/render-p2 scene, a real client): the player stands at the pose, a free camera at the
