@@ -2,7 +2,7 @@
 // driven through a fake ctx with fake events; the ENGINE handlers are replaced by recorders (and restored).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { install, ROUTES, ITEM_HINT_TICKS, HINT_OPTS } from "../../src/behavior_pack/scripts/engine/press_engine.js";
+import { install, ROUTES, ITEM_HINT_TICKS, ITEM_HINT_DELAY_TICKS, HINT_OPTS } from "../../src/behavior_pack/scripts/engine/press_engine.js";
 import { ENGINE, PLAN, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { initialState } from "../../src/behavior_pack/scripts/core/viewfinder.js";
 import { debounceInit, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT } from "../../src/behavior_pack/scripts/core/press.js";
@@ -23,11 +23,12 @@ function recordEngine() {
 }
 
 function fakeCtx() {
-    const handlers = new Map(), deferred = [], msgs = [], sessions = new Map(), errors = [];
-    const c = { tick: 500, handlers, deferred, msgs, sessions, errors, mode: new Map(), sneak: new Map(), slot: 0 };
+    const handlers = new Map(), deferred = [], msgs = [], sessions = new Map(), errors = [], timers = [];
+    const c = { tick: 500, handlers, deferred, msgs, sessions, errors, timers, mode: new Map(), sneak: new Map(), slot: 0, held: new Map() };
     const ctx = {
         on: (name, fn) => { handlers.set(name, fn); return () => {}; },
         run: (fn) => deferred.push(fn),
+        later: (ticks, fn) => timers.push({ at: c.tick + ticks, fn }),
         now: () => c.tick,
         session: (p) => {
             let s = sessions.get(p.id);
@@ -36,7 +37,8 @@ function fakeCtx() {
         },
         valid: (p) => p.isValid !== false,
         input: { mode: (p) => c.mode.get(p.id) ?? "Touch", sneaking: (p) => c.sneak.get(p.id) ?? false },
-        items: { selected: () => c.slot },
+        // the main hand: what c.held says (a selection sets it, like the real game)
+        items: { selected: () => c.slot, mainhand: (p) => c.held.get(p.id), typeOf: (slot) => slot?.typeId },
         msg: (p, key, args = [], opts = {}) => msgs.push({ player: p.id, key, args, opts }),
         error: (where, err) => errors.push([where, String(err)]),
     };
@@ -44,6 +46,15 @@ function fakeCtx() {
     return { c, ctx };
 }
 const flush = (c) => { while (c.deferred.length) c.deferred.shift()(); };
+/** Let n ticks pass, one at a time, running the ctx.later timers that fall due. */
+function advance(c, n) {
+    for (let i = 0; i < n; i++) {
+        c.tick += 1;
+        const due = c.timers.filter((t) => t.at <= c.tick);
+        c.timers.splice(0, c.timers.length, ...c.timers.filter((t) => t.at > c.tick));
+        for (const t of due) t.fn();
+    }
+}
 const player = (id = "p1") => ({ id, name: id, isValid: true });
 /** @param {string} typeId @param {Record<string, string>} [dp] */
 const stack = (typeId, dp = {}) => ({ typeId, localizationKey: typeId.replace("filmcam:", "").replace(/(^|_)(\w)/g, (_, __, x) => x.toUpperCase()), getDynamicProperty: (k) => dp[k] });
@@ -267,23 +278,75 @@ test("our blocks with any other item or an empty hand: table → darkroom, frame
     }
 });
 
-test("selection hints: one per kind per ITEM_HINT_TICKS, with the item's name", () => {
-    const { c } = fakeCtx();
+test("selection hints wait out the vanilla item-name popup: shown ITEM_HINT_DELAY_TICKS after the slot change, only if that kind is still held", () => {
+    assert.equal(ITEM_HINT_DELAY_TICKS, 40, "the popup sits at the same height for ~2 s (retail walk)");
+    const { c, ctx } = fakeCtx();
     const p = player();
-    const sel = (s) => c.handlers.get("after.playerHotbarSelectedSlotChange")({ player: p, itemStack: s, newSlotSelected: 1, previousSlotSelected: 0 });
+    /** A slot change to this stack: the main hand holds it from now on. */
+    const sel = (s) => {
+        c.held.set(p.id, s);
+        c.handlers.get("after.playerHotbarSelectedSlotChange")({ player: p, itemStack: s, newSlotSelected: 1, previousSlotSelected: 0 });
+    };
+    const keys = () => c.msgs.map((m) => m.key);
     sel(CAMERA());
+    assert.deepEqual(keys(), [], "nothing at the slot change: the vanilla popup is showing the name");
+    advance(c, ITEM_HINT_DELAY_TICKS - 1);
+    assert.deepEqual(keys(), [], "still nothing one tick early");
+    advance(c, 1);
+    assert.deepEqual(c.msgs.map((m) => [m.key, m.args, m.opts]), [["filmcam.msg.item.camera", [{ translate: "Camera" }], { soft: true }]],
+        "then the hint, with the item's name, soft (a raise replaces it at once)");
+    assert.equal(ctx.session(p).itemHintAt.camera, 540, "the rate limit counts from the hint shown");
     sel(CAMERA());
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.equal(keys().length, 1, "once per kind per ITEM_HINT_TICKS");
+
+    // switched away before the hint: nothing, and the kind's rate limit is not used up
     sel(stack("filmcam:handbook"));
+    advance(c, 10);
     sel(stack("minecraft:dirt"));
+    advance(c, ITEM_HINT_DELAY_TICKS);
     sel(undefined);
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.equal(keys().length, 1, "the handbook was put away within the delay: no hint");
+    sel(stack("filmcam:handbook"));
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.deepEqual(keys().slice(1), ["filmcam.msg.item.handbook"], "selected again and kept: its hint");
+
+    // the delay counts from the LAST selection: scrolling over two films shows one hint, 40 ticks after the second
+    sel(stack("filmcam:exposed_film"));
+    advance(c, 10);
+    sel(stack("filmcam:exposed_film"));
+    advance(c, ITEM_HINT_DELAY_TICKS - 1);
+    assert.equal(keys().length, 2, "not 40 ticks after the first film");
+    advance(c, 1);
+    assert.deepEqual(keys().slice(2), ["filmcam.msg.item.exposed"], "one hint, 40 ticks after the second");
+
+    // the slot kept but the item gone (dropped, moved in the inventory): nothing
+    sel(stack("filmcam:snapshot_ir"));
+    advance(c, 20);
+    c.held.set(p.id, undefined);
+    advance(c, 20);
+    assert.equal(keys().length, 3, "the main hand no longer holds a snapshot");
+
+    // raised within the delay: the viewfinder's status line is the hint
     c.tick += ITEM_HINT_TICKS;
     sel(CAMERA());
-    assert.deepEqual(c.msgs.map((m) => [m.key, m.args]), [
-        ["filmcam.msg.item.camera", [{ translate: "Camera" }]],
-        ["filmcam.msg.item.handbook", [{ translate: "Handbook" }]],
-        ["filmcam.msg.item.camera", [{ translate: "Camera" }]],
-    ]);
-    assert.ok(c.msgs.every((m) => m.opts.soft === true), "soft: the viewfinder's status (a raise right after) replaces the hint at once");
+    advance(c, 20);
+    ctx.session(p).vf = { s: "raised", t: 1, camId: "abcd1234", mode: "plain", zoom: 1, tele: false, anchor: { x: 0, y: 0, z: 0 }, shutterFrom: 0, marker: /** @type {any} */ ({}) };
+    advance(c, 20);
+    assert.equal(keys().length, 3, "no hint over the raised viewfinder");
+    ctx.session(p).vf = initialState();
+    sel(CAMERA());
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.deepEqual(keys().slice(3), ["filmcam.msg.item.camera"], "lowered, selected again: the hint (the skipped one used no rate limit)");
+
+    // a player who left within the delay gets nothing
+    sel(stack("filmcam:snapshot_bw"));
+    p.isValid = false;
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.equal(keys().length, 4);
+    assert.equal(c.timers.length, 0, "every timer ran");
+    assert.ok(c.msgs.every((m) => m.opts.soft === true));
 });
 
 test("a throwing rewind retry (B) is logged and the routed handler still runs: the raise, the shutter, the table", () => {

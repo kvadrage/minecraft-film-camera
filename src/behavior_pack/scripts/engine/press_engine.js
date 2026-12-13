@@ -19,7 +19,10 @@
 // logged (ctx.error) and the routed handler still runs — one area's bug never costs another area its press.
 // Selection hints (spec §3, §13 item.*): selecting a filmcam item shows its one-line hint, once per kind per
 // ITEM_HINT_TICKS per player (after.playerHotbarSelectedSlotChange), as a SOFT actionbar message: the viewfinder's
-// status line (a raise right after the selection) or a job's progress line replaces it at once.
+// status line (a raise right after the selection) or a job's progress line replaces it at once. The hint waits
+// ITEM_HINT_DELAY_TICKS after the slot change (the retail walk: the vanilla item-name popup sits at the same height
+// for ~2 s and the two overlapped) and is shown only if that last selection's kind is still in the main hand and the
+// camera is not raised then; a newer slot change replaces a waiting hint; a hint not shown uses no rate limit.
 
 import { route, itemKind, newPress, ourBlockAction, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT, HINT_STORE_REFUSED } from "../core/press.js";
 import { isRaised, sneakLowerTick } from "../core/viewfinder.js";
@@ -32,6 +35,7 @@ import { ENGINE } from "./registry.js";
  * @typedef {import("../core/press.js").RawPress} RawPress
  * @typedef {import("../core/press.js").Debounce} Debounce
  * @typedef {import("./registry.js").PressInfo} PressInfo
+ * @typedef {{ id: string, kind: ItemKind, name: string }} PendingHint a selection hint waiting for its delay
  */
 
 /** Action → the ENGINE function it calls (area, name). Every press action of core/press.js has one. */
@@ -47,6 +51,8 @@ export const ROUTES = Object.freeze(/** @type {Readonly<Record<Action, readonly 
 }));
 /** A selection hint per item kind at most this often (spec §3: once per 60 s). */
 export const ITEM_HINT_TICKS = 1200;
+/** The selection hint comes this long after the slot change: the vanilla item-name popup shows for ~2 s at the same height. */
+export const ITEM_HINT_DELAY_TICKS = 40;
 /** Sounds of the router's hints (spec §13: vframe.refused random.click 0.6; vframe.snapshot none). */
 export const HINT_OPTS = Object.freeze({
     [HINT_VFRAME_REFUSED]: Object.freeze({ sound: "random.click", pitch: 0.6 }), [HINT_VFRAME_SNAPSHOT]: Object.freeze({}),
@@ -60,11 +66,12 @@ const DATA_KEY = Object.freeze({ camera: CAM_DP, exposed: FILM_DP, snapshot: SNA
  * @typedef {Object} PressCtx
  * @property {(name: string, fn: (...args: any[]) => void, tag?: string) => () => void} on
  * @property {(fn: () => void, tag?: string) => unknown} run
+ * @property {(ticks: number, fn: () => void, tag?: string) => unknown} later
  * @property {() => number} now
  * @property {(player: any) => any} session
  * @property {(player: any) => boolean} valid
  * @property {{ mode(player: any): string | undefined, sneaking(player: any): boolean }} input
- * @property {{ selected(player: any): number }} items
+ * @property {{ selected(player: any): number, mainhand(player: any): any, typeOf(slot: any): string | undefined }} items
  * @property {(player: any, key: string, args?: any[], opts?: any) => void} msg
  * @property {(where: string, err: unknown) => void} error
  */
@@ -217,15 +224,44 @@ export function install(ctx) {
     ctx.on("after.itemUse", (/** @type {any} */ ev) => handle(ev.source, "use", ev, ev.itemStack), "press");
     ctx.on("before.playerInteractWithBlock", (/** @type {any} */ ev) => handle(ev.player, "block", ev, ev.itemStack), "press");
     ctx.on("before.playerInteractWithEntity", (/** @type {any} */ ev) => handle(ev.player, "entity", ev, ev.itemStack), "press");
+    /**
+     * The selection hint waiting for its delay, per player id (one at most: the latest slot change). Every entry is
+     * removed by its own timer unless a newer slot change replaced or cancelled it first.
+     * @type {Map<string, PendingHint>}
+     */
+    const pendingHint = new Map();
+    /** @param {any} s the session @param {ItemKind} kind @param {number} t */
+    const hintedLately = (s, kind, t) => {
+        const last = s.itemHintAt[kind];
+        return last !== undefined && t >= last && t - last < ITEM_HINT_TICKS;
+    };
+    /**
+     * ITEM_HINT_DELAY_TICKS after the slot change (normal mode): the hint, if this is still the latest selection, the
+     * player is here, the camera is not raised (its status line is the hint), and the main hand holds that kind.
+     * @param {any} player @param {PendingHint} hint
+     */
+    function showItemHint(player, hint) {
+        if (pendingHint.get(hint.id) !== hint) return; // a newer slot change replaced or cancelled it
+        pendingHint.delete(hint.id);
+        if (!ctx.valid(player)) return;
+        const s = ctx.session(player);
+        if (isRaised(s.vf)) return;
+        if (itemKind(ctx.items.typeOf(ctx.items.mainhand(player))) !== hint.kind) return; // put away, dropped or moved
+        const t = ctx.now();
+        if (hintedLately(s, hint.kind, t)) return;
+        s.itemHintAt[hint.kind] = t;
+        ctx.msg(player, `filmcam.msg.item.${hint.kind}`, [{ translate: hint.name }], { soft: true });
+    }
     ctx.on("after.playerHotbarSelectedSlotChange", (/** @type {any} */ ev) => {
+        const player = ev.player;
+        const id = String(player.id);
+        pendingHint.delete(id); // every slot change ends the previous selection's wait
         const stack = ev.itemStack;
         const kind = itemKind(stack?.typeId);
-        if (!kind) return;
-        const s = ctx.session(ev.player);
-        const t = ctx.now();
-        const last = s.itemHintAt[kind];
-        if (last !== undefined && t >= last && t - last < ITEM_HINT_TICKS) return;
-        s.itemHintAt[kind] = t;
-        ctx.msg(ev.player, `filmcam.msg.item.${kind}`, [{ translate: stack.localizationKey }], { soft: true });
+        if (!kind || hintedLately(ctx.session(player), kind, ctx.now())) return;
+        /** @type {PendingHint} */
+        const hint = { id, kind, name: String(stack.localizationKey) };
+        pendingHint.set(id, hint);
+        ctx.later(ITEM_HINT_DELAY_TICKS, () => showItemHint(player, hint), "press hint");
     }, "press");
 }

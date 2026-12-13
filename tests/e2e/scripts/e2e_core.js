@@ -15,6 +15,7 @@ import {
     captureStart, captureEnd, proveCapture, captured, actionbarWith, CAPTURE,
     scriptedStart, scriptedEnd, drive, submit, close, forms as recordedForms, worldStoreKeys,
 } from "./e2e_harness.js";
+import { ITEM_HINT_DELAY_TICKS } from "./engine/press_engine.js";
 import { digestPictures, PLACEHOLDER } from "./e2e_picture.js";
 import { camera, loadedCamera, filmRolls, exposedFilm, snapshot, give, fillInventory, cleanupFixtures } from "./e2e_fixtures.js";
 
@@ -236,19 +237,37 @@ test("core: presses — the handbook in the air reaches ENGINE.book.open; the ca
     }
 }, { nocheats: true });
 
-test("core: selection hints — selecting a filmcam item shows its hint once per minute (the harness sees the actionbar)", async () => {
+test("core: selection hints — a filmcam item's hint comes ITEM_HINT_DELAY_TICKS after the selection (past the vanilla name popup) if still held, once per minute (the harness sees the actionbar)", async () => {
     captureStart();
     try {
         const sim = spawnSim("filmcam_hint", Z.x0 + 14, Z.z0 + 4, 0);
         await sleep(10);
         check("the harness observes a simulated player's actionbar, titles and sounds", proveCapture(sim), CAPTURE.calls.slice(-3));
         snapshot(sim, { slot: 4, select: false });
-        const from = CAPTURE.calls.length;
+        give(sim, "filmcam:handbook", 1, 6);
+        const from = CAPTURE.calls.length, t0 = system.currentTick;
         sim.selectedSlotIndex = 4;
-        await sleep(5);
+        await sleep(ITEM_HINT_DELAY_TICKS - 10);
+        const early = actionbarWith(from, sim.name, "filmcam.msg.item.snapshot");
+        await sleep(25);
         const seen = actionbarWith(from, sim.name, "filmcam.msg.item.snapshot");
-        if (seen.length) check("selecting a snapshot shows 'Snapshot: the picture …'", seen.length === 1, seen);
-        else info("a script's selectedSlotIndex fired no playerHotbarSelectedSlotChange", "the hint is checked by a real client (bots / retail walk)");
+        if (seen.length) {
+            check(`selecting a snapshot shows 'Snapshot: the picture …' once, ${ITEM_HINT_DELAY_TICKS} ticks after the slot change (not over the vanilla name popup)`,
+                early.length === 0 && seen.length === 1 && seen[0].tick - t0 >= ITEM_HINT_DELAY_TICKS - 1, { early: early.length, ticksAfter: seen.map((c) => c.tick - t0) });
+            const f2 = CAPTURE.calls.length;
+            sim.selectedSlotIndex = 6; // the handbook…
+            await sleep(10);
+            sim.selectedSlotIndex = 7; // …put away (an empty slot) within the delay
+            await sleep(ITEM_HINT_DELAY_TICKS + 10);
+            check("a handbook selected and put away within the delay shows no hint", actionbarWith(f2, sim.name, "filmcam.msg.item.handbook").length === 0,
+                captured(f2, sim.name, "actionbar").map((c) => c.value));
+            const f3 = CAPTURE.calls.length, t3 = system.currentTick;
+            sim.selectedSlotIndex = 6;
+            await sleep(ITEM_HINT_DELAY_TICKS + 5);
+            const book = actionbarWith(f3, sim.name, "filmcam.msg.item.handbook");
+            check("selected again and kept: the handbook's hint, 40 ticks later (the put-away one used no rate limit)", book.length === 1 &&
+                book[0].tick - t3 >= ITEM_HINT_DELAY_TICKS - 1, book.map((c) => c.tick - t3));
+        } else info("a script's selectedSlotIndex fired no playerHotbarSelectedSlotChange", "the hint is checked by a real client (bots / retail walk)");
         const n = CAPTURE.calls.length;
         M.ctx.msg(sim, "filmcam.msg.inv.full", [], { sound: "random.click", pitch: 0.6 });
         await sleep(2);
