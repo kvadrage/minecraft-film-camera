@@ -323,7 +323,7 @@ export function createViewer(ctx, ui, o = {}) {
             return { ...p, count: fr.length };
         }
         const pic = await snapshotPicture(player, view.snapJson, view.pic);
-        const caption = snapshotCaption(pic.snap);
+        const caption = snapshotCaption(view.name);
         if (page === "details" && !pic.damaged && pic.header) return detailsPage({ caption, pic, settings, name: view.name });
         return mainPage({ kind: view.kind, tier, caption, pic, settings, canTake: view.canTake === true, name: view.name });
     }
