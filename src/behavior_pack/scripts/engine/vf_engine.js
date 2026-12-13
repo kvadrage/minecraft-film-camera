@@ -11,7 +11,8 @@
 //    thermal on, sounds, the status line with the control hint, the first-raise chat line. Refusals: one actionbar line
 //    with random.click 0.6 (a Spectator gets nothing).
 //  * while raised (ctx.every 1): the joystick through ctx.input.movement (core/inputmap.js edges → zoom / mode), the
-//    held-camera check every 5 ticks (+ riding), the drift check every tick, the NV reading every tick in a night mode
+//    riding check every tick, the held-camera check every 5 ticks, the drift check every tick (a dimension change
+//    first: its own exit, no 'you moved'), the NV reading every tick in a night mode
 //    (any exit restores by it; the reducer polls on its 20-tick schedule), the title re-send every 100, the hint
 //    expiry; thermal markers (engine/vf_thermal.js). A throw in one player's tick lowers that camera (reason "error")
 //    and is logged; the other players go on.
@@ -636,16 +637,16 @@ export function createViewfinder(ctx, platform) {
             else if (dm) stepVf(p, s, { type: "mode", tick: now, delta: dm, nv: nvReading(p) });
             if (!vfRaised(s.vf)) return;
         }
+        // riding every tick (one component read), before the drift check: a seat moves the player, and the drift
+        // check would otherwise lower first with 'Camera lowered: you moved' (E2E, BDS 1.26.66.1)
+        if (isRiding(p)) {
+            stepVf(p, s, { type: "exit", tick: now, reason: "riding", nv: nvReading(p) });
+            return;
+        }
         const due = dueChecks(s.vf, now);
         /** @type {any} */
         const ev = { type: "tick", tick: now, location: placeOf(p) };
-        if (due.held) {
-            if (isRiding(p)) {
-                stepVf(p, s, { type: "exit", tick: now, reason: "riding", nv: nvReading(p) });
-                return;
-            }
-            ev.held = heldReading(p);
-        }
+        if (due.held) ev.held = heldReading(p);
         // every tick in a night mode, not only on the 20-tick poll: a held-check or drift lower in this tick restores
         // by this reading, and without it our night vision stayed on the player (the reducer polls only when due)
         if (isNightMode(s.vf.mode)) ev.nv = nvReading(p);

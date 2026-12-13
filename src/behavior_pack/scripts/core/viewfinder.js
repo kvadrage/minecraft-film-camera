@@ -449,7 +449,13 @@ function tickStep(state, ev) {
         const h = heldCheck(state, ev.held);
         if (h !== "ok") return lower(state, h, ev.nv, ev.tick);
     }
-    if (ev.location !== undefined && drifted(state.anchor, ev.location)) return lower(state, "moved", ev.nv, ev.tick);
+    if (ev.location !== undefined) {
+        // another dimension is its own exit (no 'you moved'): the location comes every tick, so it sees a portal or a
+        // /tp before playerDimensionChange and the 5-tick held check do (drifted() alone would call it 'moved')
+        const dim = ev.location.dim;
+        if (dim !== undefined && state.anchor.dim !== undefined && dim !== state.anchor.dim) return lower(state, "dimension", ev.nv, ev.tick);
+        if (drifted(state.anchor, ev.location)) return lower(state, "moved", ev.nv, ev.tick);
+    }
     const due = dueChecks(state, ev.tick);
     /** @type {Effect[]} */
     const fx = due.title ? [{ op: "title", code: VF_CODE[state.mode] }] : [];

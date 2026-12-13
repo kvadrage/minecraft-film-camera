@@ -368,6 +368,19 @@ test("tick in a night mode: the reading comes every tick and any exit removes ou
     }
 });
 
+test("tick: the location in another dimension lowers as 'dimension' before the drift check — no 'you moved' (a portal or /tp, seen before playerDimensionChange)", () => {
+    const { state } = raised({ mode: "night" });
+    const out = step(state, { type: "tick", tick: T0 + 3, location: { x: 0.5, y: 128, z: 0.5, dim: "minecraft:nether" }, nv: { duration: NV_SIG - 3, amplifier: 0 } });
+    assert.equal(out.state.s, "idle");
+    assert.equal(out.state.why, "dimension");
+    assert.equal(out.effects.some((e) => e.op === "message"), false, "no 'Camera lowered: you moved'");
+    assert.ok(out.effects.some((e) => e.op === "nvRemove"), "ours removed");
+    // the same place in another dimension (an exact /tp): still a dimension exit
+    assert.equal(step(state, { type: "tick", tick: T0 + 3, location: { ...ANCHOR, dim: "minecraft:the_end" } }).state.why, "dimension");
+    // the raise dimension, a small sway: no exit
+    assert.equal(step(state, { type: "tick", tick: T0 + 3, location: { x: 0.6, y: 64.1, z: 0.4, dim: DIM } }).state, state);
+});
+
 test("a lowered state records why (diagnostics only); the death path says death; a fresh IDLE has none", () => {
     const { state } = raised();
     assert.equal(step(state, EXITS.jump(T0 + 20, null)).state.why, "jump");

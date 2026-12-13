@@ -796,3 +796,31 @@ test("night vision: a drift or held-check lower at a tick without the 20-tick po
         }
     }
 });
+
+test("riding is checked every tick, before the drift check: a seat that moves the player lowers as riding (no 'you moved'); the location in another dimension lowers as dimension", () => {
+    const acts = [
+        ["mounted (the seat moves the player)", (p) => { p.riding = true; p.location = { ...p.location, x: p.location.x + 0.4, y: p.location.y - 0.7 }; }, "exit:riding"],
+        ["teleported into the Nether", (p) => { p.dimension = { ...p.dimension, id: "minecraft:nether" }; p.location = { x: 8.5, y: 128, z: 1.5 }; }, "tick:dimension"],
+    ];
+    for (const [name, act, path] of acts) {
+        const { p, c, vf, rec } = setup();
+        __vf.trace.length = 0;
+        __vf.traceOn = true;
+        try {
+            vf.raise(p, {});
+            advance(c, 2); // the session's tick 3 comes next: no held check (every 5)
+            act(p);
+            advance(c, 1);
+            assert.ok(!isRaised(session(c, p).vf), name);
+            assert.deepEqual(__vf.trace.filter((t) => t.op === "lowered").map((t) => t.arg), [path], name);
+            assert.equal(c.msgs.some((m) => m.key === "filmcam.msg.lowered.moved"), false, `${name}: no 'Camera lowered: you moved'`);
+            assert.deepEqual(locks3(p), [true, true, true]);
+            assert.equal(p.dp.get(MARKER_KEY), undefined);
+            assert.deepEqual(c.errors, []);
+        } finally {
+            __vf.traceOn = false;
+            __vf.trace.length = 0;
+            rec.restore();
+        }
+    }
+});
