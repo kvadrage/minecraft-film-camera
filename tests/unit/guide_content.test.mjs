@@ -316,6 +316,19 @@ test("snapshots chapter: the picture tiers come from the rules; the vanilla item
     assert.ok(text.includes("∙ <filmcam.guide.snap.adventure>"));
 });
 
+test("snapshots chapter: decorated pots, shelves, armor stands and allays refuse them too — right under the item-frame refusal, on its page", () => {
+    // core/press.js refuses an exposed film or a camera with shot frames there (integration 2026-12-13, spec §11): the
+    // sweep can't see inside them, so the film would look orphaned and could be pruned at the cap
+    for (const fb of FALLBACKS) for (const kind of INPUT_KINDS) {
+        const pages = chapterLines("snapshots", ctx({ kind, rules: { ...RULES, ...fb } })).map((p) => p.map(flat));
+        const page = pages.find((p) => p.includes("∙ <filmcam.guide.snap.vframe_refused>"));
+        assert.ok(page, `${kind}: the item-frame page`);
+        assert.equal(page[page.indexOf("∙ <filmcam.guide.snap.vframe_refused>") + 1], "∙ <filmcam.guide.snap.store_refused>", `${kind} ${JSON.stringify(fb)}`);
+        assert.equal(pages.flat().filter((l) => l.includes("store_refused")).length, 1, "once");
+    }
+    assert.equal(KEY_ARGS["filmcam.guide.snap.store_refused"], 0);
+});
+
 test("missing rule data never throws and never invents a value: the line is left out", () => {
     const bare = { rules: /** @type {any} */ ({}), nameOf };
     for (const ch of STORY) {

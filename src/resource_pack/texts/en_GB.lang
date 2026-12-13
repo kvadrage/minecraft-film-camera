@@ -385,3 +385,5 @@ filmcam.book.ctl.controller.shoot_sneak=Use; %s takes the picture and lowers
 filmcam.book.ctl.keyboard.space=Space
 filmcam.cmd.frames.list_first=List the Photo Frames first: /filmcam:frames
 filmcam.cmd.frames.changed=Photo Frame %s changed since the list: list them again
+## E-book beta fixes
+filmcam.guide.snap.store_refused=Decorated pots, shelves, armour stands and allays don't take them either

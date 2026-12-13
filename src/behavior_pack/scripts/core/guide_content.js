@@ -126,6 +126,7 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.snap.wall": 0,       // A frame whose wall is gone drops with its snapshot
     "filmcam.guide.snap.vframe_icon": 0,    // Item frames show only a snapshot's icon
     "filmcam.guide.snap.vframe_refused": 0, // Item frames don't take exposed film or a camera with frames
+    "filmcam.guide.snap.store_refused": 0,  // Decorated pots, shelves, armor stands and allays don't take them either
     // settings page (option labels and value words: settings.js)
     "filmcam.settings.only_ops": 0,     // Only operators can change these.
     "filmcam.settings.reset": 0,        // Reset to defaults
@@ -549,7 +550,13 @@ export function chapterLines(chapter, ctx) {
             item(tr("filmcam.guide.snap.adventure")),
             item(tr("filmcam.guide.snap.wall")),
         ]);
-        sections.push([item(tr("filmcam.guide.snap.vframe_icon")), item(tr("filmcam.guide.snap.vframe_refused"))]);
+        // vanilla holders: item frames (decision 16), then the hidden stores core/press.js refuses the same way
+        // (integration 2026-12-13: the sweep can't see inside them, F41/F42)
+        sections.push([
+            item(tr("filmcam.guide.snap.vframe_icon")),
+            item(tr("filmcam.guide.snap.vframe_refused")),
+            item(tr("filmcam.guide.snap.store_refused")),
+        ]);
     }
     return sections.map((s) => s.filter((l) => l !== undefined)).flatMap((s) => chunk(s)).filter((s) => s.length > 0);
 }

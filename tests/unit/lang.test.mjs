@@ -13,8 +13,17 @@ const BP = join(ROOT, "src/behavior_pack");
 const TEXTS = join(ROOT, "src/resource_pack/texts");
 const LANGS = JSON.parse(readFileSync(join(TEXTS, "languages.json"), "utf8"));
 const NS = "filmcam";
-/** The vanilla lang files of the minimum and the newest test server (downloaded by tests/e2e/run.sh; not in git). */
-const VANILLA_DIRS = ["1.26.30.5", "1.26.70.3"].map((v) => join(ROOT, `tests/e2e/.data-${v}/resource_packs/vanilla/texts`));
+/**
+ * The vanilla lang files of the minimum and the newest test server (downloaded by tests/e2e/run.sh; not in git): the
+ * classic data dir .data-<v>, else a slot's copy .data-<v>-s<N> (E2E_SLOT=N; a worktree has only those).
+ */
+const E2E_DIR = join(ROOT, "tests/e2e");
+const VANILLA_DIRS = ["1.26.30.5", "1.26.70.3"].flatMap((v) => {
+    const classic = `.data-${v}`;
+    const names = existsSync(E2E_DIR) ? readdirSync(E2E_DIR).filter((n) => n === classic || (n.startsWith(`${classic}-s`) && /^\d+$/.test(n.slice(classic.length + 2)))) : [];
+    const pick = names.includes(classic) ? classic : names.sort()[0];
+    return pick ? [join(E2E_DIR, pick, "resource_packs/vanilla/texts")] : [];
+});
 
 /** The item and block names of decisions 1, 12 and 17 (spec §1): key = the English name with spaces removed. */
 const ITEM_NAMES = ["FilmCamera", "FilmRoll", "ExposedFilm", "Snapshot", "DarkroomTable", "PhotoFrame", "NightDeveloper", "InfraredDeveloper", "CameraHandbook"];
@@ -35,8 +44,11 @@ function readLang(code) {
     return out;
 }
 
-/** en_GB = en_US through this spelling map (spec §13); the map runs on values only, never on keys. */
-const SPELLING_GB = Object.freeze([[/([Cc])olor/g, "$1olour"], [/([Gg])ray/g, "$1rey"]]);
+/**
+ * en_GB = en_US through this spelling map (spec §13); the map runs on values only, never on keys. armor → armour since
+ * the handbook names the vanilla Armor Stand (en_GB's own lang: 'Armour Stand').
+ */
+const SPELLING_GB = Object.freeze([[/([Cc])olor/g, "$1olour"], [/([Gg])ray/g, "$1rey"], [/([Aa])rmor/g, "$1rmour"]]);
 /** @param {string} s */
 function british(s) {
     return SPELLING_GB.reduce((acc, [re, to]) => acc.replace(re, /** @type {string} */ (to)), s);
@@ -119,19 +131,21 @@ test("languages.json lists exactly the .lang files", () => {
     assert.deepEqual([...LANGS].sort(), ["en_GB", "en_US", "ru_RU"]);
 });
 
-test("the en_GB spelling map: color → colour, gray → grey, case kept, nothing else touched", () => {
+test("the en_GB spelling map: color → colour, gray → grey, armor → armour, case kept, nothing else touched", () => {
     assert.equal(british("Full color"), "Full colour");
     assert.equal(british("Colored glass, gray and Gray"), "Coloured glass, grey and Grey");
+    assert.equal(british("armor stands and an Armor Stand"), "armour stands and an Armour Stand");
     assert.equal(british("Night view ∙ 2×"), "Night view ∙ 2×");
     assert.equal(british(british("color")), "colour", "applying it twice changes nothing more");
+    assert.equal(british(british("armor")), "armour");
 });
 
 test("en_GB is en_US through the spelling map: the same keys in the same order, values mapped", () => {
     const us = readLang("en_US"), gb = readLang("en_GB");
     assert.deepEqual([...gb.keys()], [...us.keys()]);
     for (const [k, v] of us) assert.equal(gb.get(k), british(v), `en_GB ${k}`);
-    for (const [k, v] of us) assert.ok(!/colour|grey/i.test(v), `en_US ${k} uses a British spelling: "${v}"`);
-    for (const [k, v] of gb) assert.ok(!/color|gray/i.test(v), `en_GB ${k} uses an American spelling: "${v}"`);
+    for (const [k, v] of us) assert.ok(!/colour|grey|armour/i.test(v), `en_US ${k} uses a British spelling: "${v}"`);
+    for (const [k, v] of gb) assert.ok(!/color|gray|armor/i.test(v), `en_GB ${k} uses an American spelling: "${v}"`);
     // the map is not idle: the add-on has colour words (the colour process)
     assert.ok([...us].some(([k, v]) => gb.get(k) !== v), "at least one en_GB value differs from en_US");
 });
@@ -267,6 +281,38 @@ test("vanilla items are named by their exact vanilla names; the developers' line
         }
         assert.ok(ours.get("filmcam.guide.dark.night_dev").startsWith(`${ours.get("NightDeveloper")}${NBSP}×`), `${code}: night_dev`);
         assert.ok(ours.get("filmcam.guide.dark.ir_dev").startsWith(`${ours.get("InfraredDeveloper")}${NBSP}×`), `${code}: ir_dev`);
+    }
+});
+
+/**
+ * Does `line` name the vanilla `name` in any grammatical form? Each word of the name must appear, in order, with at
+ * most its ending changed (a word longer than four letters loses its last two: «Спешик» → «спеш…», "Armor" → "arm…").
+ * @param {string} line @param {string} name
+ */
+function namesInAnyForm(line, name) {
+    const stem = (w) => (w.length > 4 ? w.slice(0, -2) : w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(name.toLowerCase().split(/\s+/).map((w) => `(?<!\\p{L})${stem(w)}\\p{L}*`).join(" "), "u").test(line.toLowerCase());
+}
+
+test("the hidden-stores line (filmcam.guide.snap.store_refused): its English, en_GB's armour, its Russian", () => {
+    assert.equal(readLang("en_US").get("filmcam.guide.snap.store_refused"), "Decorated pots, shelves, armor stands and allays don't take them either");
+    assert.equal(readLang("en_GB").get("filmcam.guide.snap.store_refused"), "Decorated pots, shelves, armour stands and allays don't take them either");
+    assert.equal(readLang("ru_RU").get("filmcam.guide.snap.store_refused"), "Украшенные горшки, полки, стойки для доспехов и спешики их тоже не берут");
+    // the name check below bites: the allay's subtitles say «Тихоня», its name is «Спешик»
+    assert.ok(namesInAnyForm("и спешики их", "Спешик") && !namesInAnyForm("и тихони их", "Спешик") && namesInAnyForm("armour stands", "Armour Stand"));
+});
+
+test("the hidden-stores line names the vanilla blocks and mobs by the game's own names (any plural form)", { skip: !hasVanilla && "no vanilla lang files (tests/e2e/.data-*)" }, () => {
+    // shelves: the game names them per wood ('Oak Shelf', «Полка из дуба»): the line uses the shelf word itself
+    const HEAD = { en_US: -1, en_GB: -1, ru_RU: 0 };
+    for (const code of LANGS) {
+        const line = readLang(code).get("filmcam.guide.snap.store_refused"), vanilla = vanillaLang(code);
+        for (const n of ["tile.decorated_pot.name", "item.armor_stand.name", "entity.allay.name"]) {
+            assert.ok(vanilla.get(n), `${code}: vanilla ${n}`);
+            assert.ok(namesInAnyForm(line, vanilla.get(n)), `${code}: "${line}" must name ${n} "${vanilla.get(n)}"`);
+        }
+        const shelf = vanilla.get("tile.oak_shelf.name")?.split(/\s+/).at(HEAD[code]);
+        assert.ok(shelf && namesInAnyForm(line, shelf), `${code}: "${line}" must name shelves ("${shelf}")`);
     }
 });
 
