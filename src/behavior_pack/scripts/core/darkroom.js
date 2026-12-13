@@ -5,13 +5,17 @@
 // Plan: frame → process from the exposed film's fr and m and the store index alone (no frame record is read to
 // plan). 'As shot' gives each frame the process of the mode it was shot in (plain → colour, night → night
 // enhancement, thermal → IR). Blank frames (an index whose store record is missing: pruned, or developed from a copy)
-// are never planned or charged; an all-blank film offers only [Discard the film].
+// are never planned or charged; an all-blank film offers only [Discard the film]. Damaged frames (a record the engine
+// already found undecodable: an isDamaged() it passes in) are never planned or charged either — they stay on the film
+// and in the store (a newer version's record is not ours to delete), so the film never empties while one is left; a
+// film with nothing but blank and damaged frames offers only [Discard the film] too.
 // Costs: per process, ceil(frames / 4) portions (decision 9): B/W = an ink sac or a black dye (ink sac first), colour
 // = red + yellow + blue dye (lapis lazuli counts as blue), night = a Night Developer, IR = an Infrared Developer;
 // free in creative.
 // Capacity (decision 14): snapshots don't stack, so a commit develops at most as many frames as there will be free
 // slots: empty slots + slots emptied by the ingredients used + the film's own slot when the film empties (it receives
-// the last snapshot). The other frames stay on the film (decision 11).
+// the last snapshot) − the items that will come back into the inventory (the one carried on the cursor: a full
+// inventory would make vanilla drop it on the ground). The other frames stay on the film (decision 11).
 // Develop, then commit: the press re-validates and queues a develop job (the pictures are developed in the work
 // queue's slice); when it finishes, planCommit() re-validates everything against fresh reads (any change → 'Something
 // changed: nothing was developed'), the engine consumes the ingredients and delivers the snapshots, and commitTail()
@@ -73,19 +77,23 @@ export const MSG = Object.freeze({
  *   affordable: boolean, filmEmpties: boolean,
  * }} Fit
  * @typedef {Fit & {
- *   roll: string, by: string, m: string, filmSlot: number, frames: number, live: number[], blank: number[], allBlank: boolean,
+ *   roll: string, by: string, m: string, filmSlot: number, frames: number, live: number[], blank: number[],
+ *   damaged: number[], allBlank: boolean, developing: boolean,
  *   choice: PlanChoice, planned: PlannedFrame[], room: number | null, creative: boolean, visitor: boolean,
  *   bw: Fit | null, buttons: ("develop" | "bw" | "change" | "negatives" | "discard")[],
  * }} DarkroomPage
- *   frames: indices on the film (fr.length); room: 'Room for snapshots: N' (only when capacity limits the plan);
+ *   frames: indices on the film (fr.length); live: the frames that can be developed (a record, not damaged);
+ *   damaged: frames whose record is known not to decode; room: 'Room for snapshots: N' (only when capacity limits
+ *   the plan); developing: the player's own develop job is still in the queue (no develop buttons until it commits);
  *   bw: the one-tap Black & White plan, when its button shows.
  * @typedef {{ roll: string, filmSlot: number, frames: { i: number, process: Process }[] }} DevelopJob
  * @typedef {{
  *   film: FilmData | null, filmSlot: number, hasFrame: (i: number) => boolean, slots: readonly InvSlot[],
- *   creative?: boolean, visitor?: boolean, spectator?: boolean,
+ *   creative?: boolean, visitor?: boolean, spectator?: boolean, isDamaged?: (i: number) => boolean, carried?: number,
  * }} Fresh
  *   the same-tick reads at a commit: the film found again (the captured slot, else the 36 slots by roll id), the
- *   store index, the inventory and the player's rights.
+ *   store index, the inventory and the player's rights; isDamaged: frames known not to decode (a discard may drop
+ *   them); carried: items outside the 36 slots that come back into them (the cursor: 0 or 1).
  */
 
 const hasOwn = (/** @type {object} */ o, /** @type {PropertyKey} */ k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -254,13 +262,17 @@ export function allocate(slots, needs) {
 }
 
 /**
- * The largest prefix of the planned frames that fits the capacity: k ≤ empty slots + slots the ingredients for those
- * k frames empty + 1 when they are all of the film's live frames (the film empties and takes the last snapshot).
+ * The largest prefix of the planned frames that fits the capacity: k ≤ empty slots − reserved + slots the ingredients
+ * for those k frames empty + 1 when they are all of the film's frames that have a record (the film empties and takes
+ * the last snapshot).
  * @param {readonly PlannedFrame[]} planned
- * @param {{ live: readonly number[], slots: readonly InvSlot[], creative: boolean }} ctx
+ * @param {{ live: readonly number[], slots: readonly InvSlot[], creative: boolean, reserved?: number }} ctx
+ *   live: the film's frames that have a store record (a damaged one too: it keeps the film); reserved: empty slots
+ *   that are spoken for (the item on the cursor comes back into one)
  * @returns {Fit}
  */
 export function fitPlan(planned, ctx) {
+    const reserved = Number.isInteger(ctx.reserved) && /** @type {number} */ (ctx.reserved) > 0 ? /** @type {number} */ (ctx.reserved) : 0;
     const empty = emptySlots(ctx.slots);
     for (let k = planned.length; k >= 0; k--) {
         const develop = planned.slice(0, k);
@@ -269,7 +281,8 @@ export function fitPlan(planned, ctx) {
         const { take, missing, freed } = allocate(ctx.slots, charged);
         const devSet = new Set(develop.map((f) => f.i));
         const filmEmpties = k > 0 && ctx.live.every((i) => devSet.has(i));
-        if (k <= empty + freed + (filmEmpties ? 1 : 0)) {
+        // the reserved slots come off the total (not off the empty ones alone): a slot the ingredients free counts too
+        if (k === 0 || k <= empty + freed + (filmEmpties ? 1 : 0) - reserved) {
             return { develop, counts, needs: charged, take, missing, affordable: missing.length === 0, filmEmpties };
         }
     }
@@ -281,34 +294,42 @@ export function fitPlan(planned, ctx) {
 /**
  * Page D1: the plan for a film with the player's current choice (default 'As shot', every live frame).
  * Buttons: [Develop snapshots: N] when affordable (N capacity-limited); [Develop in Black & White] when 'As shot' is
- * unaffordable and Black & White is affordable; [Change process or frames]; [View negatives]. An all-blank film offers
- * only [Discard the film]; a Visitor only [View negatives].
+ * unaffordable and Black & White is affordable; [Change process or frames]; [View negatives]. A film with nothing to
+ * develop (every frame blank, or blank and damaged) offers only [Discard the film]; a Visitor only [View negatives];
+ * so does a player whose own develop job is still in the queue (`developing`: one job per player, a [Develop] would
+ * only be refused — the page says 'Developing… wait for the snapshots' instead).
  * @param {{
  *   film: FilmData, filmSlot: number, hasFrame: (i: number) => boolean, slots: readonly InvSlot[],
  *   creative?: boolean, visitor?: boolean, choice?: { process?: Choice, frames?: readonly number[] | null },
- * }} o
+ *   isDamaged?: (i: number) => boolean, developing?: boolean,
+ * }} o isDamaged: a stored frame whose record is known not to decode (never planned, never charged, kept)
  * @returns {DarkroomPage}
  */
 export function planDarkroom(o) {
     const film = o.film;
-    const live = film.fr.filter((i) => o.hasFrame(i));
+    const isDamaged = typeof o.isDamaged === "function" ? o.isDamaged : () => false;
+    const stored = film.fr.filter((i) => o.hasFrame(i));
+    const damaged = stored.filter((i) => isDamaged(i));
+    const live = stored.filter((i) => !isDamaged(i));
     const blank = film.fr.filter((i) => !o.hasFrame(i));
     const process = o.choice?.process !== undefined && CHOICES.includes(o.choice.process) ? o.choice.process : "as_shot";
     const sel = o.choice?.frames ? new Set(o.choice.frames) : null;
     const planned = live.filter((i) => !sel || sel.has(i)).map((i) => plannedFrame(film, i, process));
-    const creative = !!o.creative, visitor = !!o.visitor;
-    const ctx = { live, slots: o.slots, creative };
+    const creative = !!o.creative, visitor = !!o.visitor, developing = !visitor && o.developing === true;
+    // the film empties (and takes the last snapshot) only when every frame with a record is developed: a damaged
+    // frame stays on it
+    const ctx = { live: stored, slots: o.slots, creative };
     const fit = fitPlan(planned, ctx);
     let bw = null;
-    if (!visitor && process === "as_shot" && planned.length && !fit.affordable) {
+    if (!visitor && !developing && process === "as_shot" && planned.length && !fit.affordable) {
         const b = fitPlan(planned.map((f) => ({ ...f, process: /** @type {Process} */ ("bw") })), ctx);
         if (b.affordable && b.develop.length) bw = b;
     }
-    const allBlank = live.length === 0;
+    const allBlank = stored.length === 0;
     /** @type {DarkroomPage["buttons"]} */
     let buttons;
-    if (visitor) buttons = ["negatives"];
-    else if (allBlank) buttons = ["discard"];
+    if (visitor || developing) buttons = ["negatives"];
+    else if (live.length === 0) buttons = ["discard"];
     else {
         buttons = [];
         if (fit.affordable && fit.develop.length) buttons.push("develop");
@@ -316,8 +337,8 @@ export function planDarkroom(o) {
         buttons.push("change", "negatives");
     }
     return {
-        ...fit, roll: film.roll, by: film.by, m: film.m, filmSlot: o.filmSlot, frames: film.fr.length, live, blank, allBlank,
-        choice: { process, frames: sel ? [...sel] : null }, planned,
+        ...fit, roll: film.roll, by: film.by, m: film.m, filmSlot: o.filmSlot, frames: film.fr.length, live, blank, damaged,
+        allBlank, developing, choice: { process, frames: sel ? [...sel] : null }, planned,
         room: fit.develop.length < planned.length ? fit.develop.length : null, creative, visitor, bw, buttons,
     };
 }
@@ -413,6 +434,8 @@ export function pressDevelop(shown, fresh, button) {
  * the results discarded, 'Something changed: nothing was developed' — when the film is gone or no longer lists a
  * planned frame, the player may no longer develop, every planned frame turned blank, an ingredient is missing, or
  * the capacity no longer holds. A planned frame whose record vanished is blank now: skipped, costs recomputed.
+ * The capacity keeps fresh.carried slots free (the item on the cursor comes back into the inventory when the screen
+ * closes; with no room vanilla drops it — a carried snapshot, film or camera on the ground, decision 14).
  * Deliver in order; if an 'add' leaves a leftover (F18; not expected after this same-tick capacity check), skip the
  * 'film' entry too: those frames stay on the film and commitTail() keeps them.
  * @param {DevelopJob} job
@@ -435,7 +458,7 @@ export function planCommit(job, fresh) {
     const live = film.fr.filter((i) => fresh.hasFrame(i));
     const blank = film.fr.filter((i) => !fresh.hasFrame(i));
     const planned = frames.map((f) => ({ ...f, mode: null, code: SKIPPED_CODE }));
-    const fit = fitPlan(planned, { live, slots: fresh.slots, creative: !!fresh.creative });
+    const fit = fitPlan(planned, { live, slots: fresh.slots, creative: !!fresh.creative, reserved: fresh.carried });
     if (fit.develop.length === frames.length && !fit.affordable) return fail("ingredients");
     if (fit.develop.length < frames.length) {
         // the capacity check uses the full consumption; tell a missing ingredient apart from a lack of room
@@ -488,8 +511,9 @@ export function commitTail(film, plan, delivered) {
 }
 
 /**
- * [Discard the film] (an all-blank film), re-validated: the film is found again, still of that roll and still all
- * blank, and the player may develop. Then the engine removes the film item and deletes its roll.
+ * [Discard the film] (nothing left to develop: every frame blank, or blank and known damaged), re-validated: the film
+ * is found again, still of that roll and still with nothing to develop, and the player may develop. Then the engine
+ * removes the film item and deletes its roll (the damaged records with it: the player chose to).
  * @param {string} roll
  * @param {Fresh} fresh
  * @returns {{ ok: true, removeFilm: number, deleteRoll: string } | { ok: false, msg: string }}
@@ -497,7 +521,8 @@ export function commitTail(film, plan, delivered) {
 export function planDiscard(roll, fresh) {
     const film = fresh.film;
     if (!film || film.roll !== roll || fresh.filmSlot < 0 || fresh.visitor || fresh.spectator) return { ok: false, msg: MSG.changed };
-    if (film.fr.some((i) => fresh.hasFrame(i))) return { ok: false, msg: MSG.changed };
+    const isDamaged = typeof fresh.isDamaged === "function" ? fresh.isDamaged : () => false;
+    if (film.fr.some((i) => fresh.hasFrame(i) && !isDamaged(i))) return { ok: false, msg: MSG.changed };
     return { ok: true, removeFilm: fresh.filmSlot, deleteRoll: roll };
 }
 

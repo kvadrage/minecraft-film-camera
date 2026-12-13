@@ -5,15 +5,17 @@
 // What these prove on BDS with simulated players and the scripted player (fake forms): a real Look (itemUse, and a tap
 // on a block) reaches the viewers through the press router; the fine tier is the default (the marker title with the
 // '§r' reset, the body = exactly the frame's development and nothing else); Next / Previous wrap; Details and Back;
-// blank frames; the [Picture: …] cycle stored in filmcam:pref.tier; the text tier; snapshots and a damaged one;
+// blank frames; a frame record that does not decode ('This frame is damaged', cached, logged for the darkroom); the
+// [Picture: …] cycle stored in filmcam:pref.tier; the text tier; snapshots ('Frame 3/12' titles) and a damaged one;
 // area D's frame viewer with [Take the snapshot] first; captionCoords; the render cache and its 10-tick gap; the
-// negative's development sliced over ticks with the server kept at speed.
-import { Direction, BlockPermutation, system } from "@minecraft/server";
+// negative's development sliced over ticks with the server kept at speed; Look aimed at grass (cancelled, the
+// viewer), at a whole door (left to vanilla: not cancelled, the door opens) and at our Photo Frame (area D's tap).
+import { Direction, BlockPermutation, system, world } from "@minecraft/server";
 import { M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, scriptedStart, scriptedEnd, drive, press, hasKey, findKey, spy, forms as recordedForms } from "./e2e_harness.js";
 import { exposedFilm, snapshot } from "./e2e_fixtures.js";
-import { getViewer } from "./engine/viewer_engine.js";
+import { getViewer, damageLog } from "./engine/viewer_engine.js";
 import { decodeStoreFrame, decodeSnapshot } from "./core/codec.js";
-import { readFrame, deleteFrames, rollInfo } from "./core/film_store.js";
+import { readFrame, deleteFrames, rollInfo, frameKey } from "./core/film_store.js";
 import { develop } from "./core/develop.js";
 import { fineText, parsePicture } from "./core/glyphs.js";
 import { FINE_MARKER } from "./core/ui_codes.js";
@@ -22,9 +24,9 @@ import { defaults } from "./core/settings.js";
 const Z = ZONES.viewer;
 const K = {
     title: "filmcam.viewer.title", blankTitle: "filmcam.msg.viewer.title_blank", blank: "filmcam.msg.viewer.blank",
-    damaged: "filmcam.msg.viewer.damaged", next: "filmcam.msg.viewer.btn.next", prev: "filmcam.msg.viewer.btn.prev",
-    details: "filmcam.msg.viewer.btn.details", take: "filmcam.msg.viewer.btn.take", back: "filmcam.viewer.back",
-    picture: "filmcam.msg.menu.btn.picture",
+    damaged: "filmcam.msg.viewer.damaged", frameDamaged: "filmcam.viewer.frame_damaged", next: "filmcam.msg.viewer.btn.next",
+    prev: "filmcam.msg.viewer.btn.prev", details: "filmcam.msg.viewer.btn.details", take: "filmcam.msg.viewer.btn.take",
+    back: "filmcam.viewer.back", picture: "filmcam.msg.menu.btn.picture",
 };
 /** The caption node of a viewer title (inside the fine marker's rawtext, or the title itself). */
 const captionOf = (title) => (title?.rawtext ? title.rawtext[title.rawtext.length - 1] : title);
@@ -103,6 +105,33 @@ test("viewer: a blank frame (its store record gone) — 'Frame 2/12', 'This fram
     }
 }, { nocheats: true });
 
+test("viewer: a frame record that does not decode ({v:9,…}: a newer version's) — 'This frame is damaged', no Details, no engine error; still damaged on the next visit (cached), the record kept, the darkroom's damage log knows it", async () => {
+    const sim = freshSim("fc_dmg", Z.x0 + 16, Z.z0 + 10);
+    await sleep(10);
+    const f = exposedFilm(sim, { frames: 2, slot: 0 });
+    const future = JSON.stringify({ v: 9, h: {}, px: "W9:" });
+    M.ctx.store.kv.set(frameKey(f.roll, 1), future);
+    const s0 = getViewer().stats();
+    scriptedStart();
+    try {
+        const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.next), press(K.next), press(K.next)], 60);
+        const shown = r.shown.filter((x) => x.player === sim.name);
+        check("four pages (frames 1, 2, 1, 2), every answer used", shown.length === 4 && r.left === 0 && r.errors.length === 0, { shown: shown.length, left: r.left, errors: r.errors });
+        const bad = shown[1];
+        check("frame 2: 'Frame 2/12 ∙ 1.5×' without the fine marker, 'This frame is damaged'", bad && !isFine(bad) && bad.title?.translate === K.title &&
+            JSON.stringify(argsOf(bad.title)) === '["2","12","1.5×"]' && hasKey(bad.body, K.frameDamaged), { title: bad?.title, body: bad?.body });
+        check("no [Details] on the damaged page: [Next] [Previous] [Picture]", JSON.stringify(buttonKeys(bad)) === JSON.stringify([K.next, K.prev, K.picture]), buttonKeys(bad));
+        check("frame 1 is unaffected (fine)", isFine(shown[0]) && isFine(shown[2]));
+        check("still damaged on the next visit", JSON.stringify(shown[3]?.body) === JSON.stringify(bad?.body));
+        const s1 = getViewer().stats();
+        check("two renders for four pages: the damaged record was decoded once (cached)", s1.renders - s0.renders === 2, { renders: s1.renders - s0.renders, hits: s1.hits - s0.hits });
+        check("the record is kept (viewing never deletes; it may be a newer version's)", M.ctx.store.kv.get(frameKey(f.roll, 1)) === future);
+        check("the damage log shared with the darkroom names frame 2", damageLog.has(f.roll, 1) && !damageLog.has(f.roll, 0));
+    } finally {
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
 test("viewer: [Picture: …] cycles fine → simple → text → fine and stores filmcam:pref.tier; simple = 36×14 F6 glyphs; the camera menu's tierOf / cycleTier agree", async () => {
     const sim = freshSim("fc_tier", Z.x0 + 12, Z.z0 + 4);
     await sleep(10);
@@ -127,7 +156,7 @@ test("viewer: [Picture: …] cycles fine → simple → text → fine and stores
     }
 }, { nocheats: true });
 
-test("viewer: Look with a snapshot — the fine body is the snapshot's own picture, the title 'Frame 1/12 ∙ Night enhancement', Details; a damaged picture → the text tier with 'This snapshot is damaged'", async () => {
+test("viewer: Look with a snapshot — the fine body is the snapshot's own picture, the title 'Frame 1/12' (the process is in Details), Details; a damaged picture → the text tier with 'This snapshot is damaged'", async () => {
     const sim = freshSim("fc_snap", Z.x0 + 16, Z.z0 + 4);
     await sleep(10);
     const s = snapshot(sim, { process: "night", slot: 0 });
@@ -136,7 +165,8 @@ test("viewer: Look with a snapshot — the fine body is the snapshot's own pictu
         const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.details), press(K.back)], 30);
         const shown = r.shown.filter((x) => x.player === sim.name);
         check("three pages: picture, Details, picture", shown.length === 3 && r.errors.length === 0, { shown: shown.length, errors: r.errors });
-        check("the title: 'Frame 1/12 ∙ Night enhancement' after the fine marker", isFine(shown[0]) && JSON.stringify(argsOf(captionOf(shown[0].title))) === JSON.stringify(["1", "12", "filmcam.process.night"]), shown[0]?.title);
+        check("the title: 'Frame 1/12' after the fine marker (short: it must stay clear of the form's close X)", isFine(shown[0]) &&
+            captionOf(shown[0].title)?.translate === K.blankTitle && JSON.stringify(argsOf(captionOf(shown[0].title))) === JSON.stringify(["1", "12"]), shown[0]?.title);
         const d = decodeSnapshot(s.snap, s.pic);
         check("the body is the snapshot's decoded picture, exactly", d.ok === true && shown[0].body === fineText(d.indices, 80, 60));
         check("buttons: [Details] [Picture: Fine]", JSON.stringify(buttonKeys(shown[0])) === JSON.stringify([K.details, K.picture]), buttonKeys(shown[0]));
@@ -166,7 +196,8 @@ test("viewer: area D's frame viewer — [Take the snapshot] first when the playe
         const r = await drive(async () => { M.ENGINE.viewer.openFrame(sim, { key, pos, record, canTake: true }); }, [press(K.take)], 20);
         const page = r.shown.filter((x) => x.player === sim.name)[0];
         check("buttons: [Take the snapshot] [Details] [Picture]", JSON.stringify(buttonKeys(page)) === JSON.stringify([K.take, K.details, K.picture]), buttonKeys(page));
-        check("the frame's picture: 'Frame 5/12 ∙ Black & White', fine", isFine(page) && JSON.stringify(argsOf(captionOf(page.title))) === JSON.stringify(["5", "12", "filmcam.process.bw"]), page?.title);
+        check("the frame's picture: 'Frame 5/12', fine", isFine(page) && captionOf(page.title)?.translate === K.blankTitle &&
+            JSON.stringify(argsOf(captionOf(page.title))) === JSON.stringify(["5", "12"]), page?.title);
         const c = take.calls[0];
         check("[Take the snapshot] → ENGINE.frames.take(player, key, {roll, fr, day})", take.calls.length === 1 && c.args[0]?.id === sim.id && c.args[1] === key &&
             JSON.stringify(c.args[2]) === JSON.stringify({ roll: "e2eview1", fr: 4, day: 5 }), c && { player: c.args[0]?.name, key: c.args[1], ident: c.args[2] });
@@ -225,39 +256,77 @@ test("viewer: the render cache and the rate limit — a revisited frame is not d
     }
 }, { nocheats: true });
 
-test("viewer: Look aimed at blocks — an exposed film on grass opens the negatives; a snapshot on a door leaves the door to vanilla; a snapshot on our Photo Frame goes to ENGINE.frames.tap", async () => {
+test("viewer: Look aimed at blocks — on grass an exposed film opens the negatives (the tap cancelled); on a whole door an exposed film and a snapshot are left to vanilla (not cancelled, no viewer, the door opens and closes); on our Photo Frame both go to ENGINE.frames.tap", async () => {
     const sim = freshSim("fc_aim", Z.x0 + 4, Z.z0 + 14);
     const grass = { x: Z.x0 + 4, y: Y - 1, z: Z.z0 + 16 };
-    const door = { x: Z.x0 + 6, y: Y, z: Z.z0 + 16 };
+    const door = { x: Z.x0 + 6, y: Y, z: Z.z0 + 16 }, doorTop = { x: door.x, y: Y + 1, z: door.z };
     const wall = { x: Z.x0 + 8, y: Y, z: Z.z0 + 17 }, frame = { x: Z.x0 + 8, y: Y, z: Z.z0 + 16 };
     const tap = spy("frames", "tap");
-    const placed = [door, { x: door.x, y: door.y + 1, z: door.z }, frame, wall];
+    const placed = [doorTop, door, frame, wall];
+    // the block before-event as its LAST subscriber sees it: after the press router (the add-on's dispatcher
+    // subscribed at startup) has set or left ev.cancel — reads only (restricted mode)
+    const taps = [];
+    const onTap = world.beforeEvents.playerInteractWithBlock.subscribe((ev) => {
+        try {
+            if (ev.player.name === sim.name) taps.push({ typeId: ev.block.typeId, cancel: ev.cancel, item: ev.itemStack?.typeId });
+        } catch { /* a read failed: the checks below see no entry */ }
+    });
+    const tapsOn = (from, typeId) => taps.slice(from).filter((t) => t.typeId === typeId);
+    const openBit = () => dim.getBlock(door)?.permutation.getState("open_bit");
+    const viewerForms = (from) => recordedForms.slice(from).filter((x) => x.player === sim.name);
     scriptedStart();
     try {
         dim.setBlockType(wall, "minecraft:stone");
         dim.getBlock(frame)?.setPermutation(BlockPermutation.resolve("filmcam:photo_frame", { "minecraft:block_face": "north", "filmcam:pic": 0 }));
-        dim.setBlockType(door, "minecraft:wooden_door");
+        // a whole door: the lower half, then the upper (a lone lower half ignores a tap: the old test's door never opened)
+        dim.getBlock(door)?.setPermutation(BlockPermutation.resolve("minecraft:wooden_door", { upper_block_bit: false, open_bit: false }));
+        dim.getBlock(doorTop)?.setPermutation(BlockPermutation.resolve("minecraft:wooden_door", { upper_block_bit: true, open_bit: false }));
         await sleep(10);
+        check("a whole door stands (both halves), closed", dim.getBlock(door)?.typeId === "minecraft:wooden_door" && dim.getBlock(doorTop)?.typeId === "minecraft:wooden_door" &&
+            dim.getBlock(doorTop)?.permutation.getState("upper_block_bit") === true && openBit() === false, { lower: dim.getBlock(door)?.typeId, upper: dim.getBlock(doorTop)?.typeId });
         exposedFilm(sim, { frames: 1, slot: 0 });
+        // 1. grass: a plain block — cancelled, then as in the air
+        let t0 = taps.length;
         const r = await drive(async () => { sim.useItemInSlotOnBlock(0, grass, Direction.Up, { x: 0.5, y: 1, z: 0.5 }); }, [], 30);
         const neg = r.shown.filter((x) => x.player === sim.name)[0];
-        check("exposed film on grass: the negatives open (a plain block: cancelled, then as in the air)", neg && captionOf(neg.title)?.translate === K.title, neg?.title);
+        check("exposed film on grass: the negatives open", neg && captionOf(neg.title)?.translate === K.title, neg?.title);
+        check("…and the press router cancelled that tap (the observation works: a cancel is seen)", tapsOn(t0, "minecraft:grass_block").some((t) => t.cancel === true), taps.slice(t0));
+        // 2. the door with the exposed film
+        await sleep(12);
+        t0 = taps.length;
+        let f0 = recordedForms.length;
+        sim.useItemInSlotOnBlock(0, door, Direction.North, { x: 0.5, y: 0.5, z: 0 });
+        await sleep(15);
+        const filmOnDoor = tapsOn(t0, "minecraft:wooden_door");
+        check("exposed film on a door: the tap reached the door and was not cancelled", filmOnDoor.length >= 1 && filmOnDoor.every((t) => t.cancel === false), filmOnDoor);
+        check("…no negatives viewer", viewerForms(f0).length === 0, viewerForms(f0).map((x) => x.title));
+        check("…the door opened (vanilla acted)", openBit() === true, { open: openBit() });
+        // 3. our Photo Frame with the exposed film
+        await sleep(12);
+        sim.useItemInSlotOnBlock(0, frame, Direction.North, { x: 0.5, y: 0.5, z: 0.9375 });
+        await sleep(5);
+        // 4. the door with a snapshot
         snapshot(sim, { process: "color", slot: 1, select: true });
         await sleep(12);
-        const openBefore = dim.getBlock(door)?.permutation.getState("open_bit");
-        const from = recordedForms.length;
+        t0 = taps.length;
+        f0 = recordedForms.length;
         sim.useItemInSlotOnBlock(1, door, Direction.North, { x: 0.5, y: 0.5, z: 0 });
         await sleep(15);
-        const openAfter = dim.getBlock(door)?.permutation.getState("open_bit");
-        check("snapshot on a door: no viewer (vanilla-interactive blocks are never cancelled)", recordedForms.slice(from).filter((x) => x.player === sim.name).length === 0);
-        info("the door's open_bit before / after the tap", { openBefore, openAfter });
+        const snapOnDoor = tapsOn(t0, "minecraft:wooden_door");
+        check("snapshot on a door: not cancelled, no viewer, the door closed again", snapOnDoor.length >= 1 && snapOnDoor.every((t) => t.cancel === false) &&
+            viewerForms(f0).length === 0 && openBit() === false, { taps: snapOnDoor, forms: viewerForms(f0).length, open: openBit() });
+        // 5. our Photo Frame with the snapshot
         await sleep(12);
         sim.useItemInSlotOnBlock(1, frame, Direction.North, { x: 0.5, y: 0.5, z: 0.9375 });
         await sleep(5);
-        check("snapshot on our Photo Frame: ENGINE.frames.tap (area D) with the frame's block", tap.calls.length === 1 && tap.calls[0].args[1]?.block?.typeId === "filmcam:photo_frame", tap.calls.map((c) => c.args[1]?.action));
+        check("our Photo Frame: an exposed film and a snapshot both go to ENGINE.frames.tap (area D) with the frame's block",
+            tap.calls.length === 2 && JSON.stringify(tap.calls.map((c) => c.args[1]?.kind)) === '["exposed","snapshot"]' &&
+            tap.calls.every((c) => c.args[1]?.block?.typeId === "filmcam:photo_frame" && c.args[0]?.id === sim.id), tap.calls.map((c) => [c.args[1]?.action, c.args[1]?.kind]));
+        check("…both taps cancelled (our block)", tapsOn(0, "filmcam:photo_frame").length >= 2 && tapsOn(0, "filmcam:photo_frame").every((t) => t.cancel === true), tapsOn(0, "filmcam:photo_frame"));
     } finally {
+        world.beforeEvents.playerInteractWithBlock.unsubscribe(onTap);
         tap.restore();
         scriptedEnd();
-        for (const p of placed.reverse()) try { dim.setBlockType(p, "minecraft:air"); } catch { /* */ }
+        for (const p of placed) try { dim.setBlockType(p, "minecraft:air"); } catch { /* */ }
     }
 }, { nocheats: true });

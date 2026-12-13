@@ -7,7 +7,9 @@
 //    slots); a frame whose store record is missing is blank; each page develops the frame's raw words with the
 //    'negative' process — sliced over ticks (NEG_SLICE_MS per tick, at least NEG_MIN_ROWS rows) instead of one
 //    10–20 ms spike on the iPad host, and only for the fine and simple tiers (the text tier reads the header alone).
-//    Opening the negatives is our own access to the roll: a sighting (core touchRoll: hold = the viewer).
+//    A record that does not decode (a corrupt one, or a newer version's) shows 'This frame is damaged', is cached as
+//    such (no second decode) and goes into the damage log shared with the darkroom (which then never plans or
+//    charges it). Opening the negatives is our own access to the roll: a sighting (core touchRoll: hold = the viewer).
 //  * snapshots: the item's filmcam:snap + filmcam:pic, a P1 decode (codec.decodeSnapshot: never throws; damaged →
 //    the text tier with 'This snapshot is damaged').
 //  * a Photo Frame (area D's FrameView): the record read in the tap's tick; [Take the snapshot] first when the player
@@ -26,6 +28,7 @@ import { hasFrame, readFrame, touchRoll } from "../core/film_store.js";
 import { frameCode } from "../core/darkroom.js";
 import { identityOf } from "../core/frames.js";
 import { ITEM_EXPOSED } from "../core/item_data.js";
+import { createDamageLog } from "./darkroom_job.js";
 import {
     TIER_PREF, RENDER_GAP_TICKS, CACHE_SIZE, effectiveTier, nextTier, snapshotCaption, negativeCaption, blankCaption,
     mainPage, detailsPage, emptyFilmPage, snapshotKey, negativeKey, createLru,
@@ -103,11 +106,13 @@ function parseObject(json) {
  * Build the viewers over a ctx and a forms layer.
  * @param {ViewerCtx} ctx
  * @param {ViewerUi} ui
- * @param {{ cacheSize?: number }} [o]
+ * @param {{ cacheSize?: number, damaged?: import("./darkroom_job.js").DamageLog }} [o] damaged: the damage log shared
+ *   with the darkroom (else a private one)
  */
 export function createViewer(ctx, ui, o = {}) {
     /** @type {ReturnType<typeof createLru<Picture>>} */
     const cache = createLru(o.cacheSize ?? CACHE_SIZE);
+    const damaged = o.damaged ?? createDamageLog();
     /** @type {ViewerStats} */
     const stats = { renders: 0, hits: 0, waits: 0, slices: 0, flows: 0, renderTicks: [] };
     const sleep = (/** @type {number} */ ticks) => new Promise((res) => ctx.later(ticks, () => res(undefined), "viewer wait"));
@@ -239,6 +244,10 @@ export function createViewer(ctx, ui, o = {}) {
             const raw = readFrame(ctx.store, roll, i);
             if (raw === undefined) return blank();
             const header = frameHeader(raw);
+            if (!header) {
+                log(`a damaged frame record ${roll}|${i}: no readable v1 header`);
+                damaged.add(roll, i);
+            }
             /** @type {Picture} */
             const e = header ? { process: "negative", header } : { process: "negative", damaged: true };
             cache.set(key, e);
@@ -250,6 +259,7 @@ export function createViewer(ctx, ui, o = {}) {
         const rec = decodeStoreFrame(raw);
         if (rec.ok !== true) {
             log(`a damaged frame record ${roll}|${i}: ${rec.reason}`);
+            damaged.add(roll, i);
             /** @type {Picture} */
             const bad = { process: "negative", damaged: true, header: frameHeader(raw) };
             cache.set(key, bad);

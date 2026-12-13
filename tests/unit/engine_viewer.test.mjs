@@ -7,6 +7,7 @@ import {
     blankCaption, mainPage, detailsPage, pictureText, snapshotKey, negativeKey, createLru, zoomOf, KEYS,
 } from "../../src/behavior_pack/scripts/engine/viewer_pages.js";
 import { createViewer, frameHeader, NEG_MIN_ROWS } from "../../src/behavior_pack/scripts/engine/viewer_flow.js";
+import { createDamageLog } from "../../src/behavior_pack/scripts/engine/darkroom_job.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { memoryKV, loadStore, newRollId, commitStoreFrame, FILM_CAP, deleteFrames, rollInfo, frameKey } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { encodeStoreFrame, encodeSnapshot, SNAPSHOT_IDS, decodeSnapshot } from "../../src/behavior_pack/scripts/core/codec.js";
@@ -210,8 +211,9 @@ test("tiers: the default is fine (one constant, R3 passed); unset and junk read 
     assert.deepEqual(pictureButton("simple").text, { translate: "filmcam.msg.menu.btn.picture", with: { rawtext: [{ translate: "filmcam.tier.simple" }] } });
 });
 
-test("titles: 'Frame 3/12 ∙ Full color' for a snapshot, 'Frame 3/12 ∙ 2×' for a negative — no mode (R3: the long title reached the close X)", () => {
-    assert.equal(render(snapshotCaption({ fr: 2, p: "color" })), "Frame 3/12 ∙ Full color");
+test("titles: 'Frame 3/12' for a snapshot, 'Frame 3/12 ∙ 2×' for a negative — no mode, no process (R3: a long title reached the close X)", () => {
+    assert.equal(render(snapshotCaption({ fr: 2, p: "color" })), "Frame 3/12");
+    assert.deepEqual(snapshotCaption({ fr: 2, p: "night" }), blankCaption(2, 12), "the same key and arguments as a blank frame's title");
     assert.equal(render(negativeCaption(2, 12, "n2")), "Frame 3/12 ∙ 2×");
     assert.equal(render(negativeCaption(0, 12, "th")), "Frame 1/12 ∙ 1.5×");
     assert.equal(render(negativeCaption(4, 12, "--", { zoom: 2 })), "Frame 5/12 ∙ 2×", "an unknown code: the record's zoom");
@@ -219,10 +221,15 @@ test("titles: 'Frame 3/12 ∙ Full color' for a snapshot, 'Frame 3/12 ∙ 2×' f
     assert.equal(render(blankCaption(2, 12)), "Frame 3/12");
     assert.equal(render(snapshotCaption(undefined)), "Snapshot");
     assert.equal(zoomOf("p8"), 8);
-    // the longest title the viewers can show stays short (the close X: ~36 characters reached it on a phone)
-    const longest = ["bw", "color", "night", "ir"].map((p) => render(snapshotCaption({ fr: 11, p }))).sort((a, b) => b.length - a.length)[0];
-    assert.equal(longest, "Frame 12/12 ∙ Night enhancement");
-    assert.ok(longest.length <= 31, longest);
+    // the longest title any viewer can show: R3's 'Frame 3/12 ∙ Full color ∙ Plain view' (36 characters, ≈ 175 GUI px)
+    // reached the X; 'Frame 12/12 ∙ Night enhancement' (31, ≈ 167 GUI px) would have been barely shorter
+    const titles = [
+        ...["bw", "color", "night", "ir"].map((p) => render(snapshotCaption({ fr: 11, p }))),
+        ...["p1", "ph", "n2", "t4", "p8", "--"].map((c) => render(negativeCaption(11, 12, c))),
+    ];
+    const longest = titles.sort((a, b) => b.length - a.length)[0];
+    assert.equal(longest, "Frame 12/12 ∙ 1.5×");
+    assert.ok(longest.length <= 18, longest);
 });
 
 test("main page buttons, the ones the reader needs most first: negatives Next/Previous/Details/Picture (+ Darkroom Table last), a frame Take first, a snapshot Details/Picture", () => {
@@ -335,6 +342,52 @@ test("negatives: a frame whose record is missing is blank ('Frame 2/12', 'This f
     assert.equal(v2.stats().renders, 0, "no development for the text tier");
 });
 
+test("negatives: a record that does not decode ({v:9,…}) — 'This frame is damaged', no Details, no engine error; cached as damaged (no second decode), logged for the darkroom, never deleted; the text tier too", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const damaged = createDamageLog();
+    const v = createViewer(w.ctx, ui, { damaged });
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 2 });
+    const future = JSON.stringify({ v: 9, h: header(), px: "W9:a newer version's payload" });
+    w.store.kv.set(frameKey(roll, 1), future);
+    ui.answers.push(press(KEYS.next), press(KEYS.next), press(KEYS.next));
+    v.openNegatives(p, press0());
+    await w.tick(120);
+    assert.equal(ui.shown.length, 4, "frame 1, frame 2, frame 1, frame 2");
+    const bad = ui.shown[1];
+    assert.equal(render(bad.title), "Frame 2/12 ∙ 1.5×", "the title from the film's per-frame code, no fine marker");
+    assert.ok(hasKey(bad.body, KEYS.frameDamaged) && !hasKey(bad.body, KEYS.damaged), JSON.stringify(bad.body));
+    assert.equal(render(bad.body), "⟦filmcam.viewer.frame_damaged⟧", "nothing else: no header is readable");
+    assert.deepEqual(buttonKeys(bad), [KEYS.next, KEYS.prev, KEYS.picture], "no Details on a damaged page");
+    assert.deepEqual(ui.shown[3].title, bad.title);
+    assert.deepEqual(ui.shown[3].body, bad.body, "still damaged on the next visit");
+    assert.equal(parsePicture(ui.shown[2].body)?.page, "fine", "frame 1 is unaffected");
+    const st = v.stats();
+    assert.equal(st.renders, 2, "frame 1 developed once, frame 2 decoded once: the revisits are cache hits");
+    assert.ok(st.hits >= 2, `hits ${st.hits}`);
+    assert.ok(damaged.has(roll, 1) && !damaged.has(roll, 0), "the damage log names frame 2 only (the darkroom reads it)");
+    assert.equal(w.store.kv.get(frameKey(roll, 1)), future, "viewing never deletes a record (it may be a newer version's)");
+    assert.deepEqual(w.errors, [], "a damaged record is no engine error");
+    // the text tier reads the header alone: an unreadable header is damaged too
+    const w2 = fakeWorld(), ui2 = fakeUi();
+    const damaged2 = createDamageLog();
+    const v2 = createViewer(w2.ctx, ui2, { damaged: damaged2 });
+    const p2 = w2.player();
+    const f2 = giveFilm(w2, p2, { frames: 2 });
+    w2.store.kv.set(frameKey(f2.roll, 0), "{not json");
+    w2.prefs.set(`${p2.id}|tier`, "text");
+    ui2.answers.push(press(KEYS.next), press(KEYS.next));
+    v2.openNegatives(p2, press0());
+    await w2.tick(40);
+    assert.equal(ui2.shown.length, 3);
+    assert.ok(hasKey(ui2.shown[0].body, KEYS.frameDamaged) && hasKey(ui2.shown[2].body, KEYS.frameDamaged), "frame 1 damaged, twice");
+    assert.ok(hasKey(ui2.shown[1].body, "filmcam.msg.caption.by"), "frame 2: the caption card");
+    assert.deepEqual(buttonKeys(ui2.shown[0]), [KEYS.next, KEYS.prev, KEYS.picture]);
+    assert.equal(v2.stats().renders, 0, "the text tier develops and decodes nothing");
+    assert.ok(damaged2.has(f2.roll, 0));
+    assert.deepEqual(w2.errors, []);
+});
+
 test("negatives: [Picture] cycles fine → simple → text → fine, stores filmcam:pref.tier, and a tier switch develops nothing again", async () => {
     const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
     const p = w.player();
@@ -396,7 +449,7 @@ test("snapshots: the fine body is the decoded picture; Details; a damaged pictur
     v.openSnapshot(p, { slot: 0 });
     await w.tick(20);
     assert.equal(ui.shown.length, 3);
-    assert.equal(render(ui.shown[0].title).replace(/§./g, ""), "Frame 3/12 ∙ Night enhancement");
+    assert.equal(render(ui.shown[0].title).replace(/§./g, ""), "Frame 3/12");
     assert.equal(ui.shown[0].body, fineText(decodeSnapshot(s.snap, s.pic).indices, W, H));
     assert.deepEqual(buttonKeys(ui.shown[0]), [KEYS.details, KEYS.picture]);
     assert.ok(hasKey(ui.shown[1].body, "filmcam.process.night"));

@@ -9,7 +9,10 @@
 //   You have everything. | Missing: Blue Dye or Lapis Lazuli ×1    (alternatives always named)
 //   Room for snapshots: 5        (only when the capacity limits the plan)
 //   Blank frames: 2              (only when there are any)
-//   an all-blank film: 'All frames on this film are blank' and only [Discard the film]
+//   Damaged frames: 1            (only when there are any: records the viewers or a develop job found undecodable)
+//   an all-blank film: 'All frames on this film are blank' and only [Discard the film]; nothing but blank and damaged
+//   frames: their counts and only [Discard the film]
+//   the player's own develop job still queued or running: 'Developing… wait for the snapshots' and [View negatives]
 // Buttons in core/darkroom.js's order: [Develop snapshots: N] [Develop in Black & White] [Change process or frames]
 // [View negatives] / [Discard the film]. No [Close]: the form's X closes it.
 // Item names are {translate: <the item's localizationKey>} — the engine passes nameOf(typeId) (ItemStack's own key, so
@@ -36,6 +39,8 @@ export const KEYS = Object.freeze({
     frame: "filmcam.msg.dark.frame",                // Frame %s ∙ %s ∙ %s (a toggle)
     free: "filmcam.dark.free",                      // Creative mode: developing is free
     choose: "filmcam.dark.choose",                  // Which film do you want to develop?
+    damaged: "filmcam.dark.damaged",                // Damaged frames: %s
+    wait: "filmcam.dark.wait",                      // Developing… wait for the snapshots
     asShot: "filmcam.process.as_shot",              // As shot
     btnDevelop: "filmcam.msg.dark.btn.develop",     // Develop snapshots: %s
     btnBw: "filmcam.msg.dark.btn.bw",               // Develop in Black & White
@@ -107,8 +112,18 @@ export function processLine(page) {
  */
 export function d1Body(page, nameOf) {
     const out = [tr(KEYS.film, String(page.frames), page.by || "—")];
+    if (page.developing) {
+        out.push(tr(KEYS.wait));
+        return lines(...out);
+    }
     if (page.allBlank) {
         out.push(tr(KEYS.allBlank));
+        return lines(...out);
+    }
+    if (!page.live.length) {
+        // nothing to develop: blank and damaged frames only
+        if (page.blank.length) out.push(tr(KEYS.blank, String(page.blank.length)));
+        out.push(tr(KEYS.damaged, String(page.damaged.length)));
         return lines(...out);
     }
     out.push(processLine(page));
@@ -121,6 +136,7 @@ export function d1Body(page, nameOf) {
     }
     if (page.room !== null) out.push(tr(KEYS.room, String(page.room)));
     if (page.blank.length) out.push(tr(KEYS.blank, String(page.blank.length)));
+    if (page.damaged.length) out.push(tr(KEYS.damaged, String(page.damaged.length)));
     return lines(...out);
 }
 

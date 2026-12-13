@@ -424,3 +424,82 @@ test("snapshotSnap builds the filmcam:snap object that codec.encodeSnapshot acce
     const dec = decodeSnapshot(enc.snap, enc.pic);
     assert.equal(dec.ok, true);
 });
+
+// ── damaged records, a job still queued, the cursor (review fixes) ───────────────────────────────────────────────
+
+test("damaged frames (isDamaged: a record known not to decode) are never planned or charged, keep the film from emptying, and a film with nothing else left offers only [Discard the film]", () => {
+    const f = film([0, 1, 2, 3, 4], "p1p1p1p1p1");
+    const slots = inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 1], 2: [YELLOW, 1], 3: [BLUE, 1] });
+    const p = planDarkroom({ film: f, filmSlot: 0, hasFrame: stored([1, 2, 3, 4]), isDamaged: (i) => i === 2, slots });
+    assert.deepEqual(p.blank, [0]);
+    assert.deepEqual(p.damaged, [2]);
+    assert.deepEqual(p.live, [1, 3, 4], "live = the frames that can be developed");
+    assert.deepEqual(p.develop.map((x) => x.i), [1, 3, 4]);
+    assert.deepEqual(p.counts, [{ process: "color", count: 3, portions: 1 }], "the damaged frame is not charged");
+    assert.equal(p.filmEmpties, false, "the damaged frame stays on the film: the last snapshot never replaces it");
+    assert.deepEqual(p.buttons, ["develop", "change", "negatives"]);
+    assert.deepEqual(changeForm(p).frames.map((x) => x.i), [1, 3, 4], "no toggle for a damaged frame");
+    // the capacity: without the film's slot, a full inventory has no room
+    const full = planDarkroom({ film: film([0, 1], "n1n1"), filmSlot: 0, hasFrame: stored([0, 1]), isDamaged: (i) => i === 1,
+        slots: inv({ 0: [EXPOSED_FILM, 1], 1: [NIGHT, 16] }, { full: true }) });
+    assert.deepEqual(full.develop, [], "frame 1 develops only into the film's slot, which the damaged frame keeps");
+    assert.equal(full.room, 0);
+    // nothing but blank and damaged frames left: only the discard (a Visitor: only the negatives)
+    const left = planDarkroom({ film: f, filmSlot: 0, hasFrame: stored([2]), isDamaged: (i) => i === 2, slots });
+    assert.equal(left.allBlank, false, "not all blank: one frame has a (damaged) record");
+    assert.deepEqual(left.live, []);
+    assert.deepEqual(left.buttons, ["discard"]);
+    assert.deepEqual(planDarkroom({ film: f, filmSlot: 0, hasFrame: stored([2]), isDamaged: (i) => i === 2, slots, visitor: true }).buttons, ["negatives"]);
+    // without isDamaged nothing changes
+    assert.deepEqual(planDarkroom({ film: f, filmSlot: 0, hasFrame: stored([2]), slots }).live, [2]);
+    assert.deepEqual(planDarkroom({ film: f, filmSlot: 0, hasFrame: stored([2]), slots }).damaged, []);
+});
+
+test("[Discard the film] is allowed once every listed frame is blank or known damaged, refused while one can still be developed", () => {
+    const f = film([0, 1, 2], "p1p1p1");
+    const fresh = { film: f, filmSlot: 2, hasFrame: stored([1, 2]), slots: [] };
+    assert.deepEqual(planDiscard(ROLL, fresh), { ok: false, msg: MSG.changed }, "two frames can be developed");
+    assert.deepEqual(planDiscard(ROLL, { ...fresh, isDamaged: (i) => i === 1 }), { ok: false, msg: MSG.changed }, "frame 3 can still be developed");
+    assert.deepEqual(planDiscard(ROLL, { ...fresh, isDamaged: () => true }), { ok: true, removeFilm: 2, deleteRoll: ROLL });
+    assert.deepEqual(planDiscard(ROLL, { ...fresh, isDamaged: () => true, visitor: true }), { ok: false, msg: MSG.changed });
+});
+
+test("a player whose own develop job is still queued (developing): no develop buttons, only [View negatives]; the press re-validation refuses a stale [Develop]", () => {
+    const slots = inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 9], 2: [YELLOW, 9], 3: [BLUE, 9], 4: [NIGHT, 9] });
+    const free = planDarkroom({ film: NINE, filmSlot: 0, hasFrame: stored(NINE.fr), slots });
+    const busy = planDarkroom({ film: NINE, filmSlot: 0, hasFrame: stored(NINE.fr), slots, developing: true });
+    assert.deepEqual(free.buttons, ["develop", "change", "negatives"]);
+    assert.equal(busy.developing, true);
+    assert.deepEqual(busy.buttons, ["negatives"]);
+    assert.equal(busy.bw, null);
+    assert.deepEqual(pressDevelop(free, busy, "develop"), { ok: false, msg: MSG.changed });
+    const poor = inv({ 0: [EXPOSED_FILM, 1], 1: [INK, 3] });
+    assert.deepEqual(planDarkroom({ film: NINE, filmSlot: 0, hasFrame: stored(NINE.fr), slots: poor, developing: true }).buttons, ["negatives"], "no B/W shortcut either");
+    assert.equal(planDarkroom({ film: NINE, filmSlot: 0, hasFrame: stored(NINE.fr), slots, developing: true, visitor: true }).developing, false, "a Visitor never develops");
+});
+
+test("the cursor: fitPlan keeps `reserved` slots free off the total (a slot the ingredients free counts); planCommit refuses with 'capacity' when the carried item would have no room", () => {
+    const planned = [0, 1].map((i) => ({ i, process: /** @type {const} */ ("color"), mode: "plain", code: "p1" }));
+    // full inventory, one free slot, colour stacks of 1 (one portion frees three slots), the film empties (+1)
+    const slots = inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 1], 2: [YELLOW, 1], 3: [BLUE, 1] }, { full: true });
+    slots[35] = undefined;
+    const live = [0, 1];
+    assert.equal(fitPlan(planned, { live, slots, creative: false }).develop.length, 2, "1 + 3 + 1 = 5 slots for 2");
+    assert.equal(fitPlan(planned, { live, slots, creative: false, reserved: 1 }).develop.length, 2, "4 for 2");
+    // no free slot at all: the reservation still comes off the freed slots
+    const tight = inv({ 0: [EXPOSED_FILM, 1], 1: [NIGHT, 1] }, { full: true }); // one portion empties the stack
+    const night = [0, 1].map((i) => ({ i, process: /** @type {const} */ ("night"), mode: "night", code: "n1" }));
+    assert.equal(fitPlan(night, { live, slots: tight, creative: false }).develop.length, 2, "the developers' slot + the film's slot");
+    // reserved 1: two frames need both slots (2 − 1 = 1 < 2); one frame doesn't empty the film, and the freed slot is
+    // the cursor item's (1 − 1 = 0 < 1) — nothing fits, so the commit would be refused rather than drop that item
+    assert.equal(fitPlan(night, { live, slots: tight, creative: false, reserved: 1 }).develop.length, 0, "the freed slot is kept for the cursor's item");
+    assert.equal(fitPlan(night, { live, slots: tight, creative: false, reserved: 5 }).develop.length, 0, "k = 0 always fits");
+    for (const junk of [-1, 1.5, NaN, undefined]) assert.equal(fitPlan(night, { live, slots: tight, creative: false, reserved: junk }).develop.length, 2, String(junk));
+    // planCommit
+    const f2 = film([0, 1], "n1n1");
+    const job = { roll: ROLL, filmSlot: 0, frames: [{ i: 0, process: /** @type {const} */ ("night") }, { i: 1, process: /** @type {const} */ ("night") }] };
+    const fresh = { film: f2, filmSlot: 0, hasFrame: stored([0, 1]), slots: tight };
+    assert.equal(planCommit(job, fresh).ok, true);
+    assert.deepEqual(planCommit(job, { ...fresh, carried: 1 }), { ok: false, reason: "capacity", msg: MSG.changed });
+    assert.equal(planCommit(job, { ...fresh, carried: 0 }).ok, true);
+});

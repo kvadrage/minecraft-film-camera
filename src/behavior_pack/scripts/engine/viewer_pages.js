@@ -7,7 +7,8 @@
 //   main page    the picture in the player's tier: fine (title FINE_MARKER + '§r' + caption, body = 80×60 F5 glyphs and
 //                nothing else — the RP draws the whole body at scale 0.24), simple (36×14 F6 glyphs in a plain body),
 //                text (the caption card); a blank frame says 'This frame is blank', a damaged picture 'This snapshot
-//                is damaged' with whatever caption is readable.
+//                is damaged' (a negative whose store record does not decode: 'This frame is damaged') with whatever
+//                caption is readable.
 //   details      the caption card (photographer, day, where, coordinates only while captionCoords is on, process ∙
 //                mode ∙ zoom, in the picture) + [Back].
 // Buttons, the ones the reader needs most first (spec §9; retail R3: on a phone no button shows under a fine
@@ -16,9 +17,12 @@
 // [Picture: …]; a snapshot [Details] [Picture: …]. [Details] only where the card is not the body already (not in
 // the text tier, not on a blank or damaged page); [Next] / [Previous] only with more than one frame (they wrap
 // around, so their places never move). No [Close] (the form's X), no colour codes on buttons.
-// Titles: 'Frame 3/12 ∙ Full color' (a snapshot: frame ∙ process) and 'Frame 3/12 ∙ 2×' (a negative: frame ∙ zoom)
-// with filmcam.viewer.title — the mode is in Details: the longer 'Frame 3/12 ∙ Full color ∙ Plain view' reached the
-// form's close X on a phone (retail R3, FINDINGS fix 8). A blank frame: 'Frame 3/12'.
+// Titles: a snapshot (an item's or a Photo Frame's) 'Frame 3/12'; a negative 'Frame 3/12 ∙ 2×' (frame ∙ zoom, with
+// filmcam.viewer.title); a blank frame 'Frame 3/12'. The mode and the process are in Details (and on the snapshot's
+// lore). Why so short: 'Frame 3/12 ∙ Full color ∙ Plain view' (≈ 175 GUI px) ended ≈ 7 GUI px left of the form's close
+// X on a phone (retail R3, FINDINGS cosmetics 3 / fix 8; measured on shots/r3-simple-text.jpg), and the longest title
+// with the process alone, 'Frame 12/12 ∙ Night enhancement' (≈ 167 GUI px), would be only ≈ 4 GUI px further from it
+// — too close to trust unchecked on the iPad. 'Frame 12/12 ∙ 1.5×' is ≈ 95 GUI px.
 // Tiers: the player property filmcam:pref.tier (unset | fine | simple | text); unset reads DEFAULT_TIER, which is
 // 'fine' since the retail probe R3 passed (2026-12-13). [Picture: …] cycles fine → simple → text → fine.
 
@@ -26,7 +30,7 @@ import { tr, lines } from "../text.js";
 import { fineTitle } from "../core/ui_codes.js";
 import { fineText, simpleText } from "../core/glyphs.js";
 import { simpleTier, pal16Pairs } from "../core/develop.js";
-import { captionLines, processName, zoomText } from "../core/caption.js";
+import { captionLines, zoomText } from "../core/caption.js";
 import { zoomFromCode } from "../core/zoom.js";
 import { FILM_CAP } from "../core/film_store.js";
 
@@ -45,10 +49,11 @@ export const CACHE_SIZE = 32;
 
 /** Lang keys of the viewers. */
 export const KEYS = Object.freeze({
-    title: "filmcam.viewer.title",                 // Frame %s/%s ∙ %s
-    titleBlank: "filmcam.msg.viewer.title_blank",  // Frame %s/%s
+    title: "filmcam.viewer.title",                 // Frame %s/%s ∙ %s (a negative: the zoom)
+    titleBlank: "filmcam.msg.viewer.title_blank",  // Frame %s/%s (a snapshot, a blank frame)
     blank: "filmcam.msg.viewer.blank",             // This frame is blank
     damaged: "filmcam.msg.viewer.damaged",         // This snapshot is damaged
+    frameDamaged: "filmcam.viewer.frame_damaged",  // This frame is damaged (a negative)
     allBlank: "filmcam.msg.dark.all_blank",        // All frames on this film are blank
     next: "filmcam.msg.viewer.btn.next",           // Next
     prev: "filmcam.msg.viewer.btn.prev",           // Previous
@@ -116,13 +121,14 @@ export function zoomOf(code, header) {
 }
 
 /**
- * A snapshot's title: 'Frame 3/12 ∙ Full color' (its frame index + 1 of a 12-frame roll, its process).
+ * A snapshot's title: 'Frame 3/12' (its frame index + 1 of a 12-frame roll; the process is in Details and on the
+ * lore — with it the title could reach the form's close X, see the header).
  * @param {Record<string, any> | undefined} snap the filmcam:snap object (unreadable → the item name 'Snapshot')
  */
 export function snapshotCaption(snap) {
     if (!snap || typeof snap !== "object") return tr(KEYS.snapshot);
     const i = Number.isInteger(snap.fr) && snap.fr >= 0 ? snap.fr : 0;
-    return tr(KEYS.title, String(i + 1), String(FILM_CAP), processName(snap.p) ?? { text: "—" });
+    return blankCaption(i, FILM_CAP);
 }
 
 /**
@@ -197,7 +203,10 @@ export function mainPage(m) {
     if (m.table) buttons.push({ id: "table", text: tr(KEYS.table) });
 
     if (!pic || pic.blank) return { title: m.caption, body: tr(KEYS.blank), buttons };
-    if (pic.damaged || !pic.header) return { title: m.caption, body: lines(tr(KEYS.damaged), ...cardLines(pic, m.settings)), buttons };
+    if (pic.damaged || !pic.header) {
+        const what = tr(m.kind === "negative" ? KEYS.frameDamaged : KEYS.damaged);
+        return { title: m.caption, body: lines(what, ...cardLines(pic, m.settings)), buttons };
+    }
     const glyphs = pictureText(pic, tier);
     if (tier === "fine" && glyphs) return { title: fineTitle(m.caption), body: glyphs, buttons };
     if (tier === "simple" && glyphs) return { title: m.caption, body: glyphs, buttons };

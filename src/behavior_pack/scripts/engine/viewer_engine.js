@@ -8,14 +8,19 @@
 //   openFrame(player, view)       area D: a full Photo Frame tapped ([Take the snapshot] first when view.canTake)
 //   tierOf(player) / cycleTier(player)  the camera menu's [Picture: …] (area A); the preference filmcam:pref.tier
 // The pages: engine/viewer_pages.js (pure). The darkroom (engine/darkroom_engine.js, also area C) opens the
-// negatives of the film on the table through getViewer().openNegativesOf.
+// negatives of the film on the table through getViewer().openNegativesOf and shares damageLog (frames whose store
+// record does not decode: the darkroom never plans or charges them).
 
 import * as forms from "../forms.js";
 import { implement } from "./registry.js";
 import { createViewer } from "./viewer_flow.js";
+import { createDamageLog } from "./darkroom_job.js";
 
 /** @type {ReturnType<typeof createViewer> | undefined} */
 let viewer;
+
+/** The frames whose store record does not decode, world-wide, in memory: the viewers and the darkroom share it. */
+export const damageLog = createDamageLog();
 
 /** The viewers (after install), for the darkroom's [View negatives] and the E2E. */
 export function getViewer() {
@@ -24,7 +29,7 @@ export function getViewer() {
 
 /** @param {import("./ctx.js").Ctx} ctx */
 export function install(ctx) {
-    const v = createViewer(ctx, { show: forms.show, actionForm: forms.actionForm });
+    const v = createViewer(ctx, { show: forms.show, actionForm: forms.actionForm }, { damaged: damageLog });
     viewer = v;
     implement("viewer", {
         openNegatives: (player, press) => v.openNegatives(player, press),

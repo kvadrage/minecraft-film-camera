@@ -11,17 +11,23 @@
 //                ≤ 8,000 bytes asserted) — never a whole frame in one step (10–20 ms on the host).
 //            A frame whose record is gone is skipped (blank now: the commit drops it); a record that doesn't decode
 //            or a picture that doesn't encode is skipped and logged (kept in the store and on the film — never
-//            deleted: it may be a newer version's record).
+//            deleted: it may be a newer version's record). An undecodable record also goes into the damage log
+//            (createDamageLog, shared with the viewers): D1 then never plans or charges it, counts it ('Damaged
+//            frames: N') and offers [Discard the film] once nothing else is left on the film.
 //   finish   the commit, in the tick of the last step (bounded writes only), spec §8 step 2:
+//              0 nothing left to commit because every developed frame turned out damaged: 'Damaged frames: N'
+//                (instead of 'Something changed', which would send the player round in circles);
 //              1 re-validate against same-tick reads (core/darkroom.js planCommit: the film found again by roll,
-//                the planned frames still listed and stored, every ingredient, the capacity, the rights) — any
-//                failure: 'Something changed: nothing was developed', nothing consumed, the results discarded;
+//                the planned frames still listed and stored, every ingredient, the capacity — one slot kept free
+//                for an item carried on the cursor, deps.carried — the rights) — any failure: 'Something changed:
+//                nothing was developed', nothing consumed, the results discarded;
 //              2 consume the ingredients exactly (all checked first, then taken);
 //              3 one snapshot per frame (ctx.items.newSnapshot: id ↔ process, size and lore checked) — added to the
 //                inventory, the last one of an emptied film into the film's own slot; nothing is ever spawned;
 //              4 the film: developed and blank indices leave fr (their m codes become '--'), or the emptied film
 //                is gone; 5 the developed frame records deleted (an emptied film: its roll) — snapshots exist
-//                before anything is deleted; 6 ui.cartography_table.take_result + chat 'Snapshots developed: N'.
+//                before anything is deleted; 6 ui.cartography_table.take_result + chat 'Snapshots developed: N'
+//                (+ 'Damaged frames: N' when the job skipped any).
 //   progress 'Developing… N%' on the actionbar (the queue posts it every tick it runs, clears it at the release)
 //   released anything but "done" ("error", "watchdog") tells the player 'Something changed: nothing was developed'
 //            ("left": nobody to tell; "cancel": never used).
@@ -35,6 +41,46 @@ import { FILM_DP, ITEM_EXPOSED, parseFilmData } from "../core/item_data.js";
 /** The refusal sound of §13 (dark.changed: random.click at pitch 0.6). */
 export const REFUSE_SOUND = Object.freeze({ sound: "random.click", pitch: 0.6 });
 export const KEY_DEVELOPING = "filmcam.msg.dark.developing"; // Developing… %s
+export const KEY_DAMAGED = "filmcam.dark.damaged";           // Damaged frames: %s
+/** The damage log's size: the store holds at most 192 frames (FILM_STORE_MAX), so this never forgets a live one. */
+export const DAMAGE_LOG_MAX = 256;
+
+/**
+ * The frames whose store record does not decode (a corrupt record, or a newer version's), world-wide and in memory
+ * only: the viewers and the develop job add to it, the darkroom's plans read it (never plan or charge such a frame,
+ * offer [Discard the film] when nothing else is left), a deleted roll is forgotten. A restart forgets everything: the
+ * next view or develop job finds the damage again.
+ * @param {number} [cap] the oldest entries go first beyond this
+ */
+export function createDamageLog(cap = DAMAGE_LOG_MAX) {
+    /** @type {Set<string>} */
+    const keys = new Set();
+    const key = (/** @type {string} */ roll, /** @type {number} */ i) => `${roll}|${i}`;
+    return {
+        /** @param {string} roll @param {number} i */
+        add(roll, i) {
+            const k = key(roll, i);
+            keys.delete(k);
+            keys.add(k);
+            while (keys.size > cap) keys.delete(/** @type {string} */ (keys.values().next().value));
+        },
+        /** @param {string} roll @param {number} i */
+        has: (roll, i) => keys.has(key(roll, i)),
+        /** Forget a deleted roll. @param {string} roll */
+        forget(roll) {
+            for (const k of [...keys]) if (k.startsWith(`${roll}|`)) keys.delete(k);
+        },
+        get size() {
+            return keys.size;
+        },
+    };
+}
+/** @typedef {ReturnType<typeof createDamageLog>} DamageLog */
+/**
+ * What the develop job needs beyond ctx: the shared damage log, and the cursor (an item carried on the inventory
+ * cursor comes back into the inventory: 1 keeps one slot free at the commit). The engine passes the real ones.
+ * @typedef {{ damaged?: DamageLog, carried?: (player: any) => number }} JobDeps
+ */
 
 /**
  * @typedef {import("../core/darkroom.js").Process} Process
@@ -115,8 +161,9 @@ export function developData(job, dev) {
 /**
  * One unit of the develop job (returns 0: develop slices are timed per step).
  * @param {DarkroomCtx} ctx @param {DevelopData} d
+ * @param {DamageLog} [damaged] an undecodable record is added to it
  */
-export function developStep(ctx, d) {
+export function developStep(ctx, d, damaged) {
     const f = d.frames[d.k];
     if (!f) return 0;
     if (!d.cur) {
@@ -129,6 +176,7 @@ export function developStep(ctx, d) {
         const rec = decodeStoreFrame(raw);
         if (rec.ok !== true) {
             d.results.set(f.i, { skip: "damaged", reason: rec.reason });
+            damaged?.add(d.roll, f.i);
             ctx.log(`darkroom: frame record ${d.roll}|${f.i} does not decode (${rec.reason}): left in the store, not developed`);
             d.k += 1;
             return 0;
@@ -167,11 +215,27 @@ export function developPercent(d) {
 }
 
 /**
+ * Items the player carries on the inventory cursor (0 or 1; a read that throws counts as 0 and is logged).
+ * @param {DarkroomCtx} ctx @param {JobDeps} deps @param {any} player
+ */
+function carriedBy(ctx, deps, player) {
+    if (typeof deps.carried !== "function") return 0;
+    try {
+        const n = deps.carried(player);
+        return Number.isInteger(n) && n > 0 ? n : 0;
+    } catch (e) {
+        ctx.dbg(`darkroom: the cursor of ${player.name} is unreadable (${e}): counted as empty`);
+        return 0;
+    }
+}
+
+/**
  * The commit (spec §8 step 2) — the develop job's finish(). Returns what happened, for the tests and the log.
  * @param {DarkroomCtx} ctx @param {any} player @param {DevelopData} d
- * @returns {{ ok: false, reason: string } | { ok: true, developed: number[], consumed: { slot: number, typeId: string, amount: number }[], filmGone: boolean }}
+ * @param {JobDeps} [deps] the damage log (an emptied film's roll is forgotten) and the cursor
+ * @returns {{ ok: false, reason: string } | { ok: true, developed: number[], consumed: { slot: number, typeId: string, amount: number }[], filmGone: boolean, damaged: number[] }}
  */
-export function commitDevelop(ctx, player, d) {
+export function commitDevelop(ctx, player, d, deps = {}) {
     const refuse = (/** @type {string} */ reason) => {
         ctx.msg(player, DARK_MSG.changed, [], REFUSE_SOUND);
         ctx.dbg(`darkroom: commit refused (${reason}) for ${player.name}`);
@@ -181,12 +245,22 @@ export function commitDevelop(ctx, player, d) {
         const r = d.results.get(f.i);
         return !!r && "pic" in r;
     });
+    const damaged = d.frames.filter((f) => {
+        const r = d.results.get(f.i);
+        return !!r && "skip" in r && r.skip === "damaged";
+    }).map((f) => f.i);
+    // 0. every frame that is still there turned out undecodable: say so (D1 now counts them and offers the discard)
+    if (!ready.length && damaged.length) {
+        ctx.msg(player, KEY_DAMAGED, [String(damaged.length)], REFUSE_SOUND);
+        ctx.dbg(`darkroom: nothing to commit for ${player.name}: damaged frames ${damaged.join(", ")} of ${d.roll}`);
+        return { ok: false, reason: "damaged" };
+    }
     // 1. re-validate against same-tick reads
     const slots = readInventory(ctx, player);
     const filmSlot = findFilm(slots, d.filmSlot, d.roll);
     const film = filmSlot >= 0 ? parseFilmData(slots[filmSlot]?.film) : null;
     const plan = planCommit({ roll: d.roll, filmSlot: d.filmSlot, frames: ready }, {
-        film, filmSlot, hasFrame: (i) => hasFrame(ctx.store, d.roll, i), slots, ...rightsOf(ctx, player),
+        film, filmSlot, hasFrame: (i) => hasFrame(ctx.store, d.roll, i), slots, ...rightsOf(ctx, player), carried: carriedBy(ctx, deps, player),
     });
     if (plan.ok !== true || !film) return refuse(plan.ok === true ? "film" : plan.reason);
     // 2. consume exactly: check every take first (same tick: nothing can differ), then take
@@ -246,30 +320,32 @@ export function commitDevelop(ctx, player, d) {
         } catch (err) {
             ctx.error("darkroom touchRoll", err);
         }
-    }
+    } else deps.damaged?.forget(d.roll);
+    if (damaged.length) ctx.chat(player, KEY_DAMAGED, [String(damaged.length)]);
     const skipped = d.frames.filter((f) => !delivered.includes(f.i)).map((f) => f.i);
     if (skipped.length) ctx.dbg(`darkroom: ${player.name} developed ${delivered.length} of ${d.frames.length} (not: ${skipped.join(", ")})`);
-    return { ok: true, developed: delivered, consumed, filmGone: tail.deleteRoll };
+    return { ok: true, developed: delivered, consumed, filmGone: tail.deleteRoll, damaged };
 }
 
 /**
  * The queue handlers of a develop job (ctx.queue.enqueue).
  * @param {DarkroomCtx} ctx
+ * @param {JobDeps} [deps] the damage log and the cursor (engine/darkroom_engine.js passes the real ones)
  * @returns {import("./queue_engine.js").JobHandlers}
  */
-export function developHandlers(ctx) {
+export function developHandlers(ctx, deps = {}) {
     return {
         start(job) {
             const d = /** @type {DevelopData} */ (job.data);
             d.k = 0;
             d.cur = null;
         },
-        step: (job) => developStep(ctx, /** @type {DevelopData} */ (job.data)),
+        step: (job) => developStep(ctx, /** @type {DevelopData} */ (job.data), deps.damaged),
         done: (job) => developDone(/** @type {DevelopData} */ (job.data)),
         finish(job) {
             const player = ctx.playerById(job.playerId);
             if (!player) return; // left: nothing is committed (the queue releases the job)
-            commitDevelop(ctx, player, /** @type {DevelopData} */ (job.data));
+            commitDevelop(ctx, player, /** @type {DevelopData} */ (job.data), deps);
         },
         progress: (job) => ({ translate: KEY_DEVELOPING, with: { rawtext: [{ text: `${developPercent(/** @type {DevelopData} */ (job.data))}%` }] } }),
         released(job, reason) {

@@ -8,7 +8,10 @@
 // snapshots with filmcam:snap + filmcam:pic ≤ 8,000 bytes that decode to the frames' development, lore, the last one in
 // the emptied film's slot, the store records and the roll deleted, the done sound and chat); a partial develop through
 // [Change process or frames]; the capacity limit; the Black & White shortcut; the all-blank [Discard the film];
-// Adventure and creative; the commit's re-validation; 'Camera busy'; [View negatives] and back; TPS during 12 frames.
+// Adventure and creative; the commit's re-validation; 'Camera busy'; [View negatives] and back; TPS during 12 frames;
+// a frame record that does not decode (developed around, counted, then discarded); another player's film taken from a
+// chest, viewed and developed (snap.dev = the developer, the header = the photographer); a job waiting behind another
+// player's job ('Developing… wait for the snapshots', D1 without develop buttons); the cursor read of a sim.
 import { Direction, GameMode, system } from "@minecraft/server";
 import {
     M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, scriptedStart, scriptedEnd, drive, press, submit, hasKey,
@@ -17,9 +20,11 @@ import {
 } from "./e2e_harness.js";
 import { exposedFilm, give, fillInventory } from "./e2e_fixtures.js";
 import { decodeStoreFrame, decodeSnapshot, utf8Bytes, SNAPSHOT_IDS } from "./core/codec.js";
-import { readFrame, deleteFrames, rollInfo } from "./core/film_store.js";
+import { readFrame, deleteFrames, rollInfo, frameKey } from "./core/film_store.js";
 import { develop } from "./core/develop.js";
 import { DONE_SOUND } from "./core/darkroom.js";
+import { carriedCount } from "./engine/darkroom_engine.js";
+import { damageLog } from "./engine/viewer_engine.js";
 
 const Z = ZONES.darkroom;
 const TABLE = "filmcam:darkroom_table";
@@ -30,7 +35,7 @@ const K = {
     develop: "filmcam.msg.dark.btn.develop", bw: "filmcam.msg.dark.btn.bw", change: "filmcam.msg.dark.btn.change",
     negatives: "filmcam.msg.dark.btn.negatives", discard: "filmcam.msg.dark.btn.discard", developing: "filmcam.msg.dark.developing",
     changed: "filmcam.msg.dark.changed", done: "filmcam.msg.dark.done", discarded: "filmcam.dark.discarded", busy: "filmcam.msg.shot.busy",
-    viewerTitle: "filmcam.viewer.title",
+    viewerTitle: "filmcam.viewer.title", damaged: "filmcam.dark.damaged", wait: "filmcam.dark.wait",
 };
 const buttonKeys = (f) => (f?.buttons ?? []).map((b) => b.text?.translate);
 const argsOf = (node) => (node?.with?.rawtext ?? []).map((x) => x.text ?? x.translate);
@@ -312,7 +317,7 @@ test("darkroom: Adventure players develop (spec §11); in creative developing is
     }
 }, { nocheats: true });
 
-test("darkroom: the commit re-validates — an ingredient taken away while the job waits in the queue → 'Something changed: nothing was developed', nothing consumed, the frames kept; a second job of the player → 'Camera busy'", async () => {
+test("darkroom: the commit re-validates — an ingredient taken away while the job waits in the queue → 'Something changed: nothing was developed', nothing consumed, the frames kept; [Develop] while the player's own capture runs → 'Camera busy'", async () => {
     const sim = spawnSim("fd_reval", Z.x0 + 10, Z.z0 + 26, 0);
     const pos = placeTable(Z.x0 + 10, Z.z0 + 26);
     scriptedStart();
@@ -337,14 +342,16 @@ test("darkroom: the commit re-validates — an ingredient taken away while the j
         check("'Something changed: nothing was developed' on the actionbar", actionbarWith(from, sim.name, K.changed).length >= 1, captured(from, sim.name, "actionbar").map((x) => JSON.stringify(x.value).slice(0, 80)));
         check("nothing consumed, nothing developed, both frames still on the film and in the store", counts(sim)["minecraft:red_dye"] === 1 && counts(sim)["minecraft:blue_dye"] === 1 &&
             snapshotsOf(sim).length === 0 && rollInfo(M.ctx.store, f.roll)?.frames.size === 2 && M.ctx.items.readFilm(M.ctx.items.slot(sim, 0))?.fr.length === 2, counts(sim));
-        // a second job of the same player is refused
+        // a second job of the same player is refused: their own capture (a develop job of theirs hides [Develop]
+        // instead — the queued-job test below)
         give(sim, "minecraft:yellow_dye", 1, 2);
         const until2 = system.currentTick + 40;
-        M.ctx.queue.enqueue({ playerId: sim.id, kind: "develop", data: {}, handlers: { step: () => 0, done: () => system.currentTick >= until2 } });
+        M.ctx.queue.enqueue({ playerId: sim.id, kind: "capture", data: {}, handlers: { step: () => 1, done: () => system.currentTick >= until2 } });
         await sleep(12);
         const from2 = CAPTURE.calls.length;
-        await drive(async () => { tapTable(sim, 0, pos); }, [press(K.develop)], 3);
-        check("'Camera busy, try again' while the player's own job runs", actionbarWith(from2, sim.name, K.busy).length >= 1);
+        const r2 = await drive(async () => { tapTable(sim, 0, pos); }, [press(K.develop)], 3);
+        check("D1 still offers [Develop] while the player's capture runs", buttonKeys(r2.shown.filter((x) => x.player === sim.name)[0])[0] === K.develop);
+        check("'Camera busy, try again' while the player's own capture runs", actionbarWith(from2, sim.name, K.busy).length >= 1);
     } finally {
         captureEnd();
         scriptedEnd();
@@ -408,6 +415,138 @@ test("darkroom: a 12-frame film develops in the shared slice — progress rises,
         const tps = ticks / Math.max(0.05, secs);
         check("the server kept ≥ 18 TPS during the development", tps >= 18, { ticks, secs, tps: Math.round(tps * 10) / 10 });
         info("queue stats after the development", M.ctx.queue.status().stats.develop);
+    } finally {
+        captureEnd();
+        scriptedEnd();
+        removeTable(pos);
+    }
+}, { nocheats: true });
+
+test("darkroom: a frame record that does not decode ({v:9,…}) — the job develops the other frame and says 'Damaged frames: 1' (kept on the film and in the store); D1 then counts it and offers only [Discard the film], which removes the film and its roll", async () => {
+    const sim = spawnSim("fd_dmg", Z.x0 + 22, Z.z0 + 26, 0);
+    const pos = placeTable(Z.x0 + 22, Z.z0 + 26);
+    scriptedStart();
+    captureStart();
+    try {
+        await sleep(10);
+        proveCapture(sim);
+        check("the harness observes the sim's chat", proveChat(sim));
+        const f = exposedFilm(sim, { frames: 2, slot: 0, modes: ["plain"] });
+        const future = JSON.stringify({ v: 9, h: {}, px: "W9:" });
+        M.ctx.store.kv.set(frameKey(f.roll, 1), future);
+        give(sim, "minecraft:red_dye", 1, 1);
+        give(sim, "minecraft:yellow_dye", 1, 2);
+        give(sim, "minecraft:blue_dye", 1, 3);
+        await sleep(12);
+        const chat0 = chats.length;
+        const r = await drive(async () => { tapTable(sim, 0, pos); }, [press(K.develop)], 5);
+        check("D1 planned both frames (a plan reads no record): [Develop snapshots: 2]", argsOf(r.shown.filter((x) => x.player === sim.name)[0]?.buttons?.[0]?.text)[0] === "2");
+        await jobDone(sim);
+        const snaps = snapshotsOf(sim);
+        check("one snapshot: frame 1", snaps.length === 1 && JSON.parse(snaps[0].snap).fr === 0, snaps.map((s) => JSON.parse(s.snap).fr));
+        check("the film keeps frame 2 (fr [1]) and the record is kept (a newer version's, maybe)", JSON.stringify(M.ctx.items.readFilm(M.ctx.items.slot(sim, 0))?.fr) === "[1]" &&
+            M.ctx.store.kv.get(frameKey(f.roll, 1)) === future, M.ctx.items.readFilm(M.ctx.items.slot(sim, 0)));
+        const dmg = chatWith(chat0, sim.name, K.damaged);
+        check("chat: 'Snapshots developed: 1' and 'Damaged frames: 1'", CHAT.ok && chatWith(chat0, sim.name, K.done).length === 1 && dmg.length === 1 &&
+            argsOf(findKey(dmg[0].message, K.damaged))[0] === "1", chats.slice(chat0).map((c) => c.message));
+        check("the damage log names it", damageLog.has(f.roll, 1));
+        await sleep(12);
+        const from = CAPTURE.calls.length;
+        const r2 = await drive(async () => { tapTable(sim, 0, pos); }, [press(K.discard)], 5);
+        const d1 = r2.shown.filter((x) => x.player === sim.name)[0];
+        check("D1: 'Damaged frames: 1' and only [Discard the film]", argsOf(findKey(d1?.body, K.damaged))[0] === "1" && JSON.stringify(buttonKeys(d1)) === JSON.stringify([K.discard]),
+            { body: d1?.body, buttons: buttonKeys(d1) });
+        await sleep(3);
+        check("discarded: the film item gone, the roll and its damaged record deleted, 'The film was discarded'", !counts(sim)["filmcam:exposed_film"] && !rollInfo(M.ctx.store, f.roll) &&
+            storeKeysOf(f.roll).length === 0 && actionbarWith(from, sim.name, K.discarded).length >= 1 && !damageLog.has(f.roll, 1), { inv: counts(sim), keys: storeKeysOf(f.roll) });
+    } finally {
+        captureEnd();
+        scriptedEnd();
+        removeTable(pos);
+    }
+}, { nocheats: true });
+
+test("darkroom: another player's film (spec §14) — put in a chest by its photographer and taken by a second player, who views its negatives and develops it: the snapshots name the developer (snap.dev) and the photographer (the header)", async () => {
+    const alex = spawnSim("fd_alex", Z.x0 + 26, Z.z0 + 26, 0);
+    const blake = spawnSim("fd_blake", Z.x0 + 28, Z.z0 + 26, 0);
+    const pos = placeTable(Z.x0 + 28, Z.z0 + 26);
+    const chestPos = { x: Z.x0 + 30, y: Y, z: Z.z0 + 28 };
+    scriptedStart();
+    try {
+        dim.setBlockType(chestPos, "minecraft:chest");
+        await sleep(10);
+        const f = exposedFilm(alex, { frames: 2, slot: 0, modes: ["plain"] });
+        const chest = dim.getBlock(chestPos)?.getComponent("minecraft:inventory")?.container;
+        const ac = alex.getComponent("minecraft:inventory").container, bc = blake.getComponent("minecraft:inventory").container;
+        chest.setItem(4, ac.getItem(0));
+        ac.setItem(0, undefined);
+        bc.setItem(0, chest.getItem(4));
+        chest.setItem(4, undefined);
+        blake.selectedSlotIndex = 0;
+        check("the film moved through the chest with its data", M.ctx.items.readFilm(M.ctx.items.slot(blake, 0))?.roll === f.roll && !counts(alex)["filmcam:exposed_film"]);
+        give(blake, "minecraft:red_dye", 1, 1);
+        give(blake, "minecraft:yellow_dye", 1, 2);
+        give(blake, "minecraft:lapis_lazuli", 1, 3);
+        await sleep(12);
+        const r = await drive(async () => { blake.useItemInSlot(0); }, [], 20);
+        const neg = r.shown.filter((x) => x.player === blake.name)[0];
+        check("the second player views the photographer's negatives (frame 1, 'Frame 1/12 ∙ 1×')", !!findKey(neg?.title, K.viewerTitle) &&
+            JSON.stringify(argsOf(findKey(neg?.title, K.viewerTitle))) === '["1","12","1×"]', neg?.title);
+        check("…which is a sighting: the roll's holder is now the viewer", rollInfo(M.ctx.store, f.roll)?.hold === blake.id, rollInfo(M.ctx.store, f.roll));
+        await sleep(12);
+        const r2 = await drive(async () => { tapTable(blake, 0, pos); }, [press(K.develop)], 5);
+        const d1 = r2.shown.filter((x) => x.player === blake.name)[0];
+        check("D1 names the photographer: 'Exposed Film ∙ frames: 2 ∙ <photographer>'", JSON.stringify(argsOf(findKey(d1?.body, K.film))) === JSON.stringify(["2", alex.name]), argsOf(findKey(d1?.body, K.film)));
+        await jobDone(blake);
+        const snaps = snapshotsOf(blake);
+        check("two snapshots in the developer's inventory, none in the photographer's", snaps.length === 2 && snapshotsOf(alex).length === 0, snaps.map((s) => s.slot));
+        for (const s of snaps) {
+            const d = decodeSnapshot(s.snap, s.pic);
+            check(`snapshot of frame ${d.ok ? d.snap.fr : "?"}: snap.dev = the developer, the header = the photographer`, d.ok === true &&
+                d.snap.dev?.by === blake.name && d.snap.dev?.byId === blake.id && d.snap.h.by === alex.name && d.snap.h.byId === alex.id,
+                d.ok ? { dev: d.snap.dev, by: d.snap.h.by, byId: d.snap.h.byId } : d);
+        }
+        check("the emptied film's roll is deleted", !rollInfo(M.ctx.store, f.roll) && storeKeysOf(f.roll).length === 0, storeKeysOf(f.roll));
+    } finally {
+        scriptedEnd();
+        removeTable(pos);
+        try { dim.getBlock(chestPos)?.getComponent("minecraft:inventory")?.container?.clearAll(); } catch { /* */ }
+        try { dim.setBlockType(chestPos, "minecraft:air"); } catch { /* */ }
+    }
+}, { nocheats: true });
+
+test("darkroom: a develop job waiting behind another player's job — 'Developing… wait for the snapshots' on the actionbar at once; the table meanwhile shows that line and only [View negatives] (never 'Camera busy'); then the job commits; a sim's cursor reads empty", async () => {
+    const sim = spawnSim("fd_wait", Z.x0 + 14, Z.z0 + 18, 0);
+    const pos = placeTable(Z.x0 + 14, Z.z0 + 18);
+    scriptedStart();
+    captureStart();
+    try {
+        await sleep(10);
+        proveCapture(sim);
+        check("the inventory cursor of a simulated player reads (minecraft:cursor_inventory) and is empty", carriedCount(sim) === 0);
+        exposedFilm(sim, { frames: 1, slot: 0, modes: ["plain"] });
+        give(sim, "minecraft:red_dye", 1, 1);
+        give(sim, "minecraft:yellow_dye", 1, 2);
+        give(sim, "minecraft:blue_dye", 1, 3);
+        await sleep(12);
+        const until = system.currentTick + 100;
+        const blocker = M.ctx.queue.enqueue({ playerId: "e2e-blocker", kind: "develop", data: {}, handlers: { step: () => 0, done: () => system.currentTick >= until } });
+        check("a blocker job of another player holds the queue", blocker.ok, blocker);
+        await waitFor(() => M.ctx.queue.status().active?.playerId === "e2e-blocker", 20, 1);
+        const from = CAPTURE.calls.length;
+        await drive(async () => { tapTable(sim, 0, pos); }, [press(K.develop)], 3);
+        check("our develop job waits behind it", M.ctx.queue.jobOf(sim.id)?.kind === "develop" && M.ctx.queue.status().active?.playerId === "e2e-blocker", M.ctx.queue.status());
+        check("'Developing… wait for the snapshots' on the actionbar at once", actionbarWith(from, sim.name, K.wait).length >= 1,
+            captured(from, sim.name, "actionbar").map((x) => JSON.stringify(x.value).slice(0, 80)));
+        await sleep(12);
+        const r = await drive(async () => { tapTable(sim, 0, pos); }, [], 5);
+        const d1 = r.shown.filter((x) => x.player === sim.name)[0];
+        check("the table meanwhile: the line and only [View negatives]", hasKey(d1?.body, K.wait) && JSON.stringify(buttonKeys(d1)) === JSON.stringify([K.negatives]),
+            { body: d1?.body, buttons: buttonKeys(d1) });
+        check("…no 'Camera busy' anywhere", actionbarWith(from, sim.name, K.busy).length === 0);
+        await jobDone(sim);
+        check("then the job ran: its progress line replaced the hint, one snapshot", actionbarWith(from, sim.name, K.developing).length >= 1 && snapshotsOf(sim).length === 1,
+            { progress: actionbarWith(from, sim.name, K.developing).length, snaps: snapshotsOf(sim).length });
     } finally {
         captureEnd();
         scriptedEnd();

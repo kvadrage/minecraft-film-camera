@@ -11,13 +11,20 @@
 //     [Develop snapshots: N] / [Develop in Black & White] → the quick re-validation (core pressDevelop: the page
 //        rebuilt now must offer the same job) → a "develop" job in the shared work queue (darkroom_job.js), the
 //        player's name and id and the world day go into the snapshots (snap.dev). A refused job (the player's own
-//        capture or development still running, a full queue) → 'Camera busy, try again'. Closing the form doesn't
-//        cancel the job; the progress line and the commit follow on their own.
+//        capture still running, a full queue) → 'Camera busy, try again'. A job that has to wait behind other
+//        players' jobs says so at once ('Developing… wait for the snapshots', a soft actionbar line that the job's
+//        own progress line replaces when it starts: the queue shows progress only for the active job). While the
+//        player's develop job is queued or running, D1 says the same and offers no develop button (core
+//        planDarkroom `developing`), so a second tap at the table never ends in 'Camera busy'. Closing the form
+//        doesn't cancel the job; the progress line and the commit follow on their own.
+//     Damaged frames (records the viewers or a develop job found undecodable: the shared damage log) are counted,
+//        never planned or charged; a film with nothing else left offers [Discard the film].
 //     [Change process or frames] → a ModalForm (forms.modalForm: one dropdown + one toggle per remaining frame),
 //        validated like a forged answer (core parseChangeAnswer), then D1 again with that choice (closing it: D1 with
 //        the old choice).
 //     [View negatives] → the negatives viewer (engine/viewer_flow.js) with a last button [Darkroom Table] back to D1.
-//     [Discard the film] (an all-blank film) → re-validated (core planDiscard), the film item removed, its roll deleted.
+//     [Discard the film] (nothing to develop: blank and damaged frames only) → re-validated (core planDiscard), the
+//        film item removed, its roll deleted.
 //   Rights (spec §11): Adventure players develop; a Visitor only sees [View negatives] (core planDarkroom), and every
 //   commit re-checks Visitor / Spectator (core planCommit / planDiscard).
 // One flow per player, shared with the viewers (their token): a newer form ends an older flow at its next step.
@@ -28,17 +35,27 @@ import { hasFrame, deleteRoll, touchRoll } from "../core/film_store.js";
 import { chooseFilm, findFilm, planDarkroom, pressDevelop, parseChangeAnswer, planDiscard, parseFilm, MSG as DARK_MSG } from "../core/darkroom.js";
 import { parseFilmData } from "../core/item_data.js";
 import { KEYS, d1Body, d1Buttons, changePage, chooserPage } from "./darkroom_pages.js";
-import { readInventory, rightsOf, filmOf, developData, developHandlers, REFUSE_SOUND } from "./darkroom_job.js";
+import { readInventory, rightsOf, filmOf, developData, developHandlers, createDamageLog, REFUSE_SOUND } from "./darkroom_job.js";
 
 export const KEY_BUSY = "filmcam.msg.shot.busy";         // Camera busy, try again
 export const KEY_DISCARDED = "filmcam.dark.discarded";   // The film was discarded
+export const KEY_WAIT = KEYS.wait;                       // Developing… wait for the snapshots
 /** A loop guard: D1 pages one flow may show. */
 export const MAX_PAGES = 200;
+/**
+ * How long the soft 'Developing… wait for the snapshots' line may stand while the job waits behind others (the job's
+ * own progress line replaces it at once when it starts; 400 = the queue's watchdog, longer than any wait it allows).
+ */
+export const WAIT_HOLD_TICKS = 400;
 
 /**
  * @typedef {import("./darkroom_job.js").DarkroomCtx & {
  *   session(player: any): { c: Record<string, any> }, valid(player: any): boolean,
- *   queue: { enqueue(spec: any): { ok: true, job: any } | { ok: false, reason: string } },
+ *   queue: {
+ *     enqueue(spec: any): { ok: true, job: any } | { ok: false, reason: string },
+ *     jobOf?(playerId: string): { jobId: string, kind: string } | undefined,
+ *     status?(): { waiting: number, active: { jobId: string } | null },
+ *   },
  * }} FlowCtx
  * @typedef {Object} DarkroomUi  scripts/forms.js (show, actionForm, modalForm) or a fake
  * @property {(form: any, player: any, log?: (m: string) => void) => Promise<any>} show
@@ -49,6 +66,8 @@ export const MAX_PAGES = 200;
  *   claim(player: any): number, alive(player: any, token: number): boolean } | undefined)} viewer
  * @property {(typeId: string) => string} nameOf an item id → its lang key (ItemStack.localizationKey)
  * @property {() => number} day the world's day (world.getDay) for snap.dev.day
+ * @property {import("./darkroom_job.js").DamageLog} [damaged] the damage log shared with the viewers (else a private one)
+ * @property {(player: any) => number} [carried] items on the player's inventory cursor (0 or 1)
  * @typedef {import("../core/darkroom.js").Choice} Choice
  * @typedef {import("../core/darkroom.js").PlanChoice} PlanChoice
  * @typedef {import("../core/darkroom.js").DarkroomPage} DarkroomPage
@@ -62,7 +81,17 @@ export const MAX_PAGES = 200;
  */
 export function createDarkroom(ctx, ui, deps) {
     const log = (/** @type {string} */ m) => ctx.dbg(`darkroom: ${m}`);
-    const handlers = developHandlers(ctx);
+    const damaged = deps.damaged ?? createDamageLog();
+    const handlers = developHandlers(ctx, { damaged, carried: deps.carried });
+
+    /** The player's own develop job is queued, running or parked (one job per player). @param {any} player */
+    function developing(player) {
+        try {
+            return ctx.queue.jobOf?.(player.id)?.kind === "develop";
+        } catch {
+            return false;
+        }
+    }
 
     // the flow token is the viewers' (one form flow per player); a fallback when the viewers are not installed
     /** @param {any} player */
@@ -92,7 +121,7 @@ export function createDarkroom(ctx, ui, deps) {
         const r = rightsOf(ctx, player);
         const page = planDarkroom({
             film, filmSlot: k, hasFrame: (i) => hasFrame(ctx.store, film.roll, i), slots, creative: r.creative, visitor: r.visitor,
-            choice: choice ?? undefined,
+            choice: choice ?? undefined, isDamaged: (i) => damaged.has(film.roll, i), developing: developing(player),
         });
         return { page, filmSlot: k };
     }
@@ -114,26 +143,39 @@ export function createDarkroom(ctx, ui, deps) {
         } catch { /* unknown: day 0 */ }
         const data = developData(r.job, { by: String(player.name), byId: String(player.id), day });
         const q = ctx.queue.enqueue({ playerId: player.id, kind: "develop", data, handlers });
-        if (q.ok !== true) ctx.msg(player, KEY_BUSY, [], { sound: "random.click" });
-        else log(`${player.name} develops ${data.frames.length} frame(s) of ${data.roll}`);
+        if (q.ok !== true) {
+            ctx.msg(player, KEY_BUSY, [], { sound: "random.click" });
+            return;
+        }
+        log(`${player.name} develops ${data.frames.length} frame(s) of ${data.roll}`);
+        // behind another job: no progress line until ours starts (the queue posts it for the active job only)
+        let behind = false;
+        try {
+            const st = ctx.queue.status?.();
+            behind = !!st && ((!!st.active && st.active.jobId !== q.job.jobId) || st.waiting > 1);
+        } catch { /* unknown: no hint */ }
+        if (behind) ctx.msg(player, KEY_WAIT, [], { soft: true, hold: WAIT_HOLD_TICKS });
     }
 
     /**
-     * [Discard the film] (an all-blank film), re-validated.
+     * [Discard the film] (nothing to develop: blank and damaged frames only), re-validated.
      * @param {any} player @param {number} filmSlot @param {string} roll
      */
     function discard(player, filmSlot, roll) {
         const slots = readInventory(ctx, player);
         const k = findFilm(slots, filmSlot, roll);
         const film = k >= 0 ? parseFilm(slots[k]?.film) : null;
-        const plan = planDiscard(roll, { film, filmSlot: k, hasFrame: (i) => hasFrame(ctx.store, roll, i), slots, ...rightsOf(ctx, player) });
+        const plan = planDiscard(roll, {
+            film, filmSlot: k, hasFrame: (i) => hasFrame(ctx.store, roll, i), isDamaged: (i) => damaged.has(roll, i), slots, ...rightsOf(ctx, player),
+        });
         if (plan.ok !== true || !ctx.items.clearSlot(player, plan.removeFilm, filmOf(ctx, roll))) {
             ctx.msg(player, DARK_MSG.changed, [], REFUSE_SOUND);
             return;
         }
         deleteRoll(ctx.store, roll);
+        damaged.forget(roll);
         ctx.msg(player, KEY_DISCARDED);
-        log(`${player.name} discarded the all-blank film ${roll}`);
+        log(`${player.name} discarded the film ${roll} (nothing left to develop)`);
     }
 
     /**

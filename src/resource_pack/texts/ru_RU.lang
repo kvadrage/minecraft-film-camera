@@ -302,3 +302,6 @@ filmcam.viewer.back=Назад
 filmcam.dark.choose=Какую плёнку проявить?
 filmcam.dark.free=Творческий режим: проявка бесплатна
 filmcam.dark.discarded=Плёнка выброшена
+filmcam.viewer.frame_damaged=Кадр повреждён
+filmcam.dark.damaged=Повреждённые кадры: %s
+filmcam.dark.wait=Проявка… дождитесь снимков

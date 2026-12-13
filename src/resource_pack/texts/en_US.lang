@@ -303,3 +303,6 @@ filmcam.viewer.back=Back
 filmcam.dark.choose=Which film do you want to develop?
 filmcam.dark.free=Creative mode: developing is free
 filmcam.dark.discarded=The film was discarded
+filmcam.viewer.frame_damaged=This frame is damaged
+filmcam.dark.damaged=Damaged frames: %s
+filmcam.dark.wait=Developing… wait for the snapshots
