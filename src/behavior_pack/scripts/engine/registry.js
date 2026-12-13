@@ -150,6 +150,8 @@ export const ENGINE = {
         tierOf: stub("viewer.tierOf", () => /** @type {Tier} */ ("text")),
         /** The camera menu's [Picture: …]: store the next tier (filmcam:pref.tier) and return it. @type {(player: Player) => Tier} */
         cycleTier: stub("viewer.cycleTier", () => /** @type {Tier} */ ("text")),
+        /** v0.2, A's camera menu [View frames]: the negatives of the film loaded in the held camera; false when there is nothing to show. @type {(player: Player) => boolean} */
+        openCameraFrames: stub("viewer.openCameraFrames", () => false),
     }),
     /** C — engine/darkroom_engine.js (spec §8, P5) */
     darkroom: Object.seal({
@@ -212,6 +214,7 @@ export const PLAN = deepFreeze({
         openFrame: { owner: "C", file: "engine/viewer_engine.js", callers: ["D"] },
         tierOf: { owner: "C", file: "engine/viewer_engine.js", callers: ["A"] },
         cycleTier: { owner: "C", file: "engine/viewer_engine.js", callers: ["A"] },
+        openCameraFrames: { owner: "C", file: "engine/viewer_engine.js", callers: ["A"] },
     },
     darkroom: {
         open: { owner: "C", file: "engine/darkroom_engine.js", callers: ["press"] },
