@@ -503,6 +503,7 @@ test("book: /filmcam:prune — a dry run page and hours through ENGINE.film.prun
         check("no hours: ENGINE.film.prune(null), a dry-run page: 'Rolls unseen for 4 h: 1 ∙ frames: 12', the roll, how to delete", pr.calls.length === 1 && pr.calls[0].args[0] === null &&
             hasKey(r.shown[0]?.title, "filmcam.cmd.prune.title") && argOf(b, "filmcam.cmd.prune.dry", 1) === "1" && argOf(b, "filmcam.cmd.prune.dry", 2) === "12" &&
             hasKey(b, "filmcam.cmd.prune.entry") && hasKey(b, "filmcam.cmd.prune.how"), bodyLines(b));
+        check("…'Delete them: /filmcam:prune 4' — the page's own age, never '<hours>' (a smaller number deletes more)", argOf(b, "filmcam.cmd.prune.how", 0) === "4", findKey(b, "filmcam.cmd.prune.how"));
         result = { ok: true, dryRun: false, minAge: 108000, rolls: [entry, { ...entry, roll: "efgh5678" }], frames: 24 };
         let c0 = chats.length;
         await as(op, "filmcam:prune 1.5");

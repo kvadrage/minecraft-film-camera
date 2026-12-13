@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createCommands, framesTakeAnswer, FIX_GAP, FIX_KEYS } from "../../src/behavior_pack/scripts/engine/cmd_run.js";
 import { sourceOf, resultOf, FAILED_MESSAGE } from "../../src/behavior_pack/scripts/engine/cmd_origin.js";
-import { statusLines, statusLine, inspectLines, framesLines, framesLine, pruneLines, pruneLine, kbText, CONSOLE_LIST_MAX } from "../../src/behavior_pack/scripts/engine/cmd_text.js";
+import { statusLines, statusLine, inspectLines, framesLines, framesLine, pruneLines, pruneLine, kbText, hoursText, CONSOLE_LIST_MAX } from "../../src/behavior_pack/scripts/engine/cmd_text.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { defaults, parseStored, serializeSettings, FEATURES } from "../../src/behavior_pack/scripts/core/settings.js";
 import { memoryKV, loadStore, commitStoreFrame, FILM_STORE_MAX, ORPHAN_AGE, TICKS_PER_HOUR } from "../../src/behavior_pack/scripts/core/film_store.js";
@@ -433,6 +433,7 @@ test("/filmcam:prune: dry run page and console log; hours → 'Pruned rolls: …
         const b = c.shown[0].body;
         assert.ok(hasKey(c.shown[0].title, "filmcam.cmd.prune.title") && hasKey(b, "filmcam.cmd.prune.held") && hasKey(b, "filmcam.cmd.prune.how"));
         assert.deepEqual([arg(b, "filmcam.cmd.prune.dry", 1), arg(b, "filmcam.cmd.prune.dry", 2)], ["1", "12"]);
+        assert.equal(arg(b, "filmcam.cmd.prune.how", 0), "4", "'Delete them: /filmcam:prune 4' — the page's own age (a smaller number deletes more)");
         result = { ok: true, dryRun: false, minAge: 2 * TICKS_PER_HOUR, rolls: [entry, { ...entry, roll: "efgh5678", hold: "", holdName: "" }], frames: 24 };
         h.prune(asPlayer(op), 2);
         await flush();
@@ -535,6 +536,15 @@ test("texts: every text node is pixel-font only, units ride on lang keys, no 'Er
     assert.ok(hasKey(framesLines(many, 128), "dimension.dimensionName1"), "the vanilla dimension names");
     const dry = { ok: true, dryRun: true, minAge: ORPHAN_AGE, rolls: [], frames: 0 };
     assert.ok(!hasKey(pruneLines(dry), "filmcam.cmd.prune.how"), "nothing to delete: no how-to line");
+    // the how-to line names the age the page listed, in hours as /filmcam:prune takes them (the dry run lists 4 h)
+    const roll = { roll: "r1", by: "", byId: "", frames: 1, unseenTicks: ORPHAN_AGE, unseenHours: 4, hold: "", holdName: "" };
+    for (const [minAge, hours] of [[ORPHAN_AGE, "4"], [2.5 * TICKS_PER_HOUR, "2.5"], [0.25 * TICKS_PER_HOUR, "0.25"], [1.1 * TICKS_PER_HOUR, "1.1"], [Math.round(TICKS_PER_HOUR / 3), "0.34"]]) {
+        assert.equal(arg(pruneLines({ ...dry, minAge, rolls: [roll], frames: 1 }), "filmcam.cmd.prune.how", 0), hours, `${minAge} ticks`);
+        // typed back (/filmcam:prune rounds hours to ticks like core planPrune), it never reaches a younger roll than listed
+        assert.ok(Math.round(Number(hours) * TICKS_PER_HOUR) >= minAge, `${hours} h`);
+    }
+    assert.equal(Math.round(Number(hoursText(ORPHAN_AGE)) * TICKS_PER_HOUR), ORPHAN_AGE, "whole hours: exactly the listed age");
+    assert.equal(hoursText(Number.NaN), "?", "never a made-up age");
     assert.match(pruneLine(dry), /^dry run: rolls unseen for 4 h or more: 0, frames 0$/);
     assert.deepEqual(inspectLines(null), [{ translate: "filmcam.cmd.inspect.none" }]);
     for (const line of [statusLine(d), framesLine(many, 128), pruneLine(dry)]) assert.ok(!/Error/.test(line));

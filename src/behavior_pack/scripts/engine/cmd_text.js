@@ -239,12 +239,26 @@ function pruneEntry(r) {
     return r.hold ? cat(line, SEP, tr("filmcam.cmd.prune.held", r.holdName || r.hold)) : line;
 }
 
-/** The dry run's page: how many rolls / frames are that old, each roll, how to delete them. @param {PruneOk} r */
+/**
+ * An age in ticks as the hours /filmcam:prune takes ('4', '2.5'), rounded UP to 1/100 h: typed back, the command never
+ * reaches a roll younger than the page listed (a smaller number deletes more). "?" for a broken reading.
+ * @param {number} ticks
+ */
+export function hoursText(ticks) {
+    if (typeof ticks !== "number" || !Number.isFinite(ticks) || ticks < 0) return "?";
+    return String(Math.ceil((ticks / (3600 * TICKS_PER_SECOND)) * 100 - 1e-6) / 100);
+}
+
+/**
+ * The dry run's page: how many rolls / frames are that old, each roll, how to delete exactly them — 'Delete them:
+ * /filmcam:prune 4' with the page's own age (review R7: '<hours>' invited a smaller number, which deletes more).
+ * @param {PruneOk} r
+ */
 export function pruneLines(r) {
     /** @type {any[]} */
     const out = [tr("filmcam.cmd.prune.dry", durationRaw(r.minAge), String(r.rolls.length), String(r.frames))];
     for (const e of r.rolls) out.push(cat(BULLET, pruneEntry(e)));
-    if (r.rolls.length) out.push(tr("filmcam.cmd.prune.how"));
+    if (r.rolls.length) out.push(tr("filmcam.cmd.prune.how", hoursText(r.minAge)));
     return out;
 }
 
