@@ -184,7 +184,7 @@ filmcam.guide.film.full=Инвентарь полон: плёнка ждёт в 
 filmcam.guide.film.creative=Творческий режим: плёнка не расходуется
 filmcam.guide.film.negatives=Негативы: %s с отснятой плёнкой в руке
 filmcam.guide.film.anyone=Плёнку может смотреть и проявить любой, у кого она в руках
-filmcam.guide.film.store=Непроявленная плёнка хранится в мире ∙ места для плёнок: %s
+filmcam.guide.film.store=Непроявленная плёнка хранится в мире ∙ у каждого места для плёнок: %s
 filmcam.guide.film.free=Когда место кончится, проявите плёнку, чтобы снимать дальше
 filmcam.guide.film.blank=В пустом кадре картинки больше нет (потеряна или уже проявлена): за него не платят
 ## Camera Handbook: darkroom
@@ -201,7 +201,7 @@ filmcam.guide.dark.rest=Остальные кадры останутся на п
 filmcam.guide.dark.blank=За пустые кадры не платят
 ## Camera Handbook: snapshots and frames
 filmcam.guide.snap.view=Посмотреть снимок: %s со снимком в руке
-filmcam.guide.snap.tiers=Картинка: %s ∙ меняется в любом просмотре
+filmcam.guide.snap.tiers=Картинка: %s — меняется в любом просмотре
 filmcam.guide.snap.give=Снимки можно дарить и хранить в сундуках
 filmcam.guide.snap.final=Снимок не выцветает
 filmcam.guide.snap.hang=Коснитесь пустой фоторамки со снимком в руке, чтобы повесить его

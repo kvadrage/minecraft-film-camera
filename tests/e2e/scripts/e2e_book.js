@@ -734,8 +734,9 @@ test("book: settings page — a Member sees every value and 'Only operators can 
         const page = r.shown[1];
         check("the values and the note", hasKey(page?.body, "filmcam.settings.caption_coords") && hasKey(page?.body, "filmcam.settings.capture_load") && hasKey(page?.body, "filmcam.settings.only_ops"), page);
         const sl = bodyLines(page?.body);
-        check("…and what Light means, right under the capture load value ('Light: photos take longer, the game stays smoother')",
-            hasKey(sl[sl.findIndex((l) => hasKey(l, "filmcam.settings.capture_load")) + 1], "filmcam.settings.capture_load_hint"), sl);
+        const load = sl.filter((l) => hasKey(l, "filmcam.settings.capture_load") || hasKey(l, "filmcam.settings.capture_load_hint"));
+        check("…and what Light means, in parentheses on the capture load line itself ('Capture load: Normal (Light: photos take longer, the game stays smoother)'), not a line of its own",
+            load.length === 1 && hasKey(load[0], "filmcam.settings.capture_load") && hasKey(load[0], "filmcam.settings.capture_load_hint"), sl);
         check("no setting buttons: only [Back]", JSON.stringify(page?.buttons?.map((b) => b.text.translate)) === JSON.stringify(["filmcam.book.back"]));
         check("telephoto is not listed (FEATURES.telephoto false)", !hasKey(page?.body, "filmcam.settings.telephoto"));
     } finally {

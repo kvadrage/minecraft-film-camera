@@ -20,7 +20,7 @@ const RULES = Object.freeze({
     zoomSteps: [1, 1.5, 2],
     modes: ["plain", "night", "thermal"],
     filmFrames: 12,
-    storeFrames: 192,
+    shareFrames: 96,
     framesPerPortion: 4,
     costs: [
         { process: "bw", slots: [{ ids: ["minecraft:ink_sac", "minecraft:black_dye"], count: 1 }] },
@@ -310,15 +310,21 @@ test("'As shot' lines come from the darkroom's mode → process table", () => {
     assert.ok(!other.some((l) => l.includes("filmcam.mode.night")));
 });
 
-test("film chapter: frames per roll and the store's rolls (192 / 12 = 16) come from the rules; Look follows the input kind", () => {
+test("film chapter: frames per roll and each photographer's room in rolls (FILM_SHARE_MAX 96 / 12 = 8) come from the rules; Look follows the input kind", () => {
     const text = chapterLines("film", ctx({ kind: "keyboard" })).flat().map(flat);
     assert.ok(text.includes("∙ <filmcam.guide.film.frames|12>"));
-    assert.ok(text.includes("∙ <filmcam.guide.film.store|16>"));
+    // the shutter refuses a photographer's 97th undeveloped frame (the 9th roll): the world's 192 / 12 = 16 is never the reader's room
+    assert.ok(text.includes("∙ <filmcam.guide.film.store|8>"), JSON.stringify(text));
+    assert.ok(!text.some((l) => l.includes("film.store|16")));
     assert.ok(text.includes("∙ <filmcam.guide.film.negatives|<filmcam.guide.ctl.keyboard.look>>"));
     const touch = chapterLines("film", ctx({ kind: "touch" })).flat().map(flat);
     assert.ok(touch.includes("∙ <filmcam.guide.film.negatives|<filmcam.guide.ctl.touch.look>>"));
-    const other = chapterLines("film", { rules: { ...RULES, storeFrames: 96 }, nameOf }).flat().map(flat);
-    assert.ok(other.includes("∙ <filmcam.guide.film.store|8>"));
+    const other = chapterLines("film", { rules: { ...RULES, shareFrames: 48 }, nameOf }).flat().map(flat);
+    assert.ok(other.includes("∙ <filmcam.guide.film.store|4>"));
+    // a partial roll is no room for a roll (rounded down); no share at all leaves the line out
+    assert.ok(chapterLines("film", { rules: { ...RULES, shareFrames: 100 }, nameOf }).flat().map(flat).includes("∙ <filmcam.guide.film.store|8>"));
+    const none = chapterLines("film", { rules: { ...RULES, shareFrames: 0 }, nameOf }).flat().map(flat);
+    assert.ok(!none.some((l) => l.includes("filmcam.guide.film.store")));
 });
 
 test("snapshots chapter: the picture tiers come from the rules; the vanilla item frame rules are there", () => {
@@ -455,8 +461,7 @@ test("settings page, member: every value shown, 'Only operators can change these
     const p = settingsPage({ rules: RULES, values: { ...defaults(), captionCoords: true }, isAdmin: false, features: NO_TELE });
     assert.deepEqual(p.lines.map(flat), [
         "∙ <filmcam.settings.caption_coords|<filmcam.settings.on>>",
-        "∙ <filmcam.settings.capture_load|<filmcam.settings.normal>>",
-        "<filmcam.settings.capture_load_hint>",
+        "∙ <filmcam.settings.capture_load|<filmcam.settings.normal>> (<filmcam.settings.capture_load_hint>)",
         "<filmcam.settings.only_ops>",
     ]);
     assert.deepEqual(p.buttons.map((b) => b.id), ["back"]);
@@ -481,8 +486,7 @@ test("settings page, operator: a toggle / cycle button per listed option, then R
     assert.deepEqual(p.lines.map(flat), [
         "∙ <filmcam.settings.caption_coords|<filmcam.settings.off>>",
         "∙ <filmcam.settings.telephoto|<filmcam.settings.off>>",
-        "∙ <filmcam.settings.capture_load|<filmcam.settings.light>>",
-        "<filmcam.settings.capture_load_hint>",
+        "∙ <filmcam.settings.capture_load|<filmcam.settings.light>> (<filmcam.settings.capture_load_hint>)",
     ], "the values are shown in the body too, and what Light means");
     const q = settingsPage({ rules: RULES, values, isAdmin: true, features: NO_TELE });
     assert.deepEqual(q.buttons.map((b) => b.id), ["opt.captionCoords", "opt.captureLoad", "reset", "back"]);
@@ -491,12 +495,19 @@ test("settings page, operator: a toggle / cycle button per listed option, then R
     assert.equal(flat(r.buttons[1].label), "<filmcam.settings.capture_load|<filmcam.settings.normal>>");
 });
 
-test("settings page: 'Light: photos take longer, the game stays smoother' right under the capture load value, for everyone, whatever the value", () => {
+test("settings page: what Light means sits in parentheses on the capture load line itself — never a line of its own that reads like another setting — for everyone, whatever the value", () => {
+    // re-walk 2026-12-13: 'Light: photos take longer, the game stays smoother' under the bulleted values read like a third setting
     for (const isAdmin of [false, true]) for (const features of [TELE, NO_TELE]) for (const captureLoad of ["normal", "light"]) {
-        const ls = settingsPage({ rules: RULES, values: { ...defaults(), captureLoad }, isAdmin, features }).lines.map(flat);
-        const at = ls.findIndex((l) => l.startsWith("∙ <filmcam.settings.capture_load|"));
-        assert.ok(at >= 0 && ls[at + 1] === "<filmcam.settings.capture_load_hint>", JSON.stringify({ isAdmin, features, captureLoad, ls }));
-        assert.equal(ls.filter((l) => l.includes("capture_load_hint")).length, 1);
+        const p = settingsPage({ rules: RULES, values: { ...defaults(), captureLoad }, isAdmin, features });
+        const ls = p.lines.map(flat);
+        const why = JSON.stringify({ isAdmin, features, captureLoad, ls });
+        assert.equal(ls.find((l) => l.startsWith("∙ <filmcam.settings.capture_load|")),
+            `∙ <filmcam.settings.capture_load|<filmcam.settings.${captureLoad}>> (<filmcam.settings.capture_load_hint>)`, why);
+        assert.equal(ls.filter((l) => l.includes("capture_load_hint")).length, 1, why);
+        // every body line is a bulleted value; only a member's closing note isn't
+        assert.deepEqual(ls.filter((l) => !l.startsWith("∙ ")), isAdmin ? [] : ["<filmcam.settings.only_ops>"], why);
+        // the operator's buttons keep the bare 'Capture load: Normal'
+        for (const b of p.buttons) assert.ok(!flat(b.label).includes("capture_load_hint"), `${b.id} ${why}`);
     }
     assert.equal(KEY_ARGS["filmcam.settings.capture_load_hint"], 0);
 });

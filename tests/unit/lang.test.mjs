@@ -316,16 +316,28 @@ test("the hidden-stores line names the vanilla blocks and mobs by the game's own
     }
 });
 
-test("the handbook's clearer lines (integration check 2026-12-13): the store is room for rolls, the portion line heads the costs, a blank frame has no picture", () => {
+test("the handbook's clearer lines (integration check 2026-12-13): each player's room for rolls, the portion line heads the costs, a blank frame has no picture", () => {
     const en = readLang("en_US"), ru = readLang("ru_RU");
-    assert.equal(en.get("filmcam.guide.film.store"), "Undeveloped film is kept in the world ∙ room for rolls: %s");
-    assert.equal(ru.get("filmcam.guide.film.store"), "Непроявленная плёнка хранится в мире ∙ места для плёнок: %s");
+    // the number is FILM_SHARE_MAX in rolls (core/guide_content.js): what one photographer may keep, not the world's store
+    assert.equal(en.get("filmcam.guide.film.store"), "Undeveloped film is kept in the world ∙ room for rolls per player: %s");
+    assert.equal(ru.get("filmcam.guide.film.store"), "Непроявленная плёнка хранится в мире ∙ у каждого места для плёнок: %s");
     assert.equal(en.get("filmcam.guide.dark.portion"), "Frames per portion: %s ∙ one portion costs:");
     assert.equal(ru.get("filmcam.guide.dark.portion"), "Кадров на одну порцию: %s ∙ одна порция стоит:");
     assert.equal(en.get("filmcam.guide.film.blank"), "A blank frame has no picture any more (lost or already developed): it costs nothing");
     assert.equal(ru.get("filmcam.guide.film.blank"), "В пустом кадре картинки больше нет (потеряна или уже проявлена): за него не платят");
     // the portion line is the header of the cost lines under it (core/guide_content.js puts them right after it)
     for (const code of LANGS) assert.ok(readLang(code).get("filmcam.guide.dark.portion").endsWith(":"), `${code}: the portion line ends with ':'`);
+});
+
+test("the tiers line sets its explanation off with ' — ', never another '∙' (the tier names inside %s are joined with '∙')", () => {
+    // re-walk 2026-12-13: «Картинка: Чёткая ∙ Простая ∙ Текст ∙ меняется в любом просмотре» wrapped before the last '∙',
+    // which then read as a bullet of its own
+    assert.equal(readLang("en_US").get("filmcam.guide.snap.tiers"), "Picture: %s — switch it in any viewer");
+    assert.equal(readLang("ru_RU").get("filmcam.guide.snap.tiers"), "Картинка: %s — меняется в любом просмотре");
+    for (const code of LANGS) {
+        const v = readLang(code).get("filmcam.guide.snap.tiers");
+        assert.ok(v.includes("%s — ") && !v.includes("∙"), `${code}: "${v}"`);
+    }
 });
 
 test("the settings page explains capture load: the hint starts with the page's own word for Light", () => {
