@@ -41,7 +41,8 @@ import { statusLines, statusLine, inspectLines, framesLines, framesLine, pruneLi
  * The answer to ENGINE.frames.adminTake's FrameResult (area D; core/frames.js commitFrame "take" with admin), mapped
  * outcome by outcome — never D's message keys passed through blindly:
  *   ok → 'Snapshot taken from Photo Frame %s'; "rights" (D re-checks isAdmin: e.g. an NPC button a Member clicked) →
- *   'Only operators can do this.'; "inv_full" → 'Make room in your inventory' (actionbar, as the pre-check);
+ *   'Only operators can do this.'; "inv_full" → 'Make room in your inventory' (in chat with the refusal click, as the
+ *   pre-check: every answer of the command is a chat line, review R6);
  *   "gone" / "empty" / "stale" / anything else → 'That Photo Frame holds no snapshot now'.
  * @param {{ ok?: boolean, outcome?: string } | undefined} r
  * @returns {{ kind: "taken" | "rights" | "inv_full" | "empty", key: string }}
@@ -60,6 +61,8 @@ export const VALUE_ENUM = "filmcam:value";
 export const ONOFF_ENUM = "filmcam:onoff";
 /** /filmcam:fix at most once per this many ticks per player (spec §11). */
 export const FIX_GAP = 20;
+/** The refusal click of 'Make room in your inventory' (spec §13 inv.full: random.click at pitch 0.6). */
+const INV_FULL_SOUND = Object.freeze({ sound: "random.click", pitch: 0.6 });
 /** The answers of /filmcam:fix per ENGINE.viewfinder.fix result (registry.js FixResult). */
 export const FIX_KEYS = Object.freeze({
     session: "filmcam.cmd.fix.session",
@@ -441,13 +444,13 @@ export function createCommands(ctx, deps) {
                     return;
                 }
                 if (!ctx.items.hasFreeSlot(p)) {
-                    ctx.msg(p, "filmcam.msg.inv.full", [], { sound: "random.click", pitch: 0.6 });
+                    ctx.chat(p, "filmcam.msg.inv.full", [], INV_FULL_SOUND); // in chat, like the command's other answers
                     return;
                 }
                 const r = ENGINE.frames.adminTake(p, want.key);
                 if (!ctx.valid(p)) return;
                 const out = framesTakeAnswer(r);
-                if (out.kind === "inv_full") ctx.msg(p, "filmcam.msg.inv.full", [], { sound: "random.click", pitch: 0.6 });
+                if (out.kind === "inv_full") ctx.chat(p, out.key, [], INV_FULL_SOUND);
                 else ctx.chat(p, out.key, out.kind === "taken" ? [String(k)] : []);
             });
             return ok();

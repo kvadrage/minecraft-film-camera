@@ -76,7 +76,7 @@ function fakeCtx(o = {}) {
         valid: (p) => !!p && p.gone !== true,
         session: (p) => { let s = c.sessions.get(p.id); if (!s) c.sessions.set(p.id, (s = { e: {} })); return s; },
         playerById: (id) => c.players.find((p) => p.id === id),
-        chat: (p, key, args = []) => c.chats.push({ player: p.id, key, args }),
+        chat: (p, key, args = [], opts) => c.chats.push(opts === undefined ? { player: p.id, key, args } : { player: p.id, key, args, opts }),
         msg: (p, key, args = [], opts = {}) => c.msgs.push({ player: p.id, key, args, opts }),
         settings: {
             features: FEATURES,
@@ -342,18 +342,20 @@ test("/filmcam:frames: the list page / console line; n → ENGINE.frames.adminTa
         await flush();
         assert.deepEqual(rec.calls.at(-1).args, [op, C]);
         assert.equal(c.chats.at(-1).key, "filmcam.cmd.no_access", "D re-checks isAdmin: 'Only operators can do this.'");
+        // a full inventory answers in CHAT like every other answer of the command (review R6), with the refusal click
+        const FULL = { player: "op", key: "filmcam.msg.inv.full", args: [], opts: { sound: "random.click", pitch: 0.6 } };
         take = { ok: false, outcome: "inv_full", msg: { key: "filmcam.msg.inv.full" } };
-        const m0 = c.msgs.length;
+        const m0 = c.msgs.length, c0 = c.chats.length;
         h.frames(asPlayer(op), 2);
         await flush();
-        assert.equal(c.msgs.length, m0 + 1);
-        assert.equal(c.msgs.at(-1).key, "filmcam.msg.inv.full");
+        assert.deepEqual(c.chats.slice(c0), [FULL], "adminTake's inv_full");
         c.free = false;
         const calls = rec.calls.length;
         h.frames(asPlayer(op), 1);
         await flush();
-        assert.equal(c.msgs.at(-1).key, "filmcam.msg.inv.full");
+        assert.deepEqual(c.chats.at(-1), FULL, "the pre-check");
         assert.equal(rec.calls.length, calls, "a full inventory never reaches adminTake");
+        assert.equal(c.msgs.length, m0, "never the actionbar");
         for (const bad of [0, 3, -1, 1.5]) {
             const r = h.frames(asPlayer(op), bad);
             assert.equal(r.ok, false);

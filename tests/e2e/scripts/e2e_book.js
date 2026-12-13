@@ -466,8 +466,10 @@ test("book: /filmcam:frames lists the Photo Frame records (n, dimension, x y z, 
         check("a number that isn't listed: 'There is no Photo Frame number 7'", n === TOLD && said(c0, op, "filmcam.cmd.frames.bad").some((x) => argOf(x.message, "filmcam.cmd.frames.bad", 0) === "7"));
         fillInventory(op);
         const calls = at.calls.length;
+        c0 = chats.length;
         await as(op, "filmcam:frames 1");
-        check("a full inventory: refused before anything is taken (decision 14)", at.calls.length === calls);
+        check("a full inventory: refused before anything is taken (decision 14), 'Make room in your inventory' in chat like the command's other answers (review R6)",
+            at.calls.length === calls && said(c0, op, "filmcam.msg.inv.full").length === 1, chats.slice(c0).map((x) => x.message));
         const rc = cmd("filmcam:frames 1");
         check("from the console: refused (the snapshot needs an inventory)", (rc?.successCount ?? 0) === 0 && at.calls.length === calls);
         check("the console's list works", (cmd("filmcam:frames")?.successCount ?? 0) > 0);
