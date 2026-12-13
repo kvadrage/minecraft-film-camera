@@ -1,5 +1,5 @@
 // Film Camera — main.js: events, persistence, engine glue. Logic lives in pure modules (no Minecraft imports).
-// Script API: @minecraft/server 2.1.0 (stable). 2.x runs this module before the world exists ("early
+// Script API: @minecraft/server 2.8.0 (stable), server-ui 2.0.0, min_engine_version 1.26.30. 2.x runs this module before the world exists ("early
 // execution"): subscribe to events and system.run* here, read the world only after worldLoad (init()).
 import { world, system, PlayerPermissionLevel, CommandPermissionLevel } from "@minecraft/server";
 import { registerCommands } from "./commands.js";

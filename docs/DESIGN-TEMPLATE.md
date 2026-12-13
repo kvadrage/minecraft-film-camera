@@ -6,7 +6,7 @@ reads it (often on a phone): short sections, a recommendation per question, the 
 ## Goal (2–3 sentences, in the player's words)
 
 ## Constraints
-- Script API 2.1.0 / server-ui 2.0.0, Bedrock 1.21.100+ (the owner's devices: see CLAUDE.md "Tech stack").
+- Script API 2.8.0 / server-ui 2.0.0, Bedrock 1.26.30+ (the owner's devices: see CLAUDE.md "Tech stack").
 - What must keep working (worlds, saved data, earlier versions' items).
 
 ## Questions for the owner

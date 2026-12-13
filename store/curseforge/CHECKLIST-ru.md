@@ -29,7 +29,7 @@
 |---|---|
 | File | `FilmCamera-v<версия>.mcaddon` из GitHub-релиза (или `dist/` после `npm run build`) |
 | Release Type | **Beta**, пока идёт бета-тест; потом **Release** |
-| Supported Versions | от **1.21.100** до последней проверенной (перечислить, на каких версиях BDS прошли тесты) |
+| Supported Versions | от **1.26.30** до последней проверенной (перечислить, на каких версиях BDS прошли тесты) |
 
 ## MCPEDL
 Привязать CurseForge в профиле mcpedl.com (**Connected Accounts**) — страница появится там сама после одобрения

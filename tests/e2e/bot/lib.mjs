@@ -12,7 +12,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const SERVER = {
     host: "127.0.0.1",
     port: Number(process.env.E2E_BOT_PORT ?? 19143),
-    version: process.env.BOT_PROTOCOL ?? "1.26.10", // protocol 944 = BDS 1.26.13.x
+    version: process.env.BOT_PROTOCOL ?? "1.26.60", // BDS 1.26.66.x (the default E2E build); 1.26.10 = BDS 1.26.13.x
     container: process.env.BDS_CONTAINER ?? "filmcam-bds",
 };
 

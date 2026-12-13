@@ -19,7 +19,7 @@ A Minecraft Bedrock Edition add-on. (One paragraph: what it adds and why it is f
 
 Download `FilmCamera-v<version>.mcaddon` from the [latest release](https://github.com/kvadrage/minecraft-film-camera/releases/latest) (betas are
 pre-releases: `/releases/latest` skips them). Or build it: `tools/build-mcaddon.sh` → `dist/FilmCamera-v<version>.mcaddon`.
-Requires Bedrock **1.21.100** or newer. No experiments, no cheats.
+Requires Bedrock **1.26.30** or newer. No experiments, no cheats.
 
 - **Windows, Android, ChromeOS:** open the `.mcaddon` file — Minecraft imports it.
 - **iPhone/iPad:** download the file in Safari, open it in the **Files** app (Downloads), tap **Share → Minecraft**
