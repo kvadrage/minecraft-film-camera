@@ -1,7 +1,25 @@
 # Film Camera — Claude Context
 
 ## What this project is
-A Minecraft Bedrock Edition add-on. (Describe the gameplay in 2–3 sentences; the owner's decisions go below with dates.)
+Film Camera — a Minecraft Bedrock Edition add-on with a hand-held analog photo camera. Standing still, the player
+looks through a viewfinder (zoom, live modes: normal / night vision / thermal), shoots onto a limited film roll crafted
+from paper, views the exposed film as negatives, develops it at a darkroom table for dyes (B/W, colour, night
+enhancement, IR) and gets snapshot items — pixel pictures of what was in the frame, computed by the script from
+raycasts and block map colours (Bedrock gives add-ons no screenshots). Snapshots can be viewed, given away and hung on
+walls in frames. Without film the camera works as binoculars / night-vision device / thermal viewer.
+Problem statement, stage-0 questions and the owner's decisions: `docs/DESIGN.md` (Russian).
+
+Owner decisions:
+- 2026-12-12: name **Film Camera**, namespace `filmcam`, items «Фотоаппарат» (Film Camera), «Фотоплёнка» (Film Roll),
+  «Снимок» (Snapshot), «Проявочный стол» (Darkroom Table); repo `kvadrage/minecraft-film-camera` (the GitHub repo is
+  NOT created yet — needs the owner's yes). «Камера», «Фото», «Портфолио» are vanilla (Education Edition) — never use.
+- 2026-12-12: the film remembers everything the camera saw; the process is chosen at the darkroom table (B/W — black
+  dye, colour — coloured dyes, night enhancement, IR — special developers), defaulting to the mode used when shooting.
+- 2026-12-12: binoculars, night vision and thermal view are functions of the camera itself (work without film;
+  standing only).
+- 2026-12-12: exposed undeveloped film shows its frames as negatives; developing turns them into snapshot items.
+- 2026-12-12: developed snapshots can be put into frames and hung on walls like pictures ("like maps") — technique
+  decided after stage 0 (no API draws into a map).
 
 ## Owner and conventions (from Prank Chest — keep them)
 - **Messages to the owner are in Russian** — every message, including short progress notes during long runs.
@@ -27,7 +45,8 @@ A Minecraft Bedrock Edition add-on. (Describe the gameplay in 2–3 sentences; t
 - Other agents (Codex …): `AGENTS.md` + `docs/agents/PROTOCOL.md`.
 
 ## Current version
-**v0.1.0** — scaffold (2026-12-12, `bedrock-addon-pipeline` skill). Nothing released yet.
+**v0.1.0** — scaffold (2026-12-12, `bedrock-addon-pipeline` skill); stage 0 (research + spikes) in progress. Nothing
+released yet. The pack icon is a placeholder (pixel-art film camera from `tools/make-assets.py`).
 
 ## Tech stack
 - `@minecraft/server` **2.1.0** + `@minecraft/server-ui` **2.0.0** (stable), `min_engine_version` 1.21.100.
@@ -54,12 +73,15 @@ tests/unit/                ← node:test: lang files + names, text helpers, RP a
 tests/e2e/                 ← headless BDS 1.26.13.1 (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
                              render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs)
 tests/e2e/bot/             ← real-client bots (bedrock-protocol): setup.sh, lib.mjs, items.mjs, run_bots.mjs
+tools/make-assets.py       ← generates the art (pure Python, no Pillow): pack icons now; item icons, block textures and
+                             the photo glyph sheets later
 tools/build-mcaddon.sh     ← dist/FilmCamera-v<version>.mcaddon; refuses on version mismatch, on a changed src/
                              under a released version (tag vX.Y.Z or vX.Y.Z-*), without pack icons
 tools/playtest/            ← LAN BDS for phones/tablets (NetherNet, port 19132)
 tools/client-emu/          ← the retail game in the Android emulator (shared AVD via CLIENT_EMU_LOCAL), scene.sh
 store/curseforge/          ← store page kit (description EN then RU, summary, changelog, upload checklist)
-docs/                      ← design docs, release notes vX.Y.Z-RN.md, the beta tester checklist (Russian)
+docs/                      ← DESIGN.md (problem statement, stage 0, owner decisions — Russian), release notes
+                             vX.Y.Z-RN.md, the beta tester checklist (Russian)
 QUESTIONS.md               ← the in-game checklist (only what needs a screen) + open questions
 ```
 
