@@ -1,0 +1,6 @@
+# SPIKE v0.2 thermal: override for tests/e2e/docker-compose.yml — the spike world filmcam-th (a copy of the slot's
+# E2E world, Beta APIs on) instead of filmcam-e2e, so the E2E world of slot 3 is never touched.
+services:
+  bds:
+    environment:
+      LEVEL_NAME: "filmcam-th"
