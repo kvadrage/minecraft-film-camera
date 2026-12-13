@@ -28,3 +28,4 @@ docs/agents/tasks/*/artifacts/local/
 
 # Executors' worktrees (docs/agents/PROTOCOL.md)
 .worktrees/
+spikes/**/.build/
