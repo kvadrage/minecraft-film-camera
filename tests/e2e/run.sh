@@ -8,17 +8,22 @@
 #   tests/e2e/run.sh --smoke         # load + script-only checks (for BDS builds without world-level simulated players, < 1.21.120)
 #   tests/e2e/run.sh --nocheats      # cheats OFF: the tests tagged { nocheats: true } (the players' /filmcam: commands)
 #   tests/e2e/run.sh --bots          # cheats OFF, REAL clients (bedrock-protocol bots, tests/e2e/bot/run_bots.mjs)
+#   E2E_FILTER="capture:" tests/e2e/run.sh   # only the tests whose names contain one of the comma-separated words
+#                                    # (each engine area's tests start with "<area>: "; the persistence phases still run)
 #   E2E_SLOT=2 tests/e2e/run.sh      # a parallel slot: container filmcam-bds-s2, data .data-<v>-s2 (an APFS clone,
 #                                    # nothing downloaded), build .build-s2, bot port 19172, lock filmcam-e2e-s2.
 #                                    # Slots let worktrees test at the same time (docs/agents/PROTOCOL.md).
 #
 # Requires Docker. First run downloads the itzg/minecraft-bedrock-server image and the
 # BDS build (accepts the Minecraft EULA via EULA=TRUE in docker-compose.yml).
+# Output: <build>/e2e-<version><mode>.log and <build>/forms-<lang><mode>.md, mode "" (full suite), "-nocheats", "-bots"
+# or "-smoke", plus "-filter" with E2E_FILTER — a run never overwrites another mode's evidence.
 # Exit code 0 = every check passed.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 export BDS_VERSION="${BDS_VERSION:-1.26.66.1}"
+FILTER="${E2E_FILTER:-}"
 KEEP=0
 SMOKE=0
 NOCHEATS=0
@@ -62,7 +67,11 @@ if [[ ! -d bot/node_modules && -d "$(cd "$(git rev-parse --git-common-dir)/.." &
 fi
 WORLD="$DATA/worlds/filmcam-e2e"
 mkdir -p "$E2E_BUILD"
-LOG_OUT="$(pwd)/$E2E_BUILD/e2e-$BDS_VERSION.log"
+# one log (and one set of form pages) per mode, so a --nocheats or filtered run never overwrites the full suite's
+MODE=""
+if [[ $SMOKE == 1 ]]; then MODE="-smoke"; elif [[ $BOTS == 1 ]]; then MODE="-bots"; elif [[ $NOCHEATS == 1 ]]; then MODE="-nocheats"; fi
+if [[ -n "$FILTER" ]]; then MODE="$MODE-filter"; fi
+LOG_OUT="$(pwd)/$E2E_BUILD/e2e-$BDS_VERSION$MODE.log"
 
 log_lines() { docker logs "$C" 2>&1 | wc -l | tr -d ' '; }
 since() { docker logs "$C" 2>&1 | tail -n +"$1"; }
@@ -141,10 +150,10 @@ elif [[ $BOTS == 1 ]]; then
   grep -E 'FILMCAM_E2E \{"done"' "$LOG_OUT" | tail -1 || true
 elif [[ $NOCHEATS == 1 ]]; then
   echo "== cheats off: the players' commands"
-  run_event "filmcam_test:run #nocheats" 'FILMCAM_E2E \{"done"' 600
+  run_event "filmcam_test:run #nocheats${FILTER:+ $FILTER}" 'FILMCAM_E2E \{"done"' 600
 else
 echo "== running suite"
-run_event filmcam_test:run 'FILMCAM_E2E \{"done"' 1500
+run_event "filmcam_test:run${FILTER:+ $FILTER}" 'FILMCAM_E2E \{"done"' 1500
 echo "== persistence: phase A"
 run_event filmcam_test:persist_a '"phase":"A"' 300
 echo "== restarting server"
@@ -160,7 +169,7 @@ fi
 
 # ── the form pages the scripted players and the bots saw, as readable text (RU + EN) ──
 RENDER_OK=1
-node render_forms.mjs "$LOG_OUT" "$DATA/resource_packs/vanilla/texts" "$E2E_BUILD" || RENDER_OK=0
+node render_forms.mjs "$LOG_OUT" "$DATA/resource_packs/vanilla/texts" "$E2E_BUILD" "$MODE" || RENDER_OK=0
 
 # ── report ──
 python3 - "$LOG_OUT" "$BDS_VERSION" "$LOAD_ERRORS" "$RENDER_OK" <<'EOF'

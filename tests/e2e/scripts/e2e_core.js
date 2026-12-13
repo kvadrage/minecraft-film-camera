@@ -1,0 +1,459 @@
+// E2E tests of the foundation (startup, content, the ENGINE registry, the world store, the press router, the work
+// queue, item helpers, fixtures, input seams, the harness itself). Owned by the foundation; zone ZONES.core.
+import { ItemTypes, BlockTypes, ItemStack, BlockPermutation, BlockStates, Direction, system } from "@minecraft/server";
+import { REGISTERED_BLOCK_COMPONENTS } from "./engine/blocks.js";
+import { PLAN } from "./engine/registry.js";
+import { decodeSnapshot } from "./core/codec.js";
+import { rollInfo, readFrame, storedFrames } from "./core/film_store.js";
+import { frameCount } from "./core/frames.js";
+import { fineText, simpleText, parsePicture } from "./core/glyphs.js";
+import { fineTitle } from "./core/ui_codes.js";
+import { simpleTier, pal16Pairs } from "./core/develop.js";
+import { show, actionForm, modalForm } from "./forms.js";
+import {
+    M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, spy, input, readOnlyProbe,
+    captureStart, captureEnd, proveCapture, captured, actionbarWith, CAPTURE,
+    scriptedStart, scriptedEnd, drive, submit, close, forms as recordedForms, worldStoreKeys,
+} from "./e2e_harness.js";
+import { digestPictures, PLACEHOLDER } from "./e2e_picture.js";
+import { camera, loadedCamera, filmRolls, exposedFilm, snapshot, give, fillInventory, cleanupFixtures } from "./e2e_fixtures.js";
+
+const Z = ZONES.core;
+
+test("core: startup — the add-on initialised, every planned ENGINE function is present", async () => {
+    check("add-on initialised", M.isReady());
+    info("dimension id", dim.id);
+    const plan = M.planStatus();
+    check("every planned cross-area function exists in ENGINE", plan.length === 24 &&
+        plan.every((p) => typeof M.ENGINE[p.path.split(".")[0]][p.path.split(".")[1]] === "function"), plan.length);
+    info("implemented so far", plan.filter((p) => p.implemented).map((p) => p.path));
+    check("no init hook failed", M.ctx.health.initFailed.length === 0, M.ctx.health.initFailed);
+    check("ctx.health counts every error (errorCount keeps counting past the 50 recorded)", typeof M.ctx.health.errorCount === "number" &&
+        M.ctx.health.errors.every((e) => typeof e.seq === "number"), { errorCount: M.ctx.health.errorCount });
+    check("the run started from an empty world store (the harness deleted earlier runs' rolls, frames and frame records)",
+        storedFrames(M.ctx.store) === 0 && M.ctx.store.rolls.size === 0 && frameCount(M.ctx.frames) === 0 && worldStoreKeys().length === 0,
+        { frames: storedFrames(M.ctx.store), rolls: M.ctx.store.rolls.size, photoFrames: frameCount(M.ctx.frames), keys: worldStoreKeys().slice(0, 5) });
+    info("event handlers and periodic tasks", M.ctx.listeners());
+}, { nocheats: true });
+
+// ── content (P2, spec §1): item and block types, the frame's 20 permutations, script placement ─────────────────
+/** id → [display_name key (= localizationKey, F15), max stack] */
+const CONTENT_ITEMS = {
+    "filmcam:camera": ["FilmCamera", 1], "filmcam:film": ["FilmRoll", 16], "filmcam:exposed_film": ["ExposedFilm", 1],
+    "filmcam:snapshot_bw": ["Snapshot", 1], "filmcam:snapshot_color": ["Snapshot", 1], "filmcam:snapshot_night": ["Snapshot", 1],
+    "filmcam:snapshot_ir": ["Snapshot", 1], "filmcam:night_developer": ["NightDeveloper", 16],
+    "filmcam:ir_developer": ["InfraredDeveloper", 16], "filmcam:darkroom_table": ["DarkroomTable", 64],
+    "filmcam:photo_frame": ["PhotoFrame", 16], "filmcam:handbook": ["CameraHandbook", 1],
+};
+const TABLE_ID = "filmcam:darkroom_table", FRAME_ID = "filmcam:photo_frame";
+const FRAME_FACES = ["north", "west", "south", "east"];
+/** The block a frame hangs on = its position minus the normal of its block_face (spec §10). */
+const SUPPORT_OFFSET = { north: { x: 0, z: 1 }, south: { x: 0, z: -1 }, west: { x: 1, z: 0 }, east: { x: -1, z: 0 } };
+const CONTENT_AREA = { x: 40, z: 26 }; // inside ZONES.core, away from the simulated players' spots
+const near = (a, b) => typeof a === "number" && Math.abs(a - b) < 0.01;
+const statesOf = (b) => { try { return b ? { type: b.typeId, states: b.permutation.getAllStates() } : undefined; } catch (e) { return String(e); } };
+/** The face a ray from in front of a frame (coming toward its wall) hits first. */
+const FRONT_FACE = { north: "North", south: "South", west: "West", east: "East" };
+/**
+ * Does the frame's selection box turn with the permutation's minecraft:transformation? (assumed by tools/gen-content.mjs:
+ * one selection_box = the plate at the south edge for rotation 0; Bedrock Wiki: the transformation applies to the
+ * geometry, collision box and selection box; unverified for west/south/east until this check and the retail walk.)
+ * A ray from 1.25 blocks in front of the frame's centre straight toward its wall must hit the frame at the plate's front,
+ * 1/16 from the wall. The north frame (rotation 0) is the control.
+ * @returns {{ ok: boolean, detail: any }}
+ */
+function plateHit(pos, face) {
+    const off = SUPPORT_OFFSET[face];
+    const o = { x: pos.x + 0.5 - 1.25 * off.x, y: pos.y + 0.5, z: pos.z + 0.5 - 1.25 * off.z };
+    let h;
+    try {
+        h = dim.getBlockFromRay(o, { x: off.x, y: 0, z: off.z }, { maxDistance: 3, includePassableBlocks: true, includeLiquidBlocks: false });
+    } catch (e) {
+        return { ok: false, detail: { face, error: String(e) } };
+    }
+    if (!h) return { ok: false, detail: { face, hit: null, origin: dim.getBlock(o)?.typeId } };
+    const loc = h.block.location;
+    const rel = (v, c) => (v >= -0.001 && v <= 1.001 ? v : v - c);
+    const fl = { x: rel(h.faceLocation.x, loc.x), y: rel(h.faceLocation.y, loc.y), z: rel(h.faceLocation.z, loc.z) };
+    const axis = off.x !== 0 ? "x" : "z", want = (off.x || off.z) > 0 ? 15 / 16 : 1 / 16;
+    const ok = h.block.typeId === FRAME_ID && loc.x === pos.x && loc.y === pos.y && loc.z === pos.z && h.face === FRONT_FACE[face] && near(fl[axis], want);
+    return { ok, detail: { face, type: h.block.typeId, at: loc, hitFace: h.face, faceLocation: fl, want: { [axis]: want, face: FRONT_FACE[face] } } };
+}
+
+test("core: content: every item id has an ItemType and a stack with its max amount and name key", async () => {
+    for (const [id, [key, max]] of Object.entries(CONTENT_ITEMS)) {
+        const t = ItemTypes.get(id);
+        check(`${id}: ItemTypes.get finds it`, t?.id === id, t?.id);
+        let s, err;
+        try { s = new ItemStack(id); } catch (e) { err = String(e); }
+        check(`${id}: new ItemStack works, maxAmount ${max}`, s?.maxAmount === max, s ? s.maxAmount : err);
+        check(`${id}: stackable only when max > 1`, s !== undefined && s.isStackable === (max > 1), s?.isStackable);
+        check(`${id}: localizationKey is the lang key ${key}`, s?.localizationKey === key, s?.localizationKey);
+    }
+}, { nocheats: true });
+
+test("core: content: both block types exist and the 20 photo-frame permutations resolve with their states", async () => {
+    check("the photo-frame component was registered at startup (else the block would not load, F16)", REGISTERED_BLOCK_COMPONENTS.includes(FRAME_ID), REGISTERED_BLOCK_COMPONENTS);
+    for (const id of [TABLE_ID, FRAME_ID]) check(`${id}: BlockTypes.get finds it`, BlockTypes.get(id)?.id === id, BlockTypes.get(id)?.id);
+    let table;
+    try { table = BlockPermutation.resolve(TABLE_ID); } catch (e) { info("table resolve failed", String(e)); }
+    check("the table resolves with no states", table !== undefined && Object.keys(table.getAllStates()).length === 0, table?.getAllStates());
+    const pic = BlockStates.get("filmcam:pic");
+    check("the state filmcam:pic has exactly the values 0..4", JSON.stringify(pic?.validValues) === "[0,1,2,3,4]", pic?.validValues);
+    const bad = [];
+    let ok = 0;
+    for (const face of FRAME_FACES) {
+        for (let p = 0; p <= 4; p++) {
+            try {
+                const perm = BlockPermutation.resolve(FRAME_ID, { "minecraft:block_face": face, "filmcam:pic": p });
+                if (perm.getState("minecraft:block_face") === face && perm.getState("filmcam:pic") === p) ok++;
+                else bad.push({ face, p, states: perm.getAllStates() });
+            } catch (e) {
+                bad.push({ face, p, error: String(e) });
+            }
+        }
+    }
+    check("all 20 face × pic permutations resolve and hold their states", ok === 20 && bad.length === 0, bad);
+}, { nocheats: true });
+
+test("core: content: the table and a frame on each wall face, placed by script, read back (a ray finds each frame's plate at its wall) and are removed", async () => {
+    const at = (dx, dz) => ({ x: CONTENT_AREA.x + dx, y: Y, z: CONTENT_AREA.z + dz });
+    const placed = [];
+    try {
+        const tPos = at(0, 0);
+        dim.setBlockType(tPos, TABLE_ID);
+        placed.push(tPos);
+        const tb = dim.getBlock(tPos);
+        check("the table reads back after setBlockType", tb?.typeId === TABLE_ID, tb?.typeId);
+        const mc = tb?.getComponent("minecraft:map_color")?.color;
+        check("the table's map colour is #7A2A2A", !!mc && near(mc.red, 0x7a / 255) && near(mc.green, 0x2a / 255) && near(mc.blue, 0x2a / 255), mc);
+        let i = 0;
+        for (const face of FRAME_FACES) {
+            const pos = at(4 + 4 * i, 0), off = SUPPORT_OFFSET[face];
+            const sup = { x: pos.x + off.x, y: pos.y, z: pos.z + off.z };
+            dim.setBlockType(sup, "minecraft:stone"); // the wall it hangs on
+            placed.push(sup);
+            const pic = i + 1; // bw, color, night, ir
+            dim.getBlock(pos)?.setPermutation(BlockPermutation.resolve(FRAME_ID, { "minecraft:block_face": face, "filmcam:pic": pic }));
+            placed.push(pos);
+            const b = dim.getBlock(pos);
+            check(`frame on the ${face} face reads back with block_face ${face} and pic ${pic}`, b?.typeId === FRAME_ID &&
+                b.permutation.getState("minecraft:block_face") === face && b.permutation.getState("filmcam:pic") === pic, statesOf(b));
+            check(`frame on the ${face} face carries the filmcam:photo_frame component`, !!b?.getComponent(FRAME_ID), b?.typeId);
+            const ray = plateHit(pos, face);
+            check(face === "north" ? "control: a ray toward the wall hits the north frame's plate (rays see the selection box)"
+                : `the ${face} frame's selection box turned with its transformation: a ray hits its plate at the wall`, ray.ok, ray.detail);
+            i++;
+        }
+        const f0 = dim.getBlock(at(4, 0));
+        f0?.setPermutation(f0.permutation.withState("filmcam:pic", 0));
+        const f1 = dim.getBlock(at(4, 0));
+        check("setting pic 0 keeps block_face", f1?.permutation.getState("filmcam:pic") === 0 && f1.permutation.getState("minecraft:block_face") === FRAME_FACES[0], statesOf(f1));
+    } finally {
+        for (const p of [...placed].reverse()) {
+            try { dim.setBlockType(p, "minecraft:air"); } catch (e) { info("cleanup failed", `${JSON.stringify(p)}: ${e}`); }
+        }
+    }
+    await sleep(2); // onBreak runs deferred (F29); the frame engine's stub does nothing
+    const left = placed.filter((p) => dim.getBlock(p)?.typeId !== "minecraft:air");
+    check("everything placed was removed", placed.length === 9 && left.length === 0, { placed: placed.length, left: left.map((p) => statesOf(dim.getBlock(p))) });
+}, { nocheats: true });
+
+// ── the foundation ─────────────────────────────────────────────────────────────
+test("core: the ENGINE registry — stubs of areas not installed yet answer with their safe values", async () => {
+    const stubs = M.planStatus().filter((p) => !p.implemented).map((p) => p.path);
+    const probe = { "viewfinder.isRaised": false, "viewer.tierOf": "text", "frames.take": false };
+    for (const [path, want] of Object.entries(probe)) {
+        if (!stubs.includes(path)) continue; // implemented by its area: its own tests cover it
+        const [a, n] = path.split(".");
+        check(`${path} (a stub) returns ${JSON.stringify(want)}`, M.ENGINE[a][n](undefined, undefined, undefined) === want);
+    }
+    check("the plan lists every area module", ["viewfinder", "capture", "film", "viewer", "darkroom", "frames", "book", "settings"].every((a) => a in PLAN));
+}, { nocheats: true });
+
+test("core: the world store — the KV adapter writes, reads, lists and deletes a world property; the film store and the frame index are loaded", async () => {
+    const kv = M.ctx.kv;
+    const key = "filmcam_test:kv";
+    kv.set(key, "x".repeat(100));
+    check("set → get", kv.get(key) === "x".repeat(100));
+    check("ids lists it", kv.ids().includes(key));
+    const total = kv.totalBytes();
+    check("totalBytes counts the world's properties", typeof total === "number" && total >= 100, total);
+    kv.set(key, undefined);
+    check("set(k, undefined) deletes", kv.get(key) === undefined && !kv.ids().includes(key));
+    check("the film store and the frame index exist after world load", !!M.ctx.store && !!M.ctx.frames);
+    let threw = false;
+    try { kv.set(key, /** @type {any} */ (5)); } catch { threw = true; }
+    check("a non-string value is refused", threw && kv.get(key) === undefined);
+}, { nocheats: true });
+
+test("core: presses — the handbook in the air reaches ENGINE.book.open; the camera on the Darkroom Table → darkroom.open; a dye on the table → darkroom.open; the camera on stone → raise; the debounce holds", async () => {
+    const book = spy("book", "open"), dark = spy("darkroom", "open"), raise = spy("viewfinder", "raise"), rewind = spy("film", "rewindRetry");
+    const tablePos = { x: Z.x0 + 8, y: Y, z: Z.z0 + 6 }, stonePos = { x: Z.x0 + 10, y: Y, z: Z.z0 + 6 };
+    try {
+        const sim = spawnSim("filmcam_press", Z.x0 + 8, Z.z0 + 4, 0);
+        dim.setBlockType(tablePos, TABLE_ID);
+        dim.setBlockType(stonePos, "minecraft:stone");
+        await sleep(10);
+        give(sim, "filmcam:handbook", 1, 2);
+        sim.selectedSlotIndex = 2;
+        await sleep(2);
+        sim.useItemInSlot(2);
+        await sleep(3);
+        sim.useItemInSlot(2); // 3 ticks later: the same hold, not a press
+        await sleep(3);
+        check("one handbook use → one book.open (deferred, with the press)", book.calls.length === 1 && book.calls[0].args[1]?.action === "book" &&
+            book.calls[0].args[1]?.source === "use" && book.calls[0].args[1]?.kind === "handbook", book.calls.map((c) => c.args[1]));
+        await sleep(12);
+        sim.useItemInSlot(2);
+        await sleep(3);
+        check("after 10 quiet ticks the next use counts again", book.calls.length === 2, book.calls.length);
+
+        camera(sim, { slot: 0 });
+        await sleep(12);
+        sim.useItemInSlotOnBlock(0, tablePos, Direction.North, { x: 0.5, y: 0.5, z: 0 });
+        await sleep(3);
+        const d0 = dark.calls[0]?.args[1];
+        check("the camera on our table → darkroom.open with the block (the tap was cancelled)", dark.calls.length === 1 && d0?.kind === "camera" &&
+            d0?.block?.typeId === TABLE_ID && d0?.block?.location?.x === tablePos.x, d0 && { ...d0, block: { ...d0.block, ref: undefined } });
+        check("a counted camera press retried the rewind first (spec §7)", rewind.calls.length >= 1, rewind.calls.length);
+        await sleep(12);
+        sim.useItemInSlotOnBlock(0, stonePos, Direction.North, { x: 0.5, y: 0.5, z: 0 });
+        await sleep(3);
+        check("the camera on a plain block → raise (cancelled, then as in the air)", raise.calls.length === 1 && raise.calls[0].args[1]?.source === "block", raise.calls.map((c) => c.args[1]?.action));
+
+        give(sim, "minecraft:red_dye", 1, 3);
+        sim.selectedSlotIndex = 3;
+        await sleep(12);
+        sim.useItemInSlotOnBlock(3, tablePos, Direction.North, { x: 0.5, y: 0.5, z: 0 });
+        await sleep(3);
+        const d1 = dark.calls[1]?.args[1];
+        check("a dye on our table → darkroom.open too (any item; kind null)", dark.calls.length === 2 && d1?.kind === null && d1?.itemType === "minecraft:red_dye", d1 && { ...d1, block: undefined });
+        info("empty-hand taps", "simulated players fire no block event empty-handed (S8): only a real client can show the empty-hand path");
+    } finally {
+        book.restore(); dark.restore(); raise.restore(); rewind.restore();
+        for (const p of [tablePos, stonePos]) try { dim.setBlockType(p, "minecraft:air"); } catch { /* */ }
+    }
+}, { nocheats: true });
+
+test("core: selection hints — selecting a filmcam item shows its hint once per minute (the harness sees the actionbar)", async () => {
+    captureStart();
+    try {
+        const sim = spawnSim("filmcam_hint", Z.x0 + 14, Z.z0 + 4, 0);
+        await sleep(10);
+        check("the harness observes a simulated player's actionbar, titles and sounds", proveCapture(sim), CAPTURE.calls.slice(-3));
+        snapshot(sim, { slot: 4, select: false });
+        const from = CAPTURE.calls.length;
+        sim.selectedSlotIndex = 4;
+        await sleep(5);
+        const seen = actionbarWith(from, sim.name, "filmcam.msg.item.snapshot");
+        if (seen.length) check("selecting a snapshot shows 'Snapshot: the picture …'", seen.length === 1, seen);
+        else info("a script's selectedSlotIndex fired no playerHotbarSelectedSlotChange", "the hint is checked by a real client (bots / retail walk)");
+        const n = CAPTURE.calls.length;
+        M.ctx.msg(sim, "filmcam.msg.inv.full", [], { sound: "random.click", pitch: 0.6 });
+        await sleep(2);
+        check("ctx.msg: the arbiter sends the line and its sound", actionbarWith(n, sim.name, "filmcam.msg.inv.full").length === 1 &&
+            captured(n, sim.name, "sound").some((c) => c.value === "random.click"), CAPTURE.calls.slice(n));
+    } finally {
+        captureEnd();
+    }
+}, { nocheats: true });
+
+test("core: the work queue runs a job in the shared slice and releases it exactly once", async () => {
+    const log = [];
+    let units = 0;
+    const r = M.ctx.queue.enqueue({
+        playerId: "e2e-queue", kind: "develop", data: {}, handlers: {
+            start: () => log.push("start"),
+            step: () => { units += 1; return 16; },
+            done: () => units >= 200,
+            finish: () => { log.push("finish"); },
+            released: (_j, reason) => log.push(`released:${reason}`),
+        },
+    });
+    check("enqueue accepted", r.ok, r);
+    check("a second job of the same player is refused", M.ctx.queue.enqueue({ playerId: "e2e-queue", kind: "capture", handlers: { step: () => 1, done: () => true } }).ok === false);
+    await waitFor(() => log.includes("released:done"), 200, 1);
+    check("start → finish → released once", JSON.stringify(log) === JSON.stringify(["start", "finish", "released:done"]), log);
+    const st = M.ctx.queue.status();
+    check("the queue is empty again and counted the job", st.size === 0 && st.stats.develop.jobs >= 1 && st.stats.develop.rays >= 3200, st);
+}, { nocheats: true });
+
+test("core: item helpers — camera data and lore, findCamera, give refuses on a full inventory and drops nothing, takeOne", async () => {
+    const sim = spawnSim("filmcam_items", Z.x0 + 20, Z.z0 + 4, 0);
+    await sleep(10);
+    const { slot } = camera(sim, { slot: 0, id: "abcd1234" });
+    const found = M.ctx.items.findCamera(sim, "abcd1234");
+    check("findCamera finds the camera by its id", found?.index === slot, found?.index);
+    const live = M.ctx.items.slot(sim, slot);
+    const w = M.ctx.items.updateCam(live, (c) => ({ ...c, mode: "night" }));
+    const back = M.ctx.items.readCam(M.ctx.items.slot(sim, slot));
+    check("updateCam: read-modify-write keeps the id, changes the mode", w?.mode === "night" && back?.mode === "night" && back?.id === "abcd1234", back);
+    const lore = M.ctx.items.slot(sim, slot)?.getRawLore();
+    check("…and rewrites the lore ('No film ∙ Night view')", JSON.stringify(lore).includes("filmcam.msg.menu.nofilm") && JSON.stringify(lore).includes("filmcam.mode.night"), lore);
+    filmRolls(sim, 3, 1);
+    check("takeOne: 3 rolls → 2", M.ctx.items.takeOne(sim, 1, "filmcam:film") && M.ctx.items.slot(sim, 1)?.amount === 2);
+    check("takeOne refuses a slot that holds something else", !M.ctx.items.takeOne(sim, 0, "filmcam:film"));
+    fillInventory(sim);
+    const before = dim.getEntities({ type: "minecraft:item", location: sim.location, maxDistance: 8 }).length;
+    const ok = M.ctx.items.give(sim, new ItemStack("filmcam:handbook", 1));
+    await sleep(5);
+    const after = dim.getEntities({ type: "minecraft:item", location: sim.location, maxDistance: 8 }).length;
+    check("give on a full inventory → false, and nothing is dropped (decision 14)", ok === false && after === before, { ok, before, after });
+}, { nocheats: true });
+
+test("core: fixtures — an exposed film with frames in the store, a snapshot that decodes, a loaded camera; cleanup deletes the rolls", async () => {
+    const sim = spawnSim("filmcam_fix", Z.x0 + 26, Z.z0 + 4, 0);
+    await sleep(10);
+    const f = exposedFilm(sim, { frames: 3, slot: 0 });
+    const film = M.ctx.items.readFilm(M.ctx.items.slot(sim, 0));
+    check("the exposed film names its roll and lists its frames", film?.roll === f.roll && JSON.stringify(film?.fr) === "[0,1,2]" && film.m.length === 6, film);
+    check("the store holds the three frames under the roll", rollInfo(M.ctx.store, f.roll)?.frames.size === 3 && typeof readFrame(M.ctx.store, f.roll, 2) === "string");
+    const s = snapshot(sim, { process: "night", slot: 1, select: false });
+    const pair = M.ctx.items.readSnapshot(M.ctx.items.slot(sim, 1));
+    const d = decodeSnapshot(pair.snap, pair.pic);
+    check("the snapshot item carries a picture that decodes to the fixture's development", d.ok === true && d.indices.length === 4800 &&
+        d.indices.every((v, i) => v === s.indices[i]), d.ok === true ? "ok" : d);
+    check("the snapshot's lore is set", JSON.stringify(M.ctx.items.slot(sim, 1)?.getRawLore()).includes("filmcam.process.night"));
+    const lc = loadedCamera(sim, { shot: 2, slot: 2, select: false });
+    check("a loaded camera: film.n 2 in the item, 2 frames in the store", M.ctx.items.readCam(M.ctx.items.slot(sim, 2))?.film?.n === 2 && rollInfo(M.ctx.store, lc.roll)?.frames.size === 2);
+    cleanupFixtures();
+    check("cleanupFixtures deleted both rolls", !rollInfo(M.ctx.store, f.roll) && !rollInfo(M.ctx.store, lc.roll));
+}, { nocheats: true });
+
+test("core: input seams — inject.button reaches input.button handlers; the stick, input mode and sneaking overrides", async () => {
+    const sim = spawnSim("filmcam_input", Z.x0 + 30, Z.z0 + 4, 0);
+    await sleep(10);
+    const seen = [];
+    const off = M.ctx.on("input.button", (p, button, tick) => seen.push([p.name, button, typeof tick]), "e2e");
+    try {
+        input.sneak(sim);
+        input.jump(sim);
+        check("Sneak and Jump arrive as input.button (player, button, tick)", JSON.stringify(seen) === JSON.stringify([[sim.name, "sneak", "number"], [sim.name, "jump", "number"]]), seen);
+        input.stick(sim, { x: 0, y: 0.8 });
+        input.mode(sim, "Gamepad");
+        input.sneaking(sim, true);
+        const v = M.ctx.input.movement(sim);
+        check("the stick override is what ctx.input.movement reads", v.x === 0 && v.y === 0.8, v);
+        check("…the input mode and sneaking overrides", M.ctx.input.mode(sim) === "Gamepad" && M.ctx.input.sneaking(sim) === true);
+        M.inject.clear(sim.id);
+        info("a simulated player's own readings", { movement: M.ctx.input.movement(sim), mode: M.ctx.input.mode(sim), sneaking: M.ctx.input.sneaking(sim) });
+    } finally {
+        off();
+    }
+}, { nocheats: true });
+
+test("core: the harness's restricted-mode probe fires inside a before-event and stays quiet outside", async () => {
+    const sim = spawnSim("filmcam_probe", Z.x0 + 4, Z.z0 + 12, 0);
+    const pos = { x: Z.x0 + 4, y: Y, z: Z.z0 + 14 };
+    dim.setBlockType(pos, "minecraft:stone");
+    await sleep(10);
+    let inside, raw = "no event";
+    const off = M.ctx.on("before.playerInteractWithBlock", (ev) => {
+        if (ev.player.name !== sim.name) return;
+        inside = readOnlyProbe(ev.player);
+        try { ev.player.inputPermissions.isPermissionCategoryEnabled(2); raw = "no throw"; } catch (e) { raw = String(e); }
+    }, "e2e");
+    try {
+        give(sim, "minecraft:stick", 1, 0);
+        sim.selectedSlotIndex = 0;
+        sim.useItemInSlotOnBlock(0, pos, Direction.North, { x: 0.5, y: 0.5, z: 0 });
+        await sleep(3);
+        check("inside a before-event the probe reports restricted mode", typeof inside === "string" && inside.length > 0, { inside, raw });
+        check("outside it stays quiet", readOnlyProbe(sim) === null);
+    } finally {
+        off();
+        try { dim.setBlockType(pos, "minecraft:air"); } catch { /* */ }
+    }
+}, { nocheats: true });
+
+
+test("core: forms.modalForm — a dropdown and one toggle per frame (C's [Change process or frames]), recorded and answered by the scripted player", async () => {
+    const sim = spawnSim("filmcam_modal", Z.x0 + 8, Z.z0 + 20, 0);
+    await sleep(10);
+    scriptedStart();
+    try {
+        let resp;
+        const items = ["as_shot", "bw", "color", "night", "ir"].map((p) => ({ translate: `filmcam.process.${p}` }));
+        const frame = (n, mode, zoom) => ({ translate: "filmcam.msg.dark.frame", with: { rawtext: [{ text: String(n) }, { translate: `filmcam.mode.${mode}` }, { text: zoom }] } });
+        const r = await drive(async () => {
+            resp = await show(modalForm({ translate: "filmcam.msg.dark.btn.change" }, [
+                { type: "dropdown", label: { translate: "filmcam.msg.dark.choice" }, items, default: 0 },
+                { type: "toggle", label: frame(1, "plain", "1×"), default: true },
+                { type: "toggle", label: frame(2, "night", "2×"), default: true },
+            ]), sim);
+        }, [submit([2, true, false])]);
+        const rec = r.shown[0];
+        check("one modal form was shown, no form errors, every answer used", r.shown.length === 1 && rec?.kind === "modal" && r.errors.length === 0 && r.left === 0, { shown: r.shown.length, errors: r.errors, left: r.left });
+        check("its fields: the dropdown (5 processes, As shot preselected) then the two toggles (on)",
+            JSON.stringify(rec?.fields?.map((f) => [f.type, f.items?.length ?? null, f.def])) === JSON.stringify([["dropdown", 5, 0], ["toggle", null, true], ["toggle", null, true]]), rec?.fields);
+        check("show() returns the answer: formValues in field order", JSON.stringify(resp?.formValues) === JSON.stringify([2, true, false]), resp);
+    } finally {
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("core: viewer pictures — a fine and a simple picture form are logged as placeholders and kept whole in memory (render_forms checks them)", async () => {
+    const sim = spawnSim("filmcam_pics", Z.x0 + 12, Z.z0 + 20, 0);
+    await sleep(10);
+    const s = snapshot(sim, { process: "color", slot: 0 });
+    const fine = fineText(s.indices, 80, 60);
+    const st = simpleTier(s.indices, 80, 60, "color");
+    const simple = simpleText(pal16Pairs(st.pal, st.w, st.h), st.w);
+    const caption = { translate: "filmcam.msg.viewer.title", with: { rawtext: [{ text: "1" }, { text: "3" }, { translate: "filmcam.mode.plain" }, { text: "1×" }] } };
+    const buttons = [{ text: { translate: "filmcam.msg.viewer.btn.details" } }, { text: { translate: "filmcam.msg.menu.btn.picture", with: { rawtext: [{ translate: "filmcam.tier.fine" }] } } }];
+    scriptedStart();
+    try {
+        const from = recordedForms.length;
+        const r = await drive(async () => {
+            await show(actionForm(fineTitle(caption), { rawtext: [{ text: fine }] }, buttons), sim);
+            await show(actionForm(caption, { rawtext: [{ text: simple }] }, buttons), sim);
+        }, [close, close]);
+        check("both forms shown without builder or RawMessage errors", r.shown.length === 2 && r.errors.length === 0, r.errors);
+        const fineRec = recordedForms[from], simpleRec = recordedForms[from + 1];
+        const pf = parsePicture(fineRec?.body?.rawtext?.[0]?.text), ps = parsePicture(simpleRec?.body?.rawtext?.[0]?.text);
+        check("in memory the fine body is the whole picture: 80 × 60 glyphs of page F5", pf?.page === "fine" && pf.w === 80 && pf.lines === 60, pf && { page: pf.page, w: pf.w, lines: pf.lines });
+        check("…and the simple body 36 × 14 glyphs of page F6", ps?.page === "simple" && ps.w === 36 && ps.lines === 14, ps && { page: ps.page, w: ps.w, lines: ps.lines });
+        const logged = JSON.stringify(digestPictures(fineRec));
+        const line = digestPictures(fineRec).body.rawtext[0].text.split("\n")[0];
+        check("the logged copy carries one placeholder line instead of ~14 KB of glyphs", PLACEHOLDER.test(line) && logged.length < 1000 && !/[\uF500-\uF6FF]/.test(logged), { line, length: logged.length });
+    } finally {
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("core: the work queue — a develop job's slice stays near the budget; a parked job's commit waits while the next job runs", async () => {
+    // develop: 1–2 ms rows that cast no ray; the old 32-"ray" floor ran ≥ 32 rows (≥ 32 ms) in one tick
+    const busy = (ms) => { const t = Date.now(); while (Date.now() - t < ms) { /* a development row */ } };
+    const perTick = new Map();
+    let rows = 0;
+    const log = [];
+    const r1 = M.ctx.queue.enqueue({
+        playerId: "e2e-dev", kind: "develop", data: { roll: "e2edev01" }, handlers: {
+            step: () => { busy(2); rows += 1; const t = system.currentTick; perTick.set(t, (perTick.get(t) ?? 0) + 1); return 0; },
+            done: () => rows >= 40,
+            released: (_j, reason) => log.push(`dev:${reason}`),
+        },
+    });
+    check("develop job accepted", r1.ok, r1);
+    await waitFor(() => log.includes("dev:done"), 200, 1);
+    const most = Math.max(...perTick.values());
+    check("at most a budget's worth of 1–2 ms rows per tick (5 ms → ≤ 8 rows), never the old 32", log.includes("dev:done") && most <= 8, { perTick: [...perTick.values()], most });
+    // parking: A's commit waits (a camera on the cursor) for 30 ticks; B's job runs and finishes meanwhile
+    let aTries = 0, bDone = -1, aDone = -1;
+    const t0 = system.currentTick;
+    M.ctx.queue.enqueue({
+        playerId: "e2e-a", kind: "capture", reserve: 1, data: { roll: "e2epark1" }, handlers: {
+            step: () => 1, done: () => true,
+            wait: () => system.currentTick < t0 + 2 + aTries * 10,
+            finish: () => { aTries += 1; if (system.currentTick - t0 < 30) return false; aDone = system.currentTick; return true; },
+        },
+    });
+    M.ctx.queue.enqueue({ playerId: "e2e-b", kind: "develop", data: {}, handlers: { step: () => 0, done: () => true, finish: () => { bDone = system.currentTick; } } });
+    await waitFor(() => M.ctx.queue.status().parked === 1, 20, 1);
+    const st = M.ctx.queue.status();
+    check("A is parked, keeps its store frame reserved and its shutter locked", st.parked === 1 && M.ctx.queue.reserved() === 1 && M.ctx.queue.isBusy("e2e-a") && M.ctx.queue.queuedRolls().has("e2epark1"), st);
+    await waitFor(() => aDone >= 0, 120, 1);
+    check("B finished while A waited, then A's commit went through", bDone >= 0 && aDone >= 0 && bDone < aDone && aTries >= 2, { bDone, aDone, aTries });
+    check("the queue is empty again", M.ctx.queue.status().size === 0 && M.ctx.queue.reserved() === 0, M.ctx.queue.status());
+}, { nocheats: true });

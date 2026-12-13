@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
     QUEUE_CAP, JOB_WATCHDOG_TICKS, SHUTTER_RELOCK_TICKS, MIN_RAYS_PER_TICK, CLOCK_CHECK_EVERY, RAY_MS_BY_LOAD,
     createQueue, jobs, size, isEmpty, jobOf, findJob, isPlayerBusy, enqueue, startNext, release, releasePlayer,
-    jobAge, watchdog, reservedFrames, queueStatus, rayBudgetMs, raysPerTick, ticksForJob, runSlice,
+    jobAge, watchdog, reservedFrames, queueStatus, rayBudgetMs, raysPerTick, ticksForJob, runSlice, park, parkedJobs,
 } from "../../src/behavior_pack/scripts/core/queue.js";
 
 /** @param {any} r */
@@ -172,8 +172,8 @@ test("job age for /filmcam:status: since activation; while waiting, since it was
     startNext(q, 160);
     assert.equal(jobAge(a, 175), 15);
     assert.equal(jobAge(b, 175), 55);
-    assert.deepEqual(queueStatus(q, 175), { size: 2, waiting: 1, reserved: 0, active: { jobId: a.jobId, playerId: "A", kind: "capture", age: 15 } });
-    assert.deepEqual(queueStatus(createQueue(), 0), { size: 0, waiting: 0, reserved: 0, active: null });
+    assert.deepEqual(queueStatus(q, 175), { size: 2, waiting: 1, parked: 0, reserved: 0, active: { jobId: a.jobId, playerId: "A", kind: "capture", age: 15 } });
+    assert.deepEqual(queueStatus(createQueue(), 0), { size: 0, waiting: 0, parked: 0, reserved: 0, active: null });
 });
 
 test("store reservations: captures reserve a frame until released; a predicate gives one photographer's share", () => {
@@ -199,6 +199,58 @@ test("findJob: the prune never touches a roll with a queued job", () => {
     ok(enqueue(q, { playerId: "B", kind: "develop", data: { roll: "r2" } }, 0));
     assert.equal(findJob(q, (j) => j.data.roll === "r2")?.playerId, "B");
     assert.equal(findJob(q, (j) => j.data.roll === "r3"), undefined);
+});
+
+test("park: a job whose commit waits frees the active slot but keeps its reservation, its player's lock and its cap place", () => {
+    const q = createQueue();
+    const a = ok(enqueue(q, { playerId: "A", kind: "capture", reserve: 1, data: { roll: "r1" } }, 0));
+    const b = ok(enqueue(q, { playerId: "B", kind: "develop", data: { roll: "r2" } }, 0));
+    assert.equal(park(q, a.jobId), false, "only the active job can be parked");
+    assert.equal(startNext(q, 5), a);
+    assert.equal(park(q, a.jobId), true);
+    assert.equal(q.active, null);
+    assert.deepEqual(parkedJobs(q), [a]);
+    assert.equal(startNext(q, 6), b, "the next job runs while A's commit waits");
+    assert.deepEqual(jobs(q).map((j) => j.jobId), [b.jobId, a.jobId], "active first, then parked, then waiting");
+    assert.equal(size(q), 2);
+    assert.equal(jobOf(q, "A"), a, "still A's job");
+    assert.ok(isPlayerBusy(q, "A", 7), "A's shutter stays locked");
+    assert.deepEqual(enqueue(q, { playerId: "A", kind: "capture" }, 7), { ok: false, reason: "player" });
+    assert.equal(reservedFrames(q), 1, "the store frame stays reserved");
+    assert.equal(findJob(q, (j) => j.data.roll === "r1"), a, "the prune still sees its roll");
+    assert.deepEqual(queueStatus(q, 8), { size: 2, waiting: 0, parked: 1, reserved: 1, active: { jobId: b.jobId, playerId: "B", kind: "develop", age: 2 } });
+    // released like any job, exactly once; the interval stops only when nothing is left
+    const r = release(q, a.jobId, 20);
+    assert.equal(r.job, a);
+    assert.equal(r.wasActive, false);
+    assert.equal(r.stopInterval, false, "B is still active");
+    assert.equal(release(q, a.jobId, 21).job, null);
+    assert.ok(isPlayerBusy(q, "A", 25), "the release re-locks A for 10 ticks");
+    assert.equal(release(q, b.jobId, 30).stopInterval, true);
+    // a parked job alone keeps the interval alive (its commit is retried), and leaving releases it
+    const c = ok(enqueue(q, { playerId: "C", kind: "capture", reserve: 1 }, 40));
+    startNext(q, 40);
+    park(q, c.jobId);
+    assert.equal(isEmpty(q), false);
+    assert.equal(startNext(q, 41), null, "nothing to activate");
+    const left = releasePlayer(q, "C", 42);
+    assert.equal(left.job, c);
+    assert.equal(left.stopInterval, true);
+});
+
+test("watchdog: a parked job is aged from its activation like an active one", () => {
+    const q = createQueue();
+    const a = ok(enqueue(q, { playerId: "A", kind: "capture", reserve: 1 }, 0));
+    const b = ok(enqueue(q, { playerId: "B", kind: "capture", reserve: 1 }, 0));
+    startNext(q, 10);
+    park(q, a.jobId);
+    startNext(q, 300);
+    assert.deepEqual(watchdog(q, 410), []);
+    const out = watchdog(q, 411);
+    assert.deepEqual(out.map((o) => o.job), [a], "A (activated at 10) times out; B (activated at 300) does not");
+    assert.equal(out[0].stopInterval, false);
+    assert.equal(reservedFrames(q), 1);
+    assert.equal(watchdog(q, 701)[0].job, b);
 });
 
 // ── Slice budget ──────────────────────────────────────────────────────────────

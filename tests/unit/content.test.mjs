@@ -366,6 +366,17 @@ test("the frame's custom component is exactly what engine/blocks.js registers, w
     assert.deepEqual(calls, [{ id: 1 }]);
     assert.equal(logs.length, 1);
     assert.match(logs[0], /boom/);
+    // with an error handler (main.js passes ctx.error: recorded, so the E2E fails the test), the failure goes there
+    const errs = [], logs3 = [];
+    const reg3 = {};
+    registerBlockComponents({ registerCustomComponent: (n, c) => { reg3[n] = c; } }, {
+        frameBreak: () => { throw new Error("D's onBreak"); }, log: (m) => logs3.push(m), error: (w, e) => errs.push([w, String(e)]),
+    });
+    assert.doesNotThrow(() => reg3[PHOTO_FRAME_COMPONENT].onBreak({ id: 2 }, { params: {} }));
+    assert.deepEqual(errs, [["frames.onBreak", "Error: D's onBreak"]]);
+    assert.deepEqual(logs3, []);
+    const main = readFileSync(join(BP, "scripts/main.js"), "utf8");
+    assert.match(main, /error: \(where, err\) => ctx\.error\(where, err\)/, "main.js routes onBreak failures to ctx.error");
 });
 
 test("main.js registers the block components first in startup, in their own try/catch, before the commands", () => {

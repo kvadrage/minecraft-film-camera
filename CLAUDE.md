@@ -85,8 +85,10 @@ Owner decisions:
 spikes) done except three render probes; v0.1 spec `docs/v0.1-SPEC.md`; stage-1 spikes S1–S10 done; **phase P1
 done** (pure modules + generated data + lang files + 590 unit tests, notes in `docs/p1-notes.md`); **phase P2 done**
 2026-12-13 (items, blocks, recipes, geometry, glyph sheets, overlays, heat particle, JSON UI, icons and block
-textures — all generated; notes in `docs/p2-notes.md`, the owner's contact sheet `docs/p2/looks.png`); next P3
-(viewfinder glue) and the remaining spikes S11–S16. Nothing released yet. The pack icon is a placeholder.
+textures — all generated; notes in `docs/p2-notes.md`, the owner's contact sheet `docs/p2/looks.png`); the engine
+foundation for P3–P5 (2026-12-13: `docs/engine-plan.md` — the contract of the five parallel areas, `engine/registry.js`
+ENGINE, `engine/ctx.js` services, the press router, the work queue, the KV adapters, per-area E2E files); next the five
+areas in parallel worktrees, then the beta. Nothing released yet. The pack icon is a placeholder.
 
 ## Tech stack
 - `@minecraft/server` **2.8.0** + `@minecraft/server-ui` **2.0.0** (stable), `min_engine_version` **1.26.30**
@@ -263,7 +265,8 @@ Stage 0, 2026-12-12 (`spikes/stage0/`, details and frames in `docs/DESIGN.md` F1
   `font_scale_factor`) — untested (the client could not connect, NetherNet, 2026-12-12).
 - `/fog push|remove`, `/effect`, `/camera fov_set|fov_clear` succeed from a script (BDS 1.26.13.1); movement getters
   (`isSprinting`, `isOnGround`, `isFlying`, `isGliding`, `isSwimming`, `isInWater`, `getVelocity`, riding) read sanely.
-- Rendering scene joins (2026-12-12): after the game client was force-stopped and restarted — and after many quick
+- Rendering scene joins — SOLVED 2026-12-13 (see "Retail render probes P2" below: «Trust and Join» within ~6–10 s).
+  History (2026-12-12): after the game client was force-stopped and restarted — and after many quick
   retries — joins failed for ~1 h with "Multiplayer Connection Failed … NetherNet" / "Locating server" while another
   session's identical scene joined fine without restarting the game: don't restart the game between scenes, don't
   hammer PLAY (one try, wait ~40 s). Swipes over a list's end become taps on a card (opened a third-party server page,
@@ -318,6 +321,27 @@ Stage 1, 2026-12-12 (`spikes/stage1/FINDINGS.md`; BDS 1.26.30.5 / 1.26.66.1 / 1.
 - The E2E harness's read-only check (`recordForm`: "world.setDynamicProperty throws") never fires — that write is
   allowed in before-events; use `player.inputPermissions.isPermissionCategoryEnabled(...)` (throws there). The 2.8.0
   reference is wrong that getLightLevel throws in unloaded chunks and that onBreak fires only in destroy mode.
+
+Retail render probes P2, 2026-12-13 (`spikes/render-p2/FINDINGS.md`; retail Android 1.26.70.3 vs BDS 1.26.70.3):
+- **R1 passes:** the `hud_screen.json` overlay (4:3 window 1440×1080 px on 2400×1080, 85 % side masks, brackets, centre
+  mark, night/thermal tints) shows per VF code; the title box is hidden by the nested-path modifications
+  (`hud_title_text/title_frame/title_background`, `…/title`) with `insert_back` bindings; TITLE_CLEAR leaves nothing.
+  The held camera's first-person model covers the window's lower right (R8 input). The client's FOV slider is 60°.
+- **R3 passes for fine:** the scaled `filmcam_pic` label (font_scale_factor 0.24 → 192×144 GUI px) shows the F5
+  picture, the inverse binding on `long_form_scrolling_content/label_offset_panel/main_label` hides the body text; on a
+  phone no button is visible under a fine picture without scrolling (0.20 would show one). **JSON UI `'%.Ns'` slices
+  UTF-8 BYTES** ('§' = 2): only the `'%.9s'` half of the fine marker test matches. The simple tier (F6) renders but
+  with 20 % black column gaps (1-texel advance gap) — fine is the better default. The caption takes the marker's last
+  colour code ('§p' = gold) unless reset.
+- `minecraft:transformation` rotates a custom block's selection box with its geometry (a long press on a rotated
+  frame breaks the frame, not the wall). All 12 icons, the table's `*`/up/down faces and the 20 frame permutations
+  render as drawn; names correct in EN and RU. Heat particles: colours via MolangVariableMap work; points inside a
+  mob's AABB are hidden by the mob's own body (put them on the viewer's side, larger).
+- **Scene joins ("Door"):** a NetherNet scene's first join fails with "Door" / InitialConnection-83 when «Trust and
+  Join» comes more than ~14 s after PLAY (BDS sends for ~14 s, then closes its UDP session; the client's late packets
+  hit a closed port). Tap «Trust and Join» within ~6–10 s; after a failure PLAY again on the SAME scene (no prompt the
+  second time); never restart the scene or the game after a "Door". This explains the 2026-12-12 failures (the scratch
+  join script never tapped Trust).
 
 ## Testing
 - `npm test` (unit: 659 tests, 2026-12-13; incl. content/recipes/rp_ui/icons: the generated files equal their

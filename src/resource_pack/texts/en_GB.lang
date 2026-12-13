@@ -293,3 +293,5 @@ filmcam.biome.warped_forest=Warped Forest
 filmcam.biome.soul_sand_valley=Soul Sand Valley
 filmcam.biome.basalt_deltas=Basalt Deltas
 filmcam.biome.end_islands=End Islands
+## foundation (engine glue shared services): item lore
+filmcam.lore.film=Frames: %s ∙ %s

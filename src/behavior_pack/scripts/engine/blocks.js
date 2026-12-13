@@ -21,7 +21,10 @@ export const REGISTERED_BLOCK_COMPONENTS = [];
  * @typedef {{
  *   frameBreak?: (e: import("@minecraft/server").BlockComponentBlockBreakEvent) => void,
  *   log?: (message: string) => void,
+ *   error?: (where: string, err: unknown) => void,
  * }} BlockHandlers
+ *   error: where a throwing frameBreak goes (main.js: ctx.error — recorded, so the E2E fails the test); without it
+ *   the failure is only logged.
  */
 
 /**
@@ -39,7 +42,8 @@ export function registerBlockComponents(registry, handlers = {}) {
             try {
                 h(e);
             } catch (err) {
-                handlers.log?.(`photo frame onBreak failed: ${err}`);
+                if (handlers.error) handlers.error("frames.onBreak", err);
+                else handlers.log?.(`photo frame onBreak failed: ${err}`);
             }
         },
     });

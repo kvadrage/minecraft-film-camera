@@ -1,0 +1,122 @@
+// core/item_data.js — the item data formats every engine area shares (spec §1, §7, §9, §14 item data sizes).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+    CAM_DP, FILM_DP, SNAP_DP, PIC_DP, CAM_DATA_MAX, FILM_DATA_MAX, NAME_MAX, LORE_KEYS, capName, freshCam, parseCam,
+    serializeCam, camFilmShot, camLore, parseFilmData, serializeFilm, filmLore, checkSnapshotItem, snapLore, dpMax,
+} from "../../src/behavior_pack/scripts/core/item_data.js";
+import { utf8Bytes, encodeSnapshot, SNAPSHOT_DATA_MAX, SNAPSHOT_IDS } from "../../src/behavior_pack/scripts/core/codec.js";
+import { CAMERA_DP } from "../../src/behavior_pack/scripts/core/viewfinder.js";
+
+const LONG_NAME = "\u{1F600}".repeat(40); // 40 four-byte characters: capped to NAME_MAX
+const ID = "-4294967295123"; // a long player id
+
+/** @param {Partial<import("../../src/behavior_pack/scripts/core/item_data.js").CamData>} [o] */
+const cam = (o = {}) => ({ v: 1, id: "abcd1234", mode: "night", zoom: 1.5, film: { roll: "r0ll0001", n: 3, cap: 12, by: "Alex", byId: "-123", m: "p1n2t1" }, ...o });
+
+test("keys and caps: the §14 item data sizes, the property names the spec uses", () => {
+    assert.equal(CAM_DP, "filmcam:cam");
+    assert.equal(FILM_DP, "filmcam:film");
+    assert.equal(SNAP_DP, "filmcam:snap");
+    assert.equal(PIC_DP, "filmcam:pic");
+    assert.equal(CAM_DATA_MAX, 300);
+    assert.equal(FILM_DATA_MAX, 400);
+    assert.equal(dpMax(CAM_DP), 300);
+    assert.equal(dpMax(FILM_DP), 400);
+    assert.equal(dpMax(SNAP_DP), SNAPSHOT_DATA_MAX);
+    assert.equal(dpMax("filmcam:other"), undefined);
+    assert.equal(CAMERA_DP, CAM_DP, "core/viewfinder.js CAMERA_DP is the same property");
+});
+
+test("parseCam: no property = a fresh camera; present but unreadable = null (never overwritten)", () => {
+    assert.deepEqual(parseCam(undefined), freshCam());
+    assert.deepEqual(parseCam(""), freshCam());
+    assert.deepEqual(freshCam(), { v: 1, id: "", mode: "plain", zoom: 1, film: null });
+    assert.equal(parseCam("{not json"), null);
+    assert.equal(parseCam(JSON.stringify({ v: 2, id: "abcd1234" })), null);
+    assert.equal(parseCam(JSON.stringify([1, 2])), null);
+    assert.equal(parseCam(JSON.stringify({ v: 1, film: { roll: "BAD" } })), null, "a broken film part never reads as 'no film'");
+    assert.equal(parseCam(JSON.stringify({ v: 1, film: 5 })), null);
+});
+
+test("parseCam: normalizes mode, zoom, id, n ≤ cap, m ≤ 2·cap, names ≤ NAME_MAX code points", () => {
+    const c = parseCam(JSON.stringify({ v: 1, id: "Bad Id", mode: "x", zoom: 3, film: { roll: "r0ll0001", n: 99, cap: 12, by: LONG_NAME, byId: 7, m: "p1".repeat(40) } }));
+    assert.ok(c);
+    assert.equal(c.id, "", "an id that is not 8 base36 characters is redrawn at the next raise");
+    assert.equal(c.mode, "plain");
+    assert.equal(c.zoom, 1);
+    assert.equal(c.film?.n, 12);
+    assert.equal(c.film?.m.length, 24);
+    assert.equal(Array.from(c.film?.by ?? "").length, NAME_MAX);
+    assert.equal(c.film?.byId, "", "a non-string id reads as unknown");
+    assert.equal(parseCam(JSON.stringify({ v: 1, film: null }))?.film, null);
+    assert.equal(parseCam(JSON.stringify({ v: 1, zoom: 1.5, mode: "thermal" }))?.zoom, 1.5);
+});
+
+test("serializeCam ↔ parseCam round trip; the worst case stays ≤ 300 B; over the cap throws (never written)", () => {
+    const c = cam();
+    assert.deepEqual(parseCam(serializeCam(c)), c);
+    const worst = cam({ mode: "thermal", film: { roll: "zzzzzzzz", n: 12, cap: 12, by: LONG_NAME, byId: ID, m: "t2".repeat(12) } });
+    const json = serializeCam(worst);
+    assert.ok(utf8Bytes(json) <= CAM_DATA_MAX, `${utf8Bytes(json)} B`);
+    assert.throws(() => serializeCam(cam({ film: { roll: "r0ll0001", n: 1, cap: 12, by: "A", byId: "1", m: "x".repeat(400) } })), RangeError);
+    assert.throws(() => serializeCam(cam({ film: { roll: "nope", n: 1, cap: 12, by: "A", byId: "1", m: "p1" } })), RangeError);
+    assert.deepEqual(parseCam(serializeCam(freshCam())), freshCam());
+});
+
+test("camFilmShot: the press router's film.n (decision 16) — 0 without a film or data", () => {
+    assert.equal(camFilmShot(undefined), 0);
+    assert.equal(camFilmShot("garbage"), 0);
+    assert.equal(camFilmShot(serializeCam(cam({ film: null }))), 0);
+    assert.equal(camFilmShot(serializeCam(cam())), 3);
+});
+
+test("camLore: the camera menu's own lines — 'Film: n/cap ∙ mode' or 'No film ∙ mode'", () => {
+    assert.deepEqual(camLore(cam()), [{ translate: LORE_KEYS.camFilm, with: { rawtext: [{ text: "3" }, { text: "12" }, { translate: "filmcam.mode.night" }] } }]);
+    assert.deepEqual(camLore(freshCam()), [{ translate: LORE_KEYS.camNoFilm, with: { rawtext: [{ translate: "filmcam.mode.plain" }] } }]);
+});
+
+/** @returns {import("../../src/behavior_pack/scripts/core/item_data.js").FilmData} */
+const film = (o = {}) => ({ v: 1, roll: "r0ll0001", cap: 12, shot: 12, by: "Alex", byId: "-123", t0: 1000, t1: 2000, fr: [0, 1, 2, 5], m: "p1".repeat(12), ...o });
+
+test("parseFilmData keeps t0/t1 next to core/darkroom.js parseFilm; serializeFilm round trip; ≤ 400 B worst case", () => {
+    assert.deepEqual(parseFilmData(serializeFilm(film())), film());
+    assert.equal(parseFilmData(undefined), null);
+    assert.equal(parseFilmData("{"), null);
+    assert.equal(parseFilmData(JSON.stringify({ v: 1, roll: "bad", fr: [] })), null);
+    const odd = parseFilmData(JSON.stringify({ ...film(), t0: "x", fr: [3, 3, 40, -1, 2] }));
+    assert.deepEqual(odd?.fr, [3, 2], "indices validated, duplicates dropped, order kept");
+    assert.equal(odd?.t0, 0);
+    const worst = film({ by: LONG_NAME, byId: ID, t0: 4294967295, t1: 4294967295, fr: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], m: "t2".repeat(12) });
+    assert.ok(utf8Bytes(serializeFilm(worst)) <= FILM_DATA_MAX, `${utf8Bytes(serializeFilm(worst))} B`);
+    assert.throws(() => serializeFilm(film({ roll: "x" })), RangeError);
+    assert.throws(() => serializeFilm(film({ m: "x".repeat(500) })), RangeError);
+});
+
+test("filmLore: 'Frames: <frames still to develop> ∙ <photographer>'", () => {
+    assert.deepEqual(filmLore(film()), [{ translate: LORE_KEYS.film, with: { rawtext: [{ text: "4" }, { text: "Alex" }] } }]);
+    assert.deepEqual(filmLore(film({ by: "" }))[0].with.rawtext[1], { text: "—" });
+});
+
+test("capName: at most NAME_MAX code points, never a broken surrogate", () => {
+    assert.equal(capName("Steve"), "Steve");
+    assert.equal(Array.from(capName(LONG_NAME)).length, NAME_MAX);
+    assert.equal(capName(LONG_NAME), "\u{1F600}".repeat(NAME_MAX));
+    assert.equal(capName(undefined), "");
+});
+
+test("checkSnapshotItem: the id matches snap.p, snap + pic ≤ 8,000 B; snapLore = caption.snapshotLore", () => {
+    const h = { v: 1, w: 80, h: 60, mode: "night", zoom: 2, by: "Alex", day: 3, tod: 6000 };
+    const indices = new Uint8Array(80 * 60).fill(130);
+    const snapObj = { v: 1, p: "bw", roll: "r0ll0001", fr: 2, dev: { by: "Alex", byId: "-1", day: 4 }, h };
+    const { snap, pic } = encodeSnapshot(snapObj, indices);
+    const parsed = checkSnapshotItem({ typeId: SNAPSHOT_IDS.bw, snap, pic });
+    assert.equal(parsed.p, "bw");
+    assert.throws(() => checkSnapshotItem({ typeId: SNAPSHOT_IDS.color, snap, pic }), RangeError);
+    assert.throws(() => checkSnapshotItem({ typeId: SNAPSHOT_IDS.bw, snap: "{", pic }), RangeError);
+    assert.throws(() => checkSnapshotItem({ typeId: SNAPSHOT_IDS.bw, snap, pic: "P1:" + "A".repeat(SNAPSHOT_DATA_MAX) }), RangeError);
+    assert.throws(() => checkSnapshotItem({ typeId: SNAPSHOT_IDS.bw, snap, pic, name: "n".repeat(256) }), RangeError);
+    const lore = snapLore(parsed);
+    assert.equal(lore.length, 2);
+    assert.equal(JSON.stringify(lore).includes("filmcam.process.bw"), true);
+});

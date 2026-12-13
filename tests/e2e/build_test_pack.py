@@ -2,7 +2,7 @@
 """Build the TEST variant of the behavior pack into tests/e2e/.build/filmcam_bp.
 
 The test variant is the real pack (src/behavior_pack) plus:
-  * scripts/e2e_entry.js + scripts/e2e_tests.js from tests/e2e/scripts
+  * every tests/e2e/scripts/*.js (e2e_entry.js, the harness, the fixtures, one test file per area)
   * a manifest whose script entry is e2e_entry.js and that also depends on
     @minecraft/server-gametest (needed for simulated players).
 

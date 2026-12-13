@@ -11,6 +11,9 @@
 //  * When a message expires (or progress ends), the next visible line is sent on the same render.
 //  * Progress expires by itself after its TTL (default: the job watchdog's 400 ticks), so a progress line
 //    never outlives a job that died without clearing it.
+//  * A soft message (postMessage(…, soft = true): the selection hints of spec §3) is shown like any message, but
+//    the next status or progress line set after it replaces it at once instead of waiting out the hold — selecting
+//    the camera and raising it within 3 s shows the viewfinder's status, not 'Film Camera: look through …'.
 // Contents are opaque (strings or RawMessages); they are compared by their JSON.
 
 /** A message is kept at least this long (spec §2). */
@@ -21,7 +24,7 @@ export const REFRESH_TICKS = 40;
 export const PROGRESS_TTL_TICKS = 400;
 
 /**
- * @typedef {{ content: any, sig: string, until: number, seq: number }} MessageSlot
+ * @typedef {{ content: any, sig: string, until: number, seq: number, soft?: boolean }} MessageSlot
  * @typedef {{ content: any, sig: string, until: number }} ProgressSlot
  * @typedef {{ content: any, sig: string }} StatusSlot
  * @typedef {"msg" | "progress" | "status"} Kind
@@ -43,12 +46,19 @@ export function createActionbar() {
  * @param {any} content
  * @param {number} now current tick
  * @param {number} [hold] ticks, raised to MESSAGE_HOLD_TICKS
+ * @param {boolean} [soft] the next setStatus / setProgress with content replaces it (a hint, not news)
  */
-export function postMessage(s, content, now, hold = MESSAGE_HOLD_TICKS) {
+export function postMessage(s, content, now, hold = MESSAGE_HOLD_TICKS, soft = false) {
     if (content === null || content === undefined) return;
     const h = Number.isFinite(hold) ? Math.max(MESSAGE_HOLD_TICKS, Math.floor(hold)) : MESSAGE_HOLD_TICKS;
     s.seq += 1;
     s.msg = { content, sig: sigOf(content), until: now + h, seq: s.seq };
+    if (soft === true) s.msg.soft = true;
+}
+
+/** A soft message gives way to a status or progress line set after it. @param {ActionbarState} s */
+function yieldSoft(s) {
+    if (s.msg && s.msg.soft) s.msg = null;
 }
 
 /**
@@ -63,6 +73,7 @@ export function setProgress(s, content, now, ttl = PROGRESS_TTL_TICKS) {
         s.progress = null;
         return;
     }
+    yieldSoft(s);
     const t = Number.isFinite(ttl) && ttl > 0 ? Math.floor(ttl) : PROGRESS_TTL_TICKS;
     s.progress = { content, sig: sigOf(content), until: now + t };
 }
@@ -73,7 +84,12 @@ export function setProgress(s, content, now, ttl = PROGRESS_TTL_TICKS) {
  * @param {any} content
  */
 export function setStatus(s, content) {
-    s.status = content === null || content === undefined ? null : { content, sig: sigOf(content) };
+    if (content === null || content === undefined) {
+        s.status = null;
+        return;
+    }
+    yieldSoft(s);
+    s.status = { content, sig: sigOf(content) };
 }
 
 /** Forget everything (lower, leave). Nothing is sent: the client fades the last line by itself. @param {ActionbarState} s */

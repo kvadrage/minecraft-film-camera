@@ -2,7 +2,7 @@
 // does — they type commands (the engine checks rights and cheats for real), get the real server-ui
 // forms (as the client receives them) and answer them, read chat, use items. The scene is set and
 // looked at through the add-on test build's hooks: console `scriptevent filmcam_test:bot {…}` →
-// log line `FILMCAM_BOT {…}` (tests/e2e/scripts/e2e_tests.js, botHook).
+// log line `FILMCAM_BOT {…}` (tests/e2e/scripts/e2e_harness.js, botHook).
 import { createClient } from "bedrock-protocol";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";

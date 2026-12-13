@@ -25,6 +25,7 @@
     "src/behavior_pack/scripts/core/glyphs.js",
     "src/behavior_pack/scripts/core/guide_content.js",
     "src/behavior_pack/scripts/core/inputmap.js",
+    "src/behavior_pack/scripts/core/item_data.js",
     "src/behavior_pack/scripts/core/marker.js",
     "src/behavior_pack/scripts/core/nv_policy.js",
     "src/behavior_pack/scripts/core/pixel.js",
@@ -45,9 +46,26 @@
     "src/behavior_pack/scripts/data/interactive_v1.js",
     "src/behavior_pack/scripts/data/palettes_v1.js",
     "src/behavior_pack/scripts/engine/blocks.js",
+    "src/behavior_pack/scripts/engine/book.js",
+    "src/behavior_pack/scripts/engine/capture_engine.js",
+    "src/behavior_pack/scripts/engine/ctx.js",
+    "src/behavior_pack/scripts/engine/darkroom_engine.js",
+    "src/behavior_pack/scripts/engine/dispatch.js",
+    "src/behavior_pack/scripts/engine/film_engine.js",
+    "src/behavior_pack/scripts/engine/frame_engine.js",
+    "src/behavior_pack/scripts/engine/kv.js",
+    "src/behavior_pack/scripts/engine/press_engine.js",
+    "src/behavior_pack/scripts/engine/queue_engine.js",
+    "src/behavior_pack/scripts/engine/registry.js",
+    "src/behavior_pack/scripts/engine/settings_engine.js",
+    "src/behavior_pack/scripts/engine/viewer_engine.js",
+    "src/behavior_pack/scripts/engine/viewfinder_engine.js",
     "src/behavior_pack/scripts/forms.js",
     "src/behavior_pack/scripts/main.js",
     "src/behavior_pack/scripts/text.js",
     "tools/console.d.ts"
+  ],
+  "include": [
+    "src/behavior_pack/scripts/engine/*.js"
   ]
 }

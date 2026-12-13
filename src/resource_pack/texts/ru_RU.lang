@@ -294,3 +294,5 @@ filmcam.biome.warped_forest=Искажённый лес
 filmcam.biome.soul_sand_valley=Долина песка душ
 filmcam.biome.basalt_deltas=Базальтовые дельты
 filmcam.biome.end_islands=Острова Края
+## foundation (engine glue shared services): item lore
+filmcam.lore.film=Кадров: %s ∙ %s

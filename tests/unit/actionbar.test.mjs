@@ -178,3 +178,34 @@ test("a raised camera with one shot: the exact send schedule", () => {
         [190, "1x"],                    // back to the status
     ]);
 });
+
+test("a soft message (a selection hint) gives way to the next status or progress line; a normal message does not", () => {
+    // spec §3: selecting the camera shows 'Film Camera: look through the viewfinder'; raising it 1 s later must show
+    // the viewfinder's status line at once, not after the 60-tick hold
+    const s = createActionbar();
+    postMessage(s, "Film Camera: look through the viewfinder", 0, undefined, true);
+    assert.equal(render(s, 0), "Film Camera: look through the viewfinder");
+    assert.equal(s.msg?.soft, true);
+    setStatus(s, status("1×"));
+    assert.equal(s.msg, null, "the status replaced the soft hint");
+    assert.deepEqual(render(s, 20), status("1×"), "sent at once, long before the hold would end");
+    // progress replaces a soft hint too; clearing a line (null) does not touch it
+    postMessage(s, "hint", 30, undefined, true);
+    setStatus(s, null);
+    setProgress(s, null, 31);
+    assert.equal(visible(s, 31)?.content, "hint", "a cleared line is no news: the hint stays");
+    setProgress(s, "Developing 10%", 32);
+    assert.equal(visible(s, 32)?.content, "Developing 10%");
+    // a hard message (a refusal, 'Click!') still holds its 60 ticks over status and progress
+    postMessage(s, "Stand still to aim", 40);
+    assert.equal(s.msg?.soft, undefined, "normal messages carry no soft flag");
+    setStatus(s, status("2×"));
+    setProgress(s, "Developing 20%", 41);
+    assert.equal(visible(s, 99)?.content, "Stand still to aim");
+    assert.equal(visible(s, 100)?.content, "Developing 20%");
+    // a newer message replaces a soft one as usual (and is itself hard)
+    postMessage(s, "soft", 110, undefined, true);
+    postMessage(s, "Click!", 111);
+    setStatus(s, status("1.5×"));
+    assert.equal(visible(s, 112)?.content, "Click!");
+});

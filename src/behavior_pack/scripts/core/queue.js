@@ -7,6 +7,10 @@
 // The engine owns the system.runInterval: enqueue() says when to start it (the queue was empty), release()
 // says when to clear it (the queue is empty now). After a release the player's shutter stays locked for
 // SHUTTER_RELOCK_TICKS. A capture job reserves one film-store frame until it is released (§6 step 4, §7).
+// Parked jobs: a job whose work is done but whose commit must wait (§6: the camera on the inventory cursor, retried
+// every 10 ticks for up to 200) is park()ed: it keeps its reservation, its player's lock and its place in the cap,
+// but no longer holds the one active slot, so other players' captures and developments go on meanwhile. The engine
+// retries its commit and releases it like any job; the watchdog ages it from its activation as before.
 //
 // Slice: each tick the step works on the active job until the time budget (RAY_MS: 5 ms, 2.5 ms with the
 // world setting captureLoad = light) is spent, reading the injected clock every CLOCK_CHECK_EVERY rays and
@@ -36,23 +40,24 @@ export const RAY_MS_BY_LOAD = Object.freeze({ normal: 5, light: 2.5 });
  * }} Job
  *   reserve: film-store frames this job holds until released (1 for a capture that will store a frame).
  *   data: the engine's payload (camId, roll, pose, results …), never read here.
- * @typedef {{ active: Job | null, pending: Job[], seq: number, relock: Map<string, number> }} WorkQueue
+ * @typedef {{ active: Job | null, pending: Job[], parked: Job[], seq: number, relock: Map<string, number> }} WorkQueue
+ *   parked: jobs whose commit waits for a retry (see park()), oldest first.
  *   relock: playerId → the first tick the shutter is free again after a release.
  */
 
 /** @returns {WorkQueue} */
 export function createQueue() {
-    return { active: null, pending: [], seq: 0, relock: new Map() };
+    return { active: null, pending: [], parked: [], seq: 0, relock: new Map() };
 }
 
-/** All jobs, the active one first, then FIFO order. @param {WorkQueue} q @returns {Job[]} */
+/** All jobs: the active one first, then the parked ones, then the waiting ones in FIFO order. @param {WorkQueue} q @returns {Job[]} */
 export function jobs(q) {
-    return q.active ? [q.active, ...q.pending] : [...q.pending];
+    return [...(q.active ? [q.active] : []), ...q.parked, ...q.pending];
 }
 
 /** @param {WorkQueue} q */
 export function size(q) {
-    return q.pending.length + (q.active ? 1 : 0);
+    return q.pending.length + q.parked.length + (q.active ? 1 : 0);
 }
 
 /** @param {WorkQueue} q */
@@ -133,7 +138,26 @@ export function startNext(q, now) {
 }
 
 /**
- * Release a job (active or queued). Exactly once: a second call for the same id releases nothing.
+ * Park the active job: its work is done and its commit waits for a later retry (§6: the camera on the cursor). It
+ * keeps its reservation, its player's lock (jobOf / isPlayerBusy) and its place in the cap, and frees the active slot.
+ * @param {WorkQueue} q
+ * @param {string} jobId
+ * @returns {boolean} false if that job is not the active one
+ */
+export function park(q, jobId) {
+    if (!q.active || q.active.jobId !== jobId) return false;
+    q.parked.push(q.active);
+    q.active = null;
+    return true;
+}
+
+/** The parked jobs, oldest first (a copy). @param {WorkQueue} q @returns {Job[]} */
+export function parkedJobs(q) {
+    return [...q.parked];
+}
+
+/**
+ * Release a job (active, parked or queued). Exactly once: a second call for the same id releases nothing.
  * @param {WorkQueue} q
  * @param {string} jobId
  * @param {number} now
@@ -149,6 +173,10 @@ export function release(q, jobId, now) {
     } else {
         const i = q.pending.findIndex((j) => j.jobId === jobId);
         if (i >= 0) job = q.pending.splice(i, 1)[0];
+        else {
+            const k = q.parked.findIndex((j) => j.jobId === jobId);
+            if (k >= 0) job = q.parked.splice(k, 1)[0];
+        }
     }
     if (!job) return { job: null, wasActive: false, stopInterval: false };
     q.relock.set(job.playerId, now + SHUTTER_RELOCK_TICKS);
@@ -176,17 +204,19 @@ export function jobAge(job, now) {
 }
 
 /**
- * The watchdog: an active job older than JOB_WATCHDOG_TICKS is released (the engine reports its frame lost).
- * Waiting jobs are not aged: with QUEUE_CAP jobs of a few seconds each a job may legitimately wait longer.
+ * The watchdog: an active or parked job older than JOB_WATCHDOG_TICKS (counted from its activation) is released (the
+ * engine reports its frame lost). Waiting jobs are not aged: with QUEUE_CAP jobs of a few seconds each a job may
+ * legitimately wait longer.
  * @param {WorkQueue} q
  * @param {number} now
  * @returns {{ job: Job, stopInterval: boolean }[]} the released jobs
  */
 export function watchdog(q, now) {
     const out = [];
-    const a = q.active;
-    if (a && a.startedTick !== undefined && now - a.startedTick > JOB_WATCHDOG_TICKS) {
-        const r = release(q, a.jobId, now);
+    const old = (/** @type {Job | null} */ j) => !!j && j.startedTick !== undefined && now - j.startedTick > JOB_WATCHDOG_TICKS;
+    for (const j of [q.active, ...q.parked]) {
+        if (!old(j)) continue;
+        const r = release(q, /** @type {Job} */ (j).jobId, now);
         if (r.job) out.push({ job: r.job, stopInterval: r.stopInterval });
     }
     return out;
@@ -207,13 +237,15 @@ export function reservedFrames(q, pred) {
  * The queue for /filmcam:status.
  * @param {WorkQueue} q
  * @param {number} now
- * @returns {{ size: number, waiting: number, reserved: number, active: { jobId: string, playerId: string, kind: JobKind, age: number } | null }}
+ * @returns {{ size: number, waiting: number, parked: number, reserved: number, active: { jobId: string, playerId: string, kind: JobKind, age: number } | null }}
+ *   parked: jobs whose commit waits for a retry (they count in size and reserved)
  */
 export function queueStatus(q, now) {
     const a = q.active;
     return {
         size: size(q),
         waiting: q.pending.length,
+        parked: q.parked.length,
         reserved: reservedFrames(q),
         active: a ? { jobId: a.jobId, playerId: a.playerId, kind: a.kind, age: jobAge(a, now) } : null,
     };
