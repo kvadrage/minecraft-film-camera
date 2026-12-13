@@ -616,6 +616,75 @@ test("viewfinder: thermal hot blocks (F49) — markers on the side the viewer se
     }
 }, { nocheats: true });
 
+test("viewfinder: creative flight (v0.2 wish 2) — a creative simulated player hovering 6 blocks up (SimulatedPlayer.fly) raises the camera: zero drift for 60 ticks, the shutter fires in the air, Jump and Sneak lower it and it keeps flying; falling in Creative and flying outside Creative are refused 'Land first'", async () => {
+    captureStart();
+    const shot = spy("capture", "shutter");
+    const at = { x: Z.x0 + 8.5, y: Y + 6, z: Z.z0 + 12.5 };
+    try {
+        const sim = spawnSim("filmcam_vf_fly", Z.x0 + 8, Z.z0 + 12, 0, GameMode.Creative);
+        if (!check("SimulatedPlayer has fly() and stopFlying()", typeof sim.fly === "function" && typeof sim.stopFlying === "function")) return;
+        proveCapture(sim);
+        camera(sim, { slot: 0 });
+        await sleep(4);
+        sim.teleport(at, { dimension: dim, rotation: { x: 0, y: 0 } });
+        sim.fly();
+        await sleep(20);
+        const fly0 = { flying: sim.isFlying, ground: sim.isOnGround, y: sim.location.y };
+        check("SimulatedPlayer.fly(): hovering 6 blocks up (isFlying, not on the ground)", fly0.flying === true && fly0.ground === false && Math.abs(fly0.y - at.y) < 0.6, fly0);
+        await sleep(14); // the location ring: 8 ticks of history
+        const t0 = CAPTURE.calls.length;
+        check("raised while flying in Creative (the 0.1.2 build said 'Land first')", raiseNow(sim) && actionbarWith(t0, sim.name, "filmcam.msg.refuse.air").length === 0, state(sim));
+        const s0 = sim.location;
+        let maxH = 0, maxV = 0, lowered = null;
+        for (let k = 0; k < 60; k++) {
+            await sleep(1);
+            const l = sim.location;
+            maxH = Math.max(maxH, Math.hypot(l.x - s0.x, l.z - s0.z));
+            maxV = Math.max(maxV, Math.abs(l.y - s0.y));
+            if (!isUp(sim)) { lowered = k; break; }
+        }
+        check("the locks hold the hover: no drift over 60 ticks, still raised", isUp(sim) && maxH < 0.01 && maxV < 0.01, { maxH, maxV, lowered, flying: sim.isFlying });
+        M.ENGINE.viewfinder.shutter(sim, { tick: system.currentTick });
+        check("a shutter while hovering → capture.shutter (spied), the head in the air", shot.calls.length === 1 && sim.getHeadLocation().y > at.y + 1, { calls: shot.calls.length, head: sim.getHeadLocation() });
+        input.jump(sim);
+        await sleep(3);
+        check("Jump lowers and restores; the player keeps flying", restored(sim) && sim.isFlying === true, { ...state(sim), flying: sim.isFlying });
+        await sleep(20);
+        check("…still flying 20 ticks later, at the same height", sim.isFlying === true && Math.abs(sim.location.y - s0.y) < 0.5, { flying: sim.isFlying, dy: sim.location.y - s0.y });
+        await sleep(14);
+        check("raised again", raiseNow(sim), state(sim));
+        input.sneak(sim);
+        await sleep(3);
+        check("Sneak lowers and restores; the player keeps flying", restored(sim) && sim.isFlying === true, { ...state(sim), flying: sim.isFlying });
+        // falling in Creative: refused with 'Land first'
+        sim.stopFlying();
+        await waitFor(() => !sim.isFlying && !sim.isOnGround, 10, 1);
+        const t1 = CAPTURE.calls.length;
+        M.ENGINE.viewfinder.raise(sim, {});
+        check("a creative player falling → 'Land first' (refuse.air), not raised", !isUp(sim) && actionbarWith(t1, sim.name, "filmcam.msg.refuse.air").length === 1,
+            { raised: isUp(sim), lines: captured(t1, sim.name, "actionbar").map((c) => c.value), flying: sim.isFlying, ground: sim.isOnGround });
+        await waitFor(() => sim.isOnGround, 60, 2);
+        // a flyer outside Creative (if a survival simulated player can fly at all)
+        const sv = spawnSim("filmcam_vf_fly_s", Z.x0 + 12, Z.z0 + 12, 0, GameMode.Survival);
+        proveCapture(sv);
+        camera(sv, { slot: 0 });
+        await sleep(4);
+        sv.teleport({ x: Z.x0 + 12.5, y: Y + 6, z: Z.z0 + 12.5 }, { dimension: dim, rotation: { x: 0, y: 0 } });
+        try { sv.fly(); } catch (e) { info("fly() of a survival simulated player threw", String(e)); }
+        await sleep(20);
+        if (sv.isFlying === true) {
+            await sleep(14);
+            const t2 = CAPTURE.calls.length;
+            M.ENGINE.viewfinder.raise(sv, {});
+            check("a flyer in Survival → 'Land first', not raised", !isUp(sv) && actionbarWith(t2, sv.name, "filmcam.msg.refuse.air").length === 1, { raised: isUp(sv), lines: captured(t2, sv.name, "actionbar").map((c) => c.value) });
+        } else {
+            info("a survival simulated player does not fly after fly(): the rule is covered by the unit tests", { flying: sv.isFlying, ground: sv.isOnGround, y: sv.location.y });
+        }
+    } finally {
+        shot.restore();
+    }
+}, { nocheats: true });
+
 test("viewfinder: night vision — a player's own potion with > 300 left is kept and never removed; a short one is taken over and given back at the lower", async () => {
     const sim = await stander("filmcam_vf_nv", 12, 20);
     camera(sim, { slot: 0, mode: "night" });
