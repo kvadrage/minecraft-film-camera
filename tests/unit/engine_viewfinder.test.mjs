@@ -1,7 +1,7 @@
 // engine/vf_engine.js + engine/vf_thermal.js — area A, the viewfinder engine, driven through a fake ctx and fake players
 // (the real calls a Player gets: locks, HUD, camera, FOV, title, effects, particles, dynamic properties). The ENGINE
 // functions of the other areas are replaced by recorders and restored after each test.
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createViewfinder, MENU_ZOOM, HINT_TICKS, SNEAK_KEY, __vf } from "../../src/behavior_pack/scripts/engine/vf_engine.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
@@ -13,6 +13,9 @@ import { BASE_FOV, fovForZoom } from "../../src/behavior_pack/scripts/core/zoom.
 import { NV_SIG } from "../../src/behavior_pack/scripts/core/nv_policy.js";
 import { PARTICLE_ID, SURFACE_GAP } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { createActionbar } from "../../src/behavior_pack/scripts/core/actionbar.js";
+import { checkKeyArgs, checkRaw, checkForm, assertLangArgs } from "./lang_args.mjs";
+
+afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
 setStubLogger(() => {});
 
@@ -124,9 +127,9 @@ function fakeCtx(players = []) {
             findCamera: (p, camId) => (p.hand?.typeId === "filmcam:camera" && parseCam(p.hand.dp.get("filmcam:cam"))?.id === camId ? { slot: p.hand, index: p.slotIndex } : undefined),
         },
         settings: { get: () => ({ telephoto: true, captionCoords: false, captureLoad: "normal" }), features: { telephoto: false } },
-        actionbar: { status: (p, content) => c.status.push({ player: p.id, content, tick: c.tick }) },
-        msg: (p, key, args = [], opts = {}) => c.msgs.push({ player: p.id, key, args, opts, tick: c.tick }),
-        chat: (p, key, args = []) => c.chats.push({ player: p.id, key, args }),
+        actionbar: { status: (p, content) => { checkRaw(content, "vf status"); c.status.push({ player: p.id, content, tick: c.tick }); } },
+        msg: (p, key, args = [], opts = {}) => { checkKeyArgs(key, args, "vf msg"); c.msgs.push({ player: p.id, key, args, opts, tick: c.tick }); },
+        chat: (p, key, args = []) => { checkKeyArgs(key, args, "vf chat"); c.chats.push({ player: p.id, key, args }); },
         sound: (p, id, o = {}) => c.sounds.push({ player: p.id, id, ...o }),
         prefs: { get: (p, n) => c.prefs.get(`${p.id}.${n}`), set: (p, n, v) => c.prefs.set(`${p.id}.${n}`, v) },
         queue: { jobOf: (id) => c.jobs.get(id) },
@@ -154,7 +157,7 @@ function fakePlatform(answers = []) {
         shown,
         answers,
         actionForm: (title, body, buttons) => ({ title, body, buttons }),
-        show: async (form) => { shown.push(form); const a = answers.shift(); return a ? a(form) : { canceled: true }; },
+        show: async (form) => { checkForm(form, "vf form"); shown.push(form); const a = answers.shift(); return a ? a(form) : { canceled: true }; },
         molang: (rgb, size) => ({ rgb, size }),
         rng: () => 0.5,
     };

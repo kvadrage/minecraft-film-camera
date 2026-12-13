@@ -1,6 +1,6 @@
 // Area E engine: the /filmcam: commands (engine/cmd_run.js) and their texts (engine/cmd_text.js), driven through a fake
 // ctx; the other areas' ENGINE functions are replaced by recorders and restored — run: node --test tests/unit/engine_book_cmd.test.mjs
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createCommands, framesTakeAnswer, FIX_GAP, FIX_KEYS } from "../../src/behavior_pack/scripts/engine/cmd_run.js";
 import { sourceOf, resultOf, FAILED_MESSAGE } from "../../src/behavior_pack/scripts/engine/cmd_origin.js";
@@ -11,6 +11,9 @@ import { memoryKV, loadStore, commitStoreFrame, FILM_STORE_MAX, ORPHAN_AGE, TICK
 import { loadFrames, FRAME_MAX } from "../../src/behavior_pack/scripts/core/frames.js";
 import { serializeCam, serializeFilm } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { isPixelGlyph } from "../../src/behavior_pack/scripts/text.js";
+import { checkKeyArgs, checkForm, assertLangArgs } from "./lang_args.mjs";
+
+afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
 setStubLogger(() => {});
 
@@ -76,8 +79,8 @@ function fakeCtx(o = {}) {
         valid: (p) => !!p && p.gone !== true,
         session: (p) => { let s = c.sessions.get(p.id); if (!s) c.sessions.set(p.id, (s = { e: {} })); return s; },
         playerById: (id) => c.players.find((p) => p.id === id),
-        chat: (p, key, args = []) => c.chats.push({ player: p.id, key, args }),
-        msg: (p, key, args = [], opts = {}) => c.msgs.push({ player: p.id, key, args, opts }),
+        chat: (p, key, args = []) => { checkKeyArgs(key, args, "cmd chat"); c.chats.push({ player: p.id, key, args }); },
+        msg: (p, key, args = [], opts = {}) => { checkKeyArgs(key, args, "cmd msg"); c.msgs.push({ player: p.id, key, args, opts }); },
         settings: {
             features: FEATURES,
             get: () => Object.freeze({ ...c.values }),
@@ -96,7 +99,7 @@ function fakeCtx(o = {}) {
     };
     const ui = {
         actionForm: (title, body, buttons) => ({ title, body, buttons }),
-        show: async (form, p) => { c.shown.push({ ...form, player: p.id }); return { canceled: true }; },
+        show: async (form, p) => { checkForm(form, "cmd form"); c.shown.push({ ...form, player: p.id }); return { canceled: true }; },
     };
     const books = [];
     const handbook = { give: (p, by) => { books.push([p.id, by]); return o.bookResult ?? "given"; } };

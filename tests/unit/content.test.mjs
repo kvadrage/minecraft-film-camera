@@ -11,6 +11,7 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import typescript from "typescript";
 import { generate, OWNED_DIRS } from "../../tools/gen-content.mjs";
 import { registerBlockComponents, PHOTO_FRAME_COMPONENT, REGISTERED_BLOCK_COMPONENTS } from "../../src/behavior_pack/scripts/engine/blocks.js";
 import * as press from "../../src/behavior_pack/scripts/core/press.js";
@@ -392,9 +393,9 @@ test("main.js registers the block components first in startup, in their own try/
     assert.match(src, /import \{ registerBlockComponents \} from "\.\/engine\/blocks\.js";/);
 });
 
-test("engine/blocks.js is typechecked (listed in tsconfig.json) and imports nothing", () => {
-    const ts = readJson(join(ROOT, "tsconfig.json"));
-    assert.ok(ts.files.includes("src/behavior_pack/scripts/engine/blocks.js"));
+test("engine/blocks.js is typechecked (a root file of tsconfig.json's program) and imports nothing", () => {
+    const program = typescript.parseJsonConfigFileContent(readJson(join(ROOT, "tsconfig.json")), typescript.sys, ROOT);
+    assert.ok(program.fileNames.some((f) => f.endsWith("/src/behavior_pack/scripts/engine/blocks.js")), "tsc checks it");
     const src = readFileSync(join(BP, "scripts/engine/blocks.js"), "utf8");
     assert.ok(!/^\s*import\s/m.test(src), "no imports: the registry comes in as a parameter");
 });

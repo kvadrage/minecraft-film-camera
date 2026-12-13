@@ -1,7 +1,7 @@
 // engine/film_area.js — area B's film lifecycle around the world film store (spec §7, §14 "film_store", decision 14):
 // the rewind, the eject with its confirmation, the pending set and rewindRetry, the sightings, the prune, the
 // operators' store-full pointer. Driven by fakes (the real film store and work queue).
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createFilmArea, DEATH_RADIUS, ITEM_SWEEP_RADIUS } from "../../src/behavior_pack/scripts/engine/film_area.js";
 import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
@@ -13,6 +13,9 @@ import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, parseCam, parseFilmData, se
 import {
     fakeCtx, fakeEnv, fakeDimension, fakePlayer, cameraStack, FakeStack, itemEntity, flush, tick,
 } from "./engine_capture_fakes.mjs";
+import { assertLangArgs } from "./lang_args.mjs";
+
+afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
 const W = 80, H = 60;
 const header = (tick) => ({ v: 1, w: W, h: H, pal: 1, mode: "plain", zoom: 1, by: "Alex", byId: "-100", tick, top: [], mobs: [], who: [] });

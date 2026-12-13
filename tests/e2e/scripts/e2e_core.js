@@ -15,6 +15,7 @@ import {
     captureStart, captureEnd, proveCapture, captured, actionbarWith, CAPTURE,
     scriptedStart, scriptedEnd, drive, submit, close, forms as recordedForms, worldStoreKeys,
 } from "./e2e_harness.js";
+import { ITEM_HINT_DELAY_TICKS } from "./engine/press_engine.js";
 import { digestPictures, PLACEHOLDER } from "./e2e_picture.js";
 import { camera, loadedCamera, filmRolls, exposedFilm, snapshot, give, fillInventory, cleanupFixtures } from "./e2e_fixtures.js";
 
@@ -236,25 +237,146 @@ test("core: presses — the handbook in the air reaches ENGINE.book.open; the ca
     }
 }, { nocheats: true });
 
-test("core: selection hints — selecting a filmcam item shows its hint once per minute (the harness sees the actionbar)", async () => {
+test("core: hidden stores — an exposed film (or a camera with frames) tapped on a decorated pot or an oak shelf is refused: cancelled, kept, filmcam.msg.store.refused; a snapshot goes into the pot; armor stand / allay taps through interactWithEntity", async () => {
+    const SIM = "filmcam_store";
+    const pot = { x: Z.x0 + 20, y: Y, z: Z.z0 + 15 }, shelf = { x: Z.x0 + 23, y: Y, z: Z.z0 + 15 }, pot2 = { x: Z.x0 + 26, y: Y, z: Z.z0 + 15 };
+    const mobAt = { x: Z.x0 + 20.5, y: Y, z: Z.z0 + 23 };
+    /** @type {any[]} */
+    const mobs = [];
+    /** before-event records of the sim's taps, read AFTER the press router (this listener is registered last) */
+    const seen = [];
+    const record = (ev, on) => { if (ev.player?.name === SIM) seen.push({ on, item: ev.itemStack?.typeId, cancel: ev.cancel === true }); };
+    const offB = M.ctx.on("before.playerInteractWithBlock", (ev) => record(ev, ev.block?.typeId), "e2e");
+    const offE = M.ctx.on("before.playerInteractWithEntity", (ev) => record(ev, ev.target?.typeId), "e2e");
+    captureStart();
+    try {
+        const sim = spawnSim(SIM, pot.x, pot.z - 3, 0);
+        dim.setBlockType(pot, "minecraft:decorated_pot");
+        // the front toward the sim (north): a shelf takes the held item only through its front (S16)
+        dim.getBlock(shelf)?.setPermutation(BlockPermutation.resolve("minecraft:oak_shelf", { "minecraft:cardinal_direction": "north", powered_shelf_type: 0, powered_bit: false }));
+        dim.setBlockType(pot2, "minecraft:decorated_pot");
+        await sleep(10);
+        check("the scene: two decorated pots and an oak shelf facing north", dim.getBlock(pot)?.typeId === "minecraft:decorated_pot" && dim.getBlock(pot2)?.typeId === "minecraft:decorated_pot" &&
+            dim.getBlock(shelf)?.typeId === "minecraft:oak_shelf", statesOf(dim.getBlock(shelf)));
+        check("the harness observes the sim's actionbar", proveCapture(sim), CAPTURE.calls.slice(-3));
+        const inv = sim.getComponent("minecraft:inventory").container;
+        const handOf = (slot) => inv.getItem(slot)?.typeId;
+        /** Select `slot`, stand 2.5 blocks north of B facing it, wait out the press debounce, use the slot on B's north face. */
+        const tapBlock = async (slot, B) => {
+            sim.selectedSlotIndex = slot;
+            sim.teleport({ x: B.x + 0.5, y: Y, z: B.z - 2.5 }, { dimension: dim, rotation: { x: 30, y: 0 } });
+            await sleep(12);
+            const n = seen.length, from = CAPTURE.calls.length;
+            sim.useItemInSlotOnBlock(slot, B, Direction.North, { x: 0.5, y: 0.5, z: 0 });
+            await sleep(4);
+            return { events: seen.slice(n), refused: actionbarWith(from, SIM, "filmcam.msg.store.refused").length, hand: handOf(slot) };
+        };
+        const refusedTap = (t, id) => t.events.length >= 1 && t.events.every((e) => e.cancel) && t.hand === id && t.refused === 1;
+
+        const f = exposedFilm(sim, { frames: 1, slot: 0 });
+        const onPot = await tapBlock(0, pot);
+        check("an exposed film on a decorated pot: the tap is cancelled, the film stays in the hand, the actionbar says filmcam.msg.store.refused", refusedTap(onPot, "filmcam:exposed_film"), onPot);
+        const onShelf = await tapBlock(0, shelf);
+        check("…and on an oak shelf (front toward the sim)", refusedTap(onShelf, "filmcam:exposed_film"), onShelf);
+        check("the film in the hand is still the same roll", M.ctx.items.readFilm(M.ctx.items.slot(sim, 0))?.roll === f.roll, M.ctx.items.readFilm(M.ctx.items.slot(sim, 0)));
+        loadedCamera(sim, { shot: 1, slot: 2 });
+        const camOnPot = await tapBlock(2, pot);
+        check("a camera whose film holds a shot frame on the pot: refused the same way (the router reads the camera's data in the before-event)", refusedTap(camOnPot, "filmcam:camera"), camOnPot);
+        const s = snapshot(sim, { slot: 1 });
+        const snapOnPot = await tapBlock(1, pot2);
+        check("a snapshot on a decorated pot is not refused: not cancelled, no hint", snapOnPot.events.length >= 1 && snapOnPot.events.every((e) => !e.cancel) && snapOnPot.refused === 0, snapOnPot);
+        check("…and the pot took it (the control: a simulated player's tap does put the held item into a pot, so the kept film above was the refusal)", snapOnPot.hand === undefined, { hand: snapOnPot.hand, snapshot: s.typeId });
+
+        // entities: the film given to an armor stand, then to an allay, by the sim's interactWithEntity
+        for (const type of ["minecraft:armor_stand", "minecraft:allay"]) {
+            if (handOf(0) !== "filmcam:exposed_film") exposedFilm(sim, { frames: 1, slot: 0 }); // a previous mob took it
+            sim.selectedSlotIndex = 0;
+            sim.teleport({ x: mobAt.x, y: Y, z: mobAt.z - 2 }, { dimension: dim, rotation: { x: 10, y: 0 } });
+            const mob = dim.spawnEntity(type, mobAt);
+            mobs.push(mob);
+            await sleep(12);
+            const n = seen.length, from = CAPTURE.calls.length;
+            let r;
+            try { r = sim.interactWithEntity(mob); } catch (e) { r = String(e); }
+            await sleep(4);
+            const ev = seen.slice(n), refused = actionbarWith(from, SIM, "filmcam.msg.store.refused").length, hand = handOf(0);
+            if (ev.length) {
+                check(`${type}: the sim's interactWithEntity fired before.playerInteractWithEntity — cancelled, the film kept, filmcam.msg.store.refused`,
+                    ev.every((e) => e.cancel) && hand === "filmcam:exposed_film" && refused === 1, { interact: r, events: ev, refused, hand });
+            } else {
+                // BDS 1.26.66.1 (2026-12-13): no event, and the mob takes the film (hand empty) — sims bypass the before-event
+                info(`${type}: a simulated player's interactWithEntity fired no before.playerInteractWithEntity (nothing to cancel) — the refusal is covered by the unit tests; a real client's tap is the check`,
+                    { interact: r, hand: hand ?? "empty: the mob took the film", refused });
+            }
+            try { mob.remove(); } catch { /* gone */ }
+        }
+    } finally {
+        offB(); offE();
+        captureEnd();
+        for (const m of mobs) try { if (m.isValid) m.remove(); } catch { /* */ }
+        for (const p of [pot, shelf, pot2]) try { dim.setBlockType(p, "minecraft:air"); } catch { /* */ }
+        for (const e of dim.getEntities({ type: "minecraft:item", location: shelf, maxDistance: 8 })) try { e.remove(); } catch { /* */ }
+    }
+}, { nocheats: true });
+
+test("core: selection hints — a filmcam item's hint comes ITEM_HINT_DELAY_TICKS after the selection (past the vanilla name popup) if still held, once per minute (the harness sees the actionbar)", async () => {
+    // the slot changes the engine saw for this sim: no hint after a change that fired is a failure, not an info line
+    // (the delayed hint reads the real main hand — ctx.items.mainhand / typeOf — which no unit test covers)
+    /** @type {number[]} */
+    const slotEvents = [];
+    const offSlot = M.ctx.on("after.playerHotbarSelectedSlotChange", (ev) => { if (ev.player?.name === "filmcam_hint") slotEvents.push(ev.newSlotSelected); }, "e2e");
     captureStart();
     try {
         const sim = spawnSim("filmcam_hint", Z.x0 + 14, Z.z0 + 4, 0);
         await sleep(10);
         check("the harness observes a simulated player's actionbar, titles and sounds", proveCapture(sim), CAPTURE.calls.slice(-3));
         snapshot(sim, { slot: 4, select: false });
-        const from = CAPTURE.calls.length;
+        give(sim, "filmcam:handbook", 1, 6);
+        const from = CAPTURE.calls.length, t0 = system.currentTick;
         sim.selectedSlotIndex = 4;
-        await sleep(5);
+        await sleep(ITEM_HINT_DELAY_TICKS - 10);
+        const early = actionbarWith(from, sim.name, "filmcam.msg.item.snapshot");
+        await sleep(25);
         const seen = actionbarWith(from, sim.name, "filmcam.msg.item.snapshot");
-        if (seen.length) check("selecting a snapshot shows 'Snapshot: the picture …'", seen.length === 1, seen);
-        else info("a script's selectedSlotIndex fired no playerHotbarSelectedSlotChange", "the hint is checked by a real client (bots / retail walk)");
+        if (seen.length) {
+            check(`selecting a snapshot shows 'Snapshot: the picture …' once, ${ITEM_HINT_DELAY_TICKS} ticks after the slot change (not over the vanilla name popup)`,
+                early.length === 0 && seen.length === 1 && seen[0].tick - t0 >= ITEM_HINT_DELAY_TICKS - 1, { early: early.length, ticksAfter: seen.map((c) => c.tick - t0) });
+            const f2 = CAPTURE.calls.length;
+            sim.selectedSlotIndex = 6; // the handbook…
+            await sleep(10);
+            sim.selectedSlotIndex = 7; // …put away (an empty slot) within the delay
+            await sleep(ITEM_HINT_DELAY_TICKS + 10);
+            check("a handbook selected and put away within the delay shows no hint", actionbarWith(f2, sim.name, "filmcam.msg.item.handbook").length === 0,
+                captured(f2, sim.name, "actionbar").map((c) => c.value));
+            const f3 = CAPTURE.calls.length, t3 = system.currentTick;
+            sim.selectedSlotIndex = 6;
+            await sleep(ITEM_HINT_DELAY_TICKS + 5);
+            const book = actionbarWith(f3, sim.name, "filmcam.msg.item.handbook");
+            check("selected again and kept: the handbook's hint, 40 ticks later (the put-away one used no rate limit)", book.length === 1 &&
+                book[0].tick - t3 >= ITEM_HINT_DELAY_TICKS - 1, book.map((c) => c.tick - t3));
+            // another area's message inside the delay (B's commit 'Click! Frames left: 7' after a shot) keeps the line:
+            // the hint reads the real session.ab (press_engine otherMessageHeld), and is skipped
+            camera(sim, { slot: 5, select: false });
+            await sleep(2);
+            const f4 = CAPTURE.calls.length;
+            sim.selectedSlotIndex = 5;
+            await sleep(20);
+            M.ctx.msg(sim, "filmcam.msg.shot.done", ["7"]);
+            await sleep(ITEM_HINT_DELAY_TICKS);
+            check("a message posted inside the delay (B's 'Click! Frames left: 7') is not cut short by the camera's hint",
+                actionbarWith(f4, sim.name, "filmcam.msg.item.camera").length === 0 && actionbarWith(f4, sim.name, "filmcam.msg.shot.done").length >= 1,
+                captured(f4, sim.name, "actionbar").map((c) => [c.tick, c.value?.translate ?? c.value]));
+        } else if (slotEvents.includes(4)) {
+            check(`selecting a snapshot fired playerHotbarSelectedSlotChange, so its hint must come ${ITEM_HINT_DELAY_TICKS} ticks later`, false,
+                { slotEvents, actionbar: captured(from, sim.name, "actionbar").map((c) => c.value) });
+        } else info("a script's selectedSlotIndex fired no playerHotbarSelectedSlotChange", { slotEvents, note: "the hint is checked by a real client (bots / retail walk)" });
         const n = CAPTURE.calls.length;
         M.ctx.msg(sim, "filmcam.msg.inv.full", [], { sound: "random.click", pitch: 0.6 });
         await sleep(2);
         check("ctx.msg: the arbiter sends the line and its sound", actionbarWith(n, sim.name, "filmcam.msg.inv.full").length === 1 &&
             captured(n, sim.name, "sound").some((c) => c.value === "random.click"), CAPTURE.calls.slice(n));
     } finally {
+        offSlot();
         captureEnd();
     }
 }, { nocheats: true });

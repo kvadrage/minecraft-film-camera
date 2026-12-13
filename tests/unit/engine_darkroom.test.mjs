@@ -1,7 +1,7 @@
 // engine/darkroom_pages.js + darkroom_job.js + darkroom_flow.js — the Darkroom Table (spec §8, §11), driven through
 // a fake ctx (a fake inventory with the ctx.items semantics, the real core film store over a memory KV, a fake work
 // queue that runs a job's handlers on demand) and fake forms.
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { d1Body, d1Buttons, processLine, needList, alternatives, changePage, chooserPage, zoomLabel, KEYS } from "../../src/behavior_pack/scripts/engine/darkroom_pages.js";
 import {
@@ -19,6 +19,9 @@ import {
     parseFilmData, serializeFilm, filmLore, FILM_DP, SNAP_DP, PIC_DP, ITEM_EXPOSED, checkSnapshotItem, snapLore,
 } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { zoomCode } from "../../src/behavior_pack/scripts/core/zoom.js";
+import { checkKeyArgs, checkForm, assertLangArgs } from "./lang_args.mjs";
+
+afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
 setStubLogger(() => {});
 
@@ -92,8 +95,8 @@ function fakeWorld() {
         isCreative: (p) => p.mode === "creative",
         isVisitor: (p) => p.visitor === true,
         isSpectator: (p) => p.mode === "spectator",
-        msg: (p, key, args = [], opts = {}) => msgs.push({ p: p.id, key, args, opts }),
-        chat: (p, key, args = []) => chats.push({ p: p.id, key, args }),
+        msg: (p, key, args = [], opts = {}) => { checkKeyArgs(key, args, "darkroom msg"); msgs.push({ p: p.id, key, args, opts }); },
+        chat: (p, key, args = []) => { checkKeyArgs(key, args, "darkroom chat"); chats.push({ p: p.id, key, args }); },
         sound: (p, id) => sounds.push({ p: p.id, id }),
         queue: {
             enqueue: (spec) => {
@@ -193,6 +196,7 @@ function fakeUi() {
         actionForm: (title, body, buttons) => ({ kind: "action", title, body, buttons }),
         modalForm: (title, fields) => ({ kind: "modal", title, fields }),
         show: async (form) => {
+            checkForm(form, "darkroom form");
             ui.shown.push(form);
             const a = ui.answers.shift();
             return a ? a(form) : { canceled: true, cancelationReason: "UserClosed" };

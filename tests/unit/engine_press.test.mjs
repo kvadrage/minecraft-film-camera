@@ -1,12 +1,17 @@
 // engine/press_engine.js — every press of ours, routed once (spec §2 Presses, §8 opening, §10 taps, decision 16),
 // driven through a fake ctx with fake events; the ENGINE handlers are replaced by recorders (and restored).
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { install, ROUTES, ITEM_HINT_TICKS, HINT_OPTS } from "../../src/behavior_pack/scripts/engine/press_engine.js";
+import { install, ROUTES, ITEM_HINT_TICKS, ITEM_HINT_DELAY_TICKS, HINT_OPTS } from "../../src/behavior_pack/scripts/engine/press_engine.js";
 import { ENGINE, PLAN, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { initialState } from "../../src/behavior_pack/scripts/core/viewfinder.js";
 import { debounceInit, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT } from "../../src/behavior_pack/scripts/core/press.js";
 import { serializeCam } from "../../src/behavior_pack/scripts/core/item_data.js";
+import { createActionbar, postMessage, MESSAGE_HOLD_TICKS } from "../../src/behavior_pack/scripts/core/actionbar.js";
+import { tr } from "../../src/behavior_pack/scripts/text.js";
+import { checkKeyArgs, assertLangArgs } from "./lang_args.mjs";
+
+afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
 setStubLogger(() => {});
 
@@ -23,27 +28,43 @@ function recordEngine() {
 }
 
 function fakeCtx() {
-    const handlers = new Map(), deferred = [], msgs = [], sessions = new Map(), errors = [];
-    const c = { tick: 500, handlers, deferred, msgs, sessions, errors, mode: new Map(), sneak: new Map(), slot: 0 };
+    const handlers = new Map(), deferred = [], msgs = [], sessions = new Map(), errors = [], timers = [];
+    const c = { tick: 500, handlers, deferred, msgs, sessions, errors, timers, mode: new Map(), sneak: new Map(), slot: 0, held: new Map() };
     const ctx = {
         on: (name, fn) => { handlers.set(name, fn); return () => {}; },
         run: (fn) => deferred.push(fn),
+        later: (ticks, fn) => timers.push({ at: c.tick + ticks, fn }),
         now: () => c.tick,
         session: (p) => {
             let s = sessions.get(p.id);
-            if (!s) sessions.set(p.id, (s = { id: p.id, vf: initialState(), deb: debounceInit(), blockDeb: debounceInit(), itemHintAt: {}, once: new Set() }));
+            if (!s) sessions.set(p.id, (s = { id: p.id, vf: initialState(), deb: debounceInit(), blockDeb: debounceInit(), ab: createActionbar(), itemHintAt: {}, once: new Set() }));
             return s;
         },
         valid: (p) => p.isValid !== false,
         input: { mode: (p) => c.mode.get(p.id) ?? "Touch", sneaking: (p) => c.sneak.get(p.id) ?? false },
-        items: { selected: () => c.slot },
-        msg: (p, key, args = [], opts = {}) => msgs.push({ player: p.id, key, args, opts }),
+        // the main hand: what c.held says (a selection sets it, like the real game)
+        items: { selected: () => c.slot, mainhand: (p) => c.held.get(p.id), typeOf: (slot) => slot?.typeId },
+        // like the real ctx (ctx.msg → ctx.actionbar.message): onto the player's actionbar state, then recorded
+        msg: (p, key, args = [], opts = {}) => {
+            checkKeyArgs(key, args, "press msg");
+            postMessage(ctx.session(p).ab, tr(key, ...args), c.tick, opts.hold, opts.soft === true);
+            msgs.push({ player: p.id, key, args, opts });
+        },
         error: (where, err) => errors.push([where, String(err)]),
     };
     install(ctx);
     return { c, ctx };
 }
 const flush = (c) => { while (c.deferred.length) c.deferred.shift()(); };
+/** Let n ticks pass, one at a time, running the ctx.later timers that fall due. */
+function advance(c, n) {
+    for (let i = 0; i < n; i++) {
+        c.tick += 1;
+        const due = c.timers.filter((t) => t.at <= c.tick);
+        c.timers.splice(0, c.timers.length, ...c.timers.filter((t) => t.at > c.tick));
+        for (const t of due) t.fn();
+    }
+}
 const player = (id = "p1") => ({ id, name: id, isValid: true });
 /** @param {string} typeId @param {Record<string, string>} [dp] */
 const stack = (typeId, dp = {}) => ({ typeId, localizationKey: typeId.replace("filmcam:", "").replace(/(^|_)(\w)/g, (_, __, x) => x.toUpperCase()), getDynamicProperty: (k) => dp[k] });
@@ -267,23 +288,134 @@ test("our blocks with any other item or an empty hand: table → darkroom, frame
     }
 });
 
-test("selection hints: one per kind per ITEM_HINT_TICKS, with the item's name", () => {
-    const { c } = fakeCtx();
+test("selection hints wait out the vanilla item-name popup: shown ITEM_HINT_DELAY_TICKS after the slot change, only if that kind is still held and was not used meanwhile", () => {
+    assert.equal(ITEM_HINT_DELAY_TICKS, 40, "the popup sits at the same height for ~2 s (retail walk)");
+    const { c, ctx } = fakeCtx();
     const p = player();
-    const sel = (s) => c.handlers.get("after.playerHotbarSelectedSlotChange")({ player: p, itemStack: s, newSlotSelected: 1, previousSlotSelected: 0 });
+    /** A slot change to this stack: the main hand holds it from now on. */
+    const sel = (s) => {
+        c.held.set(p.id, s);
+        c.handlers.get("after.playerHotbarSelectedSlotChange")({ player: p, itemStack: s, newSlotSelected: 1, previousSlotSelected: 0 });
+    };
+    const keys = () => c.msgs.map((m) => m.key);
     sel(CAMERA());
+    assert.deepEqual(keys(), [], "nothing at the slot change: the vanilla popup is showing the name");
+    advance(c, ITEM_HINT_DELAY_TICKS - 1);
+    assert.deepEqual(keys(), [], "still nothing one tick early");
+    advance(c, 1);
+    assert.deepEqual(c.msgs.map((m) => [m.key, m.args, m.opts]), [["filmcam.msg.item.camera", [{ translate: "Camera" }], { soft: true }]],
+        "then the hint, with the item's name, soft (a raise replaces it at once)");
+    assert.equal(ctx.session(p).itemHintAt.camera, 540, "the rate limit counts from the hint shown");
     sel(CAMERA());
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.equal(keys().length, 1, "once per kind per ITEM_HINT_TICKS");
+
+    // switched away before the hint: nothing, and the kind's rate limit is not used up
     sel(stack("filmcam:handbook"));
+    advance(c, 10);
     sel(stack("minecraft:dirt"));
+    advance(c, ITEM_HINT_DELAY_TICKS);
     sel(undefined);
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.equal(keys().length, 1, "the handbook was put away within the delay: no hint");
+    sel(stack("filmcam:handbook"));
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.deepEqual(keys().slice(1), ["filmcam.msg.item.handbook"], "selected again and kept: its hint");
+
+    // the delay counts from the LAST selection: scrolling over two films shows one hint, 40 ticks after the second
+    sel(stack("filmcam:exposed_film"));
+    advance(c, 10);
+    sel(stack("filmcam:exposed_film"));
+    advance(c, ITEM_HINT_DELAY_TICKS - 1);
+    assert.equal(keys().length, 2, "not 40 ticks after the first film");
+    advance(c, 1);
+    assert.deepEqual(keys().slice(2), ["filmcam.msg.item.exposed"], "one hint, 40 ticks after the second");
+
+    // the slot kept but the item gone (dropped, moved in the inventory): nothing
+    sel(stack("filmcam:snapshot_ir"));
+    advance(c, 20);
+    c.held.set(p.id, undefined);
+    advance(c, 20);
+    assert.equal(keys().length, 3, "the main hand no longer holds a snapshot");
+
+    // raised within the delay: the viewfinder's status line is the hint
     c.tick += ITEM_HINT_TICKS;
     sel(CAMERA());
-    assert.deepEqual(c.msgs.map((m) => [m.key, m.args]), [
-        ["filmcam.msg.item.camera", [{ translate: "Camera" }]],
-        ["filmcam.msg.item.handbook", [{ translate: "Handbook" }]],
-        ["filmcam.msg.item.camera", [{ translate: "Camera" }]],
-    ]);
-    assert.ok(c.msgs.every((m) => m.opts.soft === true), "soft: the viewfinder's status (a raise right after) replaces the hint at once");
+    advance(c, 20);
+    ctx.session(p).vf = { s: "raised", t: 1, camId: "abcd1234", mode: "plain", zoom: 1, tele: false, anchor: { x: 0, y: 0, z: 0 }, shutterFrom: 0, marker: /** @type {any} */ ({}) };
+    advance(c, 20);
+    assert.equal(keys().length, 3, "no hint over the raised viewfinder");
+    ctx.session(p).vf = initialState();
+    sel(CAMERA());
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.deepEqual(keys().slice(3), ["filmcam.msg.item.camera"], "lowered, selected again: the hint (the skipped one used no rate limit)");
+
+    // used within the delay (a raise refused while walking, a refusal hint, a form): that press had its own
+    // feedback on the actionbar or screen, and a later hint would cut it short
+    sel(stack("filmcam:snapshot_color"));
+    advance(c, 10);
+    use(c, p, stack("filmcam:snapshot_color"));
+    flush(c);
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.equal(keys().length, 4, "pressed within the delay: no hint over the press's own feedback");
+    sel(stack("filmcam:snapshot_color"));
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.deepEqual(keys().slice(4), ["filmcam.msg.item.snapshot"], "selected again and not pressed: the hint");
+
+    // a player who left within the delay gets nothing
+    c.tick += ITEM_HINT_TICKS;
+    sel(stack("filmcam:snapshot_bw"));
+    p.isValid = false;
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.equal(keys().length, 5);
+    assert.equal(c.timers.length, 0, "every timer ran");
+    assert.ok(c.msgs.every((m) => m.opts.soft === true));
+});
+
+test("a delayed selection hint never cuts another area's message short (B's 'Click! Frames left' at a commit, the darkroom's 'wait'); an earlier selection hint gives way", () => {
+    const { c, ctx } = fakeCtx();
+    const p = player();
+    const sel = (s) => {
+        c.held.set(p.id, s);
+        c.handlers.get("after.playerHotbarSelectedSlotChange")({ player: p, itemStack: s, newSlotSelected: 1, previousSlotSelected: 0 });
+    };
+    const keys = () => c.msgs.map((m) => m.key);
+    const shown = () => ctx.session(p).ab.msg?.content?.translate;
+
+    // shot, then the hotbar moved to a snapshot while the capture job ran (no press of ours since): the job's commit
+    // posts its message inside the delay — the hint would replace it 10 ticks into its 60-tick hold
+    sel(stack("filmcam:snapshot_bw"));
+    advance(c, 30);
+    ctx.msg(p, "filmcam.msg.shot.done", ["7"]); // capture_area.js commit (also 'filmcam.msg.film.make_room' there)
+    advance(c, ITEM_HINT_DELAY_TICKS - 30);
+    assert.deepEqual(keys(), ["filmcam.msg.shot.done"], "no hint over 'Click! Frames left: 7'");
+    assert.equal(shown(), "filmcam.msg.shot.done", "the message keeps the actionbar");
+    assert.equal(ctx.session(p).itemHintAt.snapshot, undefined, "the skipped hint used no rate limit");
+
+    // a soft message with a long hold, posted before the selection (darkroom_flow.js: 'Developing… wait', 400 ticks)
+    advance(c, MESSAGE_HOLD_TICKS);
+    ctx.msg(p, "filmcam.dark.wait", [], { soft: true, hold: 400 });
+    advance(c, 100);
+    sel(stack("filmcam:snapshot_bw"));
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.deepEqual(keys().slice(1), ["filmcam.dark.wait"], "no hint over the darkroom's wait either");
+    assert.equal(shown(), "filmcam.dark.wait");
+
+    // that message over, the next selection shows the hint
+    advance(c, 300);
+    sel(stack("filmcam:snapshot_bw"));
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.deepEqual(keys().slice(2), ["filmcam.msg.item.snapshot"]);
+
+    // an earlier selection hint is no obstacle: the handbook selected 10 ticks after the snapshot's hint appeared — its
+    // hint comes while the snapshot's is still held and replaces it (else the snapshot's would stay over the handbook)
+    advance(c, 10);
+    sel(stack("filmcam:handbook"));
+    advance(c, ITEM_HINT_DELAY_TICKS - 1);
+    assert.ok(shown() === "filmcam.msg.item.snapshot" && ctx.session(p).ab.msg.until > c.tick + 1, "the snapshot's hint is still held when the handbook's is due");
+    advance(c, 1);
+    assert.deepEqual(keys().slice(3), ["filmcam.msg.item.handbook"]);
+    assert.equal(shown(), "filmcam.msg.item.handbook");
 });
 
 test("a throwing rewind retry (B) is logged and the routed handler still runs: the raise, the shutter, the table", () => {

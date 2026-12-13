@@ -1,6 +1,6 @@
 // engine/viewer_pages.js + engine/viewer_flow.js — the photo viewers (spec §7 Negatives, §9), driven through a fake
 // ctx (a fake inventory, the real core film store over a memory KV, a fake clock and scheduler) and fake forms.
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
     DEFAULT_TIER, TIERS, RENDER_GAP_TICKS, effectiveTier, nextTier, pictureButton, snapshotCaption, negativeCaption,
@@ -18,6 +18,9 @@ import { snapshotSnap } from "../../src/behavior_pack/scripts/core/darkroom.js";
 import { packPixel, hazeWord, depthCode, SKY_WORD, KIND_BLOCK, FACE_UP, FACE_NS, HEAT_ORGANIC, HEAT_AMBIENT, FLAG_FOLIAGE } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { parseFilmData, serializeFilm, filmLore, FILM_DP, SNAP_DP, PIC_DP, ITEM_EXPOSED, checkSnapshotItem, snapLore } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { zoomCode } from "../../src/behavior_pack/scripts/core/zoom.js";
+import { checkForm, assertLangArgs } from "./lang_args.mjs";
+
+afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
 setStubLogger(() => {});
 
@@ -161,6 +164,7 @@ function fakeUi() {
         answers: [],
         actionForm: (title, body, buttons) => ({ kind: "action", title, body, buttons }),
         show: async (form) => {
+            checkForm(form, "viewer form");
             ui.shown.push(form);
             const a = ui.answers.shift();
             return a ? a(form) : { canceled: true, cancelationReason: "UserClosed" };

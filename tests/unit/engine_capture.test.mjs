@@ -1,6 +1,6 @@
 // engine/capture_area.js + engine/capture_world.js — area B's shutter, capture job and commit (spec §6, §7, §14
 // "commit"), driven by fakes: the real work queue, the real film store, a voxel fake world as the Dimension.
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createCaptureArea, SHUTTER_SOUND, CURSOR_RETRY_TICKS } from "../../src/behavior_pack/scripts/engine/capture_area.js";
 import {
@@ -22,6 +22,9 @@ import { QUEUE_CAP } from "../../src/behavior_pack/scripts/core/queue.js";
 import {
     fakeCtx, fakeEnv, fakeDimension, fakePlayer, cameraStack, FakeStack, writes, tick, tickUntil, flush, stageWorld, rng,
 } from "./engine_capture_fakes.mjs";
+import { assertLangArgs } from "./lang_args.mjs";
+
+afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
 const SHOT = Object.freeze({ tick: 0, mode: "plain", zoom: 1, vfov: zoomFov(1), tele: false });
 

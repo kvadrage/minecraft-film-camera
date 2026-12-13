@@ -19,7 +19,8 @@
 //    reach arrive as block / entity events, and dropping them on Touch made close-range shots impossible there —
 //    while raised a tap has no other meaning). The debounce still allows one shutter per press.
 //  * IDLE, entity taps are never presses: no cancel, no action (trading, riding, leashing stay vanilla) — except an
-//    armor stand (HIDDEN_STORE_ENTITIES) with an exposed film or a camera with shot frames: cancel + HINT_STORE_REFUSED.
+//    armor stand or an allay (HIDDEN_STORE_ENTITIES) with an exposed film or a camera with shot frames: cancel +
+//    HINT_STORE_REFUSED.
 //  * IDLE, block taps:
 //      our Darkroom Table or Photo Frame → cancel + that block's action (every press kind);
 //      vanilla item frames (decision 16): exposed film, or a camera whose film holds shot frames (film.n ≥ 1) →
@@ -49,10 +50,11 @@ export const BLOCK_FRAME = "filmcam:photo_frame";
 export const VANILLA_FRAMES = Object.freeze(["minecraft:frame", "minecraft:glow_frame"]);
 /**
  * Vanilla blocks and entities that take a held item where the sweep can't see it (F41/F42: decorated pots, shelves,
- * armor stands): an exposed film or a camera with shot frames there would look unseen and could be pruned at the cap
- * (decision 24) — so they are refused like vanilla item frames (integration 2026-12-13, extends decision 16).
+ * armor stands; review R12: an allay takes the held item into its hand): an exposed film or a camera with shot frames
+ * there would look unseen and could be pruned at the cap (decision 24) — so they are refused like vanilla item frames
+ * (integration 2026-12-13, extends decision 16).
  */
-export const HIDDEN_STORE_ENTITIES = Object.freeze(["minecraft:armor_stand"]);
+export const HIDDEN_STORE_ENTITIES = Object.freeze(["minecraft:armor_stand", "minecraft:allay"]);
 /** @param {string | undefined} typeId */
 export const isHiddenStoreBlock = (typeId) => typeId === "minecraft:decorated_pot" || (typeof typeId === "string" && typeId.startsWith("minecraft:") && typeId.endsWith("_shelf"));
 export const HINT_STORE_REFUSED = "filmcam.msg.store.refused";
