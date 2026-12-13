@@ -12,7 +12,7 @@ import { parseCam, serializeCam } from "../../src/behavior_pack/scripts/core/ite
 import { VF_CODE, TITLE_CLEAR } from "../../src/behavior_pack/scripts/core/ui_codes.js";
 import { BASE_FOV, fovForZoom } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { NV_SIG } from "../../src/behavior_pack/scripts/core/nv_policy.js";
-import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_PULL } from "../../src/behavior_pack/scripts/core/thermal.js";
+import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_PULL, OCC_DIM, OCC_PULL, MIN_ANGLE, PROJECT_MAX, COLD_RGB, RAY_BUDGET } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { createActionbar } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import { checkKeyArgs, checkRaw, checkForm, assertLangArgs } from "./lang_args.mjs";
 import { ACTIONBAR_MAX, lineWidth, renderLine } from "./actionbar_width.mjs";
@@ -903,11 +903,164 @@ test("thermal: markers on the viewer's side of each mob's box (retail P2), only 
         }
         assert.ok(vf.status().particlesPerSecond > 0);
         assert.equal(c.query.excludeGameModes, undefined, "no excludeGameModes: it drops every non-player entity on BDS");
-        assert.ok(c.query.maxDistance === 40 && c.query.excludeTypes.includes("minecraft:item"), JSON.stringify(c.query));
+        assert.ok(c.query.maxDistance === 64 && c.query.closest === 48 && c.query.excludeTypes.includes("minecraft:item"), `v0.2: radius 64, the 48 closest (${JSON.stringify(c.query)})`);
         vf.release(p);
         const n = p.particles.length;
         advance(c, 10);
         assert.equal(p.particles.length, n, "no markers after the lower");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+/**
+ * A fake dimension.getBlockFromRay over solid cells for the v0.2 occlusion rays: the nearest cell the ray enters
+ * (passable cells only with includePassableBlocks), a ray starting inside a cell gets that cell, each call's options
+ * recorded; `throws(o, d, opts)` true → it throws like a ray into a non-ticking chunk.
+ */
+function wallWorld(cells, throws = () => false) {
+    const calls = [];
+    const fn = (o, d, opts) => {
+        calls.push(opts);
+        if (throws(o, d, opts)) throw new Error("not in a chunk currently loaded and ticking");
+        const u = normalize(d);
+        let best = null;
+        for (const c of cells) {
+            if (c.passable && !opts?.includePassableBlocks) continue;
+            const inCell = o.x >= c.cell.x && o.x < c.cell.x + 1 && o.y >= c.cell.y && o.y < c.cell.y + 1 && o.z >= c.cell.z && o.z < c.cell.z + 1;
+            const h = inCell ? { t: 0, face: "Up" } : rayBox(o, u, c.cell, { x: c.cell.x + 1, y: c.cell.y + 1, z: c.cell.z + 1 });
+            if (h && (!best || h.t < best.h.t)) best = { c, h };
+        }
+        if (!best) return undefined;
+        return { block: { location: { ...best.c.cell }, typeId: best.c.typeId ?? "minecraft:stone" }, face: best.h.face, faceLocation: { x: 0, y: 0, z: 0 } };
+    };
+    fn.calls = calls;
+    return fn;
+}
+/** A fake mob (or player) for the thermal query. */
+function fakeMob(id, typeId, center, extent, over = {}) {
+    return {
+        id, typeId, isValid: true, location: { x: center.x, y: center.y - extent.y, z: center.z },
+        getAABB: () => ({ center, extent }), getEffect: () => undefined, getComponent: () => undefined, ...over,
+    };
+}
+/** Raise p in the thermal view among `entities` with the world's getBlockFromRay. */
+function thermalScene(entities, rayFn) {
+    const t = setup();
+    t.c.entities = entities;
+    t.p.dimension.getEntities = (o) => { t.c.query = o; return t.c.entities; };
+    t.p.dimension.getBlockFromRay = rayFn;
+    t.p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+    t.vf.raise(t.p, {});
+    return t;
+}
+const dist3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+test("thermal v0.2 x-ray (owner wish 6): a cow behind a wall shows just in front of the wall's near face at 75 % brightness; a standing player behind it shows, a sneaking one does not; the occlusion rays hit liquids and skip passable blocks; the stats count it", () => {
+    // the eye (70.5, -58.38, 10.5) looks south; a stone wall z 15, y -61..-57; a cow and a player 4–5 blocks behind it
+    const cells = [];
+    for (let x = 66; x <= 75; x++) for (let y = -61; y <= -57; y++) cells.push({ cell: { x, y, z: 15 } });
+    const world = wallWorld(cells);
+    const cow = fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 19.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    const friend = fakeMob("p2", "minecraft:player", { x: 72.5, y: -59.1, z: 19.5 }, { x: 0.3, y: 0.9, z: 0.3 }, { isSneaking: false, getGameMode: () => "Survival" });
+    const { p, c, vf, rec } = thermalScene([cow, friend], world);
+    try {
+        advance(c, 12);
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        const cowMarks = heat.filter((h) => Math.abs(h.loc.x - 70.5) < 0.6);
+        const friendMarks = heat.filter((h) => h.loc.x > 71.2);
+        assert.ok(cowMarks.length >= 4, `${cowMarks.length} cow markers`);
+        for (const h of cowMarks) {
+            assert.ok(h.loc.z < 15 && h.loc.z >= 15 - OCC_PULL - 0.02, `just in front of the wall's near face: z ${h.loc.z}`);
+            assert.deepEqual(h.m.rgb, [OCC_DIM, 0.45 * OCC_DIM, 0.05 * OCC_DIM], "dimmed warm");
+        }
+        assert.ok(friendMarks.length >= 3, `a standing player through the wall: ${friendMarks.length}`);
+        for (const h of friendMarks) assert.deepEqual(h.m.rgb, [OCC_DIM, 0.95 * OCC_DIM, 0.8 * OCC_DIM], "dimmed pale");
+        const occ = world.calls.filter((o) => o && o.includePassableBlocks === false);
+        assert.ok(occ.length > 0 && occ.every((o) => o.includeLiquidBlocks === true && o.maxDistance >= 1), "occlusion rays: liquids yes, passable no");
+        const st = vf.thermal.stats;
+        assert.ok(st.occluded >= 5 && st.losRays > 0 && st.backRays > 0 && st.cachedSpans > 0, JSON.stringify(st));
+        assert.ok(vf.thermal.viewer("p1").rays > 0 && vf.thermal.viewer("p1").rays <= RAY_BUDGET, "the last emission's rays (the backoff counts them)");
+        // the player sneaks: hidden behind the wall
+        friend.isSneaking = true;
+        const n = p.particles.length;
+        advance(c, 12);
+        const later = p.particles.slice(n).filter((x) => x.id === PARTICLE_ID);
+        assert.ok(later.some((h) => Math.abs(h.loc.x - 70.5) < 0.6), "the cow still shows");
+        assert.ok(!later.some((h) => h.loc.x > 71.2), "a sneaking player is not seen through the wall");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("thermal v0.2: grass in front of a cow does not hide it (passable blocks skipped); a far cow (≥ 16 blocks) is one blob 16 blocks out on its line of sight; a golem is cyan-white", () => {
+    const grass = [];
+    for (let x = 69; x <= 72; x++) grass.push({ cell: { x, y: -60, z: 14 }, typeId: "minecraft:tall_grass", passable: true });
+    const near = fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 15.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    const far = fakeMob("cow2", "minecraft:cow", { x: 70.5, y: -59.35, z: 40.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    const golem = fakeMob("golem", "minecraft:iron_golem", { x: 74.5, y: -58.65, z: 16.5 }, { x: 0.7, y: 1.35, z: 0.7 });
+    const { p, c, rec } = thermalScene([near, far, golem], wallWorld(grass));
+    try {
+        advance(c, 12);
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        const eye = p.getHeadLocation();
+        const nearMarks = heat.filter((h) => h.loc.z > 14.5 && h.loc.z < 15.2);
+        assert.ok(nearMarks.length >= 2 && nearMarks.every((h) => h.m.rgb[0] === 1 && h.loc.z >= 15.5 - 0.45 - SURFACE_GAP - 1e-9), "bright, on the cow's face (grass skipped)");
+        const blobs = heat.filter((h) => Math.abs(dist3(h.loc, eye) - PROJECT_MAX) < 1e-6);
+        assert.ok(blobs.length >= 3, `the far cow: ${blobs.length} emissions of one blob`);
+        const dir = normalize({ x: 0, y: -59.35 - eye.y, z: 40.5 - eye.z });
+        for (const b of blobs) {
+            const u = normalize({ x: b.loc.x - eye.x, y: b.loc.y - eye.y, z: b.loc.z - eye.z });
+            assert.ok(u.x * dir.x + u.y * dir.y + u.z * dir.z > 1 - 1e-9, "on the line of sight to its centre");
+            assert.ok(Math.abs(b.m.size - MIN_ANGLE * PROJECT_MAX) < 1e-9, "the minimum angular size");
+        }
+        const golemMarks = heat.filter((h) => h.loc.x > 73);
+        assert.ok(golemMarks.length >= 4 && golemMarks.every((h) => JSON.stringify(h.m.rgb) === JSON.stringify(COLD_RGB)), "cyan-white");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("thermal v0.2: a ray that starts inside a block gets that block back (F50: a head in a cobweb) — the occlusion ray looks past that cell once, so the block around the eye never hides everything", () => {
+    const cow = fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 15.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    // the eye (70.5, -58.38, 10.5) in a cobweb cell
+    const web = [{ cell: { x: 70, y: -59, z: 10 }, typeId: "minecraft:web" }];
+    const { p, c, vf, rec } = thermalScene([cow], wallWorld(web));
+    try {
+        advance(c, 12);
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        assert.ok(heat.length >= 4 && heat.every((h) => h.m.rgb[0] === 1 && h.loc.z >= 15.5 - 0.45 - SURFACE_GAP - 1e-9), `the cow in clear sight, bright on its face (${heat.length})`);
+        assert.equal(vf.thermal.stats.occluded, 0);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+    // the cell past the web is stone: the occluder starts at that cell's face — a 1-block wall, so the cow shows through
+    // it (dimmed), between the eye and the stone
+    const t = thermalScene([fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 15.5 }, { x: 0.45, y: 0.65, z: 0.45 })],
+        wallWorld([...web, { cell: { x: 70, y: -59, z: 11 } }]));
+    try {
+        advance(t.c, 12);
+        const heat = t.p.particles.filter((x) => x.id === PARTICLE_ID);
+        assert.ok(heat.length >= 4 && heat.every((h) => h.m.rgb[0] === OCC_DIM && h.loc.z > 10.5 && h.loc.z < 11), heat.slice(0, 2).map((h) => h.loc));
+        assert.deepEqual(t.c.errors, []);
+    } finally {
+        t.rec.restore();
+    }
+});
+
+test("thermal v0.2: an occlusion ray that throws (a non-ticking chunk) hides that mob, counted as losThrows — the hot grid's rayThrows stay its own; nothing reaches the tick loop", () => {
+    const cow = fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 19.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    const world = wallWorld([], (o, d, opts) => opts?.includePassableBlocks === false);
+    const { p, c, vf, rec } = thermalScene([cow], world);
+    try {
+        advance(c, 12);
+        assert.equal(p.particles.filter((x) => x.id === PARTICLE_ID).length, 0, "hidden");
+        assert.ok(vf.thermal.stats.losThrows > 0 && vf.thermal.stats.rayThrows === 0, JSON.stringify(vf.thermal.stats));
+        assert.ok(isRaised(session(c, p).vf), "still raised");
         assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
