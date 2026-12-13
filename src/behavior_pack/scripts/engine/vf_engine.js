@@ -624,7 +624,8 @@ export function createViewfinder(ctx, platform) {
         const live = vfRaised(s.vf) ? { t: s.vf.t, marker: s.vf.marker } : null;
         const r = restoreIfStale({ raw: readMarker(p), health: healthOf(p), session: live, nv: nvReading(p), now: ctx.now() }, opts);
         if (r.endSession) {
-            s.vf = initialState();
+            // a lower like any other: the "lowered by Sneak" mark stays until the player's next Sneak press
+            s.vf = { ...initialState(), sneakAt: sneakLowerTick(s.vf) };
             raisedIds.delete(s.id);
             afterLower(p, s);
         }

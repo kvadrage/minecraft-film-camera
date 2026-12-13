@@ -453,6 +453,29 @@ test("the Sneak toggle (retail touch): after a Sneak-lower Aim / Shoot raises at
     }
 });
 
+test("a safety-net lower (the marker gone under a live session: the watchdog ends it) keeps the 'lowered by Sneak' mark like every other lower", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        vf.raise(p, {});
+        advance(c, 3);
+        emit(c, "input.button", p, "sneak", c.tick);
+        const s = session(c, p);
+        const mark = sneakLowerTick(s.vf);
+        assert.equal(typeof mark, "number");
+        advance(c, 12);
+        vf.raise(p, {});
+        assert.ok(isRaised(s.vf));
+        p.dp.delete(MARKER_KEY); // someone deleted the player marker while raised
+        advance(c, 20);
+        assert.ok(!isRaised(s.vf), "the watchdog ended the session");
+        assert.equal(sneakLowerTick(s.vf), mark, "the crouch from the Sneak-lower is still on: the mark stays");
+        assert.deepEqual([p.locks[2], p.locks[6], p.locks[5]], [true, true, true], "restored from the session's own marker copy");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
 test("every exit lowers: Jump, slot change, the camera dropped, damage (with the message), moving, dimension, Spectator, riding, a foreign lock, release, the 5-tick held check", () => {
     const exits = [
         ["jump", (p, c) => emit(c, "input.button", p, "jump", c.tick)],
