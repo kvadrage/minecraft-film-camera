@@ -1,0 +1,34 @@
+# Vanilla font pages of the retail client 1.26.70.3 (Android): assets/assets/resource_packs/vanilla/__brarchive/font.brarchive
+# in split_install_pack.apk (listed read-only with unzip -p over adb, read with tools/brarchive.mjs --list)
+ascii_sga.json ascii_sga.png default8.json default8.png default8_1.png default8_2.png emoticons.json font_metadata.jso
+n glyph_00.png glyph_01.png glyph_02.png glyph_03.png glyph_04.png glyph_05.png glyph_06.png glyph_07.png glyph_08.png
+ glyph_09.png glyph_0A.png glyph_0B.png glyph_0C.png glyph_0D.png glyph_0E.png glyph_0F.png glyph_10.png glyph_11.png 
+glyph_12.png glyph_13.png glyph_14.png glyph_15.png glyph_16.png glyph_17.png glyph_18.png glyph_19.png glyph_1A.png g
+lyph_1B.png glyph_1C.png glyph_1D.png glyph_1E.png glyph_1F.png glyph_20.png glyph_21.png glyph_22.png glyph_23.png gl
+yph_24.png glyph_25.png glyph_26.png glyph_27.png glyph_28.png glyph_29.png glyph_2A.png glyph_2B.png glyph_2C.png gly
+ph_2D.png glyph_2E.png glyph_2F.png glyph_30.png glyph_31.png glyph_32.png glyph_33.png glyph_34.png glyph_35.png glyp
+h_36.png glyph_37.png glyph_38.png glyph_39.png glyph_3A.png glyph_3B.png glyph_3C.png glyph_3D.png glyph_3E.png glyph
+_3F.png glyph_40.png glyph_41.png glyph_42.png glyph_43.png glyph_44.png glyph_45.png glyph_46.png glyph_47.png glyph_
+48.png glyph_49.png glyph_4A.png glyph_4B.png glyph_4C.png glyph_4D.png glyph_4E.png glyph_4F.png glyph_50.png glyph_5
+1.png glyph_52.png glyph_53.png glyph_54.png glyph_55.png glyph_56.png glyph_57.png glyph_58.png glyph_59.png glyph_5A
+.png glyph_5B.png glyph_5C.png glyph_5D.png glyph_5E.png glyph_5F.png glyph_60.png glyph_61.png glyph_62.png glyph_63.
+png glyph_64.png glyph_65.png glyph_66.png glyph_67.png glyph_68.png glyph_69.png glyph_6A.png glyph_6B.png glyph_6C.p
+ng glyph_6D.png glyph_6E.png glyph_6F.png glyph_70.png glyph_71.png glyph_72.png glyph_73.png glyph_74.png glyph_75.pn
+g glyph_76.png glyph_77.png glyph_78.png glyph_79.png glyph_7A.png glyph_7B.png glyph_7C.png glyph_7D.png glyph_7E.png
+ glyph_7F.png glyph_80.png glyph_81.png glyph_82.png glyph_83.png glyph_84.png glyph_85.png glyph_86.png glyph_87.png 
+glyph_88.png glyph_89.png glyph_8A.png glyph_8B.png glyph_8C.png glyph_8D.png glyph_8E.png glyph_8F.png glyph_90.png g
+lyph_91.png glyph_92.png glyph_93.png glyph_94.png glyph_95.png glyph_96.png glyph_97.png glyph_98.png glyph_99.png gl
+yph_9A.png glyph_9B.png glyph_9C.png glyph_9D.png glyph_9E.png glyph_9F.png glyph_A0.png glyph_A1.png glyph_A2.png gly
+ph_A3.png glyph_A4.png glyph_A5.png glyph_A6.png glyph_A7.png glyph_A8.png glyph_A9.png glyph_AA.png glyph_AB.png glyp
+h_AC.png glyph_AD.png glyph_AE.png glyph_AF.png glyph_B0.png glyph_B1.png glyph_B2.png glyph_B3.png glyph_B4.png glyph
+_B5.png glyph_B6.png glyph_B7.png glyph_B8.png glyph_B9.png glyph_BA.png glyph_BB.png glyph_BC.png glyph_BD.png glyph_
+BE.png glyph_BF.png glyph_C0.png glyph_C1.png glyph_C2.png glyph_C3.png glyph_C4.png glyph_C5.png glyph_C6.png glyph_C
+7.png glyph_C8.png glyph_C9.png glyph_CA.png glyph_CB.png glyph_CC.png glyph_CD.png glyph_CE.png glyph_CF.png glyph_D0
+.png glyph_D1.png glyph_D2.png glyph_D3.png glyph_D4.png glyph_D5.png glyph_D6.png glyph_D7.png glyph_E0.png glyph_E1.
+png glyph_F9.png glyph_FA.png glyph_FB.png glyph_FC.png glyph_FD.png glyph_FE.png glyph_FF.png minecraft-ten.ttf notfo
+und.png 
+# glyph pages in the Private Use Area (U+E000-U+F8FF): glyph_E0.png glyph_E1.png 
+# BDS 1.26.70.3's vanilla RP ships no default font pages; its texts/ja_JP and texts/zh_TW font archives hold F9-FF only (outside the PUA).
+# The add-on today ships F5, F6; the spike's 16 colour pages E2-F1 + test pages F2, F3, F4, F7, F8 collide with nothing vanilla.
+
+# PNG sizes of the spike's colour pages (256x256 RGBA, zlib 9): 33221 bytes for 16 pages
