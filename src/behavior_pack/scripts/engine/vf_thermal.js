@@ -12,7 +12,8 @@
 //  * per emission (dueViewers: staggered, 3 → 6 → 9 ticks under load) a FRESH getAABB() per candidate → core
 //    viewerSpawns with the viewer's eye: the points sit on the side of each box facing the viewer (retail P2: points
 //    inside the box were hidden by the mob's own body) → player.spawnParticle (only that player sees it, F27);
-//  * hot blocks: the 16×12 grid of core hotGridRays over 4 ticks once per second, getBlockFromRay up to 40 blocks;
+//  * hot blocks: the 16×12 grid of core hotGridRays over 4 ticks once per second, getBlockFromRay up to 40 blocks; the
+//    hit point is the ray's entry into the hit cell (core rayBox), never block.location + faceLocation (F49);
 //  * budgets: ≤ 48 spawns per viewer per emission, ≤ 160 per tick server-wide (core), the rest dropped that tick.
 // Unloaded-chunk throws (rays, particles) are swallowed and counted; nothing here may throw into the tick loop.
 
@@ -21,6 +22,7 @@ import {
     viewerDemand, nextLevel, dueViewers, hotDue, hotGridRows, hotGridDone, hotGridRays, collectHot,
 } from "../core/thermal.js";
 import { castSteps } from "../core/capture_plan.js";
+import { rayBox, along } from "../core/raymath.js";
 
 /**
  * @typedef {import("../core/thermal.js").Aabb} Aabb
@@ -156,9 +158,14 @@ export function createThermal(ctx, platform, viewOf) {
                 // maxDistance counts cell steps, not blocks (area B, BDS 1.26.66.1 / 1.26.70.3): castSteps reaches HOT_RAY_MAX blocks
                 const hit = p.dimension.getBlockFromRay(eye, r.dir, { maxDistance: castSteps(eye, r.dir, HOT_RAY_MAX), includeLiquidBlocks: true, includePassableBlocks: true });
                 if (!hit) continue;
-                const b = hit.block.location, f = hit.faceLocation;
-                const point = { x: b.x + f.x, y: b.y + f.y, z: b.z + f.z };
-                v.hits.push({ block: { x: b.x, y: b.y, z: b.z }, typeId: hit.block.typeId, point, dir: r.dir, dist: Math.hypot(point.x - eye.x, point.y - eye.y, point.z - eye.z) });
+                const b = hit.block.location;
+                const cell = { x: b.x, y: b.y, z: b.z };
+                // the hit point is the ray's entry into the hit cell, never block.location + faceLocation: faceLocation is
+                // the fractional part of the hit for solid blocks (East / Up / South read 0 instead of 1) and (0,0,0) for
+                // liquids (F49, BDS 1.26.70.3) — that point lay inside the block and its marker was buried (lava, magma)
+                const entry = rayBox(eye, r.dir, cell, { x: cell.x + 1, y: cell.y + 1, z: cell.z + 1 });
+                if (!entry) continue; // the eye is inside that cell: no face of it to mark
+                v.hits.push({ block: cell, typeId: hit.block.typeId, point: along(eye, r.dir, entry.t), dir: r.dir, dist: entry.t });
             } catch {
                 stats.rayThrows++; // a ray into a chunk that is not ticking (F23)
             }

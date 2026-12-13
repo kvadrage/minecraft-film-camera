@@ -12,8 +12,9 @@ import { parseCam, serializeCam } from "../../src/behavior_pack/scripts/core/ite
 import { VF_CODE, TITLE_CLEAR } from "../../src/behavior_pack/scripts/core/ui_codes.js";
 import { BASE_FOV, fovForZoom } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { NV_SIG } from "../../src/behavior_pack/scripts/core/nv_policy.js";
-import { PARTICLE_ID, SURFACE_GAP } from "../../src/behavior_pack/scripts/core/thermal.js";
+import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_PULL } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { createActionbar } from "../../src/behavior_pack/scripts/core/actionbar.js";
+import { rayBox, normalize, along } from "../../src/behavior_pack/scripts/core/raymath.js";
 
 setStubLogger(() => {});
 
@@ -665,6 +666,91 @@ test("thermal: markers on the viewer's side of each mob's box (retail P2), only 
         advance(c, 10);
         assert.equal(p.particles.length, n, "no markers after the lower");
         assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+/**
+ * A fake getBlockFromRay over a few cells that answers like BDS 1.26.70.3 (F49, integration walk): faceLocation is the
+ * FRACTIONAL part of the hit point for solid blocks — so on East, Up and South faces the coordinate along the normal
+ * reads 0 instead of 1 — and (0,0,0) for liquids.
+ * @param {{ cell: {x: number, y: number, z: number}, typeId: string, liquid?: boolean }[]} cells
+ */
+function f49World(cells) {
+    return (o, d) => {
+        let best = null;
+        for (const c of cells) {
+            const h = rayBox(o, normalize(d), c.cell, { x: c.cell.x + 1, y: c.cell.y + 1, z: c.cell.z + 1 });
+            if (h && (!best || h.t < best.h.t)) best = { c, h };
+        }
+        if (!best) return undefined;
+        const { c, h } = best;
+        const hit = along(o, normalize(d), h.t);
+        const frac = (v) => v - Math.floor(v);
+        const faceLocation = c.liquid ? { x: 0, y: 0, z: 0 } : { x: frac(hit.x), y: frac(hit.y), z: frac(hit.z) };
+        const axis = { East: "x", West: "x", Up: "y", Down: "y", South: "z", North: "z" }[h.face];
+        if (!c.liquid) faceLocation[axis] = 0; // on a face plane the fractional part is 0 (East / Up / South: should be 1)
+        return { block: { location: { ...c.cell }, typeId: c.typeId }, face: h.face, faceLocation };
+    };
+}
+
+test("thermal hot blocks (F49): the marker sits just outside the block on the side the viewer sees, never buried — a lava pool and a magma floor in the ground (Up face) and a magma block standing on it", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        // the eye at (70.5, -58.38, 10.5) looks south and down at a grass floor (y -61) with the hot cells in it
+        const eye = p.getHeadLocation();
+        const lava = { x: 70, y: -61, z: 13 }, floor = { x: 72, y: -61, z: 14 }, block = { x: 68, y: -60, z: 13 };
+        const key = (b) => `${b.x},${b.y},${b.z}`;
+        const hotCells = new Map([[key(lava), "minecraft:lava"], [key(floor), "minecraft:magma"], [key(block), "minecraft:magma"]]);
+        const cells = [];
+        for (let x = 64; x <= 80; x++) for (let z = 8; z <= 24; z++) {
+            const g = { x, y: -61, z };
+            cells.push({ cell: g, typeId: hotCells.get(key(g)) ?? "minecraft:grass_block", liquid: key(g) === key(lava) });
+        }
+        // the standing block's north side is covered by stone: the viewer sees its East and Up faces (both read 0, F49)
+        cells.push({ cell: block, typeId: "minecraft:magma" }, { cell: { x: block.x, y: block.y, z: block.z - 1 }, typeId: "minecraft:stone" });
+        const solid = new Set(cells.map((x) => key(x.cell)));
+        p.dimension.getBlockFromRay = f49World(cells);
+        p.viewDir = normalize({ x: 0, y: -1.62, z: 3 });
+        p.rotation = { x: 28.4, y: 0 };
+        p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+        vf.raise(p, {});
+        advance(c, 40); // two hot-grid cycles (4 ticks of rays each second) and their emissions
+        const hot = p.particles.filter((x) => x.id === PARTICLE_ID && x.m.size === HOT_SIZE).map((x) => x.loc);
+        const boxDist = (q, b) => Math.hypot(
+            Math.max(0, b.x - q.x, q.x - (b.x + 1)), Math.max(0, b.y - q.y, q.y - (b.y + 1)), Math.max(0, b.z - q.z, q.z - (b.z + 1)));
+        /** Does the open segment a → q pass through the cell's interior? */
+        const crosses = (a, q, b) => {
+            let t0 = 0, t1 = 1;
+            for (const k of ["x", "y", "z"]) {
+                const d = q[k] - a[k], lo = b[k] + 1e-6, hi = b[k] + 1 - 1e-6;
+                if (Math.abs(d) < 1e-12) { if (a[k] <= lo || a[k] >= hi) return false; continue; }
+                let ta = (lo - a[k]) / d, tb = (hi - a[k]) / d;
+                if (ta > tb) [ta, tb] = [tb, ta];
+                t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+                if (t0 >= t1) return false;
+            }
+            return true;
+        };
+        const cellOf = (q) => key({ x: Math.floor(q.x), y: Math.floor(q.y), z: Math.floor(q.z) });
+        for (const [name, b, extra] of [
+            ["lava in the ground (faceLocation 0,0,0)", lava, (q, cell) => q.y > cell.y + 1],
+            ["magma in the ground (the Up face read as 0)", floor, (q, cell) => q.y > cell.y + 1],
+            ["a magma block on the ground (its East / Up faces read as 0)", block, (q, cell) => q.x > cell.x + 1 || q.y > cell.y + 1],
+        ]) {
+            const ms = hot.filter((q) => boxDist(q, b) <= 0.25);
+            assert.ok(ms.length >= 1, `${name}: a marker (${hot.length} hot markers in all: ${JSON.stringify(hot.slice(0, 4))})`);
+            for (const q of ms) {
+                const where = `${JSON.stringify(q)}, eye ${JSON.stringify(eye)}`;
+                assert.ok(boxDist(q, b) > 0 && boxDist(q, b) <= HOT_PULL + 1e-9, `${name}: just outside the block (${where})`);
+                assert.ok(!solid.has(cellOf(q)), `${name}: not buried in this or a neighbouring block (${where})`);
+                assert.ok(!crosses(eye, q, b), `${name}: on the viewer's side of the block (${where})`);
+                assert.ok(extra(q, b), `${name}: in front of a face the viewer sees (${where})`);
+            }
+        }
+        assert.deepEqual(c.errors, []);
+        assert.equal(vf.thermal.stats.rayThrows, 0);
     } finally {
         rec.restore();
     }

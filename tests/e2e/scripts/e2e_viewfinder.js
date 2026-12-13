@@ -80,6 +80,24 @@ function segmentHitsBox(a, b, box) {
 const boxDist = (p, b) => Math.hypot(
     Math.max(0, Math.abs(p.x - b.center.x) - b.extent.x), Math.max(0, Math.abs(p.y - b.center.y) - b.extent.y),
     Math.max(0, Math.abs(p.z - b.center.z) - b.extent.z));
+/** A block cell as a box. */
+const cellBox = (c) => ({ center: { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 }, extent: { x: 0.5, y: 0.5, z: 0.5 } });
+/** The block at a point's cell is air (a marker there is not buried in this or a neighbouring block). */
+const inAir = (q) => {
+    try {
+        return dim.getBlock({ x: Math.floor(q.x), y: Math.floor(q.y), z: Math.floor(q.z) })?.typeId === "minecraft:air";
+    } catch {
+        return false;
+    }
+};
+/**
+ * A hot-block marker the viewer can see (F49): just outside the cell (≤ 0.15: the hit point pulled 0.1 toward the eye),
+ * in an air cell, and the line of sight eye → marker does not pass through the block.
+ */
+const inFrontOf = (eye, q, cell) => {
+    const d = boxDist(q, cellBox(cell));
+    return d > 0 && d <= 0.15 && inAir(q) && !segmentHitsBox(eye, q, cellBox(cell));
+};
 
 // ── raise, the marker, the client state, Sneak ─────────────────────────────────
 test("viewfinder: raise — a real press right after selecting the camera raises it: marker, locks, HUD, first person, FOV, overlay code, sound, status + hint, first-raise line; Sneak restores all of it", async () => {
@@ -478,10 +496,11 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
         const th = __vf.engine?.thermal;
         const v = th?.viewer(sim.id);
         info("thermal engine", { stats: th?.stats, level: th?.level(), viewer: v && { start: v.start, cands: (v.cands ?? []).map((c) => [c.id, c.heat, Math.round(c.dist * 10) / 10]), hot: v.hot.length, demand: v.demand }, recs: recs.length, cow: cow?.isValid });
-        const magmaBox = { center: { x: magma.x + 0.5, y: magma.y + 0.5, z: magma.z + 0.5 }, extent: { x: 0.5, y: 0.5, z: 0.5 } };
+        const magmaBox = cellBox(magma);
         const atMagma = recs.filter((r) => r.name === sim.name && boxDist(r.loc, magmaBox) <= 0.2);
-        check("the hot-block grid: markers at the magma block's face (pulled 0.1 toward the eye)", atMagma.length >= 1 && atMagma.every((r) => boxDist(r.loc, magmaBox) > 0),
-            { n: atMagma.length, hot: __vf.engine?.thermal?.viewer(sim.id)?.hot?.length });
+        const badMagma = atMagma.filter((r) => !inFrontOf(r.eye, r.loc, magma));
+        check("the hot-block grid: markers just outside the magma block's face on the viewer's side (pulled 0.1 toward the eye; not buried, the line of sight clear)",
+            atMagma.length >= 1 && badMagma.length === 0, { n: atMagma.length, bad: badMagma.slice(0, 3), hot: __vf.engine?.thermal?.viewer(sim.id)?.hot?.length });
         const mine = recs.filter((r) => r.name === sim.name && r.box && boxDist(r.loc, magmaBox) > 0.2);
         check("heat markers spawned for the viewer (player.spawnParticle filmcam:heat)", mine.length >= 4, mine.length);
         const bad = mine.filter((r) => boxDist(r.loc, r.box) === 0 || boxDist(r.loc, r.box) > SURFACE_GAP + 0.01 || segmentHitsBox(r.eye, r.loc, r.box));
@@ -512,6 +531,77 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
         try { cow?.remove(); } catch { /* */ }
         try { if (magma) dim.setBlockType(magma, "minecraft:air"); } catch { /* */ }
         traceOff();
+    }
+}, { nocheats: true });
+
+test("viewfinder: thermal hot blocks (F49) — markers on the side the viewer sees, just outside the block, never buried: a lava pool and a magma floor in the ground (Up face), a magma block standing on it (East / Up faces)", async () => {
+    // the photographer at (80.5, 20.5) looks south and 40° down: every grid ray hits the floor within ~9 blocks (inside
+    // the ticking area); the hot cells lie 0.5–3.5 blocks ahead. faceLocation is the fractional part of the hit for solid
+    // blocks (East / Up / South read 0, not 1) and (0,0,0) for liquids (F49, BDS 1.26.70.3): the old point
+    // block.location + faceLocation lay inside the block, so these markers were buried — the retail walk saw none.
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 20;
+    // (each hot cell at least a block from the others, so a marker within 0.25 of a cell is that cell's)
+    const lava = { x: X0, y: Y - 1, z: Z0 + 3 }, floor = { x: X0 + 1, y: Y - 1, z: Z0 + 1 };
+    const block = { x: X0 - 2, y: Y, z: Z0 + 3 }, cover = { x: X0 - 2, y: Y, z: Z0 + 2 };
+    const recs = [];
+    const origSP = Player.prototype.spawnParticle;
+    const was = {};
+    try {
+        const sim = spawnSim("filmcam_vf_hot", X0, Z0, 0);
+        sim.teleport({ x: X0 + 0.5, y: Y, z: Z0 + 0.5 }, { dimension: dim, rotation: { x: 40, y: 0 } });
+        for (const [k, c] of Object.entries({ lava, floor })) was[k] = dim.getBlock(c)?.typeId;
+        dim.setBlockType(lava, "minecraft:lava");
+        dim.setBlockType(floor, "minecraft:magma");
+        dim.setBlockType(block, "minecraft:magma");
+        dim.setBlockType(cover, "minecraft:stone"); // the standing block's north side covered: its East and Up faces show
+        camera(sim, { slot: 0, mode: "thermal" });
+        await sleep(14);
+        // the raw hits behind F49 on this server (evidence only: the engine no longer reads faceLocation)
+        const eye0 = sim.getHeadLocation();
+        const probe = (target) => {
+            const d = { x: target.x - eye0.x, y: target.y - eye0.y, z: target.z - eye0.z };
+            const n = Math.hypot(d.x, d.y, d.z);
+            try {
+                const h = dim.getBlockFromRay(eye0, { x: d.x / n, y: d.y / n, z: d.z / n }, { maxDistance: 12, includeLiquidBlocks: true, includePassableBlocks: true });
+                return h && { block: h.block.typeId, at: h.block.location, face: String(h.face), faceLocation: h.faceLocation };
+            } catch (e) {
+                return String(e);
+            }
+        };
+        info("F49 raw ray hits (faceLocation as this server reports it)", {
+            lavaTop: probe({ x: lava.x + 0.5, y: lava.y + 1, z: lava.z + 0.5 }), magmaTop: probe({ x: floor.x + 0.5, y: floor.y + 1, z: floor.z + 0.5 }),
+            magmaEast: probe({ x: block.x + 1, y: block.y + 0.5, z: block.z + 0.5 }),
+        });
+        Player.prototype.spawnParticle = function (id, loc, vars) {
+            try {
+                if (id === PARTICLE_ID && this.name === sim.name) recs.push({ loc: { x: loc.x, y: loc.y, z: loc.z }, eye: this.getHeadLocation(), tick: system.currentTick });
+            } catch { /* */ }
+            return origSP.call(this, id, loc, vars);
+        };
+        check("raised in the thermal view", raiseNow(sim) && vfOf(sim)?.mode === "thermal", vfOf(sim));
+        await sleep(45); // two hot-grid cycles (4 ticks of rays each second) and their emissions
+        const th = __vf.engine?.thermal;
+        info("thermal engine", { stats: th?.stats, hot: th?.viewer(sim.id)?.hot?.map((h) => [h.key, Math.round(h.dist * 100) / 100]), recs: recs.length });
+        for (const [name, c, face] of [
+            ["the lava pool (a liquid: faceLocation 0,0,0)", lava, (q) => q.y > lava.y + 1],
+            ["the magma floor (its Up face)", floor, (q) => q.y > floor.y + 1],
+            ["the standing magma block (its East / Up faces)", block, (q) => q.x > block.x + 1 || q.y > block.y + 1],
+        ]) {
+            const near = recs.filter((r) => boxDist(r.loc, cellBox(c)) <= 0.25);
+            const bad = near.filter((r) => !inFrontOf(r.eye, r.loc, c) || !face(r.loc));
+            check(`${name}: heat markers just outside it, in the air on the face the viewer sees, the line of sight clear`, near.length >= 1 && bad.length === 0,
+                { n: near.length, bad: bad.slice(0, 3), cell: c });
+        }
+        check("no ray threw (every grid ray hit the floor inside the ticking area)", (th?.stats?.rayThrows ?? 1) === 0, th?.stats);
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        Player.prototype.spawnParticle = origSP;
+        try { dim.setBlockType(block, "minecraft:air"); } catch { /* */ }
+        try { dim.setBlockType(cover, "minecraft:air"); } catch { /* */ }
+        try { dim.setBlockType(lava, was.lava ?? "minecraft:grass_block"); } catch { /* */ }
+        try { dim.setBlockType(floor, was.floor ?? "minecraft:grass_block"); } catch { /* */ }
     }
 }, { nocheats: true });
 
