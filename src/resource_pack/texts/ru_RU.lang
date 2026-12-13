@@ -31,9 +31,9 @@ filmcam.tier.text=Текст
 ## Viewfinder: status and control hints (actionbar)
 filmcam.msg.vf.status=%s ∙ %s ∙ Плёнка: %s/%s
 filmcam.msg.vf.status_nofilm=%s ∙ %s ∙ Без плёнки
-filmcam.msg.hint.touch=Навести / Снять: снимок ∙ Джойстик: зум, режим ∙ %s: опустить
-filmcam.msg.hint.keyboard=ПКМ: снимок ∙ W/S: зум ∙ A/D: режим ∙ Shift: опустить
-filmcam.msg.hint.controller=Использовать: снимок ∙ Левый стик: зум, режим ∙ %s: опустить
+filmcam.msg.hint.touch=Джойстик: зум, режим ∙ %s: опустить
+filmcam.msg.hint.keyboard=W/S: зум ∙ A/D: режим ∙ Shift: опустить
+filmcam.msg.hint.controller=Левый стик: зум, режим ∙ %s: опустить
 filmcam.msg.hint.first=Меню камеры: %s + «Навести / Снять» ∙ остальное — в Справочнике фотографа
 filmcam.msg.refuse.still=Остановитесь, чтобы навести
 filmcam.msg.refuse.air=Сначала приземлитесь

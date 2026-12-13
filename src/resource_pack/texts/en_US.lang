@@ -32,9 +32,9 @@ filmcam.tier.text=Text
 ## Viewfinder: status and control hints (actionbar)
 filmcam.msg.vf.status=%s ∙ %s ∙ Film: %s/%s
 filmcam.msg.vf.status_nofilm=%s ∙ %s ∙ No film
-filmcam.msg.hint.touch=Aim / Shoot: picture ∙ Joystick: zoom, mode ∙ %s: lower
-filmcam.msg.hint.keyboard=Right click: picture ∙ W/S: zoom ∙ A/D: mode ∙ Shift: lower
-filmcam.msg.hint.controller=Use: picture ∙ Left stick: zoom, mode ∙ %s: lower
+filmcam.msg.hint.touch=Joystick: zoom, mode ∙ %s: lower
+filmcam.msg.hint.keyboard=W/S: zoom ∙ A/D: mode ∙ Shift: lower
+filmcam.msg.hint.controller=Left stick: zoom, mode ∙ %s: lower
 filmcam.msg.hint.first=Camera menu: %s + Aim / Shoot ∙ the Camera Handbook explains the rest
 filmcam.msg.refuse.still=Stand still to aim
 filmcam.msg.refuse.air=Land first

@@ -15,6 +15,7 @@ import { NV_SIG } from "../../src/behavior_pack/scripts/core/nv_policy.js";
 import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_PULL } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { createActionbar } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import { checkKeyArgs, checkRaw, checkForm, assertLangArgs } from "./lang_args.mjs";
+import { ACTIONBAR_MAX, lineWidth, renderLine } from "./actionbar_width.mjs";
 import { rayBox, normalize, along } from "../../src/behavior_pack/scripts/core/raymath.js";
 
 afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
@@ -899,6 +900,25 @@ test("the actionbar shows ONE line while raised (retail touch: a second line sat
         vf.refreshStatus(p); // B after a film load, commit, rewind or eject
         assert.ok(isStatus(c.status.at(-1).content) && !isHint(c.status.at(-1).content), "a film change: the status");
         assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("the control hints fit the iPad's actionbar (re-walk, a 4:3 screen: ≤ 48 characters in Russian and English with the game's Jump / Sneak words): the joystick or stick and the way down — the Aim / Shoot button labels itself, the handbook has the full controls", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        for (const [mode, key] of [["Touch", "filmcam.msg.hint.touch"], ["KeyboardAndMouse", "filmcam.msg.hint.keyboard"], ["Gamepad", "filmcam.msg.hint.controller"]]) {
+            c.mode.set("p1", mode);
+            const hint = vf.hintFor(p);
+            assert.ok(hasKey(hint, key), `${mode}: ${JSON.stringify(hint)}`);
+            for (const code of ["ru_RU", "en_US"]) {
+                assert.ok(lineWidth(hint, code) <= ACTIONBAR_MAX, `${mode} ${code}: "${renderLine(hint, code)}" is ${lineWidth(hint, code)} characters`);
+            }
+        }
+        c.mode.set("p1", "Touch");
+        assert.equal(renderLine(vf.hintFor(p), "ru_RU"), "Джойстик: зум, режим ∙ Прыжок: опустить");
+        assert.equal(renderLine(vf.hintFor(p), "en_US"), "Joystick: zoom, mode ∙ Jump: lower");
     } finally {
         rec.restore();
     }
