@@ -12,8 +12,10 @@
 //   1  no film loaded → take one Film Roll from the 36 slots (creative: not consumed), a new roll id → 'Film loaded ∙
 //      frames: 12'; no Film Roll → 'No film: put a Film Roll in your inventory'.
 //   2  every read of this tick (engine/capture_world.js readSnapshot): the pose, FOV, clock, weather, biome, entities.
-//   3  the public shutter sound at the head (SHUTTER_SOUND, everyone nearby), the black fade, 'Click!'.
-//   4  ctx.queue.enqueue a "capture" job: reserve 1, data.roll (the prune never touches it).
+//   3  the public shutter sound at the head (SHUTTER_SOUND, everyone nearby), the black fade, 'Click!' (held only
+//      CLICK_HOLD_TICKS, then 'Exposing… N%' until the commit).
+//   4  ctx.queue.enqueue a "capture" job: reserve 1, data.roll (the prune never touches it); 'Exposing… 0%' at once.
+//   'Camera busy, try again' is an actionbar alert: the commit's 'Click! Frames left: k' waits behind it.
 // The job, in the shared slice (docs/engine-plan.md §8): start() = createCapture on the stored reads; step() = one
 // pixel (its rays), then the W1 record a few rows at a time; finish() = the compare-and-set commit:
 //   the camera by camId AND roll (selected slot, then the 36; a copy with the same id but another roll never takes the
@@ -48,6 +50,12 @@ export const SHUTTER_FADE = Object.freeze({ fadeInTime: 0.1, holdTime: 0.05, fad
 /** A camera not found at the commit (the inventory cursor, a chest): retried this often, this long (spec §6). */
 export const CURSOR_RETRY_EVERY = 10;
 export const CURSOR_RETRY_TICKS = 200;
+/**
+ * 'Click!' holds the actionbar this long, then 'Exposing… N%' shows until the commit (beta walk 2026-12-13: a photo takes
+ * ~3.4 s on the retail scene and the 3-s 'Click!' hid the progress — the camera seemed idle). core/actionbar.js
+ * BRIEF_HOLD_TICKS.
+ */
+export const CLICK_HOLD_TICKS = 20;
 
 /** Lang keys (spec §13). */
 export const CAPTURE_MSG = Object.freeze({
@@ -117,8 +125,8 @@ export function createCaptureArea(ctx, env, film) {
             ctx.error("B refreshStatus", e);
         }
     };
-    /** @param {any} player */
-    const busy = (player) => ctx.msg(player, CAPTURE_MSG.busy, [], FILM_SOUND.busy);
+    /** 'Camera busy, try again' as an alert: the commit's 'Click! Frames left' a few ticks later must not hide it. @param {any} player */
+    const busy = (player) => ctx.msg(player, CAPTURE_MSG.busy, [], { ...FILM_SOUND.busy, alert: true });
     /** @param {any} player @param {"store" | "share"} reason */
     function refuseStore(player, reason) {
         ctx.msg(player, reason === "share" ? CAPTURE_MSG.share : CAPTURE_MSG.storeFull, [], FILM_SOUND.refuse);
@@ -182,11 +190,14 @@ export function createCaptureArea(ctx, env, film) {
         finish(job) {
             return commit(job);
         },
-        /** 'Exposing… 40%'; nothing once the picture is finished (a parked commit waits silently). @param {Job} job */
+        /**
+         * 'Exposing… 40%' (0 % before start(), 99 % while the record is encoded); nothing once the picture is finished (a
+         * parked commit waits silently). @param {Job} job
+         */
         progress(job) {
             const d = /** @type {CaptureData} */ (job.data);
             if (d.record !== undefined) return null;
-            const p = d.cj ? captureProgress(d.cj) : 1;
+            const p = d.cj ? captureProgress(d.cj) : d.enc ? 1 : 0;
             return tr(CAPTURE_MSG.exposing, `${Math.min(99, Math.floor(p * 100))}%`);
         },
         /** Exactly once. An error or the watchdog loses the frame: tell the photographer. @param {Job} job @param {string} reason */
@@ -384,7 +395,7 @@ export function createCaptureArea(ctx, env, film) {
                 player.camera.fade({ fadeTime: SHUTTER_FADE, fadeColor: { red: 0, green: 0, blue: 0 } });
             } catch { /* a client without the fade: the sound and the message are enough */ }
         }
-        if (!loaded) ctx.msg(player, CAPTURE_MSG.click);
+        if (!loaded) ctx.msg(player, CAPTURE_MSG.click, [], { hold: CLICK_HOLD_TICKS });
         // 4: the job (reserves one store frame until it is released)
         /** @type {CaptureData} */
         const data = {
@@ -394,6 +405,9 @@ export function createCaptureArea(ctx, env, film) {
         };
         const q = ctx.queue.enqueue({ playerId: String(player.id), kind: "capture", reserve: 1, data, handlers });
         if (q.ok === false) busy(player);
+        // 'Exposing… 0%' at once: a job waiting behind another player's still shows the camera at work after 'Click!'
+        // (the queue updates the line from the job's first slice and clears it at the release)
+        else ctx.actionbar.progress(player, handlers.progress(q.job));
         if (loaded) refresh(player);
     }
 

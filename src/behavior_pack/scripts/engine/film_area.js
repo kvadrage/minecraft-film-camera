@@ -469,7 +469,7 @@ export function createFilmArea(ctx, env) {
     function finishEject(player, o) {
         if (!ctx.valid(player)) return;
         if (ctx.queue.isBusy(player.id)) {
-            ctx.msg(player, FILM_MSG.busy, [], FILM_SOUND.busy);
+            ctx.msg(player, FILM_MSG.busy, [], { ...FILM_SOUND.busy, alert: true }); // an alert, like the shutter's
             return;
         }
         const at = locate(player, o);
@@ -504,7 +504,7 @@ export function createFilmArea(ctx, env) {
             const cam = ctx.items.readCam(slot);
             if (!cam || !cam.film) return;
             if (ctx.queue.isBusy(player.id)) {
-                ctx.msg(player, FILM_MSG.busy, [], FILM_SOUND.busy);
+                ctx.msg(player, FILM_MSG.busy, [], { ...FILM_SOUND.busy, alert: true }); // an alert, like the shutter's
                 return;
             }
             const f = cam.film;

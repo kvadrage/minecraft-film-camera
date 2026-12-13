@@ -2,7 +2,8 @@
 // "commit"), driven by fakes: the real work queue, the real film store, a voxel fake world as the Dimension.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createCaptureArea, SHUTTER_SOUND, CURSOR_RETRY_TICKS } from "../../src/behavior_pack/scripts/engine/capture_area.js";
+import { createCaptureArea, SHUTTER_SOUND, CURSOR_RETRY_TICKS, CLICK_HOLD_TICKS } from "../../src/behavior_pack/scripts/engine/capture_area.js";
+import { createActionbar, postMessage, setProgress, setStatus, render } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import {
     createFrameEncoder, headerOf, readSnapshot, dimensionAdapter, knownBlockTypes, entitySnap, shotCode, weatherWord,
     WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H,
@@ -430,6 +431,57 @@ test("the progress line: 'Exposing… N%' while the job runs", () => {
         tick(s.c, 2);
         const p = s.c.progress.find((x) => x.content?.translate === "filmcam.msg.shot.exposing");
         assert.ok(p && /^\d+%$/.test(p.content.with.rawtext[0].text), JSON.stringify(s.c.progress.slice(0, 2)));
+    } finally {
+        s.restore();
+    }
+});
+
+test("the camera is seen working (beta walk 2026-12-13): 'Click!' holds 20 ticks, 'Exposing… 0%' at the shutter, then the queue's 'Exposing… N%'; a second tap's 'Camera busy' (an alert) stays its full hold over the progress and the commit's 'Click! Frames left', which shows after it — through the real arbiter", () => {
+    // ~5,400 rays at 0.07 ms each in 5-ms slices ≈ 76 ticks: the retail scene's ~3.4 s
+    const s = setup({ film: { roll: "seqn0001", n: 0, cap: 12, by: "Alex", byId: "-100", m: "" }, dim: { msPerRay: 0.07 } });
+    try {
+        // engine/ctx.js in small: ctx.msg and ctx.actionbar.progress feed one arbiter, rendered every tick
+        const ab = createActionbar(), sent = [];
+        const msg0 = s.ctx.msg;
+        s.ctx.msg = (p, key, args = [], opts = {}) => { msg0(p, key, args, opts); postMessage(ab, key, s.c.tick, opts.hold, opts.soft === true, opts.alert === true); };
+        s.ctx.actionbar.progress = (p, content) => {
+            s.c.progress.push({ p: p.name, content });
+            setProgress(ab, content ? `exposing ${content.with.rawtext[0].text}` : null, s.c.tick);
+        };
+        const see = () => { const c = render(ab, s.c.tick); if (c !== undefined) sent.push([s.c.tick, c]); };
+        setStatus(ab, "status");
+        see();
+        const t0 = s.c.tick;
+        s.cap.shutter(s.p, { ...SHOT, tick: t0 });
+        see();
+        assert.equal(CLICK_HOLD_TICKS, 20);
+        assert.equal(s.c.msgs.find((m) => m.key === "filmcam.msg.shot.click")?.opts.hold, 20, "'Click!' asks for 20 ticks");
+        assert.equal(s.c.progress[0]?.content?.with?.rawtext?.[0]?.text, "0%", "'Exposing… 0%' at the shutter");
+        let tBusy = -1;
+        for (let k = 0; k < 600 && !(tBusy > 0 && s.ctx.queue.status().size === 0 && s.c.tick > tBusy + 140); k++) {
+            tick(s.c);
+            if (s.c.tick === t0 + 40) {
+                assert.ok(s.ctx.queue.jobOf(s.p.id), "the job still runs at the second tap");
+                s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+                tBusy = s.c.tick;
+                assert.equal(s.c.msgs.at(-1).key, "filmcam.msg.shot.busy");
+                assert.equal(s.c.msgs.at(-1).opts.alert, true, "the refusal is an alert");
+            }
+            see();
+        }
+        const done = s.c.msgs.find((m) => m.key === "filmcam.msg.shot.done");
+        assert.ok(done && done.tick > tBusy && done.tick < tBusy + 60, `the commit came while 'Camera busy' was held (commit at ${done?.tick}, busy at ${tBusy})`);
+        const at = (t) => sent.filter(([x]) => x === t).map(([, c]) => c);
+        assert.deepEqual(at(t0), ["status", "filmcam.msg.shot.click"].slice(sent[0][0] === t0 ? 0 : 1), JSON.stringify(sent.slice(0, 3)));
+        assert.ok(sent.filter(([t]) => t > t0 && t < t0 + 20).length === 0, "nothing replaces 'Click!' for 20 ticks");
+        assert.match(at(t0 + 20)[0] ?? "", /^exposing \d+%$/, "then the progress, at once");
+        assert.ok(sent.some(([t, c]) => t > t0 + 20 && t < tBusy && /^exposing [1-9]\d*%$/.test(c)), "the progress moves on");
+        assert.deepEqual(at(tBusy), ["filmcam.msg.shot.busy"]);
+        const during = sent.filter(([t]) => t > tBusy && t < tBusy + 60);
+        assert.ok(during.every(([, c]) => c === "filmcam.msg.shot.busy"), `'Camera busy' held its 60 ticks: ${JSON.stringify(during)}`);
+        assert.deepEqual(at(tBusy + 60), ["filmcam.msg.shot.done"], "then 'Click! Frames left: 11'");
+        assert.equal(sent.at(-1)[1], "status", "and the status");
+        assert.ok(sent.at(-1)[0] >= done.tick + 60 - 1, "after the commit's line had its hold");
     } finally {
         s.restore();
     }

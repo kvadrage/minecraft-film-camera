@@ -99,9 +99,11 @@ export const HEALTH_MAX = 50;
 /**
  * @typedef {{ index: number, typeId: string, amount: number, dp: Record<string, unknown> }} SlotScan
  *   one inventory slot: its index, item, and the requested dynamic properties (read through the ContainerSlot)
- * @typedef {{ sound?: string, pitch?: number, volume?: number, hold?: number, soft?: boolean }} MsgOptions
+ * @typedef {{ sound?: string, pitch?: number, volume?: number, hold?: number, soft?: boolean, alert?: boolean }} MsgOptions
  *   soft: a hint that gives way to the next status or progress line instead of holding them back for 60 ticks
  *   (the press engine's selection hints: a raise right after selecting the camera shows its status at once)
+ *   hold: ticks (at least 20, default 60); alert: a refusal the player must see ('Camera busy, try again') — no
+ *   ordinary message replaces it while it is held (core/actionbar.js)
  */
 
 // ── state ──────────────────────────────────────────────────────────────────────
@@ -855,13 +857,14 @@ export const ctx = {
     // actionbar, messages, sounds
     actionbar: {
         /**
-         * A short message (held ≥ 60 ticks). soft: a hint that the next status or progress line replaces at once (core
-         * actionbar.js). Normal mode only.
+         * A short message (held 60 ticks, or `hold` ≥ 20). soft: a hint that the next status or progress line replaces at
+         * once; alert: a refusal no ordinary message replaces while it is held (core actionbar.js). Normal mode only.
          * @param {Player} player @param {any} content RawMessage @param {number} [hold] @param {boolean} [soft]
+         * @param {boolean} [alert]
          */
-        message(player, content, hold, soft = false) {
+        message(player, content, hold, soft = false, alert = false) {
             const s = session(player);
-            postMessage(s.ab, content, now(), hold, soft);
+            postMessage(s.ab, content, now(), hold, soft, alert);
             flushActionbar(s, now());
         },
         /** The progress line ('Exposing… 40%'); null clears it. @param {Player} player @param {any} content @param {number} [ttl] */
@@ -886,7 +889,7 @@ export const ctx = {
      * @param {Player} player @param {string} key @param {any[]} [args] @param {MsgOptions} [opts]
      */
     msg(player, key, args = [], opts = {}) {
-        ctx.actionbar.message(player, tr(key, ...args), opts.hold, opts.soft === true);
+        ctx.actionbar.message(player, tr(key, ...args), opts.hold, opts.soft === true, opts.alert === true);
         if (opts.sound) ctx.sound(player, opts.sound, opts);
     },
     /** A chat line from a lang key, with an optional sound. @param {Player} player @param {string} key @param {any[]} [args] @param {MsgOptions} [opts] */
