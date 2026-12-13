@@ -618,8 +618,12 @@ test("book: the camera chapter starts with the reader's controls (Gamepad → co
             [press("filmcam.book.other_controls"), press("filmcam.book.other_controls"), press("filmcam.book.other_controls"), close]);
         const kinds = r.shown.map((f) => bodyLines(f.body)[0]?.with?.rawtext?.[0]?.translate);
         check("controller first, then touch, keyboard and mouse, controller", JSON.stringify(kinds) === JSON.stringify(["filmcam.guide.kind.controller", "filmcam.guide.kind.touch", "filmcam.guide.kind.keyboard", "filmcam.guide.kind.controller"]), kinds);
-        const ctl = r.shown[0], kb = r.shown[2];
+        const ctl = r.shown[0], touch = r.shown[1], kb = r.shown[2];
         check("the controller page names the left stick and the vanilla Sneak / Jump", hasKey(ctl.body, "filmcam.guide.ctl.controller.zoom") && hasKey(ctl.body, "hudScreen.tooltip.basic.sneak") && hasKey(ctl.body, "hudScreen.tooltip.basic.jump"));
+        const lowerWords = (page) => (findKey(bodyLines(page?.body).find((l) => hasKey(l, "filmcam.guide.act.lower")), "filmcam.guide.ctl.either")?.with?.rawtext ?? []).map((x) => x.translate);
+        check("touch lowers with 'Jump or Sneak' (Jump first: the touch Sneak button is a toggle), the controller with 'Sneak or Jump'",
+            JSON.stringify(lowerWords(touch)) === JSON.stringify(["hudScreen.tooltip.basic.jump", "hudScreen.tooltip.basic.sneak"]) &&
+            JSON.stringify(lowerWords(ctl)) === JSON.stringify(["hudScreen.tooltip.basic.sneak", "hudScreen.tooltip.basic.jump"]), { touch: lowerWords(touch), controller: lowerWords(ctl) });
         check("the keyboard page names the keys", hasKey(kb.body, "filmcam.guide.ctl.keyboard.zoom") && hasKey(kb.body, "filmcam.guide.ctl.keyboard.lower"));
         check("five control lines under the header", bodyLines(ctl.body).length === 6);
         // the camera menu as the build has it (A's R5 fallback MENU_ZOOM: [Zoom: …] in the menu, kept for the next raise)

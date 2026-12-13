@@ -55,7 +55,7 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.act.mode": 1,        // Change the mode: %s
     "filmcam.guide.act.lower": 1,       // Lower: %s
     "filmcam.guide.act.menu": 1,        // Camera menu (camera lowered): %s
-    "filmcam.guide.ctl.either": 2,      // %s or %s   (vanilla Sneak, Jump)
+    "filmcam.guide.ctl.either": 2,      // %s or %s   (vanilla Jump, Sneak on touch; Sneak, Jump on a controller)
     "filmcam.guide.ctl.touch.shoot": 0, // the Aim / Shoot button
     "filmcam.guide.ctl.touch.zoom": 0,  // joystick forward / back
     "filmcam.guide.ctl.touch.mode": 0,  // joystick left / right
@@ -219,9 +219,12 @@ export const ACTION_KEYS = Object.freeze({
 
 /**
  * One row per action, one cell per input kind (spec §3). Hints name actions, not face buttons; keys appear only
- * for the keyboard; Sneak and Jump are the game's own words. The build's fallbacks change them through GuideRules
- * (engine/book_flow.js fills them from area A's build constants): sneakShoots → SNEAK_SHOOT_CONTROLS (R1), menuZoom →
- * 'or the camera menu' on the zoom line (R5); GuideRules.controls replaces the table outright.
+ * for the keyboard; Sneak and Jump are the game's own words. Touch lowers with 'Jump or Sneak', Jump first: the touch
+ * Sneak button is a toggle a script can't clear (retail walk 2026-12-13), so a Sneak-lower leaves the reader crouched
+ * and the next Aim / Shoot opens the camera menu — the in-game touch hint names Jump too. The build's fallbacks change
+ * them through GuideRules (engine/book_flow.js fills them from area A's build constants): sneakShoots →
+ * SNEAK_SHOOT_CONTROLS (R1), menuZoom → 'or the camera menu' on the zoom line (R5); GuideRules.controls replaces the
+ * table outright.
  * @type {readonly Control[]}
  */
 export const CONTROLS = Object.freeze(/** @type {Control[]} */ ([
@@ -245,7 +248,7 @@ export const CONTROLS = Object.freeze(/** @type {Control[]} */ ([
     },
     {
         action: "lower",
-        touch: { key: "filmcam.guide.ctl.either", args: ["sneak", "jump"] },
+        touch: { key: "filmcam.guide.ctl.either", args: ["jump", "sneak"] },
         keyboard: { key: "filmcam.guide.ctl.keyboard.lower" },
         controller: { key: "filmcam.guide.ctl.either", args: ["sneak", "jump"] },
     },

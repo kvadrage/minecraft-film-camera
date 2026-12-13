@@ -200,7 +200,7 @@ test("the camera chapter starts with the reader's controls: a header and the fiv
 
 test("controls per input kind follow spec §3: vanilla Sneak/Jump on touch and controller, keys only for the keyboard", () => {
     const S = `<${VANILLA_KEYS.sneak}>`, J = `<${VANILLA_KEYS.jump}>`;
-    assert.equal(flat(controlCell("lower", "touch")), `<filmcam.guide.ctl.either|${S}|${J}>`);
+    assert.equal(flat(controlCell("lower", "touch")), `<filmcam.guide.ctl.either|${J}|${S}>`);
     assert.equal(flat(controlCell("lower", "controller")), `<filmcam.guide.ctl.either|${S}|${J}>`);
     assert.equal(flat(controlCell("lower", "keyboard")), "<filmcam.guide.ctl.keyboard.lower>");
     assert.equal(flat(controlCell("menu", "touch")), `<filmcam.guide.ctl.touch.menu|${S}>`);
@@ -216,6 +216,22 @@ test("controls per input kind follow spec §3: vanilla Sneak/Jump on touch and c
         assert.ok(!(c.keyboard.args ?? []).length, `${c.action}: keyboard keys are its own words`);
         assert.ok(!c.touch.key.includes("keyboard") && !c.controller.key.includes("keyboard"), c.action);
     }
+});
+
+test("touch: 'Lower: Jump or Sneak' — Jump first (the touch Sneak button is a toggle: a Sneak-lower leaves the reader crouched and the next Aim opens the menu); only the touch row", () => {
+    const S = `<${VANILLA_KEYS.sneak}>`, J = `<${VANILLA_KEYS.jump}>`;
+    for (const fb of [{}, { menuZoom: true }]) {
+        const touch = chapterPage("camera", 0, ctx({ kind: "touch", rules: { ...RULES, ...fb } })).lines.map(flat);
+        assert.equal(touch[4], `∙ <filmcam.guide.act.lower|<filmcam.guide.ctl.either|${J}|${S}>>`, JSON.stringify(fb));
+        const pad = chapterPage("camera", 0, ctx({ kind: "controller", rules: { ...RULES, ...fb } })).lines.map(flat);
+        assert.equal(pad[4], `∙ <filmcam.guide.act.lower|<filmcam.guide.ctl.either|${S}|${J}>>`, "the controller keeps Sneak first");
+        const kb = chapterPage("camera", 0, ctx({ kind: "keyboard", rules: { ...RULES, ...fb } })).lines.map(flat);
+        assert.equal(kb[4], "∙ <filmcam.guide.act.lower|<filmcam.guide.ctl.keyboard.lower>>");
+    }
+    // the menu line still names Sneak: the camera menu is Sneak, then Aim / Shoot
+    assert.equal(flat(controlCell("menu", "touch")), `<filmcam.guide.ctl.touch.menu|${S}>`);
+    const lower = CONTROLS.find((c) => c.action === "lower");
+    assert.deepEqual([lower?.touch.args, lower?.controller.args], [["jump", "sneak"], ["sneak", "jump"]]);
 });
 
 test("[Other controls] cycles touch → keyboard → controller on the controls page; Next and Back keep the kind", () => {
