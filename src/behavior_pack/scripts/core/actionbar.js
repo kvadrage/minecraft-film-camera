@@ -11,6 +11,8 @@
 //    overwritten a few ticks later by the commit's 'Click! Frames left: N', so the tap seemed to do nothing). An
 //    ordinary message posted meanwhile waits and shows its whole hold once the alert is gone (a newer one replaces
 //    it as usual); one already showing when the alert came keeps its own window. A newer alert replaces the alert.
+//    endAlert() ends it early once its cause is gone: the shutter calls it when the camera takes a press again, so a
+//    stale 'Camera busy' never covers that press's own 'Click!' (a child tapping fast heard the shot and read 'busy').
 //  * Whatever is visible is re-sent when its content changes (the status re-renders at once on any zoom,
 //    mode or film change) and every REFRESH_TICKS: the actionbar fades after ~3 s even with the HUD hidden
 //    (verified), so a line that should stay is refreshed before that.
@@ -76,6 +78,15 @@ export function postMessage(s, content, now, hold = MESSAGE_HOLD_TICKS, soft = f
         m.wait = h;
     }
     s.msg = m;
+}
+
+/**
+ * End a held alert now — its cause is gone (the camera takes presses again). A message that waited behind it starts its
+ * whole hold now; without an alert nothing changes. Nothing is sent here (render shows what is visible).
+ * @param {ActionbarState} s
+ */
+export function endAlert(s) {
+    s.alert = null;
 }
 
 /** A soft message gives way to a status or progress line set after it. @param {ActionbarState} s */

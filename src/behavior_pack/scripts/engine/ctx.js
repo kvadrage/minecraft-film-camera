@@ -29,7 +29,7 @@ import { setStubLogger } from "./registry.js";
 import { loadStore } from "../core/film_store.js";
 import { loadFrames } from "../core/frames.js";
 import { FEATURES, SETTINGS_PROPERTY, defaults, parseStored, serializeSettings } from "../core/settings.js";
-import { createActionbar, postMessage, setProgress, setStatus, clearAll, render } from "../core/actionbar.js";
+import { createActionbar, postMessage, setProgress, setStatus, clearAll, endAlert, render } from "../core/actionbar.js";
 import { initialState } from "../core/viewfinder.js";
 import { debounceInit } from "../core/press.js";
 import { PROPERTY_MAX, utf8Bytes } from "../core/codec.js";
@@ -882,6 +882,16 @@ export const ctx = {
         /** Forget everything for the player (nothing is sent). @param {Player} player */
         clear(player) {
             clearAll(session(player).ab);
+        },
+        /**
+         * End a held alert now: its cause is gone (B's shutter, when the camera takes a press again — a stale 'Camera
+         * busy' must not cover that press's 'Click!'). A message that waited behind it shows its hold from now.
+         * @param {Player} player
+         */
+        endAlert(player) {
+            const s = session(player);
+            endAlert(s.ab);
+            flushActionbar(s, now());
         },
     },
     /**

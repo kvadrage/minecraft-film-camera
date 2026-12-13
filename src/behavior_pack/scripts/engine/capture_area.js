@@ -15,7 +15,8 @@
 //   3  the public shutter sound at the head (SHUTTER_SOUND, everyone nearby), the black fade, 'Click!' (held only
 //      CLICK_HOLD_TICKS, then 'Exposing… N%' until the commit).
 //   4  ctx.queue.enqueue a "capture" job: reserve 1, data.roll (the prune never touches it); 'Exposing… 0%' at once.
-//   'Camera busy, try again' is an actionbar alert: the commit's 'Click! Frames left: k' waits behind it.
+//   'Camera busy, try again' is an actionbar alert: the commit's 'Click! Frames left: k' waits behind it; the next press
+//   the camera takes ends it (ctx.actionbar.endAlert), so that press's answer shows at once.
 // The job, in the shared slice (docs/engine-plan.md §8): start() = createCapture on the stored reads; step() = one
 // pixel (its rays), then the W1 record a few rows at a time; finish() = the compare-and-set commit:
 //   the camera by camId AND roll (selected slot, then the 36; a copy with the same id but another roll never takes the
@@ -323,6 +324,9 @@ export function createCaptureArea(ctx, env, film) {
             busy(player);
             return;
         }
+        // the camera takes this press: an earlier 'Camera busy' (an alert) is stale and must not cover this press's own
+        // answer ('Click!', 'Film loaded', 'No film' …) — a child tapping fast heard the shot and read 'busy'
+        ctx.actionbar.endAlert(player);
         const index = ctx.items.selected(player);
         let slot = ctx.items.slot(player, index);
         if (ctx.items.typeOf(slot) !== ITEM_CAMERA) return; // not holding the camera: the viewfinder lowers it

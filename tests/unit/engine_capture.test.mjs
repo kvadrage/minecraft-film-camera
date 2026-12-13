@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createCaptureArea, SHUTTER_SOUND, CURSOR_RETRY_TICKS, CLICK_HOLD_TICKS } from "../../src/behavior_pack/scripts/engine/capture_area.js";
-import { createActionbar, postMessage, setProgress, setStatus, render } from "../../src/behavior_pack/scripts/core/actionbar.js";
+import { createActionbar, postMessage, setProgress, setStatus, render, endAlert } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import {
     createFrameEncoder, headerOf, readSnapshot, dimensionAdapter, knownBlockTypes, entitySnap, shotCode, weatherWord,
     WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H,
@@ -481,6 +481,50 @@ test("the camera is seen working (beta walk 2026-12-13): 'Click!' holds 20 ticks
         assert.ok(during.every(([, c]) => c === "filmcam.msg.shot.busy"), `'Camera busy' held its 60 ticks: ${JSON.stringify(during)}`);
         assert.deepEqual(at(tBusy + 60), ["filmcam.msg.shot.done"], "then 'Click! Frames left: 11' — which waited behind the alert");
         assert.deepEqual(sent.at(-1), [tBusy + 120, "status"], "and the status, after that line's whole hold");
+    } finally {
+        s.restore();
+    }
+});
+
+test("a press the camera takes again ends an earlier 'Camera busy' (the alert is stale): a child tapping every 10 ticks sees the new shot's 'Click!' at once and then its progress, never 'Camera busy, try again' over a shot that was taken", () => {
+    const s = setup({ film: { roll: "seqn0002", n: 0, cap: 12, by: "Alex", byId: "-100", m: "" }, dim: { msPerRay: 0.07 } });
+    try {
+        // engine/ctx.js in small: ctx.msg, ctx.actionbar.progress and .endAlert feed one arbiter, rendered every tick
+        const ab = createActionbar(), sent = [];
+        const msg0 = s.ctx.msg;
+        s.ctx.msg = (p, key, args = [], opts = {}) => { msg0(p, key, args, opts); postMessage(ab, key, s.c.tick, opts.hold, opts.soft === true, opts.alert === true); };
+        s.ctx.actionbar.progress = (p, content) => {
+            s.c.progress.push({ p: p.name, content });
+            setProgress(ab, content ? `exposing ${content.with.rawtext[0].text}` : null, s.c.tick);
+        };
+        const end0 = s.ctx.actionbar.endAlert;
+        s.ctx.actionbar.endAlert = (p) => { end0?.(p); endAlert(ab); };
+        const see = () => { const c = render(ab, s.c.tick); if (c !== undefined) sent.push([s.c.tick, c]); };
+        setStatus(ab, "status");
+        see();
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        see();
+        // a tap every 10 ticks: refused while the first photo is exposed (and in the 10-tick relock), taken once it is free
+        let lastBusy = -1, taken = -1;
+        for (let k = 0; k < 400 && taken < 0; k++) {
+            tick(s.c);
+            if (s.c.tick % 10 === 0) {
+                const n = s.c.msgs.length;
+                s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+                const answer = s.c.msgs.slice(n).map((m) => m.key);
+                if (answer.includes("filmcam.msg.shot.busy")) lastBusy = s.c.tick;
+                else if (answer.includes("filmcam.msg.shot.click")) taken = s.c.tick;
+            }
+            see();
+        }
+        assert.ok(lastBusy > 0 && taken > lastBusy && taken - lastBusy < 60, `the second shot (${taken}) came while the last 'Camera busy' (${lastBusy}) was still held`);
+        assert.ok(s.c.msgs.some((m) => m.key === "filmcam.msg.shot.done" && m.tick < taken), "the first photo was committed before");
+        for (let k = 0; k < 40; k++) { tick(s.c); see(); }
+        const at = (t) => sent.filter(([x]) => x === t).map(([, c]) => c);
+        assert.deepEqual(at(taken), ["filmcam.msg.shot.click"], `the new shot's 'Click!' at once: ${JSON.stringify(sent.filter(([t]) => t >= lastBusy))}`);
+        assert.ok(sent.every(([t, c]) => t <= taken || c !== "filmcam.msg.shot.busy"), "'Camera busy' never comes back over the shot");
+        assert.match(at(taken + CLICK_HOLD_TICKS)[0] ?? "", /^exposing \d+%$/, "then the new photo's progress");
+        assert.deepEqual(s.c.errors, []);
     } finally {
         s.restore();
     }

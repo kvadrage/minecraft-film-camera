@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     MESSAGE_HOLD_TICKS, BRIEF_HOLD_TICKS, REFRESH_TICKS, PROGRESS_TTL_TICKS,
-    createActionbar, postMessage, setProgress, setStatus, clearAll, visible, render,
+    createActionbar, postMessage, setProgress, setStatus, clearAll, endAlert, visible, render,
 } from "../../src/behavior_pack/scripts/core/actionbar.js";
 
 const status = (zoom) => ({ translate: "filmcam.msg.vf.status", with: { rawtext: [{ text: zoom }] } });
@@ -275,6 +275,33 @@ test("alerts: a refusal no ordinary message replaces while it is held; one poste
     assert.equal(render(old, 0), "status");
     postMessage(old, "busy", 1, undefined, false, true);
     assert.equal(render(old, 1), "busy");
+});
+
+test("endAlert: a held alert ends at once (its cause is gone: the camera takes presses again); the message that waited behind it shows its whole hold from then; a message posted after it shows at once; without an alert nothing changes", () => {
+    const s = createActionbar();
+    setStatus(s, "status");
+    postMessage(s, "busy", 0, undefined, false, true);
+    postMessage(s, "done", 10); // the commit's line, waiting behind the alert
+    assert.equal(render(s, 10), "busy");
+    endAlert(s);
+    assert.equal(render(s, 30), "done", "the alert ended at 30 (it was held until 60): the waiting message at once");
+    assert.equal(visible(s, 89)?.content, "done", "its whole 60-tick hold from 30");
+    assert.equal(render(s, 90), "status");
+    // the shutter's sequence: a stale 'Camera busy', the camera takes the press → its 'Click!' shows at once, 20 ticks
+    const t = createActionbar();
+    setStatus(t, "status");
+    postMessage(t, "busy", 0, undefined, false, true);
+    assert.equal(render(t, 0), "busy");
+    endAlert(t);
+    postMessage(t, "Click!", 5, BRIEF_HOLD_TICKS);
+    assert.equal(render(t, 5), "Click!");
+    assert.equal(render(t, 25), "status", "nothing of the alert comes back");
+    // without an alert: a held message keeps its hold
+    const u = createActionbar();
+    postMessage(u, "m", 0);
+    endAlert(u);
+    assert.equal(visible(u, 59)?.content, "m");
+    assert.equal(visible(u, 60), null);
 });
 
 test("the capture sequence (beta walk 2026-12-13): 'Click!' 20 ticks, then 'Exposing… N%' until the commit; a second tap's 'Camera busy' stays its full hold over the progress and the commit's 'Click! Frames left'; then that line for its whole hold; then the status", () => {
