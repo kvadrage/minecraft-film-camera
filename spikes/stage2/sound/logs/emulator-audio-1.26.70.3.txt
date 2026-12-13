@@ -1,0 +1,38 @@
+# retail Android 1.26.70.3 emulator, scene BDS 1.26.70.3, recording 20261213T195540Z (emulator screenrecord, 150 s)
+## ffprobe of the recording
+  Duration: 00:02:30.05, start: 0.000000, bitrate: 110 kb/s
+  Stream #0:0: Video: vp9 (Profile 0), yuv420p(tv), 216x97, SAR 1:1 DAR 216:97, 5 fps, 9.75 tbr, 1k tbn (default)
+  Stream #0:1: Audio: vorbis, 44100 Hz, stereo, fltp, start 0.022000 (default)
+## astats of its audio track (whole recording)
+Overall
+Peak level dB: -80.725282
+RMS level dB: -85.433653
+RMS peak dB: -85.368077
+## logcat (device time; the recording started 11:55:38) — audio HAL write failures
+pcm_writei failed lines: 2031, first 12-13 11:55:40.112, last 12-13 11:59:13.044
+12-13 11:55:40.112   370 30583 W android.hardware.audio@7.1-impl.ranchu: pcmWrite:259 pcm_writei failed with 'cannot read/write stream data: I/O error' (-1)
+12-13 11:55:40.216   370 30583 W android.hardware.audio@7.1-impl.ranchu: pcmWrite:259 pcm_writei failed with 'cannot read/write stream data: I/O error' (-1)
+game-process (com.mojang.minecraftpe) logcat lines mentioning sound/fmod/ogg/vorbis/wav: 0
+## dumpsys media.audio_flinger, primary output (3 s after the last step, then ~100 s later idle)
+--- sound-seq-20261213T195540Z.audioflinger.txt
+  Standby: no
+  Master volume: 1.000000
+  Master mute: off
+  Blocked in write: yes
+  Frames written: 6095114176
+  Stream volumes in dB: 0:-inf, 1:-11, 2:-inf, 3:-33, 4:-inf, 5:-8.7, 6:-inf, 7:-inf, 8:-inf, 9:0, 10:-inf, 11:-inf, 12:0, 13:0, 14:0
+  2 Tracks of which 1 are active
+    Type     Id Active Client Session Port Id S  Flags   Format Chn mask  SRate ST Usg CT  G db  L dB  R dB  VS dB   Server FrmCnt  FrmRdy F Underruns  Flushed BitPerfect InternalMute   Latency
+       S     55     no    559      65      15 S  0x601 00000001 00000003  48000  1   d  4   -17    -6    -6     0  0005B6E0   4512       0 f         0        0      false        false   76.81 k
+            125    yes  13144    1153      85 A  0x000 00000005 00000003  48000  3   e  2   -33     0     0     0  1E9E1880   4360r   4360 A         0        0      false        false  176.96 t
+--- sound-idle.audioflinger.txt
+  Standby: no
+  Master volume: 1.000000
+  Master mute: off
+  Blocked in write: yes
+  Frames written: 6099903552
+  Stream volumes in dB: 0:-inf, 1:-11, 2:-inf, 3:-33, 4:-inf, 5:-8.7, 6:-inf, 7:-inf, 8:-inf, 9:0, 10:-inf, 11:-inf, 12:0, 13:0, 14:0
+  2 Tracks of which 1 are active
+    Type     Id Active Client Session Port Id S  Flags   Format Chn mask  SRate ST Usg CT  G db  L dB  R dB  VS dB   Server FrmCnt  FrmRdy F Underruns  Flushed BitPerfect InternalMute   Latency
+       S     55     no    559      65      15 S  0x601 00000001 00000003  48000  1   d  4   -17    -6    -6     0  0005B6E0   4512       0 f         0        0      false        false   76.81 k
+            125    yes  13144    1153      85 A  0x000 00000005 00000003  48000  3   e  2   -33     0     0     0  1EE72D00   4360r   4224 A         0        0      false        false  173.06 t

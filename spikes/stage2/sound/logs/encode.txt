@@ -1,0 +1,15 @@
+shutter_a_classic.ogg     15202 B  vorbis 2ch 48000 Hz 0.240 s  SNR  51.8 dB (<1k 58.7, 1-4k 51.8, 4-8k 47.4, 8-16k 37.3)  pre-echo -65.2 dB  peak -4.15→-4.15 dBFS  L=R True
+shutter_a_classic_t2.ogg  14836 B  vorbis 2ch 48000 Hz 0.240 s  SNR  51.4 dB (<1k 57.6, 1-4k 51.7, 4-8k 47.5, 8-16k 36.8)  pre-echo -63.9 dB  peak -3.0→-3.0 dBFS  L=R True
+shutter_a_classic_t3.ogg  14521 B  vorbis 2ch 48000 Hz 0.240 s  SNR  53.5 dB (<1k 57.6, 1-4k 50.7, 4-8k 46.8, 8-16k 35.7)  pre-echo -61.0 dB  peak -5.04→-5.04 dBFS  L=R True
+shutter_b_crisp.ogg       13491 B  vorbis 2ch 48000 Hz 0.190 s  SNR  51.2 dB (<1k 55.9, 1-4k 53.7, 4-8k 52.1, 8-16k 42.2)  pre-echo -63.5 dB  peak -3.06→-3.06 dBFS  L=R True
+shutter_b_crisp_t2.ogg    12721 B  vorbis 2ch 48000 Hz 0.190 s  SNR  51.3 dB (<1k 57.9, 1-4k 51.9, 4-8k 50.4, 8-16k 41.4)  pre-echo -66.0 dB  peak -3.3→-3.3 dBFS  L=R True
+shutter_b_crisp_t3.ogg    13269 B  vorbis 2ch 48000 Hz 0.190 s  SNR  51.3 dB (<1k 56.8, 1-4k 53.4, 4-8k 51.9, 8-16k 41.9)  pre-echo -63.8 dB  peak -3.0→-3.01 dBFS  L=R True
+shutter_c_heavy.ogg       16556 B  vorbis 2ch 48000 Hz 0.300 s  SNR  52.6 dB (<1k 57.9, 1-4k 52.1, 4-8k 46.4, 8-16k 37.8)  pre-echo -59.5 dB  peak -3.0→-2.99 dBFS  L=R True
+shutter_c_heavy_t2.ogg    16094 B  vorbis 2ch 48000 Hz 0.300 s  SNR  53.2 dB (<1k 58.8, 1-4k 50.5, 4-8k 45.1, 8-16k 40.3)  pre-echo -59.6 dB  peak -7.28→-7.29 dBFS  L=R True
+shutter_c_heavy_t3.ogg    17083 B  vorbis 2ch 48000 Hz 0.300 s  SNR  52.3 dB (<1k 57.9, 1-4k 51.2, 4-8k 46.4, 8-16k 35.7)  pre-echo -64.2 dB  peak -5.97→-5.98 dBFS  L=R True
+winder_lever.ogg          23841 B  vorbis 2ch 48000 Hz 0.330 s  SNR  48.7 dB (<1k 54.0, 1-4k 52.5, 4-8k 49.8, 8-16k 41.5)  pre-echo -60.0 dB  peak -4.25→-4.25 dBFS  L=R True
+winder_lever_t2.ogg       23671 B  vorbis 2ch 48000 Hz 0.330 s  SNR  48.1 dB (<1k 55.2, 1-4k 52.7, 4-8k 49.6, 8-16k 41.8)  pre-echo -62.0 dB  peak -3.95→-3.96 dBFS  L=R True
+winder_lever_t3.ogg       23723 B  vorbis 2ch 48000 Hz 0.330 s  SNR  47.5 dB (<1k 54.9, 1-4k 53.1, 4-8k 49.8, 8-16k 42.1)  pre-echo -63.8 dB  peak -3.0→-3.0 dBFS  L=R True
+winder_motor.ogg          19145 B  vorbis 2ch 48000 Hz 0.290 s  SNR  54.0 dB (<1k 57.0, 1-4k 54.1, 4-8k 42.6, 8-16k 34.4)  pre-echo -59.6 dB  peak -3.79→-3.79 dBFS  L=R True
+winder_motor_t2.ogg       19441 B  vorbis 2ch 48000 Hz 0.290 s  SNR  53.8 dB (<1k 57.0, 1-4k 53.9, 4-8k 43.2, 8-16k 34.8)  pre-echo -59.0 dB  peak -3.28→-3.28 dBFS  L=R True
+winder_motor_t3.ogg       19075 B  vorbis 2ch 48000 Hz 0.290 s  SNR  54.1 dB (<1k 56.6, 1-4k 54.1, 4-8k 42.5, 8-16k 34.6)  pre-echo -59.0 dB  peak -3.0→-3.01 dBFS  L=R True

@@ -1,0 +1,15 @@
+shutter_a_classic.wav         240.0 ms  peak  -4.15 dBFS  rms(active) -21.67  max10ms -15.17  dc -0.000000  ends 0,0
+shutter_a_classic_t2.wav      240.0 ms  peak  -3.00 dBFS  rms(active) -21.10  max10ms -15.17  dc +0.000000  ends 0,0
+shutter_a_classic_t3.wav      240.0 ms  peak  -5.04 dBFS  rms(active) -22.58  max10ms -15.17  dc +0.000000  ends 0,0
+shutter_b_crisp.wav           190.0 ms  peak  -3.06 dBFS  rms(active) -21.71  max10ms -17.47  dc +0.000000  ends 0,0
+shutter_b_crisp_t2.wav        190.0 ms  peak  -3.30 dBFS  rms(active) -21.98  max10ms -17.47  dc +0.000000  ends 0,0
+shutter_b_crisp_t3.wav        190.0 ms  peak  -3.00 dBFS  rms(active) -21.65  max10ms -17.47  dc -0.000000  ends 0,0
+shutter_c_heavy.wav           300.0 ms  peak  -3.00 dBFS  rms(active) -23.64  max10ms -16.50  dc -0.000000  ends 0,0
+shutter_c_heavy_t2.wav        300.0 ms  peak  -7.28 dBFS  rms(active) -25.11  max10ms -16.50  dc -0.000000  ends 0,0
+shutter_c_heavy_t3.wav        300.0 ms  peak  -5.97 dBFS  rms(active) -23.47  max10ms -16.50  dc +0.000000  ends 0,0
+winder_lever.wav              330.0 ms  peak  -4.25 dBFS  rms(active) -26.87  max10ms -19.73  dc +0.000001  ends 0,0
+winder_lever_t2.wav           330.0 ms  peak  -3.95 dBFS  rms(active) -27.17  max10ms -19.73  dc +0.000001  ends 0,0
+winder_lever_t3.wav           330.0 ms  peak  -3.00 dBFS  rms(active) -25.92  max10ms -19.73  dc +0.000000  ends 0,0
+winder_motor.wav              290.0 ms  peak  -3.79 dBFS  rms(active) -18.23  max10ms -15.37  dc -0.000013  ends 0,0
+winder_motor_t2.wav           290.0 ms  peak  -3.28 dBFS  rms(active) -17.56  max10ms -15.37  dc -0.000000  ends 0,0
+winder_motor_t3.wav           290.0 ms  peak  -3.00 dBFS  rms(active) -17.50  max10ms -15.37  dc -0.000001  ends 0,0
