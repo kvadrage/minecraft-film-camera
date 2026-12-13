@@ -1,8 +1,257 @@
-// E2E tests of area C — negatives and the snapshot viewer (spec §7, §9, P5). Owned by that area's agent (docs/engine-plan.md §9); empty until then.
+// E2E tests of area C — negatives and the snapshot viewer (spec §7, §9, P5). Owned by that area's agent (docs/engine-plan.md §9).
 // Every test name starts with "viewer: " (filters: run-filter.sh "viewer:", E2E_FILTER="viewer:"); build and stand only
 // in ZONES.viewer; leave nothing behind (remove placed blocks; sims, injections, settings and fixture rolls are reset by
 // the harness after each test). Engine failures (ctx.error) during a test fail it.
-// Helpers: e2e_harness.js (test, check, info, waitFor, sleep, cmd, dim, Y, ZONES, spawnSim, makeOperator, runAs, input,
-// the scripted player, the actionbar / title / sound capture, spy, persist); fixtures: e2e_fixtures.js.
-import { M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, scriptedStart, scriptedEnd, drive, press, pressAt, hasKey, findKey } from "./e2e_harness.js";
+// What these prove on BDS with simulated players and the scripted player (fake forms): a real Look (itemUse, and a tap
+// on a block) reaches the viewers through the press router; the fine tier is the default (the marker title with the
+// '§r' reset, the body = exactly the frame's development and nothing else); Next / Previous wrap; Details and Back;
+// blank frames; the [Picture: …] cycle stored in filmcam:pref.tier; the text tier; snapshots and a damaged one;
+// area D's frame viewer with [Take the snapshot] first; captionCoords; the render cache and its 10-tick gap; the
+// negative's development sliced over ticks with the server kept at speed.
+import { Direction, BlockPermutation, system } from "@minecraft/server";
+import { M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, scriptedStart, scriptedEnd, drive, press, hasKey, findKey, spy, forms as recordedForms } from "./e2e_harness.js";
 import { exposedFilm, snapshot } from "./e2e_fixtures.js";
+import { getViewer } from "./engine/viewer_engine.js";
+import { decodeStoreFrame, decodeSnapshot } from "./core/codec.js";
+import { readFrame, deleteFrames, rollInfo } from "./core/film_store.js";
+import { develop } from "./core/develop.js";
+import { fineText, parsePicture } from "./core/glyphs.js";
+import { FINE_MARKER } from "./core/ui_codes.js";
+import { defaults } from "./core/settings.js";
+
+const Z = ZONES.viewer;
+const K = {
+    title: "filmcam.viewer.title", blankTitle: "filmcam.msg.viewer.title_blank", blank: "filmcam.msg.viewer.blank",
+    damaged: "filmcam.msg.viewer.damaged", next: "filmcam.msg.viewer.btn.next", prev: "filmcam.msg.viewer.btn.prev",
+    details: "filmcam.msg.viewer.btn.details", take: "filmcam.msg.viewer.btn.take", back: "filmcam.viewer.back",
+    picture: "filmcam.msg.menu.btn.picture",
+};
+/** The caption node of a viewer title (inside the fine marker's rawtext, or the title itself). */
+const captionOf = (title) => (title?.rawtext ? title.rawtext[title.rawtext.length - 1] : title);
+/** The text arguments of a {translate, with} node. */
+const argsOf = (node) => (node?.with?.rawtext ?? []).map((x) => x.text ?? x.translate);
+const buttonKeys = (f) => (f?.buttons ?? []).map((b) => b.text?.translate);
+const isFine = (f) => f?.title?.rawtext?.[0]?.text === `${FINE_MARKER}§r`;
+/** The 'negative' development of a stored frame as the fine body (what the viewer must show). */
+function negativeBody(roll, i) {
+    const rec = decodeStoreFrame(readFrame(M.ctx.store, roll, i));
+    return rec.ok ? fineText(develop(rec.words, rec.header, "negative"), rec.header.w, rec.header.h) : `bad record: ${rec.reason}`;
+}
+
+test("viewer: Look with an exposed film opens its negatives — fine by default (marker + '§r' title, the frame's negative and nothing else), Next / Previous wrap, Details and Back", async () => {
+    const sim = spawnSim("fc_neg", Z.x0 + 4, Z.z0 + 4, 0);
+    await sleep(10);
+    const f = exposedFilm(sim, { frames: 3, slot: 0 });
+    scriptedStart();
+    try {
+        const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.next), press(K.prev), press(K.prev), press(K.details), press(K.back)], 60);
+        const shown = r.shown.filter((x) => x.player === sim.name);
+        check("six pages, every answer used, no form errors", shown.length === 6 && r.left === 0 && r.errors.length === 0, { shown: shown.length, left: r.left, errors: r.errors });
+        const caps = shown.map((x) => argsOf(captionOf(x.title)));
+        check("titles: frame 1, 2, 1 (wrapped back), 3 (wrapped), 3, 3 — 'Frame i/12 ∙ zoom', no mode", JSON.stringify(caps) === JSON.stringify([
+            ["1", "12", "1×"], ["2", "12", "1.5×"], ["1", "12", "1×"], ["3", "12", "2×"], ["3", "12", "2×"], ["3", "12", "2×"],
+        ]) && captionOf(shown[0].title)?.translate === K.title, caps);
+        check("the default tier is fine: the marker, then a reset, then the caption", isFine(shown[0]) && isFine(shown[1]), shown[0].title);
+        check("the fine body is exactly frame 1's 'negative' development (80×60 glyphs, nothing else)", shown[0].body === negativeBody(f.roll, 0),
+            { got: parsePicture(shown[0].body) && { ...parsePicture(shown[0].body), bytes: undefined } });
+        check("…and frame 2's on the next page", shown[1].body === negativeBody(f.roll, 1));
+        check("buttons: [Next] [Previous] [Details] [Picture: Fine]", JSON.stringify(buttonKeys(shown[0])) === JSON.stringify([K.next, K.prev, K.details, K.picture]) &&
+            hasKey(shown[0].buttons[3].text, "filmcam.tier.fine"), buttonKeys(shown[0]));
+        const det = shown[4];
+        check("Details: the caption card of frame 3 — photographer, where, 'Negative ∙ Thermal view ∙ 2×' — and [Back]",
+            hasKey(det.body, "filmcam.msg.caption.by") && hasKey(det.body, "filmcam.msg.caption.where") && hasKey(det.body, "filmcam.process.negative") &&
+            hasKey(det.body, "filmcam.mode.thermal") && JSON.stringify(buttonKeys(det)) === JSON.stringify([K.back]) && !isFine(det), det.body);
+        check("Back shows the picture again", isFine(shown[5]) && shown[5].body === negativeBody(f.roll, 2));
+        check("viewing the negatives is a sighting: the roll's holder is the viewer", rollInfo(M.ctx.store, f.roll)?.hold === sim.id, rollInfo(M.ctx.store, f.roll));
+    } finally {
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("viewer: a blank frame (its store record gone) — 'Frame 2/12', 'This frame is blank', no Details; the text tier shows the caption card and develops nothing", async () => {
+    const sim = spawnSim("fc_blank", Z.x0 + 8, Z.z0 + 4, 0);
+    await sleep(10);
+    const f = exposedFilm(sim, { frames: 3, slot: 0 });
+    deleteFrames(M.ctx.store, f.roll, [1]);
+    scriptedStart();
+    try {
+        const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.next)], 40);
+        const page = r.shown.filter((x) => x.player === sim.name)[1];
+        check("the blank page's title is 'Frame 2/12'", page?.title?.translate === K.blankTitle && JSON.stringify(argsOf(page.title)) === '["2","12"]', page?.title);
+        check("its body says 'This frame is blank', no picture", page?.body?.translate === K.blank, page?.body);
+        check("buttons: [Next] [Previous] [Picture] (no Details)", JSON.stringify(buttonKeys(page)) === JSON.stringify([K.next, K.prev, K.picture]), buttonKeys(page));
+        // the text tier
+        M.ctx.prefs.set(sim, "tier", "text");
+        const renders0 = getViewer()?.stats().renders ?? 0;
+        await sleep(12);
+        const r2 = await drive(async () => { sim.useItemInSlot(0); }, [], 20);
+        const t = r2.shown.filter((x) => x.player === sim.name)[0];
+        check("text tier: the body is the caption card (Negative ∙ Plain view ∙ 1×), no marker", t && !isFine(t) && hasKey(t.body, "filmcam.msg.caption.by") &&
+            hasKey(t.body, "filmcam.process.negative") && hasKey(t.body, "filmcam.mode.plain"), t?.body);
+        check("text tier: [Next] [Previous] [Picture: Text] — the card is the body, no Details", JSON.stringify(buttonKeys(t)) === JSON.stringify([K.next, K.prev, K.picture]) &&
+            hasKey(t.buttons[2].text, "filmcam.tier.text"), buttonKeys(t));
+        check("text tier: no development was made", (getViewer()?.stats().renders ?? 0) === renders0, getViewer()?.stats());
+    } finally {
+        M.ctx.prefs.set(sim, "tier", undefined);
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("viewer: [Picture: …] cycles fine → simple → text → fine and stores filmcam:pref.tier; simple = 36×14 F6 glyphs; the camera menu's tierOf / cycleTier agree", async () => {
+    const sim = spawnSim("fc_tier", Z.x0 + 12, Z.z0 + 4, 0);
+    await sleep(10);
+    exposedFilm(sim, { frames: 1, slot: 0 });
+    scriptedStart();
+    try {
+        check("no stored tier yet: ENGINE.viewer.tierOf reads the default 'fine'", sim.getDynamicProperty("filmcam:pref.tier") === undefined && M.ENGINE.viewer.tierOf(sim) === "fine");
+        const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.picture), press(K.picture), press(K.picture)], 40);
+        const shown = r.shown.filter((x) => x.player === sim.name);
+        const pages = shown.map((x) => (isFine(x) ? "fine" : parsePicture(typeof x.body === "string" ? x.body : "")?.page ?? (hasKey(x.body, "filmcam.msg.caption.where") ? "text" : "?")));
+        check("pages: fine, simple, text, fine", JSON.stringify(pages) === JSON.stringify(["fine", "simple", "text", "fine"]), pages);
+        const simple = parsePicture(shown[1]?.body);
+        check("the simple page is 14 lines of 36 F6 glyphs in a plain body (no marker)", simple?.page === "simple" && simple.w === 36 && simple.lines === 14 && !isFine(shown[1]), simple && { w: simple.w, lines: simple.lines });
+        const labels = shown.map((x) => findKey(x.buttons.find((b) => hasKey(b.text, K.picture))?.text, K.picture)?.with?.rawtext?.[0]?.translate);
+        check("the button names the current tier: Fine, Simple, Text, Fine", JSON.stringify(labels) === JSON.stringify(["filmcam.tier.fine", "filmcam.tier.simple", "filmcam.tier.text", "filmcam.tier.fine"]), labels);
+        check("the choice is stored in the player property filmcam:pref.tier", sim.getDynamicProperty("filmcam:pref.tier") === "fine", sim.getDynamicProperty("filmcam:pref.tier"));
+        const next = M.ENGINE.viewer.cycleTier(sim);
+        check("ENGINE.viewer.cycleTier (the camera menu's [Picture: …]) stores and returns the next tier", next === "simple" && sim.getDynamicProperty("filmcam:pref.tier") === "simple" && M.ENGINE.viewer.tierOf(sim) === "simple");
+    } finally {
+        M.ctx.prefs.set(sim, "tier", undefined);
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("viewer: Look with a snapshot — the fine body is the snapshot's own picture, the title 'Frame 1/12 ∙ Night enhancement', Details; a damaged picture → the text tier with 'This snapshot is damaged'", async () => {
+    const sim = spawnSim("fc_snap", Z.x0 + 16, Z.z0 + 4, 0);
+    await sleep(10);
+    const s = snapshot(sim, { process: "night", slot: 0 });
+    scriptedStart();
+    try {
+        const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.details), press(K.back)], 30);
+        const shown = r.shown.filter((x) => x.player === sim.name);
+        check("three pages: picture, Details, picture", shown.length === 3 && r.errors.length === 0, { shown: shown.length, errors: r.errors });
+        check("the title: 'Frame 1/12 ∙ Night enhancement' after the fine marker", isFine(shown[0]) && JSON.stringify(argsOf(captionOf(shown[0].title))) === JSON.stringify(["1", "12", "filmcam.process.night"]), shown[0]?.title);
+        const d = decodeSnapshot(s.snap, s.pic);
+        check("the body is the snapshot's decoded picture, exactly", d.ok === true && shown[0].body === fineText(d.indices, 80, 60));
+        check("buttons: [Details] [Picture: Fine]", JSON.stringify(buttonKeys(shown[0])) === JSON.stringify([K.details, K.picture]), buttonKeys(shown[0]));
+        check("Details: the card names Night enhancement and the photographer", hasKey(shown[1].body, "filmcam.process.night") && hasKey(shown[1].body, "filmcam.msg.caption.by"), shown[1]?.body);
+        // damage the picture
+        M.ctx.items.slot(sim, 0).setDynamicProperty("filmcam:pic", "P1:AAAA");
+        await sleep(12);
+        const r2 = await drive(async () => { sim.useItemInSlot(0); }, [], 20);
+        const bad = r2.shown.filter((x) => x.player === sim.name)[0];
+        check("damaged: 'This snapshot is damaged' and the readable caption, no picture, no marker", bad && hasKey(bad.body, K.damaged) && hasKey(bad.body, "filmcam.msg.caption.where") && !isFine(bad), bad?.body);
+        check("damaged: only [Picture]", JSON.stringify(buttonKeys(bad)) === JSON.stringify([K.picture]), buttonKeys(bad));
+    } finally {
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("viewer: area D's frame viewer — [Take the snapshot] first when the player may take it; it calls ENGINE.frames.take with the frame's key and the identity shown; not offered to view-only players", async () => {
+    const sim = spawnSim("fc_frame", Z.x0 + 20, Z.z0 + 4, 0);
+    await sleep(10);
+    const s = snapshot(sim, { process: "bw", slot: 5, select: false, roll: "e2eview1", fr: 4 });
+    const take = spy("frames", "take", { returns: true });
+    scriptedStart();
+    try {
+        const record = { v: 1, id: "filmcam:snapshot_bw", snap: JSON.parse(s.snap), pic: s.pic, by: sim.name, byId: sim.id, name: "Gallery" };
+        const pos = { dim: "minecraft:overworld", x: Z.x0 + 20, y: Y, z: Z.z0 + 8 };
+        const key = `filmcam:pf|minecraft:overworld|${pos.x}|${pos.y}|${pos.z}`;
+        const r = await drive(async () => { M.ENGINE.viewer.openFrame(sim, { key, pos, record, canTake: true }); }, [press(K.take)], 20);
+        const page = r.shown.filter((x) => x.player === sim.name)[0];
+        check("buttons: [Take the snapshot] [Details] [Picture]", JSON.stringify(buttonKeys(page)) === JSON.stringify([K.take, K.details, K.picture]), buttonKeys(page));
+        check("the frame's picture: 'Frame 5/12 ∙ Black & White', fine", isFine(page) && JSON.stringify(argsOf(captionOf(page.title))) === JSON.stringify(["5", "12", "filmcam.process.bw"]), page?.title);
+        const c = take.calls[0];
+        check("[Take the snapshot] → ENGINE.frames.take(player, key, {roll, fr, day})", take.calls.length === 1 && c.args[0]?.id === sim.id && c.args[1] === key &&
+            JSON.stringify(c.args[2]) === JSON.stringify({ roll: "e2eview1", fr: 4, day: 5 }), c && { player: c.args[0]?.name, key: c.args[1], ident: c.args[2] });
+        const r2 = await drive(async () => { M.ENGINE.viewer.openFrame(sim, { key, pos, record, canTake: false }); }, [press(K.details)], 20);
+        const ro = r2.shown.filter((x) => x.player === sim.name);
+        check("view-only (Adventure / Visitor): no [Take the snapshot]; Details shows the name 'Gallery' first", JSON.stringify(buttonKeys(ro[0])) === JSON.stringify([K.details, K.picture]) &&
+            ro[1]?.body?.rawtext?.[0]?.text === "Gallery" && take.calls.length === 1, { buttons: buttonKeys(ro[0]), details: ro[1]?.body?.rawtext?.[0] });
+    } finally {
+        take.restore();
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("viewer: captionCoords — Details shows 'Coordinates: x y z' only while the world setting is on (read at viewing time)", async () => {
+    const sim = spawnSim("fc_coords", Z.x0 + 24, Z.z0 + 4, 0);
+    await sleep(10);
+    snapshot(sim, { process: "color", slot: 0 });
+    scriptedStart();
+    try {
+        const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.details)], 20);
+        const off = r.shown.filter((x) => x.player === sim.name)[1];
+        check("off (the default): no coordinates", off && !hasKey(off.body, "filmcam.msg.caption.coords") && hasKey(off.body, "filmcam.msg.caption.where"), off?.body);
+        M.ctx.settings.save({ ...defaults(), captionCoords: true });
+        await sleep(12);
+        const r2 = await drive(async () => { sim.useItemInSlot(0); }, [press(K.details)], 20);
+        const on = r2.shown.filter((x) => x.player === sim.name)[1];
+        const node = findKey(on?.body, "filmcam.msg.caption.coords");
+        check("on: 'Coordinates: 40 -59 40' (the shot's eye, floored)", !!node && argsOf(node)[0] === "40 -59 40", node);
+    } finally {
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("viewer: the render cache and the rate limit — a revisited frame is not developed again, new renders are ≥ 10 ticks apart, each development is sliced over ticks and the server keeps its speed", async () => {
+    const sim = spawnSim("fc_cache", Z.x0 + 28, Z.z0 + 4, 0);
+    await sleep(10);
+    exposedFilm(sim, { frames: 3, slot: 0 });
+    const v = getViewer();
+    const s0 = v.stats();
+    scriptedStart();
+    try {
+        const t0 = system.currentTick, ms0 = Date.now();
+        const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.next), press(K.prev), press(K.next), press(K.next)], 60);
+        const ticks = system.currentTick - t0, secs = (Date.now() - ms0) / 1000;
+        const s1 = v.stats();
+        const mine = s1.renderTicks.filter((x) => x.player === sim.name && x.tick >= t0).map((x) => x.tick);
+        check("five pages shown (1, 2, 1, 2, 3)", r.shown.filter((x) => x.player === sim.name).length === 5, r.shown.length);
+        check("three developments for five pages: frames 1 and 2 came from the cache the second time", s1.renders - s0.renders === 3 && s1.hits - s0.hits >= 2, { renders: s1.renders - s0.renders, hits: s1.hits - s0.hits });
+        check("new renders at least 10 ticks apart", mine.length === 3 && mine.every((t, k) => k === 0 || t - mine[k - 1] >= 10), mine);
+        check("each 80×60 development was sliced over several ticks", s1.slices - s0.slices > 3, { slices: s1.slices - s0.slices });
+        const tps = ticks / Math.max(0.05, secs);
+        check("the server kept ≥ 18 TPS while the negatives were developed", tps >= 18, { ticks, secs, tps: Math.round(tps * 10) / 10 });
+        info("viewer stats", { ...s1, renderTicks: undefined });
+    } finally {
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("viewer: Look aimed at blocks — an exposed film on grass opens the negatives; a snapshot on a door leaves the door to vanilla; a snapshot on our Photo Frame goes to ENGINE.frames.tap", async () => {
+    const sim = spawnSim("fc_aim", Z.x0 + 4, Z.z0 + 14, 0);
+    const grass = { x: Z.x0 + 4, y: Y - 1, z: Z.z0 + 16 };
+    const door = { x: Z.x0 + 6, y: Y, z: Z.z0 + 16 };
+    const wall = { x: Z.x0 + 8, y: Y, z: Z.z0 + 17 }, frame = { x: Z.x0 + 8, y: Y, z: Z.z0 + 16 };
+    const tap = spy("frames", "tap");
+    const placed = [door, { x: door.x, y: door.y + 1, z: door.z }, frame, wall];
+    scriptedStart();
+    try {
+        dim.setBlockType(wall, "minecraft:stone");
+        dim.getBlock(frame)?.setPermutation(BlockPermutation.resolve("filmcam:photo_frame", { "minecraft:block_face": "north", "filmcam:pic": 0 }));
+        dim.setBlockType(door, "minecraft:wooden_door");
+        await sleep(10);
+        exposedFilm(sim, { frames: 1, slot: 0 });
+        const r = await drive(async () => { sim.useItemInSlotOnBlock(0, grass, Direction.Up, { x: 0.5, y: 1, z: 0.5 }); }, [], 30);
+        const neg = r.shown.filter((x) => x.player === sim.name)[0];
+        check("exposed film on grass: the negatives open (a plain block: cancelled, then as in the air)", neg && captionOf(neg.title)?.translate === K.title, neg?.title);
+        snapshot(sim, { process: "color", slot: 1, select: true });
+        await sleep(12);
+        const openBefore = dim.getBlock(door)?.permutation.getState("open_bit");
+        const from = recordedForms.length;
+        sim.useItemInSlotOnBlock(1, door, Direction.North, { x: 0.5, y: 0.5, z: 0 });
+        await sleep(15);
+        const openAfter = dim.getBlock(door)?.permutation.getState("open_bit");
+        check("snapshot on a door: no viewer (vanilla-interactive blocks are never cancelled)", recordedForms.slice(from).filter((x) => x.player === sim.name).length === 0);
+        info("the door's open_bit before / after the tap", { openBefore, openAfter });
+        await sleep(12);
+        sim.useItemInSlotOnBlock(1, frame, Direction.North, { x: 0.5, y: 0.5, z: 0.9375 });
+        await sleep(5);
+        check("snapshot on our Photo Frame: ENGINE.frames.tap (area D) with the frame's block", tap.calls.length === 1 && tap.calls[0].args[1]?.block?.typeId === "filmcam:photo_frame", tap.calls.map((c) => c.args[1]?.action));
+    } finally {
+        tap.restore();
+        scriptedEnd();
+        for (const p of placed.reverse()) try { dim.setBlockType(p, "minecraft:air"); } catch { /* */ }
+    }
+}, { nocheats: true });

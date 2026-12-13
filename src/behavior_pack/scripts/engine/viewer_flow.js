@@ -169,10 +169,13 @@ export function createViewer(ctx, ui, o = {}) {
     }
 
     /**
-     * Develop a frame row by row over ticks (NEG_SLICE_MS per tick, at least NEG_MIN_ROWS rows).
+     * Develop a frame row by row over ticks (NEG_SLICE_MS per tick, at least NEG_MIN_ROWS rows). Returns undefined when
+     * `still()` turns false between slices (the flow ended: the player left or opened something else).
      * @param {Record<string, any>} header @param {ArrayLike<number>} words @param {string} process
+     * @param {() => boolean} still
+     * @returns {Promise<Uint8Array | undefined>}
      */
-    async function developSliced(header, words, process) {
+    async function developSliced(header, words, process, still) {
         const dctx = prepareDevelop(header, process);
         const out = new Uint8Array(dctx.w * dctx.h);
         let row = 0;
@@ -186,6 +189,7 @@ export function createViewer(ctx, ui, o = {}) {
             stats.slices += 1;
             if (row >= dctx.h) return out;
             await sleep(1);
+            if (!still()) return undefined;
         }
     }
 
@@ -220,9 +224,10 @@ export function createViewer(ctx, ui, o = {}) {
     /**
      * A negative's picture: the header only (text tier), or the 'negative' development (fine / simple), cached.
      * @param {any} player @param {string} roll @param {number} i @param {boolean} needIndices
+     * @param {() => boolean} [still] the flow is still alive (a development is abandoned otherwise)
      * @returns {Promise<Picture>}
      */
-    async function negativePicture(player, roll, i, needIndices) {
+    async function negativePicture(player, roll, i, needIndices, still = () => true) {
         const key = negativeKey(roll, i);
         const blank = () => /** @type {Picture} */ ({ process: "negative", blank: true });
         const hit = cache.get(key);
@@ -250,7 +255,8 @@ export function createViewer(ctx, ui, o = {}) {
             cache.set(key, bad);
             return bad;
         }
-        const indices = await developSliced(rec.header, rec.words, "negative");
+        const indices = await developSliced(rec.header, rec.words, "negative", still);
+        if (!indices) return { process: "negative", header: rec.header }; // abandoned: the caller's flow is gone
         /** @type {Picture} */
         const e = { process: "negative", header: rec.header, indices, w: rec.header.w, h: rec.header.h };
         cache.set(key, e);
@@ -283,9 +289,10 @@ export function createViewer(ctx, ui, o = {}) {
 
     /**
      * @param {any} player @param {View} view @param {"main" | "details"} page
+     * @param {() => boolean} still the flow is still alive
      * @returns {Promise<(Page & { count?: number }) | null>} null: nothing to show (the film left the inventory)
      */
-    async function build(player, view, page) {
+    async function build(player, view, page, still) {
         const tier = tierOf(player);
         const settings = settingsNow();
         if (view.kind === "negative") {
@@ -297,7 +304,7 @@ export function createViewer(ctx, ui, o = {}) {
             view.index = ((view.index % fr.length) + fr.length) % fr.length;
             const i = fr[view.index], cap = found.film.cap;
             const pic = hasFrame(ctx.store, view.roll, i)
-                ? await negativePicture(player, view.roll, i, page === "main" && tier !== "text")
+                ? await negativePicture(player, view.roll, i, page === "main" && tier !== "text", still)
                 : /** @type {Picture} */ ({ process: "negative", blank: true });
             const caption = pic.blank ? blankCaption(i, cap) : negativeCaption(i, cap, frameCode(found.film.m, i), pic.header);
             const showDetails = page === "details" && !pic.blank && !pic.damaged && !!pic.header;
@@ -345,7 +352,7 @@ export function createViewer(ctx, ui, o = {}) {
         let page = "main";
         for (let n = 0; n < MAX_PAGES; n++) {
             if (!alive(player, token)) return;
-            const built = await build(player, view, page);
+            const built = await build(player, view, page, () => alive(player, token));
             if (!built || !alive(player, token)) return;
             const form = ui.actionForm(built.title, built.body, built.buttons.map((b) => ({ text: b.text })));
             const r = await ui.show(form, player, log);
