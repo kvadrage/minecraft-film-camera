@@ -1,0 +1,135 @@
+== baseline restart, empty store  (BDS 1.26.66.1, 2026-12-13T07:31:11Z)
+host wall: docker stop 1797147060484→1797147061100 = 616 ms; docker start → FILMCAM_S1_LOADED = 8015 ms
+stop requested:  2026-12-13 07:31:00.533
+stopping:        2026-12-13 07:31:00.585
+runner done:     2026-12-13T07:31:00.963Z	INFO	mc-server-
+quit correctly:  1 line(s)
+starting server: 2026-12-13 07:31:01.986
+level name:      [2026-12-13 07:31:01:991 INFO] Level Name: filmcam-s14
+server started:  2026-12-13 07:31:07.967
+addon loaded:    2026-12-13 07:31:08.151
+s14 boot:        {"moduleT":1797147065359,"moduleIso":"2026-12-13T07:31:05.359Z","loadIso":"2026-12-13T07:31:08.152Z","msModuleToLoad":2793,"tick":52624,"ids":5,"idsMs":0,"totalBytes":170,"totalMs":0,"manifests":[]}
+s1 loaded:       2026-12-13 07:31:09.011
+durations: Starting Server → Server started 5981 ms; → worldLoad (S14 boot) 6167 ms; → FILMCAM_S1_LOADED 7025 ms
+db: 5676 KB
+
+== restart after fill 1 (6.17 MB)  (BDS 1.26.66.1, 2026-12-13T07:42:59Z)
+host wall: docker stop 1797147468100→1797147768286 = 300186 ms; docker start → FILMCAM_S1_LOADED = 8597 ms
+stop requested:  2026-12-13 07:37:48.174
+stopping:        2026-12-13 07:37:48.230
+runner done:     
+quit correctly:  0 line(s)
+starting server: 2026-12-13 07:42:49.229
+level name:      [2026-12-13 07:42:49:235 INFO] Level Name: filmcam-s14
+server started:  2026-12-13 07:42:55.702
+addon loaded:    2026-12-13 07:42:55.911
+s14 boot:        {"moduleT":1797147772850,"moduleIso":"2026-12-13T07:42:52.850Z","loadIso":"2026-12-13T07:42:55.911Z","msModuleToLoad":3061,"tick":60522,"ids":342,"idsMs":0,"totalBytes":6169566,"totalMs":0,"manifests":["filmcam_s14:man|1"]}
+s1 loaded:       2026-12-13 07:42:56.773
+durations: Starting Server → Server started 6473 ms; → worldLoad (S14 boot) 6684 ms; → FILMCAM_S1_LOADED 7544 ms
+db: 2944 KB
+
+== restart after fill 2 (12.34 MB)  (BDS 1.26.66.1, 2026-12-13T07:57:58Z)
+host wall: docker stop 1797148665833→1797148666703 = 870 ms; docker start → FILMCAM_S1_LOADED = 9123 ms
+stop requested:  2026-12-13 07:57:45.866
+stopping:        2026-12-13 07:57:45.917
+runner done:     2026-12-13T07:57:46.569Z	INFO	mc-server-
+quit correctly:  1 line(s)
+starting server: 2026-12-13 07:57:47.655
+level name:      [2026-12-13 07:57:47:661 INFO] Level Name: filmcam-s14
+server started:  2026-12-13 07:57:54.409
+addon loaded:    2026-12-13 07:57:54.597
+s14 boot:        {"moduleT":1797148671575,"moduleIso":"2026-12-13T07:57:51.575Z","loadIso":"2026-12-13T07:57:54.597Z","msModuleToLoad":3022,"tick":76613,"ids":679,"idsMs":0,"totalBytes":12338962,"totalMs":0,"manifests":["filmcam_s14:man|2","filmcam_s14:man|1"]}
+s1 loaded:       2026-12-13 07:57:55.457
+durations: Starting Server → Server started 6754 ms; → worldLoad (S14 boot) 6945 ms; → FILMCAM_S1_LOADED 7802 ms
+db: 3624 KB
+
+== repeat restart 1 at 12.34 MB  (BDS 1.26.66.1, 2026-12-13T07:58:22Z)
+host wall: docker stop 1797148691289→1797148691950 = 661 ms; docker start → FILMCAM_S1_LOADED = 8655 ms
+stop requested:  2026-12-13 07:58:11.343
+stopping:        2026-12-13 07:58:11.404
+runner done:     2026-12-13T07:58:11.827Z	INFO	mc-server-
+quit correctly:  1 line(s)
+starting server: 2026-12-13 07:58:12.838
+level name:      [2026-12-13 07:58:12:843 INFO] Level Name: filmcam-s14
+server started:  2026-12-13 07:58:19.491
+addon loaded:    2026-12-13 07:58:19.703
+s14 boot:        {"moduleT":1797148696609,"moduleIso":"2026-12-13T07:58:16.609Z","loadIso":"2026-12-13T07:58:19.703Z","msModuleToLoad":3094,"tick":76931,"ids":679,"idsMs":0,"totalBytes":12338962,"totalMs":0,"manifests":["filmcam_s14:man|2","filmcam_s14:man|1"]}
+s1 loaded:       2026-12-13 07:58:20.639
+durations: Starting Server → Server started 6653 ms; → worldLoad (S14 boot) 6867 ms; → FILMCAM_S1_LOADED 7801 ms
+db: 3624 KB
+
+== repeat restart 2 at 12.34 MB  (BDS 1.26.66.1, 2026-12-13T07:58:35Z)
+host wall: docker stop 1797148702920→1797148703670 = 750 ms; docker start → FILMCAM_S1_LOADED = 9166 ms
+stop requested:  2026-12-13 07:58:23.053
+stopping:        2026-12-13 07:58:23.100
+runner done:     2026-12-13T07:58:23.542Z	INFO	mc-server-
+quit correctly:  1 line(s)
+starting server: 2026-12-13 07:58:24.633
+level name:      [2026-12-13 07:58:24:638 INFO] Level Name: filmcam-s14
+server started:  2026-12-13 07:58:31.567
+addon loaded:    2026-12-13 07:58:31.780
+s14 boot:        {"moduleT":1797148708647,"moduleIso":"2026-12-13T07:58:28.647Z","loadIso":"2026-12-13T07:58:31.780Z","msModuleToLoad":3133,"tick":77001,"ids":679,"idsMs":0,"totalBytes":12338962,"totalMs":0,"manifests":["filmcam_s14:man|2","filmcam_s14:man|1"]}
+s1 loaded:       2026-12-13 07:58:32.642
+durations: Starting Server → Server started 6934 ms; → worldLoad (S14 boot) 7149 ms; → FILMCAM_S1_LOADED 8009 ms
+db: 3624 KB
+
+== restart after 600 cycles (12.66 MB)  (BDS 1.26.66.1, 2026-12-13T08:10:24Z)
+host wall: docker stop 1797149411732→1797149413029 = 1297 ms; docker start → FILMCAM_S1_LOADED = 9640 ms
+stop requested:  2026-12-13 08:10:11.788
+stopping:        2026-12-13 08:10:11.847
+runner done:     2026-12-13T08:10:12.901Z	INFO	mc-server-
+quit correctly:  1 line(s)
+starting server: 2026-12-13 08:10:13.966
+level name:      [2026-12-13 08:10:13:972 INFO] Level Name: filmcam-s14
+server started:  2026-12-13 08:10:21.581
+addon loaded:    2026-12-13 08:10:21.822
+s14 boot:        {"moduleT":1797149417994,"moduleIso":"2026-12-13T08:10:17.994Z","loadIso":"2026-12-13T08:10:21.822Z","msModuleToLoad":3828,"tick":91005,"ids":693,"idsMs":0,"totalBytes":12659809,"totalMs":1,"manifests":["filmcam_s14:man|cyc","filmcam_s14:man|2","filmcam_s14:man|1"]}
+s1 loaded:       2026-12-13 08:10:22.705
+durations: Starting Server → Server started 7615 ms; → worldLoad (S14 boot) 7860 ms; → FILMCAM_S1_LOADED 8739 ms
+db: 3648 KB
+
+== same world, store cleared (s14_clear), restart 1  (BDS 1.26.66.1, 2026-12-13T08:11:23Z)
+host wall: docker stop 1797149471631→1797149472364 = 733 ms; docker start → FILMCAM_S1_LOADED = 9123 ms
+stop requested:  2026-12-13 08:11:11.658
+stopping:        2026-12-13 08:11:11.708
+runner done:     2026-12-13T08:11:12.234Z	INFO	mc-server-
+quit correctly:  1 line(s)
+starting server: 2026-12-13 08:11:14.293
+level name:      [2026-12-13 08:11:14:298 INFO] Level Name: filmcam-s14
+server started:  2026-12-13 08:11:20.352
+addon loaded:    2026-12-13 08:11:20.534
+s14 boot:        {"moduleT":1797149477745,"moduleIso":"2026-12-13T08:11:17.745Z","loadIso":"2026-12-13T08:11:20.534Z","msModuleToLoad":2789,"tick":91981,"ids":5,"idsMs":0,"totalBytes":170,"totalMs":0,"manifests":[]}
+s1 loaded:       2026-12-13 08:11:21.396
+durations: Starting Server → Server started 6059 ms; → worldLoad (S14 boot) 6243 ms; → FILMCAM_S1_LOADED 7103 ms
+db: 6916 KB
+
+== same world, store cleared (s14_clear), restart 2  (BDS 1.26.66.1, 2026-12-13T08:11:34Z)
+host wall: docker stop 1797149483786→1797149484476 = 690 ms; docker start → FILMCAM_S1_LOADED = 8059 ms
+stop requested:  2026-12-13 08:11:23.923
+stopping:        2026-12-13 08:11:23.963
+runner done:     2026-12-13T08:11:24.345Z	INFO	mc-server-
+quit correctly:  1 line(s)
+starting server: 2026-12-13 08:11:25.307
+level name:      [2026-12-13 08:11:25:313 INFO] Level Name: filmcam-s14
+server started:  2026-12-13 08:11:31.312
+addon loaded:    2026-12-13 08:11:31.484
+s14 boot:        {"moduleT":1797149488683,"moduleIso":"2026-12-13T08:11:28.683Z","loadIso":"2026-12-13T08:11:31.484Z","msModuleToLoad":2801,"tick":92053,"ids":5,"idsMs":0,"totalBytes":170,"totalMs":0,"manifests":[]}
+s1 loaded:       2026-12-13 08:11:32.345
+durations: Starting Server → Server started 6005 ms; → worldLoad (S14 boot) 6179 ms; → FILMCAM_S1_LOADED 7038 ms
+db: 2420 KB
+
+== same world, store cleared (s14_clear), restart 3  (BDS 1.26.66.1, 2026-12-13T08:11:45Z)
+host wall: docker stop 1797149494826→1797149495467 = 641 ms; docker start → FILMCAM_S1_LOADED = 8077 ms
+stop requested:  2026-12-13 08:11:34.946
+stopping:        2026-12-13 08:11:34.982
+runner done:     2026-12-13T08:11:35.334Z	INFO	mc-server-
+quit correctly:  1 line(s)
+starting server: 2026-12-13 08:11:36.329
+level name:      [2026-12-13 08:11:36:335 INFO] Level Name: filmcam-s14
+server started:  2026-12-13 08:11:42.362
+addon loaded:    2026-12-13 08:11:42.596
+s14 boot:        {"moduleT":1797149499731,"moduleIso":"2026-12-13T08:11:39.731Z","loadIso":"2026-12-13T08:11:42.597Z","msModuleToLoad":2866,"tick":92126,"ids":5,"idsMs":0,"totalBytes":170,"totalMs":0,"manifests":[]}
+s1 loaded:       2026-12-13 08:11:43.464
+durations: Starting Server → Server started 6033 ms; → worldLoad (S14 boot) 6271 ms; → FILMCAM_S1_LOADED 7135 ms
+db: 2420 KB
+

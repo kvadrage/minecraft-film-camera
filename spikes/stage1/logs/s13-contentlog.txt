@@ -1,0 +1,26 @@
+# S13 BDS 1.26.66.1 — content-log lines of the throwing interval callbacks (source: tests/e2e/.data-1.26.66.1/ContentLog2026-12-13_06-27-18_1.txt; the console showed the same lines as
+# '[<time> ERROR] [Scripting] [Film Camera (E2E TEST BUILD)] Error: S13_BOOM Error run 3    at <anonymous> (s13_interval.js:57)', one per throw)
+# S13_BOOM lines in the file: 42 = 1 (throwAt 3) + 37 (every run 3..39) + 1 (string) + 1 (interval 5) + 2 (clearRun then throw, 2 runs of s13_clear); TypeError lines: 1
+06:27:57[Scripting][error]-[Film Camera (E2E TEST BUILD)] Error: S13_BOOM Error run 3    at <anonymous> (s13_interval.js:57)
+06:27:58[Scripting][error]-[Film Camera (E2E TEST BUILD)] Error: S13_BOOM Error run 3    at <anonymous> (s13_interval.js:57)
+06:27:59[Scripting][error]-[Film Camera (E2E TEST BUILD)] Error: S13_BOOM Error run 4    at <anonymous> (s13_interval.js:57)
+06:27:59[Scripting][error]-[Film Camera (E2E TEST BUILD)] Error: S13_BOOM Error run 5    at <anonymous> (s13_interval.js:57)
+...
+06:28:02[Scripting][error]-[Film Camera (E2E TEST BUILD)] Error: S13_BOOM string run 3
+06:28:04[Scripting][error]-[Film Camera (E2E TEST BUILD)] TypeError: cannot read property 'nope' of undefined    at <anonymous> (s13_interval.js:56)
+06:28:06[Scripting][error]-[Film Camera (E2E TEST BUILD)] Error: S13_BOOM Error run 2    at <anonymous> (s13_interval.js:57)
+06:28:25[Scripting][error]-[Film Camera (E2E TEST BUILD)] Error: S13_BOOM after clearRun    at <anonymous> (s13_interval.js:79)
+06:28:49[Scripting][error]-[Film Camera (E2E TEST BUILD)] Error: S13_BOOM after clearRun    at <anonymous> (s13_interval.js:79)
+# watchdog lines in the content log file of the BOTS run (tests/e2e/.data-1.26.66.1/ContentLog2026-12-13_06-33-42_1.txt):
+06:34:38[Scripting][error]-[Film Camera (E2E TEST BUILD)] InternalError: interrupted    at now (s13_interval.js)
+06:34:38[Scripting][error]-[Watchdog] 10001 ms hang detected in 'Film Camera (E2E TEST BUILD)'
+06:34:38[Scripting][error]-[Watchdog] Unhandled critical exception of type 'Hang' in behavior pack 'Film Camera (E2E TEST BUILD)'
+06:34:38[Scripting][inform]-Watchdog shutting down server
+06:34:48[Scripting][error]-[Film Camera (E2E TEST BUILD)] InternalError: interrupted    at busy (s13_interval.js:8)
+06:34:48[Scripting][error]-[Watchdog] 10000 ms hang detected in 'Film Camera (E2E TEST BUILD)'
+06:34:48[Scripting][error]-[Watchdog] Unhandled critical exception of type 'Hang' in behavior pack 'Film Camera (E2E TEST BUILD)'
+06:34:48[Scripting][inform]-Watchdog shutting down server
+
+# BDS 1.26.30.5 (docker logs filmcam-bds): 19 S13_BOOM console lines = 1 (throwAt 3) + 17 (every run 3..19) + 1 (clearRun then throw); no watchdog line for the 120 ms / 300 ms callbacks
+[2026-12-13 06:37:17:530 ERROR] [Scripting] [Film Camera (E2E TEST BUILD)] Error: S13_BOOM Error run 3    at <anonymous> (s13_interval.js:57)
+[2026-12-13 06:37:19:232 ERROR] [Scripting] [Film Camera (E2E TEST BUILD)] Error: S13_BOOM Error run 3    at <anonymous> (s13_interval.js:57)

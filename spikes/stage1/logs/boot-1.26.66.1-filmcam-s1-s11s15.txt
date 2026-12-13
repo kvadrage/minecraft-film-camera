@@ -1,0 +1,93 @@
+[2;36mDEBU[0m[0000] Using /data to match uid and gid             
+[2;36mDEBU[0m[0000] Resolved UID=0 from match path               
+[2;36mDEBU[0m[0000] Resolved GID=0 from match path               
+[2;36mDEBU[0m[0000] Forwarding signal                             [2;36msignal[0m=terminated
+[2;36mDEBU[0m[0000] Sending message on stdin due to SIGTERM       [2;36mmessage[0m=stop
+Image info: buildtime=2026-11-27T14:18:38.109Z,version=latest,revision=e5838a09dc04b01c6d36aec6dcba3fae75e627e5
+Using given version 1.26.66.1
+2026/12/13 06:27:13 Setting level-name to filmcam-s1 in server.properties
+Starting Bedrock server...
+NO LOG FILE! - setting up server logging...
+[2026-12-13 06:27:13:615 INFO] Starting Server
+[2026-12-13 06:27:13:615 INFO] Version: 1.26.66.1
+[2026-12-13 06:27:13:615 INFO] Session ID: fbdbf789-be8f-4eee-82b8-5802de356b9a
+[2026-12-13 06:27:13:615 INFO] Build ID: 53696239
+[2026-12-13 06:27:13:615 INFO] Branch: r/26_u6
+[2026-12-13 06:27:13:615 INFO] Commit ID: cb39b93aee4586408851619d83ed05780bbd842b
+[2026-12-13 06:27:13:615 INFO] Configuration: Publish
+[2026-12-13 06:27:13:620 INFO] Contents of server.properties: {"allow-cheats":"true","allow-inbound-script-debugging":"false","allow-list":"false","allow-outbound-script-debugging":"false","block-network-ids-are-hashes":"true","chat-restriction":"None","client-side-chunk-generation-enabled":"true","compression-algorithm":"zlib","compression-threshold":"1","content-log-console-output-enabled":"true","content-log-file-enabled":"true","content-log-level":"verbose","default-player-permission-level":"member","difficulty":"peaceful","disable-custom-skins":"false","disable-persona":"false","disable-player-interaction":"false","enable-lan-visibility":"false","force-gamemode":"false","gamemode":"survival","level-name":"filmcam-s1","level-type":"FLAT","max-players":"10","max-threads":"8","online-mode":"false","persistent-ticking-area-max-chunks":"100","persistent-ticking-area-max-count":"10","player-idle-timeout":"30","player-movement-action-direction-threshold":"0.85","player-position-acceptance-threshold":"0.5","script-debugger-auto-attach":"disabled","server-authoritative-block-breaking-pick-range-scalar":"1.5","server-authoritative-dismount-strict":"false","server-authoritative-entity-attack-range-tolerance":"0.5","server-authoritative-entity-attack-range-validation":"disabled","server-authoritative-entity-attack-request-validation":"disabled","server-authoritative-entity-interactions-strict":"false","server-authoritative-movement-strict":"false","server-build-radius-ratio":"Disabled","server-name":"Dedicated Server","server-port":"19132","server-portv6":"19133","server-udp-ports":"19132","texturepack-required":"false","tick-distance":"4","transient-ticking-area-max-chunks":"300","transport":"raknet","view-distance":"32"}
+[2026-12-13 06:27:13:621 INFO] Level Name: filmcam-s1
+[2026-12-13 06:27:13:622 INFO] Profiler config ('bootstrap.json') load result: success=1, errorMessage=(null)
+[2026-12-13 06:27:13:628 INFO] No CDN config file found at: cdn_config.json for dedicated server
+[2026-12-13 06:27:13:629 INFO] Game mode: 0 Survival
+[2026-12-13 06:27:13:629 INFO] Difficulty: 0 PEACEFUL
+[2026-12-13 06:27:13:645 INFO] Content logging to console is enabled.
+[2026-12-13 06:27:13:717 INFO] 
+
+#####################################################
+#                                                   #
+#               LOADING VANILLA WORLD               #
+#                                                   #
+#####################################################
+[2026-12-13 06:27:15:105 INFO] Content logging to disk is enabled. Writing log to: ./ContentLog2026-12-13_06-27-15.txt
+[2026-12-13 06:27:15:112 INFO] Experiment(s) active: gtst
+[2026-12-13 06:27:15:113 INFO] Opening level 'worlds/filmcam-s1/db'
+[2;36mDEBU[0m[0000] Using /data to match uid and gid             
+[2;36mDEBU[0m[0000] Resolved UID=0 from match path               
+[2;36mDEBU[0m[0000] Resolved GID=0 from match path               
+Image info: buildtime=2026-11-27T14:18:38.109Z,version=latest,revision=e5838a09dc04b01c6d36aec6dcba3fae75e627e5
+Using given version 1.26.66.1
+Starting Bedrock server...
+NO LOG FILE! - setting up server logging...
+[2026-12-13 06:27:16:739 INFO] Starting Server
+[2026-12-13 06:27:16:740 INFO] Version: 1.26.66.1
+[2026-12-13 06:27:16:740 INFO] Session ID: 9c612019-98b6-41af-9175-1f829e5fe92f
+[2026-12-13 06:27:16:740 INFO] Build ID: 53696239
+[2026-12-13 06:27:16:740 INFO] Branch: r/26_u6
+[2026-12-13 06:27:16:740 INFO] Commit ID: cb39b93aee4586408851619d83ed05780bbd842b
+[2026-12-13 06:27:16:740 INFO] Configuration: Publish
+[2026-12-13 06:27:16:745 INFO] Contents of server.properties: {"allow-cheats":"true","allow-inbound-script-debugging":"false","allow-list":"false","allow-outbound-script-debugging":"false","block-network-ids-are-hashes":"true","chat-restriction":"None","client-side-chunk-generation-enabled":"true","compression-algorithm":"zlib","compression-threshold":"1","content-log-console-output-enabled":"true","content-log-file-enabled":"true","content-log-level":"verbose","default-player-permission-level":"member","difficulty":"peaceful","disable-custom-skins":"false","disable-persona":"false","disable-player-interaction":"false","enable-lan-visibility":"false","force-gamemode":"false","gamemode":"survival","level-name":"filmcam-s1","level-type":"FLAT","max-players":"10","max-threads":"8","online-mode":"false","persistent-ticking-area-max-chunks":"100","persistent-ticking-area-max-count":"10","player-idle-timeout":"30","player-movement-action-direction-threshold":"0.85","player-position-acceptance-threshold":"0.5","script-debugger-auto-attach":"disabled","server-authoritative-block-breaking-pick-range-scalar":"1.5","server-authoritative-dismount-strict":"false","server-authoritative-entity-attack-range-tolerance":"0.5","server-authoritative-entity-attack-range-validation":"disabled","server-authoritative-entity-attack-request-validation":"disabled","server-authoritative-entity-interactions-strict":"false","server-authoritative-movement-strict":"false","server-build-radius-ratio":"Disabled","server-name":"Dedicated Server","server-port":"19132","server-portv6":"19133","server-udp-ports":"19132","texturepack-required":"false","tick-distance":"4","transient-ticking-area-max-chunks":"300","transport":"raknet","view-distance":"32"}
+[2026-12-13 06:27:16:745 INFO] Level Name: filmcam-s1
+[2026-12-13 06:27:16:747 INFO] Profiler config ('bootstrap.json') load result: success=1, errorMessage=(null)
+[2026-12-13 06:27:16:755 INFO] No CDN config file found at: cdn_config.json for dedicated server
+[2026-12-13 06:27:16:755 INFO] Game mode: 0 Survival
+[2026-12-13 06:27:16:755 INFO] Difficulty: 0 PEACEFUL
+[2026-12-13 06:27:16:769 INFO] Content logging to console is enabled.
+[2026-12-13 06:27:16:831 INFO] 
+
+#####################################################
+#                                                   #
+#               LOADING VANILLA WORLD               #
+#                                                   #
+#####################################################
+[2026-12-13 06:27:18:171 INFO] Content logging to disk is enabled. Writing log to: ./ContentLog2026-12-13_06-27-18.txt
+[2026-12-13 06:27:18:176 INFO] Experiment(s) active: gtst
+[2026-12-13 06:27:18:178 INFO] Opening level 'worlds/filmcam-s1/db'
+[2026-12-13 06:27:19:482 INFO] Pack Stack - [00] Film Camera (E2E TEST BUILD) (id: ebb0b9c0-142f-4a82-b69e-227e701bd01e, version: 0.1.0) @ development_behavior_packs/filmcam_bp
+[2026-12-13 06:27:20:691 WARN] [Scripting] FILMCAM_E2E_LOADED
+
+[2026-12-13 06:27:21:988 INFO] Signed in to signaling service successfully
+[2026-12-13 06:27:23:580 INFO] IPv4 supported, port: 19132: Used for gameplay and LAN discovery
+[2026-12-13 06:27:23:580 INFO] IPv6 supported, port: 19133: Used for gameplay
+[2026-12-13 06:27:23:625 INFO] Server started.
+[2026-12-13 06:27:23:625 ERROR] ================ TRANSPORT TYPE ERROR  ===================
+[2026-12-13 06:27:23:625 ERROR] Your current connection type is not set to NetherNet. In this release, NetherNet is the only supported transport type.
+[2026-12-13 06:27:23:625 ERROR] Players will not be able to connect to your game without NetherNet.
+[2026-12-13 06:27:23:625 ERROR] 
+[2026-12-13 06:27:23:625 ERROR] To switch, set 'transport=nethernet' in server.properties.
+[2026-12-13 06:27:23:625 ERROR] 
+[2026-12-13 06:27:23:625 ERROR] For more information, please reference the included bedrock_server_how_to.html file.
+[2026-12-13 06:27:23:625 ERROR] =======================================================
+[2026-12-13 06:27:23:626 INFO] ================ TELEMETRY MESSAGE ===================
+[2026-12-13 06:27:23:626 INFO] Server Telemetry is currently not enabled. 
+[2026-12-13 06:27:23:626 INFO] Enabling this telemetry helps us improve the game.
+[2026-12-13 06:27:23:626 INFO] 
+[2026-12-13 06:27:23:626 INFO] To enable this feature, add the line 'emit-server-telemetry=true'
+[2026-12-13 06:27:23:626 INFO] to the server.properties file in the handheld/src-server directory
+[2026-12-13 06:27:23:626 INFO] ======================================================
+[2026-12-13 06:27:23:884 INFO] [Scripting] [FilmCamera] v0.1.0 loaded
+
+[2026-12-13 06:27:24:784 WARN] [Scripting] FILMCAM_S1_LOADED {"tick":44296,"startup":{"component":{"ok":true,"hooks":["onBreak"]},"commands":[{"name":"filmcam:release","ok":true,"level":1},{"name":"filmcam:inspect","ok":true,"level":1},{"name":"filmcam:set","ok":true,"level":1},{"name":"filmcam:debug","ok":true,"level":1},{"name":"filmcam:fix","ok":true,"level":0}],"enums":[{"name":"filmcam:setting","ok":true},{"name":"filmcam:value","ok":true},{"name":"filmcam:onoff","ok":true}]}}
+
+[2026-12-13 06:27:24:799 WARN] [Scripting] FILMCAM_S1_NOEXP_DONE {"items":{"filmcam:camera":{"type":true,"stack":{"key":"FilmCamera","max":1}},"filmcam:film":{"type":true,"stack":{"key":"FilmRoll","max":16}},"filmcam:exposed_film":{"type":true,"stack":{"key":"ExposedFilm","max":1}},"filmcam:snapshot_bw":{"type":true,"stack":{"key":"Snapshot","max":1}},"filmcam:snapshot_color":{"type":true,"stack":{"key":"Snapshot","max":1}},"filmcam:snapshot_night":{"type":true,"stack":{"key":"Snapshot","max":1}},"filmcam:snapshot_ir":{"type":true,"stack":{"key":"Snapshot","max":1}},"filmcam:night_developer":{"type":true,"stack":{"key":"NightDeveloper","max":16}},"filmcam:ir_developer":{"type":true,"stack":{"key":"InfraredDeveloper","max":16}},"filmcam:darkroom_table":{"type":true,"stack":{"key":"DarkroomTable","max":64}},"filmcam:photo_frame":{"type":true,"stack":{"key":"PhotoFrame","max":16}}},"blocks":{"filmcam:darkroom_table":{"type":true,"states":{}},"filmcam:photo_frame":{"type":true,"states":{"filmcam:pic":0,"minecraft:block_face":"down"}}},"startup":{"component":{"ok":true,"hooks":["onBreak"]},"commands":[{"name":"filmcam:release","ok":true,"level":1},{"name":"filmcam:inspect","ok":true,"level":1},{"name":"filmcam:set","ok":true,"level":1},{"name":"filmcam:debug","ok":true,"level":1},{"name":"filmcam:fix","ok":true,"level":0}],"enums":[{"name":"filmcam:setting","ok":true},{"name":"filmcam:value","ok":true},{"name":"filmcam:onoff","ok":true}]}}
+

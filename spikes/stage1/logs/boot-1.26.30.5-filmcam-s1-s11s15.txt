@@ -1,0 +1,77 @@
+[2;36mDEBU[0m[0000] Using /data to match uid and gid             
+[2;36mDEBU[0m[0000] Resolved UID=0 from match path               
+[2;36mDEBU[0m[0000] Resolved GID=0 from match path               
+[2;36mDEBU[0m[0000] Forwarding signal                             [2;36msignal[0m=terminated
+[2;36mDEBU[0m[0000] Sending message on stdin due to SIGTERM       [2;36mmessage[0m=stop
+Image info: buildtime=2026-11-27T14:18:38.109Z,version=latest,revision=e5838a09dc04b01c6d36aec6dcba3fae75e627e5
+Using given version 1.26.30.5
+2026/12/13 06:36:42 Setting level-name to filmcam-s1 in server.properties
+Starting Bedrock server...
+NO LOG FILE! - setting up server logging...
+[2026-12-13 06:36:42:479 INFO] Starting Server
+[2026-12-13 06:36:42:479 INFO] Version: 1.26.30.5
+[2026-12-13 06:36:42:479 INFO] Session ID: 261442c0-ea54-4023-b50e-a3dcd1fe439a
+[2026-12-13 06:36:42:479 INFO] Build ID: 46323733
+[2026-12-13 06:36:42:479 INFO] Branch: r/26_u3
+[2026-12-13 06:36:42:479 INFO] Commit ID: 040cca85d792e94e6fe087503108295846d4933d
+[2026-12-13 06:36:42:479 INFO] Configuration: Publish
+[2026-12-13 06:36:42:483 INFO] Level Name: filmcam-s1
+[2026-12-13 06:36:42:487 INFO] No CDN config file found at: cdn_config.json for dedicated server
+[2026-12-13 06:36:42:487 INFO] Game mode: 0 Survival
+[2026-12-13 06:36:42:487 INFO] Difficulty: 0 PEACEFUL
+[2026-12-13 06:36:42:496 INFO] Content logging to console is enabled.
+[2026-12-13 06:36:42:558 INFO] 
+
+#####################################################
+#                                                   #
+#               LOADING VANILLA WORLD               #
+#                                                   #
+#####################################################
+[2;36mDEBU[0m[0000] Using /data to match uid and gid             
+[2;36mDEBU[0m[0000] Resolved UID=0 from match path               
+[2;36mDEBU[0m[0000] Resolved GID=0 from match path               
+Image info: buildtime=2026-11-27T14:18:38.109Z,version=latest,revision=e5838a09dc04b01c6d36aec6dcba3fae75e627e5
+Using given version 1.26.30.5
+Starting Bedrock server...
+NO LOG FILE! - setting up server logging...
+[2026-12-13 06:36:45:668 INFO] Starting Server
+[2026-12-13 06:36:45:668 INFO] Version: 1.26.30.5
+[2026-12-13 06:36:45:668 INFO] Session ID: 6f51894f-a758-4ff3-907e-dba7d202f7d7
+[2026-12-13 06:36:45:668 INFO] Build ID: 46323733
+[2026-12-13 06:36:45:668 INFO] Branch: r/26_u3
+[2026-12-13 06:36:45:668 INFO] Commit ID: 040cca85d792e94e6fe087503108295846d4933d
+[2026-12-13 06:36:45:668 INFO] Configuration: Publish
+[2026-12-13 06:36:45:672 INFO] Level Name: filmcam-s1
+[2026-12-13 06:36:45:680 INFO] No CDN config file found at: cdn_config.json for dedicated server
+[2026-12-13 06:36:45:681 INFO] Game mode: 0 Survival
+[2026-12-13 06:36:45:681 INFO] Difficulty: 0 PEACEFUL
+[2026-12-13 06:36:45:689 INFO] Content logging to console is enabled.
+[2026-12-13 06:36:45:741 INFO] 
+
+#####################################################
+#                                                   #
+#               LOADING VANILLA WORLD               #
+#                                                   #
+#####################################################
+[2026-12-13 06:36:47:743 INFO] Content logging to disk is enabled. Writing log to: ContentLog2026-12-13_06-36-47
+[2026-12-13 06:36:47:751 INFO] Experiment(s) active: gtst
+[2026-12-13 06:36:47:753 INFO] Opening level 'worlds/filmcam-s1/db'
+[2026-12-13 06:36:48:517 INFO] Pack Stack - [00] Film Camera (E2E TEST BUILD) (id: ebb0b9c0-142f-4a82-b69e-227e701bd01e, version: 0.1.0) @ development_behavior_packs/filmcam_bp
+[2026-12-13 06:36:49:465 WARN] [Scripting] FILMCAM_E2E_LOADED
+
+[2026-12-13 06:36:52:377 INFO] IPv4 supported, port: 19132: Used for gameplay and LAN discovery
+[2026-12-13 06:36:52:377 INFO] IPv6 supported, port: 19133: Used for gameplay
+[2026-12-13 06:36:52:436 INFO] Server started.
+[2026-12-13 06:36:52:437 INFO] ================ TELEMETRY MESSAGE ===================
+[2026-12-13 06:36:52:437 INFO] Server Telemetry is currently not enabled. 
+[2026-12-13 06:36:52:437 INFO] Enabling this telemetry helps us improve the game.
+[2026-12-13 06:36:52:437 INFO] 
+[2026-12-13 06:36:52:437 INFO] To enable this feature, add the line 'emit-server-telemetry=true'
+[2026-12-13 06:36:52:437 INFO] to the server.properties file in the handheld/src-server directory
+[2026-12-13 06:36:52:437 INFO] ======================================================
+[2026-12-13 06:36:52:667 INFO] [Scripting] [FilmCamera] v0.1.0 loaded
+
+[2026-12-13 06:36:53:536 WARN] [Scripting] FILMCAM_S1_LOADED {"tick":1917,"startup":{"component":{"ok":true,"hooks":["onBreak"]},"commands":[{"name":"filmcam:release","ok":true,"level":1},{"name":"filmcam:inspect","ok":true,"level":1},{"name":"filmcam:set","ok":true,"level":1},{"name":"filmcam:debug","ok":true,"level":1},{"name":"filmcam:fix","ok":true,"level":0}],"enums":[{"name":"filmcam:setting","ok":true},{"name":"filmcam:value","ok":true},{"name":"filmcam:onoff","ok":true}]}}
+
+[2026-12-13 06:36:53:550 WARN] [Scripting] FILMCAM_S1_NOEXP_DONE {"items":{"filmcam:camera":{"type":true,"stack":{"key":"FilmCamera","max":1}},"filmcam:film":{"type":true,"stack":{"key":"FilmRoll","max":16}},"filmcam:exposed_film":{"type":true,"stack":{"key":"ExposedFilm","max":1}},"filmcam:snapshot_bw":{"type":true,"stack":{"key":"Snapshot","max":1}},"filmcam:snapshot_color":{"type":true,"stack":{"key":"Snapshot","max":1}},"filmcam:snapshot_night":{"type":true,"stack":{"key":"Snapshot","max":1}},"filmcam:snapshot_ir":{"type":true,"stack":{"key":"Snapshot","max":1}},"filmcam:night_developer":{"type":true,"stack":{"key":"NightDeveloper","max":16}},"filmcam:ir_developer":{"type":true,"stack":{"key":"InfraredDeveloper","max":16}},"filmcam:darkroom_table":{"type":true,"stack":{"key":"DarkroomTable","max":64}},"filmcam:photo_frame":{"type":true,"stack":{"key":"PhotoFrame","max":16}}},"blocks":{"filmcam:darkroom_table":{"type":true,"states":{}},"filmcam:photo_frame":{"type":true,"states":{"filmcam:pic":0,"minecraft:block_face":"down"}}},"startup":{"component":{"ok":true,"hooks":["onBreak"]},"commands":[{"name":"filmcam:release","ok":true,"level":1},{"name":"filmcam:inspect","ok":true,"level":1},{"name":"filmcam:set","ok":true,"level":1},{"name":"filmcam:debug","ok":true,"level":1},{"name":"filmcam:fix","ok":true,"level":0}],"enums":[{"name":"filmcam:setting","ok":true},{"name":"filmcam:value","ok":true},{"name":"filmcam:onoff","ok":true}]}}
+

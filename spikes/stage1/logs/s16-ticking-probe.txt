@@ -1,0 +1,26 @@
+S16 kit probe (BDS 1.26.66.1, world filmcam-s16, 2026-12-13T09:07:32Z): do chunks around a simulated player tick?
+Each line: the sim S16A teleported 3 blocks north of the spot, 3 s later /setblock redstone_lamp at the spot + redstone_block east of it,
+2 s later testforblock lit_redstone_lamp (console answer). Then setblock next to the sim far from the ticking area.
+Earlier the same day (08:36-08:42 and 09:05 UTC) these spots failed: see logs/s16-summary.txt, 'Kit note'.
+§aList of all ticking areas in all dimensions
+- s1_nether (Circle): 8 0 8 Radius: 1 chunks Preload
+- e2e_area: 0 0 0 to 95 0 31 Preload
+2/10 ticking areas in use.
+lamp at (20,14), chunk (1,0): place ["success":1 "success":1 ] -> Successfully found the block at 20,-60,14.
+lamp at (50,28), chunk (3,1): place ["success":1 "success":1 ] -> Successfully found the block at 50,-60,28.
+lamp at (90,30), chunk (5,1): place ["success":1 "success":1 ] -> Successfully found the block at 90,-60,30.
+lamp at (93,33), chunk (5,2): place ["success":1 "success":1 ] -> Successfully found the block at 93,-60,33.
+lamp at (96,40), chunk (6,2): place ["success":1 "success":1 ] -> Successfully found the block at 96,-60,40.
+lamp at (96,49), chunk (6,3): place ["success":1 "success":1 ] -> Successfully found the block at 96,-60,49.
+lamp at (94,56), chunk (5,3): place ["success":1 "success":1 ] -> Successfully found the block at 94,-60,56.
+lamp at (64,56), chunk (4,3): place ["success":1 "success":1 ] -> Successfully found the block at 64,-60,56.
+lamp at (112,60), chunk (7,3): place ["success":1 "success":1 ] -> Successfully found the block at 112,-60,60.
+lamp at (70,66), chunk (4,4): place ["success":1 "success":1 ] -> Successfully found the block at 70,-60,66.
+(a first loop for the setblock part: its op lines reached the script malformed — 'bad json' in the BDS log, cause not
+ investigated — and it was stopped; rerun below at 09:15 UTC with op.sh from zsh, each 3 s after the sim's teleport)
+setblock stone at (120,-60,53), sim at (120.5,50.5), 3 s after the teleport: "success":0 "success":1 
+setblock stone at (127,-60,53), sim at (127.5,50.5), 3 s after the teleport: "success":0 "success":1 
+setblock stone at (128,-60,53), sim at (128.5,50.5), 3 s after the teleport: "success":0 "success":1 
+setblock stone at (134,-60,53), sim at (134.5,50.5), 3 s after the teleport: "success":0 "success":1 
+setblock stone at (140,-60,53), sim at (140.5,50.5), 3 s after the teleport: "success":0 "success":1 
+setblock stone at (160,-60,53), sim at (160.5,50.5), 3 s after the teleport: "success":0 "success":1 
