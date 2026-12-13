@@ -110,8 +110,8 @@ filmcam.msg.viewer.title=Кадр %s/%s ∙ %s ∙ %s
 filmcam.msg.viewer.title_blank=Кадр %s/%s
 filmcam.msg.viewer.damaged=Снимок повреждён
 filmcam.msg.viewer.blank=Пустой кадр
-filmcam.msg.viewer.btn.next=Дальше
-filmcam.msg.viewer.btn.prev=Назад
+filmcam.msg.viewer.btn.next=Следующий
+filmcam.msg.viewer.btn.prev=Предыдущий
 filmcam.msg.viewer.btn.details=Подробно
 filmcam.msg.viewer.btn.take=Забрать снимок
 ## Captions (the text tier and Details)

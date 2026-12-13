@@ -393,3 +393,17 @@ test("Russian: the handbook's item-frame lines say «обычная рамка»
     assert.equal(ru.get("filmcam.guide.snap.vframe_refused"), "Отснятую плёнку и фотоаппарат с кадрами в обычную рамку не вставить");
     for (const k of ["filmcam.guide.snap.vframe_icon", "filmcam.guide.snap.vframe_refused"]) assert.ok(/(?<!\p{L})обычн\p{L}* рамк/iu.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
 });
+
+test("Russian negatives buttons page frames: «Следующий» / «Предыдущий», never «Назад» — that word goes back (battery 2026-12-13); English keeps Next / Previous", () => {
+    const ru = readLang("ru_RU"), en = readLang("en_US");
+    assert.equal(ru.get("filmcam.msg.viewer.btn.next"), "Следующий");
+    assert.equal(ru.get("filmcam.msg.viewer.btn.prev"), "Предыдущий");
+    assert.equal(en.get("filmcam.msg.viewer.btn.next"), "Next");
+    assert.equal(en.get("filmcam.msg.viewer.btn.prev"), "Previous");
+    // [Back] of the Details page and the handbook goes back; the frame buttons must not share its word
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        const back = new Set(["filmcam.viewer.back", "filmcam.book.back"].map((k) => lang.get(k)));
+        for (const k of ["filmcam.msg.viewer.btn.next", "filmcam.msg.viewer.btn.prev"]) assert.ok(!back.has(lang.get(k)), `${code} ${k}: "${lang.get(k)}" is also a [Back] label`);
+    }
+});
