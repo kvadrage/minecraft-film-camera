@@ -7,14 +7,18 @@
 //   Process: As shot: Full color ×6, Night enhancement ×3      (another choice: 'Process: Black & White ×9')
 //   Costs: Red Dye ×2, Yellow Dye ×2, Blue Dye or Lapis Lazuli ×2   (creative: 'Creative mode: developing is free')
 //   You have everything. | Missing: Blue Dye or Lapis Lazuli ×1    (alternatives always named)
+//   In Full color: Red Dye ×3, Yellow Dye ×3, Blue Dye or Lapis Lazuli ×3   (only with [Develop in Full color])
+//   In Black & White: Ink Sac or Black Dye ×3                               (only with [Develop in Black & White])
 //   Room for snapshots: 5        (only when the capacity limits the plan)
 //   Blank frames: 2              (only when there are any)
 //   Damaged frames: 1            (only when there are any: records the viewers or a develop job found undecodable)
 //   an all-blank film: 'All frames on this film are blank' and only [Discard the film]; nothing but blank and damaged
 //   frames: their counts and only [Discard the film]
 //   the player's own develop job still queued or running: 'Developing… wait for the snapshots' and [View negatives]
-// Buttons in core/darkroom.js's order: [Develop snapshots: N] [Develop in Black & White] [Change process or frames]
-// [View negatives] / [Discard the film]. No [Close]: the form's X closes it.
+// Buttons in core/darkroom.js's order: [Develop snapshots: N] [Develop in Full color] [Develop in Black & White]
+// [Change process or frames] [View negatives] / [Discard the film]. The two fallbacks show only when 'As shot' is
+// unaffordable (a Night-view or Thermal frame needs a developer), each with its costs as a body line ('In Full color:
+// …', the As-shot line's cost text). No [Close]: the form's X closes it.
 // Item names are {translate: <the item's localizationKey>} — the engine passes nameOf(typeId) (ItemStack's own key, so
 // every language gets the game's own word).
 
@@ -42,7 +46,10 @@ export const KEYS = Object.freeze({
     damaged: "filmcam.dark.damaged",                // Damaged frames: %s
     wait: "filmcam.dark.wait",                      // Developing… wait for the snapshots
     asShot: "filmcam.process.as_shot",              // As shot
+    colorCosts: "filmcam.dark.color_costs",         // In Full color: %s (the colour fallback's costs)
+    bwCosts: "filmcam.dark.bw_costs",               // In Black & White: %s (the B/W fallback's costs)
     btnDevelop: "filmcam.msg.dark.btn.develop",     // Develop snapshots: %s
+    btnColor: "filmcam.msg.dark.btn.color",         // Develop in Full color
     btnBw: "filmcam.msg.dark.btn.bw",               // Develop in Black & White
     btnChange: "filmcam.msg.dark.btn.change",       // Change process or frames
     btnNegatives: "filmcam.msg.dark.btn.negatives", // View negatives
@@ -56,7 +63,7 @@ export const LIST_SEP = ", ";
  * @typedef {import("../core/darkroom.js").ProcessCount} ProcessCount
  * @typedef {import("../core/darkroom.js").Choice} Choice
  * @typedef {(typeId: string) => string} NameOf  an item id → its lang key (ItemStack.localizationKey)
- * @typedef {"develop" | "bw" | "change" | "negatives" | "discard"} D1Button
+ * @typedef {"develop" | "color" | "bw" | "change" | "negatives" | "discard"} D1Button
  * @typedef {import("../forms.js").ModalField} ModalField
  */
 
@@ -134,6 +141,9 @@ export function d1Body(page, nameOf) {
             out.push(page.missing.length ? tr(KEYS.missing, needList(page.missing, nameOf)) : tr(KEYS.ok));
         }
     }
+    // what each one-tap fallback costs (they show only when 'As shot' is unaffordable, never in creative)
+    if (page.color) out.push(tr(KEYS.colorCosts, needList(page.color.needs, nameOf)));
+    if (page.bw) out.push(tr(KEYS.bwCosts, needList(page.bw.needs, nameOf)));
     if (page.room !== null) out.push(tr(KEYS.room, String(page.room)));
     if (page.blank.length) out.push(tr(KEYS.blank, String(page.blank.length)));
     if (page.damaged.length) out.push(tr(KEYS.damaged, String(page.damaged.length)));
@@ -150,6 +160,8 @@ export function d1Buttons(page) {
         switch (id) {
             case "develop":
                 return { id, text: tr(KEYS.btnDevelop, String(page.develop.length)) };
+            case "color":
+                return { id, text: tr(KEYS.btnColor) };
             case "bw":
                 return { id, text: tr(KEYS.btnBw) };
             case "change":

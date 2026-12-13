@@ -222,6 +222,7 @@ const EN = {
     "item.dye.black.name": "Ink Sac", "item.dye.black_new.name": "Black Dye", "item.dye.red.name": "Red Dye", "item.dye.yellow.name": "Yellow Dye",
     "item.dye.blue_new.name": "Blue Dye", "item.dye.blue.name": "Lapis Lazuli", NightDeveloper: "Night Developer", InfraredDeveloper: "Infrared Developer",
     "filmcam.dark.damaged": "Damaged frames: %s", "filmcam.dark.wait": "Developing… wait for the snapshots",
+    "filmcam.dark.color_costs": "In Full color: %s", "filmcam.dark.bw_costs": "In Black & White: %s",
 };
 function render(m) {
     if (m === undefined || m === null) return "";
@@ -330,6 +331,44 @@ test("[Change process or frames]: one dropdown (As shot first) and one toggle pe
     ]);
     const chooser = chooserPage([{ slot: 3, frames: 9, by: "Alex" }, { slot: 7, frames: 2, by: "" }]);
     assert.deepEqual(chooser.buttons.map((b) => [b.slot, render(b.text)]), [[3, "Exposed Film ∙ frames: 9 ∙ Alex"], [7, "Exposed Film ∙ frames: 2 ∙ —"]]);
+});
+
+test("D1: dyes but no developers for a plain / night / thermal film → [Develop in Full color] (then [Develop in Black & White]) with what each fallback costs; pressing it develops every frame in colour", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 8 });
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 3, slot: 0 });
+    p.inv.splice(1, 4, item("minecraft:red_dye", 1), item("minecraft:yellow_dye", 1), item("minecraft:lapis_lazuli", 1), item("minecraft:ink_sac", 1));
+    const page = pageOf(w, p);
+    assert.deepEqual(bodyLines(d1Body(page, nameOf)), [
+        "Exposed Film ∙ frames: 3 ∙ Alex",
+        "Process: As shot: Full color ×1, Night enhancement ×1, Infrared ×1",
+        "Costs: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1, Night Developer ×1, Infrared Developer ×1",
+        "Missing: Night Developer ×1, Infrared Developer ×1",
+        "In Full color: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1",
+        "In Black & White: Ink Sac or Black Dye ×1",
+    ]);
+    assert.deepEqual(btnIds(page), ["color", "bw", "change", "negatives"], "colour first");
+    assert.deepEqual(d1Buttons(page)[0].text, { translate: KEYS.btnColor });
+    assert.deepEqual(d1Buttons(page)[1].text, { translate: KEYS.btnBw });
+    // without the ink sac only the colour fallback (and its line) is left
+    const noInk = pageOf(w, { ...p, inv: p.inv.map((x, k) => (k === 4 ? null : x)) });
+    assert.deepEqual(btnIds(noInk), ["color", "change", "negatives"]);
+    assert.ok(!bodyLines(d1Body(noInk, nameOf)).some((l) => l.startsWith("In Black & White")));
+    // press [Develop in Full color]
+    ui.answers.push(press(KEYS.btnColor));
+    dark.open(p, { slot: 0 });
+    await settle();
+    assert.equal(w.queued.length, 1);
+    assert.deepEqual(w.queued[0].job.data.frames, [{ i: 0, process: "color" }, { i: 1, process: "color" }, { i: 2, process: "color" }]);
+    w.runJob();
+    const snaps = p.inv.filter((x) => x && x.typeId.startsWith("filmcam:snapshot_"));
+    assert.deepEqual(snaps.map((s) => s.typeId), Array(3).fill(SNAPSHOT_IDS.color), "three colour snapshots");
+    assert.deepEqual(["minecraft:red_dye", "minecraft:yellow_dye", "minecraft:lapis_lazuli", "minecraft:ink_sac"].map((id) => p.inv.reduce((n, x) => n + (x?.typeId === id ? x.amount : 0), 0)),
+        [0, 0, 0, 1], "one colour portion used, the ink sac kept");
+    assert.ok(!p.inv.some((x) => x?.typeId === ITEM_EXPOSED), "the emptied film is gone");
+    assert.equal(rollInfo(w.store, roll), undefined);
+    assert.deepEqual(w.errors, []);
 });
 
 // ── the develop job and the commit ─────────────────────────────────────────────

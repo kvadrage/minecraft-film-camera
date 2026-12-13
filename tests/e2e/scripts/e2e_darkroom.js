@@ -7,7 +7,8 @@
 // and buttons; the develop job in the shared queue with its progress line; the commit (exact ingredients consumed,
 // snapshots with filmcam:snap + filmcam:pic ≤ 8,000 bytes that decode to the frames' development, lore, the last one in
 // the emptied film's slot, the store records and the roll deleted, the done sound and chat); a partial develop through
-// [Change process or frames]; the capacity limit; the Black & White shortcut; the all-blank [Discard the film];
+// [Change process or frames]; the capacity limit; the one-tap fallbacks (Full color, Black & White) and their cost
+// lines; the all-blank [Discard the film];
 // Adventure and creative; the commit's re-validation; 'Camera busy'; [View negatives] and back; TPS during 12 frames;
 // a frame record that does not decode (developed around, counted, then discarded); another player's film taken from a
 // chest, viewed and developed (snap.dev = the developer, the header = the photographer); a job waiting behind another
@@ -36,6 +37,7 @@ const K = {
     negatives: "filmcam.msg.dark.btn.negatives", discard: "filmcam.msg.dark.btn.discard", developing: "filmcam.msg.dark.developing",
     changed: "filmcam.msg.dark.changed", done: "filmcam.msg.dark.done", discarded: "filmcam.dark.discarded", busy: "filmcam.msg.shot.busy",
     viewerTitle: "filmcam.viewer.title", damaged: "filmcam.dark.damaged", wait: "filmcam.dark.wait",
+    color: "filmcam.msg.dark.btn.color", colorCosts: "filmcam.dark.color_costs", bwCosts: "filmcam.dark.bw_costs",
 };
 const buttonKeys = (f) => (f?.buttons ?? []).map((b) => b.text?.translate);
 const argsOf = (node) => (node?.with?.rawtext ?? []).map((x) => x.text ?? x.translate);
@@ -251,11 +253,48 @@ test("darkroom: the Black & White shortcut — no dyes or developers but an ink 
         await sleep(12);
         const r = await drive(async () => { tapTable(sim, 0, pos); }, [press(K.bw)], 5);
         const d1 = r.shown.filter((x) => x.player === sim.name)[0];
-        check("D1: [Develop in Black & White] first (no [Develop snapshots])", JSON.stringify(buttonKeys(d1)) === JSON.stringify([K.bw, K.change, K.negatives]), buttonKeys(d1));
+        check("D1: [Develop in Black & White] first (no [Develop snapshots], no colour fallback without dyes)", JSON.stringify(buttonKeys(d1)) === JSON.stringify([K.bw, K.change, K.negatives]), buttonKeys(d1));
+        const bwLine = findKey(d1?.body, K.bwCosts);
+        check("D1 says what the fallback costs: 'In Black & White: Ink Sac or Black Dye ×1'", !!bwLine && hasKey(bwLine, K.or) && !hasKey(d1?.body, K.colorCosts),
+            JSON.stringify(bwLine).slice(0, 300));
         await jobDone(sim);
         const snaps = snapshotsOf(sim);
         check("three B/W snapshots, the ink sac used, the film gone", snaps.length === 3 && snaps.every((s) => s.typeId === SNAPSHOT_IDS.bw) && !counts(sim)["minecraft:ink_sac"] &&
             !counts(sim)["filmcam:exposed_film"], { snaps: snaps.map((s) => s.typeId), inv: counts(sim) });
+    } finally {
+        scriptedEnd();
+        removeTable(pos);
+    }
+}, { nocheats: true });
+
+test("darkroom: the Full color fallback — a plain / night / thermal film with dyes and an ink sac but no developers: [Develop in Full color] first, then [Develop in Black & White], each fallback's costs in the body; it develops every frame in colour", async () => {
+    const sim = spawnSim("fd_color", Z.x0 + 2, Z.z0 + 18, 0);
+    const pos = placeTable(Z.x0 + 2, Z.z0 + 18);
+    scriptedStart();
+    try {
+        await sleep(10);
+        const f = exposedFilm(sim, { frames: 3, slot: 0 });
+        give(sim, "minecraft:red_dye", 1, 1);
+        give(sim, "minecraft:yellow_dye", 1, 2);
+        give(sim, "minecraft:lapis_lazuli", 1, 3);
+        give(sim, "minecraft:ink_sac", 1, 4);
+        await sleep(12);
+        const r = await drive(async () => { tapTable(sim, 0, pos); }, [press(K.color)], 5);
+        const d1 = r.shown.filter((x) => x.player === sim.name)[0];
+        check("D1: 'Missing: …' (the developers) and the buttons [Develop in Full color] [Develop in Black & White] [Change…] [View negatives]",
+            hasKey(d1?.body, K.missing) && JSON.stringify(buttonKeys(d1)) === JSON.stringify([K.color, K.bw, K.change, K.negatives]), buttonKeys(d1));
+        const colorLine = findKey(d1?.body, K.colorCosts), bwLine = findKey(d1?.body, K.bwCosts);
+        check("the body names each fallback's costs: 'In Full color: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1' and 'In Black & White: Ink Sac or Black Dye ×1'",
+            !!colorLine && hasKey(colorLine, K.or) && !JSON.stringify(colorLine).includes("Developer") && !!bwLine && hasKey(bwLine, K.or),
+            { color: JSON.stringify(colorLine).slice(0, 300), bw: JSON.stringify(bwLine).slice(0, 200) });
+        check("…and the colour line comes before the B/W line", JSON.stringify(d1?.body).indexOf(K.colorCosts) < JSON.stringify(d1?.body).indexOf(K.bwCosts));
+        await jobDone(sim);
+        const snaps = snapshotsOf(sim);
+        check("three colour snapshots (frames shot in plain, night and thermal view)", snaps.length === 3 && snaps.every((s) => s.typeId === SNAPSHOT_IDS.color) &&
+            JSON.stringify(snaps.map((s) => JSON.parse(s.snap).fr).sort()) === "[0,1,2]", snaps.map((s) => s.typeId));
+        const c = counts(sim);
+        check("one colour portion used (red, yellow, lapis as the blue); the ink sac kept; the film gone", !c["minecraft:red_dye"] && !c["minecraft:yellow_dye"] &&
+            !c["minecraft:lapis_lazuli"] && c["minecraft:ink_sac"] === 1 && !c["filmcam:exposed_film"] && !rollInfo(M.ctx.store, f.roll), c);
     } finally {
         scriptedEnd();
         removeTable(pos);

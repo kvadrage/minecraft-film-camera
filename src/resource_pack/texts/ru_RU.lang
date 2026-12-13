@@ -386,3 +386,7 @@ filmcam.book.ctl.controller.shoot_sneak=Использовать; %s снима�
 filmcam.book.ctl.keyboard.space=Пробел
 filmcam.cmd.frames.list_first=Сначала откройте список: /filmcam:frames
 filmcam.cmd.frames.changed=Фоторамка %s изменилась: откройте список заново
+## C-viewer beta fixes
+filmcam.msg.dark.btn.color=Проявить в цвете
+filmcam.dark.color_costs=В цвете: %s
+filmcam.dark.bw_costs=В Ч/Б: %s

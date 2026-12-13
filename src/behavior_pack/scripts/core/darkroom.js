@@ -76,16 +76,17 @@ export const MSG = Object.freeze({
  *   develop: PlannedFrame[], counts: ProcessCount[], needs: Need[], take: Take[], missing: Need[],
  *   affordable: boolean, filmEmpties: boolean,
  * }} Fit
+ * @typedef {"develop" | "color" | "bw"} DevelopButton   the D1 buttons that queue a develop job
  * @typedef {Fit & {
  *   roll: string, by: string, m: string, filmSlot: number, frames: number, live: number[], blank: number[],
  *   damaged: number[], allBlank: boolean, developing: boolean,
  *   choice: PlanChoice, planned: PlannedFrame[], room: number | null, creative: boolean, visitor: boolean,
- *   bw: Fit | null, buttons: ("develop" | "bw" | "change" | "negatives" | "discard")[],
+ *   color: Fit | null, bw: Fit | null, buttons: ("develop" | "color" | "bw" | "change" | "negatives" | "discard")[],
  * }} DarkroomPage
  *   frames: indices on the film (fr.length); live: the frames that can be developed (a record, not damaged);
  *   damaged: frames whose record is known not to decode; room: 'Room for snapshots: N' (only when capacity limits
  *   the plan); developing: the player's own develop job is still in the queue (no develop buttons until it commits);
- *   bw: the one-tap Black & White plan, when its button shows.
+ *   color / bw: the one-tap Full color / Black & White fallback plans, when their buttons show.
  * @typedef {{ roll: string, filmSlot: number, frames: { i: number, process: Process }[] }} DevelopJob
  * @typedef {{
  *   film: FilmData | null, filmSlot: number, hasFrame: (i: number) => boolean, slots: readonly InvSlot[],
@@ -293,11 +294,14 @@ export function fitPlan(planned, ctx) {
 
 /**
  * Page D1: the plan for a film with the player's current choice (default 'As shot', every live frame).
- * Buttons: [Develop snapshots: N] when affordable (N capacity-limited); [Develop in Black & White] when 'As shot' is
- * unaffordable and Black & White is affordable; [Change process or frames]; [View negatives]. A film with nothing to
- * develop (every frame blank, or blank and damaged) offers only [Discard the film]; a Visitor only [View negatives];
- * so does a player whose own develop job is still in the queue (`developing`: one job per player, a [Develop] would
- * only be refused — the page says 'Developing… wait for the snapshots' instead).
+ * Buttons: [Develop snapshots: N] when affordable (N capacity-limited); when 'As shot' is unaffordable, the one-tap
+ * fallbacks for every planned frame — [Develop in Full color] when colour is affordable (a Night-view or Thermal frame
+ * makes 'As shot' need a Night or Infrared Developer), then [Develop in Black & White] when B/W is (both may show,
+ * colour first; a film of plain frames only has no colour fallback: 'As shot' is colour there); [Change process or
+ * frames]; [View negatives]. A film with nothing to develop (every frame blank, or blank and damaged) offers only
+ * [Discard the film]; a Visitor only [View negatives]; so does a player whose own develop job is still in the queue
+ * (`developing`: one job per player, a [Develop] would only be refused — the page says 'Developing… wait for the
+ * snapshots' instead). Creative pays nothing, so 'As shot' is always affordable there and no fallback shows.
  * @param {{
  *   film: FilmData, filmSlot: number, hasFrame: (i: number) => boolean, slots: readonly InvSlot[],
  *   creative?: boolean, visitor?: boolean, choice?: { process?: Choice, frames?: readonly number[] | null },
@@ -320,10 +324,15 @@ export function planDarkroom(o) {
     // frame stays on it
     const ctx = { live: stored, slots: o.slots, creative };
     const fit = fitPlan(planned, ctx);
-    let bw = null;
+    /** The one-tap fallback in one process for every planned frame, when it is affordable. @param {Process} p */
+    const fallback = (p) => {
+        const f = fitPlan(planned.map((x) => ({ ...x, process: p })), ctx);
+        return f.affordable && f.develop.length ? f : null;
+    };
+    let color = null, bw = null;
     if (!visitor && !developing && process === "as_shot" && planned.length && !fit.affordable) {
-        const b = fitPlan(planned.map((f) => ({ ...f, process: /** @type {Process} */ ("bw") })), ctx);
-        if (b.affordable && b.develop.length) bw = b;
+        color = fallback("color");
+        bw = fallback("bw");
     }
     const allBlank = stored.length === 0;
     /** @type {DarkroomPage["buttons"]} */
@@ -333,13 +342,14 @@ export function planDarkroom(o) {
     else {
         buttons = [];
         if (fit.affordable && fit.develop.length) buttons.push("develop");
+        if (color) buttons.push("color");
         if (bw) buttons.push("bw");
         buttons.push("change", "negatives");
     }
     return {
         ...fit, roll: film.roll, by: film.by, m: film.m, filmSlot: o.filmSlot, frames: film.fr.length, live, blank, damaged,
         allBlank, developing, choice: { process, frames: sel ? [...sel] : null }, planned,
-        room: fit.develop.length < planned.length ? fit.develop.length : null, creative, visitor, bw, buttons,
+        room: fit.develop.length < planned.length ? fit.develop.length : null, creative, visitor, color, bw, buttons,
     };
 }
 
@@ -397,14 +407,15 @@ export function parseChangeAnswer(form, formValues) {
 // ── Develop, then commit ───────────────────────────────────────────────────────
 
 /**
- * The develop job behind a D1 button ('develop' or 'bw'), or null when the page doesn't offer it.
+ * The develop job behind a D1 button ('develop', or the fallbacks 'color' and 'bw'), or null when the page doesn't
+ * offer it.
  * @param {DarkroomPage} page
- * @param {"develop" | "bw"} button
+ * @param {DevelopButton} button
  * @returns {DevelopJob | null}
  */
 export function developJob(page, button) {
     if (!page.buttons.includes(button)) return null;
-    const fit = button === "bw" ? page.bw : page;
+    const fit = button === "bw" ? page.bw : button === "color" ? page.color : page;
     if (!fit || !fit.develop.length) return null;
     return { roll: page.roll, filmSlot: page.filmSlot, frames: fit.develop.map((f) => ({ i: f.i, process: f.process })) };
 }
@@ -420,7 +431,7 @@ export function samePlan(a, b) {
  * job (same frames, same processes); then the job is queued.
  * @param {DarkroomPage} shown the page the player answered
  * @param {DarkroomPage | null} fresh the same page rebuilt now (null: the film is gone)
- * @param {"develop" | "bw"} button
+ * @param {DevelopButton} button
  * @returns {{ ok: true, job: DevelopJob } | { ok: false, msg: string }}
  */
 export function pressDevelop(shown, fresh, button) {
