@@ -127,6 +127,40 @@ function observe(sim) {
 }
 const said = (from, sim, key) => actionbarWith(from, sim.name, key).length > 0;
 const heard = (from, sim, id) => captured(from, sim.name, "sound").some((c) => c.value === id);
+/**
+ * Pause the periodic frame poll (ctx.every calls the engine's pollBatch at call time: it is swapped for a no-op) for a
+ * check that must not race it; restore() puts it back. A re-read of a wrong reading still runs (none in these scenes).
+ */
+function pausePoll() {
+    const eng = /** @type {any} */ (frameInternals.engine);
+    const orig = eng.pollBatch;
+    const state = { skipped: 0, restore: () => { eng.pollBatch = orig; } };
+    eng.pollBatch = () => { state.skipped++; };
+    return state;
+}
+/** Swap one method of the frame engine's FrameEnv (core calls env.<name> at call time); returns restore(). */
+function swapEnv(name, fn) {
+    const env = /** @type {any} */ (frameInternals.engine).env;
+    const orig = env[name];
+    env[name] = fn;
+    return () => { env[name] = orig; };
+}
+const samePos = (a, b) => !!a && !!b && Math.floor(a.x) === b.x && Math.floor(a.y) === b.y && Math.floor(a.z) === b.z;
+/**
+ * Record every ENGINE.frames.onBreak call (engine/blocks.js calls it at call time) with its tick, the block's position
+ * and new type read in the call, and pass it on. at(p): the calls for position p.
+ */
+function spyBreaks() {
+    const orig = M.ENGINE.frames.onBreak;
+    const calls = [];
+    M.ENGINE.frames.onBreak = (e) => {
+        let loc, typeId;
+        try { loc = { x: e.block.location.x, y: e.block.location.y, z: e.block.location.z }; typeId = e.block.typeId; } catch { /* unreadable */ }
+        calls.push({ tick: system.currentTick, loc, typeId });
+        return orig(e);
+    };
+    return { calls, at: (p) => calls.filter((c) => samePos(c.loc, p)), restore: () => { M.ENGINE.frames.onBreak = orig; } };
+}
 
 // ── wiring ─────────────────────────────────────────────────────────────────────
 
@@ -332,6 +366,13 @@ test("frames: two players hang on one frame in the same tick — the first hangs
 
 test("frames: a player breaks a full frame — the snapshot goes into their inventory (entitySource); a full inventory cancels the break with the hint", async () => {
     const s = spot(18, 4), s2 = spot(22, 4), s3 = spot(26, 4);
+    const breaks = spyBreaks();
+    /** the ticks of the three events of one player's break of s (the design's assumption: one tick) */
+    const ticks = { before: [], after: [] };
+    const offs = [
+        M.ctx.on("before.playerBreakBlock", (ev) => { try { if (samePos(ev.block.location, s.pos)) ticks.before.push(system.currentTick); } catch { /* */ } }, "test"),
+        M.ctx.on("after.playerBreakBlock", (ev) => { try { if (samePos(ev.block.location, s.pos)) ticks.after.push(system.currentTick); } catch { /* */ } }, "test"),
+    ];
     try {
         build(s); build(s2); build(s3);
         const a = spawnSim("fr_brk_a", s.pos.x - Z.x0, s.pos.z - Z.z0 - 3, 0);
@@ -343,6 +384,11 @@ test("frames: a player breaks a full frame — the snapshot goes into their inve
         await sleep(5);
         const got = invItems(a).find((it) => it.typeId === SNAPSHOT_IDS.ir);
         check("survival break: the frame is gone and its record with it", typeAt(s.pos) === AIR && M.ctx.kv.get(s.key) === undefined && !M.ctx.frames.index.has(s.key), typeAt(s.pos));
+        const ob = breaks.at(s.pos).map((c) => c.tick);
+        // before.playerBreakBlock (the last one: a held break repeats it until the block goes), onBreak, after.playerBreakBlock
+        const tb = ticks.before[ticks.before.length - 1];
+        check("the break's before-event, the frame's onBreak and the after-event come in the same tick", ob.length === 1 && ticks.after.length === 1 &&
+            tb === ob[0] && ob[0] === ticks.after[0], { before: ticks.before, onBreak: ob, after: ticks.after });
         check("…the snapshot is in the breaker's inventory, byte-exact", !!got && snapOf(got) === snap.snap && picOfItem(got) === snap.pic);
         const drops = itemsNear(s.centre, 4);
         check("…no snapshot dropped; the frame item drops by the block's loot (survival)", !drops.some((d) => d.typeId?.startsWith("filmcam:snapshot")) &&
@@ -375,6 +421,8 @@ test("frames: a player breaks a full frame — the snapshot goes into their inve
         }
         check("…and nothing dropped", itemsNear(s3.centre, 4).length === 0);
     } finally {
+        for (const off of offs) off();
+        breaks.restore();
         captureEnd();
         await clear(s, s2, s3);
     }
@@ -382,6 +430,8 @@ test("frames: a player breaks a full frame — the snapshot goes into their inve
 
 test("frames: removed with no player — /setblock destroy and /fill drop the snapshot at the frame (decision 19); a frame replaced by a frame keeps its record", async () => {
     const s = spot(2, 14), s2 = spot(6, 14), s3 = spot(10, 14), s4 = spot(13, 14);
+    const breaks = spyBreaks();
+    let paused = null;
     try {
         build(s); build(s2); build(s3); build(s4);
         const a = spawnSim("fr_cmd_a", s.pos.x - Z.x0, s.pos.z - Z.z0 - 2, 0);
@@ -416,15 +466,24 @@ test("frames: removed with no player — /setblock destroy and /fill drop the sn
         await sleep(5);
         check("/setblock destroy by a frame: onBreak sees our frame — the record stays, pic is repaired to Black & White (1) at once",
             !!M.ctx.kv.get(s3.key) && typeAt(s3.pos) === FRAME_BLOCK && picAt(s3.pos) === 1, { pic: picAt(s3.pos), record: !!M.ctx.kv.get(s3.key) });
+        check("…onBreak fired once for it, with the new block being our frame", breaks.at(s3.pos).length === 1 && breaks.at(s3.pos)[0].typeId === FRAME_BLOCK, breaks.at(s3.pos));
         check("…and no snapshot dropped there", !itemsNear(s3.centre, 2.5).some((d) => d.snap === snap3.snap), itemsNear(s3.centre, 2.5).map((d) => d.typeId));
-        // replace mode is a permutation change for the engine (no onBreak): the record stays, the poll repairs pic
+        // replace mode by the same block is only a state change for the engine (no onBreak, unlike destroy): the record
+        // stays and nothing repaints pic until the poll does — with the poll paused, nothing at all may happen
+        paused = pausePoll();
         cmd(`setblock ${s4.pos.x} ${s4.pos.y} ${s4.pos.z} ${FRAME_BLOCK} ["minecraft:block_face"="north","filmcam:pic"=0] replace`);
-        await sleep(3);
+        await sleep(5);
         check("/setblock replace by a frame: the record stays", !!M.ctx.kv.get(s4.key) && typeAt(s4.pos) === FRAME_BLOCK);
+        check("…it fires NO onBreak: pic is still 0 five ticks later (the poll paused)", breaks.at(s4.pos).length === 0 && picAt(s4.pos) === 0,
+            { onBreak: breaks.at(s4.pos).length, pic: picAt(s4.pos), pollSkipped: paused.skipped });
+        paused.restore();
+        paused = null;
         await waitFor(() => picAt(s4.pos) === 4, POLL_WAIT, 2);
         check("…and the poll repairs pic to IR (4)", picAt(s4.pos) === 4, picAt(s4.pos));
         check("…nothing dropped", !itemsNear(s4.centre, 2.5).some((d) => d.snap === snap4.snap));
     } finally {
+        paused?.restore();
+        breaks.restore();
         await clear(s, s2, s3, s4);
     }
 }, { nocheats: true });
@@ -454,12 +513,14 @@ test("frames: a foreign setPermutation (no onBreak) — the poll's second wrong 
 }, { nocheats: true });
 
 test("frames: lost support pops the frame (decision 22) — a player breaks the wall, an explosion, /setblock air on the wall (the poll), an empty frame on tap", async () => {
-    const sA = spot(2, 24), sB = spot(5, 24), sC = spot(9, 24), sD = spot(14, 24), sE = spot(17, 24);
+    const sA = spot(2, 24), sB = spot(5, 24), sC = spot(9, 24), sC2 = spot(10, 24), sD = spot(14, 24), sE = spot(17, 24);
     const sounds = spySounds();
     const region = [];
+    let paused = null;
     try {
         build(sA); build(sB); build(sD); build(sE);
         build(sC, { wall: "minecraft:dirt" });
+        build(sC2, { wall: "minecraft:dirt" }); // an empty frame next to the full one: it pops in the explosion too
         const c = spawnSim("fr_sup_c", sA.pos.x - Z.x0, sA.pos.z - Z.z0 - 3, 0, GameMode.Creative);
         await sleep(10);
         const snapA = await hang(c, sA, "color");
@@ -490,9 +551,15 @@ test("frames: lost support pops the frame (decision 22) — a player breaks the 
         await sleep(3);
         const snapD = await hang(c, sD, "night");
         c.teleport({ x: Z.x0 + 30.5, y: Y, z: Z.z0 + 2.5 });
+        // the poll paused: within these ticks only an event could pop the frame (a support check runs 1 tick later),
+        // and the poll — which pops at its first visit — can't race the check
+        paused = pausePoll();
         cmd(`setblock ${sD.wall.x} ${sD.wall.y} ${sD.wall.z} air`);
-        await sleep(2);
-        check("/setblock air on the wall: the frame floats for now (no event, F29)", typeAt(sD.pos) === FRAME_BLOCK);
+        await sleep(5);
+        check("/setblock air on the wall: the frame floats for now (no event, F29)", typeAt(sD.pos) === FRAME_BLOCK && typeAt(sD.wall) === AIR,
+            { frame: typeAt(sD.pos), wall: typeAt(sD.wall), pollSkipped: paused.skipped });
+        paused.restore();
+        paused = null;
         await waitFor(() => typeAt(sD.pos) === AIR, POLL_WAIT, 2);
         await sleep(3);
         drops = itemsNear(sD.centre, 2.5);
@@ -518,25 +585,31 @@ test("frames: lost support pops the frame (decision 22) — a player breaks the 
         const snapC = await hang(c, sC, "ir");
         c.teleport({ x: Z.x0 + 30.5, y: Y, z: Z.z0 + 2.5 });
         p.teleport({ x: Z.x0 + 29.5, y: Y, z: Z.z0 + 2.5 });
-        for (let dx = -3; dx <= 3; dx++) for (let dy = -2; dy <= 3; dy++) for (let dz = -1; dz <= 5; dz++) {
+        for (let dx = -3; dx <= 4; dx++) for (let dy = -2; dy <= 3; dy++) for (let dz = -1; dz <= 5; dz++) {
             const q = { x: sC.pos.x + dx, y: Y + dy, z: sC.pos.z + dz };
-            if (dx === 0 && dy === 0 && (dz === 0 || dz === 1)) continue; // the frame and its wall
+            if ((dx === 0 || dx === 1) && dy === 0 && (dz === 0 || dz === 1)) continue; // the two frames and their walls
             const b = blockAt(q);
             if (b) region.push({ q, perm: b.permutation });
         }
         await sleep(2);
-        dim.createExplosion({ x: sC.wall.x + 0.5, y: Y + 0.5, z: sC.wall.z + 1.5 }, 2, { breaksBlocks: true });
-        await waitFor(() => typeAt(sC.pos) === AIR, 20, 1);
+        const pops0 = frameInternals.engine?.stats.popped ?? 0;
+        dim.createExplosion({ x: sC.wall.x + 1, y: Y + 0.5, z: sC.wall.z + 1.5 }, 2, { breaksBlocks: true });
+        await waitFor(() => typeAt(sC.pos) === AIR && typeAt(sC2.pos) === AIR, 20, 1);
         await sleep(3);
         drops = itemsNear(sC.centre, 3);
         check("an explosion breaks the wall: the frame pops (blockExplode → 1 tick later)", typeAt(sC.wall) !== "minecraft:dirt" && typeAt(sC.pos) === AIR,
             { wall: typeAt(sC.wall), frame: typeAt(sC.pos) });
         check("…the frame item and the snapshot drop, the record is deleted", drops.some((d) => d.typeId === FRAME_BLOCK) && drops.some((d) => d.snap === snapC.snap) &&
             M.ctx.kv.get(sC.key) === undefined, drops.map((d) => d.typeId));
+        check("…and the empty frame next to it pops as well (both frame items drop)", typeAt(sC2.wall) !== "minecraft:dirt" && typeAt(sC2.pos) === AIR &&
+            itemsNear({ x: sC.centre.x + 0.5, y: sC.centre.y, z: sC.centre.z }, 3).filter((d) => d.typeId === FRAME_BLOCK).length === 2 &&
+            (frameInternals.engine?.stats.popped ?? 0) - pops0 === 2,
+            { wall: typeAt(sC2.wall), frame: typeAt(sC2.pos), pops: (frameInternals.engine?.stats.popped ?? 0) - pops0, drops: drops.map((d) => d.typeId) });
     } finally {
+        paused?.restore();
         sounds.restore();
         for (const r of region) { try { const b = blockAt(r.q); if (b && b.typeId !== r.perm.type.id) b.setPermutation(r.perm); } catch { /* */ } }
-        await clear(sA, sB, sC, sD, sE);
+        await clear(sA, sB, sC, sC2, sD, sE);
     }
 }, { nocheats: true });
 
@@ -583,11 +656,15 @@ test("frames: adoption — a frame a player places where a record outlived its b
         // a record left without its block (as after a foreign setPermutation the poll has not settled)
         M.ctx.kv.set(s.key, smallRecord("ir", "-77", "Someone"));
         M.inject.reloadWorldStore();
+        const adopted0 = frameInternals.engine?.stats.adopted ?? 0;
         a.useItemInSlotOnBlock(0, s.wall, Direction.North, { x: 0.5, y: 0.5, z: 0 });
         await waitFor(() => typeAt(s.pos) === FRAME_BLOCK, 10, 1);
         await sleep(2);
         check("the player placed a frame on the wall (block_face north)", typeAt(s.pos) === FRAME_BLOCK && faceAt(s.pos) === "north", { type: typeAt(s.pos), face: faceAt(s.pos) });
-        check("it adopted the record at once: pic = IR (4), the record kept", picAt(s.pos) === 4 && readRecord(M.ctx.kv.get(s.key))?.byId === "-77", picAt(s.pos));
+        check("it adopted the record: pic = IR (4), the record kept", picAt(s.pos) === 4 && readRecord(M.ctx.kv.get(s.key))?.byId === "-77", picAt(s.pos));
+        // the poll adopts too (within 40 ticks): only after.playerPlaceBlock counts in stats.adopted
+        check("…at once, by the placement's event (after.playerPlaceBlock), not by a later poll", (frameInternals.engine?.stats.adopted ?? 0) === adopted0 + 1,
+            { adopted: (frameInternals.engine?.stats.adopted ?? 0) - adopted0 });
     } finally {
         await clear(s);
     }
@@ -747,21 +824,105 @@ test("frames: /filmcam:frames data — frameList lists the record; the operator'
 
 test("frames: onBreak runs outside restricted mode (the delivery happens inside it), and an empty frame's removal leaves no record", async () => {
     const s = spot(28, 24);
+    const probeAt = { x: s.pos.x, y: Y + 2, z: s.pos.z }; // a scratch cell above the frame
     const orig = M.ENGINE.frames.onBreak;
     let probe = "not called";
+    let wrote = "not tried";
     try {
         build(s);
         const p = spawnSim("fr_ob", s.pos.x - Z.x0, s.pos.z - Z.z0 - 3, 0);
         await sleep(10);
-        M.ENGINE.frames.onBreak = (e) => { probe = readOnlyProbe(p); return orig(e); };
+        M.ENGINE.frames.onBreak = (e) => {
+            probe = readOnlyProbe(p);
+            try { dim.setBlockType(probeAt, "minecraft:stone"); wrote = "ok"; } catch (err) { wrote = String(err); }
+            return orig(e);
+        };
         dim.setBlockType(s.pos, AIR);
         await waitFor(() => probe !== "not called", 10, 1);
         check("onBreak was called for a script removal", probe !== "not called");
         check("inside onBreak the restricted-mode probe stays quiet (addItem / spawnItem are allowed there)", probe === null, probe);
+        check("…and a block write (setBlockType) works inside onBreak", wrote === "ok" && typeAt(probeAt) === "minecraft:stone", { wrote, type: typeAt(probeAt) });
         check("no record appeared for the empty frame", M.ctx.kv.get(s.key) === undefined);
     } finally {
         M.ENGINE.frames.onBreak = orig;
+        try { dim.setBlockType(probeAt, AIR); } catch { /* */ }
         await clear(s);
+    }
+}, { nocheats: true });
+
+test("frames: a script's setBlockType of a frame over a full frame fires no onBreak and resets the frame's states; the poll repairs the picture", async () => {
+    const s = spot(25, 24);
+    const breaks = spyBreaks();
+    let paused = null;
+    try {
+        build(s);
+        const a = spawnSim("fr_sbt", s.pos.x - Z.x0, s.pos.z - Z.z0 - 2, 0);
+        await sleep(10);
+        await hang(a, s, "color");
+        check("hung (pic 2, face north)", !!M.ctx.kv.get(s.key) && picAt(s.pos) === 2 && faceAt(s.pos) === "north");
+        paused = pausePoll();
+        dim.setBlockType(s.pos, FRAME_BLOCK);
+        await sleep(5);
+        check("setBlockType(frame) over our frame fires no onBreak (the record stays)", breaks.at(s.pos).length === 0 && !!M.ctx.kv.get(s.key) && typeAt(s.pos) === FRAME_BLOCK,
+            { onBreak: breaks.at(s.pos).length, type: typeAt(s.pos) });
+        check("…and resets the states to the defaults: pic 0, block_face 'down'", picAt(s.pos) === 0 && faceAt(s.pos) === "down", { pic: picAt(s.pos), face: faceAt(s.pos) });
+        paused.restore();
+        paused = null;
+        await waitFor(() => picAt(s.pos) === 2, POLL_WAIT, 2);
+        check("the poll repairs the picture from the record (a 'down' frame has no side support to lose)", picAt(s.pos) === 2 && typeAt(s.pos) === FRAME_BLOCK, picAt(s.pos));
+    } finally {
+        paused?.restore();
+        breaks.restore();
+        await clear(s);
+    }
+}, { nocheats: true });
+
+test("frames: dup over loss — a snapshot that can't be dropped keeps its record; a write refused with no player near is no failure", async () => {
+    const s = spot(19, 30), s2 = spot(22, 30);
+    const restores = [];
+    try {
+        build(s); build(s2);
+        const a = spawnSim("fr_dup", s.pos.x - Z.x0, s.pos.z - Z.z0 - 2, 0);
+        await sleep(10);
+        const snap = await hang(a, s, "bw");
+        a.teleport({ x: s2.pos.x + 0.5, y: Y, z: s2.pos.z - 1.5 });
+        await sleep(2);
+        await hang(a, s2, "night");
+        a.teleport({ x: Z.x0 + 30.5, y: Y, z: Z.z0 + 2.5 }); // far away: nobody picks a drop up
+        await sleep(3);
+        // 1. nothing can be spawned (as in a chunk that does not tick): the removal keeps the record
+        const kept0 = frameInternals.engine?.stats.kept ?? 0;
+        restores.push(swapEnv("drop", () => false));
+        cmd(`setblock ${s.pos.x} ${s.pos.y} ${s.pos.z} air destroy`);
+        await sleep(5);
+        check("a removal whose snapshot can't be dropped: the frame is gone, the record stays (the snapshot is not lost)",
+            typeAt(s.pos) === AIR && !!M.ctx.kv.get(s.key) && M.ctx.frames.index.has(s.key) && (frameInternals.engine?.stats.kept ?? 0) > kept0,
+            { type: typeAt(s.pos), kept: (frameInternals.engine?.stats.kept ?? 0) - kept0 });
+        check("…and no snapshot lies there", !itemsNear(s.centre, 3).some((d) => d.snap === snap.snap), itemsNear(s.centre, 3).map((d) => d.typeId));
+        (restores.pop())();
+        // the poll's wrong readings remove it now: the snapshot drops at the frame, the record ends
+        await waitFor(() => M.ctx.kv.get(s.key) === undefined, POLL_WAIT, 2);
+        await sleep(3);
+        check("once a drop works again, the poll drops it at the frame and the record ends", M.ctx.kv.get(s.key) === undefined &&
+            itemsNear(s.centre, 3).some((d) => d.snap === snap.snap), itemsNear(s.centre, 3).map((d) => d.typeId));
+        // 2. the poll's pop refused (setBlockType throws in a loaded chunk that is not ticking): unknown, no ctx.error
+        const deferred0 = frameInternals.engine?.stats.deferred ?? 0;
+        let refused = 0;
+        restores.push(swapEnv("setAir", () => { refused++; throw new Error("Trying to access a location which is not in a chunk currently loaded and ticking"); }));
+        cmd(`setblock ${s2.wall.x} ${s2.wall.y} ${s2.wall.z} air`);
+        await waitFor(() => refused >= 1, POLL_WAIT, 2);
+        await sleep(2);
+        check("the poll's pop refused by the engine: the frame and its record stay, counted as deferred (the harness: no ctx.error)",
+            refused >= 1 && typeAt(s2.pos) === FRAME_BLOCK && !!M.ctx.kv.get(s2.key) && (frameInternals.engine?.stats.deferred ?? 0) - deferred0 >= 1,
+            { refused, type: typeAt(s2.pos), deferred: (frameInternals.engine?.stats.deferred ?? 0) - deferred0 });
+        (restores.pop())();
+        await waitFor(() => typeAt(s2.pos) === AIR, POLL_WAIT, 2);
+        await sleep(3);
+        check("…and the next round pops it (frame item, snapshot, record deleted)", typeAt(s2.pos) === AIR && M.ctx.kv.get(s2.key) === undefined &&
+            itemsNear(s2.centre, 3).some((d) => d.typeId === FRAME_BLOCK), itemsNear(s2.centre, 3).map((d) => d.typeId));
+    } finally {
+        while (restores.length) (restores.pop())();
+        await clear(s, s2);
     }
 }, { nocheats: true });
 
