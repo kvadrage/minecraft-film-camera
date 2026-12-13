@@ -232,8 +232,10 @@ test("raise: the write-ahead marker first, locks, HUD (never TouchControls), fir
         assert.equal(p.title, VF_CODE.plain);
         assert.ok(c.sounds.some((x) => x.id === "item.spyglass.use"));
         const st = c.status.at(-1);
-        assert.ok(hasKey(st.content, "filmcam.msg.vf.status_nofilm") && hasKey(st.content, "filmcam.msg.hint.touch"), JSON.stringify(st.content));
+        assert.ok(hasKey(st.content, "filmcam.msg.hint.touch") && !hasKey(st.content, "filmcam.msg.vf.status_nofilm"), `the control hint alone first: ${JSON.stringify(st.content)}`);
         assert.ok(hasKey(st.content, JUMP_KEY) && !hasKey(st.content, SNEAK_KEY), `the touch hint teaches Jump to lower (Sneak would leave the player crouched): ${JSON.stringify(st.content)}`);
+        advance(c, HINT_TICKS);
+        assert.ok(hasKey(c.status.at(-1).content, "filmcam.msg.vf.status_nofilm"), "then the status 'Plain view ∙ 1× ∙ No film'");
         assert.deepEqual(c.chats.map((x) => x.key), ["filmcam.msg.hint.first"]);
         assert.equal(c.prefs.get("p1.seen"), true);
         const cam = parseCam(p.hand.dp.get("filmcam:cam"));
@@ -691,19 +693,50 @@ test("the exception net: a throw in one raised player's tick lowers that camera 
     }
 });
 
-test("the status hint: shown after the raise, gone after HINT_TICKS; an input-mode change brings back the hint of the new device", () => {
+/** One actionbar line: a single translate, never two lines joined (core text.js lines() puts "§r\n" between them). */
+const oneLine = (m) => !JSON.stringify(m).includes("\\n");
+const isHint = (m) => hasKey(m, "filmcam.msg.hint.touch") || hasKey(m, "filmcam.msg.hint.controller") || hasKey(m, "filmcam.msg.hint.keyboard");
+const isStatus = (m) => /"translate":"filmcam\.(msg\.vf\.status|msg\.vf\.status_nofilm|vf\.status_ready)"/.test(JSON.stringify(m));
+
+test("the actionbar shows ONE line while raised (retail touch: a second line sat under the Aim / Shoot button): the hint after a raise or an input-mode change, the status at once on the first zoom / mode / film change and when the hint expires", () => {
     const { p, c, vf, rec } = setup();
     try {
         vf.raise(p, {});
-        assert.ok(hasKey(c.status.at(-1).content, "filmcam.msg.hint.touch"));
-        advance(c, HINT_TICKS);
-        assert.ok(!hasKey(c.status.at(-1).content, "filmcam.msg.hint"), "hint expired");
+        const first = c.status.at(-1).content;
+        assert.ok(isHint(first) && !isStatus(first) && oneLine(first), `the raise: the hint alone (${JSON.stringify(first)})`);
+        advance(c, HINT_TICKS - 1);
+        assert.ok(isHint(c.status.at(-1).content), "still the hint one tick before it expires");
+        advance(c, 1);
+        const expired = c.status.at(-1).content;
+        assert.ok(isStatus(expired) && !isHint(expired) && oneLine(expired), `expired: the status alone (${JSON.stringify(expired)})`);
         c.mode.set("p1", "Gamepad");
         emit(c, "after.playerInputModeChange", { player: p, newInputModeUsed: "Gamepad" });
-        assert.ok(hasKey(c.status.at(-1).content, "filmcam.msg.hint.controller"));
+        const pad = c.status.at(-1).content;
+        assert.ok(hasKey(pad, "filmcam.msg.hint.controller") && hasKey(pad, SNEAK_KEY) && !isStatus(pad) && oneLine(pad), "an input-mode change: the new device's hint alone (the controller hint still names Sneak)");
+        // the first zoom step during the hint: the status at once, and the hint never comes back by itself
+        advance(c, 20);
+        c.input.set("p1", { x: 0, y: 0.8 });
+        advance(c, 2);
+        c.input.set("p1", { x: 0, y: 0 });
+        const zoomed = c.status.at(-1).content;
+        assert.equal(session(c, p).vf.zoom, 1.5);
+        assert.ok(isStatus(zoomed) && !isHint(zoomed) && oneLine(zoomed), `a zoom step replaces the hint at once (${JSON.stringify(zoomed)})`);
+        const n = c.status.length;
+        advance(c, HINT_TICKS);
+        assert.ok(c.status.slice(n).every((x) => !isHint(x.content)), "no hint after the zoom, not even at the old expiry");
+        // a mode step and a film change during a hint: the status at once
         c.mode.set("p1", "KeyboardAndMouse");
         emit(c, "after.playerInputModeChange", { player: p });
-        assert.ok(hasKey(c.status.at(-1).content, "filmcam.msg.hint.keyboard"));
+        assert.ok(hasKey(c.status.at(-1).content, "filmcam.msg.hint.keyboard") && oneLine(c.status.at(-1).content));
+        c.input.set("p1", { x: -0.8, y: 0 });
+        advance(c, 1);
+        c.input.set("p1", { x: 0, y: 0 });
+        assert.ok(isStatus(c.status.at(-1).content) && hasKey(c.status.at(-1).content, "filmcam.mode.night"), "a mode step: the status");
+        emit(c, "after.playerInputModeChange", { player: p });
+        assert.ok(isHint(c.status.at(-1).content));
+        vf.refreshStatus(p); // B after a film load, commit, rewind or eject
+        assert.ok(isStatus(c.status.at(-1).content) && !isHint(c.status.at(-1).content), "a film change: the status");
+        assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
     }

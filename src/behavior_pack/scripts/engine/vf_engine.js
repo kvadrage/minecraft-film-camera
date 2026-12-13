@@ -8,8 +8,8 @@
 //    over the location ring every online player gets every 2 ticks, the flags and the three locks read now), then the
 //    reducer's raise: the write-ahead marker FIRST (core/marker.js), the camera id (first raise), locks, clearVelocity,
 //    HUD hide (never TouchControls), first person, FOV of the zoom, the overlay title code, night vision (nv_policy),
-//    thermal on, sounds, the status line with the control hint, the first-raise chat line. Refusals: one actionbar line
-//    with random.click 0.6 (a Spectator gets nothing).
+//    thermal on, sounds, the control hint (then the status line: one actionbar line at a time), the first-raise chat
+//    line. Refusals: one actionbar line with random.click 0.6 (a Spectator gets nothing).
 //  * while raised (ctx.every 1): the joystick through ctx.input.movement (core/inputmap.js edges → zoom / mode), the
 //    riding check every tick, the held-camera check every 5 ticks, the drift check every tick (a dimension change
 //    first: its own exit, no 'you moved'), the NV reading every tick in a night mode
@@ -42,7 +42,7 @@ import { NV_EFFECT } from "../core/nv_policy.js";
 import { VF_TITLE_OPTIONS, TITLE_CLEAR, TITLE_CLEAR_OPTIONS } from "../core/ui_codes.js";
 import { modeName, zoomText } from "../core/caption.js";
 import { parseCam } from "../core/item_data.js";
-import { tr, lines } from "../text.js";
+import { tr } from "../text.js";
 import { createThermal } from "./vf_thermal.js";
 
 /** R5 fallback (spec §3), ON for the beta (the PS5 stick and the keyboard under the Movement lock are unverified): the
@@ -51,7 +51,7 @@ export const MENU_ZOOM = true;
 /** R1 fallback (owner, 2026-12-12: only if the touch Aim button hides while raised): Sneak takes the picture at the pose
  * of that tick and then lowers; Jump lowers. A build constant, default off. */
 export const SNEAK_SHOOTS = false;
-/** The control hint under the status line shows this long after a raise or an input-mode change. */
+/** The control hint shows this long (instead of the status line) after a raise or an input-mode change. */
 export const HINT_TICKS = 200;
 export const WATCHDOG_TICKS = 20;
 export const SOUND_REFUSE = "random.click";
@@ -227,22 +227,25 @@ export function createViewfinder(ctx, platform) {
         if (m === "Gamepad" || m === "MotionController") return tr("filmcam.msg.hint.controller", tr(SNEAK_KEY));
         return tr("filmcam.msg.hint.touch", tr(JUMP_KEY));
     }
-    /** 'Night view ∙ 1.5× ∙ Film: 3/12' (+ the hint line). @param {any} p @param {any} s @param {boolean} withHint */
-    function statusContent(p, s, withHint) {
+    /** The status line 'Night view ∙ 1.5× ∙ Film: 3/12'. @param {any} p @param {any} s */
+    function statusContent(p, s) {
         const vf = s.vf;
         const cam = ctx.items.readCam(ctx.items.mainhand(p));
         const f = cam?.film;
-        const st = f
+        return f
             ? tr("filmcam.msg.vf.status", modeName(vf.mode), zoomText(vf.zoom), String(f.n), String(f.cap))
             : tr("filmcam.msg.vf.status_nofilm", modeName(vf.mode), zoomText(vf.zoom));
-        return withHint ? lines(st, hintFor(p)) : st;
     }
-    /** Re-render the status line (A owns it while raised). @param {any} p @param {any} s @param {boolean} hint start the hint */
+    /**
+     * Render A's actionbar line while raised — ONE line at a time (retail touch: a second line sat half under the
+     * Aim / Shoot button): hint true (a raise, an input-mode change) shows the control hint alone for HINT_TICKS; any
+     * other render (a zoom, mode or film change, the hint's expiry) ends the hint at once and shows the status alone.
+     * @param {any} p @param {any} s @param {boolean} hint
+     */
     function renderStatus(p, s, hint) {
         if (!vfRaised(s.vf)) return;
-        const now = ctx.now();
-        if (hint) s.a.hintUntil = now + HINT_TICKS;
-        ctx.actionbar.status(p, statusContent(p, s, (s.a.hintUntil ?? 0) > now));
+        s.a.hintUntil = hint ? ctx.now() + HINT_TICKS : 0;
+        ctx.actionbar.status(p, hint ? hintFor(p) : statusContent(p, s));
     }
 
     // ── the effect executor ─────────────────────────────────────────────────────

@@ -113,9 +113,15 @@ test("viewfinder: raise — a real press right after selecting the camera raises
         check(`first person set, the FOV of 1× (${fovForZoom(1)}°, the default slider) set — the calls returned`, traced(sim, "firstPerson").some((t) => t.ok) &&
             traced(sim, "setFov").some((t) => t.ok && t.arg === fovForZoom(1)), __vf.trace.filter((t) => t.player === sim.name).map((t) => `${t.op}:${t.ok}`));
         check("the raise sound item.spyglass.use (this player only)", captured(t0, sim.name, "sound").some((c) => c.value === "item.spyglass.use"));
-        const st = actionbarWith(t0, sim.name, "filmcam.msg.vf.status_nofilm");
-        check("the status line 'Plain view ∙ 1× ∙ No film' with the control hint of the input (simulated players read KeyboardAndMouse)",
-            st.length > 0 && hasKey(st.at(-1).value, "filmcam.mode.plain") && hasKey(st.at(-1).value, "filmcam.msg.hint.keyboard"), st.map((c) => c.value));
+        const hint = actionbarWith(t0, sim.name, "filmcam.msg.hint.keyboard");
+        check("the raise shows the control hint of the input ALONE, one line (simulated players read KeyboardAndMouse; retail touch: a second line sat under the Aim / Shoot button)",
+            hint.length > 0 && actionbarWith(t0, sim.name, "filmcam.msg.vf.status_nofilm").length === 0 && !JSON.stringify(hint.at(-1).value).includes("\\n"),
+            captured(t0, sim.name, "actionbar").map((c) => c.value));
+        const tFilm = CAPTURE.calls.length;
+        M.ENGINE.viewfinder.refreshStatus(sim); // as B does after a film change
+        const st = actionbarWith(tFilm, sim.name, "filmcam.msg.vf.status_nofilm");
+        check("a film change replaces the hint at once with the status line 'Plain view ∙ 1× ∙ No film', alone",
+            st.length > 0 && hasKey(st.at(-1).value, "filmcam.mode.plain") && !hasKey(st.at(-1).value, "filmcam.msg.hint.keyboard"), captured(tFilm, sim.name, "actionbar").map((c) => c.value));
         if (chatOk) check("the first raise ever: one chat line with the camera menu and the handbook", chatWith(c0, sim.name, "filmcam.msg.hint.first").length === 1, chats.slice(c0).map((c) => c.message));
         else info("chat capture", "not provable on this server: the first-raise line is unit-tested only");
         const cam = handCam(sim);
@@ -436,9 +442,13 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
             await sleep(3);
         };
         const fovSet = (z) => traced(sim, "setFov").some((t) => t.ok && Math.abs(t.arg - fovForZoom(z)) < 1e-6);
+        const tz = CAPTURE.calls.length;
         await push({ x: 0, y: 0.8 });
         await sleep(4); // held: no repeat
         check("stick forward: 1.5× (FOV 42.10°), one step per push", vfOf(sim)?.zoom === 1.5 && fovSet(1.5), { zoom: vfOf(sim)?.zoom });
+        const firstZoom = actionbarWith(tz, sim.name, "filmcam.msg.vf.status");
+        check("the first zoom step replaced the control hint at once with the status line alone ('Plain view ∙ 1.5× ∙ Film: 2/12')",
+            firstZoom.length > 0 && firstZoom.every((c) => !hasKey(c.value, "filmcam.msg.hint.keyboard")), captured(tz, sim.name, "actionbar").map((c) => c.value));
         await push({ x: 0, y: 0.8 });
         check("again: 2× (FOV 32.20°, above the 30° floor)", vfOf(sim)?.zoom === 2 && fovSet(2), vfOf(sim)?.zoom);
         await push({ x: 0, y: 0.8 });
