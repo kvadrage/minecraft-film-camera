@@ -1,0 +1,401 @@
+// src/behavior_pack/scripts/core/guide_content.js — run: node --test tests/unit/guide_content.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+    MAX_LINES, VANILLA_KEYS, HANDBOOK_NAME_KEY, KEY_ARGS, ICON, INPUT_KINDS, CONTROLS, CAMERA_PAGE_ACTIONS, CHAPTERS, ACTION_KEYS,
+    KIND_KEYS, inputKindOf, nextInputKind, zoomText, slotRaw, costLine, controlCell, controlLine, chapterLines, pageCount,
+    mainPage, chapterPage, settingsPage, resetConfirm, pageBody, langKeys, modeLabel, processLabel, tierLabel,
+} from "../../src/behavior_pack/scripts/core/guide_content.js";
+import { OPTIONS, VALUE_KEYS, defaults } from "../../src/behavior_pack/scripts/core/settings.js";
+import { isPixelGlyph, NBSP } from "../../src/behavior_pack/scripts/text.js";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const CORE = join(ROOT, "src/behavior_pack/scripts/core");
+
+/** Shaped like the game's own tables (spec §4, §7, §8, §9); the engine passes the real ones. */
+const RULES = Object.freeze({
+    zoomSteps: [1, 1.5, 2],
+    modes: ["plain", "night", "thermal"],
+    filmFrames: 12,
+    storeFrames: 192,
+    framesPerPortion: 4,
+    costs: [
+        { process: "bw", slots: [{ ids: ["minecraft:ink_sac", "minecraft:black_dye"], count: 1 }] },
+        { process: "color", slots: [{ ids: ["minecraft:red_dye"], count: 1 }, { ids: ["minecraft:yellow_dye"], count: 1 }, { ids: ["minecraft:blue_dye", "minecraft:lapis_lazuli"], count: 1 }] },
+        { process: "night", slots: [{ ids: ["filmcam:night_developer"], count: 1 }] },
+        { process: "ir", slots: [{ ids: ["filmcam:ir_developer"], count: 1 }] },
+    ],
+    asShot: { plain: "color", night: "night", thermal: "ir" },
+    tiers: ["fine", "simple", "text"],
+});
+const nameOf = (id) => ({ text: `[${id}]` });
+const TELE = { telephoto: true }, NO_TELE = { telephoto: false };
+const ctx = (extra = {}) => ({ rules: RULES, nameOf, ...extra });
+const STORY = ["camera", "film", "darkroom", "snapshots"];
+
+/** Every page a reader can reach, across input kinds, rights and the telephoto build. */
+function allPages(rules = RULES) {
+    const out = [mainPage()];
+    for (const kind of INPUT_KINDS) for (const ch of STORY) {
+        const c = { rules, nameOf, kind };
+        for (let i = 0; i < pageCount(ch, c); i++) out.push(chapterPage(ch, i, c));
+    }
+    const changed = { captionCoords: true, telephoto: false, captureLoad: "light" };
+    for (const values of [defaults(), changed]) for (const isAdmin of [false, true]) for (const features of [TELE, NO_TELE]) {
+        out.push(settingsPage({ rules, values, isAdmin, features }));
+    }
+    return out;
+}
+
+/** All { translate, with } nodes and all text nodes inside a RawMessage tree. */
+function walk(raw, keys = [], texts = []) {
+    if (raw === undefined || raw === null) return { keys, texts };
+    if (typeof raw === "string") { texts.push(raw); return { keys, texts }; }
+    if (raw.translate !== undefined) {
+        keys.push(raw);
+        for (const a of raw.with?.rawtext ?? []) walk(a, keys, texts);
+    }
+    if (raw.text !== undefined) texts.push(raw.text);
+    for (const p of raw.rawtext ?? []) walk(p, keys, texts);
+    return { keys, texts };
+}
+
+/** key → expected %s count: the handbook's own, the settings registry's, the vanilla words (0). */
+function expectedArgs() {
+    const m = new Map(Object.entries(KEY_ARGS));
+    for (const o of OPTIONS) m.set(o.label, 1);
+    for (const k of Object.values(VALUE_KEYS)) m.set(k, 0);
+    for (const k of Object.values(VANILLA_KEYS)) m.set(k, 0);
+    return m;
+}
+
+/** A plain-text rendering with keys in brackets (to compare generated content). */
+function flat(raw) {
+    if (raw === undefined || raw === null) return "";
+    if (typeof raw === "string") return raw;
+    if (raw.translate !== undefined) return `<${raw.translate}${(raw.with?.rawtext ?? []).map((a) => `|${flat(a)}`).join("")}>`;
+    if (raw.text !== undefined) return raw.text;
+    return (raw.rawtext ?? []).map(flat).join("");
+}
+
+test("main page: the handbook's name, one intro line, the five chapters for everyone in the spec's order", () => {
+    const p = mainPage();
+    assert.equal(HANDBOOK_NAME_KEY, "CameraHandbook");
+    assert.deepEqual(p.title, { translate: "CameraHandbook" });
+    assert.deepEqual(p.lines, [{ translate: "filmcam.book.intro" }]);
+    assert.deepEqual(p.buttons.map((b) => b.id), ["camera", "film", "darkroom", "snapshots", "settings"]);
+    assert.deepEqual(p.buttons.map((b) => b.label.translate), [
+        "filmcam.book.camera", "filmcam.book.film", "filmcam.book.darkroom", "filmcam.book.snapshots", "filmcam.book.settings",
+    ]);
+    for (const b of p.buttons) assert.deepEqual(b.go, { to: "chapter", chapter: b.id, page: 0 });
+    assert.deepEqual(CHAPTERS.map((c) => c.id), p.buttons.map((b) => b.id));
+});
+
+test("every page has 1–6 lines, in every input kind, for operators and members, with and without telephoto", () => {
+    for (const p of allPages()) {
+        assert.ok(p.lines.length >= 1, `${p.id}: empty page`);
+        assert.ok(p.lines.length <= MAX_LINES, `${p.id}: ${p.lines.length} lines`);
+        assert.ok(p.buttons.length >= 1, `${p.id}: no way back`);
+    }
+    assert.equal(MAX_LINES, 6);
+});
+
+test("a bigger cost table (or a longer ladder) still pages at 6 lines, nothing lost", () => {
+    const procs = ["bw", "color", "night", "ir", "x1", "x2", "x3", "x4"];
+    const rules = { ...RULES, zoomSteps: [1, 1.5, 2, 4, 8], costs: procs.map((p) => ({ process: p, slots: [{ ids: [`filmcam:${p}`], count: 2 }] })) };
+    const c = { rules, nameOf };
+    const pages = chapterLines("darkroom", c);
+    for (const p of pages) assert.ok(p.length <= MAX_LINES);
+    const text = pages.flat().map(flat).join("\n");
+    for (const p of procs) assert.ok(text.includes(`[filmcam:${p}]${NBSP}×2`), p);
+    for (const p of allPages(rules)) assert.ok(p.lines.length <= MAX_LINES, p.id);
+});
+
+test("every key on every page is ours (langKeys) or vanilla, with exactly its number of %s", () => {
+    const args = expectedArgs();
+    const ours = langKeys(RULES);
+    const vanilla = new Set(Object.values(VANILLA_KEYS));
+    const used = new Set();
+    for (const p of allPages()) {
+        const nodes = [p.title, ...p.lines, ...p.buttons.map((b) => b.label)].flatMap((r) => walk(r).keys);
+        for (const n of nodes) {
+            assert.ok(ours.has(n.translate) || vanilla.has(n.translate), `${p.id}: unknown key ${n.translate}`);
+            assert.equal(n.with?.rawtext?.length ?? 0, args.get(n.translate), `${p.id}: ${n.translate} %s count`);
+            used.add(n.translate);
+        }
+    }
+    const rc = resetConfirm();
+    for (const r of Object.values(rc)) for (const n of walk(r).keys) {
+        assert.ok(ours.has(n.translate) || vanilla.has(n.translate), n.translate);
+        assert.equal(n.with?.rawtext?.length ?? 0, args.get(n.translate), n.translate);
+        used.add(n.translate);
+    }
+    // every key the module lists is reachable from some page (no dead lang lines)
+    const unused = [...ours].filter((k) => !used.has(k));
+    assert.deepEqual(unused, [], "keys no page ever shows");
+});
+
+test("langKeys lists exactly the lang keys written in guide_content.js and settings.js (both ways)", () => {
+    const literal = new Set();
+    for (const f of ["guide_content.js", "settings.js"]) {
+        const src = readFileSync(join(CORE, f), "utf8");
+        for (const m of src.matchAll(/["'`](filmcam\.[a-z0-9_.]+)["'`]/g)) literal.add(m[1]);
+    }
+    const listed = new Set([...langKeys()].filter((k) => k.startsWith("filmcam.")));
+    assert.deepEqual([...listed].filter((k) => !literal.has(k)).sort(), [], "listed but never written");
+    assert.deepEqual([...literal].filter((k) => !listed.has(k)).sort(), [], "written but not listed");
+    assert.ok(langKeys().has("CameraHandbook"));
+    for (const k of langKeys()) assert.ok(!/\s|=/.test(k) && (k === "CameraHandbook" || /^filmcam\.[a-z0-9_.]+$/.test(k)), k);
+    for (const k of Object.values(VANILLA_KEYS)) assert.ok(!langKeys().has(k), `${k} is vanilla, not in our lang files`);
+});
+
+test("langKeys(rules) adds label keys for ids the spec doesn't name", () => {
+    const rules = { ...RULES, modes: [...RULES.modes, "xray"], tiers: [...RULES.tiers, "huge"], costs: [...RULES.costs, { process: "sepia", slots: [] }] };
+    const k = langKeys(rules);
+    assert.ok(k.has("filmcam.mode.xray") && k.has("filmcam.tier.huge") && k.has("filmcam.process.sepia"));
+    assert.ok(!langKeys(RULES).has("filmcam.mode.xray"));
+    assert.deepEqual(modeLabel("night"), { translate: "filmcam.mode.night" });
+    assert.deepEqual(processLabel("toString"), { translate: "filmcam.process.toString" }, "never an inherited property");
+    assert.deepEqual(tierLabel("fine"), { translate: "filmcam.tier.fine" });
+});
+
+test("texts in the pages use only pixel-font glyphs; button labels carry no colour codes", () => {
+    for (const p of allPages()) {
+        for (const r of [p.title, ...p.lines, ...p.buttons.map((b) => b.label)]) {
+            for (const t of walk(r).texts) assert.deepEqual([...t].filter((ch) => !isPixelGlyph(ch)), [], `${p.id}: ${JSON.stringify(t)}`);
+        }
+        for (const b of p.buttons) for (const t of walk(b.label).texts) assert.ok(!t.includes("§"), `${p.id} ${b.id}`);
+        for (const l of p.lines) for (const t of walk(l).texts) assert.ok(!t.includes("§"), `${p.id}: no codes inside lines`);
+    }
+});
+
+test("inputKindOf: lastInputModeUsed → the reader's controls; unknown → touch", () => {
+    assert.equal(inputKindOf("Touch"), "touch");
+    assert.equal(inputKindOf("KeyboardAndMouse"), "keyboard");
+    assert.equal(inputKindOf("Gamepad"), "controller");
+    assert.equal(inputKindOf("MotionController"), "controller");
+    assert.equal(inputKindOf(undefined), "touch");
+    assert.equal(inputKindOf("Mouse"), "touch");
+    assert.deepEqual([...INPUT_KINDS], ["touch", "keyboard", "controller"]);
+    assert.equal(nextInputKind("touch"), "keyboard");
+    assert.equal(nextInputKind("keyboard"), "controller");
+    assert.equal(nextInputKind("controller"), "touch");
+});
+
+test("the camera chapter starts with the reader's controls: a header and the five camera actions in order", () => {
+    for (const kind of INPUT_KINDS) {
+        const p = chapterPage("camera", 0, ctx({ kind }));
+        assert.equal(p.lines.length, 1 + CAMERA_PAGE_ACTIONS.length);
+        assert.equal(flat(p.lines[0]), `<filmcam.guide.ctl.header|<${KIND_KEYS[kind]}>>`);
+        CAMERA_PAGE_ACTIONS.forEach((a, i) => assert.equal(flat(p.lines[i + 1]), `∙ ${flat(controlLine(a, kind))}`, `${kind} ${a}`));
+    }
+    assert.deepEqual([...CAMERA_PAGE_ACTIONS], ["shoot", "zoom", "mode", "lower", "menu"]);
+});
+
+test("controls per input kind follow spec §3: vanilla Sneak/Jump on touch and controller, keys only for the keyboard", () => {
+    const S = `<${VANILLA_KEYS.sneak}>`, J = `<${VANILLA_KEYS.jump}>`;
+    assert.equal(flat(controlCell("lower", "touch")), `<filmcam.guide.ctl.either|${S}|${J}>`);
+    assert.equal(flat(controlCell("lower", "controller")), `<filmcam.guide.ctl.either|${S}|${J}>`);
+    assert.equal(flat(controlCell("lower", "keyboard")), "<filmcam.guide.ctl.keyboard.lower>");
+    assert.equal(flat(controlCell("menu", "touch")), `<filmcam.guide.ctl.touch.menu|${S}>`);
+    assert.equal(flat(controlCell("menu", "controller")), `<filmcam.guide.ctl.controller.menu|${S}>`);
+    assert.equal(flat(controlCell("menu", "keyboard")), "<filmcam.guide.ctl.keyboard.menu>");
+    assert.equal(flat(controlLine("zoom", "keyboard")), "<filmcam.guide.act.zoom|<filmcam.guide.ctl.keyboard.zoom>>");
+    assert.equal(controlLine("look", "touch"), undefined, "Look has no line of its own");
+    assert.deepEqual(Object.keys(ACTION_KEYS), [...CAMERA_PAGE_ACTIONS]);
+    assert.equal(controlCell(/** @type {any} */ ("dance"), "touch"), undefined);
+    assert.equal(controlLine(/** @type {any} */ ("dance"), "touch"), undefined);
+    // the keyboard never names Sneak/Jump words, touch and controller never name keyboard keys
+    for (const c of CONTROLS) {
+        assert.ok(!(c.keyboard.args ?? []).length, `${c.action}: keyboard keys are its own words`);
+        assert.ok(!c.touch.key.includes("keyboard") && !c.controller.key.includes("keyboard"), c.action);
+    }
+});
+
+test("[Other controls] cycles touch → keyboard → controller on the controls page; Next and Back keep the kind", () => {
+    let kind = "touch";
+    for (const expected of ["keyboard", "controller", "touch"]) {
+        const p = chapterPage("camera", 0, ctx({ kind }));
+        const b = p.buttons.find((x) => x.id === "other_controls");
+        assert.deepEqual(b?.go, { to: "chapter", chapter: "camera", page: 0, kind: expected });
+        kind = expected;
+    }
+    const p0 = chapterPage("camera", 0, ctx({ kind: "controller" }));
+    assert.deepEqual(p0.buttons.map((b) => b.id), ["next", "other_controls", "back"], "most used first");
+    assert.deepEqual(p0.buttons[0].go, { to: "chapter", chapter: "camera", page: 1, kind: "controller" });
+    assert.deepEqual(p0.buttons[2].go, { to: "main" });
+    const p1 = chapterPage("camera", 1, ctx({ kind: "controller" }));
+    assert.ok(!p1.buttons.some((b) => b.id === "other_controls"), "only on the controls page");
+    assert.deepEqual(p1.buttons.find((b) => b.id === "back")?.go, { to: "chapter", chapter: "camera", page: 0, kind: "controller" });
+    assert.equal(chapterPage("camera", 0, ctx({ kind: /** @type {any} */ ("vr") })).lines[0].with.rawtext[0].translate, KIND_KEYS.touch);
+});
+
+test("zoom line comes from the ladder the game offers (telephoto steps only when passed in)", () => {
+    const zoomLine = (rules) => chapterLines("camera", { rules, nameOf }).flat().map(flat).find((l) => l.includes("filmcam.guide.camera.zoom"));
+    assert.equal(zoomLine(RULES), "∙ <filmcam.guide.camera.zoom|1× ∙ 1.5× ∙ 2×>");
+    assert.equal(zoomLine({ ...RULES, zoomSteps: [1, 1.5, 2, 4, 8] }), "∙ <filmcam.guide.camera.zoom|1× ∙ 1.5× ∙ 2× ∙ 4× ∙ 8×>");
+    assert.equal(zoomLine({ ...RULES, zoomSteps: [] }), undefined, "no ladder, no line (never a made-up one)");
+    assert.equal(zoomText(1.5), "1.5×");
+    assert.equal(zoomText(2), "2×");
+    assert.equal(zoomText(1.4999999), "1.5×");
+    const modes = chapterLines("camera", ctx()).flat().map(flat).find((l) => l.includes("filmcam.guide.camera.modes"));
+    assert.equal(modes, "∙ <filmcam.guide.camera.modes|<filmcam.mode.plain> ∙ <filmcam.mode.night> ∙ <filmcam.mode.thermal>>");
+});
+
+test("darkroom costs are generated from the cost table: 'Name ×N', alternatives with the darkroom's 'or'", () => {
+    assert.equal(flat(slotRaw({ ids: ["minecraft:red_dye"], count: 1 }, nameOf)), `[minecraft:red_dye]${NBSP}×1`);
+    assert.equal(flat(slotRaw({ ids: ["minecraft:blue_dye", "minecraft:lapis_lazuli"], count: 1 }, nameOf)),
+        `<filmcam.msg.dark.or|[minecraft:blue_dye]|[minecraft:lapis_lazuli]>${NBSP}×1`);
+    assert.equal(flat(slotRaw({ ids: ["a", "b", "c"], count: 3 }, nameOf)), `<filmcam.msg.dark.or|[a]|<filmcam.msg.dark.or|[b]|[c]>>${NBSP}×3`);
+    assert.equal(flat(costLine(RULES.costs[1], nameOf)),
+        `<filmcam.guide.dark.cost|<filmcam.process.color>|[minecraft:red_dye]${NBSP}×1 + [minecraft:yellow_dye]${NBSP}×1 + <filmcam.msg.dark.or|[minecraft:blue_dye]|[minecraft:lapis_lazuli]>${NBSP}×1>`);
+    const pages = chapterLines("darkroom", ctx()).map((p) => p.map(flat));
+    const costPage = pages.find((p) => p.some((l) => l.includes("filmcam.guide.dark.portion")));
+    assert.ok(costPage);
+    assert.equal(costPage[0], "<filmcam.guide.dark.portion|4>");
+    assert.deepEqual(costPage.slice(1, 5).map((l) => l.match(/filmcam\.process\.(\w+)/)?.[1]), ["bw", "color", "night", "ir"]);
+    assert.equal(costPage[5], "∙ <filmcam.guide.dark.creative>");
+    // the guide follows the table: another cost or portion size shows at once
+    const changed = { ...RULES, framesPerPortion: 3, costs: [{ process: "bw", slots: [{ ids: ["minecraft:black_dye"], count: 2 }] }] };
+    const text = chapterLines("darkroom", { rules: changed, nameOf }).flat().map(flat);
+    assert.ok(text.includes("<filmcam.guide.dark.portion|3>"));
+    const costs = text.filter((l) => l.includes("filmcam.guide.dark.cost"));
+    assert.deepEqual(costs, [`∙ <filmcam.guide.dark.cost|<filmcam.process.bw>|[minecraft:black_dye]${NBSP}×2>`]);
+});
+
+test("'As shot' lines come from the darkroom's mode → process table", () => {
+    const first = chapterLines("darkroom", ctx())[0].map(flat);
+    assert.deepEqual(first.slice(2, 5), [
+        "∙ <filmcam.mode.plain> » <filmcam.process.color>",
+        "∙ <filmcam.mode.night> » <filmcam.process.night>",
+        "∙ <filmcam.mode.thermal> » <filmcam.process.ir>",
+    ]);
+    const other = chapterLines("darkroom", { rules: { ...RULES, asShot: { plain: "bw" } }, nameOf })[0].map(flat);
+    assert.ok(other.includes("∙ <filmcam.mode.plain> » <filmcam.process.bw>"));
+    assert.ok(!other.some((l) => l.includes("filmcam.mode.night")));
+});
+
+test("film chapter: frames per roll and the store's rolls (192 / 12 = 16) come from the rules; Look follows the input kind", () => {
+    const text = chapterLines("film", ctx({ kind: "keyboard" })).flat().map(flat);
+    assert.ok(text.includes("∙ <filmcam.guide.film.frames|12>"));
+    assert.ok(text.includes("∙ <filmcam.guide.film.store|16>"));
+    assert.ok(text.includes("∙ <filmcam.guide.film.negatives|<filmcam.guide.ctl.keyboard.look>>"));
+    const touch = chapterLines("film", ctx({ kind: "touch" })).flat().map(flat);
+    assert.ok(touch.includes("∙ <filmcam.guide.film.negatives|<filmcam.guide.ctl.touch.look>>"));
+    const other = chapterLines("film", { rules: { ...RULES, storeFrames: 96 }, nameOf }).flat().map(flat);
+    assert.ok(other.includes("∙ <filmcam.guide.film.store|8>"));
+});
+
+test("snapshots chapter: the picture tiers come from the rules; the vanilla item frame rules are there", () => {
+    const text = chapterLines("snapshots", ctx()).flat().map(flat);
+    assert.ok(text.includes("∙ <filmcam.guide.snap.tiers|<filmcam.tier.fine> ∙ <filmcam.tier.simple> ∙ <filmcam.tier.text>>"));
+    assert.ok(text.includes("∙ <filmcam.guide.snap.vframe_icon>"));
+    assert.ok(text.includes("∙ <filmcam.guide.snap.vframe_refused>"));
+    assert.ok(text.includes("∙ <filmcam.guide.snap.adventure>"));
+});
+
+test("missing rule data never throws and never invents a value: the line is left out", () => {
+    const bare = { rules: /** @type {any} */ ({}), nameOf };
+    for (const ch of STORY) {
+        const pages = chapterLines(/** @type {any} */ (ch), bare);
+        for (const p of pages) assert.ok(p.length >= 1 && p.length <= MAX_LINES);
+        const text = pages.flat().map(flat).join("\n");
+        for (const k of ["filmcam.guide.camera.zoom", "filmcam.guide.film.frames", "filmcam.guide.film.store", "filmcam.guide.dark.portion", "filmcam.guide.dark.cost", "filmcam.guide.snap.tiers"]) {
+            assert.ok(!text.includes(k), `${ch}: ${k}`);
+        }
+    }
+    // the default item namer only strips the vanilla namespace
+    const irCost = chapterLines("darkroom", { rules: RULES }).flat().map(flat).find((l) => l.includes("dark.cost|<filmcam.process.ir>"));
+    assert.equal(irCost, `∙ <filmcam.guide.dark.cost|<filmcam.process.ir>|filmcam:ir_developer${NBSP}×1>`);
+    const bwCost = chapterLines("darkroom", { rules: RULES }).flat().map(flat).find((l) => l.includes("dark.cost|<filmcam.process.bw>"));
+    assert.ok(bwCost?.includes("<filmcam.msg.dark.or|ink_sac|black_dye>"), bwCost);
+});
+
+test("a fallback controls table (R1: Sneak takes the picture) changes the controls page", () => {
+    const controls = CONTROLS.map((c) => (c.action === "shoot" ? { ...c, touch: { key: "filmcam.guide.ctl.touch.menu", args: /** @type {const} */ (["sneak"]) } } : c));
+    const p = chapterPage("camera", 0, { rules: { ...RULES, controls }, nameOf, kind: "touch" });
+    assert.equal(flat(p.lines[1]), `∙ <filmcam.guide.act.shoot|<filmcam.guide.ctl.touch.menu|<${VANILLA_KEYS.sneak}>>>`);
+    assert.equal(flat(chapterPage("camera", 0, ctx({ kind: "touch" })).lines[1]), "∙ <filmcam.guide.act.shoot|<filmcam.guide.ctl.touch.shoot>>");
+});
+
+test("chapter navigation: titled 'chapter ∙ i/n', Next until the last page, Back to the previous page or the main page", () => {
+    for (const ch of STORY) {
+        const c = ctx({ kind: "touch" });
+        const n = pageCount(/** @type {any} */ (ch), c);
+        assert.ok(n >= 2, `${ch} has pages`);
+        for (let i = 0; i < n; i++) {
+            const p = chapterPage(/** @type {any} */ (ch), i, c);
+            assert.equal(flat(p.title), `<filmcam.book.page|<filmcam.book.${ch}>|${i + 1}|${n}>`);
+            assert.equal(p.id, `${ch}.${i + 1}`);
+            assert.equal(p.buttons.some((b) => b.id === "next"), i + 1 < n);
+            const back = p.buttons.find((b) => b.id === "back");
+            assert.equal(p.buttons[p.buttons.length - 1], back, "Back is last");
+            if (i === 0) assert.deepEqual(back?.go, { to: "main" });
+            else assert.equal(/** @type {any} */ (back?.go).page, i - 1);
+        }
+        assert.equal(chapterPage(/** @type {any} */ (ch), 99, c).id, `${ch}.${n}`, "clamped to the last page");
+        assert.equal(chapterPage(/** @type {any} */ (ch), -3, c).id, `${ch}.1`);
+        assert.equal(chapterPage(/** @type {any} */ (ch), NaN, c).id, `${ch}.1`);
+    }
+    assert.equal(chapterPage(/** @type {any} */ ("nope"), 0, ctx()).id, "main");
+    assert.equal(chapterPage("settings", 3, ctx({ values: defaults() })).id, "settings");
+    assert.equal(pageCount("settings", ctx()), 1);
+});
+
+test("settings page, member: every value shown, 'Only operators can change these.', no setting buttons", () => {
+    const p = settingsPage({ rules: RULES, values: { ...defaults(), captionCoords: true }, isAdmin: false, features: NO_TELE });
+    assert.deepEqual(p.lines.map(flat), [
+        "∙ <filmcam.settings.caption_coords|<filmcam.settings.on>>",
+        "∙ <filmcam.settings.capture_load|<filmcam.settings.normal>>",
+        "<filmcam.settings.only_ops>",
+    ]);
+    assert.deepEqual(p.buttons.map((b) => b.id), ["back"]);
+    assert.deepEqual(p.buttons[0].go, { to: "main" });
+    assert.equal(flat(p.title), "<filmcam.book.settings>");
+});
+
+test("settings page, operator: a toggle / cycle button per listed option, then Reset and Back; telephoto only if shipped", () => {
+    const values = { captionCoords: false, telephoto: false, captureLoad: "light" };
+    const p = settingsPage({ rules: RULES, values, isAdmin: true, features: TELE });
+    assert.deepEqual(p.buttons.map((b) => b.id), ["opt.captionCoords", "opt.telephoto", "opt.captureLoad", "reset", "back"]);
+    assert.deepEqual(p.buttons.map((b) => flat(b.label)), [
+        "<filmcam.settings.caption_coords|<filmcam.settings.off>>",
+        "<filmcam.settings.telephoto|<filmcam.settings.off>>",
+        "<filmcam.settings.capture_load|<filmcam.settings.light>>",
+        "<filmcam.settings.reset>",
+        "<filmcam.book.back>",
+    ]);
+    assert.deepEqual(p.buttons[0].go, { to: "option", option: "captionCoords" });
+    assert.deepEqual(p.buttons[3].go, { to: "reset" });
+    assert.ok(!p.lines.map(flat).includes("<filmcam.settings.only_ops>"));
+    assert.equal(p.lines.length, 3, "the values are shown in the body too");
+    const q = settingsPage({ rules: RULES, values, isAdmin: true, features: NO_TELE });
+    assert.deepEqual(q.buttons.map((b) => b.id), ["opt.captionCoords", "opt.captureLoad", "reset", "back"]);
+    // a broken stored value shows its default, never a raw word
+    const r = settingsPage({ rules: RULES, values: { captureLoad: "heavy" }, isAdmin: true, features: NO_TELE });
+    assert.equal(flat(r.buttons[1].label), "<filmcam.settings.capture_load|<filmcam.settings.normal>>");
+});
+
+test("reset confirmation: Cancel is the vanilla word and comes first; Reset second", () => {
+    const rc = resetConfirm();
+    assert.deepEqual(rc.no, { translate: "gui.cancel" });
+    assert.deepEqual(rc.yes, { translate: "filmcam.settings.reset" });
+    assert.deepEqual(rc.body, { translate: "filmcam.settings.reset_body" });
+    assert.deepEqual(rc.done, { translate: "filmcam.settings.reset_done" });
+});
+
+test("pageBody joins the lines with the formatting reset between them", () => {
+    const p = chapterPage("film", 0, ctx());
+    const body = pageBody(p);
+    assert.equal(body.rawtext.length, p.lines.length * 2 - 1);
+    assert.deepEqual(body.rawtext[1], { text: "§r\n" });
+});
+
+test("icons: vanilla paths Prank Chest verified, or our namespaced ones", () => {
+    const vanilla = new Set(["textures/ui/settings_glyph_color_2x", "textures/items/book_writable", "textures/ui/arrow_right", "textures/ui/arrow_left", "textures/ui/refresh_light"]);
+    for (const [k, path] of Object.entries(ICON)) assert.ok(vanilla.has(path) || path.startsWith("textures/items/filmcam/"), `${k}: ${path}`);
+    for (const p of allPages()) for (const b of p.buttons) if (b.icon) assert.ok(typeof b.icon === "string" && b.icon.startsWith("textures/"), `${p.id} ${b.id}`);
+});

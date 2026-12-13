@@ -1,0 +1,358 @@
+// src/behavior_pack/scripts/core/queue.js — run: node --test tests/unit/queue.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+    QUEUE_CAP, JOB_WATCHDOG_TICKS, SHUTTER_RELOCK_TICKS, MIN_RAYS_PER_TICK, CLOCK_CHECK_EVERY, RAY_MS_BY_LOAD,
+    createQueue, jobs, size, isEmpty, jobOf, findJob, isPlayerBusy, enqueue, startNext, release, releasePlayer,
+    jobAge, watchdog, reservedFrames, queueStatus, rayBudgetMs, raysPerTick, ticksForJob, runSlice,
+} from "../../src/behavior_pack/scripts/core/queue.js";
+
+/** @param {any} r */
+function ok(r) {
+    assert.equal(r.ok, true, JSON.stringify(r));
+    return r.job;
+}
+
+test("the spec's numbers: cap 8, watchdog 400 ticks (20 s), relock 10, floor 32 rays, clock every 16 rays, 5 / 2.5 ms", () => {
+    assert.equal(QUEUE_CAP, 8);
+    assert.equal(JOB_WATCHDOG_TICKS, 400);
+    assert.equal(SHUTTER_RELOCK_TICKS, 10);
+    assert.equal(MIN_RAYS_PER_TICK, 32);
+    assert.equal(CLOCK_CHECK_EVERY, 16);
+    assert.deepEqual({ ...RAY_MS_BY_LOAD }, { normal: 5, light: 2.5 });
+});
+
+test("FIFO with one active job world-wide; capture and develop jobs share the slot", () => {
+    const q = createQueue();
+    const a = ok(enqueue(q, { playerId: "A", kind: "capture", reserve: 1 }, 0));
+    const b = ok(enqueue(q, { playerId: "B", kind: "develop" }, 1));
+    const c = ok(enqueue(q, { playerId: "C", kind: "capture", reserve: 1 }, 2));
+    assert.equal(size(q), 3);
+    assert.equal(startNext(q, 5), a);
+    assert.equal(a.startedTick, 5);
+    assert.equal(startNext(q, 6), a, "still the same active job");
+    assert.equal(a.startedTick, 5, "activation tick unchanged");
+    assert.deepEqual(jobs(q).map((j) => j.jobId), [a.jobId, b.jobId, c.jobId]);
+    release(q, a.jobId, 10);
+    assert.equal(startNext(q, 11), b, "the develop job is next");
+    release(q, b.jobId, 20);
+    assert.equal(startNext(q, 21), c);
+    release(q, c.jobId, 30);
+    assert.equal(startNext(q, 31), null);
+    assert.ok(isEmpty(q));
+});
+
+test("job ids are unique and data is carried untouched", () => {
+    const q = createQueue();
+    const data = { camId: "abc", roll: "r1", pose: { yaw: 3 } };
+    const a = ok(enqueue(q, { playerId: "A", kind: "capture", data }, 0));
+    release(q, a.jobId, 0);
+    const b = ok(enqueue(q, { playerId: "A", kind: "capture" }, 100));
+    assert.notEqual(a.jobId, b.jobId);
+    assert.equal(a.data, data);
+});
+
+test("one job per player: a second is refused ('Camera busy'), also while it is active", () => {
+    const q = createQueue();
+    const a = ok(enqueue(q, { playerId: "A", kind: "capture" }, 0));
+    assert.deepEqual(enqueue(q, { playerId: "A", kind: "develop" }, 1), { ok: false, reason: "player" });
+    startNext(q, 2);
+    assert.deepEqual(enqueue(q, { playerId: "A", kind: "capture" }, 3), { ok: false, reason: "player" });
+    assert.equal(jobOf(q, "A"), a);
+    assert.equal(size(q), 1);
+});
+
+test("cap 8 counts the active job; a full queue refuses without side effects", () => {
+    const q = createQueue();
+    for (let i = 0; i < QUEUE_CAP; i++) ok(enqueue(q, { playerId: `P${i}`, kind: "capture", reserve: 1 }, i));
+    startNext(q, 10);
+    const before = JSON.stringify(jobs(q));
+    assert.deepEqual(enqueue(q, { playerId: "late", kind: "capture", reserve: 1 }, 11), { ok: false, reason: "full" });
+    assert.equal(JSON.stringify(jobs(q)), before);
+    assert.equal(reservedFrames(q), QUEUE_CAP);
+    release(q, /** @type {any} */ (q.active).jobId, 12);
+    ok(enqueue(q, { playerId: "late", kind: "capture" }, 13));
+});
+
+test("release exactly once; a released id never releases again or touches other jobs", () => {
+    const q = createQueue();
+    const a = ok(enqueue(q, { playerId: "A", kind: "capture" }, 0));
+    const b = ok(enqueue(q, { playerId: "B", kind: "capture" }, 0));
+    startNext(q, 1);
+    const r1 = release(q, a.jobId, 5);
+    assert.equal(r1.job, a);
+    assert.equal(r1.wasActive, true);
+    assert.equal(r1.stopInterval, false, "B still waits");
+    const r2 = release(q, a.jobId, 6);
+    assert.deepEqual(r2, { job: null, wasActive: false, stopInterval: false });
+    assert.equal(size(q), 1);
+    assert.equal(jobOf(q, "B"), b);
+    assert.deepEqual(release(q, "nope", 7), { job: null, wasActive: false, stopInterval: false });
+});
+
+test("a queued (not active) job can be released (cancel); the interval stops when the queue empties", () => {
+    const q = createQueue();
+    const a = ok(enqueue(q, { playerId: "A", kind: "capture" }, 0));
+    const b = ok(enqueue(q, { playerId: "B", kind: "develop" }, 0));
+    startNext(q, 0);
+    const r = release(q, b.jobId, 3);
+    assert.equal(r.job, b);
+    assert.equal(r.wasActive, false);
+    assert.equal(r.stopInterval, false);
+    assert.equal(q.active, a);
+    assert.equal(release(q, a.jobId, 4).stopInterval, true);
+});
+
+test("the interval starts with the first job and stops with the last", () => {
+    const q = createQueue();
+    const a = enqueue(q, { playerId: "A", kind: "capture" }, 0);
+    const b = enqueue(q, { playerId: "B", kind: "capture" }, 0);
+    assert.equal(a.ok && a.startInterval, true);
+    assert.equal(b.ok && b.startInterval, false);
+    startNext(q, 0);
+    assert.equal(release(q, /** @type {any} */ (a).job.jobId, 1).stopInterval, false);
+    startNext(q, 1);
+    assert.equal(release(q, /** @type {any} */ (b).job.jobId, 2).stopInterval, true);
+    const c = enqueue(q, { playerId: "C", kind: "capture" }, 3);
+    assert.equal(c.ok && c.startInterval, true, "empty again → start again");
+});
+
+test("the shutter stays locked until release + 10 ticks", () => {
+    const q = createQueue();
+    const a = ok(enqueue(q, { playerId: "A", kind: "capture" }, 0));
+    assert.ok(isPlayerBusy(q, "A", 0));
+    startNext(q, 0);
+    release(q, a.jobId, 100);
+    assert.ok(isPlayerBusy(q, "A", 100));
+    assert.ok(isPlayerBusy(q, "A", 109));
+    assert.deepEqual(enqueue(q, { playerId: "A", kind: "capture" }, 105), { ok: false, reason: "relock" });
+    assert.ok(!isPlayerBusy(q, "B", 105), "other players are free");
+    assert.ok(!isPlayerBusy(q, "A", 110));
+    assert.equal(q.relock.has("A"), false, "expired entries are dropped");
+    ok(enqueue(q, { playerId: "A", kind: "capture" }, 110));
+});
+
+test("a player who leaves: their job is released (active or queued), others go on", () => {
+    const q = createQueue();
+    ok(enqueue(q, { playerId: "A", kind: "capture" }, 0));
+    const b = ok(enqueue(q, { playerId: "B", kind: "capture" }, 0));
+    startNext(q, 0);
+    const r = releasePlayer(q, "A", 3);
+    assert.equal(r.job?.playerId, "A");
+    assert.equal(r.wasActive, true);
+    assert.equal(startNext(q, 4), b);
+    assert.deepEqual(releasePlayer(q, "nobody", 5), { job: null, wasActive: false, stopInterval: false });
+});
+
+test("watchdog: an active job older than 400 ticks is released once; waiting jobs are not aged", () => {
+    const q = createQueue();
+    const a = ok(enqueue(q, { playerId: "A", kind: "capture", reserve: 1 }, 0));
+    const b = ok(enqueue(q, { playerId: "B", kind: "capture", reserve: 1 }, 0));
+    startNext(q, 10);
+    assert.deepEqual(watchdog(q, 410), [], "exactly 400 ticks old: not yet");
+    const out = watchdog(q, 411);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].job, a);
+    assert.equal(out[0].stopInterval, false);
+    assert.deepEqual(watchdog(q, 412), [], "nothing active now");
+    assert.equal(jobOf(q, "A"), undefined);
+    assert.equal(reservedFrames(q), 1, "the timed-out job's store frame is free again");
+    // B waited 411+ ticks in the queue; it gets its own full 400 ticks once active
+    assert.equal(startNext(q, 500), b);
+    assert.deepEqual(watchdog(q, 900), []);
+    assert.equal(watchdog(q, 901)[0].stopInterval, true);
+    assert.ok(isPlayerBusy(q, "A", 415), "a watchdog release also re-locks the shutter");
+});
+
+test("job age for /filmcam:status: since activation; while waiting, since it was queued", () => {
+    const q = createQueue();
+    const a = ok(enqueue(q, { playerId: "A", kind: "capture" }, 100));
+    const b = ok(enqueue(q, { playerId: "B", kind: "develop" }, 120));
+    assert.equal(jobAge(a, 150), 50);
+    startNext(q, 160);
+    assert.equal(jobAge(a, 175), 15);
+    assert.equal(jobAge(b, 175), 55);
+    assert.deepEqual(queueStatus(q, 175), { size: 2, waiting: 1, reserved: 0, active: { jobId: a.jobId, playerId: "A", kind: "capture", age: 15 } });
+    assert.deepEqual(queueStatus(createQueue(), 0), { size: 0, waiting: 0, reserved: 0, active: null });
+});
+
+test("store reservations: captures reserve a frame until released; a predicate gives one photographer's share", () => {
+    const q = createQueue();
+    ok(enqueue(q, { playerId: "A", kind: "capture", reserve: 1, data: { byId: "A" } }, 0));
+    ok(enqueue(q, { playerId: "B", kind: "capture", reserve: 1, data: { byId: "B" } }, 0));
+    const d = ok(enqueue(q, { playerId: "C", kind: "develop", data: { byId: "A" } }, 0));
+    ok(enqueue(q, { playerId: "D", kind: "capture", reserve: 0, data: { byId: "D" } }, 0)); // no film: stores nothing
+    assert.equal(d.reserve, 0);
+    assert.equal(reservedFrames(q), 2);
+    assert.equal(reservedFrames(q, (j) => j.data.byId === "A"), 1);
+    // junk reserve values never reserve anything
+    const q2 = createQueue();
+    ok(enqueue(q2, { playerId: "X", kind: "capture", reserve: -3 }, 0));
+    ok(enqueue(q2, { playerId: "Y", kind: "capture", reserve: NaN }, 0));
+    ok(enqueue(q2, { playerId: "Z", kind: "capture", reserve: 1.7 }, 0));
+    assert.equal(reservedFrames(q2), 1);
+});
+
+test("findJob: the prune never touches a roll with a queued job", () => {
+    const q = createQueue();
+    ok(enqueue(q, { playerId: "A", kind: "capture", data: { roll: "r1" } }, 0));
+    ok(enqueue(q, { playerId: "B", kind: "develop", data: { roll: "r2" } }, 0));
+    assert.equal(findJob(q, (j) => j.data.roll === "r2")?.playerId, "B");
+    assert.equal(findJob(q, (j) => j.data.roll === "r3"), undefined);
+});
+
+// ── Slice budget ──────────────────────────────────────────────────────────────
+
+test("rayBudgetMs follows captureLoad (unknown → normal)", () => {
+    assert.equal(rayBudgetMs("normal"), 5);
+    assert.equal(rayBudgetMs("light"), 2.5);
+    assert.equal(rayBudgetMs(undefined), 5);
+    assert.equal(rayBudgetMs("LIGHT"), 5, "the settings registry normalises words before this");
+});
+
+test("raysPerTick: budget / cost with the 32-ray floor; bad inputs give the floor", () => {
+    assert.equal(raysPerTick(5, 0.0195), 256, "F24: 19.5 µs per ray on 1.26.66.1");
+    assert.equal(raysPerTick(5, 0.0075), 666, "F24: 7.5 µs on 1.26.70.3");
+    assert.equal(raysPerTick(2.5, 0.0195), 128);
+    assert.equal(raysPerTick(5, 0.5), 32, "slow rays: never below the floor");
+    assert.equal(raysPerTick(5, 0.1), 50);
+    assert.equal(raysPerTick(5, 0.125), 40, "an exact quotient is not lost to rounding");
+    for (const bad of [0, -1, NaN, Infinity]) assert.equal(raysPerTick(5, bad), 32, `cost ${bad}`);
+    for (const bad of [0, -1, NaN, Infinity]) assert.equal(raysPerTick(bad, 0.02), 32, `budget ${bad}`);
+    assert.equal(raysPerTick(5, 0.5, 10), 10, "custom floor (develop rows)");
+});
+
+test("ticksForJob: an 80×60 photo at 5 ms ≈ 1.1 s of ticks; light load about twice that (F25 ratios)", () => {
+    const rays = 5415 + 630; // F25: rays + see-through hops of one photo
+    const normal = ticksForJob(rays, 5, 0.0195);
+    const light = ticksForJob(rays, 2.5, 0.0195);
+    assert.equal(normal, 24);
+    assert.equal(light, 48);
+    assert.ok(normal / 20 >= 1 && normal / 20 <= 1.7, "1.15–1.66 s measured (light reads add the rest)");
+    assert.equal(ticksForJob(0, 5, 0.02), 0);
+    assert.equal(ticksForJob(1, 5, 0.02), 1);
+});
+
+/** A fake clock that advances msPerRay for every ray the fake step casts. */
+function fakeJob({ total, msPerRay, raysPerUnit = 1 }) {
+    let t = 1000, left = total, clockReads = 0;
+    return {
+        clock: () => { clockReads++; return t; },
+        step: () => { left--; t += msPerRay * raysPerUnit; return raysPerUnit; },
+        done: () => left <= 0,
+        get left() { return left; },
+        get reads() { return clockReads; },
+    };
+}
+
+test("runSlice: stops at the first clock check after the budget is spent", () => {
+    const j = fakeJob({ total: 10000, msPerRay: 0.02 });
+    const r = runSlice({ budgetMs: 5, clock: j.clock, step: j.step, done: j.done });
+    assert.equal(r.done, false);
+    assert.equal(r.rays, 256, "5 ms / 0.02 ms = 250 → the next multiple of 16");
+    assert.equal(r.rays % CLOCK_CHECK_EVERY, 0);
+    assert.ok(r.ms >= 5 && r.ms < 5 + CLOCK_CHECK_EVERY * 0.02 + 1e-9, `over budget by at most one check interval: ${r.ms}`);
+    assert.equal(j.reads, 1 + (256 - 32) / 16 + 1 + 1, "start + one read per check from the floor on + the final read");
+    // light load: half the rays
+    const k = fakeJob({ total: 10000, msPerRay: 0.02 });
+    assert.equal(runSlice({ budgetMs: 2.5, clock: k.clock, step: k.step, done: k.done }).rays, 128);
+});
+
+test("runSlice: never fewer than 32 rays, however slow", () => {
+    const j = fakeJob({ total: 10000, msPerRay: 1 });
+    const r = runSlice({ budgetMs: 5, clock: j.clock, step: j.step, done: j.done });
+    assert.equal(r.rays, 32);
+    assert.equal(r.ms, 32);
+    const k = fakeJob({ total: 10000, msPerRay: 1 });
+    assert.equal(runSlice({ budgetMs: 5, clock: k.clock, step: k.step, done: k.done, minRays: 1 }).rays, 16, "develop jobs may lower the floor");
+});
+
+test("runSlice: finishes a small job without reading the clock per unit", () => {
+    const j = fakeJob({ total: 20, msPerRay: 0.02 });
+    const r = runSlice({ budgetMs: 5, clock: j.clock, step: j.step, done: j.done });
+    assert.deepEqual({ rays: r.rays, units: r.units, done: r.done }, { rays: 20, units: 20, done: true });
+    assert.equal(j.reads, 2, "start and end only");
+    const e = fakeJob({ total: 0, msPerRay: 0.02 });
+    const r0 = runSlice({ budgetMs: 5, clock: e.clock, step: e.step, done: e.done });
+    assert.deepEqual({ rays: r0.rays, units: r0.units, done: r0.done }, { rays: 0, units: 0, done: true });
+});
+
+test("runSlice: units with several rays (see-through hops) count every ray", () => {
+    const j = fakeJob({ total: 10000, msPerRay: 0.02, raysPerUnit: 4 });
+    const r = runSlice({ budgetMs: 5, clock: j.clock, step: j.step, done: j.done });
+    assert.equal(r.rays, r.units * 4);
+    assert.equal(r.rays, 256, "64 pixels of 4 rays: the first 16-ray check after 5 ms");
+    assert.ok(r.ms >= 5);
+});
+
+test("runSlice: ray-less units still count, so they can't spin past the budget", () => {
+    let t = 0, left = 100000;
+    const r = runSlice({
+        budgetMs: 5,
+        clock: () => t,
+        step: () => { left--; t += 0.1; return 0; }, // e.g. haze pixels with floor(rest) < 1
+        done: () => left <= 0,
+    });
+    assert.equal(r.rays, 0);
+    assert.equal(r.units, 64, "5 ms / 0.1 ms = 50 units → the next check at 64");
+    assert.equal(r.work, 64);
+});
+
+test("runSlice: a frozen clock still ends when the job is done (no infinite loop)", () => {
+    let left = 5000;
+    const r = runSlice({ budgetMs: 5, clock: () => 42, step: () => { left--; return 1; }, done: () => left <= 0 });
+    assert.equal(r.done, true);
+    assert.equal(r.rays, 5000);
+    assert.equal(r.ms, 0);
+});
+
+test("runSlice: a bad budget falls back to the normal 5 ms, never the whole job in one tick (F25)", () => {
+    for (const budgetMs of [NaN, undefined, null, Infinity, -Infinity, 0, -5, "5"]) {
+        const j = fakeJob({ total: 5000, msPerRay: 0.02 });
+        const r = runSlice({ budgetMs: /** @type {any} */ (budgetMs), clock: j.clock, step: j.step, done: j.done });
+        assert.equal(r.done, false, `budget ${String(budgetMs)}: the slice must stop`);
+        assert.equal(r.rays, 256, `budget ${String(budgetMs)}: as RAY_MS_BY_LOAD.normal (5 ms / 0.02 ms → 256)`);
+        assert.ok(r.ms < RAY_MS_BY_LOAD.normal + CLOCK_CHECK_EVERY * 0.02 + 1e-9, `budget ${String(budgetMs)}: ${r.ms} ms`);
+    }
+    // a bad floor falls back to MIN_RAYS_PER_TICK rather than disabling the budget check
+    for (const minRays of [NaN, -1, Infinity]) {
+        const j = fakeJob({ total: 10000, msPerRay: 1 });
+        const r = runSlice({ budgetMs: 5, clock: j.clock, step: j.step, done: j.done, minRays });
+        assert.equal(r.rays, MIN_RAYS_PER_TICK, `minRays ${String(minRays)}`);
+    }
+});
+
+test("runSlice over a whole job: the work is the same in any slicing; ticks match the estimate", () => {
+    const total = 4800;
+    const j = fakeJob({ total, msPerRay: 0.0195 });
+    let ticks = 0, rays = 0;
+    while (!j.done()) {
+        rays += runSlice({ budgetMs: 5, clock: j.clock, step: j.step, done: j.done }).rays;
+        ticks++;
+    }
+    assert.equal(rays, total);
+    assert.equal(ticks, 18, "16-ray checks pass 5 ms at 272 rays (256 × 19.5 µs = 4.99 ms) → 4800 / 272 → 18 ticks");
+    assert.ok(ticks <= ticksForJob(total, 5, 0.0195), "the estimate is conservative");
+});
+
+test("a job that throws: the slice reports the error, the job is released once, the next job runs", () => {
+    const q = createQueue();
+    const a = ok(enqueue(q, { playerId: "A", kind: "capture", reserve: 1 }, 0));
+    const b = ok(enqueue(q, { playerId: "B", kind: "develop" }, 0));
+    let n = 0;
+    const boom = new Error("ray into an unloaded chunk");
+    const job = startNext(q, 1);
+    assert.equal(job, a);
+    const r = runSlice({ budgetMs: 5, clock: () => 0, step: () => { if (++n === 3) throw boom; return 1; }, done: () => false });
+    assert.equal(r.error, boom);
+    assert.equal(r.done, false);
+    assert.equal(r.units, 2, "the units before the throw are counted");
+    // the engine's reaction: release the failed job (exactly once), then go on
+    assert.equal(release(q, a.jobId, 2).job, a);
+    assert.equal(release(q, a.jobId, 3).job, null);
+    assert.equal(reservedFrames(q), 0);
+    assert.equal(startNext(q, 3), b);
+    const thrower = runSlice({ budgetMs: 5, clock: () => 0, step: () => 1, done: () => { throw boom; } });
+    assert.equal(thrower.error, boom, "a throwing done() is caught too");
+    assert.equal("error" in runSlice({ budgetMs: 5, clock: () => 0, step: () => 1, done: () => true }), false);
+});

@@ -1,17 +1,23 @@
 // Lang files, item/block names — run: npm test
-// Rules from Prank Chest (skill bedrock-addon-pipeline, references/pipeline.md §5, §9), each verified in game.
+// Rules from Prank Chest (skill bedrock-addon-pipeline, references/pipeline.md §5, §9), each verified in game, and the
+// v0.1 spec §13 (texts) / §1 (the name-key rule). tests/unit/keys.test.mjs checks the keys the code uses.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isPixelGlyph } from "../../src/behavior_pack/scripts/text.js";
+import { isPixelGlyph, NBSP } from "../../src/behavior_pack/scripts/text.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BP = join(ROOT, "src/behavior_pack");
 const TEXTS = join(ROOT, "src/resource_pack/texts");
 const LANGS = JSON.parse(readFileSync(join(TEXTS, "languages.json"), "utf8"));
 const NS = "filmcam";
+/** The vanilla lang files of the minimum and the newest test server (downloaded by tests/e2e/run.sh; not in git). */
+const VANILLA_DIRS = ["1.26.30.5", "1.26.70.3"].map((v) => join(ROOT, `tests/e2e/.data-${v}/resource_packs/vanilla/texts`));
+
+/** The item and block names of decisions 1, 12 and 17 (spec §1): key = the English name with spaces removed. */
+const ITEM_NAMES = ["FilmCamera", "FilmRoll", "ExposedFilm", "Snapshot", "DarkroomTable", "PhotoFrame", "NightDeveloper", "InfraredDeveloper", "CameraHandbook"];
 
 function readLang(code) {
     const raw = readFileSync(join(TEXTS, `${code}.lang`), "utf8");
@@ -29,9 +35,20 @@ function readLang(code) {
     return out;
 }
 
-/** Keys the pack uses: "<ns>.x" string literals, plus `<ns>.x.${…}` template prefixes (as "<ns>.x.*"). */
+/** en_GB = en_US through this spelling map (spec §13); the map runs on values only, never on keys. */
+const SPELLING_GB = Object.freeze([[/([Cc])olor/g, "$1olour"], [/([Gg])ray/g, "$1rey"]]);
+/** @param {string} s */
+function british(s) {
+    return SPELLING_GB.reduce((acc, [re, to]) => acc.replace(re, /** @type {string} */ (to)), s);
+}
+
+/** A name key: no dot (FilmCamera); everything else is namespaced (filmcam.…). */
+const isNameKey = (k) => !k.includes(".");
+
+/** Keys the pack uses: "<ns>.x" string literals, plus `<ns>.x.${…}` template prefixes and "<ns>.x." prefix literals (as "<ns>.x.*"). */
 function usedKeys() {
     const keys = new Set();
+    const add = (k) => keys.add(k.endsWith(".") ? `${k}*` : k);
     const scan = (dir) => {
         if (!existsSync(dir)) return;
         for (const f of readdirSync(dir, { withFileTypes: true })) {
@@ -39,10 +56,10 @@ function usedKeys() {
             if (f.isDirectory()) scan(p);
             else if (/\.(js|json)$/.test(f.name)) {
                 const s = readFileSync(p, "utf8");
-                for (const m of s.matchAll(new RegExp(`["'\`](${NS}\\.[a-z0-9_.]+)["'\`]`, "g"))) keys.add(m[1]);
+                for (const m of s.matchAll(new RegExp(`["'\`](${NS}\\.[a-z0-9_.]+)["'\`]`, "g"))) add(m[1]);
                 for (const m of s.matchAll(new RegExp(`\`(${NS}\\.[a-z0-9_.]*)\\$\\{`, "g"))) keys.add(`${m[1]}*`);
                 // `${NS}.x` in scripts (text.js exports NS)
-                for (const m of s.matchAll(/`\$\{NS\}(\.[a-z0-9_.]+)`/g)) keys.add(`${NS}${m[1]}`);
+                for (const m of s.matchAll(/`\$\{NS\}(\.[a-z0-9_.]+)`/g)) add(`${NS}${m[1]}`);
                 for (const m of s.matchAll(/`\$\{NS\}(\.[a-z0-9_.]*)\$\{/g)) keys.add(`${NS}${m[1]}*`);
             }
         }
@@ -67,15 +84,62 @@ function displayNames() {
     return out;
 }
 
-test("languages.json lists exactly the .lang files; en_GB is a copy of en_US", () => {
+/** The vanilla lang of one language, merged over the test servers that are present: key → value (later wins). */
+function vanillaLang(code) {
+    const out = new Map();
+    for (const dir of VANILLA_DIRS) {
+        const p = join(dir, `${code}.lang`);
+        if (!existsSync(p)) continue;
+        for (const line of readFileSync(p, "utf8").split("\n")) {
+            const i = line.indexOf("=");
+            if (i <= 0 || line.startsWith("#")) continue;
+            out.set(line.slice(0, i), line.slice(i + 1).replace(/\t+#.*$/, "").trim());
+        }
+    }
+    return out;
+}
+/** Every vanilla value of a language, lower case (and per test server: a name must be free in each). */
+function vanillaValues(code) {
+    const out = new Set();
+    for (const dir of VANILLA_DIRS) {
+        const p = join(dir, `${code}.lang`);
+        if (!existsSync(p)) continue;
+        for (const line of readFileSync(p, "utf8").split("\n")) {
+            const i = line.indexOf("=");
+            if (i > 0 && !line.startsWith("#")) out.add(line.slice(i + 1).replace(/\t+#.*$/, "").trim().toLowerCase());
+        }
+    }
+    return out;
+}
+const hasVanilla = VANILLA_DIRS.some((d) => existsSync(join(d, "en_US.lang")));
+
+test("languages.json lists exactly the .lang files", () => {
     const files = readdirSync(TEXTS).filter((f) => f.endsWith(".lang")).map((f) => f.slice(0, -5)).sort();
     assert.deepEqual([...LANGS].sort(), files);
-    if (LANGS.includes("en_GB")) assert.deepEqual([...readLang("en_GB")], [...readLang("en_US")]);
+    assert.deepEqual([...LANGS].sort(), ["en_GB", "en_US", "ru_RU"]);
+});
+
+test("the en_GB spelling map: color → colour, gray → grey, case kept, nothing else touched", () => {
+    assert.equal(british("Full color"), "Full colour");
+    assert.equal(british("Colored glass, gray and Gray"), "Coloured glass, grey and Grey");
+    assert.equal(british("Night view ∙ 2×"), "Night view ∙ 2×");
+    assert.equal(british(british("color")), "colour", "applying it twice changes nothing more");
+});
+
+test("en_GB is en_US through the spelling map: the same keys in the same order, values mapped", () => {
+    const us = readLang("en_US"), gb = readLang("en_GB");
+    assert.deepEqual([...gb.keys()], [...us.keys()]);
+    for (const [k, v] of us) assert.equal(gb.get(k), british(v), `en_GB ${k}`);
+    for (const [k, v] of us) assert.ok(!/colour|grey/i.test(v), `en_US ${k} uses a British spelling: "${v}"`);
+    for (const [k, v] of gb) assert.ok(!/color|gray/i.test(v), `en_GB ${k} uses an American spelling: "${v}"`);
+    // the map is not idle: the add-on has colour words (the colour process)
+    assert.ok([...us].some(([k, v]) => gb.get(k) !== v), "at least one en_GB value differs from en_US");
 });
 
 test("every lang key the pack uses exists in every language", () => {
     const keys = [...usedKeys()];
     const fixed = keys.filter((k) => !k.endsWith("*")), dynamic = keys.filter((k) => k.endsWith("*"));
+    assert.ok(fixed.length > 50, `the scan finds the pack's keys (${fixed.length})`);
     for (const code of LANGS) {
         const lang = readLang(code);
         assert.deepEqual(fixed.filter((k) => !lang.has(k)), [], `${code} misses keys`);
@@ -94,8 +158,15 @@ test("all languages have the same keys and the same placeholders", () => {
     }
 });
 
-test("lang values don't start or end with a space (Bedrock may trim them)", () => {
-    for (const code of LANGS) for (const [k, v] of readLang(code)) assert.equal(v, v.trim(), `${code} ${k}`);
+test("a '%' only ever starts a placeholder (%s, %d, %1$s)", () => {
+    for (const code of LANGS) for (const [k, v] of readLang(code)) assert.ok(!/%(?!(\d+\$)?[sd])/.test(v), `${code} ${k}: stray % in "${v}"`);
+});
+
+test("lang values don't start or end with a space (Bedrock may trim them) and are never empty", () => {
+    for (const code of LANGS) for (const [k, v] of readLang(code)) {
+        assert.equal(v, v.trim(), `${code} ${k}`);
+        assert.ok(v.length > 0, `${code} ${k} is empty`);
+    }
 });
 
 test("texts use only characters the game's pixel font has (one other glyph turns a whole page into a thin font)", () => {
@@ -104,15 +175,112 @@ test("texts use only characters the game's pixel font has (one other glyph turns
     }
 });
 
-test("item/block names are lang keys that read as the English name (a dedicated server prints the key itself)", () => {
-    // BDS fills item names into vanilla command feedback (/give …) from its own English table, which has no
-    // add-on keys, and prints the display_name value as is (retail 1.26.70.3 on BDS 1.26.70.3: «Вы получили
-    // prankchest.item.prank_chest * 1»). With the English name as the key the server prints a real name;
-    // clients still translate the key from the RP lang files.
+test("numbers are joined to units and to '×N' with a no-break space (U+00A0), never a plain space", () => {
+    // literal numbers only: a %s may be a word (Russian «%s с …» = "%s with …"); durations get U+00A0 in text.js
+    const unit = /\d (s|min|h|ms|px|KB|MB|ticks?|blocks?|с|мин|ч|мс|КБ|МБ|тиков|блоков)(?![\p{L}\d])/u;
+    let times = 0;
+    for (const code of LANGS) for (const [k, v] of readLang(code)) {
+        assert.ok(!unit.test(v), `${code} ${k}: a plain space between a number and its unit in "${v}"`);
+        assert.ok(!/ ×/.test(v), `${code} ${k}: 'Name ×N' needs a no-break space before × ("${v}")`);
+        if (v.includes(`${NBSP}×`)) times++;
+    }
+    assert.ok(times >= 3, "the 'Name ×N' lines exist (recipes in the handbook) in every language");
+});
+
+test("a number never stands directly before a counted noun ('Label: N' or 'Name ×N', so Russian needs no plural forms)", () => {
+    const counted = /(\d|%s)[ \u00a0]+(frames?|snapshots?|rolls?|portions?|players?|blocks?|items?|photos?|кадр\p{L}*|снимк\p{L}*|снимок|плён\p{L}*|плен\p{L}*|порци\p{L}*|игрок\p{L}*|блок\p{L}*|предмет\p{L}*|фоторамк\p{L}*)/iu;
+    for (const code of LANGS) for (const [k, v] of readLang(code)) assert.ok(!counted.test(v), `${code} ${k}: "${v}"`);
+    // the rule bites: this is how a forbidden text would look
+    assert.ok(counted.test("%s frames left") && counted.test("Осталось 3 кадра") && !counted.test("Frames left: %s"));
+});
+
+test("no colour codes on buttons (light grey buttons, green while pressed: §-colours are unreadable there)", () => {
+    // Button labels: item buttons, the menus' and viewers' [..] buttons, the handbook's chapter and navigation buttons,
+    // the settings buttons, and the labels that go into '[Mode: %s]'-style buttons.
+    const BUTTON = /^filmcam\.(action\.|msg\.(menu|dark|viewer)\.btn\.|msg\.eject\.(no|yes)$|book\.(camera|film|darkroom|snapshots|settings|next|back|other_controls)$|settings\.(caption_coords|telephoto|capture_load|reset|on|off|normal|light)$|(mode|process|tier)\.)/;
+    for (const code of LANGS) {
+        const buttons = [...readLang(code)].filter(([k]) => BUTTON.test(k));
+        assert.ok(buttons.length >= 40, `${code}: the button pattern still matches the button keys (${buttons.length})`);
+        for (const [k, v] of buttons) assert.ok(!v.includes("§"), `${code} ${k}: "${v}"`);
+    }
+});
+
+test("item/block names: the key is the English name with spaces removed (a dedicated server prints the key itself)", () => {
+    // BDS fills item names into vanilla command feedback (/give …) from its own English table, which has no add-on
+    // keys, and prints the display_name value as is (retail 1.26.70.3 on BDS 1.26.70.3: «Вы получили
+    // prankchest.item.prank_chest * 1»). With the English name (spaces removed) as the key the server prints a
+    // readable name (spec §1: FilmCamera); clients translate the key from the RP lang files.
     const en = readLang("en_US");
-    for (const { file, key } of displayNames()) {
-        assert.ok(!/\s|=/.test(key), `${file}: a lang key can't hold spaces or '=' ("${key}")`);
-        assert.equal(en.get(key), key, `${file}: the key "${key}" must read as its English name (en_US: ${key}=${key})`);
+    const nameKeys = [...en.keys()].filter(isNameKey);
+    assert.deepEqual([...nameKeys].sort(), [...ITEM_NAMES].sort(), "the lang's name keys are exactly the spec's item names");
+    for (const key of nameKeys) {
+        assert.ok(/^[A-Z][A-Za-z0-9]*$/.test(key), `${key}: a name key is the English name without spaces (no '=', no dots)`);
+        assert.equal(en.get(key).replace(/\s+/g, ""), key, `en_US ${key}=${en.get(key)}: the value without spaces must equal the key`);
         for (const code of LANGS) assert.ok(readLang(code).get(key), `${code}: ${key}`);
     }
+    assert.equal(en.get("FilmCamera"), "Film Camera");
+    for (const { file, key } of displayNames()) {
+        assert.ok(!/\s|=/.test(key), `${file}: a lang key can't hold spaces or '=' ("${key}")`);
+        assert.ok(en.has(key), `${file}: "${key}" has no en_US line`);
+        assert.equal(en.get(key).replace(/\s+/g, ""), key, `${file}: the key "${key}" must be its English name without spaces`);
+    }
+});
+
+test("the names (items, modes, processes, item buttons) differ from each other within a language", () => {
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        const names = [...lang].filter(([k]) => isNameKey(k) || /^filmcam\.(mode|process|action)\./.test(k));
+        const seen = new Map();
+        for (const [k, v] of names) {
+            assert.ok(!seen.has(v.toLowerCase()), `${code}: ${k} and ${seen.get(v.toLowerCase())} are both "${v}"`);
+            seen.set(v.toLowerCase(), k);
+        }
+    }
+});
+
+test("no item name, mode, process or item button equals a vanilla lang value (Prank Chest: «сундук-ловушка» was vanilla)", { skip: !hasVanilla && "no vanilla lang files (tests/e2e/.data-*)" }, () => {
+    // Picture tiers are labels inside '[Picture: %s]', not names: 'Simple' is also the vanilla graphics mode, harmless.
+    for (const code of LANGS) {
+        const vanilla = vanillaValues(code);
+        assert.ok(vanilla.size > 1000, `${code}: vanilla values loaded`);
+        const names = [...readLang(code)].filter(([k]) => isNameKey(k) || /^filmcam\.(mode|process|action)\./.test(k));
+        assert.ok(names.length >= 20);
+        for (const [k, v] of names) assert.ok(!vanilla.has(v.toLowerCase()), `${code} ${k}: "${v}" is a vanilla value`);
+    }
+    // the check bites: the names the spec avoided are vanilla values
+    assert.ok(vanillaValues("en_US").has("camera") && vanillaValues("ru_RU").has("камера"));
+});
+
+test("vanilla items are named by their exact vanilla names; the developers' lines start with our item names", { skip: !hasVanilla && "no vanilla lang files (tests/e2e/.data-*)" }, () => {
+    const LINES = {
+        "filmcam.guide.camera.craft": ["item.iron_ingot.name", "item.redstone.name", "tile.glass_pane.name"],
+        "filmcam.guide.dark.night_dev": ["item.glass_bottle.name", "item.glow_ink_sac.name", "item.golden_carrot.name"],
+        "filmcam.guide.dark.ir_dev": ["item.glass_bottle.name", "item.blaze_powder.name", "item.redstone.name"],
+    };
+    for (const code of LANGS) {
+        const ours = readLang(code), vanilla = vanillaLang(code);
+        for (const [key, names] of Object.entries(LINES)) {
+            for (const n of names) {
+                assert.ok(vanilla.get(n), `${code}: vanilla ${n}`);
+                assert.ok(ours.get(key).includes(vanilla.get(n)), `${code} ${key}: "${ours.get(key)}" must name ${n} exactly as "${vanilla.get(n)}"`);
+            }
+        }
+        assert.ok(ours.get("filmcam.guide.dark.night_dev").startsWith(`${ours.get("NightDeveloper")}${NBSP}×`), `${code}: night_dev`);
+        assert.ok(ours.get("filmcam.guide.dark.ir_dev").startsWith(`${ours.get("InfraredDeveloper")}${NBSP}×`), `${code}: ir_dev`);
+    }
+});
+
+test("Russian: [Take the snapshot] is «Забрать снимок», never «Снять» (the shutter word); our frame is «Фоторамка», «Рамка» is vanilla", () => {
+    const ru = readLang("ru_RU");
+    assert.equal(ru.get("filmcam.msg.viewer.btn.take"), "Забрать снимок");
+    for (const k of ["filmcam.msg.viewer.btn.take", "filmcam.guide.snap.anyone", "filmcam.guide.snap.take"]) assert.ok(!/снять/i.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
+    // texts about OUR frame never say bare «рамка» (vanilla Item Frame = «Рамка»)
+    const ours = ["filmcam.msg.frame.empty", "filmcam.msg.frame.limit", "filmcam.book.snapshots", "filmcam.guide.snap.hang",
+        "filmcam.guide.snap.take", "filmcam.guide.snap.anyone", "filmcam.guide.snap.adventure", "filmcam.guide.snap.wall", "PhotoFrame"];
+    for (const k of ours) {
+        assert.ok(/фоторам/i.test(ru.get(k)), `${k}: "${ru.get(k)}" names the Photo Frame`);
+        assert.ok(!/(?<!\p{L})рам(к|ок)/iu.test(ru.get(k)), `${k}: "${ru.get(k)}" says bare «рамка»`);
+    }
+    // texts about vanilla item frames say «рамка»
+    for (const k of ["filmcam.msg.vframe.refused", "filmcam.guide.snap.vframe_icon"]) assert.ok(/(?<!\p{L})рамк/iu.test(ru.get(k)), k);
 });

@@ -1,0 +1,226 @@
+// src/behavior_pack/scripts/core/press.js — run: node --test tests/unit/press.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+    DEBOUNCE_TICKS, SNEAK_GUARD_TICKS, SNAPSHOT_IDS, BLOCK_TABLE, BLOCK_FRAME, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT,
+    itemKind, debounceInit, newPress, ourBlockAction, isVanillaFrame, vanillaActs, menuPress, isCrosshairInput, route,
+} from "../../src/behavior_pack/scripts/core/press.js";
+import { INTERACTIVE_V1 } from "../../src/behavior_pack/scripts/data/interactive_v1.js";
+
+const ITEMS = {
+    camera: "filmcam:camera",
+    exposed: "filmcam:exposed_film",
+    snapshot: "filmcam:snapshot_night",
+    handbook: "filmcam:handbook",
+};
+const AIR_ACTION = { camera: "raise", exposed: "negatives", snapshot: "viewer", handbook: "book" };
+
+/** One raw event from a fresh debounce (counts unless the test says otherwise). */
+function r(over = {}, deb = debounceInit()) {
+    return route(deb, { source: "use", tick: 100, item: ITEMS.camera, raised: false, sneaking: false, sneakLowerTick: null, inputMode: "Touch", ...over });
+}
+const block = (typeId, hasInventory = false) => ({ typeId, hasInventory });
+
+test("constants and item kinds: every filmcam press item, nothing else", () => {
+    assert.equal(DEBOUNCE_TICKS, 10);
+    assert.equal(SNEAK_GUARD_TICKS, 20);
+    assert.equal(itemKind("filmcam:camera"), "camera");
+    assert.equal(itemKind("filmcam:exposed_film"), "exposed");
+    assert.equal(itemKind("filmcam:handbook"), "handbook");
+    assert.deepEqual(SNAPSHOT_IDS, ["filmcam:snapshot_bw", "filmcam:snapshot_color", "filmcam:snapshot_night", "filmcam:snapshot_ir"]);
+    for (const id of SNAPSHOT_IDS) assert.equal(itemKind(id), "snapshot", id);
+    for (const id of ["filmcam:film", "filmcam:darkroom_table", "filmcam:photo_frame", "filmcam:night_developer", "minecraft:spyglass", undefined, ""]) {
+        assert.equal(itemKind(id), null, String(id));
+    }
+    assert.equal(ourBlockAction(BLOCK_TABLE), "table");
+    assert.equal(ourBlockAction(BLOCK_FRAME), "frame");
+    assert.equal(ourBlockAction("minecraft:crafting_table"), null);
+});
+
+test("debounce: the first event counts, a repeat within 10 ticks does not, ≥ 10 silent ticks re-arm", () => {
+    let d = debounceInit();
+    let x = newPress(d, 100);
+    assert.equal(x.counts, true);
+    d = x.state;
+    x = newPress(d, 109);
+    assert.equal(x.counts, false);
+    d = x.state;
+    assert.equal(newPress(d, 118).counts, false, "every raw event restarted the timer (109 + 9)");
+    assert.equal(newPress(d, 119).counts, true, "10 silent ticks after the last raw event");
+    assert.deepEqual(newPress(d, 119).state, { last: 119 });
+    assert.deepEqual(d, { last: 109 }, "never mutates");
+});
+
+test("debounce: a hold that repeats every 4 ticks counts only at tick 0, whatever its length", () => {
+    let d = debounceInit();
+    const counted = [];
+    for (let t = 0; t <= 200; t += 4) {
+        const x = newPress(d, t, false);
+        if (x.counts) counted.push(t);
+        d = x.state;
+    }
+    assert.deepEqual(counted, [0]);
+    assert.equal(newPress(d, 210).counts, true, "released for 10 ticks: the next press counts");
+});
+
+test("debounce: isFirstEvent counts at once (a new press on a block), but never twice in one tick", () => {
+    let d = newPress(debounceInit(), 100).state;
+    assert.equal(newPress(d, 103, true).counts, true);
+    assert.equal(newPress(d, 103, false).counts, false);
+    assert.equal(newPress(d, 100, true).counts, false, "a block event and an itemUse of one tap in the same tick");
+});
+
+test("route: a held press never raises and then shoots — the hold's repeats don't count while raised", () => {
+    let deb = debounceInit();
+    const first = route(deb, { source: "use", tick: 0, item: ITEMS.camera, raised: false });
+    assert.equal(first.action, "raise");
+    deb = first.state;
+    for (let t = 4; t <= 60; t += 4) {
+        const rep = route(deb, { source: "use", tick: t, item: ITEMS.camera, raised: true });
+        assert.equal(rep.action, null, `t=${t}`);
+        deb = rep.state;
+    }
+    assert.equal(route(deb, { source: "use", tick: 70, item: ITEMS.camera, raised: true }).action, "shutter");
+});
+
+test("route: an event another add-on cancelled is ignored (no cancel, no action) but still restarts the timer", () => {
+    for (const source of ["use", "block", "entity"]) {
+        const x = r({ source, cancelled: true, block: block("minecraft:stone") });
+        assert.deepEqual([x.cancel, x.action, x.hint], [false, null, null], source);
+        assert.deepEqual(x.state, { last: 100 });
+    }
+    const raisedCancelled = r({ source: "block", cancelled: true, raised: true, inputMode: "KeyboardAndMouse", block: block("minecraft:stone") });
+    assert.deepEqual([raisedCancelled.cancel, raisedCancelled.action], [false, null]);
+});
+
+test("route: not a filmcam press item → nothing at all, and the debounce state is left as it was", () => {
+    for (const item of [undefined, "minecraft:stick", "filmcam:film"]) {
+        for (const source of ["use", "block", "entity"]) {
+            const x = r({ item, source, block: block("minecraft:stone") });
+            assert.deepEqual([x.counts, x.cancel, x.action, x.hint, x.hintOnce], [false, false, null, null, false], `${item} ${source}`);
+            assert.deepEqual(x.state, { last: null }, `${item} ${source}: not a raw event, the timer is untouched`);
+        }
+    }
+    const armed = { last: 50 };
+    const other = route(armed, { source: "block", tick: 100, item: "minecraft:dirt", raised: false, block: block("minecraft:stone") });
+    assert.deepEqual(other.state, { last: 50 });
+    assert.deepEqual(armed, { last: 50 }, "never mutates");
+});
+
+test("route: a block placed with another item just before selecting the camera doesn't swallow the camera's first press (§14)", () => {
+    const placed = route(debounceInit(), { source: "block", tick: 100, item: "minecraft:dirt", raised: false, block: block("minecraft:stone") });
+    const press = route(placed.state, { source: "use", tick: 106, item: ITEMS.camera, raised: false });
+    assert.deepEqual([press.counts, press.action], [true, "raise"]);
+    assert.deepEqual(press.state, { last: 106 });
+    const repeat = route(press.state, { source: "use", tick: 110, item: ITEMS.camera, raised: true });
+    assert.deepEqual([repeat.counts, repeat.action], [false, null], "the camera's own events still debounce");
+});
+
+for (const [kind, item] of Object.entries(ITEMS)) {
+    test(`route ${kind} (camera idle): air, our blocks, interactive blocks, plain blocks, entities`, () => {
+        const air = r({ item });
+        assert.deepEqual([air.cancel, air.action], [false, AIR_ACTION[kind]], "in the air");
+
+        for (const [id, action] of [[BLOCK_TABLE, "table"], [BLOCK_FRAME, "frame"]]) {
+            const x = r({ item, source: "block", block: block(id) });
+            assert.deepEqual([x.cancel, x.action], [true, action], id);
+        }
+        for (const id of ["minecraft:chest", "minecraft:wooden_door", "minecraft:lever", "minecraft:crafting_table", "minecraft:bed"]) {
+            const x = r({ item, source: "block", block: block(id) });
+            assert.deepEqual([x.cancel, x.action], [false, null], `${id}: vanilla acts`);
+        }
+        const inv = r({ item, source: "block", block: block("othermod:crate", true) });
+        assert.deepEqual([inv.cancel, inv.action], [false, null], "a block with an inventory component: vanilla acts");
+        for (const id of ["minecraft:stone", "minecraft:bookshelf", "minecraft:bedrock", "minecraft:iron_door", "minecraft:iron_trapdoor", "minecraft:end_portal_frame", "othermod:thing"]) {
+            const x = r({ item, source: "block", block: block(id) });
+            assert.deepEqual([x.cancel, x.action], [true, AIR_ACTION[kind]], `${id}: cancel, then act as in the air`);
+        }
+        for (const inputMode of ["Touch", "KeyboardAndMouse", "Gamepad"]) {
+            const ent = r({ item, source: "entity", inputMode });
+            assert.deepEqual([ent.cancel, ent.action], [false, null], `entity taps are never presses while idle (${inputMode})`);
+        }
+    });
+}
+
+test("route: a press that does not count still cancels our blocks and plain blocks, but acts nowhere", () => {
+    const deb = { last: 95 };
+    const table = route(deb, { source: "block", tick: 100, item: ITEMS.exposed, raised: false, block: block(BLOCK_TABLE) });
+    assert.deepEqual([table.counts, table.cancel, table.action], [false, true, null]);
+    const stone = route(deb, { source: "block", tick: 100, item: ITEMS.camera, raised: false, block: block("minecraft:stone") });
+    assert.deepEqual([stone.counts, stone.cancel, stone.action], [false, true, null]);
+    const chest = route(deb, { source: "block", tick: 100, item: ITEMS.camera, raised: false, block: block("minecraft:chest") });
+    assert.deepEqual([chest.cancel, chest.action], [false, null]);
+});
+
+test("route camera idle: Sneak + Aim opens the menu, except within 20 ticks after Sneak lowered the camera", () => {
+    assert.equal(r({ sneaking: true }).action, "menu");
+    assert.equal(r({ sneaking: true, source: "block", block: block("minecraft:stone") }).action, "menu", "on a plain block too");
+    assert.equal(r({ sneaking: true, sneakLowerTick: 81 }).action, "raise", "19 ticks after the Sneak-lower: raise");
+    assert.equal(r({ sneaking: true, sneakLowerTick: 80 }).action, "menu", "20 ticks after: the menu again");
+    assert.equal(r({ sneaking: false, sneakLowerTick: 95 }).action, "raise");
+    assert.equal(r({ item: ITEMS.exposed, sneaking: true }).action, "negatives", "the guard is the camera's only");
+    assert.equal(menuPress(true, null, 5), true);
+    assert.equal(menuPress(true, 0, 19), false);
+    assert.equal(menuPress(undefined, null, 5), false);
+});
+
+test("route camera raised: itemUse is the shutter; block and entity taps always cancelled, the shutter only for crosshair inputs", () => {
+    const use = r({ raised: true });
+    assert.deepEqual([use.cancel, use.action], [false, "shutter"]);
+    for (const source of ["block", "entity"]) {
+        for (const id of [BLOCK_TABLE, "minecraft:chest", "minecraft:stone", "minecraft:frame"]) {
+            const touch = r({ raised: true, source, inputMode: "Touch", block: block(id) });
+            assert.deepEqual([touch.cancel, touch.action, touch.hint], [true, null, null], `${source} ${id} on touch: silent`);
+        }
+        for (const inputMode of ["KeyboardAndMouse", "Gamepad"]) {
+            const x = r({ raised: true, source, inputMode, block: block("minecraft:chest") });
+            assert.deepEqual([x.cancel, x.action], [true, "shutter"], `${source} ${inputMode}`);
+        }
+        const unknown = r({ raised: true, source, inputMode: undefined, block: block("minecraft:stone") });
+        assert.deepEqual([unknown.cancel, unknown.action], [true, null], "unknown input mode: dropped like touch");
+    }
+    const sneakingRaised = r({ raised: true, sneaking: true });
+    assert.equal(sneakingRaised.action, "shutter", "no menu from the viewfinder");
+    const repeat = route({ last: 99 }, { source: "block", tick: 100, item: ITEMS.camera, raised: true, inputMode: "KeyboardAndMouse", block: block("minecraft:stone") });
+    assert.deepEqual([repeat.cancel, repeat.action], [true, null], "a repeat is cancelled but never a shutter");
+    assert.equal(isCrosshairInput("Touch"), false);
+    assert.equal(isCrosshairInput(""), false);
+    assert.equal(isCrosshairInput("MotionController"), true);
+});
+
+test("route: vanilla item frames (decision 16) refuse exposed film and cameras with shot frames; snapshots pass with a one-time hint", () => {
+    for (const frame of ["minecraft:frame", "minecraft:glow_frame"]) {
+        const ex = r({ item: ITEMS.exposed, source: "block", block: block(frame) });
+        assert.deepEqual([ex.cancel, ex.action, ex.hint, ex.hintOnce], [true, null, HINT_VFRAME_REFUSED, false], frame);
+        const shot = r({ item: ITEMS.camera, filmShot: 1, source: "block", block: block(frame) });
+        assert.deepEqual([shot.cancel, shot.action, shot.hint], [true, null, HINT_VFRAME_REFUSED]);
+        for (const filmShot of [0, undefined]) {
+            const empty = r({ item: ITEMS.camera, filmShot, source: "block", block: block(frame) });
+            assert.deepEqual([empty.cancel, empty.action, empty.hint], [false, null, null], "no shot frame: vanilla takes the camera");
+        }
+        const snap = r({ item: ITEMS.snapshot, source: "block", block: block(frame) });
+        assert.deepEqual([snap.cancel, snap.action, snap.hint, snap.hintOnce], [false, null, HINT_VFRAME_SNAPSHOT, true]);
+        const book = r({ item: ITEMS.handbook, source: "block", block: block(frame) });
+        assert.deepEqual([book.cancel, book.action, book.hint], [false, null, null]);
+    }
+    const repeat = route({ last: 99 }, { source: "block", tick: 100, item: ITEMS.exposed, raised: false, block: block("minecraft:frame") });
+    assert.deepEqual([repeat.counts, repeat.cancel, repeat.hint], [false, true, null], "a repeat is still refused (else vanilla would insert it), without a second hint");
+    assert.equal(isVanillaFrame("minecraft:glow_frame"), true);
+    assert.equal(isVanillaFrame(BLOCK_FRAME), false);
+});
+
+test("INTERACTIVE_V1 as the router sees it: frames and containers pass, the snapshot's exclusions are cancelled", () => {
+    for (const id of ["minecraft:frame", "minecraft:glow_frame", "minecraft:chest", "minecraft:barrel", "minecraft:lever", "minecraft:stone_button", "minecraft:bed"]) {
+        assert.ok(INTERACTIVE_V1.has(id), id);
+        assert.equal(vanillaActs({ typeId: id }), true, id);
+    }
+    for (const id of ["minecraft:bookshelf", "minecraft:bedrock", "minecraft:iron_door", "minecraft:iron_trapdoor", "minecraft:end_portal_frame", "minecraft:shelf_mushroom", BLOCK_TABLE, BLOCK_FRAME]) {
+        assert.equal(vanillaActs({ typeId: id }), false, id);
+    }
+    assert.equal(vanillaActs({ typeId: "othermod:safe", hasInventory: true }), true);
+});
+
+test("route: a block event without block info is treated as a plain block", () => {
+    const x = r({ source: "block", item: ITEMS.snapshot });
+    assert.deepEqual([x.cancel, x.action], [true, "viewer"]);
+});

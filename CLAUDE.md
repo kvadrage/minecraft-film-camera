@@ -80,8 +80,9 @@ Owner decisions:
 
 ## Current version
 **v0.1.0** — scaffold (2026-12-12, `bedrock-addon-pipeline` skill) on API 2.8.0 / game 1.26.30+; stage 0 (research +
-spikes) done except three render probes; v0.1 spec in progress. Nothing
-released yet. The pack icon is a placeholder (pixel-art film camera from `tools/make-assets.py`).
+spikes) done except three render probes; v0.1 spec `docs/v0.1-SPEC.md`; stage-1 spikes S1–S10 done; **phase P1
+done** (pure modules + generated data + lang files + 590 unit tests, notes in `docs/p1-notes.md`); next P2 (content
+and assets) and the remaining spikes S11–S16. Nothing released yet. The pack icon is a placeholder (pixel-art film camera from `tools/make-assets.py`).
 
 ## Tech stack
 - `@minecraft/server` **2.8.0** + `@minecraft/server-ui` **2.0.0** (stable), `min_engine_version` **1.26.30**
@@ -103,13 +104,27 @@ src/behavior_pack/
   scripts/commands.js      ← /filmcam:… custom commands (GameDirectors, cheatsRequired:false, own isAdmin guard)
   scripts/forms.js         ← server-ui layer: title+body+buttons, UserBusy retry, swappable classes for tests
   scripts/text.js          ← pure: RawMessage helpers, lines() "§r\n", pixel-font glyphs, durations with U+00A0
+  scripts/core/            ← P1 pure modules (no Minecraft imports; engine state comes in through adapters), one
+                             tests/unit/<name>.test.mjs each — see Architecture
+  scripts/data/            ← GENERATED, FROZEN tables (`node tools/gen-data.mjs`, byte-identical on rerun; never edit):
+                             block_colors_v1 (1466 ids → albedo/kind/hot/biome), interactive_v1 (223 ids), albedo_v1
+                             (ALBEDO_V1 ×256), palettes_v1 (DISPLAY256, PAL16), entity_colors_v1 (+ engine-only ids)
 src/resource_pack/
-  manifest.json, texts/{languages.json, en_US, en_GB (= en_US), ru_RU}.lang
+  manifest.json, texts/{languages.json, en_US, en_GB (= en_US through the spelling map color→colour, gray→grey),
+  ru_RU}.lang (266 keys each, same order; Russian frame texts say «Фоторамка» — vanilla «Рамка» = Item Frame)
   textures/…/filmcam/…      ← the add-on's own textures only under a namespaced folder (never a vanilla path)
-tests/unit/                ← node:test: lang files + names, text helpers, RP assets (npm test)
+tests/unit/                ← node:test (npm test): one file per core module, fakeworld.mjs (voxel world + Dimension
+                             adapter for capture_plan), data.test (tables vs blocks.json, frozen hashes), lang.test +
+                             keys.test (every key used in code exists in all three langs, %s counts, vanilla-name
+                             collisions, pixel glyphs, no colour codes on buttons), text helpers, RP assets
 tests/e2e/                 ← headless BDS 1.26.66.1 by default (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
                              render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs)
 tests/e2e/bot/             ← real-client bots (bedrock-protocol): setup.sh, lib.mjs, items.mjs, run_bots.mjs
+tools/gen-data.mjs         ← generates scripts/data/* and tools/data/palettes_v1.json from tools/blockcolors/blocks.json,
+                             @minecraft/vanilla-data (transitive dependency of @minecraft/server) and
+                             tools/data/vanilla_entity_families.json (`--extract-entities <BDS behavior_packs dir>`
+                             refreshes it via tools/brarchive.mjs, the BDS vanilla .brarchive reader)
+tools/blockcolors/         ← the block colour source table (all 1466 ids; README; `node tools/blockcolors/build.cjs`)
 tools/make-assets.py       ← generates the art (pure Python, no Pillow): pack icons now; item icons, block textures and
                              the photo glyph sheets later
 tools/build-mcaddon.sh     ← dist/FilmCamera-v<version>.mcaddon; refuses on version mismatch, on a changed src/
@@ -123,14 +138,32 @@ spikes/stage0/             ← throwaway stage-0 spikes (README): spike.js + run
 store/curseforge/          ← store page kit (description EN then RU, summary, changelog, upload checklist)
 docs/                      ← v0.1-SPEC.md (the implementation spec, English: draft from the design workflow; §16 stage-1
                              spikes and §17 owner questions come first), api-2.8.0-reference.md (exact 2.8.0 signatures for v0.1, workflow-generated; verified
-                             facts win), DESIGN.md (problem statement, stage 0, owner decisions — Russian), stage0/ (reviewed
+                             facts win), p1-notes.md (P1 readings of the spec, open items, review fixes), DESIGN.md (problem statement, stage 0, owner decisions — Russian), stage0/ (reviewed
                              frames from the retail client, no player names), release notes
                              vX.Y.Z-RN.md, the beta tester checklist (Russian)
 QUESTIONS.md               ← the in-game checklist (only what needs a screen) + open questions
 ```
 
 ## Architecture
-(Fill in as it is built — keep in sync with every code change.) Patterns that worked (§4): logic in pure modules
+Pure core (P1, 2026-12-12) — the engine glue (P3–P5, not written yet) owns every Minecraft call and passes state in:
+- Formats (FROZEN; a change = a new version): `pixel` (32-bit raw pixel word v1), `codec` (W1 raw frames, P1 developed
+  pictures, headers ≤ 1,024 B, store frame ≤ 27,000 B, snapshot / Photo Frame record ≤ 8,000 B — all UTF-8 bytes),
+  the `data/*_v1` tables.
+- Capture: `raymath` (vectors, rayBox, cell exits), `reach` (ray length before an unloaded chunk), `capture_plan`
+  (createCapture/stepCapture over a Dimension-shaped adapter: F23 hop rules, glass/water layers, entity boxes, light,
+  header counters), `queue` (job queue ≤ 8, runSlice with the ms budget, watchdog).
+- Develop: `develop` (B/W, colour with Bayer dither, night, IR, negative → DISPLAY256 indices; fine/simple tiers),
+  `sky` (sky/haze colours by time, weather, dimension), `glyphs` (glyph-page rows for the viewers), `caption`
+  (caption lines, lore, biome keys).
+- Viewfinder: `viewfinder` (reducer: raise/lower/zoom/mode, dueChecks), `marker` (write-ahead player marker,
+  restoreIfStale plan), `press` (press router for every item kind, debounce), `standing` (canRaise refusals, drift),
+  `inputmap` (joystick edges), `zoom` (ladder, FOV, telephoto k/N), `nv_policy` (613-tick signature, theirs/ours),
+  `thermal` (marker points, per-viewer and per-tick budgets), `actionbar` (arbiter), `ui_codes` (title codes).
+- World: `film_store` (world film store over a KV adapter {get, set(k, undefined)=delete, ids}: index, caps 192/96,
+  reservations, sightings, prune), `darkroom` (plans, costs, develop-then-commit), `frames` (Photo Frame records,
+  commitFrame incl. pop, caps 128/32, vanilla-frame rule), `settings` (registry `filmcam:settings` v1),
+  `guide_content` (Camera Handbook pages from the code tables).
+Patterns that worked (§4): logic in pure modules
 with no Minecraft imports + unit tests; before-events and command callbacks are read-only → writes, `form.show`,
 `addItem` via `system.run`; markers + safety nets for engine-driven actions (test each path separately); spread
 per-object polling (hash of coordinates mod N), every tick only while a player watches; one versioned JSON world
@@ -270,7 +303,9 @@ Stage 1, 2026-12-12 (`spikes/stage1/FINDINGS.md`; BDS 1.26.30.5 / 1.26.66.1 / 1.
   reference is wrong that getLightLevel throws in unloaded chunks and that onBreak fires only in destroy mode.
 
 ## Testing
-- `npm test` (unit), `npm run typecheck` (tsc against the pinned typings), `tools/build-mcaddon.sh`.
+- `npm test` (unit: 590 tests, 2026-12-12), `npm run typecheck` (tsc against the pinned typings; every module is
+  listed in tsconfig.json "files" — add new ones), `tools/build-mcaddon.sh`. Golden development checksums:
+  `GOLDEN=1 node --test tests/unit/develop.test.mjs` prints them (re-record only on purpose).
 - `tests/e2e/run.sh` — full suite on BDS 1.26.66.1 (the iPad's build; + restart persistence);
   `BDS_VERSION=1.26.30.5 tests/e2e/run.sh` (the minimum game — full suite, it has world-level simulated players);
   `BDS_VERSION=1.26.70.3 tests/e2e/run.sh` (the newest, = the retail client); `--nocheats` (the tests tagged

@@ -1,0 +1,187 @@
+// A voxel fake world for tests/unit/capture_plan.test.mjs: the subset of Dimension the capture core uses
+// (getBlockFromRay, isChunkLoaded, getLightLevel, getSkyLightLevel) plus the engine adapter's mapColor/blockName,
+// emulating the verified ray rules (F23):
+//  * maxDistance is floored and inclusive; a non-unit direction does not scale it (the direction is normalized);
+//  * excludeTypes SKIPS a block and the ray goes on;
+//  * includePassableBlocks: plants/torches are hit by their real shape (a sub-box of the cell) only with it on;
+//    structure_void (a full cell) only with it on; barrier always; light_block never;
+//  * glass is a full cell; panes and bars only their centre post (an unconnected pane);
+//  * includeLiquidBlocks: water is hit only where the ray goes from a non-water cell into water, and a ray that
+//    starts inside water passes through all water; lava is a full liquid cell;
+//  * a ray starting inside a full block (leaves) returns that block at its exit face;
+//  * chunks: `unloaded` columns hold nothing the ray can see (a ray crossing only unloaded space returns undefined)
+//    and isChunkLoaded is false there; `notTicking` columns report loaded but a hit there THROWS;
+//  * light: lightFn(cell) → {L, S} (default 15/15), every read recorded; unloaded reads return 15/15 (F21).
+// Every call is recorded in world.calls for the tests.
+
+/** @typedef {{x: number, y: number, z: number}} Vec3 */
+
+const FACE_ENTER = { x: ["West", "East"], y: ["Down", "Up"], z: ["North", "South"] }; // entering a cell moving + / −
+const FACE_EXIT = { x: ["East", "West"], y: ["Up", "Down"], z: ["South", "North"] }; // leaving a cell moving + / −
+const AXES = ["x", "y", "z"];
+
+const POST = { min: { x: 7 / 16, y: 0, z: 7 / 16 }, max: { x: 9 / 16, y: 1, z: 9 / 16 } };
+const PLANT = { min: { x: 5 / 16, y: 0, z: 5 / 16 }, max: { x: 11 / 16, y: 10 / 16, z: 11 / 16 } };
+
+/**
+ * Shape of a block type: "none" (never hit), "full", "passableFull" (only with includePassableBlocks),
+ * "water", "lava", or {box, passable} (a sub-box of the cell).
+ * @param {string} id
+ */
+export function defaultShape(id) {
+    const bare = id.replace(/^minecraft:/, "");
+    if (bare === "air" || bare.startsWith("light_block")) return "none";
+    if (bare === "structure_void") return "passableFull";
+    if (bare === "water" || bare === "flowing_water" || bare === "bubble_column") return "water";
+    if (bare === "lava" || bare === "flowing_lava") return "lava";
+    if (bare.endsWith("_pane") || bare.endsWith("_bars")) return { box: POST, passable: false };
+    if (["torch", "poppy", "dandelion", "short_grass", "rail", "redstone_torch", "soul_torch"].includes(bare)) return { box: PLANT, passable: true };
+    return "full";
+}
+
+/** @param {Vec3} o @param {Vec3} d @param {Vec3} min @param {Vec3} max */
+function slab(o, d, min, max) {
+    let t0 = -Infinity, t1 = Infinity, face = null;
+    for (const a of AXES) {
+        if (Math.abs(d[a]) < 1e-12) {
+            if (o[a] < min[a] || o[a] > max[a]) return null;
+            continue;
+        }
+        const tn = ((d[a] > 0 ? min[a] : max[a]) - o[a]) / d[a];
+        const tf = ((d[a] > 0 ? max[a] : min[a]) - o[a]) / d[a];
+        if (tn > t0) { t0 = tn; face = FACE_ENTER[a][d[a] > 0 ? 0 : 1]; }
+        if (tf < t1) t1 = tf;
+        if (t0 > t1) return null;
+    }
+    if (face === null || t0 < 0) return null;
+    return { t: t0, face };
+}
+
+/**
+ * @param {{
+ *   unloaded?: Iterable<string>, notTicking?: Iterable<string>,
+ *   lightFn?: (cell: Vec3) => {L: number, S: number},
+ *   tints?: Record<string, {red: number, green: number, blue: number}>,
+ *   names?: Record<string, string>,
+ *   shapes?: Record<string, any>,
+ * }} [opt]
+ */
+export function createFakeWorld(opt = {}) {
+    /** @type {Map<string, string>} */
+    const blocks = new Map();
+    const unloaded = new Set(opt.unloaded ?? []);
+    const notTicking = new Set(opt.notTicking ?? []);
+    const lightFn = opt.lightFn ?? (() => ({ L: 15, S: 15 }));
+    const tints = opt.tints ?? {};
+    const names = opt.names ?? {};
+    const shapes = opt.shapes ?? {};
+    const calls = { casts: [], light: [], sky: [], chunks: [], mapColor: 0, blockName: 0 };
+
+    const key = (x, y, z) => `${x},${y},${z}`;
+    const chunkKey = (x, z) => `${Math.floor(x / 16)},${Math.floor(z / 16)}`;
+    const shapeOf = (id) => shapes[id] ?? defaultShape(id);
+    const full = (id) => !id.includes(":") ? `minecraft:${id}` : id;
+
+    const world = {
+        blocks, calls, unloaded, notTicking,
+        /** @param {number} x @param {number} y @param {number} z @param {string} id */
+        set(x, y, z, id) { blocks.set(key(x, y, z), full(id)); return world; },
+        /** Inclusive box fill. */
+        fill(x0, y0, z0, x1, y1, z1, id) {
+            for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++)
+                for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++)
+                    for (let z = Math.min(z0, z1); z <= Math.max(z0, z1); z++) world.set(x, y, z, id);
+            return world;
+        },
+        get(x, y, z) { return blocks.get(key(x, y, z)); },
+        /** @param {number} x @param {number} z */
+        loadedAt(x, z) { return !unloaded.has(chunkKey(x, z)); },
+
+        // ── the adapter ──
+        getBlockFromRay(origin, direction, options = {}) {
+            calls.casts.push({ origin: { ...origin }, dir: { ...direction }, options: { ...options, excludeTypes: options.excludeTypes ? [...options.excludeTypes] : undefined } });
+            const len = Math.hypot(direction.x, direction.y, direction.z);
+            const d = { x: direction.x / len, y: direction.y / len, z: direction.z / len };
+            const maxD = Math.floor(options.maxDistance ?? 64);
+            const exclude = new Set(options.excludeTypes ?? []);
+            const liquids = options.includeLiquidBlocks === true, passable = options.includePassableBlocks === true;
+            const c = { x: Math.floor(origin.x), y: Math.floor(origin.y), z: Math.floor(origin.z) };
+            const visible = (x, y, z) => world.loadedAt(x, z) ? blocks.get(key(x, y, z)) : undefined;
+            const startId = visible(c.x, c.y, c.z);
+            const fromWater = startId !== undefined && shapeOf(startId) === "water";
+            let prevWater = fromWater;
+            const step = {}, tNext = {}, tDelta = {};
+            for (const a of AXES) {
+                step[a] = d[a] > 0 ? 1 : d[a] < 0 ? -1 : 0;
+                tNext[a] = step[a] > 0 ? (c[a] + 1 - origin[a]) / d[a] : step[a] < 0 ? (c[a] - origin[a]) / d[a] : Infinity;
+                tDelta[a] = step[a] ? Math.abs(1 / d[a]) : Infinity;
+            }
+            let tEnter = 0, enterFace = null;
+            const hitAt = (t, face, cell, id) => {
+                if (t > maxD) return { stop: true };
+                if (notTicking.has(chunkKey(cell.x, cell.z))) throw new Error("Trying to access location (…) which is not in a chunk currently loaded and ticking");
+                const p = { x: origin.x + d.x * t, y: origin.y + d.y * t, z: origin.z + d.z * t };
+                return { hit: { block: { typeId: id, location: { ...cell } }, face, faceLocation: { x: p.x - cell.x, y: p.y - cell.y, z: p.z - cell.z } } };
+            };
+            for (let guard = 0; guard < 4096; guard++) {
+                if (tEnter > maxD) return undefined;
+                const id = visible(c.x, c.y, c.z);
+                const shape = id === undefined ? "none" : shapeOf(id);
+                let r = null;
+                if (id !== undefined && !exclude.has(id)) {
+                    if (shape === "water") {
+                        if (liquids && !fromWater && !prevWater && enterFace) r = hitAt(tEnter, enterFace, c, id);
+                    } else if (shape === "full" || shape === "lava" || (shape === "passableFull" && passable)) {
+                        if (shape !== "lava" || liquids) {
+                            if (enterFace === null) {
+                                // the ray starts inside: the origin block at its exit face (F23)
+                                let tx = Infinity, fx = null;
+                                for (const a of AXES) if (step[a] && tNext[a] < tx) { tx = tNext[a]; fx = FACE_EXIT[a][step[a] > 0 ? 0 : 1]; }
+                                r = hitAt(tx, fx, c, id);
+                            } else r = hitAt(tEnter, enterFace, c, id);
+                        }
+                    } else if (shape && typeof shape === "object" && (passable || !shape.passable)) {
+                        const min = { x: c.x + shape.box.min.x, y: c.y + shape.box.min.y, z: c.z + shape.box.min.z };
+                        const max = { x: c.x + shape.box.max.x, y: c.y + shape.box.max.y, z: c.z + shape.box.max.z };
+                        const s = slab(origin, d, min, max);
+                        if (s) r = hitAt(s.t, s.face, c, id);
+                    }
+                }
+                if (r && r.stop) return undefined;
+                if (r) return r.hit;
+                prevWater = id !== undefined && shape === "water" && !exclude.has(id);
+                // next cell
+                let a = "x";
+                if (tNext.y < tNext[a]) a = "y";
+                if (tNext.z < tNext[a]) a = "z";
+                if (tNext[a] === Infinity) return undefined;
+                tEnter = tNext[a];
+                tNext[a] += tDelta[a];
+                c[a] += step[a];
+                enterFace = FACE_ENTER[a][step[a] > 0 ? 0 : 1];
+            }
+            return undefined;
+        },
+        isChunkLoaded(location) {
+            calls.chunks.push({ ...location });
+            return world.loadedAt(location.x, location.z);
+        },
+        getLightLevel(location) {
+            calls.light.push({ ...location });
+            return world.loadedAt(location.x, location.z) ? lightFn(location).L : 15;
+        },
+        getSkyLightLevel(location) {
+            calls.sky.push({ ...location });
+            return world.loadedAt(location.x, location.z) ? lightFn(location).S : 15;
+        },
+        mapColor(hit) {
+            calls.mapColor++;
+            return tints[hit.block.typeId];
+        },
+        blockName(hit) {
+            calls.blockName++;
+            return names[hit.block.typeId] ?? `tile.${hit.block.typeId.replace(/^minecraft:/, "")}.name`;
+        },
+    };
+    return world;
+}
