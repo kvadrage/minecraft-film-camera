@@ -381,6 +381,12 @@ test("Russian: [Take the snapshot] is «Забрать снимок», never «�
     for (const k of ["filmcam.msg.vframe.refused", "filmcam.guide.snap.vframe_icon"]) assert.ok(/(?<!\p{L})рамк/iu.test(ru.get(k)), k);
 });
 
+test("Russian /filmcam:inspect: the roll id is the film's code («Код плёнки»), not a film called «abcd1234»", () => {
+    const ru = readLang("ru_RU");
+    assert.equal(ru.get("filmcam.cmd.inspect.roll"), "Код плёнки: %s ∙ кадров в хранилище: %s");
+    assert.equal(ru.get("filmcam.cmd.inspect.snapshot"), "Снимок: %s ∙ код плёнки %s ∙ кадр %s");
+});
+
 test("Russian: the handbook's item-frame lines say «обычная рамка», next to the chapter's «фоторамка» lines", () => {
     const ru = readLang("ru_RU");
     assert.equal(ru.get("filmcam.guide.snap.vframe_icon"), "В обычной рамке виден только значок снимка");
