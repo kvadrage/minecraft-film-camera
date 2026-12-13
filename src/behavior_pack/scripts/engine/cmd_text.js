@@ -1,0 +1,261 @@
+// Film Camera — engine/cmd_text.js: area E, the texts of the /filmcam: commands (spec §11 Commands, §13): the status
+// page and its console line, the held-item inspection, the Photo Frame list, the film store's prune list. Pure (no
+// @minecraft/server import): plain data in; RawMessages with lang keys out for players (the RP translates them for
+// the reader), plain English out for the server console (CustomCommandResult.message, logs). Unit-tested in
+// tests/unit/engine_book_cmd.test.mjs. Never the word "Error" in a console text (tests/e2e/run.sh greps for it).
+
+import { tr, cat, BULLET, NBSP, durationRaw, durationText, TICKS_PER_SECOND } from "../text.js";
+import { listedOptions, optionLine, valueWord } from "../core/settings.js";
+import { dimensionName, modeName, processName, zoomText } from "../core/caption.js";
+
+/**
+ * @typedef {import("../core/settings.js").Features} Features
+ * @typedef {{ jobs: number, ms: number, maxMs: number, rays: number, errors: number }} KindStats
+ * @typedef {{
+ *   size: number, waiting: number, parked: number, reserved?: number,
+ *   active: { jobId: string, playerId: string, kind: string, age: number } | null,
+ *   stats?: Record<string, KindStats>, lastTickRays?: number, lastTickMs?: number,
+ * }} QueueStatusLike
+ * @typedef {{
+ *   version: string,
+ *   uptime: number,
+ *   vf?: { raised: number, names: string[], particlesPerSecond: number },
+ *   queue?: QueueStatusLike,
+ *   activeName?: string,
+ *   store?: { frames: number, max: number, rolls: number, unseen: number, bytes: number },
+ *   unseenAge: number,
+ *   frames?: { frames: number, max: number, bytes: number },
+ *   worldBytes?: number,
+ *   settings: Record<string, any>,
+ *   features: Readonly<Features>,
+ *   debug: boolean,
+ *   failures: number,
+ *   stubs: string[],
+ * }} StatusData
+ *   Every reading may be missing (it threw): the page shows "?" for it, never fails. unseenAge: ORPHAN_AGE in ticks.
+ *   store.bytes is core storeStatus's ESTIMATE (FRAME_BYTES_EST per stored frame): shown as 'about …', never as a
+ *   measured size — the world's real total is worldBytes (getDynamicPropertyTotalByteCount).
+ */
+
+const SEP = " ∙ ";
+/** @param {number | undefined} n */
+const num = (n) => (typeof n === "number" && Number.isFinite(n) ? String(Math.round(n * 10) / 10) : "?");
+/** Whole milliseconds as a RawMessage ('1234 ms', units from the lang). @param {number | undefined} n */
+export const msRaw = (n) => tr("filmcam.status.ms", typeof n === "number" && Number.isFinite(n) ? String(Math.round(n)) : "?");
+/** Bytes as kilobytes with one decimal ('5.2 KB'). @param {number | undefined} bytes */
+export function kbText(bytes) {
+    return typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0 ? String(Math.round(bytes / 102.4) / 10) : "?";
+}
+/** @param {number | undefined} bytes */
+export const kbRaw = (bytes) => tr("filmcam.status.kb", kbText(bytes));
+/** Bytes ('156 B'). @param {number} bytes */
+export const bytesRaw = (bytes) => tr("filmcam.status.bytes", num(bytes));
+/** A job kind's word. @type {Readonly<Record<string, string>>} */
+export const KIND_KEYS = Object.freeze({ capture: "filmcam.status.kind.capture", develop: "filmcam.status.kind.develop" });
+/** @param {string} kind */
+const kindRaw = (kind) => (Object.prototype.hasOwnProperty.call(KIND_KEYS, kind) ? tr(KIND_KEYS[kind]) : { text: kind });
+/** On / Off in the reader's language (the settings' own words). @param {boolean} on */
+export const onOffRaw = (on) => tr(on ? "filmcam.settings.on" : "filmcam.settings.off");
+
+/** Average and longest ms of one job kind. @param {KindStats | undefined} s */
+function kindNumbers(s) {
+    if (!s || !(s.jobs > 0)) return { jobs: s ? s.jobs : 0, avg: 0, max: s ? s.maxMs : 0 };
+    return { jobs: s.jobs, avg: s.ms / s.jobs, max: s.maxMs };
+}
+
+/**
+ * The status page body, line by line (spec §11: version, raised players, queue and the active job's age, average/max
+ * capture ms, rays per tick, particles per second, frames/FRAME_MAX, the film store, the world's property bytes, the
+ * settings; plus the debug log, failures since the start and areas not ready, for the beta).
+ * @param {StatusData} d
+ * @returns {any[]} RawMessages (scripts/text.js lines() joins them)
+ */
+export function statusLines(d) {
+    /** @type {any[]} */
+    const out = [tr("filmcam.status.version", d.version), tr("filmcam.status.uptime", durationRaw(d.uptime))];
+    out.push(tr("filmcam.status.raised", d.vf ? num(d.vf.raised) : "?"));
+    if (d.vf && d.vf.names.length) out.push(tr("filmcam.status.raised_by", d.vf.names.join(", ")));
+    const q = d.queue;
+    out.push(tr("filmcam.status.queue", q ? num(q.size) : "?", q ? num(q.waiting) : "?", q ? num(q.parked) : "?"));
+    if (q && q.active) {
+        out.push(tr("filmcam.status.active", kindRaw(q.active.kind), d.activeName ?? q.active.playerId, durationRaw(q.active.age)));
+    } else out.push(tr("filmcam.status.active_none"));
+    const cap = kindNumbers(q?.stats?.capture), dev = kindNumbers(q?.stats?.develop);
+    out.push(tr("filmcam.status.captures", num(cap.jobs), msRaw(cap.avg), msRaw(cap.max)));
+    out.push(tr("filmcam.status.developments", num(dev.jobs), msRaw(dev.avg), msRaw(dev.max)));
+    out.push(tr("filmcam.status.rays", num(q?.lastTickRays), msRaw(q?.lastTickMs)));
+    out.push(tr("filmcam.status.particles", d.vf ? num(d.vf.particlesPerSecond) : "?"));
+    const f = d.frames;
+    out.push(tr("filmcam.status.frames", f ? num(f.frames) : "?", f ? num(f.max) : "?", kbRaw(f?.bytes)));
+    const s = d.store;
+    out.push(tr("filmcam.status.store", s ? num(s.frames) : "?", s ? num(s.max) : "?", s ? num(s.rolls) : "?"));
+    out.push(tr("filmcam.status.store_old", durationRaw(d.unseenAge), s ? num(s.unseen) : "?", kbRaw(s?.bytes)));
+    out.push(tr("filmcam.status.world", kbRaw(d.worldBytes)));
+    for (const o of listedOptions(d.features)) out.push(cat(BULLET, optionLine(o, d.settings[o.id])));
+    out.push(tr("filmcam.status.debug", onOffRaw(d.debug)));
+    out.push(tr("filmcam.status.failures", num(d.failures)));
+    if (d.stubs.length) out.push(tr("filmcam.status.not_ready", d.stubs.join(", ")));
+    return out;
+}
+
+/**
+ * The status as one plain English line (the server console).
+ * @param {StatusData} d
+ */
+export function statusLine(d) {
+    const q = d.queue;
+    const cap = kindNumbers(q?.stats?.capture), dev = kindNumbers(q?.stats?.develop);
+    const active = q && q.active ? `${q.active.kind} of ${d.activeName ?? q.active.playerId} for ${durationText(q.active.age)}` : "none";
+    const parts = [
+        `Film Camera v${d.version}`,
+        `running ${durationText(d.uptime)}`,
+        `raised ${d.vf ? num(d.vf.raised) : "?"}${d.vf && d.vf.names.length ? ` (${d.vf.names.join(", ")})` : ""}`,
+        `queue ${q ? num(q.size) : "?"} (waiting ${q ? num(q.waiting) : "?"}, parked ${q ? num(q.parked) : "?"}), active ${active}`,
+        `captures ${num(cap.jobs)} avg ${num(Math.round(cap.avg))} ms max ${num(Math.round(cap.max))} ms`,
+        `developments ${num(dev.jobs)} avg ${num(Math.round(dev.avg))} ms max ${num(Math.round(dev.max))} ms`,
+        `last tick ${num(q?.lastTickRays)} rays ${num(q?.lastTickMs)} ms`,
+        `particles/s ${d.vf ? num(d.vf.particlesPerSecond) : "?"}`,
+        `photo frames ${d.frames ? `${num(d.frames.frames)}/${num(d.frames.max)}` : "?"} (${kbText(d.frames?.bytes)} KB)`,
+        `store frames ${d.store ? `${num(d.store.frames)}/${num(d.store.max)}` : "?"}, rolls ${d.store ? num(d.store.rolls) : "?"}, unseen ${durationText(d.unseenAge)} ${d.store ? num(d.store.unseen) : "?"}, about ${kbText(d.store?.bytes)} KB (estimate)`,
+        `world data ${kbText(d.worldBytes)} KB`,
+        settingsLine(d.settings, d.features),
+        `debug ${d.debug ? "on" : "off"}`,
+        `failures ${num(d.failures)}`,
+    ];
+    if (d.stubs.length) parts.push(`not ready: ${d.stubs.join(", ")}`);
+    return parts.join("; ");
+}
+
+/** "captionCoords=off captureLoad=normal" (core settingsText). @param {Record<string, any>} values @param {Readonly<Features>} features */
+function settingsLine(values, features) {
+    return listedOptions(features).map((o) => `${o.id}=${valueWord(o, values[o.id])}`).join(" ");
+}
+
+// ── /filmcam:inspect ───────────────────────────────────────────────────────────
+
+/**
+ * What /filmcam:inspect read from the held item (cmd_run.js reads, this formats).
+ * @typedef {{
+ *   typeId: string, nameKey?: string, amount: number,
+ *   props: { id: string, bytes: number, v?: number }[],
+ *   kind: "camera" | "exposed" | "snapshot" | "other",
+ *   cam?: import("../core/item_data.js").CamData | null,
+ *   film?: import("../core/item_data.js").FilmData | null,
+ *   snap?: { ok: boolean, p?: string, roll?: string, fr?: number, devBy?: string, day?: number, w?: number, h?: number } | null,
+ *   roll?: { roll: string, known: boolean, stored: number, blank: number[], seenAge: number | null, holder: string },
+ * } | null} InspectData
+ *   null = an empty hand; props: every dynamic property with its UTF-8 bytes and its schema version (a JSON "v");
+ *   cam / film / snap null = present but unreadable; roll.holder "" = nobody.
+ */
+
+/** Frame indices as people count them (1-based), or "—". @param {number[]} ix */
+const indexList = (ix) => (ix.length ? ix.map((i) => String(i + 1)).join(", ") : "—");
+
+/**
+ * The inspection page's lines: the item, each property's bytes, its data, and for a camera's or exposed film's roll:
+ * frames stored, blank frames, last seen, the holder (spec §11).
+ * @param {InspectData} d
+ * @returns {any[]}
+ */
+export function inspectLines(d) {
+    if (!d) return [tr("filmcam.cmd.inspect.none")];
+    /** @type {any[]} */
+    const out = [tr("filmcam.cmd.inspect.item", d.nameKey ? { translate: d.nameKey } : d.typeId, d.amount > 1 ? `${d.typeId}${NBSP}×${d.amount}` : d.typeId)];
+    for (const p of d.props) out.push(cat(BULLET, p.v === undefined ? `${p.id}: ` : `${p.id} v${p.v}: `, bytesRaw(p.bytes)));
+    if (!d.props.length && d.kind !== "camera") {
+        out.push(tr("filmcam.cmd.inspect.nodata")); // a fresh camera reads as the defaults; anything else has nothing
+        return out;
+    }
+    if (d.kind === "other") return out; // not ours: the properties are listed, not interpreted
+    if (d.kind === "camera") {
+        if (d.cam === null) out.push(tr("filmcam.cmd.inspect.damaged"));
+        else if (d.cam) {
+            out.push(tr("filmcam.cmd.inspect.camera", d.cam.id || "—", modeName(d.cam.mode), zoomText(d.cam.zoom)));
+            out.push(d.cam.film ? tr("filmcam.cmd.inspect.film", String(d.cam.film.n), String(d.cam.film.cap), d.cam.film.by || "—") : tr("filmcam.cmd.inspect.nofilm"));
+        }
+    } else if (d.kind === "exposed") {
+        if (!d.film) out.push(tr("filmcam.cmd.inspect.damaged"));
+        else out.push(tr("filmcam.cmd.inspect.exposed", String(d.film.fr.length), String(d.film.shot), d.film.by || "—"));
+    } else if (d.kind === "snapshot") {
+        const s = d.snap;
+        if (!s || !s.ok) out.push(tr("filmcam.cmd.inspect.damaged"));
+        if (s && s.p !== undefined) {
+            out.push(tr("filmcam.cmd.inspect.snapshot", processName(s.p) ?? s.p, s.roll ?? "—", s.fr === undefined ? "—" : String(s.fr + 1)));
+            out.push(tr("filmcam.cmd.inspect.developed", s.devBy || "—", s.day === undefined ? "—" : String(s.day)));
+            if (s.ok) out.push(tr("filmcam.cmd.inspect.picture", num(s.w), num(s.h), tr("filmcam.cmd.inspect.readable")));
+        }
+    }
+    const r = d.roll;
+    if (r) {
+        out.push(tr("filmcam.cmd.inspect.roll", r.roll, String(r.stored)));
+        if (!r.known) out.push(tr("filmcam.cmd.inspect.not_stored"));
+        out.push(tr("filmcam.cmd.inspect.blank", indexList(r.blank)));
+        if (r.known) out.push(tr("filmcam.cmd.inspect.seen", durationRaw(r.seenAge ?? 0), r.holder ? r.holder : tr("filmcam.cmd.inspect.nobody")));
+    }
+    return out;
+}
+
+// ── /filmcam:frames ────────────────────────────────────────────────────────────
+
+/**
+ * @typedef {{ n: number, key: string, dim: string, x: number, y: number, z: number, by: string, byId: string, bytes: number }} FrameEntry
+ *   core/frames.js frameList() entries
+ */
+
+/** The list as the operator's page (n, dimension, x y z, hanger, size). @param {FrameEntry[]} list @param {number} max */
+export function framesLines(list, max) {
+    /** @type {any[]} */
+    const out = [tr("filmcam.cmd.frames.head", String(list.length), String(max))];
+    if (!list.length) {
+        out.push(tr("filmcam.cmd.frames.none"));
+        return out;
+    }
+    for (const e of list) out.push(tr("filmcam.cmd.frames.line", String(e.n), dimensionName(e.dim), `${e.x} ${e.y} ${e.z}`, e.by || "—", kbRaw(e.bytes)));
+    out.push(tr("filmcam.cmd.frames.hint"));
+    return out;
+}
+
+/** At most this many frames in one console answer (the page lists them all). */
+export const CONSOLE_LIST_MAX = 40;
+/** The list in plain English for the console. @param {FrameEntry[]} list @param {number} max */
+export function framesLine(list, max) {
+    const head = `photo frames with a snapshot ${list.length}/${max}`;
+    if (!list.length) return head;
+    const shown = list.slice(0, CONSOLE_LIST_MAX).map((e) => `${e.n} ${e.dim.replace(/^minecraft:/, "")} ${e.x} ${e.y} ${e.z} ${e.by || "-"} ${kbText(e.bytes)} KB`);
+    const more = list.length > CONSOLE_LIST_MAX ? `; and ${list.length - CONSOLE_LIST_MAX} more` : "";
+    return `${head}: ${shown.join("; ")}${more}`;
+}
+
+// ── /filmcam:prune ─────────────────────────────────────────────────────────────
+
+/**
+ * @typedef {import("../core/film_store.js").PruneEntry} PruneEntry
+ * @typedef {{ ok: true, dryRun: boolean, minAge: number, rolls: PruneEntry[], frames: number }} PruneOk
+ */
+
+/** One roll: id ∙ photographer ∙ frames ∙ unseen for ∙ held by X (offline). @param {PruneEntry} r */
+function pruneEntry(r) {
+    const line = tr("filmcam.cmd.prune.entry", r.roll, r.by || "—", String(r.frames), durationRaw(r.unseenTicks));
+    return r.hold ? cat(line, SEP, tr("filmcam.cmd.prune.held", r.holdName || r.hold)) : line;
+}
+
+/** The dry run's page: how many rolls / frames are that old, each roll, how to delete them. @param {PruneOk} r */
+export function pruneLines(r) {
+    /** @type {any[]} */
+    const out = [tr("filmcam.cmd.prune.dry", durationRaw(r.minAge), String(r.rolls.length), String(r.frames))];
+    for (const e of r.rolls) out.push(cat(BULLET, pruneEntry(e)));
+    if (r.rolls.length) out.push(tr("filmcam.cmd.prune.how"));
+    return out;
+}
+
+/** The prune in plain English (console, logs). @param {PruneOk} r */
+export function pruneLine(r) {
+    const list = r.rolls.slice(0, CONSOLE_LIST_MAX).map((e) => `${e.roll} ${e.by || "-"} ${e.frames} frames unseen ${durationText(e.unseenTicks)}${e.hold ? ` held by ${e.holdName || e.hold} (offline)` : ""}`);
+    const head = r.dryRun
+        ? `dry run: rolls unseen for ${durationText(r.minAge)} or more: ${r.rolls.length}, frames ${r.frames}`
+        : `Pruned rolls: ${r.rolls.length}, frames: ${r.frames}`;
+    return list.length ? `${head}: ${list.join("; ")}${r.rolls.length > CONSOLE_LIST_MAX ? "; …" : ""}` : head;
+}
+
+/** Hours as ticks (the smallest prune age as a duration: 'The age must be at least 15 min'). @param {number} hours */
+export const hoursTicks = (hours) => Math.round(hours * 3600 * TICKS_PER_SECOND);
