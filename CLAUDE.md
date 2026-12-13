@@ -444,6 +444,13 @@ committed E2E or unit test of its area):
 - F48 (E, bots on 1.26.66.1) A custom command returning Success without a message sends no command_output packet; a
   Failure without a message sends message_id "" (an empty red line on the client is likely) — player refusals that
   already chatted return Success.
+- Beta-flow rehearsal, 2026-12-13 (retail Android 1.26.70.3, a LOCAL world hosted by the client, the real
+  dist/FilmCamera-v0.1.2.mcaddon): the import works from the Files app's internal storage › Download (the Downloads
+  shortcut may stop offering Minecraft — its URI loses the .mcaddon name); activating the BP brings its RP along; the
+  game's 26.70 world creation says «Создать мир» → a «Создать из...» store page → the green «Создать мир», the pack
+  button «Включить», «Игра по сети» with «Видят игроки в локальной сети» on by default, the achievements warning at
+  «Создать». R2 measured: raising at BASE_FOV 60 magnifies the normal view by 1.125 (setFov 66 ≈ the normal view with
+  the slider at 60, creative, standing) — open until the iPad confirms (BASE_FOV 66 would keep 1×).
 - F49 (integration walk, BDS 1.26.70.3 probe, 7 hits) `BlockRaycastHit.faceLocation` is NOT the typings' offset from
   the block's corner: for solid blocks it is the FRACTIONAL part of the hit point, so on East, Up and South faces the
   coordinate along the normal reads 0 instead of 1 (West correct), and for liquids (water, lava) it is (0,0,0). Never
