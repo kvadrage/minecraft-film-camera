@@ -1,7 +1,7 @@
 // Stage-0 RENDER spike for Film Camera — throwaway, never part of the shipped pack (docs/DESIGN.md, "Этап 0").
 // Runs in the rendering scene (tools/client-emu/scene.sh with SCENE_BP_DIR/SCENE_RP_DIR from spikes/stage0/render/build.sh)
 // next to main.js. Console: `scriptevent filmcam_r:op {"op":"…",…}` → log `FILMCAM_R {…}`. Acts on the first player.
-import { world, system, HudElement, InputPermissionCategory, MolangVariableMap } from "@minecraft/server";
+import { world, system, HudElement, InputPermissionCategory, MolangVariableMap, TextPrimitive } from "@minecraft/server";
 import { ActionFormData } from "@minecraft/server-ui";
 
 const say = (o) => console.warn("FILMCAM_R " + JSON.stringify(o));
@@ -210,6 +210,31 @@ const OPS = {
         else show(p, "Photo " + w + "x" + h, text);
         return { ms, chars: text.length };
     },
+    /** Wall picture via TextPrimitive (API 2.8.0): a ray photo (E9, 1 glyph = 1 pixel) placed d blocks ahead, facing the player. */
+    wall(o) {
+        const p = P(), w = o.w ?? 48, h = o.h ?? 27;
+        const px = shoot(p, w, h, o.fov ?? 70, o.max ?? 64, true);
+        const rows = []; for (let j = 0; j < h; j++) { let s = ""; for (let i = 0; i < w; i++) s += ch(0xe900 + px[j * w + i]); rows.push(s); }
+        const eye = p.getHeadLocation(), dir = p.getViewDirection(), rot = p.getRotation(), d = o.d ?? 5;
+        const loc = { x: eye.x + dir.x * d, y: eye.y + (o.dy ?? 0), z: eye.z + dir.z * d };
+        const t = new TextPrimitive(loc, rows.join("\n"));
+        t.useRotation = o.useRotation ?? true;
+        t.rotation = { x: o.pitch ?? 0, y: (rot.y + (o.yawAdd ?? 180)) % 360, z: 0 };
+        t.scale = o.scale ?? 0.25;
+        t.depthTest = o.depth ?? true;
+        if (o.bg) t.backgroundColorOverride = { red: o.bg[0], green: o.bg[1], blue: o.bg[2], alpha: o.bg[3] };
+        world.primitiveShapesManager.addText(t, p.dimension);
+        return { chars: rows.join("\n").length, maxShapes: world.primitiveShapesManager.maxShapes, loc: vec(loc), yaw: t.rotation.y };
+    },
+    wallglyph(o) {
+        const p = P(), eye = p.getHeadLocation(), dir = p.getViewDirection(), rot = p.getRotation(), d = o.d ?? 4;
+        const sample = [[...Array(16).keys()].map((i) => ch(0xe200 + i)).join(""), "plain text Ok", [...Array(32).keys()].map((i) => ch(0xe900 + i * 7)).join("")].join("\n");
+        const t = new TextPrimitive({ x: eye.x + dir.x * d, y: eye.y + 1, z: eye.z + dir.z * d }, sample);
+        t.useRotation = true; t.rotation = { x: 0, y: (rot.y + (o.yawAdd ?? 180)) % 360, z: 0 }; t.scale = o.scale ?? 0.5; t.depthTest = true;
+        world.primitiveShapesManager.addText(t, p.dimension);
+        return "added";
+    },
+    wallclear() { world.primitiveShapesManager.removeAll(); return "cleared"; },
     text() { show(P(), "Text test", ["plain line one", "plain line two §r", "glyph line " + ch(0xe205).repeat(3)].join("\n")); return "shown"; },
     reshow(o) { if (!lastPhoto) return "no photo"; show(P(), `Photo ${o.enc}`, encode(lastPhoto.px, lastPhoto.w, lastPhoto.h, o.enc).join("\n")); return "shown"; },
     build() {
