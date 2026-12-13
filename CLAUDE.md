@@ -54,6 +54,8 @@ Owner decisions:
   (unseen ≥ 4 h of world time, not in any online inventory, never an offline player's), `/filmcam:prune` for operators;
   copies share a roll's frames — developing one blanks the others, the darkroom offers [Discard the film] for an
   all-blank film.
+- 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
+  judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
 ## Owner and conventions (from Prank Chest — keep them)
 - **Messages to the owner are in Russian** — every message, including short progress notes during long runs.
