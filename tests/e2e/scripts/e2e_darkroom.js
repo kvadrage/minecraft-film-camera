@@ -38,6 +38,7 @@ const K = {
     changed: "filmcam.msg.dark.changed", done: "filmcam.msg.dark.done", discarded: "filmcam.dark.discarded", busy: "filmcam.msg.shot.busy",
     viewerTitle: "filmcam.viewer.title", damaged: "filmcam.dark.damaged", wait: "filmcam.dark.wait",
     color: "filmcam.msg.dark.btn.color", colorCosts: "filmcam.dark.color_costs", bwCosts: "filmcam.dark.bw_costs",
+    processFrames: "filmcam.dark.process_frames",
 };
 const buttonKeys = (f) => (f?.buttons ?? []).map((b) => b.text?.translate);
 const argsOf = (node) => (node?.with?.rawtext ?? []).map((x) => x.text ?? x.translate);
@@ -116,8 +117,9 @@ test("darkroom: page D1 for a film shot in plain / night / thermal — 'As shot'
         const film = findKey(d1?.body, K.film);
         check("'Exposed Film ∙ frames: 3 ∙ <photographer>'", JSON.stringify(argsOf(film)) === JSON.stringify(["3", sim.name]), argsOf(film));
         const proc = findKey(d1?.body, K.process);
-        check("'Process: As shot: Full color ×1, Night enhancement ×1, Infrared ×1'", hasKey(proc, "filmcam.process.as_shot") && hasKey(proc, "filmcam.process.color") &&
-            hasKey(proc, "filmcam.process.night") && hasKey(proc, "filmcam.process.ir"), JSON.stringify(proc).slice(0, 300));
+        check("'Process: As shot (Full color — frames: 1, Night enhancement — frames: 1, Infrared — frames: 1)': frames counted with dark.process_frames, no '×'",
+            hasKey(proc, "filmcam.process.as_shot") && hasKey(proc, "filmcam.process.color") && hasKey(proc, "filmcam.process.night") && hasKey(proc, "filmcam.process.ir") &&
+            JSON.stringify(argsOf(findKey(proc, K.processFrames))) === JSON.stringify(["filmcam.process.color", "1"]) && !JSON.stringify(proc).includes("×"), JSON.stringify(proc).slice(0, 300));
         const costs = findKey(d1?.body, K.costs);
         check("costs name the alternatives: 'Blue Dye or Lapis Lazuli ×1' (dark.or)", hasKey(costs, K.or) && JSON.stringify(costs).includes("NightDeveloper") && JSON.stringify(costs).includes("InfraredDeveloper"),
             JSON.stringify(costs).slice(0, 400));
@@ -203,8 +205,10 @@ test("darkroom: [Change process or frames] → Black & White with frame 2 off: t
         const shown = r.shown.filter((x) => x.player === sim.name);
         check("D1, the change form (a dropdown + three toggles), D1 again", shown.length === 3 && shown[1]?.kind === "modal" &&
             JSON.stringify(shown[1].fields.map((x) => x.type)) === JSON.stringify(["dropdown", "toggle", "toggle", "toggle"]), shown.map((x) => x.kind));
-        check("D1 again: 'Process: Black & White ×2', [Develop snapshots: 2]", hasKey(findKey(shown[2]?.body, K.process), "filmcam.process.bw") &&
-            argsOf(shown[2]?.buttons?.[0]?.text)[0] === "2", { buttons: buttonKeys(shown[2]) });
+        const procAgain = findKey(shown[2]?.body, K.process);
+        check("D1 again: 'Process: Black & White — frames: 2', [Develop snapshots: 2]", hasKey(procAgain, "filmcam.process.bw") &&
+            JSON.stringify(argsOf(findKey(procAgain, K.processFrames))) === JSON.stringify(["filmcam.process.bw", "2"]) &&
+            argsOf(shown[2]?.buttons?.[0]?.text)[0] === "2", { buttons: buttonKeys(shown[2]), proc: JSON.stringify(procAgain).slice(0, 200) });
         await jobDone(sim);
         const snaps = snapshotsOf(sim);
         check("two B/W snapshots of frames 1 and 3", snaps.length === 2 && snaps.every((s) => s.typeId === SNAPSHOT_IDS.bw) &&
@@ -260,6 +264,8 @@ test("darkroom: the Black & White shortcut — no dyes or developers but an ink 
         const bwLine = findKey(d1?.body, K.bwCosts);
         check("D1 says what the fallback costs: 'In Black & White: Ink Sac or Black Dye ×1'", !!bwLine && hasKey(bwLine, K.or) && !hasKey(d1?.body, K.colorCosts),
             JSON.stringify(bwLine).slice(0, 300));
+        check("no As shot 'Costs' line next to the fallback (re-walk 2026-12-13): 'Missing' says what As shot lacks", !hasKey(d1?.body, K.costs) && hasKey(d1?.body, K.missing),
+            JSON.stringify(d1?.body).slice(0, 300));
         await jobDone(sim);
         const snaps = snapshotsOf(sim);
         check("three B/W snapshots, the ink sac used, the film gone", snaps.length === 3 && snaps.every((s) => s.typeId === SNAPSHOT_IDS.bw) && !counts(sim)["minecraft:ink_sac"] &&
@@ -286,6 +292,9 @@ test("darkroom: the Full color fallback — a plain / night / thermal film with 
         const d1 = r.shown.filter((x) => x.player === sim.name)[0];
         check("D1: 'Missing: …' (the developers) and the buttons [Develop in Full color] [Develop in Black & White] [Change…] [View negatives]",
             hasKey(d1?.body, K.missing) && JSON.stringify(buttonKeys(d1)) === JSON.stringify([K.color, K.bw, K.change, K.negatives]), buttonKeys(d1));
+        const missing = findKey(d1?.body, K.missing);
+        check("no As shot 'Costs' line next to the fallbacks (re-walk 2026-12-13): 'Missing' names the two developers", !hasKey(d1?.body, K.costs) &&
+            JSON.stringify(missing).includes("NightDeveloper") && JSON.stringify(missing).includes("InfraredDeveloper"), JSON.stringify(missing).slice(0, 300));
         const colorLine = findKey(d1?.body, K.colorCosts), bwLine = findKey(d1?.body, K.bwCosts);
         check("the body names each fallback's costs: 'In Full color: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1' and 'In Black & White: Ink Sac or Black Dye ×1'",
             !!colorLine && hasKey(colorLine, K.or) && !JSON.stringify(colorLine).includes("Developer") && !!bwLine && hasKey(bwLine, K.or),

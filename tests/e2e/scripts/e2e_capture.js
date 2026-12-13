@@ -13,7 +13,7 @@ import {
 import { camera, loadedCamera, filmRolls, exposedFilm, fillInventory, give } from "./e2e_fixtures.js";
 import { __captureTest } from "./engine/capture_engine.js";
 import { __filmTest } from "./engine/film_engine.js";
-import { SHUTTER_SOUND } from "./engine/capture_area.js";
+import { SHUTTER_SOUND, CLICK_HOLD_TICKS } from "./engine/capture_area.js";
 import { WX_PROPERTY, headerOf, dimensionAdapter } from "./engine/capture_world.js";
 import { MC_ENV } from "./engine/capture_env.js";
 import { decodeStoreFrame, encodeStoreFrame, utf8Bytes } from "./core/codec.js";
@@ -152,6 +152,12 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
             captured(from, sim.name, "sound").some((c) => c.value === "crossbow.loading.end") && actionbarWith(from, sim.name, "filmcam.msg.shot.done").length >= 1,
             captured(from, sim.name, "actionbar").map((c) => JSON.stringify(c.value).slice(0, 80)));
         info("progress lines 'Exposing… N%' sent (held back while a message holds the actionbar)", actionbarWith(from, sim.name, "filmcam.msg.shot.exposing").length);
+        const loadedAt = actionbarWith(from, sim.name, "filmcam.msg.film.loaded")[0]?.tick;
+        const exposingAt = actionbarWith(from, sim.name, "filmcam.msg.shot.exposing")[0]?.tick;
+        const doneAt = actionbarWith(from, sim.name, "filmcam.msg.shot.done")[0]?.tick;
+        check("'Film loaded' holds only as long as 'Click!' (re-walk 2026-12-13): 'Exposing… N%' shows CLICK_HOLD_TICKS after it, well before the commit",
+            loadedAt !== undefined && exposingAt !== undefined && doneAt !== undefined && exposingAt - loadedAt <= CLICK_HOLD_TICKS + 2 && exposingAt < doneAt,
+            { loadedAt, exposingAt, doneAt, hold: CLICK_HOLD_TICKS });
         const raw = items().readDP(items().slot(sim, 0), CAM_DP);
         check("the camera's item data stays small (≤ 300 B, spec §14)", typeof raw === "string" && utf8Bytes(raw) <= 300, raw);
         check("the roll record: next 1, held by the photographer", rollInfo(M.ctx.store, roll)?.next === 1 && rollInfo(M.ctx.store, roll)?.hold === sim.id, rollInfo(M.ctx.store, roll));

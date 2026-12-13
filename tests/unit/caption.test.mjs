@@ -28,7 +28,7 @@ const EN = {
     "filmcam.msg.caption.coords": "Coordinates: %s",
     "filmcam.msg.caption.in": "In the picture: %s",
     "filmcam.msg.caption.tod.morning": "morning",
-    "filmcam.msg.caption.tod.day": "day",
+    "filmcam.msg.caption.tod.day": "daytime",
     "filmcam.msg.caption.tod.evening": "evening",
     "filmcam.msg.caption.tod.night": "night",
     "filmcam.mode.plain": "Plain view",
@@ -146,7 +146,7 @@ test("parts of the day: morning 23000–4000, day 4000–11000, evening 11000–
         [24000 + 6000, "day"], [-1000, "morning"], [-6000, "night"]];
     for (const [t, want] of cases) assert.equal(partOfDay(t), want, `tod ${t}`);
     for (const p of ["morning", "day", "evening", "night"]) assert.ok(Object.values(TOD_KEYS).includes(`filmcam.msg.caption.tod.${p}`));
-    assert.equal(render(dayLine({ day: 7.9, tod: 6000 })), "Day: 7 ∙ day", "a whole day number");
+    assert.equal(render(dayLine({ day: 7.9, tod: 6000 })), "Day: 7 ∙ daytime", "a whole day number");
 });
 
 test("where: the game's own dimension names; Bedrock biome ids by their modern names; unknown ids as text", () => {

@@ -2,10 +2,12 @@
 // @minecraft/server import, node:test loads it (tests/unit/engine_darkroom.test.mjs). core/darkroom.js plans;
 // this module turns a plan (DarkroomPage) into what the player reads; engine/darkroom_flow.js shows it.
 //
-// Page D1 (ActionForm, title Darkroom Table; counts as 'Label: N' or 'Name ×N', §13):
+// Page D1 (ActionForm, title Darkroom Table; counts as 'Label: N' or 'Name ×N', §13 — ×N only for items):
 //   Exposed Film ∙ frames: 9 ∙ Alex
-//   Process: As shot: Full color ×6, Night enhancement ×3      (another choice: 'Process: Black & White ×9')
-//   Costs: Red Dye ×2, Yellow Dye ×2, Blue Dye or Lapis Lazuli ×2   (creative: 'Creative mode: developing is free')
+//   Process: As shot (Full color — frames: 6, Night enhancement — frames: 3)
+//                                                    (another choice: 'Process: Black & White — frames: 9')
+//   Costs: Red Dye ×2, Yellow Dye ×2, Blue Dye or Lapis Lazuli ×2   (creative: 'Creative mode: developing is free';
+//                                                                    left out when a fallback below is offered)
 //   You have everything. | Missing: Blue Dye or Lapis Lazuli ×1    (alternatives always named)
 //   In Full color: Red Dye ×3, Yellow Dye ×3, Blue Dye or Lapis Lazuli ×3   (only with [Develop in Full color])
 //   In Black & White: Ink Sac or Black Dye ×3                               (only with [Develop in Black & White])
@@ -48,6 +50,7 @@ export const KEYS = Object.freeze({
     asShot: "filmcam.process.as_shot",              // As shot
     colorCosts: "filmcam.dark.color_costs",         // In Full color: %s (the colour fallback's costs)
     bwCosts: "filmcam.dark.bw_costs",               // In Black & White: %s (the B/W fallback's costs)
+    processFrames: "filmcam.dark.process_frames",   // %s — frames: %s (a process and how many frames it develops)
     btnDevelop: "filmcam.msg.dark.btn.develop",     // Develop snapshots: %s
     btnColor: "filmcam.msg.dark.btn.color",         // Develop in Full color
     btnBw: "filmcam.msg.dark.btn.bw",               // Develop in Black & White
@@ -103,12 +106,21 @@ export function choiceName(c) {
 }
 
 /**
- * 'Process: As shot: Full color ×6, Night enhancement ×3' / 'Process: Black & White ×9' / 'Process: As shot'.
+ * 'Full color — frames: 6': a process and its frame count ('×N' counts the items of the costs line, battery 2026-12-13).
+ * @param {ProcessCount} c
+ */
+export function processFrames(c) {
+    return tr(KEYS.processFrames, processName(c.process) ?? { text: c.process }, String(Math.max(0, Math.floor(c.count))));
+}
+
+/**
+ * 'Process: As shot (Full color — frames: 6, Night enhancement — frames: 3)' / 'Process: Black & White — frames: 9' /
+ * 'Process: As shot'.
  * @param {DarkroomPage} page
  */
 export function processLine(page) {
-    const list = joined(page.counts.map((c) => counted(processName(c.process) ?? { text: c.process }, c.count)));
-    if (page.choice.process === "as_shot") return tr(KEYS.process, page.counts.length ? cat(tr(KEYS.asShot), ": ", list) : tr(KEYS.asShot));
+    const list = joined(page.counts.map(processFrames));
+    if (page.choice.process === "as_shot") return tr(KEYS.process, page.counts.length ? cat(tr(KEYS.asShot), " (", list, ")") : tr(KEYS.asShot));
     return tr(KEYS.process, page.counts.length ? list : choiceName(page.choice.process));
 }
 
@@ -137,7 +149,9 @@ export function d1Body(page, nameOf) {
     if (page.develop.length) {
         if (page.creative) out.push(tr(KEYS.free));
         else {
-            if (page.needs.length) out.push(tr(KEYS.costs, needList(page.needs, nameOf)));
+            // no As shot costs next to the fallbacks: 'Missing' names what As shot lacks and each fallback's line its
+            // own costs (re-walk 2026-12-13: the Russian page wrapped to ~16 lines and pushed every button off a phone)
+            if (page.needs.length && !page.color && !page.bw) out.push(tr(KEYS.costs, needList(page.needs, nameOf)));
             out.push(page.missing.length ? tr(KEYS.missing, needList(page.missing, nameOf)) : tr(KEYS.ok));
         }
     }

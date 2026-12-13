@@ -122,7 +122,7 @@ filmcam.msg.caption.where=Where: %s ∙ %s
 filmcam.msg.caption.coords=Coordinates: %s
 filmcam.msg.caption.in=In the picture: %s
 filmcam.msg.caption.tod.morning=morning
-filmcam.msg.caption.tod.day=day
+filmcam.msg.caption.tod.day=daytime
 filmcam.msg.caption.tod.evening=evening
 filmcam.msg.caption.tod.night=night
 ## Commands (players see these; the console gets English lines)
@@ -402,3 +402,5 @@ filmcam.cmd.inspect.offline=%s (offline)
 filmcam.settings.capture_load_hint=Light: photos take longer, the game stays smoother
 ## A-viewfinder polish
 filmcam.vf.menu_ready=Film: ready ∙ %s
+## C-viewer polish
+filmcam.dark.process_frames=%s — frames: %s
