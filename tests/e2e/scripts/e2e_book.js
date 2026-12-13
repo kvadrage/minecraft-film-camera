@@ -14,7 +14,7 @@ import { REGISTERED as COMMAND_DEFS } from "./commands.js";
 import { __book } from "./engine/book.js";
 import { BOOK_FLAG, JOIN_DELAY, RETRY_TICKS } from "./engine/book_give.js";
 import { FIX_GAP, FIX_KEYS } from "./engine/cmd_run.js";
-import { PAGE_TURN } from "./engine/book_flow.js";
+import { PAGE_TURN, VF_FALLBACKS } from "./engine/book_flow.js";
 import { createSettingsWriter } from "./engine/settings_engine.js";
 import { planStatus } from "./engine/registry.js";
 import { defaults, SETTINGS_PROPERTY } from "./core/settings.js";
@@ -57,6 +57,33 @@ function resetSettings() {
     const d = defaults(), cur = M.ctx.settings.get();
     if (Object.keys(d).some((k) => cur[k] !== d[k])) M.ctx.settings.save(d);
 }
+/** The budget probe's job owner (no real player: THE work queue takes any id, one job per id). */
+const BUDGET_JOB = "filmcam_e2e_budget";
+/**
+ * Run a job that does nothing on THE work queue — kind "develop", whose slices read the clock after every step, so each
+ * slice lasts exactly its time budget — and return the median slice length in ms: the budget the queue read from the
+ * world settings (captureLoad) when this job STARTED (spec §11 "captureLoad on the next job").
+ */
+async function sliceMedianMs(slices = 12) {
+    const samples = [];
+    const r = M.ctx.queue.enqueue({
+        playerId: BUDGET_JOB, kind: "develop", data: { n: 0 },
+        handlers: {
+            wait(job) { job.data.n++; return false; }, // once per tick, before the slice
+            step() { return 0; },
+            done(job) { return job.data.n > slices; },
+            finish() {},
+        },
+    });
+    if (!r.ok) return { ok: false, reason: r.reason, samples };
+    for (let t = 0; t < slices + 40 && M.ctx.queue.jobOf(BUDGET_JOB); t++) {
+        await sleep(1);
+        const st = M.ctx.queue.status();
+        if (st.active?.playerId === BUDGET_JOB && st.active.age > 1) samples.push(st.lastTickMs);
+    }
+    const sorted = [...samples].sort((a, b) => a - b);
+    return { ok: sorted.length >= 3, median: sorted[Math.floor(sorted.length / 2)], samples };
+}
 /** Run a command as p and give the deferred answer time to arrive. */
 async function as(p, c, ticks = 3) {
     const n = runAs(p, c);
@@ -67,6 +94,12 @@ async function as(p, c, ticks = 3) {
 const said = (from, p, key) => chatWith(from, p.name, key);
 /** The commands' definitions by name. */
 const def = (name) => COMMAND_DEFS.find((d) => d.name === name);
+/**
+ * A refusal answered in the player's chat reports Success WITHOUT a message (successCount 1): a Failure without one
+ * reaches a real client as an empty red command_output line (engine/cmd_origin.js resultOf; the bots check that no
+ * command_output arrives). So a refusal is proven by its chat line and by nothing changing, and its count is 1.
+ */
+const TOLD = 1;
 
 // ── registration ───────────────────────────────────────────────────────────────
 test("book: commands registered — eight GameDirectors commands and /filmcam:fix for everyone, none needs cheats; parameters per spec §11", async () => {
@@ -121,7 +154,7 @@ test("book: player V1: an operator's /filmcam:status shows the full status page 
             (!stubs.length || argOf(b, "filmcam.status.not_ready", 0) === stubs.join(", ")), stubs);
         const c0 = chats.length, f0 = forms.length;
         const n = await as(guest, "filmcam:status", 5);
-        check("V1 a Member's /filmcam:status is refused by the add-on's own check (script-run commands bypass the engine's)", n <= 0 && forms.length === f0, n);
+        check("V1 a Member's /filmcam:status is refused by the add-on's own check (script-run commands bypass the engine's): no form; the result is Success with no message (told in chat)", n === TOLD && forms.length === f0, n);
         if (CHAT.ok) check("V1 …and the Member is told «only operators»", said(c0, guest, "filmcam.cmd.no_access").length === 1, chats.slice(c0));
         if (nocheats()) info("V1 note", "cheats are OFF on this server; whether a REAL player can type the command needs a real client: run.sh --bots");
     } finally {
@@ -144,7 +177,7 @@ test("book: a Member is refused every GameDirectors command by the add-on's own 
         for (const c of list) {
             const c0 = chats.length, f0 = forms.length;
             const n = await as(m, c, 4);
-            check(`Member: /${c} refused ('Only operators can do this.'), no form`, n <= 0 && said(c0, m, "filmcam.cmd.no_access").length === 1 && forms.length === f0, { n, chat: chats.slice(c0).map((x) => x.message) });
+            check(`Member: /${c} refused ('Only operators can do this.'), no form, Success without a message`, n === TOLD && said(c0, m, "filmcam.cmd.no_access").length === 1 && forms.length === f0, { n, chat: chats.slice(c0).map((x) => x.message) });
         }
         check("…and nothing changed: settings, debug, no book, no release, no prune", M.ctx.settings.get().captionCoords === false && M.ctx.debug === false && handbooks(m) === 0 &&
             rel.calls.length === 0 && pr.calls.length === 0, { settings: M.ctx.settings.get(), debug: M.ctx.debug, books: handbooks(m), release: rel.calls.length, prune: pr.calls.length });
@@ -169,7 +202,7 @@ test("book: a Member is refused every GameDirectors command by the add-on's own 
 }, { nocheats: true });
 
 // ── /filmcam:set ───────────────────────────────────────────────────────────────
-test("book: /filmcam:set validates like the book — any letter case, 'Unknown word', telephoto hidden, no words lists; applied at once (the next job's budget, captions); the console too", async () => {
+test("book: /filmcam:set validates like the book — any letter case, 'Unknown word', telephoto hidden, no words lists; applied at once (a real job's slice budget); the console too", async () => {
     scriptedStart();
     try {
         const op = spawnSim("filmcam_set_op", Z.x0 + 12, Z.z0 + 4);
@@ -186,20 +219,26 @@ test("book: /filmcam:set validates like the book — any letter case, 'Unknown w
         check("…confirmed in chat 'Coordinates on snapshots: On'", said(c0, op, "filmcam.settings.caption_coords").some((x) => hasKey(x.message, "filmcam.settings.on")), chats.slice(c0).map((x) => x.message));
         check("…stored as the world property, only non-defaults", world.getDynamicProperty(SETTINGS_PROPERTY) === '{"v":1,"captionCoords":true}', world.getDynamicProperty(SETTINGS_PROPERTY));
         const cap = captionLines(header({ eye: [10.5, -60, 20.5] }), { settings: M.ctx.settings.get() });
-        check("applied at once: a caption rendered now shows the coordinates (decision 15)", hasKey(cap, "filmcam.msg.caption.coords"), cap);
+        check("stored at once: ctx.settings.get() — what C's viewer passes at render time — makes core captionLines add the coordinates (decision 15; the real Details page: the captionCoords test below)",
+            hasKey(cap, "filmcam.msg.caption.coords"), cap);
         for (const [c, word] of [["filmcam:set captionCoords maybe", "maybe"], ["filmcam:set nope on", "nope"], ["filmcam:set telephoto on", "telephoto"], ["filmcam:set captureLoad on", "on"]]) {
             c0 = chats.length;
             const r = await as(op, c);
             const named = said(c0, op, "filmcam.msg.cmd.bad_word").some((x) => argOf(x.message, "filmcam.msg.cmd.bad_word", 0) === word);
-            check(`/${c}: refused with 'Unknown word: ${word}'`, r <= 0 && named, { r, chat: chats.slice(c0).map((x) => x.message) });
+            check(`/${c}: refused with 'Unknown word: ${word}' (in chat; Success without a message)`, r === TOLD && named, { r, chat: chats.slice(c0).map((x) => x.message) });
         }
         check("…and nothing changed by them", M.ctx.settings.get().captionCoords === true && M.ctx.settings.get().captureLoad === "normal");
         await as(op, "filmcam:set captureLoad light");
-        check("captureLoad light: the work queue's next job gets 2.5 ms per tick (read when a job starts)", M.ctx.settings.get().captureLoad === "light" &&
-            rayBudgetMs(M.ctx.settings.get().captureLoad) === 2.5, M.ctx.settings.get());
+        const light = await sliceMedianMs();
+        check(`captureLoad light: the work queue's next job runs ${rayBudgetMs("light")} ms slices (a real job on ctx.queue: median ${light.median} ms per tick)`,
+            M.ctx.settings.get().captureLoad === "light" && light.ok && light.median >= rayBudgetMs("light") && light.median <= Math.ceil(rayBudgetMs("light")) + 1, light);
         c0 = chats.length;
         await as(op, "filmcam:set captureLoad");
         check("one word shows that setting's value ('Capture load: Light')", said(c0, op, "filmcam.settings.capture_load").some((x) => hasKey(x.message, "filmcam.settings.light")));
+        await as(op, "filmcam:set captureLoad normal");
+        const normal = await sliceMedianMs();
+        check(`captureLoad normal again: the next job runs ${rayBudgetMs("normal")} ms slices (median ${normal.median} ms)`,
+            M.ctx.settings.get().captureLoad === "normal" && normal.ok && normal.median >= rayBudgetMs("normal") && normal.median > light.median, normal);
         const r1 = cmd("filmcam:set captionCoords off");
         await sleep(3);
         check("the console: /filmcam:set captionCoords off works", (r1?.successCount ?? 0) > 0 && M.ctx.settings.get().captionCoords === false, { r: r1?.successCount, values: M.ctx.settings.get() });
@@ -239,7 +278,7 @@ test("book: /filmcam:release <name> lowers through ENGINE.viewfinder.release and
         const calls = rel.calls.length;
         const n = await as(op, "filmcam:release filmcam_nobody_here");
         const noPlayer = said(c0, op, "filmcam.msg.cmd.no_player").length === 1;
-        check("an unknown name: refused, nothing released", n <= 0 && rel.calls.length === calls, { n, chat: chats.slice(c0).map((x) => x.message) });
+        check("an unknown name: refused, nothing released ('No such player' in chat, or the engine's selector error)", rel.calls.length === calls && (noPlayer ? n === TOLD : n <= 0), { n, chat: chats.slice(c0).map((x) => x.message) });
         info("unknown name path", noPlayer ? "the callback got an empty array → 'No such player' (F30)" : "the engine's selector refused it before the callback");
         lowered = true;
         const r = cmd(`filmcam:release ${t.name}`);
@@ -271,7 +310,7 @@ test("book: /filmcam:fix works for a Member: restores through ENGINE.viewfinder.
             check("a stored marker restored: 'Your view is back to normal', ENGINE.viewfinder.fix(the caller)", n > 0 && fx.calls.length === 1 && fx.calls[0].args[0]?.id === m.id && said(c0, m, FIX_KEYS.marker).length === 1);
             c0 = chats.length;
             n = await as(m, "filmcam:fix", 2);
-            check("again within 20 ticks: 'Wait a moment', nothing restored", n <= 0 && fx.calls.length === 1 && said(c0, m, "filmcam.cmd.fix.wait").length === 1, { n, calls: fx.calls.length });
+            check("again within 20 ticks: 'Wait a moment' (Success without a message: no empty red line for the PS5 Member), nothing restored", n === TOLD && fx.calls.length === 1 && said(c0, m, "filmcam.cmd.fix.wait").length === 1, { n, calls: fx.calls.length });
             await sleep(FIX_GAP);
             n = await as(m, "filmcam:fix", 2);
             check("after 20 ticks it works again", n > 0 && fx.calls.length === 2);
@@ -358,26 +397,31 @@ test("book: /filmcam:book [player] gives a Camera Handbook (yourself, a named Me
 }, { nocheats: true });
 
 // ── /filmcam:frames ────────────────────────────────────────────────────────────
-test("book: /filmcam:frames lists the Photo Frame records (n, dimension, x y z, hanger, size); n hands record n to ENGINE.frames.adminTake; refusals", async () => {
+test("book: /filmcam:frames lists the Photo Frame records (n, dimension, x y z, hanger, size); n takes line n OF THE LIST SHOWN (never a frame that moved up); refusals", async () => {
     scriptedStart();
     const keys = [];
     let take = { ok: true, outcome: "taken" };
     const at = spy("frames", "adminTake");
     M.ENGINE.frames.adminTake = (p, key) => { at.calls.push({ args: [p, key], tick: system.currentTick }); return take; };
+    /** A Photo Frame record far outside the loaded area (the frames area's poll skips unloaded chunks). */
+    const record = (s, x, z, by, byId) => {
+        const key = frameKey({ dim: "minecraft:overworld", x, y: 64, z });
+        M.ctx.kv.set(key, encodePhotoFrameRecord({ v: 1, id: s.typeId, snap: JSON.parse(s.snap), pic: s.pic, by, byId }));
+        if (!keys.includes(key)) keys.push(key);
+        return key;
+    };
     try {
         const op = spawnSim("filmcam_frames_op", Z.x0 + 16, Z.z0 + 24);
         await sleep(10);
         makeOperator(op);
         check("chat capture works", proveChat(op));
         const s = snapshot(op, { process: "bw", slot: 5, select: false });
-        // far outside the loaded area: the frames area's poll skips unloaded chunks, so nothing but this test touches them
-        for (const [x, z] of [[30020, 30008], [30002, 30008]]) {
-            const key = frameKey({ dim: "minecraft:overworld", x, y: 64, z });
-            M.ctx.kv.set(key, encodePhotoFrameRecord({ v: 1, id: s.typeId, snap: JSON.parse(s.snap), pic: s.pic, by: op.name, byId: op.id }));
-            keys.push(key);
-        }
+        for (const [x, z] of [[30020, 30008], [30002, 30008]]) record(s, x, z, op.name, op.id);
         M.inject.reloadWorldStore();
         const sorted = [...keys].sort();
+        let c0 = chats.length;
+        let n = await as(op, "filmcam:frames 1");
+        check("n before any list was shown: 'List the Photo Frames first', nothing taken", n === TOLD && at.calls.length === 0 && said(c0, op, "filmcam.cmd.frames.list_first").length === 1, { n, chat: chats.slice(c0).map((x) => x.message) });
         let r = await drive(async () => { runAs(op, "filmcam:frames"); }, [close]);
         const b = r.shown[0]?.body;
         check("the list page: 'Photo Frames with a snapshot: 2/128'", hasKey(r.shown[0]?.title, "filmcam.cmd.frames.title") && argOf(b, "filmcam.cmd.frames.head", 0) === "2" &&
@@ -387,17 +431,37 @@ test("book: /filmcam:frames lists the Photo Frame records (n, dimension, x y z, 
         check("one line per record in key order: n, the dimension's vanilla name, x y z, the hanger, the size", lines.length === 2 && lines[0].with.rawtext[0].text === "1" &&
             lines[0].with.rawtext[2].text === pos(sorted[0]) && hasKey(lines[0], "dimension.dimensionName0") && lines[0].with.rawtext[3].text === op.name && hasKey(lines[0], "filmcam.status.kb"), lines);
         check("…and how to take one", hasKey(b, "filmcam.cmd.frames.hint"));
-        let c0 = chats.length;
+        c0 = chats.length;
         await as(op, "filmcam:frames 2");
-        check("/filmcam:frames 2 → ENGINE.frames.adminTake(operator, record 2's key) → 'Snapshot taken from Photo Frame 2'", at.calls.length === 1 && at.calls[0].args[0]?.id === op.id &&
+        check("/filmcam:frames 2 → ENGINE.frames.adminTake(operator, line 2's key) → 'Snapshot taken from Photo Frame 2'", at.calls.length === 1 && at.calls[0].args[0]?.id === op.id &&
             at.calls[0].args[1] === sorted[1] && said(c0, op, "filmcam.cmd.frames.taken").length === 1, at.calls.map((x) => x.args[1]));
+        // the world changes after the list was read: line 1's frame empties, a new frame would be number 1 in a fresh list
+        M.ctx.kv.set(sorted[0], undefined);
+        const newer = record(s, 30001, 30008, op.name, op.id);
+        M.inject.reloadWorldStore();
+        c0 = chats.length;
+        await as(op, "filmcam:frames 1");
+        check("line 1 emptied since the list: 'That Photo Frame holds no snapshot now', and NOT the frame that is number 1 now (spec §0: a stale answer does nothing)",
+            at.calls.length === 1 && said(c0, op, "filmcam.cmd.frames.empty").length === 1, { calls: at.calls.map((x) => x.args[1]), newer });
+        record(s, Number(sorted[1].split("|")[2]), 30008, "filmcam_someone_else", "-77"); // line 2's frame re-hung by someone else
+        M.inject.reloadWorldStore();
+        c0 = chats.length;
+        await as(op, "filmcam:frames 2");
+        check("line 2 re-hung with another snapshot since the list: 'Photo Frame 2 changed since the list', nothing taken", at.calls.length === 1 &&
+            said(c0, op, "filmcam.cmd.frames.changed").some((x) => argOf(x.message, "filmcam.cmd.frames.changed", 0) === "2"), chats.slice(c0).map((x) => x.message));
+        r = await drive(async () => { runAs(op, "filmcam:frames"); }, [close]);
+        check("a fresh list numbers what is there now (the new frame first)", bodyLines(r.shown[0]?.body).filter((l) => l.translate === "filmcam.cmd.frames.line")[0]?.with.rawtext[2].text === pos(newer));
         take = { ok: false, outcome: "empty", msg: { key: "filmcam.msg.frame.empty" } };
         c0 = chats.length;
         await as(op, "filmcam:frames 1");
-        check("a refusal from the frames area is passed on ('This frame is empty')", said(c0, op, "filmcam.msg.frame.empty").length === 1);
+        check("the frames area's outcomes are mapped: 'empty' → 'That Photo Frame holds no snapshot now'", at.calls.at(-1)?.args[1] === newer && said(c0, op, "filmcam.cmd.frames.empty").length === 1);
+        take = { ok: false, outcome: "rights" };
         c0 = chats.length;
-        const n = await as(op, "filmcam:frames 7");
-        check("a number that isn't listed: 'There is no Photo Frame number 7'", n <= 0 && said(c0, op, "filmcam.cmd.frames.bad").some((x) => argOf(x.message, "filmcam.cmd.frames.bad", 0) === "7"));
+        await as(op, "filmcam:frames 1");
+        check("…'rights' (D re-checks isAdmin) → 'Only operators can do this.'", said(c0, op, "filmcam.cmd.no_access").length === 1);
+        c0 = chats.length;
+        n = await as(op, "filmcam:frames 7");
+        check("a number that isn't listed: 'There is no Photo Frame number 7'", n === TOLD && said(c0, op, "filmcam.cmd.frames.bad").some((x) => argOf(x.message, "filmcam.cmd.frames.bad", 0) === "7"));
         fillInventory(op);
         const calls = at.calls.length;
         await as(op, "filmcam:frames 1");
@@ -405,6 +469,13 @@ test("book: /filmcam:frames lists the Photo Frame records (n, dimension, x y z, 
         const rc = cmd("filmcam:frames 1");
         check("from the console: refused (the snapshot needs an inventory)", (rc?.successCount ?? 0) === 0 && at.calls.length === calls);
         check("the console's list works", (cmd("filmcam:frames")?.successCount ?? 0) > 0);
+        // the real frames area (its stub before the merge): an answer either way, no engine failure
+        at.restore();
+        op.getComponent("minecraft:inventory").container.setItem(20, undefined);
+        c0 = chats.length;
+        await as(op, "filmcam:frames 1", 5);
+        check("with the real ENGINE.frames.adminTake: 'Snapshot taken…' (area D) or 'holds no snapshot now' (the stub)",
+            said(c0, op, "filmcam.cmd.frames.taken").length + said(c0, op, "filmcam.cmd.frames.empty").length === 1, chats.slice(c0).map((x) => x.message));
     } finally {
         at.restore();
         for (const k of keys) try { M.ctx.kv.set(k, undefined); } catch { /* */ }
@@ -438,7 +509,7 @@ test("book: /filmcam:prune — a dry run page and hours through ENGINE.film.prun
         c0 = chats.length;
         const calls = pr.calls.length;
         const n = await as(op, "filmcam:prune 0.1");
-        check("0.1 h: 'The age must be at least 15 min', the film area never asked", n <= 0 && pr.calls.length === calls && said(c0, op, "filmcam.cmd.prune.min").length === 1);
+        check("0.1 h: 'The age must be at least 15 min', the film area never asked", n === TOLD && pr.calls.length === calls && said(c0, op, "filmcam.cmd.prune.min").length === 1, n);
         const rc = cmd("filmcam:prune 2");
         await sleep(3);
         check("the console: /filmcam:prune 2 (the result goes to the log)", (rc?.successCount ?? 0) > 0 && pr.calls.at(-1)?.args[0] === 2);
@@ -476,7 +547,7 @@ test("book: /filmcam:debug on|off switches the debug log in memory (ctx.debug); 
         check("off", M.ctx.debug === false);
         c0 = chats.length;
         const n = await as(op, "filmcam:debug maybe");
-        check("'maybe': 'Unknown word: maybe', unchanged", n <= 0 && M.ctx.debug === false && said(c0, op, "filmcam.msg.cmd.bad_word").length === 1, { n, chat: chats.slice(c0).map((x) => x.message) });
+        check("'maybe': 'Unknown word: maybe', unchanged", n === TOLD && M.ctx.debug === false && said(c0, op, "filmcam.msg.cmd.bad_word").length === 1, { n, chat: chats.slice(c0).map((x) => x.message) });
         const r = cmd("filmcam:debug on");
         check("the console: debug on", (r?.successCount ?? 0) > 0 && M.ctx.debug === true);
         check("it is not a world setting (memory only, nothing stored)", world.getDynamicProperty(SETTINGS_PROPERTY) === undefined || !String(world.getDynamicProperty(SETTINGS_PROPERTY)).includes("debug"));
@@ -549,6 +620,15 @@ test("book: the camera chapter starts with the reader's controls (Gamepad → co
         check("the controller page names the left stick and the vanilla Sneak / Jump", hasKey(ctl.body, "filmcam.guide.ctl.controller.zoom") && hasKey(ctl.body, "hudScreen.tooltip.basic.sneak") && hasKey(ctl.body, "hudScreen.tooltip.basic.jump"));
         check("the keyboard page names the keys", hasKey(kb.body, "filmcam.guide.ctl.keyboard.zoom") && hasKey(kb.body, "filmcam.guide.ctl.keyboard.lower"));
         check("five control lines under the header", bodyLines(ctl.body).length === 6);
+        // the camera menu as the build has it (A's R5 fallback MENU_ZOOM: [Zoom: …] in the menu, kept for the next raise)
+        const zoomLine = bodyLines(ctl.body).find((l) => hasKey(l, "filmcam.guide.act.zoom"));
+        check(`the zoom line ${VF_FALLBACKS.menuZoom ? "adds 'or the camera menu'" : "names only the stick"} (the build's menu zoom: ${VF_FALLBACKS.menuZoom})`,
+            hasKey(zoomLine, "filmcam.book.ctl.or_menu") === VF_FALLBACKS.menuZoom, zoomLine);
+        const end = await drive(async () => { __book.book()?.openChapter(reader, "camera", 2).catch((e) => info("camera page 3", String(e))); }, [close]);
+        const menuLines = bodyLines(end.shown[0]?.body);
+        check(`the camera's last page lists the camera menu ${VF_FALLBACKS.menuZoom ? "with [Zoom: …] and says the zoom is kept for the next raise" : "without a zoom"}`,
+            VF_FALLBACKS.menuZoom ? hasKey(menuLines, "filmcam.book.menu_zoom") && hasKey(menuLines, "filmcam.book.menu_keeps") && !hasKey(menuLines, "filmcam.guide.camera.menu")
+                : hasKey(menuLines, "filmcam.guide.camera.menu") && !hasKey(menuLines, "filmcam.book.menu_zoom"), menuLines);
     } finally {
         scriptedEnd();
     }
@@ -591,7 +671,7 @@ test("book: settings page — a Member sees every value and 'Only operators can 
     }
 }, { nocheats: true });
 
-test("book: settings page — an operator toggles captionCoords (saved, confirmed, the caption changes at once), cycles captureLoad, resets after a confirmation (Cancel keeps)", async () => {
+test("book: settings page — an operator toggles captionCoords (saved, confirmed, stored for the next render), cycles captureLoad, resets after a confirmation (Cancel keeps)", async () => {
     scriptedStart();
     try {
         const op = spawnSim("filmcam_set_op2", Z.x0 + 20, Z.z0 + 10);
@@ -616,7 +696,8 @@ test("book: settings page — an operator toggles captionCoords (saved, confirme
         const first = r.shown[1];
         check("the operator's page: a button per listed option, then Reset and Back", JSON.stringify(first?.buttons?.map((b) => b.text.translate)) ===
             JSON.stringify(["filmcam.settings.caption_coords", "filmcam.settings.capture_load", "filmcam.settings.reset", "filmcam.book.back"]), first?.buttons);
-        check("[Coordinates on snapshots: Off] → On: saved, and a caption rendered now shows the coordinates", seen[1]?.values.captionCoords === true && seen[1]?.coords === true && seen[0]?.coords === false, seen);
+        check("[Coordinates on snapshots: Off] → On: saved at once (ctx.settings.get() makes core captionLines add the coordinates; the real Details page: the captionCoords test)",
+            seen[1]?.values.captionCoords === true && seen[1]?.coords === true && seen[0]?.coords === false, seen);
         check("…the page came back with the button reading On", hasKey(r.shown[2]?.buttons?.[0]?.text, "filmcam.settings.on"));
         check("[Capture load: Normal] → Light", seen[2]?.values.captureLoad === "light");
         const msg = r.shown.find((f) => f.kind === "message");
@@ -646,6 +727,44 @@ test("book: the settings page re-checks the rights before every write — an ope
         check("the page was the operator's (with the toggle)", hasKey(r.shown[0]?.buttons?.[0]?.text, "filmcam.settings.caption_coords"));
         check("nothing saved; 'Only operators can do this.'", M.ctx.settings.get().captionCoords === false && said(c0, op, "filmcam.cmd.no_access").length === 1);
         check("the page came back as a Member's", JSON.stringify(r.shown[1]?.buttons?.map((b) => b.text.translate)) === JSON.stringify(["filmcam.book.back"]));
+    } finally {
+        resetSettings();
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+// ── captionCoords at the next render ───────────────────────────────────────────
+test("book: captionCoords is applied at the next render — a snapshot's Details (area C's viewer) shows the coordinates only while it is on", async () => {
+    scriptedStart();
+    try {
+        const op = spawnSim("filmcam_caption_op", Z.x0 + 28, Z.z0 + 10);
+        await sleep(10);
+        makeOperator(op);
+        if (planStatus().find((x) => x.path === "viewer.openSnapshot")?.implemented !== true) {
+            // before the merge the viewer is a stub: the setting reaches core captionLines, which C's Details renders with
+            const lineWith = () => hasKey(captionLines(header({ eye: [10.5, -60, 20.5] }), { settings: M.ctx.settings.get() }), "filmcam.msg.caption.coords");
+            await as(op, "filmcam:set captionCoords on");
+            const on = lineWith();
+            await as(op, "filmcam:set captionCoords off");
+            check("C's viewer is still a stub here: the stored setting switches core captionLines' coordinates line on and off (the Details page itself after the merge)", on && !lineWith());
+            info("captionCoords", "ENGINE.viewer.openSnapshot is a stub on this branch: run this test after merging area C to see the real Details page");
+            return;
+        }
+        snapshot(op, { process: "color", slot: 0 }); // the fixture header has eye coordinates
+        await sleep(25); // past the selection hint and the press debounce
+        /** Open the snapshot like a player (the item in the air); [Details] when the page has it, then close. */
+        const view = async () => drive(async () => { op.useItemInSlot(0); }, [(rec) => press("filmcam.msg.viewer.btn.details")(rec) ?? close(rec), close], 15);
+        const coords = (r) => r.shown.some((f) => hasKey(f.body, "filmcam.msg.caption.coords"));
+        const card = (r) => r.shown.some((f) => hasKey(f.body, "filmcam.msg.caption.by"));
+        await as(op, "filmcam:set captionCoords on");
+        const on = await view();
+        await sleep(10);
+        await as(op, "filmcam:set captionCoords off");
+        const off = await view();
+        check("C's viewer showed the caption card both times", card(on) && card(off), { on: on.shown.map((f) => f.title), off: off.shown.map((f) => f.title) });
+        check("captionCoords on: the Details page has 'Coordinates: x y z'; off right after: gone (no restart, no cache)", coords(on) && !coords(off),
+            { on: on.shown.map((f) => bodyLines(f.body).map((l) => l.translate)), off: off.shown.map((f) => bodyLines(f.body).map((l) => l.translate)) });
+        check("no builder errors", on.errors.length === 0 && off.errors.length === 0, [...on.errors, ...off.errors]);
     } finally {
         resetSettings();
         scriptedEnd();
@@ -694,6 +813,28 @@ test("book: the first operator gets the Camera Handbook once per world (the flag
         op3.getComponent("minecraft:inventory").container.setItem(30, undefined);
         const later = await waitFor(() => handbooks(op3) === 1, RETRY_TICKS + 20, 2);
         check("a slot frees: the book arrives at the next 40-tick check, and only now the flag", later === true && typeof M.ctx.kv.get(BOOK_FLAG) === "string");
+        // tied to the first operator: a later operator with room gets nothing while the first one (full) is online
+        M.ctx.kv.set(BOOK_FLAG, undefined);
+        giver.reload();
+        op3.commandPermissionLevel = CommandPermissionLevel.Any;
+        const op4 = spawnSim("filmcam_auto_op4", Z.x0 + 20, Z.z0 + 30);
+        await sleep(2);
+        fillInventory(op4);
+        makeOperator(op4);
+        await sleep(RETRY_TICKS + 5); // a check sees op4 first: the book waits for op4
+        const op5 = spawnSim("filmcam_auto_op5", Z.x0 + 24, Z.z0 + 30);
+        await sleep(2);
+        makeOperator(op5);
+        const c2 = chats.length;
+        await sleep(JOIN_DELAY + 2 * RETRY_TICKS + 10);
+        check("the first operator (op4, full) keeps the book waiting: the second operator with room (op5) gets none, no flag",
+            giver.target() === op4.id && handbooks(op5) === 0 && handbooks(op4) === 0 && M.ctx.kv.get(BOOK_FLAG) === undefined && said(c2, op5, "filmcam.book.got").length === 0,
+            { target: giver.target(), op4: op4.id, books5: handbooks(op5), flag: M.ctx.kv.get(BOOK_FLAG) });
+        op4.remove(); // the first operator leaves: the book moves on
+        const moved = await waitFor(() => handbooks(op5) === 1, 2 * RETRY_TICKS + 20, 2);
+        const flag5 = M.ctx.kv.get(BOOK_FLAG);
+        check("…the first operator leaves: the next operator (op5) gets it at the next check, the flag names op5", moved === true && typeof flag5 === "string" && JSON.parse(flag5).to === op5.name,
+            { books5: handbooks(op5), flag: flag5 });
     } finally {
         M.ctx.seams.autoBook = false;
         try { M.ctx.kv.set(BOOK_FLAG, typeof flag0 === "string" ? flag0 : undefined); } catch { /* */ }

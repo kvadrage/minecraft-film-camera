@@ -34,6 +34,11 @@ async function form(bot, ms) {
 const refused = (r) => !r.ok && r.ids.includes("commands.generic.error.permissions");
 /** Our commands answer in chat or a form, not in command_output: "no engine error" is what a bot can see. */
 const ran = (r) => !r.ids.some((id) => /error|disabled|permission|selector/i.test(id));
+/**
+ * No command_output at all: our refusals answer in chat and report Success without a message (engine/cmd_origin.js —
+ * BDS sends a Failure without a message as an output with an empty message_id: an empty red line on a real client).
+ */
+const silent = (r) => r.timeout === true && r.ids.length === 0;
 /** Wait for a chat line with key (since index from). */
 async function chatLine(bot, from, key, ms = 3000) {
     for (let t = 0; t < ms; t += 100) {
@@ -68,9 +73,10 @@ export async function bookBots({ host, guest }) {
     await sleep(1200);
     c0 = guest.chat.length;
     await guest.cmd("/filmcam:fix", 50);
-    await guest.cmd("/filmcam:fix", 50);
+    const second = await guest.cmd("/filmcam:fix", 1500);
     const wait = await chatLine(guest, c0, "filmcam.cmd.fix.wait");
     check("…twice within a second: the second answers 'Wait a moment'", wait.length === 1 && guest.chatWith(c0, "filmcam.cmd.fix.title").length === 1, guest.chat.slice(c0).map((x) => x.message));
+    check("…and that refusal sends no command_output (no empty red line next to the answer)", silent(second), second);
 
     // the Operator, each command
     r = await host.cmd("/filmcam:status", 1500);
@@ -111,8 +117,10 @@ export async function bookBots({ host, guest }) {
     c0 = host.chat.length;
     r = await host.cmd("/filmcam:set nope on", 1500);
     lines = await chatLine(host, c0, "filmcam.msg.cmd.bad_word");
-    if (lines.length) check("Operator: an unknown setting word reaches the add-on (enum values not enforced, F30) → 'Unknown word: nope'", argOf(lines[0].message, "filmcam.msg.cmd.bad_word", 0) === "nope", lines);
-    else check("Operator: an unknown setting word is refused (by the engine's parser on this build)", !r.ok, r);
+    if (lines.length) {
+        check("Operator: an unknown setting word reaches the add-on (enum values not enforced, F30) → 'Unknown word: nope'", argOf(lines[0].message, "filmcam.msg.cmd.bad_word", 0) === "nope", lines);
+        check("…answered only in chat: no command_output (no empty red line)", silent(r), r);
+    } else check("Operator: an unknown setting word is refused (by the engine's parser on this build)", !r.ok, r);
     info("unknown enum word", { ids: r.ids, toAddon: lines.length > 0 });
     c0 = guest.chat.length;
     const c1 = host.chat.length;
@@ -136,7 +144,7 @@ export async function bookBots({ host, guest }) {
     c0 = host.chat.length;
     r = await host.cmd("/filmcam:prune 0.1", 1500);
     lines = await chatLine(host, c0, "filmcam.cmd.prune.min");
-    check("Operator: /filmcam:prune 0.1 (a Float) → 'The age must be at least 15 min'", lines.length === 1, { r, chat: host.chat.slice(c0).map((x) => x.message) });
+    check("Operator: /filmcam:prune 0.1 (a Float) → 'The age must be at least 15 min', in chat only (no command_output)", lines.length === 1 && silent(r), { r, chat: host.chat.slice(c0).map((x) => x.message) });
     r = await host.cmd("/filmcam:debug on", 1200);
     await sleep(400);
     st = await book("state");

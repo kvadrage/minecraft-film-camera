@@ -5,9 +5,10 @@
 // Rules (CLAUDE.md verified facts):
 //  * Callbacks run in restricted (read-only) mode: they only READ (memory, the stores' indexes, ENGINE status
 //    functions) and answer; every write, form and chat line goes through ctx.run (normal mode, end of the tick).
-//  * Script-run commands bypass the engine's own rights check: every GameDirectors handler checks isAdmin itself for a
-//    player source (an NPC button an operator set up, the console and command blocks are trusted), and the deferred
-//    write checks it AGAIN (rights can change in between). /filmcam:fix is an Any command (F30: Members may use it).
+//  * Script-run commands bypass the engine's own rights check: every GameDirectors handler checks isAdmin itself for
+//    every source that is not trusted (engine/cmd_origin.js: the console, command blocks, non-player entities and NPC
+//    buttons are trusted; a player never; an unknown source type without a player is refused), and the deferred write
+//    checks it AGAIN (rights can change in between). /filmcam:fix is an Any command (F30: Members may use it).
 //  * Player parameters are names (or @s): F30 — @a/@p are refused by the engine even for Operators with cheats off, an
 //    unknown name arrives as an empty array → 'No such player'; with cheats on a selector matching several players is
 //    refused here ('Name one player'), so a command behaves the same in every world.
@@ -15,7 +16,16 @@
 //    validator as the handbook (core/settings.js) → 'Unknown word: %s'.
 //  * Players get translated chat or a form (lang keys); the console gets one plain English line (the result message).
 //    An answer that needs a write (release, book, prune) predicts the outcome for the console from a read, or says
-//    where the result goes (the log), because the result message is returned before the deferred write runs.
+//    where the result goes (the log), because the result message is returned before the deferred write runs. A
+//    player's answer in chat is `told`: the command then reports Success with no message (engine/cmd_origin.js — a
+//    Failure without a message prints an empty red line on real clients).
+//  * Deviation from spec §13 (for the owner): cmd.no_player / cmd.bad_word / cmd.pruned reach a PLAYER as chat lines,
+//    not as a one-button form — a form shown right after a slash command waits until the chat closes (touch: always,
+//    the UserBusy retry), so on the iPad and the PS5 a chat line is the quicker answer; pages with real content
+//    (status, inspect, the frame list, the prune dry run) are forms. The console gets the English lines as specified.
+//  * /filmcam:frames n means number n of the LIST THIS OPERATOR WAS SHOWN (the keys and what each line showed are kept
+//    in the session bag ctx.session(p).e.frameList): a frame emptied or changed since then is refused, never a
+//    neighbour that moved up into its number (spec §0, §11: a stale answer does nothing).
 
 import { ENGINE, planStatus } from "./registry.js";
 import { storeStatus, rollStatus, ORPHAN_AGE, PRUNE_MIN_HOURS } from "../core/film_store.js";
@@ -26,6 +36,23 @@ import { decodeSnapshot, utf8Bytes } from "../core/codec.js";
 import { tr, lines, durationRaw } from "../text.js";
 import { createSettingsWriter } from "./settings_engine.js";
 import { statusLines, statusLine, inspectLines, framesLines, framesLine, pruneLines, pruneLine, hoursTicks } from "./cmd_text.js";
+
+/**
+ * The answer to ENGINE.frames.adminTake's FrameResult (area D; core/frames.js commitFrame "take" with admin), mapped
+ * outcome by outcome — never D's message keys passed through blindly:
+ *   ok → 'Snapshot taken from Photo Frame %s'; "rights" (D re-checks isAdmin: e.g. an NPC button a Member clicked) →
+ *   'Only operators can do this.'; "inv_full" → 'Make room in your inventory' (actionbar, as the pre-check);
+ *   "gone" / "empty" / "stale" / anything else → 'That Photo Frame holds no snapshot now'.
+ * @param {{ ok?: boolean, outcome?: string } | undefined} r
+ * @returns {{ kind: "taken" | "rights" | "inv_full" | "empty", key: string }}
+ */
+export function framesTakeAnswer(r) {
+    if (r && r.ok === true) return { kind: "taken", key: "filmcam.cmd.frames.taken" };
+    const o = r && typeof r.outcome === "string" ? r.outcome : "";
+    if (o === "rights") return { kind: "rights", key: "filmcam.cmd.no_access" };
+    if (o === "inv_full") return { kind: "inv_full", key: "filmcam.msg.inv.full" };
+    return { kind: "empty", key: "filmcam.cmd.frames.empty" };
+}
 
 /** Command enum names (registered in scripts/commands.js; an Enum parameter's name is its enum's name). */
 export const SETTING_ENUM = "filmcam:setting";
@@ -42,11 +69,11 @@ export const FIX_KEYS = Object.freeze({
 const SNAPSHOT_TYPES = new Set(["filmcam:snapshot_bw", "filmcam:snapshot_color", "filmcam:snapshot_night", "filmcam:snapshot_ir"]);
 
 /**
- * Who ran a command (scripts/commands.js builds it from the CustomCommandOrigin).
- * @typedef {{ player: any | undefined, kind: "player" | "npc" | "console" | "block" | "entity", trusted: boolean }} CmdSource
- *   player: the player who typed it (or clicked the NPC button); trusted: a source an operator set up (the server
- *   console, a command block, an NPC button) — no rights check
- * @typedef {{ ok: boolean, message?: string }} CmdResult  message: the console's English line (players: undefined)
+ * Who ran a command (scripts/commands.js builds it with engine/cmd_origin.js sourceOf) and the handler's answer.
+ * @typedef {import("./cmd_origin.js").CmdSource} CmdSource
+ * @typedef {import("./cmd_origin.js").CmdResult} CmdResult
+ *   message: the console's English line (players: undefined); told: the player got the answer in chat
+ * @typedef {{ key: string, by: string, byId: string, bytes: number }} ShownFrame one line of the frame list as shown
  */
 /**
  * @typedef {{ give(player: any, by?: string): "given" | "pending" }} HandbookApi
@@ -84,7 +111,7 @@ export function createCommands(ctx, deps) {
             later("answer", () => {
                 if (ctx.valid(p)) ctx.chat(p, key, args);
             });
-            return { ok: success };
+            return { ok: success, told: true };
         }
         return { ok: success, message: english };
     }
@@ -94,28 +121,32 @@ export function createCommands(ctx, deps) {
     const playerOnly = (src, what) => fail(`Run it as a player: ${what}`);
 
     /**
-     * A refused command's result: the player was told in chat; the console gets the reason (it is refused only before
-     * the world is ready).
+     * May this source run it now (rights re-read every time)? Trusted sources (cmd_origin.js) yes; a player only as an
+     * operator; anything else (an unknown source type without a player) no.
      * @param {CmdSource} src
      */
-    const refused = (src) => fail(src.player ? undefined : "Film Camera is still starting: try again in a moment");
+    const mayRun = (src) => src.trusted === true || (!!src.player && ctx.valid(src.player) && ctx.isAdmin(src.player) === true);
     /**
-     * A GameDirectors command's own guard (script-run commands bypass the engine's): false = refused (told).
+     * A GameDirectors command's own guard (script-run commands bypass the engine's): undefined = go on; else the
+     * refusal to return — a player is told in chat ('still starting' / 'Only operators can do this.'), the console
+     * (or another source without a player) gets the reason in English.
      * @param {CmdSource} src
+     * @returns {CmdResult | undefined}
      */
-    function allowed(src) {
-        if (!ctx.ready) {
-            const p = src.player;
-            if (p) later("not ready", () => ctx.valid(p) && ctx.chat(p, "filmcam.cmd.not_ready"));
-            return false;
-        }
-        if (!src.player || src.trusted || ctx.isAdmin(src.player)) return true;
+    function guard(src) {
         const p = src.player;
+        if (!ctx.ready) {
+            if (!p) return fail("Film Camera is still starting: try again in a moment");
+            later("not ready", () => ctx.valid(p) && ctx.chat(p, "filmcam.cmd.not_ready"));
+            return { ok: false, told: true };
+        }
+        if (mayRun(src)) return undefined;
+        if (!p) return fail("Only operators can run this command");
         later("refusal", () => ctx.valid(p) && ctx.chat(p, "filmcam.cmd.no_access"));
-        return false;
+        return { ok: false, told: true };
     }
     /** Rights again, right before a deferred write. @param {CmdSource} src */
-    const stillAllowed = (src) => !src.player || src.trusted || (ctx.valid(src.player) && ctx.isAdmin(src.player));
+    const stillAllowed = (src) => mayRun(src);
     /** The settings writer's player: undefined for a trusted source (no rights check). @param {CmdSource} src */
     const writerPlayer = (src) => (src.trusted ? undefined : src.player);
 
@@ -183,7 +214,7 @@ export function createCommands(ctx, deps) {
     function page(src, title, body) {
         const p = src.player;
         later("page", () => {
-            if (!stillAllowed(src)) return;
+            if (!stillAllowed(src) || !p || !ctx.valid(p)) return;
             deps.ui.show(deps.ui.actionForm(title, lines(...body()), [{ text: tr("filmcam.status.ok") }]), p, log).catch((e) => ctx.error("E page", e));
         });
     }
@@ -264,7 +295,8 @@ export function createCommands(ctx, deps) {
     return {
         /** /filmcam:status: a form for players, one English line for the console. @param {CmdSource} src */
         status(src) {
-            if (!allowed(src)) return refused(src);
+            const refusal = guard(src);
+            if (refusal) return refusal;
             if (src.player) {
                 page(src, tr("filmcam.status.title"), () => statusLines(statusData()));
                 return ok();
@@ -274,7 +306,8 @@ export function createCommands(ctx, deps) {
 
         /** /filmcam:release <player>: lower that player's camera (A restores). @param {CmdSource} src @param {unknown} targets */
         release(src, targets) {
-            if (!allowed(src)) return refused(src);
+            const refusal = guard(src);
+            if (refusal) return refusal;
             const t = oneTarget(src, targets);
             if (!t.target) return /** @type {CmdResult} */ (t.refusal);
             const target = t.target, name = String(target.name);
@@ -290,7 +323,8 @@ export function createCommands(ctx, deps) {
 
         /** /filmcam:inspect: the held item's data (players only). @param {CmdSource} src */
         inspect(src) {
-            if (!allowed(src)) return refused(src);
+            const refusal = guard(src);
+            if (refusal) return refusal;
             const p = src.player;
             if (!p) return playerOnly(src, "it reads the item in your hand");
             page(src, tr("filmcam.cmd.inspect.title"), () => inspectLines(inspectData(p)));
@@ -303,7 +337,8 @@ export function createCommands(ctx, deps) {
          * @param {CmdSource} src @param {unknown} settingWord @param {unknown} valueWordIn
          */
         set(src, settingWord, valueWordIn) {
-            if (!allowed(src)) return refused(src);
+            const refusal = guard(src);
+            if (refusal) return refusal;
             const features = ctx.settings.features;
             if (settingWord === undefined) {
                 const p = src.player;
@@ -338,7 +373,8 @@ export function createCommands(ctx, deps) {
 
         /** /filmcam:book [player]: a Camera Handbook for that player (or yourself). @param {CmdSource} src @param {unknown} targets */
         book(src, targets) {
-            if (!allowed(src)) return refused(src);
+            const refusal = guard(src);
+            if (refusal) return refusal;
             let target;
             if (targets === undefined) {
                 if (!src.player) return fail("Name a player: /filmcam:book <player>");
@@ -361,35 +397,58 @@ export function createCommands(ctx, deps) {
         },
 
         /**
-         * /filmcam:frames [n]: the list; with n that frame's snapshot goes to the operator's inventory (refused when
-         * full, or from the console) and the frame empties (D: ENGINE.frames.adminTake).
+         * /filmcam:frames [n]: the list (a page for a player: its lines are remembered as what that operator saw; one
+         * English line for the console); with n, number n OF THE LIST THIS OPERATOR WAS SHOWN: its snapshot goes to the
+         * operator's inventory (refused when full, or from the console) and the frame empties (D:
+         * ENGINE.frames.adminTake). A frame emptied, taken or re-hung since the list was shown is refused (spec §0
+         * compare-and-set): the numbers never shift onto another frame.
          * @param {CmdSource} src @param {unknown} n
          */
         frames(src, n) {
-            if (!allowed(src)) return refused(src);
-            const list = read("frames", () => frameList(ctx.frames)) ?? [];
+            const refusal = guard(src);
+            if (refusal) return refusal;
             if (n === undefined) {
                 if (src.player) {
-                    page(src, tr("filmcam.cmd.frames.title"), () => framesLines(read("frames", () => frameList(ctx.frames)) ?? [], FRAME_MAX));
+                    const p = src.player;
+                    page(src, tr("filmcam.cmd.frames.title"), () => {
+                        const list = read("frames", () => frameList(ctx.frames)) ?? [];
+                        /** @type {ShownFrame[]} */
+                        const shown = list.map((x) => ({ key: x.key, by: x.by, byId: x.byId, bytes: x.bytes }));
+                        ctx.session(p).e.frameList = shown; // memory only: what this operator's numbers mean
+                        return framesLines(list, FRAME_MAX);
+                    });
                     return ok();
                 }
-                return ok(framesLine(list, FRAME_MAX));
+                return ok(framesLine(read("frames", () => frameList(ctx.frames)) ?? [], FRAME_MAX));
             }
-            const k = typeof n === "number" ? n : NaN;
-            if (!Number.isInteger(k) || k < 1 || k > list.length) return answer(src, false, "filmcam.cmd.frames.bad", [String(n)], `There is no Photo Frame number ${String(n)} (${list.length} listed)`);
             if (!src.player) return playerOnly(src, "the snapshot goes to your inventory");
-            const p = src.player, key = list[k - 1].key;
+            const p = src.player;
+            const k = typeof n === "number" ? n : NaN;
+            /** @type {ShownFrame[] | undefined} */
+            const shown = ctx.session(p).e.frameList;
+            if (!Array.isArray(shown)) return answer(src, false, "filmcam.cmd.frames.list_first", [], "List the Photo Frames first: /filmcam:frames");
+            if (!Number.isInteger(k) || k < 1 || k > shown.length) return answer(src, false, "filmcam.cmd.frames.bad", [String(n)], `There is no Photo Frame number ${String(n)} (${shown.length} listed)`);
+            const want = shown[k - 1];
             later("frames take", () => {
-                if (!stillAllowed(src)) return;
+                if (!stillAllowed(src) || !ctx.valid(p)) return;
+                const cur = (read("frames", () => frameList(ctx.frames)) ?? []).find((x) => x.key === want.key);
+                if (!cur) {
+                    ctx.chat(p, "filmcam.cmd.frames.empty"); // emptied (or its frame removed) since the list
+                    return;
+                }
+                if (cur.byId !== want.byId || cur.by !== want.by || cur.bytes !== want.bytes) {
+                    ctx.chat(p, "filmcam.cmd.frames.changed", [String(k)]); // another snapshot hangs there now
+                    return;
+                }
                 if (!ctx.items.hasFreeSlot(p)) {
                     ctx.msg(p, "filmcam.msg.inv.full", [], { sound: "random.click", pitch: 0.6 });
                     return;
                 }
-                const r = ENGINE.frames.adminTake(p, key);
+                const r = ENGINE.frames.adminTake(p, want.key);
                 if (!ctx.valid(p)) return;
-                if (r && r.ok) ctx.chat(p, "filmcam.cmd.frames.taken", [String(k)]);
-                else if (r && r.msg && typeof r.msg.key === "string") ctx.chat(p, r.msg.key, r.msg.args ?? []);
-                else ctx.chat(p, "filmcam.cmd.frames.empty");
+                const out = framesTakeAnswer(r);
+                if (out.kind === "inv_full") ctx.msg(p, "filmcam.msg.inv.full", [], { sound: "random.click", pitch: 0.6 });
+                else ctx.chat(p, out.key, out.kind === "taken" ? [String(k)] : []);
             });
             return ok();
         },
@@ -400,7 +459,8 @@ export function createCommands(ctx, deps) {
          * @param {CmdSource} src @param {unknown} hours
          */
         prune(src, hours) {
-            if (!allowed(src)) return refused(src);
+            const refusal = guard(src);
+            if (refusal) return refusal;
             const minRaw = durationRaw(hoursTicks(PRUNE_MIN_HOURS));
             const h = hours === undefined ? null : typeof hours === "number" ? hours : NaN;
             if (h !== null && (!Number.isFinite(h) || h < PRUNE_MIN_HOURS)) return answer(src, false, "filmcam.cmd.prune.min", [minRaw], `The age must be at least ${PRUNE_MIN_HOURS} h`);
@@ -423,7 +483,8 @@ export function createCommands(ctx, deps) {
 
         /** /filmcam:debug <on|off>: the debug log (memory only, ends on restart). @param {CmdSource} src @param {unknown} word */
         debug(src, word) {
-            if (!allowed(src)) return refused(src);
+            const refusal = guard(src);
+            if (refusal) return refusal;
             const w = typeof word === "string" ? word.trim().toLowerCase() : "";
             if (w !== "on" && w !== "off") return badWord(src, word);
             ctx.debug = w === "on"; // memory only: allowed in the callback

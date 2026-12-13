@@ -24,49 +24,27 @@
 //  * a String parameter can't take "30" (lexed as a number) or "1:30" (split at ":"): hours are a Float;
 //  * enum values are NOT enforced (validated in the callback: 'Unknown word: %s'); @a/@p are refused even for
 //    Operators with cheats off — player parameters take a name (or @s); an unknown name arrives as an empty array;
-//  * CustomCommandResult.message is plain English for the console; players get translated chat/forms.
+//  * CustomCommandResult.message is plain English for the console; players get translated chat/forms, and a player
+//    who got the answer in chat gets Success with no message (a Failure without one shows an empty red line on real
+//    clients: engine/cmd_origin.js resultOf).
 // Other areas are reached only through ENGINE (engine/registry.js) and ctx (engine/ctx.js).
 
 import { CommandPermissionLevel, CustomCommandParamType, CustomCommandStatus, CustomCommandSource } from "@minecraft/server";
 import { show, actionForm } from "./forms.js";
 import { settingWords, valueWords } from "./core/settings.js";
 import { createCommands, SETTING_ENUM, VALUE_ENUM, ONOFF_ENUM } from "./engine/cmd_run.js";
+import { sourceOf as originSource, resultOf, FAILED_MESSAGE } from "./engine/cmd_origin.js";
 import { handbook } from "./engine/book.js";
 
 /** The command definitions as registered (the E2E tests check their permission levels, cheats flags and parameters). */
 export const REGISTERED = [];
 
-/** @param {{ ok: boolean, message?: string } | undefined} r */
-function result(r) {
-    const status = r && r.ok ? CustomCommandStatus.Success : CustomCommandStatus.Failure;
-    return r && r.message !== undefined ? { status, message: r.message } : { status };
-}
-
-/** @param {any} e @returns {any} a player, or undefined */
-function asPlayer(e) {
-    try {
-        return e && e.typeId === "minecraft:player" ? e : undefined;
-    } catch {
-        return undefined;
-    }
-}
-
 /**
- * Who ran it (engine/cmd_run.js CmdSource). An NPC button: the player who clicked it, trusted (an operator set it up);
- * the console, a command block, a non-player entity (/execute): no player, trusted; a player: checked.
+ * Who ran it (engine/cmd_origin.js: the trust rules, unit-tested for every source type).
  * @param {any} origin CustomCommandOrigin
- * @returns {import("./engine/cmd_run.js").CmdSource}
+ * @returns {import("./engine/cmd_origin.js").CmdSource}
  */
-export function sourceOf(origin) {
-    const t = origin.sourceType;
-    if (t === CustomCommandSource.NPCDialogue) return { player: asPlayer(origin.initiator), kind: "npc", trusted: true };
-    if (t === CustomCommandSource.Entity) {
-        const p = asPlayer(origin.sourceEntity);
-        return p ? { player: p, kind: "player", trusted: false } : { player: undefined, kind: "entity", trusted: true };
-    }
-    if (t === CustomCommandSource.Block) return { player: undefined, kind: "block", trusted: true };
-    return { player: undefined, kind: "console", trusted: true };
-}
+export const sourceOf = (origin) => originSource(origin, CustomCommandSource);
 
 /**
  * @param {any} registry StartupEvent.customCommandRegistry
@@ -81,16 +59,17 @@ export function registerCommands(registry, ctx) {
     const op = { permissionLevel: CommandPermissionLevel.GameDirectors, cheatsRequired: false };
     /**
      * @param {any} def the CustomCommand definition
-     * @param {(src: import("./engine/cmd_run.js").CmdSource, ...args: any[]) => { ok: boolean, message?: string }} cb
+     * @param {(src: import("./engine/cmd_origin.js").CmdSource, ...args: any[]) => import("./engine/cmd_origin.js").CmdResult} cb
      */
     const register = (def, cb) => {
         REGISTERED.push(def);
         registry.registerCommand(def, (/** @type {any} */ origin, /** @type {any[]} */ ...args) => {
             try {
-                return result(cb(sourceOf(origin), ...args));
+                const src = sourceOf(origin);
+                return resultOf(cb(src, ...args), src, CustomCommandStatus);
             } catch (e) {
                 ctx.error(`command ${def.name}`, e);
-                return { status: CustomCommandStatus.Failure };
+                return { status: CustomCommandStatus.Failure, message: FAILED_MESSAGE };
             }
         });
     };

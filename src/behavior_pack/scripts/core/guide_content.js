@@ -81,6 +81,14 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.camera.lowered": 0,  // Getting hurt or switching items lowers it too
     "filmcam.guide.camera.menu": 0,     // The camera menu: eject the film, the mode, the picture, help
     "filmcam.guide.camera.shutter": 0,  // Players nearby hear the shutter
+    // the camera's build fallbacks (GuideRules.menuZoom = the R5 menu zoom, GuideRules.sneakShoots = the R1 Sneak shutter)
+    "filmcam.book.menu_zoom": 0,        // The camera menu: eject the film, the mode, the zoom, the picture, help
+    "filmcam.book.menu_keeps": 0,       // The mode and zoom chosen in the menu are used at the next raise
+    "filmcam.book.ctl.or_menu": 1,      // %s, or the camera menu
+    "filmcam.book.ctl.touch.shoot_sneak": 1,      // the Aim / Shoot button raises, %s takes the picture and lowers
+    "filmcam.book.ctl.keyboard.shoot_sneak": 0,   // right click; Shift takes the picture and lowers
+    "filmcam.book.ctl.controller.shoot_sneak": 1, // Use; %s takes the picture and lowers
+    "filmcam.book.ctl.keyboard.space": 0,         // Space
     // film and negatives
     "filmcam.guide.film.load": 0,       // Keep a Film Roll in your inventory: the first shot loads it
     "filmcam.guide.film.frames": 1,     // Frames per roll: %s
@@ -190,7 +198,8 @@ export const KIND_KEYS = Object.freeze({
 
 /**
  * @typedef {"sneak" | "jump"} VanillaWord
- * @typedef {{ key: string, args?: readonly VanillaWord[] }} ControlCell a lang key with vanilla words as its %s
+ * @typedef {{ key: string, args?: readonly VanillaWord[] }} ControlCell a lang key with vanilla words as its %s (or a
+ *   VANILLA_KEYS value alone: the game's own word, e.g. Jump)
  * @typedef {"shoot" | "zoom" | "mode" | "lower" | "menu" | "look"} Action
  * @typedef {{ action: Action, touch: ControlCell, keyboard: ControlCell, controller: ControlCell }} Control
  */
@@ -210,8 +219,9 @@ export const ACTION_KEYS = Object.freeze({
 
 /**
  * One row per action, one cell per input kind (spec §3). Hints name actions, not face buttons; keys appear only
- * for the keyboard; Sneak and Jump are the game's own words. book.js may pass another table in GuideRules.controls
- * when a fallback changes the controls (R1: Sneak = picture and lower; R5: zoom and mode from the menu).
+ * for the keyboard; Sneak and Jump are the game's own words. The build's fallbacks change them through GuideRules
+ * (engine/book_flow.js fills them from area A's build constants): sneakShoots → SNEAK_SHOOT_CONTROLS (R1), menuZoom →
+ * 'or the camera menu' on the zoom line (R5); GuideRules.controls replaces the table outright.
  * @type {readonly Control[]}
  */
 export const CONTROLS = Object.freeze(/** @type {Control[]} */ ([
@@ -253,6 +263,27 @@ export const CONTROLS = Object.freeze(/** @type {Control[]} */ ([
     },
 ]).map((c) => Object.freeze(c)));
 
+/**
+ * The controls with the R1 fallback built in (GuideRules.sneakShoots; area A's build constant SNEAK_SHOOTS, owner
+ * 2026-12-12: only if the touch Aim button hides while raised): Sneak takes the picture at the pose of that tick and
+ * lowers the camera, Jump only lowers. The right click and Use still take a picture while raised.
+ * @type {readonly Control[]}
+ */
+export const SNEAK_SHOOT_CONTROLS = Object.freeze(CONTROLS.map((c) => {
+    if (c.action === "shoot") {
+        return Object.freeze({
+            ...c,
+            touch: { key: "filmcam.book.ctl.touch.shoot_sneak", args: /** @type {const} */ (["sneak"]) },
+            keyboard: { key: "filmcam.book.ctl.keyboard.shoot_sneak" },
+            controller: { key: "filmcam.book.ctl.controller.shoot_sneak", args: /** @type {const} */ (["sneak"]) },
+        });
+    }
+    if (c.action === "lower") {
+        return Object.freeze({ ...c, touch: { key: VANILLA_KEYS.jump }, keyboard: { key: "filmcam.book.ctl.keyboard.space" }, controller: { key: VANILLA_KEYS.jump } });
+    }
+    return c;
+}));
+
 /** The camera chapter's first page lists these actions, in this order. */
 export const CAMERA_PAGE_ACTIONS = Object.freeze(/** @type {Action[]} */ (["shoot", "zoom", "mode", "lower", "menu"]));
 
@@ -272,11 +303,16 @@ export const CAMERA_PAGE_ACTIONS = Object.freeze(/** @type {Action[]} */ (["shoo
  *   asShot: Readonly<Record<string, string>>,
  *   tiers: readonly string[],
  *   controls?: readonly Control[],
+ *   menuZoom?: boolean,
+ *   sneakShoots?: boolean,
  * }} GuideRules
  *   zoomSteps: the ladder the running game offers (core/zoom.js zoomLadder(telephoto on and shipped));
  *   modes: the live modes in order; filmFrames: frames per roll (12); storeFrames: FILM_STORE_MAX (192);
  *   framesPerPortion / costs / asShot: the darkroom's tables; tiers: the viewer's picture tiers;
- *   controls: a fallback controls table (default CONTROLS).
+ *   controls: a controls table that replaces the built-in ones (default CONTROLS, or SNEAK_SHOOT_CONTROLS);
+ *   menuZoom: the camera menu has [Zoom: …] and a raise keeps the zoom stored on the camera (the R5 fallback: area A's
+ *   build constant MENU_ZOOM) — the zoom control line adds 'or the camera menu' and the menu line names the zoom;
+ *   sneakShoots: Sneak takes the picture and lowers, Jump lowers (the R1 fallback: area A's SNEAK_SHOOTS).
  * @typedef {import("./settings.js").Features} Features
  * @typedef {{
  *   rules: GuideRules,
@@ -387,13 +423,16 @@ export function controlCell(action, kind, controls = CONTROLS) {
 
 /**
  * 'Lower: Sneak or Jump' — an action with its control for the input kind (undefined for Look, which has no line).
+ * With o.menuZoom (the R5 fallback) the zoom line reads 'Zoom in and out: joystick forward / back, or the camera menu'.
  * @param {Action} action
  * @param {InputKind} kind
  * @param {readonly Control[]} [controls]
+ * @param {{ menuZoom?: boolean }} [o]
  */
-export function controlLine(action, kind, controls = CONTROLS) {
+export function controlLine(action, kind, controls = CONTROLS, o = {}) {
     const label = ACTION_KEYS[action];
-    const cell = controlCell(action, kind, controls);
+    let cell = controlCell(action, kind, controls);
+    if (cell && action === "zoom" && o.menuZoom === true) cell = tr("filmcam.book.ctl.or_menu", cell);
     return label && cell ? tr(label, cell) : undefined;
 }
 
@@ -413,7 +452,7 @@ function chunk(ls) {
 /** @param {GuideContext} ctx @returns {InputKind} */
 const kindOf = (ctx) => (ctx.kind && INPUT_KINDS.includes(ctx.kind) ? ctx.kind : "touch");
 /** @param {GuideContext} ctx */
-const controlsOf = (ctx) => ctx.rules.controls ?? CONTROLS;
+const controlsOf = (ctx) => ctx.rules.controls ?? (ctx.rules.sneakShoots === true ? SNEAK_SHOOT_CONTROLS : CONTROLS);
 
 /**
  * The body lines of a chapter, page by page (each ≤ MAX_LINES). The settings chapter is one page (settingsPage).
@@ -427,12 +466,13 @@ export function chapterLines(chapter, ctx) {
     const controls = controlsOf(ctx);
     const nameOf = namer(ctx.nameOf);
     const look = controlCell("look", kind, controls);
+    const menuZoom = r.menuZoom === true;
     /** @type {any[][]} */
     const sections = [];
     if (chapter === "camera") {
         sections.push([
             tr("filmcam.guide.ctl.header", tr(KIND_KEYS[kind])),
-            ...CAMERA_PAGE_ACTIONS.map((a) => controlLine(a, kind, controls)).filter(Boolean).map(item),
+            ...CAMERA_PAGE_ACTIONS.map((a) => controlLine(a, kind, controls, { menuZoom })).filter(Boolean).map(item),
         ]);
         sections.push([
             item(tr("filmcam.guide.camera.craft")),
@@ -442,7 +482,12 @@ export function chapterLines(chapter, ctx) {
             item(tr("filmcam.guide.camera.nofilm")),
             item(tr("filmcam.guide.camera.lowered")),
         ]);
-        sections.push([item(tr("filmcam.guide.camera.menu")), item(tr("filmcam.guide.camera.shutter"))]);
+        // the camera menu as the build has it: [Zoom: …] only with the R5 fallback (area A's MENU_ZOOM)
+        sections.push([
+            item(tr(menuZoom ? "filmcam.book.menu_zoom" : "filmcam.guide.camera.menu")),
+            menuZoom ? item(tr("filmcam.book.menu_keeps")) : undefined,
+            item(tr("filmcam.guide.camera.shutter")),
+        ]);
     } else if (chapter === "film") {
         sections.push([
             item(tr("filmcam.guide.film.load")),
@@ -615,7 +660,8 @@ export function langKeys(rules) {
         for (const c of rules.costs ?? []) keys.add(/** @type {any} */ (processLabel(c.process)).translate);
         for (const p of Object.values(rules.asShot ?? {})) keys.add(/** @type {any} */ (processLabel(p)).translate);
         for (const t of rules.tiers ?? []) keys.add(/** @type {any} */ (tierLabel(t)).translate);
-        for (const c of rules.controls ?? []) for (const k of INPUT_KINDS) keys.add(c[k].key);
+        const vanilla = new Set(/** @type {string[]} */ (Object.values(VANILLA_KEYS)));
+        for (const c of rules.controls ?? []) for (const k of INPUT_KINDS) if (!vanilla.has(c[k].key)) keys.add(c[k].key);
     }
     return keys;
 }

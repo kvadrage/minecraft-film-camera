@@ -2,7 +2,8 @@
 // ctx; the other areas' ENGINE functions are replaced by recorders and restored — run: node --test tests/unit/engine_book_cmd.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createCommands, FIX_GAP, FIX_KEYS } from "../../src/behavior_pack/scripts/engine/cmd_run.js";
+import { createCommands, framesTakeAnswer, FIX_GAP, FIX_KEYS } from "../../src/behavior_pack/scripts/engine/cmd_run.js";
+import { sourceOf, resultOf, FAILED_MESSAGE } from "../../src/behavior_pack/scripts/engine/cmd_origin.js";
 import { statusLines, statusLine, inspectLines, framesLines, framesLine, pruneLines, pruneLine, kbText, CONSOLE_LIST_MAX } from "../../src/behavior_pack/scripts/engine/cmd_text.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { defaults, parseStored, serializeSettings, FEATURES } from "../../src/behavior_pack/scripts/core/settings.js";
@@ -105,6 +106,9 @@ function fakeCtx(o = {}) {
 }
 const asPlayer = (p) => ({ player: p, kind: "player", trusted: false });
 const CONSOLE = { player: undefined, kind: "console", trusted: true };
+/** The engine's enums (scripts/commands.js passes the real CustomCommandSource / CustomCommandStatus). */
+const SOURCE = Object.freeze({ Block: "Block", Entity: "Entity", NPCDialogue: "NPCDialogue", Server: "Server" });
+const STATUS = Object.freeze({ Success: 0, Failure: 1 });
 
 test("every GameDirectors command refuses a Member's script-run call with 'Only operators…' and changes nothing", async () => {
     const m = player("m");
@@ -114,7 +118,9 @@ test("every GameDirectors command refuses a Member's script-run call with 'Only 
         const runs = [h.status(asPlayer(m)), h.release(asPlayer(m), [m]), h.inspect(asPlayer(m)), h.set(asPlayer(m), "captionCoords", "on"),
             h.book(asPlayer(m), undefined), h.frames(asPlayer(m), undefined), h.prune(asPlayer(m), 1), h.debug(asPlayer(m), "on")];
         await flush();
-        assert.ok(runs.every((r) => r.ok === false && r.message === undefined), JSON.stringify(runs));
+        assert.ok(runs.every((r) => r.ok === false && r.message === undefined && r.told === true), JSON.stringify(runs));
+        // a player who was told in chat gets Success with no message (a Failure without one: an empty red line on real clients)
+        assert.ok(runs.every((r) => JSON.stringify(resultOf(r, asPlayer(m), STATUS)) === JSON.stringify({ status: STATUS.Success })));
         assert.equal(c.chats.length, 8);
         assert.ok(c.chats.every((x) => x.key === "filmcam.cmd.no_access"));
         assert.deepEqual([c.saves, books, c.shown, rec.calls, c.debug], [[], [], [], [], false]);
@@ -181,6 +187,7 @@ test("/filmcam:status: the operator's page with the registry's numbers; one Engl
         assert.match(line, /^Film Camera v0\.1\.1; running /);
         assert.match(line, /raised 1 \(Sam\)/);
         assert.match(line, /store frames 1\/192, rolls 1/);
+        assert.match(line, /, about 26 KB \(estimate\)/, "the store's bytes are an estimate (FRAME_BYTES_EST per frame), labelled so");
         assert.match(line, /captionCoords=off captureLoad=normal/);
         assert.ok(!/Error/.test(line), "never the word run.sh greps for");
     } finally {
@@ -282,14 +289,19 @@ test("/filmcam:book [player]: yourself, a named player (the operator told), pend
     assert.deepEqual(full.c.chats.at(-1), { player: "op", key: "filmcam.cmd.book.waiting", args: ["m"] });
 });
 
-test("/filmcam:frames: the list page / console line; n → ENGINE.frames.adminTake with that record's key; refusals", async () => {
+test("/filmcam:frames: the list page / console line; n → ENGINE.frames.adminTake with the key of line n AS SHOWN; refusals", async () => {
     const op = player("op");
     const { c, h, flush, ctx } = fakeCtx({ admins: ["op"], players: [op] });
-    ctx.frames.index.set("filmcam:pf|minecraft:overworld|5|-60|7", { by: "Ann", byId: "1", bytes: 5300 });
-    ctx.frames.index.set("filmcam:pf|minecraft:overworld|1|-60|2", { by: "Bob", byId: "2", bytes: 4096 });
+    const A = "filmcam:pf|minecraft:overworld|1|-60|2", B = "filmcam:pf|minecraft:overworld|5|-60|7";
+    ctx.frames.index.set(B, { by: "Ann", byId: "1", bytes: 5300 });
+    ctx.frames.index.set(A, { by: "Bob", byId: "2", bytes: 4096 });
     let take = { ok: true, outcome: "taken" };
     const rec = engine({ "frames.adminTake": () => take });
     try {
+        const n0 = h.frames(asPlayer(op), 2);
+        await flush();
+        assert.ok(n0.told && rec.calls.length === 0, "no list shown yet: nothing taken");
+        assert.deepEqual(c.chats.at(-1), { player: "op", key: "filmcam.cmd.frames.list_first", args: [] });
         h.frames(asPlayer(op), undefined);
         await flush();
         const b = c.shown[0].body;
@@ -299,19 +311,53 @@ test("/filmcam:frames: the list page / console line; n → ENGINE.frames.adminTa
         assert.match(h.frames(CONSOLE, undefined).message ?? "", /^photo frames with a snapshot 2\/128: 1 overworld 1 -60 2 Bob 4 KB; 2 overworld 5 -60 7 Ann 5.2 KB$/);
         h.frames(asPlayer(op), 2);
         await flush();
-        assert.deepEqual(rec.calls[0].args, [op, "filmcam:pf|minecraft:overworld|5|-60|7"]);
+        assert.deepEqual(rec.calls[0].args, [op, B]);
         assert.deepEqual(c.chats.at(-1), { player: "op", key: "filmcam.cmd.frames.taken", args: ["2"] });
+        // the list the operator read: frame 1 (A) emptied since → '2' still means B, never a frame that moved up
+        ctx.frames.index.delete(B); // B was taken above (D deletes the record)
+        ctx.frames.index.delete(A);
+        const C = "filmcam:pf|minecraft:overworld|9|-60|9";
+        ctx.frames.index.set(C, { by: "Cy", byId: "3", bytes: 3000 }); // a new frame: a fresh list would number it 1
+        h.frames(asPlayer(op), 1);
+        await flush();
+        assert.equal(rec.calls.length, 1, "line 1 (A) is gone: nothing taken, not the new frame");
+        assert.deepEqual(c.chats.at(-1), { player: "op", key: "filmcam.cmd.frames.empty", args: [] });
+        // re-hung at the same place by someone else: refused as changed
+        ctx.frames.index.set(A, { by: "Dee", byId: "4", bytes: 4100 });
+        h.frames(asPlayer(op), 1);
+        await flush();
+        assert.equal(rec.calls.length, 1);
+        assert.deepEqual(c.chats.at(-1), { player: "op", key: "filmcam.cmd.frames.changed", args: ["1"] });
+        // a fresh list numbers what is there now
+        h.frames(asPlayer(op), undefined);
+        await flush();
+        assert.deepEqual(c.sessions.get("op").e.frameList.map((x) => x.key), [A, C]);
         take = { ok: false, outcome: "empty", msg: { key: "filmcam.msg.frame.empty" } };
         h.frames(asPlayer(op), 1);
         await flush();
-        assert.equal(c.chats.at(-1).key, "filmcam.msg.frame.empty", "D's refusal message is passed on");
+        assert.deepEqual(rec.calls.at(-1).args, [op, A]);
+        assert.equal(c.chats.at(-1).key, "filmcam.cmd.frames.empty", "D's outcomes are mapped, not passed through");
+        take = { ok: false, outcome: "rights" };
+        h.frames(asPlayer(op), 2);
+        await flush();
+        assert.deepEqual(rec.calls.at(-1).args, [op, C]);
+        assert.equal(c.chats.at(-1).key, "filmcam.cmd.no_access", "D re-checks isAdmin: 'Only operators can do this.'");
+        take = { ok: false, outcome: "inv_full", msg: { key: "filmcam.msg.inv.full" } };
+        const m0 = c.msgs.length;
+        h.frames(asPlayer(op), 2);
+        await flush();
+        assert.equal(c.msgs.length, m0 + 1);
+        assert.equal(c.msgs.at(-1).key, "filmcam.msg.inv.full");
         c.free = false;
+        const calls = rec.calls.length;
         h.frames(asPlayer(op), 1);
         await flush();
         assert.equal(c.msgs.at(-1).key, "filmcam.msg.inv.full");
-        assert.equal(rec.calls.length, 2, "a full inventory never reaches adminTake");
+        assert.equal(rec.calls.length, calls, "a full inventory never reaches adminTake");
         for (const bad of [0, 3, -1, 1.5]) {
-            assert.equal(h.frames(asPlayer(op), bad).ok, false);
+            const r = h.frames(asPlayer(op), bad);
+            assert.equal(r.ok, false);
+            assert.equal(r.told, true);
             await flush();
             assert.deepEqual(c.chats.at(-1), { player: "op", key: "filmcam.cmd.frames.bad", args: [String(bad)] });
         }
@@ -319,6 +365,59 @@ test("/filmcam:frames: the list page / console line; n → ENGINE.frames.adminTa
     } finally {
         rec.restore();
     }
+});
+
+test("framesTakeAnswer maps every adminTake outcome", () => {
+    assert.deepEqual(framesTakeAnswer({ ok: true, outcome: "taken" }), { kind: "taken", key: "filmcam.cmd.frames.taken" });
+    assert.deepEqual(framesTakeAnswer({ ok: false, outcome: "rights" }), { kind: "rights", key: "filmcam.cmd.no_access" });
+    assert.deepEqual(framesTakeAnswer({ ok: false, outcome: "inv_full" }), { kind: "inv_full", key: "filmcam.msg.inv.full" });
+    for (const o of ["gone", "empty", "stale", "unknown_op", ""]) assert.equal(framesTakeAnswer({ ok: false, outcome: o }).kind, "empty", o);
+    assert.equal(framesTakeAnswer(undefined).kind, "empty");
+});
+
+test("sourceOf: the console, command blocks, non-player entities and NPC buttons are trusted; a player never; an unknown source fails closed", () => {
+    const pl = { typeId: "minecraft:player", name: "Ann", id: "1" }, cow = { typeId: "minecraft:cow" };
+    assert.deepEqual(sourceOf({ sourceType: "Server" }, SOURCE), { player: undefined, kind: "console", trusted: true });
+    assert.deepEqual(sourceOf({ sourceType: "Block", sourceBlock: {} }, SOURCE), { player: undefined, kind: "block", trusted: true });
+    assert.deepEqual(sourceOf({ sourceType: "Entity", sourceEntity: pl }, SOURCE), { player: pl, kind: "player", trusted: false });
+    assert.deepEqual(sourceOf({ sourceType: "Entity", sourceEntity: cow }, SOURCE), { player: undefined, kind: "entity", trusted: true });
+    assert.deepEqual(sourceOf({ sourceType: "NPCDialogue", initiator: pl, sourceEntity: { typeId: "minecraft:npc" } }, SOURCE), { player: pl, kind: "npc", trusted: true });
+    assert.deepEqual(sourceOf({ sourceType: "NPCDialogue" }, SOURCE), { player: undefined, kind: "npc", trusted: true });
+    assert.deepEqual(sourceOf({ sourceType: "Future", sourceEntity: pl }, SOURCE), { player: pl, kind: "unknown", trusted: false });
+    assert.deepEqual(sourceOf({ sourceType: "Future" }, SOURCE), { player: undefined, kind: "unknown", trusted: false });
+    // a removed entity (its getters throw) reads as no player — never as a trusted one
+    const dead = { get typeId() { throw new Error("removed"); } };
+    assert.deepEqual(sourceOf({ sourceType: "Entity", sourceEntity: dead }, SOURCE), { player: undefined, kind: "entity", trusted: true });
+    assert.deepEqual(sourceOf({ sourceType: "Future", sourceEntity: dead }, SOURCE), { player: undefined, kind: "unknown", trusted: false });
+    // whatever the origin, a player source is never trusted
+    for (const t of ["Server", "Block", "Entity", "NPCDialogue", "Future", undefined]) {
+        const s = sourceOf({ sourceType: t, sourceEntity: pl, initiator: pl }, SOURCE);
+        assert.ok(!(s.kind === "player" && s.trusted), String(t));
+    }
+});
+
+test("resultOf: a player told in chat → Success without a message; the console keeps Failure + its English line", () => {
+    const p = asPlayer(player("op"));
+    assert.deepEqual(resultOf({ ok: false, told: true }, p, STATUS), { status: STATUS.Success });
+    assert.deepEqual(resultOf({ ok: true, told: true }, p, STATUS), { status: STATUS.Success });
+    assert.deepEqual(resultOf({ ok: true }, p, STATUS), { status: STATUS.Success });
+    assert.deepEqual(resultOf({ ok: false, message: "Unknown word: x" }, CONSOLE, STATUS), { status: STATUS.Failure, message: "Unknown word: x" });
+    assert.deepEqual(resultOf({ ok: false, told: true, message: "x" }, CONSOLE, STATUS), { status: STATUS.Failure, message: "x" }, "no player: told means nothing");
+    assert.deepEqual(resultOf({ ok: true, message: "debug on" }, CONSOLE, STATUS), { status: STATUS.Success, message: "debug on" });
+    assert.equal(resultOf(undefined, CONSOLE, STATUS).status, STATUS.Failure);
+    assert.ok(!/Error/.test(FAILED_MESSAGE));
+});
+
+test("a source that is neither trusted nor a player (an unknown origin) is refused; a trusted NPC button runs with its clicker as the player", async () => {
+    const m = player("m");
+    const { c, h, flush } = fakeCtx({ players: [m] });
+    const r = h.status({ player: undefined, kind: "unknown", trusted: false });
+    assert.equal(r.ok, false);
+    assert.match(r.message ?? "", /operators/);
+    const npc = { player: m, kind: "npc", trusted: true };
+    assert.equal(h.status(npc).ok, true, "an NPC button an operator wrote runs for a Member who clicks it");
+    await flush();
+    assert.ok(hasKey(c.shown.at(-1)?.title, "filmcam.status.title") && c.shown.at(-1).player === "m");
 });
 
 test("/filmcam:prune: dry run page and console log; hours → 'Pruned rolls: …'; under 0.25 h refused before B is asked", async () => {

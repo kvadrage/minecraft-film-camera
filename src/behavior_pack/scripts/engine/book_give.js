@@ -4,10 +4,12 @@
 //
 //  * The first operator to join gets one automatically, ONCE PER WORLD: the world flag filmcam:book_given is set only
 //    when the book is really in the inventory (ctx.items.give said so and the slot scan finds it), or when that
-//    operator already carries one. A just-joined player gets it JOIN_DELAY ticks after joining (a client still
-//    loading may miss the inventory update); an operator made operator later (a server's /op) gets it at the next
-//    check. A full inventory leaves it pending in memory: retried every RETRY_TICKS ticks while the flag is unset, with
-//    one 'Make room…' line per player. ctx.seams.autoBook = false (the E2E) turns the automatic book off.
+//    operator already carries one. "The first operator" is the online operator who joined earliest; the book is tied
+//    to them (in memory) until it is in their inventory — a full inventory leaves it pending, retried every
+//    RETRY_TICKS ticks with one 'Make room…' line, and no other operator gets it meanwhile. It moves on to the next
+//    operator only when that player leaves or is no longer an operator. A just-joined player gets it JOIN_DELAY ticks
+//    after joining (a client still loading may miss the inventory update); an operator made operator later (a
+//    server's /op) counts from then on. ctx.seams.autoBook = false (the E2E) turns the automatic book off.
 //  * /filmcam:book [player] (engine/cmd_run.js): give now, or pending in memory (retried every RETRY_TICKS ticks while
 //    the player is online, dropped when they leave). Nothing is ever dropped on the ground.
 
@@ -48,6 +50,8 @@ export function createGiver(ctx, o) {
     const pending = new Map();
     /** players already told 'Make room…' for the automatic book */
     const told = new Set();
+    /** the operator the automatic book is waiting for (the first to join; memory only) @type {string | null} */
+    let target = null;
 
     function given() {
         if (flag === null) {
@@ -63,6 +67,7 @@ export function createGiver(ctx, o) {
     function markGiven(player) {
         ctx.kv.set(BOOK_FLAG, JSON.stringify({ v: 1, to: String(player.name ?? ""), t: ctx.now() }));
         flag = true;
+        target = null;
         told.clear();
     }
     /** @param {any} player */
@@ -72,29 +77,53 @@ export function createGiver(ctx, o) {
         return ctx.items.give(player, o.makeBook()) && hasBook(player);
     }
 
-    /** The automatic book's check (the periodic task, a spawn, the world load). @param {number} now */
-    function autoGive(now) {
-        if (!ctx.seams.autoBook || given()) return;
+    /**
+     * The operator the automatic book waits for: the current target while they are online and still an operator, else
+     * the online operator who joined earliest (ties: the order of ctx.players()). Undefined = none online.
+     * @param {number} now
+     */
+    function firstOperator(now) {
+        if (target !== null) {
+            const t = ctx.playerById(target);
+            if (t && ctx.valid(t) && ctx.isAdmin(t)) return t;
+            target = null; // left, or no longer an operator: the book moves on
+        }
+        let best, bestAt = Infinity;
         for (const p of ctx.players()) {
             if (!ctx.valid(p) || !ctx.isAdmin(p)) continue;
             let t = joined.get(p.id);
             if (t === undefined) joined.set(p.id, (t = now));
-            if (now - t < JOIN_DELAY) continue;
-            if (hasBook(p)) {
-                markGiven(p);
-                ctx.log(`Camera Handbook: ${p.name} already carries one (the first operator's book is settled)`);
-                return;
+            if (t < bestAt) {
+                best = p;
+                bestAt = t;
             }
-            if (deliver(p)) {
-                markGiven(p);
-                ctx.chat(p, "filmcam.book.got");
-                ctx.log(`Camera Handbook given to the first operator, ${p.name}`);
-                return;
-            }
-            if (!told.has(p.id)) {
-                told.add(p.id);
-                ctx.chat(p, "filmcam.book.waiting");
-            }
+        }
+        if (best) target = best.id;
+        return best;
+    }
+
+    /** The automatic book's check (the periodic task, a spawn, the world load). @param {number} now */
+    function autoGive(now) {
+        if (!ctx.seams.autoBook || given()) return;
+        const p = firstOperator(now);
+        if (!p) return;
+        const t = joined.get(p.id) ?? now;
+        if (now - t < JOIN_DELAY) return; // the first operator's client is still loading: wait (nobody else gets it)
+        if (hasBook(p)) {
+            markGiven(p);
+            ctx.log(`Camera Handbook: ${p.name} already carries one (the first operator's book is settled)`);
+            return;
+        }
+        if (deliver(p)) {
+            markGiven(p);
+            ctx.chat(p, "filmcam.book.got");
+            ctx.log(`Camera Handbook given to the first operator, ${p.name}`);
+            return;
+        }
+        if (!told.has(p.id)) {
+            told.add(p.id);
+            ctx.chat(p, "filmcam.book.waiting");
+            ctx.log(`Camera Handbook: ${p.name}'s inventory is full, the first operator's book waits for room`);
         }
     }
 
@@ -131,6 +160,7 @@ export function createGiver(ctx, o) {
             joined.delete(playerId);
             pending.delete(playerId);
             told.delete(playerId);
+            if (target === playerId) target = null; // the next operator may get the first book
         },
         /** ctx.onWorldLoad (also after /reload): the flag is read again; players already online count as joined now. @param {number} now */
         onWorldLoad(now) {
@@ -155,9 +185,12 @@ export function createGiver(ctx, o) {
         },
         /** Players waiting for a /filmcam:book delivery (a copy: id → { by, since }). */
         pending: () => new Map(pending),
+        /** The id of the operator the automatic book is waiting for (null: none chosen yet, or settled). */
+        target: () => target,
         /** E2E: read the world flag again (a test deleted or restored it). */
         reload() {
             flag = null;
+            target = null;
             told.clear();
         },
     };

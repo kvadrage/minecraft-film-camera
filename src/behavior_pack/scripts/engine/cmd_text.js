@@ -33,6 +33,8 @@ import { dimensionName, modeName, processName, zoomText } from "../core/caption.
  *   stubs: string[],
  * }} StatusData
  *   Every reading may be missing (it threw): the page shows "?" for it, never fails. unseenAge: ORPHAN_AGE in ticks.
+ *   store.bytes is core storeStatus's ESTIMATE (FRAME_BYTES_EST per stored frame): shown as 'about …', never as a
+ *   measured size — the world's real total is worldBytes (getDynamicPropertyTotalByteCount).
  */
 
 const SEP = " ∙ ";
@@ -114,7 +116,7 @@ export function statusLine(d) {
         `last tick ${num(q?.lastTickRays)} rays ${num(q?.lastTickMs)} ms`,
         `particles/s ${d.vf ? num(d.vf.particlesPerSecond) : "?"}`,
         `photo frames ${d.frames ? `${num(d.frames.frames)}/${num(d.frames.max)}` : "?"} (${kbText(d.frames?.bytes)} KB)`,
-        `store frames ${d.store ? `${num(d.store.frames)}/${num(d.store.max)}` : "?"}, rolls ${d.store ? num(d.store.rolls) : "?"}, unseen ${durationText(d.unseenAge)} ${d.store ? num(d.store.unseen) : "?"}, ${kbText(d.store?.bytes)} KB`,
+        `store frames ${d.store ? `${num(d.store.frames)}/${num(d.store.max)}` : "?"}, rolls ${d.store ? num(d.store.rolls) : "?"}, unseen ${durationText(d.unseenAge)} ${d.store ? num(d.store.unseen) : "?"}, about ${kbText(d.store?.bytes)} KB (estimate)`,
         `world data ${kbText(d.worldBytes)} KB`,
         settingsLine(d.settings, d.features),
         `debug ${d.debug ? "on" : "off"}`,

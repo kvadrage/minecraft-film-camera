@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSettingsWriter, install as installSettings } from "../../src/behavior_pack/scripts/engine/settings_engine.js";
-import { createBook, guideRules, isChapter, PAGE_TURN, TIERS } from "../../src/behavior_pack/scripts/engine/book_flow.js";
+import { createBook, guideRules, isChapter, PAGE_TURN, TIERS, VF_FALLBACKS } from "../../src/behavior_pack/scripts/engine/book_flow.js";
 import { createGiver, BOOK_FLAG, JOIN_DELAY, RETRY_TICKS } from "../../src/behavior_pack/scripts/engine/book_give.js";
 import { defaults, parseStored, serializeSettings, FEATURES } from "../../src/behavior_pack/scripts/core/settings.js";
 import { MAX_LINES, CHAPTERS } from "../../src/behavior_pack/scripts/core/guide_content.js";
@@ -170,6 +170,25 @@ test("guideRules come from the code's own tables (the handbook can't drift from 
     assert.equal(r.asShot, AS_SHOT);
     assert.deepEqual(TIERS, ["fine", "simple", "text"]);
     assert.ok(isChapter("camera") && isChapter("settings") && !isChapter("toString") && !isChapter(5));
+    // the camera's build fallbacks: the beta ships A's R5 menu zoom (MENU_ZOOM true) and not the R1 Sneak shutter
+    assert.deepEqual(VF_FALLBACKS, { menuZoom: true, sneakShoots: false }, "mirrors area A's MENU_ZOOM / SNEAK_SHOOTS");
+    assert.equal(r.menuZoom, true);
+    assert.equal(r.sneakShoots, false);
+    const other = guideRules(ctx, { menuZoom: false, sneakShoots: true });
+    assert.deepEqual([other.menuZoom, other.sneakShoots], [false, true]);
+});
+
+test("book: the camera chapter describes the beta's camera menu — [Zoom: …] in the menu line, 'or the camera menu' on the zoom line", async () => {
+    const { ctx } = fakeCtx();
+    const ui = fakeUi();
+    const book = createBook(ctx, ui);
+    ui.answers.push(press("filmcam.book.next"), press("filmcam.book.next"));
+    await book.openChapter(P("r"), "camera", 0);
+    const [controls, , last] = ui.shown;
+    assert.ok(bodyLines(controls.body).some((l) => hasKey(l, "filmcam.guide.act.zoom") && hasKey(l, "filmcam.book.ctl.or_menu")), "the zoom line names the menu");
+    assert.ok(hasKey(last.body, "filmcam.book.menu_zoom") && hasKey(last.body, "filmcam.book.menu_keeps"), "the menu line names the zoom");
+    assert.ok(!hasKey(last.body, "filmcam.guide.camera.menu"), "never the line without the zoom");
+    assert.ok(!hasKey(controls.body, "filmcam.book.ctl.touch.shoot_sneak"), "the R1 fallback is off in this build");
 });
 
 test("book: the main page, then every chapter page by page with Next and Back, each ≤ 6 lines; a page-turn per press", async () => {
@@ -362,6 +381,73 @@ test("giver: an operator made operator later (a server's /op) gets it at the nex
     g2.onWorldLoad(0);
     g2.tick(500);
     assert.ok(!c2.inv.has("q"), "never a second 'first' book when the flag can't be read");
+});
+
+test("giver: the automatic book is tied to the first operator — a second operator with room never gets it while the first is online with a full inventory", () => {
+    const op1 = P("op1"), op2 = P("op2");
+    const { c, ctx, store } = fakeCtx({ admins: ["op1", "op2"], players: [op1] });
+    const g = createGiver(ctx, { makeBook: BOOK });
+    g.onWorldLoad(c.tick);
+    c.full.add("op1");
+    c.tick += 10;
+    c.players.push(op2);
+    g.onSpawn(op2, true, c.tick); // joins later than op1, with room
+    for (let i = 0; i < 5; i++) {
+        c.tick += RETRY_TICKS;
+        g.tick(c.tick);
+    }
+    assert.equal(g.target(), "op1", "the first operator to join");
+    assert.ok(!c.inv.has("op2"), "nobody else gets the first operator's book");
+    assert.ok(!store.has(BOOK_FLAG));
+    assert.deepEqual(c.chats, [{ player: "op1", key: "filmcam.book.waiting", args: [] }], "the first operator is told once; op2 hears nothing");
+    c.full.delete("op1");
+    c.tick += RETRY_TICKS;
+    g.tick(c.tick);
+    assert.deepEqual(c.inv.get("op1"), ["filmcam:handbook"], "room → the first operator's book");
+    assert.ok(!c.inv.has("op2") && JSON.parse(store.get(BOOK_FLAG)).to === "op1");
+    assert.equal(g.target(), null, "settled");
+});
+
+test("giver: the book moves on to the next operator only when the first leaves or is no longer an operator", () => {
+    const op1 = P("op1"), op2 = P("op2"), op3 = P("op3");
+    const { c, ctx, store } = fakeCtx({ admins: ["op1", "op2", "op3"], players: [op1, op2] });
+    const g = createGiver(ctx, { makeBook: BOOK });
+    g.onSpawn(op1, true, c.tick);
+    g.onSpawn(op2, true, c.tick + 5);
+    c.full.add("op1");
+    c.tick += JOIN_DELAY + RETRY_TICKS;
+    g.tick(c.tick);
+    assert.equal(g.target(), "op1");
+    op1.gone = true; // leaves
+    g.onLeave("op1");
+    assert.equal(g.target(), null);
+    c.tick += RETRY_TICKS;
+    g.tick(c.tick);
+    assert.deepEqual(c.inv.get("op2"), ["filmcam:handbook"], "the next operator who joined gets it");
+    assert.ok(JSON.parse(store.get(BOOK_FLAG)).to === "op2");
+    // demoted: a fresh world (no flag), op3 first but full, then demoted → op2 gets it
+    const w = fakeCtx({ admins: ["op3", "op2"], players: [op3, op2] });
+    const g2 = createGiver(w.ctx, { makeBook: BOOK });
+    g2.onSpawn(op3, true, w.c.tick);
+    g2.onSpawn(op2, true, w.c.tick + 1);
+    w.c.full.add("op3");
+    w.c.tick += JOIN_DELAY + RETRY_TICKS;
+    g2.tick(w.c.tick);
+    assert.equal(g2.target(), "op3");
+    assert.ok(!w.c.inv.has("op2"));
+    w.c.admins.delete("op3");
+    w.c.tick += RETRY_TICKS;
+    g2.tick(w.c.tick);
+    assert.deepEqual(w.c.inv.get("op2"), ["filmcam:handbook"], "no longer an operator: the next one gets it");
+    // the first operator's JOIN_DELAY is waited for, even when another operator could take it now
+    const v = fakeCtx({ admins: ["a", "b"], players: [P("a"), P("b")] });
+    const g3 = createGiver(v.ctx, { makeBook: BOOK });
+    g3.onSpawn(P("b"), true, v.c.tick - 1000);
+    g3.onSpawn(P("a"), true, v.c.tick - 2000);
+    v.c.full.add("a");
+    g3.tick(v.c.tick);
+    assert.equal(g3.target(), "a", "the earliest join");
+    assert.ok(!v.c.inv.has("b"));
 });
 
 test("giver: /filmcam:book gives now or keeps it pending (retried while online, dropped on leave)", () => {

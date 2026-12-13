@@ -23,6 +23,15 @@ import { createSettingsWriter } from "./settings_engine.js";
 
 /** The reader-only page-turn sound of every handbook button (spec §11, §13). */
 export const PAGE_TURN = "item.book.page_turn";
+/**
+ * The camera's fallbacks as the beta build ships them, so the camera chapter describes the controls and the camera menu
+ * the game really has (spec §3 Fallbacks). These are area A's build constants in engine/vf_engine.js (A's branch:
+ * MENU_ZOOM = true — the R5 menu zoom, on for the beta; SNEAK_SHOOTS = false — the R1 Sneak shutter, off), mirrored
+ * here because area E may not import another area's file before the merge. INTEGRATOR: after merging A, replace this
+ * with `import { MENU_ZOOM, SNEAK_SHOOTS } from "./vf_engine.js"` → `{ menuZoom: MENU_ZOOM, sneakShoots: SNEAK_SHOOTS }`
+ * (vf_engine.js imports no @minecraft/server, so the unit tests still load this module).
+ */
+export const VF_FALLBACKS = Object.freeze({ menuZoom: true, sneakShoots: false });
 /** The viewer's picture tiers (registry.js Tier), in the order the [Picture: …] button cycles them. */
 export const TIERS = Object.freeze(/** @type {string[]} */ (Object.keys(TIER_KEYS)));
 
@@ -57,9 +66,10 @@ export const TIERS = Object.freeze(/** @type {string[]} */ (Object.keys(TIER_KEY
 /**
  * The handbook's rules from the code's own tables (core/guide_content.js GuideRules).
  * @param {{ settings: { get(): Record<string, any>, features: Readonly<import("../core/settings.js").Features> } }} ctx
+ * @param {{ menuZoom: boolean, sneakShoots: boolean }} [fallbacks] the camera's build fallbacks (tests pass others)
  * @returns {GuideRules}
  */
-export function guideRules(ctx) {
+export function guideRules(ctx, fallbacks = VF_FALLBACKS) {
     return {
         zoomSteps: zoomLadder(telephotoEnabled(ctx.settings.get(), ctx.settings.features)),
         modes: [...MODES],
@@ -69,6 +79,8 @@ export function guideRules(ctx) {
         costs: COSTS,
         asShot: AS_SHOT,
         tiers: TIERS,
+        menuZoom: fallbacks.menuZoom === true,
+        sneakShoots: fallbacks.sneakShoots === true,
     };
 }
 

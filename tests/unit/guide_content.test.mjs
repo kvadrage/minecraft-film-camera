@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-    MAX_LINES, VANILLA_KEYS, HANDBOOK_NAME_KEY, KEY_ARGS, ICON, INPUT_KINDS, CONTROLS, CAMERA_PAGE_ACTIONS, CHAPTERS, ACTION_KEYS,
+    MAX_LINES, VANILLA_KEYS, HANDBOOK_NAME_KEY, KEY_ARGS, ICON, INPUT_KINDS, CONTROLS, SNEAK_SHOOT_CONTROLS, CAMERA_PAGE_ACTIONS, CHAPTERS, ACTION_KEYS,
     KIND_KEYS, inputKindOf, nextInputKind, zoomText, slotRaw, costLine, controlCell, controlLine, chapterLines, pageCount,
     mainPage, chapterPage, settingsPage, resetConfirm, pageBody, langKeys, modeLabel, processLabel, tierLabel,
 } from "../../src/behavior_pack/scripts/core/guide_content.js";
@@ -36,11 +36,14 @@ const TELE = { telephoto: true }, NO_TELE = { telephoto: false };
 const ctx = (extra = {}) => ({ rules: RULES, nameOf, ...extra });
 const STORY = ["camera", "film", "darkroom", "snapshots"];
 
-/** Every page a reader can reach, across input kinds, rights and the telephoto build. */
+/** The camera's build fallbacks (GuideRules.menuZoom = R5, sneakShoots = R1) in every combination. */
+const FALLBACKS = [{}, { menuZoom: true }, { sneakShoots: true }, { menuZoom: true, sneakShoots: true }];
+
+/** Every page a reader can reach, across input kinds, rights, the telephoto build and the camera's fallbacks. */
 function allPages(rules = RULES) {
     const out = [mainPage()];
-    for (const kind of INPUT_KINDS) for (const ch of STORY) {
-        const c = { rules, nameOf, kind };
+    for (const fb of FALLBACKS) for (const kind of INPUT_KINDS) for (const ch of STORY) {
+        const c = { rules: { ...rules, ...fb }, nameOf, kind };
         for (let i = 0; i < pageCount(ch, c); i++) out.push(chapterPage(ch, i, c));
     }
     const changed = { captionCoords: true, telephoto: false, captureLoad: "light" };
@@ -319,6 +322,48 @@ test("a fallback controls table (R1: Sneak takes the picture) changes the contro
     const p = chapterPage("camera", 0, { rules: { ...RULES, controls }, nameOf, kind: "touch" });
     assert.equal(flat(p.lines[1]), `∙ <filmcam.guide.act.shoot|<filmcam.guide.ctl.touch.menu|<${VANILLA_KEYS.sneak}>>>`);
     assert.equal(flat(chapterPage("camera", 0, ctx({ kind: "touch" })).lines[1]), "∙ <filmcam.guide.act.shoot|<filmcam.guide.ctl.touch.shoot>>");
+});
+
+test("R5 fallback (menuZoom, the beta build): the zoom line adds 'or the camera menu', the menu line names the zoom and says it is kept", () => {
+    for (const kind of INPUT_KINDS) {
+        const on = chapterLines("camera", ctx({ kind, rules: { ...RULES, menuZoom: true } })).map((p) => p.map(flat));
+        const off = chapterLines("camera", ctx({ kind })).map((p) => p.map(flat));
+        const zoomCell = flat(controlCell("zoom", kind));
+        assert.equal(on[0][2], `∙ <filmcam.guide.act.zoom|<filmcam.book.ctl.or_menu|${zoomCell}>>`, kind);
+        assert.equal(off[0][2], `∙ <filmcam.guide.act.zoom|${zoomCell}>`, kind);
+        assert.deepEqual(on[0].filter((_, i) => i !== 2), off[0].filter((_, i) => i !== 2), "only the zoom line changes on the controls page");
+        assert.equal(on.length, off.length, "same pages");
+        assert.deepEqual(on.at(-1), ["∙ <filmcam.book.menu_zoom>", "∙ <filmcam.book.menu_keeps>", "∙ <filmcam.guide.camera.shutter>"]);
+        assert.deepEqual(off.at(-1), ["∙ <filmcam.guide.camera.menu>", "∙ <filmcam.guide.camera.shutter>"]);
+    }
+    assert.equal(flat(controlLine("zoom", "controller", CONTROLS, { menuZoom: true })),
+        "<filmcam.guide.act.zoom|<filmcam.book.ctl.or_menu|<filmcam.guide.ctl.controller.zoom>>>");
+    assert.equal(flat(controlLine("mode", "controller", CONTROLS, { menuZoom: true })), "<filmcam.guide.act.mode|<filmcam.guide.ctl.controller.mode>>", "only the zoom");
+    assert.equal(chapterLines("camera", ctx({ rules: { ...RULES, menuZoom: /** @type {any} */ ("yes") } })).at(-1).map(flat)[0], "∙ <filmcam.guide.camera.menu>", "strictly true");
+});
+
+test("R1 fallback (sneakShoots): Sneak takes the picture and lowers, Jump lowers — on every input kind", () => {
+    const S = `<${VANILLA_KEYS.sneak}>`, J = `<${VANILLA_KEYS.jump}>`;
+    const page = (kind) => chapterPage("camera", 0, ctx({ kind, rules: { ...RULES, sneakShoots: true } })).lines.map(flat);
+    assert.equal(page("touch")[1], `∙ <filmcam.guide.act.shoot|<filmcam.book.ctl.touch.shoot_sneak|${S}>>`);
+    assert.equal(page("touch")[4], `∙ <filmcam.guide.act.lower|${J}>`);
+    assert.equal(page("keyboard")[1], "∙ <filmcam.guide.act.shoot|<filmcam.book.ctl.keyboard.shoot_sneak>>");
+    assert.equal(page("keyboard")[4], "∙ <filmcam.guide.act.lower|<filmcam.book.ctl.keyboard.space>>");
+    assert.equal(page("controller")[1], `∙ <filmcam.guide.act.shoot|<filmcam.book.ctl.controller.shoot_sneak|${S}>>`);
+    assert.equal(page("controller")[4], `∙ <filmcam.guide.act.lower|${J}>`);
+    for (const kind of INPUT_KINDS) {
+        const plain = chapterPage("camera", 0, ctx({ kind })).lines.map(flat);
+        assert.deepEqual([page(kind)[2], page(kind)[3], page(kind)[5]], [plain[2], plain[3], plain[5]], `${kind}: zoom, mode and menu unchanged`);
+        assert.equal(page(kind).length, 1 + CAMERA_PAGE_ACTIONS.length);
+    }
+    assert.deepEqual(SNEAK_SHOOT_CONTROLS.map((c) => c.action), CONTROLS.map((c) => c.action));
+    // an explicit controls table still wins over the flag
+    const custom = CONTROLS.map((c) => (c.action === "shoot" ? { ...c, touch: { key: "filmcam.guide.ctl.touch.menu", args: /** @type {const} */ (["sneak"]) } } : c));
+    assert.equal(chapterPage("camera", 0, ctx({ kind: "touch", rules: { ...RULES, sneakShoots: true, controls: custom } })).lines.map(flat)[1],
+        `∙ <filmcam.guide.act.shoot|<filmcam.guide.ctl.touch.menu|${S}>>`);
+    // langKeys(rules) never lists a vanilla word as ours
+    assert.ok(!langKeys({ ...RULES, controls: SNEAK_SHOOT_CONTROLS }).has(VANILLA_KEYS.jump));
+    assert.ok(langKeys({ ...RULES, controls: SNEAK_SHOOT_CONTROLS }).has("filmcam.book.ctl.keyboard.space"));
 });
 
 test("chapter navigation: titled 'chapter ∙ i/n', Next until the last page, Back to the previous page or the main page", () => {
