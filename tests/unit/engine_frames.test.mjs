@@ -1,7 +1,7 @@
 // engine/frame_logic.js — area D, Photo Frames (spec §10), driven by a fake ctx and a fake voxel world: blocks with
 // states, unloaded chunks, setBlockType that fires the frame's onBreak deferred (F29), spawnItem, sounds, players with
 // 36-slot inventories. Run: node --test tests/unit/engine_frames.test.mjs
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
     createFrameEngine, install, centreOf, posOfBlock, PIC_STATE, FACE_STATE, SUPPORT_READS_PER_TICK, RECHECK_TICKS, POLL_OFFSET,
@@ -15,6 +15,9 @@ import {
 import { memoryKV } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { SNAPSHOT_IDS, PROCESS_RANGES, encodeSnapshot, encodePhotoFrameRecord } from "../../src/behavior_pack/scripts/core/codec.js";
 import { checkSnapshotItem } from "../../src/behavior_pack/scripts/core/item_data.js";
+import { checkKeyArgs, assertLangArgs } from "./lang_args.mjs";
+
+afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
 const DIM = "minecraft:overworld";
 const HEADER = { v: 1, w: 80, h: 60, mode: "plain", zoom: 1 };
@@ -173,7 +176,7 @@ function rig(o = {}) {
         isAdmin: (/** @type {any} */ p) => p.admin === true,
         playerReading: (/** @type {any} */ p) => ({ id: p.id, name: p.name, gameMode: p.gameMode, permissionLevel: p.permissionLevel }),
         session: (/** @type {any} */ p) => (sessions[p.id] ??= { d: {} }),
-        msg: (/** @type {any} */ p, /** @type {string} */ key, args = [], opts = {}) => msgs.push({ p: p.id, key, args, opts }),
+        msg: (/** @type {any} */ p, /** @type {string} */ key, args = [], opts = {}) => { checkKeyArgs(key, args, "frames msg"); msgs.push({ p: p.id, key, args, opts }); },
         soundAt: (/** @type {any} */ _d, /** @type {any} */ loc, /** @type {string} */ id) => sounds.push({ id, loc }),
         items,
     };

@@ -1,9 +1,12 @@
 // engine/queue_engine.js — THE work queue shared by capture (B) and develop (C) jobs (spec §6, §8, §11, F25), driven
 // by a fake ctx: a fake tick, a fake ms clock, a recorded runInterval, deferred ctx.run calls flushed by hand.
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createQueueEngine, install, SLICE_BY_KIND } from "../../src/behavior_pack/scripts/engine/queue_engine.js";
 import { QUEUE_CAP, JOB_WATCHDOG_TICKS, SHUTTER_RELOCK_TICKS } from "../../src/behavior_pack/scripts/core/queue.js";
+import { checkRaw, assertLangArgs } from "./lang_args.mjs";
+
+afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
 function fakeCtx(load = "normal") {
     const c = {
@@ -18,7 +21,7 @@ function fakeCtx(load = "normal") {
         run: (fn) => c.deferred.push(fn),
         error: (w, e) => c.errors.push([w, String(e)]),
         settings: { get: () => ({ captureLoad: c.captureLoad }) },
-        actionbar: { progress: (p, content) => c.progress.push([p.id, content]) },
+        actionbar: { progress: (p, content) => { checkRaw(content, "queue progress"); c.progress.push([p.id, content]); } },
         playerById: (id) => ({ id }),
         on: (name, fn) => { c.handlers.set(name, fn); return () => {}; },
         queue: /** @type {any} */ (null),

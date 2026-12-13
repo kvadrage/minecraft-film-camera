@@ -8,6 +8,7 @@ import {
 } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { createQueueEngine } from "../../src/behavior_pack/scripts/engine/queue_engine.js";
 import { createFakeWorld } from "./fakeworld.mjs";
+import { checkKeyArgs, checkRaw, checkForm } from "./lang_args.mjs";
 
 /** A seeded rng (mulberry32). @param {number} seed */
 export function rng(seed = 1) {
@@ -243,6 +244,7 @@ export function fakeEnv(o = {}) {
         blockTypeExists: o.known ?? (() => true),
         messageForm: (/** @type {any} */ title, /** @type {any} */ body, /** @type {any} */ b1, /** @type {any} */ b2) => ({ kind: "message", title, body, b1, b2 }),
         show: (/** @type {any} */ form, /** @type {any} */ player) => {
+            checkForm(form, "capture form");
             env.forms.push({ form, player: player.name });
             return Promise.resolve(answers.shift());
         },
@@ -347,8 +349,8 @@ export function fakeCtx(o = {}) {
         error: (/** @type {string} */ w, /** @type {unknown} */ e) => c.errors.push([w, String(e)]),
         log: (/** @type {string} */ m) => c.logs.push(m),
         dbg: () => {},
-        msg: (/** @type {any} */ p, /** @type {string} */ key, args = [], opts = {}) => c.msgs.push({ p: p.name, key, args, opts, tick: c.tick }),
-        chat: (/** @type {any} */ p, /** @type {string} */ key, args = [], opts = {}) => c.chats.push({ p: p.name, key, args, opts, tick: c.tick }),
+        msg: (/** @type {any} */ p, /** @type {string} */ key, args = [], opts = {}) => { checkKeyArgs(key, args, "capture msg"); c.msgs.push({ p: p.name, key, args, opts, tick: c.tick }); },
+        chat: (/** @type {any} */ p, /** @type {string} */ key, args = [], opts = {}) => { checkKeyArgs(key, args, "capture chat"); c.chats.push({ p: p.name, key, args, opts, tick: c.tick }); },
         sound: (/** @type {any} */ p, /** @type {string} */ id, opts = {}) => c.sounds.push({ p: p.name, id, opts }),
         soundAt: (/** @type {any} */ dim, /** @type {any} */ location, /** @type {string} */ id, opts = {}) => c.soundsAt.push({ dim: dim.id, location, id, opts }),
         players: () => c.players.filter((p) => p.isValid),
@@ -363,7 +365,7 @@ export function fakeCtx(o = {}) {
         runInterval: (/** @type {() => void} */ fn) => { const id = c.nextId++; c.intervals.set(id, fn); return id; },
         clearRun: (/** @type {number} */ id) => { c.intervals.delete(id); },
         settings: { get: () => ({ captureLoad: "normal" }) },
-        actionbar: { progress: (/** @type {any} */ p, /** @type {any} */ content) => c.progress.push({ p: p.name, content }) },
+        actionbar: { progress: (/** @type {any} */ p, /** @type {any} */ content) => { checkRaw(content, "capture progress"); c.progress.push({ p: p.name, content }); } },
         on: () => () => {},
         visibleEntities: (/** @type {any} */ _d, /** @type {any} */ _o, /** @type {number} */ _r, /** @type {number} */ n, /** @type {any} */ opt = {}) =>
             c.entities.filter((e) => e !== opt.self).slice(0, n),

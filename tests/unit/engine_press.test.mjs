@@ -1,12 +1,15 @@
 // engine/press_engine.js — every press of ours, routed once (spec §2 Presses, §8 opening, §10 taps, decision 16),
 // driven through a fake ctx with fake events; the ENGINE handlers are replaced by recorders (and restored).
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { install, ROUTES, ITEM_HINT_TICKS, ITEM_HINT_DELAY_TICKS, HINT_OPTS } from "../../src/behavior_pack/scripts/engine/press_engine.js";
 import { ENGINE, PLAN, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { initialState } from "../../src/behavior_pack/scripts/core/viewfinder.js";
 import { debounceInit, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT } from "../../src/behavior_pack/scripts/core/press.js";
 import { serializeCam } from "../../src/behavior_pack/scripts/core/item_data.js";
+import { checkKeyArgs, assertLangArgs } from "./lang_args.mjs";
+
+afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
 setStubLogger(() => {});
 
@@ -39,7 +42,7 @@ function fakeCtx() {
         input: { mode: (p) => c.mode.get(p.id) ?? "Touch", sneaking: (p) => c.sneak.get(p.id) ?? false },
         // the main hand: what c.held says (a selection sets it, like the real game)
         items: { selected: () => c.slot, mainhand: (p) => c.held.get(p.id), typeOf: (slot) => slot?.typeId },
-        msg: (p, key, args = [], opts = {}) => msgs.push({ player: p.id, key, args, opts }),
+        msg: (p, key, args = [], opts = {}) => { checkKeyArgs(key, args, "press msg"); msgs.push({ player: p.id, key, args, opts }); },
         error: (where, err) => errors.push([where, String(err)]),
     };
     install(ctx);

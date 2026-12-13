@@ -1,6 +1,6 @@
 // Area E engine: the settings writer (engine/settings_engine.js), the Camera Handbook's forms (engine/book_flow.js) and
 // its deliveries (engine/book_give.js), driven through a fake ctx and fake forms — run: node --test tests/unit/engine_book.test.mjs
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createSettingsWriter, install as installSettings } from "../../src/behavior_pack/scripts/engine/settings_engine.js";
 import { createBook, guideRules, isChapter, PAGE_TURN, TIERS, VF_FALLBACKS } from "../../src/behavior_pack/scripts/engine/book_flow.js";
@@ -9,6 +9,9 @@ import { defaults, parseStored, serializeSettings, FEATURES } from "../../src/be
 import { MAX_LINES, CHAPTERS } from "../../src/behavior_pack/scripts/core/guide_content.js";
 import { COSTS, AS_SHOT, FRAMES_PER_PORTION } from "../../src/behavior_pack/scripts/core/darkroom.js";
 import { FILM_CAP, FILM_STORE_MAX } from "../../src/behavior_pack/scripts/core/film_store.js";
+import { checkKeyArgs, checkForm, assertLangArgs } from "./lang_args.mjs";
+
+afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
 /** Does RawMessage m contain {translate: key} anywhere? */
 function hasKey(m, key) {
@@ -37,7 +40,7 @@ function fakeCtx(o = {}) {
         valid: (p) => !!p && p.gone !== true,
         input: { mode: (p) => c.mode.get(p.id) },
         sound: (p, id) => c.sounds.push([p.id, id]),
-        chat: (p, key, args = []) => c.chats.push({ player: p.id, key, args }),
+        chat: (p, key, args = []) => { checkKeyArgs(key, args, "book chat"); c.chats.push({ player: p.id, key, args }); },
         settings: {
             features: o.features ?? FEATURES,
             get: () => Object.freeze({ ...c.values }),
@@ -142,6 +145,7 @@ function fakeUi() {
         actionForm: (title, body, buttons) => ({ kind: "action", title, body, buttons }),
         messageForm: (title, body, b1, b2) => ({ kind: "message", title, body, b1, b2 }),
         show: async (form, player) => {
+            checkForm(form, "book form");
             shown.push({ ...form, player: player.id });
             const a = answers.shift();
             return a ? a(form) : { canceled: true, cancelationReason: "UserClosed" };
