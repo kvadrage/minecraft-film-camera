@@ -354,6 +354,18 @@ test("core: selection hints — a filmcam item's hint comes ITEM_HINT_DELAY_TICK
             const book = actionbarWith(f3, sim.name, "filmcam.msg.item.handbook");
             check("selected again and kept: the handbook's hint, 40 ticks later (the put-away one used no rate limit)", book.length === 1 &&
                 book[0].tick - t3 >= ITEM_HINT_DELAY_TICKS - 1, book.map((c) => c.tick - t3));
+            // another area's message inside the delay (B's commit 'Click! Frames left: 7' after a shot) keeps the line:
+            // the hint reads the real session.ab (press_engine otherMessageHeld), and is skipped
+            camera(sim, { slot: 5, select: false });
+            await sleep(2);
+            const f4 = CAPTURE.calls.length;
+            sim.selectedSlotIndex = 5;
+            await sleep(20);
+            M.ctx.msg(sim, "filmcam.msg.shot.done", ["7"]);
+            await sleep(ITEM_HINT_DELAY_TICKS);
+            check("a message posted inside the delay (B's 'Click! Frames left: 7') is not cut short by the camera's hint",
+                actionbarWith(f4, sim.name, "filmcam.msg.item.camera").length === 0 && actionbarWith(f4, sim.name, "filmcam.msg.shot.done").length >= 1,
+                captured(f4, sim.name, "actionbar").map((c) => [c.tick, c.value?.translate ?? c.value]));
         } else if (slotEvents.includes(4)) {
             check(`selecting a snapshot fired playerHotbarSelectedSlotChange, so its hint must come ${ITEM_HINT_DELAY_TICKS} ticks later`, false,
                 { slotEvents, actionbar: captured(from, sim.name, "actionbar").map((c) => c.value) });
