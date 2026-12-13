@@ -4,7 +4,10 @@
 //
 //  * rewind(player, o)      §7 steps 1–4: a free slot, a new Exposed Film naming the roll (ctx.items.give: never
 //                           dropped, decision 14), only then the camera's film = null, the chat line, a sighting.
-//                           No frame data moves: the exposed film takes over the roll id (decision 21).
+//                           No frame data moves: the exposed film takes over the roll id (decision 21). A slot stays
+//                           free for an item on the inventory cursor (it comes back when the screen closes; with no
+//                           slot vanilla drops it): the pending retry, the 12th-frame commit and the eject run while
+//                           the inventory may be open.
 //  * eject(player)          the camera menu's [Eject film] (ENGINE.film.eject): the MessageForm confirmation
 //                           (eject.*), re-validated at the answer; an unshot roll gives the Film Roll back.
 //  * rewindRetry(player)    before every counted camera press and at every lower: cheap, never throws.
@@ -41,6 +44,8 @@ export const PENDING_TICKS = 40;
 export const DEATH_RADIUS = 16;
 /** The minecraft:inventory item component (bundles, F41; shulker box items only on 1.26.70+). */
 const ITEM_INVENTORY = "minecraft:inventory";
+/** The player's inventory cursor (F41): the item the open inventory screen holds there. */
+const CURSOR_INVENTORY = "minecraft:cursor_inventory";
 
 /**
  * A bundle: the vanilla one and the 16 dyed ones (minecraft:red_bundle …). Its contents are an ItemInventoryComponent
@@ -230,7 +235,7 @@ export function createFilmArea(ctx, env) {
         } catch { /* gone */ }
         const out = c ? scanContainer(c, size) : { rolls: [], full: false };
         try {
-            const cursor = player.getComponent("minecraft:cursor_inventory");
+            const cursor = player.getComponent(CURSOR_INVENTORY);
             const it = cursor ? cursor.item : undefined;
             stackRolls(it, out.rolls);
         } catch { /* no cursor component */ }
@@ -336,6 +341,26 @@ export function createFilmArea(ctx, env) {
         return { slot, index, cam };
     }
 
+    /**
+     * Items on the player's inventory cursor (0 or 1). One carried there comes back into the inventory when the screen
+     * closes, and vanilla drops it when no slot is free (decision 14: photo items never drop), so a delivery leaves it a
+     * slot. An unreadable cursor counts 0 and is logged (like area C's darkroom_engine.carriedCount; a simulated player's
+     * cursor reads empty).
+     * @param {any} player
+     */
+    function carried(player) {
+        try {
+            const cursor = player.getComponent(CURSOR_INVENTORY);
+            return cursor && cursor.item ? 1 : 0;
+        } catch (e) {
+            ctx.dbg(`film: the cursor of ${player?.name ?? "?"} is unreadable (${e}): counted as empty`);
+            return 0;
+        }
+    }
+
+    /** Slots a delivery may fill: the free slots of the 36 minus one kept for an item on the cursor. @param {any} player */
+    const room = (player) => ctx.items.freeSlots(player) - carried(player);
+
     /** The shutter tick of the roll's first stored frame (the exposed film's t0), from its header only. @param {string} roll */
     function firstShotTick(roll) {
         try {
@@ -349,8 +374,9 @@ export function createFilmArea(ctx, env) {
     }
 
     /**
-     * The rewind (spec §7 steps 1–4). Nothing moves without a free slot; the exposed film exists before the camera
-     * forgets the roll (a crash in between leaves two items naming one roll, never a loss).
+     * The rewind (spec §7 steps 1–4). Nothing moves without a free slot (beyond the one an item on the inventory cursor
+     * needs); the exposed film exists before the camera forgets the roll (a crash in between leaves two items naming one
+     * roll, never a loss).
      * @param {any} player @param {CameraRef} o
      * @returns {RewindResult}
      */
@@ -359,7 +385,7 @@ export function createFilmArea(ctx, env) {
         if (!at) return "gone";
         const f = /** @type {import("../core/item_data.js").CamFilm} */ (at.cam.film);
         if (f.n < 1) return "empty";
-        if (!ctx.items.hasFreeSlot(player)) return "noroom";
+        if (room(player) < 1) return "noroom"; // a free slot that an item on the cursor needs does not count
         const now = ctx.now();
         const fr = [];
         for (let i = 0; i < f.n; i++) fr.push(i);

@@ -303,6 +303,28 @@ test("a full inventory keeps the full roll in the camera (n = 12): 'make room �
     }
 });
 
+test("the 12th frame's commit with an item on the inventory cursor and one free slot (R1, decision 14): that slot is the cursor item's — 'make room …', pending, nothing given; the cursor emptied → the 40-tick retry rewinds into it", () => {
+    const s = setup({ film: { roll: "curs0002", n: 11, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(11) } });
+    try {
+        for (let i = 2; i < 36; i++) s.p.inv.setItem(i, new FakeStack("minecraft:dirt", 64));
+        s.p.inv.setItem(20, undefined); // one free slot …
+        s.p.cursor = new FakeStack("filmcam:snapshot_bw"); // … that the snapshot on the cursor goes back to when the screen closes
+        shootAndRun(s);
+        assert.equal(camOf(s.p).film.n, 12, "the camera keeps the full roll");
+        assert.ok(s.c.msgs.some((m) => m.key === "filmcam.msg.film.make_room"), "'Film finished: make room …'");
+        assert.ok(s.film.pending.has(s.p.id), "pending");
+        assert.equal(s.p.inv.items[20], undefined, "the cursor item's slot stays free");
+        s.p.cursor = undefined; // put down somewhere else: the slot is free for the Exposed Film now
+        s.film.pendingTick();
+        assert.equal(camOf(s.p).film, null, "rewound");
+        assert.equal(s.p.inv.items[20]?.typeId, ITEM_EXPOSED);
+        assert.ok(!s.film.pending.has(s.p.id));
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
 test("copies: two cameras naming one roll allocate i = max(n, next) — the second commit takes the next index and m gets '--' for the skipped one", () => {
     const s = setup();
     try {
