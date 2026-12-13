@@ -26,7 +26,7 @@ import { storedFrames, deleteFrames, FILM_STORE_MAX } from "./core/film_store.js
 import { rayBudgetMs } from "./core/queue.js";
 import {
     M, test, check, info, sleep, waitFor, cmd, ZONES, nocheats, spawnSim, removeSims, makeOperator, runAs, input, persist,
-    scriptedStart, scriptedEnd, proveChat, chatWith, chats, forms, drive, press, confirmYes, confirmNo, close, hasKey, findKey, CHAT,
+    scriptedStart, scriptedEnd, proveChat, chatWith, chats, forms, drive, press, confirmYes, confirmNo, close, busy, hasKey, findKey, CHAT,
     captureStart, captureEnd, proveCapture, captured, CAPTURE, spy,
 } from "./e2e_harness.js";
 import { loadedCamera, exposedFilm, snapshot, fillInventory, header } from "./e2e_fixtures.js";
@@ -164,6 +164,38 @@ test("book: player V1: an operator's /filmcam:status shows the full status page 
         vf.restore();
         scriptedEnd();
         removeSims();
+    }
+}, { nocheats: true });
+
+// ── forms.js: the UserBusy retry (review R4) ───────────────────────────────────
+test("book: a page answered 'busy' (the chat still open after a slash command, always on touch) is offered again every 5 ticks until it shows; 'Close the chat to see the page.' once", async () => {
+    scriptedStart();
+    try {
+        const op = spawnSim("filmcam_busy_op", Z.x0 + 28, Z.z0 + 16);
+        await sleep(10);
+        makeOperator(op);
+        check("chat capture works (the hint checks below are real)", proveChat(op));
+        /** n busy answers, then [OK]; the tick of every offer */
+        const run = async (n) => {
+            const ticks = [];
+            const at = (answer) => (rec) => { ticks.push(system.currentTick); return answer(rec); };
+            const c0 = chats.length;
+            const r = await drive(async () => { runAs(op, "filmcam:status"); }, [...Array.from({ length: n }, () => at(busy)), at(press("gui.ok"))], 10);
+            const offered = r.shown.filter((f) => hasKey(f.title, "filmcam.status.title"));
+            return { r, offered, ticks, gaps: ticks.slice(1).map((t, i) => t - ticks[i]), hints: said(c0, op, "filmcam.form.close_chat").length };
+        };
+        // forms.js: retry every 5 ticks (up to 60 s); the hint once, with the 7th busy answer (BUSY_HINT_AFTER 6)
+        const many = await run(9);
+        check("9 busy answers: the status page was offered 10 times, the same form each time, then it showed and [OK] was pressed",
+            many.offered.length === 10 && many.r.shown.length === 10 && many.r.left === 0 && many.r.errors.length === 0 &&
+            many.offered.every((f) => f.body === many.offered[0].body && hasKey(f.buttons?.[0]?.text, "gui.ok")), { offered: many.offered.length, left: many.r.left, errors: many.r.errors });
+        check("…each offer 5 ticks after the last (forms.js sleeps 5 ticks between tries)", many.gaps.length === 9 && many.gaps.every((g) => g >= 5 && g <= 6), many.gaps);
+        check("…'Close the chat to see the page.' sent once, not once per retry", many.hints === 1, many.hints);
+        const few = await run(6);
+        check("6 busy answers: the page shows at the 7th offer, and no hint yet (it comes only with the 7th busy answer)",
+            few.offered.length === 7 && few.r.left === 0 && few.hints === 0, { offered: few.offered.length, left: few.r.left, hints: few.hints });
+    } finally {
+        scriptedEnd();
     }
 }, { nocheats: true });
 
