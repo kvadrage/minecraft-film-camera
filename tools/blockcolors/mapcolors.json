@@ -1,0 +1,1095 @@
+[
+ {
+  "id": 0,
+  "name": "NONE",
+  "rgb": [
+   0,
+   0,
+   0
+  ],
+  "wikiBlocks": [
+   "air",
+   "void air",
+   "cave air",
+   "barrier",
+   "cake (incl. cake with candles)",
+   "powered rail",
+   "detector rail",
+   "torches",
+   "redstone wire",
+   "ladder",
+   "rail",
+   "lever",
+   "buttons",
+   "redstone repeater",
+   "tripwire hook",
+   "tripwire",
+   "flower pot (incl. potted plants)",
+   "heads",
+   "redstone comparator",
+   "activator rail",
+   "end rod",
+   "glass",
+   "glass pane",
+   "nether portal",
+   "stained glass pane (all colors)",
+   "structure void",
+   "iron bars",
+   "iron chain",
+   "copper bars",
+   "copper chain",
+   "light block",
+   "pink petals (BE)",
+   "pointed dripstone (BE)",
+   "redstone lamp (BE)",
+   "test instance block (JE)"
+  ],
+  "transparent": true
+ },
+ {
+  "id": 1,
+  "name": "GRASS",
+  "rgb": [
+   127,
+   178,
+   56
+  ],
+  "wikiBlocks": [
+   "grass block",
+   "slime block"
+  ]
+ },
+ {
+  "id": 2,
+  "name": "SAND",
+  "rgb": [
+   247,
+   233,
+   163
+  ],
+  "wikiBlocks": [
+   "sand",
+   "suspicious sand",
+   "birch (planks, log (vertical), stripped log, wood, stripped wood, sign, hanging sign, pressure plate, trapdoor, stairs, slab, fence gate, fence, door, shelf)",
+   "sandstone (all variants, slabs, stairs, walls)",
+   "glowstone",
+   "end stone",
+   "end stone bricks (slab, stairs, wall)",
+   "bone block",
+   "turtle egg",
+   "scaffolding",
+   "plain candle",
+   "ochre froglight",
+   "frogspawn"
+  ]
+ },
+ {
+  "id": 3,
+  "name": "WOOL",
+  "rgb": [
+   199,
+   199,
+   199
+  ],
+  "wikiBlocks": [
+   "cobweb",
+   "mushroom stem",
+   "bed (head)",
+   "white candle"
+  ]
+ },
+ {
+  "id": 4,
+  "name": "FIRE",
+  "rgb": [
+   255,
+   0,
+   0
+  ],
+  "wikiBlocks": [
+   "lava",
+   "TNT",
+   "fire",
+   "block of redstone"
+  ]
+ },
+ {
+  "id": 5,
+  "name": "ICE",
+  "rgb": [
+   160,
+   160,
+   255
+  ],
+  "wikiBlocks": [
+   "ice",
+   "frosted ice",
+   "packed ice (chiseled)",
+   "packed ice bricks (slab, stairs, wall)",
+   "blue ice",
+   "brittle ice",
+   "ice crystal",
+   "icicle (upcoming BE 27.0)"
+  ]
+ },
+ {
+  "id": 6,
+  "name": "METAL",
+  "rgb": [
+   167,
+   167,
+   167
+  ],
+  "wikiBlocks": [
+   "block of iron",
+   "iron door",
+   "brewing stand",
+   "heavy weighted pressure plate",
+   "iron trapdoor",
+   "lanterns",
+   "anvil (all damage levels)",
+   "grindstone",
+   "lodestone",
+   "heavy core (JE)",
+   "pale oak leaves",
+   "pale oak sapling",
+   "copper trapdoor (BE; incl. waxed and weathered variants)",
+   "closed eyeblossom"
+  ]
+ },
+ {
+  "id": 7,
+  "name": "PLANT",
+  "rgb": [
+   0,
+   124,
+   0
+  ],
+  "wikiBlocks": [
+   "saplings",
+   "flowers",
+   "wheat (ages 0-5)",
+   "sugar cane",
+   "pumpkin stem",
+   "melon stem",
+   "lily pad",
+   "cocoa",
+   "carrots",
+   "potatoes",
+   "beetroots",
+   "sweet berry bush",
+   "short grass (JE)",
+   "tall grass",
+   "fern (JE)",
+   "large fern",
+   "vines (JE)",
+   "leaves (JE) (except pale oak leaves, cherry leaves, poplar leaves)",
+   "cactus",
+   "bamboo",
+   "cave vines",
+   "spore blossom",
+   "azalea",
+   "flowering azalea",
+   "dripleaves",
+   "pink petals (JE)",
+   "wildflowers",
+   "bush",
+   "firefly bush",
+   "torchflower seeds",
+   "pitcher pod",
+   "hanging roots (BE)"
+  ]
+ },
+ {
+  "id": 8,
+  "name": "SNOW",
+  "rgb": [
+   255,
+   255,
+   255
+  ],
+  "wikiBlocks": [
+   "snow",
+   "snow block",
+   "snow bricks (slab, stairs, wall)",
+   "white (bed (foot), wool (slab, stairs), stained glass, carpet, shulker box, glazed terracotta, concrete (slab, stairs), concrete powder)",
+   "powder snow",
+   "lodestone (BE)"
+  ]
+ },
+ {
+  "id": 9,
+  "name": "CLAY",
+  "rgb": [
+   164,
+   168,
+   184
+  ],
+  "wikiBlocks": [
+   "clay",
+   "infested blocks",
+   "heavy core (BE)"
+  ]
+ },
+ {
+  "id": 10,
+  "name": "DIRT",
+  "rgb": [
+   151,
+   109,
+   77
+  ],
+  "wikiBlocks": [
+   "dirt",
+   "coarse dirt",
+   "farmland",
+   "dirt path",
+   "granite (slab, stairs, wall)",
+   "polished granite (slab, stairs)",
+   "jungle (planks, log (vertical), stripped log, wood, stripped wood, sign, hanging sign, pressure plate, trapdoor, stairs, slab, fence gate, fence, door, shelf)",
+   "jukebox",
+   "brown mushroom block",
+   "rooted dirt",
+   "hanging roots (JE)",
+   "packed mud"
+  ]
+ },
+ {
+  "id": 11,
+  "name": "STONE",
+  "rgb": [
+   112,
+   112,
+   112
+  ],
+  "wikiBlocks": [
+   "stone (slab, stairs)",
+   "andesite (slab, stairs, wall)",
+   "polished andesite (slab, stairs)",
+   "cobblestone (slab, stairs, wall)",
+   "bedrock",
+   "gold ore",
+   "iron ore",
+   "coal ore",
+   "lapis lazuli ore",
+   "dispenser",
+   "mossy cobblestone (slab, stairs, wall)",
+   "monster spawner",
+   "diamond ore",
+   "furnace",
+   "stone pressure plate",
+   "redstone ore",
+   "stone bricks (all variants, slabs, stairs, walls)",
+   "emerald ore",
+   "ender chest",
+   "dropper",
+   "smooth stone (slab)",
+   "observer",
+   "smoker",
+   "blast furnace",
+   "stonecutter",
+   "sticky piston",
+   "piston",
+   "gravel",
+   "suspicious gravel",
+   "acacia log (side)",
+   "cauldron (incl. water, lava, powder snow cauldrons)",
+   "hopper",
+   "copper ore",
+   "crafter",
+   "vault",
+   "trial spawner",
+   "pale oak wood",
+   "pale oak log (side)",
+   "infested block (BE) (not incl. infested deepslate)",
+   "heavy core"
+  ]
+ },
+ {
+  "id": 12,
+  "name": "WATER",
+  "rgb": [
+   64,
+   64,
+   255
+  ],
+  "wikiBlocks": [
+   "kelp",
+   "seagrass",
+   "water",
+   "bubble column",
+   "waterlogged leaves (JE)"
+  ]
+ },
+ {
+  "id": 13,
+  "name": "WOOD",
+  "rgb": [
+   143,
+   119,
+   72
+  ],
+  "wikiBlocks": [
+   "oak (planks, log (vertical), stripped log, wood, stripped wood, sign, hanging sign, pressure plate, trapdoor, stairs, slab, fence gate, fence, door, shelf)",
+   "note block",
+   "bookshelf",
+   "chiseled bookshelf",
+   "chest",
+   "crafting table",
+   "trapped chest",
+   "daylight detector",
+   "loom",
+   "barrel",
+   "cartography table",
+   "fletching table",
+   "lectern",
+   "smithing table",
+   "composter",
+   "bamboo sapling",
+   "dead bush",
+   "petrified oak slab",
+   "beehive",
+   "banners (all colors, when not as markers)"
+  ]
+ },
+ {
+  "id": 14,
+  "name": "QUARTZ",
+  "rgb": [
+   255,
+   252,
+   245
+  ],
+  "wikiBlocks": [
+   "diorite (stairs, slab, wall)",
+   "polished diorite (stairs, slab)",
+   "birch log (side)",
+   "quartz block (all variants, slabs, stairs)",
+   "sea lantern",
+   "target",
+   "pale oak (planks, log (vertical), stripped log, stripped wood, sign, hanging sign, pressure plate, trapdoor, stairs, slab, fence gate, fence, door, shelf)"
+  ]
+ },
+ {
+  "id": 15,
+  "name": "COLOR_ORANGE",
+  "rgb": [
+   216,
+   127,
+   51
+  ],
+  "wikiBlocks": [
+   "acacia (planks, log (vertical), stripped log, stripped wood (JE), sign, pressure plate, trapdoor, stairs, slab, fence gate, fence, door, shelf)",
+   "red sand",
+   "orange (wool (slab, stairs), carpet, shulker box, bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle, poplar leaves)",
+   "pumpkin",
+   "carved pumpkin",
+   "jack o'lantern",
+   "terracotta",
+   "red sandstone (all variants, slabs, stairs, walls)",
+   "honey block",
+   "honeycomb block",
+   "block of copper (incl. all cut, waxed, stair, trapdoor (JE), slab variants)",
+   "lightning rod",
+   "block of raw copper",
+   "creaking heart (all orientations, active and inactive)",
+   "open eyeblossom"
+  ]
+ },
+ {
+  "id": 16,
+  "name": "COLOR_MAGENTA",
+  "rgb": [
+   178,
+   76,
+   216
+  ],
+  "wikiBlocks": [
+   "magenta (wool (slab, stairs), carpet, shulker box, bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle)",
+   "purpur (all variants, slabs, stairs)"
+  ]
+ },
+ {
+  "id": 17,
+  "name": "COLOR_LIGHT_BLUE",
+  "rgb": [
+   102,
+   153,
+   216
+  ],
+  "wikiBlocks": [
+   "light blue (wool (slab, stairs), carpet, shulker box, bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle)",
+   "soul fire"
+  ]
+ },
+ {
+  "id": 18,
+  "name": "COLOR_YELLOW",
+  "rgb": [
+   229,
+   229,
+   51
+  ],
+  "wikiBlocks": [
+   "yellow (wool (slab, stairs), carpet, shulker box, bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle, poplar leaves)",
+   "bamboo (planks, stripped, sign, pressure plate, trapdoor, stairs, slab, fence gate, fence, door, shelf)",
+   "bamboo mosaic (slab, stairs)",
+   "sponge",
+   "wet sponge",
+   "hay bale",
+   "horn coral (coral block, coral (JE), coral fan (JE))",
+   "bee nest",
+   "short dry grass",
+   "tall dry grass",
+   "wheat (ages 6-7)",
+   "sulfur (all variants, slabs, stairs, walls)",
+   "sulfur spike",
+   "straw bed"
+  ]
+ },
+ {
+  "id": 19,
+  "name": "COLOR_LIGHT_GREEN",
+  "rgb": [
+   127,
+   204,
+   25
+  ],
+  "wikiBlocks": [
+   "lime (wool (slab, stairs), carpet, shulker box, bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle)",
+   "melon"
+  ]
+ },
+ {
+  "id": 20,
+  "name": "COLOR_PINK",
+  "rgb": [
+   242,
+   127,
+   165
+  ],
+  "wikiBlocks": [
+   "pink (wool (slab, stairs), carpet, shulker box, bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle)",
+   "brain coral (coral block, coral (JE), coral fan (JE))",
+   "pearlescent froglight",
+   "cherry leaves",
+   "cherry sapling",
+   "cactus flower"
+  ]
+ },
+ {
+  "id": 21,
+  "name": "COLOR_GRAY",
+  "rgb": [
+   76,
+   76,
+   76
+  ],
+  "wikiBlocks": [
+   "gray (wool (slab, stairs), carpet, shulker box, bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle)",
+   "acacia (wood, stripped wood (BE))",
+   "dead coral (coral block, coral, coral fan)",
+   "tinted glass",
+   "dried ghast"
+  ]
+ },
+ {
+  "id": 22,
+  "name": "COLOR_LIGHT_GRAY",
+  "rgb": [
+   153,
+   153,
+   153
+  ],
+  "wikiBlocks": [
+   "light gray (wool (slab, stairs), carpet, shulker box, bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle)",
+   "structure block",
+   "jigsaw block",
+   "pale moss carpet",
+   "pale moss block",
+   "poplar (planks, log (vertical), stripped log, stripped wood, sign, hanging sign, pressure plate, trapdoor, stairs, slab, fence gate, fence, door, shelf)",
+   "test block (JE)"
+  ]
+ },
+ {
+  "id": 23,
+  "name": "COLOR_CYAN",
+  "rgb": [
+   76,
+   127,
+   153
+  ],
+  "wikiBlocks": [
+   "cyan (wool (slab, stairs), carpet, shulker box, bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle)",
+   "prismarine (slab, stairs, wall)",
+   "warped (roots, nether fungus)",
+   "twisting vines",
+   "nether sprouts",
+   "sculk sensor (JE)",
+   "calibrated sculk sensor",
+   "warped (pressure plate (BE), sign (BE), slab (BE), trapdoor (BE), fence (BE))"
+  ]
+ },
+ {
+  "id": 24,
+  "name": "COLOR_PURPLE",
+  "rgb": [
+   127,
+   63,
+   178
+  ],
+  "wikiBlocks": [
+   "shulker box",
+   "purple (wool (slab, stairs), carpet, shulker box (BE), bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle)",
+   "mycelium",
+   "chorus plant",
+   "chorus flower",
+   "repeating command block",
+   "bubble coral (coral block, coral (JE), coral fan (JE))",
+   "amethyst block",
+   "budding amethyst",
+   "amethyst cluster",
+   "amethyst bud (all sizes)"
+  ]
+ },
+ {
+  "id": 25,
+  "name": "COLOR_BLUE",
+  "rgb": [
+   51,
+   76,
+   178
+  ],
+  "wikiBlocks": [
+   "blue (wool (slab, stairs), carpet, shulker box, bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle)",
+   "tube coral (coral block, coral (JE), coral fan (JE))"
+  ]
+ },
+ {
+  "id": 26,
+  "name": "COLOR_BROWN",
+  "rgb": [
+   102,
+   76,
+   51
+  ],
+  "wikiBlocks": [
+   "brown (wool (slab, stairs), carpet, shulker box, bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle)",
+   "dark oak (planks, log, stripped log, wood, stripped wood, sign, hanging sign, pressure plate, trapdoor, stairs, slab, fence gate, fence, door, shelf)",
+   "spruce log (side)",
+   "soul sand",
+   "command block",
+   "brown mushroom",
+   "soul soil",
+   "leaf litter"
+  ]
+ },
+ {
+  "id": 27,
+  "name": "COLOR_GREEN",
+  "rgb": [
+   102,
+   127,
+   51
+  ],
+  "wikiBlocks": [
+   "green (wool (slab, stairs), carpet, shulker box, bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle)",
+   "end portal frame",
+   "chain command block",
+   "sea pickle",
+   "moss carpet",
+   "moss block",
+   "dried kelp block"
+  ]
+ },
+ {
+  "id": 28,
+  "name": "COLOR_RED",
+  "rgb": [
+   153,
+   51,
+   51
+  ],
+  "wikiBlocks": [
+   "red (wool (slab, stairs), carpet, shulker box, bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle, poplar leaves)",
+   "bricks (slab, stairs, wall)",
+   "red mushroom block",
+   "nether wart",
+   "enchanting table",
+   "nether wart block",
+   "fire coral (coral block, coral (JE), coral fan (JE))",
+   "red mushroom",
+   "shroomlight",
+   "mangrove (planks, log (vertical), stripped log, wood, stripped wood, sign, hanging sign, pressure plate, trapdoor, stairs, slab, fence gate, fence, door, shelf)",
+   "sniffer egg",
+   "cinnabar (all variants, slabs, stairs, walls)"
+  ]
+ },
+ {
+  "id": 29,
+  "name": "COLOR_BLACK",
+  "rgb": [
+   25,
+   25,
+   25
+  ],
+  "wikiBlocks": [
+   "black (wool (slab, stairs), carpet, shulker box, bed (foot), stained glass, glazed terracotta, concrete (slab, stairs), concrete powder, candle)",
+   "obsidian",
+   "end portal",
+   "dragon egg",
+   "block of coal",
+   "end gateway",
+   "basalt",
+   "polished basalt",
+   "smooth basalt",
+   "block of netherite",
+   "ancient debris",
+   "crying obsidian",
+   "respawn anchor",
+   "blackstone (all variants, slabs, stairs, walls)",
+   "blackstone pressure plate",
+   "gilded blackstone",
+   "sculk",
+   "sculk vein",
+   "sculk catalyst",
+   "sculk shrieker",
+   "sculk sensor (BE)"
+  ]
+ },
+ {
+  "id": 30,
+  "name": "GOLD",
+  "rgb": [
+   250,
+   238,
+   77
+  ],
+  "wikiBlocks": [
+   "block of gold",
+   "light weighted pressure plate",
+   "bell",
+   "block of raw gold",
+   "potent sulfur"
+  ]
+ },
+ {
+  "id": 31,
+  "name": "DIAMOND",
+  "rgb": [
+   92,
+   219,
+   213
+  ],
+  "wikiBlocks": [
+   "block of diamond",
+   "beacon",
+   "prismarine bricks (slab, stairs)",
+   "dark prismarine (slab, stairs)",
+   "conduit"
+  ]
+ },
+ {
+  "id": 32,
+  "name": "LAPIS",
+  "rgb": [
+   74,
+   128,
+   255
+  ],
+  "wikiBlocks": [
+   "block of lapis lazuli"
+  ]
+ },
+ {
+  "id": 33,
+  "name": "EMERALD",
+  "rgb": [
+   0,
+   217,
+   58
+  ],
+  "wikiBlocks": [
+   "block of emerald"
+  ]
+ },
+ {
+  "id": 34,
+  "name": "PODZOL",
+  "rgb": [
+   129,
+   86,
+   49
+  ],
+  "wikiBlocks": [
+   "podzol",
+   "spruce (planks, log (vertical), stripped log, wood, stripped wood, sign, hanging sign, pressure plate, trapdoor, stairs, slab, fence gate, fence, door, shelf)",
+   "oak log (side)",
+   "jungle log (side)",
+   "campfire",
+   "soul campfire",
+   "mangrove log (side)",
+   "mangrove roots",
+   "muddy mangrove roots",
+   "poplar (log (side), wood)"
+  ]
+ },
+ {
+  "id": 35,
+  "name": "NETHER",
+  "rgb": [
+   112,
+   2,
+   0
+  ],
+  "wikiBlocks": [
+   "netherrack",
+   "nether bricks (fence, slab, stairs, wall, chiseled, cracked)",
+   "nether gold ore",
+   "nether quartz ore",
+   "magma block",
+   "red nether bricks (slab, stairs, wall)",
+   "crimson (roots, nether fungus)",
+   "weeping vines",
+   "crimson (pressure plate (BE), sign (BE), slab (BE), trapdoor (BE), fence (BE))"
+  ]
+ },
+ {
+  "id": 36,
+  "name": "TERRACOTTA_WHITE",
+  "rgb": [
+   209,
+   177,
+   161
+  ],
+  "wikiBlocks": [
+   "white terracotta",
+   "calcite (all variants, slabs, stairs, walls)",
+   "cherry (planks, log (vertical), stripped log (vertical), sign, hanging sign, pressure plate, trapdoor, stairs, slab, fence gate, fence, door, shelf)"
+  ]
+ },
+ {
+  "id": 37,
+  "name": "TERRACOTTA_ORANGE",
+  "rgb": [
+   159,
+   82,
+   36
+  ],
+  "wikiBlocks": [
+   "orange terracotta",
+   "redstone lamp (JE)",
+   "resin bricks (fence, slab, stairs, wall, chiseled)",
+   "block of resin",
+   "resin clump"
+  ]
+ },
+ {
+  "id": 38,
+  "name": "TERRACOTTA_MAGENTA",
+  "rgb": [
+   149,
+   87,
+   108
+  ],
+  "wikiBlocks": [
+   "magenta terracotta"
+  ]
+ },
+ {
+  "id": 39,
+  "name": "TERRACOTTA_LIGHT_BLUE",
+  "rgb": [
+   112,
+   108,
+   138
+  ],
+  "wikiBlocks": [
+   "light blue terracotta"
+  ]
+ },
+ {
+  "id": 40,
+  "name": "TERRACOTTA_YELLOW",
+  "rgb": [
+   186,
+   133,
+   36
+  ],
+  "wikiBlocks": [
+   "yellow terracotta",
+   "shelf mushroom"
+  ]
+ },
+ {
+  "id": 41,
+  "name": "TERRACOTTA_LIGHT_GREEN",
+  "rgb": [
+   103,
+   117,
+   53
+  ],
+  "wikiBlocks": [
+   "lime terracotta"
+  ]
+ },
+ {
+  "id": 42,
+  "name": "TERRACOTTA_PINK",
+  "rgb": [
+   160,
+   77,
+   78
+  ],
+  "wikiBlocks": [
+   "pink terracotta",
+   "cherry (stripped log (side), stripped wood)"
+  ]
+ },
+ {
+  "id": 43,
+  "name": "TERRACOTTA_GRAY",
+  "rgb": [
+   57,
+   41,
+   35
+  ],
+  "wikiBlocks": [
+   "gray terracotta",
+   "cherry log (side)",
+   "cherry wood",
+   "tuff (all variants, slabs, stairs, walls)"
+  ]
+ },
+ {
+  "id": 44,
+  "name": "TERRACOTTA_LIGHT_GRAY",
+  "rgb": [
+   135,
+   107,
+   98
+  ],
+  "wikiBlocks": [
+   "light gray terracotta",
+   "exposed copper (incl. all cut, waxed, stair, trapdoor (JE), slab variants)",
+   "mud bricks (slab, stairs, wall)"
+  ]
+ },
+ {
+  "id": 45,
+  "name": "TERRACOTTA_CYAN",
+  "rgb": [
+   87,
+   92,
+   92
+  ],
+  "wikiBlocks": [
+   "cyan terracotta",
+   "mud"
+  ]
+ },
+ {
+  "id": 46,
+  "name": "TERRACOTTA_PURPLE",
+  "rgb": [
+   122,
+   73,
+   88
+  ],
+  "wikiBlocks": [
+   "purple terracotta",
+   "purple shulker box (JE)"
+  ]
+ },
+ {
+  "id": 47,
+  "name": "TERRACOTTA_BLUE",
+  "rgb": [
+   76,
+   62,
+   92
+  ],
+  "wikiBlocks": [
+   "blue terracotta"
+  ]
+ },
+ {
+  "id": 48,
+  "name": "TERRACOTTA_BROWN",
+  "rgb": [
+   76,
+   50,
+   35
+  ],
+  "wikiBlocks": [
+   "brown terracotta",
+   "pointed dripstone (JE)",
+   "dripstone block"
+  ]
+ },
+ {
+  "id": 49,
+  "name": "TERRACOTTA_GREEN",
+  "rgb": [
+   76,
+   82,
+   42
+  ],
+  "wikiBlocks": [
+   "green terracotta"
+  ]
+ },
+ {
+  "id": 50,
+  "name": "TERRACOTTA_RED",
+  "rgb": [
+   142,
+   60,
+   46
+  ],
+  "wikiBlocks": [
+   "red terracotta",
+   "decorated pot"
+  ]
+ },
+ {
+  "id": 51,
+  "name": "TERRACOTTA_BLACK",
+  "rgb": [
+   37,
+   22,
+   16
+  ],
+  "wikiBlocks": [
+   "black terracotta"
+  ]
+ },
+ {
+  "id": 52,
+  "name": "CRIMSON_NYLIUM",
+  "rgb": [
+   189,
+   48,
+   49
+  ],
+  "wikiBlocks": [
+   "crimson nylium",
+   "red shrub"
+  ]
+ },
+ {
+  "id": 53,
+  "name": "CRIMSON_STEM",
+  "rgb": [
+   148,
+   63,
+   97
+  ],
+  "wikiBlocks": [
+   "crimson (door, stairs, stem, stripped stem, fence gate, planks, pressure plate (JE), sign (JE), slab (JE), trapdoor (JE), fence (JE))"
+  ]
+ },
+ {
+  "id": 54,
+  "name": "CRIMSON_HYPHAE",
+  "rgb": [
+   92,
+   25,
+   29
+  ],
+  "wikiBlocks": [
+   "crimson (hyphae, stripped hyphae)"
+  ]
+ },
+ {
+  "id": 55,
+  "name": "WARPED_NYLIUM",
+  "rgb": [
+   22,
+   126,
+   134
+  ],
+  "wikiBlocks": [
+   "warped nylium",
+   "oxidized copper (incl. all cut, waxed, stair, trapdoor (JE), slab variants)"
+  ]
+ },
+ {
+  "id": 56,
+  "name": "WARPED_STEM",
+  "rgb": [
+   58,
+   142,
+   140
+  ],
+  "wikiBlocks": [
+   "warped (door, stairs, stem, stripped stem, fence gate, planks, slab, pressure plate (JE), sign (JE), trapdoor (JE), fence (JE))",
+   "weathered copper (incl. all cut, waxed, stair, trapdoor (JE), slab variants)",
+   "chiseled soulshale"
+  ]
+ },
+ {
+  "id": 57,
+  "name": "WARPED_HYPHAE",
+  "rgb": [
+   86,
+   44,
+   62
+  ],
+  "wikiBlocks": [
+   "warped (hyphae, stripped hyphae)"
+  ]
+ },
+ {
+  "id": 58,
+  "name": "WARPED_WART_BLOCK",
+  "rgb": [
+   20,
+   180,
+   133
+  ],
+  "wikiBlocks": [
+   "warped wart block"
+  ]
+ },
+ {
+  "id": 59,
+  "name": "DEEPSLATE",
+  "rgb": [
+   100,
+   100,
+   100
+  ],
+  "wikiBlocks": [
+   "deepslate (gold ore, iron ore, coal ore, lapis ore, diamond ore, redstone ore, emerald ore, copper ore)",
+   "deepslate (all variants, stairs, slabs, walls)",
+   "infested deepslate",
+   "reinforced deepslate"
+  ]
+ },
+ {
+  "id": 60,
+  "name": "RAW_IRON",
+  "rgb": [
+   216,
+   175,
+   147
+  ],
+  "wikiBlocks": [
+   "block of raw iron"
+  ]
+ },
+ {
+  "id": 61,
+  "name": "GLOW_LICHEN",
+  "rgb": [
+   127,
+   167,
+   150
+  ],
+  "wikiBlocks": [
+   "glow lichen",
+   "verdant froglight"
+  ]
+ }
+]
