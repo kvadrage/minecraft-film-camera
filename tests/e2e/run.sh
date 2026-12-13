@@ -8,6 +8,9 @@
 #   tests/e2e/run.sh --smoke         # load + script-only checks (for BDS builds without world-level simulated players, < 1.21.120)
 #   tests/e2e/run.sh --nocheats      # cheats OFF: the tests tagged { nocheats: true } (the players' /filmcam: commands)
 #   tests/e2e/run.sh --bots          # cheats OFF, REAL clients (bedrock-protocol bots, tests/e2e/bot/run_bots.mjs)
+#   E2E_SLOT=2 tests/e2e/run.sh      # a parallel slot: container filmcam-bds-s2, data .data-<v>-s2 (an APFS clone,
+#                                    # nothing downloaded), build .build-s2, bot port 19172, lock filmcam-e2e-s2.
+#                                    # Slots let worktrees test at the same time (docs/agents/PROTOCOL.md).
 #
 # Requires Docker. First run downloads the itzg/minecraft-bedrock-server image and the
 # BDS build (accepts the Minecraft EULA via EULA=TRUE in docker-compose.yml).
@@ -35,18 +38,41 @@ if [[ $BOTS == 1 && -z "${BOT_PROTOCOL:-}" ]]; then
     *) echo "run.sh --bots: no bot protocol known for BDS $BDS_VERSION (verified: 1.26.13.x, 1.26.66.x); set BOT_PROTOCOL=<x.y.z> to try one" >&2; exit 2;;
   esac
 fi
-C=filmcam-bds
-DATA=".data-$BDS_VERSION"
+# ── slot: container, compose project, data and build dirs, bot port (E2E_SLOT unset = the classic names) ──
+SLOT="${E2E_SLOT:-}"
+SUF="${SLOT:+-s$SLOT}"
+C="filmcam-bds$SUF"
+PROJECT="filmcam-e2e$SUF"
+export BDS_CONTAINER="$C"
+DATA=".data-$BDS_VERSION$SUF"
+export E2E_DATA="$DATA"
+export E2E_BUILD=".build$SUF"
+if [[ -n "$SLOT" ]]; then export E2E_BOT_PORT="${E2E_BOT_PORT:-$((19170 + SLOT))}"; fi
+dc() { docker compose -p "$PROJECT" "$@"; }
+if [[ ! -d "$DATA" ]]; then
+  # clone (APFS copy-on-write, instant) instead of downloading: from this checkout's classic cache, else from the
+  # main checkout's (a worktree has no caches of its own)
+  main="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/tests/e2e"
+  for src in ".data-$BDS_VERSION" "$main/.data-$BDS_VERSION"; do
+    if [[ -d "$src" && "$src" != "$DATA" ]]; then echo "== cloning $src → $DATA"; cp -cR "$src" "$DATA"; break; fi
+  done
+fi
+if [[ ! -d bot/node_modules && -d "$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/tests/e2e/bot/node_modules" ]]; then
+  ln -s "$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/tests/e2e/bot/node_modules" bot/node_modules
+fi
 WORLD="$DATA/worlds/filmcam-e2e"
-LOG_OUT="$(pwd)/.build/e2e-$BDS_VERSION.log"
+mkdir -p "$E2E_BUILD"
+LOG_OUT="$(pwd)/$E2E_BUILD/e2e-$BDS_VERSION.log"
 
 log_lines() { docker logs "$C" 2>&1 | wc -l | tr -d ' '; }
 since() { docker logs "$C" 2>&1 | tail -n +"$1"; }
 wait_for() { # <start-line> <regex> <timeout-seconds>
   local start=$1 re=$2 t=$3
   for ((i = 0; i < t; i += 2)); do
-    since "$start" | grep -qE "$re" && return 0
-    docker ps --format '{{.Names}}' | grep -qx "$C" || { echo "container stopped" >&2; return 1; }
+    # no grep -q: with pipefail an early grep exit gives docker logs SIGPIPE (141) once the log outgrows the pipe
+    # buffer, and the match would read as a failure
+    since "$start" | grep -E "$re" >/dev/null && return 0
+    docker ps --format '{{.Names}}' | grep -x "$C" >/dev/null || { echo "container stopped" >&2; return 1; }
     sleep 2
   done
   echo "timeout waiting for: $re" >&2
@@ -58,9 +84,9 @@ python3 build_test_pack.py
 # ── first boot: create the world, enable Beta APIs (simulated players), attach pack ──
 if [[ ! -f "$WORLD/level.dat" ]]; then
   echo "== first boot of BDS $BDS_VERSION (downloads the server)"
-  docker compose up -d >/dev/null
+  dc up -d >/dev/null
   wait_for 1 "Server started" 900
-  docker compose stop >/dev/null
+  dc stop >/dev/null
 fi
 if ! python3 -I - "$WORLD/level.dat" <<'EOF'
 import sys
@@ -68,7 +94,7 @@ data = open(sys.argv[1], 'rb').read()
 sys.exit(0 if b'gametest' in data else 1)
 EOF
 then
-  docker compose stop >/dev/null 2>&1 || true
+  dc stop >/dev/null 2>&1 || true
   python3 -I enable_beta_apis.py "$WORLD/level.dat"
 fi
 if [[ $BOTS == 1 && -f "$DATA/server.properties" ]]; then
@@ -76,16 +102,16 @@ if [[ $BOTS == 1 && -f "$DATA/server.properties" ]]; then
   if grep -q '^transport=' "$DATA/server.properties"; then sed -i '' 's/^transport=.*/transport=raknet/' "$DATA/server.properties"; fi
 fi
 python3 - "$WORLD" <<'EOF'
-import json, sys, pathlib
-m = json.loads(pathlib.Path(".build/filmcam_bp/manifest.json").read_text())
+import json, os, sys, pathlib
+m = json.loads(pathlib.Path(os.environ["E2E_BUILD"], "filmcam_bp/manifest.json").read_text())
 pathlib.Path(sys.argv[1], "world_behavior_packs.json").write_text(
     json.dumps([{"pack_id": m["header"]["uuid"], "version": m["header"]["version"]}]))
 EOF
 
 echo "== starting BDS $BDS_VERSION"
-docker compose up -d >/dev/null
+dc up -d >/dev/null
 S=$(( $(log_lines) + 1 ))
-docker compose restart >/dev/null   # always pick up the freshly built pack
+dc restart >/dev/null   # always pick up the freshly built pack
 wait_for "$S" "FilmCamera\] v[0-9.]+ loaded" 600
 LOAD_ERRORS=$(since "$S" | grep -E "\[(ERROR)\]|\]\[error\]|-error|Error" | grep -v "FILMCAM_E2E" || true)
 
@@ -123,18 +149,18 @@ echo "== persistence: phase A"
 run_event filmcam_test:persist_a '"phase":"A"' 300
 echo "== restarting server"
 S=$(( $(log_lines) + 1 ))
-docker compose restart >/dev/null
+dc restart >/dev/null
 wait_for "$S" "FilmCamera\] v[0-9.]+ loaded" 600
 sleep 2
 echo "== persistence: phase B"
 run_event filmcam_test:persist_b '"phase":"B"' 300
 fi
 
-[[ $KEEP == 1 ]] || docker compose stop >/dev/null
+[[ $KEEP == 1 ]] || dc stop >/dev/null
 
 # ── the form pages the scripted players and the bots saw, as readable text (RU + EN) ──
 RENDER_OK=1
-node render_forms.mjs "$LOG_OUT" "$DATA/resource_packs/vanilla/texts" .build || RENDER_OK=0
+node render_forms.mjs "$LOG_OUT" "$DATA/resource_packs/vanilla/texts" "$E2E_BUILD" || RENDER_OK=0
 
 # ── report ──
 python3 - "$LOG_OUT" "$BDS_VERSION" "$LOAD_ERRORS" "$RENDER_OK" <<'EOF'

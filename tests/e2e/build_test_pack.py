@@ -11,13 +11,14 @@ Simulated players only show up as real Player objects in packs that themselves b
 Never ship this build.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SRC = ROOT / "src" / "behavior_pack"
-OUT = HERE / ".build" / "filmcam_bp"
+OUT = HERE / os.environ.get("E2E_BUILD", ".build") / "filmcam_bp"   # run.sh sets E2E_BUILD per slot
 
 server_version = sys.argv[1] if len(sys.argv) > 1 else None
 

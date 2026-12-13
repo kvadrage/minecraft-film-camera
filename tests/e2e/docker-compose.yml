@@ -7,7 +7,7 @@ services:
     # On Apple Silicon the arm64 image runs BDS through box64, which crashes; the amd64
     # image under Docker's Rosetta/QEMU emulation is the reliable option.
     platform: linux/amd64
-    container_name: filmcam-bds
+    container_name: ${BDS_CONTAINER:-filmcam-bds}   # run.sh: filmcam-bds, or filmcam-bds-s<N> for E2E_SLOT=N
     ports:
       - "${E2E_BOT_PORT:-19143}:19132/udp"   # real-client bots (tests/e2e/bot) connect here; 19132 is the LAN playtest server
     environment:
@@ -26,7 +26,7 @@ services:
       CONTENT_LOG_CONSOLE_OUTPUT_ENABLED: "true"
       CONTENT_LOG_LEVEL: "verbose"
     volumes:
-      - ./.data-${BDS_VERSION:-1.26.66.1}:/data
-      - ./.build/filmcam_bp:/data/development_behavior_packs/filmcam_bp
+      - ./${E2E_DATA:-.data-${BDS_VERSION:-1.26.66.1}}:/data   # run.sh sets E2E_DATA (.data-<version>[-s<N>])
+      - ./${E2E_BUILD:-.build}/filmcam_bp:/data/development_behavior_packs/filmcam_bp
     stdin_open: true
     tty: true

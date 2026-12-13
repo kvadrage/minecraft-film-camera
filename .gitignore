@@ -19,7 +19,7 @@ dist/
 # Test servers' data (BDS downloads, worlds) and locks — never commit
 tests/e2e/.lock/
 tests/e2e/.data-*/
-tests/e2e/.build/
+tests/e2e/.build*/
 tools/playtest/.data-*/
 
 # Private: the client-emu path (machine-specific) and agents' big/private artifacts
