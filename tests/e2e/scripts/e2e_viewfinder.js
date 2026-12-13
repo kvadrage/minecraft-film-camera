@@ -7,7 +7,7 @@
 // on the server (setFov, setCamera, camera.clear) are checked through vf_engine's effect trace (the call returned); the
 // rest is read back from the player: locks, hidden HUD elements, effects, the marker property, titles / actionbar / sounds
 // (the harness's capture), particles (a spawnParticle recorder below).
-import { system, Player, GameMode, ItemStack, Direction, HudVisibility } from "@minecraft/server";
+import { world, system, Player, GameMode, ItemStack, Direction, HudVisibility } from "@minecraft/server";
 import {
     M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, input, spy, captureStart, proveCapture, captured,
     actionbarWith, CAPTURE, scriptedStart, proveChat, chatWith, chats, drive, press, hasKey, cmd,
@@ -221,7 +221,8 @@ test("viewfinder: raise refused — walking, falling, in water, riding, a lock o
 }, { nocheats: true });
 
 // ── exits ──────────────────────────────────────────────────────────────────────
-test("viewfinder: exits — Jump, slot change, the camera dropped, damage, moving, dimension, Spectator, riding, a foreign lock, release, fix, the held check: each lowers and restores", async () => {
+test("viewfinder: exits — Jump, slot change, the camera dropped, damage, moving, dimension (event and real), Spectator, riding, a foreign lock, release, fix, the held check: each lowers by its own path and restores; night vision goes with every lower", async () => {
+    traceOn();
     captureStart();
     const home = { x: Z.x0 + 4.5, y: Y, z: Z.z0 + 12.5 };
     let cart;
@@ -229,21 +230,28 @@ test("viewfinder: exits — Jump, slot change, the camera dropped, damage, movin
         const sim = await stander("filmcam_vf_exits", 4, 12);
         proveCapture(sim);
         const inv = sim.getComponent("minecraft:inventory").container;
-        const ready = async () => {
+        const ready = async (mode = "plain") => {
             if (sim.getGameMode() !== GameMode.Survival) sim.setGameMode(GameMode.Survival);
-            if (inv.getItem(0)?.typeId !== "filmcam:camera") camera(sim, { slot: 0 });
+            const held = inv.getItem(0);
+            if (held?.typeId !== "filmcam:camera" || parseCam(held.getDynamicProperty("filmcam:cam"))?.mode !== mode) camera(sim, { slot: 0, mode });
             if (sim.selectedSlotIndex !== 0) sim.selectedSlotIndex = 0;
-            sim.teleport(home);
+            sim.teleport(home, { dimension: dim });
             await sleep(14);
         };
+        /** The paths that lowered the camera since trace index i0 (vf_engine: "<event type>:<reason>"). */
+        const pathSince = (i0) => __vf.trace.slice(i0).filter((t) => t.player === sim.name && t.op === "lowered").map((t) => t.arg);
+        // [name, act, message key, cleanup, the lowering path(s) that prove the specific handler, the camera's mode]
         const cases = [
-            ["Jump", () => input.jump(sim)],
-            ["a hotbar slot change", () => { sim.selectedSlotIndex = 3; }],
-            ["the camera dropped", () => sim.dropSelectedItem(), undefined, () => clearItems(sim.location)],
-            ["damage", () => sim.applyDamage(2), "filmcam.msg.lowered.hurt"],
-            ["moving 0.6 blocks", () => sim.teleport({ x: home.x + 0.6, y: Y, z: home.z }), "filmcam.msg.lowered.moved"],
-            ["a dimension change (the event)", () => M.ctx.emit("after.playerDimensionChange", { player: sim, fromDimension: dim, toDimension: dim, fromLocation: home, toLocation: home })],
-            ["Spectator", () => sim.setGameMode(GameMode.Spectator)],
+            ["Jump", () => input.jump(sim), undefined, undefined, ["button:jump"]],
+            ["a hotbar slot change", () => { sim.selectedSlotIndex = 3; }, undefined, undefined, ["exit:slot"]],
+            ["the camera dropped", () => sim.dropSelectedItem(), undefined, () => clearItems(sim.location), ["exit:drop"]],
+            ["damage", () => sim.applyDamage(2), "filmcam.msg.lowered.hurt", undefined, ["hurt:hurt"]],
+            ["moving 0.6 blocks", () => sim.teleport({ x: home.x + 0.6, y: Y, z: home.z }), "filmcam.msg.lowered.moved", undefined, ["tick:moved"]],
+            ["a dimension change (the event)", () => M.ctx.emit("after.playerDimensionChange", { player: sim, fromDimension: dim, toDimension: dim, fromLocation: home, toLocation: home }), undefined, undefined, ["exit:dimension"]],
+            // a real one (a portal, a /tp): the event, or the 5-tick held check's dimension test if the event comes late
+            ["a real dimension change (teleported onto the Nether roof)", () => sim.teleport({ x: home.x, y: 128, z: home.z }, { dimension: world.getDimension("nether") }), undefined,
+                () => sim.teleport(home, { dimension: dim }), ["exit:dimension", "tick:dimension"]],
+            ["Spectator", () => sim.setGameMode(GameMode.Spectator), undefined, undefined, ["exit:spectator"]],
             ["riding", () => {
                 cart = dim.spawnEntity("minecraft:minecart", home);
                 cart.getComponent("minecraft:rideable")?.addRider(sim);
@@ -251,49 +259,91 @@ test("viewfinder: exits — Jump, slot change, the camera dropped, damage, movin
                 try { cart?.getComponent("minecraft:rideable")?.ejectRider(sim); } catch { /* */ }
                 try { cart?.remove(); } catch { /* */ }
                 cart = undefined;
-            }],
-            ["release (/filmcam:release)", () => check("release answers true for a raised camera", M.ENGINE.viewfinder.release(sim) === true)],
-            ["fix (/filmcam:fix with a live session)", () => check("fix answers 'session'", M.ENGINE.viewfinder.fix(sim) === "session")],
-            ["the 5-tick held check (the camera replaced in the hand)", () => inv.setItem(0, new ItemStack("minecraft:stick", 1))],
+            }, ["exit:riding"]],
+            ["release (/filmcam:release)", () => check("release answers true for a raised camera", M.ENGINE.viewfinder.release(sim) === true), undefined, undefined, ["exit:release"]],
+            ["fix (/filmcam:fix with a live session)", () => check("fix answers 'session'", M.ENGINE.viewfinder.fix(sim) === "session"), undefined, undefined, ["exit:fix"]],
+            ["the 5-tick held check (the camera replaced in the hand)", () => inv.setItem(0, new ItemStack("minecraft:stick", 1)), undefined, undefined, ["tick:slot"]],
+            // off the 20-tick NV poll: these two lowers once left our night vision on for the rest of its 613 ticks
+            ["moving 0.6 blocks in night view", () => sim.teleport({ x: home.x + 0.6, y: Y, z: home.z }), "filmcam.msg.lowered.moved", undefined, ["tick:moved"], "night"],
+            ["the 5-tick held check in thermal view", () => inv.setItem(0, new ItemStack("minecraft:stick", 1)), undefined, undefined, ["tick:slot"], "thermal"],
         ];
-        for (const [name, act, msgKey, after] of cases) {
-            await ready();
+        for (const [name, act, msgKey, after, paths, mode = "plain"] of cases) {
+            await ready(mode);
             if (!check(`${name}: raised first`, raiseNow(sim), state(sim))) continue;
+            if (mode !== "plain") check(`${name}: our night vision on`, (nvOf(sim)?.d ?? 0) > NV_SIG - 5, nvOf(sim));
             await sleep(2);
-            const t = CAPTURE.calls.length;
+            const t = CAPTURE.calls.length, i0 = __vf.trace.length;
             act();
             await waitFor(() => !isUp(sim), 20, 1);
             check(`${name} lowers and restores (marker gone, locks back)`, restored(sim), state(sim));
+            const path = pathSince(i0);
+            check(`${name}: lowered by its own handler (${paths.join(" or ")}), not by a later safety net`, path.length === 1 && paths.includes(path[0]), path);
             if (msgKey) check(`${name}: the line '${msgKey}'`, actionbarWith(t, sim.name, msgKey).length >= 1, captured(t, sim.name, "actionbar").map((c) => c.value));
+            if (mode !== "plain") check(`${name}: our night vision removed with the lower (a tick without the NV poll)`, nvOf(sim) === null, nvOf(sim));
             if (after) after();
         }
-        // someone else's /inputpermission while raised: lowers, and the restore never undoes their change
+        // someone else's /inputpermission while raised (our own lock changes fire the same event): a category we never
+        // lock (Camera) lowers, and their change stays
         await ready();
         if (check("foreign lock: raised first", raiseNow(sim))) {
             await sleep(2);
+            const i0 = __vf.trace.length;
             cmd(`inputpermission set @a[name=${sim.name}] camera disabled`);
             await waitFor(() => !isUp(sim), 20, 1);
-            check("a foreign /inputpermission while raised lowers and restores ours", restored(sim), state(sim));
+            check("a foreign /inputpermission (Camera) while raised lowers and restores ours", restored(sim), state(sim));
+            check("…by the lock-change path", pathSince(i0).join() === "foreignLock:foreignLock", pathSince(i0));
             check("…and leaves their change alone (Camera stays disabled)", enabled(sim, CAMERA_LOCK) === false);
             cmd(`inputpermission set @a[name=${sim.name}] camera enabled`);
+        }
+        // Movement given back while raised: lowered, and nothing of ours stays locked (the old path dropped the category
+        // from the marker first — with a late own event that left Movement disabled and the marker gone)
+        await ready();
+        if (check("Movement given back: raised first", raiseNow(sim))) {
+            await sleep(2);
+            cmd(`inputpermission set @a[name=${sim.name}] movement enabled`);
+            await waitFor(() => !isUp(sim), 20, 1);
+            check("/inputpermission … movement enabled while raised lowers; Movement, Jump and Sneak enabled, the marker gone", restored(sim), state(sim));
+        }
+        // a re-lock of one of our categories can't be told from our own lock event: ignored (stays raised); our lower
+        // re-enables it (the spec §18 limit)
+        await ready();
+        if (check("re-lock: raised first", raiseNow(sim))) {
+            await sleep(2);
+            let seen = 0;
+            const off = M.ctx.on("after.playerInputPermissionCategoryChange", (ev) => {
+                if (ev.player?.id === sim.id && ev.category === JUMP && ev.enabled === false) seen++;
+            }, "e2e");
+            cmd(`inputpermission set @a[name=${sim.name}] jump disabled`);
+            await sleep(3);
+            off();
+            if (seen > 0) check("a re-lock of Jump while raised (BDS reports it) keeps the camera raised", isUp(sim), state(sim));
+            else info("re-lock", "BDS reports no event for a lock that does not change: nothing to test here (unit-tested)");
+            input.jump(sim);
+            await sleep(2);
+            check("…and the lower leaves nothing locked", restored(sim), state(sim));
         }
         check("release / fix of a lowered camera: false / not 'session'", M.ENGINE.viewfinder.release(sim) === false && M.ENGINE.viewfinder.fix(sim) !== "session");
     } finally {
         try { cart?.remove(); } catch { /* */ }
         clearItems(home);
+        traceOff();
     }
 }, { nocheats: true });
 
 // ── death, respawn, the safety nets ────────────────────────────────────────────
-test("viewfinder: death — a lethal hit runs the death path (client steps, marker kept with dead = 1, no night vision re-add); the respawn passes restore it (+2 keep, +40 delete)", async () => {
+test("viewfinder: death — a lethal hit runs the death path (client steps, marker kept with dead = 1); the respawn passes restore it (+2 keep, +40 delete) and never give the night-vision potion back", async () => {
     const home = { x: Z.x0 + 12.5, y: Y, z: Z.z0 + 12.5 };
+    traceOn();
     try {
         const sim = await stander("filmcam_vf_death", 12, 12);
         camera(sim, { slot: 0, mode: "night" });
         await sleep(14);
+        // a 10-second potion of the player's own: ≤ 300 left, so ours takes over and the marker remembers it (prev)
+        sim.addEffect("night_vision", 200, { amplifier: 0, showParticles: false });
         check("raised in the night mode", raiseNow(sim));
-        const nv0 = nvOf(sim);
-        check("our night vision (613 ticks, amplifier 0)", nv0 && nv0.a === 0 && nv0.d > NV_SIG - 5 && nv0.d <= NV_SIG, nv0);
+        const nv0 = nvOf(sim), m0 = markerOf(sim);
+        check("ours took over the short potion (613, amplifier 0); the marker remembers the potion (nv.own 1, prev ≈ 200)",
+            nv0 && nv0.a === 0 && nv0.d > NV_SIG - 5 && nv0.d <= NV_SIG && m0?.nv?.own === 1 && m0?.nv?.prev?.d > 150 && m0?.nv?.prev?.d <= 200, { nv0, nv: m0?.nv });
         sim.applyDamage(1000);
         await waitFor(() => !isUp(sim), 20, 1);
         const m = markerOf(sim);
@@ -301,16 +351,40 @@ test("viewfinder: death — a lethal hit runs the death path (client steps, mark
             enabled(sim, MOVEMENT) && enabled(sim, JUMP) && enabled(sim, SNEAK), state(sim));
         await sleep(25);
         check("the watchdog leaves a dead player's marker alone", markerOf(sim)?.dead === 1);
+        // give the +2 pass something to restore, so its work is visible: Movement (listed in the marker) disabled
+        // again and the paper doll (HUD 0, listed) hidden again while the player is dead
+        sim.inputPermissions.setPermissionCategory(MOVEMENT, false);
+        sim.onScreenDisplay.setHudVisibility(HudVisibility.Hide, [0]);
+        await sleep(1);
+        check("setup: Movement disabled and the paper doll hidden again on the dead player", !enabled(sim, MOVEMENT) && hiddenHud(sim).includes(0), state(sim));
+        const spawnAt0 = M.ctx.sessionOf(sim.id)?.a?.spawnAt;
+        const iSpawn = __vf.trace.length;
         let respawned = true;
         try { sim.respawn(); } catch (e) { respawned = false; info("respawn", String(e)); }
-        if (!respawned) M.ctx.emit("after.playerSpawn", { player: sim, initialSpawn: false });
+        await sleep(1);
+        if (M.ctx.sessionOf(sim.id)?.a?.spawnAt === spawnAt0) {
+            info("playerSpawn", `no spawn event within a tick of the respawn (respawned: ${respawned}): replayed`);
+            M.ctx.emit("after.playerSpawn", { player: sim, initialSpawn: false });
+        }
+        // before the +2 pass: an effect with ours' exact signature (the remainder ours would have now), as if ours had
+        // survived the death — the pass removes it as ours and, after a death, must NOT give the potion back (≈ 170 left)
+        const at = markerOf(sim)?.nv?.at;
+        if (typeof at === "number") sim.addEffect("night_vision", NV_SIG - (system.currentTick - at), { amplifier: 0, showParticles: false });
         await sleep(4);
-        check("+2 (keep): restored, the marker still there", sim.getDynamicProperty(MARKER_KEY) !== undefined && enabled(sim, MOVEMENT), state(sim));
+        const pass2 = __vf.trace.slice(iSpawn).filter((t) => t.player === sim.name);
+        check("+2 (keep): the pass ran the restore (unlock Movement, HUD reset, ours removed) and kept the marker",
+            pass2.some((t) => t.op === "unlock" && t.arg === MOVEMENT && t.ok) && pass2.some((t) => t.op === "hudReset" && t.ok) &&
+            pass2.some((t) => t.op === "nvRemove" && t.ok) && !pass2.some((t) => t.op === "markerDelete") && sim.getDynamicProperty(MARKER_KEY) !== undefined,
+            pass2.map((t) => `${t.op}:${t.ok}`));
+        check("+2: Movement enabled and the paper doll shown again", enabled(sim, MOVEMENT) && !hiddenHud(sim).includes(0), state(sim));
+        check("+2: the potion's remainder NOT given back after a death (no night vision at all)", typeof at === "number" && nvOf(sim) === null &&
+            !pass2.some((t) => t.op === "nvAdd"), { at, nv: nvOf(sim) });
         await sleep(40);
         check("+40: the marker deleted", sim.getDynamicProperty(MARKER_KEY) === undefined, state(sim));
-        check("no night vision after the death (the death clears it; ours is never re-added)", nvOf(sim) === null, nvOf(sim));
+        check("no night vision after the passes", nvOf(sim) === null && !__vf.trace.slice(iSpawn).some((t) => t.player === sim.name && t.op === "nvAdd"), nvOf(sim));
     } finally {
         clearItems(home, 12);
+        traceOff();
     }
 }, { nocheats: true });
 
