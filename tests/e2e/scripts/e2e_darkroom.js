@@ -162,6 +162,9 @@ test("darkroom: develop → the job in the shared queue ('Developing… N%'), th
         await jobDone(sim);
         const prog = actionbarWith(from, sim.name, K.developing);
         check("the progress line 'Developing… N%' was on the actionbar", prog.length >= 1, prog.length);
+        const bar = captured(from, sim.name, "actionbar");
+        check("…and the last actionbar line is 'Snapshots developed: 3' (not 'Developing… 99%' left to fade)", hasKey(bar.at(-1)?.value, K.done) &&
+            argsOf(findKey(bar.at(-1)?.value, K.done))[0] === "3", bar.slice(-3).map((x) => JSON.stringify(x.value).slice(0, 90)));
         const c = counts(sim);
         check("exactly one colour portion (red, yellow, lapis as the blue), one Night Developer, one Infrared Developer consumed",
             c["minecraft:red_dye"] === 1 && c["minecraft:yellow_dye"] === 1 && c["minecraft:lapis_lazuli"] === 1 && c["filmcam:night_developer"] === 2 && !c["filmcam:ir_developer"], c);
