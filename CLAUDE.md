@@ -49,6 +49,11 @@ Owner decisions:
   carries only its developed picture (80×60 palette indices, compressed, ~2–6 KB) on the item; a photo frame keeps its
   snapshot in its world record (visible to everyone); anyone holding an exposed film can view and develop it. A photo
   frame whose support is gone pops like a vanilla item frame (frame + snapshot drop).
+- 2026-12-12 (world store, decisions 23–25): FILM_STORE_MAX 192 undeveloped frames per world, FILM_SHARE_MAX 96 per
+  photographer (at the cap the shutter refuses with a hint); orphaned rolls are pruned automatically only at the cap
+  (unseen ≥ 4 h of world time, not in any online inventory, never an offline player's), `/filmcam:prune` for operators;
+  copies share a roll's frames — developing one blanks the others, the darkroom offers [Discard the film] for an
+  all-blank film.
 
 ## Owner and conventions (from Prank Chest — keep them)
 - **Messages to the owner are in Russian** — every message, including short progress notes during long runs.
