@@ -115,6 +115,47 @@ def sheet_single(pal, cw=10, ch=10):
     return im
 
 
+PAL16_SPEC = [(16, 16, 18), (64, 64, 68), (128, 128, 128), (192, 192, 192), (245, 245, 245), (34, 80, 30), (80, 150, 50),
+              (150, 210, 90), (30, 50, 150), (120, 170, 250), (110, 75, 45), (215, 195, 140), (120, 50, 160), (190, 40, 40),
+              (230, 130, 40), (240, 220, 60)]
+
+
+def sheet_f5(pal):
+    """Fine tier: 1 glyph = 1 pixel, ink 9x10 at the cell's top-left (advance 10 = pitch 10)."""
+    im = Img(256, 256)
+    for i, c in enumerate(pal):
+        im.rect((i % 16) * 16, (i // 16) * 16, 9, 10, c)
+    return im
+
+
+def sheet_f6():
+    """Simple tier: glyph = top*16 + bottom, ink 4x10 (two 4x5 pixels), advance 5."""
+    im = Img(256, 256)
+    for a in range(16):
+        for b in range(16):
+            n = a * 16 + b
+            x, y = (n % 16) * 16, (n // 16) * 16
+            im.rect(x, y, 4, 5, PAL16_SPEC[a]); im.rect(x, y + 5, 4, 5, PAL16_SPEC[b])
+    return im
+
+
+def window(tint):
+    """4:3 viewfinder window (transparent centre, brackets, centre mark, optional tint); masks are separate images."""
+    w, h = 160, 120
+    im = Img(w, h)
+    if tint:
+        im.rect(0, 0, w, h, tint)
+    white = (235, 235, 235, 235)
+    m, L = 10, 14
+    for (cx, cy, sx, sy) in ((m, m, 1, 1), (w - 1 - m, m, -1, 1), (m, h - 1 - m, 1, -1), (w - 1 - m, h - 1 - m, -1, -1)):
+        for i in range(L):
+            im.put(cx + sx * i, cy, white); im.put(cx, cy + sy * i, white)
+    for i in range(-5, 6):
+        if abs(i) > 1:
+            im.put(w // 2 + i, h // 2, white); im.put(w // 2, h // 2 + i, white)
+    return im
+
+
 def viewfinder(tint):
     w, h = 256, 144
     im = Img(w, h)
@@ -202,10 +243,51 @@ def photo_panel(marker, scale):
     }
 
 
+def vf43(key, code):
+    return {
+        "type": "stack_panel", "orientation": "horizontal", "size": ["100%", "100%"], "layer": 1,
+        "controls": [
+            {"m1": {"type": "image", "texture": "textures/ui/filmcam/mask", "size": ["fill", "100%"], "keep_ratio": False}},
+            {"win": {"type": "image", "texture": f"textures/ui/filmcam/win_{key}", "size": ["133.33%y", "100%"], "keep_ratio": False}},
+            {"m2": {"type": "image", "texture": "textures/ui/filmcam/mask", "size": ["fill", "100%"], "keep_ratio": False}},
+        ],
+        "bindings": [{"binding_name": "#hud_title_text_string"},
+                     {"binding_type": "view", "source_property_name": f"(#hud_title_text_string = '{code}')", "target_property_name": "#visible"}],
+    }
+
+
+HUD["root_panel"]["modifications"][0]["value"] += [{"filmcam_vf43_normal@hud.filmcam_vf43_normal": {}}, {"filmcam_vf43_nv@hud.filmcam_vf43_nv": {}}, {"filmcam_vf43_ir@hud.filmcam_vf43_ir": {}}]
+HUD["filmcam_vf43_normal"] = vf43("normal", "§f§c§4")
+HUD["filmcam_vf43_nv"] = vf43("nv", "§f§c§5")
+HUD["filmcam_vf43_ir"] = vf43("ir", "§f§c§6")
+_codes = ["§f§c§1", "§f§c§2", "§f§c§3", "§f§c§4", "§f§c§5", "§f§c§6"]
+HUD["title_background"] = {"bindings": [{"binding_name": "#hud_title_text_string"},
+    {"binding_type": "view", "source_property_name": "(not (" + " or ".join(f"(#hud_title_text_string = '{c}')" for c in _codes) + "))",
+     "target_property_name": "#visible"}]}
 HUD["root_panel"]["modifications"][0]["value"] += [{"filmcam_photo_q@hud.filmcam_photo_q": {}}, {"filmcam_photo_h@hud.filmcam_photo_h": {}}]
 HUD["filmcam_photo_q"] = photo_panel("§p§q", 0.25)
 HUD["filmcam_photo_h"] = photo_panel("§p§h", 0.5)
 
+def pic_label(cond, scale):
+    return {"type": "label", "text": "#form_text", "font_scale_factor": scale, "shadow": False, "size": ["100%", "default"],
+            "offset": [2, 2], "color": [1, 1, 1],
+            "bindings": [{"binding_name": "#form_text"}, {"binding_name": "#title_text"},
+                         {"binding_type": "view", "source_property_name": cond, "target_property_name": "#visible"}]}
+
+
+C1 = "(('%.6s' * #title_text) = '§f§c§p')"
+C2 = "((('%.4s' * #title_text) = '§f§c') and not (('%.6s' * #title_text) = '§f§c§p'))"
+C3 = "(('%.6s' * #form_text) = '§f§c§p')"
+SERVER_FORM2 = {
+    "namespace": "server_form",
+    "long_form_scrolling_content": {"modifications": [{"array_name": "controls", "operation": "insert_front",
+        "value": [{"filmcam_pic1@server_form.filmcam_pic1": {}}, {"filmcam_pic2@server_form.filmcam_pic2": {}}, {"filmcam_pic3@server_form.filmcam_pic3": {}}]}]},
+    "filmcam_pic1": pic_label(C1, 0.24),
+    "filmcam_pic2": pic_label(C2, 0.18),
+    "filmcam_pic3": pic_label(C3, 0.30),
+    "main_label": {"bindings": [{"binding_name": "#form_text"}, {"binding_name": "#title_text"},
+        {"binding_type": "view", "source_property_name": f"(not ({C1} or {C2} or {C3}))", "target_property_name": "#visible"}]},
+}
 SERVER_FORM = {
     "namespace": "server_form",
     "long_form_scrolling_content": {"modifications": [{"array_name": "controls", "operation": "insert_front",
@@ -251,11 +333,17 @@ def main():
     sheet_pairs_v2(64, 20, 40).png(OUT / "font" / "glyph_E7.png")    # 1024 sheet, square pixels 20x20, 2 per glyph
     sheet_quads(64, 20).png(OUT / "font" / "glyph_E8.png")           # 1024 sheet, 2x2 pixels, 4 greys
     sheet_single(palette256()).png(OUT / "font" / "glyph_E9.png")    # 1 pixel per glyph, 256 colours, 10x10
+    sheet_f5(palette256()).png(OUT / "font" / "glyph_F5.png")          # fine tier (spec §9): ink 9x10
+    sheet_f6().png(OUT / "font" / "glyph_F6.png")                      # simple tier: two 4x5 pixels per glyph
+    (HERE / ".build" / "pal16spec.json").write_text(json.dumps(PAL16_SPEC))
+    for key, tint in (("normal", None), ("nv", (40, 255, 90, 50)), ("ir", (10, 20, 110, 110))):
+        window(tint).png(OUT / f"textures/ui/filmcam/win_{key}.png")
+    mask = Img(4, 4); mask.rect(0, 0, 4, 4, (0, 0, 0, 217)); mask.png(OUT / "textures/ui/filmcam/mask.png")
     (HERE / ".build" / "palette256.json").write_text(json.dumps(palette256()))
     bg = Img(4, 4)
     bg.rect(0, 0, 4, 4, (12, 12, 14, 235))
     bg.png(OUT / "textures/ui/filmcam/photo_bg.png")
-    (OUT / "ui" / "server_form.json").write_text(json.dumps(SERVER_FORM, indent=2, ensure_ascii=False))
+    (OUT / "ui" / "server_form.json").write_text(json.dumps(SERVER_FORM2, indent=2, ensure_ascii=False))
     viewfinder(None).png(OUT / "textures/ui/filmcam/vf_normal.png")
     viewfinder((40, 255, 90, 60)).png(OUT / "textures/ui/filmcam/vf_nv.png")
     viewfinder((10, 20, 90, 120)).png(OUT / "textures/ui/filmcam/vf_ir.png")

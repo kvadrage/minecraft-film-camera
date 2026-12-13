@@ -12,7 +12,9 @@ const PALETTE16 = [
     [40, 90, 220], [40, 80, 30], [110, 170, 70], [110, 75, 45], [200, 170, 110], [200, 50, 40],
     [230, 140, 40], [240, 220, 60], [240, 160, 170], [130, 60, 170],
 ];
-const CODES = { normal: "§f§c§1", nv: "§f§c§2", ir: "§f§c§3" };
+const CODES = { normal: "§f§c§1", nv: "§f§c§2", ir: "§f§c§3", w43: "§f§c§4", w43nv: "§f§c§5", w43ir: "§f§c§6" };
+const PAL16S = [[16, 16, 18], [64, 64, 68], [128, 128, 128], [192, 192, 192], [245, 245, 245], [34, 80, 30], [80, 150, 50], [150, 210, 90], [30, 50, 150], [120, 170, 250], [110, 75, 45], [215, 195, 140], [120, 50, 160], [190, 40, 40], [230, 130, 40], [240, 220, 60]];
+const near16s = (c) => { let bi = 0, bd = Infinity; PAL16S.forEach((p, i) => { const d = (p[0] - c[0]) ** 2 * 0.3 + (p[1] - c[1]) ** 2 * 0.59 + (p[2] - c[2]) ** 2 * 0.11; if (d < bd) { bd = d; bi = i; } }); return bi; };
 const ch = (cp) => String.fromCharCode(cp);
 let heatJob;
 let lastPhoto;
@@ -118,7 +120,7 @@ const OPS = {
             return "off";
         }
         p.onScreenDisplay.setTitle(CODES[mode], { fadeInDuration: 0, stayDuration: 20 * 60 * 30, fadeOutDuration: 0 });
-        if (mode === "nv" || mode === "ir") p.addEffect("night_vision", 20 * 60 * 30, { amplifier: 0, showParticles: false });
+        if (/nv|ir/.test(mode)) p.addEffect("night_vision", 20 * 60 * 30, { amplifier: 0, showParticles: false });
         else p.removeEffect("night_vision");
         if (o.hud !== false) p.onScreenDisplay.hideAllExcept([HudElement.TouchControls]);
         if (o.lock !== false) p.inputPermissions.setPermissionCategory(InputPermissionCategory.Movement, false);
@@ -214,7 +216,8 @@ const OPS = {
     wall(o) {
         const p = P(), w = o.w ?? 48, h = o.h ?? 27;
         const px = shoot(p, w, h, o.fov ?? 70, o.max ?? 64, true);
-        const rows = []; for (let j = 0; j < h; j++) { let s = ""; for (let i = 0; i < w; i++) s += ch(0xe900 + px[j * w + i]); rows.push(s); }
+        const base = o.f5 ? 0xf500 : 0xe900;
+        const rows = []; for (let j = 0; j < h; j++) { let s = ""; for (let i = 0; i < w; i++) s += ch(base + px[j * w + i]); rows.push(s); }
         const eye = p.getHeadLocation(), dir = p.getViewDirection(), rot = p.getRotation(), d = o.d ?? 5;
         const loc = { x: eye.x + dir.x * d, y: eye.y + (o.dy ?? 0), z: eye.z + dir.z * d };
         const t = new TextPrimitive(loc, rows.join("\n"));
@@ -235,6 +238,44 @@ const OPS = {
         return "added";
     },
     wallclear() { world.primitiveShapesManager.removeAll(); return "cleared"; },
+    /** R2: wool pillars at radius r around the player at horizontal angles (deg, right = +), plus vertical markers ahead. */
+    calib(o) {
+        const p = P(), d = p.dimension, base = p.location, yaw0 = (p.getRotation().y * Math.PI) / 180, r = o.r ?? 24;
+        const angles = o.angles ?? [0, 10, 20, 30, 35, 40, 45, 50, 55, 60, 65];
+        const cols = ["white", "red", "orange", "yellow", "lime", "green", "cyan", "light_blue", "blue", "purple", "magenta", "pink", "black"];
+        const fwd = (a) => ({ x: -Math.sin(yaw0 + a), z: Math.cos(yaw0 + a) });
+        angles.forEach((deg, i) => {
+            for (const side of deg === 0 ? [1] : [1, -1]) {
+                const a = (-side * deg * Math.PI) / 180, f = fwd(a); // right of the view = negative yaw offset in Bedrock
+                for (let y = 0; y < 3; y++) d.setBlockType({ x: Math.floor(base.x + f.x * r), y: Math.floor(base.y) + y, z: Math.floor(base.z + f.z * r) }, `minecraft:${cols[i % cols.length]}_wool`);
+            }
+        });
+        // vertical markers on the centre line: elevation angles 20/30/35/40 deg
+        [20, 30, 35, 40].forEach((e, i) => { const f = fwd(0), h = Math.round(Math.tan((e * Math.PI) / 180) * r); d.setBlockType({ x: Math.floor(base.x + f.x * r), y: Math.floor(base.y + 1.62) + h, z: Math.floor(base.z + f.z * r) }, `minecraft:${["red", "lime", "blue", "black"][i]}_concrete`); });
+        return { r, angles };
+    },
+    /** R3: 80x60 capture shown as fine (F5, scaled label; title or body marker) or simple (F6, 36x27 box filter). */
+    view(o) {
+        const p = P(), W = 80, H = 60;
+        const t0 = Date.now();
+        const px = shoot(p, W, H, o.fov ?? 70, o.max ?? 64, true);
+        const ms = Date.now() - t0;
+        if (o.tier === "simple") {
+            const w = 36, h = 27, cols = [];
+            for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+                let r = 0, g = 0, b = 0, n = 0;
+                for (let y = Math.floor(j * H / h); y < Math.floor((j + 1) * H / h); y++) for (let x = Math.floor(i * W / w); x < Math.floor((i + 1) * W / w); x++) { const c = PAL256[px[y * W + x]]; r += c[0]; g += c[1]; b += c[2]; n++; }
+                cols.push(near16s([r / n, g / n, b / n]));
+            }
+            const rows = []; for (let j = 0; j < h; j += 2) { let s = ""; for (let i = 0; i < w; i++) s += ch(0xf600 + cols[j * w + i] * 16 + (j + 1 < h ? cols[(j + 1) * w + i] : 0)); rows.push(s); }
+            show(p, "Simple 36x27", rows.join("\n") + "\n ");
+            return { ms, tier: "simple" };
+        }
+        const rows = []; for (let j = 0; j < H; j++) { let s = ""; for (let i = 0; i < W; i++) s += ch(0xf500 + px[j * W + i]); rows.push(s); }
+        const body = (o.bodyMarker ? "§f§c§p" : "") + rows.join("\n");
+        show(p, (o.titleMarker === false ? "" : "§f§c§p") + "Fine 80x60", body);
+        return { ms, tier: "fine", chars: body.length };
+    },
     text() { show(P(), "Text test", ["plain line one", "plain line two §r", "glyph line " + ch(0xe205).repeat(3)].join("\n")); return "shown"; },
     reshow(o) { if (!lastPhoto) return "no photo"; show(P(), `Photo ${o.enc}`, encode(lastPhoto.px, lastPhoto.w, lastPhoto.h, o.enc).join("\n")); return "shown"; },
     build() {
