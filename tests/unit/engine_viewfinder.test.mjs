@@ -257,6 +257,32 @@ test("raise: the write-ahead marker first, locks, HUD (never TouchControls), fir
     }
 });
 
+test("the first-raise chat line follows the input: a controller is told Sneak + Use, a keyboard Shift + right click, touch Sneak + Aim / Shoot — once per player", () => {
+    for (const [mode, key, args] of [
+        ["Gamepad", "filmcam.vf.hint.first_controller", [SNEAK_KEY]],
+        ["MotionController", "filmcam.vf.hint.first_controller", [SNEAK_KEY]],
+        ["KeyboardAndMouse", "filmcam.vf.hint.first_keyboard", []],
+        ["Touch", "filmcam.msg.hint.first", [SNEAK_KEY]],
+        [undefined, "filmcam.msg.hint.first", [SNEAK_KEY]],
+    ]) {
+        const { p, c, vf, rec } = setup();
+        try {
+            if (mode) c.mode.set("p1", mode);
+            else c.mode.set("p1", undefined);
+            vf.raise(p, {});
+            assert.deepEqual(c.chats.map((x) => x.key), [key], String(mode));
+            assert.deepEqual(c.chats[0].args.map((a) => a.translate), args, `${mode}: the vanilla Sneak word where the line names it`);
+            assert.equal(c.prefs.get("p1.seen"), true);
+            vf.release(p);
+            advance(c, 12);
+            vf.raise(p, {});
+            assert.equal(c.chats.length, 1, `${mode}: once per player`);
+        } finally {
+            rec.restore();
+        }
+    }
+});
+
 test("raise refusals: moving, in the air, water, riding, a foreign lock (each with random.click 0.6); a Spectator gets nothing; the camera gone from the hand: nothing", () => {
     const cases = [
         ["still", (p, c) => { for (let i = 0; i < 5; i++) { p.location = { ...p.location, x: p.location.x + 0.1 }; advance(c, 2); } }],

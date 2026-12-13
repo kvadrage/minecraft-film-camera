@@ -9,7 +9,7 @@
 //    reducer's raise: the write-ahead marker FIRST (core/marker.js), the camera id (first raise), locks, clearVelocity,
 //    HUD hide (never TouchControls), first person, FOV of the zoom, the overlay title code, night vision (nv_policy),
 //    thermal on, sounds, the control hint (then the status line: one actionbar line at a time), the first-raise chat
-//    line. Refusals: one actionbar line with random.click 0.6 (a Spectator gets nothing).
+//    line (by the input mode). Refusals: one actionbar line with random.click 0.6 (a Spectator gets nothing).
 //  * while raised (ctx.every 1): the joystick through ctx.input.movement (core/inputmap.js edges → zoom / mode), the
 //    riding check every tick, the held-camera check every 5 ticks, the drift check every tick (a dimension change
 //    first: its own exit, no 'you moved'), the NV reading every tick in a night mode
@@ -227,6 +227,17 @@ export function createViewfinder(ctx, platform) {
         if (m === "Gamepad" || m === "MotionController") return tr("filmcam.msg.hint.controller", tr(SNEAK_KEY));
         return tr("filmcam.msg.hint.touch", tr(JUMP_KEY));
     }
+    /**
+     * The first-raise chat line for the player's input, picked like hintFor: the camera menu is Sneak + Use on a
+     * controller, Shift + right click on a keyboard, Sneak + Aim / Shoot on touch (a controller has no Aim / Shoot).
+     * @param {any} p @returns {{ key: string, args: any[] }}
+     */
+    function firstHintFor(p) {
+        const m = ctx.input.mode(p);
+        if (m === "Gamepad" || m === "MotionController") return { key: "filmcam.vf.hint.first_controller", args: [tr(SNEAK_KEY)] };
+        if (m === "KeyboardAndMouse") return { key: "filmcam.vf.hint.first_keyboard", args: [] };
+        return { key: "filmcam.msg.hint.first", args: [tr(SNEAK_KEY)] };
+    }
     /** A Film Roll anywhere in the inventory (the first shot loads it; spec §6). @param {any} p */
     function hasRoll(p) {
         try {
@@ -306,10 +317,12 @@ export function createViewfinder(ctx, platform) {
             }
             case "status": renderStatus(p, s, e.hint === true); break;
             case "message": ctx.msg(p, e.key); break;
-            case "firstHint":
-                ctx.chat(p, "filmcam.msg.hint.first", [tr(SNEAK_KEY)]);
+            case "firstHint": {
+                const h = firstHintFor(p);
+                ctx.chat(p, h.key, h.args);
                 ctx.prefs.set(p, "seen", true);
                 break;
+            }
             case "shutter":
                 ENGINE.capture.shutter(p, { tick: ctx.now(), mode: e.mode, zoom: e.zoom, vfov: zoomFov(e.zoom), tele: false });
                 break;

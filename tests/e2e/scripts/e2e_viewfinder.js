@@ -147,7 +147,8 @@ test("viewfinder: raise — a real press right after selecting the camera raises
         check("a Film Roll in the inventory (it loads at the first shot): 'Plain view ∙ 1× ∙ Film: ready'", ready.length > 0 && hasKey(ready.at(-1).value, "filmcam.mode.plain"),
             captured(tRoll, sim.name, "actionbar").map((c) => c.value));
         sim.getComponent("minecraft:inventory").container.setItem(rollSlot, undefined);
-        if (chatOk) check("the first raise ever: one chat line with the camera menu and the handbook", chatWith(c0, sim.name, "filmcam.msg.hint.first").length === 1, chats.slice(c0).map((c) => c.message));
+        if (chatOk) check("the first raise ever: one chat line with the camera menu and the handbook, for the keyboard (Shift + right click: the input a simulated player reads)",
+            chatWith(c0, sim.name, "filmcam.vf.hint.first_keyboard").length === 1 && chatWith(c0, sim.name, "filmcam.msg.hint.first").length === 0, chats.slice(c0).map((c) => c.message));
         else info("chat capture", "not provable on this server: the first-raise line is unit-tested only");
         const cam = handCam(sim);
         check("a fresh camera got its 8-character id at the first raise (the session's camId)", /^[0-9a-z]{8}$/.test(cam?.id ?? "") && cam.id === vfOf(sim)?.camId, cam);
