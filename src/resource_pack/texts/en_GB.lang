@@ -30,9 +30,9 @@ filmcam.tier.text=Text
 ## Viewfinder: status and control hints (actionbar)
 filmcam.msg.vf.status=%s ∙ %s ∙ Film: %s/%s
 filmcam.msg.vf.status_nofilm=%s ∙ %s ∙ No film
-filmcam.msg.hint.touch=Aim / Shoot: picture ∙ Joystick: zoom, mode ∙ %s: lower
-filmcam.msg.hint.keyboard=Right click: picture ∙ W/S: zoom ∙ A/D: mode ∙ Shift: lower
-filmcam.msg.hint.controller=Use: picture ∙ Left stick: zoom, mode ∙ %s: lower
+filmcam.msg.hint.touch=Joystick: zoom, mode ∙ %s: lower
+filmcam.msg.hint.keyboard=W/S: zoom ∙ A/D: mode ∙ Shift: lower
+filmcam.msg.hint.controller=Left stick: zoom, mode ∙ %s: lower
 filmcam.msg.hint.first=Camera menu: %s + Aim / Shoot ∙ the Camera Handbook explains the rest
 filmcam.msg.refuse.still=Stand still to aim
 filmcam.msg.refuse.air=Land first
@@ -73,13 +73,13 @@ filmcam.msg.eject.no=Cancel
 filmcam.msg.eject.yes=Eject
 ## Hints when a Film Camera item is selected (%s = the item's name)
 filmcam.msg.item.camera=%s: look through the viewfinder
-filmcam.msg.item.exposed=%s: negatives ∙ develop at a Darkroom Table
-filmcam.msg.item.snapshot=%s: the picture ∙ hang it in a Photo Frame
+filmcam.msg.item.exposed=%s: negatives ∙ to a Darkroom Table
+filmcam.msg.item.snapshot=%s: look ∙ hang it in a Photo Frame
 filmcam.msg.item.handbook=%s: how the camera works
 ## Item frames (vanilla) and Photo Frames («Рамка» is the vanilla Item Frame: ours is always «Фоторамка»)
 filmcam.msg.vframe.snapshot=Hang it in a Photo Frame to see the picture
-filmcam.msg.vframe.refused=Item frames don't take exposed film or a camera with frames
-filmcam.msg.store.refused=This can't hold exposed film or a camera with frames: keep them in a chest
+filmcam.msg.vframe.refused=Item frames don't take film with frames
+filmcam.msg.store.refused=Film with frames can't go here: use a chest
 filmcam.msg.frame.empty=This frame is empty
 filmcam.msg.frame.hold=Hold a Snapshot to hang it here
 filmcam.msg.frame.view_only=You can only look here
@@ -398,3 +398,5 @@ filmcam.dark.bw_costs=In Black & White: %s
 filmcam.guide.snap.store_refused=Decorated pots, shelves, armour stands and allays don't take them either
 filmcam.cmd.inspect.offline=%s (offline)
 filmcam.settings.capture_load_hint=Light: photos take longer, the game stays smoother
+## A-viewfinder polish
+filmcam.vf.menu_ready=Film: ready ∙ %s

@@ -31,9 +31,9 @@ filmcam.tier.text=Текст
 ## Viewfinder: status and control hints (actionbar)
 filmcam.msg.vf.status=%s ∙ %s ∙ Плёнка: %s/%s
 filmcam.msg.vf.status_nofilm=%s ∙ %s ∙ Без плёнки
-filmcam.msg.hint.touch=Навести / Снять: снимок ∙ Джойстик: зум, режим ∙ %s: опустить
-filmcam.msg.hint.keyboard=ПКМ: снимок ∙ W/S: зум ∙ A/D: режим ∙ Shift: опустить
-filmcam.msg.hint.controller=Использовать: снимок ∙ Левый стик: зум, режим ∙ %s: опустить
+filmcam.msg.hint.touch=Джойстик: зум, режим ∙ %s: опустить
+filmcam.msg.hint.keyboard=W/S: зум ∙ A/D: режим ∙ Shift: опустить
+filmcam.msg.hint.controller=Левый стик: зум, режим ∙ %s: опустить
 filmcam.msg.hint.first=Меню камеры: %s + «Навести / Снять» ∙ остальное — в Справочнике фотографа
 filmcam.msg.refuse.still=Остановитесь, чтобы навести
 filmcam.msg.refuse.air=Сначала приземлитесь
@@ -74,13 +74,13 @@ filmcam.msg.eject.no=Отмена
 filmcam.msg.eject.yes=Вынуть
 ## Hints when a Film Camera item is selected (%s = the item's name)
 filmcam.msg.item.camera=%s: смотреть в видоискатель
-filmcam.msg.item.exposed=%s: негативы ∙ проявка на проявочном столе
-filmcam.msg.item.snapshot=%s: снимок ∙ его можно повесить в фоторамку
+filmcam.msg.item.exposed=%s: негативы ∙ на проявочный стол
+filmcam.msg.item.snapshot=%s: посмотреть ∙ можно повесить в фоторамку
 filmcam.msg.item.handbook=%s: как работает фотоаппарат
 ## Item frames (vanilla) and Photo Frames («Рамка» is the vanilla Item Frame: ours is always «Фоторамка»)
-filmcam.msg.vframe.snapshot=Повесьте снимок в фоторамку, чтобы видеть картинку
-filmcam.msg.vframe.refused=Отснятую плёнку и фотоаппарат с кадрами в рамку не вставить
-filmcam.msg.store.refused=Сюда нельзя положить отснятую плёнку и фотоаппарат с кадрами: храните их в сундуке
+filmcam.msg.vframe.snapshot=Повесьте его в фоторамку, чтобы видеть картинку
+filmcam.msg.vframe.refused=Плёнку с кадрами в рамку не вставить
+filmcam.msg.store.refused=Плёнку с кадрами сюда нельзя: храните в сундуке
 filmcam.msg.frame.empty=Фоторамка пуста
 filmcam.msg.frame.hold=Возьмите снимок, чтобы повесить его сюда
 filmcam.msg.frame.view_only=Здесь можно только смотреть
@@ -399,3 +399,5 @@ filmcam.dark.bw_costs=В Ч/Б: %s
 filmcam.guide.snap.store_refused=Украшенные горшки, полки, стойки для доспехов и спешики их тоже не берут
 filmcam.cmd.inspect.offline=%s (не в игре)
 filmcam.settings.capture_load_hint=Лёгкая: снимки дольше, игра плавнее
+## A-viewfinder polish
+filmcam.vf.menu_ready=Плёнка: готова ∙ %s

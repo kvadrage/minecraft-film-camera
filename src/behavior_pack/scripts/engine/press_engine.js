@@ -21,11 +21,12 @@
 // ITEM_HINT_TICKS per player (after.playerHotbarSelectedSlotChange), as a SOFT actionbar message: the viewfinder's
 // status line (a raise right after the selection) or a job's progress line replaces it at once. The hint waits
 // ITEM_HINT_DELAY_TICKS after the slot change (the retail walk: the vanilla item-name popup sits at the same height
-// for ~2 s and the two overlapped) and is shown only if that last selection's kind is still in the main hand, the
-// camera is not raised, the item was not used meanwhile (that press had its own feedback — a refusal, a form — which
-// the hint would cut short) and no other message holds the actionbar (a job's commit or the darkroom's 'wait' that
-// came meanwhile: a newer message replaces a held one at once, core/actionbar.js — an earlier selection hint is no
-// such message); a newer slot change replaces a waiting hint; a hint not shown uses no rate limit.
+// and the two overlapped; the re-walk: at 40 ticks the hint still overlapped the popup's fade, gone from ~2.8 s) and
+// is shown only if that last selection's kind is still in the main hand, the camera is not raised, the item was not
+// used meanwhile (that press had its own feedback — a refusal, a form — which the hint would cut short) and no other
+// message holds the actionbar (a job's commit or the darkroom's 'wait' that came meanwhile: a newer message replaces a
+// held one at once, core/actionbar.js — an earlier selection hint is no such message); a newer slot change replaces a
+// waiting hint; a hint not shown uses no rate limit.
 
 import { route, itemKind, newPress, ourBlockAction, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT, HINT_STORE_REFUSED } from "../core/press.js";
 import { isRaised, sneakLowerTick } from "../core/viewfinder.js";
@@ -54,8 +55,11 @@ export const ROUTES = Object.freeze(/** @type {Readonly<Record<Action, readonly 
 }));
 /** A selection hint per item kind at most this often (spec §3: once per 60 s). */
 export const ITEM_HINT_TICKS = 1200;
-/** The selection hint comes this long after the slot change: the vanilla item-name popup shows for ~2 s at the same height. */
-export const ITEM_HINT_DELAY_TICKS = 40;
+/**
+ * The selection hint comes this long after the slot change: the vanilla item-name popup sits at the same height and is
+ * gone from ~2.8 s (the re-walk 2026-12-13: at 40 ticks the hint overlapped its fade for ~0.5–0.8 s).
+ */
+export const ITEM_HINT_DELAY_TICKS = 60;
 /** The selection hints' lang keys: filmcam.msg.item.<kind> (spec §13). */
 const ITEM_HINT_KEY = "filmcam.msg.item.";
 /** Sounds of the router's hints (spec §13: vframe.refused random.click 0.6; vframe.snapshot none). */
