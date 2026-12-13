@@ -235,11 +235,15 @@ raised the actionbar shows ONE line (the control hint for 200 ticks after a rais
 status; "Film: ready" when no film is loaded and a Film Roll is in the inventory); the first-raise chat line names the
 menu keys of the player's input; core/actionbar.js has endAlert (a held alert such as 'Camera busy' ends early when a
 press passes, so its 'Click!' shows at once); 'Click!' holds ~20 ticks, then 'Exposing… N%'; background deliveries
-(rewinds, the handbook) count a cursor item as taking a slot; selection hints come 40 ticks after a slot change and
-only if nothing else holds the actionbar; hit points come from the ray's entry into the hit cell (F49), never from
+(rewinds, the handbook) count a cursor item as taking a slot; selection hints come 60 ticks after a slot change (the
+vanilla item-name popup fades by ~2.8 s) and only if nothing else holds the actionbar; hit points come from the ray's entry into the hit cell (F49), never from
 faceLocation; the darkroom offers [Develop in Full color] / [Develop in Black & White] with their costs when As shot
 is unaffordable; snapshot and Photo Frame viewers are titled "Snapshot" (or the name tag); viewer buttons play the
-page-turn sound; allays are hidden stores too.
+page-turn sound; allays are hidden stores too. Polish (2026-12-13): every actionbar line ≤ 48 characters in RU and EN
+(the iPad's 4:3 width; tests/unit/actionbar_width.mjs measures the control hints and the router's hints), the camera
+menu says "Film: ready" like the status line, the darkroom's process line counts frames as "Name — frames: N" and
+leaves out As shot's costs when a fallback is offered, durations show whole seconds below a minute, the handbook gives
+the per-photographer room for rolls (FILM_SHARE_MAX: 8 rolls).
 Patterns that worked (§4): logic in pure modules
 with no Minecraft imports + unit tests; before-events and command callbacks are read-only → writes, `form.show`,
 `addItem` via `system.run`; markers + safety nets for engine-driven actions (test each path separately); spread

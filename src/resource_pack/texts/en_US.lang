@@ -56,8 +56,8 @@ filmcam.msg.shot.lost_film=The frame was lost: the film was changed
 filmcam.msg.film.finished=Film finished: develop it at a Darkroom Table
 filmcam.msg.film.make_room=Film finished: make room for the Exposed Film
 filmcam.msg.inv.full=Make room in your inventory
-filmcam.msg.store.full=The world's film store is full: develop some film first
-filmcam.msg.store.share=You have too much undeveloped film: develop some first
+filmcam.msg.store.full=The film store is full: develop some film
+filmcam.msg.store.share=Too much undeveloped film: develop some first
 filmcam.msg.store.op_hint=The film store is full: /filmcam:status shows it, /filmcam:prune frees old unseen film
 ## Camera menu and eject
 filmcam.msg.menu.title=Film Camera
@@ -310,7 +310,7 @@ filmcam.dark.wait=Developing… wait for the snapshots
 filmcam.vf.hint.sneak_shoots=%s: picture and lower ∙ %s: lower
 ## B-capture (area B: capture and film)
 filmcam.capture.lost=The frame was lost: try again
-filmcam.film.ejected=Film ejected: the Film Roll is back in your inventory
+filmcam.film.ejected=Film ejected: the Film Roll is back
 ## E-book: the Camera Handbook's deliveries, the /filmcam: commands and their status page (area E)
 filmcam.status.raised=Cameras raised: %s
 filmcam.status.raised_by=Raised by: %s
