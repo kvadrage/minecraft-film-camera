@@ -6,7 +6,7 @@ import {
     DEFAULT_TIER, TIERS, RENDER_GAP_TICKS, effectiveTier, nextTier, pictureButton, snapshotCaption, negativeCaption,
     blankCaption, mainPage, detailsPage, pictureText, snapshotKey, negativeKey, createLru, zoomOf, KEYS, shortName, TITLE_NAME_MAX,
 } from "../../src/behavior_pack/scripts/engine/viewer_pages.js";
-import { createViewer, frameHeader, NEG_MIN_ROWS } from "../../src/behavior_pack/scripts/engine/viewer_flow.js";
+import { createViewer, frameHeader, NEG_MIN_ROWS, SOUND_PAGE } from "../../src/behavior_pack/scripts/engine/viewer_flow.js";
 import { createDamageLog } from "../../src/behavior_pack/scripts/engine/darkroom_job.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { memoryKV, loadStore, newRollId, commitStoreFrame, FILM_CAP, deleteFrames, rollInfo, frameKey } from "../../src/behavior_pack/scripts/core/film_store.js";
@@ -50,7 +50,7 @@ function fakeWorld() {
     const t = { now: 1000, ms: 0, msPerCall: 0 };
     const timers = [];
     const sessions = new Map(), prefs = new Map(), players = new Map();
-    const errors = [];
+    const errors = [], sounds = [];
     let settings = Object.freeze({ captionCoords: false, telephoto: true, captureLoad: "normal" });
     const slotOf = (p, i) => {
         if (!Number.isInteger(i) || i < 0 || i >= 36) return undefined;
@@ -81,6 +81,7 @@ function fakeWorld() {
         error: (where, e) => errors.push([where, String(e)]),
         dbg: () => {},
         log: () => {},
+        sound: (p, id, o = {}) => sounds.push({ p: p.id, id, o }),
         store,
         settings: { get: () => settings },
         prefs: { get: (p, n) => prefs.get(`${p.id}|${n}`), set: (p, n, v) => prefs.set(`${p.id}|${n}`, v) },
@@ -101,7 +102,7 @@ function fakeWorld() {
         },
     };
     const w = {
-        ctx, store, t, errors, prefs, players,
+        ctx, store, t, errors, sounds, prefs, players,
         setSettings: (o) => { settings = Object.freeze({ ...settings, ...o }); },
         player(name = "Alex") {
             const p = { id: `id-${name}`, name, inv: Array(36).fill(null), selected: 0, isValid: true };
@@ -331,6 +332,41 @@ test("negatives: Look opens frame 1 in fine — the marker title 'Frame 1/12 ∙
     assert.deepEqual(buttonKeys(ui.shown[4]), [KEYS.back]);
     assert.equal(rollInfo(w.store, roll).hold, p.id, "opening the negatives is a sighting (hold = the viewer)");
     assert.deepEqual(w.errors, []);
+});
+
+test("every viewer button plays the page-turn sound (item.book.page_turn) for the presser only — [Next] [Previous] [Details] [Back] [Picture] [Take the snapshot] [Darkroom Table]; closing plays nothing", async () => {
+    assert.equal(SOUND_PAGE, "item.book.page_turn", "spec §13, the handbook's sound");
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+    const p = w.player(), other = w.player("Blake");
+    giveFilm(w, p, { frames: 3 });
+    ui.answers.push(press(KEYS.next), press(KEYS.prev), press(KEYS.details), press(KEYS.back), press(KEYS.picture));
+    v.openNegatives(p, press0());
+    await w.tick(120);
+    assert.equal(ui.shown.length, 6, "five presses, then the sixth page closed");
+    assert.deepEqual(w.sounds, Array(5).fill({ p: p.id, id: SOUND_PAGE, o: {} }), "one per press, to the presser only; none for the close");
+    assert.ok(!w.sounds.some((x) => x.p === other.id));
+    // a frame's [Take the snapshot]
+    const saved = ENGINE.frames.take;
+    implement("frames", { take: () => true });
+    try {
+        const s = giveSnapshot(w, p, { process: "bw", slot: 5 });
+        const record = { v: 1, id: SNAPSHOT_IDS.bw, snap: JSON.parse(s.snap), pic: s.pic, by: "Blake", byId: "-3" };
+        ui.answers.push(press(KEYS.take));
+        v.openFrame(p, { key: "filmcam:pf|minecraft:overworld|1|2|3", pos: { dim: "minecraft:overworld", x: 1, y: 2, z: 3 }, record, canTake: true });
+        await w.tick(20);
+    } finally {
+        implement("frames", { take: saved });
+    }
+    assert.equal(w.sounds.length, 6, "[Take the snapshot]");
+    assert.ok(w.sounds.every((x) => x.p === p.id && x.id === SOUND_PAGE));
+    // the darkroom's way back (a fresh world: the fixture makes one roll per world)
+    const w2 = fakeWorld(), ui2 = fakeUi(), v2 = createViewer(w2.ctx, ui2);
+    const p2 = w2.player();
+    const { roll } = giveFilm(w2, p2, { frames: 1, slot: 7 });
+    ui2.answers.push(press(KEYS.table));
+    v2.openNegativesOf(p2, { roll, slot: 7, table: () => {} });
+    await w2.tick(30);
+    assert.deepEqual(w2.sounds, [{ p: p2.id, id: SOUND_PAGE, o: {} }], "[Darkroom Table]");
 });
 
 test("negatives: a frame whose record is missing is blank ('Frame 2/12', 'This frame is blank', no Details); the text tier reads the header only (no development)", async () => {

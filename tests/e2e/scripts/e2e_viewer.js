@@ -5,16 +5,20 @@
 // What these prove on BDS with simulated players and the scripted player (fake forms): a real Look (itemUse, and a tap
 // on a block) reaches the viewers through the press router; the fine tier is the default (the marker title with the
 // '§r' reset, the body = exactly the frame's development and nothing else); Next / Previous wrap; Details and Back;
-// blank frames; a frame record that does not decode ('This frame is damaged', cached, logged for the darkroom); the
-// [Picture: …] cycle stored in filmcam:pref.tier; the text tier; snapshots (titled 'Snapshot', or by their anvil name,
-// short) and a damaged one;
-// area D's frame viewer with [Take the snapshot] first; captionCoords; the render cache and its 10-tick gap; the
-// negative's development sliced over ticks with the server kept at speed; Look aimed at grass (cancelled, the
-// viewer), at a whole door (left to vanilla: not cancelled, the door opens) and at our Photo Frame (area D's tap).
+// the page-turn sound of every button; blank frames; a frame record that does not decode ('This frame is damaged',
+// cached, logged for the darkroom); the [Picture: …] cycle stored in filmcam:pref.tier; the text tier; snapshots
+// (titled 'Snapshot', or by their anvil name, short) and a damaged one; area D's frame viewer with [Take the
+// snapshot] first; captionCoords; the render cache and its 10-tick gap; the negative's development sliced over ticks
+// with the server kept at speed; Look aimed at grass (cancelled, the viewer), at a whole door (left to vanilla: not
+// cancelled, the door opens) and at our Photo Frame (area D's tap).
 import { Direction, BlockPermutation, system, world } from "@minecraft/server";
-import { M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, scriptedStart, scriptedEnd, drive, press, hasKey, findKey, spy, forms as recordedForms } from "./e2e_harness.js";
+import {
+    M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, scriptedStart, scriptedEnd, drive, press, hasKey, findKey, spy, forms as recordedForms,
+    captureStart, captureEnd, proveCapture, captured, CAPTURE,
+} from "./e2e_harness.js";
 import { exposedFilm, snapshot } from "./e2e_fixtures.js";
 import { getViewer, damageLog } from "./engine/viewer_engine.js";
+import { SOUND_PAGE } from "./engine/viewer_flow.js";
 import { decodeStoreFrame, decodeSnapshot } from "./core/codec.js";
 import { readFrame, deleteFrames, rollInfo, frameKey } from "./core/film_store.js";
 import { develop } from "./core/develop.js";
@@ -47,12 +51,15 @@ function negativeBody(roll, i) {
     return rec.ok ? fineText(develop(rec.words, rec.header, "negative"), rec.header.w, rec.header.h) : `bad record: ${rec.reason}`;
 }
 
-test("viewer: Look with an exposed film opens its negatives — fine by default (marker + '§r' title, the frame's negative and nothing else), Next / Previous wrap, Details and Back", async () => {
+test("viewer: Look with an exposed film opens its negatives — fine by default (marker + '§r' title, the frame's negative and nothing else), Next / Previous wrap, Details and Back; every button plays the page-turn sound for the presser", async () => {
     const sim = freshSim("fc_neg", Z.x0 + 4, Z.z0 + 4);
     await sleep(10);
     const f = exposedFilm(sim, { frames: 3, slot: 0 });
     scriptedStart();
+    captureStart();
     try {
+        check("the harness observes the sim's sounds", proveCapture(sim), CAPTURE.calls.slice(-3));
+        const s0 = CAPTURE.calls.length;
         const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.next), press(K.prev), press(K.prev), press(K.details), press(K.back)], 60);
         const shown = r.shown.filter((x) => x.player === sim.name);
         check("six pages, every answer used, no form errors", shown.length === 6 && r.left === 0 && r.errors.length === 0, { shown: shown.length, left: r.left, errors: r.errors });
@@ -72,7 +79,11 @@ test("viewer: Look with an exposed film opens its negatives — fine by default 
             hasKey(det.body, "filmcam.mode.thermal") && JSON.stringify(buttonKeys(det)) === JSON.stringify([K.back]) && !isFine(det), det.body);
         check("Back shows the picture again", isFine(shown[5]) && shown[5].body === negativeBody(f.roll, 2));
         check("viewing the negatives is a sighting: the roll's holder is the viewer", rollInfo(M.ctx.store, f.roll)?.hold === sim.id, rollInfo(M.ctx.store, f.roll));
+        const turns = captured(s0, sim.name, "sound").filter((x) => x.value === SOUND_PAGE);
+        check("five buttons pressed ([Next] [Previous] [Previous] [Details] [Back]): five page-turn sounds (item.book.page_turn) for that player, none for the close",
+            turns.length === 5, captured(s0, sim.name, "sound").map((x) => x.value));
     } finally {
+        captureEnd();
         scriptedEnd();
     }
 }, { nocheats: true });
