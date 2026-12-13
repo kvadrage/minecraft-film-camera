@@ -16,7 +16,8 @@
 //                           finds no room, retried every 40 ticks (pendingTick).
 //  * sightings ('last seen', §7): one online player's 36 slots per 40 ticks (round-robin), full scans at spawn, at
 //                           beforeEvents.playerLeave (reads only, the writes deferred) and before a prune; item entities
-//                           near every online player per 200 ticks and around a dead player 1 tick after entityDie;
+//                           near every online player per 200 ticks (each entity read once per sweep, however many
+//                           players stand near it) and around a dead player 1 tick after entityDie;
 //                           the container a player opens. Beyond the 36 slots (F41): the cursor, the player's ender
 //                           chest, and bundles (ItemInventoryComponent) in any of them, on the ground or in an opened
 //                           container. core/film_store.js sightHolder / sightLoose / touchRoll write.
@@ -277,9 +278,11 @@ export function createFilmArea(ctx, env) {
     /**
      * Rolls on item entities near a location (a camera with frames or an exposed film lying on the ground).
      * @param {any} dim @param {any} location @param {number} radius
+     * @param {Set<string>} [seen] entity ids already read in this sweep: skipped, and the ones read here are added (two
+     *   players near each other see the same items: each is read once per sweep, not once per player)
      * @returns {string[]}
      */
-    function looseRollsNear(dim, location, radius) {
+    function looseRollsNear(dim, location, radius, seen) {
         /** @type {string[]} */
         const out = [];
         let ents = [];
@@ -290,6 +293,13 @@ export function createFilmArea(ctx, env) {
         }
         for (const e of ents) {
             try {
+                if (seen) {
+                    const id = e.id;
+                    if (typeof id === "string") {
+                        if (seen.has(id)) continue;
+                        seen.add(id);
+                    }
+                }
                 const item = e.getComponent("minecraft:item");
                 const st = item ? item.itemStack : undefined; // held while a bundle's contents are read
                 stackRolls(st, out);
@@ -635,14 +645,16 @@ export function createFilmArea(ctx, env) {
             const p = ps[rr++];
             if (ctx.valid(p)) sightPlayer(p);
         },
-        /** Periodic (ITEM_SWEEP_TICKS): item entities near every online player. */
+        /** Periodic (ITEM_SWEEP_TICKS): item entities near every online player, each read once per sweep. */
         itemSweepTick() {
             /** @type {Set<string>} */
             const rolls = new Set();
+            /** @type {Set<string>} item entities already read in this sweep */
+            const seen = new Set();
             for (const p of ctx.players()) {
                 try {
                     if (!ctx.valid(p)) continue;
-                    for (const r of looseRollsNear(p.dimension, p.location, ITEM_SWEEP_RADIUS)) rolls.add(r);
+                    for (const r of looseRollsNear(p.dimension, p.location, ITEM_SWEEP_RADIUS, seen)) rolls.add(r);
                 } catch (e) {
                     ctx.error("B item sweep", e);
                 }

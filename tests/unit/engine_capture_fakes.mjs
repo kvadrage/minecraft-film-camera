@@ -141,9 +141,21 @@ export class FakeSlot {
     setItem(s) { this.c.items[this.i] = s; }
 }
 
-/** Item entities for a fake dimension's getEntities({type: "minecraft:item"}). @param {FakeStack} stack @param {{x: number, y: number, z: number}} location */
+let itemEntityIds = 0;
+/**
+ * Item entities for a fake dimension's getEntities({type: "minecraft:item"}). reads: how often its item was read.
+ * @param {FakeStack} stack @param {{x: number, y: number, z: number}} location
+ */
 export function itemEntity(stack, location) {
-    return { typeId: "minecraft:item", location, isValid: true, getComponent: (/** @type {string} */ id) => (id === "minecraft:item" ? { itemStack: stack.clone() } : undefined) };
+    const e = {
+        typeId: "minecraft:item", id: `-${9000 + ++itemEntityIds}`, location, isValid: true, reads: 0,
+        getComponent: (/** @type {string} */ id) => {
+            if (id !== "minecraft:item") return undefined;
+            e.reads++;
+            return { itemStack: stack.clone() };
+        },
+    };
+    return e;
 }
 
 /**

@@ -320,6 +320,37 @@ test("sightings outside inventories: item entities near players (every 200 ticks
     }
 });
 
+test("the item sweep reads each item entity once per sweep (R11): two players near the same items read every item once, not once per player; items only one of them is near are still seen; the next sweep reads them again", () => {
+    const s = setup();
+    try {
+        const q = fakePlayer({ dim: s.dim, id: "-300", name: "Bea" });
+        s.c.players.push(q);
+        for (const r of ["shrd0001", "shrd0002", "near0003"]) storeFrames(s, s.p, r, 1);
+        const mk = (roll) => {
+            const st = new FakeStack(ITEM_EXPOSED);
+            st.dp.set(FILM_DP, serializeFilm({ v: 1, roll, cap: 12, shot: 1, by: "Alex", byId: "-100", t0: 0, t1: 0, fr: [0], m: "p1" }));
+            return st;
+        };
+        const loc = s.p.location;
+        q.location = { x: loc.x + 40, y: loc.y, z: loc.z }; // both within 64 blocks of the shared items
+        const shared = [itemEntity(mk("shrd0001"), { x: loc.x + 20, y: loc.y, z: loc.z }), itemEntity(mk("shrd0002"), { x: loc.x + 21, y: loc.y, z: loc.z })];
+        const dirt = Array.from({ length: 30 }, (_, k) => itemEntity(new FakeStack("minecraft:dirt", 1), { x: loc.x + 15 + k % 10, y: loc.y, z: loc.z + 1 }));
+        const bea = itemEntity(mk("near0003"), { x: q.location.x + 50, y: loc.y, z: loc.z }); // only Bea is near it (90 from Alex)
+        s.dim.items.push(...shared, ...dirt, bea);
+        s.c.tick += 1000;
+        s.film.itemSweepTick();
+        for (const e of [...shared, ...dirt, bea]) assert.equal(e.reads, 1, `${e.id}: read once`);
+        for (const r of ["shrd0001", "shrd0002", "near0003"]) assert.equal(rollInfo(s.store, r).seen, s.c.tick, `${r} seen`);
+        s.c.tick += 200;
+        s.film.itemSweepTick();
+        for (const e of [...shared, ...dirt, bea]) assert.equal(e.reads, 2, `${e.id}: read again by the next sweep`);
+        assert.equal(rollInfo(s.store, "shrd0001").seen, s.c.tick);
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
 test("a leaving player: the inventory is read in the before-event, the store write is deferred (restricted mode)", () => {
     const s = setup();
     try {
