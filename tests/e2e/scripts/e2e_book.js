@@ -631,6 +631,8 @@ test("book: the camera chapter starts with the reader's controls (Gamepad → co
         const zoomLine = bodyLines(ctl.body).find((l) => hasKey(l, "filmcam.guide.act.zoom"));
         check(`the zoom line ${VF_FALLBACKS.menuZoom ? "adds 'or the camera menu'" : "names only the stick"} (the build's menu zoom: ${VF_FALLBACKS.menuZoom})`,
             hasKey(zoomLine, "filmcam.book.ctl.or_menu") === VF_FALLBACKS.menuZoom, zoomLine);
+        const modeLines = r.shown.slice(0, 3).map((f) => bodyLines(f.body).find((l) => hasKey(l, "filmcam.guide.act.mode")));
+        check("the mode line adds 'or the camera menu' on every input kind (the menu's [Mode: …] is in every build)", modeLines.every((l) => hasKey(l, "filmcam.book.ctl.or_menu")), modeLines);
         const end = await drive(async () => { __book.book()?.openChapter(reader, "camera", 2).catch((e) => info("camera page 3", String(e))); }, [close]);
         const menuLines = bodyLines(end.shown[0]?.body);
         check(`the camera's last page lists the camera menu ${VF_FALLBACKS.menuZoom ? "with [Zoom: …] and says the zoom is kept for the next raise" : "without a zoom"}`,

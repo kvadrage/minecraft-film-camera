@@ -84,7 +84,7 @@ export const KEY_ARGS = Object.freeze({
     // the camera's build fallbacks (GuideRules.menuZoom = the R5 menu zoom, GuideRules.sneakShoots = the R1 Sneak shutter)
     "filmcam.book.menu_zoom": 0,        // The camera menu: eject the film, the mode, the zoom, the picture, help
     "filmcam.book.menu_keeps": 0,       // The mode and zoom chosen in the menu are used at the next raise
-    "filmcam.book.ctl.or_menu": 1,      // %s, or the camera menu
+    "filmcam.book.ctl.or_menu": 1,      // %s, or the camera menu   (the mode line always; the zoom line with menuZoom)
     "filmcam.book.ctl.touch.shoot_sneak": 1,      // the Aim / Shoot button raises, %s takes the picture and lowers
     "filmcam.book.ctl.keyboard.shoot_sneak": 0,   // right click; Shift takes the picture and lowers
     "filmcam.book.ctl.controller.shoot_sneak": 1, // Use; %s takes the picture and lowers
@@ -223,8 +223,8 @@ export const ACTION_KEYS = Object.freeze({
  * Sneak button is a toggle a script can't clear (retail walk 2026-12-13), so a Sneak-lower leaves the reader crouched
  * and the next Aim / Shoot opens the camera menu — the in-game touch hint names Jump too. The build's fallbacks change
  * them through GuideRules (engine/book_flow.js fills them from area A's build constants): sneakShoots →
- * SNEAK_SHOOT_CONTROLS (R1), menuZoom → 'or the camera menu' on the zoom line (R5); GuideRules.controls replaces the
- * table outright.
+ * SNEAK_SHOOT_CONTROLS (R1), menuZoom → 'or the camera menu' on the zoom line (R5; the mode line has it in every
+ * build, controlLine); GuideRules.controls replaces the table outright.
  * @type {readonly Control[]}
  */
 export const CONTROLS = Object.freeze(/** @type {Control[]} */ ([
@@ -314,7 +314,8 @@ export const CAMERA_PAGE_ACTIONS = Object.freeze(/** @type {Action[]} */ (["shoo
  *   framesPerPortion / costs / asShot: the darkroom's tables; tiers: the viewer's picture tiers;
  *   controls: a controls table that replaces the built-in ones (default CONTROLS, or SNEAK_SHOOT_CONTROLS);
  *   menuZoom: the camera menu has [Zoom: …] and a raise keeps the zoom stored on the camera (the R5 fallback: area A's
- *   build constant MENU_ZOOM) — the zoom control line adds 'or the camera menu' and the menu line names the zoom;
+ *   build constant MENU_ZOOM) — the zoom control line adds 'or the camera menu' (as the mode line always does: the
+ *   menu's [Mode: …] is in every build) and the menu line names the zoom;
  *   sneakShoots: Sneak takes the picture and lowers, Jump lowers (the R1 fallback: area A's SNEAK_SHOOTS).
  * @typedef {import("./settings.js").Features} Features
  * @typedef {{
@@ -425,8 +426,10 @@ export function controlCell(action, kind, controls = CONTROLS) {
 }
 
 /**
- * 'Lower: Sneak or Jump' — an action with its control for the input kind (undefined for Look, which has no line).
- * With o.menuZoom (the R5 fallback) the zoom line reads 'Zoom in and out: joystick forward / back, or the camera menu'.
+ * 'Lower: Jump or Sneak' — an action with its control for the input kind (undefined for Look, which has no line).
+ * The camera menu has [Mode: …] in every build (spec §3; the next raise uses the camera's stored mode), so the mode line
+ * always reads 'Change the mode: joystick left / right, or the camera menu'; the zoom line does with o.menuZoom (the R5
+ * fallback: [Zoom: …] in the menu, the zoom kept for the next raise): 'Zoom in and out: …, or the camera menu'.
  * @param {Action} action
  * @param {InputKind} kind
  * @param {readonly Control[]} [controls]
@@ -435,7 +438,7 @@ export function controlCell(action, kind, controls = CONTROLS) {
 export function controlLine(action, kind, controls = CONTROLS, o = {}) {
     const label = ACTION_KEYS[action];
     let cell = controlCell(action, kind, controls);
-    if (cell && action === "zoom" && o.menuZoom === true) cell = tr("filmcam.book.ctl.or_menu", cell);
+    if (cell && (action === "mode" || (action === "zoom" && o.menuZoom === true))) cell = tr("filmcam.book.ctl.or_menu", cell);
     return label && cell ? tr(label, cell) : undefined;
 }
 

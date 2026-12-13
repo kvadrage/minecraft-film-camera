@@ -354,8 +354,27 @@ test("R5 fallback (menuZoom, the beta build): the zoom line adds 'or the camera 
     }
     assert.equal(flat(controlLine("zoom", "controller", CONTROLS, { menuZoom: true })),
         "<filmcam.guide.act.zoom|<filmcam.book.ctl.or_menu|<filmcam.guide.ctl.controller.zoom>>>");
-    assert.equal(flat(controlLine("mode", "controller", CONTROLS, { menuZoom: true })), "<filmcam.guide.act.mode|<filmcam.guide.ctl.controller.mode>>", "only the zoom");
+    assert.equal(flat(controlLine("zoom", "controller", CONTROLS, { menuZoom: false })), "<filmcam.guide.act.zoom|<filmcam.guide.ctl.controller.zoom>>", "the zoom only with menuZoom");
     assert.equal(chapterLines("camera", ctx({ rules: { ...RULES, menuZoom: /** @type {any} */ ("yes") } })).at(-1).map(flat)[0], "∙ <filmcam.guide.camera.menu>", "strictly true");
+});
+
+test("the mode line always adds 'or the camera menu' (the menu's [Mode: …] sets the mode the next raise uses, in every build)", () => {
+    for (const fb of FALLBACKS) for (const kind of INPUT_KINDS) {
+        const c = ctx({ kind, rules: { ...RULES, ...fb } });
+        const modeLine = chapterPage("camera", 0, c).lines.map(flat)[3];
+        const cell = flat(controlCell("mode", kind, fb.sneakShoots ? SNEAK_SHOOT_CONTROLS : CONTROLS));
+        assert.equal(modeLine, `∙ <filmcam.guide.act.mode|<filmcam.book.ctl.or_menu|${cell}>>`, `${kind} ${JSON.stringify(fb)}`);
+    }
+    for (const o of [{}, { menuZoom: true }, { menuZoom: false }]) {
+        assert.equal(flat(controlLine("mode", "touch", CONTROLS, o)), "<filmcam.guide.act.mode|<filmcam.book.ctl.or_menu|<filmcam.guide.ctl.touch.mode>>>", JSON.stringify(o));
+    }
+    // the other lines never name the menu: shoot, lower, menu (the menu line is the menu itself)
+    for (const a of /** @type {const} */ (["shoot", "lower", "menu"])) {
+        for (const kind of INPUT_KINDS) assert.ok(!flat(controlLine(a, kind, CONTROLS, { menuZoom: true })).includes("or_menu"), `${a} ${kind}`);
+    }
+    // a custom controls table gets it too
+    const custom = CONTROLS.map((c) => (c.action === "mode" ? { ...c, touch: { key: "filmcam.guide.ctl.touch.zoom" } } : c));
+    assert.equal(flat(controlLine("mode", "touch", custom)), "<filmcam.guide.act.mode|<filmcam.book.ctl.or_menu|<filmcam.guide.ctl.touch.zoom>>>");
 });
 
 test("R1 fallback (sneakShoots): Sneak takes the picture and lowers, Jump lowers — on every input kind", () => {

@@ -186,6 +186,7 @@ test("book: the camera chapter describes the beta's camera menu — [Zoom: …] 
     await book.openChapter(P("r"), "camera", 0);
     const [controls, , last] = ui.shown;
     assert.ok(bodyLines(controls.body).some((l) => hasKey(l, "filmcam.guide.act.zoom") && hasKey(l, "filmcam.book.ctl.or_menu")), "the zoom line names the menu");
+    assert.ok(bodyLines(controls.body).some((l) => hasKey(l, "filmcam.guide.act.mode") && hasKey(l, "filmcam.book.ctl.or_menu")), "the mode line names the menu");
     assert.ok(hasKey(last.body, "filmcam.book.menu_zoom") && hasKey(last.body, "filmcam.book.menu_keeps"), "the menu line names the zoom");
     assert.ok(!hasKey(last.body, "filmcam.guide.camera.menu"), "never the line without the zoom");
     assert.ok(!hasKey(controls.body, "filmcam.book.ctl.touch.shoot_sneak"), "the R1 fallback is off in this build");
