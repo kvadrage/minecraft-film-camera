@@ -260,6 +260,8 @@ test("darkroom: the Black & White shortcut — no dyes or developers but an ink 
         const bwLine = findKey(d1?.body, K.bwCosts);
         check("D1 says what the fallback costs: 'In Black & White: Ink Sac or Black Dye ×1'", !!bwLine && hasKey(bwLine, K.or) && !hasKey(d1?.body, K.colorCosts),
             JSON.stringify(bwLine).slice(0, 300));
+        check("no As shot 'Costs' line next to the fallback (re-walk 2026-12-13): 'Missing' says what As shot lacks", !hasKey(d1?.body, K.costs) && hasKey(d1?.body, K.missing),
+            JSON.stringify(d1?.body).slice(0, 300));
         await jobDone(sim);
         const snaps = snapshotsOf(sim);
         check("three B/W snapshots, the ink sac used, the film gone", snaps.length === 3 && snaps.every((s) => s.typeId === SNAPSHOT_IDS.bw) && !counts(sim)["minecraft:ink_sac"] &&
@@ -286,6 +288,9 @@ test("darkroom: the Full color fallback — a plain / night / thermal film with 
         const d1 = r.shown.filter((x) => x.player === sim.name)[0];
         check("D1: 'Missing: …' (the developers) and the buttons [Develop in Full color] [Develop in Black & White] [Change…] [View negatives]",
             hasKey(d1?.body, K.missing) && JSON.stringify(buttonKeys(d1)) === JSON.stringify([K.color, K.bw, K.change, K.negatives]), buttonKeys(d1));
+        const missing = findKey(d1?.body, K.missing);
+        check("no As shot 'Costs' line next to the fallbacks (re-walk 2026-12-13): 'Missing' names the two developers", !hasKey(d1?.body, K.costs) &&
+            JSON.stringify(missing).includes("NightDeveloper") && JSON.stringify(missing).includes("InfraredDeveloper"), JSON.stringify(missing).slice(0, 300));
         const colorLine = findKey(d1?.body, K.colorCosts), bwLine = findKey(d1?.body, K.bwCosts);
         check("the body names each fallback's costs: 'In Full color: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1' and 'In Black & White: Ink Sac or Black Dye ×1'",
             !!colorLine && hasKey(colorLine, K.or) && !JSON.stringify(colorLine).includes("Developer") && !!bwLine && hasKey(bwLine, K.or),

@@ -5,7 +5,8 @@
 // Page D1 (ActionForm, title Darkroom Table; counts as 'Label: N' or 'Name ×N', §13):
 //   Exposed Film ∙ frames: 9 ∙ Alex
 //   Process: As shot: Full color ×6, Night enhancement ×3      (another choice: 'Process: Black & White ×9')
-//   Costs: Red Dye ×2, Yellow Dye ×2, Blue Dye or Lapis Lazuli ×2   (creative: 'Creative mode: developing is free')
+//   Costs: Red Dye ×2, Yellow Dye ×2, Blue Dye or Lapis Lazuli ×2   (creative: 'Creative mode: developing is free';
+//                                                                    left out when a fallback below is offered)
 //   You have everything. | Missing: Blue Dye or Lapis Lazuli ×1    (alternatives always named)
 //   In Full color: Red Dye ×3, Yellow Dye ×3, Blue Dye or Lapis Lazuli ×3   (only with [Develop in Full color])
 //   In Black & White: Ink Sac or Black Dye ×3                               (only with [Develop in Black & White])
@@ -137,7 +138,9 @@ export function d1Body(page, nameOf) {
     if (page.develop.length) {
         if (page.creative) out.push(tr(KEYS.free));
         else {
-            if (page.needs.length) out.push(tr(KEYS.costs, needList(page.needs, nameOf)));
+            // no As shot costs next to the fallbacks: 'Missing' names what As shot lacks and each fallback's line its
+            // own costs (re-walk 2026-12-13: the Russian page wrapped to ~16 lines and pushed every button off a phone)
+            if (page.needs.length && !page.color && !page.bw) out.push(tr(KEYS.costs, needList(page.needs, nameOf)));
             out.push(page.missing.length ? tr(KEYS.missing, needList(page.missing, nameOf)) : tr(KEYS.ok));
         }
     }

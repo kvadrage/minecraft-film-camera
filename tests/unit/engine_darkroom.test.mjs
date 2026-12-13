@@ -350,7 +350,6 @@ test("D1: dyes but no developers for a plain / night / thermal film → [Develop
     assert.deepEqual(bodyLines(d1Body(page, nameOf)), [
         "Exposed Film ∙ frames: 3 ∙ Alex",
         "Process: As shot: Full color ×1, Night enhancement ×1, Infrared ×1",
-        "Costs: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1, Night Developer ×1, Infrared Developer ×1",
         "Missing: Night Developer ×1, Infrared Developer ×1",
         "In Full color: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1",
         "In Black & White: Ink Sac or Black Dye ×1",
@@ -376,6 +375,39 @@ test("D1: dyes but no developers for a plain / night / thermal film → [Develop
     assert.ok(!p.inv.some((x) => x?.typeId === ITEM_EXPOSED), "the emptied film is gone");
     assert.equal(rollInfo(w.store, roll), undefined);
     assert.deepEqual(w.errors, []);
+});
+
+test("D1 (re-walk 2026-12-13, a Russian phone): with a fallback offered the As shot 'Costs' line is left out — 'Missing' names what As shot lacks, the fallbacks their own costs; without a fallback, or when As shot is affordable, the costs stay", () => {
+    const w = fakeWorld();
+    const p = w.player();
+    giveFilm(w, p, { frames: 3 }); // plain, night and thermal frames, no developers
+    const costsLines = (page) => bodyLines(d1Body(page, nameOf)).filter((l) => l.startsWith("Costs:"));
+    // dyes and an ink sac: both fallbacks
+    p.inv.splice(1, 4, item("minecraft:red_dye", 1), item("minecraft:yellow_dye", 1), item("minecraft:blue_dye", 1), item("minecraft:ink_sac", 1));
+    const both = pageOf(w, p);
+    assert.ok(both.color && both.bw && !both.affordable, "As shot unaffordable, both fallbacks offered");
+    assert.deepEqual(costsLines(both), [], "no As shot costs next to the fallbacks");
+    const lines = bodyLines(d1Body(both, nameOf));
+    assert.ok(lines.includes("Missing: Night Developer ×1, Infrared Developer ×1"), lines.join(" | "));
+    assert.ok(lines.some((l) => l.startsWith("In Full color: ")) && lines.some((l) => l.startsWith("In Black & White: ")), lines.join(" | "));
+    assert.equal(lines.length, 5, "film, process, missing and the two fallbacks");
+    // an ink sac only: the B/W fallback alone — still no As shot costs; 'Missing' lists everything As shot lacks
+    p.inv.splice(1, 4, item("minecraft:ink_sac", 1), null, null, null);
+    const bwOnly = pageOf(w, p);
+    assert.ok(!bwOnly.color && bwOnly.bw, "the B/W fallback alone");
+    assert.deepEqual(costsLines(bwOnly), []);
+    assert.ok(bodyLines(d1Body(bwOnly, nameOf)).includes("Missing: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1, Night Developer ×1, Infrared Developer ×1"));
+    // nothing at all: no fallback, so the costs say what As shot needs
+    p.inv[1] = null;
+    const none = pageOf(w, p);
+    assert.ok(!none.color && !none.bw);
+    assert.deepEqual(costsLines(none), ["Costs: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1, Night Developer ×1, Infrared Developer ×1"]);
+    // everything there: the costs and 'You have everything.'
+    p.inv.splice(1, 5, ...COLOR_SET(), item("filmcam:night_developer"), item("filmcam:ir_developer"));
+    const all = pageOf(w, p);
+    assert.ok(all.affordable && !all.color && !all.bw);
+    assert.equal(costsLines(all).length, 1);
+    assert.ok(bodyLines(d1Body(all, nameOf)).includes("You have everything."));
 });
 
 // ── the develop job and the commit ─────────────────────────────────────────────
