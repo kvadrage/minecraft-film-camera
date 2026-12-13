@@ -381,7 +381,7 @@ test("/filmcam:inspect: a camera's roll (stored, blank, holder), an exposed film
     assert.deepEqual([arg(b, "filmcam.cmd.inspect.roll", 0), arg(b, "filmcam.cmd.inspect.roll", 1)], ["abcd1234", "2"]);
     assert.equal(arg(b, "filmcam.cmd.inspect.blank", 0), "2", "frame index 1 (shown as 2) has no record");
     assert.equal(arg(b, "filmcam.cmd.inspect.seen", 1), "op", "the online holder by name");
-    assert.ok(texts(b).some((t) => t.startsWith("filmcam:cam: ")), "each property with its bytes");
+    assert.ok(texts(b).some((t) => t === "filmcam:cam v1: "), "each property with its schema version and bytes");
     c.slot = slot("filmcam:exposed_film", { "filmcam:film": serializeFilm({ v: 1, roll: "zzzz9999", cap: 12, shot: 4, by: "Ann", byId: "1", t0: 0, t1: 0, fr: [0, 1, 3], m: "p1p1p1p1" }) });
     h.inspect(asPlayer(op));
     await flush();

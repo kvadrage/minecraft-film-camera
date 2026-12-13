@@ -135,14 +135,15 @@ function settingsLine(values, features) {
  * What /filmcam:inspect read from the held item (cmd_run.js reads, this formats).
  * @typedef {{
  *   typeId: string, nameKey?: string, amount: number,
- *   props: { id: string, bytes: number }[],
+ *   props: { id: string, bytes: number, v?: number }[],
  *   kind: "camera" | "exposed" | "snapshot" | "other",
  *   cam?: import("../core/item_data.js").CamData | null,
  *   film?: import("../core/item_data.js").FilmData | null,
  *   snap?: { ok: boolean, p?: string, roll?: string, fr?: number, devBy?: string, day?: number, w?: number, h?: number } | null,
  *   roll?: { roll: string, known: boolean, stored: number, blank: number[], seenAge: number | null, holder: string },
  * } | null} InspectData
- *   null = an empty hand; cam / film / snap null = present but unreadable; roll.holder "" = nobody.
+ *   null = an empty hand; props: every dynamic property with its UTF-8 bytes and its schema version (a JSON "v");
+ *   cam / film / snap null = present but unreadable; roll.holder "" = nobody.
  */
 
 /** Frame indices as people count them (1-based), or "—". @param {number[]} ix */
@@ -158,7 +159,7 @@ export function inspectLines(d) {
     if (!d) return [tr("filmcam.cmd.inspect.none")];
     /** @type {any[]} */
     const out = [tr("filmcam.cmd.inspect.item", d.nameKey ? { translate: d.nameKey } : d.typeId, d.amount > 1 ? `${d.typeId}${NBSP}×${d.amount}` : d.typeId)];
-    for (const p of d.props) out.push(cat(BULLET, `${p.id}: `, bytesRaw(p.bytes)));
+    for (const p of d.props) out.push(cat(BULLET, p.v === undefined ? `${p.id}: ` : `${p.id} v${p.v}: `, bytesRaw(p.bytes)));
     if (!d.props.length && d.kind !== "camera") {
         out.push(tr("filmcam.cmd.inspect.nodata")); // a fresh camera reads as the defaults; anything else has nothing
         return out;

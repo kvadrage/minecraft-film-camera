@@ -3,6 +3,7 @@
 // Extend with the add-on's own checks; the skill's assets/examples/tests/run_bots.mjs is a full V1–V10 run.
 // Bot protocol: bedrock-protocol 3.61.0 knows up to 1.26.60 — BDS 1.26.13.x and 1.26.66.x are verified, 1.26.70.x isn't.
 import { Bot, hook, consoleCmd, serverLog, check, out, setTest, results, sleep, hasKey } from "./lib.mjs";
+import { bookBots } from "./bots_book.mjs"; // area E: every command as a real Member / Operator, the handbook
 
 /** Log a received form in the renderer's format (tests/e2e/render_forms.mjs). */
 function logForm(test, player, f) {
@@ -26,8 +27,8 @@ async function main() {
         let r = await host.cmd("/time set 1000");
         check("cheats are off (control: /time set is disabled)", !r.ok && r.ids.includes("commands.generic.disabled"), r);
         const mine = (guest.commands ?? []).filter((c) => c.name.startsWith("filmcam:"));
-        check("the add-on's commands are sent to clients as operator-only", mine.length > 0 && mine.every((c) => c.permission_level === "gamedirectors"),
-            mine.map((c) => [c.name, c.permission_level]));
+        check("the add-on's commands are sent to clients as operator-only, /filmcam:fix for everyone (spec §11)", mine.length > 0 &&
+            mine.every((c) => c.permission_level === (c.name === "filmcam:fix" ? "any" : "gamedirectors")), mine.map((c) => [c.name, c.permission_level]));
         r = await host.cmd("/filmcam:status", 1500);
         const f = await host.nextForm();
         logForm(T, host.name, f);
@@ -36,6 +37,7 @@ async function main() {
         r = await guest.cmd("/filmcam:status");
         check("the engine refuses a Member's /filmcam:status", !r.ok && r.ids.includes("commands.generic.error.permissions"), r.ids);
         check("…and the Member gets no form", await guest.noForm(), guest.forms.length);
+        await bookBots({ host, guest });
     } catch (e) {
         check("no exception", false, `${e}\n${e?.stack ?? ""}`);
     } finally {

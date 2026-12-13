@@ -191,11 +191,19 @@ export function createCommands(ctx, deps) {
         const slot = ctx.items.mainhand(player);
         const typeId = ctx.items.typeOf(slot);
         if (!slot || !typeId) return null;
-        /** @type {{ id: string, bytes: number }[]} */
+        /** @type {{ id: string, bytes: number, v?: number }[]} */
         const props = [];
         for (const id of read("props", () => slot.getDynamicPropertyIds()) ?? []) {
             const v = ctx.items.readDP(slot, id);
-            props.push({ id, bytes: typeof v === "string" ? utf8Bytes(v) : 8 });
+            /** @type {{ id: string, bytes: number, v?: number }} */
+            const prop = { id, bytes: typeof v === "string" ? utf8Bytes(v) : 8 };
+            if (typeof v === "string" && v.startsWith("{")) {
+                try {
+                    const o = JSON.parse(v);
+                    if (o && typeof o === "object" && Number.isInteger(o.v)) prop.v = o.v; // the schema version
+                } catch { /* not JSON: shown without a version */ }
+            }
+            props.push(prop);
         }
         props.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
         const nameKey = read("item", () => slot.getItem()?.localizationKey);
