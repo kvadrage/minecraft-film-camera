@@ -11,12 +11,12 @@ import {
 import { createActionbar, postMessage, setProgress, setStatus, render, endAlert } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import {
     createFrameEncoder, headerOf, readSnapshot, dimensionAdapter, knownBlockTypes, entitySnap, shotCode, weatherWord,
-    WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H,
+    WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H, CAPTURE_SIZE,
 } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import { createFilmArea } from "../../src/behavior_pack/scripts/engine/film_area.js";
 import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
 import {
-    encodeStoreFrame, decodeStoreFrame, fitHeader, STORE_FRAME_MAX, utf8Bytes,
+    encodeStoreFrame, decodeStoreFrame, fitHeader, STORE_FRAME_MAX, utf8Bytes, FRAME_SIZES,
 } from "../../src/behavior_pack/scripts/core/codec.js";
 import {
     frameKey, rollKey, rollInfo, storedFrames, FILM_STORE_MAX, FILM_SHARE_MAX, ORPHAN_AGE, OP_HINT_TICKS, decodeRollRecord,
@@ -235,6 +235,13 @@ test("the picture: the wool block in the middle, the glass flag through glass, t
     } finally {
         s.restore();
     }
+});
+
+test("the capture size: CAPTURE_SIZE 160×120 (docs/v0.2-PLAN.md) once the codec stores it (area Q's FRAME_SIZES), else the codec's first size — never a frame it can't store", () => {
+    assert.deepEqual({ ...CAPTURE_SIZE }, { w: 160, h: 120 });
+    const known = FRAME_SIZES.some((x) => x.w === 160 && x.h === 120);
+    assert.deepEqual([CAPTURE_W, CAPTURE_H], known ? [160, 120] : [FRAME_SIZES[0].w, FRAME_SIZES[0].h]);
+    assert.equal(CAPTURE_W * 3, CAPTURE_H * 4, "4:3");
 });
 
 test("no Film Roll in the inventory → 'No film: put a Film Roll in your inventory' (random.click), nothing loaded, reserved or queued", () => {

@@ -20,9 +20,17 @@ import { REACH_MAX } from "../core/reach.js";
 import { zoomCode, zoomFov } from "../core/zoom.js";
 import { MODES, ZOOMS } from "../core/item_data.js";
 
-/** The capture size (spec §6: 80×60, 4:3; 96×43 only if R2 shows a horizontal FOV). */
-export const CAPTURE_W = FRAME_SIZES[0].w;
-export const CAPTURE_H = FRAME_SIZES[0].h;
+/**
+ * The capture size, 4:3 (v0.2: docs/v0.2-PLAN.md "Defaults", the owner's resolution question — 80×60 / 120×90 / 160×120
+ * — is pending; one constant to flip). Used once core/codec.js stores that size (FRAME_SIZES; area Q adds 120×90 and
+ * 160×120 with the multi-part store record); a build without it captures the codec's first size (80×60), never a
+ * frame it can't store.
+ */
+export const CAPTURE_SIZE = Object.freeze({ w: 160, h: 120 });
+const SIZES = /** @type {readonly { w: number, h: number }[]} */ (FRAME_SIZES);
+const SIZE = SIZES.find((s) => s.w === CAPTURE_SIZE.w && s.h === CAPTURE_SIZE.h) ?? SIZES[0];
+export const CAPTURE_W = SIZE.w;
+export const CAPTURE_H = SIZE.h;
 /** Entities the capture snapshots: visibleEntities(origin, 96, 64) (spec §6 step 2). */
 export const ENTITY_RADIUS = 96;
 export const ENTITY_MAX = 64;
