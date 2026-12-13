@@ -4,12 +4,15 @@
 Pure Python, standard library only (no numpy, no samples, nothing downloaded). Deterministic: the same seeds give
 byte-identical WAVs. Physical model, per event (mirror slap, curtain stops, mirror return, ratchet clicks):
   * an excitation — a very short noise burst (the metal-on-metal impact) and a smooth half-sine "push" (the body),
-  * a bank of damped two-pole resonators (modal synthesis): metallic modes 1.5–7 kHz with 2–12 ms decay, the
-    mirror box / body 130–1100 Hz with 10–45 ms decay,
-  * the impact click itself (the burst, high-passed), band-passed noise for a curtain's travel ("swish"),
+  * a bank of damped two-pole resonators (modal synthesis): metallic modes 1.5–9.4 kHz with 2–22 ms decay plus a
+    "cloud" of 10 short random modes 1.5–8 kHz (so the ring reads as a mechanical 'shk', not a tuned 'tink'), and the
+    mirror box / body 96–1500 Hz with 5–55 ms decay,
+  * the impact click itself (the burst, high-passed), a rebound, small "chatter" impacts after the big ones,
+    band-passed noise for a curtain's travel ("swish"),
   * a tiny "hand-held near the ear" room (early reflections + a short diffuse tail, mixed low),
-then a 16 kHz low-pass, a 20 Hz DC blocker, raised-cosine fades (start and end samples exactly 0), peak normalisation to -3 dBFS,
-TPDF dither to 16-bit mono 48 kHz.
+then a 16 kHz low-pass, a 20 Hz DC blocker, raised-cosine fades (start and end samples exactly 0), peak normalisation
+(the loudest-peaking take of a sound at -3 dBFS, its other takes matched to the same loudest-10-ms level), TPDF dither,
+16-bit mono 48 kHz.
 
   python3 synth_shutter.py <out_dir> [--takes N]     → <out_dir>/<name>.wav (+ _t2.._tN takes) and metrics.json
 """
@@ -114,9 +117,13 @@ def push(width_ms):
 
 
 # ── one mechanical impact ────────────────────────────────────────────────────────────────────────────────────────────
+CLOUD = (10, 1500.0, 8000.0, 1.5, 6.0, 0.2)  # count, band Hz, t60 range ms, gain: the inharmonic metal "cloud"
+
+
 def strike(rng, *, metal, body, click=0.25, exc_ms=0.12, push_ms=2.0, metal_gain=1.0, body_gain=1.0,
-           bounce=None, tail_ms=60, detune=0.012):
-    """metal/body: [(Hz, t60 ms, gain)]; bounce: (delay ms, relative gain) — the part hits its stop twice."""
+           bounce=None, tail_ms=60, detune=0.012, cloud=CLOUD):
+    """metal/body: [(Hz, t60 ms, gain)]; bounce: (delay ms, relative gain) — the part hits its stop twice; cloud: many
+    short random modes in the metal band, so the ring reads as a mechanical 'shk' rather than a tuned 'tink'."""
     n = n_of(tail_ms)
     out = [0.0] * n
     exc = burst(rng, exc_ms)
@@ -125,6 +132,12 @@ def strike(rng, *, metal, body, click=0.25, exc_ms=0.12, push_ms=2.0, metal_gain
     for f, t60, g in metal:
         f *= 1 + rng.uniform(-detune, detune)
         mix_into(out, resonator(exc, f, t60 * rng.uniform(0.9, 1.1), n), 0, metal_gain * g * rng.choice((-1, 1)))
+    if cloud:
+        k, flo, fhi, tlo, thi, cg = cloud
+        for _ in range(k):
+            f = math.exp(rng.uniform(math.log(flo), math.log(fhi)))
+            mix_into(out, resonator(exc, f, rng.uniform(tlo, thi), n), 0,
+                     metal_gain * cg * rng.uniform(0.4, 1.0) * rng.choice((-1, 1)))
     p = push(push_ms)
     for f, t60, g in body:
         f *= 1 + rng.uniform(-detune, detune)

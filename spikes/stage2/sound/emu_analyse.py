@@ -97,9 +97,28 @@ def main():
         if os.path.exists(p):
             tsr, (tx,) = read_wav(p)
             tmpl[k] = clamp_floor(env_db(tx, tsr)[:WIN_MS])
-    # anchor: the first onset 20 dB over the floor
-    anchor = next(i for i, v in enumerate(eM) if v > floor + 20)
+    # anchor: every onset in the recording (a rise 20 dB over the floor, ≥ 300 ms after the previous one); the offset
+    # that lines up the most onsets with the steps' server timestamps (±80 ms) wins — robust to a missing step (the
+    # negative control, a sound past its range) and to a stray sound
+    onsets, last = [], -10_000
+    for i, v in enumerate(eM):
+        if v > floor + 20 and i - last > 300:
+            onsets.append(i)
+            last = i
+        elif v > floor + 20:
+            last = i
     ms0 = steps[0]["ms"]
+    rel = [st["ms"] - ms0 for st in steps]
+    best = (-1, 0, onsets[0] if onsets else 0)
+    for o in onsets[:12]:
+        for k in range(min(4, len(rel))):  # the onset may belong to step 0..3
+            off = o - rel[k]
+            hits = sum(1 for r in rel if any(abs(off + r - x) <= 80 for x in onsets))
+            err = sum(min(abs(off + r - x) for x in onsets) for r in rel if any(abs(off + r - x) <= 80 for x in onsets))
+            if hits > best[0] or (hits == best[0] and err < best[1]):
+                best = (hits, err, off)
+    anchor = best[2]
+    print(f"alignment: {best[0]}/{len(rel)} steps line up with an onset (offset {anchor} ms, {len(onsets)} onsets)")
     rows = []
     for st in steps:
         pred = anchor + (st["ms"] - ms0)
