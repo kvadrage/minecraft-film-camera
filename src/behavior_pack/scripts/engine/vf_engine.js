@@ -32,7 +32,7 @@
 
 import { ENGINE, implement } from "./registry.js";
 import {
-    CAMERA_ID, CAMERA_DP, step, initialState, isRaised as vfRaised, isNightMode, dueChecks, newCamId, modeStep,
+    CAMERA_ID, CAMERA_DP, step, initialState, isRaised as vfRaised, isNightMode, dueChecks, newCamId, modeStep, sneakLowerTick,
 } from "../core/viewfinder.js";
 import { MARKER_KEY, serializeMarker, restoreIfStale, fixPlan, spawnPasses, SPAWN_PASS_FINAL } from "../core/marker.js";
 import { canRaise, refusalKey, ringsUpdate, ringsDrop, RING_EVERY } from "../core/standing.js";
@@ -214,13 +214,18 @@ export function createViewfinder(ctx, platform) {
     }
 
     // ── the status line ─────────────────────────────────────────────────────────
-    /** The control hint for the player's input (spec §3: actions, not face buttons; vanilla Sneak / Jump words). @param {any} p */
+    /**
+     * The control hint for the player's input (spec §3: actions, not face buttons; vanilla Sneak / Jump words). Touch is
+     * taught Jump to lower: the touch Sneak button is a toggle, so a Sneak-lower leaves the player crouched (retail
+     * walk; Sneak still lowers).
+     * @param {any} p
+     */
     function hintFor(p) {
         if (SNEAK_SHOOTS) return tr("filmcam.vf.hint.sneak_shoots", tr(SNEAK_KEY), tr(JUMP_KEY));
         const m = ctx.input.mode(p);
         if (m === "KeyboardAndMouse") return tr("filmcam.msg.hint.keyboard");
         if (m === "Gamepad" || m === "MotionController") return tr("filmcam.msg.hint.controller", tr(SNEAK_KEY));
-        return tr("filmcam.msg.hint.touch", tr(SNEAK_KEY));
+        return tr("filmcam.msg.hint.touch", tr(JUMP_KEY));
     }
     /** 'Night view ∙ 1.5× ∙ Film: 3/12' (+ the hint line). @param {any} p @param {any} s @param {boolean} withHint */
     function statusContent(p, s, withHint) {
@@ -710,8 +715,17 @@ export function createViewfinder(ctx, platform) {
         });
 
         ctx.on("input.button", (/** @type {any} */ p, /** @type {"sneak" | "jump"} */ button, /** @type {number} */ tick) => {
-            const s = raisedSession(idOf(p) ?? "");
-            if (!s) return;
+            const id = idOf(p) ?? "";
+            const s = raisedSession(id);
+            if (!s) {
+                // lowered: the player's next Sneak press clears the "lowered by Sneak" mark (core/viewfinder.js; the
+                // touch Sneak toggle) — Sneak + Aim opens the camera menu again. Every Jump / Sneak of every player
+                // comes here: no session, or no mark, costs a map lookup.
+                if (button !== "sneak") return;
+                const idle = ctx.sessionOf(id);
+                if (idle && !vfRaised(idle.vf) && sneakLowerTick(idle.vf) !== null) stepVf(p, idle, { type: "button", tick, button });
+                return;
+            }
             if (SNEAK_SHOOTS && button === "sneak") stepVf(p, s, { type: "shutter", tick });
             stepVf(p, s, { type: "button", tick, button, nv: nvReading(p) });
         }, "A");

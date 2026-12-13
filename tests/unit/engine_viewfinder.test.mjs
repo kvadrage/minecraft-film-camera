@@ -3,9 +3,10 @@
 // functions of the other areas are replaced by recorders and restored after each test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createViewfinder, MENU_ZOOM, HINT_TICKS, SNEAK_KEY, __vf } from "../../src/behavior_pack/scripts/engine/vf_engine.js";
+import { createViewfinder, MENU_ZOOM, HINT_TICKS, SNEAK_KEY, JUMP_KEY, __vf } from "../../src/behavior_pack/scripts/engine/vf_engine.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { initialState, isRaised, sneakLowerTick } from "../../src/behavior_pack/scripts/core/viewfinder.js";
+import { route, debounceInit } from "../../src/behavior_pack/scripts/core/press.js";
 import { MARKER_KEY, parseMarker, serializeMarker, planMarker } from "../../src/behavior_pack/scripts/core/marker.js";
 import { parseCam, serializeCam } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { VF_CODE, TITLE_CLEAR } from "../../src/behavior_pack/scripts/core/ui_codes.js";
@@ -231,7 +232,8 @@ test("raise: the write-ahead marker first, locks, HUD (never TouchControls), fir
         assert.equal(p.title, VF_CODE.plain);
         assert.ok(c.sounds.some((x) => x.id === "item.spyglass.use"));
         const st = c.status.at(-1);
-        assert.ok(hasKey(st.content, "filmcam.msg.vf.status_nofilm") && hasKey(st.content, "filmcam.msg.hint.touch") && hasKey(st.content, SNEAK_KEY), JSON.stringify(st.content));
+        assert.ok(hasKey(st.content, "filmcam.msg.vf.status_nofilm") && hasKey(st.content, "filmcam.msg.hint.touch"), JSON.stringify(st.content));
+        assert.ok(hasKey(st.content, JUMP_KEY) && !hasKey(st.content, SNEAK_KEY), `the touch hint teaches Jump to lower (Sneak would leave the player crouched): ${JSON.stringify(st.content)}`);
         assert.deepEqual(c.chats.map((x) => x.key), ["filmcam.msg.hint.first"]);
         assert.equal(c.prefs.get("p1.seen"), true);
         const cam = parseCam(p.hand.dp.get("filmcam:cam"));
@@ -375,6 +377,46 @@ test("lower by Sneak: the marker's restore (camera, FOV clear, title §r, HUD re
         assert.ok(rec.calls.some((x) => x.fn === "film.rewindRetry"), "§7: the rewind is retried on lowering");
         assert.equal(c.status.at(-1).content, null, "A's status line cleared");
         assert.ok(!vf.isRaised(p));
+    } finally {
+        rec.restore();
+    }
+});
+
+test("the Sneak toggle (retail touch): after a Sneak-lower Aim / Shoot raises at any later time, also after a raise and a Jump-lower; the next Sneak press while lowered (input.button for idle sessions) brings Sneak + Aim = the menu back", () => {
+    const { p, c, vf, rec } = setup();
+    /** What a camera press in the air does now, crouched (the touch toggle) — core/press.js over this session's state. */
+    const aimWhileCrouched = (s) => route(debounceInit(), { source: "use", tick: c.tick, item: "filmcam:camera", raised: isRaised(s.vf), sneaking: true, sneakLowerTick: sneakLowerTick(s.vf), inputMode: "Touch" }).action;
+    try {
+        vf.raise(p, {});
+        advance(c, 3);
+        const s = session(c, p);
+        emit(c, "input.button", p, "sneak", c.tick); // the tap that lowers also turns crouching on (re-asserted by the client)
+        const mark = c.tick;
+        assert.ok(!isRaised(s.vf));
+        assert.equal(sneakLowerTick(s.vf), mark);
+        advance(c, 600);
+        assert.equal(aimWhileCrouched(s), "raise", "30 s later, still crouched: Aim raises (the old 20-tick window sent it to the menu)");
+        emit(c, "input.button", p, "jump", c.tick);
+        assert.equal(sneakLowerTick(s.vf), mark, "a Jump press while lowered changes nothing");
+        vf.raise(p, {});
+        assert.ok(isRaised(s.vf));
+        assert.equal(sneakLowerTick(s.vf), mark, "carried through the raise");
+        advance(c, 12);
+        emit(c, "input.button", p, "jump", c.tick); // the touch way down: the crouch stays on
+        assert.ok(!isRaised(s.vf));
+        assert.equal(sneakLowerTick(s.vf), mark, "a Jump-lower keeps the mark");
+        advance(c, 600);
+        assert.equal(aimWhileCrouched(s), "raise", "still crouched after the Jump-lower: Aim raises");
+        emit(c, "input.button", p, "sneak", c.tick); // the next Sneak press: the toggle off (or a new hold)
+        assert.equal(sneakLowerTick(s.vf), null, "the next Sneak press while lowered clears the mark");
+        assert.ok(!isRaised(s.vf), "and raises nothing");
+        assert.equal(aimWhileCrouched(s), "menu", "crouched again by a new press: Sneak + Aim opens the camera menu");
+        // a player without a session: a Sneak or Jump press creates none and throws nothing
+        const q = fakePlayer("p2");
+        emit(c, "input.button", q, "sneak", c.tick);
+        emit(c, "input.button", q, "jump", c.tick);
+        assert.equal(c.sessions.has("p2"), false);
+        assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
     }

@@ -135,7 +135,7 @@ test("viewfinder: raise — a real press right after selecting the camera raises
         check("…the overlay hidden by the title §r", captured(t1, sim.name, "title").some((c) => c.value === TITLE_CLEAR));
         check("…the camera and the FOV cleared (the calls returned)", traced(sim, "camClear").some((t) => t.ok) && traced(sim, "fovClear").some((t) => t.ok));
         check("…the sound item.spyglass.stop_using", captured(t1, sim.name, "sound").some((c) => c.value === "item.spyglass.stop_using"));
-        check("…the 20-tick sneak guard started (Sneak + Aim right after raises instead of opening the menu)", typeof vfOf(sim)?.sneakAt === "number", vfOf(sim));
+        check("…the 'lowered by Sneak' mark set (Sneak + Aim raises instead of opening the menu until the next Sneak press)", typeof vfOf(sim)?.sneakAt === "number", vfOf(sim));
         check("the camera keeps its id and the mode/zoom of the raise", handCam(sim)?.id === cam?.id && handCam(sim)?.mode === "plain" && handCam(sim)?.zoom === 1, handCam(sim));
     } finally {
         traceOff();

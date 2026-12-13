@@ -4,14 +4,19 @@
 // step(state, event) → {state, effects[]}. The engine (scripts/engine/*) owns one state per player, feeds it events
 // and executes the returned effects IN ORDER, each in its own try/catch. Nothing here reads the world.
 //
-// States: IDLE {s: "idle", sneakAt, why?} and RAISED {s: "raised", t, camId, mode, zoom, tele, anchor, shutterFrom, marker}.
+// States: IDLE {s: "idle", sneakAt, why?} and RAISED {s: "raised", t, camId, mode, zoom, tele, anchor, shutterFrom, marker,
+// sneakAt}.
 //  * t = the raise tick = the session nonce (marker.t); marker = the in-memory copy of the player marker, always
 //    equal to what was last written (core/marker.js).
 //  * tele = the telephoto ladder (4×/8×) is allowed (shipped and the world setting on); a zoom of 4 or 8 is the
 //    telephoto camera. CAPTURING is NOT a state: the work queue owns it (a capture finishes after a lower).
-//  * sneakAt (IDLE) = the tick Sneak lowered the camera: for 20 ticks Sneak + Aim raises instead of opening the menu
-//    (core/press.js reads it through sneakLowerTick()). why (IDLE after a lower) = the exit reason ("death" for the
-//    death path): diagnostics only (the engine's E2E trace), nothing decides on it.
+//  * sneakAt = the "lowered by Sneak" mark: the tick of the last Sneak lower, kept — through raises (RAISED carries it)
+//    and every other lower — until the player's NEXT Sneak press while lowered clears it. While it is live, Sneak + Aim
+//    raises instead of opening the menu (core/press.js reads it through sneakLowerTick()): the touch Sneak button is a
+//    toggle, so the tap that lowered left the player crouched, and the client re-asserts isSneaking (retail walk
+//    1.26.70.3; a 20-tick window here made every later Aim / Shoot open the menu). A stale mark is harmless: it only
+//    matters while the player is sneaking, and sneaking again takes a Sneak press, which clears it. why (IDLE after a
+//    lower) = the exit reason ("death" for the death path): diagnostics only (the engine's E2E trace).
 //
 // Events (type):
 //  raise {tick, camId, camIdNew?, mode, zoom?, keepZoom?, tele?, anchor, locksEnabled, hiddenHud, nv, firstEver?}
@@ -21,8 +26,9 @@
 //                              the raise; the engine then runs §6 (busy checks, film, store, capture job).
 //  zoom {tick, delta}        — joystick y± (core/inputmap.js); the ladder ends do nothing.
 //  mode {tick, delta, nv}    — joystick x±; plain → night → thermal, wrapping.
-//  button {tick, button, nv} — playerButtonInput Pressed: "sneak" lowers (and starts the sneak guard), "jump" lowers.
-//                              Jump only lowers (decision 13): the menu never opens from the viewfinder.
+//  button {tick, button, nv} — playerButtonInput Pressed: "sneak" lowers (and sets the mark), "jump" lowers. Jump only
+//                              lowers (decision 13): the menu never opens from the viewfinder. IDLE: a "sneak" after the
+//                              mark's tick clears the mark (nothing else happens); "jump" does nothing.
 //  tick {tick, held?, location?, nv?} — the per-tick loop; dueChecks() says which readings to include this tick:
 //                              held {typeId, cam (the slot's filmcam:cam DP), dim} every 5 ticks (a wrong item, camId
 //                              or dimension lowers), location (+ dim) every tick (drift from the anchor > 0.35 / 0.6
@@ -109,6 +115,7 @@ export const MSG_MOVED = "filmcam.msg.lowered.moved";
  * @property {Place} anchor the location at the raise
  * @property {number} shutterFrom the first tick a shutter press counts
  * @property {Marker} marker the in-memory copy of the written marker
+ * @property {number | null} sneakAt the "lowered by Sneak" mark carried from IDLE (see the header)
  */
 /** @typedef {IdleState | RaisedState} VfState */
 /**
@@ -159,7 +166,7 @@ export const MSG_MOVED = "filmcam.msg.lowered.moved";
  *   | "moved" | "hurt" | "foreignLock"} ExitReason
  */
 
-/** IDLE with no sneak guard. @returns {IdleState} */
+/** IDLE with no "lowered by Sneak" mark. @returns {IdleState} */
 export function initialState() {
     return { s: "idle", sneakAt: null };
 }
@@ -169,9 +176,14 @@ export function isRaised(state) {
     return state.s === "raised";
 }
 
-/** The tick Sneak last lowered the camera (null if the last lower was not Sneak). @param {VfState} state @returns {number | null} */
+/**
+ * The live "lowered by Sneak" mark: the tick of the last Sneak lower, or null when the player has pressed Sneak since
+ * (or never lowered with it). See the header.
+ * @param {VfState} state
+ * @returns {number | null}
+ */
 export function sneakLowerTick(state) {
-    return state.s === "idle" ? state.sneakAt : null;
+    return typeof state.sneakAt === "number" ? state.sneakAt : null;
 }
 
 /** A valid mode, else plain. @param {unknown} m @returns {Mode} */
@@ -300,7 +312,14 @@ const same = (state) => ({ state, effects: [] });
  */
 export function step(state, ev) {
     if (ev.type === "leave") return { state: initialState(), effects: [] };
-    if (state.s !== "raised") return ev.type === "raise" ? raise(ev) : same(state);
+    if (state.s !== "raised") {
+        if (ev.type === "raise") return raise(ev, sneakLowerTick(state));
+        // the player's next Sneak press after a Sneak lower (the touch toggle off, or a new hold) clears the mark; a
+        // press in the mark's own tick is the lowering press itself
+        const mark = sneakLowerTick(state);
+        if (ev.type === "button" && ev.button === "sneak" && mark !== null && ev.tick > mark) return { state: { ...state, sneakAt: null }, effects: [] };
+        return same(state);
+    }
     switch (ev.type) {
         case "raise": return same(state);
         case "shutter":
@@ -339,9 +358,10 @@ export function step(state, ev) {
 /**
  * IDLE → RAISED with the ordered raise effects (spec §2 steps 1–9).
  * @param {Extract<VfEvent, {type: "raise"}>} ev
+ * @param {number | null} sneakAt the IDLE state's "lowered by Sneak" mark, carried into the session
  * @returns {{state: VfState, effects: Effect[]}}
  */
-function raise(ev) {
+function raise(ev, sneakAt) {
     const t = ev.tick;
     const mode = normalizeMode(ev.mode);
     const tele = ev.tele === true;
@@ -368,7 +388,7 @@ function raise(ev) {
     /** @type {RaisedState} */
     const state = {
         s: "raised", t, camId: ev.camId, mode, zoom, tele,
-        anchor: { ...ev.anchor }, shutterFrom: t + SHUTTER_GUARD_TICKS, marker,
+        anchor: { ...ev.anchor }, shutterFrom: t + SHUTTER_GUARD_TICKS, marker, sneakAt,
     };
     return { state, effects: fx };
 }
@@ -465,7 +485,7 @@ function tickStep(state, ev) {
 
 /**
  * lower = restore: the marker's restore plan (core/marker.js), then mode and zoom onto the camera, the message,
- * the rewind retry. Sneak starts the 20-tick sneak guard.
+ * the rewind retry. Sneak sets the "lowered by Sneak" mark; every other reason keeps the session's mark.
  * @param {RaisedState} state
  * @param {ExitReason} reason
  * @param {NvReading | null | undefined} nv
@@ -481,7 +501,7 @@ function lower(state, reason, nv, tick) {
     if (reason === "hurt") fx.push({ op: "message", key: MSG_HURT });
     if (reason === "moved") fx.push({ op: "message", key: MSG_MOVED });
     fx.push({ op: "rewindRetry" });
-    return { state: { s: "idle", sneakAt: reason === "sneak" ? tick : null, why: reason }, effects: fx };
+    return { state: { s: "idle", sneakAt: reason === "sneak" ? tick : sneakLowerTick(state), why: reason }, effects: fx };
 }
 
 /**
@@ -495,5 +515,5 @@ function death(state) {
     const fx = [];
     if (state.mode === "thermal") fx.push({ op: "thermal", on: false });
     fx.push(...deathPlan(state.marker));
-    return { state: { s: "idle", sneakAt: null, why: "death" }, effects: fx };
+    return { state: { s: "idle", sneakAt: sneakLowerTick(state), why: "death" }, effects: fx };
 }

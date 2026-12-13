@@ -29,16 +29,18 @@
 //        HINT_STORE_REFUSED; anything else → vanilla acts;
 //      a vanilla interactive block (INTERACTIVE_V1, or a block with an inventory component) → no cancel, vanilla acts;
 //      any other block → cancel, then act as in the air.
-//  * In the air (or after that cancel): camera → the camera menu when sneaking and Sneak did not lower the camera in
-//    the last SNEAK_GUARD_TICKS (the touch sneak toggle can leave isSneaking on), else raise; exposed film →
-//    negatives; snapshot → viewer; handbook → book.
+//  * In the air (or after that cancel): camera → the camera menu when sneaking with no live "lowered by Sneak" mark,
+//    else raise; exposed film → negatives; snapshot → viewer; handbook → book. The mark (core/viewfinder.js
+//    sneakLowerTick) is set by a Sneak lower and kept until the player's NEXT Sneak press: the touch Sneak button is a
+//    toggle, so the tap that lowers also turns crouching on, and the client re-asserts isSneaking within 0.5 s (a script
+//    can't clear it; retail walk 1.26.70.3). The old 20-tick window then sent every later Aim / Shoot to the menu.
+//    Hold-to-sneak inputs (PS5 ○, keyboard Shift) release and press again for the menu — a new press.
 //  * A cancel never waits for the debounce (a repeat of a refused or our-block tap is cancelled too); actions and
 //    hints happen only on counted presses.
 
 import { isInteractiveV1 } from "../data/interactive_v1.js";
 
 export const DEBOUNCE_TICKS = 10;
-export const SNEAK_GUARD_TICKS = 20;
 
 export const ITEM_CAMERA = "filmcam:camera";
 export const ITEM_EXPOSED = "filmcam:exposed_film";
@@ -72,7 +74,7 @@ export const HINT_VFRAME_SNAPSHOT = "filmcam.msg.vframe.snapshot";
  * @property {boolean} [cancelled] ev.cancel was already true (another add-on)
  * @property {boolean} raised the viewfinder is RAISED (core/viewfinder.js)
  * @property {boolean} [sneaking] player.isSneaking
- * @property {number | null} [sneakLowerTick] viewfinder.sneakLowerTick(state)
+ * @property {number | null} [sneakLowerTick] viewfinder.sneakLowerTick(state): the live "lowered by Sneak" mark, or null
  * @property {string} [inputMode] inputInfo.lastInputModeUsed ("Touch", "KeyboardAndMouse", "Gamepad", "MotionController")
  * @property {{typeId: string, hasInventory?: boolean}} [block] the tapped block (block events)
  * @property {{typeId: string}} [entity] the tapped entity (entity events)
@@ -142,15 +144,13 @@ export function vanillaActs(block) {
 }
 
 /**
- * Sneak + Aim opens the camera menu (not within SNEAK_GUARD_TICKS after Sneak lowered the camera).
+ * Sneak + Aim opens the camera menu — unless the crouch is the one a Sneak lower left on (a live mark, see the header).
  * @param {boolean | undefined} sneaking
- * @param {number | null | undefined} sneakLowerTick
- * @param {number} tick
+ * @param {number | null | undefined} sneakLowerTick the live "lowered by Sneak" mark (null: none)
  * @returns {boolean}
  */
-export function menuPress(sneaking, sneakLowerTick, tick) {
-    if (sneaking !== true) return false;
-    return !(typeof sneakLowerTick === "number" && tick - sneakLowerTick < SNEAK_GUARD_TICKS);
+export function menuPress(sneaking, sneakLowerTick) {
+    return sneaking === true && typeof sneakLowerTick !== "number";
 }
 
 /** A crosshair input (known and not Touch); diagnostics only since 2026-12-13 — raised taps shoot on every input. @param {string | undefined} mode */
@@ -164,7 +164,7 @@ export const isCrosshairInput = (mode) => typeof mode === "string" && mode.lengt
  */
 export function airAction(kind, ev) {
     switch (kind) {
-        case "camera": return menuPress(ev.sneaking, ev.sneakLowerTick, ev.tick) ? "menu" : "raise";
+        case "camera": return menuPress(ev.sneaking, ev.sneakLowerTick) ? "menu" : "raise";
         case "exposed": return "negatives";
         case "snapshot": return "viewer";
         default: return "book";
