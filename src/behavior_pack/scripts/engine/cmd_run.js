@@ -259,8 +259,9 @@ export function createCommands(ctx, deps) {
             const r = read("roll", () => rollStatus(ctx.store, roll, listed, now));
             if (!r) return undefined;
             const online = r.hold ? ctx.playerById(r.hold) : undefined;
-            const holder = r.hold ? (online ? online.name : `${r.holdName || r.hold} (offline)`) : "";
-            return { roll, known: r.known, stored: r.stored, blank: r.blank, seenAge: r.seenAge, holder };
+            // the holder's name only — an offline holder's stored name ("" unknown), never the raw player id (review R9)
+            const holder = r.hold ? (online ? String(online.name) : r.holdName) : "";
+            return { roll, known: r.known, stored: r.stored, blank: r.blank, seenAge: r.seenAge, holder, offline: !!r.hold && !online };
         };
         if (typeId === ITEM_CAMERA) {
             d.kind = "camera";

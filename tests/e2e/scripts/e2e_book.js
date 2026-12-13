@@ -342,6 +342,28 @@ test("book: /filmcam:inspect shows the held item's data — a loaded camera's ro
             argOf(b, "filmcam.cmd.inspect.roll", 0) === cam.roll && argOf(b, "filmcam.cmd.inspect.roll", 1) === "2" && argOf(b, "filmcam.cmd.inspect.blank", 0) === "2" &&
             argOf(b, "filmcam.cmd.inspect.seen", 1) === op.name, bodyLines(b));
         check("…and its property with its schema version and bytes", JSON.stringify(b).includes("filmcam:cam v1: ") && hasKey(b, "filmcam.status.bytes"));
+        // an offline holder (review R9): '%s (offline)' in the reader's language, '—' without a stored name, never the
+        // raw player id. The holder is set in memory right before the command; a sweep pass (every 40 ticks) landing in
+        // between re-stamps the operator, so that attempt is repeated.
+        const GONE = "-77";
+        const offlineHolder = async (name) => {
+            for (let attempt = 0; attempt < 3; attempt++) {
+                const e = M.ctx.store.rolls.get(cam.roll);
+                if (!e) return { error: "no roll entry" };
+                e.hold = GONE;
+                e.holdName = name;
+                const rr = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close], 2);
+                const holder = argOf(rr.shown[0]?.body, "filmcam.cmd.inspect.seen", 1);
+                if (holder !== op.name) return { holder, raw: JSON.stringify(rr.shown[0]?.body ?? null) };
+                info("offline holder", "a sweep re-stamped the holder before the page was built: repeated");
+            }
+            return { error: "the sweep raced three times" };
+        };
+        for (const [name, shown] of [["filmcam_gone", "filmcam_gone"], ["", "—"]]) {
+            const o = await offlineHolder(name);
+            check(`an offline holder ${name ? "with" : "without"} a stored name: 'Last seen … ∙ holder: ${shown} (offline)' through filmcam.cmd.inspect.offline, never the player id`,
+                o.holder?.translate === "filmcam.cmd.inspect.offline" && argOf(o.holder, "filmcam.cmd.inspect.offline", 0) === shown && !o.raw?.includes(`"${GONE}`) && !/offline/i.test(o.raw?.replace(/filmcam\.cmd\.inspect\.offline/g, "") ?? "x"), o);
+        }
         exposedFilm(op, { frames: 3, slot: 1 });
         r = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close]);
         b = r.shown[0]?.body;

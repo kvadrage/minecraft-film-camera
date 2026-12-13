@@ -142,11 +142,23 @@ function settingsLine(values, features) {
  *   cam?: import("../core/item_data.js").CamData | null,
  *   film?: import("../core/item_data.js").FilmData | null,
  *   snap?: { ok: boolean, p?: string, roll?: string, fr?: number, devBy?: string, day?: number, w?: number, h?: number } | null,
- *   roll?: { roll: string, known: boolean, stored: number, blank: number[], seenAge: number | null, holder: string },
+ *   roll?: { roll: string, known: boolean, stored: number, blank: number[], seenAge: number | null, holder: string, offline?: boolean },
  * } | null} InspectData
  *   null = an empty hand; props: every dynamic property with its UTF-8 bytes and its schema version (a JSON "v");
- *   cam / film / snap null = present but unreadable; roll.holder "" = nobody.
+ *   cam / film / snap null = present but unreadable; roll.holder: the holder's name ("" = nobody, or an offline
+ *   holder whose name is unknown — never a player id); roll.offline: the holder is not online.
  */
+
+/**
+ * The roll's holder for the 'Last seen' line: an online player's name, an offline holder as '%s (offline)' in the
+ * reader's language ('—' without a stored name; review R9: the English word and the raw id were in a translated
+ * page), or 'nobody'.
+ * @param {{ holder: string, offline?: boolean }} r
+ */
+function holderRaw(r) {
+    if (r.offline === true) return tr("filmcam.cmd.inspect.offline", r.holder || "—");
+    return r.holder ? r.holder : tr("filmcam.cmd.inspect.nobody");
+}
 
 /** Frame indices as people count them (1-based), or "—". @param {number[]} ix */
 const indexList = (ix) => (ix.length ? ix.map((i) => String(i + 1)).join(", ") : "—");
@@ -190,7 +202,7 @@ export function inspectLines(d) {
         out.push(tr("filmcam.cmd.inspect.roll", r.roll, String(r.stored)));
         if (!r.known) out.push(tr("filmcam.cmd.inspect.not_stored"));
         out.push(tr("filmcam.cmd.inspect.blank", indexList(r.blank)));
-        if (r.known) out.push(tr("filmcam.cmd.inspect.seen", durationRaw(r.seenAge ?? 0), r.holder ? r.holder : tr("filmcam.cmd.inspect.nobody")));
+        if (r.known) out.push(tr("filmcam.cmd.inspect.seen", durationRaw(r.seenAge ?? 0), holderRaw(r)));
     }
     return out;
 }

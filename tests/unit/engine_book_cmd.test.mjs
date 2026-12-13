@@ -505,6 +505,28 @@ test("/filmcam:inspect: a camera's roll (stored, blank, holder), an exposed film
     assert.ok(/player/.test(h.inspect(CONSOLE).message ?? ""));
 });
 
+test("/filmcam:inspect: an offline holder reads '%s (offline)' in the reader's language — the stored name, '—' without one, never the raw player id", async () => {
+    const op = player("op");
+    const { c, h, flush, ctx } = fakeCtx({ admins: ["op"], players: [op] });
+    const GONE = "-4294967295"; // a player id; that player is not online
+    const slot = (typeId, dp = {}) => ({ typeId, amount: 1, dp, getDynamicPropertyIds: () => Object.keys(dp), getItem: () => ({ localizationKey: typeId.replace("filmcam:", "") }) });
+    for (const [roll, name, shown] of [["offl0001", "Bob", "Bob"], ["offl0002", "", "—"]]) {
+        commitStoreFrame(ctx.store, { roll, itemN: 0, frame: '{"v":1,"h":{},"px":"W1:"}', by: "Ann", byId: "1", playerId: GONE, playerName: name, now: c.tick - 100 });
+        c.slot = slot("filmcam:exposed_film", { "filmcam:film": serializeFilm({ v: 1, roll, cap: 12, shot: 1, by: "Ann", byId: "1", t0: 0, t1: 0, fr: [0], m: "p1" }) });
+        h.inspect(asPlayer(op));
+        await flush();
+        const b = c.shown.at(-1).body;
+        assert.deepEqual(findKey(b, "filmcam.cmd.inspect.seen")?.with?.rawtext?.[1], { translate: "filmcam.cmd.inspect.offline", with: { rawtext: [{ text: shown }] } }, name || "no name");
+        assert.ok(!JSON.stringify(b).includes(GONE), "never the raw player id");
+        assert.ok(!texts(b).some((t) => /offline/i.test(t)), "no English word inside the translated page");
+    }
+    // the online holder by name, nobody as 'nobody'
+    assert.deepEqual(inspectLines({ typeId: "filmcam:exposed_film", amount: 1, props: [{ id: "filmcam:film", bytes: 9 }], kind: "exposed", film: null,
+        roll: { roll: "r", known: true, stored: 1, blank: [], seenAge: 0, holder: "Sam", offline: false } }).at(-1).with.rawtext[1], { text: "Sam" });
+    assert.deepEqual(inspectLines({ typeId: "filmcam:exposed_film", amount: 1, props: [{ id: "filmcam:film", bytes: 9 }], kind: "exposed", film: null,
+        roll: { roll: "r", known: true, stored: 1, blank: [], seenAge: 0, holder: "", offline: false } }).at(-1).with.rawtext[1], { translate: "filmcam.cmd.inspect.nobody" });
+});
+
 test("before the world is ready every command answers 'still starting' and does nothing", async () => {
     const op = player("op");
     const { c, h, flush } = fakeCtx({ admins: ["op"], players: [op], ready: false });

@@ -388,3 +388,4 @@ filmcam.cmd.frames.list_first=Сначала откройте список: /fil
 filmcam.cmd.frames.changed=Фоторамка %s изменилась: откройте список заново
 ## E-book beta fixes
 filmcam.guide.snap.store_refused=Украшенные горшки, полки, стойки для доспехов и спешики их тоже не берут
+filmcam.cmd.inspect.offline=%s (не в игре)
