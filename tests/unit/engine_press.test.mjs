@@ -281,7 +281,7 @@ test("our blocks with any other item or an empty hand: table → darkroom, frame
     }
 });
 
-test("selection hints wait out the vanilla item-name popup: shown ITEM_HINT_DELAY_TICKS after the slot change, only if that kind is still held", () => {
+test("selection hints wait out the vanilla item-name popup: shown ITEM_HINT_DELAY_TICKS after the slot change, only if that kind is still held and was not used meanwhile", () => {
     assert.equal(ITEM_HINT_DELAY_TICKS, 40, "the popup sits at the same height for ~2 s (retail walk)");
     const { c, ctx } = fakeCtx();
     const p = player();
@@ -343,11 +343,24 @@ test("selection hints wait out the vanilla item-name popup: shown ITEM_HINT_DELA
     advance(c, ITEM_HINT_DELAY_TICKS);
     assert.deepEqual(keys().slice(3), ["filmcam.msg.item.camera"], "lowered, selected again: the hint (the skipped one used no rate limit)");
 
+    // used within the delay (a raise refused while walking, a refusal hint, a form): that press had its own
+    // feedback on the actionbar or screen, and a later hint would cut it short
+    sel(stack("filmcam:snapshot_color"));
+    advance(c, 10);
+    use(c, p, stack("filmcam:snapshot_color"));
+    flush(c);
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.equal(keys().length, 4, "pressed within the delay: no hint over the press's own feedback");
+    sel(stack("filmcam:snapshot_color"));
+    advance(c, ITEM_HINT_DELAY_TICKS);
+    assert.deepEqual(keys().slice(4), ["filmcam.msg.item.snapshot"], "selected again and not pressed: the hint");
+
     // a player who left within the delay gets nothing
+    c.tick += ITEM_HINT_TICKS;
     sel(stack("filmcam:snapshot_bw"));
     p.isValid = false;
     advance(c, ITEM_HINT_DELAY_TICKS);
-    assert.equal(keys().length, 4);
+    assert.equal(keys().length, 5);
     assert.equal(c.timers.length, 0, "every timer ran");
     assert.ok(c.msgs.every((m) => m.opts.soft === true));
 });

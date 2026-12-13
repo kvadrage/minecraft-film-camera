@@ -21,8 +21,9 @@
 // ITEM_HINT_TICKS per player (after.playerHotbarSelectedSlotChange), as a SOFT actionbar message: the viewfinder's
 // status line (a raise right after the selection) or a job's progress line replaces it at once. The hint waits
 // ITEM_HINT_DELAY_TICKS after the slot change (the retail walk: the vanilla item-name popup sits at the same height
-// for ~2 s and the two overlapped) and is shown only if that last selection's kind is still in the main hand and the
-// camera is not raised then; a newer slot change replaces a waiting hint; a hint not shown uses no rate limit.
+// for ~2 s and the two overlapped) and is shown only if that last selection's kind is still in the main hand, the
+// camera is not raised and the item was not used meanwhile (that press had its own feedback — a refusal, a form —
+// which the hint would cut short); a newer slot change replaces a waiting hint; a hint not shown uses no rate limit.
 
 import { route, itemKind, newPress, ourBlockAction, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT, HINT_STORE_REFUSED } from "../core/press.js";
 import { isRaised, sneakLowerTick } from "../core/viewfinder.js";
@@ -35,7 +36,7 @@ import { ENGINE } from "./registry.js";
  * @typedef {import("../core/press.js").RawPress} RawPress
  * @typedef {import("../core/press.js").Debounce} Debounce
  * @typedef {import("./registry.js").PressInfo} PressInfo
- * @typedef {{ id: string, kind: ItemKind, name: string }} PendingHint a selection hint waiting for its delay
+ * @typedef {{ id: string, kind: ItemKind, name: string, at: number }} PendingHint a selection hint waiting for its delay (at: the slot change's tick)
  */
 
 /** Action → the ENGINE function it calls (area, name). Every press action of core/press.js has one. */
@@ -237,7 +238,8 @@ export function install(ctx) {
     };
     /**
      * ITEM_HINT_DELAY_TICKS after the slot change (normal mode): the hint, if this is still the latest selection, the
-     * player is here, the camera is not raised (its status line is the hint), and the main hand holds that kind.
+     * player is here, the camera is not raised (its status line is the hint), no press of a filmcam item came since the
+     * selection (session.deb.last: every raw press event), and the main hand holds that kind.
      * @param {any} player @param {PendingHint} hint
      */
     function showItemHint(player, hint) {
@@ -246,6 +248,7 @@ export function install(ctx) {
         if (!ctx.valid(player)) return;
         const s = ctx.session(player);
         if (isRaised(s.vf)) return;
+        if (typeof s.deb?.last === "number" && s.deb.last >= hint.at) return; // used since the selection
         if (itemKind(ctx.items.typeOf(ctx.items.mainhand(player))) !== hint.kind) return; // put away, dropped or moved
         const t = ctx.now();
         if (hintedLately(s, hint.kind, t)) return;
@@ -260,7 +263,7 @@ export function install(ctx) {
         const kind = itemKind(stack?.typeId);
         if (!kind || hintedLately(ctx.session(player), kind, ctx.now())) return;
         /** @type {PendingHint} */
-        const hint = { id, kind, name: String(stack.localizationKey) };
+        const hint = { id, kind, name: String(stack.localizationKey), at: ctx.now() };
         pendingHint.set(id, hint);
         ctx.later(ITEM_HINT_DELAY_TICKS, () => showItemHint(player, hint), "press hint");
     }, "press");
