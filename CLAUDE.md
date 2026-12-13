@@ -11,8 +11,9 @@ Problem statement, stage-0 questions and the owner's decisions: `docs/DESIGN.md`
 
 Owner decisions:
 - 2026-12-12: name **Film Camera**, namespace `filmcam`, items «Фотоаппарат» (Film Camera), «Фотоплёнка» (Film Roll),
-  «Снимок» (Snapshot), «Проявочный стол» (Darkroom Table); repo `kvadrage/minecraft-film-camera` (the GitHub repo is
-  NOT created yet — needs the owner's yes). «Камера», «Фото», «Портфолио» are vanilla (Education Edition) — never use.
+  «Снимок» (Snapshot), «Проявочный стол» (Darkroom Table); repo `kvadrage/minecraft-film-camera` (created PUBLIC on
+  2026-12-13 with the owner's yes; during the beta its default branch is `feat/v0.1` — `main` holds only the scaffold
+  until the beta passes, then merge `--no-ff --signoff` and switch the default back to `main`). «Камера», «Фото», «Портфолио» are vanilla (Education Edition) — never use.
 - 2026-12-12: the film remembers everything the camera saw; the process is chosen at the darkroom table (B/W — black
   dye, colour — coloured dyes, night enhancement, IR — special developers), defaulting to the mode used when shooting.
 - 2026-12-12: binoculars, night vision and thermal view are functions of the camera itself (work without film;
@@ -54,6 +55,10 @@ Owner decisions:
   (unseen ≥ 4 h of world time, not in any online inventory, never an offline player's), `/filmcam:prune` for operators;
   copies share a roll's frames — developing one blanks the others, the darkroom offers [Discard the film] for an
   all-blank film.
+- 2026-12-13 (beta): the owner approved publishing — the repo went public and the pre-release **v0.1.2-beta**
+  (https://github.com/kvadrage/minecraft-film-camera/releases/tag/v0.1.2-beta) carries the very file every gate tested
+  (dist/FilmCamera-v0.1.2.mcaddon, sha1 e698e95cdd153339a9d5796441149f8a436eccc3; tag v0.1.2-beta = 7a74391); the
+  release link went by email to the beta tester's address (kept in project memory, never in the repo).
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
