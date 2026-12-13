@@ -1,25 +1,28 @@
 // E2E tests of area B — capture and film (spec §6, §7, §14; P4). Owned by the capture-and-film agent (docs/engine-plan.md
 // §9). Every test name starts with "capture: "; everything is built in ZONES.capture (x 0..31, z 32..63, inside the
-// ticking area: rays never reach a non-ticking chunk) and removed again. The viewfinder (area A) is not in this
-// branch: the tests call ENGINE.capture.shutter / ENGINE.film.* exactly as A's reducer and camera menu do, with a
-// ShotRequest of the pose (spec §4: the FOV of the zoom, tele false).
-import { system, ItemStack, Direction, GameMode } from "@minecraft/server";
+// ticking area) and removed again — except the unloaded-edge test's wall, x 0..31 at z 100 straight south of the zone
+// (in its photographer's own ticking circle, removed while the photographer still stands). The viewfinder (area A) is
+// not in this branch: the tests call ENGINE.capture.shutter / ENGINE.film.* exactly as A's reducer and camera menu do,
+// with a ShotRequest of the pose (spec §4: the FOV of the zoom, tele false).
+import { world, system, ItemStack, Direction, GameMode } from "@minecraft/server";
 import {
     M, test, check, info, waitFor, sleep, dim, cmd, Y, ZONES, spawnSim, captureStart, captureEnd, proveCapture, captured,
     actionbarWith, CAPTURE, scriptedStart, scriptedEnd, drive, confirmYes, confirmNo, proveChat, chatWith, CHAT, forms as recordedForms,
-    persist, hasKey,
+    persist, hasKey, chats, engineErrorCount, engineErrorsSince,
 } from "./e2e_harness.js";
 import { camera, loadedCamera, filmRolls, exposedFilm, fillInventory, give } from "./e2e_fixtures.js";
 import { __captureTest } from "./engine/capture_engine.js";
+import { __filmTest } from "./engine/film_engine.js";
 import { SHUTTER_SOUND } from "./engine/capture_area.js";
 import { WX_PROPERTY, headerOf } from "./engine/capture_world.js";
 import { decodeStoreFrame, encodeStoreFrame, utf8Bytes } from "./core/codec.js";
+import { castSteps } from "./core/capture_plan.js";
 import {
     rollInfo, frameKey, rollKey, storedFrames, readFrame, deleteRoll, commitStoreFrame, newRollId, FILM_STORE_MAX,
     FILM_SHARE_MAX, ORPHAN_AGE,
 } from "./core/film_store.js";
 import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, ITEM_FILM, parseCam, parseFilmData } from "./core/item_data.js";
-import { kindOf, albedoOf, heatOf, hasFlag, KIND_BLOCK, KIND_ENTITY, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, HEAT_HOT } from "./core/pixel.js";
+import { kindOf, albedoOf, heatOf, depthOf, hasFlag, depthCode, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, HEAT_HOT } from "./core/pixel.js";
 import { blockColor } from "./data/block_colors_v1.js";
 import { zoomFov } from "./core/zoom.js";
 
@@ -121,13 +124,22 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
         check("the centre pixel is the wool block (kind block, the wool's albedo)", kindOf(centre) === KIND_BLOCK && albedoOf(centre) === wool?.albedo, { kind: kindOf(centre), albedo: albedoOf(centre), wool: wool?.albedo });
         const count = (pred) => { let n = 0; for (const w of words) if (pred(w)) n++; return n; };
         const glass = count((w) => hasFlag(w, FLAG_GLASS)), water = count((w) => hasFlag(w, FLAG_WATER));
-        const lava = count((w) => heatOf(w) === HEAT_HOT && hasFlag(w, FLAG_EMISSIVE) && kindOf(w) === KIND_BLOCK);
-        const glow = count((w) => hasFlag(w, FLAG_EMISSIVE) && kindOf(w) === KIND_BLOCK);
+        // each light source by its own albedo (glowstone 2, torch 30, lava 4: distinct), so one can't stand in for another
+        const emissive = (w) => kindOf(w) === KIND_BLOCK && hasFlag(w, FLAG_EMISSIVE);
+        const albGlow = blockColor("minecraft:glowstone")?.albedo, albTorch = blockColor("minecraft:torch")?.albedo, albLava = blockColor("minecraft:lava")?.albedo;
+        const lava = count((w) => emissive(w) && heatOf(w) === HEAT_HOT && albedoOf(w) === albLava);
+        const glowPx = count((w) => emissive(w) && albedoOf(w) === albGlow);
+        const torchPx = count((w) => emissive(w) && albedoOf(w) === albTorch);
+        const allEmissive = count(emissive);
+        const topOf = (key) => (h.top ?? []).find(([k]) => k === key)?.[1] ?? 0;
         const sheepPx = count((w) => kindOf(w) === KIND_ENTITY);
         check("pixels seen through the glass carry the glass flag", glass > 0, glass);
         check("the pool's pixels carry the water flag", water > 0, water);
-        check("the lava reads hot and emissive", lava > 0, lava);
-        check("the glowstone (and lava) read emissive", glow > lava, { emissive: glow, lava });
+        check("the lava reads hot and emissive with its own albedo (every lava pixel of the header's top list)", lava > 0 && lava === topOf("tile.lava.name"), { lava, top: topOf("tile.lava.name") });
+        check("the glowstone reads emissive with its own albedo (≥ 80 % of its pixels in the header's top list)", topOf("tile.glowstone.name") > 0 && glowPx >= 0.8 * topOf("tile.glowstone.name"),
+            { glowPx, top: topOf("tile.glowstone.name"), albGlow });
+        check("the torch reads emissive with its own albedo", torchPx > 0, { torchPx, albTorch });
+        check("every emissive block pixel is the lava, the glowstone or the torch", allEmissive === lava + glowPx + torchPx, { allEmissive, lava, glowPx, torchPx });
         check("the sheep shows as entity pixels and is counted in the header's mobs", sheepPx > 0 && (h.mobs ?? []).some(([k, n]) => k === "entity.sheep.name" && n === 1), { sheepPx, mobs: h.mobs });
         check("the barrier is invisible: never counted in the header's blocks", !(h.top ?? []).some(([k]) => /barrier/.test(k)), h.top);
         check("the header's top list names the wall and the wool", (h.top ?? []).some(([k]) => /stone/.test(k)) && (h.top ?? []).some(([k]) => /wool/.test(k)), h.top);
@@ -147,6 +159,110 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
         try { sheep?.remove(); } catch { /* gone */ }
         fill(4, Y, 36, 28, Y + 13, 48, "air");
         fill(10, FLOOR, 39, 21, FLOOR, 41, "grass_block");
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
+// ── an unloaded edge, and the ray-throw path ────────────────────────────────────
+// BDS ticks the chunks within a chunk distance² ≤ 17 of each player's chunk (and the ticking areas); isChunkLoaded() is
+// true exactly there, so reach() stops every capture ray 0.01 before a column outside (shot A: the real edge, south of
+// the zone beyond the photographer's circle). Chunks outside can still be in memory, LOADED BUT NOT TICKING, and a ray at
+// a block there comes back with a block whose typeId / location getters throw LocationInUnloadedChunkError (probes of
+// this world, 2026-12-13; a cast may also throw, F23). The capture meets that only through a stale isChunkLoaded() (the
+// S16 kit note: true while a chunk a player just entered doesn't tick yet), and until core/capture_plan.js read those
+// getters inside the cast's try such a hit killed the whole capture job (a ctx.error, the frame lost; an exploratory run
+// of this test with real dead chunks). Which chunks are dead in a BDS world depends on its history (a removed sim or
+// ticking area unloads its chunks at once), so shots B and C make that state deterministic: a stone wall at z 100 in the
+// photographer's own ticking circle (built and removed directly), and a test-only Dimension that hands the capture every
+// hit from z 96 on with unreadable getters — the real rays, light and slice, the engine's error text.
+const EDGE = Object.freeze({ x0: 0, x1: 31, z: 100, stale: 96, y1: Y + 39 });
+/**
+ * The real Dimension, but every block hit at z ≥ zStale comes back unreadable, as BDS returns a block in a chunk that is
+ * loaded but not ticking (its getters throw).
+ */
+const staleBeyond = (d, zStale) => ({
+    id: d.id,
+    getBlockFromRay(l, dir, o) {
+        const h = d.getBlockFromRay(l, dir, o);
+        if (!h || h.block.location.z < zStale) return h;
+        const at = h.block.location;
+        const fail = () => { throw new Error(`LocationInUnloadedChunkError: Trying to access location (${at.x}.0, ${at.y}.0, ${at.z}.0) which is not in a chunk currently loaded and ticking.`); };
+        return { face: h.face, faceLocation: h.faceLocation, block: { get typeId() { return fail(); }, get location() { return fail(); }, get localizationKey() { return fail(); }, getComponent: fail } };
+    },
+    isChunkLoaded: (l) => d.isChunkLoaded(l),
+    getLightLevel: (l) => d.getLightLevel(l),
+    getSkyLightLevel: (l) => d.getSkyLightLevel(l),
+});
+test("capture: an unloaded edge — reach() keeps every ray out of the columns isChunkLoaded() calls unloaded (no throw, haze at the edge); hits in a chunk that is loaded but not ticking (unreadable blocks) are counted throws and haze words — no ctx.error, TPS ≥ 19, the job well under the 400-tick watchdog, also at captureLoad light", async () => {
+    let roll;
+    const shots = [];
+    try {
+        const sim = await photographer("filmcam_edge", 16, 36, 0, GameMode.Survival, 0);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 2, 1);
+        await sleep(20); // the photographer's own ticking circle settles
+        /** Shoot; `stale` swaps the job's Dimension before start() reads it (the shutter tick's reads stay real). */
+        const take = async (label, stale) => {
+            const e0 = engineErrorCount();
+            const q0 = M.ctx.queue.status().stats.capture;
+            const t0 = system.currentTick, ms0 = Date.now();
+            M.ENGINE.capture.shutter(sim, shot());
+            const job = M.ctx.queue.jobOf(sim.id);
+            roll = roll ?? job?.data?.roll;
+            if (stale && job) job.data.dim = staleBeyond(job.data.dim, EDGE.stale);
+            const ended = await waitFor(() => M.ctx.queue.status().size === 0, 900, 1);
+            const ticks = system.currentTick - t0, ms = Date.now() - ms0;
+            const q1 = M.ctx.queue.status().stats.capture;
+            const last = __captureTest.area()?.last;
+            const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, shots.length));
+            const s = {
+                label, ended: !!ended, ticks, ms, tps: Math.round((ticks / Math.max(0.001, ms / 1000)) * 10) / 10, outcome: last?.outcome, jobTicks: last?.ticks,
+                cpuMs: Math.round((q1.ms - q0.ms) * 10) / 10, rays: q1.rays - q0.rays, throws: last?.stats?.throws, haze: last?.stats?.haze, sky: last?.stats?.sky,
+                blocks: last?.stats?.blocks, reach: dec.ok ? dec.header.reach : undefined, errors: engineErrorsSince(e0), words: dec.ok ? dec.words : null,
+            };
+            shots.push(s);
+            info(`edge shot ${label}`, { ...s, words: undefined, usPerRay: s.rays ? Math.round((s.cpuMs * 1000) / s.rays) : undefined });
+            await sleep(11);
+            return s;
+        };
+        const at = (s, x, y) => s.words?.[y * 80 + x];
+        // A: the real edge — chunk row 7 (z ≥ 112) is 5 rows from the photographer's chunk and outside the ticking areas
+        const a = await take("real edge", false);
+        check("the real shot: stored, no ray threw (reach() kept every ray out of the unloaded columns), the edge shortened the reach",
+            a.outcome === "stored" && a.throws === 0 && a.reach < 96 && a.errors.length === 0, { outcome: a.outcome, throws: a.throws, reach: a.reach, errors: a.errors });
+        check("…beyond the edge the picture is haze (unknown country) at the depth of the edge, not sky",
+            kindOf(at(a, 40, 15)) === KIND_HAZE && depthOf(at(a, 40, 15)) < depthCode(96) && kindOf(at(a, 40, 29)) === KIND_HAZE, { p40_15: at(a, 40, 15), p40_29: at(a, 40, 29) });
+        fill(EDGE.x0, Y, EDGE.z, EDGE.x1, EDGE.y1, EDGE.z, "stone");
+        let wallHit = "";
+        try { wallHit = dim.getBlockFromRay(sim.getHeadLocation(), { x: 0, y: 0.3, z: 1 }, { maxDistance: 96 })?.block?.typeId ?? "undefined"; } catch (e) { wallHit = String(e).slice(0, 100); }
+        check("the wall stands at z 100 in the photographer's ticking circle (readable for the real engine)", wallHit === "minecraft:stone", wallHit);
+        // the engine counts getBlockFromRay's maxDistance in cell steps, not blocks: a wall block 67.7 blocks out on a diagonal
+        // (|Δx| + |Δy| + |Δz| = 96.5) is missed with maxDistance 70 and hit with castSteps(70) — what the capture now passes
+        const eye = sim.getHeadLocation();
+        const to = { x: EDGE.x0 + 2.5 - eye.x, y: -39.5 - eye.y, z: EDGE.z - eye.z };
+        const len = Math.hypot(to.x, to.y, to.z);
+        const dirW = { x: to.x / len, y: to.y / len, z: to.z / len };
+        const cast = (md) => { try { const h = dim.getBlockFromRay(eye, dirW, { maxDistance: md, includeLiquidBlocks: true, includePassableBlocks: true }); return h ? `${h.block.typeId} z ${h.block.location.z}` : "undefined"; } catch (e) { return String(e).slice(0, 80); } };
+        const by70 = cast(70), bySteps = cast(castSteps(eye, dirW, 70));
+        check("getBlockFromRay's maxDistance counts cell steps: a wall block 67.7 blocks out on a diagonal is missed with 70, hit with castSteps(70)",
+            len < 70 && by70 === "undefined" && bySteps === `minecraft:stone z ${EDGE.z}`, { euclid: Math.round(len * 10) / 10, by70, steps: castSteps(eye, dirW, 70), bySteps });
+        // B: the wall's blocks unreadable, as in a chunk that is loaded but not ticking
+        const b = await take("unreadable wall", true);
+        let haze = 0;
+        for (const w of b.words ?? []) if (kindOf(w) === KIND_HAZE) haze++;
+        check("the shot at the unreadable wall: stored, each unreadable hit counted as a throw, no ctx.error", b.outcome === "stored" && b.throws > 300 && b.errors.length === 0, { throws: b.throws, errors: b.errors });
+        check("…every throw became a haze word (haze ≥ throws), the wall's pixels haze at the depth an unknown-country pixel has there", haze >= b.throws &&
+            kindOf(at(b, 40, 15)) === KIND_HAZE && depthOf(at(b, 40, 15)) === depthOf(at(a, 40, 15)) && kindOf(at(b, 40, 29)) === KIND_HAZE, { haze, throws: b.throws, p40_15: at(b, 40, 15), p40_29: at(b, 40, 29) });
+        check("…TPS stayed ≥ 19 and the job ended well under the 400-tick watchdog (≤ 200 ticks)", b.ended && b.tps >= 19 && b.jobTicks <= 200, { tps: b.tps, jobTicks: b.jobTicks, cpuMs: b.cpuMs });
+        // C: the same at captureLoad light (RAY_MS 2.5: the longest a capture can take)
+        M.ctx.settings.save({ ...M.ctx.settings.get(), captureLoad: "light" });
+        const c = await take("unreadable wall, captureLoad light", true);
+        check("captureLoad light: throws counted, stored, TPS ≥ 19, ≤ 200 ticks (the watchdog is 400), no ctx.error", c.outcome === "stored" && c.throws === b.throws && c.tps >= 19 &&
+            c.jobTicks <= 200 && c.errors.length === 0, { throws: c.throws, tps: c.tps, jobTicks: c.jobTicks, errors: c.errors });
+        check("the camera counted the three frames", camAt(sim)?.film?.n === 3, camAt(sim));
+    } finally {
+        try { M.ctx.settings.save({ ...M.ctx.settings.get(), captureLoad: "normal" }); } catch { /* the harness resets too */ }
+        fill(EDGE.x0, Y, EDGE.z, EDGE.x1, EDGE.y1, EDGE.z, "air");
         dropRolls(roll);
     }
 }, { nocheats: true });
@@ -253,6 +369,43 @@ test("capture: a full inventory keeps the full roll in the camera — 'Film fini
     }
 });
 
+// ── the spawn scan ───────────────────────────────────────────────────────────────
+test("capture: the spawn scan — a player who joins holding a full roll is rewound 2 ticks after the spawn, with no press; with no room the spawn puts them in the pending set and the 40-tick retry rewinds once a slot frees", async () => {
+    // after.playerSpawn for a new simulated player fires later in the tick it is spawned (probe 2026-12-13): items given
+    // in that tick are what the spawn handlers see, as for a real player joining with them. This listener runs after
+    // the engine's own (subscribed at startup) and records whether B's spawn scan put the player in the pending set.
+    const seen = new Map();
+    const onSpawn = (ev) => {
+        try {
+            if (ev.player.name.startsWith("filmcam_spawn")) seen.set(ev.player.name, { tick: system.currentTick, initial: ev.initialSpawn, pending: !!__filmTest.area()?.pending.has(ev.player.id) });
+        } catch { /* gone */ }
+    };
+    world.afterEvents.playerSpawn.subscribe(onSpawn);
+    try {
+        // room: the spawn handler's own rewind, 2 ticks later
+        const a = spawnSim("filmcam_spawn_a", 4, 46, 0);
+        const ra = loadedCamera(a, { shot: 12, slot: 0 }).roll;
+        const tA = await waitFor(() => (camAt(a)?.film === null ? system.currentTick : 0), 30, 1);
+        const evA = seen.get(a.name);
+        check("the spawn event saw the full camera: B's spawn scan put the player in the pending set", evA?.pending === true && evA.initial === true, evA);
+        check("…and rewound it 2 ticks after the spawn, without any press: an Exposed Film naming the roll (shot 12)", !!tA && !!evA && tA - evA.tick >= 1 && tA - evA.tick <= 4 &&
+            filmOf(a)?.film?.roll === ra && filmOf(a)?.film?.shot === 12, { tA, ev: evA?.tick, film: filmOf(a)?.film });
+        // no room: pending from the spawn, the camera keeps the roll, the periodic retry rewinds once a slot frees
+        const b = spawnSim("filmcam_spawn_b", 8, 46, 0);
+        const rb = loadedCamera(b, { shot: 12, slot: 0 }).roll;
+        fillInventory(b);
+        await sleep(8);
+        const evB = seen.get(b.name);
+        check("no room: the spawn put the player in the pending set; the camera keeps the full roll; nothing given or dropped", evB?.pending === true && camAt(b)?.film?.n === 12 &&
+            !filmOf(b) && __filmTest.area()?.pending.has(b.id) === true && dim.getEntities({ type: "minecraft:item", location: b.location, maxDistance: 6 }).length === 0, { evB, cam: camAt(b) });
+        items().slot(b, 20)?.setItem(undefined);
+        const tB = await waitFor(() => camAt(b)?.film === null, 50, 1);
+        check("a slot frees → the 40-tick pending retry rewinds it (no press): the Exposed Film in the freed slot", !!tB && filmOf(b)?.film?.roll === rb && filmOf(b)?.slot === 20, { cam: camAt(b), film: filmOf(b) });
+    } finally {
+        world.afterEvents.playerSpawn.unsubscribe(onSpawn);
+    }
+});
+
 // ── eject ────────────────────────────────────────────────────────────────────────
 test("capture: eject — an unshot roll: Cancel keeps it, Eject gives the Film Roll back; a roll with frames: 'Unshot frames are lost: 9', Eject rewinds; during a job: 'Camera busy', no form, nothing lost", async () => {
     const rolls = [];
@@ -294,6 +447,34 @@ test("capture: eject — an unshot roll: Cancel keeps it, Eject gives the Film R
         captureEnd();
         scriptedEnd();
         dropRolls(...rolls);
+    }
+}, { nocheats: true });
+
+test("capture: eject with a full inventory — a roll with frames and an unshot roll both answer 'Make room in your inventory' (random.click 0.6); nothing moves, nothing drops", async () => {
+    scriptedStart();
+    captureStart();
+    try {
+        const sim = await photographer("filmcam_ejfull", 24, 46, 0);
+        proveCapture(sim);
+        const { roll } = loadedCamera(sim, { shot: 3, slot: 0 });
+        fillInventory(sim);
+        let from = CAPTURE.calls.length;
+        let r = await drive(() => M.ENGINE.film.eject(sim), [confirmYes]);
+        check("a roll with 3 frames: the confirmation, then 'Make room in your inventory' with its sound", r.shown.length === 1 && hasKey(r.shown[0].body, "filmcam.msg.eject.body") &&
+            actionbarWith(from, sim.name, "filmcam.msg.inv.full").length === 1 && captured(from, sim.name, "sound").some((c) => c.value === "random.click" && c.options?.pitch === 0.6),
+            { shown: r.shown.length, actionbar: captured(from, sim.name, "actionbar").map((c) => JSON.stringify(c.value).slice(0, 80)) });
+        check("…the camera keeps the roll (n 3), no Exposed Film, nothing dropped", camAt(sim)?.film?.roll === roll && camAt(sim).film.n === 3 && invFind(sim, ITEM_EXPOSED) < 0 &&
+            dim.getEntities({ type: "minecraft:item", location: sim.location, maxDistance: 6 }).length === 0, camAt(sim));
+        const unshot = newRollId(M.ctx.store, Math.random);
+        camera(sim, { slot: 0, film: { roll: unshot, n: 0, cap: 12, by: sim.name, byId: sim.id, m: "" } });
+        from = CAPTURE.calls.length;
+        r = await drive(() => M.ENGINE.film.eject(sim), [confirmYes]);
+        check("an unshot roll: 'Make room in your inventory'; the film stays loaded and no Film Roll appears or drops", hasKey(r.shown[0]?.body, "filmcam.msg.eject.body_empty") &&
+            actionbarWith(from, sim.name, "filmcam.msg.inv.full").length === 1 && camAt(sim)?.film?.roll === unshot && invFind(sim, ITEM_FILM) < 0 &&
+            dim.getEntities({ type: "minecraft:item", location: sim.location, maxDistance: 6 }).length === 0, camAt(sim));
+    } finally {
+        captureEnd();
+        scriptedEnd();
     }
 }, { nocheats: true });
 
@@ -343,10 +524,54 @@ test("capture: the commit — the camera on the cursor parks the job and commits
     }
 });
 
-test("capture: copies — two cameras naming one roll allocate i = max(n, roll.next): the copy's frame takes the next index and its codes mark the skipped one '--'", async () => {
+// ── the watchdog ───────────────────────────────────────────────────────────────
+test("capture: a job the watchdog releases (400 ticks) loses its frame with 'The frame was lost: try again' (random.click 0.6) — nothing stored, no counter moved, the next shot works", async () => {
     let roll;
+    scriptedStart();
+    captureStart();
+    try {
+        const sim = await photographer("filmcam_watchdog", 20, 46, 0);
+        proveChat(sim);
+        proveCapture(sim);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 2, 1);
+        const errs0 = M.ctx.queue.status().stats.capture.errors;
+        const chat0 = chats.length, cap0 = CAPTURE.calls.length;
+        M.ENGINE.capture.shutter(sim, shot());
+        const job = M.ctx.queue.jobOf(sim.id);
+        roll = job?.data?.roll;
+        // a test-only stall: wait() holds the active job (the queue skips its steps) until the 400-tick watchdog. The other
+        // release path, a throw in a step, is a ctx.error by design (it fails any E2E test), so it is unit-tested only.
+        if (job) job.data.nextTry = Number.POSITIVE_INFINITY;
+        const t0 = system.currentTick;
+        await waitFor(() => M.ctx.queue.status().size === 0, 520, 5);
+        await sleep(3);
+        const waited = system.currentTick - t0;
+        const last = __captureTest.area()?.last;
+        check("the watchdog released the job after 400 ticks (reason 'watchdog', counted in the queue's capture errors)", waited >= 400 && last?.outcome === "watchdog" &&
+            M.ctx.queue.status().stats.capture.errors === errs0 + 1, { waited, outcome: last?.outcome, errors: M.ctx.queue.status().stats.capture.errors - errs0 });
+        check("'The frame was lost: try again' in the photographer's chat, with random.click 0.6", (!CHAT.ok || chatWith(chat0, sim.name, "filmcam.capture.lost").length === 1) &&
+            (!CAPTURE.ok || captured(cap0, sim.name, "sound").some((c) => c.value === "random.click" && c.options?.pitch === 0.6)), { chat: CHAT.ok, capture: CAPTURE.ok });
+        check("nothing stored for the lost frame, no counter moved (the film stays loaded, n 0)", camAt(sim)?.film?.roll === roll && camAt(sim).film.n === 0 && !rollInfo(M.ctx.store, roll), camAt(sim));
+        await sleep(11); // the shutter's 10-tick relock after a release
+        const ok = await shoot(sim);
+        check("the next shot works (n 1, stored under the same roll)", ok && camAt(sim)?.film?.n === 1 && rollInfo(M.ctx.store, roll)?.frames.size === 1, camAt(sim));
+    } finally {
+        captureEnd();
+        scriptedEnd();
+        dropRolls(roll);
+    }
+});
+
+test("capture: copies — two cameras naming one roll allocate i = max(n, roll.next) (the skipped index reads '--'); the commit takes the camera holding the job's roll even when a same-id copy with another roll is selected; a roll a copy filled marks the camera full and, with no room, the next shot is refused up front", async () => {
+    let roll;
+    const other = "copyb001";
+    scriptedStart();
+    captureStart();
     try {
         const sim = await photographer("filmcam_copy", 22, 56, 180);
+        proveChat(sim);
+        proveCapture(sim);
         ({ roll } = loadedCamera(sim, { shot: 2, slot: 0 }));
         const inv = sim.getComponent("minecraft:inventory").container;
         inv.setItem(2, inv.getItem(0)); // a /clone copy of the camera (same id, same roll)
@@ -359,7 +584,36 @@ test("capture: copies — two cameras naming one roll allocate i = max(n, roll.n
         const b = camAt(sim, 2);
         check("the copy took index 3 = roll.next (n 4) and marks index 2 '--'", b?.film?.n === 4 && b.film.m === "p1p1--p1", b);
         check("the store holds frames 0…3 under the one roll", JSON.stringify([...(rollInfo(M.ctx.store, roll)?.frames ?? [])].sort()) === "[0,1,2,3]");
+        // the copy gets another roll (an eject and a new film); A shoots, then the copy is selected before the commit
+        items().updateCam(items().slot(sim, 2), (c) => ({ ...c, film: { roll: other, n: 0, cap: 12, by: sim.name, byId: sim.id, m: "" } }));
+        sim.selectedSlotIndex = 0;
+        await sleep(2);
+        const chat0 = chats.length;
+        M.ENGINE.capture.shutter(sim, shot());
+        sim.selectedSlotIndex = 2;
+        await settled(sim);
+        check("…the frame goes into A (index 4 = roll.next, n 5), not lost to the selected copy with the other roll", camAt(sim, 0)?.film?.n === 5 && camAt(sim, 0).film.m === "p1p1p1--p1" &&
+            camAt(sim, 2)?.film?.roll === other && camAt(sim, 2).film.n === 0 && (!CHAT.ok || chatWith(chat0, sim.name, "filmcam.msg.shot.lost_film").length === 0), { a: camAt(sim, 0), copy: camAt(sim, 2) });
+        // a copy filled the roll meanwhile (the index says next = 12) and the inventory is full
+        rollInfo(M.ctx.store, roll).next = 12;
+        fillInventory(sim);
+        sim.selectedSlotIndex = 0;
+        await sleep(2);
+        const chat1 = chats.length;
+        let from = CAPTURE.calls.length;
+        await shoot(sim);
+        check("…a roll a copy filled: the frame is lost and A is marked full (n 12, its codes kept), 'Film finished: make room …'", camAt(sim, 0)?.film?.n === 12 && camAt(sim, 0).film.m === "p1p1p1--p1" &&
+            (!CHAT.ok || chatWith(chat1, sim.name, "filmcam.msg.shot.lost_film").length === 1) && actionbarWith(from, sim.name, "filmcam.msg.film.make_room").length >= 1, camAt(sim, 0));
+        from = CAPTURE.calls.length;
+        M.ENGINE.capture.shutter(sim, shot());
+        await sleep(2);
+        check("…the next shot is refused up front with the hint: no capture job runs", actionbarWith(from, sim.name, "filmcam.msg.film.make_room").length === 1 && M.ctx.queue.status().size === 0);
+        items().slot(sim, 30)?.setItem(undefined);
+        const t = await waitFor(() => camAt(sim, 0)?.film === null, 60, 1);
+        check("…and a freed slot rewinds the whole roll (fr 0…11) via the pending set", !!t && filmOf(sim)?.film?.roll === roll && filmOf(sim)?.film?.fr.length === 12, filmOf(sim)?.film);
     } finally {
+        captureEnd();
+        scriptedEnd();
         dropRolls(roll);
     }
 });
@@ -416,7 +670,7 @@ test("capture: the store caps — at the world cap the shutter refuses with the 
 test("capture: sightings — the sweep stamps the holder; a film gone by /clear leaves an orphan that the prune lists and deletes; a chest a player opens and item entities near players are seen", async () => {
     const rolls = [];
     const chestPos = { x: 6, y: Y, z: 60 };
-    let drop;
+    let drop, dropB;
     try {
         const sim = spawnSim("filmcam_sight", 6, 56, 0);
         await sleep(10);
@@ -449,15 +703,26 @@ test("capture: sightings — the sweep stamps the holder; a film gone by /clear 
         try { opened = opener.interactWithBlock(chestPos, Direction.North); } catch (e) { info("interactWithBlock", String(e)); }
         const seenB = await waitFor(() => rollInfo(M.ctx.store, b.roll)?.seen > 5, 20, 1);
         check("a chest a player opens: the film inside is seen (seen = now, hold '')", !!seenB && rollInfo(M.ctx.store, b.roll)?.hold === "", { opened, rec: rollInfo(M.ctx.store, b.roll) });
-        // item entities near a player (every 200 ticks)
+        // item entities near a player (every 200 ticks): a film, and a bundle holding a film (F41)
         const c = exposedFilm(sim, { frames: 1, slot: 5 });
         rolls.push(c.roll);
         const stack = sim.getComponent("minecraft:inventory").container.getItem(5);
         sim.getComponent("minecraft:inventory").container.setItem(5, undefined);
         Object.assign(rollInfo(M.ctx.store, c.roll), { hold: "", holdName: "", seen: 5 });
+        const bf = exposedFilm(sim, { frames: 1, slot: 7 });
+        rolls.push(bf.roll);
+        const filmE = sim.getComponent("minecraft:inventory").container.getItem(7);
+        sim.getComponent("minecraft:inventory").container.setItem(7, undefined);
+        const bundle = new ItemStack("minecraft:bundle", 1);
+        const bundleInv = bundle.getComponent("minecraft:inventory"); // held while its container is used (F41: never chain)
+        const bundleC = bundleInv.container;
+        bundleC.addItem(filmE);
+        Object.assign(rollInfo(M.ctx.store, bf.roll), { hold: "", holdName: "", seen: 5 });
         drop = dim.spawnItem(stack, { x: 12.5, y: Y + 0.2, z: 56.5 }); // 6 blocks away: never picked up
-        const seenC = await waitFor(() => rollInfo(M.ctx.store, c.roll)?.seen > 5, 220, 4);
-        check("an item entity near a player is seen within 200 ticks (hold '')", !!seenC && rollInfo(M.ctx.store, c.roll)?.hold === "", rollInfo(M.ctx.store, c.roll));
+        dropB = dim.spawnItem(bundle, { x: 12.5, y: Y + 0.2, z: 58.5 });
+        const seenC = await waitFor(() => rollInfo(M.ctx.store, c.roll)?.seen > 5 && rollInfo(M.ctx.store, bf.roll)?.seen > 5, 220, 4);
+        check("an item entity near a player is seen within 200 ticks (hold '')", rollInfo(M.ctx.store, c.roll)?.seen > 5 && rollInfo(M.ctx.store, c.roll)?.hold === "", rollInfo(M.ctx.store, c.roll));
+        check("…and so is a film inside a bundle lying on the ground", !!seenC && rollInfo(M.ctx.store, bf.roll)?.hold === "", rollInfo(M.ctx.store, bf.roll));
         // a dead player's drops are seen where they fell, 1 tick after entityDie (F42: the drops exist by then)
         const victim = spawnSim("filmcam_sight_d", 20, 60, 0);
         await sleep(10);
@@ -471,20 +736,75 @@ test("capture: sightings — the sweep stamps the holder; a film gone by /clear 
             rollInfo(M.ctx.store, d.roll)?.seen - t0 <= 3, { rec: rollInfo(M.ctx.store, d.roll), t0 });
     } finally {
         try { drop?.remove(); } catch { /* picked up or gone */ }
+        try { dropB?.remove(); } catch { /* picked up or gone */ }
         try { dim.setBlockType(chestPos, "minecraft:air"); } catch { /* */ }
         for (const e of dim.getEntities({ type: "minecraft:item", location: { x: 14, y: Y, z: 58 }, maxDistance: 12 })) try { e.remove(); } catch { /* */ }
         dropRolls(...rolls);
     }
 });
 
+test("capture: sightings beyond the 36 slots (F41) — a film in the player's ender chest, in a bundle in the inventory, or in a bundle in the ender chest keeps hold = the player; taken out of all of them, hold ''", async () => {
+    let sim;
+    try {
+        sim = spawnSim("filmcam_ender", 12, 46, 0);
+        await sleep(5);
+        const inv = sim.getComponent("minecraft:inventory").container;
+        const enderComp = sim.getComponent("minecraft:ender_inventory");
+        const ender = enderComp.container;
+        const held = (roll) => rollInfo(M.ctx.store, roll)?.hold === sim.id;
+        const loose = (roll) => Object.assign(rollInfo(M.ctx.store, roll), { hold: "", holdName: "" });
+        // a film in the ender chest (getItem / setItem: a ContainerSlot throws there on 1.26.66.1, F41)
+        const a = exposedFilm(sim, { frames: 1, slot: 3 });
+        ender.setItem(4, inv.getItem(3));
+        inv.setItem(3, undefined);
+        loose(a.roll);
+        const inEnder = await waitFor(() => held(a.roll), 100, 2);
+        check("a film in the player's ender chest: the sweep stamps hold = the player (never an orphan while they are offline)", !!inEnder, rollInfo(M.ctx.store, a.roll));
+        // a film inside a bundle in the inventory (the bundle, its component and its container held while used)
+        const b = exposedFilm(sim, { frames: 1, slot: 5 });
+        const filmB = inv.getItem(5);
+        const bundle = new ItemStack("minecraft:bundle", 1);
+        const bundleInv = bundle.getComponent("minecraft:inventory");
+        const bundleC = bundleInv.container;
+        const left = bundleC.addItem(filmB);
+        inv.setItem(5, undefined);
+        inv.setItem(6, bundle);
+        loose(b.roll);
+        const inBundle = await waitFor(() => held(b.roll), 100, 2);
+        check("a film in a bundle in the inventory: hold = the player", !!inBundle && left === undefined, { left: left?.typeId, rec: rollInfo(M.ctx.store, b.roll) });
+        // the bundle moves into the ender chest: still the player's
+        ender.setItem(9, inv.getItem(6));
+        inv.setItem(6, undefined);
+        loose(b.roll);
+        const inEnderBundle = await waitFor(() => held(b.roll), 100, 2);
+        check("…the same bundle in the ender chest: still hold = the player", !!inEnderBundle, rollInfo(M.ctx.store, b.roll));
+        // out of both: the next sweep finds neither (hold '', seen unchanged)
+        ender.setItem(4, undefined);
+        ender.setItem(9, undefined);
+        const seenA = rollInfo(M.ctx.store, a.roll)?.seen;
+        const gone = await waitFor(() => rollInfo(M.ctx.store, a.roll)?.hold === "" && rollInfo(M.ctx.store, b.roll)?.hold === "", 100, 2);
+        check("taken out of the ender chest and the bundle: hold '' with seen unchanged", !!gone && rollInfo(M.ctx.store, a.roll)?.seen === seenA, { a: rollInfo(M.ctx.store, a.roll), b: rollInfo(M.ctx.store, b.roll) });
+    } finally {
+        try {
+            const ender = sim?.getComponent("minecraft:ender_inventory")?.container;
+            for (let i = 0; i < (ender?.size ?? 0); i++) ender.setItem(i, undefined);
+        } catch { /* the sim is gone */ }
+    }
+});
+
 // ── weather ─────────────────────────────────────────────────────────────────────
 test("capture: the weather — a weather change is kept in the world DP filmcam:wx (the frame header's wx)", async () => {
     try {
+        // a known start: a world that already rains fires no weatherChange for 'weather rain' (nothing changes), and the
+        // world's own weather cycle runs during the suite; the change itself may take a few seconds under a busy VM
+        cmd("weather clear");
+        await waitFor(() => M.ctx.kv.get(WX_PROPERTY) === "clear", 200, 2);
+        await sleep(5);
         cmd("weather rain");
-        const rain = await waitFor(() => M.ctx.kv.get(WX_PROPERTY) === "rain", 40, 2);
+        const rain = await waitFor(() => M.ctx.kv.get(WX_PROPERTY) === "rain", 200, 2);
         check("weather rain → filmcam:wx 'rain'", !!rain, M.ctx.kv.get(WX_PROPERTY));
         cmd("weather thunder");
-        const thunder = await waitFor(() => M.ctx.kv.get(WX_PROPERTY) === "thunder", 40, 2);
+        const thunder = await waitFor(() => M.ctx.kv.get(WX_PROPERTY) === "thunder", 200, 2);
         check("weather thunder → 'thunder'", !!thunder, M.ctx.kv.get(WX_PROPERTY));
     } finally {
         cmd("weather clear");
