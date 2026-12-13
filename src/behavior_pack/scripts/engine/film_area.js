@@ -13,8 +13,11 @@
 //  * sightings ('last seen', §7): one online player's 36 slots per 40 ticks (round-robin), full scans at spawn, at
 //                           beforeEvents.playerLeave (reads only, the writes deferred) and before a prune; item entities
 //                           near every online player per 200 ticks and around a dead player 1 tick after entityDie;
-//                           the container a player opens. core/film_store.js sightHolder / sightLoose / touchRoll write.
-//  * prune(hours)           /filmcam:prune (ENGINE.film.prune): a fresh scan, then core prune (null = a dry run).
+//                           the container a player opens. Beyond the 36 slots (F41): the cursor, the player's ender
+//                           chest, and bundles (ItemInventoryComponent) in any of them, on the ground or in an opened
+//                           container. core/film_store.js sightHolder / sightLoose / touchRoll write.
+//  * prune(hours)           /filmcam:prune (ENGINE.film.prune): a fresh scan, then core prune (null = a dry run); a
+//                           failure is a ctx.error and an empty dry run (it never throws into E's command callback).
 //  * opHint()               'The film store is full …' for online operators, once per 12,000 ticks.
 
 import { ENGINE } from "./registry.js";
@@ -36,6 +39,48 @@ export const SWEEP_TICKS = 40;
 export const PENDING_TICKS = 40;
 /** Item entities around a dead player's location (items scatter a few blocks). */
 export const DEATH_RADIUS = 16;
+/** The minecraft:inventory item component (bundles, F41; shulker box items only on 1.26.70+). */
+const ITEM_INVENTORY = "minecraft:inventory";
+
+/**
+ * A bundle: the vanilla one and the 16 dyed ones (minecraft:red_bundle …). Its contents are an ItemInventoryComponent
+ * (F41: weightLimit 64 = one of our items per bundle, whose data stays byte-exact inside, F40).
+ * @param {unknown} typeId
+ */
+export const isBundle = (typeId) => typeId === "minecraft:bundle" || (typeof typeId === "string" && typeId.startsWith("minecraft:") && typeId.endsWith("_bundle"));
+
+/**
+ * The camera with this id AND this roll: the selected slot first, then the 36 (spec §6 commit search, made exact for
+ * copies — two /clone copies share an id, and one of them may hold another roll after an eject). undefined when none;
+ * callers fall back to ctx.items.findCamera (id only) where a camera with another roll means 'the film was changed'.
+ * Reads only (allowed in before-events).
+ * @param {any} ctx
+ * @param {any} player
+ * @param {string} camId
+ * @param {string} roll
+ * @returns {{ slot: any, index: number } | undefined}
+ */
+export function findCameraOf(ctx, player, camId, roll) {
+    if (!camId || !roll) return undefined;
+    const sel = ctx.items.selected(player);
+    /** @param {number} i */
+    const at = (i) => {
+        const s = ctx.items.slot(player, i);
+        if (ctx.items.typeOf(s) !== ITEM_CAMERA) return undefined;
+        const c = ctx.items.readCam(s);
+        return c && c.id === camId && c.film && c.film.roll === roll ? s : undefined;
+    };
+    if (sel >= 0 && sel < SCAN_SLOTS) {
+        const s = at(sel);
+        if (s) return { slot: s, index: sel };
+    }
+    for (let i = 0; i < SCAN_SLOTS; i++) {
+        if (i === sel) continue;
+        const s = at(i);
+        if (s) return { slot: s, index: i };
+    }
+    return undefined;
+}
 
 /** Lang keys (spec §13; the B keys at the end of the lang files). */
 export const FILM_MSG = Object.freeze({
@@ -102,7 +147,48 @@ export function createFilmArea(ctx, env) {
     }
 
     /**
-     * Rolls in a container (typeId first, then the one property; reads only, allowed in before-events).
+     * The rolls in a bundle (one level: our items inside, F40/F41), appended to `out`. The bundle's ItemStack, its
+     * ItemInventoryComponent and its Container are all held in locals while the container is read: reading an item's
+     * container through a temporary (an unreferenced getItem() copy or component) THROWS (F41) and in a 2026-12-13 probe
+     * on BDS 1.26.66.1 even CRASHED the server — so never chain those calls.
+     * @param {any} bundle an ItemStack copy of a bundle (the caller keeps it referenced too)
+     * @param {string[]} out
+     */
+    function bundleRolls(bundle, out) {
+        const inv = bundle.getComponent(ITEM_INVENTORY);
+        const c = inv ? inv.container : undefined;
+        if (!c) return;
+        const n = c.size;
+        let left = n - c.emptySlotsCount; // a bundle fills from slot 0: stop after its last item
+        for (let i = 0; i < n && left > 0; i++) {
+            const it = c.getItem(i);
+            if (!it) continue;
+            left--;
+            const t = it.typeId;
+            if (t !== ITEM_CAMERA && t !== ITEM_EXPOSED) continue;
+            const r = itemRoll(t, it.getDynamicProperty(t === ITEM_CAMERA ? CAM_DP : FILM_DP));
+            if (r.roll) out.push(r.roll);
+        }
+    }
+
+    /**
+     * The rolls of one ItemStack copy (a camera with frames, an exposed film, or a bundle holding one), appended to
+     * `out`. Reads only.
+     * @param {any} st an ItemStack (copy) or undefined
+     * @param {string[]} out
+     */
+    function stackRolls(st, out) {
+        if (!st) return;
+        const t = st.typeId;
+        if (t === ITEM_CAMERA || t === ITEM_EXPOSED) {
+            const r = itemRoll(t, st.getDynamicProperty(t === ITEM_CAMERA ? CAM_DP : FILM_DP));
+            if (r.roll) out.push(r.roll);
+        } else if (isBundle(t)) bundleRolls(st, out);
+    }
+
+    /**
+     * Rolls in a container (typeId first, then the one property; a bundle's contents through a copy of it; reads only,
+     * allowed in before-events).
      * @param {any} container @param {number} size
      * @returns {{ rolls: string[], full: boolean }}
      */
@@ -115,11 +201,15 @@ export function createFilmArea(ctx, env) {
                 const s = container.getSlot(i);
                 if (!s.hasItem()) continue;
                 const t = s.typeId;
-                if (t !== ITEM_CAMERA && t !== ITEM_EXPOSED) continue;
-                const r = itemRoll(t, s.getDynamicProperty(t === ITEM_CAMERA ? CAM_DP : FILM_DP));
-                if (r.roll) rolls.push(r.roll);
-                if (r.full) full = true;
-            } catch { /* an invalid slot */ }
+                if (t === ITEM_CAMERA || t === ITEM_EXPOSED) {
+                    const r = itemRoll(t, s.getDynamicProperty(t === ITEM_CAMERA ? CAM_DP : FILM_DP));
+                    if (r.roll) rolls.push(r.roll);
+                    if (r.full) full = true;
+                } else if (isBundle(t)) {
+                    const bundle = container.getItem(i); // a copy, held while its contents are read (bundleRolls)
+                    if (bundle) bundleRolls(bundle, rolls);
+                }
+            } catch { /* an invalid slot, an unreadable bundle */ }
         }
         return { rolls, full };
     }
@@ -127,8 +217,9 @@ export function createFilmArea(ctx, env) {
     /**
      * A player's 36 slots, plus what F41 shows readable beyond the spec's sweep: the item on the inventory cursor and the
      * player's ender chest (its own storage: a film parked there keeps hold = the player, so it is never pruned
-     * automatically while they are offline). Reads only (allowed in before-events). The ender inventory is read with
-     * getItem (ContainerSlot throws there on 1.26.30 / 1.26.66, F41). full: a camera with a full roll in the 36 slots.
+     * automatically while they are offline), and bundles in any of them. Reads only (allowed in before-events). The
+     * ender inventory is read with getItem (ContainerSlot throws there on 1.26.30 / 1.26.66, F41). full: a camera with
+     * a full roll in the 36 slots.
      * @param {any} player
      */
     function scanPlayer(player) {
@@ -138,22 +229,19 @@ export function createFilmArea(ctx, env) {
             size = c ? Math.min(SCAN_SLOTS, c.size) : 0;
         } catch { /* gone */ }
         const out = c ? scanContainer(c, size) : { rolls: [], full: false };
-        /** @param {any} it an ItemStack copy */
-        const add = (it) => {
-            const t = it?.typeId;
-            if (t !== ITEM_CAMERA && t !== ITEM_EXPOSED) return;
-            const r = itemRoll(t, it.getDynamicProperty(t === ITEM_CAMERA ? CAM_DP : FILM_DP));
-            if (r.roll) out.rolls.push(r.roll);
-        };
         try {
-            add(player.getComponent("minecraft:cursor_inventory")?.item);
+            const cursor = player.getComponent("minecraft:cursor_inventory");
+            const it = cursor ? cursor.item : undefined;
+            stackRolls(it, out.rolls);
         } catch { /* no cursor component */ }
         try {
-            const ec = player.getComponent("minecraft:ender_inventory")?.container;
+            const ender = player.getComponent("minecraft:ender_inventory");
+            const ec = ender ? ender.container : undefined;
             const n = ec ? ec.size : 0;
             for (let i = 0; i < n; i++) {
                 try {
-                    add(ec.getItem(i));
+                    const it = ec.getItem(i);
+                    stackRolls(it, out.rolls);
                 } catch { /* an unreadable slot */ }
             }
         } catch { /* no ender inventory */ }
@@ -195,11 +283,9 @@ export function createFilmArea(ctx, env) {
         }
         for (const e of ents) {
             try {
-                const st = e.getComponent("minecraft:item")?.itemStack;
-                const t = st?.typeId;
-                if (t !== ITEM_CAMERA && t !== ITEM_EXPOSED) continue;
-                const r = itemRoll(t, st.getDynamicProperty(t === ITEM_CAMERA ? CAM_DP : FILM_DP));
-                if (r.roll) out.push(r.roll);
+                const item = e.getComponent("minecraft:item");
+                const st = item ? item.itemStack : undefined; // held while a bundle's contents are read
+                stackRolls(st, out);
             } catch { /* gone */ }
         }
         return out;
@@ -229,7 +315,8 @@ export function createFilmArea(ctx, env) {
         let slot;
         let index = -1;
         if (o.camId) {
-            const f = ctx.items.findCamera(player, o.camId);
+            // with a roll: only the camera holding it (a copy with the same id and another roll is not it)
+            const f = o.roll !== undefined ? findCameraOf(ctx, player, o.camId, o.roll) : ctx.items.findCamera(player, o.camId);
             if (f) {
                 slot = f.slot;
                 index = f.index;
@@ -414,17 +501,25 @@ export function createFilmArea(ctx, env) {
     /**
      * ENGINE.film.prune: /filmcam:prune [hours] — a fresh scan of every online player, then core prune (a dry run for
      * null). Never a roll in an online inventory or with a queued job. Call it in normal mode (it deletes records).
+     * Never throws (like every other B entry point): a failure (the store not loaded yet, a world-property write that
+     * throws) is a ctx.error "B prune" and the registry stub's safe answer, an empty dry run.
      * @param {number | null} hours
+     * @returns {import("./registry.js").PruneResult}
      */
     function prune(hours) {
-        rescanAll();
-        const r = corePrune(ctx.store, {
-            now: ctx.now(), hours, online: ctx.players().map((/** @type {any} */ p) => p.id), queuedRolls: ctx.queue.queuedRolls(),
-        });
-        if (r.ok === true && !r.dryRun) {
-            for (const e of r.rolls) ctx.log(`/filmcam:prune deleted roll ${e.roll} (${e.by || "unknown photographer"}, frames ${e.frames}, unseen ${e.unseenHours} h${e.holdName ? `, last held by ${e.holdName}` : ""})`);
+        try {
+            rescanAll();
+            const r = corePrune(ctx.store, {
+                now: ctx.now(), hours, online: ctx.players().map((/** @type {any} */ p) => p.id), queuedRolls: ctx.queue.queuedRolls(),
+            });
+            if (r.ok === true && !r.dryRun) {
+                for (const e of r.rolls) ctx.log(`/filmcam:prune deleted roll ${e.roll} (${e.by || "unknown photographer"}, frames ${e.frames}, unseen ${e.unseenHours} h${e.holdName ? `, last held by ${e.holdName}` : ""})`);
+            }
+            return r;
+        } catch (e) {
+            ctx.error("B prune", e);
+            return { ok: true, dryRun: true, minAge: 0, rolls: [], frames: 0 };
         }
-        return r;
     }
 
     /** Spec §7: online operators get 'The film store is full …' at most once per OP_HINT_TICKS. */

@@ -63,10 +63,11 @@ test("the first shot loads a Film Roll (a new roll id), queues one capture job, 
         assert.deepEqual(s.c.msgs[0].args, ["12"]);
         assert.equal(s.c.msgs[0].opts.sound, "crossbow.loading.end");
         assert.equal(s.c.soundsAt.length, 1, "one public shutter sound");
+        assert.equal(SHUTTER_SOUND, "random.click", "spec §6: random.click until the retail walk hears camera.take_picture");
         assert.equal(s.c.soundsAt[0].id, SHUTTER_SOUND);
         assert.deepEqual(s.c.soundsAt[0].location, s.p.getHeadLocation(), "at the head");
         assert.equal(s.c.soundsAt[0].opts.volume, 0.7);
-        assert.ok(s.c.sounds.some((x) => x.id === "random.click"), "the photographer's private click");
+        assert.deepEqual(s.c.sounds, [], "no private second layer: the photographer hears the public shutter once");
         assert.equal(s.p.fades.length, 1, "the black fade");
         assert.deepEqual(s.refreshed, ["Alex"], "refreshStatus after the film load");
         const job = s.ctx.queue.jobOf(s.p.id);
@@ -543,6 +544,81 @@ test("cameraEntities (B's visibleEntities): mobs are found; spectators, invisibl
     assert.deepEqual(cameraEntities({ getEntities: () => { throw new Error("x"); } }, { x: 0, y: 0, z: 0 }, 96, 64, null, []), [], "a failing query: none");
 });
 
+test("copies, full inventory: a camera whose roll a copy filled loses the frame and is marked full (n = cap, its m kept); the next shutter refuses up front with the hint (no capture runs); a freed slot rewinds it via the pending set", () => {
+    const s = setup();
+    try {
+        shootAndRun(s); // camera A: frame 0 (n 1)
+        const a = camOf(s.p);
+        const roll = a.film.roll;
+        rollInfo(s.store, roll).next = 12; // a copy shot the rest of the roll meanwhile (as far as the store knows)
+        for (let i = 2; i < 36; i++) s.p.inv.setItem(i, new FakeStack("minecraft:dirt", 64));
+        s.p.inv.setItem(1, new FakeStack("minecraft:dirt", 64)); // the Film Rolls are gone too: no free slot at all
+        tick(s.c, 11);
+        s.c.chats.length = 0;
+        s.c.msgs.length = 0;
+        shootAndRun(s);
+        assert.ok(s.c.chats.some((m) => m.key === "filmcam.msg.shot.lost_film"), "the frame is lost");
+        const marked = camOf(s.p);
+        assert.equal(marked.film.roll, roll);
+        assert.equal(marked.film.n, 12, "marked full: n = cap");
+        assert.equal(marked.film.m, "p1", "its own codes kept (the copy's indices read '--')");
+        assert.ok(s.c.msgs.some((m) => m.key === "filmcam.msg.film.make_room"), "'Film finished: make room …'");
+        assert.ok(s.film.pending.has(s.p.id), "pending: the 40-tick retry and every press retry the rewind");
+        assert.equal(s.p.inv.find((x) => x.typeId === ITEM_EXPOSED), -1, "nothing given, nothing dropped");
+        s.film.pendingTick();
+        assert.ok(s.film.pending.has(s.p.id), "still pending while there is no room (fullCameraIndex finds it now)");
+        // the next shutter refuses at step 0: no capture job, nothing lost after a 3-5 s capture
+        tick(s.c, 11);
+        s.c.msgs.length = 0;
+        const shutters = s.c.soundsAt.length;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.film.make_room"], "refused up front with the hint");
+        assert.equal(s.ctx.queue.status().size, 0, "no capture job");
+        assert.equal(s.c.soundsAt.length, shutters, "no shutter sound for a refused shot");
+        // a slot frees: the pending retry rewinds the whole roll
+        s.p.inv.setItem(20, undefined);
+        s.film.pendingTick();
+        assert.equal(camOf(s.p).film, null, "rewound");
+        const film = parseFilmData(s.p.inv.items[20].getDynamicProperty(FILM_DP));
+        assert.equal(film.roll, roll);
+        assert.equal(film.shot, 12);
+        assert.deepEqual(film.fr, [...Array(12).keys()], "the whole roll, the copy's frames included");
+        assert.equal(film.m, "p1");
+        assert.ok(!s.film.pending.has(s.p.id));
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("copies, two rolls under one camera id: the commit takes the camera that holds the job's roll, even when the copy with another roll is selected (no false 'film was changed')", () => {
+    const s = setup();
+    try {
+        // camera X (slot 0) and its /clone copy Y (slot 4), Y re-loaded with another roll after an eject
+        const other = { roll: "othr0001", n: 0, cap: 12, by: "Alex", byId: s.p.id, m: "" };
+        s.p.inv.setItem(4, cameraStack({ v: 1, id: "cam00001", mode: "plain", zoom: 1, film: other }));
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick }); // X loads a roll and shoots
+        const roll = camOf(s.p, 0).film.roll;
+        assert.notEqual(roll, other.roll);
+        s.p.selectedSlotIndex = 4; // the player selects the copy before the commit
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0);
+        assert.ok(!s.c.chats.some((m) => m.key === "filmcam.msg.shot.lost_film"), JSON.stringify(s.c.chats));
+        assert.equal(camOf(s.p, 0).film.n, 1, "the frame went into X");
+        assert.deepEqual(camOf(s.p, 4).film, other, "Y is untouched");
+        assert.equal(s.cap.last.outcome, "stored");
+        // the id-only fallback still reports a changed film when no camera holds the roll any more
+        tick(s.c, 11);
+        s.p.selectedSlotIndex = 0;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        s.ctx.items.updateCam(s.p.inv.getSlot(0), (c) => ({ ...c, film: { ...c.film, roll: "zzzz0002" } }));
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0);
+        assert.ok(s.c.chats.some((m) => m.key === "filmcam.msg.shot.lost_film"), "lost: no camera holds the roll");
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
 test("copies: a copy whose roll the other camera filled meanwhile loses the frame; with frames of its own it rewinds, with none its film is unloaded", () => {
     const s = setup();
     try {
@@ -565,6 +641,31 @@ test("copies: a copy whose roll the other camera filled meanwhile loses the fram
         assert.equal(camOf(s.p).film, null);
         const fi = s.p.inv.find((x) => x.typeId === ITEM_EXPOSED);
         assert.ok(fi >= 0 && parseFilmData(s.p.inv.items[fi].getDynamicProperty(FILM_DP)).roll === roll);
+    } finally {
+        s.restore();
+    }
+});
+
+test("a shot into chunks that are loaded but not ticking (rays come back with blocks whose getters throw, BDS 1.26.66.1): the capture completes and stores the frame, those rays are counted throws and haze, no ctx.error", () => {
+    const s = setup();
+    try {
+        // every hit at z ≥ 16 (the stone wall at z 20) is in a chunk row that doesn't tick
+        const real = s.dim.getBlockFromRay;
+        s.dim.getBlockFromRay = (l, d, opt) => {
+            const h = real(l, d, opt);
+            if (!h || h.block.location.z < 16) return h;
+            const boom = () => { throw new Error("LocationInUnloadedChunkError: Trying to access location (…) which is not in a chunk currently loaded and ticking."); };
+            return { face: h.face, faceLocation: h.faceLocation, block: { get typeId() { return boom(); }, get location() { return boom(); }, get localizationKey() { return boom(); }, getComponent: boom } };
+        };
+        shootAndRun(s);
+        assert.equal(s.cap.last.outcome, "stored");
+        assert.ok(s.cap.last.stats.throws > 0, `throws ${s.cap.last.stats.throws}`);
+        assert.ok(s.cap.last.stats.haze >= s.cap.last.stats.throws, "each unreadable hit is a haze pixel");
+        const dec = decodeStoreFrame(s.kv.get(frameKey(camOf(s.p).film.roll, 0)));
+        assert.equal(dec.ok, true);
+        assert.ok(!dec.header.top.some(([k]) => /stone/.test(k)), "the unreadable wall is never counted");
+        assert.deepEqual(s.c.errors, [], "no ctx.error (the job was not released with 'error')");
+        assert.ok(!s.c.chats.some((m) => m.key === "filmcam.capture.lost"));
     } finally {
         s.restore();
     }

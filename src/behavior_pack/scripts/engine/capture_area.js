@@ -12,19 +12,21 @@
 //   1  no film loaded → take one Film Roll from the 36 slots (creative: not consumed), a new roll id → 'Film loaded ∙
 //      frames: 12'; no Film Roll → 'No film: put a Film Roll in your inventory'.
 //   2  every read of this tick (engine/capture_world.js readSnapshot): the pose, FOV, clock, weather, biome, entities.
-//   3  the public shutter sound at the head (+ a quiet private click), the black fade, 'Click!'.
+//   3  the public shutter sound at the head (SHUTTER_SOUND, everyone nearby), the black fade, 'Click!'.
 //   4  ctx.queue.enqueue a "capture" job: reserve 1, data.roll (the prune never touches it).
 // The job, in the shared slice (docs/engine-plan.md §8): start() = createCapture on the stored reads; step() = one
 // pixel (its rays), then the W1 record a few rows at a time; finish() = the compare-and-set commit:
-//   the camera by camId (selected slot, then the 36; not found = on the cursor or in a chest → PARK: retried every 10
-//   ticks for 200, then 'The frame was lost: the camera left your inventory'); its roll must be job.roll ('The frame was
-//   lost: the film was changed'); core commitStoreFrame allocates i = max(n, roll.next), re-checks the room and writes
-//   the store frame, then the roll record; then the camera (n = i + 1, m code) and its lore (ctx.items.updateCam),
-//   'Click! Frames left: k', ENGINE.viewfinder.refreshStatus; i + 1 = cap → the rewind. A lost frame moves no counter.
+//   the camera by camId AND roll (selected slot, then the 36; a copy with the same id but another roll never takes the
+//   frame), else by camId alone (its other roll = 'The frame was lost: the film was changed'); not found = on the
+//   cursor or in a chest → PARK: retried every 10 ticks for 200, then 'The frame was lost: the camera left your
+//   inventory'; core commitStoreFrame allocates i = max(n, roll.next), re-checks the room and writes the store frame,
+//   then the roll record; then the camera (n = i + 1, m code) and its lore (ctx.items.updateCam), 'Click! Frames left:
+//   k', ENGINE.viewfinder.refreshStatus; i + 1 = cap → the rewind. A lost frame moves no counter. A roll a copy filled
+//   meanwhile ('full'): the frame is lost and the camera is marked full (n = cap), so the full-roll path takes over.
 
 import { ENGINE } from "./registry.js";
 import { readSnapshot, dimensionAdapter, frameHeader, createFrameEncoder, shotCode, weatherWord, WX_PROPERTY } from "./capture_world.js";
-import { FILM_MSG, FILM_SOUND } from "./film_area.js";
+import { FILM_MSG, FILM_SOUND, findCameraOf } from "./film_area.js";
 import { createCapture, stepCapture, captureDone, captureProgress, captureResult } from "../core/capture_plan.js";
 import { QUEUE_CAP } from "../core/queue.js";
 import { ensureRoom, commitStoreFrame, newRollId, rollInfo, setCode, FILM_CAP } from "../core/film_store.js";
@@ -33,15 +35,14 @@ import { newCamId } from "../core/viewfinder.js";
 import { tr } from "../text.js";
 
 /**
- * The public shutter sound, at the photographer's head (spec §6 step 3, §13). The server validates no sound names
- * (a build constant, not a runtime check): if the retail walk (P9) can't hear camera.take_picture, set it to
- * SHUTTER_CLICK and drop the private click.
+ * The shutter sound: public, at the photographer's head, volume 0.7 (spec §6 step 3; §11: the only public sound of a
+ * shot). Spec §6: 'random.click' until the retail walk (P9, §14) hears 'camera.take_picture' — the server validates no
+ * sound names, so this is a build constant, not a runtime fallback; whether the iPad and PS5 clients know
+ * camera.take_picture is unverified (spikes/stage1 FINDINGS 'Left unsettled'), and a sound a client doesn't know is
+ * silent for everyone. P9 hears it → set "camera.take_picture" here (one public sound, no second layer).
  */
-export const SHUTTER_SOUND = "camera.take_picture";
+export const SHUTTER_SOUND = "random.click";
 export const SHUTTER_VOLUME = 0.7;
-/** The fallback layer: a quiet click only the photographer hears, so a shot is never silent for them. */
-export const SHUTTER_CLICK = "random.click";
-export const SHUTTER_CLICK_VOLUME = 0.45;
 /** The black fade of the shutter (seconds; skipped in telephoto, spec §6 step 3). */
 export const SHUTTER_FADE = Object.freeze({ fadeInTime: 0.1, holdTime: 0.05, fadeOutTime: 0.35 });
 /** A camera not found at the commit (the inventory cursor, a chest): retried this often, this long (spec §6). */
@@ -210,7 +211,9 @@ export function createCaptureArea(ctx, env, film) {
             remember(player, d, "left", -1);
             return true; // the frame is discarded
         }
-        const found = ctx.items.findCamera(player, d.camId);
+        // the camera with this id AND this roll first: a copy with the same id holding another roll (an eject and a new
+        // film on one of two /clone copies) must not take the frame, nor make it 'lost' while the right one is here
+        const found = findCameraOf(ctx, player, d.camId, d.roll) ?? ctx.items.findCamera(player, d.camId);
         if (!found) {
             if (d.retryUntil === undefined) d.retryUntil = now + CURSOR_RETRY_TICKS;
             if (now >= d.retryUntil) {
@@ -240,11 +243,18 @@ export function createCaptureArea(ctx, env, film) {
         if (r.ok === false) {
             remember(player, d, `refused_${r.reason}`, -1);
             if (r.reason === "full") {
-                // a copy of this camera filled the roll meanwhile (spec §7 Copies): lost, then the rewind; a copy that
-                // shot nothing of its own has nothing to rewind: its film is unloaded (the next shot loads a new roll)
+                // a copy of this camera filled the roll meanwhile (spec §7 Copies): the frame is lost. The camera is
+                // marked full (n = cap, its m kept: the copy's indices read '--', their titles come from the headers),
+                // so the full-roll path takes over — the rewind now, or with no room the shutter's step 0 refusal, the
+                // pending set and the sweep (a camera left at n < cap would run every later capture to the end only to
+                // lose it here). A copy that shot nothing of its own has nothing to rewind: its film is unloaded (the
+                // next shot loads a new roll).
                 ctx.chat(player, CAPTURE_MSG.lostFilm, [], FILM_SOUND.refuse);
-                if (f.n >= 1) rewindFull(player, { camId: d.camId, index: found.index, roll: d.roll });
-                else {
+                if (f.n >= 1) {
+                    ctx.items.updateCam(found.slot, (/** @type {any} */ c) => (c.film && c.film.roll === d.roll && c.film.n < c.film.cap
+                        ? { ...c, film: { ...c.film, n: c.film.cap } } : null));
+                    if (rewindFull(player, { camId: d.camId, index: found.index, roll: d.roll }) !== "done") refresh(player);
+                } else {
                     ctx.items.updateCam(found.slot, (/** @type {any} */ c) => (c.film && c.film.roll === d.roll && c.film.n === 0 ? { ...c, film: null } : null));
                     refresh(player);
                 }
@@ -366,9 +376,9 @@ export function createCaptureArea(ctx, env, film) {
         const f = /** @type {import("../core/item_data.js").CamFilm} */ (cam.film);
         // 2: every read of the shutter tick
         const snap = readSnapshot(ctx, env, player, shot);
-        // 3: feedback (the public shutter at the head; 'Click!' unless 'Film loaded' is showing)
+        // 3: feedback (the public shutter at the head — everyone nearby, the photographer included; 'Click!' unless
+        // 'Film loaded' is showing)
         ctx.soundAt(snap.dim, snap.head, SHUTTER_SOUND, { volume: SHUTTER_VOLUME });
-        ctx.sound(player, SHUTTER_CLICK, { volume: SHUTTER_CLICK_VOLUME });
         if (!shot?.tele) {
             try {
                 player.camera.fade({ fadeTime: SHUTTER_FADE, fadeColor: { red: 0, green: 0, blue: 0 } });

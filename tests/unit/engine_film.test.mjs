@@ -363,3 +363,101 @@ test("spawn: a full scan (a full camera joins the pending set) and a rewind 2 ti
         s.restore();
     }
 });
+
+/** An Exposed Film stack naming `roll`. @param {string} roll */
+const filmStack = (roll) => {
+    const st = new FakeStack(ITEM_EXPOSED);
+    st.dp.set(FILM_DP, serializeFilm({ v: 1, roll, cap: 12, shot: 1, by: "Alex", byId: "-100", t0: 0, t1: 0, fr: [0], m: "p1" }));
+    return st;
+};
+/** A bundle holding `items` (F41: one of our items each in real play; more here to test the early stop). */
+const bundleOf = (typeId, ...items) => {
+    const b = new FakeStack(typeId);
+    items.forEach((it, i) => b.inv.setItem(i, it));
+    return b;
+};
+
+test("sightings inside bundles (F41): a bundle in the 36 slots, on the cursor, in the ender chest, on the ground or in an opened container shows the film or camera it holds; a dyed bundle counts; an unreadable bundle never stops the scan", () => {
+    const s = setup();
+    try {
+        for (const r of ["bndl0001", "bndl0002", "bndl0003", "bndl0004", "bndl0005", "bndl0006", "plain001"]) {
+            storeFrames(s, s.p, r, 1);
+            Object.assign(rollInfo(s.store, r), { hold: "", holdName: "" });
+        }
+        s.p.inv.setItem(6, bundleOf("minecraft:bundle", filmStack("bndl0001")));
+        s.p.inv.setItem(7, bundleOf("minecraft:red_bundle", new FakeStack("minecraft:dirt", 3), cameraStack(loaded("bndl0002", 1))));
+        const broken = bundleOf("minecraft:bundle", filmStack("bndl0006"));
+        broken.brokenInv = true;
+        s.p.inv.setItem(8, broken);
+        s.p.inv.setItem(9, filmStack("plain001"));
+        s.p.cursor = bundleOf("minecraft:blue_bundle", filmStack("bndl0003"));
+        s.p.ender.setItem(2, bundleOf("minecraft:bundle", filmStack("bndl0004")));
+        s.c.tick += 100;
+        s.film.sweepTick();
+        for (const r of ["bndl0001", "bndl0002", "bndl0003", "bndl0004", "plain001"]) assert.equal(rollInfo(s.store, r).hold, s.p.id, r);
+        assert.equal(rollInfo(s.store, "bndl0006").hold, "", "the unreadable bundle is skipped, the rest of the scan went on");
+        assert.ok(!s.film.pending.has(s.p.id), "a camera in a bundle is not a full camera to rewind");
+        // the bundle leaves the inventory: hold '' (seen unchanged), like any other item
+        const seen = rollInfo(s.store, "bndl0001").seen;
+        s.p.inv.setItem(6, undefined);
+        s.c.tick += 100;
+        s.film.sweepTick();
+        assert.equal(rollInfo(s.store, "bndl0001").hold, "");
+        assert.equal(rollInfo(s.store, "bndl0001").seen, seen);
+        // on the ground (the 200-tick item sweep) and in an opened chest
+        const loc = s.p.location;
+        s.dim.items.push(itemEntity(bundleOf("minecraft:bundle", filmStack("bndl0005")), { x: loc.x + 5, y: loc.y, z: loc.z }));
+        s.c.tick += 1000;
+        s.film.itemSweepTick();
+        assert.equal(rollInfo(s.store, "bndl0005").seen, s.c.tick, "a bundle lying on the ground");
+        const chest = new (s.p.inv.constructor)(27);
+        chest.setItem(4, bundleOf("minecraft:bundle", filmStack("bndl0001")));
+        s.c.tick += 10;
+        s.film.onContainerOpened({ block: { getComponent: (k) => (k === "minecraft:inventory" ? { container: chest } : undefined) } });
+        assert.equal(rollInfo(s.store, "bndl0001").seen, s.c.tick, "a bundle in an opened chest");
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("ENGINE.film.prune never throws (like every B entry point): the store not loaded yet, or a world-property write that throws → a ctx.error 'B prune' and the stub's safe answer (an empty dry run)", () => {
+    const s = setup();
+    try {
+        storeFrames(s, s.p, "old00002", 2);
+        Object.assign(rollInfo(s.store, "old00002"), { hold: "", holdName: "", seen: 0 });
+        s.c.tick = ORPHAN_AGE + 10;
+        const realSet = s.kv.set;
+        s.kv.set = () => { throw new Error("world property write failed"); };
+        let r;
+        assert.doesNotThrow(() => { r = s.film.prune(4); });
+        assert.deepEqual(r, { ok: true, dryRun: true, minAge: 0, rolls: [], frames: 0 });
+        assert.deepEqual(s.c.errors.map((e) => e[0]), ["B prune"]);
+        s.kv.set = realSet;
+        Object.defineProperty(s.ctx, "store", { configurable: true, get() { throw new Error("the film store is not loaded yet"); } });
+        assert.doesNotThrow(() => { r = s.film.prune(null); });
+        assert.equal(r.ok, true);
+        assert.equal(r.dryRun, true);
+        assert.ok(s.c.errors.length >= 2 && s.c.errors.every((e) => e[0] === "B prune" || e[0] === "B rescan"), JSON.stringify(s.c.errors));
+    } finally {
+        s.restore();
+    }
+});
+
+test("rewind with copies: the camera holding the roll is found by id AND roll, even when a same-id copy with another roll is selected", () => {
+    const s = setup();
+    try {
+        storeFrames(s, s.p, "full0009", 12);
+        s.p.inv.setItem(0, cameraStack(loaded("othr0009", 3))); // the selected copy: same id, another roll
+        s.p.inv.setItem(5, cameraStack(loaded("full0009", 12)));
+        assert.equal(s.film.rewind(s.p, { camId: "cam00001", roll: "full0009" }), "done");
+        assert.equal(camAt(s.p, 5).film, null, "the full camera rewound");
+        assert.equal(camAt(s.p, 0).film.roll, "othr0009", "the copy keeps its roll");
+        assert.equal(filmIn(s.p).film.roll, "full0009");
+        // the camera menu's eject (by the held camera's id and roll) and the pending retry still work on the held one
+        s.film.rewindRetry(s.p);
+        assert.equal(camAt(s.p, 0).film.n, 3, "the copy is not full: nothing");
+    } finally {
+        s.restore();
+    }
+});

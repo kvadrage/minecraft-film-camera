@@ -33,7 +33,12 @@ export class FakeStack {
         this.dp = new Map();
         /** @type {any[]} */
         this.lore = [];
-        this.maxAmount = typeId === "filmcam:film" ? 16 : typeId.startsWith("minecraft:") ? 64 : 1;
+        const bundle = typeId === "minecraft:bundle" || typeId.endsWith("_bundle");
+        this.maxAmount = typeId === "filmcam:film" ? 16 : typeId.startsWith("minecraft:") && !bundle ? 64 : 1;
+        /** A bundle's contents (ItemInventoryComponent: 64 slots, F41). @type {FakeContainer | undefined} */
+        this.inv = bundle ? new FakeContainer(64) : undefined;
+        /** getComponent("minecraft:inventory") throws (a fail-safe test). */
+        this.brokenInv = false;
     }
     /** @param {string} k */
     getDynamicProperty(k) { return this.dp.get(k); }
@@ -46,10 +51,18 @@ export class FakeStack {
     /** @param {any[]} l */
     setLore(l) { this.lore = l; }
     getRawLore() { return this.lore; }
+    /** ItemInventoryComponent for bundles. @param {string} id */
+    getComponent(id) {
+        if (id !== "minecraft:inventory" || !this.inv) return undefined;
+        if (this.brokenInv) throw new Error("InvalidContainerError");
+        return { container: this.inv };
+    }
     clone() {
         const s = new FakeStack(this.typeId, this.amount);
         for (const [k, v] of this.dp) s.dp.set(k, v);
         s.lore = this.lore;
+        s.brokenInv = this.brokenInv;
+        if (this.inv && s.inv) for (let i = 0; i < this.inv.size; i++) s.inv.items[i] = this.inv.items[i]?.clone();
         return s;
     }
 }
