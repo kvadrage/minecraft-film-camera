@@ -11,11 +11,14 @@
 // inside system.run: it re-reads the block, the support, the record, the caps, the player's rights and (for a hang)
 // the slot captured at the tap through an injected FrameEnv, and only then changes anything. The record is written or
 // deleted here (through the KV); the block, the inventory, drops and sounds go through the env, in the spec's order
-// (a hang writes the record before it clears the slot; a take and a break deliver before they delete: duplicate over
-// loss). Adventure players and Visitors only look (decision 10). A frame whose support (the block behind its
-// block_face) is air or liquid pops like a vanilla item frame (decision 22): frame item + snapshot drop.
+// (a hang writes the record before it clears the slot; a take and a break deliver before they delete, and a record
+// ends only when its snapshot really reached an inventory or the ground: duplicate over loss). Adventure players and
+// Visitors only look (decision 10). A frame whose support (the block behind its block_face) is air or liquid pops like
+// a vanilla item frame (decision 22): frame item + snapshot drop. The poll and the support check run with no player
+// nearby: a block write the engine refuses there (a chunk that is loaded but not ticking) leaves the frame "unknown"
+// for that round, like an unloaded chunk.
 
-import { P1_PREFIX, SNAPSHOT_IDS, decodeSnapshot, encodePhotoFrameRecord, utf8Bytes } from "./codec.js";
+import { P1_PREFIX, PHOTO_FRAME_RECORD_MAX, SNAPSHOT_IDS, encodePhotoFrameRecord, utf8Bytes } from "./codec.js";
 
 export const FRAME_BLOCK = "filmcam:photo_frame";
 export const FRAME_KEY_PREFIX = "filmcam:pf|";
@@ -59,7 +62,8 @@ const INT_RE = /^-?(0|[1-9][0-9]*)$/;
  * @typedef {import("./film_store.js").KV} KV
  * @typedef {{ dim: string, x: number, y: number, z: number }} FramePos
  * @typedef {{ v: 1, id: string, snap: Record<string, any>, pic: string, name?: string, by: string, byId: string }} FrameRecord
- * @typedef {{ byId: string, by: string, bytes: number }} IndexEntry
+ * @typedef {{ byId: string, by: string, bytes: number, pic: number }} IndexEntry
+ *   pic: the pic state the record asks for (expectedPic), so the poll needn't parse a 3–8 KB record to check it.
  * @typedef {{ kv: KV, index: Map<string, IndexEntry>, wrong: Map<string, number>, cursor: number }} Frames
  *   wrong: key → the tick of the poll's first wrong reading; cursor: the poll's round-robin position.
  * @typedef {{ typeId: string, pic: number, face: string }} BlockReading   face: the minecraft:block_face state
@@ -77,16 +81,20 @@ const INT_RE = /^-?(0|[1-9][0-9]*)$/;
  *   setPic(pos: FramePos, pic: number): void,
  *   clearSlot(playerId: string, slot: number): void,
  *   give(playerId: string, item: SnapshotItem): boolean,
- *   drop(pos: FramePos, item: SnapshotItem): void,
+ *   drop(pos: FramePos, item: SnapshotItem): boolean,
  *   setAir(pos: FramePos): void,
  *   dropFrameItem(pos: FramePos): void,
  *   sound(pos: FramePos, id: string): void,
  *   log?(line: string): void,
+ *   deferred?(what: string, pos: FramePos, err: unknown): void,
  * }} FrameEnv
  *   readBlock: undefined in an unloaded chunk (unknown); readSupport: block.isAir → 'air', isLiquid → 'liquid';
  *   readPlayer: undefined when the player left; give: addItem → true when all was added (F18), false = a leftover
- *   (discarded, nothing dropped); drop: spawnItem at the frame centre; setAir: setBlockType('minecraft:air') (onBreak
- *   follows, deferred, and delivers the snapshot by the no-player path); dropFrameItem: one filmcam:photo_frame.
+ *   (discarded, nothing dropped); drop: spawnItem at the frame centre → true when the item entity exists, false when
+ *   nothing could be spawned (never throws; the record then stays); setAir: setBlockType('minecraft:air') (onBreak
+ *   follows, deferred, and delivers the snapshot by the no-player path); dropFrameItem: one filmcam:photo_frame;
+ *   setPic / setAir throw what the engine throws; deferred: a write of the poll or the support check that threw (the
+ *   frame counts as unknown this round), for diagnostics only.
  * @typedef {{ type: "tap", pos: FramePos, playerId: string, held?: { slot: number, typeId: string, ident: Identity } }
  *   | { type: "hang", pos: FramePos, playerId: string, held: { slot: number, typeId: string, ident: Identity } }
  *   | { type: "take", pos: FramePos, playerId: string, ident?: Identity, admin?: boolean }
@@ -98,7 +106,9 @@ const INT_RE = /^-?(0|[1-9][0-9]*)$/;
  *   (the new block) and entitySource's player id.
  * @typedef {{ ok: boolean, outcome: string, msg?: { key: string, args?: string[] }, record?: FrameRecord, canTake?: boolean }} FrameResult
  *   outcome: view | hung | taken | delivered | dropped | replaced | popped | removed | repaired | ok and the refusals
- *   gone | stale | occupied | empty | hint | view_only | limit | damaged | inv_full | supported | unknown | wrong_once.
+ *   gone | stale | occupied | empty | hint | view_only | limit | damaged | inv_full | supported | unknown | wrong_once |
+ *   kept (the snapshot had to drop but nothing could be spawned: the record stays, the poll retries) | rights (the
+ *   engine's adminTake for a caller who is no operator).
  */
 
 // ── Keys, records, small rules ─────────────────────────────────────────────────
@@ -260,6 +270,53 @@ export function snapshotItem(rec) {
     return item;
 }
 
+/** The bytes a name adds to a record besides its JSON string: ',"name":' (codec.encodePhotoFrameRecord's layout). */
+const NAME_KEY_BYTES = 8;
+
+/**
+ * The record JSON a hang writes (codec.encodePhotoFrameRecord: the full P1 decode, ≈ 1 ms — a picture the viewer could
+ * not show is never hung), or null for a snapshot no record can hold (a bad snap, a picture that doesn't decode). A
+ * name tag that would push the record over 8,000 bytes (up to 255 characters next to a worst-case picture, p1-notes) is
+ * shortened to the longest start that fits (whole code points), or left out; the snapshot itself is never refused for
+ * its name.
+ * @param {{ id: string, snap: Record<string, any>, pic: string, name?: string, by: string, byId: string }} rec
+ * @returns {{ json: string, name?: string } | null} name: the name the record carries (absent: none)
+ */
+export function encodeHangRecord(rec) {
+    /** @param {string | undefined} name */
+    const encode = (name) => {
+        try {
+            return encodePhotoFrameRecord({ id: rec.id, snap: /** @type {any} */ (rec.snap), pic: rec.pic, name, by: rec.by, byId: rec.byId });
+        } catch {
+            return null;
+        }
+    };
+    if (rec.name === undefined) {
+        const json = encode(undefined);
+        return json === null ? null : { json };
+    }
+    const full = encode(rec.name);
+    if (full !== null) return { json: full, name: rec.name };
+    const bare = encode(undefined);
+    if (bare === null) return null; // the snapshot itself is bad, not its name
+    const room = PHOTO_FRAME_RECORD_MAX - utf8Bytes(bare) - NAME_KEY_BYTES;
+    const cps = Array.from(rec.name);
+    /** @param {number} n */
+    const fits = (n) => utf8Bytes(JSON.stringify(cps.slice(0, n).join(""))) <= room;
+    let lo = 0, hi = cps.length - 1; // the longest fitting start; the whole name did not fit
+    while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (fits(mid)) lo = mid;
+        else hi = mid - 1;
+    }
+    if (lo > 0) {
+        const name = cps.slice(0, lo).join("");
+        const json = encode(name); // the encoder still asserts the 8,000 bytes
+        if (json !== null) return { json, name };
+    }
+    return { json: bare };
+}
+
 // ── The index ──────────────────────────────────────────────────────────────────
 
 /**
@@ -276,7 +333,7 @@ export function loadFrames(kv) {
         if (!parseFrameKey(key)) continue;
         const raw = kv.get(key);
         const rec = readRecord(raw);
-        if (rec) fs.index.set(key, { byId: rec.byId, by: rec.by, bytes: utf8Bytes(/** @type {string} */ (raw)) });
+        if (rec) fs.index.set(key, { byId: rec.byId, by: rec.by, bytes: utf8Bytes(/** @type {string} */ (raw)), pic: expectedPic(rec) });
         else damaged.push(key);
     }
     return { frames: fs, damaged };
@@ -392,9 +449,33 @@ function repair(env, pos, b, rec) {
     return true;
 }
 
-/** @param {FrameEnv} env @param {FramePos} pos @returns {FrameResult} */
-function doPop(env, pos) {
-    env.setAir(pos);
+/**
+ * A block write of the poll or the support check, which run with no player nearby: the engine refuses block writes in
+ * a chunk that is loaded but not ticking (S16 kit fact: setBlockType throws "not loaded and ticking" while
+ * isChunkLoaded() is true). Such a refusal is no failure — the frame counts as unknown this round, like an unloaded
+ * chunk, and a later round retries; env.deferred hears of it.
+ * @param {FrameEnv} env @param {string} what @param {FramePos} pos @param {() => void} write
+ * @returns {boolean} written
+ */
+function softWrite(env, what, pos, write) {
+    try {
+        write();
+        return true;
+    } catch (e) {
+        env.deferred?.(what, pos, e);
+        return false;
+    }
+}
+
+/**
+ * The pop (decision 22): setAir (onBreak then drops the snapshot), the frame item, the break sound.
+ * @param {FrameEnv} env @param {FramePos} pos
+ * @param {boolean} [soft] the poll / the support check: a refused setAir → "unknown", nothing else happens
+ * @returns {FrameResult}
+ */
+function doPop(env, pos, soft = false) {
+    if (!soft) env.setAir(pos);
+    else if (!softWrite(env, "pop", pos, () => env.setAir(pos))) return { ok: false, outcome: "unknown" };
     env.dropFrameItem(pos);
     env.sound(pos, SOUND.pop);
     return { ok: true, outcome: "popped" };
@@ -406,17 +487,20 @@ function doPop(env, pos) {
  *   (view-only: 'You can only look here'); an empty frame showing a picture (pic without a record, e.g. /clone) →
  *   repaired + 'This frame is empty'; otherwise 'Hold a Snapshot to hang it here'. Every tap repairs pic.
  * - hang: re-reads the block, support, rights, record (must be absent), the slot captured at the tap (typeId and
- *   snapshot identity unchanged), decodes its picture (a damaged one is refused: 'This snapshot is damaged') and the
- *   caps; then writes the record, sets pic, clears exactly that slot.
+ *   snapshot identity unchanged) and the caps; then encodes the record (the full picture decode: a damaged snapshot is
+ *   refused with 'This snapshot is damaged'; a name tag too long for 8,000 bytes is shortened), writes it, sets pic,
+ *   clears exactly that slot.
  * - take: the same snapshot identity the viewer showed, a free slot, then give → delete the record → pic 0. A
  *   leftover or no room → 'Make room in your inventory' and nothing changes (decision 14).
  * - break (onBreak; e.block is already the new block): replaced by itself → the record stays, pic repaired; else the
  *   snapshot goes to the breaker (entitySource), or drops at the frame (no player, or a leftover: decision 19), then
- *   the record is deleted.
- * - pop (decision 22): our frame whose support is air or liquid → setAir (onBreak then drops the snapshot) + the frame
- *   item + block.itemframe.break.
+ *   the record is deleted — unless nothing could be spawned: "kept", the record stays and the poll retries the drop.
+ * - pop (decision 22, the support check): our frame whose support is air or liquid → setAir (onBreak then drops the
+ *   snapshot) + the frame item + block.itemframe.break; a refused setAir → unknown.
  * - poll: unloaded → unknown; not our frame → the no-player removal after two wrong readings ≥ 3 ticks apart (a
- *   foreign setPermutation); support gone → pop; else pic repaired. A frame placed over an orphan record adopts it.
+ *   foreign setPermutation; a drop that fails keeps the record: "kept", retried at the next reading); support gone →
+ *   pop; else pic repaired (refused writes → unknown). A frame placed over an orphan record adopts it ("repaired" with
+ *   the record).
  * @param {Frames} fs
  * @param {FrameOp} op
  * @param {FrameEnv} env
@@ -433,7 +517,7 @@ export function commitFrame(fs, op, env, now) {
         case "pop": {
             const b = ourBlock(env, op.pos);
             if (!b) return { ok: false, outcome: "gone" };
-            return supportGone(env, op.pos, b) ? doPop(env, op.pos) : { ok: false, outcome: "supported" };
+            return supportGone(env, op.pos, b) ? doPop(env, op.pos, true) : { ok: false, outcome: "supported" };
         }
         case "poll": return poll(fs, key, op.pos, env, now);
         default: return { ok: false, outcome: "unknown_op" };
@@ -492,21 +576,20 @@ function hang(fs, key, op, env) {
         if (isObject(snap)) return { ok: false, outcome: "stale" };
         return { ok: false, outcome: "damaged", msg: msg(MSG.damaged) };
     }
-    // The full P1 decode (≈ 1 ms): a picture the viewer could not show is never hung (encodePhotoFrameRecord checks only
-    // the structure and the 'P1:' prefix).
-    if (decodeSnapshot(slot.snap, slot.pic).ok !== true) return { ok: false, outcome: "damaged", msg: msg(MSG.damaged) };
     const cap = capCheck(fs, p.id);
     if (cap.ok === false) return { ok: false, outcome: "limit", msg: msg(MSG.limit, String(cap.limit)) };
-    let json;
-    try {
-        json = encodePhotoFrameRecord({ id: slot.typeId, snap, pic: /** @type {string} */ (slot.pic), name: slot.name, by: p.name, byId: p.id });
-    } catch {
-        return { ok: false, outcome: "damaged", msg: msg(MSG.damaged) }; // a bad snapshot, or a record over 8,000 bytes
-    }
-    const rec = readRecord(json);
-    if (!rec) return { ok: false, outcome: "damaged", msg: msg(MSG.damaged) };
+    // one full P1 decode, inside the encoder (a damaged picture, a bad snap or a picture of another process is refused)
+    const enc = typeof slot.pic === "string" && isObject(snap) && typeof slot.typeId === "string"
+        ? encodeHangRecord({ id: slot.typeId, snap, pic: slot.pic, name: slot.name, by: p.name, byId: p.id })
+        : null;
+    if (!enc) return { ok: false, outcome: "damaged", msg: msg(MSG.damaged) };
+    const json = enc.json;
+    /** @type {FrameRecord} */
+    const rec = { v: 1, id: slot.typeId, snap, pic: /** @type {string} */ (slot.pic), by: p.name, byId: p.id };
+    if (enc.name !== undefined) rec.name = enc.name;
+    if (enc.name !== slot.name) env.log?.(`photo frame ${key}: the snapshot's name was ${enc.name === undefined ? "left out" : "shortened"} to fit the record (8,000 bytes)`);
     fs.kv.set(key, json);
-    fs.index.set(key, { byId: p.id, by: p.name, bytes: utf8Bytes(json) });
+    fs.index.set(key, { byId: p.id, by: p.name, bytes: utf8Bytes(json), pic: expectedPic(rec) });
     fs.wrong.delete(key);
     env.setPic(op.pos, expectedPic(rec));
     env.clearSlot(op.playerId, held.slot);
@@ -559,14 +642,17 @@ function onBreak(fs, key, op, env) {
         return { ok: true, outcome: "empty" };
     }
     const item = snapshotItem(rec);
-    let outcome = "delivered";
-    if (!(op.breakerId && env.give(op.breakerId, item))) {
-        env.drop(op.pos, item);
-        outcome = "dropped";
-        env.log?.(`photo frame ${key} removed ${op.breakerId ? "by a player with a full inventory" : "with no player"}: snapshot dropped (${rec.snap.roll}/${rec.snap.fr}, hung by ${rec.by})`);
+    if (op.breakerId && env.give(op.breakerId, item)) {
+        deleteRecord(fs, key);
+        return { ok: true, outcome: "delivered", record: rec };
     }
+    // no player, or a leftover (decision 19): the snapshot drops at the frame — and only a snapshot that really dropped
+    // ends the record (dup over loss: if nothing could be spawned, the record stays and the poll's wrong reading of the
+    // block that replaced the frame retries the drop)
+    if (!env.drop(op.pos, item)) return { ok: false, outcome: "kept", record: rec };
+    env.log?.(`photo frame ${key} removed ${op.breakerId ? "by a player with a full inventory" : "with no player"}: snapshot dropped (${rec.snap.roll}/${rec.snap.fr}, hung by ${rec.by})`);
     deleteRecord(fs, key);
-    return { ok: true, outcome, record: rec };
+    return { ok: true, outcome: "dropped", record: rec };
 }
 
 /**
@@ -574,7 +660,8 @@ function onBreak(fs, key, op, env) {
  * @returns {FrameResult}
  */
 function poll(fs, key, pos, env, now) {
-    if (!fs.index.has(key)) return { ok: false, outcome: "no_record" };
+    const entry = fs.index.get(key);
+    if (!entry) return { ok: false, outcome: "no_record" };
     const b = env.readBlock(pos);
     if (b === undefined) return { ok: false, outcome: "unknown" }; // an unloaded chunk
     if (b.typeId !== FRAME_BLOCK) {
@@ -584,12 +671,20 @@ function poll(fs, key, pos, env, now) {
             return { ok: false, outcome: "wrong_once" };
         }
         const rec = recordAt(fs, key);
-        if (rec) env.drop(pos, snapshotItem(rec));
+        // dup over loss: a snapshot that could not be dropped keeps its record (and the first wrong reading): the next
+        // visit retries
+        if (rec && !env.drop(pos, snapshotItem(rec))) return { ok: false, outcome: "kept", record: rec };
         deleteRecord(fs, key);
         env.log?.(`photo frame ${key} is gone (no onBreak): ${rec ? "snapshot dropped" : "unreadable record deleted"}`);
         return rec ? { ok: true, outcome: "removed", record: rec } : { ok: true, outcome: "removed" };
     }
     fs.wrong.delete(key);
-    if (supportGone(env, pos, b)) return doPop(env, pos);
-    return { ok: true, outcome: repair(env, pos, b, recordAt(fs, key)) ? "repaired" : "ok" };
+    if (supportGone(env, pos, b)) return doPop(env, pos, true);
+    if (entry.pic === b.pic) return { ok: true, outcome: "ok" }; // the index knows the pic: no 3–8 KB record parse
+    const rec = recordAt(fs, key);
+    const want = expectedPic(rec);
+    entry.pic = want;
+    if (b.pic === want) return { ok: true, outcome: "ok" };
+    if (!softWrite(env, "repair", pos, () => env.setPic(pos, want))) return { ok: false, outcome: "unknown" };
+    return rec ? { ok: true, outcome: "repaired", record: rec } : { ok: true, outcome: "repaired" };
 }

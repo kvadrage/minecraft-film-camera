@@ -6,10 +6,12 @@ import {
     WRONG_READING_GAP, VANILLA_FRAMES, SOUND, MSG, FACE_NORMALS,
     frameKey, parseFrameKey, clampPic, expectedPic, isSnapshotType, readRecord, identityOf, sameIdentity, isViewOnly, supportOf,
     neighbourFrames, vanillaFrameRule, snapshotItem, loadFrames, frameCount, hangerCount, capCheck, nextPollKeys, frameList,
-    frameStatus, breakGuard, commitFrame,
+    frameStatus, breakGuard, commitFrame, encodeHangRecord,
 } from "../../src/behavior_pack/scripts/core/frames.js";
 import { memoryKV } from "../../src/behavior_pack/scripts/core/film_store.js";
-import { SNAPSHOT_IDS, PROCESS_RANGES, encodeSnapshot, encodePhotoFrameRecord, decodePhotoFrameRecord } from "../../src/behavior_pack/scripts/core/codec.js";
+import {
+    SNAPSHOT_IDS, PROCESS_RANGES, PHOTO_FRAME_RECORD_MAX, encodeSnapshot, encodePhotoFrameRecord, decodePhotoFrameRecord, utf8Bytes,
+} from "../../src/behavior_pack/scripts/core/codec.js";
 
 // ── fixtures ───────────────────────────────────────────────────────────────────
 
@@ -40,11 +42,16 @@ const pk = (/** @type {{ x: number, y: number, z: number }} */ p) => `${p.x},${p
 
 /**
  * A fake world: blocks, supports, players with slots; every mutation (KV writes included) goes to one call log.
+ * `fail` makes the engine refuse: a drop (nothing spawned), setAir / setPic (they throw, as in a loaded chunk that is
+ * not ticking); `deferred` collects env.deferred calls.
  * @param {{ pic?: number, face?: string, support?: "solid" | "air" | "liquid", record?: string, typeId?: string }} [o]
  */
 function world(o = {}) {
     /** @type {any[]} */
     const log = [];
+    const fail = { drop: false, setAir: false, setPic: false };
+    /** @type {[string, string][]} */
+    const deferred = [];
     const kv0 = memoryKV();
     if (o.record) kv0.map.set(KEY, o.record);
     const kv = { ...kv0, set: (/** @type {string} */ k, /** @type {string | undefined} */ v) => (log.push(["kv", v === undefined ? "delete" : "set", k]), kv0.set(k, v)) };
@@ -70,6 +77,7 @@ function world(o = {}) {
         readSlot: (id, slot) => players.get(id)?.slots[slot],
         hasFreeSlot: (id) => (players.get(id)?.free ?? 0) > 0,
         setPic: (pos, pic) => {
+            if (fail.setPic) throw new Error("not in a chunk currently loaded and ticking");
             log.push(["setPic", pic]);
             const b = blocks.get(pk(pos));
             if (b) b.pic = pic;
@@ -87,21 +95,44 @@ function world(o = {}) {
             p.items.push(item);
             return true;
         },
-        drop: (_pos, item) => log.push(["drop", item.typeId]),
+        drop: (_pos, item) => {
+            if (fail.drop) return false;
+            log.push(["drop", item.typeId]);
+            return true;
+        },
         setAir: (pos) => {
+            if (fail.setAir) throw new Error("not in a chunk currently loaded and ticking");
             log.push(["setAir"]);
             blocks.set(pk(pos), { typeId: "minecraft:air", pic: 0, face: "" });
         },
         dropFrameItem: () => log.push(["dropFrameItem"]),
         sound: (_pos, id) => log.push(["sound", id]),
         log: (line) => log.push(["log", line]),
+        deferred: (what, _pos, err) => deferred.push([what, String(err)]),
     };
     const fs = loadFrames(kv).frames;
-    return { fs, env, kv: kv0, log, blocks, supports, players, addPlayer, block: () => blocks.get(pk(POS)) };
+    return { fs, env, kv: kv0, log, blocks, supports, players, addPlayer, fail, deferred, block: () => blocks.get(pk(POS)) };
 }
 
 /** The tap/hang `held` for a slot holding a snapshot. @param {ReturnType<typeof snapshot>} s */
 const heldOf = (s, slot = 0) => ({ slot, typeId: s.typeId, ident: s.ident });
+
+/**
+ * The biggest snapshot a record must hold (codec.test.mjs's worst case): a 1,024-byte header, long names, a picture
+ * the P1 encoder can only write as literals (no runs, every pixel differs from the one above).
+ * @param {"bw" | "color" | "night" | "ir"} process
+ */
+function worstSnapshot(process) {
+    const h = { v: 1, w: 80, h: 60, pal: 1, mode: "night", zoom: 2, vfov: 38.59, tele: 0, dim: DIM, biome: "", tod: 13250, day: 42,
+        by: "LongGamertag1234", byId: "-12345678901234567", top: [["tile.stone.stone.name", 1200]], who: [["Alex", 12]], ms: 1432, av: "0.1.1" };
+    h.biome = "x".repeat(1024 - utf8Bytes(JSON.stringify(h)));
+    const [lo] = PROCESS_RANGES[process];
+    const img = new Uint8Array(80 * 60);
+    for (let y = 0; y < 60; y++) for (let x = 0; x < 80; x++) img[y * 80 + x] = lo + ((x + 5 * y) % 32);
+    const snap = { v: 1, p: process, roll: "k3x9q2zp", fr: 7, dev: { by: "LongGamertag1234", byId: "-12345678901234567", day: 1234567 }, h };
+    const enc = encodeSnapshot(snap, img);
+    return { typeId: SNAPSHOT_IDS[process], snap: enc.snap, pic: enc.pic, ident: { roll: "k3x9q2zp", fr: 7, day: 1234567 } };
+}
 
 // ── tables and small rules ─────────────────────────────────────────────────────
 
@@ -215,7 +246,10 @@ test("loadFrames: the index from the property ids; unreadable records are report
     const list = frameList(frames);
     assert.deepEqual(list.map((e) => [e.n, e.x, e.byId]), [[1, 1, "P1"], [2, 4, "P2"]]);
     assert.equal(list[0].bytes, recordJson("bw", "P1").length);
+    assert.deepEqual(Object.keys(list[0]).sort(), ["by", "byId", "bytes", "dim", "key", "n", "x", "y", "z"], "the list's fields (E's /filmcam:frames)");
     assert.deepEqual(frameStatus(frames), { frames: 2, max: 128, perHanger: 32, bytes: list[0].bytes + list[1].bytes });
+    // the index keeps the pic each record asks for (the poll checks the block against it without parsing the record)
+    assert.deepEqual([...frames.index.values()].map((e) => e.pic), [1, 2]);
 });
 
 test("caps: 128 records per world and 32 per hanger → 'Photo Frame limit reached: N'", () => {
@@ -296,6 +330,76 @@ test("hang refusals change nothing: view-only, a changed slot, someone else hung
     }
     ({ r, w } = run((w) => w.addPlayer("P1", { slots: [s] }), { slot: 0, typeId: "minecraft:paper", ident: s.ident }));
     assert.deepEqual([r.outcome, r.msg?.key], ["hint", MSG.hold]);
+});
+
+test("encodeHangRecord: a name too long for 8,000 bytes next to a worst-case picture is shortened to what fits; a fitting name stays", () => {
+    for (const process of /** @type {const} */ (["bw", "color", "night", "ir"])) {
+        const s = worstSnapshot(process);
+        const base = { id: s.typeId, snap: JSON.parse(s.snap), pic: s.pic, by: "LongGamertag1234", byId: "-12345678901234567" };
+        const bare = encodePhotoFrameRecord(base);
+        assert.ok(utf8Bytes(bare) > 7500 && utf8Bytes(bare) <= PHOTO_FRAME_RECORD_MAX, `${process}: a worst case (${utf8Bytes(bare)} B)`);
+        // 255 UTF-16 units each (item_data's longest name tag): 2-byte letters, JSON-escaped quotes, 4-byte emoji
+        for (const name of ["Ж".repeat(255), "\"".repeat(255), "🌅".repeat(127) + "x"]) {
+            assert.equal(name.length, 255);
+            assert.throws(() => encodePhotoFrameRecord({ ...base, name }), /more than 8000/, `${process}: the whole name does not fit`);
+            const r = encodeHangRecord({ ...base, name });
+            assert.ok(r, process);
+            const bytes = utf8Bytes(r.json);
+            assert.ok(bytes <= PHOTO_FRAME_RECORD_MAX, `${process}: ${bytes} B`);
+            assert.ok(r.name && r.name.length > 0 && name.startsWith(r.name) && r.name.length < name.length, `${process}: a start of the name (${r.name?.length})`);
+            assert.ok(!/[\uD800-\uDBFF]$/.test(r.name ?? ""), "whole code points only");
+            const longer = Array.from(name).slice(0, Array.from(r.name ?? "").length + 1).join("");
+            assert.throws(() => encodePhotoFrameRecord({ ...base, name: longer }), /more than 8000/, `${process}: the longest start that fits`);
+            const dec = decodePhotoFrameRecord(r.json);
+            assert.equal(dec.ok, true);
+            if (dec.ok) assert.equal(dec.record.name, r.name);
+        }
+        // 255 ASCII letters: whole if they fit, else the longest start
+        const ascii = "x".repeat(255);
+        const r = encodeHangRecord({ ...base, name: ascii });
+        assert.ok(r && utf8Bytes(r.json) <= PHOTO_FRAME_RECORD_MAX && r.name && ascii.startsWith(r.name));
+        let whole = true;
+        try { encodePhotoFrameRecord({ ...base, name: ascii }); } catch { whole = false; }
+        assert.equal(r.name === ascii, whole, `${process}: ${r.name?.length} of 255`);
+        const fits = "Sunset over the sea";
+        assert.deepEqual(encodeHangRecord({ ...base, name: fits }), { json: encodePhotoFrameRecord({ ...base, name: fits }), name: fits });
+        assert.deepEqual(encodeHangRecord(base), { json: bare });
+    }
+    // no room for even one character: the name is left out
+    const s = worstSnapshot("bw");
+    const snap = JSON.parse(s.snap);
+    const base = { id: s.typeId, snap, pic: s.pic, by: "b", byId: "-1" };
+    const room = PHOTO_FRAME_RECORD_MAX - utf8Bytes(encodePhotoFrameRecord(base));
+    const fat = { ...base, by: "b".repeat(room) }; // 7,999 bytes without a name: ',"name":"M"' would need 11 more
+    assert.equal(utf8Bytes(encodePhotoFrameRecord(fat)), PHOTO_FRAME_RECORD_MAX - 1);
+    assert.deepEqual(encodeHangRecord({ ...fat, name: "Moon" }), { json: encodePhotoFrameRecord(fat) });
+    // a snapshot no record can hold
+    assert.equal(encodeHangRecord({ ...base, pic: "P1:AAAA", name: "Moon" }), null);
+    assert.equal(encodeHangRecord({ ...base, id: SNAPSHOT_IDS.ir }), null);
+});
+
+test("hang: a snapshot with a 255-character name on a worst-case picture still hangs, the name shortened to fit (logged)", () => {
+    const w = world();
+    const s = worstSnapshot("night");
+    const name = "Ночной снимок ".repeat(19).slice(0, 255);
+    const pl = w.addPlayer("P1", { slots: [{ ...s, name }] });
+    const r = commitFrame(w.fs, { type: "hang", pos: POS, playerId: "P1", held: heldOf(s) }, w.env, 0);
+    assert.deepEqual([r.ok, r.outcome], [true, "hung"]);
+    const json = w.kv.map.get(KEY);
+    assert.ok(utf8Bytes(json) <= PHOTO_FRAME_RECORD_MAX);
+    const rec = readRecord(json);
+    assert.ok(rec?.name && name.startsWith(rec.name) && rec.name.length < name.length, rec?.name);
+    assert.equal(r.record?.name, rec?.name, "the result's record is the stored one");
+    assert.deepEqual(r.record?.snap, JSON.parse(s.snap));
+    assert.equal(pl.slots[0], undefined, "the snapshot left the hand");
+    assert.ok(w.log.some((c) => c[0] === "log" && /name was shortened/.test(c[1])), "logged");
+    assert.equal(w.fs.index.get(KEY)?.pic, 3);
+    // a plain name stays as it is, with no log line
+    const w2 = world();
+    w2.addPlayer("P1", { slots: [{ ...s, name: "Moon" }] });
+    commitFrame(w2.fs, { type: "hang", pos: POS, playerId: "P1", held: heldOf(s) }, w2.env, 0);
+    assert.equal(readRecord(w2.kv.map.get(KEY))?.name, "Moon");
+    assert.ok(!w2.log.some((c) => c[0] === "log"));
 });
 
 test("two players hang at once: the second finds the record and keeps their snapshot", () => {
@@ -444,6 +548,97 @@ test("onBreak drops the snapshot at the frame with no player (decision 19) or wh
     assert.equal(r.outcome, "dropped");
     assert.deepEqual(w.log.slice(0, 2), [["give", "P1", SNAPSHOT_IDS.bw], ["drop", SNAPSHOT_IDS.bw]]);
     assert.equal(w.kv.map.has(KEY), false);
+});
+
+test("dup over loss: a snapshot that could not be dropped keeps its record ('kept'); the poll's removal retries until it drops", () => {
+    // onBreak with no player (or a full breaker): nothing could be spawned → the record and the index entry stay
+    let w = world({ record: recordJson("bw") });
+    w.fail.drop = true;
+    let r = commitFrame(w.fs, { type: "break", pos: POS, newTypeId: "minecraft:air" }, w.env, 0);
+    assert.deepEqual([r.ok, r.outcome, r.record?.id], [false, "kept", SNAPSHOT_IDS.bw]);
+    assert.deepEqual(w.log, [], "no delete, no 'snapshot dropped' line");
+    assert.ok(w.kv.map.has(KEY) && w.fs.index.has(KEY));
+    w = world({ record: recordJson("ir") });
+    w.addPlayer("P1", { free: 0 });
+    w.fail.drop = true;
+    r = commitFrame(w.fs, { type: "break", pos: POS, newTypeId: "minecraft:stone", breakerId: "P1" }, w.env, 0);
+    assert.equal(r.outcome, "kept", "a full breaker and no drop");
+    assert.deepEqual(w.log, [["give", "P1", SNAPSHOT_IDS.ir]]);
+    assert.ok(w.kv.map.has(KEY));
+    // the block is not our frame any more: the poll's removal after two wrong readings — kept while the drop fails …
+    const b = /** @type {any} */ (w.block());
+    b.typeId = "minecraft:stone";
+    assert.equal(commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 100).outcome, "wrong_once");
+    r = commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 105);
+    assert.deepEqual([r.ok, r.outcome], [false, "kept"]);
+    assert.ok(w.kv.map.has(KEY) && w.fs.wrong.has(KEY), "the record and its first wrong reading stay");
+    // … and the next visit (no new first reading needed) drops it and deletes the record
+    w.fail.drop = false;
+    w.log.length = 0;
+    r = commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 145);
+    assert.deepEqual([r.ok, r.outcome], [true, "removed"]);
+    assert.deepEqual(w.log.map((c) => c[0]), ["drop", "kv", "log"]);
+    assert.ok(!w.kv.map.has(KEY) && !w.fs.index.has(KEY) && !w.fs.wrong.has(KEY));
+    // a frame placed there before the poll's removal adopts the kept record instead
+    w = world({ record: recordJson("color"), pic: 0 });
+    w.fail.drop = true;
+    commitFrame(w.fs, { type: "break", pos: POS, newTypeId: "minecraft:air" }, w.env, 0);
+    r = commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 10);
+    assert.deepEqual([r.outcome, r.record?.id, w.block()?.pic], ["repaired", SNAPSHOT_IDS.color, 2]);
+});
+
+test("the poll and the support check: a write the engine refuses (a loaded chunk that is not ticking) → unknown, retried later", () => {
+    // the support check's pop
+    let w = world({ record: recordJson("ir"), pic: 4, support: "air" });
+    w.fail.setAir = true;
+    let r = commitFrame(w.fs, { type: "pop", pos: POS }, w.env, 0);
+    assert.deepEqual([r.ok, r.outcome], [false, "unknown"]);
+    assert.deepEqual(w.log, [], "no frame item, no sound");
+    assert.deepEqual(w.deferred.map((d) => d[0]), ["pop"]);
+    // the poll's pop
+    r = commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 0);
+    assert.deepEqual([r.ok, r.outcome], [false, "unknown"]);
+    assert.deepEqual(w.log, []);
+    w.fail.setAir = false;
+    assert.equal(commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 40).outcome, "popped", "the next round pops it");
+    // the poll's repair
+    w = world({ record: recordJson("night"), pic: 1 });
+    w.fail.setPic = true;
+    r = commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 0);
+    assert.deepEqual([r.ok, r.outcome], [false, "unknown"]);
+    assert.deepEqual(w.deferred.map((d) => d[0]), ["repair"]);
+    assert.equal(w.block()?.pic, 1);
+    w.fail.setPic = false;
+    assert.equal(commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 40).outcome, "repaired");
+    assert.equal(w.block()?.pic, 3);
+    // a player's tap is no such case: a refused write there still throws (the engine reports it)
+    w = world({ support: "air" });
+    w.addPlayer("P1");
+    w.fail.setAir = true;
+    assert.throws(() => commitFrame(w.fs, { type: "tap", pos: POS, playerId: "P1" }, w.env, 0), /ticking/);
+});
+
+test("poll: the index's pic answers without parsing the record; a wrong pic reads the record, repairs it and returns it", () => {
+    const json = recordJson("color");
+    const w = world({ record: json, pic: 2 });
+    let reads = 0;
+    const get = w.fs.kv.get;
+    w.fs.kv = { ...w.fs.kv, get: (/** @type {string} */ k) => (reads++, get(k)) };
+    assert.equal(commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 0).outcome, "ok");
+    assert.equal(reads, 0, "the right picture: no record read");
+    const b = /** @type {any} */ (w.block());
+    b.pic = 0; // e.g. a frame placed where the record outlived its block
+    const r = commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 40);
+    assert.deepEqual([r.ok, r.outcome, r.record?.id], [true, "repaired", SNAPSHOT_IDS.color], "the record comes back (the wall renderer's show)");
+    assert.equal(reads, 1);
+    assert.equal(b.pic, 2);
+    // a stale index entry is corrected from the record itself
+    /** @type {any} */ (w.fs.index.get(KEY)).pic = 4;
+    b.pic = 4;
+    assert.equal(commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 80).outcome, "ok", "it agrees with the stale entry …");
+    b.pic = 3;
+    assert.equal(commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 120).outcome, "repaired");
+    assert.deepEqual([b.pic, w.fs.index.get(KEY)?.pic], [2, 2], "… until the picture differs: then the record decides");
 });
 
 test("onBreak when the frame was replaced by itself: the record stays and pic is repaired", () => {
