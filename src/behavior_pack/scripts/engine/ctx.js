@@ -10,7 +10,8 @@
 //    and "before.<event>" (world.afterEvents / beforeEvents) plus the synthetic "input.button" (Sneak / Jump pressed —
 //    real or injected by the E2E) and "settings.changed";
 //  * sessions: per-player state (Session), created on first use, dropped when the player leaves;
-//  * input seams: ctx.input.* reads (joystick, input mode, sneaking) with the E2E's ctx.inject.* overrides;
+//  * input seams: ctx.input.* reads (joystick, input mode, sneaking, the Sneak button held) with the E2E's ctx.inject.*
+//    overrides;
 //  * rights: isAdmin, game mode, permission level, Visitor;
 //  * items: inventory and slot helpers, our item data (core/item_data.js) with the §1 size checks and lore, give() with
 //    the decision-14 leftover rule (nothing is ever dropped), new cameras / exposed films / snapshots;
@@ -140,6 +141,8 @@ const injected = {
     mode: new Map(),
     /** @type {Map<string, boolean>} */
     sneaking: new Map(),
+    /** @type {Map<string, boolean>} */
+    sneakHeld: new Map(),
 };
 
 const now = () => system.currentTick;
@@ -726,6 +729,20 @@ export const ctx = {
                 return false;
             }
         },
+        /**
+         * The Sneak BUTTON held down now (inputInfo.getButtonState(Sneak) = Pressed), or the injected value; false when
+         * unreadable. A controller's or keyboard's hold — touch reports the button as a 1-tick pulse (InputButton.Sneak),
+         * so core/press.js reads it only off touch. @param {Player} player
+         */
+        sneakHeld(player) {
+            const v = injected.sneakHeld.get(player.id);
+            if (v !== undefined) return v;
+            try {
+                return player.inputInfo.getButtonState(InputButton.Sneak) === ButtonState.Pressed;
+            } catch {
+                return false;
+            }
+        },
     },
     /** E2E only: overrides for simulated players, which have no real input. */
     inject: {
@@ -744,13 +761,18 @@ export const ctx = {
             if (b === undefined) injected.sneaking.delete(playerId);
             else injected.sneaking.set(playerId, b);
         },
+        /** The Sneak button held (getButtonState): simulated players can't hold one. @param {string} playerId @param {boolean | undefined} b */
+        sneakHeld(playerId, b) {
+            if (b === undefined) injected.sneakHeld.delete(playerId);
+            else injected.sneakHeld.set(playerId, b);
+        },
         /** A Sneak / Jump press, dispatched like a real playerButtonInput Pressed. @param {Player} player @param {"sneak" | "jump"} button */
         button(player, button) {
             dispatcher.emit("input.button", player, button, now());
         },
         /** Clear every override (of one player, or all). @param {string} [playerId] */
         clear(playerId) {
-            for (const m of [injected.movement, injected.mode, injected.sneaking]) {
+            for (const m of [injected.movement, injected.mode, injected.sneaking, injected.sneakHeld]) {
                 if (playerId === undefined) m.clear();
                 else m.delete(playerId);
             }

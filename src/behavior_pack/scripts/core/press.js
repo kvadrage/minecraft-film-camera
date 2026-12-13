@@ -34,7 +34,10 @@
 //    sneakLowerTick) is set by a Sneak lower and kept until the player's NEXT Sneak press: the touch Sneak button is a
 //    toggle, so the tap that lowers also turns crouching on, and the client re-asserts isSneaking within 0.5 s (a script
 //    can't clear it; retail walk 1.26.70.3). The old 20-tick window then sent every later Aim / Shoot to the menu.
-//    Hold-to-sneak inputs (PS5 ○, keyboard Shift) release and press again for the menu — a new press.
+//    Hold-to-sneak inputs (PS5 ○, keyboard Shift) get the menu from a new press, or with the Sneak BUTTON still held at
+//    the press (sneakHeld, a controller or keyboard only: touch reports the button as a 1-tick pulse) — the mark is for
+//    a crouch whose button is up. Without that, a PS5 guest holding ○ on the raised camera (it lowers) and pressing L2
+//    while still holding re-raised it every time: each ○ on the raised camera renews the mark.
 //  * A cancel never waits for the debounce (a repeat of a refused or our-block tap is cancelled too); actions and
 //    hints happen only on counted presses.
 
@@ -74,6 +77,7 @@ export const HINT_VFRAME_SNAPSHOT = "filmcam.msg.vframe.snapshot";
  * @property {boolean} [cancelled] ev.cancel was already true (another add-on)
  * @property {boolean} raised the viewfinder is RAISED (core/viewfinder.js)
  * @property {boolean} [sneaking] player.isSneaking
+ * @property {boolean} [sneakHeld] the Sneak BUTTON is held down now (inputInfo.getButtonState; read only off touch)
  * @property {number | null} [sneakLowerTick] viewfinder.sneakLowerTick(state): the live "lowered by Sneak" mark, or null
  * @property {string} [inputMode] inputInfo.lastInputModeUsed ("Touch", "KeyboardAndMouse", "Gamepad", "MotionController")
  * @property {{typeId: string, hasInventory?: boolean}} [block] the tapped block (block events)
@@ -144,16 +148,22 @@ export function vanillaActs(block) {
 }
 
 /**
- * Sneak + Aim opens the camera menu — unless the crouch is the one a Sneak lower left on (a live mark, see the header).
+ * Sneak + Aim opens the camera menu — unless the crouch is the one a Sneak lower left on (a live mark, see the header)
+ * and the Sneak button is not held down at the press.
  * @param {boolean | undefined} sneaking
  * @param {number | null | undefined} sneakLowerTick the live "lowered by Sneak" mark (null: none)
+ * @param {boolean} [held] the Sneak button is held down now on a controller or keyboard (never trusted on touch)
  * @returns {boolean}
  */
-export function menuPress(sneaking, sneakLowerTick) {
-    return sneaking === true && typeof sneakLowerTick !== "number";
+export function menuPress(sneaking, sneakLowerTick, held = false) {
+    return sneaking === true && (typeof sneakLowerTick !== "number" || held === true);
 }
 
-/** A crosshair input (known and not Touch); diagnostics only since 2026-12-13 — raised taps shoot on every input. @param {string | undefined} mode */
+/**
+ * A crosshair input (known and not Touch): where a held Sneak button can be read (menuPress; touch reports a 1-tick
+ * pulse), and diagnostics — raised taps shoot on every input since 2026-12-13.
+ * @param {string | undefined} mode
+ */
 export const isCrosshairInput = (mode) => typeof mode === "string" && mode.length > 0 && mode !== "Touch";
 
 /**
@@ -164,7 +174,7 @@ export const isCrosshairInput = (mode) => typeof mode === "string" && mode.lengt
  */
 export function airAction(kind, ev) {
     switch (kind) {
-        case "camera": return menuPress(ev.sneaking, ev.sneakLowerTick) ? "menu" : "raise";
+        case "camera": return menuPress(ev.sneaking, ev.sneakLowerTick, ev.sneakHeld === true && isCrosshairInput(ev.inputMode)) ? "menu" : "raise";
         case "exposed": return "negatives";
         case "snapshot": return "viewer";
         default: return "book";

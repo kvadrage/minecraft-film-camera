@@ -103,6 +103,42 @@ test("camera idle: use → raise (after the rewind retry), Sneak + use → menu;
     }
 });
 
+test("camera idle after a Sneak-lower (a live mark): the Sneak button HELD on a controller (ctx.input.sneakHeld) opens the menu — the PS5's hold ○ + L2 on the raised camera; released, or on touch: raise", () => {
+    const { c, ctx } = fakeCtx();
+    const rec = recordEngine();
+    try {
+        const p = player();
+        ctx.session(p).vf = { s: "idle", sneakAt: 480 }; // ○ pressed on the raised camera lowered it (the mark)...
+        c.sneak.set(p.id, true); // ...and is still held: crouched
+        let held = true;
+        /** @type {any} */ (ctx.input).sneakHeld = () => held;
+        c.mode.set(p.id, "Gamepad");
+        use(c, p, CAMERA()); // L2 while holding ○
+        flush(c);
+        assert.equal(rec.calls.at(-1).fn, "viewfinder.menu", "held ○ + L2: the camera menu");
+        held = false; // ○ released, the crouch kept (a toggle-crouch setting)
+        c.tick += 20;
+        use(c, p, CAMERA());
+        flush(c);
+        assert.equal(rec.calls.at(-1).fn, "viewfinder.raise", "released: the mark raises");
+        held = true;
+        c.mode.set(p.id, "Touch"); // touch reports the button as a 1-tick pulse: a held reading is never trusted there
+        c.tick += 20;
+        use(c, p, CAMERA());
+        flush(c);
+        assert.equal(rec.calls.at(-1).fn, "viewfinder.raise", "touch: the mark decides (the toggle left the player crouched)");
+        delete (/** @type {any} */ (ctx.input)).sneakHeld; // a ctx without the reading (older fakes): the mark rule alone
+        c.mode.set(p.id, "Gamepad");
+        c.tick += 20;
+        use(c, p, CAMERA());
+        flush(c);
+        assert.equal(rec.calls.at(-1).fn, "viewfinder.raise");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
 test("the debounce: a press counts after 10 quiet ticks; a hold never re-arms (core/press.js)", () => {
     const { c } = fakeCtx();
     const rec = recordEngine();

@@ -63,7 +63,7 @@ const DATA_KEY = Object.freeze({ camera: CAM_DP, exposed: FILM_DP, snapshot: SNA
  * @property {() => number} now
  * @property {(player: any) => any} session
  * @property {(player: any) => boolean} valid
- * @property {{ mode(player: any): string | undefined, sneaking(player: any): boolean }} input
+ * @property {{ mode(player: any): string | undefined, sneaking(player: any): boolean, sneakHeld?(player: any): boolean }} input
  * @property {{ selected(player: any): number }} items
  * @property {(player: any, key: string, args?: any[], opts?: any) => void} msg
  * @property {(where: string, err: unknown) => void} error
@@ -193,7 +193,7 @@ export function install(ctx) {
         /** @type {RawPress} */
         const raw = {
             source, tick, item: typeId, raised: isRaised(s.vf), sneaking: ctx.input.sneaking(player),
-            sneakLowerTick: sneakLowerTick(s.vf), inputMode: ctx.input.mode(player),
+            sneakHeld: ctx.input.sneakHeld?.(player) === true, sneakLowerTick: sneakLowerTick(s.vf), inputMode: ctx.input.mode(player),
         };
         if (source !== "use") raw.cancelled = ev.cancel === true;
         if (source === "block") {

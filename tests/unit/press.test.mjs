@@ -173,6 +173,30 @@ test("route camera idle: Sneak + Aim opens the menu only without a live 'lowered
     assert.equal(menuPress(undefined, null), false);
 });
 
+test("route camera idle: the Sneak BUTTON held at the press on a controller or keyboard is Sneak + Use = the menu, mark or not (PS5: hold ○ on the raised camera, L2 while still holding); touch never reads held", () => {
+    // the beta checklist's PS5 path (the stick unverified under the lock → the menu for zoom and mode): on the raised
+    // camera the guest holds ○ — that press lowers it and sets the mark — and presses L2 while still holding. The mark
+    // alone re-raised the camera every time (each new ○ on the raised camera renews it): the menu never opened.
+    for (const inputMode of ["Gamepad", "KeyboardAndMouse", "MotionController"]) {
+        assert.equal(r({ sneaking: true, sneakLowerTick: 95, sneakHeld: true, inputMode }).action, "menu", `${inputMode}: held at the press`);
+        assert.equal(r({ sneaking: true, sneakLowerTick: 95, sneakHeld: true, inputMode, source: "block", block: block("minecraft:stone") }).action, "menu", `${inputMode}: on a plain block too`);
+        assert.equal(r({ sneaking: true, sneakLowerTick: 95, sneakHeld: false, inputMode }).action, "raise", `${inputMode}: released (a toggle-crouch setting keeps the crouch): the mark raises`);
+        assert.equal(r({ sneaking: false, sneakLowerTick: 95, sneakHeld: true, inputMode }).action, "raise", `${inputMode}: not sneaking: raise`);
+        assert.equal(r({ sneaking: true, sneakLowerTick: null, sneakHeld: true, inputMode }).action, "menu", `${inputMode}: no mark: the menu as before`);
+    }
+    // touch reports the Sneak button as a 1-tick pulse (InputButton.Sneak): never trust a held reading there — the mark
+    // decides (the toggle leaves the player crouched after a Sneak-lower), as it does for an unknown input
+    for (const inputMode of ["Touch", undefined, ""]) {
+        assert.equal(r({ sneaking: true, sneakLowerTick: 95, sneakHeld: true, inputMode }).action, "raise", `${inputMode}: the mark decides`);
+    }
+    assert.equal(r({ item: ITEMS.exposed, sneaking: true, sneakLowerTick: 95, sneakHeld: true, inputMode: "Gamepad" }).action, "negatives");
+    assert.equal(r({ raised: true, sneaking: true, sneakLowerTick: 95, sneakHeld: true, inputMode: "Gamepad" }).action, "shutter", "raised: the shutter");
+    assert.equal(menuPress(true, 95, true), true);
+    assert.equal(menuPress(true, 95, false), false);
+    assert.equal(menuPress(true, 95), false);
+    assert.equal(menuPress(false, null, true), false);
+});
+
 test("route camera raised: itemUse is the shutter; block and entity taps are always cancelled and are the shutter on every input", () => {
     const use = r({ raised: true });
     assert.deepEqual([use.cancel, use.action], [false, "shutter"]);

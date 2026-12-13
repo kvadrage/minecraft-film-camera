@@ -762,7 +762,7 @@ test("viewfinder: a raised block tap is the shutter on every input — a Touch p
     }
 }, { nocheats: true });
 
-test("viewfinder: the Sneak toggle — after a Sneak-lower a touch player stays crouched: Aim / Shoot raises again any time later (not the menu), also after a Jump-lower, until the next Sneak press; a PS5 (○ hold) and a keyboard (Shift) get the menu from a new press", async () => {
+test("viewfinder: the Sneak toggle — after a Sneak-lower a touch player stays crouched: Aim / Shoot raises again any time later (not the menu), also after a Jump-lower, until the next Sneak press; a PS5 (○ hold) and a keyboard (Shift) get the menu from a new press, or with ○ still held from the press that lowered", async () => {
     // retail walk (touch, 1.26.70.3): the Sneak button is a toggle and the client re-asserts isSneaking, so the tap that
     // lowered the camera leaves the player crouched. Simulated players have no input: the Sneak / Jump presses and the
     // crouch (isSneaking) are injected (ctx.inject), the Aim / Shoot / Use presses are real (useItemInSlot → itemUse).
@@ -799,8 +799,11 @@ test("viewfinder: the Sneak toggle — after a Sneak-lower a touch player stays 
         input.jump(sim); // the touch way down: the crouch stays on
         await sleep(30);
         check("a Jump-lower keeps the mark (the crouch is still on)", !isUp(sim) && vfOf(sim)?.sneakAt === mark, vfOf(sim));
+        M.inject.sneakHeld(sim.id, true); // a held Sneak button reading: touch reports a 1-tick pulse, never trusted there
         await aim();
-        check("…so Aim / Shoot raises again, no menu", isUp(sim) && menu.calls.length === 0, { raised: isUp(sim), menu: menu.calls.length });
+        M.inject.sneakHeld(sim.id, undefined);
+        check("…so Aim / Shoot raises again, no menu (on touch even a held Sneak reading changes nothing: the mark decides)", isUp(sim) && menu.calls.length === 0,
+            { raised: isUp(sim), menu: menu.calls.length });
         await sleep(12);
         input.jump(sim);
         await sleep(12);
@@ -851,6 +854,24 @@ test("viewfinder: the Sneak toggle — after a Sneak-lower a touch player stays 
         await sleep(3);
         check("PS5: ○ held again (a new press) + L2 opens the camera menu", menu.calls.length === 2 && !isUp(pad), { menu: menu.calls.length, raised: isUp(pad) });
         input.sneaking(pad, false);
+        // the beta checklist's PS5 path (the stick may not work under the lock → the menu for zoom and mode): on the RAISED
+        // camera hold ○ — that press lowers it and sets the mark — and press L2 while still holding
+        await sleep(12);
+        pad.useItemInSlot(0);
+        await sleep(3);
+        check("PS5: L2 raised the camera again", isUp(pad), state(pad));
+        await sleep(12);
+        input.sneak(pad); // ○ pressed on the raised camera: lowers, sets the mark ...
+        input.sneaking(pad, true);
+        M.inject.sneakHeld(pad.id, true); // ... and stays held (getButtonState Pressed: a simulated player can't hold a button)
+        await sleep(12);
+        check("PS5: ○ on the raised camera lowers it (the mark set)", !isUp(pad) && typeof vfOf(pad)?.sneakAt === "number", vfOf(pad));
+        pad.useItemInSlot(0);
+        await sleep(3);
+        check("PS5: L2 while still holding that ○ opens the camera menu (the mark alone re-raised the camera every time)", menu.calls.length === 3 && !isUp(pad),
+            { menu: menu.calls.length, raised: isUp(pad) });
+        M.inject.sneakHeld(pad.id, undefined);
+        input.sneaking(pad, false);
 
         // keyboard: Shift is hold-to-sneak, right click = Use
         input.mode(pad, "KeyboardAndMouse");
@@ -869,7 +890,7 @@ test("viewfinder: the Sneak toggle — after a Sneak-lower a touch player stays 
         await sleep(12);
         pad.useItemInSlot(0);
         await sleep(3);
-        check("keyboard: Shift-lower, then Shift held again + right click opens the camera menu", menu.calls.length === 3 && !isUp(pad), { menu: menu.calls.length, raised: isUp(pad) });
+        check("keyboard: Shift-lower, then Shift held again + right click opens the camera menu", menu.calls.length === 4 && !isUp(pad), { menu: menu.calls.length, raised: isUp(pad) });
         input.sneaking(pad, false);
     } finally {
         menu.restore();
