@@ -296,3 +296,12 @@ filmcam.biome.basalt_deltas=Базальтовые дельты
 filmcam.biome.end_islands=Острова Края
 ## foundation (engine glue shared services): item lore
 filmcam.lore.film=Кадров: %s ∙ %s
+## C-viewer
+filmcam.viewer.title=Кадр %s/%s ∙ %s
+filmcam.viewer.back=Назад
+filmcam.dark.choose=Какую плёнку проявить?
+filmcam.dark.free=Творческий режим: проявка бесплатна
+filmcam.dark.discarded=Плёнка выброшена
+filmcam.viewer.frame_damaged=Кадр повреждён
+filmcam.dark.damaged=Повреждённые кадры: %s
+filmcam.dark.wait=Проявка… дождитесь снимков

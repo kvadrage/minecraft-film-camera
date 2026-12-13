@@ -72,13 +72,26 @@ test("isOurTitle only for strings that start with the prefix", () => {
     assert.ok(!isOurTitle({ text: "§f§c§1" }));
 });
 
-test("fineTitle: marker first, then the caption; exact mode is the marker alone", () => {
-    assert.deepEqual(fineTitle("Frame 3/12"), { rawtext: [{ text: "§f§c§p" }, { text: "Frame 3/12" }] });
-    const raw = { translate: "filmcam.msg.viewer.title", with: { rawtext: [{ text: "3" }] } };
-    assert.deepEqual(fineTitle(raw), { rawtext: [{ text: "§f§c§p" }, raw] });
+test("fineTitle: marker first, a reset, then the caption; exact mode is the marker alone", () => {
+    assert.deepEqual(fineTitle("Frame 3/12"), { rawtext: [{ text: "§f§c§p§r" }, { text: "Frame 3/12" }] });
+    const raw = { translate: "filmcam.viewer.title", with: { rawtext: [{ text: "3" }] } };
+    assert.deepEqual(fineTitle(raw), { rawtext: [{ text: "§f§c§p§r" }, raw] });
     assert.equal(fineTitle(raw, true), "§f§c§p");
     assert.equal(fineTitle(undefined), "§f§c§p");
     assert.equal(fineTitle(""), "§f§c§p");
+});
+
+test("fineTitle: the reset keeps the caption out of the marker's gold, and the prefix test still sees the marker (R3)", () => {
+    const resolved = fineTitle("Frame 3/12").rawtext.map((p) => p.text).join("");
+    assert.equal(resolved, "§f§c§p§rFrame 3/12");
+    assert.ok(isFineTitle(resolved), "isFineTitle: the marker is still the prefix");
+    // what '%.Ns' sees on retail (UTF-8 bytes, R3): the first 9 bytes are exactly the marker
+    const firstBytes = (s, n) => Buffer.from(s, "utf8").subarray(0, n).toString("utf8");
+    assert.equal(firstBytes(resolved, 9), FINE_MARKER, "'%.9s' half of prefixExpr matches");
+    assert.notEqual(firstBytes(resolved, 6), FINE_MARKER, "'%.6s' (bytes) never matches the full marker");
+    // the caption starts right after a reset: the last code before it is §r, not the marker's §p
+    const codes = resolved.slice(0, resolved.indexOf("F")).match(/§./g);
+    assert.equal(codes?.at(-1), "§r");
 });
 
 test("isFineTitle: prefix check by default, equality in the R3 fallback", () => {
@@ -95,7 +108,7 @@ test("JSON UI expressions match the stage-0 spike's working bindings", () => {
     assert.equal(HUD_TITLE_BINDING, "#hud_title_text_string");
     assert.equal(FORM_TITLE_BINDING, "#title_text");
     assert.equal(equalsExpr(HUD_TITLE_BINDING, VF_CODE.plain), "(#hud_title_text_string = '§f§c§1')");
-    // R3 decides whether the client counts '%.Ns' in characters or UTF-8 bytes: both slices until then
+    // R3 (retail 1.26.70.3): '%.Ns' counts UTF-8 bytes, so the '%.9s' slice matches; the character slice is kept
     assert.equal(prefixExpr(FORM_TITLE_BINDING, FINE_MARKER), "((('%.6s' * #title_text) = '§f§c§p') or (('%.9s' * #title_text) = '§f§c§p'))");
     assert.equal(prefixExpr(FORM_TITLE_BINDING, CODE_PREFIX), "((('%.4s' * #title_text) = '§f§c') or (('%.6s' * #title_text) = '§f§c'))");
     assert.equal(prefixExpr(HUD_TITLE_BINDING, CODE_PREFIX), "((('%.4s' * #hud_title_text_string) = '§f§c') or (('%.6s' * #hud_title_text_string) = '§f§c'))");

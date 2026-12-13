@@ -1,0 +1,803 @@
+// engine/darkroom_pages.js + darkroom_job.js + darkroom_flow.js — the Darkroom Table (spec §8, §11), driven through
+// a fake ctx (a fake inventory with the ctx.items semantics, the real core film store over a memory KV, a fake work
+// queue that runs a job's handlers on demand) and fake forms.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { d1Body, d1Buttons, processLine, needList, alternatives, changePage, chooserPage, zoomLabel, KEYS } from "../../src/behavior_pack/scripts/engine/darkroom_pages.js";
+import {
+    developData, developStep, developDone, developPercent, commitDevelop, developHandlers, readInventory, createDamageLog, KEY_DAMAGED,
+    REFUSE_SOUND, DAMAGE_LOG_MAX,
+} from "../../src/behavior_pack/scripts/engine/darkroom_job.js";
+import { createDarkroom, KEY_BUSY, KEY_DISCARDED, KEY_WAIT, WAIT_HOLD_TICKS } from "../../src/behavior_pack/scripts/engine/darkroom_flow.js";
+import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
+import { memoryKV, loadStore, newRollId, commitStoreFrame, FILM_CAP, deleteFrames, rollInfo, hasFrame, frameKey } from "../../src/behavior_pack/scripts/core/film_store.js";
+import { encodeStoreFrame, decodeSnapshot, SNAPSHOT_IDS, utf8Bytes } from "../../src/behavior_pack/scripts/core/codec.js";
+import { develop } from "../../src/behavior_pack/scripts/core/develop.js";
+import { planDarkroom, MSG as DARK_MSG, DONE_SOUND } from "../../src/behavior_pack/scripts/core/darkroom.js";
+import { packPixel, hazeWord, depthCode, SKY_WORD, KIND_BLOCK, FACE_UP, FACE_NS, HEAT_ORGANIC, HEAT_AMBIENT, FLAG_FOLIAGE } from "../../src/behavior_pack/scripts/core/pixel.js";
+import {
+    parseFilmData, serializeFilm, filmLore, FILM_DP, SNAP_DP, PIC_DP, ITEM_EXPOSED, checkSnapshotItem, snapLore,
+} from "../../src/behavior_pack/scripts/core/item_data.js";
+import { zoomCode } from "../../src/behavior_pack/scripts/core/zoom.js";
+
+setStubLogger(() => {});
+
+// ── a fake world (the same semantics as ctx.items) ─────────────────────────────
+const W = 80, H = 60;
+const LETTER = { plain: "p", night: "n", thermal: "t" };
+const NAMES = {
+    "minecraft:ink_sac": "item.dye.black.name", "minecraft:black_dye": "item.dye.black_new.name", "minecraft:red_dye": "item.dye.red.name",
+    "minecraft:yellow_dye": "item.dye.yellow.name", "minecraft:blue_dye": "item.dye.blue_new.name", "minecraft:lapis_lazuli": "item.dye.blue.name",
+    "filmcam:night_developer": "NightDeveloper", "filmcam:ir_developer": "InfraredDeveloper",
+};
+const nameOf = (id) => NAMES[id] ?? id;
+
+function sceneWords(variant = 0) {
+    const words = new Uint32Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        if (y < 20) words[i] = y > 17 ? hazeWord(depthCode(80)) : SKY_WORD;
+        else if (x >= 20 + variant * 6 && x < 40 + variant * 6 && y >= 24 && y < 44) words[i] = packPixel({ kind: KIND_BLOCK, albedo: 11, L: 15, S: 15, heat: HEAT_AMBIENT, face: FACE_NS, depth: depthCode(12), flags: 0 });
+        else words[i] = packPixel({ kind: KIND_BLOCK, albedo: 1, L: 15, S: 15, heat: HEAT_ORGANIC, face: FACE_UP, depth: depthCode(4 + (H - y)), flags: FLAG_FOLIAGE });
+    }
+    return words;
+}
+function header(o = {}) {
+    return {
+        v: 1, w: W, h: H, pal: 1, mode: o.mode ?? "plain", zoom: o.zoom ?? 1, vfov: 70, tele: 0, dim: "minecraft:overworld",
+        biome: "minecraft:plains", tod: 6000, day: 5, moon: 0, wx: "clear", uw: 0, eye: [10.5, -58.4, 20.5], yaw: 0, pitch: 0,
+        by: o.by ?? "Alex", byId: o.byId ?? "-7", at: 1, tick: 77, reach: 96, top: [["tile.grass.name", 2400]], mobs: [], who: [], ms: 1200, av: "0.1.1",
+    };
+}
+
+function fakeWorld() {
+    const store = loadStore(memoryKV(), 0).store;
+    const t = { now: 5000 };
+    const sessions = new Map(), players = new Map();
+    const errors = [], msgs = [], chats = [], sounds = [], queued = [];
+    /** the queue's jobs not run yet, and the active one (another player's when blockQueue() was called) */
+    const pending = [];
+    let active = null;
+    let queueOk = true;
+    let seed = 12345;
+    const rng = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const slotOf = (p, i) => {
+        if (!Number.isInteger(i) || i < 0 || i >= 36) return undefined;
+        return {
+            isValid: true,
+            hasItem: () => !!p.inv[i],
+            get typeId() { if (!p.inv[i]) throw new Error("The container slot is empty"); return p.inv[i].typeId; },
+            get amount() { return p.inv[i]?.amount ?? 0; },
+            set amount(v) { p.inv[i].amount = v; },
+            getDynamicProperty: (k) => p.inv[i]?.dp[k],
+            setDynamicProperty: (k, v) => { p.inv[i].dp[k] = v; },
+            setLore: (l) => { p.inv[i].lore = l; },
+            setItem: (s) => { p.inv[i] = s ? { ...s, dp: { ...s.dp } } : null; },
+        };
+    };
+    const typeOf = (s) => (s && s.hasItem() ? s.typeId : undefined);
+    const ctx = {
+        now: () => t.now,
+        session: (p) => {
+            let s = sessions.get(p.id);
+            if (!s) sessions.set(p.id, (s = { c: {} }));
+            return s;
+        },
+        valid: (p) => !!p && p.isValid !== false,
+        playerById: (id) => players.get(id),
+        error: (where, e) => errors.push([where, String(e)]),
+        log: () => {},
+        dbg: () => {},
+        store,
+        isCreative: (p) => p.mode === "creative",
+        isVisitor: (p) => p.visitor === true,
+        isSpectator: (p) => p.mode === "spectator",
+        msg: (p, key, args = [], opts = {}) => msgs.push({ p: p.id, key, args, opts }),
+        chat: (p, key, args = []) => chats.push({ p: p.id, key, args }),
+        sound: (p, id) => sounds.push({ p: p.id, id }),
+        queue: {
+            enqueue: (spec) => {
+                if (!queueOk) return { ok: false, reason: "player" };
+                const job = { jobId: `j${queued.length + 1}`, playerId: spec.playerId, kind: spec.kind, data: spec.data };
+                queued.push({ job, handlers: spec.handlers });
+                pending.push(job);
+                return { ok: true, job };
+            },
+            jobOf: (id) => [active, ...pending].find((j) => j && j.playerId === id),
+            status: () => ({ waiting: pending.length, active: active ? { jobId: active.jobId } : null }),
+        },
+        items: {
+            selected: (p) => p.selected,
+            slot: slotOf,
+            typeOf,
+            scan: (p, keys = []) => p.inv.map((it, i) => (it ? { index: i, typeId: it.typeId, amount: it.amount, dp: Object.fromEntries(keys.map((k) => [k, it.dp[k]])) } : null)),
+            readFilm: (s) => parseFilmData(s?.getDynamicProperty(FILM_DP)),
+            writeFilm: (s, film) => { s.setDynamicProperty(FILM_DP, serializeFilm(film)); s.setLore(filmLore(film)); },
+            newSnapshot: (item) => {
+                const snap = checkSnapshotItem(item);
+                return { typeId: item.typeId, amount: 1, dp: { [SNAP_DP]: item.snap, [PIC_DP]: item.pic }, lore: snapLore(snap) };
+            },
+            give: (p, stack) => {
+                const k = p.inv.findIndex((x) => !x);
+                if (k < 0) return false;
+                p.inv[k] = { ...stack, dp: { ...stack.dp } };
+                return true;
+            },
+            clearSlot: (p, i, expect) => {
+                const s = slotOf(p, i);
+                if (!s || !typeOf(s) || !expect(s)) return false;
+                s.setItem(undefined);
+                return true;
+            },
+            replaceSlot: (p, i, expect, stack) => {
+                const s = slotOf(p, i);
+                if (!s || !typeOf(s) || !expect(s)) return false;
+                s.setItem(stack);
+                return true;
+            },
+        },
+    };
+    return {
+        ctx, store, t, errors, msgs, chats, sounds, queued, players, rng,
+        refuseQueue: () => { queueOk = false; },
+        /** Another player's job holds the one active slot (ours would wait behind it). */
+        blockQueue: () => { active = { jobId: "other", playerId: "id-other", kind: "capture" }; },
+        unblockQueue: () => { active = null; },
+        player(name = "Alex", o = {}) {
+            const p = { id: `id-${name}`, name, inv: Array(36).fill(null), selected: 0, isValid: true, mode: "survival", ...o };
+            players.set(p.id, p);
+            return p;
+        },
+        /** Run the queued job's handlers to the end (start, every step, finish, released). */
+        runJob(entry = queued[queued.length - 1]) {
+            const { job, handlers } = entry;
+            const k = pending.indexOf(job);
+            if (k >= 0) pending.splice(k, 1);
+            handlers.start?.(job);
+            let steps = 0;
+            const progress = [];
+            while (!handlers.done(job)) {
+                handlers.step(job);
+                steps += 1;
+                if (steps % 20 === 0) progress.push(handlers.progress(job));
+                if (steps > 100000) throw new Error("runaway job");
+            }
+            const r = handlers.finish?.(job);
+            handlers.released?.(job, "done");
+            return { steps, progress, finish: r };
+        },
+    };
+}
+const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
+
+function giveFilm(w, p, o = {}) {
+    const n = o.frames ?? 3;
+    const modes = o.modes ?? ["plain", "night", "thermal"], zooms = o.zooms ?? [1, 1.5, 2];
+    const roll = newRollId(w.store, w.rng);
+    let m = "";
+    for (let i = 0; i < n; i++) {
+        const mode = modes[i % modes.length], zoom = zooms[i % zooms.length];
+        const frame = encodeStoreFrame(header({ mode, zoom, by: p.name, byId: p.id }), sceneWords(i));
+        assert.ok(commitStoreFrame(w.store, { roll, itemN: i, frame, by: p.name, byId: p.id, playerId: p.id, playerName: p.name, now: w.t.now }).ok);
+        m += LETTER[mode] + zoomCode(zoom);
+    }
+    const film = { v: 1, roll, cap: FILM_CAP, shot: n, by: p.name, byId: p.id, t0: 1, t1: 2, fr: [...Array(n).keys()], m };
+    p.inv[o.slot ?? 0] = { typeId: ITEM_EXPOSED, amount: 1, dp: { [FILM_DP]: serializeFilm(film) }, lore: filmLore(film) };
+    return { roll, film };
+}
+const item = (typeId, amount = 1) => ({ typeId, amount, dp: {} });
+function fakeUi() {
+    const ui = {
+        shown: [],
+        answers: [],
+        actionForm: (title, body, buttons) => ({ kind: "action", title, body, buttons }),
+        modalForm: (title, fields) => ({ kind: "modal", title, fields }),
+        show: async (form) => {
+            ui.shown.push(form);
+            const a = ui.answers.shift();
+            return a ? a(form) : { canceled: true, cancelationReason: "UserClosed" };
+        },
+    };
+    return ui;
+}
+function hasKey(m, key) {
+    if (!m || typeof m !== "object") return false;
+    if (m.translate === key) return true;
+    if (Array.isArray(m)) return m.some((x) => hasKey(x, key));
+    if (m.with && hasKey(m.with, key)) return true;
+    return Array.isArray(m.rawtext) && m.rawtext.some((x) => hasKey(x, key));
+}
+const press = (key) => (form) => {
+    const i = (form.buttons ?? []).findIndex((b) => hasKey(b.text, key));
+    return i < 0 ? { canceled: true } : { canceled: false, selection: i };
+};
+const submit = (values) => (form) => (form.kind === "modal" ? { canceled: false, formValues: values } : { canceled: true });
+const EN = {
+    "filmcam.msg.dark.film": "Exposed Film ∙ frames: %s ∙ %s", "filmcam.msg.dark.process": "Process: %s", "filmcam.msg.dark.costs": "Costs: %s",
+    "filmcam.msg.dark.ok": "You have everything.", "filmcam.msg.dark.missing": "Missing: %s", "filmcam.msg.dark.room": "Room for snapshots: %s",
+    "filmcam.msg.dark.blank": "Blank frames: %s", "filmcam.msg.dark.all_blank": "All frames on this film are blank", "filmcam.msg.dark.or": "%s or %s",
+    "filmcam.process.as_shot": "As shot", "filmcam.process.bw": "Black & White", "filmcam.process.color": "Full color",
+    "filmcam.process.night": "Night enhancement", "filmcam.process.ir": "Infrared", "filmcam.dark.free": "Creative mode: developing is free",
+    "filmcam.msg.dark.frame": "Frame %s ∙ %s ∙ %s", "filmcam.mode.plain": "Plain view", "filmcam.mode.night": "Night view", "filmcam.mode.thermal": "Thermal view",
+    "item.dye.black.name": "Ink Sac", "item.dye.black_new.name": "Black Dye", "item.dye.red.name": "Red Dye", "item.dye.yellow.name": "Yellow Dye",
+    "item.dye.blue_new.name": "Blue Dye", "item.dye.blue.name": "Lapis Lazuli", NightDeveloper: "Night Developer", InfraredDeveloper: "Infrared Developer",
+    "filmcam.dark.damaged": "Damaged frames: %s", "filmcam.dark.wait": "Developing… wait for the snapshots",
+};
+function render(m) {
+    if (m === undefined || m === null) return "";
+    if (typeof m === "string") return m;
+    if (m.text !== undefined) return m.text;
+    if (m.translate !== undefined) {
+        const args = (m.with?.rawtext ?? []).map(render);
+        let n = 0;
+        return (EN[m.translate] ?? `⟦${m.translate}⟧`).replace(/%s/g, () => args[n++] ?? "");
+    }
+    return (m.rawtext ?? []).map(render).join("");
+}
+const bodyLines = (body) => render(body).split("§r\n");
+const btnIds = (page) => d1Buttons(page).map((b) => b.id);
+const pageOf = (w, p, o = {}) => {
+    const slots = readInventory(w.ctx, p);
+    const film = parseFilmData(slots[o.slot ?? 0].film);
+    return planDarkroom({ film, filmSlot: o.slot ?? 0, hasFrame: (i) => hasFrame(w.store, film.roll, i), slots, creative: p.mode === "creative", visitor: p.visitor === true, choice: o.choice });
+};
+const COLOR_SET = () => [item("minecraft:red_dye", 2), item("minecraft:yellow_dye", 2), item("minecraft:blue_dye", 2)];
+
+// ── pages ──────────────────────────────────────────────────────────────────────
+test("D1 lines: the film, 'Process: As shot: …', the costs with alternatives, 'Missing: …' — and no develop button until everything is there", () => {
+    const w = fakeWorld();
+    const p = w.player();
+    giveFilm(w, p, { frames: 3 });
+    const page = pageOf(w, p);
+    assert.deepEqual(bodyLines(d1Body(page, nameOf)), [
+        "Exposed Film ∙ frames: 3 ∙ Alex",
+        "Process: As shot: Full color ×1, Night enhancement ×1, Infrared ×1",
+        "Costs: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1, Night Developer ×1, Infrared Developer ×1",
+        "Missing: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1, Night Developer ×1, Infrared Developer ×1",
+    ]);
+    assert.deepEqual(btnIds(page), ["change", "negatives"]);
+    p.inv.splice(1, 5, ...COLOR_SET(), item("filmcam:night_developer"), item("filmcam:ir_developer"));
+    const ok = pageOf(w, p);
+    assert.equal(bodyLines(d1Body(ok, nameOf))[3], "You have everything.");
+    assert.deepEqual(btnIds(ok), ["develop", "change", "negatives"]);
+    assert.equal(render(d1Buttons(ok)[0].text), "⟦filmcam.msg.dark.btn.develop⟧".replace("⟦filmcam.msg.dark.btn.develop⟧", render(d1Buttons(ok)[0].text)));
+    assert.deepEqual(d1Buttons(ok)[0].text, { translate: KEYS.btnDevelop, with: { rawtext: [{ text: "3" }] } });
+});
+
+test("D1: Room for snapshots when the capacity limits the plan; blank frames counted, never charged; the all-blank film offers only [Discard the film]", () => {
+    const w = fakeWorld();
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 3, modes: ["plain"] });
+    p.inv.splice(1, 3, ...COLOR_SET());
+    for (let i = 4; i < 36; i++) p.inv[i] = item("minecraft:dirt", 64);
+    p.inv[35] = null; // one free slot
+    const page = pageOf(w, p);
+    const lines = bodyLines(d1Body(page, nameOf));
+    assert.ok(lines.includes("Room for snapshots: 1"), lines.join(" | "));
+    assert.deepEqual(d1Buttons(page)[0].text.with.rawtext, [{ text: "1" }], "[Develop snapshots: 1]");
+    deleteFrames(w.store, roll, [1]);
+    const withBlank = pageOf(w, p);
+    assert.ok(bodyLines(d1Body(withBlank, nameOf)).includes("Blank frames: 1"));
+    assert.ok(bodyLines(d1Body(withBlank, nameOf))[1].endsWith("Full color ×2"), "the blank frame is never planned");
+    deleteFrames(w.store, roll, [0, 2]);
+    const blank = pageOf(w, p);
+    assert.deepEqual(bodyLines(d1Body(blank, nameOf)), ["Exposed Film ∙ frames: 3 ∙ Alex", "All frames on this film are blank"]);
+    assert.deepEqual(btnIds(blank), ["discard"]);
+});
+
+test("D1: the Black & White shortcut when 'As shot' is unaffordable and B/W is; creative is free; a Visitor only views negatives", () => {
+    const w = fakeWorld();
+    const p = w.player();
+    giveFilm(w, p, { frames: 3 });
+    p.inv[1] = item("minecraft:ink_sac", 1);
+    assert.deepEqual(btnIds(pageOf(w, p)), ["bw", "change", "negatives"]);
+    const c = w.player("Cora", { mode: "creative" });
+    giveFilm(w, c, { frames: 2 });
+    const free = pageOf(w, c);
+    assert.ok(bodyLines(d1Body(free, nameOf)).includes("Creative mode: developing is free"));
+    assert.deepEqual(btnIds(free), ["develop", "change", "negatives"]);
+    const v = w.player("Vic", { visitor: true });
+    giveFilm(w, v, { frames: 2 });
+    v.inv.splice(1, 3, ...COLOR_SET());
+    assert.deepEqual(btnIds(pageOf(w, v)), ["negatives"]);
+});
+
+test("names: alternatives joined with dark.or, nested for more; 'Name ×N' always with its count; the process line for another choice", () => {
+    assert.equal(render(alternatives(["minecraft:ink_sac", "minecraft:black_dye"], nameOf)), "Ink Sac or Black Dye");
+    assert.equal(render(alternatives(["a", "b", "c"], (id) => id)), "⟦a⟧ or ⟦b⟧ or ⟦c⟧".replace(/⟦(\w)⟧/g, "⟦$1⟧"));
+    assert.equal(render(needList([{ ids: ["minecraft:ink_sac", "minecraft:black_dye"], count: 1 }], nameOf)), "Ink Sac or Black Dye ×1");
+    assert.equal(render(needList([{ ids: ["minecraft:red_dye"], count: 3 }, { ids: ["minecraft:yellow_dye"], count: 3 }], nameOf)), "Red Dye ×3, Yellow Dye ×3");
+    const w = fakeWorld();
+    const p = w.player();
+    giveFilm(w, p, { frames: 3 });
+    assert.equal(render(processLine(pageOf(w, p, { choice: { process: "bw", frames: null } }))), "Process: Black & White ×3");
+    assert.equal(render(processLine(pageOf(w, p, { choice: { process: "as_shot", frames: [] } }))), "Process: As shot");
+    assert.equal(zoomLabel("n2"), "2×");
+    assert.equal(zoomLabel("--"), "—");
+});
+
+test("[Change process or frames]: one dropdown (As shot first) and one toggle per remaining frame 'Frame 2 ∙ Night view ∙ 1.5×'", () => {
+    const w = fakeWorld();
+    const p = w.player();
+    giveFilm(w, p, { frames: 3 });
+    const c = changePage(pageOf(w, p));
+    assert.equal(c.fields.length, 4);
+    assert.equal(c.fields[0].type, "dropdown");
+    assert.deepEqual(c.fields[0].items.map(render), ["As shot", "Black & White", "Full color", "Night enhancement", "Infrared"]);
+    assert.equal(c.fields[0].default, 0);
+    assert.deepEqual(c.fields.slice(1).map((f) => [f.type, render(f.label), f.default]), [
+        ["toggle", "Frame 1 ∙ Plain view ∙ 1×", true], ["toggle", "Frame 2 ∙ Night view ∙ 1.5×", true], ["toggle", "Frame 3 ∙ Thermal view ∙ 2×", true],
+    ]);
+    const chooser = chooserPage([{ slot: 3, frames: 9, by: "Alex" }, { slot: 7, frames: 2, by: "" }]);
+    assert.deepEqual(chooser.buttons.map((b) => [b.slot, render(b.text)]), [[3, "Exposed Film ∙ frames: 9 ∙ Alex"], [7, "Exposed Film ∙ frames: 2 ∙ —"]]);
+});
+
+// ── the develop job and the commit ─────────────────────────────────────────────
+test("the develop job: one record read, one row or one encode per step (never a whole frame), progress rises to 100 %", () => {
+    const w = fakeWorld();
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 2 });
+    const d = developData({ roll, filmSlot: 0, frames: [{ i: 0, process: "color" }, { i: 1, process: "bw" }] }, { by: p.name, byId: p.id, day: 9 });
+    const pct = [];
+    let steps = 0;
+    while (!developDone(d)) {
+        assert.equal(developStep(w.ctx, d), 0, "a develop step casts no ray");
+        steps += 1;
+        pct.push(developPercent(d));
+    }
+    assert.equal(steps, 2 * (1 + H + 1), "per frame: the record, 60 rows, the encode");
+    assert.ok(pct.every((v, k) => k === 0 || v >= pct[k - 1]) && pct.at(-1) === 100, "progress never goes back and ends at 100");
+    const r0 = d.results.get(0), r1 = d.results.get(1);
+    assert.ok("pic" in r0 && "pic" in r1);
+    const want0 = develop(sceneWords(0), header({ mode: "plain", zoom: 1, by: p.name, byId: p.id }), "color");
+    const got0 = decodeSnapshot(r0.snap, r0.pic);
+    assert.ok(got0.ok && got0.indices.every((v, k) => v === want0[k]), "the snapshot's picture is the frame's development");
+    assert.deepEqual(JSON.parse(r0.snap).dev, { by: p.name, byId: p.id, day: 9 });
+    assert.ok(utf8Bytes(r0.snap) + r0.pic.length <= 8000);
+});
+
+test("develop and commit: exact ingredients consumed, three snapshots (the last one into the film's slot), the emptied film and its roll gone, sound + chat", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 12 });
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 3, slot: 0 });
+    p.inv.splice(1, 5, ...COLOR_SET(), item("filmcam:night_developer", 3), item("filmcam:ir_developer", 1));
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(p, { slot: 0 });
+    await settle();
+    assert.equal(ui.shown.length, 1);
+    assert.equal(w.queued.length, 1, "one develop job queued");
+    assert.equal(w.queued[0].job.kind, "develop");
+    assert.equal(w.queued[0].job.data.roll, roll, "data.roll: the prune never touches it");
+    const run = w.runJob();
+    assert.ok(run.progress.every((pr) => pr.translate === "filmcam.msg.dark.developing"));
+    // the inventory now
+    const snaps = p.inv.filter((x) => x && x.typeId.startsWith("filmcam:snapshot_"));
+    assert.deepEqual(snaps.map((s) => s.typeId).sort(), [SNAPSHOT_IDS.color, SNAPSHOT_IDS.ir, SNAPSHOT_IDS.night].sort());
+    assert.equal(p.inv[0]?.typeId.startsWith("filmcam:snapshot_"), true, "the last snapshot took the film's slot");
+    assert.ok(!p.inv.some((x) => x?.typeId === ITEM_EXPOSED), "the emptied film is gone");
+    const count = (id) => p.inv.reduce((n, x) => n + (x?.typeId === id ? x.amount : 0), 0);
+    assert.deepEqual(["minecraft:red_dye", "minecraft:yellow_dye", "minecraft:blue_dye", "filmcam:night_developer", "filmcam:ir_developer"].map(count), [1, 1, 1, 2, 0],
+        "one colour portion, one night developer, one IR developer");
+    assert.equal(p.inv[5]?.typeId.startsWith("filmcam:snapshot_"), true, "the IR developer's emptied slot took a snapshot");
+    for (const s of snaps) {
+        const d = decodeSnapshot(s.dp[SNAP_DP], s.dp[PIC_DP]);
+        assert.ok(d.ok, "each snapshot decodes");
+        assert.equal(SNAPSHOT_IDS[d.snap.p], s.typeId);
+        assert.equal(d.snap.dev.day, 12);
+        assert.ok(utf8Bytes(s.dp[SNAP_DP]) + utf8Bytes(s.dp[PIC_DP]) <= 8000);
+        assert.ok(Array.isArray(s.lore) && s.lore.length >= 1, "lore from the snap");
+    }
+    assert.equal(rollInfo(w.store, roll), undefined, "the roll and its frames are deleted");
+    assert.equal(w.store.kv.get(frameKey(roll, 0)), undefined);
+    assert.deepEqual(w.sounds, [{ p: p.id, id: DONE_SOUND }]);
+    assert.deepEqual(w.chats, [{ p: p.id, key: DARK_MSG.done, args: ["3"] }]);
+    assert.deepEqual(w.errors, []);
+});
+
+test("a partial develop (Change: Black & White, frame 2 off): two B/W snapshots, the film keeps frame 2 ('--' codes for the others), their records deleted, frame 2's kept", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 3 });
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 3, slot: 0 });
+    p.inv[1] = item("minecraft:black_dye", 1);
+    ui.answers.push(press(KEYS.btnChange), submit([1, true, false, true]), press(KEYS.btnDevelop));
+    dark.open(p, { slot: 0 });
+    await settle();
+    assert.equal(ui.shown.length, 3, "D1, the change form, D1 again");
+    assert.equal(ui.shown[1].kind, "modal");
+    assert.ok(bodyLines(ui.shown[2].body).includes("Process: Black & White ×2"), bodyLines(ui.shown[2].body).join(" | "));
+    w.runJob();
+    const snaps = p.inv.filter((x) => x && x.typeId.startsWith("filmcam:snapshot_"));
+    assert.deepEqual(snaps.map((s) => s.typeId), [SNAPSHOT_IDS.bw, SNAPSHOT_IDS.bw]);
+    assert.deepEqual(snaps.map((s) => JSON.parse(s.dp[SNAP_DP]).fr).sort(), [0, 2]);
+    const film = parseFilmData(p.inv[0].dp[FILM_DP]);
+    assert.deepEqual(film.fr, [1]);
+    assert.equal(film.m, "--nh--", "m stays indexed by frame index");
+    assert.ok(JSON.stringify(p.inv[0].lore).includes('"1"'), "the film's lore counts one frame");
+    assert.ok(!p.inv.some((x) => x?.typeId === "minecraft:black_dye"), "the black dye was used");
+    assert.deepEqual([...rollInfo(w.store, roll).frames], [1]);
+    assert.equal(rollInfo(w.store, roll).hold, p.id, "the commit is our own access (a sighting)");
+});
+
+test("the commit re-validates: an ingredient gone after the press → 'Something changed', nothing consumed, no snapshot, the records kept", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 3 });
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 2, modes: ["plain"] });
+    p.inv.splice(1, 3, ...COLOR_SET());
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(p, { slot: 0 });
+    await settle();
+    p.inv[2] = null; // the yellow dye leaves while the job runs
+    w.runJob();
+    assert.deepEqual(w.msgs.map((m) => m.key), [DARK_MSG.changed]);
+    assert.deepEqual(w.msgs[0].opts, { sound: "random.click", pitch: 0.6 });
+    assert.ok(!p.inv.some((x) => x?.typeId.startsWith("filmcam:snapshot_")));
+    assert.deepEqual(p.inv[1], item("minecraft:red_dye", 2), "nothing consumed");
+    assert.equal(rollInfo(w.store, roll).frames.size, 2);
+    assert.deepEqual(parseFilmData(p.inv[0].dp[FILM_DP]).fr, [0, 1]);
+});
+
+test("the commit: a frame developed from a copy meanwhile (its record gone) is dropped as blank and not charged; a film moved to another slot is found by its roll", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 3 });
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 3, modes: ["plain"], slot: 0 });
+    p.inv.splice(1, 3, ...COLOR_SET());
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(p, { slot: 0 });
+    await settle();
+    const { job, handlers } = w.queued[0];
+    handlers.start(job);
+    while (!handlers.done(job)) handlers.step(job);
+    deleteFrames(w.store, roll, [1]); // another copy of the roll developed frame 1 meanwhile
+    p.inv[20] = p.inv[0];
+    p.inv[0] = null; // and the film moved
+    handlers.finish(job);
+    const snaps = p.inv.filter((x) => x && x.typeId.startsWith("filmcam:snapshot_"));
+    assert.deepEqual(snaps.map((s) => JSON.parse(s.dp[SNAP_DP]).fr).sort(), [0, 2]);
+    assert.ok(!p.inv.some((x) => x?.typeId === ITEM_EXPOSED), "frame 1 was blank: the film emptied and is gone");
+    assert.deepEqual(p.inv.slice(1, 4).map((x) => x && x.amount), [1, 1, 1], "one colour portion for two frames");
+    assert.equal(rollInfo(w.store, roll), undefined);
+});
+
+test("the commit: a record that does not decode is skipped and kept (never deleted); the others are developed", async () => {
+    const w = fakeWorld();
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 2, modes: ["plain"] });
+    w.store.kv.set(frameKey(roll, 1), JSON.stringify({ v: 9, h: {}, px: "W1:" }));
+    p.inv.splice(1, 3, ...COLOR_SET());
+    const d = developData({ roll, filmSlot: 0, frames: [{ i: 0, process: "color" }, { i: 1, process: "color" }] }, { by: p.name, byId: p.id, day: 1 });
+    while (!developDone(d)) developStep(w.ctx, d);
+    assert.equal(d.results.get(1).skip, "damaged");
+    const r = commitDevelop(w.ctx, p, d);
+    assert.ok(r.ok && JSON.stringify(r.developed) === "[0]", JSON.stringify(r));
+    assert.deepEqual(parseFilmData(p.inv[0].dp[FILM_DP]).fr, [1], "the damaged frame stays on the film");
+    assert.equal(typeof w.store.kv.get(frameKey(roll, 1)), "string", "and in the store");
+});
+
+test("Visitor and Spectator: a Visitor's D1 offers only [View negatives] and a Visitor's commit is refused; a Spectator gets nothing", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 3 });
+    const v = w.player("Vic", { visitor: true });
+    giveFilm(w, v, { frames: 1, modes: ["plain"] });
+    v.inv.splice(1, 3, ...COLOR_SET());
+    dark.open(v, { slot: 0 });
+    await settle();
+    assert.deepEqual(ui.shown[0].buttons.map((b) => b.text.translate), [KEYS.btnNegatives]);
+    const p = w.player("Pat");
+    const { roll } = giveFilm(w, p, { frames: 1, modes: ["plain"] });
+    p.inv.splice(1, 3, ...COLOR_SET());
+    const d = developData({ roll, filmSlot: 0, frames: [{ i: 0, process: "color" }] }, { by: p.name, byId: p.id, day: 1 });
+    while (!developDone(d)) developStep(w.ctx, d);
+    p.visitor = true;
+    assert.equal(commitDevelop(w.ctx, p, d).ok, false);
+    const s = w.player("Sid", { mode: "spectator" });
+    giveFilm(w, s, { frames: 1 });
+    const before = ui.shown.length;
+    dark.open(s, { slot: 0 });
+    await settle();
+    assert.equal(ui.shown.length, before, "a Spectator sees no form");
+});
+
+test("no film → the handbook's darkroom chapter (ENGINE.book.openChapter); several films → the chooser; the queue refusing → 'Camera busy, try again'", async () => {
+    const calls = [];
+    const saved = ENGINE.book.openChapter;
+    implement("book", { openChapter: (player, chapter) => calls.push([player.id, chapter]) });
+    try {
+        const w = fakeWorld(), ui = fakeUi();
+        const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 3 });
+        const p = w.player();
+        dark.open(p, { slot: 0 });
+        await settle();
+        assert.deepEqual(calls, [[p.id, "darkroom"]]);
+        assert.equal(ui.shown.length, 0);
+        giveFilm(w, p, { frames: 2, slot: 3 });
+        giveFilm(w, p, { frames: 1, slot: 7 });
+        p.selected = 0;
+        ui.answers.push((f) => ({ canceled: false, selection: 1 }));
+        dark.open(p, { slot: 0 });
+        await settle();
+        assert.equal(ui.shown.length, 2, "the chooser, then D1 of the chosen film");
+        assert.deepEqual(ui.shown[0].buttons.map((b) => render(b.text)), ["Exposed Film ∙ frames: 2 ∙ Alex", "Exposed Film ∙ frames: 1 ∙ Alex"]);
+        assert.equal(bodyLines(ui.shown[1].body)[0], "Exposed Film ∙ frames: 1 ∙ Alex");
+        // the queue refuses
+        const w2 = fakeWorld(), ui2 = fakeUi();
+        const dark2 = createDarkroom(w2.ctx, ui2, { viewer: () => undefined, nameOf, day: () => 3 });
+        const q = w2.player();
+        giveFilm(w2, q, { frames: 1, modes: ["plain"] });
+        q.inv.splice(1, 3, ...COLOR_SET());
+        w2.refuseQueue();
+        ui2.answers.push(press(KEYS.btnDevelop));
+        dark2.open(q, { slot: 0 });
+        await settle();
+        assert.deepEqual(w2.msgs.map((m) => m.key), [KEY_BUSY]);
+    } finally {
+        implement("book", { openChapter: saved });
+    }
+});
+
+test("[Develop] re-validates at the press: the page changed since it was shown → 'Something changed', no job", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 3 });
+    const p = w.player();
+    giveFilm(w, p, { frames: 2, modes: ["plain"] });
+    p.inv.splice(1, 3, ...COLOR_SET());
+    ui.answers.push((f) => { p.inv[1] = null; return press(KEYS.btnDevelop)(f); });
+    dark.open(p, { slot: 0 });
+    await settle();
+    assert.equal(w.queued.length, 0);
+    assert.deepEqual(w.msgs.map((m) => m.key), [DARK_MSG.changed]);
+});
+
+test("[Discard the film] on an all-blank film: re-validated, the film item removed, its roll deleted, a confirmation", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 3 });
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 2, slot: 5 });
+    p.selected = 5;
+    deleteFrames(w.store, roll, [0, 1]);
+    // the roll record outlives its frames until the discard (copies: their frames were developed elsewhere)
+    ui.answers.push(press(KEYS.btnDiscard));
+    dark.open(p, { slot: 5 });
+    await settle();
+    assert.equal(p.inv[5], null);
+    assert.equal(rollInfo(w.store, roll), undefined);
+    assert.deepEqual(w.msgs.map((m) => m.key), [KEY_DISCARDED]);
+});
+
+test("[View negatives] hands the film to the viewers with a way back to D1 ([Darkroom Table])", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const opened = [];
+    const viewer = {
+        openNegativesOf: (player, o) => opened.push({ player: player.id, ...o }),
+        claim: (player) => { const c = w.ctx.session(player).c; c.flow = (c.flow ?? 0) + 1; return c.flow; },
+        alive: (player, token) => w.ctx.session(player).c.flow === token,
+    };
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => viewer, nameOf, day: () => 3 });
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 2, slot: 2 });
+    p.selected = 2;
+    ui.answers.push(press(KEYS.btnNegatives));
+    dark.open(p, { slot: 2 });
+    await settle();
+    assert.equal(opened.length, 1);
+    assert.equal(opened[0].roll, roll);
+    assert.equal(opened[0].slot, 2);
+    opened[0].table();
+    await settle();
+    assert.equal(ui.shown.length, 2, "D1 again");
+    assert.equal(bodyLines(ui.shown[1].body)[0], "Exposed Film ∙ frames: 2 ∙ Alex");
+});
+
+test("the job's handlers: released with an error or by the watchdog → 'Something changed'; a player who left gets nothing committed", () => {
+    const w = fakeWorld();
+    const p = w.player();
+    const h = developHandlers(w.ctx);
+    h.released({ playerId: p.id }, "watchdog");
+    h.released({ playerId: p.id }, "left");
+    h.released({ playerId: p.id }, "done");
+    assert.deepEqual(w.msgs.map((m) => m.key), [DARK_MSG.changed]);
+    const { roll } = giveFilm(w, p, { frames: 1, modes: ["plain"] });
+    const job = { playerId: "nobody", data: developData({ roll, filmSlot: 0, frames: [{ i: 0, process: "color" }] }, { by: "x", byId: "y", day: 1 }) };
+    h.start(job);
+    while (!h.done(job)) h.step(job);
+    h.finish(job);
+    assert.equal(rollInfo(w.store, roll).frames.size, 1, "nothing committed for a player who is gone");
+    assert.deepEqual(h.progress(job), { translate: "filmcam.msg.dark.developing", with: { rawtext: [{ text: "100%" }] } });
+});
+
+// ── review fixes: damaged records, another player's film, a job still queued, the cursor ───────────────────────
+const snapsOf = (p) => p.inv.filter((x) => x && x.typeId.startsWith("filmcam:snapshot_"));
+const btnKeys = (form) => form.buttons.map((b) => b.text.translate);
+const count = (p, id) => p.inv.reduce((n, x) => n + (x?.typeId === id ? x.amount : 0), 0);
+
+test("the damage log: add / has / forget a roll; the oldest entries go first beyond its size", () => {
+    const log = createDamageLog(3);
+    log.add("aaaaaaaa", 1);
+    log.add("aaaaaaaa", 4);
+    log.add("bbbbbbbb", 0);
+    assert.ok(log.has("aaaaaaaa", 1) && log.has("aaaaaaaa", 4) && log.has("bbbbbbbb", 0) && !log.has("aaaaaaaa", 0));
+    log.forget("aaaaaaaa");
+    assert.ok(!log.has("aaaaaaaa", 1) && !log.has("aaaaaaaa", 4) && log.has("bbbbbbbb", 0));
+    for (let i = 0; i < 5; i++) log.add("cccccccc", i);
+    assert.equal(log.size, 3);
+    assert.ok(!log.has("bbbbbbbb", 0) && log.has("cccccccc", 4), "the oldest went first");
+    assert.ok(DAMAGE_LOG_MAX >= 192, "never smaller than the film store (FILM_STORE_MAX 192 frames)");
+});
+
+test("a record that does not decode: the job skips and logs it, the commit develops the rest and says 'Damaged frames: 1'; D1 then never plans or charges it and, once it is all that is left, offers only [Discard the film]", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const damaged = createDamageLog();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 4, damaged });
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 3, modes: ["plain"], slot: 0 });
+    const future = JSON.stringify({ v: 9, h: {}, px: "W9:" });
+    w.store.kv.set(frameKey(roll, 1), future);
+    p.inv.splice(1, 3, ...COLOR_SET());
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(p, { slot: 0 });
+    await settle();
+    assert.deepEqual(ui.shown[0].buttons[0].text, { translate: KEYS.btnDevelop, with: { rawtext: [{ text: "3" }] } }, "nothing known yet: the plan reads no record");
+    w.runJob();
+    assert.deepEqual(snapsOf(p).map((s) => JSON.parse(s.dp[SNAP_DP]).fr).sort(), [0, 2]);
+    assert.deepEqual(parseFilmData(p.inv[0].dp[FILM_DP]).fr, [1], "the film keeps the damaged frame (in its own slot: it did not empty)");
+    assert.equal(w.store.kv.get(frameKey(roll, 1)), future, "the record is kept: it may be a newer version's");
+    assert.ok(damaged.has(roll, 1), "logged for the next plan");
+    assert.deepEqual(w.chats.map((c) => [c.key, c.args]), [[DARK_MSG.done, ["2"]], [KEY_DAMAGED, ["1"]]]);
+    assert.deepEqual(w.msgs, [], "no 'Something changed'");
+    // D1 again: the damaged frame is all that is left
+    ui.answers.push(press(KEYS.btnDiscard));
+    dark.open(p, { slot: 0 });
+    await settle();
+    assert.deepEqual(bodyLines(ui.shown[1].body), ["Exposed Film ∙ frames: 1 ∙ Alex", "Damaged frames: 1"]);
+    assert.deepEqual(btnKeys(ui.shown[1]), [KEYS.btnDiscard]);
+    assert.equal(p.inv[0], null, "[Discard the film] removed the film");
+    assert.equal(rollInfo(w.store, roll), undefined, "and deleted its roll, the damaged record with it");
+    assert.equal(damaged.has(roll, 1), false, "the discarded roll is forgotten");
+    assert.deepEqual(w.msgs.map((m) => m.key), [KEY_DISCARDED]);
+    assert.deepEqual(w.errors, []);
+});
+
+test("a damaged frame the viewers found first is never planned or charged and keeps the film; a film whose only frame turns out damaged in the job → 'Damaged frames: 1' (not 'Something changed'), nothing consumed, then [Discard the film]", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const damaged = createDamageLog();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 4, damaged });
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 3, modes: ["plain"], slot: 0 });
+    damaged.add(roll, 1); // the negatives viewer could not decode it
+    p.inv.splice(1, 3, ...COLOR_SET());
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(p, { slot: 0 });
+    await settle();
+    assert.deepEqual(bodyLines(ui.shown[0].body), [
+        "Exposed Film ∙ frames: 3 ∙ Alex", "Process: As shot: Full color ×2", "Costs: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1",
+        "You have everything.", "Damaged frames: 1",
+    ]);
+    assert.deepEqual(ui.shown[0].buttons[0].text.with.rawtext, [{ text: "2" }], "[Develop snapshots: 2]");
+    assert.deepEqual(w.queued[0].job.data.frames.map((f) => f.i), [0, 2]);
+    w.runJob();
+    assert.deepEqual(snapsOf(p).map((s) => JSON.parse(s.dp[SNAP_DP]).fr).sort(), [0, 2]);
+    assert.deepEqual(parseFilmData(p.inv[0].dp[FILM_DP]).fr, [1], "the last snapshot did not replace the film: frame 2 is still on it");
+    assert.deepEqual([...rollInfo(w.store, roll).frames], [1]);
+    // the job finds the damage itself (after a restart the log is empty)
+    const w2 = fakeWorld(), ui2 = fakeUi();
+    const damaged2 = createDamageLog();
+    const dark2 = createDarkroom(w2.ctx, ui2, { viewer: () => undefined, nameOf, day: () => 4, damaged: damaged2 });
+    const q = w2.player();
+    const f2 = giveFilm(w2, q, { frames: 1, modes: ["plain"] });
+    w2.store.kv.set(frameKey(f2.roll, 0), "{broken");
+    q.inv.splice(1, 3, ...COLOR_SET());
+    ui2.answers.push(press(KEYS.btnDevelop));
+    dark2.open(q, { slot: 0 });
+    await settle();
+    w2.runJob();
+    assert.deepEqual(w2.msgs.map((m) => [m.key, m.args, m.opts]), [[KEY_DAMAGED, ["1"], REFUSE_SOUND]]);
+    assert.deepEqual(q.inv[1], item("minecraft:red_dye", 2), "nothing consumed");
+    assert.equal(snapsOf(q).length, 0);
+    assert.deepEqual(parseFilmData(q.inv[0].dp[FILM_DP]).fr, [0]);
+    dark2.open(q, { slot: 0 });
+    await settle();
+    assert.deepEqual(bodyLines(ui2.shown[1].body), ["Exposed Film ∙ frames: 1 ∙ Alex", "Damaged frames: 1"]);
+    assert.deepEqual(btnKeys(ui2.shown[1]), [KEYS.btnDiscard]);
+    assert.deepEqual(w2.errors, []);
+});
+
+test("another player's film (spec §14 film store): player 2 develops player 1's frames — snap.dev names the developer, the header the photographer", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 21 });
+    const alex = w.player("Alex"), blake = w.player("Blake");
+    const { roll } = giveFilm(w, alex, { frames: 2, modes: ["plain"], slot: 0 });
+    blake.inv[4] = alex.inv[0]; // handed over (a chest, a drop): the frames follow the roll id
+    alex.inv[0] = null;
+    blake.selected = 4;
+    blake.inv.splice(5, 3, ...COLOR_SET());
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(blake, { slot: 4 });
+    await settle();
+    assert.equal(bodyLines(ui.shown[0].body)[0], "Exposed Film ∙ frames: 2 ∙ Alex", "the film names its photographer");
+    w.runJob();
+    const snaps = snapsOf(blake);
+    assert.equal(snaps.length, 2);
+    for (const s of snaps) {
+        const d = decodeSnapshot(s.dp[SNAP_DP], s.dp[PIC_DP]);
+        assert.ok(d.ok);
+        assert.deepEqual(d.snap.dev, { by: "Blake", byId: blake.id, day: 21 }, "developed by Blake");
+        assert.equal(d.snap.h.by, "Alex", "shot by Alex");
+        assert.equal(d.snap.h.byId, alex.id);
+    }
+    assert.equal(rollInfo(w.store, roll), undefined, "the emptied film's roll is deleted");
+    assert.deepEqual(w.errors, []);
+});
+
+test("a develop job waiting behind another player's job says 'Developing… wait for the snapshots' (soft) at once; D1 meanwhile says the same and offers only [View negatives]; afterwards D1 is back to normal", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 4 });
+    const p = w.player();
+    giveFilm(w, p, { frames: 1, modes: ["plain"], slot: 0 });
+    giveFilm(w, p, { frames: 1, modes: ["plain"], slot: 6 });
+    p.inv.splice(1, 3, ...COLOR_SET());
+    w.blockQueue();
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(p, { slot: 0 });
+    await settle();
+    assert.equal(w.queued.length, 1, "queued behind the other job");
+    assert.deepEqual(w.msgs.map((m) => [m.key, m.opts]), [[KEY_WAIT, { soft: true, hold: WAIT_HOLD_TICKS }]]);
+    assert.equal(WAIT_HOLD_TICKS >= 400, true, "the hint outlasts any wait the queue's watchdog allows");
+    // the table again while the job waits: no develop button that would only say 'Camera busy'
+    dark.open(p, { slot: 0 });
+    await settle();
+    assert.deepEqual(bodyLines(ui.shown[1].body), ["Exposed Film ∙ frames: 1 ∙ Alex", "Developing… wait for the snapshots"]);
+    assert.deepEqual(btnKeys(ui.shown[1]), [KEYS.btnNegatives]);
+    w.unblockQueue();
+    w.runJob();
+    assert.equal(snapsOf(p).length, 1);
+    dark.open(p, { slot: 0 });
+    await settle();
+    assert.equal(ui.shown.length, 3);
+    assert.deepEqual(btnKeys(ui.shown[2]), [KEYS.btnDevelop, KEYS.btnChange, KEYS.btnNegatives], "the other film (slot 6): D1 as usual");
+    // nobody ahead: no hint (the job's progress line comes on the next tick)
+    const w2 = fakeWorld(), ui2 = fakeUi();
+    const dark2 = createDarkroom(w2.ctx, ui2, { viewer: () => undefined, nameOf, day: () => 4 });
+    const q = w2.player();
+    giveFilm(w2, q, { frames: 1, modes: ["plain"] });
+    q.inv.splice(1, 3, ...COLOR_SET());
+    ui2.answers.push(press(KEYS.btnDevelop));
+    dark2.open(q, { slot: 0 });
+    await settle();
+    assert.equal(w2.queued.length, 1);
+    assert.deepEqual(w2.msgs, []);
+});
+
+test("the cursor: an item carried there keeps a slot free at the commit — with room for exactly the snapshots the commit is refused, nothing consumed; an empty or unreadable cursor counts 0", () => {
+    const setup = () => {
+        const w = fakeWorld();
+        const p = w.player();
+        const { roll } = giveFilm(w, p, { frames: 2, modes: ["plain"], slot: 0 });
+        p.inv.splice(1, 3, ...COLOR_SET()); // one portion: no stack empties
+        for (let i = 4; i < 36; i++) p.inv[i] = item("minecraft:dirt", 64);
+        p.inv[35] = null; // one free slot + the film's own slot = room for two
+        const d = developData({ roll, filmSlot: 0, frames: [{ i: 0, process: "color" }, { i: 1, process: "color" }] }, { by: p.name, byId: p.id, day: 1 });
+        while (!developDone(d)) developStep(w.ctx, d);
+        return { w, p, d };
+    };
+    const a = setup();
+    const r = commitDevelop(a.w.ctx, a.p, a.d, { carried: () => 1 });
+    assert.deepEqual(r, { ok: false, reason: "capacity" });
+    assert.deepEqual(a.w.msgs.map((m) => m.key), [DARK_MSG.changed]);
+    assert.equal(snapsOf(a.p).length, 0, "nothing delivered");
+    assert.equal(count(a.p, "minecraft:red_dye"), 2, "nothing consumed");
+    const b = setup();
+    assert.equal(commitDevelop(b.w.ctx, b.p, b.d, { carried: () => 0 }).ok, true);
+    assert.equal(snapsOf(b.p).length, 2);
+    const c = setup();
+    const rc = commitDevelop(c.w.ctx, c.p, c.d, { carried: () => { throw new Error("no cursor component"); } });
+    assert.equal(rc.ok, true, "an unreadable cursor counts as empty (as before)");
+    assert.deepEqual(c.w.errors, [], "no engine error for it");
+    // through the handlers, as the engine wires them
+    const e = setup();
+    const h = developHandlers(e.w.ctx, { carried: () => 1 });
+    h.finish({ playerId: e.p.id, data: e.d });
+    assert.deepEqual(e.w.msgs.map((m) => m.key), [DARK_MSG.changed]);
+});

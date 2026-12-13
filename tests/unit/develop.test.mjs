@@ -533,19 +533,24 @@ test("simple tier averages areas: a left-black / right-white picture splits at t
     }
 });
 
-test("pal16Pairs: top·16 + bottom, ceil(h/2) lines, an odd last row gets a black bottom", () => {
+test("pal16Pairs: top·16 + bottom, ceil(h/2) lines, an odd last row repeats itself as the bottom half (R3)", () => {
     const w = 3, h = 5;
     const pal = Uint8Array.from({ length: w * h }, (_, i) => (i * 7) % 16);
     const pairs = pal16Pairs(pal, w, h);
     assert.equal(pairs.length, w * 3);
     for (let l = 0; l < 3; l++) for (let x = 0; x < w; x++) {
-        const top = pal[2 * l * w + x], bottom = 2 * l + 1 < h ? pal[(2 * l + 1) * w + x] : 0;
+        const top = pal[2 * l * w + x], bottom = 2 * l + 1 < h ? pal[(2 * l + 1) * w + x] : top;
         assert.equal(pairs[l * w + x], top * 16 + bottom);
     }
+    // an even height has no repeated row: every line is two real rows
+    const even = pal16Pairs(pal.subarray(0, 12), 3, 4);
+    for (let l = 0; l < 2; l++) for (let x = 0; x < 3; x++) assert.equal(even[l * 3 + x], pal[2 * l * 3 + x] * 16 + pal[(2 * l + 1) * 3 + x]);
     const st = simpleTier(develop(scene(), HEADERS.noon, "color"), 80, 60, "color");
     const sp = pal16Pairs(st.pal, st.w, st.h);
     assert.equal(sp.length, 36 * 14, "14 lines × 36 (spec §9)");
-    for (let x = 0; x < 36; x++) assert.equal(sp[13 * 36 + x] & 15, 0, "row 27 doesn't exist: black");
+    // row 27 doesn't exist: the last line is row 26 twice — never the black stripe retail R3 showed
+    for (let x = 0; x < 36; x++) assert.equal(sp[13 * 36 + x], st.pal[26 * 36 + x] * 17, `column ${x}`);
+    assert.ok([...sp.subarray(13 * 36)].some((v) => (v & 15) !== 0), "the scene's bottom row is not all black");
     assert.throws(() => pal16Pairs(new Uint8Array(5), 3, 2), RangeError);
 });
 

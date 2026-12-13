@@ -257,22 +257,43 @@ test("server_form: the body label is addressed by its nested vanilla path, not a
 
 test("server_form: filmcam_pic goes in front of the long form body; visible on FINE_MARKER titles, main_label on all others", () => {
     const fine = FINE_TITLE_EXACT ? equalsExpr(FORM_TITLE_BINDING, FINE_MARKER) : prefixExpr(FORM_TITLE_BINDING, FINE_MARKER);
-    assert.equal(fine, "((('%.6s' * #title_text) = '§f§c§p') or (('%.9s' * #title_text) = '§f§c§p'))", "spec §9 + the R3 hedge");
+    // retail R3: '%.Ns' counts UTF-8 bytes, the '%.9s' half matches; the '%.6s' half is kept (harmless)
+    assert.equal(fine, "((('%.6s' * #title_text) = '§f§c§p') or (('%.9s' * #title_text) = '§f§c§p'))", "spec §9 + R3");
     assert.deepEqual(FORM.long_form_scrolling_content.modifications, [{ array_name: "controls", operation: "insert_front", value: [{ "filmcam_pic@server_form.filmcam_pic": {} }] }]);
     assert.deepEqual(FORM[FORM_BODY_LABEL].modifications, [{ array_name: "bindings", operation: "insert_back", value: [{ binding_name: FORM_TITLE_BINDING }, view(`(not ${fine})`)] }]);
-    assert.deepEqual(FORM.filmcam_pic.bindings, [{ binding_name: "#form_text" }, { binding_name: FORM_TITLE_BINDING }, view(fine)]);
+    // the visibility sits on the backing image, so the image and the picture inside it hide together
+    assert.deepEqual(FORM.filmcam_pic.bindings, [{ binding_name: FORM_TITLE_BINDING }, view(fine)]);
+    assert.deepEqual(FORM.filmcam_pic_text.bindings, [{ binding_name: "#form_text" }]);
 });
 
-test("server_form: filmcam_pic is the form body at font_scale_factor FINE_SCALE (0.24), white, no shadow (§9)", () => {
-    const pic = FORM.filmcam_pic;
+test("server_form: filmcam_pic_text is the form body at font_scale_factor FINE_SCALE (0.24), white, no shadow (§9)", () => {
+    const pic = FORM.filmcam_pic_text;
     assert.equal(pic.type, "label");
     assert.equal(pic.text, "#form_text");
     assert.equal(pic.font_scale_factor, FINE_SCALE);
     assert.equal(pic.font_scale_factor, 0.24);
     assert.equal(pic.shadow, false);
     assert.deepEqual(pic.color, [1, 1, 1]);
+    assert.deepEqual(pic.size, ["100%", "default"], "the label geometry retail R3 rendered");
+    assert.equal(pic.offset, undefined, "the offset moved to the backing image");
+    assert.equal(pic.layer, 1, "drawn above the backing image");
     assert.deepEqual([...uiCodeLiterals(FORM_TEXT)], [FINE_MARKER]);
     assert.deepEqual([...new Set(collect(FORM, "binding_name"))].sort(), ["#form_text", FORM_TITLE_BINDING].sort());
+});
+
+test("server_form: an opaque dark backing image of the label's size holds the picture (the glyph gaps show it, not the world; R3 fix 5)", () => {
+    const back = FORM.filmcam_pic;
+    assert.equal(back.type, "image");
+    assert.equal(back.keep_ratio, false, "stretched over the whole label, never letterboxed");
+    assert.deepEqual(back.size, ["100%", "100%c"], "as wide as the body (the label's own width), as tall as its child");
+    assert.deepEqual(back.offset, [2, 2], "where the label used to sit");
+    assert.deepEqual(back.controls, [{ "filmcam_pic_text@server_form.filmcam_pic_text": {} }], "exactly one child: the picture label, drawn over the image");
+    assert.match(back.texture, /^textures\/ui\/filmcam\//);
+    const img = png(`${back.texture}.png`);
+    const first = img.at(0, 0);
+    for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) assert.deepEqual(img.at(x, y), first, `uniform at (${x},${y})`);
+    assert.equal(first[3], 255, "opaque");
+    assert.ok(0.299 * first[0] + 0.587 * first[1] + 0.114 * first[2] < 40, `dark: ${first}`);
 });
 
 // -- overlay textures (spec §2; tools/assets/overlay.py) -------------------------------------------------------

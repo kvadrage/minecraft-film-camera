@@ -7,18 +7,25 @@
                          while the title is one of the overlay codes or TITLE_CLEAR '§r' (the dark title box behind
                          a codes-only title, stage-0 frame docs/stage0/01; restore step 4 sends '§r' for 1 tick at
                          every lower, so without it the box would flicker each time the camera goes down).
-    ui/server_form.json  long_form_scrolling_content gets filmcam_pic in front: the form body (#form_text) at
-                         font_scale_factor 0.24, no shadow, white, visible while the form title starts with
-                         FINE_MARKER ('%.6s' or '%.9s' until R3); the body label (vanilla long_form_scrolling_content/label_offset_panel/
-                         main_label — nested, there is no top-level main_label) gets the inverse binding, so the fine
-                         viewer shows the 80-glyph rows scaled to 192 GUI px and every other form is unchanged.
+    ui/server_form.json  long_form_scrolling_content gets filmcam_pic in front: an opaque dark image (PIC_BACK, the
+                         size of its child) holding filmcam_pic_text, the form body (#form_text) at font_scale_factor
+                         0.24, no shadow, white; filmcam_pic is visible while the form title starts with FINE_MARKER
+                         ('%.9s': retail R3 showed '%.Ns' counts UTF-8 bytes, '§' = 2; the '%.6s' half is kept and
+                         harmless). The body label (vanilla long_form_scrolling_content/label_offset_panel/main_label —
+                         nested, there is no top-level main_label) gets the inverse binding, so the fine viewer shows
+                         the 80-glyph rows scaled to 192 GUI px and every other form is unchanged. The backing: every
+                         F5 glyph has a 1-texel gap after it (F10), so at 0.24 the picture has a 2-screen-px column
+                         gap every 12 px; without an opaque image those gaps showed the world through the form's
+                         translucent body (retail R3, spikes/render-p2 FINDINGS fix 5) — now they are a uniform dark
+                         grid. The image keeps the label's verified geometry (["100%", "default"] inside it).
 
 Every vanilla element is touched only through "modifications" (insert a control, append bindings); every control
 of ours is named filmcam_*. The codes and bindings below are the strings of src/behavior_pack/scripts/core/ui_codes.js
 (CODE_PREFIX, VF_CODE, FINE_MARKER, TITLE_CLEAR, HUD_TITLE_BINDING, FORM_TITLE_BINDING, equalsExpr, prefixExpr);
 tests/unit/rp_ui.test.mjs compares them. Vanilla paths are those of Mojang/bedrock-samples v1.26.70.3 (a nested element
 is addressed "parent/child/…", as the hud title elements are). Unverified on retail: the 4:3 stack with "fill" masks
-and the title-box hide (probe R1), the scaled picture label and the '%.Ns' prefix count (probe R3). The stage-0 spike
+and the title-box hide (probe R1), the scaled picture label and the '%.Ns' prefix count (probe R3; both passed on retail
+1.26.70.3, 2026-12-13 — the backing image behind the label is newer and not seen on retail yet). The stage-0 spike
 that rendered had full-screen images bound the same way. Also for R1/R3: neither vanilla main_label nor
 hud_title_text/title_frame/title_background/title has a "bindings" array in 1.26.70.3, and our modifications
 insert_back into "bindings" — the probes must show that a modification creates a missing array; if not, set
@@ -29,7 +36,7 @@ viewer's buttons sit below an empty block the height of the full-size glyph rows
 from pathlib import Path
 
 import overlay
-from png import write_json
+from png import Img, write_json
 
 # -- core/ui_codes.js ------------------------------------------------------------------------------------
 CODE_PREFIX = "§f§c"
@@ -44,6 +51,8 @@ assert tuple(VF_CODE) == overlay.MODES
 FINE_SCALE = 0.24
 
 FORM_TEXT_BINDING = "#form_text"
+# the fine picture's backing: opaque, dark, uniform (stretched to the label's size: keep_ratio false)
+PIC_BACK = {"texture": "textures/ui/filmcam/pic_back", "size": 16, "color": (20, 20, 20, 255)}
 # the vanilla form body label (bedrock-samples v1.26.70.3 ui/server_form.json): nested, not a top-level element
 BODY_LABEL = "long_form_scrolling_content/label_offset_panel/main_label"
 PREFIX = "filmcam_"
@@ -56,8 +65,9 @@ def equals_expr(binding, code):
 
 
 def prefix_expr(binding, code):
-    """ui_codes.prefixExpr: (('%.Ns' * #binding) = 'code'). The client may count N in characters or in UTF-8 bytes
-    (unknown until probe R3), so a code with multi-byte characters gets both slices joined by 'or'."""
+    """ui_codes.prefixExpr: (('%.Ns' * #binding) = 'code'). Retail R3 (1.26.70.3): '%.Ns' keeps the first N UTF-8
+    BYTES ('§' = 2), so the byte slice ('%.9s' for '§f§c§p') is the one that matches; a code with multi-byte characters
+    still gets both slices joined by 'or' (the character slice never matches there and does no harm)."""
     def one(n):
         return f"(('%.{n}s' * {binding}) = '{code}')"
     chars, nbytes = len(code), len(code.encode("utf-8"))
@@ -135,20 +145,37 @@ def server_form():
         "namespace": "server_form",
         "long_form_scrolling_content": insert_controls("insert_front", "filmcam_pic@server_form.filmcam_pic"),
         BODY_LABEL: append_bindings({"binding_name": FORM_TITLE_BINDING}, visible_when(not_expr(fine))),
+        # the backing: as wide as the body, as tall as its child (the label's verified size), drawn under the label
         "filmcam_pic": {
+            "type": "image",
+            "texture": PIC_BACK["texture"],
+            "keep_ratio": False,
+            "size": ["100%", "100%c"],
+            "offset": [2, 2],
+            "controls": [{"filmcam_pic_text@server_form.filmcam_pic_text": {}}],
+            "bindings": [{"binding_name": FORM_TITLE_BINDING}, visible_when(fine)],
+        },
+        "filmcam_pic_text": {
             "type": "label",
             "text": FORM_TEXT_BINDING,
             "font_scale_factor": FINE_SCALE,
             "shadow": False,
             "size": ["100%", "default"],
-            "offset": [2, 2],
             "color": [1, 1, 1],
-            "bindings": [{"binding_name": FORM_TEXT_BINDING}, {"binding_name": FORM_TITLE_BINDING}, visible_when(fine)],
+            "layer": 1,  # one above the backing image (a child's layer is relative to its parent)
+            "bindings": [{"binding_name": FORM_TEXT_BINDING}],
         },
     }
 
 
+def pic_back():
+    """The fine picture's backing texture: one opaque dark colour."""
+    n = PIC_BACK["size"]
+    return Img(n, n, PIC_BACK["color"])
+
+
 def build(rp):
     rp = Path(rp)
+    pic_back().png(rp / (PIC_BACK["texture"] + ".png"))
     write_json(rp / FILES[0], hud_screen())
     write_json(rp / FILES[1], server_form())

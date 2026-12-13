@@ -32,6 +32,34 @@
     ]
   },
   "filmcam_pic": {
+    "type": "image",
+    "texture": "textures/ui/filmcam/pic_back",
+    "keep_ratio": false,
+    "size": [
+      "100%",
+      "100%c"
+    ],
+    "offset": [
+      2,
+      2
+    ],
+    "controls": [
+      {
+        "filmcam_pic_text@server_form.filmcam_pic_text": {}
+      }
+    ],
+    "bindings": [
+      {
+        "binding_name": "#title_text"
+      },
+      {
+        "binding_type": "view",
+        "source_property_name": "((('%.6s' * #title_text) = '§f§c§p') or (('%.9s' * #title_text) = '§f§c§p'))",
+        "target_property_name": "#visible"
+      }
+    ]
+  },
+  "filmcam_pic_text": {
     "type": "label",
     "text": "#form_text",
     "font_scale_factor": 0.24,
@@ -40,26 +68,15 @@
       "100%",
       "default"
     ],
-    "offset": [
-      2,
-      2
-    ],
     "color": [
       1,
       1,
       1
     ],
+    "layer": 1,
     "bindings": [
       {
         "binding_name": "#form_text"
-      },
-      {
-        "binding_name": "#title_text"
-      },
-      {
-        "binding_type": "view",
-        "source_property_name": "((('%.6s' * #title_text) = '§f§c§p') or (('%.9s' * #title_text) = '§f§c§p'))",
-        "target_property_name": "#visible"
       }
     ]
   }

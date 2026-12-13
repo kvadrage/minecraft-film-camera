@@ -29,7 +29,8 @@
 //  * negative → the B/W luminance inverted on AMBER32: negative − 224 = 31 − (bw − 128).
 // Simple tier (§9): simpleTier() box-filters a decoded picture to 36 columns (36×27 for 80×60) over the palette
 // colours (negatives as inverted greys) and picks the nearest PAL16 colour of the process's subset;
-// pal16Pairs() packs two rows into one glyph byte (top·16 + bottom; an odd last row gets a black bottom).
+// pal16Pairs() packs two rows into one glyph byte (top·16 + bottom; an odd last row repeats itself as the bottom
+// half — retail R3, 2026-12-13: a black bottom half drew a solid black stripe under every 36×27 picture).
 // Snapshots are final (decision 21): changing any constant here changes only new snapshots — the golden checksums
 // in the test must then be re-recorded on purpose.
 
@@ -370,6 +371,16 @@ export function simpleSourceColor(idx) {
     return DISPLAY256[idx];
 }
 
+/** simpleSourceColor of every index, flat (r, g, b per index): the simple tier's box filter reads it 9 times a cell. */
+const SIMPLE_SOURCE = (() => {
+    const t = new Float64Array(256 * 3);
+    for (let i = 0; i < 256; i++) {
+        const c = simpleSourceColor(i);
+        t[3 * i] = c[0]; t[3 * i + 1] = c[1]; t[3 * i + 2] = c[2];
+    }
+    return t;
+})();
+
 /**
  * Area weights of an n → m box filter along one axis: for each target cell the source cells it overlaps and the
  * overlap (in source units; the weights of a cell sum to n/m).
@@ -400,7 +411,8 @@ export function boxWeights(n, m) {
  */
 export function nearestPal16(r, g, b, subset) {
     let best = subset[0], bestD = Infinity;
-    for (const i of subset) {
+    for (let s = 0; s < subset.length; s++) {
+        const i = subset[s];
         const c = PAL16[i];
         const d = (c[0] - r) ** 2 + (c[1] - g) ** 2 + (c[2] - b) ** 2;
         if (d < bestD) { bestD = d; best = i; }
@@ -423,14 +435,19 @@ export function simpleTier(indices, w, h, process) {
     const cols = boxWeights(w, size.w), rows = boxWeights(h, size.h);
     const subset = PAL16_SUBSETS[process];
     const pal = new Uint8Array(size.w * size.h);
+    // plain index loops and a flat colour table: the game's script engine interprets this (no iterator, no
+    // destructuring, no array per pixel); the sums run in the same order as before, so the result is bit-identical
     for (let j = 0; j < size.h; j++) {
+        const rj = rows[j];
         for (let i = 0; i < size.w; i++) {
+            const ci = cols[i];
             let r = 0, g = 0, b = 0, n = 0;
-            for (const [sy, wy] of rows[j]) {
-                for (const [sx, wx] of cols[i]) {
-                    const c = simpleSourceColor(indices[sy * w + sx]);
-                    const k = wx * wy;
-                    r += c[0] * k; g += c[1] * k; b += c[2] * k; n += k;
+            for (let a = 0; a < rj.length; a++) {
+                const row = rj[a][0] * w, wy = rj[a][1];
+                for (let c = 0; c < ci.length; c++) {
+                    const k = ci[c][1] * wy;
+                    const q = 3 * indices[row + ci[c][0]];
+                    r += SIMPLE_SOURCE[q] * k; g += SIMPLE_SOURCE[q + 1] * k; b += SIMPLE_SOURCE[q + 2] * k; n += k;
                 }
             }
             pal[j * size.w + i] = nearestPal16(r / n, g / n, b / n, subset);
@@ -440,8 +457,9 @@ export function simpleTier(indices, w, h, process) {
 }
 
 /**
- * Two PAL16 rows per glyph: byte = top·16 + bottom, ceil(h/2) lines of w bytes; an odd last row gets a black (0)
- * bottom half.
+ * Two PAL16 rows per glyph: byte = top·16 + bottom, ceil(h/2) lines of w bytes. An odd last row (27 rows → 14 lines)
+ * repeats itself as the bottom half: the last line then shows that row 10 texels tall instead of a 5-texel black
+ * stripe under the picture (retail R3, 2026-12-13, spikes/render-p2 FINDINGS fix 3).
  * @param {ArrayLike<number>} pal w·h PAL16 indices
  * @param {number} w @param {number} h
  * @returns {Uint8Array} w·ceil(h/2) pair bytes, row-major
@@ -453,7 +471,7 @@ export function pal16Pairs(pal, w, h) {
     for (let l = 0; l < lines; l++) {
         for (let x = 0; x < w; x++) {
             const top = pal[2 * l * w + x] & 15;
-            const bottom = 2 * l + 1 < h ? pal[(2 * l + 1) * w + x] & 15 : 0;
+            const bottom = 2 * l + 1 < h ? pal[(2 * l + 1) * w + x] & 15 : top;
             out[l * w + x] = top * 16 + bottom;
         }
     }
