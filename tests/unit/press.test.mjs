@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     DEBOUNCE_TICKS, SNEAK_GUARD_TICKS, SNAPSHOT_IDS, BLOCK_TABLE, BLOCK_FRAME, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT,
-    HINT_STORE_REFUSED, isHiddenStoreBlock,
+    HINT_STORE_REFUSED, HIDDEN_STORE_ENTITIES, isHiddenStoreBlock,
     itemKind, debounceInit, newPress, ourBlockAction, isVanillaFrame, vanillaActs, menuPress, isCrosshairInput, route,
 } from "../../src/behavior_pack/scripts/core/press.js";
 import { INTERACTIVE_V1 } from "../../src/behavior_pack/scripts/data/interactive_v1.js";
@@ -228,7 +228,7 @@ test("route: a block event without block info is treated as a plain block", () =
     assert.deepEqual([x.cancel, x.action], [true, "viewer"]);
 });
 
-test("route: decorated pots, shelves and armor stands refuse exposed film and cameras with shot frames (hidden from the sweep)", () => {
+test("route: decorated pots, shelves, armor stands and allays refuse exposed film and cameras with shot frames (hidden from the sweep)", () => {
     for (const id of ["minecraft:decorated_pot", "minecraft:oak_shelf", "minecraft:pale_oak_shelf", "minecraft:crimson_shelf"]) {
         assert.equal(isHiddenStoreBlock(id), true, id);
         const ex = r({ source: "block", item: ITEMS.exposed, block: block(id) });
@@ -250,6 +250,19 @@ test("route: decorated pots, shelves and armor stands refuse exposed film and ca
     assert.deepEqual([empty.cancel, empty.hint], [false, null], "a camera without frames: vanilla");
     const cow = r({ source: "entity", item: ITEMS.exposed, entity: { typeId: "minecraft:cow" } });
     assert.deepEqual([cow.cancel, cow.hint], [false, null], "other entities stay vanilla");
+    // review R12: an allay takes a held item into its hand, where the sweep can't see it either
+    assert.ok(HIDDEN_STORE_ENTITIES.includes("minecraft:allay"));
+    const allay = { typeId: "minecraft:allay" };
+    const exAllay = r({ source: "entity", item: ITEMS.exposed, entity: allay });
+    assert.deepEqual([exAllay.cancel, exAllay.action, exAllay.hint], [true, null, HINT_STORE_REFUSED], "an allay refuses exposed film");
+    const shotAllay = r({ source: "entity", item: ITEMS.camera, filmShot: 2, entity: allay });
+    assert.deepEqual([shotAllay.cancel, shotAllay.hint], [true, HINT_STORE_REFUSED], "…and a camera with shot frames");
+    const emptyAllay = r({ source: "entity", item: ITEMS.camera, filmShot: 0, entity: allay });
+    assert.deepEqual([emptyAllay.cancel, emptyAllay.hint], [false, null], "a camera without frames: vanilla (the allay may take it)");
+    const snapAllay = r({ source: "entity", item: SNAPSHOT_IDS[1], entity: allay });
+    assert.deepEqual([snapAllay.cancel, snapAllay.hint], [false, null], "a snapshot carries its own picture: vanilla");
+    const raisedAllay = r({ source: "entity", item: ITEMS.camera, filmShot: 2, raised: true, entity: allay });
+    assert.deepEqual([raisedAllay.cancel, raisedAllay.action, raisedAllay.hint], [true, "shutter", null], "raised: the tap is the shutter, as for any entity");
     const noEntity = r({ source: "entity", item: ITEMS.exposed });
     assert.deepEqual([noEntity.cancel, noEntity.hint], [false, null]);
 });
