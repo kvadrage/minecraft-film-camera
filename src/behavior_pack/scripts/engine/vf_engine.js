@@ -56,6 +56,10 @@ export const SOUND_MENU = "item.book.page_turn";
 export const SNEAK_KEY = "hudScreen.tooltip.basic.sneak";
 export const JUMP_KEY = "hudScreen.tooltip.basic.jump";
 export const MENU_ROUNDS_MAX = 20;
+/** Our own lock changes DO fire playerInputPermissionCategoryChange (E2E on BDS 1.26.66.1, 2026-12-13: the next tick;
+ * F27 said script changes fire none): an event matching one of ours from the last OWN_LOCK_TICKS ticks is ours, not a
+ * foreign /inputpermission, and must not lower the camera. */
+export const OWN_LOCK_TICKS = 10;
 const FIRST_PERSON = "minecraft:first_person";
 const HUD_HIDE = 0; // HudVisibility.Hide
 const HUD_RESET = 1; // HudVisibility.Reset
@@ -74,6 +78,7 @@ const TIERS = Object.freeze(["fine", "simple", "text"]);
  * @property {(title: any, body: any, buttons: { text: any, icon?: string }[]) => any} actionForm forms.js actionForm
  * @property {(rgb: readonly number[], size: number) => any} molang a MolangVariableMap for the heat particle
  * @property {() => number} [rng] values in [0, 1) (camera ids, marker jitter); Math.random by default
+ * @property {readonly string[]} [notVisibleTypes] entity types a camera never sees (ctx.js NOT_VISIBLE_TYPES)
  */
 
 /**
@@ -105,7 +110,27 @@ export function createViewfinder(ctx, platform) {
     const rings = new Map();
     /** Ids of the players whose camera is raised (fast paths for the busy before-events). @type {Set<string>} */
     const raisedIds = new Set();
-    const thermal = createThermal(ctx, { molang: platform.molang, rng }, (s) => (vfRaised(s.vf) && s.vf.mode === "thermal" ? { vfov: zoomFov(s.vf.zoom) } : null));
+    /** Our recent lock changes per player (OWN_LOCK_TICKS), to tell their permission-change events from foreign ones. @type {Map<string, { category: number, enabled: boolean, tick: number }[]>} */
+    const ownLocks = new Map();
+    /** @param {string} id @param {number} category @param {boolean} enabled */
+    function noteOwnLock(id, category, enabled) {
+        const now = ctx.now();
+        const list = (ownLocks.get(id) ?? []).filter((x) => now >= x.tick && now - x.tick <= OWN_LOCK_TICKS);
+        list.push({ category, enabled, tick: now });
+        ownLocks.set(id, list);
+    }
+    /** Is this permission-change event one of our own changes? (consumes the match) @param {string} id @param {number} category @param {boolean} enabled */
+    function isOwnLockEvent(id, category, enabled) {
+        const list = ownLocks.get(id);
+        if (!list) return false;
+        const now = ctx.now();
+        const i = list.findIndex((x) => x.category === category && x.enabled === enabled && now >= x.tick && now - x.tick <= OWN_LOCK_TICKS);
+        if (i < 0) return false;
+        list.splice(i, 1);
+        if (!list.length) ownLocks.delete(id);
+        return true;
+    }
+    const thermal = createThermal(ctx, { molang: platform.molang, rng, notVisibleTypes: platform.notVisibleTypes }, (s) => (vfRaised(s.vf) && s.vf.mode === "thermal" ? { vfov: zoomFov(s.vf.zoom) } : null));
 
     // ── readings ────────────────────────────────────────────────────────────────
     /** @param {any} p */
@@ -246,8 +271,14 @@ export function createViewfinder(ctx, platform) {
                 if (slot) ctx.items.updateCam(slot, (/** @type {any} */ c) => (c.id ? null : { ...c, id: e.camId }));
                 break;
             }
-            case "lock": p.inputPermissions.setPermissionCategory(e.category, false); break;
-            case "unlock": p.inputPermissions.setPermissionCategory(e.category, true); break;
+            case "lock":
+                p.inputPermissions.setPermissionCategory(e.category, false);
+                noteOwnLock(p.id, e.category, false);
+                break;
+            case "unlock":
+                p.inputPermissions.setPermissionCategory(e.category, true);
+                noteOwnLock(p.id, e.category, true);
+                break;
             case "clearVelocity": p.clearVelocity(); break;
             case "hudHide": p.onScreenDisplay.setHudVisibility(HUD_HIDE, e.elements); break;
             case "hudReset": p.onScreenDisplay.setHudVisibility(HUD_RESET, e.elements); break;
@@ -716,11 +747,13 @@ export function createViewfinder(ctx, platform) {
             raisedIds.delete(id);
             thermal.stop(id);
             ringsDrop(rings, id);
+            ownLocks.delete(id);
         }, "A");
         ctx.on("after.playerLeave", (/** @type {any} */ ev) => {
             raisedIds.delete(ev.playerId);
             thermal.stop(ev.playerId);
             ringsDrop(rings, ev.playerId);
+            ownLocks.delete(ev.playerId);
         }, "A");
         ctx.on("after.entityDie", (/** @type {any} */ ev) => {
             if (!raisedIds.size) return;
@@ -781,8 +814,11 @@ export function createViewfinder(ctx, platform) {
             if (s) renderStatus(ev.player, s, true);
         }, "A");
         ctx.on("after.playerInputPermissionCategoryChange", (/** @type {any} */ ev) => {
-            // someone else used /inputpermission (our own script calls fire no event, F27): never undo their change
-            const s = raisedSession(idOf(ev.player) ?? "");
+            // someone else used /inputpermission: lower and never undo their change. Our own lock changes fire this
+            // event too (the next tick, BDS 1.26.66.1): those are recognised and ignored.
+            const id = idOf(ev.player);
+            if (id === undefined || isOwnLockEvent(id, ev.category, ev.enabled === true)) return;
+            const s = raisedSession(id);
             if (s) stepVf(ev.player, s, { type: "foreignLock", tick: ctx.now(), category: ev.category, nv: nvReading(ev.player) });
         }, "A");
         ctx.on("settings.changed", (/** @type {any} */ values) => {

@@ -11,6 +11,7 @@
 
 import { MolangVariableMap } from "@minecraft/server";
 import { show, actionForm } from "../forms.js";
+import { NOT_VISIBLE_TYPES } from "./ctx.js";
 import { createViewfinder } from "./vf_engine.js";
 
 /**
@@ -27,5 +28,5 @@ function heatVariables(rgb, size) {
 
 /** @param {import("./ctx.js").Ctx} ctx */
 export function install(ctx) {
-    createViewfinder(ctx, { show, actionForm, molang: heatVariables }).install();
+    createViewfinder(ctx, { show, actionForm, molang: heatVariables, notVisibleTypes: NOT_VISIBLE_TYPES }).install();
 }

@@ -33,19 +33,21 @@ function fakePlayer(id = "p1", over = {}) {
         id, name: id, isValid: true, typeId: "minecraft:player", location: { x: 70.5, y: -60, z: 10.5 },
         isOnGround: true, isSprinting: false, isFlying: false, isGliding: false, isSwimming: false, isInWater: false,
         isClimbing: false, isSleeping: false, health: 20, riding: false, gameMode: "Survival",
-        dp: new Map(), locks: { 2: true, 5: true, 6: true, 1: true }, hud: new Set(), title: "", titles: [], fov: "default",
+        dp: new Map(), locks: { 2: true, 5: true, 6: true, 1: true }, permEvents: [], hud: new Set(), title: "", titles: [], fov: "default",
         fovs: [], cam: "default", effects: new Map(), particles: [], commands: [], eyeBlock: "minecraft:air",
         hand: cameraSlot(), slotIndex: 0, rotation: { x: 0, y: 0 }, viewDir: { x: 0, y: 0, z: 1 },
         dimension: {
             id: DIM,
             getBlock: () => ({ typeId: p.eyeBlock, isWaterlogged: false }),
             getBlockFromRay: () => undefined,
+            getEntities: () => [],
         },
         getDynamicProperty: (k) => p.dp.get(k),
         setDynamicProperty: (k, v) => (v === undefined ? p.dp.delete(k) : p.dp.set(k, v)),
         inputPermissions: {
             isPermissionCategoryEnabled: (c) => p.locks[c] !== false,
-            setPermissionCategory: (c, v) => { p.locks[c] = v; },
+            // like BDS 1.26.66.1 (E2E 2026-12-13): a script change fires playerInputPermissionCategoryChange the next tick
+            setPermissionCategory: (c, v) => { p.locks[c] = v; p.permEvents.push({ category: c, enabled: v }); },
         },
         onScreenDisplay: {
             getHiddenHudElements: () => [...p.hud],
@@ -127,7 +129,6 @@ function fakeCtx(players = []) {
         chat: (p, key, args = []) => c.chats.push({ player: p.id, key, args }),
         sound: (p, id, o = {}) => c.sounds.push({ player: p.id, id, ...o }),
         prefs: { get: (p, n) => c.prefs.get(`${p.id}.${n}`), set: (p, n, v) => c.prefs.set(`${p.id}.${n}`, v) },
-        visibleEntities: () => c.entities,
         queue: { jobOf: (id) => c.jobs.get(id) },
     };
     return { c, ctx };
@@ -149,6 +150,7 @@ function recordEngine(returns = {}) {
 function fakePlatform(answers = []) {
     const shown = [];
     return {
+        notVisibleTypes: ["minecraft:item", "minecraft:arrow"],
         shown,
         answers,
         actionForm: (title, body, buttons) => ({ title, body, buttons }),
@@ -158,10 +160,15 @@ function fakePlatform(answers = []) {
     };
 }
 
-/** Run the periodic tasks and timers for ticks (now, until]; effects tick down (F20: duration = the remaining ticks). */
+/** Run the periodic tasks and timers for ticks (now, until]; effects tick down (F20: duration = the remaining ticks); the
+ * permission-change events of last tick's lock changes are delivered (BDS fires them for script changes too). */
 function advance(c, ticks) {
     for (let i = 0; i < ticks; i++) {
         c.tick++;
+        for (const p of c.players) {
+            const evs = p.permEvents.splice(0);
+            for (const e of evs) for (const fn of c.handlers.get("after.playerInputPermissionCategoryChange") ?? []) fn({ player: p, category: e.category, enabled: e.enabled });
+        }
         for (const p of c.players) {
             for (const [k, e] of p.effects) {
                 if (e.duration < 0) continue;
@@ -593,6 +600,7 @@ test("thermal: markers on the viewer's side of each mob's box (retail P2), only 
             getAABB: () => ({ center: { x: 70.5, y: -59.35, z: 15.5 }, extent: { x: 0.45, y: 0.65, z: 0.45 } }),
             getEffect: () => undefined, getComponent: () => undefined };
         c.entities = [cow];
+        p.dimension.getEntities = (o) => { c.query = o; return c.entities; };
         p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
         vf.raise(p, {});
         advance(c, 1);
@@ -606,6 +614,8 @@ test("thermal: markers on the viewer's side of each mob's box (retail P2), only 
             assert.ok(Math.abs(h.m.size - 0.54) < 1e-9);
         }
         assert.ok(vf.status().particlesPerSecond > 0);
+        assert.equal(c.query.excludeGameModes, undefined, "no excludeGameModes: it drops every non-player entity on BDS");
+        assert.ok(c.query.maxDistance === 40 && c.query.excludeTypes.includes("minecraft:item"), JSON.stringify(c.query));
         vf.release(p);
         const n = p.particles.length;
         advance(c, 10);
@@ -665,6 +675,25 @@ test("leave: memory only (the marker stays for the next spawn); a session whose 
         assert.ok(!isRaised(session(c, p).vf));
         assert.ok(p.dp.get(MARKER_KEY), "the marker waits");
         assert.equal(vf.status().raised, 0);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("our own lock changes fire playerInputPermissionCategoryChange (BDS, the next tick): ignored; a foreign change of the same category after them still lowers", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        vf.raise(p, {});
+        assert.equal(p.permEvents.length, 3, "three lock events pending");
+        advance(c, 3);
+        assert.ok(isRaised(session(c, p).vf), "our own events never lower the camera");
+        // someone else re-disables Movement (an event with no change of ours behind it): foreign → lowered, and the restore
+        // leaves Movement to them
+        for (const fn of c.handlers.get("after.playerInputPermissionCategoryChange")) fn({ player: p, category: 2, enabled: false });
+        assert.ok(!isRaised(session(c, p).vf), "a foreign change lowers");
+        assert.deepEqual([p.locks[2], p.locks[6], p.locks[5]], [false, true, true], "never undo the foreign lock");
+        advance(c, 2);
         assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();

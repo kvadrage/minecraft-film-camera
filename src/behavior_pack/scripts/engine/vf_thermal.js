@@ -4,8 +4,11 @@
 // (tests/unit/engine_viewfinder.test.mjs).
 //
 // One viewer per raised player in the thermal mode (started / stopped by the reducer's `thermal` effect):
-//  * candidates every CANDIDATE_REFRESH_TICKS from the shared ctx.visibleEntities(eye, 40, 16) with invisible entities
-//    included (core filterCandidates drops only invisible PLAYERS: an invisible mob still glows in the thermal view);
+//  * candidates at once, then every CANDIDATE_REFRESH_TICKS: the entities within 40 blocks of the eye (the same rules as
+//    ctx.visibleEntities — no items, orbs, projectiles, clouds, lightning, spectators, not self — but its own query: the
+//    shared one passes excludeGameModes [Spectator], which drops EVERY non-player entity on BDS 1.26.66.1 (E2E
+//    2026-12-13; reported to the integrator), so spectators are filtered here in JavaScript); invisible entities included
+//    (core filterCandidates drops only invisible PLAYERS: an invisible mob still glows in the thermal view);
 //  * per emission (dueViewers: staggered, 3 → 6 → 9 ticks under load) a FRESH getAABB() per candidate → core
 //    viewerSpawns with the viewer's eye: the points sit on the side of each box facing the viewer (retail P2: points
 //    inside the box were hidden by the mob's own body) → player.spawnParticle (only that player sees it, F27);
@@ -29,11 +32,11 @@ import {
  * @typedef {Object} ThermalPlatform
  * @property {(rgb: readonly number[], size: number) => any} molang a MolangVariableMap with variable.color and variable.size
  * @property {() => number} rng values in [0, 1) (the marker jitter)
+ * @property {readonly string[]} [notVisibleTypes] entity types a camera never sees (ctx.js NOT_VISIBLE_TYPES)
  * @typedef {Object} ThermalCtx  the slice of ctx this module uses
  * @property {() => number} now
  * @property {(id: string) => any} sessionOf
  * @property {(player: any) => boolean} valid
- * @property {(dimension: any, origin: any, radius: number, n: number, o?: { self?: any, includeInvisible?: boolean }) => any[]} visibleEntities
  * @property {(where: string, err: unknown) => void} error
  */
 
@@ -90,11 +93,36 @@ export function createThermal(ctx, platform, viewOf) {
     }
 
     /**
-     * Refresh one viewer's candidates (every CANDIDATE_REFRESH_TICKS since its start).
+     * The entities near the eye a thermal viewer may see: not self, not a spectator, none of the never-visible types.
+     * (Not ctx.visibleEntities: its excludeGameModes drops every non-player entity, see the header.)
+     * @param {any} p @param {any} eye @returns {any[]}
+     */
+    function entitiesNear(p, eye) {
+        let found;
+        try {
+            found = p.dimension.getEntities({ location: eye, maxDistance: CANDIDATE_RADIUS, excludeTypes: [...(platform.notVisibleTypes ?? [])], closest: 2 * CANDIDATE_MAX });
+        } catch (e) {
+            ctx.error("thermal entities", e);
+            return [];
+        }
+        /** @type {any[]} */
+        const out = [];
+        for (const e of found ?? []) {
+            try {
+                if (!e.isValid || e.id === p.id) continue;
+                if (e.typeId === "minecraft:player" && String(e.getGameMode()) === "Spectator") continue;
+                out.push(e);
+            } catch { /* gone */ }
+        }
+        return out;
+    }
+
+    /**
+     * Refresh one viewer's candidates (at once, then every CANDIDATE_REFRESH_TICKS since its start).
      * @param {Viewer} v @param {any} p @param {any} eye @param {any} dir @param {number} vfov
      */
     function refresh(v, p, eye, dir, vfov) {
-        const ents = ctx.visibleEntities(p.dimension, eye, CANDIDATE_RADIUS, CANDIDATE_MAX, { self: p, includeInvisible: true });
+        const ents = entitiesNear(p, eye);
         /** @type {EntityInfo[]} */
         const infos = [];
         /** @type {Map<string, any>} */

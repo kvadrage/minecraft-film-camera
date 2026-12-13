@@ -1,8 +1,553 @@
-// E2E tests of area A — viewfinder (spec §2–§5, P3). Owned by that area's agent (docs/engine-plan.md §9); empty until then.
+// E2E tests of area A — viewfinder (spec §2–§5, P3). Owned by that area's agent (docs/engine-plan.md §9).
 // Every test name starts with "viewfinder: " (filters: run-filter.sh "viewfinder:", E2E_FILTER="viewfinder:"); build and stand only
 // in ZONES.viewfinder; leave nothing behind (remove placed blocks; sims, injections, settings and fixture rolls are reset by
 // the harness after each test). Engine failures (ctx.error) during a test fail it.
-// Helpers: e2e_harness.js (test, check, info, waitFor, sleep, cmd, dim, Y, ZONES, spawnSim, makeOperator, runAs, input,
-// the scripted player, the actionbar / title / sound capture, spy, persist); fixtures: e2e_fixtures.js.
-import { M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, input, spy, captureStart, proveCapture, captured, actionbarWith } from "./e2e_harness.js";
-import { camera, loadedCamera, filmRolls } from "./e2e_fixtures.js";
+// Simulated players have no input: Sneak / Jump / the joystick come through the harness's input seams (ctx.inject); item
+// presses are real (useItemInSlot → afterEvents.itemUse → the press engine → ENGINE.viewfinder.*). Calls without a getter
+// on the server (setFov, setCamera, camera.clear) are checked through vf_engine's effect trace (the call returned); the
+// rest is read back from the player: locks, hidden HUD elements, effects, the marker property, titles / actionbar / sounds
+// (the harness's capture), particles (a spawnParticle recorder below).
+import { system, Player, GameMode, ItemStack, Direction, HudVisibility } from "@minecraft/server";
+import {
+    M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, input, spy, captureStart, proveCapture, captured,
+    actionbarWith, CAPTURE, scriptedStart, proveChat, chatWith, chats, drive, press, hasKey, cmd,
+} from "./e2e_harness.js";
+import { camera, loadedCamera } from "./e2e_fixtures.js";
+import { __vf } from "./engine/vf_engine.js";
+import { MARKER_KEY, serializeMarker, planMarker } from "./core/marker.js";
+import { VF_CODE, TITLE_CLEAR } from "./core/ui_codes.js";
+import { fovForZoom } from "./core/zoom.js";
+import { NV_SIG } from "./core/nv_policy.js";
+import { PARTICLE_ID, SURFACE_GAP } from "./core/thermal.js";
+import { parseCam } from "./core/item_data.js";
+
+const Z = ZONES.viewfinder;
+const MOVEMENT = 2, SNEAK = 5, JUMP = 6, CAMERA_LOCK = 1;
+
+const isUp = (sim) => M.ENGINE.viewfinder.isRaised(sim);
+const vfOf = (sim) => M.ctx.sessionOf(sim.id)?.vf;
+const markerOf = (sim) => {
+    const raw = sim.getDynamicProperty(MARKER_KEY);
+    if (typeof raw !== "string") return raw;
+    try { return JSON.parse(raw); } catch { return "unreadable"; }
+};
+const enabled = (sim, c) => sim.inputPermissions.isPermissionCategoryEnabled(c);
+const hiddenHud = (sim) => [...sim.onScreenDisplay.getHiddenHudElements()];
+const handCam = (sim) => parseCam(sim.getComponent("minecraft:inventory").container.getItem(sim.selectedSlotIndex)?.getDynamicProperty("filmcam:cam"));
+const nvOf = (sim) => {
+    const e = sim.getEffect("night_vision");
+    return e ? { d: e.duration, a: e.amplifier } : null;
+};
+/** The camera is down and everything the raise changed is back (marker gone, the three locks enabled). */
+const restored = (sim) => !isUp(sim) && sim.getDynamicProperty(MARKER_KEY) === undefined && enabled(sim, MOVEMENT) && enabled(sim, JUMP) && enabled(sim, SNEAK);
+const state = (sim) => ({ raised: isUp(sim), marker: markerOf(sim), locks: [enabled(sim, MOVEMENT), enabled(sim, JUMP), enabled(sim, SNEAK)], hud: hiddenHud(sim) });
+/** Effects of vf_engine executed for a player (the trace is on in the tests that read it). */
+const traced = (sim, op) => __vf.trace.filter((t) => t.player === sim.name && t.op === op);
+function traceOn() { __vf.trace.length = 0; __vf.traceOn = true; }
+function traceOff() { __vf.traceOn = false; __vf.trace.length = 0; }
+
+/** A simulated player that stood still long enough for the location ring (spec §2: 8 ticks of history). */
+async function stander(name, dx, dz, mode = GameMode.Survival) {
+    const sim = spawnSim(name, Z.x0 + dx, Z.z0 + dz, 0, mode);
+    await sleep(14);
+    return sim;
+}
+/** The deferred press handler directly (the press routing has its own test): canRaise runs in it. */
+function raiseNow(sim) {
+    M.ENGINE.viewfinder.raise(sim, { tick: system.currentTick });
+    return isUp(sim);
+}
+/** Remove item entities near a point (a dropped camera, death drops: they carry no photo data). */
+function clearItems(loc, r = 8) {
+    try {
+        for (const e of dim.getEntities({ type: "minecraft:item", location: loc, maxDistance: r })) e.remove();
+    } catch { /* none */ }
+}
+/** Does the open segment a → b pass through the box's interior? (slab test, a hair inside the faces) */
+function segmentHitsBox(a, b, box) {
+    const d = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
+    let t0 = 0, t1 = 1;
+    for (const k of ["x", "y", "z"]) {
+        const lo = box.center[k] - box.extent[k] + 1e-4, hi = box.center[k] + box.extent[k] - 1e-4;
+        if (Math.abs(d[k]) < 1e-12) { if (a[k] <= lo || a[k] >= hi) return false; continue; }
+        let ta = (lo - a[k]) / d[k], tb = (hi - a[k]) / d[k];
+        if (ta > tb) [ta, tb] = [tb, ta];
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+        if (t0 >= t1) return false;
+    }
+    return true;
+}
+const boxDist = (p, b) => Math.hypot(
+    Math.max(0, Math.abs(p.x - b.center.x) - b.extent.x), Math.max(0, Math.abs(p.y - b.center.y) - b.extent.y),
+    Math.max(0, Math.abs(p.z - b.center.z) - b.extent.z));
+
+// ── raise, the marker, the client state, Sneak ─────────────────────────────────
+test("viewfinder: raise — a real press right after selecting the camera raises it: marker, locks, HUD, first person, FOV, overlay code, sound, status + hint, first-raise line; Sneak restores all of it", async () => {
+    traceOn();
+    scriptedStart();
+    captureStart();
+    try {
+        const sim = await stander("filmcam_vf_raise", 4, 4);
+        check("the capture of titles / actionbar / sounds works (the checks below are real)", proveCapture(sim));
+        const chatOk = proveChat(sim);
+        const permEvents = [];
+        const offPerm = M.ctx.on("after.playerInputPermissionCategoryChange", (ev) => {
+            if (ev.player?.id === sim.id) permEvents.push({ category: ev.category, enabled: ev.enabled, tick: system.currentTick });
+        }, "e2e");
+        const c0 = chats.length, t0 = CAPTURE.calls.length;
+        camera(sim, { slot: 0, fresh: true }); // a /give camera: no data yet; selecting it fires the selection hint
+        await sleep(1);
+        sim.useItemInSlot(0);
+        await waitFor(() => isUp(sim), 10, 1);
+        check("a real press one tick after selecting the camera raises it (the location ring covers every player)", isUp(sim), state(sim));
+        const m = markerOf(sim);
+        check("the write-ahead marker: v1, locks [Movement, Jump, Sneak], every HUD element but TouchControls, title/fov/cam 1, dead 0",
+            m && m.v === 1 && JSON.stringify(m.locks) === "[2,6,5]" && Array.isArray(m.hud) && m.hud.length === 12 && !m.hud.includes(3) &&
+            m.title === 1 && m.fov === 1 && m.cam === 1 && m.dead === 0, m);
+        check("marker.t is the session nonce", m && vfOf(sim)?.t === m.t, { t: m?.t, vf: vfOf(sim)?.t });
+        check("Movement, Jump and Sneak locked", !enabled(sim, MOVEMENT) && !enabled(sim, JUMP) && !enabled(sim, SNEAK));
+        const hud = hiddenHud(sim);
+        check("the HUD hidden except TouchControls (the only way out on touch)", hud.length === 12 && !hud.includes(3), hud);
+        const titles = captured(t0, sim.name, "title");
+        check("the overlay code §f§c§1 (plain), stay 12000 ticks", titles.some((c) => c.value === VF_CODE.plain && c.options?.stayDuration === 12000), titles.map((c) => c.value));
+        check("first person set, the FOV of 1× (70°) set — the calls returned", traced(sim, "firstPerson").some((t) => t.ok) &&
+            traced(sim, "setFov").some((t) => t.ok && Math.abs(t.arg - 70) < 1e-9), __vf.trace.filter((t) => t.player === sim.name).map((t) => `${t.op}:${t.ok}`));
+        check("the raise sound item.spyglass.use (this player only)", captured(t0, sim.name, "sound").some((c) => c.value === "item.spyglass.use"));
+        const st = actionbarWith(t0, sim.name, "filmcam.msg.vf.status_nofilm");
+        check("the status line 'Plain view ∙ 1× ∙ No film' with the control hint of the input (simulated players read KeyboardAndMouse)",
+            st.length > 0 && hasKey(st.at(-1).value, "filmcam.mode.plain") && hasKey(st.at(-1).value, "filmcam.msg.hint.keyboard"), st.map((c) => c.value));
+        if (chatOk) check("the first raise ever: one chat line with the camera menu and the handbook", chatWith(c0, sim.name, "filmcam.msg.hint.first").length === 1, chats.slice(c0).map((c) => c.message));
+        else info("chat capture", "not provable on this server: the first-raise line is unit-tested only");
+        const cam = handCam(sim);
+        check("a fresh camera got its 8-character id at the first raise (the session's camId)", /^[0-9a-z]{8}$/.test(cam?.id ?? "") && cam.id === vfOf(sim)?.camId, cam);
+        const status = M.ENGINE.viewfinder.status();
+        check("ENGINE.viewfinder.status() names the photographer", status.raised >= 1 && status.names.includes(sim.name), status);
+        await sleep(5);
+        info("our own lock changes fired playerInputPermissionCategoryChange (F27 said none; BDS fires them the next tick)", permEvents);
+        offPerm();
+        check("…and they never lower the camera (recognised as our own, not a foreign /inputpermission)", isUp(sim), state(sim));
+
+        const t1 = CAPTURE.calls.length;
+        input.sneak(sim);
+        await sleep(1);
+        check("Sneak lowers: the marker deleted, the three locks back", restored(sim), state(sim));
+        check("…the HUD reset (exactly our list)", hiddenHud(sim).length === 0, hiddenHud(sim));
+        check("…the overlay hidden by the title §r", captured(t1, sim.name, "title").some((c) => c.value === TITLE_CLEAR));
+        check("…the camera and the FOV cleared (the calls returned)", traced(sim, "camClear").some((t) => t.ok) && traced(sim, "fovClear").some((t) => t.ok));
+        check("…the sound item.spyglass.stop_using", captured(t1, sim.name, "sound").some((c) => c.value === "item.spyglass.stop_using"));
+        check("…the 20-tick sneak guard started (Sneak + Aim right after raises instead of opening the menu)", typeof vfOf(sim)?.sneakAt === "number", vfOf(sim));
+        check("the camera keeps its id and the mode/zoom of the raise", handCam(sim)?.id === cam?.id && handCam(sim)?.mode === "plain" && handCam(sim)?.zoom === 1, handCam(sim));
+    } finally {
+        traceOff();
+    }
+}, { nocheats: true });
+
+// ── refusals ───────────────────────────────────────────────────────────────────
+test("viewfinder: raise refused — walking, falling, in water, riding, a lock owned by someone else, each with its line and random.click 0.6; a Spectator gets nothing", async () => {
+    captureStart();
+    const home = { x: Z.x0 + 10.5, y: Y, z: Z.z0 + 4.5 };
+    const pit = { x: Z.x0 + 22, z: Z.z0 + 4 };
+    let cart;
+    try {
+        const sim = await stander("filmcam_vf_refuse", 10, 4);
+        proveCapture(sim);
+        camera(sim, { slot: 0 });
+        await sleep(14);
+        const expect = (reason, what) => {
+            const t = CAPTURE.calls.length;
+            M.ENGINE.viewfinder.raise(sim, {});
+            const line = actionbarWith(t, sim.name, `filmcam.msg.refuse.${reason}`);
+            const click = captured(t, sim.name, "sound").filter((c) => c.value === "random.click" && Math.abs((c.options?.pitch ?? 0) - 0.6) < 1e-6);
+            check(`${what} → 'refuse.${reason}' + random.click 0.6, not raised, nothing written`, !isUp(sim) && line.length === 1 && click.length === 1 &&
+                sim.getDynamicProperty(MARKER_KEY) === undefined, { raised: isUp(sim), lines: captured(t, sim.name, "actionbar").map((c) => c.value), click: click.length });
+        };
+        // walking
+        if (typeof sim.moveRelative === "function") {
+            sim.moveRelative(0, 1);
+            await sleep(10);
+            expect("still", "walking");
+            sim.stopMoving();
+        } else {
+            for (let i = 0; i < 5; i++) { sim.teleport({ x: home.x + 0.1 * i, y: Y, z: home.z }); await sleep(2); }
+            expect("still", "moved 0.1 per sample");
+        }
+        sim.teleport(home);
+        await sleep(16);
+        // falling (a teleported simulated player still reads isOnGround for ~3 ticks)
+        sim.teleport({ x: home.x, y: Y + 6, z: home.z });
+        await waitFor(() => !sim.isOnGround, 20, 1);
+        expect("air", "falling");
+        await waitFor(() => sim.isOnGround, 60, 2);
+        sim.teleport(home);
+        await sleep(16);
+        // in water: a 1×1 pit two blocks deep (contained: no flowing water in the zone)
+        dim.setBlockType({ x: pit.x, y: Y - 1, z: pit.z }, "minecraft:water");
+        dim.setBlockType({ x: pit.x, y: Y - 2, z: pit.z }, "minecraft:water");
+        sim.teleport({ x: pit.x + 0.5, y: Y - 2, z: pit.z + 0.5 });
+        await sleep(12);
+        expect("water", "in water");
+        sim.teleport(home);
+        await sleep(16);
+        // riding
+        cart = dim.spawnEntity("minecraft:minecart", { x: home.x + 2, y: Y, z: home.z });
+        await sleep(2);
+        const rideable = cart.getComponent("minecraft:rideable");
+        const rode = rideable?.addRider(sim) === true;
+        await sleep(6);
+        if (check("the simulated player sits in a minecart (addRider)", rode && sim.getComponent("minecraft:riding") !== undefined, { rode })) expect("ride", "riding a minecart");
+        try { rideable?.ejectRider(sim); } catch { /* */ }
+        try { cart.remove(); } catch { /* */ }
+        cart = undefined;
+        sim.teleport(home);
+        await sleep(16);
+        // a lock owned by someone else (another add-on, /inputpermission)
+        sim.inputPermissions.setPermissionCategory(JUMP, false);
+        expect("locked", "Jump locked by someone else");
+        sim.inputPermissions.setPermissionCategory(JUMP, true);
+        // a Spectator: silently nothing
+        sim.setGameMode(GameMode.Spectator);
+        await sleep(4);
+        const t = CAPTURE.calls.length;
+        M.ENGINE.viewfinder.raise(sim, {});
+        check("a Spectator: not raised, no line, no sound", !isUp(sim) && captured(t, sim.name, "actionbar").length === 0 && captured(t, sim.name, "sound").length === 0);
+        sim.setGameMode(GameMode.Survival);
+    } finally {
+        try { cart?.remove(); } catch { /* */ }
+        try {
+            dim.setBlockType({ x: pit.x, y: Y - 1, z: pit.z }, "minecraft:grass_block");
+            dim.setBlockType({ x: pit.x, y: Y - 2, z: pit.z }, "minecraft:dirt");
+        } catch { /* */ }
+    }
+}, { nocheats: true });
+
+// ── exits ──────────────────────────────────────────────────────────────────────
+test("viewfinder: exits — Jump, slot change, the camera dropped, damage, moving, dimension, Spectator, riding, a foreign lock, release, fix, the held check: each lowers and restores", async () => {
+    captureStart();
+    const home = { x: Z.x0 + 4.5, y: Y, z: Z.z0 + 12.5 };
+    let cart;
+    try {
+        const sim = await stander("filmcam_vf_exits", 4, 12);
+        proveCapture(sim);
+        const inv = sim.getComponent("minecraft:inventory").container;
+        const ready = async () => {
+            if (sim.getGameMode() !== GameMode.Survival) sim.setGameMode(GameMode.Survival);
+            if (inv.getItem(0)?.typeId !== "filmcam:camera") camera(sim, { slot: 0 });
+            if (sim.selectedSlotIndex !== 0) sim.selectedSlotIndex = 0;
+            sim.teleport(home);
+            await sleep(14);
+        };
+        const cases = [
+            ["Jump", () => input.jump(sim)],
+            ["a hotbar slot change", () => { sim.selectedSlotIndex = 3; }],
+            ["the camera dropped", () => sim.dropSelectedItem(), undefined, () => clearItems(sim.location)],
+            ["damage", () => sim.applyDamage(2), "filmcam.msg.lowered.hurt"],
+            ["moving 0.6 blocks", () => sim.teleport({ x: home.x + 0.6, y: Y, z: home.z }), "filmcam.msg.lowered.moved"],
+            ["a dimension change (the event)", () => M.ctx.emit("after.playerDimensionChange", { player: sim, fromDimension: dim, toDimension: dim, fromLocation: home, toLocation: home })],
+            ["Spectator", () => sim.setGameMode(GameMode.Spectator)],
+            ["riding", () => {
+                cart = dim.spawnEntity("minecraft:minecart", home);
+                cart.getComponent("minecraft:rideable")?.addRider(sim);
+            }, undefined, () => {
+                try { cart?.getComponent("minecraft:rideable")?.ejectRider(sim); } catch { /* */ }
+                try { cart?.remove(); } catch { /* */ }
+                cart = undefined;
+            }],
+            ["release (/filmcam:release)", () => check("release answers true for a raised camera", M.ENGINE.viewfinder.release(sim) === true)],
+            ["fix (/filmcam:fix with a live session)", () => check("fix answers 'session'", M.ENGINE.viewfinder.fix(sim) === "session")],
+            ["the 5-tick held check (the camera replaced in the hand)", () => inv.setItem(0, new ItemStack("minecraft:stick", 1))],
+        ];
+        for (const [name, act, msgKey, after] of cases) {
+            await ready();
+            if (!check(`${name}: raised first`, raiseNow(sim), state(sim))) continue;
+            await sleep(2);
+            const t = CAPTURE.calls.length;
+            act();
+            await waitFor(() => !isUp(sim), 20, 1);
+            check(`${name} lowers and restores (marker gone, locks back)`, restored(sim), state(sim));
+            if (msgKey) check(`${name}: the line '${msgKey}'`, actionbarWith(t, sim.name, msgKey).length >= 1, captured(t, sim.name, "actionbar").map((c) => c.value));
+            if (after) after();
+        }
+        // someone else's /inputpermission while raised: lowers, and the restore never undoes their change
+        await ready();
+        if (check("foreign lock: raised first", raiseNow(sim))) {
+            await sleep(2);
+            cmd(`inputpermission set @a[name=${sim.name}] camera disabled`);
+            await waitFor(() => !isUp(sim), 20, 1);
+            check("a foreign /inputpermission while raised lowers and restores ours", restored(sim), state(sim));
+            check("…and leaves their change alone (Camera stays disabled)", enabled(sim, CAMERA_LOCK) === false);
+            cmd(`inputpermission set @a[name=${sim.name}] camera enabled`);
+        }
+        check("release / fix of a lowered camera: false / not 'session'", M.ENGINE.viewfinder.release(sim) === false && M.ENGINE.viewfinder.fix(sim) !== "session");
+    } finally {
+        try { cart?.remove(); } catch { /* */ }
+        clearItems(home);
+    }
+}, { nocheats: true });
+
+// ── death, respawn, the safety nets ────────────────────────────────────────────
+test("viewfinder: death — a lethal hit runs the death path (client steps, marker kept with dead = 1, no night vision re-add); the respawn passes restore it (+2 keep, +40 delete)", async () => {
+    const home = { x: Z.x0 + 12.5, y: Y, z: Z.z0 + 12.5 };
+    try {
+        const sim = await stander("filmcam_vf_death", 12, 12);
+        camera(sim, { slot: 0, mode: "night" });
+        await sleep(14);
+        check("raised in the night mode", raiseNow(sim));
+        const nv0 = nvOf(sim);
+        check("our night vision (613 ticks, amplifier 0)", nv0 && nv0.a === 0 && nv0.d > NV_SIG - 5 && nv0.d <= NV_SIG, nv0);
+        sim.applyDamage(1000);
+        await waitFor(() => !isUp(sim), 20, 1);
+        const m = markerOf(sim);
+        check("the lethal hit lowers as a death: marker kept with dead = 1, the client steps done (locks back)", !isUp(sim) && m?.dead === 1 &&
+            enabled(sim, MOVEMENT) && enabled(sim, JUMP) && enabled(sim, SNEAK), state(sim));
+        await sleep(25);
+        check("the watchdog leaves a dead player's marker alone", markerOf(sim)?.dead === 1);
+        let respawned = true;
+        try { sim.respawn(); } catch (e) { respawned = false; info("respawn", String(e)); }
+        if (!respawned) M.ctx.emit("after.playerSpawn", { player: sim, initialSpawn: false });
+        await sleep(4);
+        check("+2 (keep): restored, the marker still there", sim.getDynamicProperty(MARKER_KEY) !== undefined && enabled(sim, MOVEMENT), state(sim));
+        await sleep(40);
+        check("+40: the marker deleted", sim.getDynamicProperty(MARKER_KEY) === undefined, state(sim));
+        check("no night vision after the death (the death clears it; ours is never re-added)", nvOf(sim) === null, nvOf(sim));
+    } finally {
+        clearItems(home, 12);
+    }
+}, { nocheats: true });
+
+test("viewfinder: restoreIfStale — a marker on a fresh simulated player is restored by the initialSpawn passes (+2 keep, +40 delete); the watchdog restores one with no session; /filmcam:fix restores a marker or only clears the title", async () => {
+    const sim = await stander("filmcam_vf_stale", 20, 12);
+    const m = planMarker({ t: 5, camId: "abcd1234", locks: [MOVEMENT, JUMP, SNEAK], hud: [0, 1, 2, 4, 5], nv: undefined });
+    sim.setDynamicProperty(MARKER_KEY, serializeMarker(m));
+    for (const c of [MOVEMENT, JUMP, SNEAK]) sim.inputPermissions.setPermissionCategory(c, false);
+    sim.onScreenDisplay.setHudVisibility(HudVisibility.Hide, [0, 1, 2, 4, 5]);
+    M.ctx.emit("after.playerSpawn", { player: sim, initialSpawn: true });
+    await sleep(4);
+    check("+2 (keep): the locks and the HUD restored, the marker kept", enabled(sim, MOVEMENT) && enabled(sim, JUMP) && enabled(sim, SNEAK) &&
+        hiddenHud(sim).length === 0 && sim.getDynamicProperty(MARKER_KEY) !== undefined, state(sim));
+    await sleep(40);
+    check("+40: the marker deleted", sim.getDynamicProperty(MARKER_KEY) === undefined, state(sim));
+
+    sim.setDynamicProperty(MARKER_KEY, serializeMarker(m));
+    sim.inputPermissions.setPermissionCategory(MOVEMENT, false);
+    await waitFor(() => sim.getDynamicProperty(MARKER_KEY) === undefined, 30, 1);
+    check("the 20-tick watchdog restores a marker that has no live session", sim.getDynamicProperty(MARKER_KEY) === undefined && enabled(sim, MOVEMENT), state(sim));
+
+    sim.setDynamicProperty(MARKER_KEY, serializeMarker(planMarker({ t: 6, camId: "x", locks: [MOVEMENT], hud: [], nv: undefined })));
+    sim.inputPermissions.setPermissionCategory(MOVEMENT, false);
+    const r1 = M.ENGINE.viewfinder.fix(sim);
+    check("/filmcam:fix with a stored marker → 'marker': exactly its restore", r1 === "marker" && enabled(sim, MOVEMENT) && sim.getDynamicProperty(MARKER_KEY) === undefined, { r1, ...state(sim) });
+    sim.inputPermissions.setPermissionCategory(JUMP, false); // someone else's lock: fix must never lift it
+    const r2 = M.ENGINE.viewfinder.fix(sim);
+    check("/filmcam:fix without a marker → 'title' only; another add-on's lock stays", r2 === "title" && !enabled(sim, JUMP), { r2 });
+    sim.inputPermissions.setPermissionCategory(JUMP, true);
+}, { nocheats: true });
+
+// ── the joystick, modes, night vision, thermal ─────────────────────────────────
+test("viewfinder: the joystick — one zoom step per push with the FOV of each zoom; plain → night → thermal with the overlay codes, our night vision, heat markers on the viewer's side of a mob; a frame commit keeps the camera raised", async () => {
+    traceOn();
+    captureStart();
+    const recs = [];
+    let cow;
+    const origSP = Player.prototype.spawnParticle;
+    try {
+        const sim = await stander("filmcam_vf_joy", 4, 20);
+        proveCapture(sim);
+        const lc = loadedCamera(sim, { shot: 2, slot: 0 });
+        await sleep(14);
+        check("raised (a camera with 2 frames)", raiseNow(sim));
+        const push = async (v) => {
+            input.stick(sim, { x: 0, y: 0 });
+            await sleep(2);
+            input.stick(sim, v);
+            await sleep(3);
+        };
+        const fovSet = (z) => traced(sim, "setFov").some((t) => t.ok && Math.abs(t.arg - fovForZoom(z)) < 1e-6);
+        await push({ x: 0, y: 0.8 });
+        await sleep(4); // held: no repeat
+        check("stick forward: 1.5× (FOV 50.05°), one step per push", vfOf(sim)?.zoom === 1.5 && fovSet(1.5), { zoom: vfOf(sim)?.zoom });
+        await push({ x: 0, y: 0.8 });
+        check("again: 2× (FOV 38.59°)", vfOf(sim)?.zoom === 2 && fovSet(2), vfOf(sim)?.zoom);
+        await push({ x: 0, y: 0.8 });
+        check("at the top (no telephoto in v0.1): stays 2×", vfOf(sim)?.zoom === 2);
+        await push({ x: 0, y: -0.8 });
+        check("stick back: 1.5×", vfOf(sim)?.zoom === 1.5);
+        const t0 = CAPTURE.calls.length;
+        await push({ x: -0.8, y: 0 });
+        check("stick right: the next mode, night (overlay §f§c§2)", vfOf(sim)?.mode === "night" && captured(t0, sim.name, "title").some((c) => c.value === VF_CODE.night));
+        const nv = nvOf(sim);
+        check("…with our night vision (613, amplifier 0, no particles)", nv && nv.a === 0 && nv.d > NV_SIG - 10 && nv.d <= NV_SIG, nv);
+
+        const eye0 = sim.getHeadLocation();
+        cow = dim.spawnEntity("minecraft:cow", { x: eye0.x, y: Y, z: eye0.z + 4 });
+        Player.prototype.spawnParticle = function (id, loc, vars) {
+            try {
+                if (id === PARTICLE_ID) recs.push({ name: this.name, loc: { x: loc.x, y: loc.y, z: loc.z }, box: cow?.isValid ? cow.getAABB() : null, eye: this.getHeadLocation() });
+            } catch { /* */ }
+            return origSP.call(this, id, loc, vars);
+        };
+        const t1 = CAPTURE.calls.length;
+        await push({ x: -0.8, y: 0 });
+        check("again: thermal (overlay §f§c§3)", vfOf(sim)?.mode === "thermal" && captured(t1, sim.name, "title").some((c) => c.value === VF_CODE.thermal));
+        await sleep(16);
+        const th = __vf.engine?.thermal;
+        const v = th?.viewer(sim.id);
+        info("thermal engine", { stats: th?.stats, level: th?.level(), viewer: v && { start: v.start, cands: (v.cands ?? []).map((c) => [c.id, c.heat, Math.round(c.dist * 10) / 10]), hot: v.hot.length, demand: v.demand }, recs: recs.length, cow: cow?.isValid });
+        const mine = recs.filter((r) => r.name === sim.name && r.box);
+        check("heat markers spawned for the viewer (player.spawnParticle filmcam:heat)", mine.length >= 4, mine.length);
+        const bad = mine.filter((r) => boxDist(r.loc, r.box) === 0 || boxDist(r.loc, r.box) > SURFACE_GAP + 0.01 || segmentHitsBox(r.eye, r.loc, r.box));
+        check("every marker sits just outside the cow's box on the side facing the viewer (retail P2: inside points were hidden)", mine.length > 0 && bad.length === 0,
+            { bad: bad.slice(0, 3), n: mine.length });
+        check("the status line follows the mode and zoom ('Thermal view ∙ 1.5× ∙ Film: 2/12')", actionbarWith(t1, sim.name, "filmcam.mode.thermal").some((c) => hasKey(c.value, "filmcam.msg.vf.status")));
+
+        // B's frame commit while raised: the camera's data rewritten (fires playerInventoryItemChange, F32) + refreshStatus
+        const t2 = CAPTURE.calls.length;
+        M.ctx.items.updateCam(M.ctx.items.mainhand(sim), (c) => ({ ...c, film: { ...c.film, n: 3, m: `${c.film.m}t1` } }));
+        M.ENGINE.viewfinder.refreshStatus(sim);
+        await sleep(12);
+        check("a frame commit (camera data rewritten, refreshStatus) keeps the camera raised and shows the new count", isUp(sim) &&
+            actionbarWith(t2, sim.name, "filmcam.msg.vf.status").some((c) => JSON.stringify(c.value).includes('"text":"3"')), captured(t2, sim.name, "actionbar").map((c) => c.value));
+        check("a 40-tick raise outlives the spawn passes and the watchdog (a live session is never restored)", isUp(sim) && markerOf(sim)?.camId === lc.camId);
+
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+        check("our night vision removed at the lower", nvOf(sim) === null, nvOf(sim));
+        const cam = handCam(sim);
+        check("mode and zoom stored on the camera at the lower (thermal, 1.5×), the film kept", cam?.mode === "thermal" && cam?.zoom === 1.5 && cam?.film?.n === 3, cam);
+        const n = recs.filter((r) => r.name === sim.name).length;
+        await sleep(10);
+        check("no heat markers after the lower", recs.filter((r) => r.name === sim.name).length === n);
+    } finally {
+        Player.prototype.spawnParticle = origSP;
+        try { cow?.remove(); } catch { /* */ }
+        traceOff();
+    }
+}, { nocheats: true });
+
+test("viewfinder: night vision — a player's own potion with > 300 left is kept and never removed; a short one is taken over and given back at the lower", async () => {
+    const sim = await stander("filmcam_vf_nv", 12, 20);
+    camera(sim, { slot: 0, mode: "night" });
+    await sleep(14);
+    sim.addEffect("night_vision", 2400, { amplifier: 0, showParticles: false });
+    check("raised in night with a 2-minute potion", raiseNow(sim));
+    const n1 = nvOf(sim);
+    check("theirs with > 300 left: ours not added (the potion's time stays)", n1 && n1.d > 2300, n1);
+    const m = markerOf(sim);
+    check("the marker remembers the potion (nv.own 0, prev)", m?.nv?.own === 0 && m?.nv?.prev?.d > 2300, m?.nv);
+    await sleep(5);
+    input.sneak(sim);
+    await sleep(2);
+    const n2 = nvOf(sim);
+    check("lowered: the player's potion is never removed", !isUp(sim) && n2 && n2.d > 2300, n2);
+    sim.removeEffect("night_vision");
+    await sleep(14);
+    sim.addEffect("night_vision", 200, { amplifier: 0, showParticles: false });
+    check("raised again with a 10-second potion", raiseNow(sim));
+    const n3 = nvOf(sim);
+    check("theirs with ≤ 300 left: ours takes over (613)", n3 && n3.d > NV_SIG - 5 && n3.d <= NV_SIG, n3);
+    await sleep(10);
+    input.sneak(sim);
+    await sleep(2);
+    const n4 = nvOf(sim);
+    check("lowered: ours removed, the potion's remainder given back (≈ 200 − 12)", !isUp(sim) && n4 && n4.d > 150 && n4.d < 200, n4);
+}, { nocheats: true });
+
+// ── the shutter, the menu, the guards ──────────────────────────────────────────
+test("viewfinder: the shutter — a press while raised calls ENGINE.capture.shutter with the pose (mode, zoom, the FOV set); a shutter within 10 ticks of the raise is ignored", async () => {
+    const shot = spy("capture", "shutter");
+    try {
+        const sim = await stander("filmcam_vf_shutter", 20, 20);
+        camera(sim, { slot: 0, mode: "night" });
+        await sleep(14);
+        sim.useItemInSlot(0);
+        await waitFor(() => isUp(sim), 10, 1);
+        check("a real press raised the camera", isUp(sim));
+        M.ENGINE.viewfinder.shutter(sim, {});
+        check("a shutter within 10 ticks of the raise is ignored (the press that aimed never shoots)", shot.calls.length === 0, shot.calls.length);
+        await sleep(12);
+        sim.useItemInSlot(0);
+        await sleep(3);
+        const a = shot.calls[0]?.args[1];
+        check("a press while raised → ENGINE.capture.shutter(player, {tick, mode, zoom, vfov, tele: false})", shot.calls.length === 1 &&
+            shot.calls[0].args[0]?.id === sim.id && a?.mode === "night" && a?.zoom === 1 && Math.abs(a?.vfov - fovForZoom(1)) < 1e-9 && a?.tele === false &&
+            typeof a?.tick === "number", a);
+        check("the shutter press keeps the camera raised", isUp(sim));
+    } finally {
+        shot.restore();
+    }
+}, { nocheats: true });
+
+test("viewfinder: the camera menu — Sneak + Aim opens it; [Mode] and [Zoom] go onto the camera (the next raise uses them), [Picture] cycles the viewer tier, [Help] opens the handbook's camera chapter, [Eject film] → film.eject", async () => {
+    scriptedStart();
+    const cycle = spy("viewer", "cycleTier", { returns: "fine" });
+    const tierOf = spy("viewer", "tierOf", { returns: "simple" });
+    const help = spy("book", "openChapter");
+    const eject = spy("film", "eject");
+    try {
+        const sim = await stander("filmcam_vf_menu", 28, 4);
+        camera(sim, { slot: 0 });
+        input.sneaking(sim, true);
+        await sleep(14);
+        const r = await drive(async () => { sim.useItemInSlot(0); },
+            [press("filmcam.msg.menu.btn.mode"), press("filmcam.msg.menu.btn.zoom"), press("filmcam.msg.menu.btn.picture"), press("filmcam.msg.menu.btn.help")]);
+        check("Sneak + Aim on the lowered camera opens the menu, shown again after each change (4 pages)", r.shown.length === 4 &&
+            hasKey(r.shown[0].title, "filmcam.msg.menu.title") && hasKey(r.shown[0].body, "filmcam.msg.menu.nofilm"), r.shown.map((f) => (f.buttons ?? []).length));
+        check("every scripted answer reached its page; the real builders accept the content, shown outside restricted mode", r.left === 0 && r.errors.length === 0, r.errors);
+        check("no [Eject film] without a film: [Mode] [Zoom] [Picture] [Help]", r.shown[0]?.buttons?.length === 4 && hasKey(r.shown[0].buttons[0].text, "filmcam.msg.menu.btn.mode"));
+        check("the menu press did not raise the camera", !isUp(sim));
+        const cam = handCam(sim);
+        check("[Mode] then [Zoom] stored on the camera: Night view, 1.5×", cam?.mode === "night" && cam?.zoom === 1.5, cam);
+        check("the page after [Mode] shows [Mode: Night view]", hasKey(r.shown[1]?.buttons?.[0]?.text, "filmcam.mode.night"));
+        check("[Picture: Simple] from viewer.tierOf; pressing it → viewer.cycleTier", hasKey(r.shown[0]?.buttons?.[2]?.text, "filmcam.tier.simple") && cycle.calls.length === 1);
+        check("[Help] → book.openChapter(player, 'camera')", help.calls.length === 1 && help.calls[0].args[1] === "camera", help.calls.map((c) => c.args[1]));
+        input.sneaking(sim, false);
+        await sleep(14);
+        check("the next raise uses the stored mode and zoom (the R5 fallback: the PS5 stick / keyboard under the lock are unverified)",
+            raiseNow(sim) && vfOf(sim)?.mode === "night" && vfOf(sim)?.zoom === 1.5, vfOf(sim));
+        input.jump(sim);
+        await sleep(2);
+        loadedCamera(sim, { shot: 2, slot: 0 });
+        input.sneaking(sim, true);
+        await sleep(14);
+        const r2 = await drive(async () => { sim.useItemInSlot(0); }, [press("filmcam.msg.menu.btn.eject")]);
+        check("a camera with film: the body 'Film: 2/12 ∙ …', [Eject film] first → ENGINE.film.eject", r2.shown.length === 1 &&
+            hasKey(r2.shown[0].body, "filmcam.msg.menu.film") && hasKey(r2.shown[0].buttons?.[0]?.text, "filmcam.msg.menu.btn.eject") && eject.calls.length === 1,
+            { shown: r2.shown.length, eject: eject.calls.length });
+    } finally {
+        cycle.restore(); tierOf.restore(); help.restore(); eject.restore();
+    }
+}, { nocheats: true });
+
+test("viewfinder: guards — a raised photographer's block breaks and attacks are cancelled", async () => {
+    const pos = { x: Z.x0 + 28, y: Y, z: Z.z0 + 14 };
+    let cow;
+    try {
+        const sim = await stander("filmcam_vf_guard", 28, 12, GameMode.Creative);
+        dim.setBlockType(pos, "minecraft:stone");
+        camera(sim, { slot: 0 });
+        await sleep(14);
+        check("raised (creative)", raiseNow(sim));
+        sim.breakBlock(pos, Direction.North);
+        await sleep(6);
+        check("a raised photographer's block break is cancelled (the stone stays)", dim.getBlock(pos)?.typeId === "minecraft:stone", dim.getBlock(pos)?.typeId);
+        cow = dim.spawnEntity("minecraft:cow", { x: Z.x0 + 29.5, y: Y, z: Z.z0 + 13.5 });
+        await sleep(3);
+        const h0 = cow.getComponent("minecraft:health")?.currentValue;
+        sim.attackEntity(cow);
+        await sleep(4);
+        const h1 = cow.isValid ? cow.getComponent("minecraft:health")?.currentValue : -1;
+        check("a raised photographer's attack is cancelled (the cow's health unchanged)", h0 !== undefined && h1 === h0, { h0, h1 });
+        check("still raised", isUp(sim));
+        input.jump(sim);
+        await sleep(2);
+        sim.breakBlock(pos, Direction.North);
+        await sleep(6);
+        check("lowered: breaking works again", dim.getBlock(pos)?.typeId !== "minecraft:stone", dim.getBlock(pos)?.typeId);
+    } finally {
+        try { cow?.remove(); } catch { /* */ }
+        try { dim.setBlockType(pos, "minecraft:air"); } catch { /* */ }
+        clearItems(pos);
+    }
+}, { nocheats: true });
+
+
