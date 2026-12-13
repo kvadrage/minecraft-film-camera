@@ -448,7 +448,7 @@ def motor_winder(seed):
     mix_into(buf, strike(rng, metal=[(2150, 8, 0.8), (3260, 6, 0.6), (4800, 4, 0.4)],
                          body=[(180, 30, 0.8), (560, 16, 0.6), (1050, 9, 0.4)], click=0.3, exc_ms=0.1, push_ms=2.0,
                          bounce=(2.6, 0.2), tail_ms=75), n_of(stop), 0.85)
-    ev += [["motor on", t0], ["sprocket ticks", count], ["stop clack", round(stop, 2)]]
+    ev += [["motor on", t0], ["sprocket ticks", {"count": count}], ["stop clack", round(stop, 2)]]
     return room(buf, tail=0.04), ev
 
 
