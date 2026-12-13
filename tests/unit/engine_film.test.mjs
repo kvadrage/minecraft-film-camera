@@ -1,0 +1,365 @@
+// engine/film_area.js — area B's film lifecycle around the world film store (spec §7, §14 "film_store", decision 14):
+// the rewind, the eject with its confirmation, the pending set and rewindRetry, the sightings, the prune, the
+// operators' store-full pointer. Driven by fakes (the real film store and work queue).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createFilmArea, DEATH_RADIUS, ITEM_SWEEP_RADIUS } from "../../src/behavior_pack/scripts/engine/film_area.js";
+import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
+import { encodeStoreFrame } from "../../src/behavior_pack/scripts/core/codec.js";
+import {
+    commitStoreFrame, rollInfo, frameKey, rollKey, decodeRollRecord, ORPHAN_AGE, OP_HINT_TICKS, TICKS_PER_HOUR,
+} from "../../src/behavior_pack/scripts/core/film_store.js";
+import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, parseCam, parseFilmData, serializeFilm } from "../../src/behavior_pack/scripts/core/item_data.js";
+import {
+    fakeCtx, fakeEnv, fakeDimension, fakePlayer, cameraStack, FakeStack, itemEntity, flush, tick,
+} from "./engine_capture_fakes.mjs";
+
+const W = 80, H = 60;
+const header = (tick) => ({ v: 1, w: W, h: H, pal: 1, mode: "plain", zoom: 1, by: "Alex", byId: "-100", tick, top: [], mobs: [], who: [] });
+
+/** Store `n` frames of a roll as shot by player p (the commit's own store call), → the roll. */
+function storeFrames(f, p, roll, n, tick0 = 500) {
+    for (let i = 0; i < n; i++) {
+        const r = commitStoreFrame(f.store, { roll, itemN: i, frame: encodeStoreFrame(header(tick0 + i), new Uint32Array(W * H)), by: p.name, byId: p.id, playerId: p.id, playerName: p.name, now: f.c.tick });
+        assert.equal(r.ok, true);
+    }
+    return roll;
+}
+
+function setup(o = {}) {
+    const f = fakeCtx();
+    const env = fakeEnv({ answers: o.answers });
+    const dim = fakeDimension(f.c);
+    const p = fakePlayer({ dim });
+    f.c.players.push(p);
+    const film = createFilmArea(f.ctx, env);
+    const refreshed = [];
+    const orig = ENGINE.viewfinder.refreshStatus;
+    ENGINE.viewfinder.refreshStatus = (pl) => { refreshed.push(pl.name); };
+    return { ...f, env, dim, p, film, refreshed, restore: () => { ENGINE.viewfinder.refreshStatus = orig; } };
+}
+const camAt = (p, i = 0) => parseCam(p.inv.items[i]?.getDynamicProperty(CAM_DP));
+const filmIn = (p) => {
+    const i = p.inv.find((x) => x.typeId === ITEM_EXPOSED);
+    return i < 0 ? null : { i, film: parseFilmData(p.inv.items[i].getDynamicProperty(FILM_DP)) };
+};
+const loaded = (roll, n, cap = 12) => ({ v: 1, id: "cam00001", mode: "plain", zoom: 1, film: { roll, n, cap, by: "Alex", byId: "-100", m: "p1".repeat(n) } });
+const settle = () => new Promise((r) => setImmediate(r));
+
+test("rewind: no free slot → nothing moves ('noroom'); with room → the Exposed Film (roll, shot, fr, m, by, t0 from the first frame) is given, then the camera forgets the roll; 'Film finished…'; the holder is stamped", () => {
+    const s = setup();
+    try {
+        storeFrames(s, s.p, "roll0001", 5, 700);
+        s.p.inv.setItem(0, cameraStack(loaded("roll0001", 5)));
+        for (let i = 1; i < 36; i++) s.p.inv.setItem(i, new FakeStack("minecraft:dirt", 64));
+        assert.equal(s.film.rewind(s.p, { camId: "cam00001" }), "noroom");
+        assert.equal(camAt(s.p).film.n, 5, "the camera keeps the roll");
+        s.p.inv.setItem(9, undefined);
+        s.c.tick = 5000;
+        assert.equal(s.film.rewind(s.p, { camId: "cam00001" }), "done");
+        assert.equal(camAt(s.p).film, null);
+        const got = filmIn(s.p);
+        assert.equal(got.i, 9);
+        assert.equal(got.film.roll, "roll0001");
+        assert.equal(got.film.shot, 5);
+        assert.deepEqual(got.film.fr, [0, 1, 2, 3, 4]);
+        assert.equal(got.film.m, "p1p1p1p1p1");
+        assert.equal(got.film.by, "Alex");
+        assert.equal(got.film.t0, 700, "the first frame's shutter tick");
+        assert.equal(got.film.t1, 5000);
+        assert.ok(s.c.chats.some((m) => m.key === "filmcam.msg.film.finished" && m.opts.sound === "crossbow.loading.end"));
+        assert.equal(rollInfo(s.store, "roll0001").hold, s.p.id);
+        assert.equal(rollInfo(s.store, "roll0001").frames.size, 5, "no frame moved or deleted");
+        assert.deepEqual(s.refreshed, ["Alex"]);
+        assert.equal(s.film.rewind(s.p, { camId: "cam00001" }), "gone", "nothing left to rewind");
+    } finally {
+        s.restore();
+    }
+});
+
+test("eject of an unshot roll: the confirmation says the Film Roll comes back; Eject → the roll is back and 'Film ejected'; Cancel or a closed form → nothing", async () => {
+    const s = setup({ answers: [{ canceled: false, selection: 0 }, undefined, { canceled: false, selection: 1 }] });
+    try {
+        s.p.inv.setItem(0, cameraStack(loaded("unsh0001", 0)));
+        s.film.eject(s.p);
+        await settle();
+        assert.equal(s.env.forms.length, 1);
+        assert.equal(s.env.forms[0].form.body.translate, "filmcam.msg.eject.body_empty");
+        assert.equal(s.env.forms[0].form.b1.translate, "filmcam.msg.eject.no");
+        assert.equal(s.env.forms[0].form.b2.translate, "filmcam.msg.eject.yes");
+        assert.equal(s.env.forms[0].form.title.translate, "filmcam.msg.menu.title");
+        assert.ok(camAt(s.p).film, "Cancel: nothing");
+        s.film.eject(s.p);
+        await settle();
+        assert.ok(camAt(s.p).film, "closed: nothing");
+        s.film.eject(s.p);
+        await settle();
+        assert.equal(camAt(s.p).film, null, "ejected");
+        assert.equal(s.p.inv.items[1]?.typeId, "filmcam:film", "the Film Roll came back");
+        assert.ok(s.c.msgs.some((m) => m.key === "filmcam.film.ejected"));
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("eject of a roll with frames: the confirmation counts the unshot frames; Eject → the rewind; a full inventory → 'Make room in your inventory', nothing moves", async () => {
+    const s = setup({ answers: [{ canceled: false, selection: 1 }, { canceled: false, selection: 1 }] });
+    try {
+        storeFrames(s, s.p, "shot0001", 3);
+        s.p.inv.setItem(0, cameraStack(loaded("shot0001", 3)));
+        for (let i = 1; i < 36; i++) s.p.inv.setItem(i, new FakeStack("minecraft:dirt", 64));
+        s.film.eject(s.p);
+        await settle();
+        assert.equal(s.env.forms[0].form.body.translate, "filmcam.msg.eject.body");
+        assert.deepEqual(s.env.forms[0].form.body.with.rawtext, [{ text: "9" }], "unshot frames lost: 9");
+        assert.ok(s.c.msgs.some((m) => m.key === "filmcam.msg.inv.full" && m.opts.pitch === 0.6));
+        assert.equal(camAt(s.p).film.n, 3);
+        s.p.inv.setItem(4, undefined);
+        s.film.eject(s.p);
+        await settle();
+        assert.equal(camAt(s.p).film, null);
+        assert.equal(filmIn(s.p).film.roll, "shot0001");
+    } finally {
+        s.restore();
+    }
+});
+
+test("eject while a job is queued → 'Camera busy' and no form; a stale answer (the roll changed meanwhile) does nothing", async () => {
+    let release;
+    const s = setup({ answers: [new Promise((r) => { release = r; })] });
+    try {
+        s.p.inv.setItem(0, cameraStack(loaded("busy0001", 0)));
+        s.ctx.queue.enqueue({ playerId: s.p.id, kind: "capture", handlers: { step: () => 0, done: () => false } });
+        s.film.eject(s.p);
+        assert.ok(s.c.msgs.some((m) => m.key === "filmcam.msg.shot.busy"));
+        assert.equal(s.env.forms.length, 0);
+        s.ctx.queue.releasePlayer(s.p.id);
+        tick(s.c, 11);
+        s.film.eject(s.p);
+        // the answer comes after the camera got another roll
+        s.ctx.items.updateCam(s.p.inv.getSlot(0), (c) => ({ ...c, film: { ...c.film, roll: "othr0001" } }));
+        release({ canceled: false, selection: 1 });
+        await settle();
+        await settle();
+        assert.equal(camAt(s.p).film.roll, "othr0001", "nothing ejected");
+        assert.equal(s.p.inv.find((x) => x.typeId === "filmcam:film"), -1);
+    } finally {
+        s.restore();
+    }
+});
+
+test("a full roll ejects without a confirmation (nothing is lost)", () => {
+    const s = setup();
+    try {
+        storeFrames(s, s.p, "full0002", 12);
+        s.p.inv.setItem(0, cameraStack(loaded("full0002", 12)));
+        s.film.eject(s.p);
+        assert.equal(s.env.forms.length, 0);
+        assert.equal(camAt(s.p).film, null);
+        assert.equal(filmIn(s.p).film.shot, 12);
+    } finally {
+        s.restore();
+    }
+});
+
+test("rewindRetry: a no-op for a camera that isn't full (one slot read); the pending set and pendingTick rewind once a slot frees; offline players leave the set; it never throws", () => {
+    const s = setup();
+    try {
+        s.p.inv.setItem(0, cameraStack(loaded("half0001", 4)));
+        s.film.rewindRetry(s.p);
+        assert.equal(camAt(s.p).film.n, 4, "not full: nothing");
+        storeFrames(s, s.p, "full0003", 12);
+        s.p.inv.setItem(3, cameraStack({ ...loaded("full0003", 12), id: "cam00002" }));
+        for (let i = 4; i < 36; i++) s.p.inv.setItem(i, new FakeStack("minecraft:dirt", 64));
+        s.p.inv.setItem(1, new FakeStack("minecraft:dirt", 64));
+        s.p.inv.setItem(2, new FakeStack("minecraft:dirt", 64));
+        s.film.sightPlayer(s.p); // the spawn scan finds the full camera
+        assert.ok(s.film.pending.has(s.p.id), "a full roll in the inventory → pending");
+        s.film.pendingTick();
+        assert.equal(camAt(s.p, 3).film.n, 12, "still no room");
+        s.p.inv.setItem(30, undefined);
+        s.film.pendingTick();
+        assert.equal(camAt(s.p, 3).film, null, "rewound by the periodic retry");
+        assert.ok(!s.film.pending.has(s.p.id));
+        s.film.addPending("gone-player");
+        s.film.pendingTick();
+        assert.ok(!s.film.pending.has("gone-player"));
+        s.p.inv.broken = true;
+        s.film.addPending(s.p.id);
+        assert.doesNotThrow(() => s.film.rewindRetry(s.p));
+        assert.equal(s.c.errors.length, 1, "a ctx.error instead");
+    } finally {
+        s.restore();
+    }
+});
+
+test("sightings: the round-robin sweep stamps hold on the holder (inventory, cursor, ender chest); a roll that left the inventory gets hold '' with seen unchanged", () => {
+    const s = setup();
+    try {
+        const q = fakePlayer({ dim: s.dim, id: "-300", name: "Bea" });
+        s.c.players.push(q);
+        storeFrames(s, s.p, "inv00001", 1);
+        storeFrames(s, s.p, "cur00001", 1);
+        storeFrames(s, s.p, "end00001", 1);
+        storeFrames(s, s.p, "bea00001", 1);
+        for (const r of ["inv00001", "cur00001", "end00001", "bea00001"]) {
+            const e = rollInfo(s.store, r);
+            e.hold = "";
+            e.holdName = "";
+        }
+        s.p.inv.setItem(2, cameraStack(loaded("inv00001", 1)));
+        const film = new FakeStack(ITEM_EXPOSED);
+        film.dp.set(FILM_DP, serializeFilm({ v: 1, roll: "cur00001", cap: 12, shot: 1, by: "Alex", byId: "-100", t0: 0, t1: 0, fr: [0], m: "p1" }));
+        s.p.cursor = film;
+        const ender = new FakeStack(ITEM_EXPOSED);
+        ender.dp.set(FILM_DP, serializeFilm({ v: 1, roll: "end00001", cap: 12, shot: 1, by: "Alex", byId: "-100", t0: 0, t1: 0, fr: [0], m: "p1" }));
+        s.p.ender.setItem(5, ender);
+        const beas = new FakeStack(ITEM_EXPOSED);
+        beas.dp.set(FILM_DP, serializeFilm({ v: 1, roll: "bea00001", cap: 12, shot: 1, by: "Alex", byId: "-100", t0: 0, t1: 0, fr: [0], m: "p1" }));
+        q.inv.setItem(0, beas);
+        s.c.tick += 100;
+        s.film.sweepTick(); // Alex
+        for (const r of ["inv00001", "cur00001", "end00001"]) assert.equal(rollInfo(s.store, r).hold, s.p.id, r);
+        assert.equal(rollInfo(s.store, "bea00001").hold, "", "Bea not scanned yet");
+        s.film.sweepTick(); // Bea
+        assert.equal(rollInfo(s.store, "bea00001").hold, q.id);
+        assert.equal(decodeRollRecord(s.kv.get(rollKey("bea00001"))).record.holdName, "Bea", "the holder's name is stored");
+        const seen = rollInfo(s.store, "inv00001").seen;
+        s.p.inv.setItem(2, undefined);
+        s.c.tick += 100;
+        s.film.sweepTick(); // Alex again
+        assert.equal(rollInfo(s.store, "inv00001").hold, "");
+        assert.equal(rollInfo(s.store, "inv00001").seen, seen, "seen unchanged when it left");
+    } finally {
+        s.restore();
+    }
+});
+
+test("sightings outside inventories: item entities near players (every 200 ticks), an opened container, a dead player's drops 1 tick later → seen = now, hold ''", () => {
+    const s = setup();
+    try {
+        for (const r of ["drop0001", "chst0001", "dead0001", "far00001"]) storeFrames(s, s.p, r, 1);
+        const mk = (roll) => {
+            const st = new FakeStack(ITEM_EXPOSED);
+            st.dp.set(FILM_DP, serializeFilm({ v: 1, roll, cap: 12, shot: 1, by: "Alex", byId: "-100", t0: 0, t1: 0, fr: [0], m: "p1" }));
+            return st;
+        };
+        const loc = s.p.location;
+        s.dim.items.push(itemEntity(mk("drop0001"), { x: loc.x + 10, y: loc.y, z: loc.z }));
+        s.dim.items.push(itemEntity(mk("far00001"), { x: loc.x + ITEM_SWEEP_RADIUS + 10, y: loc.y, z: loc.z }));
+        s.c.tick += 1000;
+        s.film.itemSweepTick();
+        assert.equal(rollInfo(s.store, "drop0001").seen, s.c.tick);
+        assert.equal(rollInfo(s.store, "drop0001").hold, "");
+        assert.notEqual(rollInfo(s.store, "far00001").seen, s.c.tick, "beyond 64 blocks: not seen");
+        // a chest a player opens
+        const chest = { getComponent: (k) => (k === "minecraft:inventory" ? { container: (() => { const c = new (s.p.inv.constructor)(27); c.setItem(3, mk("chst0001")); return c; })() } : undefined) };
+        s.c.tick += 10;
+        s.film.onContainerOpened({ block: chest, dimension: s.dim, openSource: { entity: s.p } });
+        assert.equal(rollInfo(s.store, "chst0001").seen, s.c.tick);
+        // a dead player's drops
+        s.dim.items.push(itemEntity(mk("dead0001"), { x: loc.x + 1, y: loc.y, z: loc.z + 1 }));
+        s.c.tick += 10;
+        s.film.onDie({ deadEntity: s.p });
+        assert.notEqual(rollInfo(s.store, "dead0001").seen, s.c.tick, "not in the event's own tick");
+        tick(s.c);
+        assert.equal(rollInfo(s.store, "dead0001").seen, s.c.tick, "1 tick later");
+        assert.ok(DEATH_RADIUS >= 2);
+        s.film.onDie({ deadEntity: { typeId: "minecraft:cow" } });
+        tick(s.c);
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("a leaving player: the inventory is read in the before-event, the store write is deferred (restricted mode)", () => {
+    const s = setup();
+    try {
+        storeFrames(s, s.p, "left0001", 1);
+        rollInfo(s.store, "left0001").hold = "";
+        s.p.inv.setItem(0, cameraStack(loaded("left0001", 1)));
+        s.film.onLeave({ player: s.p });
+        assert.equal(rollInfo(s.store, "left0001").hold, "", "nothing written inside the event");
+        assert.equal(s.c.deferred.length, 1);
+        s.p.isValid = false;
+        flush(s.c);
+        assert.equal(rollInfo(s.store, "left0001").hold, s.p.id, "held by the (now offline) player");
+    } finally {
+        s.restore();
+    }
+});
+
+test("prune: a fresh scan, then the dry run lists rolls unseen ≥ 4 h (offline-held ones included); with hours it deletes them — never a roll in an online inventory or with a queued job; bad hours are refused", () => {
+    const s = setup();
+    try {
+        storeFrames(s, s.p, "old00001", 2); // an orphan
+        storeFrames(s, s.p, "offl0001", 1); // held by an offline player
+        storeFrames(s, s.p, "mine0001", 1); // in Alex's inventory
+        storeFrames(s, s.p, "queu0001", 1); // a queued job's roll
+        storeFrames(s, s.p, "new00001", 1); // recently seen
+        Object.assign(rollInfo(s.store, "old00001"), { hold: "", holdName: "", seen: 0 });
+        Object.assign(rollInfo(s.store, "offl0001"), { hold: "-999", holdName: "Zed", seen: 0 });
+        Object.assign(rollInfo(s.store, "mine0001"), { hold: "", seen: 0 });
+        Object.assign(rollInfo(s.store, "queu0001"), { hold: "", seen: 0 });
+        s.p.inv.setItem(0, cameraStack(loaded("mine0001", 1)));
+        s.ctx.queue.enqueue({ playerId: "x", kind: "capture", reserve: 1, data: { roll: "queu0001" }, handlers: { step: () => 0, done: () => false } });
+        s.c.tick = ORPHAN_AGE + 10;
+        Object.assign(rollInfo(s.store, "new00001"), { hold: "", seen: s.c.tick - 100 });
+        const dry = ENGINE_PRUNE(s, null);
+        assert.equal(dry.ok, true);
+        assert.equal(dry.dryRun, true);
+        assert.deepEqual(dry.rolls.map((r) => r.roll).sort(), ["offl0001", "old00001"]);
+        assert.equal(dry.rolls.find((r) => r.roll === "offl0001").holdName, "Zed", "'held by Zed (offline)'");
+        assert.ok(rollInfo(s.store, "old00001"), "a dry run deletes nothing");
+        const real = ENGINE_PRUNE(s, 4);
+        assert.equal(real.dryRun, false);
+        assert.equal(real.frames, 3);
+        assert.equal(rollInfo(s.store, "old00001"), undefined);
+        assert.equal(s.kv.get(frameKey("old00001", 1)), undefined, "its records are gone");
+        assert.ok(rollInfo(s.store, "mine0001") && rollInfo(s.store, "queu0001") && rollInfo(s.store, "new00001"));
+        assert.ok(s.c.logs.some((l) => l.includes("old00001")), "each pruned roll is logged");
+        assert.deepEqual(ENGINE_PRUNE(s, 0.1), { ok: false, reason: "hours" });
+        assert.equal(Math.round(TICKS_PER_HOUR * 4), ORPHAN_AGE);
+    } finally {
+        s.restore();
+    }
+});
+/** @param {any} s @param {number | null} h */
+function ENGINE_PRUNE(s, h) {
+    return s.film.prune(h);
+}
+
+test("the operators' store-full pointer: online operators only, at most once per 12,000 ticks", () => {
+    const s = setup();
+    try {
+        const op = fakePlayer({ dim: s.dim, id: "-5", name: "Op" });
+        s.c.players.push(op);
+        s.c.admins.add(op.id);
+        s.film.opHint();
+        s.film.opHint();
+        assert.deepEqual(s.c.chats.map((m) => [m.p, m.key]), [["Op", "filmcam.msg.store.op_hint"]]);
+        s.c.tick += OP_HINT_TICKS;
+        s.film.opHint();
+        assert.equal(s.c.chats.length, 2);
+    } finally {
+        s.restore();
+    }
+});
+
+test("spawn: a full scan (a full camera joins the pending set) and a rewind 2 ticks later", () => {
+    const s = setup();
+    try {
+        storeFrames(s, s.p, "spwn0001", 12);
+        s.p.inv.setItem(0, cameraStack(loaded("spwn0001", 12)));
+        s.film.onSpawn({ player: s.p, initialSpawn: true });
+        assert.ok(s.film.pending.has(s.p.id));
+        tick(s.c, 2);
+        assert.equal(camAt(s.p).film, null, "rewound after the spawn");
+        assert.equal(filmIn(s.p).film.roll, "spwn0001");
+        assert.equal(s.p.inv.items[0].typeId, ITEM_CAMERA);
+    } finally {
+        s.restore();
+    }
+});

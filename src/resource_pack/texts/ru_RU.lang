@@ -296,3 +296,6 @@ filmcam.biome.basalt_deltas=Базальтовые дельты
 filmcam.biome.end_islands=Острова Края
 ## foundation (engine glue shared services): item lore
 filmcam.lore.film=Кадров: %s ∙ %s
+## B-capture (area B: capture and film)
+filmcam.capture.lost=Кадр потерян: попробуйте ещё раз
+filmcam.film.ejected=Плёнка вынута: фотоплёнка снова в инвентаре

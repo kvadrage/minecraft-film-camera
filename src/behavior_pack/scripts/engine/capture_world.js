@@ -1,0 +1,384 @@
+// Film Camera — engine/capture_world.js: area B's glue between the game objects and core/capture_plan.js (spec §6).
+// No @minecraft/server import: the Dimension, the Player and the entities come in as arguments, the world clock through
+// the CaptureEnv (engine/capture_env.js), so node:test drives everything here with fakes (tests/unit/engine_capture*.test.mjs).
+//
+//  * dimensionAdapter(dim, env)   the CaptureWorld core/capture_plan.js casts its rays through (F21–F24): rays, light,
+//                                 chunk probes, map colours and block names; a ray's excludeTypes keeps only the ids
+//                                 this server knows (an id from a newer vanilla-data must never fail a whole re-cast).
+//  * entitySnap(e)                one entity as the shutter sees it (getAABB, type, name key, colour, chest armour, fire).
+//  * readSnapshot(ctx, env, p, s) EVERY read of the shutter tick (spec §6 step 2, §4): pose, FOV, clock, weather, biome,
+//                                 underwater eye, build height, entities → { base (header fields), params (createCapture) }.
+//  * frameHeader(base, res, x)    the frame header v1 (spec §6), trimmed to 1 KB by core/codec.js fitHeader.
+//  * createFrameEncoder(h, words) the W1 store record {"v":1,"h":…,"px":"W1:…"} built a few rows per step (so the
+//                                 capture job's last steps stay small units of the shared slice, docs/engine-plan.md §8);
+//                                 byte-identical to core/codec.js encodeStoreFrame (unit-tested).
+//  * headerOf(record)             a stored frame's header without parsing its 25 KB payload (the rewind's t0).
+//  * weather: WX_PROPERTY (world DP filmcam:wx, kept by after.weatherChange, F22), weatherWord(), readWeather().
+
+import { W1_PREFIX, STORE_FRAME_MAX, FRAME_SIZES, base64urlEncode, encodeHeader, fitHeader, utf8Bytes } from "../core/codec.js";
+import { REACH_MAX } from "../core/reach.js";
+import { zoomCode, zoomFov } from "../core/zoom.js";
+import { MODES, ZOOMS } from "../core/item_data.js";
+
+/** The capture size (spec §6: 80×60, 4:3; 96×43 only if R2 shows a horizontal FOV). */
+export const CAPTURE_W = FRAME_SIZES[0].w;
+export const CAPTURE_H = FRAME_SIZES[0].h;
+/** Entities the capture snapshots: visibleEntities(origin, 96, 64) (spec §6 step 2). */
+export const ENTITY_RADIUS = 96;
+export const ENTITY_MAX = 64;
+/** The albedo palette version written into every header (ALBEDO_V1). */
+export const HEADER_PAL = 1;
+/** World dynamic property with the overworld weather ("clear" | "rain" | "thunder"), kept by after.weatherChange. */
+export const WX_PROPERTY = "filmcam:wx";
+/** Rows encoded per encoder step (3 rows of 80 words = 960 bytes: a multiple of 3, so the chunks join exactly). */
+export const ENCODE_ROWS = 3;
+/** The per-frame code's mode letter (spec §1 m: mode p|n|t + zoom 1|h|2|4|8). */
+export const MODE_LETTER = Object.freeze(/** @type {Readonly<Record<string, string>>} */ ({ plain: "p", night: "n", thermal: "t" }));
+
+const WATER_IDS = new Set(["minecraft:water", "minecraft:flowing_water"]);
+const PLAYER = "minecraft:player";
+
+/**
+ * @typedef {import("../core/raymath.js").Vec3} Vec3
+ * @typedef {import("../core/capture_plan.js").CaptureWorld} CaptureWorld
+ * @typedef {import("../core/capture_plan.js").CaptureParams} CaptureParams
+ * @typedef {import("../core/capture_plan.js").CaptureResult} CaptureResult
+ * @typedef {import("../core/capture_plan.js").EntitySnap} EntitySnap
+ * @typedef {import("./capture_env.js").CaptureEnv} CaptureEnv
+ * @typedef {import("./registry.js").ShotRequest} ShotRequest
+ * @typedef {"clear" | "rain" | "thunder"} Weather
+ */
+/**
+ * The header fields read at the shutter (everything but the counters the capture produces).
+ * @typedef {{
+ *   w: number, h: number, mode: string, zoom: number, vfov: number, tele: number, dim: string, biome: string,
+ *   tod: number, day: number, moon: number, wx: Weather, uw: number, eye: number[], yaw: number, pitch: number,
+ *   by: string, byId: string, at: number, tick: number, av: string,
+ * }} HeaderBase
+ */
+
+/** @param {number} v @param {number} [k] */
+const round = (v, k = 100) => Math.round(v * k) / k;
+/** @param {unknown} v @returns {v is number} */
+const finite = (v) => typeof v === "number" && Number.isFinite(v);
+/** @param {unknown} v @returns {v is Vec3} */
+const isVec = (v) => !!v && typeof v === "object" && finite(/** @type {any} */ (v).x) && finite(/** @type {any} */ (v).y) && finite(/** @type {any} */ (v).z);
+
+// ── weather ────────────────────────────────────────────────────────────────────
+
+/**
+ * The stored weather word of a WeatherType value ("Clear" | "Rain" | "Thunder"); anything else is "clear".
+ * @param {unknown} v
+ * @returns {Weather}
+ */
+export function weatherWord(v) {
+    const s = typeof v === "string" ? v.toLowerCase() : "";
+    return s === "rain" || s === "thunder" ? s : "clear";
+}
+
+/**
+ * The weather the world DP holds (unknown = clear, spec §6 step 2; corrected by the first weatherChange).
+ * @param {{ get(key: string): unknown } | undefined} kv
+ * @returns {Weather}
+ */
+export function readWeather(kv) {
+    try {
+        return weatherWord(kv?.get(WX_PROPERTY));
+    } catch {
+        return "clear";
+    }
+}
+
+// ── the Dimension adapter (core/capture_plan.js CaptureWorld) ─────────────────
+
+/** Block type ids this server knows (filled lazily by the adapters' excludeTypes filter). @type {Map<string, boolean>} */
+const knownTypes = new Map();
+
+/**
+ * The ids of `list` this server knows (the same array when all of them are known).
+ * @param {readonly string[]} list
+ * @param {CaptureEnv | undefined} env
+ * @returns {string[]}
+ */
+export function knownBlockTypes(list, env) {
+    /** @type {string[] | null} */
+    let out = null;
+    for (let i = 0; i < list.length; i++) {
+        const id = list[i];
+        let ok = knownTypes.get(id);
+        if (ok === undefined) {
+            ok = env?.blockTypeExists ? env.blockTypeExists(id) === true : true;
+            knownTypes.set(id, ok);
+        }
+        if (!ok && out === null) out = list.slice(0, i);
+        else if (ok && out !== null) out.push(id);
+    }
+    return out ?? /** @type {string[]} */ (list);
+}
+
+/**
+ * The CaptureWorld over a Dimension (F21–F24): getBlockFromRay (may throw for a hit in a not-ticking chunk: the core
+ * catches it and counts a haze pixel), isChunkLoaded, the two light levels, the hit block's map_color (tinted blocks
+ * only) and its localizationKey (the header's top list).
+ * @param {any} dim a Dimension
+ * @param {CaptureEnv} [env]
+ * @returns {CaptureWorld}
+ */
+export function dimensionAdapter(dim, env) {
+    return {
+        getBlockFromRay(location, direction, options) {
+            const o = options.excludeTypes ? { ...options, excludeTypes: knownBlockTypes(options.excludeTypes, env) } : options;
+            return dim.getBlockFromRay(location, direction, o);
+        },
+        isChunkLoaded: (location) => dim.isChunkLoaded(location),
+        getLightLevel: (location) => dim.getLightLevel(location),
+        getSkyLightLevel: (location) => dim.getSkyLightLevel(location),
+        mapColor: (hit) => /** @type {any} */ (hit.block).getComponent("minecraft:map_color")?.tintedColor,
+        blockName: (hit) => /** @type {any} */ (hit.block).localizationKey,
+    };
+}
+
+// ── entities ───────────────────────────────────────────────────────────────────
+
+/**
+ * One entity as the capture sees it (spec §6 step 2): its box (getAABB), type, name key, the minecraft:color value
+ * (sheep, shulkers …), for players the name and the chest armour, whether it burns. null when it can't be read (it
+ * vanished, or has no box).
+ * @param {any} e an Entity
+ * @returns {EntitySnap | null}
+ */
+export function entitySnap(e) {
+    try {
+        const typeId = String(e.typeId);
+        const box = e.getAABB();
+        if (!box || !isVec(box.center) || !isVec(box.extent)) return null;
+        /** @type {EntitySnap} */
+        const s = {
+            typeId,
+            center: { x: box.center.x, y: box.center.y, z: box.center.z },
+            extent: { x: Math.abs(box.extent.x), y: Math.abs(box.extent.y), z: Math.abs(box.extent.z) },
+            id: String(e.id),
+        };
+        try {
+            const k = e.localizationKey;
+            if (typeof k === "string" && k) s.localizationKey = k;
+        } catch { /* a key is optional */ }
+        if (typeId === PLAYER) {
+            try {
+                s.name = String(e.name);
+            } catch { /* optional */ }
+            try {
+                const chest = e.getComponent("minecraft:equippable")?.getEquipment(/** @type {any} */ ("Chest"));
+                if (chest?.typeId) s.armor = String(chest.typeId);
+            } catch { /* optional */ }
+        } else {
+            try {
+                const c = e.getComponent("minecraft:color");
+                if (c && Number.isInteger(c.value)) s.color = c.value;
+            } catch { /* optional */ }
+        }
+        try {
+            s.onFire = e.getComponent("minecraft:onfire") !== undefined;
+        } catch { /* optional */ }
+        return s;
+    } catch {
+        return null;
+    }
+}
+
+// ── the shutter tick ───────────────────────────────────────────────────────────
+
+/**
+ * The FOV a shot was taken with: the ShotRequest's vfov when it is sane, else zoomFov(zoom).
+ * @param {ShotRequest} shot
+ * @param {number} zoom
+ */
+export function shotFov(shot, zoom) {
+    const v = shot?.vfov;
+    return finite(v) && v > 1 && v < 179 ? v : zoomFov(zoom);
+}
+
+/**
+ * The per-frame code (spec §1 m) of a mode and zoom, e.g. "n2" = Night view 2×.
+ * @param {string} mode
+ * @param {number} zoom
+ */
+export function shotCode(mode, zoom) {
+    return (MODE_LETTER[mode] ?? "p") + (zoomCode(zoom) ?? "1");
+}
+
+/** @param {any} block */
+function isWaterAt(block) {
+    try {
+        if (!block) return false;
+        if (WATER_IDS.has(block.typeId)) return true;
+        return block.isWaterlogged === true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Every read of the shutter tick (spec §6 step 2; §4: the pose of the shutter tick): the job's start() only runs
+ * createCapture on what this returns, however late it starts.
+ * @param {{ now(): number, version: string, kv: { get(key: string): unknown },
+ *   visibleEntities(dim: any, origin: Vec3, radius: number, n: number, o?: { self?: any }): any[] }} ctx
+ * @param {CaptureEnv} env
+ * @param {any} player
+ * @param {ShotRequest} shot
+ * @returns {{ base: HeaderBase, params: CaptureParams, dim: any, head: Vec3 }}
+ */
+export function readSnapshot(ctx, env, player, shot) {
+    const dim = player.dimension;
+    const h = player.getHeadLocation();
+    const head = { x: h.x, y: h.y, z: h.z };
+    const origin = isVec(shot?.origin) ? { x: shot.origin.x, y: shot.origin.y, z: shot.origin.z } : head;
+    const rot = player.getRotation();
+    const yaw = finite(rot?.y) ? rot.y : 0, pitch = finite(rot?.x) ? rot.x : 0;
+    const mode = MODES.includes(/** @type {any} */ (shot?.mode)) ? shot.mode : "plain";
+    const zoom = ZOOMS.includes(shot?.zoom) ? shot.zoom : 1;
+    const vfov = shotFov(shot, zoom);
+    /** @param {() => number} f @param {number} d */
+    const clock = (f, d) => {
+        try {
+            const v = f();
+            return finite(v) ? v : d;
+        } catch {
+            return d;
+        }
+    };
+    let biome = "";
+    try {
+        biome = String(dim.getBiome(head)?.id ?? "");
+    } catch { /* unknown biome: the caption shows none */ }
+    let eyeBlock;
+    try {
+        eyeBlock = dim.getBlock(head);
+    } catch { /* unloaded: dry */ }
+    const uw = isWaterAt(eyeBlock);
+    let waterTint;
+    if (uw) {
+        try {
+            waterTint = eyeBlock.getComponent("minecraft:map_color")?.tintedColor;
+        } catch { /* the table's water colour */ }
+    }
+    let heightRange;
+    try {
+        const r = dim.heightRange;
+        if (r && finite(r.min) && finite(r.max)) heightRange = { min: r.min, max: r.max };
+    } catch { /* no sky rule above the build height */ }
+    /** @type {EntitySnap[]} */
+    const entities = [];
+    for (const e of ctx.visibleEntities(dim, origin, ENTITY_RADIUS, ENTITY_MAX, { self: player })) {
+        const s = entitySnap(e);
+        if (s) entities.push(s);
+    }
+    const tick = ctx.now();
+    /** @type {HeaderBase} */
+    const base = {
+        w: CAPTURE_W, h: CAPTURE_H, mode, zoom, vfov: round(vfov), tele: shot?.tele ? 1 : 0, dim: String(dim.id), biome,
+        tod: clock(env.timeOfDay, 6000), day: clock(env.day, 0), moon: clock(env.moonPhase, 0), wx: readWeather(ctx.kv),
+        uw: uw ? 1 : 0, eye: [round(origin.x), round(origin.y), round(origin.z)], yaw: round(yaw), pitch: round(pitch),
+        by: String(player.name), byId: String(player.id), at: clock(env.absoluteTime, tick), tick, av: String(ctx.version),
+    };
+    /** @type {CaptureParams} */
+    const params = { origin, yaw, pitch, w: CAPTURE_W, h: CAPTURE_H, vfov, maxReach: REACH_MAX, uw, entities };
+    if (heightRange) params.heightRange = heightRange;
+    if (waterTint) params.waterTint = waterTint;
+    return { base, params, dim, head };
+}
+
+// ── the header and the store record ────────────────────────────────────────────
+
+/**
+ * The frame header v1 (spec §6): the shutter's fields, the capture's counters (top, mobs, who), the shortest reach a
+ * ray had (96 = all of the scene within loaded chunks) and the capture's wall time; lists trimmed to 1 KB (fitHeader).
+ * @param {HeaderBase} base
+ * @param {{ top: [string, number][], mobs: [string, number][], who: [string, number][] }} counters
+ * @param {{ reach: number, ms: number }} extra
+ * @returns {Record<string, any>}
+ */
+export function frameHeader(base, counters, extra) {
+    return fitHeader({
+        v: 1, w: base.w, h: base.h, pal: HEADER_PAL, mode: base.mode, zoom: base.zoom, vfov: base.vfov, tele: base.tele,
+        dim: base.dim, biome: base.biome, tod: base.tod, day: base.day, moon: base.moon, wx: base.wx, uw: base.uw,
+        eye: base.eye, yaw: base.yaw, pitch: base.pitch, by: base.by, byId: base.byId, at: base.at, tick: base.tick,
+        reach: finite(extra.reach) ? round(Math.max(0, Math.min(REACH_MAX, extra.reach)), 10) : REACH_MAX,
+        top: counters.top, mobs: counters.mobs, who: counters.who,
+        ms: finite(extra.ms) ? Math.max(0, Math.round(extra.ms)) : 0, av: base.av,
+    });
+}
+
+/**
+ * The W1 store record of a frame, built ENCODE_ROWS rows per step(): {"v":1,"h":header,"px":"W1:…"}, exactly what
+ * core/codec.js encodeStoreFrame(header, words) returns. The header is validated at once (RangeError: v1, an allowed
+ * size, ≤ 1 KB), the words as they are encoded (uint32), the record's size (≤ 27,000 bytes) at the last step.
+ * @param {Record<string, any>} header
+ * @param {ArrayLike<number>} words
+ * @returns {{ step(): boolean, readonly done: boolean, record(): string | undefined, readonly steps: number }}
+ */
+export function createFrameEncoder(header, words, rowsPerStep = ENCODE_ROWS) {
+    const hJson = encodeHeader(header);
+    const w = header.w, h = header.h;
+    if (!words || words.length !== w * h) throw new RangeError(`frame encoder: ${words ? words.length : 0} words, expected ${w * h}`);
+    let rows = Math.max(1, Math.floor(rowsPerStep));
+    while ((rows * w * 4) % 3 !== 0) rows++; // every chunk but the last a multiple of 3 bytes: the base64 parts join
+    const typed = words instanceof Uint32Array;
+    /** @type {string[]} */
+    const parts = [];
+    let row = 0, steps = 0;
+    /** @type {string | undefined} */
+    let record;
+    return {
+        step() {
+            if (record !== undefined) return true;
+            steps++;
+            if (row < h) {
+                const r1 = Math.min(h, row + rows);
+                const from = row * w, to = r1 * w;
+                const bytes = new Uint8Array(4 * (to - from));
+                for (let i = from, o = 0; i < to; i++, o += 4) {
+                    const x = words[i];
+                    if (!typed && (!Number.isInteger(x) || x < 0 || x > 0xffffffff)) throw new RangeError(`frame encoder: word ${i} is not a uint32`);
+                    bytes[o] = x >>> 24;
+                    bytes[o + 1] = (x >>> 16) & 255;
+                    bytes[o + 2] = (x >>> 8) & 255;
+                    bytes[o + 3] = x & 255;
+                }
+                parts.push(base64urlEncode(bytes));
+                row = r1;
+                return false;
+            }
+            const px = W1_PREFIX + parts.join("");
+            // {"v":1,"h":<header>,"px":"<px>"}: 20 bytes of JSON around them; the payload is ASCII (base64url)
+            const bytes = utf8Bytes(hJson) + px.length + 20;
+            if (bytes > STORE_FRAME_MAX) throw new RangeError(`store frame: ${bytes} bytes, more than ${STORE_FRAME_MAX}`);
+            record = JSON.stringify({ v: 1, h: header, px });
+            return true;
+        },
+        get done() {
+            return record !== undefined;
+        },
+        record: () => record,
+        get steps() {
+            return steps;
+        },
+    };
+}
+
+/**
+ * A stored frame record's header, read from the JSON text before the payload (no parse of the 25 KB "px"), or null.
+ * @param {unknown} record
+ * @returns {Record<string, any> | null}
+ */
+export function headerOf(record) {
+    if (typeof record !== "string" || !record.startsWith('{"v":1,"h":')) return null;
+    const k = record.indexOf(',"px":"');
+    if (k < 0) return null;
+    try {
+        const h = JSON.parse(record.slice(11, k));
+        return h && typeof h === "object" && !Array.isArray(h) ? h : null;
+    } catch {
+        return null;
+    }
+}
