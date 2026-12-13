@@ -10,7 +10,8 @@
 //      else the automatic prune (core ensureRoom, after a fresh scan); still full → the store hints (+ the operators'
 //      pointer once per 12,000 ticks). Nothing is consumed.
 //   1  no film loaded → take one Film Roll from the 36 slots (creative: not consumed), a new roll id → 'Film loaded ∙
-//      frames: 12'; no Film Roll → 'No film: put a Film Roll in your inventory'.
+//      frames: 12' (held only CLICK_HOLD_TICKS, like 'Click!'); no Film Roll → 'No film: put a Film Roll in your
+//      inventory'.
 //   2  every read of this tick (engine/capture_world.js readSnapshot): the pose, FOV, clock, weather, biome, entities.
 //   3  the public shutter sound at the head (SHUTTER_SOUND, everyone nearby), the black fade, 'Click!' (held only
 //      CLICK_HOLD_TICKS, then 'Exposing… N%' until the commit).
@@ -53,8 +54,9 @@ export const CURSOR_RETRY_EVERY = 10;
 export const CURSOR_RETRY_TICKS = 200;
 /**
  * 'Click!' holds the actionbar this long, then 'Exposing… N%' shows until the commit (beta walk 2026-12-13: a photo takes
- * ~3.4 s on the retail scene and the 3-s 'Click!' hid the progress — the camera seemed idle). core/actionbar.js
- * BRIEF_HOLD_TICKS.
+ * ~3.4 s on the retail scene and the 3-s 'Click!' hid the progress — the camera seemed idle). A roll's first shot posts
+ * 'Film loaded ∙ frames: 12' instead of 'Click!', with the same hold (re-walk 2026-12-13: its 60 ticks hid the whole
+ * progress). core/actionbar.js BRIEF_HOLD_TICKS.
  */
 export const CLICK_HOLD_TICKS = 20;
 
@@ -386,7 +388,8 @@ export function createCaptureArea(ctx, env, film) {
             }
             cam = w;
             loaded = true;
-            ctx.msg(player, CAPTURE_MSG.loaded, [String(FILM_CAP)], { sound: FILM_SOUND.roll });
+            // as brief as 'Click!' (which it replaces on this shot): the exposure's progress shows after it
+            ctx.msg(player, CAPTURE_MSG.loaded, [String(FILM_CAP)], { sound: FILM_SOUND.roll, hold: CLICK_HOLD_TICKS });
         }
         const f = /** @type {import("../core/item_data.js").CamFilm} */ (cam.film);
         // 2: every read of the shutter tick

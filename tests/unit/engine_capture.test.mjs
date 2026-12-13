@@ -489,6 +489,48 @@ test("the camera is seen working (beta walk 2026-12-13): 'Click!' holds 20 ticks
     }
 });
 
+test("a roll's first shot (re-walk 2026-12-13): 'Film loaded ∙ frames: 12' holds only CLICK_HOLD_TICKS, like the 'Click!' it replaces, then 'Exposing… N%' shows until the commit's 'Click! Frames left: 11' — through the real arbiter", () => {
+    // no film in the camera: this shot loads one (setup's slot 1); ~76 ticks of exposure as on the retail scene
+    const s = setup({ dim: { msPerRay: 0.07 } });
+    try {
+        // engine/ctx.js in small: ctx.msg and ctx.actionbar.progress feed one arbiter, rendered every tick
+        const ab = createActionbar(), sent = [];
+        const msg0 = s.ctx.msg;
+        s.ctx.msg = (p, key, args = [], opts = {}) => { msg0(p, key, args, opts); postMessage(ab, key, s.c.tick, opts.hold, opts.soft === true, opts.alert === true); };
+        s.ctx.actionbar.progress = (p, content) => {
+            s.c.progress.push({ p: p.name, content });
+            setProgress(ab, content ? `exposing ${content.with.rawtext[0].text}` : null, s.c.tick);
+        };
+        const see = () => { const c = render(ab, s.c.tick); if (c !== undefined) sent.push([s.c.tick, c]); };
+        setStatus(ab, "status");
+        see();
+        const t0 = s.c.tick;
+        s.cap.shutter(s.p, { ...SHOT, tick: t0 });
+        see();
+        assert.ok(camOf(s.p).film, "the shot loaded the film");
+        const loaded = s.c.msgs.find((m) => m.key === "filmcam.msg.film.loaded");
+        assert.ok(loaded, "'Film loaded ∙ frames: 12'");
+        assert.equal(loaded.opts.hold, CLICK_HOLD_TICKS, "it asks for the short hold of 'Click!'");
+        assert.equal(loaded.opts.sound, "crossbow.loading.end", "with its sound");
+        assert.ok(!s.c.msgs.some((m) => m.key === "filmcam.msg.shot.click"), "no 'Click!' over it");
+        for (let k = 0; k < 600 && s.ctx.queue.status().size > 0; k++) { tick(s.c); see(); }
+        assert.equal(s.ctx.queue.status().size, 0, "the job ended");
+        for (let k = 0; k < 80; k++) { tick(s.c); see(); }
+        const at = (t) => sent.filter(([x]) => x === t).map(([, c]) => c);
+        assert.equal(at(t0).at(-1), "filmcam.msg.film.loaded", JSON.stringify(sent.slice(0, 3)));
+        assert.ok(sent.filter(([t]) => t > t0 && t < t0 + CLICK_HOLD_TICKS).length === 0, "nothing replaces it for 20 ticks");
+        assert.match(at(t0 + CLICK_HOLD_TICKS)[0] ?? "", /^exposing \d+%$/, `then the progress, at once: ${JSON.stringify(sent.slice(0, 4))}`);
+        const done = s.c.msgs.find((m) => m.key === "filmcam.msg.shot.done");
+        assert.ok(done && done.args[0] === "11" && done.tick > t0 + CLICK_HOLD_TICKS + 20, `the commit came later (${done?.tick})`);
+        assert.ok(sent.some(([t, c]) => t > t0 + CLICK_HOLD_TICKS && t < done.tick && /^exposing [1-9]\d*%$/.test(c)), "the progress moves on before the commit");
+        assert.ok(sent.filter(([t]) => t > t0 + CLICK_HOLD_TICKS && t < done.tick).every(([, c]) => /^exposing \d+%$/.test(c)), "only the progress until the commit");
+        assert.deepEqual(at(done.tick), ["filmcam.msg.shot.done"], "then 'Click! Frames left: 11'");
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
 test("a press the camera takes again ends an earlier 'Camera busy' (the alert is stale): a child tapping every 10 ticks sees the new shot's 'Click!' at once and then its progress, never 'Camera busy, try again' over a shot that was taken", () => {
     const s = setup({ film: { roll: "seqn0002", n: 0, cap: 12, by: "Alex", byId: "-100", m: "" }, dim: { msPerRay: 0.07 } });
     try {
