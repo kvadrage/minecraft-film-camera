@@ -310,6 +310,24 @@ export function stepOption(values, id, features = FEATURES) {
 }
 
 /**
+ * The book's compare-and-set write: set one listed option to an explicit value — the target the reader chose on the
+ * page they SAW (stepOption over the shown values), never a step over whatever is stored by now (another operator may
+ * have changed it meanwhile). Validated like the loader; setting the value it already has is ok with changed false.
+ * @param {Record<string, any>} values the current values
+ * @param {string} id
+ * @param {unknown} value
+ * @param {Readonly<Features>} [features]
+ * @returns {ChangeOk | ChangeErr}
+ */
+export function setOption(values, id, value, features = FEATURES) {
+    const opt = optionById(id);
+    if (!opt || !isListed(opt, features)) return { ok: false, error: "setting", word: String(id) };
+    const v = validValue(opt, value);
+    if (v === undefined) return { ok: false, error: "value", word: String(value) };
+    return withValue(values, opt, v);
+}
+
+/**
  * [Reset to defaults]: every listed option back to its default; unlisted options keep their value.
  * @param {Record<string, any>} values
  * @param {Readonly<Features>} [features]
@@ -335,13 +353,31 @@ export function telephotoEnabled(values, features = FEATURES) {
 }
 
 /**
+ * The command word of a value ('on', 'off', 'normal', 'light'): the console's answers. An invalid value shows the
+ * default, which is in effect.
+ * @param {Option} opt
+ * @param {unknown} value
+ */
+export function valueWord(opt, value) {
+    const v = validValue(opt, value) ?? opt.def;
+    return opt.type === "bool" ? (v ? "on" : "off") : String(v);
+}
+
+/**
  * Plain English for the console and logs: "captionCoords=off captureLoad=normal".
  * @param {Record<string, any>} values
  * @param {Readonly<Features>} [features]
  */
 export function settingsText(values, features = FEATURES) {
-    return listedOptions(features).map((o) => {
-        const v = validValue(o, values[o.id]) ?? o.def;
-        return `${o.id}=${o.type === "bool" ? (v ? "on" : "off") : String(v)}`;
-    }).join(" ");
+    return listedOptions(features).map((o) => `${o.id}=${valueWord(o, values[o.id])}`).join(" ");
+}
+
+/**
+ * Did any listed option change between two value sets? (A save that changed nothing logs nothing.)
+ * @param {Record<string, any>} a
+ * @param {Record<string, any>} b
+ * @param {Readonly<Features>} [features]
+ */
+export function listedChanged(a, b, features = FEATURES) {
+    return listedOptions(features).some((o) => (validValue(o, a?.[o.id]) ?? o.def) !== (validValue(o, b?.[o.id]) ?? o.def));
 }

@@ -5,7 +5,7 @@ import {
     SETTINGS_PROPERTY, SETTINGS_VERSION, FEATURES, OPTIONS, VALUE_KEYS, MIGRATIONS,
     optionById, defaults, validValue, isListed, listedOptions, parseStored, serializeSettings, valueKey, optionLine,
     settingsLangKeys, matchSetting, matchValue, settingWords, valueWords, applyWords, stepOption, resetValues,
-    telephotoEnabled, settingsText,
+    telephotoEnabled, settingsText, setOption, valueWord, listedChanged,
 } from "../../src/behavior_pack/scripts/core/settings.js";
 
 const TELE = Object.freeze({ telephoto: true });
@@ -244,4 +244,36 @@ test("settingsText: plain English for the console, listed options only", () => {
     assert.equal(settingsText(defaults(), NO_TELE), "captionCoords=off captureLoad=normal");
     assert.equal(settingsText({ captionCoords: true, telephoto: false, captureLoad: "light" }, TELE), "captionCoords=on telephoto=off captureLoad=light");
     assert.equal(settingsText({ captureLoad: 5 }, NO_TELE), "captionCoords=off captureLoad=normal");
+});
+
+test("setOption: the book's compare-and-set target, validated like the loader; the input is never changed", () => {
+    const cur = Object.freeze({ ...defaults() });
+    const on = setOption(cur, "captionCoords", true, NO_TELE);
+    assert.ok(on.ok && on.changed && on.values.captionCoords === true && on.value === true, JSON.stringify(on));
+    assert.equal(cur.captionCoords, false, "input untouched");
+    const same = setOption({ ...cur, captionCoords: true }, "captionCoords", true, NO_TELE);
+    assert.ok(same.ok && !same.changed, "already that value: ok, nothing to write");
+    assert.deepEqual(setOption(cur, "captionCoords", "on", NO_TELE), { ok: false, error: "value", word: "on" }, "a word is not a value");
+    assert.deepEqual(setOption(cur, "captureLoad", "heavy", NO_TELE), { ok: false, error: "value", word: "heavy" });
+    assert.equal(setOption(cur, "captureLoad", "light", NO_TELE).ok, true);
+    assert.deepEqual(setOption(cur, "telephoto", false, NO_TELE), { ok: false, error: "setting", word: "telephoto" }, "unshipped telephoto is refused");
+    assert.equal(setOption(cur, "telephoto", false, TELE).ok, true);
+    assert.deepEqual(setOption(cur, "nope", true, NO_TELE), { ok: false, error: "setting", word: "nope" });
+    // the race the compare-and-set exists for: the page showed Off, someone switched it On meanwhile → the button means "On"
+    const target = stepOption(cur, "captionCoords", NO_TELE);
+    assert.ok(target.ok && target.value === true);
+    const raced = setOption({ ...cur, captionCoords: true }, "captionCoords", target.ok ? target.value : undefined, NO_TELE);
+    assert.ok(raced.ok && raced.values.captionCoords === true && !raced.changed, "never flipped back to Off");
+});
+
+test("valueWord and listedChanged: console words, and whether a save changed anything listed", () => {
+    assert.equal(valueWord(opt("captionCoords"), true), "on");
+    assert.equal(valueWord(opt("captionCoords"), "yes"), "off", "invalid → the default, which is in effect");
+    assert.equal(valueWord(opt("captureLoad"), "light"), "light");
+    assert.equal(valueWord(opt("captureLoad"), 7), "normal");
+    assert.equal(listedChanged(defaults(), { ...defaults() }, NO_TELE), false);
+    assert.equal(listedChanged(defaults(), { ...defaults(), captureLoad: "light" }, NO_TELE), true);
+    assert.equal(listedChanged(defaults(), { ...defaults(), telephoto: false }, NO_TELE), false, "an unlisted option doesn't count");
+    assert.equal(listedChanged(defaults(), { ...defaults(), telephoto: false }, TELE), true);
+    assert.equal(listedChanged(defaults(), { captionCoords: "junk" }, NO_TELE), false, "junk reads as the default");
 });

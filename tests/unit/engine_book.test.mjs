@@ -1,0 +1,387 @@
+// Area E engine: the settings writer (engine/settings_engine.js), the Camera Handbook's forms (engine/book_flow.js) and
+// its deliveries (engine/book_give.js), driven through a fake ctx and fake forms — run: node --test tests/unit/engine_book.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createSettingsWriter, install as installSettings } from "../../src/behavior_pack/scripts/engine/settings_engine.js";
+import { createBook, guideRules, isChapter, PAGE_TURN, TIERS } from "../../src/behavior_pack/scripts/engine/book_flow.js";
+import { createGiver, BOOK_FLAG, JOIN_DELAY, RETRY_TICKS } from "../../src/behavior_pack/scripts/engine/book_give.js";
+import { defaults, parseStored, serializeSettings, FEATURES } from "../../src/behavior_pack/scripts/core/settings.js";
+import { MAX_LINES, CHAPTERS } from "../../src/behavior_pack/scripts/core/guide_content.js";
+import { COSTS, AS_SHOT, FRAMES_PER_PORTION } from "../../src/behavior_pack/scripts/core/darkroom.js";
+import { FILM_CAP, FILM_STORE_MAX } from "../../src/behavior_pack/scripts/core/film_store.js";
+
+/** Does RawMessage m contain {translate: key} anywhere? */
+function hasKey(m, key) {
+    if (!m || typeof m !== "object") return false;
+    if (m.translate === key) return true;
+    if (m.with && hasKey(m.with, key)) return true;
+    if (Array.isArray(m)) return m.some((x) => hasKey(x, key));
+    return Array.isArray(m.rawtext) && m.rawtext.some((x) => hasKey(x, key));
+}
+/** The lines of a form body joined by lines() (separators "§r\n" dropped). */
+const bodyLines = (body) => (body?.rawtext ?? []).filter((x) => x.text !== "§r\n");
+
+/** A fake ctx with what the writer, the book and the giver use. */
+function fakeCtx(o = {}) {
+    const store = new Map(Object.entries(o.kv ?? {}));
+    const c = {
+        tick: o.tick ?? 1000, admins: new Set(o.admins ?? []), chats: [], sounds: [], logs: [], errors: [], saves: [],
+        values: parseStored(o.stored).values, extra: {}, players: o.players ?? [], mode: new Map(), changed: [],
+        inv: new Map(), full: new Set(),
+    };
+    const ctx = {
+        log: (m) => c.logs.push(m),
+        error: (where, e) => c.errors.push([where, String(e)]),
+        now: () => c.tick,
+        isAdmin: (p) => c.admins.has(p.id),
+        valid: (p) => !!p && p.gone !== true,
+        input: { mode: (p) => c.mode.get(p.id) },
+        sound: (p, id) => c.sounds.push([p.id, id]),
+        chat: (p, key, args = []) => c.chats.push({ player: p.id, key, args }),
+        settings: {
+            features: o.features ?? FEATURES,
+            get: () => Object.freeze({ ...c.values }),
+            save(values) {
+                const prev = Object.freeze({ ...c.values });
+                const json = serializeSettings(values, c.extra);
+                c.saves.push(json);
+                c.values = parseStored(json).values;
+                c.changed.push([Object.freeze({ ...c.values }), prev]);
+            },
+        },
+        on: (name, fn) => { c.on = [name, fn]; return () => {}; },
+        players: () => c.players.filter((p) => !p.gone),
+        playerById: (id) => c.players.find((p) => p.id === id && !p.gone),
+        kv: { get: (k) => store.get(k), set: (k, v) => (v === undefined ? store.delete(k) : store.set(k, v)) },
+        items: {
+            give(p, stack) {
+                if (c.full.has(p.id)) return false;
+                c.inv.set(p.id, [...(c.inv.get(p.id) ?? []), stack.typeId]);
+                return true;
+            },
+            findIndex: (p, typeId) => (c.inv.get(p.id) ?? []).indexOf(typeId),
+        },
+        seams: { autoBook: true },
+    };
+    return { c, ctx, store };
+}
+const P = (id) => ({ id, name: id });
+
+// ── the settings writer ──────────────────────────────────────────────────────
+
+test("writer: an operator's toggle saves and confirms; a Member (or a demoted operator) writes nothing", () => {
+    const { c, ctx } = fakeCtx({ admins: ["op"] });
+    const w = createSettingsWriter(ctx);
+    const r = w.toggle(P("op"), "captionCoords", ctx.settings.get());
+    assert.ok(r.ok && r.changed && c.values.captionCoords === true && c.saves.length === 1, JSON.stringify(r));
+    assert.equal(c.saves[0], '{"v":1,"captionCoords":true}', "only non-defaults stored");
+    assert.deepEqual(w.toggle(P("member"), "captionCoords", ctx.settings.get()), { ok: false, error: "rights" });
+    c.admins.delete("op");
+    assert.deepEqual(w.toggle(P("op"), "captionCoords", ctx.settings.get()), { ok: false, error: "rights" }, "rights re-checked at the write");
+    assert.equal(c.saves.length, 1);
+});
+
+test("writer: the toggle's target comes from the page the reader saw (compare-and-set), not a blind flip", () => {
+    const { c, ctx } = fakeCtx({ admins: ["a", "b"] });
+    const w = createSettingsWriter(ctx);
+    const shownToA = ctx.settings.get(); // Off on A's page
+    const shownToB = ctx.settings.get(); // Off on B's page
+    w.toggle(P("b"), "captionCoords", shownToB); // B switches it On first
+    const r = w.toggle(P("a"), "captionCoords", shownToA); // A pressed [Coordinates: Off] meaning "On"
+    assert.ok(r.ok && !r.changed && c.values.captionCoords === true, "stays On; A's press doesn't flip it back");
+    assert.equal(c.saves.length, 1, "nothing written the second time");
+    // a choice cycles from the shown value too
+    const shown = ctx.settings.get();
+    w.toggle(P("a"), "captureLoad", shown);
+    assert.equal(c.values.captureLoad, "light");
+    const again = w.toggle(P("b"), "captureLoad", shown);
+    assert.ok(again.ok && !again.changed && c.values.captureLoad === "light");
+});
+
+test("writer: /filmcam:set words like the loader (any case, unknown words named); trusted sources need no rights", () => {
+    const { c, ctx } = fakeCtx();
+    const w = createSettingsWriter(ctx);
+    assert.deepEqual(w.words(P("member"), "captionCoords", "on"), { ok: false, error: "rights" });
+    const r = w.words(undefined, "CAPTIONCOORDS", "On");
+    assert.ok(r.ok && c.values.captionCoords === true, "the console: case-insensitive, no rights check");
+    assert.deepEqual(w.words(undefined, "telephoto", "on"), { ok: false, error: "setting", word: "telephoto" }, "unshipped telephoto is an unknown word");
+    assert.deepEqual(w.words(undefined, "captureLoad", "heavy"), { ok: false, error: "value", word: "heavy" });
+    assert.deepEqual(w.words(undefined, "captionCoords", "light"), { ok: false, error: "value", word: "light" }, "a choice word is no bool value");
+    assert.equal(c.saves.length, 1);
+});
+
+test("writer: reset restores the listed defaults (one save, only when something changed); unknown keys survive", () => {
+    const { c, ctx } = fakeCtx({ admins: ["op"], stored: '{"v":1,"captionCoords":true,"captureLoad":"light","future":7}' });
+    c.extra = { future: 7 };
+    const w = createSettingsWriter(ctx);
+    assert.deepEqual(w.reset(P("member")), { ok: false, error: "rights" });
+    const r = w.reset(P("op"));
+    assert.ok(r.ok && r.changed && c.values.captionCoords === false && c.values.captureLoad === "normal", JSON.stringify(r));
+    assert.equal(c.saves.at(-1), '{"v":1,"future":7}', "the unknown key is kept");
+    const again = w.reset(P("op"));
+    assert.ok(again.ok && !again.changed && c.saves.length === 1, "nothing to reset: nothing written");
+});
+
+test("settings install: one log line per real change, none for a save that changed nothing", () => {
+    const { c, ctx } = fakeCtx();
+    installSettings(ctx);
+    const [name, fn] = c.on;
+    assert.equal(name, "settings.changed");
+    fn({ ...defaults(), captionCoords: true }, defaults());
+    fn(defaults(), defaults());
+    assert.deepEqual(c.logs, ["world settings: captionCoords=on captureLoad=normal"]);
+});
+
+// ── the handbook's forms ─────────────────────────────────────────────────────
+
+/** Fake forms: records every form, answers from a script (a function per form), closes when the script runs out. */
+function fakeUi() {
+    const shown = [], answers = [];
+    const ui = {
+        shown, answers,
+        actionForm: (title, body, buttons) => ({ kind: "action", title, body, buttons }),
+        messageForm: (title, body, b1, b2) => ({ kind: "message", title, body, b1, b2 }),
+        show: async (form, player) => {
+            shown.push({ ...form, player: player.id });
+            const a = answers.shift();
+            return a ? a(form) : { canceled: true, cancelationReason: "UserClosed" };
+        },
+    };
+    return ui;
+}
+const press = (key) => (f) => {
+    const i = f.buttons.findIndex((b) => hasKey(b.text, key));
+    return i < 0 ? { canceled: true } : { canceled: false, selection: i };
+};
+const at = (i) => () => ({ canceled: false, selection: i });
+const yes = () => ({ canceled: false, selection: 1 });
+const no = () => ({ canceled: false, selection: 0 });
+
+test("guideRules come from the code's own tables (the handbook can't drift from the game)", () => {
+    const { ctx } = fakeCtx();
+    const r = guideRules(ctx);
+    assert.deepEqual(r.zoomSteps, [1, 1.5, 2], "no telephoto in this build");
+    assert.deepEqual(guideRules({ settings: { get: () => defaults(), features: { telephoto: true } } }).zoomSteps, [1, 1.5, 2, 4, 8]);
+    assert.deepEqual(r.modes, ["plain", "night", "thermal"]);
+    assert.equal(r.filmFrames, FILM_CAP);
+    assert.equal(r.storeFrames, FILM_STORE_MAX);
+    assert.equal(r.framesPerPortion, FRAMES_PER_PORTION);
+    assert.equal(r.costs, COSTS);
+    assert.equal(r.asShot, AS_SHOT);
+    assert.deepEqual(TIERS, ["fine", "simple", "text"]);
+    assert.ok(isChapter("camera") && isChapter("settings") && !isChapter("toString") && !isChapter(5));
+});
+
+test("book: the main page, then every chapter page by page with Next and Back, each ≤ 6 lines; a page-turn per press", async () => {
+    const { c, ctx } = fakeCtx();
+    const ui = fakeUi();
+    const book = createBook(ctx, ui, { nameOf: (id) => ({ text: id }) });
+    const reader = P("r");
+    for (const ch of CHAPTERS.filter((x) => x.id !== "settings")) {
+        ui.answers.push(press(ch.title));
+        const n0 = ui.shown.length;
+        // Next until the last page, then Back to the first and Back to the main page
+        for (let i = 0; i < 6; i++) ui.answers.push((f) => (f.buttons.some((b) => hasKey(b.text, "filmcam.book.next")) ? press("filmcam.book.next")(f) : press("filmcam.book.back")(f)));
+        await book.openMain(reader);
+        const pages = ui.shown.slice(n0 + 1).filter((f) => hasKey(f.title, ch.title));
+        assert.ok(pages.length >= 1, `${ch.id}: pages shown`);
+        for (const f of pages) assert.ok(bodyLines(f.body).length >= 1 && bodyLines(f.body).length <= MAX_LINES, `${ch.id}: ${bodyLines(f.body).length} lines`);
+        ui.answers.length = 0;
+    }
+    assert.ok(c.sounds.length > 4 && c.sounds.every(([p, id]) => p === "r" && id === PAGE_TURN), "the page-turn sound, for the reader only");
+    assert.deepEqual(c.errors, []);
+});
+
+test("book: the camera chapter shows the reader's controls first; [Other controls] cycles touch → keyboard → controller", async () => {
+    const { c, ctx } = fakeCtx();
+    const ui = fakeUi();
+    const book = createBook(ctx, ui);
+    const reader = P("r");
+    c.mode.set("r", "Gamepad");
+    ui.answers.push(press("filmcam.book.other_controls"), press("filmcam.book.other_controls"), press("filmcam.book.other_controls"));
+    await book.openChapter(reader, "camera", 0);
+    const kinds = ui.shown.map((f) => bodyLines(f.body)[0]?.with?.rawtext?.[0]?.translate);
+    assert.deepEqual(kinds, ["filmcam.guide.kind.controller", "filmcam.guide.kind.touch", "filmcam.guide.kind.keyboard", "filmcam.guide.kind.controller"]);
+    assert.ok(hasKey(ui.shown[0].title, "filmcam.book.camera"));
+});
+
+test("book: openChapter — darkroom (C's table without film) has the cost lines from the darkroom table; unknown → main page", async () => {
+    const { ctx } = fakeCtx();
+    const ui = fakeUi();
+    const book = createBook(ctx, ui, { nameOf: (id) => ({ text: id }) });
+    ui.answers.push(press("filmcam.book.next"));
+    await book.openChapter(P("r"), "darkroom", 0);
+    assert.ok(hasKey(ui.shown[0].title, "filmcam.book.darkroom"));
+    const costs = ui.shown[1].body.rawtext.filter((x) => hasKey(x, "filmcam.guide.dark.cost"));
+    assert.equal(costs.length, COSTS.length, "one cost line per process of the darkroom's table");
+    await book.openChapter(P("r"), "bogus");
+    assert.ok(hasKey(ui.shown.at(-1).title, "CameraHandbook"), "an unknown chapter opens the main page");
+});
+
+test("book: a forged or out-of-range answer does nothing (no sound, no next page)", async () => {
+    const { c, ctx } = fakeCtx();
+    const ui = fakeUi();
+    const book = createBook(ctx, ui);
+    for (const bad of [at(99), at(-1), () => ({ canceled: false, selection: 1.5 }), () => ({ canceled: false, selection: "0" }), () => ({ canceled: false })]) {
+        ui.answers.push(bad);
+        await book.openMain(P("r"));
+    }
+    assert.equal(ui.shown.length, 5);
+    assert.deepEqual(c.sounds, []);
+});
+
+test("book: settings page — a Member sees every value and 'Only operators…', no setting buttons", async () => {
+    const { ctx } = fakeCtx();
+    const ui = fakeUi();
+    const book = createBook(ctx, ui);
+    ui.answers.push(press("filmcam.book.settings"));
+    await book.openMain(P("m"));
+    const page = ui.shown[1];
+    assert.ok(hasKey(page.body, "filmcam.settings.caption_coords") && hasKey(page.body, "filmcam.settings.capture_load") && hasKey(page.body, "filmcam.settings.only_ops"));
+    assert.ok(!hasKey(page.body, "filmcam.settings.telephoto"), "telephoto stays hidden (FEATURES.telephoto false)");
+    assert.deepEqual(page.buttons.map((b) => b.text.translate), ["filmcam.book.back"]);
+});
+
+test("book: settings page — an operator toggles, cycles (each saved and confirmed in chat, the page comes back), resets after a confirmation", async () => {
+    const { c, ctx } = fakeCtx({ admins: ["op"] });
+    const ui = fakeUi();
+    const book = createBook(ctx, ui);
+    const op = P("op");
+    ui.answers.push(press("filmcam.settings.caption_coords"), press("filmcam.settings.capture_load"), press("filmcam.settings.reset"), no, press("filmcam.settings.reset"), yes);
+    await book.openSettings(op);
+    const kinds = ui.shown.map((f) => f.kind);
+    assert.deepEqual(kinds, ["action", "action", "action", "message", "action", "message", "action"]);
+    assert.deepEqual(ui.shown[0].buttons.map((b) => b.text.translate), ["filmcam.settings.caption_coords", "filmcam.settings.capture_load", "filmcam.settings.reset", "filmcam.book.back"]);
+    assert.ok(hasKey(ui.shown[1].buttons[0].text, "filmcam.settings.on"), "the page came back with the new value");
+    assert.deepEqual(c.chats.slice(0, 2).map((x) => [x.key, x.args[0].translate]), [["filmcam.settings.caption_coords", "filmcam.settings.on"], ["filmcam.settings.capture_load", "filmcam.settings.light"]]);
+    assert.ok(hasKey(ui.shown[3].b1, "gui.cancel") && hasKey(ui.shown[3].b2, "filmcam.settings.reset"), "Cancel first, Reset second");
+    assert.equal(c.saves.length, 3, "toggle, cycle, the confirmed reset (Cancel wrote nothing)");
+    assert.deepEqual(c.values, defaults());
+    assert.equal(c.chats.at(-1).key, "filmcam.settings.reset_done");
+    assert.ok(c.sounds.every(([, id]) => id === PAGE_TURN));
+});
+
+test("book: rights are re-checked before every write — an operator demoted while the page is open changes nothing", async () => {
+    const { c, ctx } = fakeCtx({ admins: ["op"] });
+    const ui = fakeUi();
+    const book = createBook(ctx, ui);
+    ui.answers.push((f) => {
+        c.admins.delete("op"); // demoted while looking at the operator page
+        return press("filmcam.settings.caption_coords")(f);
+    });
+    await book.openSettings(P("op"));
+    assert.equal(c.saves.length, 0);
+    assert.equal(c.chats[0].key, "filmcam.cmd.no_access");
+    assert.deepEqual(ui.shown[1].buttons.map((b) => b.text.translate), ["filmcam.book.back"], "the page comes back as a Member's");
+});
+
+// ── the deliveries ───────────────────────────────────────────────────────────
+
+const BOOK = () => ({ typeId: "filmcam:handbook" });
+
+test("giver: the first operator gets one JOIN_DELAY ticks after joining, once per world (the flag set only when it's in the inventory)", () => {
+    const op1 = P("op1"), op2 = P("op2"), m = P("m");
+    const { c, ctx, store } = fakeCtx({ admins: ["op1", "op2"], players: [m, op1] });
+    const g = createGiver(ctx, { makeBook: BOOK });
+    g.onWorldLoad(c.tick);
+    g.onSpawn(op1, true, c.tick);
+    c.tick += JOIN_DELAY - 1;
+    g.tick(c.tick);
+    assert.equal(c.inv.size, 0, "not before JOIN_DELAY");
+    c.tick += 1;
+    g.tick(c.tick);
+    assert.deepEqual(c.inv.get("op1"), ["filmcam:handbook"]);
+    assert.ok(!c.inv.has("m"), "a Member gets none");
+    assert.ok(store.has(BOOK_FLAG) && JSON.parse(store.get(BOOK_FLAG)).to === "op1");
+    assert.deepEqual(c.chats, [{ player: "op1", key: "filmcam.book.got", args: [] }]);
+    c.players.push(op2);
+    g.onSpawn(op2, true, c.tick);
+    c.tick += 200;
+    g.tick(c.tick);
+    assert.ok(!c.inv.has("op2"), "the second operator gets none: once per world");
+    // a fresh giver (a restart) reads the flag from the world
+    const g2 = createGiver(ctx, { makeBook: BOOK });
+    g2.onWorldLoad(c.tick);
+    c.tick += 100;
+    g2.tick(c.tick);
+    assert.ok(!c.inv.has("op2"));
+});
+
+test("giver: a full inventory → pending: one 'Make room…' line, retried every check; the flag waits for the real delivery", () => {
+    const op = P("op");
+    const { c, ctx, store } = fakeCtx({ admins: ["op"], players: [op] });
+    const g = createGiver(ctx, { makeBook: BOOK });
+    g.onWorldLoad(c.tick);
+    c.full.add("op");
+    for (let i = 0; i < 4; i++) {
+        c.tick += RETRY_TICKS;
+        g.tick(c.tick);
+    }
+    assert.ok(!store.has(BOOK_FLAG));
+    assert.deepEqual(c.chats.map((x) => x.key), ["filmcam.book.waiting"], "told once");
+    c.full.delete("op");
+    c.tick += RETRY_TICKS;
+    g.tick(c.tick);
+    assert.deepEqual(c.inv.get("op"), ["filmcam:handbook"]);
+    assert.ok(store.has(BOOK_FLAG));
+});
+
+test("giver: an operator who already carries a handbook settles the flag without a second book; seams.autoBook off → nothing", () => {
+    const op = P("op");
+    const { c, ctx, store } = fakeCtx({ admins: ["op"], players: [op] });
+    const g = createGiver(ctx, { makeBook: BOOK });
+    ctx.seams.autoBook = false;
+    g.onWorldLoad(c.tick);
+    c.tick += 500;
+    g.tick(c.tick);
+    assert.ok(!store.has(BOOK_FLAG) && !c.inv.has("op"), "the E2E seam turns it off");
+    ctx.seams.autoBook = true;
+    c.inv.set("op", ["filmcam:handbook"]);
+    c.tick += RETRY_TICKS;
+    g.tick(c.tick);
+    assert.deepEqual(c.inv.get("op"), ["filmcam:handbook"]);
+    assert.ok(store.has(BOOK_FLAG));
+    assert.deepEqual(c.chats, []);
+});
+
+test("giver: an operator made operator later (a server's /op) gets it at the next check; an unreadable flag gives nothing", () => {
+    const p = P("p");
+    const { c, ctx } = fakeCtx({ players: [p] });
+    const g = createGiver(ctx, { makeBook: BOOK });
+    g.onWorldLoad(c.tick);
+    c.tick += 100;
+    g.tick(c.tick);
+    assert.ok(!c.inv.has("p"), "a Member");
+    c.admins.add("p");
+    c.tick += RETRY_TICKS;
+    g.tick(c.tick);
+    assert.deepEqual(c.inv.get("p"), ["filmcam:handbook"]);
+    const { c: c2, ctx: ctx2 } = fakeCtx({ admins: ["q"], players: [P("q")] });
+    ctx2.kv.get = () => { throw new Error("not readable now"); };
+    const g2 = createGiver(ctx2, { makeBook: BOOK });
+    g2.onWorldLoad(0);
+    g2.tick(500);
+    assert.ok(!c2.inv.has("q"), "never a second 'first' book when the flag can't be read");
+});
+
+test("giver: /filmcam:book gives now or keeps it pending (retried while online, dropped on leave)", () => {
+    const a = P("a"), b = P("b");
+    const { c, ctx } = fakeCtx({ players: [a, b] });
+    const g = createGiver(ctx, { makeBook: BOOK });
+    assert.equal(g.give(a, "op"), "given");
+    assert.deepEqual(c.inv.get("a"), ["filmcam:handbook"]);
+    c.full.add("b");
+    assert.equal(g.give(b, "op"), "pending");
+    assert.deepEqual([...g.pending().keys()], ["b"]);
+    g.tick(c.tick += RETRY_TICKS);
+    assert.ok(!c.inv.has("b"));
+    c.full.delete("b");
+    g.tick(c.tick += RETRY_TICKS);
+    assert.deepEqual(c.inv.get("b"), ["filmcam:handbook"]);
+    assert.equal(g.pending().size, 0);
+    assert.deepEqual(c.chats.map((x) => [x.player, x.key]), [["a", "filmcam.book.got"], ["b", "filmcam.book.waiting"], ["b", "filmcam.book.got"]]);
+    c.full.add("a");
+    g.give(a);
+    g.onLeave("a");
+    assert.equal(g.pending().size, 0, "pending deliveries are memory only");
+});
