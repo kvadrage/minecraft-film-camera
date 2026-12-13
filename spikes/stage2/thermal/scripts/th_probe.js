@@ -235,12 +235,13 @@ const OPS = {
                 // the retail composition (facing north, 4:3 at 1×: ±37° across): a 7×4 stone wall x −7…−1, 6 north;
                 // behind it a cow (−4, 8 N) and a pig (−2, 9 N); a visible control cow (+2, 4 N)
                 d.runCommand(`fill ${at(-7, 0, -6)} ${at(-1, 3, -6)} stone`);
-                out.push(spawnPinned("minecraft:cow", P0(-4, 0, -8), 90).id, spawnPinned("minecraft:pig", P0(-2, 0, -9), 90).id, spawnPinned("minecraft:cow", P0(2, 0, -4), 90).id);
+                out.push(spawnPinned("minecraft:cow", P0(-4, 0, -8), 90).id, spawnPinned("minecraft:pig", P0(-2, 0, -9), 90).id);
+                if (o.control) out.push(spawnPinned("minecraft:cow", P0(2, 0, -4), 90).id);
             } else if (kind === "far") {
                 // east half of the view: cows 10 / 30 north, villagers 50 / 64 north (cows despawn beyond ~44 blocks of a
                 // player, BDS 1.26.66.1: removed within 10 ticks), a villager 80 north (beyond the 64 radius)
                 for (const [dz, dx] of [[10, 3], [30, 5], [50, 7], [64, 9]]) out.push(spawnPinned(dz <= 30 ? "minecraft:cow" : "minecraft:villager_v2", P0(dx, 0, -dz), 90).id);
-                out.push(spawnPinned("minecraft:villager_v2", P0(-3, 0, -80), 90).id);
+                try { out.push(spawnPinned("minecraft:villager_v2", P0(-3, 0, -80), 90).id); } catch (e) { out.push(`80: ${err(e).slice(0, 40)}`); }
             } else if (kind === "golem") {
                 out.push(spawnPinned("minecraft:iron_golem", P0(-6, 0, -9), 0).id);
             } else if (kind === "room") {
@@ -304,6 +305,17 @@ const OPS = {
         }));
         hold(p, pts, o.n ?? 400);
         return pts.map((q) => [vec(q.at), r2(q.size)]);
+    },
+    /** Can the script spawn a particle d blocks ahead? (player.spawnParticle in a non-ticking chunk) → "ok" or the error */
+    ptest(o) {
+        const p = P(o), eye = p.getHeadLocation(), dir = p.getViewDirection();
+        const out = {};
+        for (const dd of o.ds ?? [32, 48, 64, 72, 80, 96, 128]) {
+            const at = { x: eye.x + dir.x * dd, y: eye.y + dir.y * dd, z: eye.z + dir.z * dd };
+            try { p.spawnParticle(o.id ?? "filmcam:heat_b", at, new MolangVariableMap()); out[dd] = "ok"; } catch (e) { out[dd] = err(e).slice(0, 90); }
+            try { out[`${dd}_ticking`] = p.dimension.isChunkLoaded(at); } catch (e) { out[`${dd}_ticking`] = "?"; }
+        }
+        return out;
     },
     /** Calibration: particles of given sizes at a distance straight ahead, spread sideways 1.5·size apart. */
     cal(o) {
