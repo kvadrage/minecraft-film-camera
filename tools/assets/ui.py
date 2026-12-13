@@ -162,6 +162,7 @@ def server_form():
             "shadow": False,
             "size": ["100%", "default"],
             "color": [1, 1, 1],
+            "layer": 1,  # one above the backing image (a child's layer is relative to its parent)
             "bindings": [{"binding_name": FORM_TEXT_BINDING}],
         },
     }

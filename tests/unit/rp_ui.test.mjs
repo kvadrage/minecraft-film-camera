@@ -276,6 +276,7 @@ test("server_form: filmcam_pic_text is the form body at font_scale_factor FINE_S
     assert.deepEqual(pic.color, [1, 1, 1]);
     assert.deepEqual(pic.size, ["100%", "default"], "the label geometry retail R3 rendered");
     assert.equal(pic.offset, undefined, "the offset moved to the backing image");
+    assert.equal(pic.layer, 1, "drawn above the backing image");
     assert.deepEqual([...uiCodeLiterals(FORM_TEXT)], [FINE_MARKER]);
     assert.deepEqual([...new Set(collect(FORM, "binding_name"))].sort(), ["#form_text", FORM_TITLE_BINDING].sort());
 });

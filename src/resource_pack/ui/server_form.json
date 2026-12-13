@@ -73,6 +73,7 @@
       1,
       1
     ],
+    "layer": 1,
     "bindings": [
       {
         "binding_name": "#form_text"
