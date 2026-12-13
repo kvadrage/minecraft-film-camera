@@ -389,3 +389,5 @@ filmcam.cmd.frames.changed=Photo Frame %s changed since the list: list them agai
 filmcam.vf.status_ready=%s ∙ %s ∙ Film: ready
 filmcam.vf.hint.first_controller=Camera menu: %s + Use ∙ the Camera Handbook explains the rest
 filmcam.vf.hint.first_keyboard=Camera menu: Shift + right click ∙ the Camera Handbook explains the rest
+## B-capture beta fixes
+filmcam.film.ejected_shot=Film ejected: develop it at a Darkroom Table

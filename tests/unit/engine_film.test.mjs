@@ -80,6 +80,49 @@ test("rewind: no free slot → nothing moves ('noroom'); with room → the Expos
     }
 });
 
+test("rewind leaves a slot for an item on the inventory cursor (R1, decision 14: at the screen's close vanilla drops it if its slot was filled): one free slot + a cursor item → 'noroom' for rewind, the pending retry, rewindRetry and the eject; two free slots, or the cursor empty → rewound; an unreadable cursor counts as empty", () => {
+    const s = setup();
+    try {
+        storeFrames(s, s.p, "curs0001", 12);
+        s.p.inv.setItem(0, cameraStack(loaded("curs0001", 12)));
+        for (let i = 1; i < 36; i++) s.p.inv.setItem(i, new FakeStack("minecraft:dirt", 64));
+        s.p.inv.setItem(20, undefined); // one free slot
+        s.p.cursor = new FakeStack("filmcam:snapshot_color"); // a photo item carried on the cursor
+        assert.equal(s.film.rewind(s.p, { camId: "cam00001" }), "noroom");
+        s.film.addPending(s.p.id);
+        s.film.pendingTick();
+        assert.equal(camAt(s.p).film.n, 12, "the pending retry keeps the roll in the camera");
+        assert.ok(s.film.pending.has(s.p.id), "'noroom' keeps the player pending");
+        s.film.rewindRetry(s.p);
+        assert.equal(camAt(s.p).film.n, 12, "rewindRetry too");
+        s.film.eject(s.p); // a full roll: no confirmation
+        assert.ok(s.c.msgs.some((m) => m.key === "filmcam.msg.inv.full"), "the eject: 'Make room in your inventory'");
+        assert.equal(camAt(s.p).film.n, 12);
+        assert.equal(s.p.inv.items[20], undefined, "the cursor item's slot stays free");
+        assert.equal(s.p.inv.find((x) => x.typeId === ITEM_EXPOSED), -1, "nothing given");
+        s.p.inv.setItem(21, undefined); // a second free slot: one for the cursor item, one for the film
+        s.film.pendingTick();
+        assert.equal(camAt(s.p).film, null, "rewound with two free slots");
+        assert.ok(!s.film.pending.has(s.p.id));
+        // an empty cursor needs no slot; an unreadable one counts as empty (like the darkroom's carriedCount)
+        storeFrames(s, s.p, "curs0003", 12);
+        s.p.inv.setItem(0, cameraStack(loaded("curs0003", 12)));
+        for (let i = 1; i < 36; i++) if (!s.p.inv.items[i]) s.p.inv.setItem(i, new FakeStack("minecraft:dirt", 64));
+        s.p.inv.setItem(30, undefined);
+        s.p.cursor = undefined;
+        assert.equal(s.film.rewind(s.p, { camId: "cam00001" }), "done", "an empty cursor needs no slot");
+        storeFrames(s, s.p, "curs0004", 12);
+        s.p.inv.setItem(0, cameraStack(loaded("curs0004", 12)));
+        s.p.inv.setItem(30, undefined);
+        const get = s.p.getComponent;
+        s.p.getComponent = (id) => { if (id === "minecraft:cursor_inventory") throw new Error("no cursor here"); return get(id); };
+        assert.equal(s.film.rewind(s.p, { camId: "cam00001" }), "done", "an unreadable cursor counts as empty");
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
 test("eject of an unshot roll: the confirmation says the Film Roll comes back; Eject → the roll is back and 'Film ejected'; Cancel or a closed form → nothing", async () => {
     const s = setup({ answers: [{ canceled: false, selection: 0 }, undefined, { canceled: false, selection: 1 }] });
     try {
@@ -123,6 +166,8 @@ test("eject of a roll with frames: the confirmation counts the unshot frames; Ej
         await settle();
         assert.equal(camAt(s.p).film, null);
         assert.equal(filmIn(s.p).film.roll, "shot0001");
+        assert.ok(s.c.chats.some((m) => m.key === "filmcam.film.ejected_shot" && m.opts.sound === "crossbow.loading.end"), "'Film ejected: develop it at a Darkroom Table'");
+        assert.ok(!s.c.chats.some((m) => m.key === "filmcam.msg.film.finished"), "not 'Film finished' (a full roll's rewind)");
     } finally {
         s.restore();
     }
@@ -161,6 +206,7 @@ test("a full roll ejects without a confirmation (nothing is lost)", () => {
         assert.equal(s.env.forms.length, 0);
         assert.equal(camAt(s.p).film, null);
         assert.equal(filmIn(s.p).film.shot, 12);
+        assert.deepEqual(s.c.chats.map((m) => m.key), ["filmcam.film.ejected_shot"], "a menu eject says 'Film ejected: develop it …'");
     } finally {
         s.restore();
     }
@@ -271,6 +317,37 @@ test("sightings outside inventories: item entities near players (every 200 ticks
         assert.ok(DEATH_RADIUS >= 2);
         s.film.onDie({ deadEntity: { typeId: "minecraft:cow" } });
         tick(s.c);
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("the item sweep reads each item entity once per sweep (R11): two players near the same items read every item once, not once per player; items only one of them is near are still seen; the next sweep reads them again", () => {
+    const s = setup();
+    try {
+        const q = fakePlayer({ dim: s.dim, id: "-300", name: "Bea" });
+        s.c.players.push(q);
+        for (const r of ["shrd0001", "shrd0002", "near0003"]) storeFrames(s, s.p, r, 1);
+        const mk = (roll) => {
+            const st = new FakeStack(ITEM_EXPOSED);
+            st.dp.set(FILM_DP, serializeFilm({ v: 1, roll, cap: 12, shot: 1, by: "Alex", byId: "-100", t0: 0, t1: 0, fr: [0], m: "p1" }));
+            return st;
+        };
+        const loc = s.p.location;
+        q.location = { x: loc.x + 40, y: loc.y, z: loc.z }; // both within 64 blocks of the shared items
+        const shared = [itemEntity(mk("shrd0001"), { x: loc.x + 20, y: loc.y, z: loc.z }), itemEntity(mk("shrd0002"), { x: loc.x + 21, y: loc.y, z: loc.z })];
+        const dirt = Array.from({ length: 30 }, (_, k) => itemEntity(new FakeStack("minecraft:dirt", 1), { x: loc.x + 15 + k % 10, y: loc.y, z: loc.z + 1 }));
+        const bea = itemEntity(mk("near0003"), { x: q.location.x + 50, y: loc.y, z: loc.z }); // only Bea is near it (90 from Alex)
+        s.dim.items.push(...shared, ...dirt, bea);
+        s.c.tick += 1000;
+        s.film.itemSweepTick();
+        for (const e of [...shared, ...dirt, bea]) assert.equal(e.reads, 1, `${e.id}: read once`);
+        for (const r of ["shrd0001", "shrd0002", "near0003"]) assert.equal(rollInfo(s.store, r).seen, s.c.tick, `${r} seen`);
+        s.c.tick += 200;
+        s.film.itemSweepTick();
+        for (const e of [...shared, ...dirt, bea]) assert.equal(e.reads, 2, `${e.id}: read again by the next sweep`);
+        assert.equal(rollInfo(s.store, "shrd0001").seen, s.c.tick);
         assert.deepEqual(s.c.errors, []);
     } finally {
         s.restore();

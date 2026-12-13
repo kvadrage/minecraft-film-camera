@@ -4,15 +4,20 @@
 //
 //  * rewind(player, o)      §7 steps 1–4: a free slot, a new Exposed Film naming the roll (ctx.items.give: never
 //                           dropped, decision 14), only then the camera's film = null, the chat line, a sighting.
-//                           No frame data moves: the exposed film takes over the roll id (decision 21).
+//                           No frame data moves: the exposed film takes over the roll id (decision 21). A slot stays
+//                           free for an item on the inventory cursor (it comes back when the screen closes; with no
+//                           slot vanilla drops it): the pending retry, the 12th-frame commit and the eject run while
+//                           the inventory may be open.
 //  * eject(player)          the camera menu's [Eject film] (ENGINE.film.eject): the MessageForm confirmation
-//                           (eject.*), re-validated at the answer; an unshot roll gives the Film Roll back.
+//                           (eject.*), re-validated at the answer; an unshot roll gives the Film Roll back ('Film
+//                           ejected: the Film Roll is back …'), a shot one is rewound ('Film ejected: develop it …').
 //  * rewindRetry(player)    before every counted camera press and at every lower: cheap, never throws.
 //  * the pending set        players whose camera holds a full roll waiting for room: filled at spawn and when a rewind
 //                           finds no room, retried every 40 ticks (pendingTick).
 //  * sightings ('last seen', §7): one online player's 36 slots per 40 ticks (round-robin), full scans at spawn, at
 //                           beforeEvents.playerLeave (reads only, the writes deferred) and before a prune; item entities
-//                           near every online player per 200 ticks and around a dead player 1 tick after entityDie;
+//                           near every online player per 200 ticks (each entity read once per sweep, however many
+//                           players stand near it) and around a dead player 1 tick after entityDie;
 //                           the container a player opens. Beyond the 36 slots (F41): the cursor, the player's ender
 //                           chest, and bundles (ItemInventoryComponent) in any of them, on the ground or in an opened
 //                           container. core/film_store.js sightHolder / sightLoose / touchRoll write.
@@ -41,6 +46,8 @@ export const PENDING_TICKS = 40;
 export const DEATH_RADIUS = 16;
 /** The minecraft:inventory item component (bundles, F41; shulker box items only on 1.26.70+). */
 const ITEM_INVENTORY = "minecraft:inventory";
+/** The player's inventory cursor (F41): the item the open inventory screen holds there. */
+const CURSOR_INVENTORY = "minecraft:cursor_inventory";
 
 /**
  * A bundle: the vanilla one and the 16 dyed ones (minecraft:red_bundle …). Its contents are an ItemInventoryComponent
@@ -95,6 +102,7 @@ export const FILM_MSG = Object.freeze({
     ejectNo: "filmcam.msg.eject.no",
     ejectYes: "filmcam.msg.eject.yes",
     ejected: "filmcam.film.ejected",
+    ejectedShot: "filmcam.film.ejected_shot",
 });
 /** Sounds (spec §13). */
 export const FILM_SOUND = Object.freeze({
@@ -230,7 +238,7 @@ export function createFilmArea(ctx, env) {
         } catch { /* gone */ }
         const out = c ? scanContainer(c, size) : { rolls: [], full: false };
         try {
-            const cursor = player.getComponent("minecraft:cursor_inventory");
+            const cursor = player.getComponent(CURSOR_INVENTORY);
             const it = cursor ? cursor.item : undefined;
             stackRolls(it, out.rolls);
         } catch { /* no cursor component */ }
@@ -270,9 +278,11 @@ export function createFilmArea(ctx, env) {
     /**
      * Rolls on item entities near a location (a camera with frames or an exposed film lying on the ground).
      * @param {any} dim @param {any} location @param {number} radius
+     * @param {Set<string>} [seen] entity ids already read in this sweep: skipped, and the ones read here are added (two
+     *   players near each other see the same items: each is read once per sweep, not once per player)
      * @returns {string[]}
      */
-    function looseRollsNear(dim, location, radius) {
+    function looseRollsNear(dim, location, radius, seen) {
         /** @type {string[]} */
         const out = [];
         let ents = [];
@@ -283,6 +293,13 @@ export function createFilmArea(ctx, env) {
         }
         for (const e of ents) {
             try {
+                if (seen) {
+                    const id = e.id;
+                    if (typeof id === "string") {
+                        if (seen.has(id)) continue;
+                        seen.add(id);
+                    }
+                }
                 const item = e.getComponent("minecraft:item");
                 const st = item ? item.itemStack : undefined; // held while a bundle's contents are read
                 stackRolls(st, out);
@@ -336,6 +353,26 @@ export function createFilmArea(ctx, env) {
         return { slot, index, cam };
     }
 
+    /**
+     * Items on the player's inventory cursor (0 or 1). One carried there comes back into the inventory when the screen
+     * closes, and vanilla drops it when no slot is free (decision 14: photo items never drop), so a delivery leaves it a
+     * slot. An unreadable cursor counts 0 and is logged (like area C's darkroom_engine.carriedCount; a simulated player's
+     * cursor reads empty).
+     * @param {any} player
+     */
+    function carried(player) {
+        try {
+            const cursor = player.getComponent(CURSOR_INVENTORY);
+            return cursor && cursor.item ? 1 : 0;
+        } catch (e) {
+            ctx.dbg(`film: the cursor of ${player?.name ?? "?"} is unreadable (${e}): counted as empty`);
+            return 0;
+        }
+    }
+
+    /** Slots a delivery may fill: the free slots of the 36 minus one kept for an item on the cursor. @param {any} player */
+    const room = (player) => ctx.items.freeSlots(player) - carried(player);
+
     /** The shutter tick of the roll's first stored frame (the exposed film's t0), from its header only. @param {string} roll */
     function firstShotTick(roll) {
         try {
@@ -349,17 +386,20 @@ export function createFilmArea(ctx, env) {
     }
 
     /**
-     * The rewind (spec §7 steps 1–4). Nothing moves without a free slot; the exposed film exists before the camera
-     * forgets the roll (a crash in between leaves two items naming one roll, never a loss).
+     * The rewind (spec §7 steps 1–4). Nothing moves without a free slot (beyond the one an item on the inventory cursor
+     * needs); the exposed film exists before the camera forgets the roll (a crash in between leaves two items naming one
+     * roll, never a loss).
      * @param {any} player @param {CameraRef} o
+     * @param {string} [chatKey] the chat line: 'Film finished: develop it …' (a full roll), or the menu eject's 'Film
+     *   ejected: develop it …' (a partly shot roll the player took out)
      * @returns {RewindResult}
      */
-    function rewind(player, o) {
+    function rewind(player, o, chatKey = FILM_MSG.finished) {
         const at = locate(player, o);
         if (!at) return "gone";
         const f = /** @type {import("../core/item_data.js").CamFilm} */ (at.cam.film);
         if (f.n < 1) return "empty";
-        if (!ctx.items.hasFreeSlot(player)) return "noroom";
+        if (room(player) < 1) return "noroom"; // a free slot that an item on the cursor needs does not count
         const now = ctx.now();
         const fr = [];
         for (let i = 0; i < f.n; i++) fr.push(i);
@@ -368,7 +408,7 @@ export function createFilmArea(ctx, env) {
         const w = ctx.items.updateCam(at.slot, (/** @type {any} */ c) => (c.film && c.film.roll === f.roll ? { ...c, film: null } : null));
         if (!w) ctx.log(`rewind: roll ${f.roll} is on the new Exposed Film, but the camera could not be emptied (two items name it)`);
         if (fullCameraIndex(player) < 0) pending.delete(player.id);
-        ctx.chat(player, FILM_MSG.finished, [], { sound: FILM_SOUND.roll });
+        ctx.chat(player, chatKey, [], { sound: FILM_SOUND.roll });
         try {
             touchRoll(ctx.store, f.roll, player.id, now, player.name);
         } catch (e) {
@@ -439,7 +479,7 @@ export function createFilmArea(ctx, env) {
     function finishEject(player, o) {
         if (!ctx.valid(player)) return;
         if (ctx.queue.isBusy(player.id)) {
-            ctx.msg(player, FILM_MSG.busy, [], FILM_SOUND.busy);
+            ctx.msg(player, FILM_MSG.busy, [], { ...FILM_SOUND.busy, alert: true }); // an alert, like the shutter's
             return;
         }
         const at = locate(player, o);
@@ -456,7 +496,7 @@ export function createFilmArea(ctx, env) {
             refresh(player);
             return;
         }
-        const r = rewind(player, o);
+        const r = rewind(player, o, FILM_MSG.ejectedShot); // 'Film ejected: develop it at a Darkroom Table'
         if (r === "noroom") ctx.msg(player, FILM_MSG.invFull, [], FILM_SOUND.refuse);
     }
 
@@ -474,7 +514,7 @@ export function createFilmArea(ctx, env) {
             const cam = ctx.items.readCam(slot);
             if (!cam || !cam.film) return;
             if (ctx.queue.isBusy(player.id)) {
-                ctx.msg(player, FILM_MSG.busy, [], FILM_SOUND.busy);
+                ctx.msg(player, FILM_MSG.busy, [], { ...FILM_SOUND.busy, alert: true }); // an alert, like the shutter's
                 return;
             }
             const f = cam.film;
@@ -605,14 +645,16 @@ export function createFilmArea(ctx, env) {
             const p = ps[rr++];
             if (ctx.valid(p)) sightPlayer(p);
         },
-        /** Periodic (ITEM_SWEEP_TICKS): item entities near every online player. */
+        /** Periodic (ITEM_SWEEP_TICKS): item entities near every online player, each read once per sweep. */
         itemSweepTick() {
             /** @type {Set<string>} */
             const rolls = new Set();
+            /** @type {Set<string>} item entities already read in this sweep */
+            const seen = new Set();
             for (const p of ctx.players()) {
                 try {
                     if (!ctx.valid(p)) continue;
-                    for (const r of looseRollsNear(p.dimension, p.location, ITEM_SWEEP_RADIUS)) rolls.add(r);
+                    for (const r of looseRollsNear(p.dimension, p.location, ITEM_SWEEP_RADIUS, seen)) rolls.add(r);
                 } catch (e) {
                     ctx.error("B item sweep", e);
                 }

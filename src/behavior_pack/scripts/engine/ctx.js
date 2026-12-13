@@ -30,7 +30,7 @@ import { setStubLogger } from "./registry.js";
 import { loadStore } from "../core/film_store.js";
 import { loadFrames } from "../core/frames.js";
 import { FEATURES, SETTINGS_PROPERTY, defaults, parseStored, serializeSettings } from "../core/settings.js";
-import { createActionbar, postMessage, setProgress, setStatus, clearAll, render } from "../core/actionbar.js";
+import { createActionbar, postMessage, setProgress, setStatus, clearAll, endAlert, render } from "../core/actionbar.js";
 import { initialState } from "../core/viewfinder.js";
 import { debounceInit } from "../core/press.js";
 import { PROPERTY_MAX, utf8Bytes } from "../core/codec.js";
@@ -100,9 +100,11 @@ export const HEALTH_MAX = 50;
 /**
  * @typedef {{ index: number, typeId: string, amount: number, dp: Record<string, unknown> }} SlotScan
  *   one inventory slot: its index, item, and the requested dynamic properties (read through the ContainerSlot)
- * @typedef {{ sound?: string, pitch?: number, volume?: number, hold?: number, soft?: boolean }} MsgOptions
+ * @typedef {{ sound?: string, pitch?: number, volume?: number, hold?: number, soft?: boolean, alert?: boolean }} MsgOptions
  *   soft: a hint that gives way to the next status or progress line instead of holding them back for 60 ticks
  *   (the press engine's selection hints: a raise right after selecting the camera shows its status at once)
+ *   hold: ticks (at least 20, default 60); alert: a refusal the player must see ('Camera busy, try again') — no
+ *   ordinary message replaces it while it is held (core/actionbar.js)
  */
 
 // ── state ──────────────────────────────────────────────────────────────────────
@@ -877,13 +879,14 @@ export const ctx = {
     // actionbar, messages, sounds
     actionbar: {
         /**
-         * A short message (held ≥ 60 ticks). soft: a hint that the next status or progress line replaces at once (core
-         * actionbar.js). Normal mode only.
+         * A short message (held 60 ticks, or `hold` ≥ 20). soft: a hint that the next status or progress line replaces at
+         * once; alert: a refusal no ordinary message replaces while it is held (core actionbar.js). Normal mode only.
          * @param {Player} player @param {any} content RawMessage @param {number} [hold] @param {boolean} [soft]
+         * @param {boolean} [alert]
          */
-        message(player, content, hold, soft = false) {
+        message(player, content, hold, soft = false, alert = false) {
             const s = session(player);
-            postMessage(s.ab, content, now(), hold, soft);
+            postMessage(s.ab, content, now(), hold, soft, alert);
             flushActionbar(s, now());
         },
         /** The progress line ('Exposing… 40%'); null clears it. @param {Player} player @param {any} content @param {number} [ttl] */
@@ -902,13 +905,23 @@ export const ctx = {
         clear(player) {
             clearAll(session(player).ab);
         },
+        /**
+         * End a held alert now: its cause is gone (B's shutter, when the camera takes a press again — a stale 'Camera
+         * busy' must not cover that press's 'Click!'). A message that waited behind it shows its hold from now.
+         * @param {Player} player
+         */
+        endAlert(player) {
+            const s = session(player);
+            endAlert(s.ab);
+            flushActionbar(s, now());
+        },
     },
     /**
      * An actionbar message from a lang key (args: strings or RawMessages), with an optional sound (spec §13 table).
      * @param {Player} player @param {string} key @param {any[]} [args] @param {MsgOptions} [opts]
      */
     msg(player, key, args = [], opts = {}) {
-        ctx.actionbar.message(player, tr(key, ...args), opts.hold, opts.soft === true);
+        ctx.actionbar.message(player, tr(key, ...args), opts.hold, opts.soft === true, opts.alert === true);
         if (opts.sound) ctx.sound(player, opts.sound, opts);
     },
     /** A chat line from a lang key, with an optional sound. @param {Player} player @param {string} key @param {any[]} [args] @param {MsgOptions} [opts] */

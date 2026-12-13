@@ -142,9 +142,21 @@ export class FakeSlot {
     setItem(s) { this.c.items[this.i] = s; }
 }
 
-/** Item entities for a fake dimension's getEntities({type: "minecraft:item"}). @param {FakeStack} stack @param {{x: number, y: number, z: number}} location */
+let itemEntityIds = 0;
+/**
+ * Item entities for a fake dimension's getEntities({type: "minecraft:item"}). reads: how often its item was read.
+ * @param {FakeStack} stack @param {{x: number, y: number, z: number}} location
+ */
 export function itemEntity(stack, location) {
-    return { typeId: "minecraft:item", location, isValid: true, getComponent: (/** @type {string} */ id) => (id === "minecraft:item" ? { itemStack: stack.clone() } : undefined) };
+    const e = {
+        typeId: "minecraft:item", id: `-${9000 + ++itemEntityIds}`, location, isValid: true, reads: 0,
+        getComponent: (/** @type {string} */ id) => {
+            if (id !== "minecraft:item") return undefined;
+            e.reads++;
+            return { itemStack: stack.clone() };
+        },
+    };
+    return e;
 }
 
 /**
@@ -270,6 +282,7 @@ export function fakeCtx(o = {}) {
         tick: o.tick ?? 1000, ms: 0,
         /** @type {any[]} */ msgs: [], /** @type {any[]} */ chats: [], /** @type {any[]} */ sounds: [], /** @type {any[]} */ soundsAt: [],
         /** @type {any[]} */ errors: [], /** @type {string[]} */ logs: [], /** @type {any[]} */ progress: [],
+        /** @type {{ p: string, tick: number }[]} */ alertsEnded: [],
         /** @type {Map<number, () => void>} */ intervals: new Map(), nextId: 1,
         /** @type {(() => void)[]} */ deferred: [], /** @type {{ at: number, fn: () => void }[]} */ timers: [],
         /** @type {any[]} */ players: [], /** @type {Set<string>} */ creative: new Set(), /** @type {Set<string>} */ admins: new Set(),
@@ -365,7 +378,10 @@ export function fakeCtx(o = {}) {
         runInterval: (/** @type {() => void} */ fn) => { const id = c.nextId++; c.intervals.set(id, fn); return id; },
         clearRun: (/** @type {number} */ id) => { c.intervals.delete(id); },
         settings: { get: () => ({ captureLoad: "normal" }) },
-        actionbar: { progress: (/** @type {any} */ p, /** @type {any} */ content) => { checkRaw(content, "capture progress"); c.progress.push({ p: p.name, content }); } },
+        actionbar: {
+            progress: (/** @type {any} */ p, /** @type {any} */ content) => { checkRaw(content, "capture progress"); c.progress.push({ p: p.name, content }); },
+            endAlert: (/** @type {any} */ p) => c.alertsEnded.push({ p: p.name, tick: c.tick }),
+        },
         on: () => () => {},
         visibleEntities: (/** @type {any} */ _d, /** @type {any} */ _o, /** @type {number} */ _r, /** @type {number} */ n, /** @type {any} */ opt = {}) =>
             c.entities.filter((e) => e !== opt.self).slice(0, n),

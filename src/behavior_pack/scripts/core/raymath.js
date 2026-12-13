@@ -17,6 +17,7 @@
 /** @typedef {"Up" | "Down" | "North" | "South" | "East" | "West"} Face */
 /** @typedef {{t: number, face: Face}} BoxHit  t = distance along the (unit) ray to the entry point */
 /** @typedef {{t: number, face: Face, point: Vec3}} CellExit */
+/** @typedef {{t: number, face: Face | null, point: Vec3}} CellEntry  face null: the ray starts inside the cell */
 
 export const DEG = Math.PI / 180;
 /** Below this a direction component counts as parallel to an axis plane. */
@@ -206,4 +207,109 @@ export function rayExitCell(o, d, cell) {
     if (face === null) return null;
     t = Math.max(0, t);
     return { t, face, point: along(o, d, t) };
+}
+
+// ── Block hits (F49) ──────────────────────────────────────────────────────────
+// BlockRaycastHit.faceLocation is NOT the typings' offset from the block's corner (F49, BDS 1.26.70.3, the integration
+// walk 2026-12-13; tests/e2e "capture: F49 probe"): it is the FRACTIONAL part of the hit point, so along the normal of an
+// East, Up or South face of a full block it reads 0 instead of 1, and a liquid hit (water, lava) reads (0, 0, 0). Inside
+// the cell the fraction IS the offset from the corner. So a hit's distance comes from the ray and the hit cell
+// (hitDistance), never from block.location + faceLocation.
+
+/** Each face's plane in a unit cell: cell[axis] + side (side 0 = the cell's lower plane on that axis, 1 = the upper). */
+/** @type {Readonly<Record<Face, Readonly<{axis: "x" | "y" | "z", side: 0 | 1}>>>} */
+const FACE_PLANE = Object.freeze({
+    West: Object.freeze({ axis: "x", side: 0 }), East: Object.freeze({ axis: "x", side: 1 }),
+    Down: Object.freeze({ axis: "y", side: 0 }), Up: Object.freeze({ axis: "y", side: 1 }),
+    North: Object.freeze({ axis: "z", side: 0 }), South: Object.freeze({ axis: "z", side: 1 }),
+});
+/** A faceLocation component within this of 0 or 1 lies on the cell's boundary plane (the engine reports floats). */
+const FACE_TOL = 1e-4;
+/** A crossing of a face plane inside the cell may lie this far outside the ray's span in the cell (rounding). */
+const SPAN_TOL = 1e-6;
+
+/** @param {string} face @returns {Readonly<{axis: "x" | "y" | "z", side: 0 | 1}> | undefined} */
+const facePlane = (face) => (Object.prototype.hasOwnProperty.call(FACE_PLANE, face) ? FACE_PLANE[/** @type {Face} */ (face)] : undefined);
+
+/**
+ * The span of a ray inside a unit block cell: the entry tIn (the largest crossing of a near plane, through `face`) and the
+ * exit tOut (the smallest crossing of a far plane). Lenient — no miss test (axes the ray runs parallel to add no bound):
+ * it is meant for a cell the engine says the ray reached, so a ray that grazes an edge or misses it by a rounding error
+ * still gets the place where it comes closest. tIn may be negative (the origin inside the cell or past its near planes).
+ * null for a zero direction.
+ * @param {Vec3} o ray origin @param {Vec3} d unit direction @param {Vec3} cell the block location (integer corner)
+ * @returns {{tIn: number, tOut: number, face: Face} | null}
+ */
+export function cellSpan(o, d, cell) {
+    let tIn = -Infinity, tOut = Infinity;
+    /** @type {Face | null} */
+    let face = null;
+    for (const a of AXES) {
+        const da = d[a];
+        if (Math.abs(da) < EPS) continue;
+        const tn = ((da > 0 ? cell[a] : cell[a] + 1) - o[a]) / da;
+        const tf = ((da > 0 ? cell[a] + 1 : cell[a]) - o[a]) / da;
+        if (tn > tIn) { tIn = tn; face = FACES[a][da > 0 ? 0 : 1]; }
+        if (tf < tOut) tOut = tf;
+    }
+    return face === null ? null : { tIn, tOut, face };
+}
+
+/**
+ * Where a ray enters a unit block cell: the distance t ≥ 0, the point and the face it crosses (cellSpan's entry). A ray
+ * that starts inside the cell is in it at once: t 0, the origin, face null. null for a zero direction.
+ * @param {Vec3} o ray origin @param {Vec3} d unit direction @param {Vec3} cell the block location (integer corner)
+ * @returns {CellEntry | null}
+ */
+export function cellEntry(o, d, cell) {
+    const s = cellSpan(o, d, cell);
+    if (!s) return null;
+    if (s.tIn < 0) return { t: 0, face: null, point: { x: o.x, y: o.y, z: o.z } };
+    return { t: s.tIn, face: s.face, point: along(o, d, s.tIn) };
+}
+
+/**
+ * The distance along a ray to a getBlockFromRay hit in `cell`, from the ray itself (F49 — never block.location +
+ * faceLocation):
+ *  * the hit face lies strictly inside the cell — a partial shape (a plant, a torch, a pane's post, a slab's top …) whose
+ *    face plane faceLocation puts between 0 and 1 along the face's axis, where the fraction is the offset from the
+ *    corner — and the ray moves into that face and crosses its plane inside the cell → that crossing;
+ *  * anything else — a face on the cell's boundary (every full block: its normal component reads 0 or 1), a liquid
+ *    ((0, 0, 0)), a missing or unfitting value → the ray's entry into the cell.
+ * Never less than tMin (where the cast started: a cast from inside the hit cell cannot hit before its own start).
+ * @param {Vec3} o ray origin @param {Vec3} d unit direction @param {Vec3} cell the hit block's location
+ * @param {string} face the hit face (an engine Direction name)
+ * @param {Partial<Vec3> | undefined} faceLocation the hit's faceLocation
+ * @param {number} [tMin]
+ * @returns {number}
+ */
+export function hitDistance(o, d, cell, face, faceLocation, tMin = 0) {
+    const s = cellSpan(o, d, cell);
+    if (!s) return tMin;
+    let t = s.tIn;
+    const fp = facePlane(face);
+    const v = fp && faceLocation && typeof faceLocation === "object" ? faceLocation[fp.axis] : undefined;
+    if (fp && typeof v === "number" && v > FACE_TOL && v < 1 - FACE_TOL) {
+        const da = d[fp.axis];
+        if (fp.side === 1 ? da < -EPS : da > EPS) { // moving into the face: against its outward normal
+            const tp = (cell[fp.axis] + v - o[fp.axis]) / da;
+            if (tp >= s.tIn - SPAN_TOL && tp <= s.tOut + SPAN_TOL) t = tp;
+        }
+    }
+    return Math.max(tMin, t);
+}
+
+/**
+ * The distance at which a ray crosses the plane of a cell's `face` going OUT through it (moving along the face's outward
+ * normal), or null when it moves away from that face, runs parallel to it, or the face is no Direction name. For a ray
+ * that starts inside a block and gets that block back (F23: at its exit face) — compare with rayExitCell's t.
+ * @param {Vec3} o ray origin @param {Vec3} d unit direction @param {Vec3} cell the block location @param {string} face
+ * @returns {number | null}
+ */
+export function faceExitT(o, d, cell, face) {
+    const fp = facePlane(face);
+    if (!fp) return null;
+    const da = d[fp.axis];
+    if (fp.side === 1 ? !(da > EPS) : !(da < -EPS)) return null;
+    return (cell[fp.axis] + fp.side - o[fp.axis]) / da;
 }

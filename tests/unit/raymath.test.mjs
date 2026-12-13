@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
     DEG, vec, add, sub, scale, dot, cross, length, normalize, along,
     forwardFromRotation, basisFromRotation, basisFromView, rotationFromDir,
-    rayCamera, screenDir, rayDir, rayBox, rayExitCell,
+    rayCamera, screenDir, rayDir, rayBox, rayExitCell, cellSpan, cellEntry, hitDistance, faceExitT,
 } from "../../src/behavior_pack/scripts/core/raymath.js";
 
 const E = 1e-9;
@@ -251,4 +251,93 @@ test("rayExitCell: random rays exit on the cell boundary, and the re-cast origin
         const stillIn = q.x >= c.x && q.x < c.x + 1 && q.y >= c.y && q.y < c.y + 1 && q.z >= c.z && q.z < c.z + 1;
         assert.ok(!stillIn, "the re-cast origin left the cell");
     }
+});
+
+// ── F49: a hit's distance from the ray, never block.location + faceLocation ──────────────────────────────────────
+/** faceLocation as BDS 1.26.66.1 / 1.26.70.3 report it (F49): the fractional part of the hit point; liquids (0,0,0). */
+const frac = (v) => v - Math.floor(v);
+const engineFL = (p) => vec(frac(p.x), frac(p.y), frac(p.z));
+
+test("cellSpan / cellEntry: where a ray enters and leaves a unit cell (lenient: no miss test); inside → t 0, face null", () => {
+    // a floor block seen from above, a wall from the east and from the south, at negative coordinates too
+    const down = normalize(vec(0.1, -1, 0.2));
+    const e1 = cellEntry(vec(5.3, 70, 8.4), down, vec(5, 64, 8));
+    assert.equal(e1.face, "Up"); near(e1.t, 5 / -down.y, 1e-12); near(e1.point.y, 65, 1e-12);
+    const west = normalize(vec(-1, 0.05, 0.02));
+    const e2 = cellEntry(vec(-1.5, -59.5, -7.5), west, vec(-4, -60, -8));
+    assert.equal(e2.face, "East"); near(e2.point.x, -3, 1e-12);
+    const north = normalize(vec(0.02, -0.01, -1));
+    assert.equal(cellEntry(vec(3.5, 3.5, 9.5), north, vec(3, 3, 6)).face, "South");
+    // the span: entry and exit along a straight ray
+    const s = cellSpan(vec(0.5, 0.5, -2), vec(0, 0, 1), vec(0, 0, 0));
+    assert.deepEqual(s, { tIn: 2, tOut: 3, face: "North" });
+    // inside the cell: at once, the origin, face null
+    assert.deepEqual(cellEntry(vec(2.5, 2.5, 2.5), vec(1, 0, 0), vec(2, 2, 2)), { t: 0, face: null, point: vec(2.5, 2.5, 2.5) });
+    // a ray that grazes an edge (or misses by a rounding error) still gets the place where it comes closest to entering
+    const g = cellEntry(vec(0, 2, 0.5), normalize(vec(1, -1, 0)), vec(1, 0, 0));
+    assert.ok(g && Math.abs(g.t - Math.SQRT2) < 1e-9, "the edge at (1, 1)");
+    assert.equal(cellSpan(vec(1, 1, 1), vec(0, 0, 0), vec(0, 0, 0)), null);
+    assert.equal(cellEntry(vec(1, 1, 1), vec(0, 0, 0), vec(0, 0, 0)), null);
+});
+
+test("hitDistance (F49): full blocks on every face, liquids and the typings' value all give the ray's entry into the cell", () => {
+    const rnd = lcg(49);
+    let checked = 0;
+    for (let k = 0; k < 400; k++) {
+        const cell = vec(Math.floor(rnd() * 200 - 100), Math.floor(rnd() * 300 - 64), Math.floor(rnd() * 200 - 100));
+        const o = vec(cell.x + 0.5 + (rnd() - 0.5) * 12, cell.y + 0.5 + (rnd() - 0.5) * 12, cell.z + 0.5 + (rnd() - 0.5) * 12);
+        const aim = vec(cell.x + 0.1 + rnd() * 0.8, cell.y + 0.1 + rnd() * 0.8, cell.z + 0.1 + rnd() * 0.8);
+        const d = normalize(sub(aim, o));
+        const e = cellEntry(o, d, cell);
+        if (!e || e.face === null) continue; // the origin inside the cell
+        const p = e.point;
+        const typings = sub(p, cell); // the offset from the corner (what the typings promise)
+        for (const fl of [engineFL(p), vec(0, 0, 0), typings, undefined]) near(hitDistance(o, d, cell, e.face, fl), e.t, 1e-9, `${e.face} ${JSON.stringify(fl)}`);
+        // the old way (block.location + faceLocation) is a block off on East, Up and South faces
+        const old = Math.hypot(...["x", "y", "z"].map((a) => cell[a] + engineFL(p)[a] - o[a]));
+        if (e.face === "East" || e.face === "Up" || e.face === "South") assert.ok(Math.abs(old - e.t) > 0.05, `old ${old} vs ${e.t}`);
+        checked++;
+    }
+    assert.ok(checked > 300, `${checked} hits checked`);
+});
+
+test("hitDistance (F49): a face strictly inside the cell (a partial shape) is the crossing of its plane — checked against the ray", () => {
+    // an oak slab's top at y + 0.5 (BDS 1.26.66.1 probe: faceLocation y 0.5 at y −59.5), from above, at a negative y
+    const cell = vec(20, -60, 56), o = vec(20.3, -57, 56.6), d = normalize(vec(0.02, -1, 0.03));
+    const tTop = (-59.5 - o.y) / d.y;
+    near(hitDistance(o, d, cell, "Up", engineFL(along(o, d, tTop))), tTop, 1e-9);
+    // a torch's West face at x + 0.4 (probe), a ray along +x
+    const tc = vec(18, -60, 58), to = vec(16, -59.7, 58.5);
+    near(hitDistance(to, vec(1, 0, 0), tc, "West", vec(0.4, 0.3, 0.5)), 2.4, 1e-12);
+    // a vine on the far side of the eye's own cell (z + 15/16): from inside the cell, never before the cast's start
+    near(hitDistance(vec(8.5, 70.3, 8.05), vec(0, 0, 1), vec(8, 70, 8), "North", vec(0.5, 0.3, 15 / 16)), 15 / 16 - 0.05, 1e-12);
+    // a value that does not fit the ray falls back to the cell entry: the ray moves away from that face …
+    const e = cellEntry(o, d, cell);
+    near(hitDistance(o, d, cell, "Down", vec(0.3, 0.5, 0.6)), e.t, 1e-12);
+    // … or would cross that plane outside the cell (a face plane the ray meets beyond the cell's far side)
+    const flat = normalize(vec(1, -0.05, 0));
+    const ef = cellEntry(vec(18, -59.2, 56.5), flat, cell);
+    near(hitDistance(vec(18, -59.2, 56.5), flat, cell, "Up", vec(0.5, 0.25, 0.5)), ef.t, 1e-12);
+    // a face name that is no Direction, or a non-number component: the entry
+    near(hitDistance(o, d, cell, "Sideways", vec(0.5, 0.5, 0.5)), e.t, 1e-12);
+    near(hitDistance(o, d, cell, "Up", { x: 0.3, y: "0.5", z: 0.6 }), e.t, 1e-12);
+    // tMin: a cast that started inside the hit cell never hits before its start
+    near(hitDistance(vec(2.5, 2.5, 2.5), vec(1, 0, 0), vec(2, 2, 2), "East", vec(0, 0.5, 0.5), 0.7), 0.7, 1e-12);
+    near(hitDistance(vec(2.5, 2.5, 2.5), vec(0, 0, 0), vec(2, 2, 2), "East", vec(0, 0.5, 0.5), 0.3), 0.3, 1e-12, "a zero direction: tMin");
+});
+
+test("faceExitT: the exit through the hit face going out (the F23 'origin inside' re-cast); entry faces and parallel faces → null", () => {
+    const o = vec(8.37, 70.41, 8.43);
+    for (const [d, face] of [[vec(0, 0, 1), "South"], [vec(0, 0, -1), "North"], [vec(1, 0, 0), "East"], [vec(-1, 0, 0), "West"], [vec(0, 1, 0), "Up"], [vec(0, -1, 0), "Down"]]) {
+        const ex = rayExitCell(o, d);
+        assert.equal(ex.face, face);
+        near(faceExitT(o, d, vec(8, 70, 8), face), ex.t, 1e-12, face);
+    }
+    // a diagonal exit through an edge: both faces of the edge leave at the same t (the engine may name either)
+    const dd = normalize(vec(1, 0, 1)), oe = vec(8.5, 70.5, 8.5), ee = rayExitCell(oe, dd);
+    near(faceExitT(oe, dd, vec(8, 70, 8), "East"), ee.t, 1e-12);
+    near(faceExitT(oe, dd, vec(8, 70, 8), "South"), ee.t, 1e-12);
+    assert.equal(faceExitT(o, vec(0, 0, 1), vec(8, 70, 8), "North"), null, "the ray enters through North: no exit");
+    assert.equal(faceExitT(o, vec(0, 0, 1), vec(8, 70, 8), "Up"), null, "parallel to Up");
+    assert.equal(faceExitT(o, vec(0, 0, 1), vec(8, 70, 8), "Inward"), null);
 });

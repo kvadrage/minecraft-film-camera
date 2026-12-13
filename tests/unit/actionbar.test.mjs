@@ -2,8 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    MESSAGE_HOLD_TICKS, REFRESH_TICKS, PROGRESS_TTL_TICKS,
-    createActionbar, postMessage, setProgress, setStatus, clearAll, visible, render,
+    MESSAGE_HOLD_TICKS, BRIEF_HOLD_TICKS, REFRESH_TICKS, PROGRESS_TTL_TICKS,
+    createActionbar, postMessage, setProgress, setStatus, clearAll, endAlert, visible, render,
 } from "../../src/behavior_pack/scripts/core/actionbar.js";
 
 const status = (zoom) => ({ translate: "filmcam.msg.vf.status", with: { rawtext: [{ text: zoom }] } });
@@ -57,11 +57,22 @@ test("a message is held exactly MESSAGE_HOLD_TICKS, then the next line is sent o
     assert.equal(s.msg, null);
 });
 
-test("a shorter hold is raised to 60; a longer hold is kept and refreshed", () => {
+test("a hold is kept from BRIEF_HOLD_TICKS (20: 'Click!' before the exposure's progress) up; a shorter one is raised to it; a longer hold is kept and refreshed; no hold = 60", () => {
+    assert.equal(BRIEF_HOLD_TICKS, 20);
     const s = createActionbar();
     postMessage(s, "m", 0, 5);
-    assert.equal(visible(s, 59)?.kind, "msg");
-    assert.equal(visible(s, 60), null);
+    assert.equal(visible(s, 19)?.kind, "msg");
+    assert.equal(visible(s, 20), null, "5 is raised to 20");
+    const b = createActionbar();
+    setStatus(b, "status");
+    postMessage(b, "Click!", 0, 20);
+    assert.equal(render(b, 0), "Click!");
+    assert.equal(render(b, 19), undefined);
+    assert.equal(render(b, 20), "status", "a 20-tick message gives way after 20 ticks");
+    const d = createActionbar();
+    postMessage(d, "m", 0);
+    assert.equal(visible(d, 59)?.kind, "msg");
+    assert.equal(visible(d, 60), null, "the default hold is 60");
     const s2 = createActionbar();
     postMessage(s2, "long", 0, 100);
     assert.deepEqual(sends(s2, 0, 120), [[0, "long"], [40, "long"], [80, "long"]]);
@@ -208,4 +219,113 @@ test("a soft message (a selection hint) gives way to the next status or progress
     postMessage(s, "Click!", 111);
     setStatus(s, status("1.5×"));
     assert.equal(visible(s, 112)?.content, "Click!");
+});
+
+test("alerts: a refusal no ordinary message replaces while it is held; one posted meanwhile waits and then shows its whole hold; one already showing keeps its own window; a newer alert replaces the alert; clearAll forgets it", () => {
+    const s = createActionbar();
+    setStatus(s, "status");
+    postMessage(s, "info", 0);
+    assert.equal(render(s, 0), "info");
+    postMessage(s, "busy", 10, undefined, false, true);
+    assert.equal(render(s, 10), "busy", "an alert beats a held message at once");
+    postMessage(s, "done", 20);
+    assert.equal(render(s, 20), undefined, "an ordinary message does not replace a held alert");
+    assert.equal(visible(s, 20)?.content, "busy");
+    assert.equal(render(s, 50), "busy", "the alert's own refresh");
+    assert.equal(render(s, 70), "done", "the alert expired at 10 + 60: the message that waited behind it");
+    assert.equal(visible(s, 129)?.content, "done", "its whole 60-tick hold from 70");
+    assert.equal(render(s, 130), "status");
+    // a message already showing when the alert came keeps its own window (it does not come back after the alert)
+    const t = createActionbar();
+    setStatus(t, "status");
+    postMessage(t, "Click!", 0, 20);
+    postMessage(t, "busy", 5, undefined, false, true);
+    assert.equal(render(t, 65), "status", "'Click!' ended at 20, under the alert");
+    // a message posted under an alert, then replaced by a newer one there: only the newest waits
+    const w = createActionbar();
+    postMessage(w, "busy", 0, undefined, false, true);
+    postMessage(w, "a", 10, 20);
+    postMessage(w, "b", 20, 20);
+    assert.equal(render(w, 60), "b");
+    assert.equal(visible(w, 79)?.content, "b");
+    assert.equal(visible(w, 80), null);
+    // a newer alert keeps a waiting message waiting
+    const x = createActionbar();
+    postMessage(x, "busy", 0, undefined, false, true);
+    postMessage(x, "done", 30);
+    postMessage(x, "busy again", 50, undefined, false, true);
+    assert.equal(visible(x, 100)?.content, "busy again");
+    assert.equal(visible(x, 110)?.content, "done", "after the second alert (until 110)");
+    assert.equal(visible(x, 169)?.content, "done");
+    assert.equal(visible(x, 170), null);
+    // a newer alert replaces the alert and restarts the hold; soft is ignored for alerts; clearAll forgets the alert
+    const u = createActionbar();
+    postMessage(u, "busy", 0, undefined, false, true);
+    postMessage(u, "busy 2", 30, undefined, true, true);
+    assert.equal(render(u, 30), "busy 2");
+    setProgress(u, "Exposing… 50%", 31);
+    assert.equal(visible(u, 89)?.content, "busy 2", "not soft: progress does not replace it");
+    assert.equal(visible(u, 90)?.content, "Exposing… 50%");
+    postMessage(u, "busy 3", 91, undefined, false, true);
+    clearAll(u);
+    assert.equal(visible(u, 92), null);
+    // a state made before alerts existed (no alert member) works
+    const old = { msg: null, progress: null, status: null, shown: null, seq: 0 };
+    setStatus(old, "status");
+    assert.equal(render(old, 0), "status");
+    postMessage(old, "busy", 1, undefined, false, true);
+    assert.equal(render(old, 1), "busy");
+});
+
+test("endAlert: a held alert ends at once (its cause is gone: the camera takes presses again); the message that waited behind it shows its whole hold from then; a message posted after it shows at once; without an alert nothing changes", () => {
+    const s = createActionbar();
+    setStatus(s, "status");
+    postMessage(s, "busy", 0, undefined, false, true);
+    postMessage(s, "done", 10); // the commit's line, waiting behind the alert
+    assert.equal(render(s, 10), "busy");
+    endAlert(s);
+    assert.equal(render(s, 30), "done", "the alert ended at 30 (it was held until 60): the waiting message at once");
+    assert.equal(visible(s, 89)?.content, "done", "its whole 60-tick hold from 30");
+    assert.equal(render(s, 90), "status");
+    // the shutter's sequence: a stale 'Camera busy', the camera takes the press → its 'Click!' shows at once, 20 ticks
+    const t = createActionbar();
+    setStatus(t, "status");
+    postMessage(t, "busy", 0, undefined, false, true);
+    assert.equal(render(t, 0), "busy");
+    endAlert(t);
+    postMessage(t, "Click!", 5, BRIEF_HOLD_TICKS);
+    assert.equal(render(t, 5), "Click!");
+    assert.equal(render(t, 25), "status", "nothing of the alert comes back");
+    // without an alert: a held message keeps its hold
+    const u = createActionbar();
+    postMessage(u, "m", 0);
+    endAlert(u);
+    assert.equal(visible(u, 59)?.content, "m");
+    assert.equal(visible(u, 60), null);
+});
+
+test("the capture sequence (beta walk 2026-12-13): 'Click!' 20 ticks, then 'Exposing… N%' until the commit; a second tap's 'Camera busy' stays its full hold over the progress and the commit's 'Click! Frames left'; then that line for its whole hold; then the status", () => {
+    const s = createActionbar();
+    const out = [];
+    const at = (t) => { const c = render(s, t); if (c !== undefined) out.push([t, c]); };
+    setStatus(s, "status");
+    at(0);
+    postMessage(s, "Click!", 1, BRIEF_HOLD_TICKS); // the shutter (3.4 s of capture on the retail scene ≈ 68 ticks)
+    for (let t = 1; t <= 140; t++) {
+        if (t >= 2 && t < 69) setProgress(s, `Exposing… ${Math.floor(((t - 2) / 67) * 100)}%`, t); // the job, one update a tick
+        if (t === 40) postMessage(s, "Camera busy, try again", t, undefined, false, true); // a second tap: refused
+        if (t === 69) { postMessage(s, "Click! Frames left: 11", t); setProgress(s, null, t); } // the commit; the job's release
+        at(t);
+    }
+    assert.deepEqual(out.map(([t, c]) => [t, c.replace(/\d+%/, "N%")]), [
+        [0, "status"],
+        [1, "Click!"],
+        [21, "Exposing… N%"], // 'Click!' only 20 ticks: the progress shows, and every change of it is sent
+        ...Array.from({ length: 18 }, (_, k) => [22 + k, "Exposing… N%"]),
+        [40, "Camera busy, try again"],
+        [80, "Camera busy, try again"], // its refresh: neither the progress nor the commit's line replaced it
+        [100, "Click! Frames left: 11"], // the busy hold ended (40 + 60): the commit's line, which waited behind it
+        [140, "Click! Frames left: 11"], // its refresh: its whole 60-tick hold
+    ]);
+    assert.equal(render(s, 160), "status", "then the status");
 });

@@ -14,17 +14,19 @@ import { camera, loadedCamera, filmRolls, exposedFilm, fillInventory, give } fro
 import { __captureTest } from "./engine/capture_engine.js";
 import { __filmTest } from "./engine/film_engine.js";
 import { SHUTTER_SOUND } from "./engine/capture_area.js";
-import { WX_PROPERTY, headerOf } from "./engine/capture_world.js";
+import { WX_PROPERTY, headerOf, dimensionAdapter } from "./engine/capture_world.js";
+import { MC_ENV } from "./engine/capture_env.js";
 import { decodeStoreFrame, encodeStoreFrame, utf8Bytes } from "./core/codec.js";
-import { castSteps } from "./core/capture_plan.js";
+import { castSteps, runCapture } from "./core/capture_plan.js";
 import {
     rollInfo, frameKey, rollKey, storedFrames, readFrame, deleteRoll, commitStoreFrame, newRollId, FILM_STORE_MAX,
     FILM_SHARE_MAX, ORPHAN_AGE,
 } from "./core/film_store.js";
 import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, ITEM_FILM, parseCam, parseFilmData } from "./core/item_data.js";
-import { kindOf, albedoOf, heatOf, depthOf, hasFlag, depthCode, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, KIND_SKY, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, HEAT_HOT } from "./core/pixel.js";
+import { kindOf, albedoOf, heatOf, depthOf, faceOf, hasFlag, depthCode, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, KIND_SKY, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, HEAT_HOT, FACE_UP } from "./core/pixel.js";
 import { blockColor } from "./data/block_colors_v1.js";
 import { zoomFov } from "./core/zoom.js";
+import { basisFromRotation, rayCamera, rayDir, rayExitCell, faceExitT, hitDistance } from "./core/raymath.js";
 
 const Z = ZONES.capture;
 const FLOOR = Y - 1;
@@ -160,6 +162,307 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
         fill(4, Y, 36, 28, Y + 13, 48, "air");
         fill(10, FLOOR, 39, 21, FLOOR, 41, "grass_block");
         dropRolls(roll);
+    }
+}, { nocheats: true });
+
+// ── F49: BlockRaycastHit.faceLocation, and depths that never use it ────────────────
+// The retail walk (BDS 1.26.70.3, 2026-12-13) found faceLocation is NOT the typings' offset from the block's corner: for
+// solid blocks it is the fractional part of the hit point (0 instead of 1 along the normal of an East, Up or South face),
+// (0,0,0) for liquids — so block.location + faceLocation put Up/East/South hits a block too far and a water hit at the
+// cell's corner. The probe records what this build returns: every face of a floating stone block, a face inside a cell
+// (an oak slab's top, a torch's side) and the slab's side at a NEGATIVE y (the flat floor is at y −61: x − floor(x) and a
+// truncating fraction differ there), water and lava. The capture takes a hit's distance from the ray's entry into the
+// hit cell, or for a face strictly inside the cell from faceLocation's component along the face normal checked against
+// the ray (core/raymath.js hitDistance); the floor-and-pond test below checks the resulting depths.
+const F49 = Object.freeze({ x: 24, z: 56 });
+/** The fractional part toward −∞ (x − floor(x)). */
+const frac = (v) => v - Math.floor(v);
+/** Rounded to 1/1000 for the log. */
+const r3 = (v) => Math.round(v * 1000) / 1000;
+test("capture: F49 probe — what BlockRaycastHit.faceLocation holds on this build (every face of a solid block, faces inside a cell, a negative y, water, lava); every hit names the block and the face the ray entered", async () => {
+    const S = { x: F49.x, y: Y + 3, z: F49.z }; // a floating stone block
+    const SLAB = { x: F49.x - 4, y: Y, z: F49.z }; // a bottom oak slab on the floor: its top face at y + 0.5, inside the cell
+    const TORCH = { x: F49.x - 6, y: Y, z: F49.z + 2 }; // a standing torch: its side faces inside the cell
+    const WATER = { x: F49.x - 2, y: FLOOR, z: F49.z - 4 }; // a water source in the floor
+    const LAVA = { x: F49.x + 2, y: FLOOR, z: F49.z - 4 }; // a lava source in the floor
+    const rows = [];
+    try {
+        cmd(`setblock ${S.x} ${S.y} ${S.z} stone`);
+        cmd(`setblock ${SLAB.x} ${SLAB.y} ${SLAB.z} oak_slab`);
+        cmd(`setblock ${TORCH.x} ${TORCH.y} ${TORCH.z} torch`);
+        cmd(`setblock ${WATER.x} ${WATER.y} ${WATER.z} water`);
+        cmd(`setblock ${LAVA.x} ${LAVA.y} ${LAVA.z} lava`);
+        await sleep(5);
+        /**
+         * One cast at `cell`. want: the face the ray should strike and, where the face's plane is known, its axis and world
+         * coordinate (for the true hit point); without a plane (the torch) only "on the ray" is judged.
+         */
+        const probe = (label, cell, from, dir, want, liquids = false) => {
+            const len = Math.hypot(dir.x, dir.y, dir.z);
+            const d = { x: dir.x / len, y: dir.y / len, z: dir.z / len };
+            let h, err;
+            try { h = dim.getBlockFromRay(from, d, { maxDistance: 8, includeLiquidBlocks: liquids, includePassableBlocks: true }); } catch (e) { err = String(e).slice(0, 120); }
+            const loc = h?.block?.location;
+            const fl = h ? { x: h.faceLocation.x, y: h.faceLocation.y, z: h.faceLocation.z } : undefined;
+            const row = { label, type: h?.block?.typeId ?? err ?? "miss", at: loc, face: h?.face, wantFace: want.face, fl: fl && { x: r3(fl.x), y: r3(fl.y), z: r3(fl.z) } };
+            if (fl && loc) {
+                // is block.location + faceLocation on the ray? (true for the typings' value and, inside the cell, for the fraction)
+                const P = { x: loc.x + fl.x, y: loc.y + fl.y, z: loc.z + fl.z };
+                const tP = (P.x - from.x) * d.x + (P.y - from.y) * d.y + (P.z - from.z) * d.z;
+                row.onRay = Math.hypot(from.x + d.x * tP - P.x, from.y + d.y * tP - P.y, from.z + d.z * tP - P.z) < 2e-3;
+            }
+            if (want.axis && fl) {
+                const t = (want.at - from[want.axis]) / d[want.axis];
+                const p = { x: from.x + d.x * t, y: from.y + d.y * t, z: from.z + d.z * t };
+                const eq = (a, b) => Math.abs(a.x - b.x) < 2e-3 && Math.abs(a.y - b.y) < 2e-3 && Math.abs(a.z - b.z) < 2e-3;
+                const corner = { x: p.x - cell.x, y: p.y - cell.y, z: p.z - cell.z }; // the typings' value
+                const fraction = { x: frac(p.x), y: frac(p.y), z: frac(p.z) }; // F49's
+                row.corner = { x: r3(corner.x), y: r3(corner.y), z: r3(corner.z) };
+                row.reads = eq(fl, corner) && eq(fl, fraction) ? "both" : eq(fl, corner) ? "corner" : eq(fl, fraction) ? "fraction" : eq(fl, { x: 0, y: 0, z: 0 }) ? "zero" : "other";
+            }
+            rows.push(row);
+            return row;
+        };
+        const solid = [
+            probe("stone Up", S, { x: S.x + 0.3, y: S.y + 3, z: S.z + 0.7 }, { x: 0.02, y: -1, z: -0.03 }, { face: "Up", axis: "y", at: S.y + 1 }),
+            probe("stone Down", S, { x: S.x + 0.3, y: S.y - 2, z: S.z + 0.7 }, { x: 0.02, y: 1, z: -0.03 }, { face: "Down", axis: "y", at: S.y }),
+            probe("stone East", S, { x: S.x + 3, y: S.y + 0.4, z: S.z + 0.6 }, { x: -1, y: 0.03, z: -0.02 }, { face: "East", axis: "x", at: S.x + 1 }),
+            probe("stone West", S, { x: S.x - 2, y: S.y + 0.4, z: S.z + 0.6 }, { x: 1, y: 0.03, z: -0.02 }, { face: "West", axis: "x", at: S.x }),
+            probe("stone South", S, { x: S.x + 0.4, y: S.y + 0.6, z: S.z + 3 }, { x: 0.03, y: -0.02, z: -1 }, { face: "South", axis: "z", at: S.z + 1 }),
+            probe("stone North", S, { x: S.x + 0.4, y: S.y + 0.6, z: S.z - 2 }, { x: 0.03, y: -0.02, z: 1 }, { face: "North", axis: "z", at: S.z }),
+            probe("slab top (inside the cell, y −59.5)", SLAB, { x: SLAB.x + 0.3, y: SLAB.y + 3, z: SLAB.z + 0.6 }, { x: 0.02, y: -1, z: 0.03 }, { face: "Up", axis: "y", at: SLAB.y + 0.5 }),
+            probe("slab West (y −59.75)", SLAB, { x: SLAB.x - 2, y: SLAB.y + 0.25, z: SLAB.z + 0.6 }, { x: 1, y: 0, z: 0.02 }, { face: "West", axis: "x", at: SLAB.x }),
+            probe("torch West (inside the cell, y −59.7)", TORCH, { x: TORCH.x - 2, y: TORCH.y + 0.3, z: TORCH.z + 0.5 }, { x: 1, y: 0, z: 0 }, { face: "West" }),
+        ];
+        const liquid = [
+            probe("water Up (steep)", WATER, { x: WATER.x + 0.3, y: Y + 2, z: WATER.z + 0.6 }, { x: 0.01, y: -1, z: 0.02 }, { face: "Up", axis: "y", at: Y }, true),
+            probe("water Up (slanted)", WATER, { x: WATER.x - 0.5, y: Y + 1, z: WATER.z }, { x: 0.6, y: -1, z: 0.5 }, { face: "Up", axis: "y", at: Y }, true),
+            probe("lava Up", LAVA, { x: LAVA.x + 0.3, y: Y + 2, z: LAVA.z + 0.6 }, { x: 0.01, y: -1, z: 0.02 }, { face: "Up", axis: "y", at: Y }, true),
+        ];
+        for (const r of rows) info(`F49 ${r.label}`, r);
+        const types = { S: "minecraft:stone", SLAB: "minecraft:oak_slab", TORCH: "minecraft:torch", WATER: "minecraft:water", LAVA: "minecraft:lava" };
+        const sameCell = (a, b) => !!a && a.x === b.x && a.y === b.y && a.z === b.z;
+        const cellOf = [S, S, S, S, S, S, SLAB, SLAB, TORCH, WATER, WATER, LAVA];
+        const typeOf = [types.S, types.S, types.S, types.S, types.S, types.S, types.SLAB, types.SLAB, types.TORCH, types.WATER, types.WATER, types.LAVA];
+        const wrong = rows.filter((r, k) => r.type !== typeOf[k] || !sameCell(r.at, cellOf[k]) || r.face !== r.wantFace);
+        check("every cast hits the probed block, in its cell, on the face the ray entered (solid faces, a slab, a torch, water, lava)", wrong.length === 0, wrong);
+        const summary = Object.fromEntries(rows.map((r) => [r.label, `${r.reads ?? "-"}${r.onRay === undefined ? "" : r.onRay ? " (on the ray)" : " (off the ray)"}`]));
+        info("F49 summary: faceLocation reads 'corner' (the typings: hit point − block corner), 'fraction' (hit point − floor(hit point)), 'zero' or 'other'", summary);
+        const byLabel = (l) => rows.find((r) => r.label === l);
+        // F49 as found on 1.26.70.3: the fraction everywhere on solid faces (it equals the corner value on West/Down/North
+        // faces and inside the cell), 0 along the normal of Up/East/South faces; (0,0,0) for liquids
+        const upper = ["stone Up", "stone East", "stone South"].map(byLabel);
+        const lower = ["stone West", "stone Down", "stone North", "slab top (inside the cell, y −59.5)", "slab West (y −59.75)"].map(byLabel);
+        check("F49 on this build: Up/East/South faces read the fraction (0 along the normal), West/Down/North faces and the faces inside a cell read the hit point − floor(hit point) (= the corner offset there, also at a negative y), the torch's hit lies on the ray; liquids read (0,0,0)",
+            upper.every((r) => r?.reads === "fraction") && lower.every((r) => r?.reads === "both") && byLabel("torch West (inside the cell, y −59.7)")?.onRay === true &&
+            liquid.every((r) => r.reads === "zero"), summary);
+        info("solid and liquid rows (for the fact)", { solid: solid.map((r) => [r.label, r.fl, r.corner ?? null]), liquid: liquid.map((r) => [r.label, r.fl, r.corner]) });
+    } finally {
+        cmd(`setblock ${S.x} ${S.y} ${S.z} air`);
+        cmd(`setblock ${SLAB.x} ${SLAB.y} ${SLAB.z} air`);
+        cmd(`setblock ${TORCH.x} ${TORCH.y} ${TORCH.z} air`);
+        cmd(`setblock ${WATER.x} ${WATER.y} ${WATER.z} grass_block`);
+        cmd(`setblock ${LAVA.x} ${LAVA.y} ${LAVA.z} grass_block`);
+    }
+}, { nocheats: true });
+
+test("capture: depths from the ray, never block.location + faceLocation (F49) — every pixel of a flat floor has the depth of the floor plane along its ray (face Up), and a 1-deep pond shows its bottom (the water flag, the bottom's depth)", async () => {
+    // the photographer at (16, 38) looks south, pitch 45: at 1× every ray meets the floor within ~6 blocks (z ≤ 45); the
+    // pond (x 12..17, z 41..45) replaces the grass, its bottom is the dirt one block lower (the dirt block at y −62, its top face at y −61)
+    const POND = Object.freeze({ x0: 12, x1: 17, z0: 41, z1: 45 });
+    let roll;
+    try {
+        fill(POND.x0, FLOOR, POND.z0, POND.x1, FLOOR, POND.z1, "water");
+        const sim = await photographer("filmcam_floor", 16, 38, 0, GameMode.Survival, 45);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 1, 1);
+        // a simulated player's teleport pitch does not stick (it reads 0 a few ticks later, 1.26.66.1): make it look at a
+        // point 10 blocks ahead and 10 below its eye (pitch 45), and read back what the shutter will read
+        const eye0 = sim.getHeadLocation();
+        try { sim.lookAtLocation({ x: eye0.x, y: eye0.y - 10, z: eye0.z + 10 }); } catch (e) { info("lookAtLocation failed", String(e)); }
+        await sleep(5);
+        const o = sim.getHeadLocation(), rot = sim.getRotation(); // what the shutter reads in this tick
+        check("the photographer looks south and down at ~45° (every ray meets the floor inside the zone)", Math.abs(rot.x - 45) < 1.5 && Math.abs(rot.y) < 1.5, rot);
+        M.ENGINE.capture.shutter(sim, shot());
+        roll = M.ctx.queue.jobOf(sim.id)?.data?.roll;
+        await settled(sim);
+        const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, 0));
+        check("the frame was stored and decodes", dec.ok === true, dec.ok === true ? "ok" : dec);
+        if (dec.ok !== true) return;
+        const camR = rayCamera(basisFromRotation(rot.y, rot.x), 80, 60, zoomFov(1));
+        const inPond = (x, z) => x >= POND.x0 && x < POND.x1 + 1 && z >= POND.z0 && z < POND.z1 + 1;
+        let floor = 0, pond = 0, edge = 0, up = 0;
+        const floorBad = [], pondBad = [];
+        for (let j = 0; j < 60; j++) {
+            for (let i = 0; i < 80; i++) {
+                const d = rayDir(camR, i, j), w = dec.words[j * 80 + i];
+                const tTop = (Y - o.y) / d.y; // the floor plane: the grass tops and the pond's surface
+                if (!(tTop > 0) || tTop > 12) { up++; continue; } // a ray at or above the horizon (only if the pitch failed)
+                if (!inPond(o.x + d.x * tTop, o.z + d.z * tTop)) {
+                    floor++;
+                    const want = depthCode(tTop);
+                    if (kindOf(w) !== KIND_BLOCK || faceOf(w) !== FACE_UP || depthOf(w) !== want || hasFlag(w, FLAG_WATER)) {
+                        floorBad.push({ i, j, kind: kindOf(w), face: faceOf(w), depth: depthOf(w), want, water: hasFlag(w, FLAG_WATER) });
+                    }
+                    continue;
+                }
+                const tBot = (Y - 1 - o.y) / d.y; // the pond's bottom: the dirt's top face
+                if (!inPond(o.x + d.x * tBot, o.z + d.z * tBot)) { edge++; continue; } // leaves through a side: not judged
+                pond++;
+                const want = depthCode(tBot);
+                if (kindOf(w) !== KIND_BLOCK || !hasFlag(w, FLAG_WATER) || depthOf(w) !== want) {
+                    pondBad.push({ i, j, kind: kindOf(w), water: hasFlag(w, FLAG_WATER), depth: depthOf(w), want, surface: depthCode(tTop) });
+                }
+            }
+        }
+        info("floor and pond pixels", { floor, pond, edge, up, eye: { x: r3(o.x), y: r3(o.y), z: r3(o.z) }, rot, top: dec.header.top });
+        check("every floor pixel: a block word, face Up, at depthCode(the distance to the floor plane along its ray), no water flag", floor >= 3000 && up === 0 && floorBad.length === 0,
+            { floor, up, bad: floorBad.length, first: floorBad.slice(0, 6) });
+        check("every pond pixel whose ray reaches the bottom inside the pond: the water flag and the BOTTOM's depth (not the water itself)", pond >= 40 && pondBad.length === 0,
+            { pond, edge, bad: pondBad.length, first: pondBad.slice(0, 6) });
+    } finally {
+        fill(POND.x0, FLOOR, POND.z0, POND.x1, FLOOR, POND.z1, "grass_block");
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
+// ── F49: plants hit from outside, from every side ───────────────────────────────
+// A plant's hit lies inside its cell, where faceLocation (the fraction of the hit point, F49) IS the offset from the
+// corner: the hit point is block.location + faceLocation, and core hitDistance must give its distance along the ray. The
+// face the engine names is checked too (the F23 probe saw tall grass hits named "North" whatever the side).
+test("capture: F49 plants probe — plants (tall grass, flowers, a sapling, a fern, a sunflower, short grass) hit from eight sides: for every hit inside the plant's cell core hitDistance is the distance to the hit point (block.location + faceLocation), whatever face the engine names", async () => {
+    const BASE = { x: 2, z: 58 }; // a row along x at z 58, on the floor (x 2 … 20, every 3 blocks)
+    const kinds = [["tall_grass", true], ["poppy"], ["dandelion"], ["oak_sapling"], ["fern"], ["sunflower", true], ["short_grass"]];
+    const cells = kinds.map(([id, two], k) => ({ id, two: two === true, c: { x: BASE.x + 3 * k, y: Y, z: BASE.z } }));
+    const norm = (v) => { const l = Math.hypot(v.x, v.y, v.z); return { x: v.x / l, y: v.y / l, z: v.z / l }; };
+    const rows = [];
+    try {
+        for (const { id, two, c } of cells) {
+            cmd(`setblock ${c.x} ${c.y} ${c.z} ${id}${two ? ' ["upper_block_bit"=false]' : ""}`);
+            if (two) cmd(`setblock ${c.x} ${c.y + 1} ${c.z} ${id} ["upper_block_bit"=true]`);
+        }
+        await sleep(5);
+        const placed = Object.fromEntries(cells.map(({ id, c }) => { try { return [id, dim.getBlock(c)?.typeId ?? "none"]; } catch (e) { return [id, String(e).slice(0, 60)]; } }));
+        info("F49 plants placed", placed);
+        // eight horizontal directions (slightly down), aimed at a few points of the plant's cell from 2.5 blocks away
+        const dirs = [[0, 1], [1, 1], [1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0], [-1, 1]].map(([x, z]) => norm({ x, y: -0.15, z }));
+        const aims = [[0.5, 0.3, 0.5], [0.42, 0.45, 0.57], [0.6, 0.2, 0.38]];
+        for (const { id, c } of cells) {
+            for (const d of dirs) {
+                for (const a of aims) {
+                    const aim = { x: c.x + a[0], y: c.y + a[1], z: c.z + a[2] };
+                    const o = { x: aim.x - d.x * 2.5, y: aim.y - d.y * 2.5, z: aim.z - d.z * 2.5 };
+                    let h;
+                    try { h = dim.getBlockFromRay(o, d, { maxDistance: 6, includeLiquidBlocks: false, includePassableBlocks: true }); } catch { /* none */ }
+                    const loc = h?.block?.location;
+                    if (!h || !loc || loc.x !== c.x || loc.y !== c.y || loc.z !== c.z) { rows.push({ id, d, hit: h ? `${h.block.typeId}@${loc?.x},${loc?.y},${loc?.z}` : "miss" }); continue; }
+                    const fl = h.faceLocation;
+                    const P = { x: loc.x + fl.x, y: loc.y + fl.y, z: loc.z + fl.z }; // the hit point (inside the cell)
+                    const tP = (P.x - o.x) * d.x + (P.y - o.y) * d.y + (P.z - o.z) * d.z;
+                    const off = Math.hypot(o.x + d.x * tP - P.x, o.y + d.y * tP - P.y, o.z + d.z * tP - P.z);
+                    const t = hitDistance(o, d, loc, h.face, fl, 0);
+                    rows.push({ id, d: { x: r3(d.x), z: r3(d.z) }, face: h.face, fl: { x: r3(fl.x), y: r3(fl.y), z: r3(fl.z) }, onRay: off < 0.01, tHit: r3(tP), tCore: r3(t) });
+                }
+            }
+        }
+        const hits = rows.filter((r) => r.face !== undefined);
+        const faces = {};
+        for (const r of hits) (faces[r.id] ??= {})[r.face] = ((faces[r.id] ??= {})[r.face] ?? 0) + 1;
+        info("F49 plants: the faces the engine names per plant (counts)", faces);
+        info("F49 plants: misses or hits elsewhere", rows.filter((r) => r.face === undefined).length);
+        const offRay = hits.filter((r) => !r.onRay);
+        const wrong = hits.filter((r) => r.onRay && Math.abs(r.tCore - r.tHit) > 0.02);
+        info("F49 plants: rows where core hitDistance differs from the hit point's distance", wrong.slice(0, 24));
+        // a shape that reaches past its cell (short grass is offset per position) puts a hit outside it: not judged here
+        info("F49 plants: hits off the ray at block.location + faceLocation (outside the cell: not judged)", { n: offRay.length, first: offRay.slice(0, 6) });
+        check("core hitDistance is the distance to the hit point for every plant hit inside its cell, whatever face the engine names (a mob in front of the plant's shape must win over it)",
+            hits.length - offRay.length >= 60 && wrong.length === 0, { hits: hits.length, onRay: hits.length - offRay.length, wrong: wrong.length, first: wrong.slice(0, 6) });
+    } finally {
+        for (const { two, c } of cells) {
+            if (two) cmd(`setblock ${c.x} ${c.y + 1} ${c.z} air`);
+            cmd(`setblock ${c.x} ${c.y} ${c.z} air`);
+        }
+    }
+}, { nocheats: true });
+
+// ── F23: a ray that starts inside a block ───────────────────────────────────────
+// The capture re-casts from the exit point when the ray's own start cell comes back "at its exit face" (F23, stage 1:
+// oak leaves, +z only, face South). Since F49 the core tells that case by the hit FACE (core faceExitT ≈ rayExitCell's
+// t), never by faceLocation — so the face is checked here on every side and across edges. A photographer's eye can also
+// stand in a passable block (tall grass, a cobweb): what the engine returns for a ray starting inside one is logged
+// with the core's verdict, and how much of a picture taken from inside it shows that block.
+test("capture: F23 probe — a ray starting inside leaves gets them back at the face it leaves through, on every side and across edges (the core's exit rule holds), and a capture from inside them never shows them; plants and a cobweb the ray starts in (logged)", async () => {
+    const LEAF = { x: F49.x + 3, y: Y + 3, z: F49.z + 4 }; // floating persistent oak leaves
+    const WEB = { x: F49.x + 6, y: Y + 3, z: F49.z + 4 }; // a floating cobweb
+    const GRASS = { x: F49.x + 3, y: Y, z: F49.z + 6 }; // short grass on the floor
+    const TALL = { x: F49.x + 6, y: Y, z: F49.z + 6 }; // tall grass, two cells
+    const TALL_UP = { x: TALL.x, y: TALL.y + 1, z: TALL.z };
+    const norm = (v) => { const l = Math.hypot(v.x, v.y, v.z); return { x: v.x / l, y: v.y / l, z: v.z / l }; };
+    const v3 = (a) => ({ x: a[0], y: a[1], z: a[2] });
+    const r3v = (p) => ({ x: r3(p.x), y: r3(p.y), z: r3(p.z) });
+    try {
+        cmd(`setblock ${LEAF.x} ${LEAF.y} ${LEAF.z} oak_leaves ["persistent_bit"=true]`);
+        cmd(`setblock ${WEB.x} ${WEB.y} ${WEB.z} web`);
+        cmd(`setblock ${GRASS.x} ${GRASS.y} ${GRASS.z} short_grass`);
+        cmd(`setblock ${TALL.x} ${TALL.y} ${TALL.z} tall_grass ["upper_block_bit"=false]`);
+        cmd(`setblock ${TALL_UP.x} ${TALL_UP.y} ${TALL_UP.z} tall_grass ["upper_block_bit"=true]`);
+        await sleep(5);
+        const placed = Object.fromEntries([["leaves", LEAF], ["web", WEB], ["short grass", GRASS], ["tall grass", TALL], ["tall grass upper", TALL_UP]]
+            .map(([k, c]) => { try { return [k, dim.getBlock(c)?.typeId ?? "none"]; } catch (e) { return [k, String(e).slice(0, 80)]; } }));
+        info("F23 probe blocks", placed);
+        // the six sides (each slightly off the axis), two edges and a corner-ish diagonal
+        const dirs = [[0.03, 1, 0.02], [0.02, -1, 0.03], [1, 0.03, -0.02], [-1, 0.02, 0.03], [0.03, -0.02, 1], [-0.02, 0.03, -1], [1, 0, 1], [0, -1, -1], [0.7, -1, -0.5]].map((a) => norm(v3(a)));
+        /** One cast from inside `cell` (at offset `off`) and the core's verdict on it (core/capture_plan.js tracePixel). */
+        const cast = (label, cell, off, d) => {
+            const o = { x: cell.x + off[0], y: cell.y + off[1], z: cell.z + off[2] };
+            let h, err;
+            try { h = dim.getBlockFromRay(o, d, { maxDistance: 4, includeLiquidBlocks: true, includePassableBlocks: true }); } catch (e) { err = String(e).slice(0, 120); }
+            const loc = h?.block?.location;
+            const own = !!loc && loc.x === cell.x && loc.y === cell.y && loc.z === cell.z;
+            const ex = rayExitCell(o, d, cell);
+            const tf = own ? faceExitT(o, d, cell, h.face) : null;
+            const verdict = !h ? "miss" : !own ? "beyond" : ex && tf !== null && Math.abs(tf - ex.t) <= 1e-4 ? "exit re-cast"
+                : `a hit at ${r3(hitDistance(o, d, cell, h.face, h.faceLocation, 0))}`;
+            return { label, d: r3v(d), type: h?.block?.typeId ?? err ?? "miss", at: loc, face: h?.face, exitFace: ex?.face, fl: h ? r3v(h.faceLocation) : undefined, verdict };
+        };
+        const leaves = [];
+        for (const off of [[0.37, 0.41, 0.43], [0.62, 0.55, 0.29]]) for (const d of dirs) leaves.push(cast("leaves", LEAF, off, d));
+        const badLeaves = leaves.filter((r) => r.verdict !== "exit re-cast");
+        info("F23 leaves rows", leaves.map((r) => `${JSON.stringify(r.d)} → ${r.type} ${r.face} (exit ${r.exitFace}) fl ${JSON.stringify(r.fl)}: ${r.verdict}`));
+        check("from inside the leaves every ray gets them back at a face it leaves through (the face rayExitCell names, or across an edge one that leaves at the same t): the core's exit re-cast holds on every side", placed.leaves === "minecraft:oak_leaves" && badLeaves.length === 0, badLeaves);
+        const others = [];
+        for (const [label, cell, offs] of [["web", WEB, [[0.37, 0.41, 0.43]]], ["short grass", GRASS, [[0.5, 0.2, 0.5], [0.42, 0.08, 0.57]]], ["tall grass upper", TALL_UP, [[0.5, 0.3, 0.5]]], ["tall grass", TALL, [[0.5, 0.6, 0.5]]]]) {
+            for (const off of offs) for (const d of dirs) others.push(cast(label, cell, off, d));
+        }
+        info("F23 plants and the cobweb from inside (logged)", others.map((r) => `${r.label} ${JSON.stringify(r.d)} → ${r.type}${r.at ? ` @${r.at.x},${r.at.y},${r.at.z}` : ""} ${r.face ?? ""} (exit ${r.exitFace}) fl ${JSON.stringify(r.fl)}: ${r.verdict}`));
+        // pictures from inside: how much of each shows the block the eye is in (the core's real trace over this dimension)
+        const adapter = dimensionAdapter(dim, MC_ENV);
+        const keyOf = (c) => { try { return dim.getBlock(c)?.localizationKey; } catch { return undefined; } };
+        const shots = {};
+        for (const [label, cell, off] of [["leaves", LEAF, [0.37, 0.41, 0.43]], ["web", WEB, [0.37, 0.41, 0.43]], ["short grass", GRASS, [0.5, 0.2, 0.5]], ["tall grass upper", TALL_UP, [0.5, 0.3, 0.5]]]) {
+            const key = keyOf(cell);
+            const per = [];
+            for (const [yaw, pitch] of [[0, 0], [90, 45], [200, -40]]) {
+                const res = runCapture({ origin: { x: cell.x + off[0], y: cell.y + off[1], z: cell.z + off[2] }, yaw, pitch, w: 16, h: 12, vfov: 60, maxReach: 8 }, adapter);
+                per.push({ yaw, pitch, own: res.top.find(([k]) => k === key)?.[1] ?? 0, top: res.top, hops: res.stats.hops, throws: res.stats.throws });
+            }
+            shots[label] = { key, per };
+        }
+        info("F23 pictures from inside (own = pixels showing the block the eye is in, of 192)", shots);
+        // a photographer standing in the tall grass (eye 1.62 above the feet, off the centre) and sneaking (≈ 1.27): how
+        // much of a level picture each way the grass covers (logged: the core paints a passable shape the ray hits)
+        const tallKey = keyOf(TALL);
+        const stand = {};
+        for (const [label, h] of [["standing 1.62", 1.62], ["sneaking 1.27", 1.27]]) {
+            stand[label] = [0, 90, 180, 270].map((yaw) => {
+                const res = runCapture({ origin: { x: TALL.x + 0.31, y: TALL.y + h, z: TALL.z + 0.62 }, yaw, pitch: 0, w: 16, h: 12, vfov: 60, maxReach: 8 }, adapter);
+                return { yaw, grass: res.top.find(([k]) => k === tallKey)?.[1] ?? 0, hops: res.stats.hops };
+            });
+        }
+        info("F23 an eye in tall grass (grass = pixels of the tall grass, of 192)", stand);
+        check("a picture from inside the leaves (three directions) never shows them: every ray is re-cast from where it leaves them", shots.leaves.per.every((p) => p.own === 0), shots.leaves);
+    } finally {
+        for (const c of [LEAF, WEB, GRASS, TALL_UP, TALL]) cmd(`setblock ${c.x} ${c.y} ${c.z} air`);
     }
 }, { nocheats: true });
 
@@ -417,6 +720,7 @@ test("capture: eject — an unshot roll: Cancel keeps it, Eject gives the Film R
     try {
         const sim = await photographer("filmcam_eject", 10, 40, 0);
         proveCapture(sim);
+        proveChat(sim);
         const unshot = newRollId(M.ctx.store, Math.random);
         camera(sim, { slot: 0, film: { roll: unshot, n: 0, cap: 12, by: sim.name, byId: sim.id, m: "" } });
         let r = await drive(() => M.ENGINE.film.eject(sim), [confirmNo]);
@@ -431,10 +735,13 @@ test("capture: eject — an unshot roll: Cancel keeps it, Eject gives the Film R
         items().slot(sim, invFind(sim, ITEM_FILM))?.setItem(undefined);
         const { roll } = loadedCamera(sim, { shot: 3, slot: 0 });
         rolls.push(roll);
+        const chatEj = chats.length;
         r = await drive(() => M.ENGINE.film.eject(sim), [confirmYes]);
         const body = r.shown[0]?.body;
         check("a roll with 3 frames: 'Eject the film? Unshot frames are lost: 9'", hasKey(body, "filmcam.msg.eject.body") && JSON.stringify(body).includes('"9"'), body);
         check("Eject rewinds: an Exposed Film naming the roll (fr 0…2), the camera empty", filmOf(sim)?.film?.roll === roll && JSON.stringify(filmOf(sim)?.film?.fr) === "[0,1,2]" && camAt(sim)?.film === null, filmOf(sim)?.film);
+        check("…with 'Film ejected: develop it at a Darkroom Table' in the chat (not 'Film finished', which a full roll's rewind says)", !CHAT.ok ||
+            (chatWith(chatEj, sim.name, "filmcam.film.ejected_shot").length === 1 && chatWith(chatEj, sim.name, "filmcam.msg.film.finished").length === 0), { chatOk: CHAT.ok });
         // during a job
         filmRolls(sim, 1, 6);
         M.ENGINE.capture.shutter(sim, shot());
