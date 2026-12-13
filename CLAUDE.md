@@ -212,7 +212,14 @@ Stage 0, 2026-12-12 (`spikes/stage0/`, details and frames in `docs/DESIGN.md` F1
   retries — joins failed for ~1 h with "Multiplayer Connection Failed … NetherNet" / "Locating server" while another
   session's identical scene joined fine without restarting the game: don't restart the game between scenes, don't
   hammer PLAY (one try, wait ~40 s). Swipes over a list's end become taps on a card (opened a third-party server page,
-  nothing pressed): scroll the Servers tab by swiping in the left margin (x≈120 on 2400×1080).
+  nothing pressed). V-Cams' recipe (works): Play (1198,463) → Servers (1998,200) → 12–15 slow swipes (1200,980 →
+  1200,180, 350 ms) → verify on a screenshot → «My servers» (1936,974) → PLAY (2124,242) → «Trust and Join»
+  (1200,698) for every new scene. From ~17:00 on 2026-12-12 every Film Camera scene (spike packs, without
+  server_form.json, and plain src packs) failed with "Multiplayer Connection Failed", codeword "Door",
+  "InitialConnection-83", Transport NetherNet:2259, although the server logged "Signed in to signaling service
+  successfully" — while V-Cams' scenes joined from the same client at 18:22–19:37 (the client works). The BDS
+  binary, config/default, definitions and vanilla packs of both caches are byte-identical. Unresolved; the render probes
+  R1–R3/R6 (spikes/stage0/render, iteration 4) wait for it.
 Stage 1, 2026-12-12 (`spikes/stage1/FINDINGS.md`; BDS 1.26.30.5 / 1.26.66.1 / 1.26.70.3; bots on 1.26.66.1):
 - F15 Content formats load without content-log errors on all three builds, with and without experiments: items
   1.21.120 (`menu_category none` items still /give-able), blocks 1.21.100 (20 permutations, int state, block_face
