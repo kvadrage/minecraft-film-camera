@@ -887,7 +887,7 @@ test("frames: dup over loss — a snapshot that can't be dropped keeps its recor
         const snap = await hang(a, s, "bw");
         a.teleport({ x: s2.pos.x + 0.5, y: Y, z: s2.pos.z - 1.5 });
         await sleep(2);
-        await hang(a, s2, "night");
+        const snap2 = await hang(a, s2, "night");
         a.teleport({ x: Z.x0 + 30.5, y: Y, z: Z.z0 + 2.5 }); // far away: nobody picks a drop up
         await sleep(3);
         // 1. nothing can be spawned (as in a chunk that does not tick): the removal keeps the record
@@ -905,6 +905,7 @@ test("frames: dup over loss — a snapshot that can't be dropped keeps its recor
         await sleep(3);
         check("once a drop works again, the poll drops it at the frame and the record ends", M.ctx.kv.get(s.key) === undefined &&
             itemsNear(s.centre, 3).some((d) => d.snap === snap.snap), itemsNear(s.centre, 3).map((d) => d.typeId));
+        killItems(); // the first spot's drops lie 3 blocks from the second
         // 2. the poll's pop refused (setBlockType throws in a loaded chunk that is not ticking): unknown, no ctx.error
         const deferred0 = frameInternals.engine?.stats.deferred ?? 0;
         let refused = 0;
@@ -918,8 +919,9 @@ test("frames: dup over loss — a snapshot that can't be dropped keeps its recor
         (restores.pop())();
         await waitFor(() => typeAt(s2.pos) === AIR, POLL_WAIT, 2);
         await sleep(3);
+        const drops2 = itemsNear(s2.centre, 2.5);
         check("…and the next round pops it (frame item, snapshot, record deleted)", typeAt(s2.pos) === AIR && M.ctx.kv.get(s2.key) === undefined &&
-            itemsNear(s2.centre, 3).some((d) => d.typeId === FRAME_BLOCK), itemsNear(s2.centre, 3).map((d) => d.typeId));
+            drops2.some((d) => d.typeId === FRAME_BLOCK) && drops2.some((d) => d.snap === snap2.snap), drops2.map((d) => d.typeId));
     } finally {
         while (restores.length) (restores.pop())();
         await clear(s, s2);
