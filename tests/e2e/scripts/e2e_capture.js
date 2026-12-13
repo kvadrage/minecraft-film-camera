@@ -22,7 +22,7 @@ import {
     FILM_SHARE_MAX, ORPHAN_AGE,
 } from "./core/film_store.js";
 import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, ITEM_FILM, parseCam, parseFilmData } from "./core/item_data.js";
-import { kindOf, albedoOf, heatOf, depthOf, hasFlag, depthCode, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, HEAT_HOT } from "./core/pixel.js";
+import { kindOf, albedoOf, heatOf, depthOf, hasFlag, depthCode, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, KIND_SKY, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, HEAT_HOT } from "./core/pixel.js";
 import { blockColor } from "./data/block_colors_v1.js";
 import { zoomFov } from "./core/zoom.js";
 
@@ -230,8 +230,10 @@ test("capture: an unloaded edge — reach() keeps every ray out of the columns i
         const a = await take("real edge", false);
         check("the real shot: stored, no ray threw (reach() kept every ray out of the unloaded columns), the edge shortened the reach",
             a.outcome === "stored" && a.throws === 0 && a.reach < 96 && a.errors.length === 0, { outcome: a.outcome, throws: a.throws, reach: a.reach, errors: a.errors });
-        check("…beyond the edge the picture is haze (unknown country) at the depth of the edge, not sky",
-            kindOf(at(a, 40, 15)) === KIND_HAZE && depthOf(at(a, 40, 15)) < depthCode(96) && kindOf(at(a, 40, 29)) === KIND_HAZE, { p40_15: at(a, 40, 15), p40_29: at(a, 40, 29) });
+        // the sky rule (integration 2026-12-13): a clean miss above the horizon (dir.y > SKY_MIN_DY) is sky at any reach;
+        // at the horizon a clean miss stays haze (unknown country) at the depth of the edge
+        check("…beyond the edge: sky above the horizon (a clean miss at any reach), haze at the depth of the edge at the horizon",
+            kindOf(at(a, 40, 15)) === KIND_SKY && kindOf(at(a, 40, 29)) === KIND_HAZE && depthOf(at(a, 40, 29)) < depthCode(96), { p40_15: at(a, 40, 15), p40_29: at(a, 40, 29) });
         fill(EDGE.x0, Y, EDGE.z, EDGE.x1, EDGE.y1, EDGE.z, "stone");
         let wallHit = "";
         try { wallHit = dim.getBlockFromRay(sim.getHeadLocation(), { x: 0, y: 0.3, z: 1 }, { maxDistance: 96 })?.block?.typeId ?? "undefined"; } catch (e) { wallHit = String(e).slice(0, 100); }
@@ -251,8 +253,9 @@ test("capture: an unloaded edge — reach() keeps every ray out of the columns i
         let haze = 0;
         for (const w of b.words ?? []) if (kindOf(w) === KIND_HAZE) haze++;
         check("the shot at the unreadable wall: stored, each unreadable hit counted as a throw, no ctx.error", b.outcome === "stored" && b.throws > 300 && b.errors.length === 0, { throws: b.throws, errors: b.errors });
-        check("…every throw became a haze word (haze ≥ throws), the wall's pixels haze at the depth an unknown-country pixel has there", haze >= b.throws &&
-            kindOf(at(b, 40, 15)) === KIND_HAZE && depthOf(at(b, 40, 15)) === depthOf(at(a, 40, 15)) && kindOf(at(b, 40, 29)) === KIND_HAZE, { haze, throws: b.throws, p40_15: at(b, 40, 15), p40_29: at(b, 40, 29) });
+        check("…every throw became a haze word (haze ≥ throws), the wall's pixels haze (never sky) at the depth an unknown-country pixel has there", haze >= b.throws &&
+            kindOf(at(b, 40, 15)) === KIND_HAZE && depthOf(at(b, 40, 15)) < depthCode(96) && kindOf(at(b, 40, 29)) === KIND_HAZE && depthOf(at(b, 40, 29)) === depthOf(at(a, 40, 29)),
+            { haze, throws: b.throws, p40_15: at(b, 40, 15), p40_29: at(b, 40, 29), a40_29: at(a, 40, 29) });
         check("…TPS stayed ≥ 19 and the job ended well under the 400-tick watchdog (≤ 200 ticks)", b.ended && b.tps >= 19 && b.jobTicks <= 200, { tps: b.tps, jobTicks: b.jobTicks, cpuMs: b.cpuMs });
         // C: the same at captureLoad light (RAY_MS 2.5: the longest a capture can take)
         M.ctx.settings.save({ ...M.ctx.settings.get(), captureLoad: "light" });

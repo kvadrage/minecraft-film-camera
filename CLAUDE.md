@@ -89,7 +89,7 @@ the engine foundation (`docs/engine-plan.md`: ENGINE registry, ctx services, pre
 **P3–P5 done 2026-12-13** as five parallel areas in worktrees, each built, reviewed adversarially and fixed, then merged
 into `feat/v0.1` (A viewfinder, B capture + film, C viewers + darkroom, D Photo Frames, E handbook + settings +
 commands) with the integration fixes below; next the integration check (retail walk, review, E2E battery) and the
-beta for the owner's iPad (host) + PS5 (guest). Nothing released yet. The pack icon is a placeholder.
+beta for the owner's iPad (host) + PS5 (guest). Nothing released yet. The pack icon is drawn by tools/make-assets.py.
 Integration choices for the beta (2026-12-13, the lead's — reversible, listed for the owner in the morning summary):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
