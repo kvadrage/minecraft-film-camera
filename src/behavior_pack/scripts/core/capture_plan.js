@@ -28,8 +28,12 @@
 //    walks every cell up to its reach and none past it (spec §6's floor(rest) cut a frame's corner rays to ~58 % of
 //    their reach), never into the unloaded column reach() stopped 0.01 before. castSteps < 1 → unknown (haze).
 //    excludeTypes is passed only on a re-cast (it costs ×1.5–2). At most MAX_HOPS casts per pixel.
-//  * The hit distance is recomputed from the hit location (block.location + faceLocation) to the job origin.
-//  * The ray origin's own cell returned at its exit face (an eye inside leaves) → re-cast from the exit point + 0.01.
+//  * The hit distance comes from the ray and the hit cell (core/raymath.js hitDistance): the ray's entry into the cell,
+//    or for a face strictly inside the cell (a partial shape: plants, torches, panes, slabs …) the crossing of that face's
+//    plane — NEVER block.location + faceLocation (F49, BDS 1.26.66.1 and 1.26.70.3: faceLocation is the fractional part
+//    of the hit point, 0 instead of 1 along the normal of an East, Up or South face, and (0, 0, 0) for liquids).
+//  * The ray origin's own cell returned at its exit face (an eye inside leaves) → re-cast from the exit point + 0.01; the
+//    hit face tells it (faceExitT ≈ rayExitCell's t), a partial shape hit from inside is struck on a face the ray enters.
 //  * Glass family (glass-kind ids of block_colors_v1 except bars): remember the first glass (its tint), set the glass
 //    flag, re-cast from the SAME origin with excludeTypes += the whole family (excludeTags does nothing, F23).
 //    Bars (iron and copper) are a solid hit (§6); panes and bars are hit by their real shape anyway.
@@ -55,7 +59,7 @@
 //  * Counters for the header: top TOP_BLOCKS block localizationKeys [[key, px]], mobs [[key, individuals]] (living
 //    non-player entities with ≥ 1 px), who [[name, px]] (players with ≥ PLAYER_MIN_PX px).
 
-import { rayCamera, rayDir, rayBox, rayExitCell, along, basisFromRotation } from "./raymath.js";
+import { rayCamera, rayDir, rayBox, rayExitCell, along, basisFromRotation, hitDistance, faceExitT } from "./raymath.js";
 import { reach, chunkCache, chunkOf, CHUNK_SIZE, REACH_MAX } from "./reach.js";
 import {
     packPixel, hazeWord, depthCode, faceFromDirection, SKY_WORD, KIND_BLOCK, KIND_ENTITY,
@@ -174,7 +178,7 @@ export const GLASS_DARKEN = 0.4;
 export const SKY_MIN_DY = 0.05;
 /** Step past an exit face or into the water when re-casting (§6). */
 export const EXIT_STEP = 0.01;
-/** The origin's own cell counts as returned at its exit face when the hit point is this close to the exit point. */
+/** The origin's own cell counts as returned at its exit face when the ray leaves through the hit face this close to its exit. */
 const EXIT_TOL = 1e-4;
 /** Header counters (§6). */
 export const TOP_BLOCKS = 6;
@@ -600,8 +604,6 @@ export function runCapture(params, world) {
 
 // ── Per pixel ─────────────────────────────────────────────────────────────────
 
-/** @param {Vec3} a @param {Vec3} b */
-const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 /** @param {Vec3} v @returns {Vec3} */
 const cellOf = (v) => ({ x: Math.floor(v.x), y: Math.floor(v.y), z: Math.floor(v.z) });
 
@@ -750,18 +752,20 @@ function tracePixel(job, k) {
             break;
         }
         if (!hit) { missed = true; break; }
-        const P = { x: loc.x + hit.faceLocation.x, y: loc.y + hit.faceLocation.y, z: loc.z + hit.faceLocation.z };
-        // the ray origin's own cell returned at its exit face (an eye inside leaves, F23): go on from the exit point
+        // the ray origin's own cell returned at its exit face (an eye inside leaves, F23): go on from the exit point. The
+        // hit face tells it — faceLocation can't (F49) — and a partial shape hit from inside is struck on a face it enters
         if (loc.x === Math.floor(from.x) && loc.y === Math.floor(from.y) && loc.z === Math.floor(from.z)) {
             const ex = rayExitCell(from, d, loc);
-            if (ex && Math.abs(distance(from, P) - ex.t) <= EXIT_TOL) {
+            const tf = faceExitT(from, d, loc, hit.face);
+            if (ex && tf !== null && Math.abs(tf - ex.t) <= EXIT_TOL) {
                 const step = ex.t + EXIT_STEP;
                 from = along(from, d, step);
                 at += step;
                 continue;
             }
         }
-        const t = distance(o, P);
+        // the distance from the ray and the hit cell, never from the cast's own start backwards (F49)
+        const t = hitDistance(o, d, loc, hit.face, hit.faceLocation, at);
         const entry = blockColor(typeId);
         const kind = entry ? entry.kind : "solid";
         if (kind === "glass" && !isBars(typeId)) {

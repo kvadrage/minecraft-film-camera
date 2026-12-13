@@ -11,7 +11,7 @@ import {
 import { basisFromView, basisFromRotation, rayCamera, rayDir, normalize } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { reach, chunkCache } from "../../src/behavior_pack/scripts/core/reach.js";
 import {
-    unpackPixel, depthCode, hazeWord, SKY_WORD, KIND_SKY, KIND_HAZE, KIND_BLOCK, KIND_ENTITY, FACE_UP, FACE_NS,
+    unpackPixel, depthCode, hazeWord, SKY_WORD, KIND_SKY, KIND_HAZE, KIND_BLOCK, KIND_ENTITY, FACE_UP, FACE_NS, FACE_EW, FACE_DOWN,
     FLAG_WATER, FLAG_GLASS, FLAG_EMISSIVE, FLAG_FOLIAGE, HEAT_COLD, HEAT_AMBIENT, HEAT_ORGANIC, HEAT_BODY, HEAT_LIGHT,
     HEAT_HOT,
 } from "../../src/behavior_pack/scripts/core/pixel.js";
@@ -47,6 +47,9 @@ function rays(params) {
     for (let j = 0; j < params.h; j++) for (let i = 0; i < params.w; i++) out.push(rayDir(cam, i, j));
     return out;
 }
+
+const along3 = (o, d, t) => v(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t);
+const nearVec = (a, b, e = 1e-9) => { near(a.x, b.x, e, "x"); near(a.y, b.y, e, "y"); near(a.z, b.z, e, "z"); };
 
 /** Hit of a ray with the plane z = zp (the ray is assumed to point +z). */
 const onPlaneZ = (o, d, zp) => { const t = (zp - o.z) / d.z; return { t, p: v(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t) }; };
@@ -850,6 +853,80 @@ test("a light read that throws gives 0/0 and is counted, the capture goes on", (
 });
 
 // ── Depth ─────────────────────────────────────────────────────────────────────
+
+test("F49: depths from the ray, never block.location + faceLocation — a floor from above (Up faces), walls from the east and the south, every pixel at the distance to its face plane", () => {
+    // the fake world reports faceLocation as the engine does: the fraction of the hit point, 0 along the normal of an
+    // East, Up or South face (block.location + faceLocation put those hits a block too far: depths too large)
+    const scenes = [
+        { name: "floor from above", world: createFakeWorld().fill(-30, 63, -30, 40, 63, 50, "stone"), yaw: 0, pitch: 60, axis: "y", plane: 64, face: FACE_UP },
+        { name: "wall from the east", world: createFakeWorld().fill(2, 40, -60, 2, 100, 80, "stone"), yaw: 90, pitch: 10, axis: "x", plane: 3, face: FACE_EW },
+        { name: "wall from the south", world: createFakeWorld().fill(-60, 40, 2, 80, 100, 2, "stone"), yaw: 180, pitch: -10, axis: "z", plane: 3, face: FACE_NS },
+        { name: "ceiling from below", world: createFakeWorld().fill(-40, 75, -40, 50, 75, 50, "stone"), yaw: 30, pitch: -70, axis: "y", plane: 75, face: FACE_DOWN },
+    ];
+    for (const sc of scenes) {
+        const params = { origin: EYE, yaw: sc.yaw, pitch: sc.pitch, w: 16, h: 12, vfov: 60 };
+        const res = runCapture(params, sc.world);
+        rays(params).forEach((d, k) => {
+            const px = unpackPixel(res.words[k]);
+            const t = (sc.plane - EYE[sc.axis]) / d[sc.axis];
+            assert.equal(px.kind, KIND_BLOCK, `${sc.name} pixel ${k}`);
+            assert.equal(px.face, sc.face, `${sc.name} pixel ${k}`);
+            assert.equal(px.depth, depthCode(t), `${sc.name} pixel ${k}: t ${t}`);
+        });
+        assert.equal(res.stats.casts, 16 * 12, `${sc.name}: one cast per pixel`);
+    }
+});
+
+test("F49: a 1-deep pond shows its bottom (the water hit reads faceLocation (0,0,0)): the water flag and the bottom's depth, the re-cast from the surface + 0.01", () => {
+    const w = createFakeWorld({ tints: { "minecraft:water": WATER_TINT } });
+    w.fill(-20, 62, -20, 40, 62, 40, "sand").fill(-20, 63, -20, 40, 63, 40, "grass_block");
+    w.fill(4, 63, 6, 13, 63, 17, "water"); // the pond: 1 deep over the sand at y 62
+    const eye = v(8.37, 66.5, 8.43);
+    const params = { origin: eye, yaw: 0, pitch: 55, w: 16, h: 12, vfov: 60 };
+    const res = runCapture(params, w);
+    const inPond = (x, z) => x >= 4 && x < 14 && z >= 6 && z < 18;
+    const sand = ALBEDO_V1[blockColor("minecraft:sand").albedo];
+    let pond = 0;
+    rays(params).forEach((d, k) => {
+        const tTop = (64 - eye.y) / d.y, tBot = (63 - eye.y) / d.y;
+        const px = unpackPixel(res.words[k]);
+        if (!inPond(eye.x + d.x * tTop, eye.z + d.z * tTop)) {
+            assert.deepEqual([px.depth, px.flags], [depthCode(tTop), 0], `grass pixel ${k}`);
+            return;
+        }
+        if (!inPond(eye.x + d.x * tBot, eye.z + d.z * tBot)) return; // leaves the pond through a side
+        pond++;
+        assert.equal(px.depth, depthCode(tBot), `pond pixel ${k}: the bottom's depth`);
+        assert.equal(px.flags, FLAG_WATER, `pond pixel ${k}`);
+        assert.equal(px.albedo, nearestGeneral(mixRgb(sand, WATER_RGB, waterMix(tBot - tTop))), `pond pixel ${k}: the sand under ${tBot - tTop} of water`);
+    });
+    assert.ok(pond >= 40, `${pond} pond pixels`);
+    // the re-cast starts at the surface's own point + 0.01 (not at the cell's corner, which faceLocation (0,0,0) names)
+    const one = shoot(w, eye, normalize(v(0.1, -1, 0.2)));
+    assert.equal(one.casts.length, 2);
+    const t0 = (64 - eye.y) / normalize(v(0.1, -1, 0.2)).y;
+    nearVec(one.casts[1].origin, along3(eye, normalize(v(0.1, -1, 0.2)), t0 + EXIT_STEP), 1e-9);
+});
+
+test("F49: an eye inside leaves leaves through any face — up, east, south (0 along the normal) as well as west, down, north — and the re-cast reaches what lies beyond", () => {
+    const leaves = (w) => w.set(8, 70, 8, "oak_leaves");
+    const cases = [
+        { d: v(0, 1, 0), world: leaves(createFakeWorld().fill(-10, 74, -10, 30, 74, 30, "stone")), t: 74 - EYE.y },
+        { d: v(1, 0, 0), world: leaves(createFakeWorld().fill(13, 40, -40, 13, 100, 56, "stone")), t: 13 - EYE.x },
+        { d: v(0, 0, 1), world: leaves(createFakeWorld().fill(-40, 40, 12, 56, 100, 12, "stone")), t: 12 - EYE.z },
+        { d: v(-1, 0, 0), world: leaves(createFakeWorld().fill(3, 40, -40, 3, 100, 56, "stone")), t: EYE.x - 4 },
+        { d: v(0, -1, 0), world: leaves(createFakeWorld().fill(-10, 66, -10, 30, 66, 30, "stone")), t: EYE.y - 67 },
+        { d: v(0, 0, -1), world: leaves(createFakeWorld().fill(-40, 40, 3, 56, 100, 3, "stone")), t: EYE.z - 4 },
+    ];
+    for (const c of cases) {
+        const s = shoot(c.world, EYE, c.d);
+        assert.equal(s.casts.length, 2, JSON.stringify(c.d));
+        assert.equal(s.px.albedo, 11, `${JSON.stringify(c.d)}: the stone beyond, not the leaves`);
+        assert.equal(s.px.flags, 0, JSON.stringify(c.d));
+        assert.equal(s.px.depth, depthCode(c.t), JSON.stringify(c.d));
+    }
+});
+
 
 test("depth is monotonic: walls farther away give larger codes; on a floor nearer rows have smaller codes", () => {
     let prev = -1;

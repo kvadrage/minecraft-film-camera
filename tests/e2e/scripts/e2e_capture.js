@@ -22,9 +22,10 @@ import {
     FILM_SHARE_MAX, ORPHAN_AGE,
 } from "./core/film_store.js";
 import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, ITEM_FILM, parseCam, parseFilmData } from "./core/item_data.js";
-import { kindOf, albedoOf, heatOf, depthOf, hasFlag, depthCode, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, KIND_SKY, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, HEAT_HOT } from "./core/pixel.js";
+import { kindOf, albedoOf, heatOf, depthOf, faceOf, hasFlag, depthCode, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, KIND_SKY, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, HEAT_HOT, FACE_UP } from "./core/pixel.js";
 import { blockColor } from "./data/block_colors_v1.js";
 import { zoomFov } from "./core/zoom.js";
+import { basisFromRotation, rayCamera, rayDir } from "./core/raymath.js";
 
 const Z = ZONES.capture;
 const FLOOR = Y - 1;
@@ -159,6 +160,167 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
         try { sheep?.remove(); } catch { /* gone */ }
         fill(4, Y, 36, 28, Y + 13, 48, "air");
         fill(10, FLOOR, 39, 21, FLOOR, 41, "grass_block");
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
+// ── F49: BlockRaycastHit.faceLocation, and depths that never use it ────────────────
+// The retail walk (BDS 1.26.70.3, 2026-12-13) found faceLocation is NOT the typings' offset from the block's corner: for
+// solid blocks it is the fractional part of the hit point (0 instead of 1 along the normal of an East, Up or South face),
+// (0,0,0) for liquids — so block.location + faceLocation put Up/East/South hits a block too far and a water hit at the
+// cell's corner. The probe records what this build returns: every face of a floating stone block, a face inside a cell
+// (an oak slab's top, a torch's side) and the slab's side at a NEGATIVE y (the flat floor is at y −61: x − floor(x) and a
+// truncating fraction differ there), water and lava. The capture takes a hit's distance from the ray's entry into the
+// hit cell, or for a face strictly inside the cell from faceLocation's component along the face normal checked against
+// the ray (core/raymath.js hitDistance); the floor-and-pond test below checks the resulting depths.
+const F49 = Object.freeze({ x: 24, z: 56 });
+/** The fractional part toward −∞ (x − floor(x)). */
+const frac = (v) => v - Math.floor(v);
+/** Rounded to 1/1000 for the log. */
+const r3 = (v) => Math.round(v * 1000) / 1000;
+test("capture: F49 probe — what BlockRaycastHit.faceLocation holds on this build (every face of a solid block, faces inside a cell, a negative y, water, lava); every hit names the block and the face the ray entered", async () => {
+    const S = { x: F49.x, y: Y + 3, z: F49.z }; // a floating stone block
+    const SLAB = { x: F49.x - 4, y: Y, z: F49.z }; // a bottom oak slab on the floor: its top face at y + 0.5, inside the cell
+    const TORCH = { x: F49.x - 6, y: Y, z: F49.z + 2 }; // a standing torch: its side faces inside the cell
+    const WATER = { x: F49.x - 2, y: FLOOR, z: F49.z - 4 }; // a water source in the floor
+    const LAVA = { x: F49.x + 2, y: FLOOR, z: F49.z - 4 }; // a lava source in the floor
+    const rows = [];
+    try {
+        cmd(`setblock ${S.x} ${S.y} ${S.z} stone`);
+        cmd(`setblock ${SLAB.x} ${SLAB.y} ${SLAB.z} oak_slab`);
+        cmd(`setblock ${TORCH.x} ${TORCH.y} ${TORCH.z} torch`);
+        cmd(`setblock ${WATER.x} ${WATER.y} ${WATER.z} water`);
+        cmd(`setblock ${LAVA.x} ${LAVA.y} ${LAVA.z} lava`);
+        await sleep(5);
+        /**
+         * One cast at `cell`. want: the face the ray should strike and, where the face's plane is known, its axis and world
+         * coordinate (for the true hit point); without a plane (the torch) only "on the ray" is judged.
+         */
+        const probe = (label, cell, from, dir, want, liquids = false) => {
+            const len = Math.hypot(dir.x, dir.y, dir.z);
+            const d = { x: dir.x / len, y: dir.y / len, z: dir.z / len };
+            let h, err;
+            try { h = dim.getBlockFromRay(from, d, { maxDistance: 8, includeLiquidBlocks: liquids, includePassableBlocks: true }); } catch (e) { err = String(e).slice(0, 120); }
+            const loc = h?.block?.location;
+            const fl = h ? { x: h.faceLocation.x, y: h.faceLocation.y, z: h.faceLocation.z } : undefined;
+            const row = { label, type: h?.block?.typeId ?? err ?? "miss", at: loc, face: h?.face, wantFace: want.face, fl: fl && { x: r3(fl.x), y: r3(fl.y), z: r3(fl.z) } };
+            if (fl && loc) {
+                // is block.location + faceLocation on the ray? (true for the typings' value and, inside the cell, for the fraction)
+                const P = { x: loc.x + fl.x, y: loc.y + fl.y, z: loc.z + fl.z };
+                const tP = (P.x - from.x) * d.x + (P.y - from.y) * d.y + (P.z - from.z) * d.z;
+                row.onRay = Math.hypot(from.x + d.x * tP - P.x, from.y + d.y * tP - P.y, from.z + d.z * tP - P.z) < 2e-3;
+            }
+            if (want.axis && fl) {
+                const t = (want.at - from[want.axis]) / d[want.axis];
+                const p = { x: from.x + d.x * t, y: from.y + d.y * t, z: from.z + d.z * t };
+                const eq = (a, b) => Math.abs(a.x - b.x) < 2e-3 && Math.abs(a.y - b.y) < 2e-3 && Math.abs(a.z - b.z) < 2e-3;
+                const corner = { x: p.x - cell.x, y: p.y - cell.y, z: p.z - cell.z }; // the typings' value
+                const fraction = { x: frac(p.x), y: frac(p.y), z: frac(p.z) }; // F49's
+                row.corner = { x: r3(corner.x), y: r3(corner.y), z: r3(corner.z) };
+                row.reads = eq(fl, corner) && eq(fl, fraction) ? "both" : eq(fl, corner) ? "corner" : eq(fl, fraction) ? "fraction" : eq(fl, { x: 0, y: 0, z: 0 }) ? "zero" : "other";
+            }
+            rows.push(row);
+            return row;
+        };
+        const solid = [
+            probe("stone Up", S, { x: S.x + 0.3, y: S.y + 3, z: S.z + 0.7 }, { x: 0.02, y: -1, z: -0.03 }, { face: "Up", axis: "y", at: S.y + 1 }),
+            probe("stone Down", S, { x: S.x + 0.3, y: S.y - 2, z: S.z + 0.7 }, { x: 0.02, y: 1, z: -0.03 }, { face: "Down", axis: "y", at: S.y }),
+            probe("stone East", S, { x: S.x + 3, y: S.y + 0.4, z: S.z + 0.6 }, { x: -1, y: 0.03, z: -0.02 }, { face: "East", axis: "x", at: S.x + 1 }),
+            probe("stone West", S, { x: S.x - 2, y: S.y + 0.4, z: S.z + 0.6 }, { x: 1, y: 0.03, z: -0.02 }, { face: "West", axis: "x", at: S.x }),
+            probe("stone South", S, { x: S.x + 0.4, y: S.y + 0.6, z: S.z + 3 }, { x: 0.03, y: -0.02, z: -1 }, { face: "South", axis: "z", at: S.z + 1 }),
+            probe("stone North", S, { x: S.x + 0.4, y: S.y + 0.6, z: S.z - 2 }, { x: 0.03, y: -0.02, z: 1 }, { face: "North", axis: "z", at: S.z }),
+            probe("slab top (inside the cell, y −59.5)", SLAB, { x: SLAB.x + 0.3, y: SLAB.y + 3, z: SLAB.z + 0.6 }, { x: 0.02, y: -1, z: 0.03 }, { face: "Up", axis: "y", at: SLAB.y + 0.5 }),
+            probe("slab West (y −59.75)", SLAB, { x: SLAB.x - 2, y: SLAB.y + 0.25, z: SLAB.z + 0.6 }, { x: 1, y: 0, z: 0.02 }, { face: "West", axis: "x", at: SLAB.x }),
+            probe("torch West (inside the cell, y −59.7)", TORCH, { x: TORCH.x - 2, y: TORCH.y + 0.3, z: TORCH.z + 0.5 }, { x: 1, y: 0, z: 0 }, { face: "West" }),
+        ];
+        const liquid = [
+            probe("water Up (steep)", WATER, { x: WATER.x + 0.3, y: Y + 2, z: WATER.z + 0.6 }, { x: 0.01, y: -1, z: 0.02 }, { face: "Up", axis: "y", at: Y }, true),
+            probe("water Up (slanted)", WATER, { x: WATER.x - 0.5, y: Y + 1, z: WATER.z }, { x: 0.6, y: -1, z: 0.5 }, { face: "Up", axis: "y", at: Y }, true),
+            probe("lava Up", LAVA, { x: LAVA.x + 0.3, y: Y + 2, z: LAVA.z + 0.6 }, { x: 0.01, y: -1, z: 0.02 }, { face: "Up", axis: "y", at: Y }, true),
+        ];
+        for (const r of rows) info(`F49 ${r.label}`, r);
+        const types = { S: "minecraft:stone", SLAB: "minecraft:oak_slab", TORCH: "minecraft:torch", WATER: "minecraft:water", LAVA: "minecraft:lava" };
+        const sameCell = (a, b) => !!a && a.x === b.x && a.y === b.y && a.z === b.z;
+        const cellOf = [S, S, S, S, S, S, SLAB, SLAB, TORCH, WATER, WATER, LAVA];
+        const typeOf = [types.S, types.S, types.S, types.S, types.S, types.S, types.SLAB, types.SLAB, types.TORCH, types.WATER, types.WATER, types.LAVA];
+        const wrong = rows.filter((r, k) => r.type !== typeOf[k] || !sameCell(r.at, cellOf[k]) || r.face !== r.wantFace);
+        check("every cast hits the probed block, in its cell, on the face the ray entered (solid faces, a slab, a torch, water, lava)", wrong.length === 0, wrong);
+        const summary = Object.fromEntries(rows.map((r) => [r.label, `${r.reads ?? "-"}${r.onRay === undefined ? "" : r.onRay ? " (on the ray)" : " (off the ray)"}`]));
+        info("F49 summary: faceLocation reads 'corner' (the typings: hit point − block corner), 'fraction' (hit point − floor(hit point)), 'zero' or 'other'", summary);
+        const byLabel = (l) => rows.find((r) => r.label === l);
+        // F49 as found on 1.26.70.3: the fraction everywhere on solid faces (it equals the corner value on West/Down/North
+        // faces and inside the cell), 0 along the normal of Up/East/South faces; (0,0,0) for liquids
+        const upper = ["stone Up", "stone East", "stone South"].map(byLabel);
+        const lower = ["stone West", "stone Down", "stone North", "slab top (inside the cell, y −59.5)", "slab West (y −59.75)"].map(byLabel);
+        check("F49 on this build: Up/East/South faces read the fraction (0 along the normal), West/Down/North faces and the faces inside a cell read the hit point − floor(hit point) (= the corner offset there, also at a negative y), the torch's hit lies on the ray; liquids read (0,0,0)",
+            upper.every((r) => r?.reads === "fraction") && lower.every((r) => r?.reads === "both") && byLabel("torch West (inside the cell, y −59.7)")?.onRay === true &&
+            liquid.every((r) => r.reads === "zero"), summary);
+        info("solid and liquid rows (for the fact)", { solid: solid.map((r) => [r.label, r.fl, r.corner ?? null]), liquid: liquid.map((r) => [r.label, r.fl, r.corner]) });
+    } finally {
+        cmd(`setblock ${S.x} ${S.y} ${S.z} air`);
+        cmd(`setblock ${SLAB.x} ${SLAB.y} ${SLAB.z} air`);
+        cmd(`setblock ${TORCH.x} ${TORCH.y} ${TORCH.z} air`);
+        cmd(`setblock ${WATER.x} ${WATER.y} ${WATER.z} grass_block`);
+        cmd(`setblock ${LAVA.x} ${LAVA.y} ${LAVA.z} grass_block`);
+    }
+}, { nocheats: true });
+
+test("capture: depths from the ray, never block.location + faceLocation (F49) — every pixel of a flat floor has the depth of the floor plane along its ray (face Up), and a 1-deep pond shows its bottom (the water flag, the bottom's depth)", async () => {
+    // the photographer at (16, 38) looks south, pitch 45: at 1× every ray meets the floor within ~6 blocks (z ≤ 45); the
+    // pond (x 12..17, z 41..45) replaces the grass, its bottom is the dirt one block lower (the dirt block at y −62, its top face at y −61)
+    const POND = Object.freeze({ x0: 12, x1: 17, z0: 41, z1: 45 });
+    let roll;
+    try {
+        fill(POND.x0, FLOOR, POND.z0, POND.x1, FLOOR, POND.z1, "water");
+        const sim = await photographer("filmcam_floor", 16, 38, 0, GameMode.Survival, 45);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 1, 1);
+        // a simulated player's teleport pitch does not stick (it reads 0 a few ticks later, 1.26.66.1): make it look at a
+        // point 10 blocks ahead and 10 below its eye (pitch 45), and read back what the shutter will read
+        const eye0 = sim.getHeadLocation();
+        try { sim.lookAtLocation({ x: eye0.x, y: eye0.y - 10, z: eye0.z + 10 }); } catch (e) { info("lookAtLocation failed", String(e)); }
+        await sleep(5);
+        const o = sim.getHeadLocation(), rot = sim.getRotation(); // what the shutter reads in this tick
+        check("the photographer looks south and down at ~45° (every ray meets the floor inside the zone)", Math.abs(rot.x - 45) < 1.5 && Math.abs(rot.y) < 1.5, rot);
+        M.ENGINE.capture.shutter(sim, shot());
+        roll = M.ctx.queue.jobOf(sim.id)?.data?.roll;
+        await settled(sim);
+        const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, 0));
+        check("the frame was stored and decodes", dec.ok === true, dec.ok === true ? "ok" : dec);
+        if (dec.ok !== true) return;
+        const camR = rayCamera(basisFromRotation(rot.y, rot.x), 80, 60, zoomFov(1));
+        const inPond = (x, z) => x >= POND.x0 && x < POND.x1 + 1 && z >= POND.z0 && z < POND.z1 + 1;
+        let floor = 0, pond = 0, edge = 0, up = 0;
+        const floorBad = [], pondBad = [];
+        for (let j = 0; j < 60; j++) {
+            for (let i = 0; i < 80; i++) {
+                const d = rayDir(camR, i, j), w = dec.words[j * 80 + i];
+                const tTop = (Y - o.y) / d.y; // the floor plane: the grass tops and the pond's surface
+                if (!(tTop > 0) || tTop > 12) { up++; continue; } // a ray at or above the horizon (only if the pitch failed)
+                if (!inPond(o.x + d.x * tTop, o.z + d.z * tTop)) {
+                    floor++;
+                    const want = depthCode(tTop);
+                    if (kindOf(w) !== KIND_BLOCK || faceOf(w) !== FACE_UP || depthOf(w) !== want || hasFlag(w, FLAG_WATER)) {
+                        floorBad.push({ i, j, kind: kindOf(w), face: faceOf(w), depth: depthOf(w), want, water: hasFlag(w, FLAG_WATER) });
+                    }
+                    continue;
+                }
+                const tBot = (Y - 1 - o.y) / d.y; // the pond's bottom: the dirt's top face
+                if (!inPond(o.x + d.x * tBot, o.z + d.z * tBot)) { edge++; continue; } // leaves through a side: not judged
+                pond++;
+                const want = depthCode(tBot);
+                if (kindOf(w) !== KIND_BLOCK || !hasFlag(w, FLAG_WATER) || depthOf(w) !== want) {
+                    pondBad.push({ i, j, kind: kindOf(w), water: hasFlag(w, FLAG_WATER), depth: depthOf(w), want, surface: depthCode(tTop) });
+                }
+            }
+        }
+        info("floor and pond pixels", { floor, pond, edge, up, eye: { x: r3(o.x), y: r3(o.y), z: r3(o.z) }, rot, top: dec.header.top });
+        check("every floor pixel: a block word, face Up, at depthCode(the distance to the floor plane along its ray), no water flag", floor >= 3000 && up === 0 && floorBad.length === 0,
+            { floor, up, bad: floorBad.length, first: floorBad.slice(0, 6) });
+        check("every pond pixel whose ray reaches the bottom inside the pond: the water flag and the BOTTOM's depth (not the water itself)", pond >= 40 && pondBad.length === 0,
+            { pond, edge, bad: pondBad.length, first: pondBad.slice(0, 6) });
+    } finally {
+        fill(POND.x0, FLOOR, POND.z0, POND.x1, FLOOR, POND.z1, "grass_block");
         dropRolls(roll);
     }
 }, { nocheats: true });

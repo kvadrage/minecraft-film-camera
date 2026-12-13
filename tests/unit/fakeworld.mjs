@@ -10,6 +10,9 @@
 //  * includeLiquidBlocks: water is hit only where the ray goes from a non-water cell into water, and a ray that
 //    starts inside water passes through all water; lava is a full liquid cell;
 //  * a ray starting inside a full block (leaves) returns that block at its exit face;
+//  * faceLocation as the engine reports it (F49, BDS 1.26.66.1 / 1.26.70.3 — NOT the typings' offset from the corner):
+//    the fractional part of the hit point (x − floor(x)), so a face on a cell boundary reads 0 along its normal (East, Up
+//    and South faces too: 0, not 1) and a face inside the cell reads its offset; liquids (water, lava) read (0, 0, 0);
 //  * chunks: `unloaded` columns hold nothing the ray can see (a ray crossing only unloaded space returns undefined)
 //    and isChunkLoaded is false there; `notTicking` columns report loaded but a hit there THROWS;
 //  * light: lightFn(cell) → {L, S} (default 15/15), every read recorded; unloaded reads return 15/15 (F21).
@@ -20,6 +23,10 @@
 const FACE_ENTER = { x: ["West", "East"], y: ["Down", "Up"], z: ["North", "South"] }; // entering a cell moving + / −
 const FACE_EXIT = { x: ["East", "West"], y: ["Up", "Down"], z: ["South", "North"] }; // leaving a cell moving + / −
 const AXES = ["x", "y", "z"];
+/** A face's plane on its box: the axis and the box corner it lies on. */
+const FACE_PLANE = { West: ["x", "min"], East: ["x", "max"], Down: ["y", "min"], Up: ["y", "max"], North: ["z", "min"], South: ["z", "max"] };
+/** The fractional part toward −∞. @param {number} v */
+const frac = (v) => v - Math.floor(v);
 
 const POST = { min: { x: 7 / 16, y: 0, z: 7 / 16 }, max: { x: 9 / 16, y: 1, z: 9 / 16 } };
 const PLANT = { min: { x: 5 / 16, y: 0, z: 5 / 16 }, max: { x: 11 / 16, y: 10 / 16, z: 11 / 16 } };
@@ -119,11 +126,21 @@ export function createFakeWorld(opt = {}) {
             }
             let tEnter = 0, enterFace = null;
             let steps = 0; // cell boundaries crossed so far: the engine walks cells while steps ≤ maxDistance
-            const hitAt = (t, face, cell, id) => {
+            /** box: the struck box in world coordinates (the cell, or a partial shape's sub-box); liquid: water or lava. */
+            const hitAt = (t, face, cell, id, box, liquid = false) => {
                 if (notTicking.has(chunkKey(cell.x, cell.z))) throw new Error("Trying to access location (…) which is not in a chunk currently loaded and ticking");
                 const p = { x: origin.x + d.x * t, y: origin.y + d.y * t, z: origin.z + d.z * t };
-                return { hit: { block: { typeId: id, location: { ...cell } }, face, faceLocation: { x: p.x - cell.x, y: p.y - cell.y, z: p.z - cell.z } } };
+                // F49: the fractional part of the hit point, its normal component from the face's plane itself (no rounding
+                // noise: a boundary face reads exactly 0); liquids (0, 0, 0)
+                let faceLocation = { x: 0, y: 0, z: 0 };
+                if (!liquid) {
+                    faceLocation = { x: frac(p.x), y: frac(p.y), z: frac(p.z) };
+                    const [a, corner] = FACE_PLANE[face];
+                    faceLocation[a] = frac(box[corner][a]);
+                }
+                return { hit: { block: { typeId: id, location: { ...cell } }, face, faceLocation } };
             };
+            const cellBox = (cell) => ({ min: { ...cell }, max: { x: cell.x + 1, y: cell.y + 1, z: cell.z + 1 } });
             for (let guard = 0; guard < 4096; guard++) {
                 if (steps > maxD) return undefined;
                 const id = visible(c.x, c.y, c.z);
@@ -131,21 +148,21 @@ export function createFakeWorld(opt = {}) {
                 let r = null;
                 if (id !== undefined && !exclude.has(id)) {
                     if (shape === "water") {
-                        if (liquids && !fromWater && !prevWater && enterFace) r = hitAt(tEnter, enterFace, c, id);
+                        if (liquids && !fromWater && !prevWater && enterFace) r = hitAt(tEnter, enterFace, c, id, cellBox(c), true);
                     } else if (shape === "full" || shape === "lava" || (shape === "passableFull" && passable)) {
                         if (shape !== "lava" || liquids) {
                             if (enterFace === null) {
                                 // the ray starts inside: the origin block at its exit face (F23)
                                 let tx = Infinity, fx = null;
                                 for (const a of AXES) if (step[a] && tNext[a] < tx) { tx = tNext[a]; fx = FACE_EXIT[a][step[a] > 0 ? 0 : 1]; }
-                                r = hitAt(tx, fx, c, id);
-                            } else r = hitAt(tEnter, enterFace, c, id);
+                                r = hitAt(tx, fx, c, id, cellBox(c), shape === "lava");
+                            } else r = hitAt(tEnter, enterFace, c, id, cellBox(c), shape === "lava");
                         }
                     } else if (shape && typeof shape === "object" && (passable || !shape.passable)) {
                         const min = { x: c.x + shape.box.min.x, y: c.y + shape.box.min.y, z: c.z + shape.box.min.z };
                         const max = { x: c.x + shape.box.max.x, y: c.y + shape.box.max.y, z: c.z + shape.box.max.z };
                         const s = slab(origin, d, min, max);
-                        if (s) r = hitAt(s.t, s.face, c, id);
+                        if (s) r = hitAt(s.t, s.face, c, id, { min, max });
                     }
                 }
                 if (r && r.stop) return undefined;
