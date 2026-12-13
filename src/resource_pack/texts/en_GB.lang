@@ -398,3 +398,5 @@ filmcam.dark.bw_costs=In Black & White: %s
 filmcam.guide.snap.store_refused=Decorated pots, shelves, armour stands and allays don't take them either
 filmcam.cmd.inspect.offline=%s (offline)
 filmcam.settings.capture_load_hint=Light: photos take longer, the game stays smoother
+## C-viewer polish
+filmcam.dark.process_frames=%s — frames: %s
