@@ -1,0 +1,214 @@
+// Film Camera — engine/vf_thermal.js: area A, the thermal markers of the raised camera (spec §5 "Thermal markers",
+// §11 budgets; core/thermal.js decides, this module reads the world and spawns). No @minecraft/server import: the
+// MolangVariableMap comes in through platform.molang (engine/viewfinder_engine.js), so node:test drives it with fakes
+// (tests/unit/engine_viewfinder.test.mjs).
+//
+// One viewer per raised player in the thermal mode (started / stopped by the reducer's `thermal` effect):
+//  * candidates every CANDIDATE_REFRESH_TICKS from the shared ctx.visibleEntities(eye, 40, 16) with invisible entities
+//    included (core filterCandidates drops only invisible PLAYERS: an invisible mob still glows in the thermal view);
+//  * per emission (dueViewers: staggered, 3 → 6 → 9 ticks under load) a FRESH getAABB() per candidate → core
+//    viewerSpawns with the viewer's eye: the points sit on the side of each box facing the viewer (retail P2: points
+//    inside the box were hidden by the mob's own body) → player.spawnParticle (only that player sees it, F27);
+//  * hot blocks: the 16×12 grid of core hotGridRays over 4 ticks once per second, getBlockFromRay up to 40 blocks;
+//  * budgets: ≤ 48 spawns per viewer per emission, ≤ 160 per tick server-wide (core), the rest dropped that tick.
+// Unloaded-chunk throws (rays, particles) are swallowed and counted; nothing here may throw into the tick loop.
+
+import {
+    PARTICLE_ID, CANDIDATE_RADIUS, CANDIDATE_MAX, HOT_RAY_MAX, TICK_BUDGET, candidatesDue, filterCandidates, viewerSpawns,
+    viewerDemand, nextLevel, dueViewers, hotDue, hotGridRows, hotGridDone, hotGridRays, collectHot,
+} from "../core/thermal.js";
+
+/**
+ * @typedef {import("../core/thermal.js").Aabb} Aabb
+ * @typedef {import("../core/thermal.js").HotBlock} HotBlock
+ * @typedef {import("../core/thermal.js").RayHit} RayHit
+ * @typedef {import("../core/thermal.js").EntityInfo} EntityInfo
+ * @typedef {{ id: string, heat: import("../data/entity_colors_v1.js").HeatClass, dist: number, ref: any }} Cand
+ * @typedef {{ id: string, start: number, cands: Cand[] | null, hot: HotBlock[], hits: RayHit[], demand: number }} Viewer
+ *   cands null: not read yet (the first tick reads them at once, then every CANDIDATE_REFRESH_TICKS)
+ * @typedef {Object} ThermalPlatform
+ * @property {(rgb: readonly number[], size: number) => any} molang a MolangVariableMap with variable.color and variable.size
+ * @property {() => number} rng values in [0, 1) (the marker jitter)
+ * @typedef {Object} ThermalCtx  the slice of ctx this module uses
+ * @property {() => number} now
+ * @property {(id: string) => any} sessionOf
+ * @property {(player: any) => boolean} valid
+ * @property {(dimension: any, origin: any, radius: number, n: number, o?: { self?: any, includeInvisible?: boolean }) => any[]} visibleEntities
+ * @property {(where: string, err: unknown) => void} error
+ */
+
+/** Spawns per second are averaged over this many ticks (/filmcam:status). */
+export const RATE_WINDOW = 20;
+
+/** @param {any} e @returns {Aabb | null} a fresh box, or null for a gone entity */
+function aabbOf(e) {
+    try {
+        if (!e || !e.isValid) return null;
+        const b = e.getAABB();
+        return { center: { x: b.center.x, y: b.center.y, z: b.center.z }, extent: { x: b.extent.x, y: b.extent.y, z: b.extent.z } };
+    } catch {
+        return null;
+    }
+}
+
+/** @param {any} e @returns {EntityInfo | null} */
+function entityInfo(e) {
+    try {
+        const l = e.location;
+        /** @type {EntityInfo} */
+        const info = { id: e.id, typeId: e.typeId, location: { x: l.x, y: l.y, z: l.z }, isPlayer: e.typeId === "minecraft:player" };
+        try { info.invisible = e.getEffect("invisibility") !== undefined; } catch { /* unreadable: visible */ }
+        try { info.families = e.getComponent("minecraft:type_family")?.getTypeFamilies(); } catch { /* none */ }
+        try { info.onFire = e.getComponent("minecraft:onfire") !== undefined; } catch { /* not burning */ }
+        return info;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The thermal engine of area A.
+ * @param {ThermalCtx} ctx
+ * @param {ThermalPlatform} platform
+ * @param {(session: any) => { vfov: number } | null} viewOf the raised thermal view of a session (null: not thermal any more)
+ */
+export function createThermal(ctx, platform, viewOf) {
+    /** @type {Map<string, Viewer>} */
+    const viewers = new Map();
+    let level = 0;
+    /** spawns per tick in a RATE_WINDOW ring (index tick % RATE_WINDOW) */
+    const rate = new Array(RATE_WINDOW).fill(0);
+    const stats = { spawned: 0, dropped: 0, rayThrows: 0, particleThrows: 0, emissions: 0 };
+
+    /** @param {any} player */
+    function start(player) {
+        viewers.set(player.id, { id: player.id, start: ctx.now(), cands: null, hot: [], hits: [], demand: 0 });
+    }
+    /** @param {string} id */
+    function stop(id) {
+        viewers.delete(id);
+    }
+
+    /**
+     * Refresh one viewer's candidates (every CANDIDATE_REFRESH_TICKS since its start).
+     * @param {Viewer} v @param {any} p @param {any} eye @param {any} dir @param {number} vfov
+     */
+    function refresh(v, p, eye, dir, vfov) {
+        const ents = ctx.visibleEntities(p.dimension, eye, CANDIDATE_RADIUS, CANDIDATE_MAX, { self: p, includeInvisible: true });
+        /** @type {EntityInfo[]} */
+        const infos = [];
+        /** @type {Map<string, any>} */
+        const refs = new Map();
+        for (const e of ents) {
+            const info = entityInfo(e);
+            if (!info) continue;
+            infos.push(info);
+            refs.set(info.id, e);
+        }
+        v.cands = filterCandidates(infos, { id: p.id, eye, dir, vfov }).map((c) => ({ ...c, ref: refs.get(c.id) }));
+        /** @type {{ box: Aabb }[]} */
+        const boxes = [];
+        for (const c of v.cands) {
+            const box = aabbOf(c.ref);
+            if (box) boxes.push({ box });
+        }
+        v.demand = viewerDemand(boxes, v.hot.length);
+    }
+
+    /**
+     * Cast this tick's rows of the hot-block grid; collect the hot blocks on the cycle's last tick.
+     * @param {Viewer} v @param {any} p @param {any} eye @param {any} dir @param {number} yaw @param {number} vfov @param {number} now
+     */
+    function hotGrid(v, p, eye, dir, yaw, vfov, now) {
+        const rows = hotGridRows(now, v.start);
+        if (!rows.length) return;
+        for (const r of hotGridRays(dir, yaw, vfov, rows)) {
+            try {
+                const hit = p.dimension.getBlockFromRay(eye, r.dir, { maxDistance: HOT_RAY_MAX, includeLiquidBlocks: true, includePassableBlocks: true });
+                if (!hit) continue;
+                const b = hit.block.location, f = hit.faceLocation;
+                const point = { x: b.x + f.x, y: b.y + f.y, z: b.z + f.z };
+                v.hits.push({ block: { x: b.x, y: b.y, z: b.z }, typeId: hit.block.typeId, point, dir: r.dir, dist: Math.hypot(point.x - eye.x, point.y - eye.y, point.z - eye.z) });
+            } catch {
+                stats.rayThrows++; // a ray into a chunk that is not ticking (F23)
+            }
+        }
+        if (hotGridDone(now, v.start)) {
+            v.hot = collectHot(v.hits);
+            v.hits = [];
+        }
+    }
+
+    /**
+     * One tick: refresh, grids, then the emissions of the viewers due this tick within the tick budget.
+     * @param {number} now
+     */
+    function tick(now) {
+        rate[now % RATE_WINDOW] = 0;
+        if (!viewers.size) return;
+        /** @type {{ v: Viewer, p: any, eye: any }[]} */
+        const live = [];
+        for (const v of [...viewers.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+            const s = ctx.sessionOf(v.id);
+            const view = s ? viewOf(s) : null;
+            if (!s || !view || !ctx.valid(s.player)) {
+                viewers.delete(v.id);
+                continue;
+            }
+            const p = s.player;
+            try {
+                const eye = p.getHeadLocation();
+                const dir = p.getViewDirection();
+                if (v.cands === null || candidatesDue(now, v.start)) refresh(v, p, eye, dir, view.vfov);
+                hotGrid(v, p, eye, dir, p.getRotation().y, view.vfov, now);
+                live.push({ v, p, eye });
+            } catch (e) {
+                ctx.error("thermal viewer", e);
+            }
+        }
+        if (!live.length) return;
+        level = nextLevel(level, live.reduce((n, x) => n + x.v.demand, 0));
+        const includeHot = hotDue(now, level);
+        let left = TICK_BUDGET;
+        for (const k of dueViewers(live.length, now, level)) {
+            const { v, p, eye } = live[k];
+            /** @type {{ heat: any, box: Aabb }[]} */
+            const ents = [];
+            for (const c of v.cands ?? []) {
+                const box = aabbOf(c.ref);
+                if (box) ents.push({ heat: c.heat, box });
+            }
+            const spawns = viewerSpawns(ents, v.hot, includeHot, platform.rng, left, eye);
+            left -= spawns.length;
+            stats.emissions++;
+            for (const sp of spawns) {
+                try {
+                    p.spawnParticle(PARTICLE_ID, { x: sp.x, y: sp.y, z: sp.z }, platform.molang(sp.rgb, sp.size));
+                    stats.spawned++;
+                    rate[now % RATE_WINDOW]++;
+                } catch {
+                    stats.particleThrows++; // an unloaded chunk, or the player just left
+                }
+            }
+        }
+        if (left <= 0) stats.dropped++;
+    }
+
+    return {
+        start,
+        stop,
+        tick,
+        /** Is the player a thermal viewer now? @param {string} id */
+        has: (id) => viewers.has(id),
+        /** The number of thermal viewers. */
+        count: () => viewers.size,
+        /** Spawns per second over the last RATE_WINDOW ticks (/filmcam:status). */
+        particlesPerSecond: () => Math.round((rate.reduce((a, b) => a + b, 0) * 20) / RATE_WINDOW),
+        /** Diagnostics (E2E, /filmcam:status). */
+        stats,
+        /** The backoff level (0 → 3 ticks, 1 → 6, 2 → 9). */
+        level: () => level,
+        /** A viewer's state (E2E). @param {string} id */
+        viewer: (id) => viewers.get(id),
+    };
+}

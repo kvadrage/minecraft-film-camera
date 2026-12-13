@@ -296,3 +296,5 @@ filmcam.biome.basalt_deltas=Базальтовые дельты
 filmcam.biome.end_islands=Острова Края
 ## foundation (engine glue shared services): item lore
 filmcam.lore.film=Кадров: %s ∙ %s
+## A-viewfinder
+filmcam.vf.hint.sneak_shoots=%s: снимок и опустить ∙ %s: опустить

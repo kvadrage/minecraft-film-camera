@@ -1,21 +1,31 @@
 // Film Camera — engine/viewfinder_engine.js: area A, the viewfinder (spec §2, §3, §4 without telephoto, §5; phase P3).
-// Owner: the viewfinder agent (docs/engine-plan.md). A stub until then: install() registers nothing.
+// Owner: the viewfinder agent (docs/engine-plan.md). This file only wires the real platform — the server-ui forms
+// (forms.js) and the MolangVariableMap of the heat particle — into engine/vf_engine.js, which holds the whole engine
+// without a @minecraft/server import (node:test drives it: tests/unit/engine_viewfinder.test.mjs).
 //
-// A implements, with implement("viewfinder", {...}) inside install():
-//   raise(player, press)  shutter(player, press)  menu(player, press)  refreshStatus(player)  isRaised(player)
-//   release(player)  fix(player)  status()
-// A keeps ctx.session(player).vf = the core/viewfinder.js reducer state, replaced after EVERY step(): the press engine
-// reads isRaised / sneakLowerTick from it inside before-events (that is the press ↔ viewfinder interface).
-// A calls: ENGINE.capture.shutter (the reducer's shutter effect), ENGINE.film.rewindRetry (every lower), ENGINE.film.eject
-// (menu), ENGINE.viewer.tierOf / cycleTier (menu [Picture: …]), ENGINE.book.openChapter(player, "camera") (menu [Help]).
-// Events (ctx.on): input.button, after.playerSpawn, before.playerLeave, after.entityDie, after.entityHurt,
-// before.entityHurt, before.playerBreakBlock (the raised guard; D shares it), after.playerHotbarSelectedSlotChange,
-// after.entityItemDrop, after.playerDimensionChange, after.playerGameModeChange, after.playerInputModeChange,
-// after.playerInputPermissionCategoryChange, settings.changed. Periodic: ctx.every (rings every 2 ticks, the raised loop
-// every tick, the restoreIfStale watchdog every 20). Joystick / input mode / sneaking ONLY through ctx.input (E2E seams).
-// More files of A: engine/viewfinder_*.js, engine/vf_*.js.
+// Implements (implement("viewfinder", …) inside install): raise, shutter, menu, refreshStatus, isRaised, release, fix,
+// status. Keeps ctx.session(player).vf = the core/viewfinder.js reducer state, replaced after every step (the press
+// engine reads it inside before-events). Calls ENGINE.capture.shutter (the shutter effect), ENGINE.film.rewindRetry
+// (every lower), ENGINE.film.eject, ENGINE.viewer.tierOf / cycleTier, ENGINE.book.openChapter(player, "camera") (menu).
+// Reads input only through ctx.input (the E2E seams). install() reads nothing of the world (early execution).
+
+import { MolangVariableMap } from "@minecraft/server";
+import { show, actionForm } from "../forms.js";
+import { createViewfinder } from "./vf_engine.js";
+
+/**
+ * The heat particle's variables: variable.color (r, g, b in 0…1) and variable.size (spec §5, F6).
+ * @param {readonly number[]} rgb
+ * @param {number} size
+ */
+function heatVariables(rgb, size) {
+    const m = new MolangVariableMap();
+    m.setColorRGB("variable.color", { red: rgb[0], green: rgb[1], blue: rgb[2] });
+    m.setFloat("variable.size", size);
+    return m;
+}
 
 /** @param {import("./ctx.js").Ctx} ctx */
 export function install(ctx) {
-    void ctx;
+    createViewfinder(ctx, { show, actionForm, molang: heatVariables }).install();
 }
