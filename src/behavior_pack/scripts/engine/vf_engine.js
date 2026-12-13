@@ -5,7 +5,8 @@
 // passes fakes), every other call goes through ctx or the Player object itself.
 //
 //  * raise(player, press) — the deferred press handler: the held item is still a camera, canRaise (core/standing.js
-//    over the location ring every online player gets every 2 ticks, the flags and the three locks read now), then the
+//    over the location ring every online player gets every 2 ticks, the flags — v0.2: the game mode too, a creative
+//    player may raise while flying — and the three locks read now), then the
 //    reducer's raise: the write-ahead marker FIRST (core/marker.js), the camera id (first raise), locks, clearVelocity,
 //    HUD hide (never TouchControls), first person, FOV of the zoom, the overlay title code, night vision (nv_policy),
 //    thermal on, sounds, the control hint (then the status line: one actionbar line at a time), the first-raise chat
@@ -203,7 +204,8 @@ export function createViewfinder(ctx, platform) {
             isOnGround: flag(() => p.isOnGround), isSprinting: flag(() => p.isSprinting), isFlying: flag(() => p.isFlying),
             isGliding: flag(() => p.isGliding), isSwimming: flag(() => p.isSwimming), isInWater: flag(() => p.isInWater),
             isClimbing: flag(() => p.isClimbing), isSleeping: flag(() => p.isSleeping),
-            riding: isRiding(p), spectator: ctx.isSpectator(p), eyeBlockId, eyeWaterlogged,
+            // v0.2 (owner wish 2): a flying player may raise in Creative (core supported(); an unreadable game mode refuses)
+            riding: isRiding(p), spectator: ctx.isSpectator(p), creative: flag(() => ctx.isCreative(p)), eyeBlockId, eyeWaterlogged,
             enabled: { movement: lockEnabled(p, 2), jump: lockEnabled(p, 6), sneak: lockEnabled(p, 5) },
         };
     }

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     RING_SIZE, RING_EVERY, STAND_WINDOW, STAND_H, STAND_DY, DRIFT_H, DRIFT_DY, EYE_LIQUIDS,
-    isSampleTick, ringPush, ringsUpdate, ringsDrop, standingStill, eyeInLiquid, canRaise, refusalKey, drifted,
+    isSampleTick, ringPush, ringsUpdate, ringsDrop, standingStill, eyeInLiquid, canRaise, refusalKey, drifted, supported,
 } from "../../src/behavior_pack/scripts/core/standing.js";
 
 const HERE = { x: 10.5, y: 64, z: -3.5, dim: "minecraft:overworld" };
@@ -187,6 +187,34 @@ test("one reason when several apply: spectator > ride > locked (sleep, climb) > 
     assert.equal(canRaise(input({ riding: true, isOnGround: false })).reason, "ride");
     assert.equal(canRaise(input({ isSwimming: true, isOnGround: false })).reason, "water");
     assert.equal(canRaise(input({ isClimbing: true, isOnGround: false })).reason, "locked");
+});
+
+test("v0.2 creative flight (owner wish 2): a hovering creative player raises; gliding, a flyer outside Creative and a falling creative player are 'air'", () => {
+    // hovering 10 blocks up: not on the ground, flying, the ring still (the spike's sims and the retail client: drift 0)
+    const UP = { ...HERE, y: HERE.y + 10 };
+    const hover = (over = {}) => input({ ring: sampled(0, 20, () => UP).get("p1"), location: UP, isOnGround: false, isFlying: true, creative: true, ...over });
+    assert.deepEqual(canRaise(hover()), { ok: true, reason: null }, "hovering in Creative");
+    assert.deepEqual(canRaise(hover({ isOnGround: true })), { ok: true, reason: null }, "flying just over the ground");
+    assert.deepEqual(canRaise(hover({ creative: false })), { ok: false, reason: "air" }, "flying outside Creative (another add-on's flight)");
+    assert.deepEqual(canRaise(hover({ creative: undefined })), { ok: false, reason: "air" }, "fail closed: the game mode unread");
+    assert.deepEqual(canRaise(hover({ isGliding: true })), { ok: false, reason: "air" }, "an elytra glide, even in Creative");
+    assert.deepEqual(canRaise(hover({ isFlying: false })), { ok: false, reason: "air" }, "a creative player falling");
+    assert.deepEqual(canRaise(hover({ isFlying: false, isOnGround: true, location: HERE, ring: sampled(0, 20).get("p1") })), { ok: true, reason: null }, "a creative player on the ground (unchanged)");
+    // the standing-still ring applies to a flyer as to anyone: still rising 0.03 per sample → 'still'
+    const rising = sampled(0, 20, (t) => ({ ...UP, y: UP.y + 0.015 * t })).get("p1");
+    assert.deepEqual(canRaise(hover({ ring: rising, location: { ...UP, y: UP.y + 0.015 * 21 } })), { ok: false, reason: "still" });
+    assert.deepEqual(canRaise(hover({ isSprinting: true })), { ok: false, reason: "still" }, "a sprint-flyer");
+    // the order before 'air' is unchanged: a flyer in water, riding, a locked flyer
+    assert.equal(canRaise(hover({ isInWater: true })).reason, "water");
+    assert.equal(canRaise(hover({ riding: true })).reason, "ride");
+    assert.equal(canRaise(hover({ enabled: { movement: true, jump: false, sneak: true } })).reason, "locked");
+    assert.equal(canRaise(hover({ spectator: true })).reason, "spectator", "a Spectator flies too: silent");
+    // supported(): the 'air' rule alone
+    assert.equal(supported({ isOnGround: true, isFlying: false, isGliding: false }), true);
+    assert.equal(supported({ isOnGround: false, isFlying: true, isGliding: false, creative: true }), true);
+    assert.equal(supported({ isOnGround: false, isFlying: true, isGliding: false }), false);
+    assert.equal(supported({ isOnGround: true, isFlying: false, isGliding: true, creative: true }), false);
+    assert.equal(supported({ isOnGround: undefined, isFlying: false, isGliding: false, creative: true }), false);
 });
 
 test("refusal keys (§13 refuse.*): Spectator gets no message", () => {

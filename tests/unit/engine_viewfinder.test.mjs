@@ -113,6 +113,7 @@ function fakeCtx(players = []) {
             sneaking: () => false,
         },
         isSpectator: (p) => p.gameMode === "Spectator",
+        isCreative: (p) => p.gameMode === "Creative",
         items: {
             mainhand: (p) => p.hand,
             selected: (p) => p.slotIndex,
@@ -318,6 +319,50 @@ test("raise refusals: moving, in the air, water, riding, a foreign lock (each wi
         assert.ok(!isRaised(session(c, p).vf) && c.msgs.length === 0, "no camera in the hand any more");
     } finally {
         rec.restore();
+    }
+});
+
+test("v0.2 creative flight (owner wish 2): a creative player hovering in the air raises (the engine reads the game mode); a Survival flyer, a glider and a falling creative player get 'Land first'; Jump lowers, the player still flying", () => {
+    const AIR = { x: 70.5, y: -50, z: 10.5 };
+    const { p, c, vf, rec } = setup({ gameMode: "Creative", isOnGround: false, isFlying: true, location: AIR });
+    try {
+        vf.raise(p, {});
+        assert.ok(isRaised(session(c, p).vf), "hovering in Creative: raised");
+        assert.deepEqual(parseMarker(p.dp.get(MARKER_KEY)).locks, [2, 6, 5], "the same locks hold the hover");
+        advance(c, 40);
+        assert.ok(isRaised(session(c, p).vf), "a still hover is no drift");
+        emit(c, "input.button", p, "jump", c.tick);
+        assert.ok(!isRaised(session(c, p).vf) && p.dp.get(MARKER_KEY) === undefined && p.locks[6] === true, "Jump lowers and restores");
+        assert.equal(p.isFlying, true, "the engine never touches the flight");
+        assert.deepEqual(c.msgs, [], "no refusal");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+    for (const [name, over] of [
+        ["a flyer in Survival (another add-on's flight)", { gameMode: "Survival", isOnGround: false, isFlying: true }],
+        ["an elytra glide in Creative", { gameMode: "Creative", isOnGround: false, isFlying: true, isGliding: true }],
+        ["a creative player falling", { gameMode: "Creative", isOnGround: false, isFlying: false }],
+    ]) {
+        const t = setup({ ...over, location: AIR });
+        try {
+            t.vf.raise(t.p, {});
+            assert.ok(!isRaised(session(t.c, t.p).vf), name);
+            assert.equal(t.c.msgs.at(-1)?.key, "filmcam.msg.refuse.air", name);
+        } finally {
+            t.rec.restore();
+        }
+    }
+    // the game mode unreadable (a leaving player): fail closed, no engine error
+    const u = setup({ gameMode: "Creative", isOnGround: false, isFlying: true, location: AIR });
+    try {
+        u.ctx.isCreative = () => { throw new Error("gone"); };
+        u.vf.raise(u.p, {});
+        assert.ok(!isRaised(session(u.c, u.p).vf));
+        assert.equal(u.c.msgs.at(-1)?.key, "filmcam.msg.refuse.air");
+        assert.deepEqual(u.c.errors, []);
+    } finally {
+        u.rec.restore();
     }
 });
 
