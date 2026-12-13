@@ -269,10 +269,13 @@ test("vanilla item frames (decision 16): exposed film and a camera with frames r
     }
 });
 
-/** The router's hint lines as the player reads them. */
-const routerLines = () => [tr(HINT_STORE_REFUSED), tr(HINT_VFRAME_REFUSED)];
+/** The selection hints' item names: the display_name keys (= the stacks' localizationKey, F15). */
+const ITEM_NAMES = Object.freeze({ camera: "FilmCamera", exposed: "ExposedFilm", snapshot: "Snapshot", handbook: "CameraHandbook" });
+/** The router's hint lines as the player reads them: the refusals, the item-frame snapshot hint, the selection hints. */
+const routerLines = () => [tr(HINT_STORE_REFUSED), tr(HINT_VFRAME_REFUSED), tr(HINT_VFRAME_SNAPSHOT),
+    ...Object.entries(ITEM_NAMES).map(([kind, name]) => tr(`filmcam.msg.item.${kind}`, { translate: name }))];
 
-test("the router's hint lines fit the iPad's actionbar (re-walk, a 4:3 screen: ≤ 48 characters in Russian and English); the refusals say 'film with frames' for an exposed film and a camera with frames alike", () => {
+test("the router's hint lines fit the iPad's actionbar (re-walk, a 4:3 screen: ≤ 48 characters in Russian and English): the refusals ('film with frames' = an exposed film or a camera with frames), the item-frame snapshot hint, the selection hints", () => {
     for (const line of routerLines()) {
         for (const code of ["ru_RU", "en_US"]) {
             assert.ok(lineWidth(line, code) <= ACTIONBAR_MAX, `${line.translate} ${code}: "${renderLine(line, code)}" is ${lineWidth(line, code)} characters`);

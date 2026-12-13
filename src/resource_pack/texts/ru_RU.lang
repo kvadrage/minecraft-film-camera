@@ -74,11 +74,11 @@ filmcam.msg.eject.no=Отмена
 filmcam.msg.eject.yes=Вынуть
 ## Hints when a Film Camera item is selected (%s = the item's name)
 filmcam.msg.item.camera=%s: смотреть в видоискатель
-filmcam.msg.item.exposed=%s: негативы ∙ проявка на проявочном столе
+filmcam.msg.item.exposed=%s: негативы ∙ на проявочный стол
 filmcam.msg.item.snapshot=%s: снимок ∙ его можно повесить в фоторамку
 filmcam.msg.item.handbook=%s: как работает фотоаппарат
 ## Item frames (vanilla) and Photo Frames («Рамка» is the vanilla Item Frame: ours is always «Фоторамка»)
-filmcam.msg.vframe.snapshot=Повесьте снимок в фоторамку, чтобы видеть картинку
+filmcam.msg.vframe.snapshot=Повесьте его в фоторамку, чтобы видеть картинку
 filmcam.msg.vframe.refused=Плёнку с кадрами в рамку не вставить
 filmcam.msg.store.refused=Плёнку с кадрами сюда нельзя: храните в сундуке
 filmcam.msg.frame.empty=Фоторамка пуста
