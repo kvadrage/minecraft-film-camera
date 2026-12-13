@@ -6,9 +6,12 @@
 //    armor_stand, not an invisible PLAYER (fairness; invisible mobs still glow), not a heat class "none" type, and
 //    inside the view cone: half-angle = CONE_FACTOR × the half-diagonal FOV of the viewfinder (vfov + 4:3 aspect).
 //    Nearest first, at most CANDIDATE_MAX.
-//  * Per emission and candidate: a fresh getAABB() {center, extent} → 1–4 points strictly inside the box (by its
-//    height, jittered with an injected rng) → player.spawnParticle(PARTICLE_ID, p, MolangVariableMap
-//    {variable.color = the heat colour, variable.size = clamp(0.25·width, 0.15, 0.6)}) (F6).
+//  * Per emission and candidate: a fresh getAABB() {center, extent} → 1–4 points inside the box (by its height,
+//    jittered with an injected rng), each moved toward the viewer's eye onto the box surface + SURFACE_GAP (retail P2,
+//    2026-12-13: depth-tested points INSIDE the box were hidden by the mob's own body; on the side facing the viewer
+//    they glow in front of it) → player.spawnParticle(PARTICLE_ID, p, MolangVariableMap {variable.color = the heat
+//    colour, variable.size = clamp(0.6·width, 0.3, 0.8)}) (F6; spec §5 said clamp(0.25·width, 0.15, 0.6), raised
+//    after the retail probe).
 //  * Colours by heat class (data/entity_colors_v1.js HEAT_MARKER_RGB): warm mob orange, player pale, hot (blaze,
 //    magma_cube, strider; any burning entity) yellow-white, undead and golems dim violet. Unknown types are warm.
 //  * Hot blocks: a 16×12 ray grid over the view, cast over HOT_GRID_TICKS ticks (3 rows per tick), once per second
@@ -39,9 +42,12 @@ export const VIEWER_BUDGET = 48;
 export const TICK_BUDGET = 160;
 /** Step the interval back down only when the smaller one fits within this share of TICK_BUDGET. */
 export const BACKOFF_HEADROOM = 0.8;
-export const SIZE_K = 0.25;
-export const SIZE_MIN = 0.15;
-export const SIZE_MAX = 0.6;
+/** variable.size = clamp(SIZE_K · width, SIZE_MIN, SIZE_MAX) (raised from 0.25 / 0.15 / 0.6 after the retail probe). */
+export const SIZE_K = 0.6;
+export const SIZE_MIN = 0.3;
+export const SIZE_MAX = 0.8;
+/** A marker point sits this far outside the box surface, on the side facing the viewer's eye. */
+export const SURFACE_GAP = 0.05;
 /** One marker point per this much box height (1–4 points). */
 export const POINT_EVERY = 0.7;
 export const POINTS_MAX = 4;
@@ -156,7 +162,7 @@ export function filterCandidates(entities, viewer) {
     return out.slice(0, CANDIDATE_MAX);
 }
 
-/** variable.size of a box: clamp(0.25·width, 0.15, 0.6), width = the larger horizontal side. @param {Aabb} box */
+/** variable.size of a box: clamp(0.6·width, 0.3, 0.8), width = the larger horizontal side. @param {Aabb} box */
 export function markerSize(box) {
     const width = 2 * Math.max(Math.abs(box.extent.x), Math.abs(box.extent.z));
     return clamp(SIZE_K * width, SIZE_MIN, SIZE_MAX);
@@ -192,17 +198,51 @@ export function pointsInBox(box, rng) {
 }
 
 /**
- * The spawns of one entity this emission.
+ * A point inside the box moved toward the eye onto the box surface, then SURFACE_GAP further: the first box face the
+ * segment point → eye crosses (the slab exit of the ray from the point toward the eye). The result is visible from
+ * the eye unless something else is in between (the depth-tested particle is no longer buried in the mob). Unchanged
+ * when the eye is inside the box (nothing to face) or at the point; never placed at or behind the eye.
+ * @param {Vec3} p a point inside the box
+ * @param {Aabb} box
+ * @param {Vec3} eye the viewer's eye
+ * @param {number} [gap]
+ * @returns {Vec3}
+ */
+export function towardEye(p, box, eye, gap = SURFACE_GAP) {
+    const dx = eye.x - p.x, dy = eye.y - p.y, dz = eye.z - p.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (!(len > 1e-9)) return { x: p.x, y: p.y, z: p.z };
+    const u = { x: dx / len, y: dy / len, z: dz / len };
+    const c = box.center, e = { x: Math.abs(box.extent.x), y: Math.abs(box.extent.y), z: Math.abs(box.extent.z) };
+    let exit = Infinity;
+    for (const a of /** @type {("x" | "y" | "z")[]} */ (["x", "y", "z"])) {
+        if (Math.abs(u[a]) < 1e-12) continue;
+        const bound = u[a] > 0 ? c[a] + e[a] : c[a] - e[a];
+        exit = Math.min(exit, Math.max(0, (bound - p[a]) / u[a]));
+    }
+    if (!Number.isFinite(exit) || exit >= len) return { x: p.x, y: p.y, z: p.z }; // the eye is inside the box
+    let t = exit + gap;
+    if (t >= len) t = (exit + len) / 2; // an eye closer than the gap: stay between the surface and the eye
+    return { x: p.x + u.x * t, y: p.y + u.y * t, z: p.z + u.z * t };
+}
+
+/**
+ * The spawns of one entity this emission. With the viewer's eye the points sit on the side of the box facing it
+ * (towardEye); without one they stay inside the box (the stage-0 placement).
  * @param {HeatClass} heat
  * @param {Aabb} box a fresh getAABB()
  * @param {() => number} rng
+ * @param {Vec3} [eye] the viewer's eye (getHeadLocation())
  * @returns {Spawn[]}
  */
-export function entitySpawns(heat, box, rng) {
+export function entitySpawns(heat, box, rng, eye) {
     const rgb = markerColor(heat);
     if (rgb === null) return [];
     const size = markerSize(box);
-    return pointsInBox(box, rng).map((p) => ({ x: p.x, y: p.y, z: p.z, rgb, size }));
+    return pointsInBox(box, rng).map((q) => {
+        const p = eye ? towardEye(q, box, eye) : q;
+        return { x: p.x, y: p.y, z: p.z, rgb, size };
+    });
 }
 
 /** @param {number} level @returns {number} */
@@ -261,14 +301,15 @@ export function hotDue(tick, level) {
  * @param {boolean} includeHot hotDue()
  * @param {() => number} rng
  * @param {number} [budgetLeft] what the tick budget still allows
+ * @param {Vec3} [eye] the viewer's eye: entity points go on the side of each box facing it (entitySpawns)
  * @returns {Spawn[]}
  */
-export function viewerSpawns(entities, hot, includeHot, rng, budgetLeft = TICK_BUDGET) {
+export function viewerSpawns(entities, hot, includeHot, rng, budgetLeft = TICK_BUDGET, eye = undefined) {
     const cap = Math.max(0, Math.min(VIEWER_BUDGET, budgetLeft));
     /** @type {Spawn[]} */
     const out = [];
     for (const e of entities) {
-        const s = entitySpawns(e.heat, e.box, rng);
+        const s = entitySpawns(e.heat, e.box, rng, eye);
         if (out.length + s.length <= cap) out.push(...s);
     }
     if (includeHot) {
