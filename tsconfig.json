@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "node",
+    "lib": [
+      "ES2022"
+    ],
+    "types": [],
+    "skipLibCheck": true
+  },
+  "files": [
+    "src/behavior_pack/scripts/commands.js",
+    "src/behavior_pack/scripts/forms.js",
+    "src/behavior_pack/scripts/main.js",
+    "src/behavior_pack/scripts/text.js",
+    "tools/console.d.ts"
+  ]
+}

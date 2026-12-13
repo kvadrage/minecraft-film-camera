@@ -1,0 +1,65 @@
+{
+    "format_version": 2,
+    "header": {
+        "name": "Film Camera",
+        "description": "Film Camera \u2014 Minecraft Bedrock add-on",
+        "uuid": "ebb0b9c0-142f-4a82-b69e-227e701bd01e",
+        "version": [
+            0,
+            1,
+            0
+        ],
+        "min_engine_version": [
+            1,
+            21,
+            100
+        ]
+    },
+    "modules": [
+        {
+            "type": "data",
+            "uuid": "a4682f43-3d68-4eb7-ac84-310d3003f99d",
+            "version": [
+                0,
+                1,
+                0
+            ]
+        },
+        {
+            "type": "script",
+            "language": "javascript",
+            "uuid": "fb1a8877-9d0c-4e63-a682-7325d83e0c93",
+            "version": [
+                0,
+                1,
+                0
+            ],
+            "entry": "scripts/main.js"
+        }
+    ],
+    "dependencies": [
+        {
+            "module_name": "@minecraft/server",
+            "version": "2.1.0"
+        },
+        {
+            "module_name": "@minecraft/server-ui",
+            "version": "2.0.0"
+        },
+        {
+            "uuid": "f4e9991c-0edd-4194-9a69-e5c9ba2044fd",
+            "version": [
+                0,
+                1,
+                0
+            ]
+        }
+    ],
+    "metadata": {
+        "authors": [
+            "kvadrage"
+        ],
+        "license": "Apache-2.0",
+        "url": "https://github.com/kvadrage/minecraft-film-camera"
+    }
+}

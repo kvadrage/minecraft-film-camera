@@ -1,0 +1,12 @@
+## Film Camera — English. Rules (tests/unit/lang.test.mjs): every key in every language, the same %s count,
+## no value starts/ends with a space, only pixel-font glyphs ("∙ " bullets, "»" arrows), item/block names:
+## the key IS the English name (e.g. "Security Camera=Security Camera"), no spaces or "=" in a key.
+filmcam.status.title=Film Camera
+filmcam.status.version=Version: %s
+filmcam.status.uptime=Running for: %s
+filmcam.status.ok=OK
+filmcam.cmd.no_access=Only operators can do this.
+filmcam.form.close_chat=Close the chat to see the page.
+filmcam.unit.s=s
+filmcam.unit.min=min
+filmcam.unit.h=h

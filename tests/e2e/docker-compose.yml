@@ -1,0 +1,32 @@
+# Headless Bedrock Dedicated Server for end-to-end tests of the Film Camera addon.
+# Used by tests/e2e/run.sh — see tests/e2e/README.md.
+name: filmcam-e2e   # compose project name: unique per add-on (the folder name is the same in every repo)
+services:
+  bds:
+    image: itzg/minecraft-bedrock-server:latest
+    # On Apple Silicon the arm64 image runs BDS through box64, which crashes; the amd64
+    # image under Docker's Rosetta/QEMU emulation is the reliable option.
+    platform: linux/amd64
+    container_name: filmcam-bds
+    ports:
+      - "${E2E_BOT_PORT:-19143}:19132/udp"   # real-client bots (tests/e2e/bot) connect here; 19132 is the LAN playtest server
+    environment:
+      EULA: "TRUE"
+      VERSION: "${BDS_VERSION:-1.26.13.1}"
+      LEVEL_NAME: "filmcam-e2e"
+      LEVEL_TYPE: "flat"
+      GAMEMODE: "survival"
+      DIFFICULTY: "peaceful"
+      ALLOW_CHEATS: "${ALLOW_CHEATS:-true}"   # run.sh --nocheats sets false
+      DEFAULT_PLAYER_PERMISSION_LEVEL: "${DEFAULT_PLAYER_PERMISSION_LEVEL:-member}"   # run.sh --bots: operator (the bot host), the guest bot is deop-ed
+      ONLINE_MODE: "false"
+      ALLOW_LIST: "false"
+      ENABLE_LAN_VISIBILITY: "false"
+      CONTENT_LOG_FILE_ENABLED: "true"
+      CONTENT_LOG_CONSOLE_OUTPUT_ENABLED: "true"
+      CONTENT_LOG_LEVEL: "verbose"
+    volumes:
+      - ./.data-${BDS_VERSION:-1.26.13.1}:/data
+      - ./.build/filmcam_bp:/data/development_behavior_packs/filmcam_bp
+    stdin_open: true
+    tty: true

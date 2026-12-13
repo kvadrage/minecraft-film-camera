@@ -1,0 +1,30 @@
+# Node
+node_modules/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Build artifacts
+*.mcaddon
+*.mcpack
+*.zip
+dist/
+
+# Logs
+*.log
+
+# Test servers' data (BDS downloads, worlds) and locks — never commit
+tests/e2e/.lock/
+tests/e2e/.data-*/
+tests/e2e/.build/
+tools/playtest/.data-*/
+
+# Private: the client-emu path (machine-specific) and agents' big/private artifacts
+tools/client-emu/.local-path
+docs/agents/tasks/*/artifacts/local/
+
+# Executors' worktrees (docs/agents/PROTOCOL.md)
+.worktrees/

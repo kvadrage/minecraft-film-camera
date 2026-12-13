@@ -1,0 +1,142 @@
+# Film Camera — Claude Context
+
+## What this project is
+A Minecraft Bedrock Edition add-on. (Describe the gameplay in 2–3 sentences; the owner's decisions go below with dates.)
+
+## Owner and conventions (from Prank Chest — keep them)
+- **Messages to the owner are in Russian** — every message, including short progress notes during long runs.
+  Files in the repo are in English (Russian only where the file is Russian, e.g. `docs/BETA-TEST-ru.md`).
+- **The owner decides product rules.** Record each decision with its date here or in the design doc
+  (`docs/vX.Y-DESIGN.md`: options, a recommendation, the arguments against, the owner's decisions).
+- **Keep this file in sync with every code change** (architecture, file map, verified facts, test commands) and commit
+  it with the change — it is the cross-machine and cross-agent context.
+- Git: a feature branch off `main` (`feat/…`, `fix/…`, `docs/…`); never commit to `main`; merge only after the
+  in-game check passes (`git merge --no-ff --signoff`); **sign off every commit** (`git commit -s`); atomic commits.
+- Releases: GitHub releases with `dist/FilmCamera-vX.Y.Z.mcaddon` attached; betas as pre-releases `vX.Y.Z-beta`
+  (the owner's OK before publishing; editing public release text needs it too).
+- README keeps the disclaimer "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR
+  MICROSOFT." and the public contact kvadrage@gmail.com. License: Apache-2.0.
+- Accounts, sign-ins, purchases, 2FA, store logins: the owner's — prepare everything up to that step, then ask.
+  Downloads from official sources only; ask before new large downloads (> ~1 GB) or system-level installs.
+- Translations: check every name against the vanilla lang for collisions (Prank Chest: «сундук-ловушка» is the
+  vanilla Trapped Chest — it caused a false "doesn't work" playtest). Russian UI names for instructions: «Наборы
+  параметров» (behavior packs), «Наборы ресурсов», «Настройки мира», «Активировать»; a duplicate import says
+  «Обнаружен дубликат набора» (= already installed, not a failure).
+- Sharing a build: Gmail refuses `.mcaddon` attachments — send the GitHub release link. iOS import: Safari download →
+  Files → Share → Minecraft (tapping the file only previews it).
+- Other agents (Codex …): `AGENTS.md` + `docs/agents/PROTOCOL.md`.
+
+## Current version
+**v0.1.0** — scaffold (2026-12-12, `bedrock-addon-pipeline` skill). Nothing released yet.
+
+## Tech stack
+- `@minecraft/server` **2.1.0** + `@minecraft/server-ui` **2.0.0** (stable), `min_engine_version` 1.21.100.
+  The owner's devices (2026-12): Windows 1.26.13 (supports stable server ≤ 2.6.0, server-ui ≤ 2.0.0), iPad 1.26.66
+  (server 2.11.0, server-ui 2.3.0), retail Android 1.26.70.3 in the emulator — so no DDUI, no `getPackSettings`
+  (2.8.0), no form images yet. 2.x vs 1.x: no `beforeEvents.itemUseOn`, `worldInitialize` → `afterEvents.worldLoad`,
+  `isValid` is a property, `GameMode.Creative`, the module runs in *early execution* (world reads throw until loaded).
+- Behavior pack + resource pack. BP uuid ebb0b9c0-142f-4a82-b69e-227e701bd01e — never change it (world data is tied to it).
+  RP uuid f4e9991c-0edd-4194-9a69-e5c9ba2044fd. Pack icon: the same `pack_icon.png` in BP and RP, no watermark.
+- Pipeline and the reasons behind it: skill `bedrock-addon-pipeline` (`references/pipeline.md`, §-numbers below).
+
+## File structure
+```
+src/behavior_pack/
+  manifest.json            ← v0.1.0; metadata (authors, license, url) — store pages read it
+  scripts/main.js          ← events, persistence, isAdmin, wiring; fail-closed init on worldLoad
+  scripts/commands.js      ← /filmcam:… custom commands (GameDirectors, cheatsRequired:false, own isAdmin guard)
+  scripts/forms.js         ← server-ui layer: title+body+buttons, UserBusy retry, swappable classes for tests
+  scripts/text.js          ← pure: RawMessage helpers, lines() "§r\n", pixel-font glyphs, durations with U+00A0
+src/resource_pack/
+  manifest.json, texts/{languages.json, en_US, en_GB (= en_US), ru_RU}.lang
+  textures/…/filmcam/…      ← the add-on's own textures only under a namespaced folder (never a vanilla path)
+tests/unit/                ← node:test: lang files + names, text helpers, RP assets (npm test)
+tests/e2e/                 ← headless BDS 1.26.13.1 (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
+                             render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs)
+tests/e2e/bot/             ← real-client bots (bedrock-protocol): setup.sh, lib.mjs, items.mjs, run_bots.mjs
+tools/build-mcaddon.sh     ← dist/FilmCamera-v<version>.mcaddon; refuses on version mismatch, on a changed src/
+                             under a released version (tag vX.Y.Z or vX.Y.Z-*), without pack icons
+tools/playtest/            ← LAN BDS for phones/tablets (NetherNet, port 19132)
+tools/client-emu/          ← the retail game in the Android emulator (shared AVD via CLIENT_EMU_LOCAL), scene.sh
+store/curseforge/          ← store page kit (description EN then RU, summary, changelog, upload checklist)
+docs/                      ← design docs, release notes vX.Y.Z-RN.md, the beta tester checklist (Russian)
+QUESTIONS.md               ← the in-game checklist (only what needs a screen) + open questions
+```
+
+## Architecture
+(Fill in as it is built — keep in sync with every code change.) Patterns that worked (§4): logic in pure modules
+with no Minecraft imports + unit tests; before-events and command callbacks are read-only → writes, `form.show`,
+`addItem` via `system.run`; markers + safety nets for engine-driven actions (test each path separately); spread
+per-object polling (hash of coordinates mod N), every tick only while a player watches; one versioned JSON world
+dynamic property per object (`{"v":1,…}`, readers for old versions, migrate once); `export const __internals` for
+the E2E build only.
+
+## Verified facts (inherited from Prank Chest — BDS 1.26.13.1 / 1.26.66.1 / 1.26.70.3, retail Android 1.26.70.3)
+- **Script-run commands bypass rights and cheats:** `player.runCommand()` / `dimension.runCommand()` from a script is
+  held neither to the player's permission level nor to the cheats setting → every command checks `isAdmin` itself;
+  "a real player can type it with cheats off" is proven only by a real client (`run.sh --bots`, or the retail game).
+- `isAdmin(p)` = `playerPermissionLevel === Operator` or `commandPermissionLevel >= GameDirectors`; the local world's
+  host is an Operator; joiners default to Member.
+- Simulated players: Member (1) / command level Any (0), `commandPermissionLevel` writable; a script's `op` does NOT
+  make them Operators; `isFirstEvent` is always false; no `playerInteractWithBlock` when they open a chest; world-level
+  spawning needs BDS ≥ 1.21.120 (older: `run.sh --smoke`).
+- Custom command parser: a `String` parameter can't take `30` (a number) or `1:30` (split at `:`) → Float + unit enum;
+  parameters can't change on `/reload` → restart. `/reload` can't load a newly added script file → restart.
+- `form.show()` resolves `canceled` / `UserBusy` while the chat is open (always right after a slash command on touch).
+- **Minecraft replaces an imported pack only if its version is HIGHER**, and **a client keeps a server's (or an
+  imported) resource pack by uuid + version** — a changed lang under the same version shows the OLD texts. Bump the
+  version for every build that leaves this Mac.
+- **Item/block names:** BDS prints the `display_name` value as is in vanilla command feedback (`/give` receipt) →
+  the lang key IS the English name (`Security Camera=Security Camera`; ru_RU translates it). No spaces or `=` in a key.
+- **Pixel font (retail 1.26.70.3):** ASCII, Latin-1 (incl. U+00A0, «», ·), Cyrillic, "—", "…", "×", "≤", "∙", "■",
+  "»" stay pixel; "•", "→", "✔", "✓", "▪", "►" switch the whole element to a thin fallback font.
+- A colour code carries across "\n" in a form body (join lines with "§r\n"); no colour codes in button labels
+  (#C6C6C6 buttons, green while pressed: §7 grey 1.36:1). Material colours render differently from their documented
+  hex — judge contrast only on real screenshots.
+- `system.currentTick` persists across restarts; a chunk that is unloaded is not processed.
+- Experimental items (e.g. copper gear on 1.21.100 without the experiment): `new ItemStack(id)` works but
+  `ItemTypes.get(id)` is undefined and the item vanishes in a container → check `ItemTypes.get` first.
+- `menu_category: none` breaks `/give` on item `format_version` < 1.21.120 → give such items from the script.
+- An RP file at a vanilla texture path repaints that vanilla texture everywhere (Prank Chest v0.2) → namespaced folders.
+- Icon paths are not an API: `textures/ui/mute` and `textures/items/barrier` don't exist (`ui/mute_on` is a crossed-out
+  chat bubble, `blocks/barrier`); check every path in Mojang/bedrock-samples.
+- BDS ≥ 1.26.5x accepts only NetherNet from real clients (`transport=nethernet`, `server-udp-ports=<LAN IP>:<port>:<port>`
+  behind Docker NAT); the bots speak RakNet (`run.sh --bots` sets `transport=raknet`; jsp-raknet patched to RakNet 11;
+  bedrock-protocol 3.61.0 knows protocols up to 1.26.60 — bots verified on BDS 1.26.13.1 and 1.26.66.1 only).
+- Docker on Apple Silicon: the amd64 image only (arm64/box64 crashes); console input via `tests/e2e/bds-cmd.sh`.
+  Changing env (cheats, permission) recreates the container — its log starts over.
+
+## Verified facts — this add-on (do not re-litigate)
+- (Add each engine fact once it is verified on BDS: version, test name, date.)
+
+## Testing
+- `npm test` (unit), `npm run typecheck` (tsc against the pinned typings), `tools/build-mcaddon.sh`.
+- `tests/e2e/run.sh` — full suite on BDS 1.26.13.1 (+ restart persistence); `BDS_VERSION=1.26.66.1 tests/e2e/run.sh`
+  for the iPad's build; `BDS_VERSION=1.21.100.7 tests/e2e/run.sh --smoke` (minimum version); `--nocheats` (the tests
+  tagged `{ nocheats: true }` on a cheats-off server); `--bots` (real clients, cheats off). `tests/e2e/run-filter.sh
+  "name,…"` hot-reloads a running server (not for new files or changed command parameters).
+- Shared resources on this Mac (also used by Prank Chest): take the E2E lock `/tmp/bedrock-locks/filmcam-e2e` before
+  `run.sh` (see `docs/agents/PROTOCOL.md`); this project's containers are `filmcam-bds` (bots on UDP
+  19143 — Prank Chest owns 19140) and `filmcam-play` (TCP+UDP 19132, the same as Prank Chest's LAN server: stop
+  one before starting the other); the client-emu AVD (emulator-5570) and scene port 19155 are one session at a time
+  (lock `/tmp/bedrock-locks/emulator-5570`).
+- Never edit `tests/e2e/run.sh` / `tools/playtest/start.sh` while they run (bash reads them as it goes).
+- Run order before telling the owner something works: unit + typecheck → full E2E on the played versions →
+  `--smoke` → `--nocheats` → `--bots` → the rendering client walk (both languages) → the beta tester.
+- Still manual (`QUESTIONS.md`): sounds and their loudness, fun/feel, the iPad/Windows layouts.
+
+## Release (skill §18, §21)
+1. Bump the version everywhere at once (BP header + modules, RP header + module, BP→RP dependency, main.js `VERSION`,
+   package.json — the build refuses a mismatch); `docs/vX.Y.Z-RN.md` (what changed, tests run, what is unverified).
+2. All test layers above; `tests/e2e/.build/forms-*.md` reviewed; the rendering client walk with screenshots looked at.
+3. Build; GitHub pre-release `vX.Y.Z-beta` (owner's OK) → `docs/BETA-TEST-ru.md` → fixes (a NEW version for every
+   fixed build — devices keep the old pack otherwise) → release (Latest) → merge to `main` (`--no-ff --signoff`).
+4. Store kit + changelog (`store/curseforge/`); tell users that a higher version replaces the old one.
+
+## Playtest from another device
+`tools/playtest/start.sh` (BDS with BP+RP mounted live from `src/`, creative flat world, cheats, everyone operator;
+`ALLOW_CHEATS=false`, `DEFAULT_PLAYER_PERMISSION_LEVEL=member` for the member view). The client's game version must
+equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN IP, port 19132.
+
+## Deleted (do not re-add)
+- (Nothing yet.)

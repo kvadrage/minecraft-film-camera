@@ -1,0 +1,9 @@
+{
+  "name": "filmcam-e2e-bot",
+  "private": true,
+  "description": "E2E only: real-client bots (bedrock-protocol) that play the in-game checklist against the test BDS",
+  "type": "module",
+  "dependencies": {
+    "bedrock-protocol": "3.61.0"
+  }
+}

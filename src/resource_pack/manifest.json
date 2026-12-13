@@ -1,0 +1,36 @@
+{
+    "format_version": 2,
+    "header": {
+        "name": "Film Camera Resources",
+        "description": "Texts and textures for Film Camera. Comes with the Film Camera behavior pack.",
+        "uuid": "f4e9991c-0edd-4194-9a69-e5c9ba2044fd",
+        "version": [
+            0,
+            1,
+            0
+        ],
+        "min_engine_version": [
+            1,
+            21,
+            100
+        ]
+    },
+    "modules": [
+        {
+            "type": "resources",
+            "uuid": "2c01944b-cfc6-4f89-b02f-c6f34fd39ce1",
+            "version": [
+                0,
+                1,
+                0
+            ]
+        }
+    ],
+    "metadata": {
+        "authors": [
+            "kvadrage"
+        ],
+        "license": "Apache-2.0",
+        "url": "https://github.com/kvadrage/minecraft-film-camera"
+    }
+}

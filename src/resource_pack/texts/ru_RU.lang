@@ -1,0 +1,10 @@
+## Film Camera — русский. Те же ключи и столько же %s, что в en_US.lang; только «пиксельные» символы.
+filmcam.status.title=Film Camera
+filmcam.status.version=Версия: %s
+filmcam.status.uptime=Работает: %s
+filmcam.status.ok=OK
+filmcam.cmd.no_access=Это могут только операторы.
+filmcam.form.close_chat=Закрой чат, чтобы увидеть страницу.
+filmcam.unit.s=с
+filmcam.unit.min=мин
+filmcam.unit.h=ч
