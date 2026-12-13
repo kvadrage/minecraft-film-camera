@@ -11,7 +11,7 @@ import {
 const near = (a, b, e = 1e-9, msg = "") => assert.ok(Math.abs(a - b) <= e, `${msg} ${a} ≉ ${b}`);
 
 test("constants (§4, F2, F26)", () => {
-    assert.equal(BASE_FOV, 70);
+    assert.equal(BASE_FOV, 60, "the retail default FOV slider (P2 R1, 2026-12-13): 1x leaves a default view as it is");
     assert.equal(FOV_MIN, 30);
     assert.equal(FOV_MAX, 110);
     assert.deepEqual([...ZOOMS_FOV], [1, 1.5, 2]);
@@ -23,10 +23,13 @@ test("constants (§4, F2, F26)", () => {
     assert.ok(Object.isFrozen(ZOOMS_FOV) && Object.isFrozen(ZOOMS_TELE));
 });
 
-test("f(z) = 2·atan(tan(BASE/2)/z): 1x 70.00°, 1.5x 50.05°, 2x 38.59° (the spec's table)", () => {
-    near(fovForZoom(1), 70, 1e-12);
-    assert.equal(fovForZoom(1.5).toFixed(2), "50.05");
-    assert.equal(fovForZoom(2).toFixed(2), "38.59");
+test("f(z) = 2·atan(tan(BASE/2)/z): BASE 60 → 1x 60.00°, 1.5x 42.10°, 2x 32.20°; the spec's table at 70: 70.00°, 50.05°, 38.59°", () => {
+    near(fovForZoom(1), 60, 1e-12);
+    assert.equal(fovForZoom(1.5).toFixed(2), "42.10");
+    assert.equal(fovForZoom(2).toFixed(2), "32.20");
+    near(fovForZoom(1, 70), 70, 1e-12);
+    assert.equal(fovForZoom(1.5, 70).toFixed(2), "50.05");
+    assert.equal(fovForZoom(2, 70).toFixed(2), "38.59");
     // decreasing in z, and the inverse round-trips
     let prev = Infinity;
     for (let z = 1; z <= 8; z += 0.25) {
@@ -34,20 +37,23 @@ test("f(z) = 2·atan(tan(BASE/2)/z): 1x 70.00°, 1.5x 50.05°, 2x 38.59° (the s
         assert.ok(f < prev); prev = f;
         near(zoomForFov(f), z, 1e-9);
     }
-    // another base (R2 may change it)
-    near(fovForZoom(1, 60), 60, 1e-12);
-    near(zoomForFov(60, 60), 1, 1e-12);
+    // another base
+    near(fovForZoom(1, 70), 70, 1e-12);
+    near(zoomForFov(70, 70), 1, 1e-12);
 });
 
-test("the FOV floor 30° is 2.61x at BASE 70", () => {
-    assert.equal(FLOOR_ZOOM.toFixed(3), "2.613");
+test("the FOV floor 30° is 2.155x at BASE 60 (2.613x at 70): 2x by FOV alone stays above it", () => {
+    assert.equal(FLOOR_ZOOM.toFixed(3), "2.155");
     near(fovForZoom(FLOOR_ZOOM), 30, 1e-9);
+    assert.equal(zoomForFov(FOV_MIN, 70).toFixed(3), "2.613");
+    assert.ok(FLOOR_ZOOM > ZOOMS_FOV[ZOOMS_FOV.length - 1], "the top FOV step (2x) is above the floor: setFov never clamps it");
 });
 
 test("zoomFov: absolute FOV values, 1x included (never a FOV clear), clamped to [30, 110]; telephoto at 30", () => {
-    near(zoomFov(1), 70, 1e-12);
-    assert.equal(zoomFov(1.5).toFixed(2), "50.05");
-    assert.equal(zoomFov(2).toFixed(2), "38.59");
+    assert.equal(zoomFov(1), BASE_FOV, "1x is exactly the base (no floating-point 59.99999999999999 sent to setFov)");
+    assert.equal(zoomFov(1.5).toFixed(2), "42.10");
+    assert.equal(zoomFov(2).toFixed(2), "32.20");
+    for (const z of ZOOMS_FOV) assert.equal(zoomFov(z), fovForZoom(z), `${z}x is not clamped (F2: ≥ 30)`);
     assert.equal(zoomFov(4), 30);
     assert.equal(zoomFov(8), 30);
     // R4 fallback: setFov does not apply under the preset → the telephoto captures at BASE
@@ -62,11 +68,13 @@ test("zoomFov: absolute FOV values, 1x included (never a FOV clear), clamped to 
     assert.equal(zoomFov(0.5, 100), 110, "wider than 110 is clamped");
 });
 
-test("k(z) = 1 − 2.613/z: k4 = 0.347, k8 = 0.673; the R4 fallback k = 1 − 1/z", () => {
-    assert.equal(teleK(4).toFixed(3), "0.347");
-    assert.equal(teleK(8).toFixed(3), "0.673");
-    near(teleK(4, 70), 0.75, 1e-12);
-    near(teleK(8, 70), 0.875, 1e-12);
+test("k(z) = 1 − 2.155/z at BASE 60: k4 = 0.461, k8 = 0.731 (1 − 2.613/z at 70: 0.347, 0.673); the R4 fallback k = 1 − 1/z", () => {
+    assert.equal(teleK(4).toFixed(3), "0.461");
+    assert.equal(teleK(8).toFixed(3), "0.731");
+    assert.equal(teleK(4, FOV_MIN, 70).toFixed(3), "0.347");
+    assert.equal(teleK(8, FOV_MIN, 70).toFixed(3), "0.673");
+    near(teleK(4, BASE_FOV), 0.75, 1e-12);
+    near(teleK(8, BASE_FOV), 0.875, 1e-12);
     assert.ok(teleK(2) < 0, "below the floor zoom k is negative (N is then clamped to 0)");
     // physics check: a target at distance D seen at FOV 30 from D − k·D looks z times larger than at BASE
     for (const z of [4, 8]) {
@@ -139,10 +147,10 @@ test("teleStep: N clamped to [0, 48]; the obstacle clamp applies at once; a wall
     near(s.n, 4.5, 1e-12);
     // a wall closer than 1.5: N = 0, never a camera behind the eye
     for (const draw of [1.5, 1, 0.2, 0]) assert.equal(teleStep(20, draw, 8).n, 0, `draw ${draw}`);
-    // never beyond 48 (8x at Ds = 64: 0.673·64 = 43 < 48 — force it with a long Ds)
+    // never beyond 48 (8x at Ds = 64: 0.731·64 = 46.8 < 48 — force it with a long Ds)
     assert.equal(teleStep(1000, 1000, 8).n, 48);
     // the R4 fallback k = 1 − 1/z
-    near(teleStep(undefined, 40, 4, 70).n, 30, 1e-12);
+    near(teleStep(undefined, 40, 4, BASE_FOV).n, 30, 1e-12);
     // junk Ds behaves like entering
     assert.equal(teleStep(NaN, 12, 4).ds, 12);
     for (let k = 0; k < 100; k++) {

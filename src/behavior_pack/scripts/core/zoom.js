@@ -1,17 +1,20 @@
 // Zoom (spec §4) — pure (no Minecraft imports), unit-tested in tests/unit/zoom.test.mjs.
 //
 //  * Every step sets an ABSOLUTE FOV, 1x included: the player's FOV slider can't be read, so the photo matches the
-//    viewfinder only if the script set the FOV itself (§19). f(z) = 2·atan(tan(BASE/2)/z): with BASE 70 →
-//    1x 70.00°, 1.5x 50.05°, 2x 38.59°.
-//  * camera.setFov throws below 30° and above 110° (F2, F26) → every FOV is clamped to [30, 110]; 30° is 2.61x at BASE 70.
+//    viewfinder only if the script set the FOV itself (§19). f(z) = 2·atan(tan(BASE/2)/z). BASE = 60, the default FOV
+//    slider measured on the retail client (P2 probe R1, 2026-12-13; spec §2 step 6: "BASE_FOV = 70 for now; R2 may set
+//    it to the measured default slider value") → 1x 60.00° (raising at 1x leaves a default view as it is), 1.5x
+//    42.10°, 2x 32.20°; the spec's table at 70 was 70.00°, 50.05°, 38.59° (1x then widened a default view by 10°).
+//  * camera.setFov throws below 30° and above 110° (F2, F26) → every FOV is clamped to [30, 110]; 30° is 2.155x at
+//    BASE 60 (2.613x at 70), so 2x by FOV alone stays above the floor.
 //  * Telephoto 4x / 8x (phase-gated by R4 and the owner's feel test; hidden by the world setting): FOV 30 plus a
 //    free-camera dolly N blocks ahead along the view, N = clamp(min(k(z)·Ds, Draw − 1.5, 48), 0, 48), where Ds smooths
 //    the centre-ray distance Draw (Ds += (Draw − Ds)·0.25, Ds = Draw on entering) and k(z) = 1 − z_fov/z, z_fov = the
-//    zoom of the FOV applied in the telephoto (2.613 at FOV 30 / BASE 70 → k4 = 0.347, k8 = 0.673; the R4 fallback,
-//    FOV not applied under the preset: z_fov = 1 → k = 1 − 1/z).
+//    zoom of the FOV applied in the telephoto (2.155 at FOV 30 / BASE 60 → k4 = 0.461, k8 = 0.731; 2.613 / 0.347 /
+//    0.673 at 70; the R4 fallback, FOV not applied under the preset: z_fov = 1 → k = 1 − 1/z).
 //  * Zoom resets to 1x on raise (except the R5 fallback) and steps along the ladder without wrapping.
 
-export const BASE_FOV = 70; // R2 may replace it with the measured default slider value
+export const BASE_FOV = 60; // the retail default FOV slider (P2 R1); R2 settles only vertical vs horizontal
 export const FOV_MIN = 30;  // F2: setFov throws below 30
 export const FOV_MAX = 110; // F26: setFov throws above 110
 /** Zoom steps done by FOV alone. */
@@ -39,6 +42,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
  * @returns {number}
  */
 export function fovForZoom(z, base = BASE_FOV) {
+    if (z === 1) return base; // exact: 2·atan(tan(30°)) is 59.99999999999999 in floating point
     return (2 * Math.atan(Math.tan((base * DEG) / 2) / z)) / DEG;
 }
 
@@ -52,7 +56,7 @@ export function zoomForFov(fov, base = BASE_FOV) {
     return Math.tan((base * DEG) / 2) / Math.tan((fov * DEG) / 2);
 }
 
-/** The magnification of the FOV floor at BASE_FOV (2.613 at 70°): the most FOV alone can zoom. */
+/** The magnification of the FOV floor at BASE_FOV (2.155 at 60°, 2.613 at 70°): the most FOV alone can zoom. */
 export const FLOOR_ZOOM = zoomForFov(FOV_MIN);
 
 /** Telephoto step? @param {number} z @returns {boolean} */

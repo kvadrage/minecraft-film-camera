@@ -110,8 +110,8 @@ test("viewfinder: raise — a real press right after selecting the camera raises
         check("the HUD hidden except TouchControls (the only way out on touch)", hud.length === 12 && !hud.includes(3), hud);
         const titles = captured(t0, sim.name, "title");
         check("the overlay code §f§c§1 (plain), stay 12000 ticks", titles.some((c) => c.value === VF_CODE.plain && c.options?.stayDuration === 12000), titles.map((c) => c.value));
-        check("first person set, the FOV of 1× (70°) set — the calls returned", traced(sim, "firstPerson").some((t) => t.ok) &&
-            traced(sim, "setFov").some((t) => t.ok && Math.abs(t.arg - 70) < 1e-9), __vf.trace.filter((t) => t.player === sim.name).map((t) => `${t.op}:${t.ok}`));
+        check(`first person set, the FOV of 1× (${fovForZoom(1)}°, the default slider) set — the calls returned`, traced(sim, "firstPerson").some((t) => t.ok) &&
+            traced(sim, "setFov").some((t) => t.ok && t.arg === fovForZoom(1)), __vf.trace.filter((t) => t.player === sim.name).map((t) => `${t.op}:${t.ok}`));
         check("the raise sound item.spyglass.use (this player only)", captured(t0, sim.name, "sound").some((c) => c.value === "item.spyglass.use"));
         const st = actionbarWith(t0, sim.name, "filmcam.msg.vf.status_nofilm");
         check("the status line 'Plain view ∙ 1× ∙ No film' with the control hint of the input (simulated players read KeyboardAndMouse)",
@@ -364,9 +364,9 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
         const fovSet = (z) => traced(sim, "setFov").some((t) => t.ok && Math.abs(t.arg - fovForZoom(z)) < 1e-6);
         await push({ x: 0, y: 0.8 });
         await sleep(4); // held: no repeat
-        check("stick forward: 1.5× (FOV 50.05°), one step per push", vfOf(sim)?.zoom === 1.5 && fovSet(1.5), { zoom: vfOf(sim)?.zoom });
+        check("stick forward: 1.5× (FOV 42.10°), one step per push", vfOf(sim)?.zoom === 1.5 && fovSet(1.5), { zoom: vfOf(sim)?.zoom });
         await push({ x: 0, y: 0.8 });
-        check("again: 2× (FOV 38.59°)", vfOf(sim)?.zoom === 2 && fovSet(2), vfOf(sim)?.zoom);
+        check("again: 2× (FOV 32.20°, above the 30° floor)", vfOf(sim)?.zoom === 2 && fovSet(2), vfOf(sim)?.zoom);
         await push({ x: 0, y: 0.8 });
         check("at the top (no telephoto in v0.1): stays 2×", vfOf(sim)?.zoom === 2);
         await push({ x: 0, y: -0.8 });

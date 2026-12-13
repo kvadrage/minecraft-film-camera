@@ -9,7 +9,7 @@ import {
 import { planRestore, serializeMarker, withoutLock, SOUND_LOWER, FOV_CLEAR_COMMAND } from "../../src/behavior_pack/scripts/core/marker.js";
 import { NV_SIG, NV_POLL_TICKS } from "../../src/behavior_pack/scripts/core/nv_policy.js";
 import { VF_CODE } from "../../src/behavior_pack/scripts/core/ui_codes.js";
-import { fovForZoom, ZOOM_EASE_S } from "../../src/behavior_pack/scripts/core/zoom.js";
+import { BASE_FOV, fovForZoom, ZOOM_EASE_S } from "../../src/behavior_pack/scripts/core/zoom.js";
 
 const T0 = 1000;
 const DIM = "minecraft:overworld";
@@ -132,7 +132,7 @@ test("raise: the ordered effects of §2 steps 1–9, the marker written once and
     assert.equal(m.hud.length, 12);
     assert.ok(!m.hud.includes(3), "TouchControls is never hidden");
     assert.deepEqual({ t: m.t, camId: m.camId, title: m.title, fov: m.fov, cam: m.cam, dead: m.dead }, { t: T0, camId: CAM, title: 1, fov: 1, cam: 1, dead: 0 });
-    assert.deepEqual(effects.find((e) => e.op === "setFov"), { op: "setFov", fov: 70, ease: RAISE_FOV_EASE });
+    assert.deepEqual(effects.find((e) => e.op === "setFov"), { op: "setFov", fov: BASE_FOV, ease: RAISE_FOV_EASE }, "1× = the default slider value (60°)");
     assert.deepEqual(effects.find((e) => e.op === "title"), { op: "title", code: VF_CODE.plain });
     assert.deepEqual(effects.find((e) => e.op === "sound"), { op: "sound", id: SOUND_RAISE });
     assert.deepEqual(effects.at(-1), { op: "status", hint: true });
@@ -182,7 +182,7 @@ test("raise: zoom resets to 1× unless keepZoom (the R5 fallback); telephoto onl
     assert.equal(raised({ zoom: 2 }).state.zoom, 1);
     const k = raised({ zoom: 1.5, keepZoom: true });
     assert.equal(k.state.zoom, 1.5);
-    assert.ok(Math.abs(k.effects.find((e) => e.op === "setFov").fov - 50.05) < 0.01);
+    assert.ok(Math.abs(k.effects.find((e) => e.op === "setFov").fov - 42.10) < 0.01);
     const tele = raised({ zoom: 4, keepZoom: true, tele: true });
     assert.equal(tele.effects.find((e) => e.op === "setFov").fov, 30);
     assert.deepEqual(tele.effects.find((e) => e.op === "tele"), { op: "tele", zoom: 4 });
@@ -333,11 +333,11 @@ test("zoom while raised: absolute FOV per step, ends do nothing, telephoto enter
     assert.deepEqual(z(-1), [], "1× is the bottom");
     let fx = z(1);
     assert.deepEqual(ops(fx), ["setFov", "sound", "status"]);
-    assert.ok(Math.abs(fx[0].fov - 50.05) < 0.01);
+    assert.ok(Math.abs(fx[0].fov - 42.10) < 0.01);
     assert.equal(fx[0].ease, ZOOM_EASE_S);
     assert.deepEqual(fx[1], { op: "sound", id: "random.click", pitch: 0.9 });
     fx = z(1);
-    assert.ok(Math.abs(fx[0].fov - 38.59) < 0.01);
+    assert.ok(Math.abs(fx[0].fov - 32.20) < 0.01);
     fx = z(1);
     assert.deepEqual(ops(fx), ["setFov", "tele", "sound", "status"], "entering the telephoto: FOV 30 then the dolly");
     assert.equal(fx[0].fov, 30);

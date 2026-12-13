@@ -9,7 +9,7 @@ import { initialState, isRaised, sneakLowerTick } from "../../src/behavior_pack/
 import { MARKER_KEY, parseMarker, serializeMarker, planMarker } from "../../src/behavior_pack/scripts/core/marker.js";
 import { parseCam, serializeCam } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { VF_CODE, TITLE_CLEAR } from "../../src/behavior_pack/scripts/core/ui_codes.js";
-import { fovForZoom } from "../../src/behavior_pack/scripts/core/zoom.js";
+import { BASE_FOV, fovForZoom } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { NV_SIG } from "../../src/behavior_pack/scripts/core/nv_policy.js";
 import { PARTICLE_ID, SURFACE_GAP } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { createActionbar } from "../../src/behavior_pack/scripts/core/actionbar.js";
@@ -227,7 +227,7 @@ test("raise: the write-ahead marker first, locks, HUD (never TouchControls), fir
         assert.deepEqual([p.locks[2], p.locks[6], p.locks[5]], [false, false, false]);
         assert.ok(!p.hud.has(3) && p.hud.size === 12, "TouchControls never hidden");
         assert.equal(p.cam, "minecraft:first_person");
-        assert.equal(p.fov, 70);
+        assert.equal(p.fov, BASE_FOV, "1× = 60°, the default slider value");
         assert.equal(p.title, VF_CODE.plain);
         assert.ok(c.sounds.some((x) => x.id === "item.spyglass.use"));
         const st = c.status.at(-1);
