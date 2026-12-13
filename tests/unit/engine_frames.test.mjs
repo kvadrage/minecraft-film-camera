@@ -41,13 +41,18 @@ const col = (/** @type {{ x: number, z: number }} */ p) => `${Math.floor(p.x / 1
 
 /**
  * The fake world + ctx + mc. Blocks: "x,y,z" → { typeId, states }; anything unset is air. A chunk column listed in
- * `unloaded` reads as not loaded. setBlockType over our frame queues its onBreak (delivered by flush()).
+ * `unloaded` reads as not loaded. setBlockType over our frame queues its onBreak (delivered by flush()). `fail` makes
+ * the engine refuse spawnItem / setBlockType / setPermutation the way it does in a loaded chunk that is not ticking.
  * @param {{ record?: string, frame?: boolean, pic?: number, face?: string, wall?: string }} [o]
  */
 function rig(o = {}) {
     /** @type {Map<string, { typeId: string, states: Record<string, any> }>} */
     const blocks = new Map();
     const unloaded = new Set();
+    const fail = { spawn: false, setBlockType: false, setPermutation: false };
+    const notTicking = () => new Error("Trying to access location which is not in a chunk currently loaded and ticking");
+    /** @type {string[]} */
+    const dbgs = [];
     /** @type {{ stack: any, loc: any }[]} */
     const spawned = [];
     /** @type {{ id: string, loc: any }[]} */
@@ -92,16 +97,21 @@ function rig(o = {}) {
                 get isAir() { return get().typeId === AIR; },
                 get isLiquid() { return /water|lava/.test(get().typeId); },
                 get permutation() { const b = get(); return perm(b.typeId, b.states); },
-                setPermutation(/** @type {any} */ p) { blocks.set(pk(at), { typeId: p.typeId, states: { ...p.states } }); },
+                setPermutation(/** @type {any} */ p) {
+                    if (fail.setPermutation) throw notTicking();
+                    blocks.set(pk(at), { typeId: p.typeId, states: { ...p.states } });
+                },
             };
         },
         setBlockType(/** @type {any} */ loc, /** @type {string} */ typeId) {
+            if (fail.setBlockType) throw notTicking();
             const old = blocks.get(pk(loc));
             if (typeId === AIR) blocks.delete(pk(loc));
             else blocks.set(pk(loc), { typeId, states: {} });
             if (old?.typeId === FRAME_BLOCK) pendingBreaks.push({ block: dimension.getBlock(loc), dimension, brokenBlockPermutation: perm(old.typeId, old.states) });
         },
         spawnItem(/** @type {any} */ stack, /** @type {any} */ loc) {
+            if (fail.spawn) throw notTicking();
             spawned.push({ stack, loc });
             return {};
         },
@@ -111,11 +121,11 @@ function rig(o = {}) {
         newItem: (/** @type {string} */ typeId, /** @type {number} */ amount) => ({ typeId, amount }),
     };
 
-    /** @param {string} id @param {{ gameMode?: string, permissionLevel?: number, slots?: any[] }} [p] */
+    /** @param {string} id @param {{ gameMode?: string, permissionLevel?: number, slots?: any[], admin?: boolean }} [p] */
     function addPlayer(id, p = {}) {
         const inv = new Array(36).fill(undefined);
         (p.slots ?? []).forEach((s, i) => { inv[i] = s; });
-        const pl = { id, name: `name-${id}`, isValid: true, gameMode: p.gameMode ?? "Survival", permissionLevel: p.permissionLevel ?? 1, inv, leftover: false, giveThrows: false };
+        const pl = { id, name: `name-${id}`, isValid: true, gameMode: p.gameMode ?? "Survival", permissionLevel: p.permissionLevel ?? 1, inv, leftover: false, giveThrows: false, admin: p.admin === true };
         players.set(id, pl);
         return pl;
     }
@@ -156,9 +166,11 @@ function rig(o = {}) {
         run: (/** @type {() => void} */ fn) => deferred.push(fn),
         later: (/** @type {number} */ t, /** @type {() => void} */ fn) => timers.push({ at: tick + Math.max(0, t), fn }),
         log: (/** @type {string} */ m) => logs.push(m),
+        dbg: (/** @type {string} */ m) => dbgs.push(m),
         error: (/** @type {string} */ w, /** @type {unknown} */ e) => errors.push([w, String(e)]),
         playerById: (/** @type {string} */ id) => players.get(id),
         valid: (/** @type {any} */ p) => !!p && p.isValid,
+        isAdmin: (/** @type {any} */ p) => p.admin === true,
         playerReading: (/** @type {any} */ p) => ({ id: p.id, name: p.name, gameMode: p.gameMode, permissionLevel: p.permissionLevel }),
         session: (/** @type {any} */ p) => (sessions[p.id] ??= { d: {} }),
         msg: (/** @type {any} */ p, /** @type {string} */ key, args = [], opts = {}) => msgs.push({ p: p.id, key, args, opts }),
@@ -195,7 +207,7 @@ function rig(o = {}) {
     const frame = () => blocks.get(pk(POS));
     return {
         ctx, mc, eng, kv, blocks, unloaded, spawned, sounds, logs, errors, msgs, players, handlers, periodic, timers, shown, hidden,
-        addPlayer, flush, advance, frame, dimension, setTick: (/** @type {number} */ t) => { tick = t; }, get tick() { return tick; },
+        fail, dbgs, addPlayer, flush, advance, frame, dimension, setTick: (/** @type {number} */ t) => { tick = t; }, get tick() { return tick; },
     };
 }
 
@@ -418,9 +430,16 @@ test("take refusals keep the record: a full inventory or a leftover ('Make room�
     assert.equal(r.eng.take(r.addPlayer("P3"), "filmcam:pf|bad", /** @type {any} */ (ident)), false, "a malformed key");
 });
 
-test("adminTake (/filmcam:frames n): no rights or identity check, works in an unloaded chunk, refuses a full inventory; no message", () => {
+test("adminTake (/filmcam:frames n): isAdmin re-checked; no game-mode or identity check, works in an unloaded chunk, refuses a full inventory; no message", () => {
     const r = rig({ record: recordJson("bw"), pic: 1 });
-    const adv = r.addPlayer("OP", { gameMode: "Adventure" });
+    // a caller that skipped its own isAdmin guard (script-run commands bypass rights): nothing moves
+    const member = r.addPlayer("M1");
+    assert.deepEqual(r.eng.adminTake(member, KEY), { ok: false, outcome: "rights" });
+    assert.ok(r.kv.get(KEY), "the record stays");
+    assert.ok(member.inv.every((x) => x === undefined), "nothing was given");
+    assert.equal(r.frame()?.states[PIC_STATE], 1);
+    assert.deepEqual(r.msgs, []);
+    const adv = r.addPlayer("OP", { gameMode: "Adventure", admin: true });
     const res = r.eng.adminTake(adv, KEY);
     assert.deepEqual([res.ok, res.outcome], [true, "taken"]);
     assert.ok(adv.inv[0]);
@@ -437,7 +456,7 @@ test("adminTake (/filmcam:frames n): no rights or identity check, works in an un
     // full inventory
     r.kv.set(KEY, recordJson("color"));
     r.ctx.frames = loadFrames(r.kv).frames;
-    const full = r.addPlayer("OP2", { slots: new Array(36).fill({ typeId: "minecraft:dirt" }) });
+    const full = r.addPlayer("OP2", { slots: new Array(36).fill({ typeId: "minecraft:dirt" }), admin: true });
     const res3 = r.eng.adminTake(full, KEY);
     assert.deepEqual([res3.ok, res3.outcome], [false, "inv_full"]);
     assert.ok(r.kv.get(KEY));
@@ -493,6 +512,110 @@ test("onBreak when the frame was replaced by itself keeps the record and repairs
     assert.deepEqual(r.errors, []);
 });
 
+test("dup over loss: a removal whose snapshot can't be spawned keeps the record (no ctx.error, one log line); the poll drops it later", () => {
+    const r = rig({ record: recordJson("night"), pic: 3 });
+    r.fail.spawn = true; // spawnItem refused (an unloaded or not ticking chunk)
+    r.dimension.setBlockType(POS, AIR); // a command or a script: onBreak with no player
+    r.flush();
+    assert.equal(r.frame(), undefined, "the frame is gone");
+    assert.equal(r.spawned.length, 0, "nothing could be spawned …");
+    assert.ok(r.kv.get(KEY) && r.ctx.frames.index.has(KEY), "… so the record stays: the snapshot is not lost");
+    assert.deepEqual(r.errors, [], "no ctx.error: the engine refused, nothing is broken");
+    assert.ok(!r.logs.some((l) => l.includes("snapshot dropped")));
+    assert.equal(r.logs.filter((l) => l.includes("could not be dropped yet")).length, 1);
+    assert.ok(!r.logs.some((l) => /error/i.test(l)), "run.sh greps the word");
+    assert.deepEqual([r.eng.stats.kept, r.eng.stats.deferred], [1, 1]);
+    assert.ok(r.dbgs.some((m) => m.includes("snapshot drop deferred")), r.dbgs.join("\n"));
+    // the poll: a wrong reading, its re-read → the removal, still refused → kept again (no second log line)
+    assert.equal(r.eng.pollKey(KEY, r.tick), "wrong_once");
+    r.advance(RECHECK_TICKS);
+    assert.ok(r.kv.get(KEY));
+    assert.equal(r.eng.stats.kept, 2);
+    assert.equal(r.logs.filter((l) => l.includes("could not be dropped yet")).length, 1, "logged once per record");
+    // the chunk ticks again: the next visit drops the snapshot at the frame and ends the record
+    r.fail.spawn = false;
+    assert.equal(r.eng.pollKey(KEY, r.tick + POLL_EVERY_TICKS), "removed");
+    assert.equal(r.kv.get(KEY), undefined);
+    assert.deepEqual(r.spawned.map((x) => [x.stack.typeId, x.loc]), [[SNAPSHOT_IDS.night, centreOf(POS)]]);
+    assert.ok(r.logs.some((l) => l.includes("is gone (no onBreak): snapshot dropped")));
+    assert.deepEqual(r.errors, []);
+});
+
+test("dup over loss: a record whose snapshot item can't be built is kept as well (that one is a ctx.error)", () => {
+    const r = rig({ record: recordJson("bw") });
+    r.ctx.items.newSnapshot = () => { throw new RangeError("no such item"); };
+    r.blocks.delete(pk(POS));
+    r.eng.onBreak({ block: r.dimension.getBlock(POS), dimension: r.dimension });
+    assert.ok(r.kv.get(KEY), "the record stays");
+    assert.equal(r.spawned.length, 0);
+    assert.ok(r.errors.some(([w]) => w === "frames: snapshot item"), "a defect: reported");
+    assert.equal(r.eng.stats.kept, 1);
+});
+
+test("a loaded chunk that is not ticking: the poll's pop and repair and the support check's pop are 'unknown' — no ctx.error, retried", () => {
+    // the poll pops a floating full frame
+    let r = rig({ record: recordJson("color"), pic: 2 });
+    r.blocks.delete(pk(WALL));
+    r.fail.setBlockType = true;
+    assert.equal(r.eng.pollKey(KEY, 100), "unknown");
+    assert.equal(r.eng.pollKey(KEY, 140), "unknown", "every round tries again …");
+    assert.deepEqual(r.errors, [], "… without a ctx.error (no 'frames: poll failed' line)");
+    assert.ok(r.frame() && r.kv.get(KEY), "nothing changed");
+    assert.deepEqual([r.spawned.length, r.sounds.length, r.eng.stats.deferred], [0, 0, 2], "no frame item, no sound");
+    r.fail.setBlockType = false;
+    assert.equal(r.eng.pollKey(KEY, 180), "popped");
+    r.flush();
+    assert.deepEqual(r.spawned.map((x) => x.stack.typeId).sort(), [FRAME_BLOCK, SNAPSHOT_IDS.color].sort());
+    // the poll repairs a picture
+    r = rig({ record: recordJson("ir"), pic: 0 });
+    r.fail.setPermutation = true;
+    assert.equal(r.eng.pollKey(KEY, 100), "unknown");
+    assert.deepEqual(r.errors, []);
+    r.fail.setPermutation = false;
+    assert.equal(r.eng.pollKey(KEY, 140), "repaired");
+    assert.equal(r.frame()?.states[PIC_STATE], 4);
+    // the support check after an explosion
+    r = rig();
+    r.blocks.delete(pk(WALL));
+    r.fail.setBlockType = true;
+    r.eng.queueSupport({ location: WALL }, r.dimension);
+    r.advance(1);
+    assert.ok(r.frame(), "still floating");
+    assert.deepEqual(r.errors, [], "no 'frames: support check' failure");
+    assert.equal(r.eng.stats.deferred, 1);
+    // a player's tap is no such case: the chunk ticks where a player taps, so a refusal there is a real failure
+    r.fail.setBlockType = false;
+    r.fail.setPermutation = true;
+    const pl = r.addPlayer("P1");
+    r.blocks.set(pk(WALL), { typeId: "minecraft:stone", states: {} });
+    r.blocks.set(pk(POS), { typeId: FRAME_BLOCK, states: { [PIC_STATE]: 2, [FACE_STATE]: "north" } });
+    install(/** @type {any} */ (r.ctx), r.mc, { renderer: NullWallRenderer });
+    ENGINE.frames.tap(pl, pressOn());
+    assert.ok(r.errors.some(([w]) => w === "frames.tap"), "reported");
+});
+
+test("the wall renderer hears show() for an adoption and for the poll's repair of a picture (with the record)", () => {
+    let r = rig({ record: recordJson("ir"), frame: false });
+    install(/** @type {any} */ (r.ctx), r.mc, { renderer: { show: (k, rec) => r.shown.push(`${k}:${rec?.id}`), hide: (k) => r.hidden.push(k) } });
+    r.blocks.set(pk(POS), { typeId: FRAME_BLOCK, states: { [PIC_STATE]: 0, [FACE_STATE]: "north" } });
+    r.handlers.get("after.playerPlaceBlock")?.[0].fn({ block: r.dimension.getBlock(POS), dimension: r.dimension, player: {} });
+    assert.deepEqual(r.shown, [`${KEY}:${SNAPSHOT_IDS.ir}`]);
+    r = rig({ record: recordJson("bw"), pic: 3 });
+    assert.equal(r.eng.pollKey(KEY, 100), "repaired");
+    assert.deepEqual(r.shown, [KEY]);
+    assert.equal(r.eng.pollKey(KEY, 140), "ok");
+    assert.deepEqual(r.shown, [KEY], "a right picture is no news");
+});
+
+test("the poll reads no record while the picture is right (the index keeps the pic)", () => {
+    const r = rig({ record: recordJson("color"), pic: 2 });
+    let reads = 0;
+    const get = r.kv.get;
+    r.ctx.frames.kv = { ...r.ctx.frames.kv, get: (/** @type {string} */ k) => (reads++, get(k)) };
+    for (let t = 0; t < 5; t++) assert.equal(r.eng.pollKey(KEY, 100 + 40 * t), "ok");
+    assert.equal(reads, 0);
+});
+
 test("a snapshot whose name the item can't carry still comes back, without the name", () => {
     const s = snapshot("color");
     const json = encodePhotoFrameRecord({ id: s.typeId, snap: JSON.parse(s.snap), pic: s.pic, name: "x".repeat(300), by: "n", byId: "P1" });
@@ -529,10 +652,20 @@ test("break guard: a full frame + no free slot → cancel and 'Make room…' (de
     const e3 = { ...ev(), player: pl };
     r.eng.guardBreak(e3);
     assert.equal(e3.cancel, false);
-    const e4 = { ...ev(), cancel: true };
+    // a raised photographer's break that A already cancelled: a full player with no recent message, so only the
+    // "already cancelled" rule can keep D quiet (the 20-tick message throttle can't)
+    const full2 = r.addPlayer("F2", { slots: new Array(36).fill({ typeId: "minecraft:dirt" }) });
+    const guarded = r.eng.stats.guarded;
+    const e4 = { ...ev(), player: full2, cancel: true };
     r.eng.guardBreak(e4);
     r.flush();
-    assert.equal(r.msgs.length, 2, "an already cancelled event is left alone");
+    assert.equal(e4.cancel, true);
+    assert.equal(r.eng.stats.guarded, guarded, "an already cancelled event is left alone: not counted …");
+    assert.equal(r.msgs.length, 2, "… and no 'Make room…' for it");
+    const e4b = { ...ev(), player: full2, cancel: false };
+    r.eng.guardBreak(e4b);
+    r.flush();
+    assert.deepEqual([e4b.cancel, r.eng.stats.guarded, r.msgs.length], [true, guarded + 1, 3], "the same player's own break is guarded");
     const stone = { block: r.dimension.getBlock(WALL), dimension: r.dimension, player: full, cancel: false };
     r.eng.guardBreak(stone);
     assert.equal(stone.cancel, false);
