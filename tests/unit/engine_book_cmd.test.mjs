@@ -411,6 +411,7 @@ test("before the world is ready every command answers 'still starting' and does 
     await flush();
     assert.deepEqual(c.chats.map((x) => x.key), ["filmcam.cmd.not_ready", "filmcam.cmd.not_ready"]);
     assert.equal(c.shown.length, 0);
+    assert.match(h.status(CONSOLE).message ?? "", /still starting/, "the console is told why");
 });
 
 // ── the texts ────────────────────────────────────────────────────────────────

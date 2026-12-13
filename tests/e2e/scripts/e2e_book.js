@@ -703,11 +703,13 @@ test("book: the first operator gets the Camera Handbook once per world (the flag
 }, { nocheats: true });
 
 // ── persistence ────────────────────────────────────────────────────────────────
-persist("book: the world settings survive a restart (an unknown key too); /filmcam:debug does not", {
+persist("book: the world settings and the first operator's book flag survive a restart; /filmcam:debug does not", {
     async a() {
         const w = createSettingsWriter(M.ctx);
         const r = w.words(undefined, "captureLoad", "light"); // captureLoad only changes speed: harmless for the other areas' phase B
-        world.setDynamicProperty("filmcam_test:book", JSON.stringify({ stored: world.getDynamicProperty(SETTINGS_PROPERTY) ?? null }));
+        const flag = M.ctx.kv.get(BOOK_FLAG);
+        world.setDynamicProperty("filmcam_test:book", JSON.stringify({ stored: world.getDynamicProperty(SETTINGS_PROPERTY) ?? null, flag: typeof flag === "string" ? flag : null }));
+        M.ctx.kv.set(BOOK_FLAG, JSON.stringify({ v: 1, to: "filmcam_persist", t: system.currentTick }));
         M.ctx.debug = true;
         check("captureLoad light saved", r.ok && M.ctx.settings.get().captureLoad === "light" && world.getDynamicProperty(SETTINGS_PROPERTY) === '{"v":1,"captureLoad":"light"}', world.getDynamicProperty(SETTINGS_PROPERTY));
     },
@@ -717,9 +719,14 @@ persist("book: the world settings survive a restart (an unknown key too); /filmc
         check("after the restart the loader read captureLoad light back", M.ctx.settings.get().captureLoad === "light" && M.ctx.settings.get().captionCoords === false, M.ctx.settings.get());
         check("the stored property is unchanged", world.getDynamicProperty(SETTINGS_PROPERTY) === saved?.stored, { now: world.getDynamicProperty(SETTINGS_PROPERTY), before: saved?.stored });
         check("the debug log is memory only: off after the restart", M.ctx.debug === false);
+        const flag = M.ctx.kv.get(BOOK_FLAG);
+        check("the book flag survived: the restarted giver counts the first operator's book as given (once per world)", __book.giver()?.given() === true &&
+            typeof flag === "string" && JSON.parse(flag).to === "filmcam_persist", flag);
+        M.ctx.kv.set(BOOK_FLAG, saved?.flag ?? undefined);
+        __book.giver()?.reload();
         createSettingsWriter(M.ctx).reset(undefined);
         world.setDynamicProperty("filmcam_test:book", undefined);
-        check("reset to the defaults afterwards", JSON.stringify(M.ctx.settings.get()) === JSON.stringify(defaults()));
+        check("reset to the defaults and the earlier flag afterwards", JSON.stringify(M.ctx.settings.get()) === JSON.stringify(defaults()) && (M.ctx.kv.get(BOOK_FLAG) ?? null) === (saved?.flag ?? null));
     },
 });
 

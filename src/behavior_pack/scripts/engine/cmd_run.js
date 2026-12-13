@@ -94,6 +94,12 @@ export function createCommands(ctx, deps) {
     const playerOnly = (src, what) => fail(`Run it as a player: ${what}`);
 
     /**
+     * A refused command's result: the player was told in chat; the console gets the reason (it is refused only before
+     * the world is ready).
+     * @param {CmdSource} src
+     */
+    const refused = (src) => fail(src.player ? undefined : "Film Camera is still starting: try again in a moment");
+    /**
      * A GameDirectors command's own guard (script-run commands bypass the engine's): false = refused (told).
      * @param {CmdSource} src
      */
@@ -258,7 +264,7 @@ export function createCommands(ctx, deps) {
     return {
         /** /filmcam:status: a form for players, one English line for the console. @param {CmdSource} src */
         status(src) {
-            if (!allowed(src)) return fail();
+            if (!allowed(src)) return refused(src);
             if (src.player) {
                 page(src, tr("filmcam.status.title"), () => statusLines(statusData()));
                 return ok();
@@ -268,7 +274,7 @@ export function createCommands(ctx, deps) {
 
         /** /filmcam:release <player>: lower that player's camera (A restores). @param {CmdSource} src @param {unknown} targets */
         release(src, targets) {
-            if (!allowed(src)) return fail();
+            if (!allowed(src)) return refused(src);
             const t = oneTarget(src, targets);
             if (!t.target) return /** @type {CmdResult} */ (t.refusal);
             const target = t.target, name = String(target.name);
@@ -284,7 +290,7 @@ export function createCommands(ctx, deps) {
 
         /** /filmcam:inspect: the held item's data (players only). @param {CmdSource} src */
         inspect(src) {
-            if (!allowed(src)) return fail();
+            if (!allowed(src)) return refused(src);
             const p = src.player;
             if (!p) return playerOnly(src, "it reads the item in your hand");
             page(src, tr("filmcam.cmd.inspect.title"), () => inspectLines(inspectData(p)));
@@ -297,7 +303,7 @@ export function createCommands(ctx, deps) {
          * @param {CmdSource} src @param {unknown} settingWord @param {unknown} valueWordIn
          */
         set(src, settingWord, valueWordIn) {
-            if (!allowed(src)) return fail();
+            if (!allowed(src)) return refused(src);
             const features = ctx.settings.features;
             if (settingWord === undefined) {
                 const p = src.player;
@@ -332,7 +338,7 @@ export function createCommands(ctx, deps) {
 
         /** /filmcam:book [player]: a Camera Handbook for that player (or yourself). @param {CmdSource} src @param {unknown} targets */
         book(src, targets) {
-            if (!allowed(src)) return fail();
+            if (!allowed(src)) return refused(src);
             let target;
             if (targets === undefined) {
                 if (!src.player) return fail("Name a player: /filmcam:book <player>");
@@ -360,7 +366,7 @@ export function createCommands(ctx, deps) {
          * @param {CmdSource} src @param {unknown} n
          */
         frames(src, n) {
-            if (!allowed(src)) return fail();
+            if (!allowed(src)) return refused(src);
             const list = read("frames", () => frameList(ctx.frames)) ?? [];
             if (n === undefined) {
                 if (src.player) {
@@ -394,7 +400,7 @@ export function createCommands(ctx, deps) {
          * @param {CmdSource} src @param {unknown} hours
          */
         prune(src, hours) {
-            if (!allowed(src)) return fail();
+            if (!allowed(src)) return refused(src);
             const minRaw = durationRaw(hoursTicks(PRUNE_MIN_HOURS));
             const h = hours === undefined ? null : typeof hours === "number" ? hours : NaN;
             if (h !== null && (!Number.isFinite(h) || h < PRUNE_MIN_HOURS)) return answer(src, false, "filmcam.cmd.prune.min", [minRaw], `The age must be at least ${PRUNE_MIN_HOURS} h`);
@@ -417,7 +423,7 @@ export function createCommands(ctx, deps) {
 
         /** /filmcam:debug <on|off>: the debug log (memory only, ends on restart). @param {CmdSource} src @param {unknown} word */
         debug(src, word) {
-            if (!allowed(src)) return fail();
+            if (!allowed(src)) return refused(src);
             const w = typeof word === "string" ? word.trim().toLowerCase() : "";
             if (w !== "on" && w !== "off") return badWord(src, word);
             ctx.debug = w === "on"; // memory only: allowed in the callback
@@ -432,7 +438,7 @@ export function createCommands(ctx, deps) {
         fix(src) {
             const p = src.player;
             if (!p) return playerOnly(src, "it restores your own view");
-            if (!ctx.ready) return answer(src, false, "filmcam.cmd.not_ready", [], "not ready");
+            if (!ctx.ready) return answer(src, false, "filmcam.cmd.not_ready", [], "Film Camera is still starting: try again in a moment");
             const e = ctx.session(p).e;
             const now = ctx.now();
             if (typeof e.fixAt === "number" && now >= e.fixAt && now - e.fixAt < FIX_GAP) return answer(src, false, "filmcam.cmd.fix.wait", [], "wait");
