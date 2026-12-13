@@ -40,6 +40,10 @@ Owner decisions:
   snapshot captions = a world setting in an add-on **settings book** (Prank Chest pattern, operators change world
   settings), **off by default** (dimension + biome only); exposed film and cameras holding frames are refused by
   vanilla item frames (hint), snapshots are allowed.
+- 2026-12-12 (spec §17 proposals, all approved): settings book = Camera Handbook «Справочник фотографа»
+  (`filmcam:handbook`, shapeless book + glass pane, the first operator gets one); if R1 shows the touch Aim button hides
+  while raised, Sneak takes the picture and lowers, Jump lowers; a Photo Frame removed with no player involved drops its
+  snapshot (the only exception to "never on the ground"); caps: 32 photo frames per player, 128 per world.
 
 ## Owner and conventions (from Prank Chest — keep them)
 - **Messages to the owner are in Russian** — every message, including short progress notes during long runs.
