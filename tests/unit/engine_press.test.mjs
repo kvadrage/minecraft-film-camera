@@ -283,6 +283,12 @@ test("the router's hint lines fit the iPad's actionbar (re-walk, a 4:3 screen: �
     }
 });
 
+test("the snapshot's selection hint names the item once (battery: «Снимок: снимок ∙ …» repeated the word) and says what a press does: look", () => {
+    const hint = tr("filmcam.msg.item.snapshot", { translate: ITEM_NAMES.snapshot });
+    assert.equal(renderLine(hint, "ru_RU"), "Снимок: посмотреть ∙ можно повесить в фоторамку");
+    assert.equal(renderLine(hint, "en_US"), "Snapshot: look ∙ hang it in a Photo Frame");
+});
+
 test("idle entity taps are never presses; an event another add-on cancelled is ignored", () => {
     const { c } = fakeCtx();
     const rec = recordEngine();

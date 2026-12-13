@@ -339,7 +339,7 @@ test("core: selection hints — a filmcam item's hint comes ITEM_HINT_DELAY_TICK
         await sleep(25);
         const seen = actionbarWith(from, sim.name, "filmcam.msg.item.snapshot");
         if (seen.length) {
-            check(`selecting a snapshot shows 'Snapshot: the picture …' once, ${ITEM_HINT_DELAY_TICKS} ticks after the slot change (not over the vanilla name popup)`,
+            check(`selecting a snapshot shows 'Snapshot: look …' once, ${ITEM_HINT_DELAY_TICKS} ticks after the slot change (not over the vanilla name popup)`,
                 early.length === 0 && seen.length === 1 && seen[0].tick - t0 >= ITEM_HINT_DELAY_TICKS - 1, { early: early.length, ticksAfter: seen.map((c) => c.tick - t0) });
             const f2 = CAPTURE.calls.length;
             sim.selectedSlotIndex = 6; // the handbook…

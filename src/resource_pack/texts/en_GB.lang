@@ -74,7 +74,7 @@ filmcam.msg.eject.yes=Eject
 ## Hints when a Film Camera item is selected (%s = the item's name)
 filmcam.msg.item.camera=%s: look through the viewfinder
 filmcam.msg.item.exposed=%s: negatives ∙ to a Darkroom Table
-filmcam.msg.item.snapshot=%s: the picture ∙ hang it in a Photo Frame
+filmcam.msg.item.snapshot=%s: look ∙ hang it in a Photo Frame
 filmcam.msg.item.handbook=%s: how the camera works
 ## Item frames (vanilla) and Photo Frames («Рамка» is the vanilla Item Frame: ours is always «Фоторамка»)
 filmcam.msg.vframe.snapshot=Hang it in a Photo Frame to see the picture
