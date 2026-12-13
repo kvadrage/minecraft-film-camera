@@ -56,7 +56,7 @@ export const CACHE_SIZE = 32;
 /** Lang keys of the viewers. */
 export const KEYS = Object.freeze({
     title: "filmcam.viewer.title",                 // Frame %s/%s ∙ %s (a negative: the zoom)
-    titleBlank: "filmcam.msg.viewer.title_blank",  // Frame %s/%s (a snapshot, a blank frame)
+    titleBlank: "filmcam.msg.viewer.title_blank",  // Frame %s/%s (a blank frame, a negative of unknown zoom)
     blank: "filmcam.msg.viewer.blank",             // This frame is blank
     damaged: "filmcam.msg.viewer.damaged",         // This snapshot is damaged
     frameDamaged: "filmcam.viewer.frame_damaged",  // This frame is damaged (a negative)
@@ -67,7 +67,7 @@ export const KEYS = Object.freeze({
     take: "filmcam.msg.viewer.btn.take",           // Take the snapshot
     back: "filmcam.viewer.back",                   // Back
     picture: "filmcam.msg.menu.btn.picture",       // Picture: %s
-    snapshot: "Snapshot",                          // the item name (a title when the snap itself is unreadable)
+    snapshot: "Snapshot",                          // the item name: the title of a snapshot without an anvil name
     exposed: "ExposedFilm",                        // the item name (the title of a film with no frames left)
     table: "DarkroomTable",                        // the item name: [Darkroom Table] back to page D1
 });
@@ -81,7 +81,7 @@ export const TIER_KEYS = Object.freeze({ fine: "filmcam.tier.fine", simple: "fil
  * @typedef {Object} Picture  what a viewer page shows (viewer_flow.js renders and caches it)
  * @property {string} process the DISPLAY256 process of the picture: bw | color | night | ir | negative
  * @property {Record<string, any>} [header] the frame header (captions); absent when unreadable
- * @property {Record<string, any>} [snap] a snapshot's filmcam:snap object (titles: fr, p)
+ * @property {Record<string, any>} [snap] a snapshot's filmcam:snap object (no title reads it any more)
  * @property {Uint8Array} [indices] w·h DISPLAY256 indices (fine / simple tiers)
  * @property {number} [w]
  * @property {number} [h]
@@ -156,8 +156,8 @@ export function shortName(name, max = TITLE_NAME_MAX) {
 
 /**
  * A snapshot's title (an item's or a Photo Frame's): its anvil name, short (shortName), else 'Snapshot' — the item's
- * own name. Never 'Frame 3/12': that read like an album of 12 pictures; the frame, the mode and the process are in
- * Details and on the lore.
+ * own name. Never 'Frame 3/12': that read like an album of 12 pictures. The mode and the process are in Details and on
+ * the lore; a snapshot's frame number is shown nowhere now (Details and the lore never had it).
  * @param {string | undefined} [name] the item's name tag (a frame record's name)
  */
 export function snapshotCaption(name) {
