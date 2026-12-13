@@ -397,7 +397,7 @@ test("lower by Sneak: the marker's restore (camera, FOV clear, title §r, HUD re
         emit(c, "input.button", p, "sneak", c.tick);
         const s = session(c, p);
         assert.ok(!isRaised(s.vf));
-        assert.equal(sneakLowerTick(s.vf), c.tick, "the 20-tick sneak guard starts");
+        assert.equal(sneakLowerTick(s.vf), c.tick, "the 'lowered by Sneak' mark is set");
         assert.equal(p.cam, "default");
         assert.equal(p.fov, "default", "setFov() = the FOV clear (F26)");
         assert.equal(p.title, TITLE_CLEAR);

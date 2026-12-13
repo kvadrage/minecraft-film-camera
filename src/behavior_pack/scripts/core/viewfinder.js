@@ -67,9 +67,10 @@
 //  thermal {on}                                start / stop the thermal markers for this viewer (core/thermal.js)
 //  tele {zoom} / teleEnd                       telephoto dolly at zoom (entering: Ds = Draw) / back to first person
 //  sound {id, pitch?}                          player.playSound (this player only)
-//  status {hint?}                              re-render the actionbar status (+ the control hint) via the arbiter
+//  status {hint?}                              re-render A's actionbar line via the arbiter: hint → the control hint
+//                                              alone for a while, else the status alone (one line at a time)
 //  message {key}                               a short actionbar message via the arbiter
-//  firstHint                                   the first-raise chat line (filmcam.msg.hint.first; filmcam:pref.seen)
+//  firstHint                                   the first-raise chat line, by the input mode (filmcam:pref.seen)
 //  shutter {mode, zoom}                        run the §6 shutter with this pose's mode and zoom
 //  cameraWrite {camId, mode, zoom}             at lower(): store mode and zoom on the camera found by camId
 //  rewindRetry                                 retry a pending rewind (§7: on every lowering)
