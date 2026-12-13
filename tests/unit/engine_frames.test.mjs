@@ -575,6 +575,21 @@ test("support: an empty frame pops too; a frame hanging on another block stays; 
     assert.equal(r.blocks.get(pk(other))?.typeId, FRAME_BLOCK, "the west-facing frame does not hang on the removed block");
 });
 
+test("support: a cell next to two removed blocks is checked once and still pops a frame that hung on the second one", () => {
+    const r = rig({ frame: false });
+    // the frame at (10, 64, 10) faces west: it hangs on (11, 64, 10); (10, 64, 11) north-south of it is removed too
+    r.blocks.set(pk(POS), { typeId: FRAME_BLOCK, states: { [PIC_STATE]: 0, [FACE_STATE]: "west" } });
+    const east = { x: 11, y: 64, z: 10 };
+    r.blocks.set(pk(east), { typeId: "minecraft:stone", states: {} });
+    r.blocks.delete(pk(east));
+    r.blocks.delete(pk(WALL));
+    r.eng.queueSupport({ location: WALL }, r.dimension); // first: the cell is its north neighbour (face north expected)
+    r.eng.queueSupport({ location: east }, r.dimension); // then: its west neighbour (face west — the frame's)
+    r.advance(1);
+    assert.equal(r.frame(), undefined, "popped although the cell was first seen for the other removed block");
+    assert.deepEqual(r.spawned.map((x) => x.stack.typeId), [FRAME_BLOCK]);
+});
+
 test("support: an explosion's removed blocks are checked in one deferred pass, spread over ticks by the read budget", () => {
     const r = rig({ record: recordJson("bw"), pic: 1 });
     r.blocks.delete(pk(WALL));

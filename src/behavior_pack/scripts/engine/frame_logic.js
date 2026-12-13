@@ -326,7 +326,7 @@ export function createFrameEngine(ctx, mc, o = {}) {
             case "removed": stats.removed++; break;
             default: break;
         }
-        if (r.ok && r.record && (r.outcome === "hung" || r.outcome === "replaced" || r.outcome === "repaired" || r.outcome === "adopted")) show(key, r.record, pos);
+        if (r.ok && r.record && (r.outcome === "hung" || r.outcome === "replaced" || r.outcome === "repaired")) show(key, r.record, pos);
         else if (GONE_OUTCOMES.has(r.outcome)) hide(key);
     }
 
@@ -486,8 +486,10 @@ export function createFrameEngine(ctx, mc, o = {}) {
                 seen.add(nid);
                 reads++;
                 try {
+                    // any face: a cell next to two removed blocks is visited once, and commitFrame pop checks the
+                    // frame's OWN support (a frame hanging on a block that is still there answers "supported")
                     const b = env.readBlock(n.pos);
-                    if (!b || b.typeId !== FRAME_BLOCK || b.face !== n.face) continue;
+                    if (!b || b.typeId !== FRAME_BLOCK) continue;
                     stats.supportChecks++;
                     const r = commitFrame(ctx.frames, { type: "pop", pos: n.pos }, env, ctx.now());
                     settle(frameKey(n.pos), n.pos, r);
