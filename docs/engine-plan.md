@@ -139,6 +139,7 @@ here: don't add it — report it.
 | `viewer.openFrame(player, view)` | void | C | D | a full Photo Frame tapped: the frame viewer, [Take the snapshot] first when `view.canTake` |
 | `viewer.tierOf(player)` | `Tier` (`"text"`) | C | A | the camera menu's [Picture: …] label |
 | `viewer.cycleTier(player)` | `Tier` (`"text"`) | C | A | the camera menu's [Picture: …] button: store and return the next tier |
+| `viewer.openCameraFrames(player)` | `false` | C | A | v0.2: the camera menu's [View frames]: the negatives of the film loaded in the held camera (docs/v0.2-PLAN.md) |
 | `darkroom.open(player, press)` | void | C | press | a press on a Darkroom Table (any item or none, §10 of this file) |
 | `frames.tap(player, press)` | void | D | press | a press on a Photo Frame (any item or none): commitFrame tap |
 | `frames.onBreak(e)` | void | D | main | the frame component's onBreak (deferred by the engine, every removal path, F29) |

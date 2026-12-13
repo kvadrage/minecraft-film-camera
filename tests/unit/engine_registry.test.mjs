@@ -23,6 +23,7 @@ const SAFE = {
     "film.prune": { ok: true, dryRun: true, minAge: 0, rolls: [], frames: 0 },
     "viewer.tierOf": "text",
     "viewer.cycleTier": "text",
+    "viewer.openCameraFrames": false,
     "frames.take": false,
     "frames.adminTake": { ok: false, outcome: "gone" },
 };
@@ -33,7 +34,7 @@ test("every planned function is in ENGINE, and ENGINE holds nothing the plan doe
         assert.deepEqual(Object.keys(ENGINE[area]).sort(), Object.keys(fns).sort(), area);
         for (const name of Object.keys(fns)) assert.equal(typeof ENGINE[area][name], "function", `${area}.${name}`);
     }
-    assert.equal(planStatus().length, 24, "the plan covers the cross-area calls (24 functions)");
+    assert.equal(planStatus().length, 25, "the plan covers the cross-area calls (25 functions)");
 });
 
 test("every plan entry names an owner A–E, an existing file of that area, and known callers", () => {
