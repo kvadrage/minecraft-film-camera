@@ -14,9 +14,10 @@ import { camera, loadedCamera, filmRolls, exposedFilm, fillInventory, give } fro
 import { __captureTest } from "./engine/capture_engine.js";
 import { __filmTest } from "./engine/film_engine.js";
 import { SHUTTER_SOUND } from "./engine/capture_area.js";
-import { WX_PROPERTY, headerOf } from "./engine/capture_world.js";
+import { WX_PROPERTY, headerOf, dimensionAdapter } from "./engine/capture_world.js";
+import { MC_ENV } from "./engine/capture_env.js";
 import { decodeStoreFrame, encodeStoreFrame, utf8Bytes } from "./core/codec.js";
-import { castSteps } from "./core/capture_plan.js";
+import { castSteps, runCapture } from "./core/capture_plan.js";
 import {
     rollInfo, frameKey, rollKey, storedFrames, readFrame, deleteRoll, commitStoreFrame, newRollId, FILM_STORE_MAX,
     FILM_SHARE_MAX, ORPHAN_AGE,
@@ -25,7 +26,7 @@ import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, ITEM_FILM, parseCam, parseF
 import { kindOf, albedoOf, heatOf, depthOf, faceOf, hasFlag, depthCode, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, KIND_SKY, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, HEAT_HOT, FACE_UP } from "./core/pixel.js";
 import { blockColor } from "./data/block_colors_v1.js";
 import { zoomFov } from "./core/zoom.js";
-import { basisFromRotation, rayCamera, rayDir } from "./core/raymath.js";
+import { basisFromRotation, rayCamera, rayDir, rayExitCell, faceExitT, hitDistance } from "./core/raymath.js";
 
 const Z = ZONES.capture;
 const FLOOR = Y - 1;
@@ -322,6 +323,146 @@ test("capture: depths from the ray, never block.location + faceLocation (F49) �
     } finally {
         fill(POND.x0, FLOOR, POND.z0, POND.x1, FLOOR, POND.z1, "grass_block");
         dropRolls(roll);
+    }
+}, { nocheats: true });
+
+// ── F49: plants hit from outside, from every side ───────────────────────────────
+// A plant's hit lies inside its cell, where faceLocation (the fraction of the hit point, F49) IS the offset from the
+// corner: the hit point is block.location + faceLocation, and core hitDistance must give its distance along the ray. The
+// face the engine names is checked too (the F23 probe saw tall grass hits named "North" whatever the side).
+test("capture: F49 plants probe — plants (tall grass, flowers, a sapling, a fern, a sunflower, short grass) hit from eight sides: for every hit inside the plant's cell core hitDistance is the distance to the hit point (block.location + faceLocation), whatever face the engine names", async () => {
+    const BASE = { x: 2, z: 58 }; // a row along x at z 58, on the floor (x 2 … 20, every 3 blocks)
+    const kinds = [["tall_grass", true], ["poppy"], ["dandelion"], ["oak_sapling"], ["fern"], ["sunflower", true], ["short_grass"]];
+    const cells = kinds.map(([id, two], k) => ({ id, two: two === true, c: { x: BASE.x + 3 * k, y: Y, z: BASE.z } }));
+    const norm = (v) => { const l = Math.hypot(v.x, v.y, v.z); return { x: v.x / l, y: v.y / l, z: v.z / l }; };
+    const rows = [];
+    try {
+        for (const { id, two, c } of cells) {
+            cmd(`setblock ${c.x} ${c.y} ${c.z} ${id}${two ? ' ["upper_block_bit"=false]' : ""}`);
+            if (two) cmd(`setblock ${c.x} ${c.y + 1} ${c.z} ${id} ["upper_block_bit"=true]`);
+        }
+        await sleep(5);
+        const placed = Object.fromEntries(cells.map(({ id, c }) => { try { return [id, dim.getBlock(c)?.typeId ?? "none"]; } catch (e) { return [id, String(e).slice(0, 60)]; } }));
+        info("F49 plants placed", placed);
+        // eight horizontal directions (slightly down), aimed at a few points of the plant's cell from 2.5 blocks away
+        const dirs = [[0, 1], [1, 1], [1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0], [-1, 1]].map(([x, z]) => norm({ x, y: -0.15, z }));
+        const aims = [[0.5, 0.3, 0.5], [0.42, 0.45, 0.57], [0.6, 0.2, 0.38]];
+        for (const { id, c } of cells) {
+            for (const d of dirs) {
+                for (const a of aims) {
+                    const aim = { x: c.x + a[0], y: c.y + a[1], z: c.z + a[2] };
+                    const o = { x: aim.x - d.x * 2.5, y: aim.y - d.y * 2.5, z: aim.z - d.z * 2.5 };
+                    let h;
+                    try { h = dim.getBlockFromRay(o, d, { maxDistance: 6, includeLiquidBlocks: false, includePassableBlocks: true }); } catch { /* none */ }
+                    const loc = h?.block?.location;
+                    if (!h || !loc || loc.x !== c.x || loc.y !== c.y || loc.z !== c.z) { rows.push({ id, d, hit: h ? `${h.block.typeId}@${loc?.x},${loc?.y},${loc?.z}` : "miss" }); continue; }
+                    const fl = h.faceLocation;
+                    const P = { x: loc.x + fl.x, y: loc.y + fl.y, z: loc.z + fl.z }; // the hit point (inside the cell)
+                    const tP = (P.x - o.x) * d.x + (P.y - o.y) * d.y + (P.z - o.z) * d.z;
+                    const off = Math.hypot(o.x + d.x * tP - P.x, o.y + d.y * tP - P.y, o.z + d.z * tP - P.z);
+                    const t = hitDistance(o, d, loc, h.face, fl, 0);
+                    rows.push({ id, d: { x: r3(d.x), z: r3(d.z) }, face: h.face, fl: { x: r3(fl.x), y: r3(fl.y), z: r3(fl.z) }, onRay: off < 0.01, tHit: r3(tP), tCore: r3(t) });
+                }
+            }
+        }
+        const hits = rows.filter((r) => r.face !== undefined);
+        const faces = {};
+        for (const r of hits) (faces[r.id] ??= {})[r.face] = ((faces[r.id] ??= {})[r.face] ?? 0) + 1;
+        info("F49 plants: the faces the engine names per plant (counts)", faces);
+        info("F49 plants: misses or hits elsewhere", rows.filter((r) => r.face === undefined).length);
+        const offRay = hits.filter((r) => !r.onRay);
+        const wrong = hits.filter((r) => r.onRay && Math.abs(r.tCore - r.tHit) > 0.02);
+        info("F49 plants: rows where core hitDistance differs from the hit point's distance", wrong.slice(0, 24));
+        // a shape that reaches past its cell (short grass is offset per position) puts a hit outside it: not judged here
+        info("F49 plants: hits off the ray at block.location + faceLocation (outside the cell: not judged)", { n: offRay.length, first: offRay.slice(0, 6) });
+        check("core hitDistance is the distance to the hit point for every plant hit inside its cell, whatever face the engine names (a mob in front of the plant's shape must win over it)",
+            hits.length - offRay.length >= 60 && wrong.length === 0, { hits: hits.length, onRay: hits.length - offRay.length, wrong: wrong.length, first: wrong.slice(0, 6) });
+    } finally {
+        for (const { two, c } of cells) {
+            if (two) cmd(`setblock ${c.x} ${c.y + 1} ${c.z} air`);
+            cmd(`setblock ${c.x} ${c.y} ${c.z} air`);
+        }
+    }
+}, { nocheats: true });
+
+// ── F23: a ray that starts inside a block ───────────────────────────────────────
+// The capture re-casts from the exit point when the ray's own start cell comes back "at its exit face" (F23, stage 1:
+// oak leaves, +z only, face South). Since F49 the core tells that case by the hit FACE (core faceExitT ≈ rayExitCell's
+// t), never by faceLocation — so the face is checked here on every side and across edges. A photographer's eye can also
+// stand in a passable block (tall grass, a cobweb): what the engine returns for a ray starting inside one is logged
+// with the core's verdict, and how much of a picture taken from inside it shows that block.
+test("capture: F23 probe — a ray starting inside leaves gets them back at the face it leaves through, on every side and across edges (the core's exit rule holds), and a capture from inside them never shows them; plants and a cobweb the ray starts in (logged)", async () => {
+    const LEAF = { x: F49.x + 3, y: Y + 3, z: F49.z + 4 }; // floating persistent oak leaves
+    const WEB = { x: F49.x + 6, y: Y + 3, z: F49.z + 4 }; // a floating cobweb
+    const GRASS = { x: F49.x + 3, y: Y, z: F49.z + 6 }; // short grass on the floor
+    const TALL = { x: F49.x + 6, y: Y, z: F49.z + 6 }; // tall grass, two cells
+    const TALL_UP = { x: TALL.x, y: TALL.y + 1, z: TALL.z };
+    const norm = (v) => { const l = Math.hypot(v.x, v.y, v.z); return { x: v.x / l, y: v.y / l, z: v.z / l }; };
+    const v3 = (a) => ({ x: a[0], y: a[1], z: a[2] });
+    const r3v = (p) => ({ x: r3(p.x), y: r3(p.y), z: r3(p.z) });
+    try {
+        cmd(`setblock ${LEAF.x} ${LEAF.y} ${LEAF.z} oak_leaves ["persistent_bit"=true]`);
+        cmd(`setblock ${WEB.x} ${WEB.y} ${WEB.z} web`);
+        cmd(`setblock ${GRASS.x} ${GRASS.y} ${GRASS.z} short_grass`);
+        cmd(`setblock ${TALL.x} ${TALL.y} ${TALL.z} tall_grass ["upper_block_bit"=false]`);
+        cmd(`setblock ${TALL_UP.x} ${TALL_UP.y} ${TALL_UP.z} tall_grass ["upper_block_bit"=true]`);
+        await sleep(5);
+        const placed = Object.fromEntries([["leaves", LEAF], ["web", WEB], ["short grass", GRASS], ["tall grass", TALL], ["tall grass upper", TALL_UP]]
+            .map(([k, c]) => { try { return [k, dim.getBlock(c)?.typeId ?? "none"]; } catch (e) { return [k, String(e).slice(0, 80)]; } }));
+        info("F23 probe blocks", placed);
+        // the six sides (each slightly off the axis), two edges and a corner-ish diagonal
+        const dirs = [[0.03, 1, 0.02], [0.02, -1, 0.03], [1, 0.03, -0.02], [-1, 0.02, 0.03], [0.03, -0.02, 1], [-0.02, 0.03, -1], [1, 0, 1], [0, -1, -1], [0.7, -1, -0.5]].map((a) => norm(v3(a)));
+        /** One cast from inside `cell` (at offset `off`) and the core's verdict on it (core/capture_plan.js tracePixel). */
+        const cast = (label, cell, off, d) => {
+            const o = { x: cell.x + off[0], y: cell.y + off[1], z: cell.z + off[2] };
+            let h, err;
+            try { h = dim.getBlockFromRay(o, d, { maxDistance: 4, includeLiquidBlocks: true, includePassableBlocks: true }); } catch (e) { err = String(e).slice(0, 120); }
+            const loc = h?.block?.location;
+            const own = !!loc && loc.x === cell.x && loc.y === cell.y && loc.z === cell.z;
+            const ex = rayExitCell(o, d, cell);
+            const tf = own ? faceExitT(o, d, cell, h.face) : null;
+            const verdict = !h ? "miss" : !own ? "beyond" : ex && tf !== null && Math.abs(tf - ex.t) <= 1e-4 ? "exit re-cast"
+                : `a hit at ${r3(hitDistance(o, d, cell, h.face, h.faceLocation, 0))}`;
+            return { label, d: r3v(d), type: h?.block?.typeId ?? err ?? "miss", at: loc, face: h?.face, exitFace: ex?.face, fl: h ? r3v(h.faceLocation) : undefined, verdict };
+        };
+        const leaves = [];
+        for (const off of [[0.37, 0.41, 0.43], [0.62, 0.55, 0.29]]) for (const d of dirs) leaves.push(cast("leaves", LEAF, off, d));
+        const badLeaves = leaves.filter((r) => r.verdict !== "exit re-cast");
+        info("F23 leaves rows", leaves.map((r) => `${JSON.stringify(r.d)} → ${r.type} ${r.face} (exit ${r.exitFace}) fl ${JSON.stringify(r.fl)}: ${r.verdict}`));
+        check("from inside the leaves every ray gets them back at a face it leaves through (the face rayExitCell names, or across an edge one that leaves at the same t): the core's exit re-cast holds on every side", placed.leaves === "minecraft:oak_leaves" && badLeaves.length === 0, badLeaves);
+        const others = [];
+        for (const [label, cell, offs] of [["web", WEB, [[0.37, 0.41, 0.43]]], ["short grass", GRASS, [[0.5, 0.2, 0.5], [0.42, 0.08, 0.57]]], ["tall grass upper", TALL_UP, [[0.5, 0.3, 0.5]]], ["tall grass", TALL, [[0.5, 0.6, 0.5]]]]) {
+            for (const off of offs) for (const d of dirs) others.push(cast(label, cell, off, d));
+        }
+        info("F23 plants and the cobweb from inside (logged)", others.map((r) => `${r.label} ${JSON.stringify(r.d)} → ${r.type}${r.at ? ` @${r.at.x},${r.at.y},${r.at.z}` : ""} ${r.face ?? ""} (exit ${r.exitFace}) fl ${JSON.stringify(r.fl)}: ${r.verdict}`));
+        // pictures from inside: how much of each shows the block the eye is in (the core's real trace over this dimension)
+        const adapter = dimensionAdapter(dim, MC_ENV);
+        const keyOf = (c) => { try { return dim.getBlock(c)?.localizationKey; } catch { return undefined; } };
+        const shots = {};
+        for (const [label, cell, off] of [["leaves", LEAF, [0.37, 0.41, 0.43]], ["web", WEB, [0.37, 0.41, 0.43]], ["short grass", GRASS, [0.5, 0.2, 0.5]], ["tall grass upper", TALL_UP, [0.5, 0.3, 0.5]]]) {
+            const key = keyOf(cell);
+            const per = [];
+            for (const [yaw, pitch] of [[0, 0], [90, 45], [200, -40]]) {
+                const res = runCapture({ origin: { x: cell.x + off[0], y: cell.y + off[1], z: cell.z + off[2] }, yaw, pitch, w: 16, h: 12, vfov: 60, maxReach: 8 }, adapter);
+                per.push({ yaw, pitch, own: res.top.find(([k]) => k === key)?.[1] ?? 0, top: res.top, hops: res.stats.hops, throws: res.stats.throws });
+            }
+            shots[label] = { key, per };
+        }
+        info("F23 pictures from inside (own = pixels showing the block the eye is in, of 192)", shots);
+        // a photographer standing in the tall grass (eye 1.62 above the feet, off the centre) and sneaking (≈ 1.27): how
+        // much of a level picture each way the grass covers (logged: the core paints a passable shape the ray hits)
+        const tallKey = keyOf(TALL);
+        const stand = {};
+        for (const [label, h] of [["standing 1.62", 1.62], ["sneaking 1.27", 1.27]]) {
+            stand[label] = [0, 90, 180, 270].map((yaw) => {
+                const res = runCapture({ origin: { x: TALL.x + 0.31, y: TALL.y + h, z: TALL.z + 0.62 }, yaw, pitch: 0, w: 16, h: 12, vfov: 60, maxReach: 8 }, adapter);
+                return { yaw, grass: res.top.find(([k]) => k === tallKey)?.[1] ?? 0, hops: res.stats.hops };
+            });
+        }
+        info("F23 an eye in tall grass (grass = pixels of the tall grass, of 192)", stand);
+        check("a picture from inside the leaves (three directions) never shows them: every ray is re-cast from where it leaves them", shots.leaves.per.every((p) => p.own === 0), shots.leaves);
+    } finally {
+        for (const c of [LEAF, WEB, GRASS, TALL_UP, TALL]) cmd(`setblock ${c.x} ${c.y} ${c.z} air`);
     }
 }, { nocheats: true });
 
