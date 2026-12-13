@@ -2,23 +2,25 @@
 // no @minecraft/server import, node:test loads it (tests/unit/engine_viewer.test.mjs). viewer_flow.js reads the
 // world, renders the pictures and shows these pages; this module only decides what a page says.
 //
-// One page model for the three viewers — negatives (an exposed film, one frame per page), a snapshot (an item) and a
-// Photo Frame's snapshot (area D's FrameView):
+// One page model for the four viewers — negatives (an exposed film, one frame per page), the frames of the film in a
+// camera (v0.2, the camera menu's [View frames]: ENGINE.viewer.openCameraFrames), a snapshot (an item) and a Photo
+// Frame's snapshot (area D's FrameView):
 //   main page    the picture in the player's tier: fine (title = the picture width's marker + '§r' + caption, body = the
 //                picture's glyphs and nothing else — the RP draws the whole body with two labels at the scale of its
 //                width: core/glyphs.js PICTURE_SCALES, ui_codes.js PICTURE_MARKERS; a true-colour picture (a P2
 //                snapshot, a developed negative) on pages E2–F2, a v0.1 P1 snapshot on page F5), or text (the caption
 //                card); a blank frame says 'This frame is blank', a damaged picture 'This snapshot is damaged' (a
 //                negative whose store record does not decode: 'This frame is damaged') with whatever caption is
-//                readable.
+//                readable; a frame developed while the film was in the camera (CamFilm.dev, carried to the Exposed
+//                Film) 'Developed'; a camera frame whose capture is still running 'Being exposed…'.
 //   details      the caption card (photographer, day, where, coordinates only while captionCoords is on, process ∙
 //                mode ∙ zoom, in the picture) + [Back].
 // Buttons, the ones the reader needs most first (spec §9; retail R3: on a phone no button shows under a fine
-// picture without scrolling — only the top edge of the first one): negatives [Next] [Previous] [Details]
-// [Picture: …] (+ [Darkroom Table] when opened from the table, last); a frame [Take the snapshot] [Details]
-// [Picture: …]; a snapshot [Details] [Picture: …]. [Details] only where the card is not the body already (not in
-// the text tier, not on a blank or damaged page); [Next] / [Previous] only with more than one frame (they wrap
-// around, so their places never move). No [Close] (the form's X), no colour codes on buttons.
+// picture without scrolling — only the top edge of the first one): negatives and camera frames [Next] [Previous]
+// [Details] [Picture: …] (+ [Darkroom Table] when opened from the table, last); a frame [Take the snapshot]
+// [Details] [Picture: …]; a snapshot [Details] [Picture: …]. [Details] only where the card is not the body already
+// (not in the text tier, not on a blank, damaged, developed or exposing page); [Next] / [Previous] only with more than
+// one frame (they wrap around, so their places never move). No [Close] (the form's X), no colour codes on buttons.
 // Titles: a snapshot (an item's or a Photo Frame's) 'Snapshot' («Снимок», the item's name), or its anvil name when it
 // has one, cut to TITLE_NAME_MAX visible characters ('Frame 5/12' read like a 12-picture album, integration battery);
 // a negative 'Frame 3/12 ∙ 2×' (frame ∙ zoom, with filmcam.viewer.title); a blank frame 'Frame 3/12'. The mode and the
@@ -61,6 +63,8 @@ export const KEYS = Object.freeze({
     blank: "filmcam.msg.viewer.blank",             // This frame is blank
     damaged: "filmcam.msg.viewer.damaged",         // This snapshot is damaged
     frameDamaged: "filmcam.viewer.frame_damaged",  // This frame is damaged (a negative)
+    developed: "filmcam.viewer.developed",         // Developed (a frame developed while the film was in the camera)
+    exposing: "filmcam.viewer.exposing",           // Being exposed… (a camera frame whose capture still runs)
     allBlank: "filmcam.msg.dark.all_blank",        // All frames on this film are blank
     next: "filmcam.msg.viewer.btn.next",           // Next
     prev: "filmcam.msg.viewer.btn.prev",           // Previous
@@ -89,6 +93,8 @@ export const TIER_KEYS = Object.freeze({ fine: "filmcam.tier.fine", text: "filmc
  * @property {number} [h]
  * @property {boolean} [blank] a negative whose store record is missing (spec §7)
  * @property {boolean} [damaged] the data does not decode (spec §9: the text tier + 'This snapshot is damaged')
+ * @property {boolean} [developed] a frame developed while its film was in the camera (CamFilm.dev / FilmData.dev)
+ * @property {boolean} [exposing] a camera frame without a store record while a capture of its roll still runs
  * @property {{ fine?: string }} [texts] the glyph body, built once per picture
  */
 
@@ -201,7 +207,7 @@ export function pictureText(pic, tier) {
 }
 
 /** @param {Picture | undefined} pic */
-const readable = (pic) => !!pic && !pic.blank && !pic.damaged && !!pic.header;
+const readable = (pic) => !!pic && !pic.blank && !pic.damaged && !pic.developed && !pic.exposing && !!pic.header;
 
 /**
  * The caption card's lines (spec §9 text tier / Details): an anvil name first when the snapshot has one.
@@ -218,16 +224,17 @@ function cardLines(pic, settings, name) {
 /**
  * The main page of a viewer.
  * @param {{
- *   kind: "negative" | "snapshot" | "frame", tier: Tier, caption: any, pic: Picture | undefined, settings?: unknown,
- *   count?: number, canTake?: boolean, table?: boolean, name?: string,
+ *   kind: "negative" | "camera" | "snapshot" | "frame", tier: Tier, caption: any, pic: Picture | undefined,
+ *   settings?: unknown, count?: number, canTake?: boolean, table?: boolean, name?: string,
  * }} m caption: the title without the picture marker (snapshotCaption / negativeCaption / blankCaption); count: the
- *   negatives' frames on the film; canTake: a frame viewer's [Take the snapshot]; table: opened from the darkroom
+ *   frames a negatives or camera viewer pages through; canTake: a frame viewer's [Take the snapshot]; table: opened
+ *   from the darkroom
  * @returns {Page}
  */
 export function mainPage(m) {
     const pic = m.pic;
     const tier = effectiveTier(m.tier);
-    const film = m.kind === "negative";
+    const film = m.kind === "negative" || m.kind === "camera";
     /** @type {Button[]} */
     const buttons = [];
     if (m.kind === "frame" && m.canTake) buttons.push(button("take"));
@@ -238,6 +245,8 @@ export function mainPage(m) {
     if (m.table) buttons.push({ id: "table", text: tr(KEYS.table) });
 
     if (!pic || pic.blank) return { title: m.caption, body: tr(KEYS.blank), buttons };
+    if (pic.developed) return { title: m.caption, body: tr(KEYS.developed), buttons };
+    if (pic.exposing) return { title: m.caption, body: tr(KEYS.exposing), buttons };
     if (pic.damaged || !pic.header) {
         const what = tr(film ? KEYS.frameDamaged : KEYS.damaged);
         return { title: m.caption, body: lines(what, ...cardLines(pic, m.settings)), buttons };
@@ -289,6 +298,16 @@ export function negativeKey(roll, i) {
     return `n|${roll}|${i}`;
 }
 
+/**
+ * The frames a film viewer pages through: the frames still to develop and the ones developed in the camera (marked
+ * 'Developed'), in frame order, each once.
+ * @param {readonly number[]} fr frames still to develop (an Exposed Film's fr, or a camera's shot frames)
+ * @param {readonly number[]} [dev] developed in the camera (CamFilm.dev / FilmData.dev)
+ * @returns {number[]}
+ */
+export function filmPages(fr, dev = []) {
+    return [...new Set([...fr, ...dev])].filter((i) => Number.isInteger(i) && i >= 0).sort((a, b) => a - b);
+}
 
 /**
  * A small LRU map (the render cache).

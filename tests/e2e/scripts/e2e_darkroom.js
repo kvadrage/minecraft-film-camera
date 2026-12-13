@@ -7,7 +7,8 @@
 // and buttons; the develop job in the shared queue with its progress line; the commit (exact ingredients consumed,
 // snapshots with filmcam:snap + filmcam:pic (v0.2: a P2 true-colour picture, ≤ 12,000 bytes) that decode to the frames'
 // development, lore, the last one in the emptied film's slot, the store records and the roll deleted, the done sound
-// and chat); a partial develop through
+// and chat); a film still in the camera developed where it is (v0.2: the camera keeps it, dev marks, 'Nothing to
+// develop yet'); a partial develop through
 // [Change process or frames]; the capacity limit; the one-tap fallbacks (Full color, Black & White) and their cost
 // lines; the all-blank [Discard the film];
 // Adventure and creative; the commit's re-validation; 'Camera busy'; [View negatives] and back; TPS during 12 frames;
@@ -20,7 +21,7 @@ import {
     findKey, spy, captureStart, captureEnd, proveCapture, captured, actionbarWith, CAPTURE, proveChat, chatWith, chats, CHAT,
     worldStoreKeys,
 } from "./e2e_harness.js";
-import { exposedFilm, give, fillInventory } from "./e2e_fixtures.js";
+import { exposedFilm, loadedCamera, give, fillInventory } from "./e2e_fixtures.js";
 import { decodeStoreFrame, decodeSnapshot, utf8Bytes, SNAPSHOT_IDS } from "./core/codec.js";
 import { readFrame, deleteFrames, rollInfo, frameKey } from "./core/film_store.js";
 import { develop } from "./core/develop.js";
@@ -599,6 +600,51 @@ test("darkroom: a develop job waiting behind another player's job — 'Developin
         await jobDone(sim);
         check("then the job ran: its progress line replaced the hint, one snapshot", actionbarWith(from, sim.name, K.developing).length >= 1 && snapshotsOf(sim).length === 1,
             { progress: actionbarWith(from, sim.name, K.developing).length, snaps: snapshotsOf(sim).length });
+    } finally {
+        captureEnd();
+        scriptedEnd();
+        removeTable(pos);
+    }
+}, { nocheats: true });
+
+test("darkroom: a film still in the camera (v0.2) — a tap with the camera: D1 'Film in the camera ∙ frames: 3'; develop → three snapshots added, the camera keeps its film (n 3, dev [0,1,2]), the records deleted, the roll kept; a second tap → 'Nothing to develop yet'", async () => {
+    const sim = spawnSim("fd_cam", Z.x0 + 22, Z.z0 + 18, 0);
+    const pos = placeTable(Z.x0 + 22, Z.z0 + 18);
+    scriptedStart();
+    captureStart();
+    try {
+        await sleep(10);
+        const observed = proveCapture(sim);
+        const c = loadedCamera(sim, { shot: 3, slot: 0, select: true });
+        give(sim, "minecraft:red_dye", 1, 1);
+        give(sim, "minecraft:yellow_dye", 1, 2);
+        give(sim, "minecraft:blue_dye", 1, 3);
+        const want = expectedPictures(c.roll, [[0, "color"], [1, "color"], [2, "color"]]);
+        await sleep(12);
+        const r = await drive(async () => { tapTable(sim, 0, pos); }, [press(K.develop)], 5);
+        const d1 = r.shown.filter((x) => x.player === sim.name)[0];
+        const first = d1?.body?.rawtext?.[0];
+        check("D1 for the camera's film: 'Film in the camera ∙ frames: 3 ∙ <name>' and [Develop snapshots: 3]", first?.translate === "filmcam.dark.cam_film" &&
+            argsOf(first)[0] === "3" && argsOf(d1?.buttons?.[0]?.text)[0] === "3" && r.left === 0, { first, buttons: buttonKeys(d1) });
+        await jobDone(sim);
+        const snaps = snapshotsOf(sim);
+        check("three colour snapshots of frames 1–3, each the frame's development (P2)", snaps.length === 3 && snaps.every((s) => {
+            const d = decodeSnapshot(s.snap, s.pic);
+            const exp = d.ok ? want.get(d.snap.fr) : undefined;
+            return d.ok === true && d.format === "P2" && !!exp && d.codes.every((v, k) => v === exp[k]);
+        }), snaps.map((s) => s.typeId));
+        const cam = M.ctx.items.readCam(M.ctx.items.slot(sim, 0));
+        check("the camera is still in slot 0 with its film: n 3 (the next frame stays 4), dev [0,1,2], m kept", cam?.id === c.camId && cam?.film?.roll === c.roll &&
+            cam.film.n === 3 && JSON.stringify(cam.film.dev) === "[0,1,2]" && cam.film.m === "p1p1p1", cam?.film);
+        const roll = rollInfo(M.ctx.store, c.roll);
+        check("the developed records are deleted; the roll stays (the camera shoots on), next 3", !!roll && roll.frames.size === 0 && roll.next === 3, roll && { frames: [...roll.frames], next: roll.next });
+        check("one colour portion consumed", !counts(sim)["minecraft:red_dye"] && !counts(sim)["minecraft:yellow_dye"] && !counts(sim)["minecraft:blue_dye"], counts(sim));
+        // again: nothing left to develop
+        await sleep(12);
+        const from = CAPTURE.calls.length;
+        const r2 = await drive(async () => { tapTable(sim, 0, pos); }, [], 10);
+        check("a second tap opens no form", r2.shown.filter((x) => x.player === sim.name).length === 0, r2.shown.map((x) => x.title));
+        if (observed) check("…and says 'Nothing to develop yet' on the actionbar", actionbarWith(from, sim.name, "filmcam.dark.nothing").length >= 1, captured(from, sim.name, "actionbar").map((x) => JSON.stringify(x.value).slice(0, 80)));
     } finally {
         captureEnd();
         scriptedEnd();

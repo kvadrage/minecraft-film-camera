@@ -5,7 +5,8 @@
 // What these prove on BDS with simulated players and the scripted player (fake forms): a real Look (itemUse, and a tap
 // on a block) reaches the viewers through the press router; the fine tier is the default (the picture width's marker
 // title with the '§r' reset, the body = exactly the frame's true-colour development and nothing else; v0.2); Next /
-// Previous wrap; Details and Back; a v0.1 P1 snapshot still drawn (page F5);
+// Previous wrap; Details and Back; a v0.1 P1 snapshot still drawn (page F5); the camera menu's [View frames]
+// (ENGINE.viewer.openCameraFrames: 'Developed', 'Being exposed…');
 // the page-turn sound of every button; blank frames; a frame record that does not decode ('This frame is damaged',
 // cached, logged for the darkroom); the [Picture: …] cycle stored in filmcam:pref.tier; the text tier; snapshots
 // (titled 'Snapshot', or by their anvil name, short) and a damaged one; area D's frame viewer with [Take the
@@ -25,6 +26,7 @@ import { readFrame, deleteFrames, rollInfo, frameKey } from "./core/film_store.j
 import { develop } from "./core/develop.js";
 import { fineText, tcText, parsePicture } from "./core/glyphs.js";
 import { FINE_MARKER, PICTURE_MARKERS } from "./core/ui_codes.js";
+import { loadedCamera } from "./e2e_fixtures.js";
 import { defaults } from "./core/settings.js";
 
 const Z = ZONES.viewer;
@@ -352,6 +354,34 @@ test("viewer: Look aimed at blocks — on grass an exposed film opens the negati
         tap.restore();
         scriptedEnd();
         for (const p of placed) try { dim.setBlockType(p, "minecraft:air"); } catch { /* */ }
+    }
+}, { nocheats: true });
+
+test("viewer: the camera menu's [View frames] (ENGINE.viewer.openCameraFrames) — the held camera's frames: a negative in true colour, a developed one 'Developed', one without a record while a capture of the roll runs 'Being exposed…'; false without a film", async () => {
+    const sim = freshSim("fc_camfr", Z.x0 + 8, Z.z0 + 10);
+    await sleep(10);
+    check("an empty hand: false, nothing opened", M.ENGINE.viewer.openCameraFrames(sim) === false);
+    const c = loadedCamera(sim, { shot: 3, slot: 0, select: true });
+    // frame 1 developed in the camera (record deleted, dev marked); frame 3's record gone while a capture of the roll runs
+    deleteFrames(M.ctx.store, c.roll, [0, 2]);
+    M.ctx.items.updateCam(M.ctx.items.slot(sim, 0), (cam) => ({ ...cam, film: { ...cam.film, dev: [0] } }));
+    const jobs = M.ctx.queue.jobs;
+    M.ctx.queue.jobs = () => [...jobs(), { kind: "capture", data: { roll: c.roll } }];
+    scriptedStart();
+    try {
+        await sleep(2);
+        let opened;
+        const r = await drive(async () => { opened = M.ENGINE.viewer.openCameraFrames(sim); }, [press(K.next), press(K.next), press(K.next)], 40);
+        const shown = r.shown.filter((x) => x.player === sim.name);
+        check("opened: true; four pages (frames 1, 2, 3, 1)", opened === true && shown.length === 4 && r.errors.length === 0, { opened, shown: shown.length, errors: r.errors });
+        check("frame 1: 'Developed' (no Details)", hasKey(shown[0]?.body, "filmcam.viewer.developed") && !isFine(shown[0]) &&
+            JSON.stringify(buttonKeys(shown[0])) === JSON.stringify([K.next, K.prev, K.picture]), { body: shown[0]?.body, buttons: buttonKeys(shown[0]) });
+        check("frame 2: its negative in true colour under the 80-wide marker", isFine(shown[1]) && shown[1].body === negativeBody(c.roll, 1), shown[1]?.title);
+        check("frame 3: 'Being exposed…' (a capture of the roll is in the queue)", hasKey(shown[2]?.body, "filmcam.viewer.exposing"), shown[2]?.body);
+        check("Next wraps to frame 1", hasKey(shown[3]?.body, "filmcam.viewer.developed"));
+    } finally {
+        M.ctx.queue.jobs = jobs;
+        scriptedEnd();
     }
 }, { nocheats: true });
 

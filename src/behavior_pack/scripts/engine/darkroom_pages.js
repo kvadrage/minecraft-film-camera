@@ -17,6 +17,8 @@
 //   an all-blank film: 'All frames on this film are blank' and only [Discard the film]; nothing but blank and damaged
 //   frames: their counts and only [Discard the film]
 //   the player's own develop job still queued or running: 'Developing… wait for the snapshots' and [View negatives]
+//   a camera's film (v0.2): first line 'Film in the camera ∙ frames: 3 ∙ Alex' (its shot frames not developed yet);
+//   nothing to develop now: 'Nothing to develop yet' and [View negatives] (the camera's frames)
 // Buttons in core/darkroom.js's order: [Develop snapshots: N] [Develop in Full color] [Develop in Black & White]
 // [Change process or frames] [View negatives] / [Discard the film]. The two fallbacks show only when 'As shot' is
 // unaffordable (a Night-view or Thermal frame needs a developer), each with its costs as a body line ('In Full color:
@@ -51,6 +53,8 @@ export const KEYS = Object.freeze({
     colorCosts: "filmcam.dark.color_costs",         // In Full color: %s (the colour fallback's costs)
     bwCosts: "filmcam.dark.bw_costs",               // In Black & White: %s (the B/W fallback's costs)
     processFrames: "filmcam.dark.process_frames",   // %s — frames: %s (a process and how many frames it develops)
+    camFilm: "filmcam.dark.cam_film",               // Film in the camera ∙ frames: %s ∙ %s (v0.2)
+    nothing: "filmcam.dark.nothing",                // Nothing to develop yet (v0.2: a camera's film)
     btnDevelop: "filmcam.msg.dark.btn.develop",     // Develop snapshots: %s
     btnColor: "filmcam.msg.dark.btn.color",         // Develop in Full color
     btnBw: "filmcam.msg.dark.btn.bw",               // Develop in Black & White
@@ -130,9 +134,14 @@ export function processLine(page) {
  * @param {NameOf} nameOf
  */
 export function d1Body(page, nameOf) {
-    const out = [tr(KEYS.film, String(page.frames), page.by || "—")];
+    const out = [tr(page.camera ? KEYS.camFilm : KEYS.film, String(page.frames), page.by || "—")];
     if (page.developing) {
         out.push(tr(KEYS.wait));
+        return lines(...out);
+    }
+    if (page.nothing) {
+        out.push(tr(KEYS.nothing));
+        if (page.damaged.length) out.push(tr(KEYS.damaged, String(page.damaged.length)));
         return lines(...out);
     }
     if (page.allBlank) {

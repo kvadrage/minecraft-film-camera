@@ -4,12 +4,19 @@
 // the film AND the darkroom areas, snapshots by the darkroom AND the photo frames):
 //
 //   filmcam:cam   camera        {"v":1,"id":<8 base36 | "">,"mode":"plain|night|thermal","zoom":1,
-//                                "film":null|{"roll":<8 base36>,"n":0..cap,"cap":12,"by":name,"byId":id,"m":<2 chars per shot frame>}}
-//                                ≤ CAM_DATA_MAX bytes (spec §14: camera ≤ 300 B)
-//   filmcam:film  exposed film  {"v":1,"roll","cap","shot","by","byId","t0","t1","fr":[indices not developed yet],"m"}
+//                                "film":null|{"roll":<8 base36>,"n":0..cap,"cap":12,"by":name,"byId":id,"m":<2 chars per shot frame>,
+//                                "dev"?:[developed frame indices]}}
+//                                ≤ CAM_DATA_MAX bytes (spec §14: camera ≤ 300 B; v0.2: 340 B with dev)
+//   filmcam:film  exposed film  {"v":1,"roll","cap","shot","by","byId","t0","t1","fr":[indices not developed yet],"m",
+//                                "dev"?:[indices developed in the camera]}
 //                                ≤ FILM_DATA_MAX bytes (spec §14: exposed film ≤ 400 B)
 //   filmcam:snap + filmcam:pic  snapshot (codec.encodeSnapshotP2 / decodeSnapshot; P2 ≤ 12,000 bytes together, v0.1's
 //                                P1 ≤ 8,000)
+// dev (v0.2, owner 2026-12-13: a film still in the camera can be developed at the Darkroom Table and STAYS in the
+// camera): the frames already developed — sorted, each once, below cap; absent when empty (a camera or film without it
+// is byte-identical to v0.1). Every camera writer round-trips it (read-modify-write keeps the film object whole:
+// { ...c, film: { ...c.film, n, m } }); the darkroom adds to it; the rewind carries it to the Exposed Film, whose fr
+// never lists a dev frame (parseFilm drops them). The viewers show a dev frame as 'Developed'; nothing charges it again.
 //
 // Rules every writer follows:
 //  * Read-modify-write: parse → change only your fields → serialize. Nobody rewrites the whole object from memory
@@ -33,10 +40,11 @@ export const FILM_DP = "filmcam:film";
 export const SNAP_DP = "filmcam:snap";
 export const PIC_DP = "filmcam:pic";
 /**
- * UTF-8 byte caps per property (spec §14 item data sizes); the snapshot pair uses the codec's cap of its picture format
- * (SNAPSHOT_P2_MAX for P2, SNAPSHOT_DATA_MAX for v0.1's P1).
+ * UTF-8 byte caps per property (spec §14 item data sizes; v0.2: the camera's 300 B grew by the dev list, ≤ 34 B for 12
+ * frames — the worst case, a 32-code-point name of 4-byte characters, is ≈ 325 B); the snapshot pair uses the codec's
+ * cap of its picture format (SNAPSHOT_P2_MAX for P2, SNAPSHOT_DATA_MAX for v0.1's P1).
  */
-export const CAM_DATA_MAX = 300;
+export const CAM_DATA_MAX = 340;
 export const FILM_DATA_MAX = 400;
 export const DP_MAX = Object.freeze({ [CAM_DP]: CAM_DATA_MAX, [FILM_DP]: FILM_DATA_MAX, [SNAP_DP]: SNAPSHOT_P2_MAX, [PIC_DP]: SNAPSHOT_P2_MAX });
 /** Player names stored on items keep at most this many code points (film_store.HOLD_NAME_MAX is the same). */
@@ -59,11 +67,13 @@ export const LORE_KEYS = Object.freeze({
 
 /**
  * @typedef {"plain" | "night" | "thermal"} Mode
- * @typedef {{ roll: string, n: number, cap: number, by: string, byId: string, m: string }} CamFilm
+ * @typedef {{ roll: string, n: number, cap: number, by: string, byId: string, m: string, dev?: number[] }} CamFilm
+ *   dev: the frames developed while the film was in the camera (v0.2; absent = none)
  * @typedef {{ v: 1, id: string, mode: Mode, zoom: number, film: CamFilm | null }} CamData
  *   id "" = no id yet (the viewfinder writes one at the first raise).
- * @typedef {{ v: 1, roll: string, cap: number, shot: number, by: string, byId: string, t0: number, t1: number, fr: number[], m: string }} FilmData
- *   t0 / t1: the ticks of the roll's first and last shot (kept, never read by the darkroom).
+ * @typedef {{ v: 1, roll: string, cap: number, shot: number, by: string, byId: string, t0: number, t1: number, fr: number[], m: string, dev?: number[] }} FilmData
+ *   t0 / t1: the ticks of the roll's first and last shot (kept, never read by the darkroom); dev: the frames developed
+ *   in the camera (v0.2, carried at the rewind; absent = none).
  * @typedef {{ typeId: string, snap: string, pic: string, name?: string }} SnapshotItem  frames.snapshotItem() shape
  */
 
@@ -98,6 +108,45 @@ function parseJson(raw) {
     return { present: true, obj: isObject(o) ? o : null };
 }
 
+/**
+ * A dev list as stored: the integer indices in [0, cap), each once, sorted; anything else (not an array, junk entries)
+ * is dropped — a dev mark is no roll reference, so a damaged one is never a reason to refuse the whole value.
+ * @param {unknown} raw
+ * @param {number} cap
+ * @returns {number[]}
+ */
+export function devList(raw, cap) {
+    if (!Array.isArray(raw)) return [];
+    const out = new Set();
+    for (const i of raw) if (Number.isInteger(i) && i >= 0 && i < cap) out.add(i);
+    return [...out].sort((a, b) => a - b);
+}
+
+/**
+ * A camera film's shot frames that are not developed yet: 0 … n − 1 without dev.
+ * @param {CamFilm} film
+ * @returns {number[]}
+ */
+export function camUndeveloped(film) {
+    const dev = new Set(devList(film.dev, film.cap));
+    const out = [];
+    for (let i = 0; i < film.n; i++) if (!dev.has(i)) out.push(i);
+    return out;
+}
+
+/**
+ * A copy of a camera film with more frames marked developed (dev ∪ indices, the dev rule; dev left out when empty).
+ * @param {CamFilm} film
+ * @param {Iterable<number>} indices
+ * @returns {CamFilm}
+ */
+export function withDev(film, indices) {
+    const dev = devList([...devList(film.dev, film.cap), ...indices], film.cap);
+    const out = { ...film };
+    delete out.dev;
+    return dev.length ? { ...out, dev } : out;
+}
+
 /** The defaults of a camera that has no property yet. @returns {CamData} */
 export function freshCam() {
     return { v: 1, id: "", mode: "plain", zoom: 1, film: null };
@@ -125,6 +174,8 @@ export function parseCam(raw) {
         const cap = Number.isInteger(f.cap) && f.cap >= 1 && f.cap <= FILM_CAP ? f.cap : FILM_CAP;
         const n = Number.isInteger(f.n) && f.n >= 0 ? Math.min(f.n, cap) : 0;
         film = { roll: f.roll, n, cap, by: capName(f.by), byId: str(f.byId), m: str(f.m).slice(0, 2 * cap) };
+        const dev = devList(f.dev, cap);
+        if (dev.length) film.dev = dev;
     }
     return { v: 1, id, mode, zoom, film };
 }
@@ -136,9 +187,10 @@ export function parseCam(raw) {
  */
 export function serializeCam(cam) {
     const f = cam.film;
+    const dev = f ? devList(f.dev, f.cap) : [];
     const out = {
         v: 1, id: str(cam.id), mode: MODES.includes(cam.mode) ? cam.mode : "plain", zoom: ZOOMS.includes(cam.zoom) ? cam.zoom : 1,
-        film: f ? { roll: f.roll, n: f.n, cap: f.cap, by: capName(f.by), byId: str(f.byId), m: str(f.m) } : null,
+        film: f ? { roll: f.roll, n: f.n, cap: f.cap, by: capName(f.by), byId: str(f.byId), m: str(f.m), ...(dev.length ? { dev } : {}) } : null,
     };
     if (f && !isRollId(f.roll)) throw new RangeError(`camera data: bad roll id ${JSON.stringify(f.roll)}`);
     const json = JSON.stringify(out);
@@ -187,9 +239,10 @@ export function parseFilmData(raw) {
  */
 export function serializeFilm(film) {
     if (!isRollId(film.roll)) throw new RangeError(`film data: bad roll id ${JSON.stringify(film.roll)}`);
+    const dev = devList(film.dev, film.cap);
     const out = {
         v: 1, roll: film.roll, cap: film.cap, shot: film.shot, by: capName(film.by), byId: str(film.byId),
-        t0: film.t0, t1: film.t1, fr: film.fr.slice(), m: str(film.m),
+        t0: film.t0, t1: film.t1, fr: film.fr.filter((i) => !dev.includes(i)), m: str(film.m), ...(dev.length ? { dev } : {}),
     };
     const json = JSON.stringify(out);
     const bytes = utf8Bytes(json);

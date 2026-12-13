@@ -20,6 +20,12 @@
 // queue's slice); when it finishes, planCommit() re-validates everything against fresh reads (any change → 'Something
 // changed: nothing was developed'), the engine consumes the ingredients and delivers the snapshots, and commitTail()
 // says how to update the film and which store records to delete — snapshots exist before anything is deleted.
+// A film in a camera (v0.2, owner 2026-12-13: a partly shot film is developed at the table and STAYS in the camera,
+// shooting goes on): the engine passes the camera's film as a FilmData whose fr is its shot frames not developed yet
+// (core/item_data.js camUndeveloped) and `camera: true` — the film never empties (no slot of its own, no snapshot in
+// its place, no [Discard the film]); a frame without a store record is not counted as blank (its capture may still
+// be running, or it was developed from a copy); camCommitTail() marks the developed frames on the camera (CamFilm.dev)
+// and deletes their records, never the roll (the camera keeps shooting onto it, from its next frame number).
 
 import { SNAPSHOT_IDS } from "./codec.js";
 import { FILM_CAP, SKIPPED_CODE, isRollId, setCode } from "./film_store.js";
@@ -64,8 +70,9 @@ export const MSG = Object.freeze({
  * @typedef {{ ids: readonly string[], count: number }} CostSlot   alternatives (first preferred) × count per portion
  * @typedef {{ process: Process, slots: readonly CostSlot[] }} ProcessCost
  * @typedef {{ ids: readonly string[], count: number }} Need       alternatives × the total count needed (or missing)
- * @typedef {{ v: 1, roll: string, cap: number, shot: number, by: string, byId: string, fr: number[], m: string }} FilmData
- *   the exposed film's filmcam:film (other fields such as t0/t1 are kept by the engine, never read here).
+ * @typedef {{ v: 1, roll: string, cap: number, shot: number, by: string, byId: string, fr: number[], m: string, dev?: number[] }} FilmData
+ *   the exposed film's filmcam:film (other fields such as t0/t1 are kept by the engine, never read here); dev: the
+ *   frames developed while the film was in the camera (v0.2, core/item_data.js; never in fr, never planned).
  * @typedef {{ typeId: string, amount: number, film?: unknown } | null | undefined} InvSlot
  *   one of the 36 slots; film: the raw filmcam:film property, read only for exposed films.
  * @typedef {{ i: number, process: Process, mode: string | null, code: string }} PlannedFrame
@@ -79,22 +86,25 @@ export const MSG = Object.freeze({
  * @typedef {"develop" | "color" | "bw"} DevelopButton   the D1 buttons that queue a develop job
  * @typedef {Fit & {
  *   roll: string, by: string, m: string, filmSlot: number, frames: number, live: number[], blank: number[],
- *   damaged: number[], allBlank: boolean, developing: boolean,
+ *   damaged: number[], allBlank: boolean, developing: boolean, camera: boolean, nothing: boolean,
  *   choice: PlanChoice, planned: PlannedFrame[], room: number | null, creative: boolean, visitor: boolean,
  *   color: Fit | null, bw: Fit | null, buttons: ("develop" | "color" | "bw" | "change" | "negatives" | "discard")[],
  * }} DarkroomPage
  *   frames: indices on the film (fr.length); live: the frames that can be developed (a record, not damaged);
  *   damaged: frames whose record is known not to decode; room: 'Room for snapshots: N' (only when capacity limits
  *   the plan); developing: the player's own develop job is still in the queue (no develop buttons until it commits);
- *   color / bw: the one-tap Full color / Black & White fallback plans, when their buttons show.
+ *   color / bw: the one-tap Full color / Black & White fallback plans, when their buttons show; camera: the film is in
+ *   a camera (v0.2); nothing: a camera's film with no frame to develop now ('Nothing to develop yet').
  * @typedef {{ roll: string, filmSlot: number, frames: { i: number, process: Process }[] }} DevelopJob
  * @typedef {{
  *   film: FilmData | null, filmSlot: number, hasFrame: (i: number) => boolean, slots: readonly InvSlot[],
  *   creative?: boolean, visitor?: boolean, spectator?: boolean, isDamaged?: (i: number) => boolean, carried?: number,
+ *   camera?: boolean,
  * }} Fresh
  *   the same-tick reads at a commit: the film found again (the captured slot, else the 36 slots by roll id), the
  *   store index, the inventory and the player's rights; isDamaged: frames known not to decode (a discard may drop
- *   them); carried: items outside the 36 slots that come back into them (the cursor: 0 or 1).
+ *   them); carried: items outside the 36 slots that come back into them (the cursor: 0 or 1); camera: the film is a
+ *   camera's (found again by camera id and roll; fr = its shot frames not developed yet).
  */
 
 const hasOwn = (/** @type {object} */ o, /** @type {PropertyKey} */ k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -107,7 +117,8 @@ export function isProcess(p) {
 // ── The film ───────────────────────────────────────────────────────────────────
 
 /**
- * The exposed film's data, validated (fr: integer indices below cap, duplicates dropped, order kept), or null.
+ * The exposed film's data, validated (fr: integer indices below cap, duplicates and dev frames dropped, order kept;
+ * dev: integer indices below cap, sorted, each once — absent when empty), or null.
  * @param {unknown} raw the filmcam:film property (JSON string) or an already parsed object
  * @returns {FilmData | null}
  */
@@ -125,13 +136,20 @@ export function parseFilm(raw) {
     if (o.v !== 1 || !isRollId(o.roll) || !Array.isArray(o.fr)) return null;
     const cap = Number.isInteger(o.cap) && o.cap > 0 && o.cap <= 64 ? o.cap : FILM_CAP;
     /** @type {number[]} */
+    const dev = [];
+    if (Array.isArray(o.dev)) for (const i of o.dev) if (Number.isInteger(i) && i >= 0 && i < cap && !dev.includes(i)) dev.push(i);
+    dev.sort((a, b) => a - b);
+    /** @type {number[]} */
     const fr = [];
-    for (const i of o.fr) if (Number.isInteger(i) && i >= 0 && i < cap && !fr.includes(i)) fr.push(i);
-    return {
+    for (const i of o.fr) if (Number.isInteger(i) && i >= 0 && i < cap && !fr.includes(i) && !dev.includes(i)) fr.push(i);
+    /** @type {FilmData} */
+    const film = {
         v: 1, roll: o.roll, cap, shot: Number.isInteger(o.shot) ? o.shot : fr.length,
         by: typeof o.by === "string" ? o.by : "", byId: typeof o.byId === "string" ? o.byId : "",
         fr, m: typeof o.m === "string" ? o.m : "",
     };
+    if (dev.length) film.dev = dev;
+    return film;
 }
 
 /**
@@ -267,9 +285,9 @@ export function allocate(slots, needs) {
  * for those k frames empty + 1 when they are all of the film's frames that have a record (the film empties and takes
  * the last snapshot).
  * @param {readonly PlannedFrame[]} planned
- * @param {{ live: readonly number[], slots: readonly InvSlot[], creative: boolean, reserved?: number }} ctx
+ * @param {{ live: readonly number[], slots: readonly InvSlot[], creative: boolean, reserved?: number, keepsFilm?: boolean }} ctx
  *   live: the film's frames that have a store record (a damaged one too: it keeps the film); reserved: empty slots
- *   that are spoken for (the item on the cursor comes back into one)
+ *   that are spoken for (the item on the cursor comes back into one); keepsFilm: a camera's film, which never empties
  * @returns {Fit}
  */
 export function fitPlan(planned, ctx) {
@@ -281,7 +299,7 @@ export function fitPlan(planned, ctx) {
         const charged = ctx.creative ? [] : needs;
         const { take, missing, freed } = allocate(ctx.slots, charged);
         const devSet = new Set(develop.map((f) => f.i));
-        const filmEmpties = k > 0 && ctx.live.every((i) => devSet.has(i));
+        const filmEmpties = !ctx.keepsFilm && k > 0 && ctx.live.every((i) => devSet.has(i));
         // the reserved slots come off the total (not off the empty ones alone): a slot the ingredients free counts too
         if (k === 0 || k <= empty + freed + (filmEmpties ? 1 : 0) - reserved) {
             return { develop, counts, needs: charged, take, missing, affordable: missing.length === 0, filmEmpties };
@@ -302,27 +320,31 @@ export function fitPlan(planned, ctx) {
  * [Discard the film]; a Visitor only [View negatives]; so does a player whose own develop job is still in the queue
  * (`developing`: one job per player, a [Develop] would only be refused — the page says 'Developing… wait for the
  * snapshots' instead). Creative pays nothing, so 'As shot' is always affordable there and no fallback shows.
+ * A camera's film (`camera`): the film never empties, frames without a record are not blank (not counted, never
+ * dropped), no [Discard the film]; with nothing to develop now the page says so (`nothing`) and offers [View negatives]
+ * (the camera's frames).
  * @param {{
  *   film: FilmData, filmSlot: number, hasFrame: (i: number) => boolean, slots: readonly InvSlot[],
  *   creative?: boolean, visitor?: boolean, choice?: { process?: Choice, frames?: readonly number[] | null },
- *   isDamaged?: (i: number) => boolean, developing?: boolean,
+ *   isDamaged?: (i: number) => boolean, developing?: boolean, camera?: boolean,
  * }} o isDamaged: a stored frame whose record is known not to decode (never planned, never charged, kept)
  * @returns {DarkroomPage}
  */
 export function planDarkroom(o) {
     const film = o.film;
+    const camera = o.camera === true;
     const isDamaged = typeof o.isDamaged === "function" ? o.isDamaged : () => false;
     const stored = film.fr.filter((i) => o.hasFrame(i));
     const damaged = stored.filter((i) => isDamaged(i));
     const live = stored.filter((i) => !isDamaged(i));
-    const blank = film.fr.filter((i) => !o.hasFrame(i));
+    const blank = camera ? [] : film.fr.filter((i) => !o.hasFrame(i));
     const process = o.choice?.process !== undefined && CHOICES.includes(o.choice.process) ? o.choice.process : "as_shot";
     const sel = o.choice?.frames ? new Set(o.choice.frames) : null;
     const planned = live.filter((i) => !sel || sel.has(i)).map((i) => plannedFrame(film, i, process));
     const creative = !!o.creative, visitor = !!o.visitor, developing = !visitor && o.developing === true;
     // the film empties (and takes the last snapshot) only when every frame with a record is developed: a damaged
-    // frame stays on it
-    const ctx = { live: stored, slots: o.slots, creative };
+    // frame stays on it; a camera's film never empties
+    const ctx = { live: stored, slots: o.slots, creative, keepsFilm: camera };
     const fit = fitPlan(planned, ctx);
     /** The one-tap fallback in one process for every planned frame, when it is affordable. @param {Process} p */
     const fallback = (p) => {
@@ -334,10 +356,11 @@ export function planDarkroom(o) {
         color = fallback("color");
         bw = fallback("bw");
     }
-    const allBlank = stored.length === 0;
+    const allBlank = !camera && stored.length === 0;
+    const nothing = camera && live.length === 0;
     /** @type {DarkroomPage["buttons"]} */
     let buttons;
-    if (visitor || developing) buttons = ["negatives"];
+    if (visitor || developing || nothing) buttons = ["negatives"];
     else if (live.length === 0) buttons = ["discard"];
     else {
         buttons = [];
@@ -348,7 +371,7 @@ export function planDarkroom(o) {
     }
     return {
         ...fit, roll: film.roll, by: film.by, m: film.m, filmSlot: o.filmSlot, frames: film.fr.length, live, blank, damaged,
-        allBlank, developing, choice: { process, frames: sel ? [...sel] : null }, planned,
+        allBlank, developing, camera, nothing, choice: { process, frames: sel ? [...sel] : null }, planned,
         room: fit.develop.length < planned.length ? fit.develop.length : null, creative, visitor, color, bw, buttons,
     };
 }
@@ -466,10 +489,11 @@ export function planCommit(job, fresh) {
     if (!job.frames.every((f) => film.fr.includes(f.i))) return fail("frames");
     const frames = job.frames.filter((f) => fresh.hasFrame(f.i));
     if (!frames.length) return fail("blank");
+    const camera = fresh.camera === true;
     const live = film.fr.filter((i) => fresh.hasFrame(i));
-    const blank = film.fr.filter((i) => !fresh.hasFrame(i));
+    const blank = camera ? [] : film.fr.filter((i) => !fresh.hasFrame(i));
     const planned = frames.map((f) => ({ ...f, mode: null, code: SKIPPED_CODE }));
-    const fit = fitPlan(planned, { live, slots: fresh.slots, creative: !!fresh.creative, reserved: fresh.carried });
+    const fit = fitPlan(planned, { live, slots: fresh.slots, creative: !!fresh.creative, reserved: fresh.carried, keepsFilm: camera });
     if (fit.develop.length === frames.length && !fit.affordable) return fail("ingredients");
     if (fit.develop.length < frames.length) {
         // the capacity check uses the full consumption; tell a missing ingredient apart from a lack of room
@@ -519,6 +543,31 @@ export function commitTail(film, plan, delivered) {
     else if (deleteFrames.length) effects.push({ type: "deleteFrames", roll: plan.roll, frames: deleteFrames });
     if (got.size) effects.push({ type: "sound", id: DONE_SOUND }, { type: "chat", key: MSG.done, args: [String(got.size)] });
     return { film: emptied ? null : { fr, m }, removeFilm, deleteFrames, deleteRoll: emptied, developed: got.size, effects };
+}
+
+/**
+ * After the snapshots of a CAMERA's film were delivered (v0.2): the delivered frames are marked developed on the camera
+ * (CamFilm.dev, read-modify-write by the engine: core/item_data.js withDev) and their store records deleted — never the
+ * roll, the camera keeps shooting onto it. Frames whose snapshot did not arrive stay undeveloped and stored.
+ * @param {{ roll: string, filmSlot: number, deliver: { i: number }[] }} plan filmSlot: the camera's slot at the commit
+ * @param {Iterable<number>} delivered the indices whose snapshot is in the inventory now
+ * @returns {{
+ *   developed: number, dev: number[], effects: ({ type: "camDev", slot: number, roll: string, dev: number[] }
+ *     | { type: "deleteFrames", roll: string, frames: number[] } | { type: "sound", id: string }
+ *     | { type: "chat", key: string, args: string[] })[],
+ * }} dev: the frames to add to the camera's dev
+ */
+export function camCommitTail(plan, delivered) {
+    const planned = new Set(plan.deliver.map((d) => d.i));
+    const dev = [...new Set([...delivered].filter((i) => planned.has(i)))].sort((a, b) => a - b);
+    /** @type {ReturnType<typeof camCommitTail>["effects"]} */
+    const effects = [];
+    if (dev.length) {
+        effects.push({ type: "camDev", slot: plan.filmSlot, roll: plan.roll, dev });
+        effects.push({ type: "deleteFrames", roll: plan.roll, frames: dev });
+        effects.push({ type: "sound", id: DONE_SOUND }, { type: "chat", key: MSG.done, args: [String(dev.length)] });
+    }
+    return { developed: dev.length, dev, effects };
 }
 
 /**

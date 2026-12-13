@@ -1,11 +1,12 @@
 // engine/viewer_pages.js + engine/viewer_flow.js — the photo viewers (spec §7 Negatives, §9; v0.2: true colour, two
-// tiers), driven through a fake ctx (a fake inventory, the real core film store over a memory KV, a fake clock and
-// scheduler) and fake forms.
+// tiers, the camera's frames), driven through a fake ctx (a fake inventory, the real core film store over a memory KV,
+// a fake clock and scheduler, a fake work queue) and fake forms.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
     DEFAULT_TIER, TIERS, RENDER_GAP_TICKS, effectiveTier, nextTier, pictureButton, snapshotCaption, negativeCaption,
     blankCaption, mainPage, detailsPage, pictureText, snapshotKey, negativeKey, createLru, zoomOf, KEYS, shortName, TITLE_NAME_MAX,
+    filmPages,
 } from "../../src/behavior_pack/scripts/engine/viewer_pages.js";
 import { createViewer, frameHeader, NEG_MIN_ROWS, SOUND_PAGE } from "../../src/behavior_pack/scripts/engine/viewer_flow.js";
 import { createDamageLog } from "../../src/behavior_pack/scripts/engine/darkroom_job.js";
@@ -17,7 +18,10 @@ import { fineText, tcText, parsePicture } from "../../src/behavior_pack/scripts/
 import { PICTURE_MARKERS } from "../../src/behavior_pack/scripts/core/ui_codes.js";
 import { snapshotSnap } from "../../src/behavior_pack/scripts/core/darkroom.js";
 import { packPixel, hazeWord, depthCode, SKY_WORD, KIND_BLOCK, FACE_UP, FACE_NS, HEAT_ORGANIC, HEAT_AMBIENT, FLAG_FOLIAGE } from "../../src/behavior_pack/scripts/core/pixel.js";
-import { parseFilmData, serializeFilm, filmLore, FILM_DP, SNAP_DP, PIC_DP, ITEM_EXPOSED, checkSnapshotItem, snapLore } from "../../src/behavior_pack/scripts/core/item_data.js";
+import {
+    parseFilmData, serializeFilm, filmLore, FILM_DP, SNAP_DP, PIC_DP, CAM_DP, ITEM_EXPOSED, ITEM_CAMERA, checkSnapshotItem, snapLore,
+    parseCam, serializeCam,
+} from "../../src/behavior_pack/scripts/core/item_data.js";
 import { zoomCode } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { checkForm, assertLangArgs } from "./lang_args.mjs";
 
@@ -55,6 +59,8 @@ function fakeWorld() {
     const timers = [];
     const sessions = new Map(), prefs = new Map(), players = new Map();
     const errors = [], sounds = [];
+    /** The work queue's jobs (pending captures: 'Being exposed…'). @type {{ kind: string, data?: any }[]} */
+    const jobs = [];
     let settings = Object.freeze({ captionCoords: false, telephoto: true, captureLoad: "normal" });
     const slotOf = (p, i) => {
         if (!Number.isInteger(i) || i < 0 || i >= 36) return undefined;
@@ -90,11 +96,13 @@ function fakeWorld() {
         settings: { get: () => settings },
         prefs: { get: (p, n) => prefs.get(`${p.id}|${n}`), set: (p, n, v) => prefs.set(`${p.id}|${n}`, v) },
         playerById: (id) => players.get(id),
+        queue: { jobs: () => jobs.slice() },
         items: {
             selected: (p) => p.selected,
             slot: slotOf,
             typeOf,
             readFilm: (s) => parseFilmData(s?.getDynamicProperty(FILM_DP)),
+            readCam: (s) => parseCam(s?.getDynamicProperty(CAM_DP)),
             readSnapshot: (s) => ({ snap: s?.getDynamicProperty(SNAP_DP), pic: s?.getDynamicProperty(PIC_DP) }),
             findIndex: (p, typeId, match) => {
                 for (let i = 0; i < 36; i++) {
@@ -106,7 +114,7 @@ function fakeWorld() {
         },
     };
     const w = {
-        ctx, store, t, errors, sounds, prefs, players,
+        ctx, store, t, errors, sounds, prefs, players, jobs,
         setSettings: (o) => { settings = Object.freeze({ ...settings, ...o }); },
         player(name = "Alex") {
             const p = { id: `id-${name}`, name, inv: Array(36).fill(null), selected: 0, isValid: true };
@@ -174,7 +182,25 @@ function giveSnapshot(w, p, o = {}) {
     p.inv[o.slot ?? 0] = { typeId: SNAPSHOT_IDS[process], amount: 1, dp: { [SNAP_DP]: snap, [PIC_DP]: o.pic ?? pic }, lore: snapLore(snapObj), nameTag: o.name };
     return { snap, pic, snapObj, codes, indices };
 }
-
+/**
+ * A camera in `slot` whose film shot `shot` frames: the first `stored` of them in the store, dev marking some developed.
+ * @returns {{ roll: string, camId: string, film: any }}
+ */
+function giveCamera(w, p, o = {}) {
+    const shot = o.shot ?? 3, stored = o.stored ?? shot, dev = o.dev ?? [];
+    const roll = newRollId(w.store, () => 0.31 + 0.01 * w.store.rolls.size);
+    let m = "";
+    for (let i = 0; i < shot; i++) {
+        m += "p" + zoomCode(i % 2 ? 2 : 1);
+        if (i >= stored || dev.includes(i)) continue;
+        const frame = encodeStoreFrame(header({ mode: "plain", zoom: i % 2 ? 2 : 1, by: p.name, byId: p.id }), sceneWords(i));
+        assert.ok(commitStoreFrame(w.store, { roll, itemN: i, frame, by: p.name, byId: p.id, playerId: p.id, playerName: p.name, now: w.t.now }).ok);
+    }
+    const film = { roll, n: shot, cap: FILM_CAP, by: p.name, byId: p.id, m, ...(dev.length ? { dev } : {}) };
+    const camId = o.camId ?? "cam00001";
+    p.inv[o.slot ?? 0] = { typeId: ITEM_CAMERA, amount: 1, dp: { [CAM_DP]: serializeCam({ v: 1, id: camId, mode: "plain", zoom: 1, film }) } };
+    return { roll, camId, film };
+}
 
 /** Fake forms: records every page, answers with the next scripted answer (none = the player closed it). */
 function fakeUi() {
@@ -276,8 +302,10 @@ test("main page buttons, the ones the reader needs most first: negatives Next/Pr
     const neg = { ...pic, process: "negative", codes: new Uint16Array(W * H).fill(0xfff) };
     assert.deepEqual(ids({ kind: "negative", tier: "fine", caption: "c", pic: neg, count: 3 }), ["next", "prev", "details", "picture"]);
     assert.deepEqual(ids({ kind: "negative", tier: "fine", caption: "c", pic: neg, count: 3, table: true }), ["next", "prev", "details", "picture", "table"]);
+    assert.deepEqual(ids({ kind: "camera", tier: "fine", caption: "c", pic: neg, count: 3 }), ["next", "prev", "details", "picture"], "the camera's frames page like negatives");
     assert.deepEqual(ids({ kind: "negative", tier: "fine", caption: "c", pic: neg, count: 1 }), ["details", "picture"], "one frame: no Next/Previous");
-
+    assert.deepEqual(ids({ kind: "camera", tier: "fine", caption: "c", pic: { process: "negative", developed: true }, count: 2 }), ["next", "prev", "picture"], "developed: no Details");
+    assert.deepEqual(ids({ kind: "camera", tier: "fine", caption: "c", pic: { process: "negative", exposing: true }, count: 2 }), ["next", "prev", "picture"], "being exposed: no Details");
     assert.deepEqual(ids({ kind: "frame", tier: "fine", caption: "c", pic, canTake: true }), ["take", "details", "picture"]);
     assert.deepEqual(ids({ kind: "frame", tier: "fine", caption: "c", pic, canTake: false }), ["details", "picture"]);
     assert.deepEqual(ids({ kind: "snapshot", tier: "simple", caption: "c", pic }), ["details", "picture"], "v0.1's simple reads as fine");
@@ -287,7 +315,7 @@ test("main page buttons, the ones the reader needs most first: negatives Next/Pr
     for (const m of [{ kind: "snapshot", tier: "fine", caption: "c", pic }]) for (const b of mainPage(m).buttons) assert.ok(!JSON.stringify(b.text).includes("§"), "no colour codes on buttons");
 });
 
-test("main page bodies: fine = the width's marker title + the picture and nothing else (true colour or v0.1); text = the caption card; blank; damaged", () => {
+test("main page bodies: fine = the width's marker title + the picture and nothing else (true colour or v0.1); text = the caption card; blank; damaged; developed; being exposed", () => {
     const h = header();
     const codes = develop(sceneWords(0), h, "color");
     const pic = { process: "color", header: h, codes, w: W, h: H };
@@ -314,6 +342,11 @@ test("main page bodies: fine = the width's marker title + the picture and nothin
     const bad = mainPage({ kind: "snapshot", tier: "fine", caption: "c", pic: { process: "color", damaged: true, header: h } });
     assert.ok(hasKey(bad.body, KEYS.damaged) && hasKey(bad.body, "filmcam.msg.caption.where"), "damaged + whatever caption is readable");
     assert.equal(typeof bad.title, "string", "never the fine marker without a picture");
+    const dev = mainPage({ kind: "camera", tier: "fine", caption: "c", pic: { process: "negative", developed: true }, count: 2 });
+    assert.deepEqual(dev.body, { translate: KEYS.developed });
+    assert.equal(dev.title, "c");
+    const exp = mainPage({ kind: "camera", tier: "fine", caption: "c", pic: { process: "negative", exposing: true }, count: 2 });
+    assert.deepEqual(exp.body, { translate: KEYS.exposing });
 });
 
 test("details: the caption card (coordinates only while captionCoords is on) and [Back]", () => {
@@ -326,7 +359,7 @@ test("details: the caption card (coordinates only while captionCoords is on) and
     assert.deepEqual(off.buttons[0].text, { translate: "filmcam.viewer.back" });
 });
 
-test("pictureText builds the fine glyphs once; cache keys tell data apart; the LRU evicts the oldest", () => {
+test("pictureText builds the fine glyphs once; filmPages; cache keys tell data apart; the LRU evicts the oldest", () => {
     const pic = { process: "bw", codes: develop(sceneWords(0), header(), "bw"), w: W, h: H };
     const a = pictureText(pic, "fine");
     assert.equal(pictureText(pic, "fine"), a);
@@ -335,6 +368,8 @@ test("pictureText builds the fine glyphs once; cache keys tell data apart; the L
     assert.equal(pictureText(pic, "simple"), a, "v0.1's simple reads as fine");
     assert.equal(pictureText(pic, "text"), "");
     assert.equal(pictureText({ process: "bw", w: W, h: H }, "fine"), "", "no picture data");
+    assert.deepEqual(filmPages([5, 2, 9], [0, 2, 7]), [0, 2, 5, 7, 9], "frames still to develop and developed ones, once each, in frame order");
+    assert.deepEqual(filmPages([], []), []);
     assert.notEqual(snapshotKey("{\"a\":1}", "P1:x"), snapshotKey("{\"a\":1}", "P1:y"));
     assert.notEqual(snapshotKey("{\"a\":1}", "P1:x"), snapshotKey("{\"a\":2}", "P1:x"));
     assert.equal(negativeKey("abcd1234", 3), "n|abcd1234|3");
@@ -641,7 +676,7 @@ test("negatives: a film moved to another slot is found again by its roll; a film
     void frameKey;
 });
 
-// ── v0.2: true-colour snapshots ─────────────────────────────────────────
+// ── v0.2: true-colour snapshots, the camera's frames, developed frames ────────
 test("snapshots of both formats: a 160×120 P2 snapshot under the 160-wide marker (true colour); a v0.1 P1 snapshot on page F5 at 80 wide", async () => {
     const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
     const p = w.player();
@@ -658,4 +693,103 @@ test("snapshots of both formats: a 160×120 P2 snapshot under the 160-wide marke
     assert.ok(render(ui.shown[1].title).startsWith(`${PICTURE_MARKERS[80]}§r`));
     assert.equal(ui.shown[1].body, fineText(old.indices, W, H), "v0.1's DISPLAY256 picture, drawn with page F5");
     assert.deepEqual(w.errors, []);
+});
+
+test("an Exposed Film carrying dev marks (developed in the camera, carried at the rewind): those frames page as 'Developed', in frame order", async () => {
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+    const p = w.player();
+    const { roll, film } = giveFilm(w, p, { frames: 3 });
+    deleteFrames(w.store, roll, [0]); // developed in the camera: its record is gone
+    p.inv[0].dp[FILM_DP] = serializeFilm({ ...film, fr: [1, 2], dev: [0] });
+    ui.answers.push(press(KEYS.next), press(KEYS.next), press(KEYS.next));
+    v.openNegatives(p, press0());
+    await w.tick(80);
+    assert.equal(ui.shown.length, 4);
+    assert.deepEqual(ui.shown[0].body, { translate: KEYS.developed });
+    assert.equal(render(ui.shown[0].title), "Frame 1/12 ∙ 1×", "its title from the film's per-frame code");
+    assert.deepEqual(buttonKeys(ui.shown[0]), [KEYS.next, KEYS.prev, KEYS.picture]);
+    assert.equal(parsePicture(ui.shown[1].body)?.page, "tc", "frame 2: its negative");
+    assert.equal(render(ui.shown[2].title).replace(/§./g, ""), "Frame 3/12 ∙ 2×");
+    assert.deepEqual(ui.shown[3].body, { translate: KEYS.developed }, "Next wraps around to frame 1");
+    assert.deepEqual(w.errors, []);
+});
+
+test("openCameraFrames (the camera menu's [View frames]): false without a camera, a film, an id or a frame; else the camera's frames", async () => {
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+    const p = w.player();
+    assert.equal(v.openCameraFrames(p), false, "an empty hand");
+    p.inv[0] = { typeId: ITEM_CAMERA, amount: 1, dp: {} };
+    assert.equal(v.openCameraFrames(p), false, "a fresh camera: no film");
+    p.inv[0].dp[CAM_DP] = serializeCam({ v: 1, id: "cam00001", mode: "plain", zoom: 1, film: { roll: "r0ll0001", n: 0, cap: 12, by: p.name, byId: p.id, m: "" } });
+    assert.equal(v.openCameraFrames(p), false, "a loaded film with no frame yet");
+    p.inv[0].dp[CAM_DP] = serializeCam({ v: 1, id: "", mode: "plain", zoom: 1, film: { roll: "r0ll0001", n: 2, cap: 12, by: p.name, byId: p.id, m: "p1p1" } });
+    assert.equal(v.openCameraFrames(p), false, "no id yet");
+    p.selected = 3;
+    giveCamera(w, p, { shot: 2, slot: 3 });
+    assert.equal(v.openCameraFrames(p), true);
+    await w.tick(30);
+    assert.equal(ui.shown.length, 1);
+    assert.equal(render(ui.shown[0].title).replace(/§./g, ""), "Frame 1/12 ∙ 1×");
+    assert.equal(parsePicture(ui.shown[0].body)?.page, "tc", "the negative in true colour");
+    assert.deepEqual(buttonKeys(ui.shown[0]), [KEYS.next, KEYS.prev, KEYS.details, KEYS.picture], "no [Darkroom Table] from the menu");
+    assert.deepEqual(w.errors, []);
+});
+
+test("the camera's frames: stored → the negative, developed → 'Developed', no record while a capture of the roll runs → 'Being exposed…', else blank", async () => {
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+    const p = w.player();
+    // 4 shot frames: 0 developed, 1 stored, 2 stored, 3 not stored yet (its capture still running)
+    const { roll } = giveCamera(w, p, { shot: 4, stored: 3, dev: [0] });
+    w.jobs.push({ kind: "capture", data: { roll } }, { kind: "develop", data: { roll } }, { kind: "capture", data: { roll: "other001" } });
+    ui.answers.push(press(KEYS.next), press(KEYS.next), press(KEYS.next), press(KEYS.next));
+    assert.equal(v.openCameraFrames(p), true);
+    await w.tick(120);
+    assert.equal(ui.shown.length, 5);
+    assert.deepEqual(ui.shown[0].body, { translate: KEYS.developed });
+    assert.equal(render(ui.shown[0].title), "Frame 1/12 ∙ 1×");
+    assert.equal(parsePicture(ui.shown[1].body)?.page, "tc");
+    assert.equal(render(ui.shown[1].title).replace(/§./g, ""), "Frame 2/12 ∙ 2×");
+    assert.equal(parsePicture(ui.shown[2].body)?.page, "tc");
+    assert.deepEqual(ui.shown[3].body, { translate: KEYS.exposing });
+    assert.equal(render(ui.shown[3].title), "Frame 4/12 ∙ 2×", "the per-frame code names its zoom");
+    assert.deepEqual(buttonKeys(ui.shown[3]), [KEYS.next, KEYS.prev, KEYS.picture], "no Details while it is exposed");
+    assert.deepEqual(ui.shown[4].body, { translate: KEYS.developed }, "wraps around");
+    // the capture finished: the same frame without a record is blank now
+    w.jobs.length = 0;
+    ui.answers.push(press(KEYS.prev));
+    v.openCameraFramesOf(p, { camId: "cam00001", roll, slot: 0, index: 3 });
+    await w.tick(40);
+    assert.deepEqual(ui.shown[5].body, { translate: KEYS.blank });
+    assert.equal(render(ui.shown[5].title), "Frame 4/12");
+    assert.equal(parsePicture(ui.shown[6].body)?.page, "tc", "[Previous]: frame 3");
+    assert.deepEqual(w.errors, []);
+});
+
+test("the camera's frames: a capture job naming its reserved index (data.i) beyond n adds that page; the camera found again by id and roll; gone → the flow ends; [Darkroom Table]", async () => {
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+    const p = w.player();
+    const { roll, camId } = giveCamera(w, p, { shot: 2, slot: 2 });
+    w.jobs.push({ kind: "capture", data: { roll, i: 2 } });
+    p.selected = 2;
+    ui.answers.push(press(KEYS.prev), (f) => { p.inv[8] = p.inv[2]; p.inv[2] = null; return press(KEYS.prev)(f); }, (f) => { p.inv[8] = null; return press(KEYS.next)(f); });
+    assert.equal(v.openCameraFrames(p), true);
+    await w.tick(120);
+    assert.equal(ui.shown.length, 3, "frame 1, frame 3 (reserved, beyond n), frame 2 from slot 8, then the camera is gone");
+    assert.deepEqual(ui.shown[1].body, { translate: KEYS.exposing });
+    assert.equal(render(ui.shown[1].title), "Frame 3/12", "no per-frame code yet");
+    assert.equal(render(ui.shown[2].title).replace(/§./g, ""), "Frame 2/12 ∙ 2×", "found again in slot 8");
+    // another camera id (a copy) or another roll is not this view's camera
+    const w2 = fakeWorld(), ui2 = fakeUi(), v2 = createViewer(w2.ctx, ui2);
+    const p2 = w2.player();
+    const c2 = giveCamera(w2, p2, { shot: 1, camId: "cam00002" });
+    let back = 0;
+    ui2.answers.push(press(KEYS.table));
+    v2.openCameraFramesOf(p2, { camId, roll: c2.roll, slot: 0, table: () => { back += 1; } });
+    await w2.tick(20);
+    assert.equal(ui2.shown.length, 0, "a camera with another id: nothing shown");
+    v2.openCameraFramesOf(p2, { camId: "cam00002", roll: c2.roll, slot: 0, table: () => { back += 1; } });
+    await w2.tick(20);
+    assert.deepEqual(buttonKeys(ui2.shown[0]), [KEYS.details, KEYS.picture, KEYS.table]);
+    assert.equal(back, 1);
+    assert.deepEqual([...w.errors, ...w2.errors], []);
 });

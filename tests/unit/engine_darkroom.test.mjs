@@ -9,7 +9,7 @@ import {
     developData, developStep, developDone, developPercent, commitDevelop, developHandlers, readInventory, createDamageLog, KEY_DAMAGED,
     REFUSE_SOUND, DAMAGE_LOG_MAX,
 } from "../../src/behavior_pack/scripts/engine/darkroom_job.js";
-import { createDarkroom, KEY_BUSY, KEY_DISCARDED, KEY_WAIT, WAIT_HOLD_TICKS } from "../../src/behavior_pack/scripts/engine/darkroom_flow.js";
+import { createDarkroom, KEY_BUSY, KEY_DISCARDED, KEY_WAIT, KEY_NOTHING, WAIT_HOLD_TICKS } from "../../src/behavior_pack/scripts/engine/darkroom_flow.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { memoryKV, loadStore, newRollId, commitStoreFrame, FILM_CAP, deleteFrames, rollInfo, hasFrame, frameKey } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { encodeStoreFrame, decodeSnapshot, SNAPSHOT_IDS, utf8Bytes } from "../../src/behavior_pack/scripts/core/codec.js";
@@ -17,7 +17,8 @@ import { develop } from "../../src/behavior_pack/scripts/core/develop.js";
 import { planDarkroom, MSG as DARK_MSG, DONE_SOUND } from "../../src/behavior_pack/scripts/core/darkroom.js";
 import { packPixel, hazeWord, depthCode, SKY_WORD, KIND_BLOCK, FACE_UP, FACE_NS, HEAT_ORGANIC, HEAT_AMBIENT, FLAG_FOLIAGE } from "../../src/behavior_pack/scripts/core/pixel.js";
 import {
-    parseFilmData, serializeFilm, filmLore, FILM_DP, SNAP_DP, PIC_DP, ITEM_EXPOSED, checkSnapshotItem, snapLore,
+    parseFilmData, serializeFilm, filmLore, FILM_DP, SNAP_DP, PIC_DP, CAM_DP, ITEM_EXPOSED, ITEM_CAMERA, checkSnapshotItem, snapLore,
+    parseCam, serializeCam, camLore,
 } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { zoomCode } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { checkKeyArgs, checkForm, assertLangArgs } from "./lang_args.mjs";
@@ -121,6 +122,17 @@ function fakeWorld() {
             scan: (p, keys = []) => p.inv.map((it, i) => (it ? { index: i, typeId: it.typeId, amount: it.amount, dp: Object.fromEntries(keys.map((k) => [k, it.dp[k]])) } : null)),
             readFilm: (s) => parseFilmData(s?.getDynamicProperty(FILM_DP)),
             writeFilm: (s, film) => { s.setDynamicProperty(FILM_DP, serializeFilm(film)); s.setLore(filmLore(film)); },
+            readCam: (s) => parseCam(s?.getDynamicProperty(CAM_DP)),
+            updateCam: (s, fn) => {
+                if (typeOf(s) !== ITEM_CAMERA) return null;
+                const cur = parseCam(s.getDynamicProperty(CAM_DP));
+                if (!cur) return null;
+                const next = fn({ ...cur, film: cur.film ? { ...cur.film } : null });
+                if (!next) return null;
+                s.setDynamicProperty(CAM_DP, serializeCam(next));
+                s.setLore(camLore(next));
+                return next;
+            },
             newSnapshot: (item) => {
                 const snap = checkSnapshotItem(item);
                 return { typeId: item.typeId, amount: 1, dp: { [SNAP_DP]: item.snap, [PIC_DP]: item.pic }, lore: snapLore(snap) };
@@ -193,6 +205,26 @@ function giveFilm(w, p, o = {}) {
     p.inv[o.slot ?? 0] = { typeId: ITEM_EXPOSED, amount: 1, dp: { [FILM_DP]: serializeFilm(film) }, lore: filmLore(film) };
     return { roll, film };
 }
+/**
+ * A camera in `slot` whose film shot `shot` frames: the first `stored` of them in the store (the rest still being
+ * exposed), dev marking some developed already (their records gone).
+ */
+function giveCamera(w, p, o = {}) {
+    const shot = o.shot ?? 3, stored = o.stored ?? shot, dev = o.dev ?? [];
+    const roll = newRollId(w.store, w.rng);
+    let m = "";
+    for (let i = 0; i < shot; i++) {
+        m += "p" + zoomCode(1);
+        if (i >= stored || dev.includes(i)) continue;
+        const frame = encodeStoreFrame(header({ mode: "plain", zoom: 1, by: p.name, byId: p.id }), sceneWords(i));
+        assert.ok(commitStoreFrame(w.store, { roll, itemN: i, frame, by: p.name, byId: p.id, playerId: p.id, playerName: p.name, now: w.t.now }).ok);
+    }
+    const film = { roll, n: shot, cap: FILM_CAP, by: p.name, byId: p.id, m, ...(dev.length ? { dev } : {}) };
+    const camId = o.camId ?? "cam00001";
+    p.inv[o.slot ?? 0] = { typeId: ITEM_CAMERA, amount: 1, dp: { [CAM_DP]: serializeCam({ v: 1, id: camId, mode: "plain", zoom: 1, film }) } };
+    return { roll, camId, film };
+}
+const camOf = (p, slot = 0) => parseCam(p.inv[slot]?.dp[CAM_DP]);
 const item = (typeId, amount = 1) => ({ typeId, amount, dp: {} });
 function fakeUi() {
     const ui = {
@@ -233,6 +265,7 @@ const EN = {
     "filmcam.dark.damaged": "Damaged frames: %s", "filmcam.dark.wait": "Developing… wait for the snapshots",
     "filmcam.dark.color_costs": "In Full color: %s", "filmcam.dark.bw_costs": "In Black & White: %s",
     "filmcam.dark.process_frames": "%s — frames: %s",
+    "filmcam.dark.cam_film": "Film in the camera ∙ frames: %s ∙ %s", "filmcam.dark.nothing": "Nothing to develop yet",
 };
 function render(m) {
     if (m === undefined || m === null) return "";
@@ -985,9 +1018,189 @@ test("the cursor: an item carried there keeps a slot free at the commit — with
     assert.deepEqual(e.w.msgs.map((m) => m.key), [DARK_MSG.changed]);
 });
 
-test("the darkroom's actionbar lines fit the iPad's width (≤ 48 characters in EN and RU)", () => {
+// ── v0.2: a film still in the camera ───────────────────────────────────────────
+const camPress = (slot = 0) => ({ slot, tick: 1, source: "block", action: "table", kind: "camera" });
+
+test("a held camera's film (v0.2): D1 for its shot frames; the snapshots are added, the camera keeps the film and its next frame, the frames are marked developed, the roll stays", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 4 });
+    const p = w.player();
+    const { roll, camId, film } = giveCamera(w, p, { shot: 3, slot: 0 });
+    p.inv.splice(1, 3, ...COLOR_SET());
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(p, camPress(0));
+    await settle();
+    assert.equal(ui.shown.length, 1);
+    const lines = bodyLines(ui.shown[0].body);
+    assert.equal(lines[0], "Film in the camera ∙ frames: 3 ∙ Alex");
+    assert.ok(lines.includes("Process: As shot (Full color — frames: 3)"), lines.join(" | "));
+    assert.equal(w.queued.length, 1);
+    assert.equal(w.queued[0].job.data.camId, camId, "the job knows the camera");
+    assert.equal(w.queued[0].job.data.roll, roll);
+    w.runJob();
+    const snaps = p.inv.filter((x) => x && x.typeId.startsWith("filmcam:snapshot_"));
+    assert.equal(snaps.length, 3);
+    assert.ok(snaps.every((sn) => decodeSnapshot(sn.dp[SNAP_DP], sn.dp[PIC_DP]).format === "P2"));
+    assert.deepEqual(snaps.map((sn) => JSON.parse(sn.dp[SNAP_DP]).fr).sort(), [0, 1, 2]);
+    assert.equal(p.inv[0].typeId, ITEM_CAMERA, "the camera stays in its slot");
+    const cam = camOf(p);
+    assert.deepEqual({ ...cam.film }, { ...film, dev: [0, 1, 2] }, "the film stays loaded: n (the next frame) and m unchanged, dev set");
+    assert.ok(rollInfo(w.store, roll), "the roll stays: the camera keeps shooting onto it");
+    assert.deepEqual([...rollInfo(w.store, roll).frames], [], "the developed records are deleted");
+    assert.equal(rollInfo(w.store, roll).next, 3, "the next frame index stays 3");
+    assert.deepEqual(["minecraft:red_dye", "minecraft:yellow_dye", "minecraft:blue_dye"].map((id) => p.inv.reduce((n, x) => n + (x?.typeId === id ? x.amount : 0), 0)), [1, 1, 1]);
+    assert.deepEqual(w.chats, [{ p: p.id, key: DARK_MSG.done, args: ["3"] }]);
+    assert.deepEqual(w.sounds, [{ p: p.id, id: DONE_SOUND }]);
+    assert.deepEqual(w.errors, []);
+    // tapping again: nothing left → 'Nothing to develop yet', no form
+    dark.open(p, camPress(0));
+    await settle();
+    assert.equal(ui.shown.length, 1);
+    assert.deepEqual(w.msgs.at(-1), { p: p.id, key: KEY_NOTHING, args: [], opts: REFUSE_SOUND });
+});
+
+test("a camera's film: developed and still-exposed frames are never planned; nothing to develop → 'Nothing to develop yet'; the film never empties into a snapshot", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 1 });
+    const p = w.player("Cam", { mode: "creative" });
+    // frames 0 developed, 1 and 2 stored, 3 still being exposed (no record yet)
+    giveCamera(w, p, { shot: 4, stored: 3, dev: [0], slot: 2 });
+    p.selected = 2;
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(p, camPress(2));
+    await settle();
+    const lines = bodyLines(ui.shown[0].body);
+    assert.equal(lines[0], "Film in the camera ∙ frames: 3 ∙ Cam", "frames still to develop: 1, 2, 3");
+    assert.ok(lines.includes("Process: As shot (Full color — frames: 2)"), "only the stored ones: " + lines.join(" | "));
+    assert.ok(!lines.some((l) => l.startsWith("Blank frames")), "a frame being exposed is not 'blank'");
+    assert.deepEqual(w.queued[0].job.data.frames.map((f) => f.i), [1, 2]);
+    w.runJob();
+    assert.deepEqual(camOf(p, 2).film.dev, [0, 1, 2]);
+    assert.equal(camOf(p, 2).film.n, 4);
+    // frame 3 still has no record: nothing to develop yet
+    dark.open(p, camPress(2));
+    await settle();
+    assert.equal(ui.shown.length, 1);
+    assert.equal(w.msgs.at(-1).key, KEY_NOTHING);
+    // a camera with no frame at all: the same message
+    const w2 = fakeWorld(), ui2 = fakeUi();
+    const dark2 = createDarkroom(w2.ctx, ui2, { viewer: () => undefined, nameOf, day: () => 1 });
+    const p2 = w2.player();
+    giveCamera(w2, p2, { shot: 0 });
+    dark2.open(p2, camPress(0));
+    await settle();
+    assert.equal(ui2.shown.length, 0);
+    assert.equal(w2.msgs.at(-1).key, KEY_NOTHING);
+});
+
+test("a camera's film: shooting goes on between the press and the commit — the commit marks dev on the camera as it is now (n and m kept)", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 1 });
+    const p = w.player("Cam", { mode: "creative" });
+    const { roll } = giveCamera(w, p, { shot: 2 });
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(p, camPress(0));
+    await settle();
+    // a new frame is committed meanwhile (area S: n + 1, m extended), and the camera moves to slot 7
+    const frame = encodeStoreFrame(header({ mode: "night", zoom: 2, by: p.name, byId: p.id }), sceneWords(2));
+    assert.ok(commitStoreFrame(w.store, { roll, itemN: 2, frame, by: p.name, byId: p.id, playerId: p.id, playerName: p.name, now: w.t.now }).ok);
+    const cam = camOf(p);
+    p.inv[0].dp[CAM_DP] = serializeCam({ ...cam, film: { ...cam.film, n: 3, m: cam.film.m + "n2" } });
+    p.inv[7] = p.inv[0];
+    p.inv[0] = null;
+    w.runJob();
+    const now = camOf(p, 7);
+    assert.equal(now.film.n, 3, "the new frame is kept");
+    assert.equal(now.film.m, "p1p1n2");
+    assert.deepEqual(now.film.dev, [0, 1], "the two developed frames marked; the new one is not");
+    assert.deepEqual([...rollInfo(w.store, roll).frames], [2], "only the developed records deleted");
+    assert.equal(p.inv.filter((x) => x?.typeId.startsWith("filmcam:snapshot_")).length, 2);
+    assert.deepEqual(w.errors, []);
+});
+
+test("a camera's film: the camera gone before the commit → 'Something changed', nothing consumed, nothing marked, the records kept; capacity counts no film slot", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 1 });
+    const p = w.player();
+    const { roll } = giveCamera(w, p, { shot: 2 });
+    p.inv.splice(1, 3, ...COLOR_SET());
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(p, camPress(0));
+    await settle();
+    const gone = p.inv[0];
+    p.inv[0] = null;
+    w.runJob();
+    assert.equal(w.msgs.at(-1).key, DARK_MSG.changed);
+    assert.equal(p.inv.filter((x) => x?.typeId.startsWith("filmcam:snapshot_")).length, 0);
+    assert.equal(p.inv[1].amount, 2, "nothing consumed");
+    assert.deepEqual([...rollInfo(w.store, roll).frames], [0, 1]);
+    assert.ok(!parseCam(gone.dp[CAM_DP]).film.dev, "nothing marked");
+    // capacity: 3 frames, the inventory full but for 2 slots → 'Room for snapshots: 2' (an Exposed Film would give its own slot)
+    const w2 = fakeWorld(), ui2 = fakeUi();
+    const dark2 = createDarkroom(w2.ctx, ui2, { viewer: () => undefined, nameOf, day: () => 1 });
+    const p2 = w2.player("Full", { mode: "creative" });
+    giveCamera(w2, p2, { shot: 3 });
+    for (let k = 3; k < 36; k++) p2.inv[k] = item("minecraft:dirt", 64);
+    dark2.open(p2, camPress(0));
+    await settle();
+    const lines = bodyLines(ui2.shown[0].body);
+    assert.ok(lines.includes("Room for snapshots: 2"), lines.join(" | "));
+    assert.deepEqual(d1Buttons(planDarkroom({ film: { v: 1, roll: "r0ll0001", cap: 12, shot: 3, by: "", byId: "", fr: [0, 1, 2], m: "" }, filmSlot: 0, hasFrame: () => true, slots: p2.inv.map((x) => (x ? { typeId: x.typeId, amount: x.amount } : null)), creative: true, camera: true })).map((b) => b.text.with?.rawtext?.[0]?.text).filter(Boolean), ["2"], "[Develop snapshots: 2]");
+});
+
+test("a held camera with nothing to develop now: an Exposed Film in the inventory is developed instead (v0.1's table); without one 'Nothing to develop yet', never the handbook", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const chapter = [];
+    const saved = ENGINE.book.openChapter;
+    implement("book", { openChapter: (pl, c) => chapter.push(c) });
+    try {
+        const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 1 });
+        const p = w.player("Cam", { mode: "creative" });
+        giveCamera(w, p, { shot: 2, dev: [0, 1] }); // everything developed already
+        giveFilm(w, p, { frames: 2, slot: 6 });
+        dark.open(p, camPress(0));
+        await settle();
+        assert.equal(ui.shown.length, 1);
+        assert.equal(bodyLines(ui.shown[0].body)[0], "Exposed Film ∙ frames: 2 ∙ Cam", "the Exposed Film's D1");
+        p.inv[6] = null;
+        dark.open(p, camPress(0));
+        await settle();
+        assert.equal(ui.shown.length, 1, "no form");
+        assert.equal(w.msgs.at(-1).key, KEY_NOTHING);
+        assert.deepEqual(chapter, [], "the handbook is for a table tapped without any film");
+    } finally {
+        implement("book", { openChapter: saved });
+    }
+});
+
+test("a camera without a film keeps v0.1's table (the exposed film, or the handbook); [View negatives] for a camera's film opens its frames with a way back", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const opened = [];
+    const viewer = { openNegativesOf: (pl, o) => opened.push(["negatives", o]), openCameraFramesOf: (pl, o) => opened.push(["camera", o]), claim: () => 1, alive: () => true };
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => viewer, nameOf, day: () => 1 });
+    const p = w.player("Cam", { mode: "creative" });
+    p.inv[0] = { typeId: ITEM_CAMERA, amount: 1, dp: {} }; // no film
+    const { roll: filmRoll } = giveFilm(w, p, { frames: 2, slot: 4 });
+    dark.open(p, camPress(0));
+    await settle();
+    assert.equal(bodyLines(ui.shown[0].body)[0], "Exposed Film ∙ frames: 2 ∙ Cam", "the only exposed film, as in v0.1");
+    // a camera with a film: [View negatives] → its frames
+    const { roll, camId } = giveCamera(w, p, { shot: 1, slot: 0 });
+    ui.answers.push(press(KEYS.btnNegatives));
+    dark.open(p, camPress(0));
+    await settle();
+    assert.equal(opened.length, 1);
+    assert.equal(opened[0][0], "camera");
+    assert.deepEqual({ ...opened[0][1], table: typeof opened[0][1].table }, { camId, roll, slot: 0, table: "function" });
+    opened[0][1].table(); // [Darkroom Table]: back to the camera's D1
+    await settle();
+    assert.equal(bodyLines(ui.shown.at(-1).body)[0], "Film in the camera ∙ frames: 1 ∙ Cam");
+    void filmRoll;
+});
+
+test("the darkroom's actionbar lines fit the iPad's width (≤ 48 characters in EN and RU), 'Nothing to develop yet' included", () => {
     const lines = [
-        tr(KEY_BUSY), tr(DARK_MSG.changed), tr(DARK_MSG.done, "12"), tr(KEY_DAMAGED, "12"), tr(KEY_WAIT),
+        tr(KEY_NOTHING), tr(KEY_BUSY), tr(DARK_MSG.changed), tr(DARK_MSG.done, "12"), tr(KEY_DAMAGED, "12"), tr(KEY_WAIT),
         tr("filmcam.msg.dark.developing", "100%"), tr(KEY_DISCARDED),
     ];
     for (const line of lines) {
@@ -995,4 +1208,5 @@ test("the darkroom's actionbar lines fit the iPad's width (≤ 48 characters in 
             assert.ok(lineWidth(line, code) <= ACTIONBAR_MAX, `${line.translate} ${code}: "${renderLine(line, code)}" is ${lineWidth(line, code)} characters`);
         }
     }
+    assert.equal(renderLine(tr(KEY_NOTHING), "en_US"), "Nothing to develop yet");
 });

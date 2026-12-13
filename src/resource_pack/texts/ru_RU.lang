@@ -403,3 +403,8 @@ filmcam.settings.capture_load_hint=Лёгкая: снимки дольше, иг
 filmcam.vf.menu_ready=Плёнка: готова ∙ %s
 ## C-viewer polish
 filmcam.dark.process_frames=%s — кадров: %s
+## P-picture v0.2
+filmcam.viewer.developed=Проявлен
+filmcam.viewer.exposing=Экспозиция…
+filmcam.dark.cam_film=Плёнка в фотоаппарате ∙ кадров: %s ∙ %s
+filmcam.dark.nothing=Пока нечего проявлять

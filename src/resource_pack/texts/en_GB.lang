@@ -402,3 +402,8 @@ filmcam.settings.capture_load_hint=Light: photos take longer, the game stays smo
 filmcam.vf.menu_ready=Film: ready ∙ %s
 ## C-viewer polish
 filmcam.dark.process_frames=%s — frames: %s
+## P-picture v0.2
+filmcam.viewer.developed=Developed
+filmcam.viewer.exposing=Being exposed…
+filmcam.dark.cam_film=Film in the camera ∙ frames: %s ∙ %s
+filmcam.dark.nothing=Nothing to develop yet

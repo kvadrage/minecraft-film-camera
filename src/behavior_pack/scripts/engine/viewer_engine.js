@@ -7,6 +7,7 @@
 //   openSnapshot(player, press)   a press with a snapshot
 //   openFrame(player, view)       area D: a full Photo Frame tapped ([Take the snapshot] first when view.canTake)
 //   tierOf(player) / cycleTier(player)  the camera menu's [Picture: …] (area A); the preference filmcam:pref.tier
+//   openCameraFrames(player)      v0.2, the camera menu's [View frames] (area T): the frames of the held camera's film
 // The pages: engine/viewer_pages.js (pure). The darkroom (engine/darkroom_engine.js, also area C) opens the
 // negatives of the film on the table through getViewer().openNegativesOf and shares damageLog (frames whose store
 // record does not decode: the darkroom never plans or charges them).
@@ -37,5 +38,6 @@ export function install(ctx) {
         openFrame: (player, view) => v.openFrame(player, view),
         tierOf: (player) => v.tierOf(player),
         cycleTier: (player) => v.cycleTier(player),
+        openCameraFrames: (player) => v.openCameraFrames(player),
     });
 }
