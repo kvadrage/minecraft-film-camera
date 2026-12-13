@@ -8,7 +8,8 @@
 //                                ≤ CAM_DATA_MAX bytes (spec §14: camera ≤ 300 B)
 //   filmcam:film  exposed film  {"v":1,"roll","cap","shot","by","byId","t0","t1","fr":[indices not developed yet],"m"}
 //                                ≤ FILM_DATA_MAX bytes (spec §14: exposed film ≤ 400 B)
-//   filmcam:snap + filmcam:pic  snapshot (codec.encodeSnapshot / decodeSnapshot; ≤ 8,000 bytes together)
+//   filmcam:snap + filmcam:pic  snapshot (codec.encodeSnapshotP2 / decodeSnapshot; P2 ≤ 12,000 bytes together, v0.1's
+//                                P1 ≤ 8,000)
 //
 // Rules every writer follows:
 //  * Read-modify-write: parse → change only your fields → serialize. Nobody rewrites the whole object from memory
@@ -23,7 +24,7 @@
 
 import { tr } from "../text.js";
 import { modeName, snapshotLore } from "./caption.js";
-import { SNAPSHOT_DATA_MAX, SNAPSHOT_IDS, utf8Bytes } from "./codec.js";
+import { SNAPSHOT_P2_MAX, SNAPSHOT_IDS, snapshotMax, utf8Bytes } from "./codec.js";
 import { parseFilm } from "./darkroom.js";
 import { FILM_CAP, isRollId } from "./film_store.js";
 
@@ -31,10 +32,13 @@ export const CAM_DP = "filmcam:cam";
 export const FILM_DP = "filmcam:film";
 export const SNAP_DP = "filmcam:snap";
 export const PIC_DP = "filmcam:pic";
-/** UTF-8 byte caps per property (spec §14 item data sizes); the snapshot pair uses codec.SNAPSHOT_DATA_MAX. */
+/**
+ * UTF-8 byte caps per property (spec §14 item data sizes); the snapshot pair uses the codec's cap of its picture format
+ * (SNAPSHOT_P2_MAX for P2, SNAPSHOT_DATA_MAX for v0.1's P1).
+ */
 export const CAM_DATA_MAX = 300;
 export const FILM_DATA_MAX = 400;
-export const DP_MAX = Object.freeze({ [CAM_DP]: CAM_DATA_MAX, [FILM_DP]: FILM_DATA_MAX, [SNAP_DP]: SNAPSHOT_DATA_MAX, [PIC_DP]: SNAPSHOT_DATA_MAX });
+export const DP_MAX = Object.freeze({ [CAM_DP]: CAM_DATA_MAX, [FILM_DP]: FILM_DATA_MAX, [SNAP_DP]: SNAPSHOT_P2_MAX, [PIC_DP]: SNAPSHOT_P2_MAX });
 /** Player names stored on items keep at most this many code points (film_store.HOLD_NAME_MAX is the same). */
 export const NAME_MAX = 32;
 export const MODES = Object.freeze(/** @type {Mode[]} */ (["plain", "night", "thermal"]));
@@ -204,8 +208,9 @@ export function filmLore(film) {
 
 /**
  * Checks a snapshot item's two properties before they are written: a known snapshot id that matches snap.p, and
- * snap + pic within SNAPSHOT_DATA_MAX bytes. Returns the parsed snap (for the lore) or throws RangeError. It does
- * not decode the picture (codec.decodeSnapshot does; the darkroom and the frames call it where it matters).
+ * snap + pic within the cap of the picture's format (codec.snapshotMax: 12,000 bytes for P2, 8,000 for v0.1's P1).
+ * Returns the parsed snap (for the lore) or throws RangeError. It does not decode the picture (codec.decodeSnapshot
+ * does; the darkroom and the frames call it where it matters).
  * @param {SnapshotItem} item
  * @returns {Record<string, any>} the parsed snap
  */
@@ -220,7 +225,8 @@ export function checkSnapshotItem(item) {
     if (item.typeId !== SNAPSHOT_IDS[snap.p]) throw new RangeError(`snapshot item: id ${item.typeId} doesn't match process ${snap.p}`);
     if (typeof item.pic !== "string") throw new RangeError("snapshot item: no pic");
     const bytes = utf8Bytes(item.snap) + utf8Bytes(item.pic);
-    if (bytes > SNAPSHOT_DATA_MAX) throw new RangeError(`snapshot item: ${bytes} bytes, more than ${SNAPSHOT_DATA_MAX}`);
+    const max = snapshotMax(item.pic);
+    if (bytes > max) throw new RangeError(`snapshot item: ${bytes} bytes, more than ${max}`);
     if (item.name !== undefined && (typeof item.name !== "string" || item.name.length > 255)) throw new RangeError("snapshot item: name over 255 characters");
     return snap;
 }

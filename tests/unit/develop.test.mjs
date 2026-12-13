@@ -1,23 +1,23 @@
 // src/behavior_pack/scripts/core/develop.js — run: node --test tests/unit/develop.test.mjs
-// Spec §9 (development, processes, simple tier), §14 (develop: golden checksums per process; b = L/15 with no daylight
-// factor and the higher floor where S is always 0; the block-lit tint only where L > S; B/W uses GREY32 only; IR
-// monotonic in heat; negative = inverse; rows sliced in any chunking give the same result).
+// Spec §9 (development, processes), §14 (develop: golden checksums per process; b = L/15 with no daylight factor and the
+// higher floor where S is always 0; the block-lit tint only where L > S; IR monotonic in heat; negative = inverse; rows
+// sliced in any chunking give the same result); v0.2 (docs/v0.2-PLAN.md "P"): true colour on 16 perceptual levels per
+// channel, no dither, B/W on 256 greys, negatives inverted per channel in true colour, any w×h.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
-    PROCESSES, PROCESS_SECTION, FACE_SHADE, FLOOR, FLOOR_SKYLESS, GAMMA, IR_HEAT, IR_FOLIAGE, IR_EMISSIVE, NIGHT_GRAIN,
-    PAL16_SUBSETS, SIMPLE_W,
-    develop, prepareDevelop, developRows, developPixel, pixelColor, brightness, nightBrightness, irLevel, hash32,
-    simpleTier, simpleSize, boxWeights, pal16Pairs, nearestPal16, simpleSourceColor, isProcess,
+    PROCESSES, PROCESS_SECTION, FACE_SHADE, FLOOR, FLOOR_SKYLESS, GAMMA, IR_HEAT, IR_FOLIAGE, IR_EMISSIVE,
+    LEVELS, LEVEL_GAMMA, TC_GREY, TC_COUNT, TC_GLYPH_BASE, NIGHT_RAMP, IR_RAMP,
+    develop, prepareDevelop, developRows, developPixel, pixelColor, brightness, nightBrightness, irLevel, isProcess,
+    levelIndex, rgbCode, greyCode, codeColor, isTcCode, rampColor, nightLevel,
 } from "../../src/behavior_pack/scripts/core/develop.js";
 import {
     packPixel, hazeWord, depthCode, depthDistance, KIND_SKY, KIND_HAZE, KIND_BLOCK, KIND_ENTITY,
     FACE_UP, FACE_NS, FACE_EW, FACE_DOWN, FLAG_FOLIAGE, FLAG_EMISSIVE, FLAG_WATER, FLAG_GLASS,
 } from "../../src/behavior_pack/scripts/core/pixel.js";
-import { PROCESS_RANGES, encodeP1, decodeP1 } from "../../src/behavior_pack/scripts/core/codec.js";
+import { PROCESS_RANGES } from "../../src/behavior_pack/scripts/core/codec.js";
 import { skyEnv, fogFraction } from "../../src/behavior_pack/scripts/core/sky.js";
-import { DISPLAY256, PAL16 } from "../../src/behavior_pack/scripts/data/palettes_v1.js";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -32,25 +32,37 @@ function rng(seed) {
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
 }
-const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+/** SHA-256 of the codes as big-endian 16-bit values (platform-independent). @param {Uint16Array} codes */
+function sha(codes) {
+    const b = Buffer.alloc(2 * codes.length);
+    for (let i = 0; i < codes.length; i++) b.writeUInt16BE(codes[i], 2 * i);
+    return createHash("sha256").update(b).digest("hex");
+}
+/** Rec. 601 luma (0..255) of the colour a code shows. @param {number} code */
+const lum = (code) => {
+    const [r, g, b] = codeColor(code);
+    return 0.299 * r + 0.587 * g + 0.114 * b;
+};
 
 /**
  * The synthetic golden scene: sky over a haze line, a grass field darkening to the right (its right half block-lit,
  * L > S), a stone wall with N/S and E/W faces under a down-facing overhang, a cow (entity, body heat), a lava pool
  * (emissive, hot), torch-lit planks with a torch (light source), water seen through glass, far hills in the haze.
+ * Laid out on a 80×60 grid and scaled to w×h (the same scene at every capture size).
  */
 function scene(w = 80, h = 60) {
     const out = new Uint32Array(w * h);
-    const horizon = Math.floor(h * 0.42);
+    const horizon = Math.floor(60 * 0.42);
     const block = (p) => packPixel({ kind: KIND_BLOCK, ...p });
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
+        const x = Math.floor((px * 80) / w), y = Math.floor((py * 60) / h);
         let word;
         if (y < horizon - 1) word = packPixel({ kind: KIND_SKY });
         else if (y === horizon - 1) word = hazeWord(31);
         else {
             const L = Math.max(0, 15 - Math.floor(x / 8));
             const S = x < 40 ? L : Math.max(0, L - 6);
-            word = block({ albedo: 1, L, S, heat: 3, face: FACE_UP, depth: depthCode(2 + (h - y) * 1.6), flags: FLAG_FOLIAGE });
+            word = block({ albedo: 1, L, S, heat: 3, face: FACE_UP, depth: depthCode(2 + (60 - y) * 1.6), flags: FLAG_FOLIAGE });
         }
         if (x >= 6 && x < 26 && y >= 14 && y < 40) word = block({ albedo: 11, L: 12, S: 12, heat: 2, face: x < 16 ? FACE_NS : FACE_EW, depth: depthCode(8) });
         if (x >= 6 && x < 26 && y >= 12 && y < 14) word = block({ albedo: 13, L: 8, S: 8, heat: 2, face: FACE_DOWN, depth: depthCode(8) });
@@ -60,7 +72,7 @@ function scene(w = 80, h = 60) {
         if (x >= 67 && x < 69 && y >= 16 && y < 20) word = block({ albedo: 18, L: 15, S: 3, heat: 5, face: FACE_NS, depth: depthCode(10), flags: FLAG_EMISSIVE });
         if (x < 20 && y >= 50) word = block({ albedo: 140, L: 11, S: 11, heat: 1, face: FACE_UP, depth: depthCode(4), flags: FLAG_WATER | FLAG_GLASS });
         if (y >= horizon && y < horizon + 4 && x >= 26) word = block({ albedo: 11, L: 15, S: 15, heat: 2, face: FACE_NS, depth: depthCode(60 + x) });
-        out[y * w + x] = word;
+        out[py * w + px] = word;
     }
     return out;
 }
@@ -105,46 +117,46 @@ function color(word, header = HEADERS.noon) {
 // ── golden checksums ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * SHA-256 of develop(scene(), header, process). Snapshots are final (decision 21): a change here changes every new
- * snapshot's picture, so re-record these only on purpose (print them with GOLDEN=1).
- * Re-recorded 2026-12-12 (review): rainNight — rain no longer shortens the haze range (weather only colours the sky,
- * §6 step 2); underwater — no second water fog over blocks (the capture already mixed the water in, §6).
+ * SHA-256 of develop(scene(), header, process) (codes big-endian). Snapshots are final (decision 21): a change here
+ * changes every new snapshot's picture, so re-record these only on purpose (print them with GOLDEN=1).
+ * Re-recorded 2026-12-13 (v0.2): true colour on the perceptual levels, no dither, 256 greys, the night grain gone,
+ * negatives inverted in true colour.
  */
 const GOLDEN = {
     noon: {
-        color: "626e10ee46b40eebf0b94e46b3721725c3a483c87d8698041381ef2b9f7f5f09",
-        bw: "c4bb35ca5e3923ecc4bbeedbc741503d0257fb8f2ac7a35c35034be8c263c8ed",
-        night: "8aaa3a69b8647345779243d1c325db9fce7f84330bf67481962b638a851a381d",
-        ir: "f7bfc35f2eaee3de5719833afc5da072b3ce20cab0dc9623fd82c7927565d4ba",
-        negative: "cc4f59b887e241354e0c2a9970b1e99a9c1310327237a004c149c7150ab5bcb7",
+        color: "4e57e5d897e2b334885f739a1067041483c94a62d41f7509b39c27f4d030b488",
+        bw: "2ac62ccfab0938b416865d01b9f257d1119cc09d5f355fcf8c8167667a45d1e5",
+        night: "0ea72594aa20f26b3e045bb2e03c26a8438ff68dcd745838311601485113745c",
+        ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
+        negative: "961c39ff9e131c3fdab1e829fa0e7917c02ffd0fdc55a8637521bcaca0c7a6aa",
     },
     sunset: {
-        color: "37a566c8d6332870b3f81977988e5a532f407deec0dacb68e157ccee866a3bfc",
-        bw: "d7ea41ddb603e3cff4fed67b1b24ca5fc116c24c0ecd31c5c7caca02ce3278ac",
-        night: "cd5a17bd586f07e6b85e32eb5594d5200cbd6b9bcce213d7be13ebec2b4aae3b",
-        ir: "f7bfc35f2eaee3de5719833afc5da072b3ce20cab0dc9623fd82c7927565d4ba",
-        negative: "f4fb1acc084af5fc96459c1a9c8d4b1736929c5c56c6abcb510e6c2b6fbf1b72",
+        color: "a2c5f6a3ec134167416fe94582d930adce246db952a816f03c7709100d280555",
+        bw: "33f67f5ec7a22438bef765f476f5072dd4206a5f080571d0107704a54ef3d226",
+        night: "0ea72594aa20f26b3e045bb2e03c26a8438ff68dcd745838311601485113745c",
+        ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
+        negative: "2770b1628116e753c896b34201312eea95d4fc5b44614a4177ab9c2ff133d724",
     },
     rainNight: {
-        color: "125f98923e14c6fb07234b52f03ffd13b1588fdcc8434b9b9ecc7ed463f743f6",
-        bw: "7c5d1a2fdfca49cd7d6b66ad6efef13f7b2b8958b37f3d195dc17739f76f4842",
-        night: "f904d9533cdbb7717d3b6962033d7293f19135e2aa8d7155cab971187215df63",
-        ir: "f7bfc35f2eaee3de5719833afc5da072b3ce20cab0dc9623fd82c7927565d4ba",
-        negative: "5e5f84948e40acbbe484542ba1b88ea6082e5cdd767245a6227f34986bb876c0",
+        color: "b3037993456b50d0c6e8703b076381044305d5a3a67e5c6f24960b6634164a6d",
+        bw: "0296233763d39491c2a29fb43a5e685f5707a8205cc85ec97cd8e958aed68dcf",
+        night: "856b54f69d07707318b212d6a40c04dfdb094d5fe74bcf312b394c8f5ffa5250",
+        ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
+        negative: "17de4a9bd1e622401db18a03de15263d66c6602ffc067a1bd7e7441c116866ec",
     },
     nether: {
-        color: "ef19c50e009f9e977c98fbf924a696054530a602ff5b00bac661fa5d5df5688a",
-        bw: "f07977aa6f08a58d7fa34eba191e4e38b798945e8f591a7953650f5b7a80aee4",
-        night: "bec1f4122e00605530d7fe349d230e7ca1f8d35a8f9a11a70c4e5d96917e77da",
-        ir: "f7bfc35f2eaee3de5719833afc5da072b3ce20cab0dc9623fd82c7927565d4ba",
-        negative: "2b5923e2f91c71e933adef00852e43ab5259941a78fb58f1dabdfed662dea23c",
+        color: "7964903165250e9a433e2ff2687871e1bd56459ec3f9f82dc4a77a37f9004026",
+        bw: "27889daa445123312ddb0c949792bc9ae0b4ed22d6e1ea526d4c2439c7c8f200",
+        night: "9ffb948d93be2fc47dd3852882d1031a0d3bf746343e32a9de8c734efe34cd68",
+        ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
+        negative: "d1783678221cb519844a7d7ebdeb49f8ee056b539c90114c1857c977d58e2db1",
     },
     underwater: {
-        color: "3c5b2d0d697cdc4c630dfccf5c50256fa15620ecd29d1fd9f29556f79a6dd786",
-        bw: "19de3f30ccda0728d123b23aa871328bd0efabe6dc7f666926949cab5b378701",
-        night: "f89e159f9f266ae55a39b46aeebba7f7993045fc904d5b63cd7476529df95fd8",
-        ir: "f7bfc35f2eaee3de5719833afc5da072b3ce20cab0dc9623fd82c7927565d4ba",
-        negative: "24616f2c39b7871babb7fc8d7b22bbf2e2c2c2b4941f628a0a71ef0e2fb5ecb1",
+        color: "48fea8d7370211dafd3febf80abca65d50fac5fd2c44b79c5216343f04729222",
+        bw: "4f83aa37250a80ff8fcf18fe01e427b166d677f6591ebd076d2a07a7dbfdbd17",
+        night: "aa95fa61aebfc2ea8883792db1eb05da6da25f787a2887565a57b170de542410",
+        ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
+        negative: "28cfdb3e183d229b534705a6380215c1b253ccd91ff1d275f00ffc7170cc3c4c",
     },
 };
 
@@ -164,14 +176,76 @@ test("the golden scene's processes differ from each other and from sky to sky", 
     const words = scene();
     const seen = new Set();
     for (const hd of Object.values(HEADERS)) for (const p of PROCESSES) seen.add(sha(develop(words, hd, p)));
-    // IR doesn't depend on the sky, the light or the weather: one IR picture for all five headers
-    assert.equal(seen.size, Object.keys(HEADERS).length * (PROCESSES.length - 1) + 1);
+    // IR doesn't depend on the sky, the light or the weather: one IR picture for all five headers; the night curve
+    // saturates both bright day skies (noon, sunset) and their fog, so those two night pictures are one too (v0.1 told
+    // them apart only by the grain, seeded by the tick)
+    assert.equal(sha(develop(words, HEADERS.noon, "night")), sha(develop(words, HEADERS.sunset, "night")));
+    assert.equal(seen.size, Object.keys(HEADERS).length * (PROCESSES.length - 1) + 1 - 1);
 });
 
-// ── ranges and the codec ────────────────────────────────────────────────────────────────────────────────────────────
+// ── true-colour codes ────────────────────────────────────────────────────────────────────────────────────────────────
 
-test("processes and their DISPLAY256 sections match the codec's ranges", () => {
-    assert.deepEqual([...PROCESSES], ["color", "bw", "night", "ir", "negative"]);
+test("LEVELS: 16 perceptual levels round(255·(k/15)^1.5), 0 to 255, denser in the darks than linear steps of 17", () => {
+    assert.equal(LEVEL_GAMMA, 1.5);
+    assert.deepEqual([...LEVELS], Array.from({ length: 16 }, (_, k) => Math.round(255 * (k / 15) ** 1.5)));
+    assert.deepEqual([...LEVELS], [0, 4, 12, 23, 35, 49, 65, 81, 99, 119, 139, 160, 182, 206, 230, 255]);
+    assert.ok(Object.isFrozen(LEVELS));
+    for (let k = 1; k < 16; k++) assert.ok(LEVELS[k] > LEVELS[k - 1], `rising at ${k}`);
+    // four levels below 25 (linear 12-bit has 0 and 17 only): the night scenes keep their hues
+    assert.equal(LEVELS.filter((v) => v < 25).length, 4);
+    assert.equal(TC_GREY, 4096);
+    assert.equal(TC_COUNT, 4352);
+    assert.equal(TC_GLYPH_BASE, 0xe200);
+    assert.equal(TC_GLYPH_BASE + TC_GREY, 0xf200, "the greys run on into page F2");
+});
+
+test("levelIndex picks the nearest level (ties to the darker), clamps, and reads NaN as 0", () => {
+    for (let v = 0; v <= 255; v++) {
+        const k = levelIndex(v / 255);
+        const d = Math.abs(LEVELS[k] - v);
+        for (let j = 0; j < 16; j++) assert.ok(Math.abs(LEVELS[j] - v) > d || (Math.abs(LEVELS[j] - v) === d && j >= k), `${v}: ${k} vs ${j}`);
+    }
+    for (let k = 0; k < 16; k++) assert.equal(levelIndex(LEVELS[k] / 255), k, "a level is its own nearest");
+    assert.equal(levelIndex(-1), 0);
+    assert.equal(levelIndex(7), 15);
+    assert.equal(levelIndex(NaN), 0);
+    assert.equal(levelIndex(8 / 255), 1, "8 is equally far from 4 and 12: the darker");
+});
+
+test("rgbCode / greyCode / codeColor round-trip every code; isTcCode bounds the code space", () => {
+    for (let c = 0; c < TC_GREY; c++) {
+        const [r, g, b] = codeColor(c);
+        assert.equal(rgbCode(r / 255, g / 255, b / 255), c, `code ${c}`);
+    }
+    for (let g = 0; g < 256; g++) {
+        assert.equal(greyCode(g / 255), TC_GREY + g);
+        assert.deepEqual(codeColor(TC_GREY + g), [g, g, g]);
+    }
+    assert.equal(greyCode(-3), TC_GREY);
+    assert.equal(greyCode(2), TC_GREY + 255);
+    assert.deepEqual(codeColor(0xfff), [255, 255, 255]);
+    assert.deepEqual(codeColor(0x123), [LEVELS[1], LEVELS[2], LEVELS[3]]);
+    for (const bad of [-1, TC_COUNT, 1.5, NaN, "1"]) {
+        assert.equal(isTcCode(bad), false);
+        assert.throws(() => codeColor(/** @type {any} */ (bad)), RangeError);
+    }
+    assert.ok(isTcCode(0) && isTcCode(TC_COUNT - 1));
+});
+
+test("every process writes TC codes: the colour processes rgb444 only, B/W greys only — on random words, every sky", () => {
+    for (let seed = 1; seed <= 3; seed++) {
+        const words = randomFrame(seed);
+        for (const hd of Object.values(HEADERS)) {
+            for (const p of PROCESSES) {
+                const out = develop(words, hd, p);
+                assert.ok(out instanceof Uint16Array);
+                for (let i = 0; i < out.length; i++) {
+                    assert.ok(p === "bw" ? out[i] >= TC_GREY && out[i] < TC_COUNT : out[i] < TC_GREY, `${p} pixel ${i} = ${out[i]}`);
+                }
+            }
+        }
+    }
+    // the v0.1 sections stay what the P1 codec validates (old snapshots, the item icons)
     for (const p of PROCESSES) {
         const [start, n] = PROCESS_SECTION[p];
         assert.deepEqual([start, start + n - 1], [...PROCESS_RANGES[p]], p);
@@ -180,44 +254,68 @@ test("processes and their DISPLAY256 sections match the codec's ranges", () => {
     assert.ok(!isProcess("sepia") && !isProcess(undefined) && !isProcess("toString"));
 });
 
-test("every process stays inside its range on random words, and its pictures pass the P1 codec with that range", () => {
-    for (let seed = 1; seed <= 4; seed++) {
-        const words = randomFrame(seed);
-        for (const hd of Object.values(HEADERS)) {
-            for (const p of PROCESSES) {
-                const out = develop(words, hd, p);
-                const [lo, hi] = PROCESS_RANGES[p];
-                for (let i = 0; i < out.length; i++) assert.ok(out[i] >= lo && out[i] <= hi, `${p} pixel ${i} = ${out[i]}`);
-                if (seed === 1) {
-                    const back = decodeP1(encodeP1(out, 80, 60, p), 80, 60, p);
-                    assert.equal(back.ok, true, p);
-                    assert.deepEqual(back.indices, out);
-                }
-            }
+test("colour = the pipeline's colour on the nearest perceptual level per channel: no dither, a flat wall is one code", () => {
+    const words = scene();
+    const ctx = prepareDevelop(HEADERS.noon, "color");
+    const out = develop(words, HEADERS.noon, "color");
+    const tmp = [0, 0, 0];
+    for (let y = 0; y < 60; y++) for (let x = 0; x < 80; x++) {
+        pixelColor(ctx, words[y * 80 + x], x, y, tmp);
+        assert.equal(out[y * 80 + x], rgbCode(tmp[0], tmp[1], tmp[2]), `(${x}, ${y})`);
+        const c = codeColor(out[y * 80 + x]);
+        for (let k = 0; k < 3; k++) {
+            const v = tmp[k] * 255, lv = levelIndex(tmp[k]);
+            const gap = Math.max(lv > 0 ? LEVELS[lv] - LEVELS[lv - 1] : 0, lv < 15 ? LEVELS[lv + 1] - LEVELS[lv] : 0);
+            assert.ok(Math.abs(c[k] - v) <= gap / 2 + 0.5, `(${x}, ${y}) channel ${k}: ${c[k]} for ${v}`);
         }
+    }
+    for (const p of PROCESSES) {
+        const flat = develop(new Uint32Array(4800).fill(nearBlock({ albedo: 11, L: 6, S: 6 })), HEADERS.noon, p);
+        assert.equal(new Set(flat).size, 1, `${p}: a flat wall has one colour (no dither, no grain)`);
     }
 });
 
-test("B/W uses GREY32 only, and its grey rises with the light", () => {
+test("a dark scene keeps its hues: a dim brown wall stays brown (linear 12-bit levels made it olive or grey)", () => {
+    // planks (albedo 13) at L 3: about (40, 30, 18) — linear 12-bit (0, 17, 34 …) gives (34, 34, 17), a neutral olive
+    const c = color(nearBlock({ albedo: 13, L: 3, S: 3, face: FACE_NS }));
+    const v = c.map((x) => x * 255);
+    assert.ok(v[0] > v[1] && v[1] > v[2] && v[0] < 60, `a dim brown ${v.map((x) => x.toFixed(1))}`);
+    const q = codeColor(one(nearBlock({ albedo: 13, L: 3, S: 3, face: FACE_NS }), HEADERS.noon, "color"));
+    assert.ok(q[0] > q[1] && q[1] > q[2], `still red > green > blue: ${q}`);
+    const linear = v.map((x) => 17 * Math.round(x / 17));
+    assert.ok(!(linear[0] > linear[1] && linear[1] > linear[2]), `linear levels lose it: ${linear}`);
+});
+
+test("B/W: 256 greys of the Rec. 601 luminance, rising with the light; white in full light, black for albedo 0", () => {
     const out = develop(randomFrame(9), HEADERS.rainNight, "bw");
-    assert.ok(out.every((v) => v >= 128 && v <= 159));
+    assert.ok(out.every((v) => v >= TC_GREY && v < TC_COUNT));
     let prev = -1;
     for (let L = 0; L <= 15; L++) {
         const v = one(nearBlock({ L, S: L }), HEADERS.noon, "bw");
-        assert.ok(v >= prev, `L ${L}`);
+        assert.ok(v > prev, `L ${L}: a finer ramp than GREY32 (strictly rising)`);
         prev = v;
     }
-    assert.equal(one(nearBlock({ L: 15, S: 15 }), HEADERS.noon, "bw"), 159, "a white block in full light is white");
-    assert.ok(one(packPixel({ kind: KIND_BLOCK, albedo: 0, L: 15, S: 15 }), HEADERS.noon, "bw") === 128, "albedo 0 is black");
+    assert.equal(one(nearBlock({ L: 15, S: 15 }), HEADERS.noon, "bw"), TC_COUNT - 1, "a white block in full light is white");
+    assert.equal(one(packPixel({ kind: KIND_BLOCK, albedo: 0, L: 15, S: 15 }), HEADERS.noon, "bw"), TC_GREY, "albedo 0 is black");
+    // the scene uses far more than v0.1's 32 greys
+    assert.ok(new Set(develop(scene(), HEADERS.sunset, "bw")).size > 32);
 });
 
-test("negative = the inverse of B/W on AMBER32, pixel for pixel", () => {
+test("negative = the colour inverted per channel before quantizing (1 − v), pixel for pixel", () => {
     for (const [i, hd] of Object.values(HEADERS).entries()) {
         const words = i % 2 ? scene() : randomFrame(20 + i);
-        const bw = develop(words, hd, "bw");
+        const ctx = prepareDevelop(hd, "color");
         const neg = develop(words, hd, "negative");
-        for (let k = 0; k < bw.length; k++) assert.equal(neg[k] - 224, 31 - (bw[k] - 128), `pixel ${k}`);
+        const tmp = [0, 0, 0];
+        for (let k = 0; k < words.length; k++) {
+            pixelColor(ctx, words[k], k % 80, Math.floor(k / 80), tmp);
+            assert.equal(neg[k], rgbCode(1 - tmp[0], 1 - tmp[1], 1 - tmp[2]), `pixel ${k}`);
+        }
     }
+    // black ↔ white, and a bright sky turns dark
+    assert.equal(one(packPixel({ kind: KIND_BLOCK, albedo: 0, L: 15, S: 15 }), HEADERS.noon, "negative"), 0xfff);
+    assert.equal(one(nearBlock({ L: 15, S: 15 }), HEADERS.noon, "negative"), 0);
+    assert.ok(lum(one(0, HEADERS.noon, "negative")) < lum(one(0, HEADERS.noon, "color")));
 });
 
 // ── brightness (F21: no daylight factor) ─────────────────────────────────────────────────────────────────────────────
@@ -264,7 +362,7 @@ test("S only tells sky-lit from block-lit: a warm tint only where L > S, growing
     // S ≥ L is sky light: no tint (S > L can't happen in the game, and is treated like S = L)
     assert.deepEqual(color(nearBlock({ L: 12, S: 15 })), sky);
     // the night process keeps block-lit cells bright
-    assert.ok(one(nearBlock({ L: 12, S: 0 }), HEADERS.noon, "night") >= one(nearBlock({ L: 4, S: 4 }), HEADERS.noon, "night"));
+    assert.ok(lum(one(nearBlock({ L: 12, S: 0 }), HEADERS.noon, "night")) >= lum(one(nearBlock({ L: 4, S: 4 }), HEADERS.noon, "night")));
 });
 
 test("face shade up 1.0, N/S 0.8, E/W 0.65, down 0.5; emissive = 1 whatever the light and face", () => {
@@ -278,6 +376,7 @@ test("face shade up 1.0, N/S 0.8, E/W 0.65, down 0.5; emissive = 1 whatever the 
     const ref = lava({ L: 15, S: 15, face: FACE_UP });
     assert.deepEqual(ref, [1, 0, 0]);
     for (const L of [0, 7, 15]) for (const face of [FACE_UP, FACE_NS, FACE_EW, FACE_DOWN]) assert.deepEqual(lava({ L, S: 0, face }), ref);
+    assert.equal(one(nearBlock({ albedo: 4, flags: FLAG_EMISSIVE }), HEADERS.noon, "color"), 0xf00, "lava is pure red");
 });
 
 test("haze: the colour moves toward the fog colour with depth, reaching it past fogEnd; haze words are the fog", () => {
@@ -296,6 +395,7 @@ test("haze: the colour moves toward the fog colour with depth, reaching it past 
     assert.ok(prev < 1e-9, "the far end is the fog colour");
     assert.deepEqual(color(hazeWord(7)), fog);
     assert.deepEqual(color(hazeWord(31)), fog);
+    assert.equal(one(hazeWord(31), HEADERS.noon, "color"), rgbCode(fog[0], fog[1], fog[2]));
 });
 
 test("weather never moves the haze: a lit block short of the Overworld haze range develops the same in rain and thunder", () => {
@@ -331,47 +431,54 @@ test("under water the capture already mixed the water in (§6): no second water 
 
 // ── night, IR ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-test("night: b' = min(1, max(L/15, floor)^0.45·1.6) brightens the dark; the grain is bounded and seeded by the tick", () => {
+test("night: b' = min(1, max(L/15, floor)^0.45·1.6) brightens the dark; phosphor green on its ramp; no grain", () => {
     for (let L = 0; L <= 15; L++) {
         assert.equal(nightBrightness(L, false), Math.min(1, Math.max(L / 15, 0.06) ** 0.45 * 1.6));
         assert.ok(nightBrightness(L, false) >= brightness(L, false), `L ${L}`);
     }
     assert.equal(nightBrightness(15, false), 1);
-    // a dim scene sits higher in NIGHT32 than in GREY32
+    // a dim block is brighter in the night process than in B/W, and green
     const dim = nearBlock({ albedo: 8, L: 3, S: 3 });
-    assert.ok(one(dim, HEADERS.noon, "night") - 160 > one(dim, HEADERS.noon, "bw") - 128 + 5);
-    // grain: a flat grey wall varies only by its grain, at most ±half the amplitude (±1.55 levels → a span ≤ 4)
-    assert.equal(NIGHT_GRAIN, 0.1);
-    const flat = develop(new Uint32Array(4800).fill(nearBlock({ albedo: 11, L: 6, S: 6 })), HEADERS.noon, "night");
-    const lo = Math.min(...flat), hi = Math.max(...flat);
-    assert.ok(hi - lo >= 2 && hi - lo <= 4, `grain span ${lo}…${hi}`);
+    const n = codeColor(one(dim, HEADERS.noon, "night"));
+    assert.ok(lum(one(dim, HEADERS.noon, "night")) > lum(one(dim, HEADERS.noon, "bw")) + 20, `${n}`);
+    assert.ok(n[1] > n[0] && n[1] > n[2], `green: ${n}`);
+    // no grain: the tick (v0.1's grain seed) changes nothing, a flat wall is one colour
     const words = scene();
-    const a = develop(words, HEADERS.noon, "night");
-    let moved = 0;
-    const b = develop(words, { ...HEADERS.noon, tick: 1235 }, "night");
-    for (let k = 0; k < a.length; k++) {
-        assert.ok(Math.abs(a[k] - b[k]) <= 4, `pixel ${k}: grain is small`);
-        if (a[k] !== b[k]) moved++;
+    assert.deepEqual(develop(words, { ...HEADERS.noon, tick: 1235 }, "night"), develop(words, HEADERS.noon, "night"));
+    // the night level is the ramp's position: the level of a pixel and its code agree
+    const ctx = prepareDevelop(HEADERS.rainNight, "night");
+    const tmp = [0, 0, 0], c = [0, 0, 0];
+    for (const w of [dim, nearBlock({ L: 15, S: 15 }), 0, hazeWord(4)]) {
+        rampColor(NIGHT_RAMP, nightLevel(ctx, w, 40, 10, tmp), c);
+        assert.equal(developPixel(ctx, w, 40, 10, tmp), rgbCode(c[0], c[1], c[2]));
     }
-    assert.ok(moved > 100, `another tick, another grain (${moved} pixels moved)`);
-    assert.deepEqual(develop(words, { ...HEADERS.noon }, "night"), a, "the same tick, the same grain");
 });
 
-test("hash32 is a deterministic 32-bit hash that spreads neighbours", () => {
-    assert.equal(hash32(1, 2, 3), hash32(1, 2, 3));
-    const seen = new Set();
-    for (let y = 0; y < 60; y++) for (let x = 0; x < 80; x++) {
-        const v = hash32(x, y, 1234);
-        assert.ok(Number.isInteger(v) && v >= 0 && v < 2 ** 32);
-        seen.add(v);
+test("rampColor: the keys exactly, linear between them, clamped outside 0..1", () => {
+    const c = [0, 0, 0];
+    for (const keys of [NIGHT_RAMP, IR_RAMP]) {
+        for (const [t, rgb] of keys) {
+            rampColor(keys, t, c);
+            assert.deepEqual(c.map((v) => Math.round(v * 255)), [...rgb]);
+        }
+        rampColor(keys, -1, c);
+        assert.deepEqual(c.map((v) => Math.round(v * 255)), [...keys[0][1]]);
+        rampColor(keys, 9, c);
+        assert.deepEqual(c.map((v) => Math.round(v * 255)), [...keys[keys.length - 1][1]]);
     }
-    assert.equal(seen.size, 4800);
-    let high = 0;
-    for (let x = 0; x < 4800; x++) if (hash32(x, 0, 0) >= 2 ** 31) high++;
-    assert.ok(high > 2200 && high < 2600, `balanced (${high})`);
+    rampColor(NIGHT_RAMP, 0.25, c);
+    assert.deepEqual(c.map((v) => v * 255), [10, 73, 15], "halfway between the first two keys");
+    // the IR ramp's luma rises along it (thermal: hotter is brighter)
+    let prev = -1;
+    for (let i = 0; i <= 100; i++) {
+        rampColor(IR_RAMP, i / 100, c);
+        const y = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+        assert.ok(y >= prev - 1e-9, `IR luma at ${i / 100}`);
+        prev = y;
+    }
 });
 
-test("IR is monotonic in heat: a hotter class is never cooler, whatever the flags, light, albedo or sky", () => {
+test("IR is monotonic in heat: a hotter class is a brighter colour whatever the flags, light, albedo or sky", () => {
     assert.equal(IR_FOLIAGE, 0.08);
     assert.equal(IR_EMISSIVE, 0.05);
     for (let h = 1; h <= 6; h++) assert.ok(IR_HEAT[h] - IR_HEAT[h - 1] > IR_FOLIAGE + IR_EMISSIVE + 1 / 31, `gap ${h - 1} → ${h}`);
@@ -380,40 +487,44 @@ test("IR is monotonic in heat: a hotter class is never cooler, whatever the flag
         const base = { kind: r() < 0.5 ? KIND_BLOCK : KIND_ENTITY, albedo: Math.floor(r() * 256), L: Math.floor(r() * 16), S: Math.floor(r() * 16), face: Math.floor(r() * 4), depth: Math.floor(r() * 32) };
         const hd = Object.values(HEADERS)[n % 5];
         let prevMax = -1;
+        /** @type {number[]} */
+        let prevVals = [];
         for (let heat = 0; heat <= 7; heat++) {
-            const vals = [0, FLAG_FOLIAGE, FLAG_EMISSIVE, FLAG_FOLIAGE | FLAG_EMISSIVE, FLAG_WATER | FLAG_GLASS].map((flags) => one(packPixel({ ...base, heat, flags }), hd, "ir"));
-            assert.ok(Math.min(...vals) >= prevMax, `heat ${heat}`);
-            if (heat > 0 && heat < 7) assert.ok(Math.min(...vals) > prevMax, `heat ${heat} strictly hotter`);
+            const vals = [0, FLAG_FOLIAGE, FLAG_EMISSIVE, FLAG_FOLIAGE | FLAG_EMISSIVE, FLAG_WATER | FLAG_GLASS].map((flags) => lum(one(packPixel({ ...base, heat, flags }), hd, "ir")));
+            if (heat === 7) assert.deepEqual(vals, prevVals, "class 7 (reserved) is class 6, flag for flag");
+            else {
+                assert.ok(Math.min(...vals) >= prevMax, `heat ${heat}`);
+                if (heat > 0) assert.ok(Math.min(...vals) > prevMax, `heat ${heat} strictly hotter`);
+            }
             prevMax = Math.max(...vals);
+            prevVals = vals;
             // light, albedo, depth and the sky don't matter
             assert.equal(one(packPixel({ ...base, heat, albedo: 0, L: 0, S: 0, depth: 31 }), HEADERS.noon, "ir"), one(packPixel({ ...base, heat }), hd, "ir"));
         }
     }
     assert.equal(irLevel(packPixel({ kind: KIND_BLOCK, heat: 3, flags: FLAG_FOLIAGE | FLAG_EMISSIVE })), IR_HEAT[3] + 0.08 + 0.05);
-    assert.equal(one(0, HEADERS.noon, "ir"), 192, "sky is the coldest");
-    assert.ok(one(hazeWord(31), HEADERS.noon, "ir") > 192);
-    assert.equal(one(nearBlock({ heat: 6, flags: FLAG_EMISSIVE | FLAG_FOLIAGE }), HEADERS.noon, "ir"), 223, "hot + flags clamps to the top");
+    assert.equal(one(0, HEADERS.noon, "ir"), 0, "sky is the coldest: black");
+    assert.ok(lum(one(hazeWord(31), HEADERS.noon, "ir")) > 0);
+    assert.equal(one(nearBlock({ heat: 6, flags: FLAG_EMISSIVE | FLAG_FOLIAGE }), HEADERS.noon, "ir"), rgbCode(1, 1, 235 / 255), "hot + flags clamps to the top");
 });
 
 // ── sky pixels ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-test("sky pixels follow the ray: looking up, the top row is the zenith side; the Nether's sky is uniform", () => {
+test("sky pixels follow the ray: looking up, the top row is the zenith side; the Nether's sky is one colour", () => {
     const sky = new Uint32Array(80 * 60);
     const ctx = prepareDevelop({ ...HEADERS.noon, pitch: -30 }, "bw");
     const top = developPixel(ctx, 0, 40, 0, [0, 0, 0]), bottom = developPixel(ctx, 0, 40, 59, [0, 0, 0]);
     assert.notEqual(top, bottom, "a gradient");
-    const nether = develop(sky, HEADERS.nether, "color");
-    assert.ok(new Set(nether).size <= 4, "one colour and its dither neighbours");
-    const nbw = develop(sky, HEADERS.nether, "bw");
-    assert.equal(new Set(nbw).size, 1);
+    assert.equal(new Set(develop(sky, HEADERS.nether, "color")).size, 1, "one colour (no dither any more)");
+    assert.equal(new Set(develop(sky, HEADERS.nether, "bw")).size, 1);
     // the sun: looking straight up at noon the centre of the picture is the sun disc (near white)
     const up = prepareDevelop({ ...HEADERS.noon, pitch: -90 }, "bw");
-    assert.ok(developPixel(up, 0, 40, 30, [0, 0, 0]) >= 157);
+    assert.ok(developPixel(up, 0, 40, 30, [0, 0, 0]) - TC_GREY >= 240);
     const rain = prepareDevelop({ ...HEADERS.noon, pitch: -90, wx: "rain" }, "bw");
-    assert.ok(developPixel(rain, 0, 40, 30, [0, 0, 0]) < 150, "rain hides the sun");
+    assert.ok(developPixel(rain, 0, 40, 30, [0, 0, 0]) - TC_GREY < 210, "rain hides the sun");
 });
 
-// ── row slicing and determinism ──────────────────────────────────────────────────────────────────────────────────────
+// ── row slicing, sizes and determinism ───────────────────────────────────────────────────────────────────────────────
 
 test("rows sliced in any chunking give exactly the whole development", () => {
     const words = scene();
@@ -423,12 +534,12 @@ test("rows sliced in any chunking give exactly the whole development", () => {
             const whole = develop(words, hd, p);
             // one shared context, random chunks
             const ctx = prepareDevelop(hd, p);
-            const out = new Uint8Array(80 * 60);
+            const out = new Uint16Array(80 * 60);
             let y = 0;
             while (y < 60) y = developRows(ctx, words, out, y, y + 1 + Math.floor(r() * 9));
             assert.deepEqual(out, whole, `${p} shared context`);
             // a fresh context per chunk, chunks in reverse order
-            const out2 = new Uint8Array(80 * 60);
+            const out2 = new Uint16Array(80 * 60);
             for (let y1 = 60; y1 > 0; y1 -= 7) developRows(prepareDevelop(hd, p), words, out2, Math.max(0, y1 - 7), y1);
             assert.deepEqual(out2, whole, `${p} fresh contexts, reversed`);
         }
@@ -438,7 +549,7 @@ test("rows sliced in any chunking give exactly the whole development", () => {
 test("developRows clips to the frame and returns where to continue", () => {
     const words = scene();
     const ctx = prepareDevelop(HEADERS.noon, "bw");
-    const out = new Uint8Array(4800);
+    const out = new Uint16Array(4800);
     assert.equal(developRows(ctx, words, out, 0, 10), 10);
     assert.ok(out.subarray(800).every((v) => v === 0), "nothing past row 10");
     assert.equal(developRows(ctx, words, out, 55, 99), 60);
@@ -446,7 +557,7 @@ test("developRows clips to the frame and returns where to continue", () => {
     assert.equal(developRows(ctx, words, out, 70, 80), 70, "nothing to do past the end");
 });
 
-test("development is pure: the same input twice gives the same bytes and the input is not changed", () => {
+test("development is pure: the same input twice gives the same codes and the input is not changed", () => {
     const words = randomFrame(3);
     const copy = words.slice();
     const hd = { ...HEADERS.sunset };
@@ -456,14 +567,28 @@ test("development is pure: the same input twice gives the same bytes and the inp
     assert.equal(JSON.stringify(hd), hdCopy);
 });
 
-test("96×43 frames develop too; bad input throws RangeError (a bug, never a damaged snapshot)", () => {
-    const words = randomFrame(4, 96, 43);
-    for (const p of PROCESSES) assert.equal(develop(words, { ...HEADERS.noon, w: 96, h: 43 }, p).length, 96 * 43);
+test("any w×h develops: 96×43, the v0.2 capture sizes 120×90 and 160×120, an odd 7×3; the same scene at every size", () => {
+    for (const [w, h] of [[96, 43], [120, 90], [160, 120], [7, 3]]) {
+        const words = scene(w, h);
+        for (const p of PROCESSES) {
+            const out = develop(words, { ...HEADERS.noon, w, h }, p);
+            assert.equal(out.length, w * h, `${w}×${h} ${p}`);
+            assert.ok(out.every(isTcCode));
+        }
+    }
+    // the lava pool (emissive red) sits at the same place at 80×60 and 160×120: same colours, twice the pixels
+    const small = develop(scene(80, 60), HEADERS.noon, "color"), big = develop(scene(160, 120), { ...HEADERS.noon, w: 160, h: 120 }, "color");
+    assert.equal(small[50 * 80 + 50], 0xf00);
+    assert.equal(big[100 * 160 + 100], 0xf00);
+    assert.equal(big[101 * 160 + 101], 0xf00);
+});
+
+test("bad input throws RangeError (a bug, never a damaged snapshot)", () => {
     assert.throws(() => develop(scene(), HEADERS.noon, "sepia"), RangeError);
     assert.throws(() => develop(scene(), { ...HEADERS.noon, w: 0 }, "bw"), RangeError);
     assert.throws(() => develop(scene(), null, "bw"), RangeError);
     assert.throws(() => develop(new Uint32Array(10), HEADERS.noon, "bw"), RangeError);
-    assert.throws(() => developRows(prepareDevelop(HEADERS.noon, "bw"), scene(), new Uint8Array(10), 0, 1), RangeError);
+    assert.throws(() => developRows(prepareDevelop(HEADERS.noon, "bw"), scene(), new Uint16Array(10), 0, 1), RangeError);
 });
 
 test("a header with only w and h develops with the defaults (Overworld noon, clear, level view)", () => {
@@ -471,93 +596,4 @@ test("a header with only w and h develops with the defaults (Overworld noon, cle
     const bare = { w: 80, h: 60 };
     const full = { w: 80, h: 60, dim: "minecraft:overworld", tod: 6000, wx: "clear", moon: 0, uw: 0, yaw: 0, pitch: 0, vfov: 70, tick: 0 };
     for (const p of PROCESSES) assert.deepEqual(develop(words, bare, p), develop(words, full, p), p);
-});
-
-// ── simple tier ──────────────────────────────────────────────────────────────────────────────────────────────────────
-
-test("simple tier size: 36×27 for 80×60 (spec §9), 36 wide keeping the aspect otherwise", () => {
-    assert.equal(SIMPLE_W, 36);
-    assert.deepEqual(simpleSize(80, 60), { w: 36, h: 27 });
-    assert.deepEqual(simpleSize(96, 43), { w: 36, h: 16 });
-});
-
-test("box weights: an area filter — each target's weights sum to n/m and every source cell is used exactly once", () => {
-    for (const [n, m] of [[80, 36], [60, 27], [43, 16], [96, 36], [10, 10], [7, 3]]) {
-        const wts = boxWeights(n, m);
-        assert.equal(wts.length, m);
-        const used = new Float64Array(n);
-        for (const cells of wts) {
-            const sum = cells.reduce((s, [, w]) => s + w, 0);
-            assert.ok(Math.abs(sum - n / m) < 1e-9, `${n}→${m}`);
-            for (const [s, w] of cells) { assert.ok(s >= 0 && s < n && w > 0); used[s] += w; }
-        }
-        for (let s = 0; s < n; s++) assert.ok(Math.abs(used[s] - 1) < 1e-9, `${n}→${m} source ${s}`);
-    }
-});
-
-test("simple tier uses only its process's PAL16 subset; a flat picture stays flat; negatives are inverted greys", () => {
-    const words = scene();
-    for (const hd of [HEADERS.noon, HEADERS.rainNight]) {
-        for (const p of PROCESSES) {
-            const st = simpleTier(develop(words, hd, p), 80, 60, p);
-            assert.equal(st.pal.length, 36 * 27);
-            const allowed = new Set(PAL16_SUBSETS[p]);
-            for (const v of st.pal) assert.ok(allowed.has(v), `${p}: PAL16 ${v}`);
-        }
-    }
-    for (const p of ["bw", "negative"]) assert.deepEqual([...PAL16_SUBSETS[p]], [0, 1, 2, 3, 4], "greys only");
-    // flat pictures
-    for (const [idx, p] of [[128, "bw"], [159, "bw"], [0, "color"], [127, "color"], [192, "ir"], [160, "night"]]) {
-        const st = simpleTier(new Uint8Array(4800).fill(idx), 80, 60, p);
-        const c = DISPLAY256[idx];
-        const want = nearestPal16(c[0], c[1], c[2], PAL16_SUBSETS[p]);
-        assert.ok(st.pal.every((v) => v === want), `${p} ${idx}`);
-    }
-    // a negative's darkest amber (224 = the brightest original) is black, its palest (255) white
-    assert.deepEqual([...simpleSourceColor(224)], [0, 0, 0]);
-    assert.deepEqual([...simpleSourceColor(255)], [255, 255, 255]);
-    assert.ok(simpleTier(new Uint8Array(4800).fill(224), 80, 60, "negative").pal.every((v) => v === 0));
-    assert.ok(simpleTier(new Uint8Array(4800).fill(255), 80, 60, "negative").pal.every((v) => v === 4));
-    assert.throws(() => simpleTier(new Uint8Array(4800), 80, 60, "sepia"), RangeError);
-    assert.throws(() => simpleTier(new Uint8Array(10), 80, 60, "bw"), RangeError);
-});
-
-test("simple tier averages areas: a left-black / right-white picture splits at the middle column", () => {
-    const pic = new Uint8Array(4800);
-    for (let y = 0; y < 60; y++) for (let x = 40; x < 80; x++) pic[y * 80 + x] = 159;
-    for (let y = 0; y < 60; y++) for (let x = 0; x < 40; x++) pic[y * 80 + x] = 128;
-    const st = simpleTier(pic, 80, 60, "bw");
-    for (let y = 0; y < 27; y++) {
-        for (let x = 0; x < 18; x++) assert.equal(st.pal[y * 36 + x], 0);
-        for (let x = 18; x < 36; x++) assert.equal(st.pal[y * 36 + x], 4);
-    }
-});
-
-test("pal16Pairs: top·16 + bottom, ceil(h/2) lines, an odd last row repeats itself as the bottom half (R3)", () => {
-    const w = 3, h = 5;
-    const pal = Uint8Array.from({ length: w * h }, (_, i) => (i * 7) % 16);
-    const pairs = pal16Pairs(pal, w, h);
-    assert.equal(pairs.length, w * 3);
-    for (let l = 0; l < 3; l++) for (let x = 0; x < w; x++) {
-        const top = pal[2 * l * w + x], bottom = 2 * l + 1 < h ? pal[(2 * l + 1) * w + x] : top;
-        assert.equal(pairs[l * w + x], top * 16 + bottom);
-    }
-    // an even height has no repeated row: every line is two real rows
-    const even = pal16Pairs(pal.subarray(0, 12), 3, 4);
-    for (let l = 0; l < 2; l++) for (let x = 0; x < 3; x++) assert.equal(even[l * 3 + x], pal[2 * l * 3 + x] * 16 + pal[(2 * l + 1) * 3 + x]);
-    const st = simpleTier(develop(scene(), HEADERS.noon, "color"), 80, 60, "color");
-    const sp = pal16Pairs(st.pal, st.w, st.h);
-    assert.equal(sp.length, 36 * 14, "14 lines × 36 (spec §9)");
-    // row 27 doesn't exist: the last line is row 26 twice — never the black stripe retail R3 showed
-    for (let x = 0; x < 36; x++) assert.equal(sp[13 * 36 + x], st.pal[26 * 36 + x] * 17, `column ${x}`);
-    assert.ok([...sp.subarray(13 * 36)].some((v) => (v & 15) !== 0), "the scene's bottom row is not all black");
-    assert.throws(() => pal16Pairs(new Uint8Array(5), 3, 2), RangeError);
-});
-
-test("PAL16 nearest picks exact palette colours and prefers the subset's earlier entry on a tie", () => {
-    for (let i = 0; i < 16; i++) assert.equal(nearestPal16(PAL16[i][0], PAL16[i][1], PAL16[i][2], PAL16_SUBSETS.color), i);
-    assert.equal(nearestPal16(255, 0, 0, PAL16_SUBSETS.bw), 1, "pure red → dark grey among greys");
-    const a = PAL16[0], b = PAL16[4];
-    const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
-    assert.equal(nearestPal16(mid[0], mid[1], mid[2], [4, 0]), 4);
 });

@@ -7,8 +7,9 @@
 //   step     ONE small unit, returning 0 rays (develop slices are timed after every step, SLICE_BY_KIND):
 //              · read + decode the next planned frame's store record (codec.decodeStoreFrame), or
 //              · develop one row of it (core/develop.js developRows), or
-//              · encode the finished frame into the snapshot's filmcam:snap + filmcam:pic (codec.encodeSnapshot,
-//                ≤ 8,000 bytes asserted) — never a whole frame in one step (10–20 ms on the host).
+//              · encode the finished frame into the snapshot's filmcam:snap + filmcam:pic (codec.encodeSnapshotP2:
+//                the true-colour picture as P2, ≤ 12,000 bytes, a reduced palette for the rare picture over it) —
+//                never a whole frame in one step (10–20 ms on the host).
 //            A frame whose record is gone is skipped (blank now: the commit drops it); a record that doesn't decode
 //            or a picture that doesn't encode is skipped and logged (kept in the store and on the film — never
 //            deleted: it may be a newer version's record). An undecodable record also goes into the damage log
@@ -33,7 +34,7 @@
 //   released anything but "done" ("error", "watchdog") tells the player 'Something changed: nothing was developed'
 //            ("left": nobody to tell; "cancel": never used).
 
-import { decodeStoreFrame, encodeSnapshot } from "../core/codec.js";
+import { decodeStoreFrame, encodeSnapshotP2 } from "../core/codec.js";
 import { prepareDevelop, developRows } from "../core/develop.js";
 import { hasFrame, readFrame, deleteFrames, deleteRoll, touchRoll } from "../core/film_store.js";
 import { planCommit, commitTail, findFilm, snapshotSnap, MSG as DARK_MSG } from "../core/darkroom.js";
@@ -89,7 +90,7 @@ export function createDamageLog(cap = DAMAGE_LOG_MAX) {
  * @typedef {{ snap: string, pic: string } | { skip: "blank" | "damaged" | "encode", reason?: string }} FrameResult
  * @typedef {{
  *   roll: string, filmSlot: number, frames: { i: number, process: Process }[], by: string, byId: string, day: number,
- *   k: number, cur: null | { header: Record<string, any>, words: Uint32Array, out: Uint8Array, dctx: any, row: number },
+ *   k: number, cur: null | { header: Record<string, any>, words: Uint32Array, out: Uint16Array, dctx: any, row: number },
  *   results: Map<number, FrameResult>,
  * }} DevelopData
  */
@@ -183,7 +184,7 @@ export function developStep(ctx, d, damaged) {
             return 0;
         }
         const dctx = prepareDevelop(rec.header, f.process);
-        d.cur = { header: rec.header, words: rec.words, out: new Uint8Array(dctx.w * dctx.h), dctx, row: 0 };
+        d.cur = { header: rec.header, words: rec.words, out: new Uint16Array(dctx.w * dctx.h), dctx, row: 0 };
         return 0;
     }
     const c = d.cur;
@@ -193,7 +194,9 @@ export function developStep(ctx, d, damaged) {
     }
     try {
         const snap = snapshotSnap({ process: f.process, roll: d.roll, i: f.i, header: c.header, by: d.by, byId: d.byId, day: d.day });
-        d.results.set(f.i, encodeSnapshot(snap, c.out));
+        const enc = encodeSnapshotP2(snap, c.out);
+        if (enc.step > 0) ctx.dbg(`darkroom: frame ${d.roll}|${f.i} reduced to fit the snapshot cap (ladder step ${enc.step})`);
+        d.results.set(f.i, { snap: enc.snap, pic: enc.pic });
     } catch (e) {
         d.results.set(f.i, { skip: "encode", reason: String(e) });
         ctx.error(`darkroom encode ${d.roll}|${f.i}`, e);

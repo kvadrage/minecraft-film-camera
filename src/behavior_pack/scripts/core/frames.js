@@ -1,8 +1,8 @@
 // Photo Frame records and their commits — pure (no Minecraft imports), unit-tested in tests/unit/frames.test.mjs.
 // Spec §10, decisions 10, 14, 16, 19, 20, 21, 22.
 //
-// Record: world property 'filmcam:pf|<dim>|x|y|z' = {"v":1,"id","snap","pic","name"?,"by","byId"} ≤ 8,000 bytes
-// (codec.encodePhotoFrameRecord asserts it). The record is the single source of truth: the block's int state pic
+// Record: world property 'filmcam:pf|<dim>|x|y|z' = {"v":1,"id","snap","pic","name"?,"by","byId"} ≤ 8,000 bytes with
+// a v0.1 P1 picture, ≤ 12,288 with a v0.2 P2 picture (codec.encodePhotoFrameRecord asserts it). The record is the single source of truth: the block's int state pic
 // (0 empty, 1 bw, 2 color, 3 night, 4 ir) only pictures it, and every tap and every poll repairs pic from the record
 // (a record → its process; none → 0). Caps (decision 20): FRAME_MAX records per world, FRAME_MAX_PER_HANGER per
 // hanger (byId). The in-memory index is built at load from the property ids.
@@ -18,7 +18,7 @@
 // nearby: a block write the engine refuses there (a chunk that is loaded but not ticking) leaves the frame "unknown"
 // for that round, like an unloaded chunk.
 
-import { P1_PREFIX, PHOTO_FRAME_RECORD_MAX, SNAPSHOT_IDS, encodePhotoFrameRecord, utf8Bytes } from "./codec.js";
+import { SNAPSHOT_IDS, encodePhotoFrameRecord, photoFrameRecordMax, pictureFormat, utf8Bytes } from "./codec.js";
 
 export const FRAME_BLOCK = "filmcam:photo_frame";
 export const FRAME_KEY_PREFIX = "filmcam:pf|";
@@ -158,7 +158,7 @@ export function isSnapshotType(typeId) {
 }
 
 /**
- * A record from its property value, checked lightly (v1, a known process, the id matching it, a P1 picture, the
+ * A record from its property value, checked lightly (v1, a known process, the id matching it, a P1 or P2 picture, the
  * hanger); null when missing or unreadable. The viewer decodes the picture itself (codec.decodePhotoFrameRecord).
  * @param {unknown} raw
  * @returns {FrameRecord | null}
@@ -173,7 +173,7 @@ export function readRecord(raw) {
     }
     if (!isObject(r) || r.v !== 1 || !isObject(r.snap) || r.snap.v !== 1) return null;
     if (typeof r.snap.p !== "string" || !Object.prototype.hasOwnProperty.call(SNAPSHOT_IDS, r.snap.p) || r.id !== SNAPSHOT_IDS[r.snap.p]) return null;
-    if (typeof r.pic !== "string" || !r.pic.startsWith(P1_PREFIX) || typeof r.by !== "string" || typeof r.byId !== "string") return null;
+    if (pictureFormat(r.pic) === null || typeof r.by !== "string" || typeof r.byId !== "string") return null;
     if (r.name !== undefined && typeof r.name !== "string") return null;
     return /** @type {FrameRecord} */ (r);
 }
@@ -274,11 +274,11 @@ export function snapshotItem(rec) {
 const NAME_KEY_BYTES = 8;
 
 /**
- * The record JSON a hang writes (codec.encodePhotoFrameRecord: the full P1 decode, ≈ 1 ms — a picture the viewer could
- * not show is never hung), or null for a snapshot no record can hold (a bad snap, a picture that doesn't decode). A
- * name tag that would push the record over 8,000 bytes (up to 255 characters next to a worst-case picture, p1-notes) is
- * shortened to the longest start that fits (whole code points), or left out; the snapshot itself is never refused for
- * its name.
+ * The record JSON a hang writes (codec.encodePhotoFrameRecord: the full picture decode, ≈ 1 ms — a picture the viewer
+ * could not show is never hung), or null for a snapshot no record can hold (a bad snap, a picture that doesn't decode).
+ * A name tag that would push the record over its cap (8,000 bytes with P1, 12,288 with P2: up to 255 characters next to
+ * a worst-case picture, p1-notes) is shortened to the longest start that fits (whole code points), or left out; the
+ * snapshot itself is never refused for its name.
  * @param {{ id: string, snap: Record<string, any>, pic: string, name?: string, by: string, byId: string }} rec
  * @returns {{ json: string, name?: string } | null} name: the name the record carries (absent: none)
  */
@@ -299,7 +299,7 @@ export function encodeHangRecord(rec) {
     if (full !== null) return { json: full, name: rec.name };
     const bare = encode(undefined);
     if (bare === null) return null; // the snapshot itself is bad, not its name
-    const room = PHOTO_FRAME_RECORD_MAX - utf8Bytes(bare) - NAME_KEY_BYTES;
+    const room = photoFrameRecordMax(rec.pic) - utf8Bytes(bare) - NAME_KEY_BYTES;
     const cps = Array.from(rec.name);
     /** @param {number} n */
     const fits = (n) => utf8Bytes(JSON.stringify(cps.slice(0, n).join(""))) <= room;
@@ -311,7 +311,7 @@ export function encodeHangRecord(rec) {
     }
     if (lo > 0) {
         const name = cps.slice(0, lo).join("");
-        const json = encode(name); // the encoder still asserts the 8,000 bytes
+        const json = encode(name); // the encoder still asserts the record's cap
         if (json !== null) return { json, name };
     }
     return { json: bare };
@@ -488,7 +488,7 @@ function doPop(env, pos, soft = false) {
  *   repaired + 'This frame is empty'; otherwise 'Hold a Snapshot to hang it here'. Every tap repairs pic.
  * - hang: re-reads the block, support, rights, record (must be absent), the slot captured at the tap (typeId and
  *   snapshot identity unchanged) and the caps; then encodes the record (the full picture decode: a damaged snapshot is
- *   refused with 'This snapshot is damaged'; a name tag too long for 8,000 bytes is shortened), writes it, sets pic,
+ *   refused with 'This snapshot is damaged'; a name tag too long for the record's cap is shortened), writes it, sets pic,
  *   clears exactly that slot.
  * - take: the same snapshot identity the viewer showed, a free slot, then give → delete the record → pic 0. A
  *   leftover or no room → 'Make room in your inventory' and nothing changes (decision 14).
@@ -587,7 +587,7 @@ function hang(fs, key, op, env) {
     /** @type {FrameRecord} */
     const rec = { v: 1, id: slot.typeId, snap, pic: /** @type {string} */ (slot.pic), by: p.name, byId: p.id };
     if (enc.name !== undefined) rec.name = enc.name;
-    if (enc.name !== slot.name) env.log?.(`photo frame ${key}: the snapshot's name was ${enc.name === undefined ? "left out" : "shortened"} to fit the record (8,000 bytes)`);
+    if (enc.name !== slot.name) env.log?.(`photo frame ${key}: the snapshot's name was ${enc.name === undefined ? "left out" : "shortened"} to fit the record (${photoFrameRecordMax(slot.pic)} bytes)`);
     fs.kv.set(key, json);
     fs.index.set(key, { byId: p.id, by: p.name, bytes: utf8Bytes(json), pic: expectedPic(rec) });
     fs.wrong.delete(key);

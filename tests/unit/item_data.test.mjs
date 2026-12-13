@@ -5,7 +5,8 @@ import {
     CAM_DP, FILM_DP, SNAP_DP, PIC_DP, CAM_DATA_MAX, FILM_DATA_MAX, NAME_MAX, LORE_KEYS, capName, freshCam, parseCam,
     serializeCam, camFilmShot, camLore, parseFilmData, serializeFilm, filmLore, checkSnapshotItem, snapLore, dpMax,
 } from "../../src/behavior_pack/scripts/core/item_data.js";
-import { utf8Bytes, encodeSnapshot, SNAPSHOT_DATA_MAX, SNAPSHOT_IDS } from "../../src/behavior_pack/scripts/core/codec.js";
+import { utf8Bytes, encodeSnapshot, encodeSnapshotP2, SNAPSHOT_DATA_MAX, SNAPSHOT_P2_MAX, SNAPSHOT_IDS } from "../../src/behavior_pack/scripts/core/codec.js";
+import { TC_GREY } from "../../src/behavior_pack/scripts/core/develop.js";
 import { CAMERA_DP } from "../../src/behavior_pack/scripts/core/viewfinder.js";
 
 const LONG_NAME = "\u{1F600}".repeat(40); // 40 four-byte characters: capped to NAME_MAX
@@ -23,7 +24,8 @@ test("keys and caps: the §14 item data sizes, the property names the spec uses"
     assert.equal(FILM_DATA_MAX, 400);
     assert.equal(dpMax(CAM_DP), 300);
     assert.equal(dpMax(FILM_DP), 400);
-    assert.equal(dpMax(SNAP_DP), SNAPSHOT_DATA_MAX);
+    assert.equal(dpMax(SNAP_DP), SNAPSHOT_P2_MAX, "a single property is capped by the larger (P2) snapshot cap");
+    assert.equal(dpMax(PIC_DP), SNAPSHOT_P2_MAX);
     assert.equal(dpMax("filmcam:other"), undefined);
     assert.equal(CAMERA_DP, CAM_DP, "core/viewfinder.js CAMERA_DP is the same property");
 });
@@ -119,4 +121,16 @@ test("checkSnapshotItem: the id matches snap.p, snap + pic ≤ 8,000 B; snapLore
     const lore = snapLore(parsed);
     assert.equal(lore.length, 2);
     assert.equal(JSON.stringify(lore).includes("filmcam.process.bw"), true);
+});
+
+test("checkSnapshotItem with a P2 picture (v0.2): 160×120, the cap is 12,000 B (8,000 still for P1)", () => {
+    const h = { v: 1, w: 160, h: 120, mode: "plain", zoom: 1, by: "Alex", day: 3, tod: 6000 };
+    const snapObj = { v: 1, p: "bw", roll: "r0ll0001", fr: 2, dev: { by: "Alex", byId: "-1", day: 4 }, h };
+    const { snap, pic } = encodeSnapshotP2(snapObj, new Uint16Array(160 * 120).fill(TC_GREY + 77));
+    assert.equal(checkSnapshotItem({ typeId: SNAPSHOT_IDS.bw, snap, pic }).p, "bw");
+    const big = "P2:" + "A".repeat(SNAPSHOT_DATA_MAX); // over 8,000 with the snap, under 12,000
+    assert.ok(utf8Bytes(snap) + big.length > SNAPSHOT_DATA_MAX && utf8Bytes(snap) + big.length < SNAPSHOT_P2_MAX);
+    assert.doesNotThrow(() => checkSnapshotItem({ typeId: SNAPSHOT_IDS.bw, snap, pic: big }));
+    assert.throws(() => checkSnapshotItem({ typeId: SNAPSHOT_IDS.bw, snap, pic: "P1:" + big.slice(3) }), /more than 8000/);
+    assert.throws(() => checkSnapshotItem({ typeId: SNAPSHOT_IDS.bw, snap, pic: "P2:" + "A".repeat(SNAPSHOT_P2_MAX) }), /more than 12000/);
 });

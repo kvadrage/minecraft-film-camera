@@ -9,7 +9,8 @@ rewrites the committed PNGs, although its compressed bytes differ).
 
 Modules (tools/assets/, imported after this script puts that directory first on sys.path):
   png.py       Img (put/get/blend/rect/disc/line/blit/scale/png), read_png, same_png, the output sink emit()/write_json()
-  sheets.py    src/resource_pack/font/glyph_F5.png, glyph_F6.png       (spec §9 "Sheets", F10; tools/data/palettes_v1.json)
+  sheets.py    src/resource_pack/font/glyph_E2.png … glyph_F2.png (v0.2 true colour + greys, core/develop.js LEVELS),
+               glyph_F5.png (v0.1 P1 pictures; spec §9 "Sheets", F10; tools/data/palettes_v1.json)
   overlay.py   src/resource_pack/textures/ui/filmcam/vf_{mask,plain,night,thermal}.png   (spec §2 "Overlay", F4)
   particle.py  src/resource_pack/particles/filmcam_heat.json + textures/particle/filmcam/heat.png   (spec §5, F6)
   ui.py        src/resource_pack/ui/hud_screen.json, ui/server_form.json  (modifications only; core/ui_codes.js)
@@ -98,7 +99,7 @@ def main(argv):
     for pack in (BP, RP):
         icon.png(pack / "pack_icon.png", rgb=True)
 
-    # 2. glyph pages F5 / F6 of the photo viewers
+    # 2. glyph pages E2-F2 / F5 of the photo viewers
     sheets.build(RP)
     # 3. viewfinder overlay textures
     overlay.build(RP)

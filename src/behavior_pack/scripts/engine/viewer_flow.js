@@ -5,13 +5,14 @@
 // Three viewers share one loop: build the page (viewer_pages.js) → show it → act on the button → build the next.
 //  * negatives: the exposed film is found again by its roll on every page (the hinted slot first, then the 36
 //    slots); a frame whose store record is missing is blank; each page develops the frame's raw words with the
-//    'negative' process — sliced over ticks (NEG_SLICE_MS per tick, at least NEG_MIN_ROWS rows) instead of one
-//    10–20 ms spike on the iPad host, and only for the fine and simple tiers (the text tier reads the header alone).
+//    'negative' process (true colour inverted, core/develop.js) — sliced over ticks (NEG_SLICE_MS per tick, at least
+//    NEG_MIN_ROWS rows) instead of one 10–20 ms spike on the iPad host, and only for the fine tier (the text tier reads
+//    the header alone).
 //    A record that does not decode (a corrupt one, or a newer version's) shows 'This frame is damaged', is cached as
 //    such (no second decode) and goes into the damage log shared with the darkroom (which then never plans or
 //    charges it). Opening the negatives is our own access to the roll: a sighting (core touchRoll: hold = the viewer).
-//  * snapshots: the item's filmcam:snap + filmcam:pic, a P1 decode (codec.decodeSnapshot: never throws; damaged →
-//    the text tier with 'This snapshot is damaged').
+//  * snapshots: the item's filmcam:snap + filmcam:pic, decoded by its format (codec.decodeSnapshot: P2 true colour, or
+//    v0.1's P1; never throws; damaged → the text tier with 'This snapshot is damaged').
 //  * a Photo Frame (area D's FrameView): the record read in the tap's tick; [Take the snapshot] first when the player
 //    may take it → ENGINE.frames.take(player, key, the identity this viewer showed) — D commits and answers.
 // The render cache (spec §9): decoded / developed pictures and their glyph bodies, keyed by the data itself
@@ -184,11 +185,11 @@ export function createViewer(ctx, ui, o = {}) {
      * `still()` turns false between slices (the flow ended: the player left or opened something else).
      * @param {Record<string, any>} header @param {ArrayLike<number>} words @param {string} process
      * @param {() => boolean} still
-     * @returns {Promise<Uint8Array | undefined>}
+     * @returns {Promise<Uint16Array | undefined>}
      */
     async function developSliced(header, words, process, still) {
         const dctx = prepareDevelop(header, process);
-        const out = new Uint8Array(dctx.w * dctx.h);
+        const out = new Uint16Array(dctx.w * dctx.h);
         let row = 0;
         for (;;) {
             const t0 = ctx.clock();
@@ -221,7 +222,9 @@ export function createViewer(ctx, ui, o = {}) {
         /** @type {Picture} */
         let e;
         if (d.ok === true) {
-            e = { process: d.snap.p, snap: d.snap, header: d.snap.h, indices: d.indices, w: d.snap.h.w, h: d.snap.h.h };
+            e = { process: d.snap.p, snap: d.snap, header: d.snap.h, w: d.snap.h.w, h: d.snap.h.h };
+            if (d.format === "P2") e.codes = d.codes;
+            else e.indices = d.indices;
         } else {
             const snap = parseObject(snapJson);
             const hd = snap ? decodeHeader(snap.h) : undefined;
@@ -242,7 +245,7 @@ export function createViewer(ctx, ui, o = {}) {
         const key = negativeKey(roll, i);
         const blank = () => /** @type {Picture} */ ({ process: "negative", blank: true });
         const hit = cache.get(key);
-        if (hit && (hit.indices || hit.damaged || !needIndices)) {
+        if (hit && (hit.codes || hit.damaged || !needIndices)) {
             stats.hits += 1;
             return hit;
         }
@@ -271,10 +274,10 @@ export function createViewer(ctx, ui, o = {}) {
             cache.set(key, bad);
             return bad;
         }
-        const indices = await developSliced(rec.header, rec.words, "negative", still);
-        if (!indices) return { process: "negative", header: rec.header }; // abandoned: the caller's flow is gone
+        const codes = await developSliced(rec.header, rec.words, "negative", still);
+        if (!codes) return { process: "negative", header: rec.header }; // abandoned: the caller's flow is gone
         /** @type {Picture} */
-        const e = { process: "negative", header: rec.header, indices, w: rec.header.w, h: rec.header.h };
+        const e = { process: "negative", header: rec.header, codes, w: rec.header.w, h: rec.header.h };
         cache.set(key, e);
         return e;
     }

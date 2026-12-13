@@ -6,9 +6,8 @@ import { PLAN } from "./engine/registry.js";
 import { decodeSnapshot } from "./core/codec.js";
 import { rollInfo, readFrame, storedFrames } from "./core/film_store.js";
 import { frameCount } from "./core/frames.js";
-import { fineText, simpleText, parsePicture } from "./core/glyphs.js";
+import { fineText, tcText, parsePicture } from "./core/glyphs.js";
 import { fineTitle } from "./core/ui_codes.js";
-import { simpleTier, pal16Pairs } from "./core/develop.js";
 import { show, actionForm, modalForm } from "./forms.js";
 import {
     M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, spy, input, readOnlyProbe,
@@ -434,8 +433,8 @@ test("core: fixtures — an exposed film with frames in the store, a snapshot th
     const s = snapshot(sim, { process: "night", slot: 1, select: false });
     const pair = M.ctx.items.readSnapshot(M.ctx.items.slot(sim, 1));
     const d = decodeSnapshot(pair.snap, pair.pic);
-    check("the snapshot item carries a picture that decodes to the fixture's development", d.ok === true && d.indices.length === 4800 &&
-        d.indices.every((v, i) => v === s.indices[i]), d.ok === true ? "ok" : d);
+    check("the snapshot item carries a picture that decodes to the fixture's development (v0.2: P2, true colour)", d.ok === true && d.format === "P2" &&
+        d.codes.length === 4800 && !!s.codes && d.codes.every((v, i) => v === s.codes[i]), d.ok === true ? d.format : d);
     check("the snapshot's lore is set", JSON.stringify(M.ctx.items.slot(sim, 1)?.getRawLore()).includes("filmcam.process.night"));
     const lc = loadedCamera(sim, { shot: 2, slot: 2, select: false });
     check("a loaded camera: film.n 2 in the item, 2 frames in the store", M.ctx.items.readCam(M.ctx.items.slot(sim, 2))?.film?.n === 2 && rollInfo(M.ctx.store, lc.roll)?.frames.size === 2);
@@ -515,13 +514,13 @@ test("core: forms.modalForm — a dropdown and one toggle per frame (C's [Change
     }
 }, { nocheats: true });
 
-test("core: viewer pictures — a fine and a simple picture form are logged as placeholders and kept whole in memory (render_forms checks them)", async () => {
+test("core: viewer pictures — a true-colour and a v0.1 picture form are logged as placeholders and kept whole in memory (render_forms checks them)", async () => {
     const sim = spawnSim("filmcam_pics", Z.x0 + 12, Z.z0 + 20, 0);
     await sleep(10);
     const s = snapshot(sim, { process: "color", slot: 0 });
-    const fine = fineText(s.indices, 80, 60);
-    const st = simpleTier(s.indices, 80, 60, "color");
-    const simple = simpleText(pal16Pairs(st.pal, st.w, st.h), st.w);
+    const old = snapshot(sim, { process: "night", slot: 1, select: false, p1: true });
+    const fine = tcText(/** @type {Uint16Array} */ (s.codes), 80, 60);
+    const v01 = fineText(/** @type {Uint8Array} */ (old.indices), 80, 60);
     const caption = { translate: "filmcam.msg.viewer.title", with: { rawtext: [{ text: "1" }, { text: "3" }, { translate: "filmcam.mode.plain" }, { text: "1×" }] } };
     const buttons = [{ text: { translate: "filmcam.msg.viewer.btn.details" } }, { text: { translate: "filmcam.msg.menu.btn.picture", with: { rawtext: [{ translate: "filmcam.tier.fine" }] } } }];
     scriptedStart();
@@ -529,16 +528,16 @@ test("core: viewer pictures — a fine and a simple picture form are logged as p
         const from = recordedForms.length;
         const r = await drive(async () => {
             await show(actionForm(fineTitle(caption), { rawtext: [{ text: fine }] }, buttons), sim);
-            await show(actionForm(caption, { rawtext: [{ text: simple }] }, buttons), sim);
+            await show(actionForm(fineTitle(caption), { rawtext: [{ text: v01 }] }, buttons), sim);
         }, [close, close]);
         check("both forms shown without builder or RawMessage errors", r.shown.length === 2 && r.errors.length === 0, r.errors);
-        const fineRec = recordedForms[from], simpleRec = recordedForms[from + 1];
-        const pf = parsePicture(fineRec?.body?.rawtext?.[0]?.text), ps = parsePicture(simpleRec?.body?.rawtext?.[0]?.text);
-        check("in memory the fine body is the whole picture: 80 × 60 glyphs of page F5", pf?.page === "fine" && pf.w === 80 && pf.lines === 60, pf && { page: pf.page, w: pf.w, lines: pf.lines });
-        check("…and the simple body 36 × 14 glyphs of page F6", ps?.page === "simple" && ps.w === 36 && ps.lines === 14, ps && { page: ps.page, w: ps.w, lines: ps.lines });
+        const fineRec = recordedForms[from], oldRec = recordedForms[from + 1];
+        const pf = parsePicture(fineRec?.body?.rawtext?.[0]?.text), po = parsePicture(oldRec?.body?.rawtext?.[0]?.text);
+        check("in memory the true-colour body is the whole picture: 80 × 60 glyphs of pages E2–F2", pf?.page === "tc" && pf.w === 80 && pf.lines === 60, pf && { page: pf.page, w: pf.w, lines: pf.lines });
+        check("…and the v0.1 body 80 × 60 glyphs of page F5", po?.page === "fine" && po.w === 80 && po.lines === 60, po && { page: po.page, w: po.w, lines: po.lines });
         const logged = JSON.stringify(digestPictures(fineRec));
         const line = digestPictures(fineRec).body.rawtext[0].text.split("\n")[0];
-        check("the logged copy carries one placeholder line instead of ~14 KB of glyphs", PLACEHOLDER.test(line) && logged.length < 1000 && !/[\uF500-\uF6FF]/.test(logged), { line, length: logged.length });
+        check("the logged copy carries one placeholder line instead of ~14 KB of glyphs", PLACEHOLDER.test(line) && logged.length < 1000 && !/[\uE200-\uF2FF\uF500-\uF5FF]/.test(logged), { line, length: logged.length });
     } finally {
         scriptedEnd();
     }

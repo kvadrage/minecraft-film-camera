@@ -7,7 +7,16 @@
         "operation": "insert_front",
         "value": [
           {
-            "filmcam_pic@server_form.filmcam_pic": {}
+            "filmcam_pic_80@server_form.filmcam_pic_80": {}
+          },
+          {
+            "filmcam_pic_96@server_form.filmcam_pic_96": {}
+          },
+          {
+            "filmcam_pic_120@server_form.filmcam_pic_120": {}
+          },
+          {
+            "filmcam_pic_160@server_form.filmcam_pic_160": {}
           }
         ]
       }
@@ -31,7 +40,7 @@
       }
     ]
   },
-  "filmcam_pic": {
+  "filmcam_pic_80": {
     "type": "image",
     "texture": "textures/ui/filmcam/pic_back",
     "keep_ratio": false,
@@ -45,7 +54,10 @@
     ],
     "controls": [
       {
-        "filmcam_pic_text@server_form.filmcam_pic_text": {}
+        "filmcam_pic_80_a@server_form.filmcam_pic_80_a": {}
+      },
+      {
+        "filmcam_pic_80_hold@server_form.filmcam_pic_80_hold": {}
       }
     ],
     "bindings": [
@@ -54,12 +66,12 @@
       },
       {
         "binding_type": "view",
-        "source_property_name": "((('%.6s' * #title_text) = '§f§c§p') or (('%.9s' * #title_text) = '§f§c§p'))",
+        "source_property_name": "((('%.8s' * #title_text) = '§f§c§p§0') or (('%.12s' * #title_text) = '§f§c§p§0'))",
         "target_property_name": "#visible"
       }
     ]
   },
-  "filmcam_pic_text": {
+  "filmcam_pic_80_a": {
     "type": "label",
     "text": "#form_text",
     "font_scale_factor": 0.24,
@@ -80,5 +92,336 @@
         "binding_name": "#form_text"
       }
     ]
+  },
+  "filmcam_pic_80_hold": {
+    "type": "panel",
+    "size": [
+      "100%",
+      0
+    ],
+    "layer": 2,
+    "anchor_from": "top_left",
+    "anchor_to": "top_left",
+    "controls": [
+      {
+        "filmcam_pic_80_b@server_form.filmcam_pic_80_b": {}
+      }
+    ]
+  },
+  "filmcam_pic_80_b": {
+    "type": "label",
+    "text": "#form_text",
+    "font_scale_factor": 0.24,
+    "shadow": false,
+    "size": [
+      "100%",
+      "default"
+    ],
+    "color": [
+      1,
+      1,
+      1
+    ],
+    "text_alignment": "center",
+    "layer": 1,
+    "bindings": [
+      {
+        "binding_name": "#form_text"
+      }
+    ],
+    "offset": [
+      1.2,
+      0
+    ],
+    "anchor_from": "top_left",
+    "anchor_to": "top_left"
+  },
+  "filmcam_pic_96": {
+    "type": "image",
+    "texture": "textures/ui/filmcam/pic_back",
+    "keep_ratio": false,
+    "size": [
+      "100%",
+      "100%c"
+    ],
+    "offset": [
+      2,
+      2
+    ],
+    "controls": [
+      {
+        "filmcam_pic_96_a@server_form.filmcam_pic_96_a": {}
+      },
+      {
+        "filmcam_pic_96_hold@server_form.filmcam_pic_96_hold": {}
+      }
+    ],
+    "bindings": [
+      {
+        "binding_name": "#title_text"
+      },
+      {
+        "binding_type": "view",
+        "source_property_name": "((('%.8s' * #title_text) = '§f§c§p§1') or (('%.12s' * #title_text) = '§f§c§p§1'))",
+        "target_property_name": "#visible"
+      }
+    ]
+  },
+  "filmcam_pic_96_a": {
+    "type": "label",
+    "text": "#form_text",
+    "font_scale_factor": 0.2,
+    "shadow": false,
+    "size": [
+      "100%",
+      "default"
+    ],
+    "color": [
+      1,
+      1,
+      1
+    ],
+    "text_alignment": "center",
+    "layer": 1,
+    "bindings": [
+      {
+        "binding_name": "#form_text"
+      }
+    ]
+  },
+  "filmcam_pic_96_hold": {
+    "type": "panel",
+    "size": [
+      "100%",
+      0
+    ],
+    "layer": 2,
+    "anchor_from": "top_left",
+    "anchor_to": "top_left",
+    "controls": [
+      {
+        "filmcam_pic_96_b@server_form.filmcam_pic_96_b": {}
+      }
+    ]
+  },
+  "filmcam_pic_96_b": {
+    "type": "label",
+    "text": "#form_text",
+    "font_scale_factor": 0.2,
+    "shadow": false,
+    "size": [
+      "100%",
+      "default"
+    ],
+    "color": [
+      1,
+      1,
+      1
+    ],
+    "text_alignment": "center",
+    "layer": 1,
+    "bindings": [
+      {
+        "binding_name": "#form_text"
+      }
+    ],
+    "offset": [
+      1.0,
+      0
+    ],
+    "anchor_from": "top_left",
+    "anchor_to": "top_left"
+  },
+  "filmcam_pic_120": {
+    "type": "image",
+    "texture": "textures/ui/filmcam/pic_back",
+    "keep_ratio": false,
+    "size": [
+      "100%",
+      "100%c"
+    ],
+    "offset": [
+      2,
+      2
+    ],
+    "controls": [
+      {
+        "filmcam_pic_120_a@server_form.filmcam_pic_120_a": {}
+      },
+      {
+        "filmcam_pic_120_hold@server_form.filmcam_pic_120_hold": {}
+      }
+    ],
+    "bindings": [
+      {
+        "binding_name": "#title_text"
+      },
+      {
+        "binding_type": "view",
+        "source_property_name": "((('%.8s' * #title_text) = '§f§c§p§2') or (('%.12s' * #title_text) = '§f§c§p§2'))",
+        "target_property_name": "#visible"
+      }
+    ]
+  },
+  "filmcam_pic_120_a": {
+    "type": "label",
+    "text": "#form_text",
+    "font_scale_factor": 0.16,
+    "shadow": false,
+    "size": [
+      "100%",
+      "default"
+    ],
+    "color": [
+      1,
+      1,
+      1
+    ],
+    "text_alignment": "center",
+    "layer": 1,
+    "bindings": [
+      {
+        "binding_name": "#form_text"
+      }
+    ]
+  },
+  "filmcam_pic_120_hold": {
+    "type": "panel",
+    "size": [
+      "100%",
+      0
+    ],
+    "layer": 2,
+    "anchor_from": "top_left",
+    "anchor_to": "top_left",
+    "controls": [
+      {
+        "filmcam_pic_120_b@server_form.filmcam_pic_120_b": {}
+      }
+    ]
+  },
+  "filmcam_pic_120_b": {
+    "type": "label",
+    "text": "#form_text",
+    "font_scale_factor": 0.16,
+    "shadow": false,
+    "size": [
+      "100%",
+      "default"
+    ],
+    "color": [
+      1,
+      1,
+      1
+    ],
+    "text_alignment": "center",
+    "layer": 1,
+    "bindings": [
+      {
+        "binding_name": "#form_text"
+      }
+    ],
+    "offset": [
+      0.8,
+      0
+    ],
+    "anchor_from": "top_left",
+    "anchor_to": "top_left"
+  },
+  "filmcam_pic_160": {
+    "type": "image",
+    "texture": "textures/ui/filmcam/pic_back",
+    "keep_ratio": false,
+    "size": [
+      "100%",
+      "100%c"
+    ],
+    "offset": [
+      2,
+      2
+    ],
+    "controls": [
+      {
+        "filmcam_pic_160_a@server_form.filmcam_pic_160_a": {}
+      },
+      {
+        "filmcam_pic_160_hold@server_form.filmcam_pic_160_hold": {}
+      }
+    ],
+    "bindings": [
+      {
+        "binding_name": "#title_text"
+      },
+      {
+        "binding_type": "view",
+        "source_property_name": "((('%.8s' * #title_text) = '§f§c§p§3') or (('%.12s' * #title_text) = '§f§c§p§3'))",
+        "target_property_name": "#visible"
+      }
+    ]
+  },
+  "filmcam_pic_160_a": {
+    "type": "label",
+    "text": "#form_text",
+    "font_scale_factor": 0.12,
+    "shadow": false,
+    "size": [
+      "100%",
+      "default"
+    ],
+    "color": [
+      1,
+      1,
+      1
+    ],
+    "text_alignment": "center",
+    "layer": 1,
+    "bindings": [
+      {
+        "binding_name": "#form_text"
+      }
+    ]
+  },
+  "filmcam_pic_160_hold": {
+    "type": "panel",
+    "size": [
+      "100%",
+      0
+    ],
+    "layer": 2,
+    "anchor_from": "top_left",
+    "anchor_to": "top_left",
+    "controls": [
+      {
+        "filmcam_pic_160_b@server_form.filmcam_pic_160_b": {}
+      }
+    ]
+  },
+  "filmcam_pic_160_b": {
+    "type": "label",
+    "text": "#form_text",
+    "font_scale_factor": 0.12,
+    "shadow": false,
+    "size": [
+      "100%",
+      "default"
+    ],
+    "color": [
+      1,
+      1,
+      1
+    ],
+    "text_alignment": "center",
+    "layer": 1,
+    "bindings": [
+      {
+        "binding_name": "#form_text"
+      }
+    ],
+    "offset": [
+      0.6,
+      0
+    ],
+    "anchor_from": "top_left",
+    "anchor_to": "top_left"
   }
 }

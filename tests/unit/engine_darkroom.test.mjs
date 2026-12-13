@@ -24,6 +24,7 @@ import { checkKeyArgs, checkForm, assertLangArgs } from "./lang_args.mjs";
 import { createQueueEngine } from "../../src/behavior_pack/scripts/engine/queue_engine.js";
 import { createActionbar, postMessage, setProgress, render as renderActionbar, MESSAGE_HOLD_TICKS } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import { tr } from "../../src/behavior_pack/scripts/text.js";
+import { ACTIONBAR_MAX, lineWidth, renderLine } from "./actionbar_width.mjs";
 
 afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
@@ -463,9 +464,12 @@ test("the develop job: one record read, one row or one encode per step (never a 
     assert.ok("pic" in r0 && "pic" in r1);
     const want0 = develop(sceneWords(0), header({ mode: "plain", zoom: 1, by: p.name, byId: p.id }), "color");
     const got0 = decodeSnapshot(r0.snap, r0.pic);
-    assert.ok(got0.ok && got0.indices.every((v, k) => v === want0[k]), "the snapshot's picture is the frame's development");
+    assert.ok(got0.ok && got0.format === "P2", "a v0.2 true-colour picture (P2)");
+    assert.deepEqual(got0.codes, want0, "the snapshot's picture is the frame's development, exactly");
+    const want1 = develop(sceneWords(1), header({ mode: "night", zoom: 1.5, by: p.name, byId: p.id }), "bw");
+    assert.deepEqual(decodeSnapshot(r1.snap, r1.pic).codes, want1, "B/W: the fine grey ramp");
     assert.deepEqual(JSON.parse(r0.snap).dev, { by: p.name, byId: p.id, day: 9 });
-    assert.ok(utf8Bytes(r0.snap) + r0.pic.length <= 8000);
+    assert.ok(utf8Bytes(r0.snap) + r0.pic.length <= 8000, "a typical picture is well under the cap");
 });
 
 test("develop and commit: exact ingredients consumed, three snapshots (the last one into the film's slot), the emptied film and its roll gone, sound + chat", async () => {
@@ -497,7 +501,8 @@ test("develop and commit: exact ingredients consumed, three snapshots (the last 
         assert.ok(d.ok, "each snapshot decodes");
         assert.equal(SNAPSHOT_IDS[d.snap.p], s.typeId);
         assert.equal(d.snap.dev.day, 12);
-        assert.ok(utf8Bytes(s.dp[SNAP_DP]) + utf8Bytes(s.dp[PIC_DP]) <= 8000);
+        assert.ok(utf8Bytes(s.dp[SNAP_DP]) + utf8Bytes(s.dp[PIC_DP]) <= 12000);
+        assert.equal(d.format, "P2");
         assert.ok(Array.isArray(s.lore) && s.lore.length >= 1, "lore from the snap");
     }
     assert.equal(rollInfo(w.store, roll), undefined, "the roll and its frames are deleted");
@@ -978,4 +983,16 @@ test("the cursor: an item carried there keeps a slot free at the commit — with
     const h = developHandlers(e.w.ctx, { carried: () => 1 });
     h.finish({ playerId: e.p.id, data: e.d });
     assert.deepEqual(e.w.msgs.map((m) => m.key), [DARK_MSG.changed]);
+});
+
+test("the darkroom's actionbar lines fit the iPad's width (≤ 48 characters in EN and RU)", () => {
+    const lines = [
+        tr(KEY_BUSY), tr(DARK_MSG.changed), tr(DARK_MSG.done, "12"), tr(KEY_DAMAGED, "12"), tr(KEY_WAIT),
+        tr("filmcam.msg.dark.developing", "100%"), tr(KEY_DISCARDED),
+    ];
+    for (const line of lines) {
+        for (const code of /** @type {const} */ (["en_US", "ru_RU"])) {
+            assert.ok(lineWidth(line, code) <= ACTIONBAR_MAX, `${line.translate} ${code}: "${renderLine(line, code)}" is ${lineWidth(line, code)} characters`);
+        }
+    }
 });

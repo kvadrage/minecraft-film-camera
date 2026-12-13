@@ -1,5 +1,6 @@
-// engine/viewer_pages.js + engine/viewer_flow.js — the photo viewers (spec §7 Negatives, §9), driven through a fake
-// ctx (a fake inventory, the real core film store over a memory KV, a fake clock and scheduler) and fake forms.
+// engine/viewer_pages.js + engine/viewer_flow.js — the photo viewers (spec §7 Negatives, §9; v0.2: true colour, two
+// tiers), driven through a fake ctx (a fake inventory, the real core film store over a memory KV, a fake clock and
+// scheduler) and fake forms.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -10,10 +11,10 @@ import { createViewer, frameHeader, NEG_MIN_ROWS, SOUND_PAGE } from "../../src/b
 import { createDamageLog } from "../../src/behavior_pack/scripts/engine/darkroom_job.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { memoryKV, loadStore, newRollId, commitStoreFrame, FILM_CAP, deleteFrames, rollInfo, frameKey } from "../../src/behavior_pack/scripts/core/film_store.js";
-import { encodeStoreFrame, encodeSnapshot, SNAPSHOT_IDS, decodeSnapshot } from "../../src/behavior_pack/scripts/core/codec.js";
-import { develop } from "../../src/behavior_pack/scripts/core/develop.js";
-import { fineText, parsePicture } from "../../src/behavior_pack/scripts/core/glyphs.js";
-import { FINE_MARKER } from "../../src/behavior_pack/scripts/core/ui_codes.js";
+import { encodeStoreFrame, encodeSnapshot, encodeSnapshotP2, SNAPSHOT_IDS, decodeSnapshot } from "../../src/behavior_pack/scripts/core/codec.js";
+import { develop, TC_GREY } from "../../src/behavior_pack/scripts/core/develop.js";
+import { fineText, tcText, parsePicture } from "../../src/behavior_pack/scripts/core/glyphs.js";
+import { PICTURE_MARKERS } from "../../src/behavior_pack/scripts/core/ui_codes.js";
 import { snapshotSnap } from "../../src/behavior_pack/scripts/core/darkroom.js";
 import { packPixel, hazeWord, depthCode, SKY_WORD, KIND_BLOCK, FACE_UP, FACE_NS, HEAT_ORGANIC, HEAT_AMBIENT, FLAG_FOLIAGE } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { parseFilmData, serializeFilm, filmLore, FILM_DP, SNAP_DP, PIC_DP, ITEM_EXPOSED, checkSnapshotItem, snapLore } from "../../src/behavior_pack/scripts/core/item_data.js";
@@ -146,17 +147,34 @@ function giveFilm(w, p, o = {}) {
     p.inv[o.slot ?? 0] = { typeId: ITEM_EXPOSED, amount: 1, dp: { [FILM_DP]: serializeFilm(film) }, lore: filmLore(film) };
     return { roll, film };
 }
-/** A developed snapshot item in `slot`. */
+/** A v0.1 DISPLAY256 picture of the scene (a P1 snapshot's indices: the section of its process). */
+function p1Indices(process) {
+    const start = { color: 0, bw: 128, night: 160, ir: 192 }[process];
+    return Uint8Array.from({ length: W * H }, (_, i) => start + (process === "color" ? (i >> 6) % 128 : (i >> 6) % 32));
+}
+/** A 160×120 v0.2 picture: TC codes of the process's kind, 250 colours (a P2 palette holds them exactly). */
+const bigCodes = (process) => Uint16Array.from({ length: 160 * 120 }, (_, i) => (process === "bw" ? TC_GREY : 0) + ((i >> 4) % 250) * (process === "bw" ? 1 : 16));
+/**
+ * A developed snapshot item in `slot`: a v0.2 P2 picture (the darkroom's: the 80×60 scene developed, or with big a
+ * 160×120 one), or with p1 a v0.1 P1 picture.
+ */
 function giveSnapshot(w, p, o = {}) {
     const process = o.process ?? "color";
-    const h = header({ mode: "plain", by: p.name, byId: p.id });
-    const indices = develop(sceneWords(1), h, process);
+    const h = o.big ? { ...header({ mode: "plain", by: p.name, byId: p.id }), w: 160, h: 120 } : header({ mode: "plain", by: p.name, byId: p.id });
     const snapObj = snapshotSnap({ process, roll: "abcd1234", i: o.fr ?? 2, header: h, by: p.name, byId: p.id, day: 7 });
-    const { snap, pic } = encodeSnapshot(snapObj, indices);
+    let snap, pic, codes, indices;
+    if (o.p1) {
+        indices = p1Indices(process);
+        ({ snap, pic } = encodeSnapshot(snapObj, indices));
+    } else {
+        codes = o.big ? bigCodes(process) : develop(sceneWords(1), h, process);
+        ({ snap, pic } = encodeSnapshotP2(snapObj, codes));
+    }
     checkSnapshotItem({ typeId: SNAPSHOT_IDS[process], snap, pic });
     p.inv[o.slot ?? 0] = { typeId: SNAPSHOT_IDS[process], amount: 1, dp: { [SNAP_DP]: snap, [PIC_DP]: o.pic ?? pic }, lore: snapLore(snapObj), nameTag: o.name };
-    return { snap, pic, snapObj, indices };
+    return { snap, pic, snapObj, codes, indices };
 }
+
 
 /** Fake forms: records every page, answers with the next scripted answer (none = the player closed it). */
 function fakeUi() {
@@ -205,15 +223,16 @@ function render(m) {
 const press0 = (slot = 0) => ({ slot, tick: 1, source: "use", action: "negatives", kind: "exposed" });
 
 // ── pure pages ─────────────────────────────────────────────────────────────────
-test("tiers: the default is fine (one constant, R3 passed); unset and junk read the default; the cycle fine → simple → text → fine", () => {
+test("tiers (v0.2): fine and text; the default is fine (one constant, R3 passed); v0.1's simple, unset and junk read the default; the cycle fine → text → fine", () => {
     assert.equal(DEFAULT_TIER, "fine");
-    assert.deepEqual([...TIERS], ["fine", "simple", "text"]);
-    for (const raw of [undefined, null, "", "sharp", 3, "Fine"]) assert.equal(effectiveTier(raw), "fine", String(raw));
-    assert.equal(nextTier("fine"), "simple");
-    assert.equal(nextTier("simple"), "text");
+    assert.deepEqual([...TIERS], ["fine", "text"]);
+    for (const raw of [undefined, null, "", "sharp", 3, "Fine", "simple"]) assert.equal(effectiveTier(raw), "fine", String(raw));
+    assert.equal(nextTier("fine"), "text");
     assert.equal(nextTier("text"), "fine");
-    assert.equal(nextTier(undefined), "simple", "unset counts as the default");
-    assert.deepEqual(pictureButton("simple").text, { translate: "filmcam.msg.menu.btn.picture", with: { rawtext: [{ translate: "filmcam.tier.simple" }] } });
+    assert.equal(nextTier("simple"), "text", "a stored 'simple' is fine, so the next is text");
+    assert.equal(nextTier(undefined), "text", "unset counts as the default");
+    assert.deepEqual(pictureButton("simple").text, { translate: "filmcam.msg.menu.btn.picture", with: { rawtext: [{ translate: "filmcam.tier.fine" }] } });
+    assert.deepEqual(pictureButton("text").text, { translate: "filmcam.msg.menu.btn.picture", with: { rawtext: [{ translate: "filmcam.tier.text" }] } });
 });
 
 test("titles: a snapshot is 'Snapshot' (or its anvil name, short), never 'Frame 3/12'; a negative 'Frame 3/12 ∙ 2×' — no mode, no process (R3: a long title reached the close X)", () => {
@@ -252,30 +271,41 @@ test("titles: a snapshot is 'Snapshot' (or its anvil name, short), never 'Frame 
 });
 
 test("main page buttons, the ones the reader needs most first: negatives Next/Previous/Details/Picture (+ Darkroom Table last), a frame Take first, a snapshot Details/Picture", () => {
-    const pic = { process: "color", header: header(), indices: new Uint8Array(W * H), w: W, h: H };
+    const pic = { process: "color", header: header(), codes: new Uint16Array(W * H), w: W, h: H };
     const ids = (m) => mainPage(m).buttons.map((b) => b.id);
-    assert.deepEqual(ids({ kind: "negative", tier: "fine", caption: "c", pic: { ...pic, process: "negative", indices: new Uint8Array(W * H).fill(224) }, count: 3 }), ["next", "prev", "details", "picture"]);
-    assert.deepEqual(ids({ kind: "negative", tier: "fine", caption: "c", pic: { ...pic, process: "negative", indices: new Uint8Array(W * H).fill(224) }, count: 3, table: true }), ["next", "prev", "details", "picture", "table"]);
-    assert.deepEqual(ids({ kind: "negative", tier: "fine", caption: "c", pic: { ...pic, process: "negative", indices: new Uint8Array(W * H).fill(224) }, count: 1 }), ["details", "picture"], "one frame: no Next/Previous");
+    const neg = { ...pic, process: "negative", codes: new Uint16Array(W * H).fill(0xfff) };
+    assert.deepEqual(ids({ kind: "negative", tier: "fine", caption: "c", pic: neg, count: 3 }), ["next", "prev", "details", "picture"]);
+    assert.deepEqual(ids({ kind: "negative", tier: "fine", caption: "c", pic: neg, count: 3, table: true }), ["next", "prev", "details", "picture", "table"]);
+    assert.deepEqual(ids({ kind: "negative", tier: "fine", caption: "c", pic: neg, count: 1 }), ["details", "picture"], "one frame: no Next/Previous");
+
     assert.deepEqual(ids({ kind: "frame", tier: "fine", caption: "c", pic, canTake: true }), ["take", "details", "picture"]);
     assert.deepEqual(ids({ kind: "frame", tier: "fine", caption: "c", pic, canTake: false }), ["details", "picture"]);
-    assert.deepEqual(ids({ kind: "snapshot", tier: "simple", caption: "c", pic }), ["details", "picture"]);
+    assert.deepEqual(ids({ kind: "snapshot", tier: "simple", caption: "c", pic }), ["details", "picture"], "v0.1's simple reads as fine");
     assert.deepEqual(ids({ kind: "snapshot", tier: "text", caption: "c", pic }), ["picture"], "text tier: the card is the body, no Details");
     assert.deepEqual(ids({ kind: "negative", tier: "fine", caption: "c", pic: { process: "negative", blank: true }, count: 3 }), ["next", "prev", "picture"], "blank: no Details");
     assert.deepEqual(ids({ kind: "snapshot", tier: "fine", caption: "c", pic: { process: "color", damaged: true } }), ["picture"], "damaged: no Details");
     for (const m of [{ kind: "snapshot", tier: "fine", caption: "c", pic }]) for (const b of mainPage(m).buttons) assert.ok(!JSON.stringify(b.text).includes("§"), "no colour codes on buttons");
 });
 
-test("main page bodies: fine = marker title + the picture and nothing else; simple = F6 glyphs; text = the caption card; blank; damaged", () => {
+test("main page bodies: fine = the width's marker title + the picture and nothing else (true colour or v0.1); text = the caption card; blank; damaged", () => {
     const h = header();
-    const indices = develop(sceneWords(0), h, "color");
-    const pic = { process: "color", header: h, indices, w: W, h: H };
+    const codes = develop(sceneWords(0), h, "color");
+    const pic = { process: "color", header: h, codes, w: W, h: H };
     const fine = mainPage({ kind: "snapshot", tier: "fine", caption: { text: "Frame 1/12" }, pic });
-    assert.deepEqual(fine.title, { rawtext: [{ text: `${FINE_MARKER}§r` }, { text: "Frame 1/12" }] });
-    assert.equal(fine.body, fineText(indices, W, H), "the body is exactly the picture");
-    const simple = mainPage({ kind: "snapshot", tier: "simple", caption: { text: "Frame 1/12" }, pic: { ...pic, texts: undefined } });
-    assert.deepEqual({ ...parsePicture(simple.body), bytes: undefined }, { page: "simple", w: 36, lines: 14, bytes: undefined });
-    assert.deepEqual(simple.title, { text: "Frame 1/12" }, "no marker outside the fine tier");
+    assert.deepEqual(fine.title, { rawtext: [{ text: `${PICTURE_MARKERS[80]}§r` }, { text: "Frame 1/12" }] });
+    assert.equal(fine.body, tcText(codes, W, H), "the body is exactly the true-colour picture");
+    // a 160×120 picture: the 160-wide marker (the RP draws it at 0.12)
+    const big = bigCodes("color");
+    const fine160 = mainPage({ kind: "snapshot", tier: "fine", caption: { text: "S" }, pic: { process: "color", header: { ...h, w: 160, h: 120 }, codes: big, w: 160, h: 120 } });
+    assert.deepEqual(fine160.title, { rawtext: [{ text: `${PICTURE_MARKERS[160]}§r` }, { text: "S" }] });
+    assert.equal(fine160.body, tcText(big, 160, 120));
+    // a v0.1 P1 picture: page F5 at 80 wide; v0.1's simple tier reads as fine
+    const old = mainPage({ kind: "snapshot", tier: "simple", caption: { text: "S" }, pic: { process: "night", header: h, indices: p1Indices("night"), w: W, h: H } });
+    assert.equal(old.body, fineText(p1Indices("night"), W, H));
+    assert.equal(old.title.rawtext[0].text, `${PICTURE_MARKERS[80]}§r`);
+    // a width the RP has no label pair for: the caption card instead of a picture that would wrap
+    const odd = mainPage({ kind: "snapshot", tier: "fine", caption: "c", pic: { process: "color", header: h, codes: new Uint16Array(100 * 75), w: 100, h: 75 } });
+    assert.ok(hasKey(odd.body, "filmcam.msg.caption.where") && typeof odd.title === "string");
     const text = mainPage({ kind: "snapshot", tier: "text", caption: "c", pic, name: "Grandma's house" });
     assert.ok(hasKey(text.body, "filmcam.msg.caption.by") && hasKey(text.body, "filmcam.msg.caption.where") && hasKey(text.body, "filmcam.process.color"), JSON.stringify(text.body).slice(0, 200));
     assert.equal(text.body.rawtext[0].text, "Grandma's house", "an anvil name first");
@@ -296,14 +326,15 @@ test("details: the caption card (coordinates only while captionCoords is on) and
     assert.deepEqual(off.buttons[0].text, { translate: "filmcam.viewer.back" });
 });
 
-test("pictureText builds each tier's glyphs once; cache keys tell data apart; the LRU evicts the oldest", () => {
-    const pic = { process: "bw", indices: develop(sceneWords(0), header(), "bw"), w: W, h: H };
+test("pictureText builds the fine glyphs once; cache keys tell data apart; the LRU evicts the oldest", () => {
+    const pic = { process: "bw", codes: develop(sceneWords(0), header(), "bw"), w: W, h: H };
     const a = pictureText(pic, "fine");
     assert.equal(pictureText(pic, "fine"), a);
-    assert.ok(pic.texts.fine && !pic.texts.simple);
-    pictureText(pic, "simple");
-    assert.ok(pic.texts.simple);
+    assert.equal(a, tcText(pic.codes, W, H));
+    assert.equal(pic.texts.fine, a);
+    assert.equal(pictureText(pic, "simple"), a, "v0.1's simple reads as fine");
     assert.equal(pictureText(pic, "text"), "");
+    assert.equal(pictureText({ process: "bw", w: W, h: H }, "fine"), "", "no picture data");
     assert.notEqual(snapshotKey("{\"a\":1}", "P1:x"), snapshotKey("{\"a\":1}", "P1:y"));
     assert.notEqual(snapshotKey("{\"a\":1}", "P1:x"), snapshotKey("{\"a\":2}", "P1:x"));
     assert.equal(negativeKey("abcd1234", 3), "n|abcd1234|3");
@@ -328,9 +359,9 @@ test("negatives: Look opens frame 1 in fine — the marker title 'Frame 1/12 ∙
     assert.equal(ui.shown.length, 6, ui.shown.map((f) => render(f.title)).join(" | "));
     const titles = ui.shown.map((f) => render(f.title).replace(/§./g, ""));
     assert.deepEqual(titles, ["Frame 1/12 ∙ 1×", "Frame 2/12 ∙ 1.5×", "Frame 1/12 ∙ 1×", "Frame 3/12 ∙ 2×", "Frame 3/12 ∙ 2×", "Frame 3/12 ∙ 2×"]);
-    assert.ok(render(ui.shown[0].title).startsWith(`${FINE_MARKER}§r`), "fine: the marker, then a reset");
-    const want = fineText(develop(sceneWords(0), header({ mode: "plain", zoom: 1, by: p.name, byId: p.id }), "negative"), W, H);
-    assert.equal(ui.shown[0].body, want, "the body is the frame's negative, exactly");
+    assert.ok(render(ui.shown[0].title).startsWith(`${PICTURE_MARKERS[80]}§r`), "fine: the 80-wide marker, then a reset");
+    const want = tcText(develop(sceneWords(0), header({ mode: "plain", zoom: 1, by: p.name, byId: p.id }), "negative"), W, H);
+    assert.equal(ui.shown[0].body, want, "the body is the frame's negative in true colour, exactly");
     assert.deepEqual(buttonKeys(ui.shown[0]), [KEYS.next, KEYS.prev, KEYS.details, KEYS.picture]);
     assert.ok(hasKey(ui.shown[4].body, "filmcam.process.negative") && hasKey(ui.shown[4].body, "filmcam.mode.thermal"), "Details: the card of frame 3 (thermal)");
     assert.deepEqual(buttonKeys(ui.shown[4]), [KEYS.back]);
@@ -415,7 +446,7 @@ test("negatives: a record that does not decode ({v:9,…}) — 'This frame is da
     assert.deepEqual(buttonKeys(bad), [KEYS.next, KEYS.prev, KEYS.picture], "no Details on a damaged page");
     assert.deepEqual(ui.shown[3].title, bad.title);
     assert.deepEqual(ui.shown[3].body, bad.body, "still damaged on the next visit");
-    assert.equal(parsePicture(ui.shown[2].body)?.page, "fine", "frame 1 is unaffected");
+    assert.equal(parsePicture(ui.shown[2].body)?.page, "tc", "frame 1 is unaffected");
     const st = v.stats();
     assert.equal(st.renders, 2, "frame 1 developed once, frame 2 decoded once: the revisits are cache hits");
     assert.ok(st.hits >= 2, `hits ${st.hits}`);
@@ -442,25 +473,26 @@ test("negatives: a record that does not decode ({v:9,…}) — 'This frame is da
     assert.deepEqual(w2.errors, []);
 });
 
-test("negatives: [Picture] cycles fine → simple → text → fine, stores filmcam:pref.tier, and a tier switch develops nothing again", async () => {
+test("negatives: [Picture] cycles fine → text → fine, stores filmcam:pref.tier, and a tier switch develops nothing again; a stored 'simple' shows fine", async () => {
     const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
     const p = w.player();
     giveFilm(w, p, { frames: 2 });
+    w.prefs.set(`${p.id}|tier`, "simple"); // v0.1's retired tier
     ui.answers.push(press(KEYS.picture), press(KEYS.picture), press(KEYS.picture));
     v.openNegatives(p, press0());
     await w.tick(80);
     assert.equal(ui.shown.length, 4);
-    assert.equal(parsePicture(ui.shown[0].body)?.page, "fine");
-    assert.equal(parsePicture(ui.shown[1].body)?.page, "simple");
-    assert.ok(hasKey(ui.shown[2].body, "filmcam.msg.caption.where"), "text");
-    assert.equal(parsePicture(ui.shown[3].body)?.page, "fine");
+    assert.equal(parsePicture(ui.shown[0].body)?.page, "tc", "'simple' reads as fine");
+    assert.ok(hasKey(ui.shown[1].body, "filmcam.msg.caption.where"), "text");
+    assert.equal(parsePicture(ui.shown[2].body)?.page, "tc");
+    assert.ok(hasKey(ui.shown[3].body, "filmcam.msg.caption.where"), "text");
     assert.deepEqual(ui.shown.map((f) => f.buttons.find((b) => hasKey(b.text, KEYS.picture)).text.with.rawtext[0].translate),
-        ["filmcam.tier.fine", "filmcam.tier.simple", "filmcam.tier.text", "filmcam.tier.fine"]);
-    assert.equal(w.prefs.get(`${p.id}|tier`), "fine", "stored after the third press");
-    assert.equal(v.stats().renders, 1, "one development; the other tiers reuse it");
-    assert.equal(v.tierOf(p), "fine");
-    assert.equal(v.cycleTier(p), "simple");
-    assert.equal(w.prefs.get(`${p.id}|tier`), "simple");
+        ["filmcam.tier.fine", "filmcam.tier.text", "filmcam.tier.fine", "filmcam.tier.text"]);
+    assert.equal(w.prefs.get(`${p.id}|tier`), "text", "stored after the third press");
+    assert.equal(v.stats().renders, 1, "one development; the tier switch reuses it");
+    assert.equal(v.tierOf(p), "text");
+    assert.equal(v.cycleTier(p), "fine");
+    assert.equal(w.prefs.get(`${p.id}|tier`), "fine");
 });
 
 test("the render cache and the rate limit: the same frame twice is one render; a quick [Next] waits out the 10-tick gap", async () => {
@@ -504,7 +536,8 @@ test("snapshots: the fine body is the decoded picture; Details; a damaged pictur
     await w.tick(20);
     assert.equal(ui.shown.length, 3);
     assert.equal(render(ui.shown[0].title).replace(/§./g, ""), "Snapshot", "the item's name, not 'Frame 3/12'");
-    assert.equal(ui.shown[0].body, fineText(decodeSnapshot(s.snap, s.pic).indices, W, H));
+    assert.equal(ui.shown[0].body, tcText(decodeSnapshot(s.snap, s.pic).codes, W, H), "the P2 picture in true colour");
+    assert.deepEqual(decodeSnapshot(s.snap, s.pic).codes, s.codes, "exact");
     assert.deepEqual(buttonKeys(ui.shown[0]), [KEYS.details, KEYS.picture]);
     assert.ok(hasKey(ui.shown[1].body, "filmcam.process.night"));
     // damaged
@@ -606,4 +639,23 @@ test("negatives: a film moved to another slot is found again by its roll; a film
     assert.deepEqual(ui2.shown[0].body, { translate: KEYS.allBlank });
     void roll;
     void frameKey;
+});
+
+// ── v0.2: true-colour snapshots ─────────────────────────────────────────
+test("snapshots of both formats: a 160×120 P2 snapshot under the 160-wide marker (true colour); a v0.1 P1 snapshot on page F5 at 80 wide", async () => {
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+    const p = w.player();
+    const big = giveSnapshot(w, p, { process: "ir", big: true, slot: 0 });
+    const old = giveSnapshot(w, p, { process: "night", p1: true, slot: 1 });
+    v.openSnapshot(p, { slot: 0 });
+    await w.tick(10);
+    v.openSnapshot(p, { slot: 1 });
+    await w.tick(20);
+    assert.equal(ui.shown.length, 2);
+    assert.ok(render(ui.shown[0].title).startsWith(`${PICTURE_MARKERS[160]}§r`), render(ui.shown[0].title));
+    assert.equal(ui.shown[0].body, tcText(big.codes, 160, 120));
+    assert.deepEqual({ ...parsePicture(ui.shown[0].body), values: undefined }, { page: "tc", w: 160, lines: 120, values: undefined });
+    assert.ok(render(ui.shown[1].title).startsWith(`${PICTURE_MARKERS[80]}§r`));
+    assert.equal(ui.shown[1].body, fineText(old.indices, W, H), "v0.1's DISPLAY256 picture, drawn with page F5");
+    assert.deepEqual(w.errors, []);
 });

@@ -5,8 +5,9 @@
 // What these prove on BDS with simulated players and the scripted player: a real tap on the table (useItemInSlotOnBlock,
 // any item) opens the darkroom; no film → the handbook's darkroom chapter; several films → the chooser; page D1's lines
 // and buttons; the develop job in the shared queue with its progress line; the commit (exact ingredients consumed,
-// snapshots with filmcam:snap + filmcam:pic ≤ 8,000 bytes that decode to the frames' development, lore, the last one in
-// the emptied film's slot, the store records and the roll deleted, the done sound and chat); a partial develop through
+// snapshots with filmcam:snap + filmcam:pic (v0.2: a P2 true-colour picture, ≤ 12,000 bytes) that decode to the frames'
+// development, lore, the last one in the emptied film's slot, the store records and the roll deleted, the done sound
+// and chat); a partial develop through
 // [Change process or frames]; the capacity limit; the one-tap fallbacks (Full color, Black & White) and their cost
 // lines; the all-blank [Discard the film];
 // Adventure and creative; the commit's re-validation; 'Camera busy'; [View negatives] and back; TPS during 12 frames;
@@ -141,7 +142,7 @@ test("darkroom: page D1 for a film shot in plain / night / thermal — 'As shot'
     }
 }, { nocheats: true });
 
-test("darkroom: develop → the job in the shared queue ('Developing… N%'), then the commit: exact items consumed, three snapshots that decode to the frames' development (≤ 8,000 bytes, lore), the film and its roll gone, the done sound and chat", async () => {
+test("darkroom: develop → the job in the shared queue ('Developing… N%'), then the commit: exact items consumed, three snapshots that decode to the frames' development (P2, ≤ 12,000 bytes, lore), the film and its roll gone, the done sound and chat", async () => {
     const sim = spawnSim("fd_dev", Z.x0 + 10, Z.z0 + 22, 0);
     const pos = placeTable(Z.x0 + 10, Z.z0 + 22);
     scriptedStart();
@@ -177,8 +178,8 @@ test("darkroom: develop → the job in the shared queue ('Developing… N%'), th
             const d = decodeSnapshot(s.snap, s.pic);
             const fr = d.ok ? d.snap.fr : -1;
             const exp = want.get(fr);
-            check(`snapshot of frame ${fr}: decodes, ≤ 8,000 bytes, its picture is the frame's development, lore set`,
-                d.ok === true && utf8Bytes(s.snap) + utf8Bytes(s.pic) <= 8000 && !!exp && d.indices.every((v, k) => v === exp[k]) && SNAPSHOT_IDS[d.snap.p] === s.typeId &&
+            check(`snapshot of frame ${fr}: decodes as P2, ≤ 12,000 bytes, its picture is the frame's true-colour development exactly, lore set`,
+                d.ok === true && d.format === "P2" && utf8Bytes(s.snap) + utf8Bytes(s.pic) <= 12000 && !!exp && d.codes.length === exp.length && d.codes.every((v, k) => v === exp[k]) && SNAPSHOT_IDS[d.snap.p] === s.typeId &&
                 d.snap.dev?.by === sim.name && Array.isArray(s.lore) && s.lore.length >= 1, d.ok ? { p: d.snap.p, bytes: utf8Bytes(s.snap) + utf8Bytes(s.pic), lore: s.lore.length } : d);
         }
         check("the roll, its frames and its record are deleted from the world store", !rollInfo(M.ctx.store, f.roll) && storeKeysOf(f.roll).length === 0, storeKeysOf(f.roll));

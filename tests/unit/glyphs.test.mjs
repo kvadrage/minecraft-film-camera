@@ -1,39 +1,73 @@
 // src/behavior_pack/scripts/core/glyphs.js — run: node --test tests/unit/glyphs.test.mjs
-// Spec §9 (fine: U+F500+idx, 80 per line, no § inside; simple: U+F600+pair, 36 per line), F10 (advance = trimmed
-// width + 1, pitch 10), §14 (line widths 192 / 180 GUI px, no §), the trailing line.
+// Spec §9 (fine: one glyph per pixel, w per line, no § inside), F10 (advance = trimmed width + 1, pitch 10), §14 (line
+// widths inside the body, no §), the trailing line; v0.2 (docs/v0.2-PLAN.md "P"): true-colour glyphs U+E200 + TC code
+// (pages E2–F2), v0.1 pictures on page F5, a label scale per picture width (every picture 192 GUI px wide).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    FINE_BASE, SIMPLE_BASE, FINE_ADVANCE, SIMPLE_ADVANCE, LINE_PITCH, FINE_SCALE, BODY_WIDTH, TRAILING_LINE,
-    fineChar, simpleChar, fineRows, simpleRows, fineText, simpleText, pictureText, glyphAdvance, lineWidth, textHeight,
-    glyphValue, parsePicture,
+    TC_BASE, TC_GLYPHS, FINE_BASE, FINE_ADVANCE, LINE_PITCH, FINE_SCALE, PICTURE_SCALES, PICTURE_WIDTH, BODY_WIDTH,
+    TRAILING_LINE, pictureScale, fineChar, tcChar, fineRows, tcRows, fineText, tcText, pictureText, glyphAdvance,
+    lineWidth, textHeight, glyphValue, parsePicture,
 } from "../../src/behavior_pack/scripts/core/glyphs.js";
-import { simpleTier, pal16Pairs, develop } from "../../src/behavior_pack/scripts/core/develop.js";
+import { develop, TC_COUNT, TC_GLYPH_BASE } from "../../src/behavior_pack/scripts/core/develop.js";
 import { packPixel, KIND_BLOCK } from "../../src/behavior_pack/scripts/core/pixel.js";
 
 /** Every DISPLAY256 index, repeated over an 80×60 picture. */
 const allIndices = (w = 80, h = 60) => Uint8Array.from({ length: w * h }, (_, i) => (i * 37 + (i >> 8)) & 255);
+/** TC codes over every page (colours and greys), w×h. */
+const allCodes = (w = 160, h = 120) => Uint16Array.from({ length: w * h }, (_, i) => (i * 97 + (i >> 5)) % TC_COUNT);
 /** A body has ~167 GUI px of height before it scrolls (§9: ~201×167). */
 const BODY_HEIGHT = 167;
 
-test("pages and geometry constants: F5 fine at U+F500, F6 simple at U+F600; advances 10 and 5; pitch 10; scale 0.24", () => {
+test("pages and geometry: true colour at U+E200 + code (E2–F2), v0.1 pictures at U+F500; advance 10, pitch 10", () => {
+    assert.equal(TC_BASE, 0xe200);
+    assert.equal(TC_BASE, TC_GLYPH_BASE);
+    assert.equal(TC_GLYPHS, TC_COUNT);
     assert.equal(FINE_BASE, 0xf500);
-    assert.equal(SIMPLE_BASE, 0xf600);
+    assert.ok(TC_BASE + TC_GLYPHS <= FINE_BASE, "the true-colour pages end before F5");
     assert.equal(FINE_ADVANCE, 9 + 1, "a 9-texel ink square + the 1-texel gap");
-    assert.equal(SIMPLE_ADVANCE, 4 + 1, "a 4-texel ink + the gap");
     assert.equal(LINE_PITCH, 10);
-    assert.equal(FINE_SCALE, 0.24);
     assert.equal(fineChar(0), "");
     assert.equal(fineChar(255), "");
-    assert.equal(simpleChar(0), "");
-    assert.equal(simpleChar(0x4f), "");
-    for (const bad of [-1, 256, 1.5, NaN, "3"]) {
-        assert.throws(() => fineChar(/** @type {any} */ (bad)), RangeError);
-        assert.throws(() => simpleChar(/** @type {any} */ (bad)), RangeError);
+    assert.equal(tcChar(0), "");
+    assert.equal(tcChar(0xfff), "");
+    assert.equal(tcChar(4096), "", "grey 0");
+    assert.equal(tcChar(TC_COUNT - 1), "", "grey 255");
+    for (const bad of [-1, 256, 1.5, NaN, "3"]) assert.throws(() => fineChar(/** @type {any} */ (bad)), RangeError);
+    for (const bad of [-1, TC_COUNT, 1.5, NaN, "3"]) assert.throws(() => tcChar(/** @type {any} */ (bad)), RangeError);
+});
+
+test("a label scale per picture width: 80 → 0.24, 96 → 0.2, 120 → 0.16, 160 → 0.12 — every picture 192 GUI px wide", () => {
+    assert.deepEqual({ ...PICTURE_SCALES }, { 80: 0.24, 96: 0.2, 120: 0.16, 160: 0.12 });
+    assert.equal(FINE_SCALE, 0.24);
+    assert.equal(PICTURE_WIDTH, 192);
+    for (const [w, k] of Object.entries(PICTURE_SCALES)) {
+        assert.equal(pictureScale(Number(w)), k);
+        assert.ok(Math.abs(Number(w) * FINE_ADVANCE * k - PICTURE_WIDTH) < 1e-9, `${w}`);
+    }
+    assert.ok(PICTURE_WIDTH <= BODY_WIDTH, "no line wraps (a wrapped line gets a hyphen, F10)");
+    assert.equal(pictureScale(100), undefined);
+    assert.equal(pictureScale(/** @type {any} */ ("toString")), undefined);
+});
+
+test("true-colour rows: h lines of w glyphs U+E200 + code, read back exactly, at every v0.2 size", () => {
+    for (const [w, h] of [[80, 60], [120, 90], [160, 120]]) {
+        const codes = allCodes(w, h);
+        const rows = tcRows(codes, w, h);
+        assert.equal(rows.length, h);
+        for (let y = 0; y < h; y += 7) {
+            assert.equal(rows[y].length, w);
+            for (let x = 0; x < w; x++) assert.equal(rows[y].charCodeAt(x), 0xe200 + codes[y * w + x]);
+        }
+        const back = parsePicture(tcText(codes, w, h));
+        assert.ok(back);
+        assert.deepEqual([back.page, back.w, back.lines], ["tc", w, h]);
+        assert.deepEqual(back.values, codes);
+        for (const r of rows) assert.ok(Math.abs(lineWidth(r, PICTURE_SCALES[w]) - 192) < 1e-9, `${w}: 192 GUI px`);
     }
 });
 
-test("fine rows: 60 lines of 80 glyphs U+F500 + index, read back exactly", () => {
+test("v0.1 rows (P1 pictures): 60 lines of 80 glyphs U+F500 + index, read back exactly", () => {
     const idx = allIndices();
     const rows = fineRows(idx, 80, 60);
     assert.equal(rows.length, 60);
@@ -44,93 +78,86 @@ test("fine rows: 60 lines of 80 glyphs U+F500 + index, read back exactly", () =>
     const back = parsePicture(fineText(idx, 80, 60));
     assert.ok(back);
     assert.deepEqual([back.page, back.w, back.lines], ["fine", 80, 60]);
-    assert.deepEqual(back.bytes, idx);
+    assert.deepEqual(back.values, Uint16Array.from(idx));
     assert.equal(fineRows(allIndices(96, 43), 96, 43).length, 43);
+    for (const r of rows) assert.ok(Math.abs(lineWidth(r, FINE_SCALE) - 192) < 1e-9);
 });
 
-test("no § (or any formatting or control character) inside a picture, in any tier", () => {
-    const fine = fineText(allIndices(), 80, 60);
-    const pairs = Uint8Array.from({ length: 36 * 14 }, (_, i) => i & 255);
-    const simple = simpleText(pairs, 36);
-    for (const t of [fine, simple]) {
+test("no § (or any formatting or control character) inside a picture, on any page", () => {
+    for (const t of [fineText(allIndices(), 80, 60), tcText(allCodes(), 160, 120)]) {
         assert.ok(!t.includes("§"));
         for (const ch of t) {
             const c = ch.charCodeAt(0);
-            assert.ok(ch === "\n" || ch === " " || (c >= 0xf500 && c <= 0xf6ff), `U+${c.toString(16)}`);
+            assert.ok(ch === "\n" || ch === " " || (c >= 0xe200 && c <= 0xf2ff) || (c >= 0xf500 && c <= 0xf5ff), `U+${c.toString(16)}`);
         }
     }
 });
 
-test("line widths under the F10 advance rule: fine 80 × 10 × 0.24 = 192 GUI px, simple 36 × 5 = 180 GUI px, both inside the body", () => {
-    const fine = fineRows(allIndices(), 80, 60);
-    for (const r of fine) assert.ok(Math.abs(lineWidth(r, FINE_SCALE) - 192) < 1e-9);
-    const simple = simpleRows(Uint8Array.from({ length: 36 * 14 }, (_, i) => (i * 11) & 255), 36);
-    assert.equal(simple.length, 14);
-    for (const r of simple) assert.equal(lineWidth(r), 180);
-    assert.ok(192 <= BODY_WIDTH && 180 <= BODY_WIDTH, "no line wraps (a wrapped line gets a hyphen, F10)");
+test("advances and widths: every picture glyph advances 10; mixed pages add up; anything else is not a picture glyph", () => {
     assert.equal(lineWidth(""), 0);
-    assert.equal(lineWidth(""), 15, "mixed pages add up");
-    assert.throws(() => lineWidth("§"), RangeError);
+    assert.equal(lineWidth(""), 30);
+    assert.equal(lineWidth("", 0.12), 2.4);
+    assert.throws(() => lineWidth("§"), RangeError);
     assert.throws(() => lineWidth("a"), RangeError);
+    assert.throws(() => lineWidth(""), RangeError, "page F6 (v0.1's simple tier) is retired");
     assert.equal(glyphAdvance("a"), undefined);
-    assert.equal(glyphAdvance(""), undefined);
-    assert.equal(glyphAdvance(""), undefined);
+    assert.equal(glyphAdvance(""), undefined, "vanilla PUA page E0");
+    assert.equal(glyphAdvance(""), undefined);
+    assert.equal(glyphAdvance(""), undefined);
+    assert.equal(glyphAdvance(""), 10);
 });
 
-test("heights: fine 61 lines × 10 × 0.24 ≈ 146 GUI px, simple 15 × 10 = 150 GUI px, under the body's ~167", () => {
+test("heights: 61 lines × 10 × the scale — 146 GUI px for 80×60 at 0.24, 145 for 120×90 at 0.16, 145 for 160×120 at 0.12", () => {
     const fine = fineText(allIndices(), 80, 60);
     assert.ok(Math.abs(textHeight(fine, FINE_SCALE) - 146.4) < 1e-9);
-    const simple = simpleText(new Uint8Array(36 * 14), 36);
-    assert.equal(textHeight(simple), 150);
-    assert.ok(textHeight(fine, FINE_SCALE) <= BODY_HEIGHT && textHeight(simple) <= BODY_HEIGHT);
+    assert.ok(Math.abs(textHeight(tcText(allCodes(120, 90), 120, 90), 0.16) - 145.6) < 1e-9);
+    assert.ok(Math.abs(textHeight(tcText(allCodes(), 160, 120), 0.12) - 145.2) < 1e-9);
+    for (const [t, k] of [[fine, 0.24], [tcText(allCodes(), 160, 120), 0.12]]) assert.ok(textHeight(t, k) <= BODY_HEIGHT);
 });
 
 test("the trailing line: every picture ends with one line holding a space, right after the last row; no empty lines inside", () => {
     assert.equal(TRAILING_LINE, "\n ");
-    for (const t of [fineText(allIndices(), 80, 60), simpleText(new Uint8Array(36 * 14), 36)]) {
+    for (const t of [fineText(allIndices(), 80, 60), tcText(allCodes(), 160, 120)]) {
         const ls = t.split("\n");
         assert.equal(ls[ls.length - 1], " ");
         assert.ok(ls.slice(0, -1).every((l) => l.length > 0 && !l.includes(" ")), "rows are never empty and hold no spaces");
         assert.ok(!t.startsWith("\n"));
     }
-    assert.equal(pictureText(["", ""]), "\n\n ");
+    assert.equal(pictureText(["", ""]), "\n\n ");
 });
 
-test("simple rows from the develop pipeline: 36×27 → 14 lines of 36 pair glyphs", () => {
-    const words = new Uint32Array(80 * 60);
+test("a developed picture (core/develop.js TC codes) becomes its glyph body and reads back as the same codes", () => {
+    const words = new Uint32Array(160 * 120);
     for (let i = 0; i < words.length; i++) words[i] = packPixel({ kind: KIND_BLOCK, albedo: (i >> 4) % 62, L: 15, S: 15 });
-    const pic = develop(words, { w: 80, h: 60 }, "color");
-    const st = simpleTier(pic, 80, 60, "color");
-    const text = simpleText(pal16Pairs(st.pal, st.w, st.h), st.w);
-    const back = parsePicture(text);
-    assert.ok(back);
-    assert.deepEqual([back.page, back.w, back.lines], ["simple", 36, 14]);
-    for (let l = 0; l < 14; l++) for (let x = 0; x < 36; x++) {
-        const v = back.bytes[l * 36 + x];
-        assert.equal(v >> 4, st.pal[2 * l * 36 + x], "top half");
-        // row 27 doesn't exist: the last line repeats row 26 (develop.js pal16Pairs, retail R3: no black stripe)
-        assert.equal(v & 15, 2 * l + 1 < 27 ? st.pal[(2 * l + 1) * 36 + x] : st.pal[2 * l * 36 + x], "bottom half");
+    for (const p of ["color", "bw", "negative"]) {
+        const codes = develop(words, { w: 160, h: 120 }, p);
+        const back = parsePicture(tcText(codes, 160, 120));
+        assert.ok(back);
+        assert.deepEqual(back.values, codes, p);
     }
 });
 
-test("glyphValue and parsePicture reject what isn't one page's glyphs in equal lines", () => {
+test("glyphValue and parsePicture reject what isn't one page family's glyphs in equal lines", () => {
     assert.deepEqual(glyphValue(""), { page: "fine", value: 0xab });
-    assert.deepEqual(glyphValue(""), { page: "simple", value: 0x12 });
+    assert.deepEqual(glyphValue(""), { page: "tc", value: 0x112 });
+    assert.deepEqual(glyphValue(""), { page: "tc", value: TC_COUNT - 1 });
+    assert.equal(glyphValue(""), undefined, "F6 retired");
     assert.equal(glyphValue("x"), undefined);
+    assert.equal(glyphValue(/** @type {any} */ (5)), undefined);
     assert.equal(parsePicture("\n"), null, "no trailing line");
     assert.equal(parsePicture("\n\n "), null, "ragged lines");
-    assert.equal(parsePicture("\n "), null, "mixed pages");
-    assert.equal(parsePicture("x\n "), null);
+    assert.equal(parsePicture("\n "), null, "mixed page families");
+    assert.equal(parsePicture("x\n "), null);
     assert.equal(parsePicture("\n "), null);
     assert.equal(parsePicture(/** @type {any} */ (42)), null);
-    assert.deepEqual(parsePicture("\n ")?.bytes, Uint8Array.from([0, 255]));
+    assert.deepEqual(parsePicture("\n ")?.values, Uint16Array.from([0, 255]));
 });
 
-test("rows refuse partial lines, bad sizes and non-byte values", () => {
+test("rows refuse partial lines, bad sizes and out-of-range values", () => {
     assert.throws(() => fineRows(new Uint8Array(10), 80, 60), RangeError);
-    assert.throws(() => simpleRows(new Uint8Array(35), 36), RangeError);
-    assert.throws(() => simpleRows(new Uint8Array(36), 0), RangeError);
-    assert.throws(() => simpleRows([1, 2, 300], 3), RangeError);
-    assert.throws(() => simpleRows([1, 2.5, 3], 3), RangeError);
-    assert.deepEqual(simpleRows([], 36), []);
+    assert.throws(() => tcRows(new Uint16Array(10), 160, 120), RangeError);
+    assert.throws(() => tcRows(Uint16Array.from([0, TC_COUNT]), 2, 1), RangeError);
+    assert.throws(() => tcRows([0, 1.5], 2, 1), RangeError);
+    assert.throws(() => fineRows([0, 256], 2, 1), RangeError);
+    assert.throws(() => tcRows([], 0, 0), RangeError, "zero glyphs per line");
 });

@@ -9,26 +9,26 @@
 // was first shown; run.sh passes "-nocheats", "-bots" … so one mode never overwrites another's pages) and exits 1 if
 // any lang key on any page has no text in either language, if a button label carries a colour code, or if a page uses
 // a character the game's pixel font lacks.
-// Viewer pictures (spec §9): rows of glyphs U+F500–U+F6FF (fine / simple pages) are rendered as one placeholder line
-// per picture, '[picture fine 80x60 #hash]' (tests/e2e/scripts/e2e_picture.js; the harness already logs them that way),
-// and are exempt from the pixel-font check — but only as whole picture rows in a form body. Checked instead: no
-// picture glyph in a title, button or field; a fine picture only under the fine viewer's title marker '§f§c§p' (the
-// RP draws that body at font scale 0.24), and nothing but the picture in such a body; no picture row wider than the
-// ~200 GUI px body (fine ≤ 83 glyphs at 10 px × 0.24, simple ≤ 40 at 5 px).
+// Viewer pictures (spec §9, v0.2): rows of glyphs U+E200–U+F2FF (true colour) or U+F500–U+F5FF (v0.1 pictures) are
+// rendered as one placeholder line per picture, '[picture tc 160x120 #hash]' (tests/e2e/scripts/e2e_picture.js; the
+// harness already logs them that way), and are exempt from the pixel-font check — but only as whole picture rows in a
+// form body. Checked instead: no picture glyph in a title, button or field; a picture only under the picture title
+// marker of ITS width (core/ui_codes.js PICTURE_MARKERS: the RP draws that body with the label pair of that width's
+// scale, 192 GUI px wide — a picture under another width's marker would wrap or shrink), and nothing but the picture in
+// such a body; no picture of a width without a label pair; one page family per picture.
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { collapsePictureText, isPictureChar, PLACEHOLDER } from "./scripts/e2e_picture.js";
+import { PICTURE_MARKERS } from "../../src/behavior_pack/scripts/core/ui_codes.js";
 
 const [logPath, vanillaDir, outDir, suffix = ""] = process.argv.slice(2);
 if (!logPath || !vanillaDir || !outDir) {
     console.error("usage: render_forms.mjs <e2e log> <vanilla texts dir> <out dir> [file suffix]");
     process.exit(2);
 }
-/** The fine viewer's title marker (core/ui_codes.js FINE_MARKER). */
+/** The prefix of every picture title marker (core/ui_codes.js FINE_MARKER: the body label hides under it). */
 const FINE_MARKER = "§f§c§p";
-/** Widest picture rows that fit the ~200 GUI px form body (core/glyphs.js: advance 10 at scale 0.24, advance 5). */
-const MAX_ROW = { fine: Math.floor(200 / (10 * 0.24)), simple: Math.floor(200 / 5) };
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 function readLang(path) {
@@ -166,24 +166,25 @@ for (const lang of ["ru_RU", "en_US"]) {
                 else glyphs.add(`${ch} ${u(ch)}`);
             }
         }
-        // the fine viewer: its marker title and nothing but the picture in its body (spec §9, RP ui/server_form.json)
-        const fineTitle = render(f.title).startsWith(FINE_MARKER);
-        let fine = 0, text = 0;
+        // a picture page: its width's marker title and nothing but the picture in its body (spec §9, RP ui/server_form.json)
+        const title = render(f.title);
+        const fineTitle = title.startsWith(FINE_MARKER);
+        const titleWidth = Object.entries(PICTURE_MARKERS).find(([, mk]) => title.startsWith(mk))?.[0];
+        let pics = 0, text = 0;
         for (const l of body.split("\n")) {
             const m = PLACEHOLDER.exec(l);
             if (!m) {
                 if (l.trim()) text += 1;
                 continue;
             }
-            const kind = m[1], w = Number(m[2]);
-            if (kind === "mixed") pictureProblems.add(`${where}: one picture mixes the fine and the simple page`);
-            if (kind !== "simple") fine += 1;
-            const max = kind === "simple" ? MAX_ROW.simple : MAX_ROW.fine;
-            if (w > max) pictureProblems.add(`${where}: picture rows of ${w} glyphs wrap in the form body (≤ ${max})`);
+            const kind = m[1], w = m[2];
+            pics += 1;
+            if (kind === "mixed") pictureProblems.add(`${where}: one picture mixes the true-colour and the v0.1 pages`);
+            if (!(w in PICTURE_MARKERS)) pictureProblems.add(`${where}: a picture ${w} glyphs wide has no label pair (it would wrap in the form body)`);
+            else if (titleWidth !== w) pictureProblems.add(`${where}: a picture ${w} wide under ${titleWidth ? `the ${titleWidth}-wide marker` : "no picture marker"} (${PICTURE_MARKERS[w]} draws it at its scale)`);
         }
-        if (fine && !fineTitle) pictureProblems.add(`${where}: a fine picture without the title marker ${FINE_MARKER} (it would render at full size)`);
-        if (fineTitle && f.kind === "action" && text) pictureProblems.add(`${where}: text next to the fine picture (the marker draws the whole body at scale 0.24)`);
-        if (fineTitle && f.kind === "action" && !fine) pictureProblems.add(`${where}: the fine title marker on a page without a fine picture`);
+        if (fineTitle && f.kind === "action" && text) pictureProblems.add(`${where}: text next to the picture (the marker draws the whole body at the picture's scale)`);
+        if (fineTitle && f.kind === "action" && !pics) pictureProblems.add(`${where}: the picture title marker on a page without a picture`);
     }
     if (glyphs.size) {
         console.log(`render_forms: characters outside the pixel font in ${lang}: ${[...glyphs].join(", ")}`);

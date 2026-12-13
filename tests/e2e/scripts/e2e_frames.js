@@ -14,7 +14,7 @@ import {
 } from "./e2e_harness.js";
 import { snapshot, exposedFilm, loadedCamera, camera, give, fillInventory, header } from "./e2e_fixtures.js";
 import { FRAME_BLOCK, SOUND, MSG, POLL_EVERY_TICKS, frameKey, readRecord, identityOf, frameList, frameCount } from "./core/frames.js";
-import { SNAPSHOT_IDS, PROCESS_RANGES, encodeSnapshot, encodePhotoFrameRecord, decodePhotoFrameRecord } from "./core/codec.js";
+import { SNAPSHOT_IDS, PROCESS_RANGES, encodeSnapshot, encodePhotoFrameRecord, decodePhotoFrameRecord, utf8Bytes } from "./core/codec.js";
 import { snapshotSnap } from "./core/darkroom.js";
 import { frameInternals, RECHECK_TICKS } from "./engine/frame_logic.js";
 
@@ -803,8 +803,9 @@ test("frames: /filmcam:frames data — frameList lists the record; the operator'
         const snap = await hang(a, s, "night");
         const list = frameList(M.ctx.frames);
         const e = list.find((x) => x.key === s.key);
+        // the size is the record's own (v0.2: a P2 picture makes it far smaller than v0.1's 1–8 KB P1 records)
         check("frameList: n, dimension, x y z, hanger and size", !!e && e.n >= 1 && e.dim === DIM && e.x === s.pos.x && e.y === s.pos.y && e.z === s.pos.z &&
-            e.byId === a.id && e.by === a.name && e.bytes > 1000, e);
+            e.byId === a.id && e.by === a.name && e.bytes === utf8Bytes(String(M.ctx.kv.get(s.key))) && e.bytes > 300, e);
         fillInventory(op);
         let r = M.ENGINE.frames.adminTake(op, s.key);
         check("a full inventory: refused (inv_full), the record stays", r.ok === false && r.outcome === "inv_full" && !!M.ctx.kv.get(s.key), r);

@@ -7,25 +7,29 @@
                          while the title is one of the overlay codes or TITLE_CLEAR '§r' (the dark title box behind
                          a codes-only title, stage-0 frame docs/stage0/01; restore step 4 sends '§r' for 1 tick at
                          every lower, so without it the box would flicker each time the camera goes down).
-    ui/server_form.json  long_form_scrolling_content gets filmcam_pic in front: an opaque dark image (PIC_BACK, the
-                         size of its child) holding filmcam_pic_text, the form body (#form_text) at font_scale_factor
-                         0.24, no shadow, white; filmcam_pic is visible while the form title starts with FINE_MARKER
-                         ('%.9s': retail R3 showed '%.Ns' counts UTF-8 bytes, '§' = 2; the '%.6s' half is kept and
-                         harmless). The body label (vanilla long_form_scrolling_content/label_offset_panel/main_label —
-                         nested, there is no top-level main_label) gets the inverse binding, so the fine viewer shows
-                         the 80-glyph rows scaled to 192 GUI px and every other form is unchanged. The backing: every
-                         F5 glyph has a 1-texel gap after it (F10), so at 0.24 the picture has a 2-screen-px column
-                         gap every 12 px; without an opaque image those gaps showed the world through the form's
-                         translucent body (retail R3, spikes/render-p2 FINDINGS fix 5) — now they are a uniform dark
-                         grid. The image keeps the label's verified geometry (["100%", "default"] inside it).
-                         The label centres its lines (text_alignment center): the body is ~201 GUI px wide and a
-                         picture row 192, so a left-aligned picture left ~9 GUI px of the dark backing on its right
-                         only (the integration walk on retail 1.26.70.3); every row is 80 glyphs of advance 10, so
-                         centring moves the whole picture as one block, ~4.5 GUI px of backing on each side.
+    ui/server_form.json  long_form_scrolling_content gets one picture control per picture width in front (v0.2:
+                         filmcam_pic_<w> for w = 80, 96, 120, 160 — core/glyphs.js PICTURE_SCALES): an opaque dark
+                         image (PIC_BACK, the size of its first child) holding TWO labels of the form body
+                         (#form_text) at that width's font_scale_factor (0.24, 0.2, 0.16, 0.12: every picture 192 GUI
+                         px wide), no shadow, white, centred (text_alignment center: every row is w glyphs of advance
+                         10, so centring moves the whole picture as one block). Label A sits in the image; label B in
+                         a zero-height holder panel (size [100%, 0], anchored top-left) shifted right by half an
+                         advance (5 x scale GUI px), so each label's 1-texel advance gaps (F10) fall on the other
+                         label's ink: no dark columns (the stage-2 render spike, retail 1.26.70.3: one label leaves a
+                         dark column after every pixel at 0.24 and 0.16; the holder must have zero height, an image
+                         sized "100%c" adds up its children's heights). filmcam_pic_<w> is visible while the form
+                         title starts with that width's marker (core/ui_codes.js PICTURE_MARKERS = FINE_MARKER + one
+                         code, '%.12s': retail R3 showed '%.Ns' counts UTF-8 bytes, '§' = 2; the character half is
+                         kept and harmless; the render spike showed 16 such 12-byte markers on retail). The body label
+                         (vanilla long_form_scrolling_content/label_offset_panel/main_label — nested, there is no
+                         top-level main_label) is hidden while the title starts with FINE_MARKER (v0.1's expression,
+                         retail R3), the prefix of every picture marker, so every other form is unchanged. The backing keeps the world from showing through the form's
+                         translucent body under the picture (retail R3, spikes/render-p2 FINDINGS fix 5).
 
 Every vanilla element is touched only through "modifications" (insert a control, append bindings); every control
 of ours is named filmcam_*. The codes and bindings below are the strings of src/behavior_pack/scripts/core/ui_codes.js
-(CODE_PREFIX, VF_CODE, FINE_MARKER, TITLE_CLEAR, HUD_TITLE_BINDING, FORM_TITLE_BINDING, equalsExpr, prefixExpr);
+(CODE_PREFIX, VF_CODE, FINE_MARKER, PICTURE_MARKERS, TITLE_CLEAR, HUD_TITLE_BINDING, FORM_TITLE_BINDING, equalsExpr,
+prefixExpr);
 tests/unit/rp_ui.test.mjs compares them. Vanilla paths are those of Mojang/bedrock-samples v1.26.70.3 (a nested element
 is addressed "parent/child/…", as the hud title elements are). Unverified on retail: the 4:3 stack with "fill" masks
 and the title-box hide (probe R1), the scaled picture label and the '%.Ns' prefix count (probe R3; both passed on retail
@@ -46,13 +50,17 @@ from png import Img, write_json
 CODE_PREFIX = "§f§c"
 VF_CODE = {"plain": "§f§c§1", "night": "§f§c§2", "thermal": "§f§c§3"}
 FINE_MARKER = "§f§c§p"
+PICTURE_MARKERS = {80: FINE_MARKER + "§0", 96: FINE_MARKER + "§1", 120: FINE_MARKER + "§2", 160: FINE_MARKER + "§3"}
 TITLE_CLEAR = "§r"
 HUD_TITLE_BINDING = "#hud_title_text_string"
 FORM_TITLE_BINDING = "#title_text"
-assert all(c.startswith(CODE_PREFIX) for c in (*VF_CODE.values(), FINE_MARKER))
+assert all(c.startswith(CODE_PREFIX) for c in (*VF_CODE.values(), *PICTURE_MARKERS.values()))
 assert tuple(VF_CODE) == overlay.MODES
 # -- core/glyphs.js --------------------------------------------------------------------------------------
-FINE_SCALE = 0.24
+PICTURE_SCALES = {80: 0.24, 96: 0.2, 120: 0.16, 160: 0.12}
+FINE_ADVANCE = 10
+assert sorted(PICTURE_SCALES) == sorted(PICTURE_MARKERS)
+assert all(round(w * FINE_ADVANCE * k, 6) == 192 for w, k in PICTURE_SCALES.items())
 
 FORM_TEXT_BINDING = "#form_text"
 # the fine picture's backing: opaque, dark, uniform (stretched to the label's size: keep_ratio false)
@@ -143,34 +151,58 @@ def hud_screen():
     return hud
 
 
+def picture_label(scale, offset=None):
+    """One picture label: the form body at `scale`, white, no shadow, centred; B gets the half-advance offset."""
+    lab = {
+        "type": "label",
+        "text": FORM_TEXT_BINDING,
+        "font_scale_factor": scale,
+        "shadow": False,
+        "size": ["100%", "default"],
+        "color": [1, 1, 1],
+        "text_alignment": "center",  # every row is equally wide: the picture is centred on the backing
+        "layer": 1,  # one above the backing image (a child's layer is relative to its parent)
+        "bindings": [{"binding_name": FORM_TEXT_BINDING}],
+    }
+    if offset is not None:
+        lab.update({"offset": [offset, 0], "anchor_from": "top_left", "anchor_to": "top_left"})
+    return lab
+
+
 def server_form():
-    fine = prefix_expr(FORM_TITLE_BINDING, FINE_MARKER)
-    return {
+    widths = sorted(PICTURE_SCALES)
+    shown = {w: prefix_expr(FORM_TITLE_BINDING, PICTURE_MARKERS[w]) for w in widths}
+    # every picture marker starts with FINE_MARKER: the body hides with v0.1's expression (seen on retail, R3)
+    any_picture = prefix_expr(FORM_TITLE_BINDING, FINE_MARKER)
+    ui = {
         "namespace": "server_form",
-        "long_form_scrolling_content": insert_controls("insert_front", "filmcam_pic@server_form.filmcam_pic"),
-        BODY_LABEL: append_bindings({"binding_name": FORM_TITLE_BINDING}, visible_when(not_expr(fine))),
-        # the backing: as wide as the body, as tall as its child (the label's verified size), drawn under the label
-        "filmcam_pic": {
+        "long_form_scrolling_content": insert_controls("insert_front", *(f"filmcam_pic_{w}@server_form.filmcam_pic_{w}" for w in widths)),
+        BODY_LABEL: append_bindings({"binding_name": FORM_TITLE_BINDING}, visible_when(not_expr(any_picture))),
+    }
+    for w in widths:
+        scale = PICTURE_SCALES[w]
+        name = f"filmcam_pic_{w}"
+        # the backing: as wide as the body, as tall as label A (the holder has zero height), drawn under the labels
+        ui[name] = {
             "type": "image",
             "texture": PIC_BACK["texture"],
             "keep_ratio": False,
             "size": ["100%", "100%c"],
             "offset": [2, 2],
-            "controls": [{"filmcam_pic_text@server_form.filmcam_pic_text": {}}],
-            "bindings": [{"binding_name": FORM_TITLE_BINDING}, visible_when(fine)],
-        },
-        "filmcam_pic_text": {
-            "type": "label",
-            "text": FORM_TEXT_BINDING,
-            "font_scale_factor": FINE_SCALE,
-            "shadow": False,
-            "size": ["100%", "default"],
-            "color": [1, 1, 1],
-            "text_alignment": "center",  # every row is equally wide: the picture is centred on the backing
-            "layer": 1,  # one above the backing image (a child's layer is relative to its parent)
-            "bindings": [{"binding_name": FORM_TEXT_BINDING}],
-        },
-    }
+            "controls": [{f"{name}_a@server_form.{name}_a": {}}, {f"{name}_hold@server_form.{name}_hold": {}}],
+            "bindings": [{"binding_name": FORM_TITLE_BINDING}, visible_when(shown[w])],
+        }
+        ui[f"{name}_a"] = picture_label(scale)
+        ui[f"{name}_hold"] = {
+            "type": "panel",
+            "size": ["100%", 0],
+            "layer": 2,
+            "anchor_from": "top_left",
+            "anchor_to": "top_left",
+            "controls": [{f"{name}_b@server_form.{name}_b": {}}],
+        }
+        ui[f"{name}_b"] = picture_label(scale, round(FINE_ADVANCE * scale / 2, 4))
+    return ui
 
 
 def pic_back():
