@@ -676,6 +676,9 @@ test("book: ENGINE.book.openChapter opens one chapter without the item (A's [Hel
         let r = await drive(async () => { M.ENGINE.book.openChapter(reader, "darkroom"); }, [press("filmcam.book.next"), close]);
         check("darkroom: 'Darkroom ∙ 1/n', then its cost page (one line per process of the darkroom's cost table)", hasKey(r.shown[0]?.title, "filmcam.book.darkroom") &&
             argOf(r.shown[0]?.title, "filmcam.book.page", 1) === "1" && bodyLines(r.shown[1]?.body).filter((l) => hasKey(l, "filmcam.guide.dark.cost")).length === 4, r.shown.map((f) => f.title));
+        const cl = bodyLines(r.shown[1]?.body);
+        check("…headed by 'Frames per portion: 4 ∙ one portion costs:' with the cost lines right under it", hasKey(cl[0], "filmcam.guide.dark.portion") && argOf(cl[0], "filmcam.guide.dark.portion", 0) === "4" &&
+            hasKey(cl[1], "filmcam.guide.dark.cost"), cl);
         r = await drive(async () => { M.ENGINE.book.openChapter(reader, "camera"); }, [press("filmcam.book.back"), close]);
         check("camera: page 1, and [Back] leads to the main page", hasKey(r.shown[0]?.title, "filmcam.book.camera") && hasKey(r.shown[1]?.title, "CameraHandbook"));
         r = await drive(async () => { M.ENGINE.book.openChapter(reader, "settings"); }, [close]);

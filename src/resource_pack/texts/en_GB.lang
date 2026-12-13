@@ -183,14 +183,14 @@ filmcam.guide.film.full=Inventory full: the camera keeps the roll until there is
 filmcam.guide.film.creative=Creative mode: film is never used up
 filmcam.guide.film.negatives=Negatives: %s while holding the Exposed Film
 filmcam.guide.film.anyone=Anyone holding the film can view and develop it
-filmcam.guide.film.store=The world keeps undeveloped film ∙ rolls in all: %s
+filmcam.guide.film.store=Undeveloped film is kept in the world ∙ room for rolls: %s
 filmcam.guide.film.free=When it is full, develop film to free room for new shots
-filmcam.guide.film.blank=A blank frame was lost or developed from a copy: it costs nothing
+filmcam.guide.film.blank=A blank frame has no picture any more (lost or already developed): it costs nothing
 ## Camera Handbook: darkroom
 filmcam.guide.dark.table=Tap a Darkroom Table while you carry an Exposed Film
 filmcam.guide.dark.as_shot=As shot: every frame gets the process of its mode
 filmcam.guide.dark.change=Change process or frames: another process, or skip frames
-filmcam.guide.dark.portion=Costs per portion ∙ frames per portion: %s
+filmcam.guide.dark.portion=Frames per portion: %s ∙ one portion costs:
 filmcam.guide.dark.cost=%s: %s
 filmcam.guide.dark.creative=Creative mode: developing is free
 filmcam.guide.dark.night_dev=Night Developer ×3: Glass Bottle, Glow Ink Sac, Golden Carrot

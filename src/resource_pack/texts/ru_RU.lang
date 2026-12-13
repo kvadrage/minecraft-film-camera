@@ -184,14 +184,14 @@ filmcam.guide.film.full=Инвентарь полон: плёнка ждёт в 
 filmcam.guide.film.creative=Творческий режим: плёнка не расходуется
 filmcam.guide.film.negatives=Негативы: %s с отснятой плёнкой в руке
 filmcam.guide.film.anyone=Плёнку может смотреть и проявить любой, у кого она в руках
-filmcam.guide.film.store=Мир хранит непроявленную плёнку ∙ всего плёнок: %s
+filmcam.guide.film.store=Непроявленная плёнка хранится в мире ∙ места для плёнок: %s
 filmcam.guide.film.free=Когда место кончится, проявите плёнку, чтобы снимать дальше
-filmcam.guide.film.blank=Пустой кадр потерян или проявлен с копии: за него не платят
+filmcam.guide.film.blank=В пустом кадре картинки больше нет (потеряна или уже проявлена): за него не платят
 ## Camera Handbook: darkroom
 filmcam.guide.dark.table=Коснитесь проявочного стола, когда при вас отснятая плёнка
 filmcam.guide.dark.as_shot=Как снято: каждый кадр проявляется по своему режиму
 filmcam.guide.dark.change=Сменить процесс или кадры: другой процесс или не все кадры
-filmcam.guide.dark.portion=Расход на порцию ∙ кадров на порцию: %s
+filmcam.guide.dark.portion=Кадров на одну порцию: %s ∙ одна порция стоит:
 filmcam.guide.dark.cost=%s: %s
 filmcam.guide.dark.creative=Творческий режим: проявка бесплатна
 filmcam.guide.dark.night_dev=Ночной проявитель ×3: Пузырек, Светящийся пузырек с чернилами, Золотая морковь

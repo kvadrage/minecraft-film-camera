@@ -285,6 +285,19 @@ test("darkroom costs are generated from the cost table: 'Name ×N', alternatives
     assert.deepEqual(costs, [`∙ <filmcam.guide.dark.cost|<filmcam.process.bw>|[minecraft:black_dye]${NBSP}×2>`]);
 });
 
+test("the portion line is a header ('… ∙ one portion costs:'): a cost line always follows it on its page, and no costs means no header", () => {
+    for (const rules of [RULES, { ...RULES, costs: RULES.costs.slice(0, 1) }, { ...RULES, costs: [...RULES.costs, ...RULES.costs] }]) {
+        const pages = chapterLines("darkroom", { rules, nameOf }).map((p) => p.map(flat));
+        const page = pages.find((p) => p.some((l) => l.startsWith("<filmcam.guide.dark.portion|")));
+        assert.ok(page, "the header is there");
+        const at = page.findIndex((l) => l.startsWith("<filmcam.guide.dark.portion|"));
+        assert.ok(page[at + 1]?.startsWith("∙ <filmcam.guide.dark.cost|"), `${rules.costs.length} costs: ${page[at + 1]}`);
+    }
+    const none = chapterLines("darkroom", { rules: { ...RULES, costs: [] }, nameOf }).flat().map(flat);
+    assert.ok(!none.some((l) => l.includes("filmcam.guide.dark.portion")), "no cost table: no header left hanging");
+    assert.ok(none.includes("∙ <filmcam.guide.dark.creative>"), "the creative line stays");
+});
+
 test("'As shot' lines come from the darkroom's mode → process table", () => {
     const first = chapterLines("darkroom", ctx())[0].map(flat);
     assert.deepEqual(first.slice(2, 5), [

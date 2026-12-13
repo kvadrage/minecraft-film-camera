@@ -98,14 +98,14 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.film.creative": 0,   // Creative mode: film is never used up
     "filmcam.guide.film.negatives": 1,  // Negatives: %s while holding the Exposed Film
     "filmcam.guide.film.anyone": 0,     // Anyone holding the film can view and develop it
-    "filmcam.guide.film.store": 1,      // The world keeps undeveloped film ∙ rolls in all: %s
+    "filmcam.guide.film.store": 1,      // Undeveloped film is kept in the world ∙ room for rolls: %s
     "filmcam.guide.film.free": 0,       // When it is full, develop film to free room for new shots
-    "filmcam.guide.film.blank": 0,      // A blank frame was lost or developed from a copy: it costs nothing
+    "filmcam.guide.film.blank": 0,      // A blank frame has no picture any more (lost or already developed): it costs nothing
     // darkroom
     "filmcam.guide.dark.table": 0,      // Tap a Darkroom Table while you carry an Exposed Film
     "filmcam.guide.dark.as_shot": 0,    // As shot: every frame gets the process of its mode
     "filmcam.guide.dark.change": 0,     // Change process or frames: another process, or skip frames
-    "filmcam.guide.dark.portion": 1,    // Costs per portion ∙ frames per portion: %s
+    "filmcam.guide.dark.portion": 1,    // Frames per portion: %s ∙ one portion costs:   (the cost lines follow it)
     "filmcam.guide.dark.cost": 2,       // %s: %s   (process, ingredients)
     "filmcam.guide.dark.creative": 0,   // Creative mode: developing is free
     "filmcam.guide.dark.night_dev": 0,  // Night Developer ×3: glass bottle, glow ink sac, golden carrot
@@ -521,10 +521,11 @@ export function chapterLines(chapter, ctx) {
                 .map((m) => item(cat(modeLabel(m), ` ${ARROW} `, processLabel(asShot[m])))),
             item(tr("filmcam.guide.dark.change")),
         ]);
-        // costs: the header and the creative line stay with the first and last cost page
+        // costs: the header ('Frames per portion: 4 ∙ one portion costs:', only above cost lines) and the creative
+        // line stay with the first and last cost page
         const costLines = (r.costs ?? []).map((c) => item(costLine(c, nameOf)));
         const all = [
-            r.framesPerPortion > 0 ? tr("filmcam.guide.dark.portion", String(r.framesPerPortion)) : undefined,
+            r.framesPerPortion > 0 && costLines.length ? tr("filmcam.guide.dark.portion", String(r.framesPerPortion)) : undefined,
             ...costLines,
             item(tr("filmcam.guide.dark.creative")),
         ].filter(Boolean);
