@@ -27,6 +27,13 @@ Owner decisions:
   1.26.70.3, bots stay on 1.26.66.1. Zoom: 1×/1.5×/2× by FOV + 4×/8× telephoto (only if it feels smooth, else ≤ 2×).
   Wall frames in v0.1: our own photo-frame block with a process-styled generic picture, tap opens the snapshot; real
   wall pixels = a TextPrimitive probe. Film roll = 12 frames.
+- 2026-12-12 (v0.1-SPEC §17, all recommendations accepted): crafted Night Developer «Ночной проявитель» (glass bottle +
+  glow ink sac + golden carrot → 3) and Infrared Developer «ИК-проявитель» (glass bottle + blaze powder + redstone → 3);
+  B/W = black dye or ink sac, colour = red + yellow + blue dye (lapis counts), one portion per 4 frames, free in
+  creative; anyone may take a snapshot from a Photo Frame «Фоторамка» (Adventure: view only); developed frames move
+  into snapshots, an empty Exposed Film «Отснятая плёнка» disappears; four snapshot ids (one per process, all named
+  Snapshot «Снимок»); recipes: camera IRI/IGI, film 3 paper + iron nugget, darkroom table RB/##/## (red stained glass
+  pane, glass bottle, planks), photo frame 8 sticks around paper.
 
 ## Owner and conventions (from Prank Chest — keep them)
 - **Messages to the owner are in Russian** — every message, including short progress notes during long runs.
