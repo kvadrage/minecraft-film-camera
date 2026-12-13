@@ -202,7 +202,7 @@ filmcam.guide.dark.rest=The other frames stay on the film
 filmcam.guide.dark.blank=Blank frames are never charged
 ## Camera Handbook: snapshots and frames
 filmcam.guide.snap.view=See a snapshot: %s while holding it
-filmcam.guide.snap.tiers=Picture: %s ∙ switch it in any viewer
+filmcam.guide.snap.tiers=Picture: %s — switch it in any viewer
 filmcam.guide.snap.give=Snapshots can be given away and kept in chests
 filmcam.guide.snap.final=A snapshot never fades
 filmcam.guide.snap.hang=Tap an empty Photo Frame with a snapshot in hand to hang it

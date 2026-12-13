@@ -201,7 +201,7 @@ filmcam.guide.dark.rest=Остальные кадры останутся на п
 filmcam.guide.dark.blank=За пустые кадры не платят
 ## Camera Handbook: snapshots and frames
 filmcam.guide.snap.view=Посмотреть снимок: %s со снимком в руке
-filmcam.guide.snap.tiers=Картинка: %s ∙ меняется в любом просмотре
+filmcam.guide.snap.tiers=Картинка: %s — меняется в любом просмотре
 filmcam.guide.snap.give=Снимки можно дарить и хранить в сундуках
 filmcam.guide.snap.final=Снимок не выцветает
 filmcam.guide.snap.hang=Коснитесь пустой фоторамки со снимком в руке, чтобы повесить его

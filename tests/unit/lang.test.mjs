@@ -329,6 +329,17 @@ test("the handbook's clearer lines (integration check 2026-12-13): each player's
     for (const code of LANGS) assert.ok(readLang(code).get("filmcam.guide.dark.portion").endsWith(":"), `${code}: the portion line ends with ':'`);
 });
 
+test("the tiers line sets its explanation off with ' — ', never another '∙' (the tier names inside %s are joined with '∙')", () => {
+    // re-walk 2026-12-13: «Картинка: Чёткая ∙ Простая ∙ Текст ∙ меняется в любом просмотре» wrapped before the last '∙',
+    // which then read as a bullet of its own
+    assert.equal(readLang("en_US").get("filmcam.guide.snap.tiers"), "Picture: %s — switch it in any viewer");
+    assert.equal(readLang("ru_RU").get("filmcam.guide.snap.tiers"), "Картинка: %s — меняется в любом просмотре");
+    for (const code of LANGS) {
+        const v = readLang(code).get("filmcam.guide.snap.tiers");
+        assert.ok(v.includes("%s — ") && !v.includes("∙"), `${code}: "${v}"`);
+    }
+});
+
 test("the settings page explains capture load: the hint starts with the page's own word for Light", () => {
     assert.equal(readLang("en_US").get("filmcam.settings.capture_load_hint"), "Light: photos take longer, the game stays smoother");
     assert.equal(readLang("ru_RU").get("filmcam.settings.capture_load_hint"), "Лёгкая: снимки дольше, игра плавнее");

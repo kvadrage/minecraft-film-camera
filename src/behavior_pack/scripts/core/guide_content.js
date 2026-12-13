@@ -116,7 +116,7 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.msg.dark.or": 2,           // %s or %s   (the darkroom page's own key, spec §13)
     // snapshots and frames
     "filmcam.guide.snap.view": 1,       // See a snapshot: %s while holding it
-    "filmcam.guide.snap.tiers": 1,      // Picture: %s ∙ switch it in any viewer
+    "filmcam.guide.snap.tiers": 1,      // Picture: %s — switch it in any viewer   (not ∙: it joins the tier names)
     "filmcam.guide.snap.give": 0,       // Snapshots can be given away and kept in chests
     "filmcam.guide.snap.final": 0,      // A snapshot never fades
     "filmcam.guide.snap.hang": 0,       // Tap an empty Photo Frame with a snapshot in hand to hang it
