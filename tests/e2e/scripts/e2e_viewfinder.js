@@ -347,7 +347,7 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
     traceOn();
     captureStart();
     const recs = [];
-    let cow;
+    let cow, magma;
     const origSP = Player.prototype.spawnParticle;
     try {
         const sim = await stander("filmcam_vf_joy", 4, 20);
@@ -379,20 +379,26 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
 
         const eye0 = sim.getHeadLocation();
         cow = dim.spawnEntity("minecraft:cow", { x: eye0.x, y: Y, z: eye0.z + 4 });
+        magma = { x: Math.floor(eye0.x) + 1, y: Y + 1, z: Math.floor(eye0.z) + 3 }; // a hot block at eye height, right of the cow
+        dim.setBlockType(magma, "minecraft:magma");
         Player.prototype.spawnParticle = function (id, loc, vars) {
             try {
-                if (id === PARTICLE_ID) recs.push({ name: this.name, loc: { x: loc.x, y: loc.y, z: loc.z }, box: cow?.isValid ? cow.getAABB() : null, eye: this.getHeadLocation() });
+                if (id === PARTICLE_ID) recs.push({ name: this.name, loc: { x: loc.x, y: loc.y, z: loc.z }, box: cow?.isValid ? cow.getAABB() : null, eye: this.getHeadLocation(), tick: system.currentTick });
             } catch { /* */ }
             return origSP.call(this, id, loc, vars);
         };
         const t1 = CAPTURE.calls.length;
         await push({ x: -0.8, y: 0 });
         check("again: thermal (overlay §f§c§3)", vfOf(sim)?.mode === "thermal" && captured(t1, sim.name, "title").some((c) => c.value === VF_CODE.thermal));
-        await sleep(16);
+        await sleep(30); // the hot-block grid: 4 ticks of rays once a second, then markers every second emission
         const th = __vf.engine?.thermal;
         const v = th?.viewer(sim.id);
         info("thermal engine", { stats: th?.stats, level: th?.level(), viewer: v && { start: v.start, cands: (v.cands ?? []).map((c) => [c.id, c.heat, Math.round(c.dist * 10) / 10]), hot: v.hot.length, demand: v.demand }, recs: recs.length, cow: cow?.isValid });
-        const mine = recs.filter((r) => r.name === sim.name && r.box);
+        const magmaBox = { center: { x: magma.x + 0.5, y: magma.y + 0.5, z: magma.z + 0.5 }, extent: { x: 0.5, y: 0.5, z: 0.5 } };
+        const atMagma = recs.filter((r) => r.name === sim.name && boxDist(r.loc, magmaBox) <= 0.2);
+        check("the hot-block grid: markers at the magma block's face (pulled 0.1 toward the eye)", atMagma.length >= 1 && atMagma.every((r) => boxDist(r.loc, magmaBox) > 0),
+            { n: atMagma.length, hot: __vf.engine?.thermal?.viewer(sim.id)?.hot?.length });
+        const mine = recs.filter((r) => r.name === sim.name && r.box && boxDist(r.loc, magmaBox) > 0.2);
         check("heat markers spawned for the viewer (player.spawnParticle filmcam:heat)", mine.length >= 4, mine.length);
         const bad = mine.filter((r) => boxDist(r.loc, r.box) === 0 || boxDist(r.loc, r.box) > SURFACE_GAP + 0.01 || segmentHitsBox(r.eye, r.loc, r.box));
         check("every marker sits just outside the cow's box on the side facing the viewer (retail P2: inside points were hidden)", mine.length > 0 && bad.length === 0,
@@ -420,6 +426,7 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
     } finally {
         Player.prototype.spawnParticle = origSP;
         try { cow?.remove(); } catch { /* */ }
+        try { if (magma) dim.setBlockType(magma, "minecraft:air"); } catch { /* */ }
         traceOff();
     }
 }, { nocheats: true });
