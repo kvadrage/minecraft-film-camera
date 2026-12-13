@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createCaptureArea, SHUTTER_SOUND, CURSOR_RETRY_TICKS } from "../../src/behavior_pack/scripts/engine/capture_area.js";
 import {
     createFrameEncoder, headerOf, readSnapshot, dimensionAdapter, knownBlockTypes, entitySnap, shotCode, weatherWord,
-    WX_PROPERTY, frameHeader, CAPTURE_W, CAPTURE_H,
+    WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H,
 } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import { createFilmArea } from "../../src/behavior_pack/scripts/engine/film_area.js";
 import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
@@ -444,11 +444,12 @@ test("readSnapshot: every read of the shutter tick — pose, FOV (zoomFov when t
     const env = fakeEnv();
     const dim = fakeDimension(f.c, stageWorld(), { waterAtEye: true, biome: "minecraft:river" });
     const p = fakePlayer({ dim, rot: { x: 12.345, y: -33.333 } });
-    const sheep = { typeId: "minecraft:sheep", id: "7", localizationKey: "entity.sheep.name", getAABB: () => ({ center: { x: 9, y: -60, z: 12 }, extent: { x: 0.45, y: 0.65, z: 0.45 } }), getComponent: (k) => (k === "minecraft:color" ? { value: 14 } : undefined) };
-    const other = { typeId: "minecraft:player", id: "8", name: "Bob", getAABB: () => ({ center: { x: 10, y: -59.1, z: 13 }, extent: { x: 0.3, y: 0.9, z: 0.3 } }),
-        getComponent: (k) => (k === "minecraft:equippable" ? { getEquipment: () => ({ typeId: "minecraft:iron_chestplate" }) } : k === "minecraft:onfire" ? {} : undefined) };
-    const broken = { typeId: "minecraft:cow", id: "9", getAABB: () => { throw new Error("gone"); } };
-    f.c.entities.push(sheep, other, broken);
+    const ent = (o) => ({ isValid: true, getEffect: () => undefined, getGameMode: () => "Survival", ...o });
+    const sheep = ent({ typeId: "minecraft:sheep", id: "7", location: { x: 9, y: -60, z: 12 }, localizationKey: "entity.sheep.name", getAABB: () => ({ center: { x: 9, y: -59.35, z: 12 }, extent: { x: 0.45, y: 0.65, z: 0.45 } }), getComponent: (k) => (k === "minecraft:color" ? { value: 14 } : undefined) });
+    const other = ent({ typeId: "minecraft:player", id: "8", name: "Bob", location: { x: 10, y: -60, z: 13 }, getAABB: () => ({ center: { x: 10, y: -59.1, z: 13 }, extent: { x: 0.3, y: 0.9, z: 0.3 } }),
+        getComponent: (k) => (k === "minecraft:equippable" ? { getEquipment: () => ({ typeId: "minecraft:iron_chestplate" }) } : k === "minecraft:onfire" ? {} : undefined) });
+    const broken = ent({ typeId: "minecraft:cow", id: "9", location: { x: 11, y: -60, z: 14 }, getAABB: () => { throw new Error("gone"); } });
+    dim.items.push(sheep, other, broken);
     const s = readSnapshot(f.ctx, env, p, { tick: 1, mode: "night", zoom: 2, vfov: Number.NaN, tele: false });
     assert.equal(s.base.vfov, Math.round(zoomFov(2) * 100) / 100, "the FOV of 2× when the request's is unusable");
     assert.equal(s.base.mode, "night");
@@ -520,4 +521,24 @@ test("dimensionAdapter: rays, light and chunk probes go to the dimension; exclud
     assert.equal(knownBlockTypes(list, env), list, "nothing unknown: the same array");
     assert.equal(a.isChunkLoaded({ x: 0, y: 0, z: 0 }), true);
     assert.equal(a.getLightLevel({ x: 0, y: -60, z: 0 }), 15);
+});
+
+test("cameraEntities (B's visibleEntities): mobs are found; spectators, invisible ones, self and hidden types are not; the nearest n", () => {
+    const f = fakeCtx();
+    const dim = fakeDimension(f.c, stageWorld());
+    const at = (x) => ({ x, y: -60, z: 10 });
+    const ent = (o) => ({ isValid: true, getEffect: () => undefined, getGameMode: () => "Survival", ...o });
+    const self = ent({ typeId: "minecraft:player", id: "1", location: at(8) });
+    const sheep = ent({ typeId: "minecraft:sheep", id: "2", location: at(9) });
+    const spec = ent({ typeId: "minecraft:player", id: "3", location: at(9.5), getGameMode: () => "Spectator" });
+    const ghost = ent({ typeId: "minecraft:zombie", id: "4", location: at(10), getEffect: (k) => (k === "invisibility" ? {} : undefined) });
+    const arrow = ent({ typeId: "minecraft:arrow", id: "5", location: at(10.5) });
+    const cow = ent({ typeId: "minecraft:cow", id: "6", location: at(12) });
+    const far = ent({ typeId: "minecraft:pig", id: "7", location: at(200) });
+    const gone = ent({ typeId: "minecraft:chicken", id: "8", location: at(11), isValid: false });
+    dim.items.push(far, cow, arrow, ghost, spec, sheep, self, gone);
+    const got = cameraEntities(dim, { x: 8.5, y: -58.4, z: 10 }, 96, 64, self, ["minecraft:arrow"]).map((e) => e.typeId);
+    assert.deepEqual(got, ["minecraft:sheep", "minecraft:cow"], "a mob is found (the engine's excludeGameModes would drop it)");
+    assert.deepEqual(cameraEntities(dim, { x: 8.5, y: -58.4, z: 10 }, 96, 1, self, []).map((e) => e.typeId), ["minecraft:sheep"], "the nearest n");
+    assert.deepEqual(cameraEntities({ getEntities: () => { throw new Error("x"); } }, { x: 0, y: 0, z: 0 }, 96, 64, null, []), [], "a failing query: none");
 });

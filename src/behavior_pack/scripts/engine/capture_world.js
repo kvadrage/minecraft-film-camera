@@ -186,6 +186,45 @@ export function entitySnap(e) {
     }
 }
 
+/** GameMode.Spectator's value (2.8.0 string enum). */
+export const SPECTATOR = "Spectator";
+
+/**
+ * The entities a camera can see near `origin` (spec §6 visibleEntities): no spectators, no item / orb / projectile /
+ * cloud / lightning types (`hiddenTypes`), not `self`, not invisible, the nearest n.
+ * B's own copy of ctx.visibleEntities, because that one asks the engine for excludeGameModes: [Spectator], and on BDS
+ * 1.26.66.1 that filter drops EVERY non-player entity (E2E probe 2026-12-13: a sheep in range is found without it and
+ * not with it) — a photo would never show a mob. Spectators are filtered here in JavaScript instead.
+ * @param {any} dim
+ * @param {Vec3} origin
+ * @param {number} radius
+ * @param {number} n
+ * @param {any} self
+ * @param {readonly string[]} hiddenTypes
+ * @returns {any[]}
+ */
+export function cameraEntities(dim, origin, radius, n, self, hiddenTypes) {
+    let found;
+    try {
+        found = dim.getEntities({ location: origin, maxDistance: radius, excludeTypes: [...hiddenTypes], closest: Math.max(1, 2 * n) });
+    } catch {
+        return [];
+    }
+    /** @type {{ e: any, d: number }[]} */
+    const out = [];
+    for (const e of found) {
+        try {
+            if (!e.isValid || (self && e.id === self.id)) continue;
+            if (e.typeId === PLAYER && String(e.getGameMode()) === SPECTATOR) continue;
+            if (e.getEffect("invisibility") !== undefined) continue;
+            const l = e.location;
+            out.push({ e, d: (l.x - origin.x) ** 2 + (l.y - origin.y) ** 2 + (l.z - origin.z) ** 2 });
+        } catch { /* gone */ }
+    }
+    out.sort((a, b) => a.d - b.d);
+    return out.slice(0, n).map((x) => x.e);
+}
+
 // ── the shutter tick ───────────────────────────────────────────────────────────
 
 /**
@@ -220,9 +259,9 @@ function isWaterAt(block) {
 
 /**
  * Every read of the shutter tick (spec §6 step 2; §4: the pose of the shutter tick): the job's start() only runs
- * createCapture on what this returns, however late it starts.
- * @param {{ now(): number, version: string, kv: { get(key: string): unknown },
- *   visibleEntities(dim: any, origin: Vec3, radius: number, n: number, o?: { self?: any }): any[] }} ctx
+ * createCapture on what this returns, however late it starts. Entities: cameraEntities (see there: not
+ * ctx.visibleEntities, whose engine filter drops every mob).
+ * @param {{ now(): number, version: string, kv: { get(key: string): unknown } }} ctx
  * @param {CaptureEnv} env
  * @param {any} player
  * @param {ShotRequest} shot
@@ -269,7 +308,7 @@ export function readSnapshot(ctx, env, player, shot) {
     } catch { /* no sky rule above the build height */ }
     /** @type {EntitySnap[]} */
     const entities = [];
-    for (const e of ctx.visibleEntities(dim, origin, ENTITY_RADIUS, ENTITY_MAX, { self: player })) {
+    for (const e of cameraEntities(dim, origin, ENTITY_RADIUS, ENTITY_MAX, player, env.hiddenEntityTypes ?? [])) {
         const s = entitySnap(e);
         if (s) entities.push(s);
     }

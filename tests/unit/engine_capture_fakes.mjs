@@ -171,9 +171,12 @@ export function fakeDimension(c, world = createFakeWorld(), o = {}) {
                 getComponent: (/** @type {string} */ k) => (k === "minecraft:map_color" && o.waterAtEye ? { tintedColor: { red: 0.2, green: 0.3, blue: 0.9, alpha: 1 } } : undefined),
             };
         },
+        /** EntityQueryOptions subset: type, excludeTypes, location + maxDistance, closest. */
         getEntities(/** @type {any} */ q) {
-            return dim.items.filter((e) => e.isValid && (!q.type || e.typeId === q.type) &&
-                Math.hypot(e.location.x - q.location.x, e.location.y - q.location.y, e.location.z - q.location.z) <= q.maxDistance);
+            const d = (/** @type {any} */ e) => Math.hypot(e.location.x - q.location.x, e.location.y - q.location.y, e.location.z - q.location.z);
+            let list = dim.items.filter((e) => e.isValid !== false && (!q.type || e.typeId === q.type) && !(q.excludeTypes ?? []).includes(e.typeId) && d(e) <= q.maxDistance);
+            if (q.closest) list = list.sort((a, b) => d(a) - d(b)).slice(0, q.closest);
+            return list;
         },
     };
     return dim;

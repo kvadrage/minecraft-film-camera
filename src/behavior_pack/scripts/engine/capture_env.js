@@ -7,10 +7,13 @@
 //  * the world clock of the shutter tick (spec §6 step 2): time of day, day, moon phase, absolute time;
 //  * new item stacks of a plain type (the Film Roll an eject of an unshot roll gives back, spec §7);
 //  * whether a block type exists on this server (a ray's excludeTypes may name only known ids);
-//  * the forms layer (scripts/forms.js: the eject confirmation, swappable by the E2E's scripted player).
+//  * the forms layer (scripts/forms.js: the eject confirmation, swappable by the E2E's scripted player);
+//  * the entity types a camera never sees (ctx.js NOT_VISIBLE_TYPES) for capture_world.js cameraEntities, B's
+//    workaround for ctx.visibleEntities (its excludeGameModes filter drops every mob on BDS 1.26.66.1).
 
 import { world, ItemStack, BlockTypes } from "@minecraft/server";
 import { show, messageForm } from "../forms.js";
+import { NOT_VISIBLE_TYPES } from "./ctx.js";
 
 /**
  * @typedef {Object} CaptureEnv
@@ -23,6 +26,7 @@ import { show, messageForm } from "../forms.js";
  * @property {(form: any, player: any, log?: (m: string) => void) => Promise<any>} show scripts/forms.js show
  * @property {(title: any, body: any, b1: any, b2: any) => any} messageForm scripts/forms.js messageForm
  * @property {() => number} rng values in [0, 1) (roll and camera ids)
+ * @property {readonly string[]} [hiddenEntityTypes] entity types a photo never shows (items, orbs, projectiles …)
  */
 
 /** @type {CaptureEnv} */
@@ -42,4 +46,5 @@ export const MC_ENV = Object.freeze({
     show,
     messageForm,
     rng: () => Math.random(),
+    hiddenEntityTypes: NOT_VISIBLE_TYPES,
 });

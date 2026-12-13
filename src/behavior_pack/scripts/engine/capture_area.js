@@ -181,11 +181,12 @@ export function createCaptureArea(ctx, env, film) {
         finish(job) {
             return commit(job);
         },
-        /** 'Exposing… 40%'. @param {Job} job */
+        /** 'Exposing… 40%'; nothing once the picture is finished (a parked commit waits silently). @param {Job} job */
         progress(job) {
             const d = /** @type {CaptureData} */ (job.data);
+            if (d.record !== undefined) return null;
             const p = d.cj ? captureProgress(d.cj) : 1;
-            return tr(CAPTURE_MSG.exposing, `${Math.min(100, Math.floor(p * 100))}%`);
+            return tr(CAPTURE_MSG.exposing, `${Math.min(99, Math.floor(p * 100))}%`);
         },
         /** Exactly once. An error or the watchdog loses the frame: tell the photographer. @param {Job} job @param {string} reason */
         released(job, reason) {
