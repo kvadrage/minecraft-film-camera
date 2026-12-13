@@ -1,9 +1,10 @@
-// E2E tests of area B — capture and film (spec §6, §7, §14; P4). Owned by the capture-and-film agent (docs/engine-plan.md
-// §9). Every test name starts with "capture: "; everything is built in ZONES.capture (x 0..31, z 32..63, inside the
-// ticking area) and removed again — except the unloaded-edge test's wall, x 0..31 at z 100 straight south of the zone
-// (in its photographer's own ticking circle, removed while the photographer still stands). The viewfinder (area A) is
-// not in this branch: the tests call ENGINE.capture.shutter / ENGINE.film.* exactly as A's reducer and camera menu do,
-// with a ShotRequest of the pose (spec §4: the FOV of the zoom, tele false).
+// E2E tests of the capture and the film (spec §6, §7, §14; P4; v0.2 docs/v0.2-PLAN.md S: the instant shutter, 3 pending
+// captures per player, the frame reserved on the film at the shutter, the sound, the rewind that waits). Every test name
+// starts with "capture: "; everything is built in ZONES.capture (x 0..31, z 32..63, inside the ticking area) and removed
+// again — except the unloaded-edge test's wall, x 0..31 at z 100 straight south of the zone (in its photographer's own
+// ticking circle, removed while the photographer still stands). The tests call ENGINE.capture.shutter / ENGINE.film.*
+// exactly as the viewfinder's reducer and camera menu do, with a ShotRequest of the pose (spec §4: the FOV of the zoom,
+// tele false). Size-agnostic: the capture size is CAPTURE_W×CAPTURE_H (160×120 once the codec stores it, area Q).
 import { world, system, ItemStack, Direction, GameMode } from "@minecraft/server";
 import {
     M, test, check, info, waitFor, sleep, dim, cmd, Y, ZONES, spawnSim, captureStart, captureEnd, proveCapture, captured,
@@ -13,8 +14,8 @@ import {
 import { camera, loadedCamera, filmRolls, exposedFilm, fillInventory, give } from "./e2e_fixtures.js";
 import { __captureTest } from "./engine/capture_engine.js";
 import { __filmTest } from "./engine/film_engine.js";
-import { SHUTTER_SOUND, CLICK_HOLD_TICKS } from "./engine/capture_area.js";
-import { WX_PROPERTY, headerOf, dimensionAdapter } from "./engine/capture_world.js";
+import { SHUTTER_SOUND, WINDER_SOUND, WINDER_DELAY_TICKS, SHUTTER_NEAR_VOLUME, CLICK_HOLD_TICKS } from "./engine/capture_area.js";
+import { WX_PROPERTY, headerOf, dimensionAdapter, CAPTURE_W, CAPTURE_H } from "./engine/capture_world.js";
 import { MC_ENV } from "./engine/capture_env.js";
 import { decodeStoreFrame, encodeStoreFrame, utf8Bytes } from "./core/codec.js";
 import { castSteps, runCapture } from "./core/capture_plan.js";
@@ -39,7 +40,7 @@ const filmOf = (sim) => {
     const i = invFind(sim, ITEM_EXPOSED);
     return i < 0 ? null : { slot: i, film: items().readFilm(items().slot(sim, i)), raw: items().readDP(items().slot(sim, i), FILM_DP) };
 };
-/** Wait until the queue is empty and the player's 10-tick relock is over. */
+/** Wait until the queue is empty and the player's 10-tick relock (one-job kinds; the eject reads isBusy) is over. */
 async function settled(sim, timeout = 900) {
     const ok = await waitFor(() => M.ctx.queue.status().size === 0, timeout, 1);
     await sleep(11);
@@ -70,7 +71,7 @@ async function photographer(name, x, z, yaw = 0, mode = GameMode.Survival, pitch
 }
 
 // ── the stage scene ────────────────────────────────────────────────────────────
-test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone, a barrier, a torch and a sheep in front of a wall — decodes as expected, no ray throws, TPS ≥ 19", async () => {
+test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone, a barrier, a torch and a sheep in front of a wall — decodes as expected, no ray throws, TPS ≥ 19; v0.2: the shot is taken at once (the camera counts it, the shutter sound to the photographer, the winder 9 ticks later), the frame exposes in slices of the 20-ms budget, nothing via dimension.playSound, no 'Exposing…' line", async () => {
     // the photographer at (16, 36) looks south at a wall 12 blocks away; the wall fills the whole 4:3 frame, so no ray
     // can reach beyond z 48 (outside the ticking area a hit would throw, F23)
     const W0 = { x: 4, z: 48 };
@@ -102,26 +103,34 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
         const t0 = system.currentTick, ms0 = Date.now();
         M.ENGINE.capture.shutter(sim, shot());
         const job = M.ctx.queue.jobOf(sim.id);
-        check("the shutter queued one capture job reserving one store frame", job?.kind === "capture" && job.reserve === 1 && typeof job.data?.roll === "string", job && { kind: job.kind, reserve: job.reserve });
+        check("the shutter queued one capture job reserving one store frame, the frame index reserved on the film (i 0)", job?.kind === "capture" && job.reserve === 1 && typeof job.data?.roll === "string" && job.data.i === 0, job && { kind: job.kind, reserve: job.reserve, i: job.data?.i });
         roll = job?.data?.roll;
+        const camAtShutter = camAt(sim);
+        check("v0.2: the camera counts the frame in the shutter tick (n 1, m 'p1'), before it is exposed", camAtShutter?.film?.roll === roll && camAtShutter.film.n === 1 && camAtShutter.film.m === "p1" && !readFrame(M.ctx.store, roll, 0), camAtShutter);
+        const mineAt0 = captured(from, sim.name, "sound").filter((c) => c.value === SHUTTER_SOUND);
+        check("v0.2: the photographer hears the shutter in the shutter tick (player.playSound, volume 1, pitch 0.97–1.03, at the player)", mineAt0.length === 1 && mineAt0[0].tick === t0 &&
+            mineAt0[0].options?.volume === 1 && mineAt0[0].options.pitch >= 0.97 && mineAt0[0].options.pitch <= 1.03 && mineAt0[0].options.location === undefined, mineAt0);
         await waitFor(() => M.ctx.queue.status().size === 0, 900, 1);
+        const jobEnd = system.currentTick;
+        await sleep(Math.max(0, 60 - (jobEnd - t0))); // TPS over a 3-s window around the capture
         const ticks = system.currentTick - t0, ms = Date.now() - ms0;
         const tps = ticks / Math.max(0.001, ms / 1000);
         const last = __captureTest.area()?.last;
-        info("capture timing", { ticks, ms, tps: Math.round(tps * 10) / 10, captureMs: last?.ms, rays: last?.stats?.casts, hops: last?.stats?.hops, lightReads: last?.stats?.lightReads, queue: M.ctx.queue.status().stats.capture });
-        check("TPS stayed ≥ 19 during the capture (system.currentTick against Date.now)", tps >= 19, { ticks, ms, tps });
+        info("capture timing", { jobTicks: last?.ticks, windowTicks: ticks, ms, tps: Math.round(tps * 10) / 10, captureMs: last?.ms, rays: last?.stats?.casts, hops: last?.stats?.hops, lightReads: last?.stats?.lightReads, queue: M.ctx.queue.status().stats.capture, captureRayMs: M.ctx.queue.status().captureRayMs });
+        check("TPS stayed ≥ 19 over the capture (system.currentTick against Date.now, a window of ≥ 60 ticks)", tps >= 19, { ticks, ms, tps });
+        check("the frame exposed in slices: several ticks, never all in one (it would freeze every player)", (last?.ticks ?? 0) >= 2, last?.ticks);
         check("no ray threw (every ray stayed in ticking chunks; F23)", last?.stats?.throws === 0 && last?.outcome === "stored", last && { outcome: last.outcome, throws: last.stats?.throws, hopLimit: last.stats?.hopLimit });
         const cam = camAt(sim);
-        check("the camera counts the frame (n 1, m 'p1') and keeps its id", cam?.film?.roll === roll && cam.film.n === 1 && cam.film.m === "p1", cam);
+        check("the camera still counts the frame (n 1, m 'p1') and keeps its id", cam?.film?.roll === roll && cam.film.n === 1 && cam.film.m === "p1", cam);
         const rec = readFrame(M.ctx.store, roll, 0);
         const dec = decodeStoreFrame(rec);
-        check("the store holds frame 0 under the roll and it decodes (W1, 80×60)", dec.ok === true && dec.words.length === 4800, dec.ok === true ? "ok" : dec);
+        check(`the store holds frame 0 under the roll and it decodes (${CAPTURE_W}×${CAPTURE_H})`, dec.ok === true && dec.header.w === CAPTURE_W && dec.header.h === CAPTURE_H && dec.words.length === CAPTURE_W * CAPTURE_H, dec.ok === true ? "ok" : dec);
         if (dec.ok !== true) return;
         const h = dec.header, words = dec.words;
         check("the header: the photographer, plain 1×, the overworld, the eye, the weather, the version", h.by === sim.name && h.byId === sim.id && h.mode === "plain" &&
             h.zoom === 1 && h.dim === "minecraft:overworld" && Math.abs(h.eye[0] - 16.5) < 0.01 && h.eye[1] > Y + 1.4 && h.eye[1] < Y + 1.7 && typeof h.wx === "string" && h.av === M.VERSION,
             { by: h.by, mode: h.mode, dim: h.dim, eye: h.eye, wx: h.wx, biome: h.biome, reach: h.reach, av: h.av });
-        const centre = words[30 * 80 + 40];
+        const centre = words[Math.floor(h.h / 2) * h.w + Math.floor(h.w / 2)];
         const wool = blockColor("minecraft:white_wool");
         check("the centre pixel is the wool block (kind block, the wool's albedo)", kindOf(centre) === KIND_BLOCK && albedoOf(centre) === wool?.albedo, { kind: kindOf(centre), albedo: albedoOf(centre), wool: wool?.albedo });
         const count = (pred) => { let n = 0; for (const w of words) if (pred(w)) n++; return n; };
@@ -146,18 +155,15 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
         check("the barrier is invisible: never counted in the header's blocks", !(h.top ?? []).some(([k]) => /barrier/.test(k)), h.top);
         check("the header's top list names the wall and the wool", (h.top ?? []).some(([k]) => /stone/.test(k)) && (h.top ?? []).some(([k]) => /wool/.test(k)), h.top);
         info("an unloaded edge: the shortest reach of a ray (96 = every chunk column within 96 blocks loaded; reach() stops 0.01 before an unloaded one)", h.reach);
-        check("the public shutter sound played at the photographer's head (volume 0.7)", sounds.length === 1 && sounds[0].id === SHUTTER_SOUND && sounds[0].o?.volume === 0.7 &&
-            Math.abs(sounds[0].loc.y - h.eye[1]) < 0.01, sounds);
-        check("'Film loaded ∙ frames: 12' with its sound, then 'Click! Frames left: 11'", actionbarWith(from, sim.name, "filmcam.msg.film.loaded").length >= 1 &&
-            captured(from, sim.name, "sound").some((c) => c.value === "crossbow.loading.end") && actionbarWith(from, sim.name, "filmcam.msg.shot.done").length >= 1,
-            captured(from, sim.name, "actionbar").map((c) => JSON.stringify(c.value).slice(0, 80)));
-        info("progress lines 'Exposing… N%' sent (held back while a message holds the actionbar)", actionbarWith(from, sim.name, "filmcam.msg.shot.exposing").length);
+        check("v0.2: the shutter never goes through dimension.playSound (the photographer would hear it twice)", sounds.length === 0, sounds);
+        const winders = captured(from, sim.name, "sound").filter((c) => c.value === WINDER_SOUND);
+        check(`v0.2: the winder ${WINDER_DELAY_TICKS} ticks after the shutter, to the photographer (volume 0.7)`, winders.length === 1 && winders[0].tick - t0 >= WINDER_DELAY_TICKS &&
+            winders[0].tick - t0 <= WINDER_DELAY_TICKS + 2 && winders[0].options?.volume === 0.7, winders.map((c) => ({ tick: c.tick - t0, options: c.options })));
         const loadedAt = actionbarWith(from, sim.name, "filmcam.msg.film.loaded")[0]?.tick;
-        const exposingAt = actionbarWith(from, sim.name, "filmcam.msg.shot.exposing")[0]?.tick;
-        const doneAt = actionbarWith(from, sim.name, "filmcam.msg.shot.done")[0]?.tick;
-        check("'Film loaded' holds only as long as 'Click!' (re-walk 2026-12-13): 'Exposing… N%' shows CLICK_HOLD_TICKS after it, well before the commit",
-            loadedAt !== undefined && exposingAt !== undefined && doneAt !== undefined && exposingAt - loadedAt <= CLICK_HOLD_TICKS + 2 && exposingAt < doneAt,
-            { loadedAt, exposingAt, doneAt, hold: CLICK_HOLD_TICKS });
+        check("'Film loaded ∙ frames: 12' with its sound in the shutter tick (the roll's first shot), no 'Click!' over it",
+            loadedAt === t0 && captured(from, sim.name, "sound").some((c) => c.value === "crossbow.loading.end") && actionbarWith(from, sim.name, "filmcam.msg.shot.done").length === 0,
+            captured(from, sim.name, "actionbar").map((c) => JSON.stringify(c.value).slice(0, 80)));
+        check("v0.2: no 'Exposing… N%' line, ever", actionbarWith(from, sim.name, "filmcam.msg.shot.exposing").length === 0);
         const raw = items().readDP(items().slot(sim, 0), CAM_DP);
         check("the camera's item data stays small (≤ 300 B, spec §14)", typeof raw === "string" && utf8Bytes(raw) <= 300, raw);
         check("the roll record: next 1, held by the photographer", rollInfo(M.ctx.store, roll)?.next === 1 && rollInfo(M.ctx.store, roll)?.hold === sim.id, rollInfo(M.ctx.store, roll));
@@ -528,13 +534,15 @@ test("capture: an unloaded edge — reach() keeps every ray out of the columns i
                 label, ended: !!ended, ticks, ms, tps: Math.round((ticks / Math.max(0.001, ms / 1000)) * 10) / 10, outcome: last?.outcome, jobTicks: last?.ticks,
                 cpuMs: Math.round((q1.ms - q0.ms) * 10) / 10, rays: q1.rays - q0.rays, throws: last?.stats?.throws, haze: last?.stats?.haze, sky: last?.stats?.sky,
                 blocks: last?.stats?.blocks, reach: dec.ok ? dec.header.reach : undefined, errors: engineErrorsSince(e0), words: dec.ok ? dec.words : null,
+                w: dec.ok ? dec.header.w : 0, h: dec.ok ? dec.header.h : 0,
             };
             shots.push(s);
             info(`edge shot ${label}`, { ...s, words: undefined, usPerRay: s.rays ? Math.round((s.cpuMs * 1000) / s.rays) : undefined });
             await sleep(11);
             return s;
         };
-        const at = (s, x, y) => s.words?.[y * 80 + x];
+        // a pixel by its place in an 80×60 frame (x, y), at the same place in a frame of any size
+        const at = (s, x, y) => s.words?.[Math.floor(((y + 0.5) / 60) * s.h) * s.w + Math.floor(((x + 0.5) / 80) * s.w)];
         // A: the real edge — chunk row 7 (z ≥ 112) is 5 rows from the photographer's chunk and outside the ticking areas
         const a = await take("real edge", false);
         check("the real shot: stored, no ray threw (reach() kept every ray out of the unloaded columns), the edge shortened the reach",
@@ -566,7 +574,7 @@ test("capture: an unloaded edge — reach() keeps every ray out of the columns i
             kindOf(at(b, 40, 15)) === KIND_HAZE && depthOf(at(b, 40, 15)) < depthCode(96) && kindOf(at(b, 40, 29)) === KIND_HAZE && depthOf(at(b, 40, 29)) === depthOf(at(a, 40, 29)),
             { haze, throws: b.throws, p40_15: at(b, 40, 15), p40_29: at(b, 40, 29), a40_29: at(a, 40, 29) });
         check("…TPS stayed ≥ 19 and the job ended well under the 400-tick watchdog (≤ 200 ticks)", b.ended && b.tps >= 19 && b.jobTicks <= 200, { tps: b.tps, jobTicks: b.jobTicks, cpuMs: b.cpuMs });
-        // C: the same at captureLoad light (RAY_MS 2.5: the longest a capture can take)
+        // C: the same at captureLoad light (a capture's RAY_MS 5: the longest a capture can take)
         M.ctx.settings.save({ ...M.ctx.settings.get(), captureLoad: "light" });
         const c = await take("unreadable wall, captureLoad light", true);
         check("captureLoad light: throws counted, stored, TPS ≥ 19, ≤ 200 ticks (the watchdog is 400), no ctx.error", c.outcome === "stored" && c.throws === b.throws && c.tps >= 19 &&
@@ -580,7 +588,7 @@ test("capture: an unloaded edge — reach() keeps every ray out of the columns i
 }, { nocheats: true });
 
 // ── film loading ─────────────────────────────────────────────────────────────────
-test("capture: film loading — no Film Roll → 'No film …' and nothing queued; the first shot takes one roll (a new roll id); a second shutter during the job → 'Camera busy'; creative loads without consuming", async () => {
+test("capture: film loading — no Film Roll → 'No film …' and nothing queued; the first shot takes one roll (a new roll id) and reserves frame 0; v0.2: two more shots at once are taken too ('Click! Frames left: 10', 9), a fourth while three expose → 'Camera busy'; the three commit in order; creative loads without consuming", async () => {
     captureStart();
     const rolls = [];
     try {
@@ -597,13 +605,23 @@ test("capture: film loading — no Film Roll → 'No film …' and nothing queue
         M.ENGINE.capture.shutter(sim, shot());
         const cam = camAt(sim);
         rolls.push(cam?.film?.roll);
-        check("the first shot loads a roll: a new 8-character roll id, n 0, cap 12, one Film Roll used", /^[0-9a-z]{8}$/.test(cam?.film?.roll ?? "") && cam.film.n === 0 && cam.film.cap === 12 &&
+        check("the first shot loads a roll: a new 8-character roll id, frame 0 reserved (n 1), cap 12, one Film Roll used", /^[0-9a-z]{8}$/.test(cam?.film?.roll ?? "") && cam.film.n === 1 && cam.film.cap === 12 &&
             items().slot(sim, 5)?.amount === 1, { cam, rolls: items().slot(sim, 5)?.amount });
         const f2 = CAPTURE.calls.length;
+        M.ENGINE.capture.shutter(sim, shot({ mode: "night" }));
+        M.ENGINE.capture.shutter(sim, shot({ zoom: 2 }));
+        const dones = actionbarWith(f2, sim.name, "filmcam.msg.shot.done");
+        check("v0.2: two more shots right away are taken at once — 'Click! Frames left: 10' and 9, the camera counts 3, three jobs", dones.length === 2 && camAt(sim)?.film?.n === 3 &&
+            camAt(sim).film.m === "p1n1p2" && M.ctx.queue.jobsOf(sim.id).length === 3, { dones: dones.map((c) => JSON.stringify(c.value).slice(0, 90)), cam: camAt(sim), jobs: M.ctx.queue.jobsOf(sim.id).length });
+        const f3 = CAPTURE.calls.length;
         M.ENGINE.capture.shutter(sim, shot());
-        check("a second shutter while the job runs → 'Camera busy, try again'", actionbarWith(f2, sim.name, "filmcam.msg.shot.busy").length === 1 && M.ctx.queue.status().size === 1);
+        check("a fourth while three frames expose → 'Camera busy, try again'; nothing reserved", actionbarWith(f3, sim.name, "filmcam.msg.shot.busy").length === 1 &&
+            camAt(sim)?.film?.n === 3 && M.ctx.queue.jobsOf(sim.id).length === 3, camAt(sim));
         await settled(sim);
-        check("the frame was committed", camAt(sim)?.film?.n === 1, camAt(sim));
+        const roll0 = cam?.film?.roll;
+        const modes = [0, 1, 2].map((i) => headerOf(readFrame(M.ctx.store, roll0, i))?.mode ?? "?");
+        check("the three frames were committed in shutter order (plain, night, plain 2×)", camAt(sim)?.film?.n === 3 && rollInfo(M.ctx.store, roll0)?.frames.size === 3 &&
+            JSON.stringify(modes) === JSON.stringify(["plain", "night", "plain"]) && headerOf(readFrame(M.ctx.store, roll0, 2))?.zoom === 2, { modes, cam: camAt(sim) });
         const crea = await photographer("filmcam_load_c", 8, 34, 0, GameMode.Creative);
         camera(crea, { slot: 0 });
         filmRolls(crea, 1, 3);
@@ -652,6 +670,81 @@ test("capture: 12 shots fill the roll — 12 store records under the roll, then 
         dropRolls(roll);
     }
 });
+
+// ── v0.2: the sound and the roll's last frames ───────────────────────────────────
+test("capture: the shutter sound (v0.2) — the photographer hears it (player.playSound, volume 1, pitch 0.97–1.03) and the winder 9 ticks later; a player 8 blocks away hears it at the photographer's head (0.6, the same pitch) and no winder; one 24 blocks away hears nothing; no winder after the roll's last frame", async () => {
+    let roll;
+    captureStart();
+    try {
+        const sim = await photographer("filmcam_snd", 4, 48, 0);
+        const near = await photographer("filmcam_snd_n", 12, 48, 0);
+        const far = await photographer("filmcam_snd_f", 28, 48, 0);
+        check("the harness observes the photographer's sounds", proveCapture(sim), CAPTURE.calls.slice(-3));
+        ({ roll } = loadedCamera(sim, { shot: 10, slot: 0 }));
+        const from = CAPTURE.calls.length;
+        const t0 = system.currentTick;
+        const head = sim.getHeadLocation();
+        M.ENGINE.capture.shutter(sim, shot());
+        await sleep(WINDER_DELAY_TICKS + 3);
+        const of = (p, id) => captured(from, p.name, "sound").filter((c) => c.value === id);
+        const mine = of(sim, SHUTTER_SOUND), heard = of(near, SHUTTER_SOUND);
+        check("the photographer: one shutter in the shutter tick, volume 1, pitch 0.97–1.03, at the player", mine.length === 1 && mine[0].tick === t0 && mine[0].options?.volume === 1 &&
+            mine[0].options.pitch >= 0.97 && mine[0].options.pitch <= 1.03 && mine[0].options.location === undefined, mine.map((c) => c.options));
+        const loc = heard[0]?.options?.location;
+        check("8 blocks away: the same shutter at the photographer's head, volume 0.6, the same pitch", heard.length === 1 && heard[0].tick === t0 && heard[0].options.volume === SHUTTER_NEAR_VOLUME &&
+            heard[0].options.pitch === mine[0]?.options?.pitch && !!loc && Math.abs(loc.x - head.x) < 0.01 && Math.abs(loc.y - head.y) < 0.01 && Math.abs(loc.z - head.z) < 0.01, heard.map((c) => c.options));
+        check("24 blocks away: nothing", captured(from, far.name, "sound").length === 0, captured(from, far.name, "sound"));
+        const w = of(sim, WINDER_SOUND);
+        check(`the winder ${WINDER_DELAY_TICKS} ticks later, the photographer only (0.7)`, w.length === 1 && w[0].tick - t0 >= WINDER_DELAY_TICKS && w[0].tick - t0 <= WINDER_DELAY_TICKS + 2 &&
+            w[0].options?.volume === 0.7 && of(near, WINDER_SOUND).length === 0, w.map((c) => ({ dt: c.tick - t0, options: c.options })));
+        await settled(sim);
+        // the roll's last frame (index 11): its shutter, no winder
+        const f2 = CAPTURE.calls.length;
+        M.ENGINE.capture.shutter(sim, shot());
+        check("the roll's last frame is reserved (n 12)", camAt(sim)?.film?.n === 12, camAt(sim));
+        await sleep(WINDER_DELAY_TICKS + 3);
+        const last = captured(f2, sim.name, "sound");
+        check("…its shutter, and no winder after the roll's last frame", last.filter((c) => c.value === SHUTTER_SOUND).length === 1 && last.filter((c) => c.value === WINDER_SOUND).length === 0,
+            last.map((c) => c.value));
+        await settled(sim);
+    } finally {
+        captureEnd();
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
+test("capture: the roll's last frames (v0.2) — three shutters at once fill the roll (n 12, 'Click! Frames left: 2 … 0'), a fourth is 'Camera busy'; the rewind waits for every pending capture: the Exposed Film (fr 0…11) comes only after the last frame is stored", async () => {
+    let roll;
+    captureStart();
+    try {
+        const sim = await photographer("filmcam_last3", 26, 40, 0);
+        proveCapture(sim);
+        ({ roll } = loadedCamera(sim, { shot: 9, slot: 0 }));
+        const from = CAPTURE.calls.length;
+        for (let k = 0; k < 3; k++) M.ENGINE.capture.shutter(sim, shot());
+        check("three shots at once: n 12, three 'Click!' lines, three jobs", camAt(sim)?.film?.n === 12 && actionbarWith(from, sim.name, "filmcam.msg.shot.done").length === 3 &&
+            M.ctx.queue.jobsOf(sim.id).length === 3, { cam: camAt(sim), jobs: M.ctx.queue.jobsOf(sim.id).length });
+        const f2 = CAPTURE.calls.length;
+        M.ENGINE.capture.shutter(sim, shot());
+        check("a fourth: 'Camera busy, try again' (the full roll is still exposing), no Exposed Film yet", actionbarWith(f2, sim.name, "filmcam.msg.shot.busy").length === 1 && !filmOf(sim) &&
+            camAt(sim)?.film?.roll === roll);
+        M.ENGINE.film.rewindRetry(sim);
+        check("rewindRetry (every press, every lower) waits too", camAt(sim)?.film?.roll === roll && !filmOf(sim));
+        let lastAt = -1, filmAt = -1;
+        await waitFor(() => {
+            if (lastAt < 0 && typeof readFrame(M.ctx.store, roll, 11) === "string") lastAt = system.currentTick;
+            if (filmAt < 0 && filmOf(sim)) filmAt = system.currentTick;
+            return filmAt >= 0;
+        }, 900, 1);
+        const got = filmOf(sim);
+        check("the Exposed Film after the last frame was stored, with the whole roll (fr 0…11); the camera empty", lastAt > 0 && filmAt >= lastAt && got?.film?.roll === roll &&
+            JSON.stringify(got.film.fr) === JSON.stringify([...Array(12).keys()]) && camAt(sim)?.film === null, { lastAt, filmAt, film: got?.film });
+        check("all twelve frames in the store", [...Array(12).keys()].every((i) => typeof readFrame(M.ctx.store, roll, i) === "string"));
+    } finally {
+        captureEnd();
+        dropRolls(roll);
+    }
+}, { nocheats: true });
 
 // ── a full inventory ────────────────────────────────────────────────────────────
 test("capture: a full inventory keeps the full roll in the camera — 'Film finished: make room …', the next shot is refused with the hint, and the rewind happens once a slot frees (the 40-tick retry)", async () => {
@@ -794,8 +887,8 @@ test("capture: eject with a full inventory — a roll with frames and an unshot 
     }
 }, { nocheats: true });
 
-// ── the commit's compare-and-set ────────────────────────────────────────────────
-test("capture: the commit — the camera on the cursor parks the job and commits when it is back; gone for 200 ticks → 'The frame was lost: the camera left your inventory'; a changed film → 'the film was changed', nothing written", async () => {
+// ── the commit (v0.2: the frame is reserved on the film at the shutter) ─────────
+test("capture: the commit needs neither the camera nor the player (v0.2) — the camera off the inventory while the frame exposes: stored anyway, no parking, nothing lost; back in another slot it shows the frame; a changed film keeps the frame under the roll of the shot; a photographer who leaves right after the shot gets the frame all the same", async () => {
     const rolls = [];
     scriptedStart();
     try {
@@ -804,36 +897,41 @@ test("capture: the commit — the camera on the cursor parks the job and commits
         camera(sim, { slot: 0 });
         filmRolls(sim, 3, 8);
         const inv = sim.getComponent("minecraft:inventory").container;
+        const chat0 = chats.length;
         M.ENGINE.capture.shutter(sim, shot());
         const roll = camAt(sim)?.film?.roll;
         rolls.push(roll);
         const held = inv.getItem(0);
         inv.setItem(0, undefined); // the camera leaves the inventory (the cursor, a chest)
-        const parked = await waitFor(() => M.ctx.queue.status().parked === 1, 600, 1);
-        check("the finished job parks while the camera is away (its frame stays reserved, the shutter locked)", !!parked && M.ctx.queue.reserved() === 1 && M.ctx.queue.isBusy(sim.id), M.ctx.queue.status());
-        await sleep(30);
+        let parked = false;
+        await waitFor(() => { parked = parked || M.ctx.queue.status().parked > 0; return M.ctx.queue.status().size === 0; }, 600, 1);
+        check("the frame is stored while the camera is away — the job never parks, nothing is lost", !parked && typeof readFrame(M.ctx.store, roll, 0) === "string" && __captureTest.area()?.last?.outcome === "stored" &&
+            (!CHAT.ok || chatWith(chat0, sim.name, "filmcam.msg.shot.lost_camera").length === 0), { parked, last: __captureTest.area()?.last?.outcome });
         inv.setItem(4, held); // back, in another slot
-        await settled(sim);
-        check("…and commits into the camera wherever it is now", items().readCam(items().slot(sim, 4))?.film?.n === 1 && typeof readFrame(M.ctx.store, roll, 0) === "string", items().readCam(items().slot(sim, 4)));
-        // gone for good
+        check("…and the camera, back in another slot, counts it (reserved at the shutter)", items().readCam(items().slot(sim, 4))?.film?.n === 1, items().readCam(items().slot(sim, 4)));
+        // the film changes while a frame exposes (an eject and another roll): the frame stays the roll's of the shot
         sim.selectedSlotIndex = 4;
-        const from = 0;
-        M.ENGINE.capture.shutter(sim, shot());
-        const held2 = inv.getItem(4);
-        inv.setItem(4, undefined);
-        const t0 = system.currentTick;
-        await waitFor(() => M.ctx.queue.status().size === 0, 900, 2);
-        check("gone for 200 ticks → 'The frame was lost: the camera left your inventory'; nothing stored", system.currentTick - t0 >= 200 &&
-            (!CHAT.ok || chatWith(from, sim.name, "filmcam.msg.shot.lost_camera").length === 1) && rollInfo(M.ctx.store, roll)?.frames.size === 1, { waited: system.currentTick - t0 });
-        inv.setItem(4, held2);
-        await sleep(11);
-        // the film changes while the job runs (an eject and another roll)
+        await sleep(2);
         M.ENGINE.capture.shutter(sim, shot());
         const other = newRollId(M.ctx.store, Math.random);
         items().updateCam(items().slot(sim, 4), (c) => ({ ...c, film: { roll: other, n: 0, cap: 12, by: sim.name, byId: sim.id, m: "" } }));
         await settled(sim);
-        check("a changed film → 'The frame was lost: the film was changed', nothing written for either roll", (!CHAT.ok || chatWith(from, sim.name, "filmcam.msg.shot.lost_film").length === 1) &&
-            rollInfo(M.ctx.store, roll)?.frames.size === 1 && !rollInfo(M.ctx.store, other) && items().readCam(items().slot(sim, 4))?.film?.n === 0);
+        check("a changed film: the frame is stored under the roll of the shot (frame 1), the new roll untouched, nothing lost", typeof readFrame(M.ctx.store, roll, 1) === "string" &&
+            !rollInfo(M.ctx.store, other) && items().readCam(items().slot(sim, 4))?.film?.n === 0 && (!CHAT.ok || chatWith(chat0, sim.name, "filmcam.msg.shot.lost_film").length === 0));
+        // a photographer who leaves right after the shot: the capture goes on (keepOnLeave) and commits
+        const gone = await photographer("filmcam_commit_b", 20, 56, 180);
+        camera(gone, { slot: 0 });
+        filmRolls(gone, 1, 8);
+        M.ENGINE.capture.shutter(gone, shot());
+        const rollB = camAt(gone)?.film?.roll;
+        rolls.push(rollB);
+        const id = gone.id;
+        gone.remove();
+        await sleep(3);
+        check("the leaver's capture is still queued after the leave", M.ctx.queue.jobsOf(id).length === 1 || typeof readFrame(M.ctx.store, rollB, 0) === "string", M.ctx.queue.status());
+        await waitFor(() => M.ctx.queue.status().size === 0, 600, 1);
+        check("…and its frame is stored under the leaver's roll, held by them (never pruned while offline)", typeof readFrame(M.ctx.store, rollB, 0) === "string" && rollInfo(M.ctx.store, rollB)?.hold === id,
+            rollInfo(M.ctx.store, rollB));
     } finally {
         scriptedEnd();
         dropRolls(...rolls);
@@ -841,7 +939,7 @@ test("capture: the commit — the camera on the cursor parks the job and commits
 });
 
 // ── the watchdog ───────────────────────────────────────────────────────────────
-test("capture: a job the watchdog releases (400 ticks) loses its frame with 'The frame was lost: try again' (random.click 0.6) — nothing stored, no counter moved, the next shot works", async () => {
+test("capture: a job the watchdog releases (400 ticks) loses its frame with 'The frame was lost: try again' (random.click 0.6) — nothing stored, the frame reserved at the shutter given back (n 0), the next shot works", async () => {
     let roll;
     scriptedStart();
     captureStart();
@@ -856,9 +954,11 @@ test("capture: a job the watchdog releases (400 ticks) loses its frame with 'The
         M.ENGINE.capture.shutter(sim, shot());
         const job = M.ctx.queue.jobOf(sim.id);
         roll = job?.data?.roll;
-        // a test-only stall: wait() holds the active job (the queue skips its steps) until the 400-tick watchdog. The other
-        // release path, a throw in a step, is a ctx.error by design (it fails any E2E test), so it is unit-tested only.
-        if (job) job.data.nextTry = Number.POSITIVE_INFINITY;
+        check("the frame is reserved on the film at the shutter (n 1)", camAt(sim)?.film?.n === 1, camAt(sim));
+        // a test-only stall (the holdUntil seam): wait() holds the active job (the queue skips its steps) until the
+        // 400-tick watchdog. The other release path, a throw in a step, is a ctx.error by design (it fails any E2E test),
+        // so it is unit-tested only.
+        if (job) job.data.holdUntil = Number.POSITIVE_INFINITY;
         const t0 = system.currentTick;
         await waitFor(() => M.ctx.queue.status().size === 0, 520, 5);
         await sleep(3);
@@ -868,8 +968,7 @@ test("capture: a job the watchdog releases (400 ticks) loses its frame with 'The
             M.ctx.queue.status().stats.capture.errors === errs0 + 1, { waited, outcome: last?.outcome, errors: M.ctx.queue.status().stats.capture.errors - errs0 });
         check("'The frame was lost: try again' in the photographer's chat, with random.click 0.6", (!CHAT.ok || chatWith(chat0, sim.name, "filmcam.capture.lost").length === 1) &&
             (!CAPTURE.ok || captured(cap0, sim.name, "sound").some((c) => c.value === "random.click" && c.options?.pitch === 0.6)), { chat: CHAT.ok, capture: CAPTURE.ok });
-        check("nothing stored for the lost frame, no counter moved (the film stays loaded, n 0)", camAt(sim)?.film?.roll === roll && camAt(sim).film.n === 0 && !rollInfo(M.ctx.store, roll), camAt(sim));
-        await sleep(11); // the shutter's 10-tick relock after a release
+        check("nothing stored for the lost frame, the reserved frame given back (the film stays loaded, n 0)", camAt(sim)?.film?.roll === roll && camAt(sim).film.n === 0 && !rollInfo(M.ctx.store, roll), camAt(sim));
         const ok = await shoot(sim);
         check("the next shot works (n 1, stored under the same roll)", ok && camAt(sim)?.film?.n === 1 && rollInfo(M.ctx.store, roll)?.frames.size === 1, camAt(sim));
     } finally {

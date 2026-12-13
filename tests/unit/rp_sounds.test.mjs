@@ -7,8 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-/** The events (built, never a quoted "filmcam." literal: the lang tests would take it for a key). */
-const SHUTTER_SOUND = ["filmcam", "camera", "shutter"].join("."), WINDER_SOUND = ["filmcam", "camera", "winder"].join(".");
+import { SHUTTER_SOUND, WINDER_SOUND } from "../../src/behavior_pack/scripts/engine/capture_area.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const RP = join(ROOT, "src/resource_pack");
@@ -16,10 +15,10 @@ const DEFS = join(RP, "sounds/sound_definitions.json");
 const text = readFileSync(DEFS, "utf8");
 const defs = JSON.parse(text);
 
-test("sound_definitions.json: format 1.20.20; the shutter (category player, 2.0–16.0 blocks) and the winder (1.0–8.0), three takes each", () => {
+test("sound_definitions.json: format 1.20.20; the shutter (category player, 2.0–16.0 blocks) and the winder (1.0–8.0), three takes each, the events the capture plays", () => {
     assert.equal(defs.format_version, "1.20.20");
     const sd = defs.sound_definitions;
-    assert.deepEqual(Object.keys(sd).sort(), [SHUTTER_SOUND, WINDER_SOUND].sort(), "exactly the shutter and the winder");
+    assert.deepEqual(Object.keys(sd).sort(), [SHUTTER_SOUND, WINDER_SOUND].sort(), "exactly the events engine/capture_area.js plays");
     assert.deepEqual([sd[SHUTTER_SOUND].category, sd[SHUTTER_SOUND].min_distance, sd[SHUTTER_SOUND].max_distance], ["player", 2, 16]);
     assert.deepEqual([sd[WINDER_SOUND].category, sd[WINDER_SOUND].min_distance, sd[WINDER_SOUND].max_distance], ["player", 1, 8]);
     assert.deepEqual(sd[SHUTTER_SOUND].sounds.map((x) => x.name), [1, 2, 3].map((k) => `sounds/filmcam/shutter_${k}`));

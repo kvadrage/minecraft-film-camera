@@ -2,9 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    QUEUE_CAP, JOB_WATCHDOG_TICKS, SHUTTER_RELOCK_TICKS, MIN_RAYS_PER_TICK, CLOCK_CHECK_EVERY, RAY_MS_BY_LOAD,
-    createQueue, jobs, size, isEmpty, jobOf, findJob, isPlayerBusy, enqueue, startNext, release, releasePlayer,
+    QUEUE_CAP, PLAYER_CAPTURES_MAX, JOB_WATCHDOG_TICKS, SHUTTER_RELOCK_TICKS, MIN_RAYS_PER_TICK, CLOCK_CHECK_EVERY, RAY_MS_BY_LOAD,
+    CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT, SLOW_TICK_MS, RECOVER_TICKS,
+    createQueue, jobs, size, isEmpty, jobOf, jobsOf, findJob, isPlayerBusy, enqueue, startNext, release, releasePlayer,
     jobAge, watchdog, reservedFrames, queueStatus, rayBudgetMs, raysPerTick, ticksForJob, runSlice, park, parkedJobs,
+    perPlayerLimit, createPacer, pace, captureBudgetMs,
 } from "../../src/behavior_pack/scripts/core/queue.js";
 
 /** @param {any} r */
@@ -13,8 +15,13 @@ function ok(r) {
     return r.job;
 }
 
-test("the spec's numbers: cap 8, watchdog 400 ticks (20 s), relock 10, floor 32 rays, clock every 16 rays, 5 / 2.5 ms", () => {
-    assert.equal(QUEUE_CAP, 8);
+test("the numbers: cap 16 (v0.2: 3 captures per player), watchdog 400 ticks (20 s), relock 10, floor 32 rays, clock every 16 rays, develop 5 / 2.5 ms, captures 20 → 10 → 5 ms (light 5) after ticks over 60 ms, 20 fast ticks to step back", () => {
+    assert.equal(QUEUE_CAP, 16);
+    assert.equal(PLAYER_CAPTURES_MAX, 3);
+    assert.deepEqual([...CAPTURE_RAY_MS], [20, 10, 5]);
+    assert.equal(CAPTURE_RAY_MS_LIGHT, 5);
+    assert.equal(SLOW_TICK_MS, 60);
+    assert.equal(RECOVER_TICKS, 20);
     assert.equal(JOB_WATCHDOG_TICKS, 400);
     assert.equal(SHUTTER_RELOCK_TICKS, 10);
     assert.equal(MIN_RAYS_PER_TICK, 32);
@@ -52,7 +59,7 @@ test("job ids are unique and data is carried untouched", () => {
     assert.equal(a.data, data);
 });
 
-test("one job per player: a second is refused ('Camera busy'), also while it is active", () => {
+test("one job per player by default: a second is refused ('Camera busy'), also while it is active", () => {
     const q = createQueue();
     const a = ok(enqueue(q, { playerId: "A", kind: "capture" }, 0));
     assert.deepEqual(enqueue(q, { playerId: "A", kind: "develop" }, 1), { ok: false, reason: "player" });
@@ -62,7 +69,31 @@ test("one job per player: a second is refused ('Camera busy'), also while it is 
     assert.equal(size(q), 1);
 });
 
-test("cap 8 counts the active job; a full queue refuses without side effects", () => {
+test("v0.2: perPlayer lets a player queue up to that many jobs (captures: 3), in order; the next is refused; no relock for them", () => {
+    assert.deepEqual([perPlayerLimit(3), perPlayerLimit(undefined), perPlayerLimit(1), perPlayerLimit(0), perPlayerLimit(2.5), perPlayerLimit(-3), perPlayerLimit(/** @type {any} */ ("3"))], [3, 1, 1, 1, 1, 1, 1]);
+    const q = createQueue();
+    const cap = (/** @type {number} */ t) => enqueue(q, { playerId: "A", kind: "capture", reserve: 1, perPlayer: PLAYER_CAPTURES_MAX }, t);
+    const a1 = ok(cap(0)), a2 = ok(cap(1)), a3 = ok(cap(2));
+    assert.deepEqual(cap(3), { ok: false, reason: "player" }, "a fourth capture of the same player");
+    assert.deepEqual(jobsOf(q, "A"), [a1, a2, a3], "every job of the player, in order");
+    assert.equal(jobOf(q, "A"), a1, "jobOf: the first");
+    assert.deepEqual(enqueue(q, { playerId: "A", kind: "develop" }, 4), { ok: false, reason: "player" }, "a one-job kind is refused while any job is queued");
+    ok(enqueue(q, { playerId: "B", kind: "capture", perPlayer: PLAYER_CAPTURES_MAX }, 5));
+    assert.equal(reservedFrames(q), 3);
+    startNext(q, 6);
+    release(q, a1.jobId, 10);
+    assert.ok(isPlayerBusy(q, "A", 11), "the player is still busy (two captures left, and the relock)");
+    ok(cap(11)); // a released capture frees a place at once: captures are never relocked
+    assert.deepEqual(jobsOf(q, "A").map((j) => j.jobId), [a2.jobId, a3.jobId, `j${q.seq}`]);
+    // a player with a develop job may still queue captures up to the limit
+    const q2 = createQueue();
+    ok(enqueue(q2, { playerId: "C", kind: "develop" }, 0));
+    ok(enqueue(q2, { playerId: "C", kind: "capture", perPlayer: 3 }, 1));
+    ok(enqueue(q2, { playerId: "C", kind: "capture", perPlayer: 3 }, 2));
+    assert.deepEqual(enqueue(q2, { playerId: "C", kind: "capture", perPlayer: 3 }, 3), { ok: false, reason: "player" });
+});
+
+test("cap 16 counts the active job; a full queue refuses without side effects", () => {
     const q = createQueue();
     for (let i = 0; i < QUEUE_CAP; i++) ok(enqueue(q, { playerId: `P${i}`, kind: "capture", reserve: 1 }, i));
     startNext(q, 10);
@@ -132,16 +163,18 @@ test("the shutter stays locked until release + 10 ticks", () => {
     ok(enqueue(q, { playerId: "A", kind: "capture" }, 110));
 });
 
-test("a player who leaves: their job is released (active or queued), others go on", () => {
+test("a player who leaves: every job of theirs is released (active, parked or queued), others go on", () => {
     const q = createQueue();
-    ok(enqueue(q, { playerId: "A", kind: "capture" }, 0));
+    const a1 = ok(enqueue(q, { playerId: "A", kind: "capture", perPlayer: 3 }, 0));
     const b = ok(enqueue(q, { playerId: "B", kind: "capture" }, 0));
+    const a2 = ok(enqueue(q, { playerId: "A", kind: "capture", perPlayer: 3 }, 0));
     startNext(q, 0);
     const r = releasePlayer(q, "A", 3);
-    assert.equal(r.job?.playerId, "A");
-    assert.equal(r.wasActive, true);
+    assert.deepEqual(r.released, [a1, a2], "both of A's jobs, the active one first");
+    assert.equal(r.stopInterval, false, "B still waits");
     assert.equal(startNext(q, 4), b);
-    assert.deepEqual(releasePlayer(q, "nobody", 5), { job: null, wasActive: false, stopInterval: false });
+    assert.deepEqual(releasePlayer(q, "nobody", 5), { released: [], stopInterval: false });
+    assert.deepEqual(releasePlayer(q, "B", 6), { released: [b], stopInterval: true });
 });
 
 test("watchdog: an active job older than 400 ticks is released once; waiting jobs are not aged", () => {
@@ -216,6 +249,7 @@ test("park: a job whose commit waits frees the active slot but keeps its reserva
     assert.equal(jobOf(q, "A"), a, "still A's job");
     assert.ok(isPlayerBusy(q, "A", 7), "A's shutter stays locked");
     assert.deepEqual(enqueue(q, { playerId: "A", kind: "capture" }, 7), { ok: false, reason: "player" });
+    assert.deepEqual(jobsOf(q, "A"), [a], "the parked job is still the player's");
     assert.equal(reservedFrames(q), 1, "the store frame stays reserved");
     assert.equal(findJob(q, (j) => j.data.roll === "r1"), a, "the prune still sees its roll");
     assert.deepEqual(queueStatus(q, 8), { size: 2, waiting: 0, parked: 1, reserved: 1, active: { jobId: b.jobId, playerId: "B", kind: "develop", age: 2 } });
@@ -234,7 +268,7 @@ test("park: a job whose commit waits frees the active slot but keeps its reserva
     assert.equal(isEmpty(q), false);
     assert.equal(startNext(q, 41), null, "nothing to activate");
     const left = releasePlayer(q, "C", 42);
-    assert.equal(left.job, c);
+    assert.deepEqual(left.released, [c]);
     assert.equal(left.stopInterval, true);
 });
 
@@ -255,7 +289,31 @@ test("watchdog: a parked job is aged from its activation like an active one", ()
 
 // ── Slice budget ──────────────────────────────────────────────────────────────
 
-test("rayBudgetMs follows captureLoad (unknown → normal)", () => {
+test("v0.2 capture budget: 20 ms; a tick over 60 ms backs off one level at once (10, then 5); 20 fast ticks in a row step back up one level; light load 5 ms whatever the level", () => {
+    const p = createPacer();
+    assert.deepEqual(p, { level: 0, fast: 0 });
+    assert.equal(captureBudgetMs("normal", pace(p, 50)), 20, "20 TPS: 20 ms");
+    assert.equal(captureBudgetMs(undefined, pace(p, SLOW_TICK_MS)), 20, "exactly 60 ms is not slow");
+    assert.equal(captureBudgetMs("normal", pace(p, 61)), 10, "a slow tick: 10 ms");
+    assert.equal(captureBudgetMs("normal", pace(p, 95)), 5, "another: 5 ms");
+    assert.equal(captureBudgetMs("normal", pace(p, 200)), 5, "never below 5 ms");
+    for (let k = 1; k < RECOVER_TICKS; k++) assert.equal(pace(p, 50), 2, `fast tick ${k}: still 5 ms`);
+    assert.equal(captureBudgetMs("normal", pace(p, 50)), 10, "20 fast ticks: 10 ms");
+    for (let k = 1; k < 10; k++) pace(p, 50);
+    assert.equal(pace(p, 70), 2, "a slow tick in the middle of the recovery drops a level and restarts the count");
+    for (let k = 0; k < RECOVER_TICKS; k++) pace(p, 50);
+    assert.equal(p.level, 1);
+    for (let k = 0; k < RECOVER_TICKS; k++) pace(p, 50);
+    assert.equal(p.level, 0, "back at 20 ms");
+    for (let k = 0; k < 50; k++) pace(p, 50);
+    assert.deepEqual(p, { level: 0, fast: 0 }, "fast ticks at the top count nothing");
+    for (const bad of [undefined, NaN, -5, Infinity]) assert.equal(pace(p, bad), 0, `an unknown tick length (${bad}) changes nothing`);
+    for (const level of [0, 1, 2]) assert.equal(captureBudgetMs("light", level), CAPTURE_RAY_MS_LIGHT, "light: 5 ms");
+    assert.equal(captureBudgetMs("normal", 7), 5, "a bad level: the most careful budget");
+    assert.equal(captureBudgetMs("normal", /** @type {any} */ (undefined)), 5);
+});
+
+test("rayBudgetMs (develop jobs) follows captureLoad (unknown → normal)", () => {
     assert.equal(rayBudgetMs("normal"), 5);
     assert.equal(rayBudgetMs("light"), 2.5);
     assert.equal(rayBudgetMs(undefined), 5);

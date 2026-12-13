@@ -542,6 +542,33 @@ test("rewind with copies: the camera holding the roll is found by id AND roll, e
     }
 });
 
+test("v0.2 the rewind waits while frames of the roll still expose (their capture jobs): 'pending', nothing moves; retryFull keeps the player pending; the eject says 'Camera busy'; once the jobs are gone it rewinds", () => {
+    const s = setup();
+    try {
+        storeFrames(s, s.p, "pend0001", 11);
+        s.p.inv.setItem(0, cameraStack(loaded("pend0001", 12)));
+        // a frame of the roll still exposing — another player's (a copy of the camera) or the photographer's own
+        const q = s.ctx.queue.enqueue({ playerId: "-200", kind: "capture", reserve: 1, data: { roll: "pend0001", i: 11 }, handlers: { step: () => 1, done: () => false } });
+        assert.equal(q.ok, true);
+        assert.equal(s.film.rewind(s.p, { camId: "cam00001" }), "pending");
+        assert.equal(camAt(s.p).film.n, 12, "the camera keeps the roll");
+        assert.equal(filmIn(s.p), null, "no Exposed Film yet");
+        assert.equal(s.film.retryFull(s.p), "pending");
+        assert.ok(s.film.pending.has(s.p.id), "pending: the 40-tick retry rewinds after the last frame");
+        s.film.finishEject(s.p, { camId: "cam00001", index: 0, roll: "pend0001" });
+        assert.deepEqual(s.c.msgs.map((m) => [m.key, m.opts.alert]), [["filmcam.msg.shot.busy", true]], "the eject answers 'Camera busy'");
+        // a capture of another roll doesn't hold it back
+        if (q.ok) s.ctx.queue.cancel(q.job.jobId);
+        s.ctx.queue.enqueue({ playerId: "-201", kind: "capture", reserve: 1, data: { roll: "othr0001", i: 0 }, handlers: { step: () => 1, done: () => false } });
+        s.film.pendingTick();
+        assert.equal(camAt(s.p).film, null, "rewound");
+        assert.deepEqual(filmIn(s.p)?.film.fr, [...Array(12).keys()]);
+        assert.ok(!s.film.pending.has(s.p.id));
+    } finally {
+        s.restore();
+    }
+});
+
 test("v0.2 frames developed in the camera (area P's CamFilm.dev, kept by every camera write) stay out of the Exposed Film's fr at the rewind; junk in dev is ignored", () => {
     const f = fakeCtx({ keepUnknown: true });
     const env = fakeEnv();

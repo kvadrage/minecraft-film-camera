@@ -1,8 +1,13 @@
-// engine/capture_area.js + engine/capture_world.js — area B's shutter, capture job and commit (spec §6, §7, §14
-// "commit"), driven by fakes: the real work queue, the real film store, a voxel fake world as the Dimension.
+// engine/capture_area.js + engine/capture_world.js — the shutter, the capture job and its commit (spec §6, §7, §14
+// "commit"; v0.2 docs/v0.2-PLAN.md S: the instant shutter, 3 pending captures per player, the frame reserved on the
+// film at the shutter, the sound, the rewind that waits), driven by fakes: the real work queue, the real film store,
+// a voxel fake world as the Dimension.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { createCaptureArea, SHUTTER_SOUND, CURSOR_RETRY_TICKS, CLICK_HOLD_TICKS } from "../../src/behavior_pack/scripts/engine/capture_area.js";
+import {
+    createCaptureArea, dropCode, SHUTTER_SOUND, WINDER_SOUND, SHUTTER_VOLUME, SHUTTER_NEAR_VOLUME, SHUTTER_HEAR_RADIUS,
+    SHUTTER_PITCH, WINDER_DELAY_TICKS, WINDER_VOLUME, CLICK_HOLD_TICKS,
+} from "../../src/behavior_pack/scripts/engine/capture_area.js";
 import { createActionbar, postMessage, setProgress, setStatus, render, endAlert } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import {
     createFrameEncoder, headerOf, readSnapshot, dimensionAdapter, knownBlockTypes, entitySnap, shotCode, weatherWord,
@@ -19,24 +24,26 @@ import {
 import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, parseCam, parseFilmData } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { kindOf, KIND_BLOCK, KIND_ENTITY, hasFlag, FLAG_GLASS } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { zoomFov } from "../../src/behavior_pack/scripts/core/zoom.js";
-import { QUEUE_CAP } from "../../src/behavior_pack/scripts/core/queue.js";
+import { QUEUE_CAP, PLAYER_CAPTURES_MAX } from "../../src/behavior_pack/scripts/core/queue.js";
 import {
-    fakeCtx, fakeEnv, fakeDimension, fakePlayer, cameraStack, FakeStack, writes, tick, tickUntil, flush, stageWorld, rng,
+    fakeCtx, fakeEnv, fakeDimension, fakePlayer, cameraStack, parseCamKeep, FakeStack, writes, tick, tickUntil, flush,
+    stageWorld, rng,
 } from "./engine_capture_fakes.mjs";
 import { assertLangArgs } from "./lang_args.mjs";
+import { lineWidth, ACTIONBAR_MAX } from "./actionbar_width.mjs";
 
 afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
 const SHOT = Object.freeze({ tick: 0, mode: "plain", zoom: 1, vfov: zoomFov(1), tele: false });
 
-/** A world, a player holding a camera (slot 0), film rolls in slot 1; the area. */
+/** A world, a player holding a camera (slot 0), film rolls in slot 1; the area. keep: unknown film fields survive item writes. */
 function setup(o = {}) {
-    const f = fakeCtx();
+    const f = fakeCtx({ keepUnknown: o.keep === true });
     const env = fakeEnv(o.env);
     const dim = fakeDimension(f.c, o.world ?? stageWorld(), o.dim);
     const p = fakePlayer({ dim, id: o.id ?? "-100", name: o.name ?? "Alex" });
     f.c.players.push(p);
-    p.inv.setItem(0, cameraStack({ v: 1, id: "cam00001", mode: "plain", zoom: 1, film: o.film ?? null }));
+    p.inv.setItem(0, cameraStack({ v: 1, id: "cam00001", mode: "plain", zoom: 1, film: o.film ?? null }, o.keep === true));
     if (o.rolls !== 0) p.inv.setItem(1, new FakeStack("filmcam:film", o.rolls ?? 3));
     const film = createFilmArea(f.ctx, env);
     const cap = createCaptureArea(f.ctx, env, film);
@@ -48,6 +55,7 @@ function setup(o = {}) {
 }
 const camOf = (p, i = 0) => parseCam(p.inv.items[i]?.getDynamicProperty(CAM_DP));
 const keys = (msgs) => msgs.map((m) => m.key);
+const shutterSounds = (s, name = "Alex") => s.c.sounds.filter((x) => x.p === name && x.id === SHUTTER_SOUND);
 /** Shoot and run the queue until it is empty. */
 function shootAndRun(s, shot = SHOT) {
     s.cap.shutter(s.p, { ...shot, tick: s.c.tick });
@@ -55,42 +63,65 @@ function shootAndRun(s, shot = SHOT) {
     assert.ok(t >= 0, "the job ended");
     return t;
 }
+/** engine/ctx.js in small: ctx.msg, .actionbar.progress and .endAlert feed one real arbiter, rendered every tick. */
+function arbiter(s) {
+    const ab = createActionbar(), sent = [];
+    const msg0 = s.ctx.msg;
+    s.ctx.msg = (p, key, args = [], opts = {}) => { msg0(p, key, args, opts); postMessage(ab, key, s.c.tick, opts.hold, opts.soft === true, opts.alert === true); };
+    s.ctx.actionbar.progress = (p, content) => { s.c.progress.push({ p: p.name, content }); setProgress(ab, content ? "progress" : null, s.c.tick); };
+    const end0 = s.ctx.actionbar.endAlert;
+    s.ctx.actionbar.endAlert = (p) => { end0?.(p); endAlert(ab); };
+    const see = () => { const c = render(ab, s.c.tick); if (c !== undefined) sent.push([s.c.tick, c]); };
+    setStatus(ab, "status");
+    see();
+    return { sent, see, at: (t) => sent.filter(([x]) => x === t).map(([, c]) => c) };
+}
 
-test("the first shot loads a Film Roll (a new roll id), queues one capture job, and the commit stores frame 0: store frame → roll record → camera (n 1, m code) → 'Click! Frames left: 11'", () => {
+test("the first shot is taken at once: it loads a Film Roll (a new roll id) and reserves frame 0 on it in one write (n 1, code p1), 'Film loaded ∙ frames: 12', the shutter sound for the photographer; the job commits store frame → roll record and never writes the camera, with no message", () => {
     const s = setup();
     try {
+        writes.length = 0;
         s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
         const cam = camOf(s.p);
-        assert.ok(cam.film && /^[0-9a-z]{8}$/.test(cam.film.roll) && cam.film.n === 0 && cam.film.cap === 12, "the film is loaded at once");
+        assert.ok(cam.film && /^[0-9a-z]{8}$/.test(cam.film.roll) && cam.film.cap === 12, "the film is loaded at once");
+        assert.equal(cam.film.n, 1, "frame 0 is reserved on the film at the shutter: the camera counts it at once");
+        assert.equal(cam.film.m, "p1", "with its code (plain, 1×)");
+        assert.equal(writes.filter((w) => w === `item:${CAM_DP}`).length, 1, "the load and the reservation in ONE item write");
         assert.equal(s.p.inv.items[1].amount, 2, "one Film Roll taken");
         assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.film.loaded"], "'Film loaded ∙ frames: 12' (no 'Click!' over it)");
         assert.deepEqual(s.c.msgs[0].args, ["12"]);
         assert.equal(s.c.msgs[0].opts.sound, "crossbow.loading.end");
-        assert.equal(s.c.soundsAt.length, 1, "one public shutter sound");
-        assert.equal(SHUTTER_SOUND, "random.click", "spec §6: random.click until the retail walk hears camera.take_picture");
-        assert.equal(s.c.soundsAt[0].id, SHUTTER_SOUND);
-        assert.deepEqual(s.c.soundsAt[0].location, s.p.getHeadLocation(), "at the head");
-        assert.equal(s.c.soundsAt[0].opts.volume, 0.7);
-        assert.deepEqual(s.c.sounds, [], "no private second layer: the photographer hears the public shutter once");
+        assert.equal(s.c.msgs[0].opts.hold, CLICK_HOLD_TICKS);
+        assert.equal(SHUTTER_SOUND, ["filmcam", "camera", "shutter"].join("."), "the RP's shutter event (sounds/sound_definitions.json)");
+        const sh = shutterSounds(s);
+        assert.equal(sh.length, 1, "the photographer hears the shutter once");
+        assert.equal(sh[0].opts.volume, SHUTTER_VOLUME);
+        assert.equal(sh[0].opts.location, undefined, "at the player");
+        assert.ok(sh[0].opts.pitch >= SHUTTER_PITCH.min && sh[0].opts.pitch <= SHUTTER_PITCH.max, `pitch ${sh[0].opts.pitch}`);
+        assert.deepEqual(s.c.soundsAt, [], "never dimension.playSound (the photographer would hear it twice)");
         assert.equal(s.p.fades.length, 1, "the black fade");
-        assert.deepEqual(s.refreshed, ["Alex"], "refreshStatus after the film load");
+        assert.deepEqual(s.refreshed, ["Alex"], "refreshStatus after the reservation: the status line counts the frame");
         const job = s.ctx.queue.jobOf(s.p.id);
-        assert.ok(job && job.kind === "capture" && job.reserve === 1 && job.data.roll === cam.film.roll, "a capture job with the roll, reserving one frame");
+        assert.ok(job && job.kind === "capture" && job.reserve === 1 && job.data.roll === cam.film.roll && job.data.i === 0, "a capture job with the roll and the reserved index, reserving one store frame");
         assert.ok(s.ctx.queue.queuedRolls().has(cam.film.roll));
+        assert.equal(s.c.progress.length, 0, "no 'Exposing…' line (v0.2)");
         writes.length = 0;
+        s.c.msgs.length = 0;
         const ticks = tickUntil(s.c, () => s.ctx.queue.status().size === 0, 3000);
         assert.ok(ticks > 1, `the job ran in slices (${ticks} ticks)`);
         const roll = cam.film.roll;
-        const order = writes.filter((w) => w === `kv:${frameKey(roll, 0)}` || w === `kv:${rollKey(roll)}` || w === `item:${CAM_DP}`);
-        assert.deepEqual(order.slice(0, 3), [`kv:${frameKey(roll, 0)}`, `kv:${rollKey(roll)}`, `item:${CAM_DP}`], "write order: store frame, roll record, camera");
+        assert.deepEqual(writes.filter((w) => w.startsWith("kv:") || w === `item:${CAM_DP}`).slice(0, 2), [`kv:${frameKey(roll, 0)}`, `kv:${rollKey(roll)}`], "the commit: store frame, then the roll record");
+        assert.equal(writes.filter((w) => w === `item:${CAM_DP}`).length, 0, "the commit never writes the camera (it counted the frame at the shutter)");
+        assert.deepEqual(s.c.msgs, [], "nothing to say at the commit: the shot was taken long ago");
+        assert.equal(s.c.progress.length, 0);
         const after = camOf(s.p);
         assert.equal(after.film.n, 1);
-        assert.equal(after.film.m, "p1", "the per-frame code: plain, 1×");
+        assert.equal(after.film.m, "p1");
         assert.equal(after.id, "cam00001");
         const dec = decodeStoreFrame(s.kv.get(frameKey(roll, 0)));
         assert.equal(dec.ok, true, "the stored frame decodes");
-        assert.equal(dec.header.w, 80);
-        assert.equal(dec.header.h, 60);
+        assert.equal(dec.header.w, CAPTURE_W);
+        assert.equal(dec.header.h, CAPTURE_H);
         assert.equal(dec.header.by, "Alex");
         assert.equal(dec.header.mode, "plain");
         assert.equal(dec.header.reach, 96, "every chunk loaded: full reach");
@@ -99,10 +130,9 @@ test("the first shot loads a Film Roll (a new roll id), queues one capture job, 
         assert.equal(rec.record.next, 1);
         assert.equal(rec.record.hold, s.p.id, "the shooter holds the roll");
         assert.equal(rec.record.byId, s.p.id);
-        const done = s.c.msgs.find((m) => m.key === "filmcam.msg.shot.done");
-        assert.ok(done && done.args[0] === "11", "'Click! Frames left: 11'");
         assert.equal(s.refreshed.length, 2, "refreshStatus after the commit");
         assert.equal(s.cap.last.outcome, "stored");
+        assert.equal(s.cap.last.i, 0);
         assert.equal(s.cap.last.stats.throws, 0);
         assert.equal(s.ctx.queue.reserved(), 0, "the reservation ended with the job");
         assert.deepEqual(s.c.errors, []);
@@ -111,26 +141,103 @@ test("the first shot loads a Film Roll (a new roll id), queues one capture job, 
     }
 });
 
-test("the picture: the wool block in the middle, the glass flag through glass, the floor below; the stats count the rays", () => {
+test("v0.2 instant shutter: three shots in a row are taken at once — 'Film loaded', then 'Click! Frames left: 10' and 9, the camera counts n 3 with three codes, three jobs reserve three store frames; a fourth answers 'Camera busy' (an alert) and changes nothing; the frames commit in shutter order to 0, 1, 2", () => {
     const s = setup();
     try {
-        shootAndRun(s);
-        const roll = camOf(s.p).film.roll;
-        const dec = decodeStoreFrame(s.kv.get(frameKey(roll, 0)));
-        const words = dec.words;
-        const at = (i, j) => words[j * 80 + i];
-        assert.equal(kindOf(at(40, 30)), KIND_BLOCK);
-        assert.ok(dec.header.top.some(([k]) => k === "tile.white_wool.name"), "the wool counted in top");
-        assert.ok(dec.header.top.some(([k]) => k === "tile.grass_block.name"), "the floor counted");
-        const glassPx = [...words].filter((w) => hasFlag(w, FLAG_GLASS)).length;
-        assert.ok(glassPx > 0, "pixels seen through the glass carry the glass flag");
-        assert.ok(s.cap.last.stats.casts >= 4800, "a ray per pixel at least");
+        const modes = ["plain", "night", "thermal"], zooms = [1, 1.5, 2];
+        for (let k = 0; k < 3; k++) s.cap.shutter(s.p, { ...SHOT, mode: modes[k], zoom: zooms[k], vfov: zoomFov(zooms[k]), tick: s.c.tick });
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.film.loaded", "filmcam.msg.shot.done", "filmcam.msg.shot.done"]);
+        assert.deepEqual(s.c.msgs.slice(1).map((m) => m.args), [["10"], ["9"]], "frames left after each shot, at once");
+        assert.ok(s.c.msgs.slice(1).every((m) => m.opts.hold === CLICK_HOLD_TICKS));
+        const cam = camOf(s.p);
+        assert.equal(cam.film.n, 3, "all three counted at once");
+        assert.equal(cam.film.m, "p1nht2", "their codes (plain 1×, night 1.5×, thermal 2×)");
+        assert.deepEqual(s.ctx.queue.jobsOf(s.p.id).map((j) => j.data.i), [0, 1, 2], "three jobs, the reserved indices in order");
+        assert.equal(PLAYER_CAPTURES_MAX, 3);
+        assert.equal(s.ctx.queue.reserved(), 3, "three store frames reserved");
+        assert.equal(shutterSounds(s).length, 3, "three shutter sounds");
+        s.c.msgs.length = 0;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.shot.busy"], "a fourth: 'Camera busy, try again'");
+        assert.equal(s.c.msgs[0].opts.alert, true, "an alert");
+        assert.equal(s.c.msgs[0].opts.sound, "random.click", "refusals keep random.click");
+        assert.equal(camOf(s.p).film.n, 3, "nothing reserved");
+        assert.equal(shutterSounds(s).length, 3, "no shutter sound for a refused shot");
+        assert.equal(s.ctx.queue.jobsOf(s.p.id).length, 3);
+        s.c.msgs.length = 0;
+        const order = [];
+        tickUntil(s.c, () => { const l = s.cap.last; if (l && order.at(-1) !== `${l.i}:${l.outcome}`) order.push(`${l.i}:${l.outcome}`); return s.ctx.queue.status().size === 0; }, 3000);
+        assert.deepEqual(order, ["0:stored", "1:stored", "2:stored"], "committed in shutter order");
+        const roll = cam.film.roll;
+        assert.deepEqual([...rollInfo(s.store, roll).frames].sort(), [0, 1, 2]);
+        for (const [i, mode] of [[0, "plain"], [1, "night"], [2, "thermal"]]) assert.equal(headerOf(s.kv.get(frameKey(roll, i))).mode, mode, `frame ${i} is the shot taken ${i + 1}${["st", "nd", "rd"][i]}`);
+        assert.equal(camOf(s.p).film.n, 3);
+        assert.deepEqual(s.c.msgs, [], "no message at the commits");
+        assert.deepEqual(s.c.errors, []);
     } finally {
         s.restore();
     }
 });
 
-test("no Film Roll in the inventory → 'No film: put a Film Roll in your inventory' (random.click), nothing loaded or queued", () => {
+test("v0.2 the sound: the photographer hears the shutter (volume 1, pitch 0.97–1.03); another player in the same dimension within 16 blocks hears it at the photographer's head (volume 0.6, the same pitch); one farther away or in another dimension hears nothing; the winder 9 ticks later for the photographer only (0.7); none after the roll's last frame", () => {
+    const s = setup({ film: { roll: "snd00001", n: 10, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(10) } });
+    try {
+        const head = s.p.getHeadLocation();
+        const at = (name, dx, dim = s.dim) => fakePlayer({ dim, id: `-${name.length}${dx}`, name, head: { x: head.x + dx, y: head.y, z: head.z } });
+        const near = at("Bob", SHUTTER_HEAR_RADIUS - 1), edge = at("Eve", SHUTTER_HEAR_RADIUS), far = at("Max", SHUTTER_HEAR_RADIUS + 4);
+        const nether = at("Ned", 1, { ...fakeDimension(s.c), id: "minecraft:nether" });
+        s.c.players.push(near, edge, far, nether);
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        const mine = shutterSounds(s);
+        assert.equal(mine.length, 1);
+        assert.deepEqual(Object.keys(mine[0].opts).sort(), ["pitch", "volume"], "the photographer's: at the player (no location)");
+        const heard = s.c.sounds.filter((x) => x.p !== "Alex");
+        assert.deepEqual(heard.map((x) => x.p).sort(), ["Bob", "Eve"], "within 16 blocks, in the same dimension");
+        for (const h of heard) {
+            assert.equal(h.id, SHUTTER_SOUND);
+            assert.deepEqual(h.opts.location, head, "positional, at the photographer's head");
+            assert.equal(h.opts.volume, SHUTTER_NEAR_VOLUME);
+            assert.equal(h.opts.pitch, mine[0].opts.pitch, "one pitch for everyone");
+        }
+        assert.deepEqual(s.c.soundsAt, [], "never dimension.playSound");
+        tick(s.c, WINDER_DELAY_TICKS - 1);
+        assert.equal(s.c.sounds.filter((x) => x.id === WINDER_SOUND).length, 0, "not yet");
+        tick(s.c);
+        const winders = s.c.sounds.filter((x) => x.id === WINDER_SOUND);
+        assert.deepEqual(winders.map((x) => [x.p, x.opts.volume]), [["Alex", WINDER_VOLUME]], `${WINDER_DELAY_TICKS} ticks later, the photographer only`);
+        // the roll's last frame (index 11): no winder after it
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.equal(camOf(s.p).film.n, 12);
+        assert.equal(shutterSounds(s).length, 2, "the last frame's shutter");
+        tick(s.c, WINDER_DELAY_TICKS + 5);
+        assert.equal(s.c.sounds.filter((x) => x.id === WINDER_SOUND).length, 1, "no winder after the roll's last frame");
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("the picture: the wool block in the middle, the glass flag through glass, the floor below; the stats count the rays (any capture size)", () => {
+    const s = setup();
+    try {
+        shootAndRun(s);
+        const roll = camOf(s.p).film.roll;
+        const dec = decodeStoreFrame(s.kv.get(frameKey(roll, 0)));
+        const words = dec.words, W = dec.header.w, H = dec.header.h;
+        assert.equal(words.length, CAPTURE_W * CAPTURE_H);
+        const at = (i, j) => words[j * W + i];
+        assert.equal(kindOf(at(W / 2, H / 2)), KIND_BLOCK);
+        assert.ok(dec.header.top.some(([k]) => k === "tile.white_wool.name"), "the wool counted in top");
+        assert.ok(dec.header.top.some(([k]) => k === "tile.grass_block.name"), "the floor counted");
+        const glassPx = [...words].filter((w) => hasFlag(w, FLAG_GLASS)).length;
+        assert.ok(glassPx > 0, "pixels seen through the glass carry the glass flag");
+        assert.ok(s.cap.last.stats.casts >= CAPTURE_W * CAPTURE_H, "a ray per pixel at least");
+    } finally {
+        s.restore();
+    }
+});
+
+test("no Film Roll in the inventory → 'No film: put a Film Roll in your inventory' (random.click), nothing loaded, reserved or queued", () => {
     const s = setup({ rolls: 0 });
     try {
         s.cap.shutter(s.p, SHOT);
@@ -138,7 +245,7 @@ test("no Film Roll in the inventory → 'No film: put a Film Roll in your invent
         assert.equal(s.c.msgs[0].opts.sound, "random.click");
         assert.equal(camOf(s.p).film, null);
         assert.equal(s.ctx.queue.status().size, 0);
-        assert.equal(s.c.soundsAt.length, 0, "no shutter sound");
+        assert.equal(shutterSounds(s).length, 0, "no shutter sound");
     } finally {
         s.restore();
     }
@@ -156,7 +263,7 @@ test("creative: the Film Roll loads without being consumed", () => {
     }
 });
 
-test("a camera that was never raised (no id) gets one at the shutter, so the commit can find it", () => {
+test("a camera that was never raised (no id) gets one at the shutter, so the frames can be traced to it", () => {
     const s = setup();
     try {
         s.p.inv.setItem(0, new FakeStack(ITEM_CAMERA)); // a /give camera: no data at all
@@ -168,19 +275,21 @@ test("a camera that was never raised (no id) gets one at the shutter, so the com
     }
 });
 
-test("busy: a second shutter during the job, or within the 10-tick relock, → 'Camera busy, try again' and nothing changes; a full queue refuses too", () => {
+test("busy only past the limit: three jobs of the player or a full queue (16) refuse with 'Camera busy, try again' and nothing changes; a finished job frees its place at once (no relock)", () => {
     const s = setup();
     try {
-        s.cap.shutter(s.p, SHOT);
+        for (let k = 0; k < 3; k++) s.cap.shutter(s.p, SHOT);
         s.c.msgs.length = 0;
         s.cap.shutter(s.p, SHOT);
         assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.shot.busy"]);
-        assert.equal(s.ctx.queue.status().size, 1, "still one job");
-        tickUntil(s.c, () => s.ctx.queue.status().size === 0);
+        assert.equal(s.ctx.queue.status().size, 3, "still three jobs");
+        // run until the first job is released: the next shot is taken in that very tick
+        tickUntil(s.c, () => s.ctx.queue.jobsOf(s.p.id).length === 2);
         s.c.msgs.length = 0;
         s.cap.shutter(s.p, SHOT);
-        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.shot.busy"], "the relock right after the release");
-        tick(s.c, 11);
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.shot.done"], "taken at once (v0.1 relocked the shutter 10 ticks)");
+        assert.equal(camOf(s.p).film.n, 4);
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0);
         // fill the queue with other players' jobs
         for (let k = 0; k < QUEUE_CAP; k++) s.ctx.queue.enqueue({ playerId: `other${k}`, kind: "develop", handlers: { step: () => 0, done: () => false } });
         s.c.msgs.length = 0;
@@ -189,77 +298,65 @@ test("busy: a second shutter during the job, or within the 10-tick relock, → '
         assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.shot.busy"], "a full queue");
         assert.equal(camOf(s.p).film.n, n);
         assert.ok(!s.ctx.queue.jobOf(s.p.id));
+        assert.equal(lineWidth({ translate: "filmcam.msg.shot.busy" }, "en_US") <= ACTIONBAR_MAX && lineWidth({ translate: "filmcam.msg.shot.busy" }, "ru_RU") <= ACTIONBAR_MAX, true, "the busy line fits the iPad's actionbar");
+        assert.ok(lineWidth({ translate: "filmcam.msg.shot.done", with: { rawtext: [{ text: "11" }] } }, "ru_RU") <= ACTIONBAR_MAX);
     } finally {
         s.restore();
     }
 });
 
-test("the commit after an eject or a new roll: 'The frame was lost: the film was changed', nothing is written to the store or the camera", () => {
+test("the commit needs no camera: the frame goes into the store under its roll at the reserved index even after the camera's film changed (that roll keeps the frame, the other roll is untouched)", () => {
     const s = setup();
     try {
         s.cap.shutter(s.p, SHOT);
         const roll = camOf(s.p).film.roll;
-        // the film changes while the job runs (another roll in the camera)
-        s.ctx.items.updateCam(s.p.inv.getSlot(0), (c) => ({ ...c, film: { ...c.film, roll: "zzzz0000" } }));
+        // the film changes while the frame exposes (another roll in the camera)
+        s.ctx.items.updateCam(s.p.inv.getSlot(0), (c) => ({ ...c, film: { roll: "zzzz0000", n: 0, cap: 12, by: "Alex", byId: s.p.id, m: "" } }));
         tickUntil(s.c, () => s.ctx.queue.status().size === 0);
-        assert.ok(s.c.chats.some((m) => m.key === "filmcam.msg.shot.lost_film" && m.opts.pitch === 0.6));
-        assert.equal(s.kv.get(frameKey(roll, 0)), undefined);
-        assert.equal(rollInfo(s.store, roll), undefined);
-        assert.equal(rollInfo(s.store, "zzzz0000"), undefined);
-        assert.equal(camOf(s.p).film.n, 0, "no counter moved");
-        // an eject (no film at all) is the same
-        s.c.chats.length = 0;
-        tick(s.c, 11);
-        s.ctx.items.updateCam(s.p.inv.getSlot(0), (c) => ({ ...c, film: { roll: "abcd0001", n: 0, cap: 12, by: "Alex", byId: s.p.id, m: "" } }));
-        s.cap.shutter(s.p, SHOT);
-        s.ctx.items.updateCam(s.p.inv.getSlot(0), (c) => ({ ...c, film: null }));
-        tickUntil(s.c, () => s.ctx.queue.status().size === 0);
-        assert.ok(s.c.chats.some((m) => m.key === "filmcam.msg.shot.lost_film"));
-        assert.equal(storedFrames(s.store), 0);
-    } finally {
-        s.restore();
-    }
-});
-
-test("the cursor retry: a camera that left the inventory parks the job; back within 200 ticks → committed; gone for 200 ticks → 'The frame was lost: the camera left your inventory'", () => {
-    const s = setup();
-    try {
-        s.cap.shutter(s.p, SHOT);
-        const roll = camOf(s.p).film.roll;
-        const held = s.p.inv.items[0];
-        s.p.inv.setItem(0, undefined); // on the cursor
-        tickUntil(s.c, () => s.ctx.queue.status().parked === 1, 3000);
-        assert.equal(s.ctx.queue.status().parked, 1, "parked");
-        assert.ok(s.ctx.queue.isBusy(s.p.id), "the shutter stays locked while parked");
-        assert.equal(s.ctx.queue.reserved(), 1, "the frame stays reserved");
-        tick(s.c, 40);
-        s.p.inv.setItem(5, held); // back, in another slot
-        tickUntil(s.c, () => s.ctx.queue.status().size === 0, 100);
-        assert.equal(camOf(s.p, 5).film.n, 1, "committed into the camera wherever it is");
-        assert.ok(typeof s.kv.get(frameKey(roll, 0)) === "string");
-        // now gone for good
-        tick(s.c, 11);
-        s.p.selectedSlotIndex = 5;
-        s.cap.shutter(s.p, SHOT);
-        s.p.inv.setItem(5, undefined);
-        const t0 = s.c.tick;
-        tickUntil(s.c, () => s.ctx.queue.status().size === 0, 1000);
-        assert.ok(s.c.chats.some((m) => m.key === "filmcam.msg.shot.lost_camera"), "lost after the retries");
-        assert.ok(s.c.tick - t0 >= CURSOR_RETRY_TICKS, `waited ${s.c.tick - t0} ticks`);
-        assert.equal(storedFrames(s.store), 1, "nothing stored for the lost frame");
+        assert.equal(s.cap.last.outcome, "stored");
+        assert.ok(typeof s.kv.get(frameKey(roll, 0)) === "string", "stored under the roll of the shot");
+        assert.equal(rollInfo(s.store, "zzzz0000"), undefined, "the other roll is untouched");
+        assert.deepEqual(camOf(s.p).film, { roll: "zzzz0000", n: 0, cap: 12, by: "Alex", byId: s.p.id, m: "" }, "the camera is not written");
+        assert.ok(!s.c.chats.some((m) => m.key === "filmcam.msg.shot.lost_film" || m.key === "filmcam.msg.shot.lost_camera"));
         assert.deepEqual(s.c.errors, []);
     } finally {
         s.restore();
     }
 });
 
-test("frame 12: i + 1 = cap → the rewind: an Exposed Film naming the roll (shot 12, fr 0…11, m, t0 from the first frame's header), the camera empty, 'Film finished: develop it …'", () => {
+test("the commit needs neither the camera nor the player: a camera on the cursor or in a chest still gets its frame (no parking); a photographer who leaves still gets theirs (the capture is keepOnLeave)", () => {
     const s = setup();
     try {
-        for (let k = 0; k < 12; k++) {
-            shootAndRun(s, { ...SHOT, mode: k % 2 ? "night" : "plain", zoom: k % 3 === 2 ? 2 : 1 });
-            tick(s.c, 11);
-        }
+        s.cap.shutter(s.p, SHOT);
+        const roll = camOf(s.p).film.roll;
+        const held = s.p.inv.items[0];
+        s.p.inv.setItem(0, undefined); // on the cursor
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0, 3000);
+        assert.equal(s.ctx.queue.status().parked, 0, "never parked");
+        assert.ok(typeof s.kv.get(frameKey(roll, 0)) === "string", "stored while the camera was away");
+        s.p.inv.setItem(5, held); // back, in another slot
+        assert.equal(camOf(s.p, 5).film.n, 1, "it counted the frame at the shutter");
+        // the photographer leaves right after the next shot: the frame is committed all the same
+        s.p.selectedSlotIndex = 5;
+        s.cap.shutter(s.p, SHOT);
+        s.ctx.queue.leave(s.p.id); // the queue's before.playerLeave handler (engine/queue_engine.js install)
+        s.p.isValid = false;
+        flush(s.c);
+        assert.equal(s.ctx.queue.status().size, 1, "the capture goes on");
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0, 3000);
+        assert.equal(s.cap.last.outcome, "stored");
+        assert.ok(typeof s.kv.get(frameKey(roll, 1)) === "string", "frame 1 stored after the leave");
+        assert.equal(decodeRollRecord(s.kv.get(rollKey(roll))).record.hold, s.p.id, "held by the photographer (an offline holder: never pruned automatically)");
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("frame 12: the roll's last shutter → its release rewinds: an Exposed Film naming the roll (shot 12, fr 0…11, m, t0 from the first frame's header), the camera empty, 'Film finished: develop it …'", () => {
+    const s = setup();
+    try {
+        for (let k = 0; k < 12; k++) shootAndRun(s, { ...SHOT, mode: k % 2 ? "night" : "plain", zoom: k % 3 === 2 ? 2 : 1 });
         const cam = camOf(s.p);
         assert.equal(cam.film, null, "the camera is empty after the rewind");
         const fi = s.p.inv.find((x) => x.typeId === ITEM_EXPOSED);
@@ -277,6 +374,106 @@ test("frame 12: i + 1 = cap → the rewind: an Exposed Film naming the roll (sho
         assert.ok(s.c.chats.some((m) => m.key === "filmcam.msg.film.finished" && m.opts.sound === "crossbow.loading.end"));
         assert.ok(utf8Bytes(s.p.inv.items[fi].getDynamicProperty(FILM_DP)) < 1024, "the film data stays < 1 KB");
         assert.equal(s.p.inv.items[1].amount, 2, "one roll used for 12 frames");
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("v0.2 the rewind waits for the roll's pending captures: the last three shutters are taken at once (n 12), a shutter or rewindRetry meanwhile does nothing ('Camera busy'), and the Exposed Film comes after the last frame is committed, with all 12 frames", () => {
+    const s = setup({ film: { roll: "wait0001", n: 9, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(9) } });
+    try {
+        for (let k = 0; k < 3; k++) s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.equal(camOf(s.p).film.n, 12, "frames 9, 10, 11 reserved at once");
+        assert.deepEqual(s.c.msgs.map((m) => m.args[0]), ["2", "1", "0"], "'Click! Frames left: 0' on the last");
+        tick(s.c, 2);
+        s.c.msgs.length = 0;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.shot.busy"], "a full roll still exposing: 'Camera busy'");
+        s.film.rewindRetry(s.p);
+        assert.equal(camOf(s.p).film?.roll, "wait0001", "rewindRetry waits too");
+        assert.equal(s.film.rewind(s.p, { index: 0 }), "pending");
+        assert.equal(s.p.inv.find((x) => x.typeId === ITEM_EXPOSED), -1, "no Exposed Film while frames expose");
+        let rewoundAt = -1, lastCommit = -1;
+        tickUntil(s.c, () => {
+            if (s.cap.last?.i === 11 && lastCommit < 0) lastCommit = s.c.tick;
+            if (rewoundAt < 0 && s.p.inv.find((x) => x.typeId === ITEM_EXPOSED) >= 0) rewoundAt = s.c.tick;
+            return rewoundAt >= 0;
+        }, 3000);
+        assert.ok(rewoundAt >= lastCommit && lastCommit > 0, `the rewind (${rewoundAt}) after the last commit (${lastCommit})`);
+        const film = parseFilmData(s.p.inv.items[s.p.inv.find((x) => x.typeId === ITEM_EXPOSED)].getDynamicProperty(FILM_DP));
+        assert.equal(film.roll, "wait0001");
+        assert.deepEqual(film.fr, [...Array(12).keys()]);
+        assert.deepEqual([9, 10, 11].map((i) => typeof s.kv.get(frameKey("wait0001", i))), ["string", "string", "string"], "the three frames are in the store");
+        assert.equal(camOf(s.p).film, null);
+        assert.ok(s.c.chats.some((m) => m.key === "filmcam.msg.film.finished"));
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("v0.2 an unknown optional film field (area P's CamFilm.dev) survives the shutter (the id write and the reservation), the commits (also a copy's), a lost frame's give-back, and is carried at the rewind: developed frames stay out of the Exposed Film's fr", () => {
+    const s = setup({ keep: true, film: { roll: "keep0001", n: 4, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(4), dev: [0, 2], extra: "x" } });
+    try {
+        const raw = () => parseCamKeep(s.p.inv.items[0].getDynamicProperty(CAM_DP));
+        // a camera without an id (the id write), then the reservation
+        s.p.inv.setItem(0, cameraStack({ v: 1, id: "", mode: "plain", zoom: 1, film: { roll: "keep0001", n: 4, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(4), dev: [0, 2], extra: "x" } }, true));
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.ok(raw().id && raw().film.n === 5, JSON.stringify(raw()));
+        assert.deepEqual([raw().film.dev, raw().film.extra], [[0, 2], "x"], "after the shutter");
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0);
+        assert.deepEqual([raw().film.dev, raw().film.extra], [[0, 2], "x"], "after the commit");
+        // a copy took the next index meanwhile: the commit writes the camera (n, codes)
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        rollInfo(s.store, "keep0001").next = 6; // a copy shot index 5
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0);
+        assert.equal(s.cap.last.i, 6, "the frame went to the next free index");
+        assert.equal(raw().film.n, 7);
+        assert.deepEqual([raw().film.dev, raw().film.extra], [[0, 2], "x"], "after a copy's commit");
+        // a lost frame gives its index back (the store full at the commit)
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        s.store.rolls.set("fill0001", { by: "X", byId: "x", next: FILM_STORE_MAX, seen: s.c.tick, hold: "x", holdName: "X", frames: new Set([...Array(FILM_STORE_MAX).keys()]), wroteSeen: s.c.tick });
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0);
+        s.store.rolls.delete("fill0001");
+        assert.equal(raw().film.n, 7, "given back");
+        assert.deepEqual([raw().film.dev, raw().film.extra], [[0, 2], "x"], "after the give-back");
+        // the rest of the roll, then the rewind: the developed frames 0 and 2 stay out of fr
+        while (raw()?.film && raw().film.n < 12) shootAndRun(s);
+        const fi = s.p.inv.find((x) => x.typeId === ITEM_EXPOSED);
+        assert.ok(fi >= 0, "rewound");
+        const film = parseFilmData(s.p.inv.items[fi].getDynamicProperty(FILM_DP));
+        assert.equal(film.shot, 12);
+        assert.deepEqual(film.fr, [1, 3, 4, 5, 6, 7, 8, 9, 10, 11], "every shot frame but the developed 0 and 2");
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("lost frames give their index back only when it is still the camera's last: the store full at the commit for the last of three gives 2 back (n 2), for the middle one leaves a blank frame (n stays 3)", () => {
+    const s = setup({ film: { roll: "lost0001", n: 0, cap: 12, by: "Alex", byId: "-100", m: "" } });
+    const fill = () => s.store.rolls.set("fill0001", { by: "X", byId: "x", next: FILM_STORE_MAX, seen: s.c.tick, hold: "x", holdName: "X", frames: new Set([...Array(FILM_STORE_MAX).keys()]), wroteSeen: s.c.tick });
+    try {
+        for (let k = 0; k < 3; k++) s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        // the store fills just before the last commit
+        tickUntil(s.c, () => s.cap.last?.i === 1);
+        fill();
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0);
+        s.store.rolls.delete("fill0001");
+        assert.equal(s.cap.last.outcome, "refused_store");
+        assert.ok(s.c.msgs.some((m) => m.key === "filmcam.msg.store.full"), "the store hint");
+        assert.deepEqual([camOf(s.p).film.n, camOf(s.p).film.m], [2, "p1p1"], "the last reserved index went back");
+        // now the middle one of three is lost
+        s.c.msgs.length = 0;
+        for (let k = 0; k < 3; k++) s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick }); // indices 2, 3, 4
+        tickUntil(s.c, () => s.cap.last?.i === 2);
+        fill();
+        tickUntil(s.c, () => s.cap.last?.outcome === "refused_store");
+        s.store.rolls.delete("fill0001");
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0);
+        assert.equal(camOf(s.p).film.n, 5, "index 3 stays spent: frame 4 was reserved after it");
+        assert.deepEqual([...rollInfo(s.store, "lost0001").frames].sort(), [0, 1, 2, 4], "a blank frame at 3");
         assert.deepEqual(s.c.errors, []);
     } finally {
         s.restore();
@@ -307,7 +504,7 @@ test("a full inventory keeps the full roll in the camera (n = 12): 'make room �
     }
 });
 
-test("the 12th frame's commit with an item on the inventory cursor and one free slot (R1, decision 14): that slot is the cursor item's — 'make room …', pending, nothing given; the cursor emptied → the 40-tick retry rewinds into it", () => {
+test("the 12th frame with an item on the inventory cursor and one free slot (R1, decision 14): that slot is the cursor item's — 'make room …', pending, nothing given; the cursor emptied → the 40-tick retry rewinds into it", () => {
     const s = setup({ film: { roll: "curs0002", n: 11, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(11) } });
     try {
         for (let i = 2; i < 36; i++) s.p.inv.setItem(i, new FakeStack("minecraft:dirt", 64));
@@ -329,36 +526,39 @@ test("the 12th frame's commit with an item on the inventory cursor and one free 
     }
 });
 
-test("copies: two cameras naming one roll allocate i = max(n, next) — the second commit takes the next index and m gets '--' for the skipped one", () => {
+test("copies: two cameras naming one roll — the copy reserves its own n, the commit takes i = max(n, next): the next free index, and m reads '--' for the index the other camera took", () => {
     const s = setup();
     try {
         shootAndRun(s); // camera A: frame 0
         const a = camOf(s.p);
         const copy = cameraStack({ ...a, film: { ...a.film } }); // a /clone copy (n 1)
-        tick(s.c, 11);
         shootAndRun(s); // A: frame 1 (n 2)
         s.p.inv.setItem(0, copy); // now shoot with the copy (its n is still 1)
-        tick(s.c, 11);
         shootAndRun(s);
         const b = camOf(s.p);
         assert.equal(b.film.n, 3, "the copy took index 2 = roll.next");
         assert.equal(b.film.m, "p1--p1", "index 1 was shot by the other camera");
         assert.deepEqual([...rollInfo(s.store, a.film.roll).frames].sort(), [0, 1, 2]);
+        assert.equal(dropCode("p1n1", 1), "p1", "dropCode: the last code is cut");
+        assert.equal(dropCode("p1n1t2", 1), "p1--t2", "an earlier one reads '--'");
+        assert.equal(dropCode("", 0), "");
     } finally {
         s.restore();
     }
 });
 
-test("the store full at the commit (an operator change meanwhile) → refused with the store hint, nothing counted", () => {
+test("the store full at the commit (an operator change meanwhile) → refused with the store hint, the reserved frame given back (nothing counted)", () => {
     const s = setup();
     try {
         s.cap.shutter(s.p, SHOT);
         const roll = camOf(s.p).film.roll;
+        assert.equal(camOf(s.p).film.n, 1, "reserved at the shutter");
         // the store fills while the job runs (held rolls: never pruned)
         s.store.rolls.set("fill0001", { by: "X", byId: "x", next: FILM_STORE_MAX, seen: s.c.tick, hold: "x", holdName: "X", frames: new Set([...Array(FILM_STORE_MAX).keys()]), wroteSeen: s.c.tick });
         tickUntil(s.c, () => s.ctx.queue.status().size === 0);
         assert.ok(s.c.msgs.some((m) => m.key === "filmcam.msg.store.full"));
-        assert.equal(camOf(s.p).film.n, 0);
+        assert.equal(camOf(s.p).film.n, 0, "given back");
+        assert.equal(camOf(s.p).film.m, "");
         assert.equal(s.kv.get(frameKey(roll, 0)), undefined);
     } finally {
         s.restore();
@@ -368,7 +568,7 @@ test("the store full at the commit (an operator change meanwhile) → refused wi
 test("at the world cap: the shutter refuses with the store hint (+ the operators' pointer once per 12,000 ticks); an old orphan is pruned automatically and the shot goes on", () => {
     const s = setup();
     try {
-        const op = fakePlayer({ dim: s.dim, id: "-200", name: "Op" });
+        const op = fakePlayer({ dim: s.dim, id: "-200", name: "Op", head: { x: 200, y: -58, z: 200 } });
         s.c.players.push(op);
         s.c.admins.add(op.id);
         // the store is full of rolls held in an offline inventory: never pruned automatically
@@ -412,163 +612,119 @@ test("over the photographer's share (96) → 'You have too much undeveloped film
     }
 });
 
-test("a job released by an error or the watchdog loses the frame with 'The frame was lost: try again'", () => {
+test("a job released by an error or the watchdog loses the frame with 'The frame was lost: try again', and the reserved frame goes back", () => {
     const s = setup();
     try {
         s.cap.shutter(s.p, SHOT);
+        assert.equal(camOf(s.p).film.n, 1);
         s.ctx.queue.jobOf(s.p.id).data.params.vfov = Number.NaN; // createCapture throws in start()
         tickUntil(s.c, () => s.ctx.queue.status().size === 0);
         flush(s.c);
         assert.ok(s.c.chats.some((m) => m.key === "filmcam.capture.lost"), JSON.stringify(s.c.chats));
         assert.equal(s.cap.last.outcome, "error");
+        assert.equal(camOf(s.p).film.n, 0, "no counter moved in the end");
+        // the watchdog: a held job (the E2E seam) is released after 400 ticks
+        s.cap.shutter(s.p, SHOT);
+        s.ctx.queue.jobOf(s.p.id).data.holdUntil = Number.POSITIVE_INFINITY;
+        s.c.chats.length = 0;
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0, 600);
+        flush(s.c);
+        assert.equal(s.cap.last.outcome, "watchdog");
+        assert.ok(s.c.chats.some((m) => m.key === "filmcam.capture.lost"));
         assert.equal(camOf(s.p).film.n, 0);
     } finally {
         s.restore();
     }
 });
 
-test("the progress line: 'Exposing… N%' while the job runs", () => {
+test("no progress line at all (v0.2: no 'Exposing… N%' wait): nothing posts one while three frames expose", () => {
     const s = setup();
     try {
-        s.cap.shutter(s.p, SHOT);
-        tick(s.c, 2);
-        const p = s.c.progress.find((x) => x.content?.translate === "filmcam.msg.shot.exposing");
-        assert.ok(p && /^\d+%$/.test(p.content.with.rawtext[0].text), JSON.stringify(s.c.progress.slice(0, 2)));
+        for (let k = 0; k < 3; k++) s.cap.shutter(s.p, SHOT);
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0);
+        assert.deepEqual(s.c.progress, []);
     } finally {
         s.restore();
     }
 });
 
-test("the camera is seen working (beta walk 2026-12-13): 'Click!' holds 20 ticks, 'Exposing… 0%' at the shutter, then the queue's 'Exposing… N%'; a second tap's 'Camera busy' (an alert) stays its full hold over the progress and the commit's 'Click! Frames left', which shows its whole hold after it — through the real arbiter", () => {
-    // ~5,400 rays at 0.07 ms each in 5-ms slices ≈ 76 ticks: the retail scene's ~3.4 s
-    const s = setup({ film: { roll: "seqn0001", n: 0, cap: 12, by: "Alex", byId: "-100", m: "" }, dim: { msPerRay: 0.07 } });
+test("the shot is seen at once through the real arbiter: 'Click! Frames left: k' holds CLICK_HOLD_TICKS, then the status line (which counts the frame already); a tap past the limit is 'Camera busy' (an alert) for its 60 ticks; nothing at the commits, no progress line", () => {
+    // ~5,400 rays at 0.2 ms each in 20-ms slices ≈ 54 ticks per frame
+    const s = setup({ film: { roll: "seqn0001", n: 0, cap: 12, by: "Alex", byId: "-100", m: "" }, dim: { msPerRay: 0.2 } });
     try {
-        // engine/ctx.js in small: ctx.msg and ctx.actionbar.progress feed one arbiter, rendered every tick
-        const ab = createActionbar(), sent = [];
-        const msg0 = s.ctx.msg;
-        s.ctx.msg = (p, key, args = [], opts = {}) => { msg0(p, key, args, opts); postMessage(ab, key, s.c.tick, opts.hold, opts.soft === true, opts.alert === true); };
-        s.ctx.actionbar.progress = (p, content) => {
-            s.c.progress.push({ p: p.name, content });
-            setProgress(ab, content ? `exposing ${content.with.rawtext[0].text}` : null, s.c.tick);
-        };
-        const see = () => { const c = render(ab, s.c.tick); if (c !== undefined) sent.push([s.c.tick, c]); };
-        setStatus(ab, "status");
-        see();
+        const { sent, see, at } = arbiter(s);
         const t0 = s.c.tick;
-        s.cap.shutter(s.p, { ...SHOT, tick: t0 });
+        const taps = [t0, t0 + 5, t0 + 10, t0 + 15];
+        for (let k = 0; k < 400 && !(s.ctx.queue.status().size === 0 && s.c.tick > t0 + 200); k++) {
+            if (taps.includes(s.c.tick)) s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+            see();
+            tick(s.c);
+        }
         see();
         assert.equal(CLICK_HOLD_TICKS, 20);
-        assert.equal(s.c.msgs.find((m) => m.key === "filmcam.msg.shot.click")?.opts.hold, 20, "'Click!' asks for 20 ticks");
-        assert.equal(s.c.progress[0]?.content?.with?.rawtext?.[0]?.text, "0%", "'Exposing… 0%' at the shutter");
-        let tBusy = -1;
-        for (let k = 0; k < 600 && !(tBusy > 0 && s.ctx.queue.status().size === 0 && s.c.tick > tBusy + 140); k++) {
-            tick(s.c);
-            if (s.c.tick === t0 + 40) {
-                assert.ok(s.ctx.queue.jobOf(s.p.id), "the job still runs at the second tap");
-                s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
-                tBusy = s.c.tick;
-                assert.equal(s.c.msgs.at(-1).key, "filmcam.msg.shot.busy");
-                assert.equal(s.c.msgs.at(-1).opts.alert, true, "the refusal is an alert");
-            }
-            see();
-        }
-        const done = s.c.msgs.find((m) => m.key === "filmcam.msg.shot.done");
-        assert.ok(done && done.tick > tBusy && done.tick < tBusy + 60, `the commit came while 'Camera busy' was held (commit at ${done?.tick}, busy at ${tBusy})`);
-        const at = (t) => sent.filter(([x]) => x === t).map(([, c]) => c);
-        assert.deepEqual(at(t0), ["status", "filmcam.msg.shot.click"].slice(sent[0][0] === t0 ? 0 : 1), JSON.stringify(sent.slice(0, 3)));
-        assert.ok(sent.filter(([t]) => t > t0 && t < t0 + 20).length === 0, "nothing replaces 'Click!' for 20 ticks");
-        assert.match(at(t0 + 20)[0] ?? "", /^exposing \d+%$/, "then the progress, at once");
-        assert.ok(sent.some(([t, c]) => t > t0 + 20 && t < tBusy && /^exposing [1-9]\d*%$/.test(c)), "the progress moves on");
-        assert.deepEqual(at(tBusy), ["filmcam.msg.shot.busy"]);
-        const during = sent.filter(([t]) => t > tBusy && t < tBusy + 60);
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.shot.done", "filmcam.msg.shot.done", "filmcam.msg.shot.done", "filmcam.msg.shot.busy"], "three shots, the fourth refused; nothing at the commits");
+        assert.deepEqual(s.c.msgs.slice(0, 3).map((m) => m.args[0]), ["11", "10", "9"]);
+        assert.equal(at(t0).at(-1), "filmcam.msg.shot.done", "'Click!' in the shutter tick");
+        assert.deepEqual(at(t0 + 5), ["filmcam.msg.shot.done"], "the second shot's at once");
+        assert.deepEqual(at(t0 + 15), ["filmcam.msg.shot.busy"]);
+        const during = sent.filter(([t]) => t > t0 + 15 && t < t0 + 75);
         assert.ok(during.every(([, c]) => c === "filmcam.msg.shot.busy"), `'Camera busy' held its 60 ticks: ${JSON.stringify(during)}`);
-        assert.deepEqual(at(tBusy + 60), ["filmcam.msg.shot.done"], "then 'Click! Frames left: 11' — which waited behind the alert");
-        assert.deepEqual(sent.at(-1), [tBusy + 120, "status"], "and the status, after that line's whole hold");
-    } finally {
-        s.restore();
-    }
-});
-
-test("a roll's first shot (re-walk 2026-12-13): 'Film loaded ∙ frames: 12' holds only CLICK_HOLD_TICKS, like the 'Click!' it replaces, then 'Exposing… N%' shows until the commit's 'Click! Frames left: 11' — through the real arbiter", () => {
-    // no film in the camera: this shot loads one (setup's slot 1); ~76 ticks of exposure as on the retail scene
-    const s = setup({ dim: { msPerRay: 0.07 } });
-    try {
-        // engine/ctx.js in small: ctx.msg and ctx.actionbar.progress feed one arbiter, rendered every tick
-        const ab = createActionbar(), sent = [];
-        const msg0 = s.ctx.msg;
-        s.ctx.msg = (p, key, args = [], opts = {}) => { msg0(p, key, args, opts); postMessage(ab, key, s.c.tick, opts.hold, opts.soft === true, opts.alert === true); };
-        s.ctx.actionbar.progress = (p, content) => {
-            s.c.progress.push({ p: p.name, content });
-            setProgress(ab, content ? `exposing ${content.with.rawtext[0].text}` : null, s.c.tick);
-        };
-        const see = () => { const c = render(ab, s.c.tick); if (c !== undefined) sent.push([s.c.tick, c]); };
-        setStatus(ab, "status");
-        see();
-        const t0 = s.c.tick;
-        s.cap.shutter(s.p, { ...SHOT, tick: t0 });
-        see();
-        assert.ok(camOf(s.p).film, "the shot loaded the film");
-        const loaded = s.c.msgs.find((m) => m.key === "filmcam.msg.film.loaded");
-        assert.ok(loaded, "'Film loaded ∙ frames: 12'");
-        assert.equal(loaded.opts.hold, CLICK_HOLD_TICKS, "it asks for the short hold of 'Click!'");
-        assert.equal(loaded.opts.sound, "crossbow.loading.end", "with its sound");
-        assert.ok(!s.c.msgs.some((m) => m.key === "filmcam.msg.shot.click"), "no 'Click!' over it");
-        for (let k = 0; k < 600 && s.ctx.queue.status().size > 0; k++) { tick(s.c); see(); }
-        assert.equal(s.ctx.queue.status().size, 0, "the job ended");
-        for (let k = 0; k < 80; k++) { tick(s.c); see(); }
-        const at = (t) => sent.filter(([x]) => x === t).map(([, c]) => c);
-        assert.equal(at(t0).at(-1), "filmcam.msg.film.loaded", JSON.stringify(sent.slice(0, 3)));
-        assert.ok(sent.filter(([t]) => t > t0 && t < t0 + CLICK_HOLD_TICKS).length === 0, "nothing replaces it for 20 ticks");
-        assert.match(at(t0 + CLICK_HOLD_TICKS)[0] ?? "", /^exposing \d+%$/, `then the progress, at once: ${JSON.stringify(sent.slice(0, 4))}`);
-        const done = s.c.msgs.find((m) => m.key === "filmcam.msg.shot.done");
-        assert.ok(done && done.args[0] === "11" && done.tick > t0 + CLICK_HOLD_TICKS + 20, `the commit came later (${done?.tick})`);
-        assert.ok(sent.some(([t, c]) => t > t0 + CLICK_HOLD_TICKS && t < done.tick && /^exposing [1-9]\d*%$/.test(c)), "the progress moves on before the commit");
-        assert.ok(sent.filter(([t]) => t > t0 + CLICK_HOLD_TICKS && t < done.tick).every(([, c]) => /^exposing \d+%$/.test(c)), "only the progress until the commit");
-        assert.deepEqual(at(done.tick), ["filmcam.msg.shot.done"], "then 'Click! Frames left: 11'");
+        assert.deepEqual(at(t0 + 75), ["status"], "then the status line");
+        assert.ok(!sent.some(([, c]) => c === "progress"), "no progress line");
+        assert.deepEqual(s.c.progress, []);
+        assert.equal(camOf(s.p).film.n, 3);
         assert.deepEqual(s.c.errors, []);
     } finally {
         s.restore();
     }
 });
 
-test("a press the camera takes again ends an earlier 'Camera busy' (the alert is stale): a child tapping every 10 ticks sees the new shot's 'Click!' at once and then its progress, never 'Camera busy, try again' over a shot that was taken", () => {
-    const s = setup({ film: { roll: "seqn0002", n: 0, cap: 12, by: "Alex", byId: "-100", m: "" }, dim: { msPerRay: 0.07 } });
+test("a roll's first shot: 'Film loaded ∙ frames: 12' holds CLICK_HOLD_TICKS, like the 'Click!' it replaces, then the status line — through the real arbiter; nothing at the commit", () => {
+    const s = setup({ dim: { msPerRay: 0.07 } });
     try {
-        // engine/ctx.js in small: ctx.msg, ctx.actionbar.progress and .endAlert feed one arbiter, rendered every tick
-        const ab = createActionbar(), sent = [];
-        const msg0 = s.ctx.msg;
-        s.ctx.msg = (p, key, args = [], opts = {}) => { msg0(p, key, args, opts); postMessage(ab, key, s.c.tick, opts.hold, opts.soft === true, opts.alert === true); };
-        s.ctx.actionbar.progress = (p, content) => {
-            s.c.progress.push({ p: p.name, content });
-            setProgress(ab, content ? `exposing ${content.with.rawtext[0].text}` : null, s.c.tick);
-        };
-        const end0 = s.ctx.actionbar.endAlert;
-        s.ctx.actionbar.endAlert = (p) => { end0?.(p); endAlert(ab); };
-        const see = () => { const c = render(ab, s.c.tick); if (c !== undefined) sent.push([s.c.tick, c]); };
-        setStatus(ab, "status");
+        const { sent, see, at } = arbiter(s);
+        const t0 = s.c.tick;
+        s.cap.shutter(s.p, { ...SHOT, tick: t0 });
         see();
-        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
-        see();
-        // a tap every 10 ticks: refused while the first photo is exposed (and in the 10-tick relock), taken once it is free
-        let lastBusy = -1, taken = -1;
-        for (let k = 0; k < 400 && taken < 0; k++) {
+        assert.ok(camOf(s.p).film, "the shot loaded the film");
+        const loaded = s.c.msgs.find((m) => m.key === "filmcam.msg.film.loaded");
+        assert.ok(loaded && loaded.opts.hold === CLICK_HOLD_TICKS && loaded.opts.sound === "crossbow.loading.end");
+        assert.ok(!s.c.msgs.some((m) => m.key === "filmcam.msg.shot.done"), "no 'Click!' over it");
+        for (let k = 0; k < 600 && s.ctx.queue.status().size > 0; k++) { tick(s.c); see(); }
+        for (let k = 0; k < 80; k++) { tick(s.c); see(); }
+        assert.equal(at(t0).at(-1), "filmcam.msg.film.loaded");
+        assert.ok(sent.filter(([t]) => t > t0 && t < t0 + CLICK_HOLD_TICKS).length === 0, "nothing replaces it for 20 ticks");
+        assert.deepEqual(at(t0 + CLICK_HOLD_TICKS), ["status"], "then the status line");
+        assert.equal(s.c.msgs.length, 1, "nothing at the commit");
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("a press the camera takes again ends an earlier 'Camera busy' (the alert is stale): a child tapping every 10 ticks past the limit sees the next shot's 'Click!' at once, never 'Camera busy, try again' over a shot that was taken", () => {
+    const s = setup({ film: { roll: "seqn0002", n: 0, cap: 12, by: "Alex", byId: "-100", m: "" }, dim: { msPerRay: 0.2 } });
+    try {
+        const { sent, see, at } = arbiter(s);
+        let lastBusy = -1, taken = -1, shots = 0;
+        for (let k = 0; k < 600 && taken < 0; k++) {
             tick(s.c);
             if (s.c.tick % 10 === 0) {
                 const n = s.c.msgs.length;
                 s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
                 const answer = s.c.msgs.slice(n).map((m) => m.key);
                 if (answer.includes("filmcam.msg.shot.busy")) lastBusy = s.c.tick;
-                else if (answer.includes("filmcam.msg.shot.click")) taken = s.c.tick;
+                else if (answer.includes("filmcam.msg.shot.done") || answer.includes("filmcam.msg.film.loaded")) {
+                    shots++;
+                    if (lastBusy > 0) taken = s.c.tick;
+                }
             }
             see();
         }
-        assert.ok(lastBusy > 0 && taken > lastBusy && taken - lastBusy < 60, `the second shot (${taken}) came while the last 'Camera busy' (${lastBusy}) was still held`);
-        assert.ok(s.c.msgs.some((m) => m.key === "filmcam.msg.shot.done" && m.tick < taken), "the first photo was committed before");
+        assert.ok(shots >= 4 && lastBusy > 0 && taken > lastBusy && taken - lastBusy < 60, `a shot (${taken}) while the last 'Camera busy' (${lastBusy}) was still held`);
         for (let k = 0; k < 40; k++) { tick(s.c); see(); }
-        const at = (t) => sent.filter(([x]) => x === t).map(([, c]) => c);
-        assert.deepEqual(at(taken), ["filmcam.msg.shot.click"], `the new shot's 'Click!' at once: ${JSON.stringify(sent.filter(([t]) => t >= lastBusy))}`);
+        assert.deepEqual(at(taken), ["filmcam.msg.shot.done"], `the new shot's 'Click!' at once: ${JSON.stringify(sent.filter(([t]) => t >= lastBusy))}`);
         assert.ok(sent.every(([t, c]) => t <= taken || c !== "filmcam.msg.shot.busy"), "'Camera busy' never comes back over the shot");
-        assert.match(at(taken + CLICK_HOLD_TICKS)[0] ?? "", /^exposing \d+%$/, "then the new photo's progress");
         assert.deepEqual(s.c.errors, []);
     } finally {
         s.restore();
@@ -732,11 +888,11 @@ test("copies, full inventory: a camera whose roll a copy filled loses the frame 
         // the next shutter refuses at step 0: no capture job, nothing lost after a 3-5 s capture
         tick(s.c, 11);
         s.c.msgs.length = 0;
-        const shutters = s.c.soundsAt.length;
+        const shutters = shutterSounds(s).length;
         s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
         assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.film.make_room"], "refused up front with the hint");
         assert.equal(s.ctx.queue.status().size, 0, "no capture job");
-        assert.equal(s.c.soundsAt.length, shutters, "no shutter sound for a refused shot");
+        assert.equal(shutterSounds(s).length, shutters, "no shutter sound for a refused shot");
         // a slot frees: the pending retry rewinds the whole roll
         s.p.inv.setItem(20, undefined);
         s.film.pendingTick();
@@ -753,7 +909,7 @@ test("copies, full inventory: a camera whose roll a copy filled loses the frame 
     }
 });
 
-test("copies, two rolls under one camera id: the commit takes the camera that holds the job's roll, even when the copy with another roll is selected (no false 'film was changed')", () => {
+test("copies, two rolls under one camera id: the frame goes to the roll of the shot even when the copy with another roll is selected (no false 'film was changed'); with no camera holding the roll any more it is stored all the same", () => {
     const s = setup();
     try {
         // camera X (slot 0) and its /clone copy Y (slot 4), Y re-loaded with another roll after an eject
@@ -765,16 +921,19 @@ test("copies, two rolls under one camera id: the commit takes the camera that ho
         s.p.selectedSlotIndex = 4; // the player selects the copy before the commit
         tickUntil(s.c, () => s.ctx.queue.status().size === 0);
         assert.ok(!s.c.chats.some((m) => m.key === "filmcam.msg.shot.lost_film"), JSON.stringify(s.c.chats));
-        assert.equal(camOf(s.p, 0).film.n, 1, "the frame went into X");
+        assert.equal(camOf(s.p, 0).film.n, 1, "the frame counts in X (reserved at the shutter)");
+        assert.ok(typeof s.kv.get(frameKey(roll, 0)) === "string", "stored under X's roll");
         assert.deepEqual(camOf(s.p, 4).film, other, "Y is untouched");
         assert.equal(s.cap.last.outcome, "stored");
-        // the id-only fallback still reports a changed film when no camera holds the roll any more
-        tick(s.c, 11);
+        // no camera holds the roll any more: the frame is stored under it all the same (whatever item names the roll
+        // counts it: it was reserved at the shutter)
         s.p.selectedSlotIndex = 0;
         s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
         s.ctx.items.updateCam(s.p.inv.getSlot(0), (c) => ({ ...c, film: { ...c.film, roll: "zzzz0002" } }));
         tickUntil(s.c, () => s.ctx.queue.status().size === 0);
-        assert.ok(s.c.chats.some((m) => m.key === "filmcam.msg.shot.lost_film"), "lost: no camera holds the roll");
+        assert.ok(!s.c.chats.some((m) => m.key === "filmcam.msg.shot.lost_film"), "nothing lost");
+        assert.ok(typeof s.kv.get(frameKey(roll, 1)) === "string", "frame 1 under the roll of the shot");
+        assert.equal(rollInfo(s.store, "zzzz0002"), undefined);
         assert.deepEqual(s.c.errors, []);
     } finally {
         s.restore();
