@@ -5,7 +5,10 @@
 // plus the header counters, over an INJECTED world adapter whose methods mirror Dimension's (the engine wraps the
 // dimension; the tests pass tests/unit/fakeworld.mjs):
 //   getBlockFromRay(location, direction, options) → {block: {typeId, location}, face, faceLocation} | undefined
-//                                                   (may throw: a hit in a not-ticking chunk, F23)
+//                                                   (a hit in a not-ticking chunk: the cast may throw, F23, or return
+//                                                   a hit whose block.typeId / block.location getters throw
+//                                                   LocationInUnloadedChunkError — BDS 1.26.66.1, E2E 2026-12-13;
+//                                                   both read inside the cast's try: a throw either way)
 //   isChunkLoaded(location) → boolean
 //   getLightLevel(location), getSkyLightLevel(location) → 0..15 (they don't throw in unloaded chunks, F21)
 //   mapColor?(hit) → {red, green, blue} 0..1 (minecraft:map_color tintedColor), blockName?(hit) → localizationKey
@@ -17,9 +20,13 @@
 //
 // Per pixel (§6, F23):
 //  * d = rayDir (core/raymath.js); reach = reach(origin, d, the job's chunk cache) (core/reach.js, ≤ 96).
-//  * Cast getBlockFromRay(from, d, {maxDistance: floor(rest), includeLiquidBlocks, includePassableBlocks: true}),
-//    rest = reach − (distance already travelled); floor(rest) < 1 → unknown (haze). maxDistance is floored and
-//    inclusive in the engine, so floor(rest) never reaches into the unloaded column reach() stopped before.
+//  * Cast getBlockFromRay(from, d, {maxDistance: castSteps(from, d, rest), includeLiquidBlocks,
+//    includePassableBlocks: true}), rest = reach − (distance already travelled). The engine counts maxDistance in CELL
+//    STEPS, one per cell boundary the ray crosses (≈ |Δx| + |Δy| + |Δz|, not the Euclidean length: a diagonal ray with
+//    maxDistance 70 stopped 64.6 blocks out, BDS 1.26.66.1, E2E 2026-12-13; inclusive, F23: a face 5.5 out is hit
+//    with 6, missed with 5). castSteps = the cell steps from `from` to the cell holding the point `rest` out, so a ray
+//    walks every cell up to its reach and none past it (spec §6's floor(rest) cut a frame's corner rays to ~58 % of
+//    their reach), never into the unloaded column reach() stopped 0.01 before. castSteps < 1 → unknown (haze).
 //    excludeTypes is passed only on a re-cast (it costs ×1.5–2). At most MAX_HOPS casts per pixel.
 //  * The hit distance is recomputed from the hit location (block.location + faceLocation) to the job origin.
 //  * The ray origin's own cell returned at its exit face (an eye inside leaves) → re-cast from the exit point + 0.01.
@@ -37,7 +44,7 @@
 //    a hit (foliage flag for plants, by id: isFoliage); leaves count as opaque (foliage). Solid / emissive → a hit.
 //  * No hit: sky if d.y > SKY_MIN_DY and (reach is the full maxReach or the ray leaves the build height within
 //    reach); otherwise haze at depth(reach). A throw is haze too (counted), so is a pixel that ran out of hops or
-//    whose floor(rest) is below 1 — except below a water surface, where all of these show the water itself.
+//    whose castSteps is below 1 — except below a water surface, where all of these show the water itself.
 //  * Entities: slab tests against the snapshotted boxes from the job origin (core/raymath.js rayBox); the nearer of
 //    block and entity wins (a tie goes to the block). Glass and water met before the entity tint it.
 //  * Light (F21): L = getLightLevel(c), S = getSkyLightLevel(c), c = hit cell + face normal (entities: the box centre
@@ -500,6 +507,19 @@ export function createCapture(params, world) {
     };
 }
 
+/**
+ * The getBlockFromRay maxDistance that walks exactly the cells a ray enters within `t` blocks of `from`: the engine
+ * counts maxDistance in cell steps (one per cell boundary crossed, inclusive; see the header), so it is the Manhattan
+ * distance between the start cell and the cell holding the point t out along d (a unit vector). Every cell entered at a
+ * Euclidean distance ≤ t is walked, none beyond the cell of that point.
+ * @param {Vec3} from @param {Vec3} d unit direction @param {number} t
+ */
+export function castSteps(from, d, t) {
+    return Math.abs(Math.floor(from.x + d.x * t) - Math.floor(from.x)) +
+        Math.abs(Math.floor(from.y + d.y * t) - Math.floor(from.y)) +
+        Math.abs(Math.floor(from.z + d.z * t) - Math.floor(from.z));
+}
+
 /** True when every pixel is done. @param {CaptureJob} job */
 export const captureDone = (job) => job.next >= job.total;
 
@@ -703,7 +723,7 @@ function tracePixel(job, k) {
     for (;;) {
         if (casts >= MAX_HOPS) { st.hopLimit++; break; }
         const rest = Math.min(reachD, water ? water.end : Infinity) - at;
-        const maxD = Math.floor(rest + 1e-7);
+        const maxD = rest > 0 ? castSteps(from, d, rest) : 0;
         if (maxD < 1) break;
         /** @type {CastOptions} */
         const opts = { maxDistance: maxD, includeLiquidBlocks: liquids, includePassableBlocks: true };
@@ -711,14 +731,23 @@ function tracePixel(job, k) {
         casts++;
         /** @type {RayHit | undefined} */
         let hit;
+        /** @type {Vec3} */
+        let loc = o;
+        let typeId = "";
         try {
             hit = world.getBlockFromRay(from, d, opts);
+            if (hit) {
+                // a hit in a chunk that is loaded but not ticking comes back with a block whose getters throw
+                // (LocationInUnloadedChunkError, BDS 1.26.66.1): the same unknown country as a cast that throws. Read
+                // once here, the later reads of this hit in this call are safe (the chunk can't start ticking mid-call)
+                loc = hit.block.location;
+                typeId = hit.block.typeId;
+            }
         } catch {
             st.throws++;
             break;
         }
         if (!hit) { missed = true; break; }
-        const loc = hit.block.location, typeId = hit.block.typeId;
         const P = { x: loc.x + hit.faceLocation.x, y: loc.y + hit.faceLocation.y, z: loc.z + hit.faceLocation.z };
         // the ray origin's own cell returned at its exit face (an eye inside leaves, F23): go on from the exit point
         if (loc.x === Math.floor(from.x) && loc.y === Math.floor(from.y) && loc.z === Math.floor(from.z)) {
