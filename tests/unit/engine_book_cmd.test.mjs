@@ -533,6 +533,22 @@ test("/filmcam:inspect: an offline holder reads '%s (offline)' in the reader's l
         roll: { roll: "r", known: true, stored: 1, blank: [], seenAge: 0, holder: "", offline: false } }).at(-1).with.rawtext[1], { translate: "filmcam.cmd.inspect.nobody" });
 });
 
+test("/filmcam:status and /filmcam:inspect durations are whole seconds: «0 с назад», never «0.4 с назад» (the server can't know the reader's language)", () => {
+    const d = {
+        version: "0.1.2", uptime: 250, vf: { raised: 0, names: [], particlesPerSecond: 0 },
+        queue: { size: 1, waiting: 0, parked: 0, active: { jobId: "j1", playerId: "p", kind: "capture", age: 8 }, stats: undefined, lastTickRays: 0, lastTickMs: 0 },
+        activeName: "Ann", store: { frames: 0, max: 192, rolls: 0, unseen: 0, bytes: 0 }, unseenAge: ORPHAN_AGE,
+        frames: { frames: 0, max: 128, bytes: 0 }, worldBytes: 0, settings: defaults(), features: FEATURES, debug: false, failures: 0, stubs: [],
+    };
+    const ls = statusLines(d);
+    assert.deepEqual(texts(findKey(ls, "filmcam.status.uptime")), ["13\u00a0"], "12.5 s");
+    assert.deepEqual(texts(findKey(ls, "filmcam.status.active")).slice(-1), ["0\u00a0"], "the active job's 0.4 s");
+    const seen = findKey(inspectLines({ typeId: "filmcam:exposed_film", amount: 1, props: [{ id: "filmcam:film", bytes: 9 }], kind: "exposed", film: null,
+        roll: { roll: "r", known: true, stored: 1, blank: [], seenAge: 8, holder: "Sam", offline: false } }), "filmcam.cmd.inspect.seen");
+    assert.deepEqual(seen?.with?.rawtext?.[0], { rawtext: [{ text: "0\u00a0" }, { translate: "filmcam.unit.s" }] }, "'Last seen: 0 s ago'");
+    assert.match(statusLine(d), /running 13 s; .*active capture of Ann for 0 s;/);
+});
+
 test("before the world is ready every command answers 'still starting' and does nothing", async () => {
     const op = player("op");
     const { c, h, flush } = fakeCtx({ admins: ["op"], players: [op], ready: false });
@@ -557,7 +573,7 @@ test("texts: every text node is pixel-font only, units ride on lang keys, no 'Er
     assert.ok(hasKey(ls, "filmcam.status.active") && hasKey(findKey(ls, "filmcam.status.active"), "filmcam.status.kind.capture"));
     for (const t of texts(ls)) assert.deepEqual([...t].filter((ch) => !isPixelGlyph(ch)), [], t);
     assert.ok(!hasKey(ls, "filmcam.status.not_ready") && !hasKey(ls, "filmcam.status.raised_by"));
-    assert.match(statusLine(d), /active capture of Ann for 1\.5 s/);
+    assert.match(statusLine(d), /active capture of Ann for 2 s/);
     assert.equal(kbText(1024), "1");
     assert.equal(kbText(undefined), "?");
     const many = Array.from({ length: CONSOLE_LIST_MAX + 3 }, (_, i) => ({ n: i + 1, key: `k${i}`, dim: "minecraft:nether", x: i, y: 64, z: 0, by: "", byId: "", bytes: 2048 }));
