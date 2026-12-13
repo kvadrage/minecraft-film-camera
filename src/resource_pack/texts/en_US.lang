@@ -80,8 +80,8 @@ filmcam.msg.item.snapshot=%s: the picture ∙ hang it in a Photo Frame
 filmcam.msg.item.handbook=%s: how the camera works
 ## Item frames (vanilla) and Photo Frames («Рамка» is the vanilla Item Frame: ours is always «Фоторамка»)
 filmcam.msg.vframe.snapshot=Hang it in a Photo Frame to see the picture
-filmcam.msg.vframe.refused=Item frames don't take exposed film or a camera with frames
-filmcam.msg.store.refused=This can't hold exposed film or a camera with frames: keep them in a chest
+filmcam.msg.vframe.refused=Item frames don't take film with frames
+filmcam.msg.store.refused=Film with frames can't go here: use a chest
 filmcam.msg.frame.empty=This frame is empty
 filmcam.msg.frame.hold=Hold a Snapshot to hang it here
 filmcam.msg.frame.view_only=You can only look here

@@ -5,11 +5,12 @@ import assert from "node:assert/strict";
 import { install, ROUTES, ITEM_HINT_TICKS, ITEM_HINT_DELAY_TICKS, HINT_OPTS } from "../../src/behavior_pack/scripts/engine/press_engine.js";
 import { ENGINE, PLAN, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { initialState } from "../../src/behavior_pack/scripts/core/viewfinder.js";
-import { debounceInit, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT } from "../../src/behavior_pack/scripts/core/press.js";
+import { debounceInit, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT, HINT_STORE_REFUSED } from "../../src/behavior_pack/scripts/core/press.js";
 import { serializeCam } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { createActionbar, postMessage, MESSAGE_HOLD_TICKS } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import { tr } from "../../src/behavior_pack/scripts/text.js";
 import { checkKeyArgs, assertLangArgs } from "./lang_args.mjs";
+import { ACTIONBAR_MAX, lineWidth, renderLine } from "./actionbar_width.mjs";
 
 afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
@@ -265,6 +266,17 @@ test("vanilla item frames (decision 16): exposed film and a camera with frames r
         assert.equal(c.msgs.filter((m) => m.key === HINT_VFRAME_SNAPSHOT).length, 1, "once per session");
     } finally {
         rec.restore();
+    }
+});
+
+/** The router's hint lines as the player reads them. */
+const routerLines = () => [tr(HINT_STORE_REFUSED), tr(HINT_VFRAME_REFUSED)];
+
+test("the router's hint lines fit the iPad's actionbar (re-walk, a 4:3 screen: ≤ 48 characters in Russian and English); the refusals say 'film with frames' for an exposed film and a camera with frames alike", () => {
+    for (const line of routerLines()) {
+        for (const code of ["ru_RU", "en_US"]) {
+            assert.ok(lineWidth(line, code) <= ACTIONBAR_MAX, `${line.translate} ${code}: "${renderLine(line, code)}" is ${lineWidth(line, code)} characters`);
+        }
     }
 });
 
