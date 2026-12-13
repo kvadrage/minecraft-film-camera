@@ -239,9 +239,10 @@ const BUDGETS = { 5: 5, 10: 10, 20: 20, inf: 1e9 };
 async function capture(o, id) {
     const scene = o.scene, w = o.w, h = o.h;
     const budgetMs = BUDGETS[o.budget ?? 5] ?? Number(o.budget);
-    const P = o.impl === "opt" || o.impl === "q" ? OPT : CORE;
+    const P = o.impl === "opt" || o.impl === "q" || o.impl === "adapt" ? OPT : CORE;
     const params = captureParams(scene, w, h);
     if (o.impl === "q") { params.plantPass = true; params.mobModels = true; } // quality trials (not bit-identical)
+    if (o.impl === "adapt") params.adaptive = true; // speed trial: half-resolution grid + copy (not bit-identical)
     const adapter = dimensionAdapter(dim(), ENV);
     await sleep(2);
     const r = await runJob(params, adapter, budgetMs, P);
@@ -255,7 +256,7 @@ async function capture(o, id) {
         throws: st.throws, sky: st.sky, haze: st.haze, blocks: st.blocks, entities: st.entities, boxes: params.entities.length,
         lightReads: st.lightReads, lightHits: st.lightHits, reachMin: r2(st.reachMin), reachMax: r2(st.reachMax),
         unknown: st.unknown, usPerPixel: r2((1000 * (r.ms + r.createMs)) / (w * h)), usPerCast: r2((1000 * r.ms) / Math.max(1, st.casts)),
-        tick: iv, top: r.res.top, mobs: r.res.mobs,
+        tick: iv, top: r.res.top, mobs: r.res.mobs, copied: r.job.copied ?? 0,
     };
     if (o.dump) {
         const words = r.res.words;

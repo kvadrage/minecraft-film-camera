@@ -602,6 +602,7 @@ export function createCapture(params, world) {
         optsPlain: { maxDistance: 0, includeLiquidBlocks: true, includePassableBlocks: true },
         optsEx: { maxDistance: 0, includeLiquidBlocks: true, includePassableBlocks: true, excludeTypes: NO_TYPES },
         plantPass: /** @type {any} */ (params).plantPass === true,
+        order: /** @type {Int32Array | null} */ (null), copied: 0,
         allLoaded: false, isLoadedFast: /** @type {any} */ (null), boxRows: /** @type {number[][]} */ ([]), boxRect: /** @type {number[][]} */ ([]),
     };
     // O1: every chunk column of the square around the origin loaded → reach() returns maxReach for every ray
@@ -619,6 +620,15 @@ export function createCapture(params, world) {
         const r = boxRect(boxes[b], origin, cam, w, h);
         job.boxRect.push(r);
         for (let j = r[2]; j <= r[3]; j++) job.boxRows[j].push(b);
+    }
+    // TRIAL (params.adaptive; not exact): the half-resolution grid first, then every other pixel copies its grid
+    // neighbours when they all carry the same word, else it is traced
+    if (/** @type {any} */ (params).adaptive === true) {
+        const order = new Int32Array(w * h);
+        let q = 0;
+        for (let j = 0; j < h; j += 2) for (let i = 0; i < w; i += 2) order[q++] = j * w + i;
+        for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (i % 2 || j % 2) order[q++] = j * w + i;
+        job.order = order;
     }
     return job;
 }
@@ -681,7 +691,21 @@ export function stepCapture(job, budget = 1) {
     let casts = 0;
     const end = job.next + n;
     while (job.next < end) {
-        casts += tracePixel(job, job.next);
+        if (job.order) {
+            const k = job.order[job.next];
+            const i = k % job.w, j = (k - i) / job.w;
+            if (i % 2 || j % 2) {
+                const w = job.w, words = job.words;
+                let v = -1, same = true, n = 0;
+                for (const jj of j % 2 ? [j - 1, j + 1] : [j]) for (const ii of i % 2 ? [i - 1, i + 1] : [i]) {
+                    if (ii < 0 || jj < 0 || ii >= w || jj >= job.h) continue;
+                    const x = words[jj * w + ii];
+                    if (n++ === 0) v = x; else if (x !== v) same = false;
+                }
+                if (n >= 2 && same) { words[k] = v; job.copied++; job.stats.pixels++; job.next++; continue; }
+            }
+            casts += tracePixel(job, k);
+        } else casts += tracePixel(job, job.next);
         job.next++;
     }
     return casts;

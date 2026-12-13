@@ -12,9 +12,15 @@ import { base64urlEncode } from "../scripts/core/codec.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const logs = path.join(here, "..", "logs");
+// merge: the frames already packed, then every parts dump (newer dumps of a key replace older ones)
+const prev = new Map();
+const packed = path.join(logs, "frames.jsonl");
+if (fs.existsSync(packed)) for (const line of fs.readFileSync(packed, "utf8").split("\n")) if (line.trim()) { const o = JSON.parse(line); prev.set(o.v + " " + o.key, line); }
 const out = [];
 for (const v of ["1.26.66.1", "1.26.70.3"]) {
-    for (const [key, f] of loadFrames(logs, (n) => n.startsWith(`parts-${v}-`))) {
+    const fresh = loadFrames(logs, (n) => n.startsWith(`parts-${v}-`));
+    for (const [k, line] of prev) if (k.startsWith(v + " ") && !fresh.has(k.slice(v.length + 1))) out.push(line);
+    for (const [key, f] of fresh) {
         const { w, h } = f.header;
         const r1 = encodeR1(f.words, w, h);
         const back = decodeR1Tokens(r1.tokens, w, h);
