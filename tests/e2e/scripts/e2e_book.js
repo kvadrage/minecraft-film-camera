@@ -57,17 +57,19 @@ function resetSettings() {
     const d = defaults(), cur = M.ctx.settings.get();
     if (Object.keys(d).some((k) => cur[k] !== d[k])) M.ctx.settings.save(d);
 }
-/** The budget probe's job owner (no real player: THE work queue takes any id, one job per id). */
+/** The budget probe's job owners (no real player: THE work queue takes any id; one id per probe — the queue refuses
+ * a new job of the same id for 10 ticks after its last one, the shutter relock). */
 const BUDGET_JOB = "filmcam_e2e_budget";
 /**
  * Run a job that does nothing on THE work queue — kind "develop", whose slices read the clock after every step, so each
  * slice lasts exactly its time budget — and return the median slice length in ms: the budget the queue read from the
  * world settings (captureLoad) when this job STARTED (spec §11 "captureLoad on the next job").
  */
-async function sliceMedianMs(slices = 12) {
+async function sliceMedianMs(tag, slices = 12) {
     const samples = [];
+    const owner = `${BUDGET_JOB}_${tag}`;
     const r = M.ctx.queue.enqueue({
-        playerId: BUDGET_JOB, kind: "develop", data: { n: 0 },
+        playerId: owner, kind: "develop", data: { n: 0 },
         handlers: {
             wait(job) { job.data.n++; return false; }, // once per tick, before the slice
             step() { return 0; },
@@ -76,10 +78,10 @@ async function sliceMedianMs(slices = 12) {
         },
     });
     if (!r.ok) return { ok: false, reason: r.reason, samples };
-    for (let t = 0; t < slices + 40 && M.ctx.queue.jobOf(BUDGET_JOB); t++) {
+    for (let t = 0; t < slices + 40 && M.ctx.queue.jobOf(owner); t++) {
         await sleep(1);
         const st = M.ctx.queue.status();
-        if (st.active?.playerId === BUDGET_JOB && st.active.age > 1) samples.push(st.lastTickMs);
+        if (st.active?.playerId === owner && st.active.age > 1) samples.push(st.lastTickMs);
     }
     const sorted = [...samples].sort((a, b) => a - b);
     return { ok: sorted.length >= 3, median: sorted[Math.floor(sorted.length / 2)], samples };
@@ -229,15 +231,15 @@ test("book: /filmcam:set validates like the book — any letter case, 'Unknown w
         }
         check("…and nothing changed by them", M.ctx.settings.get().captionCoords === true && M.ctx.settings.get().captureLoad === "normal");
         await as(op, "filmcam:set captureLoad light");
-        const light = await sliceMedianMs();
-        check(`captureLoad light: the work queue's next job runs ${rayBudgetMs("light")} ms slices (a real job on ctx.queue: median ${light.median} ms per tick)`,
+        const light = await sliceMedianMs("light");
+        check("captureLoad light: the work queue's next job runs 2.5 ms slices (a real job on ctx.queue; median slice per tick in the detail)",
             M.ctx.settings.get().captureLoad === "light" && light.ok && light.median >= rayBudgetMs("light") && light.median <= Math.ceil(rayBudgetMs("light")) + 1, light);
         c0 = chats.length;
         await as(op, "filmcam:set captureLoad");
         check("one word shows that setting's value ('Capture load: Light')", said(c0, op, "filmcam.settings.capture_load").some((x) => hasKey(x.message, "filmcam.settings.light")));
         await as(op, "filmcam:set captureLoad normal");
-        const normal = await sliceMedianMs();
-        check(`captureLoad normal again: the next job runs ${rayBudgetMs("normal")} ms slices (median ${normal.median} ms)`,
+        const normal = await sliceMedianMs("normal");
+        check("captureLoad normal again: the next job runs 5 ms slices, longer than the light ones",
             M.ctx.settings.get().captureLoad === "normal" && normal.ok && normal.median >= rayBudgetMs("normal") && normal.median > light.median, normal);
         const r1 = cmd("filmcam:set captionCoords off");
         await sleep(3);
@@ -772,7 +774,7 @@ test("book: captionCoords is applied at the next render — a snapshot's Details
 }, { nocheats: true });
 
 // ── the first operator's automatic book ────────────────────────────────────────
-test("book: the first operator gets the Camera Handbook once per world (the flag only when it is in the inventory); a Member none; a full inventory waits for room", async () => {
+test("book: the first operator gets the Camera Handbook once per world (the flag only when it is in the inventory); a Member none; a full inventory waits for room — for that operator only, until they leave", async () => {
     scriptedStart();
     const giver = __book.giver();
     const flag0 = M.ctx.kv.get(BOOK_FLAG);
