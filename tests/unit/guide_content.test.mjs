@@ -456,6 +456,7 @@ test("settings page, member: every value shown, 'Only operators can change these
     assert.deepEqual(p.lines.map(flat), [
         "∙ <filmcam.settings.caption_coords|<filmcam.settings.on>>",
         "∙ <filmcam.settings.capture_load|<filmcam.settings.normal>>",
+        "<filmcam.settings.capture_load_hint>",
         "<filmcam.settings.only_ops>",
     ]);
     assert.deepEqual(p.buttons.map((b) => b.id), ["back"]);
@@ -477,12 +478,27 @@ test("settings page, operator: a toggle / cycle button per listed option, then R
     assert.deepEqual(p.buttons[0].go, { to: "option", option: "captionCoords" });
     assert.deepEqual(p.buttons[3].go, { to: "reset" });
     assert.ok(!p.lines.map(flat).includes("<filmcam.settings.only_ops>"));
-    assert.equal(p.lines.length, 3, "the values are shown in the body too");
+    assert.deepEqual(p.lines.map(flat), [
+        "∙ <filmcam.settings.caption_coords|<filmcam.settings.off>>",
+        "∙ <filmcam.settings.telephoto|<filmcam.settings.off>>",
+        "∙ <filmcam.settings.capture_load|<filmcam.settings.light>>",
+        "<filmcam.settings.capture_load_hint>",
+    ], "the values are shown in the body too, and what Light means");
     const q = settingsPage({ rules: RULES, values, isAdmin: true, features: NO_TELE });
     assert.deepEqual(q.buttons.map((b) => b.id), ["opt.captionCoords", "opt.captureLoad", "reset", "back"]);
     // a broken stored value shows its default, never a raw word
     const r = settingsPage({ rules: RULES, values: { captureLoad: "heavy" }, isAdmin: true, features: NO_TELE });
     assert.equal(flat(r.buttons[1].label), "<filmcam.settings.capture_load|<filmcam.settings.normal>>");
+});
+
+test("settings page: 'Light: photos take longer, the game stays smoother' right under the capture load value, for everyone, whatever the value", () => {
+    for (const isAdmin of [false, true]) for (const features of [TELE, NO_TELE]) for (const captureLoad of ["normal", "light"]) {
+        const ls = settingsPage({ rules: RULES, values: { ...defaults(), captureLoad }, isAdmin, features }).lines.map(flat);
+        const at = ls.findIndex((l) => l.startsWith("∙ <filmcam.settings.capture_load|"));
+        assert.ok(at >= 0 && ls[at + 1] === "<filmcam.settings.capture_load_hint>", JSON.stringify({ isAdmin, features, captureLoad, ls }));
+        assert.equal(ls.filter((l) => l.includes("capture_load_hint")).length, 1);
+    }
+    assert.equal(KEY_ARGS["filmcam.settings.capture_load_hint"], 0);
 });
 
 test("reset confirmation: Cancel is the vanilla word and comes first; Reset second", () => {

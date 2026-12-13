@@ -258,6 +258,7 @@ test("book: settings page — a Member sees every value and 'Only operators…',
     await book.openMain(P("m"));
     const page = ui.shown[1];
     assert.ok(hasKey(page.body, "filmcam.settings.caption_coords") && hasKey(page.body, "filmcam.settings.capture_load") && hasKey(page.body, "filmcam.settings.only_ops"));
+    assert.ok(hasKey(page.body, "filmcam.settings.capture_load_hint"), "what Light means");
     assert.ok(!hasKey(page.body, "filmcam.settings.telephoto"), "telephoto stays hidden (FEATURES.telephoto false)");
     assert.deepEqual(page.buttons.map((b) => b.text.translate), ["filmcam.book.back"]);
 });

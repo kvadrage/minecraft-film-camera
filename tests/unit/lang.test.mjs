@@ -328,6 +328,15 @@ test("the handbook's clearer lines (integration check 2026-12-13): the store is 
     for (const code of LANGS) assert.ok(readLang(code).get("filmcam.guide.dark.portion").endsWith(":"), `${code}: the portion line ends with ':'`);
 });
 
+test("the settings page explains capture load: the hint starts with the page's own word for Light", () => {
+    assert.equal(readLang("en_US").get("filmcam.settings.capture_load_hint"), "Light: photos take longer, the game stays smoother");
+    assert.equal(readLang("ru_RU").get("filmcam.settings.capture_load_hint"), "Лёгкая: снимки дольше, игра плавнее");
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        assert.ok(lang.get("filmcam.settings.capture_load_hint").toLowerCase().startsWith(`${lang.get("filmcam.settings.light").toLowerCase()}:`), `${code}: names the value as [Capture load: …] does`);
+    }
+});
+
 test("the /filmcam:status page: the pack's name as its title in every language, the rays line says it reads 0 while developing, [OK] is the game's own word", () => {
     for (const code of LANGS) assert.equal(readLang(code).get("filmcam.status.title"), "Film Camera", `${code}: the pack's name, untranslated`);
     // the work queue counts rays only for captures: during a development the last work tick has none

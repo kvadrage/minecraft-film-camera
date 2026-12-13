@@ -129,6 +129,7 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.snap.store_refused": 0,  // Decorated pots, shelves, armor stands and allays don't take them either
     // settings page (option labels and value words: settings.js)
     "filmcam.settings.only_ops": 0,     // Only operators can change these.
+    "filmcam.settings.capture_load_hint": 0, // Light: photos take longer, the game stays smoother
     "filmcam.settings.reset": 0,        // Reset to defaults
     "filmcam.settings.reset_body": 0,   // Reset every Film Camera setting of this world?
     "filmcam.settings.reset_done": 0,   // Film Camera settings reset to defaults
@@ -618,8 +619,9 @@ export function chapterPage(chapter, index, ctx) {
 }
 
 /**
- * The settings page: everyone sees the current values; operators also get a button per listed option (toggle /
- * cycle), [Reset to defaults] and [Back]; everyone else reads 'Only operators can change these.' and gets [Back].
+ * The settings page: everyone sees the current values (the capture load line followed by what Light means: 'Light:
+ * photos take longer, the game stays smoother'); operators also get a button per listed option (toggle / cycle),
+ * [Reset to defaults] and [Back]; everyone else reads 'Only operators can change these.' and gets [Back].
  * book.js re-checks isAdmin before every write.
  * @param {GuideContext} ctx
  * @returns {Page}
@@ -631,7 +633,9 @@ export function settingsPage(ctx) {
     /** @param {import("./settings.js").Option} o */
     const valueOf = (o) => validValue(o, values[o.id]) ?? o.def;
     /** @type {any[]} */
-    const ls = opts.map((o) => item(optionLine(o, valueOf(o))));
+    const ls = opts.flatMap((o) => (o.id === "captureLoad"
+        ? [item(optionLine(o, valueOf(o))), tr("filmcam.settings.capture_load_hint")]
+        : [item(optionLine(o, valueOf(o)))]));
     /** @type {PageButton[]} */
     const buttons = [];
     if (ctx.isAdmin) {

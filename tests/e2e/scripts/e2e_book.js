@@ -701,6 +701,9 @@ test("book: settings page — a Member sees every value and 'Only operators can 
         const r = await drive(async () => { m.useItemInSlot(0); }, [press("filmcam.book.settings"), close]);
         const page = r.shown[1];
         check("the values and the note", hasKey(page?.body, "filmcam.settings.caption_coords") && hasKey(page?.body, "filmcam.settings.capture_load") && hasKey(page?.body, "filmcam.settings.only_ops"), page);
+        const sl = bodyLines(page?.body);
+        check("…and what Light means, right under the capture load value ('Light: photos take longer, the game stays smoother')",
+            hasKey(sl[sl.findIndex((l) => hasKey(l, "filmcam.settings.capture_load")) + 1], "filmcam.settings.capture_load_hint"), sl);
         check("no setting buttons: only [Back]", JSON.stringify(page?.buttons?.map((b) => b.text.translate)) === JSON.stringify(["filmcam.book.back"]));
         check("telephoto is not listed (FEATURES.telephoto false)", !hasKey(page?.body, "filmcam.settings.telephoto"));
     } finally {
