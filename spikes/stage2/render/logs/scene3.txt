@@ -1,0 +1,13 @@
+# scene 3 (world-5ehx9UTo), packs 0.1.47014 — FILMCAM_R2 lines, errors (names masked)
+19:40:37:108 INFO] Profiler config ('bootstrap.json') load result: success=1, errorMessage=(null)
+19:40:46:184 WARN] [Scripting] [FilmCamera] v0.2.0 loaded (render spike probe)
+19:40:46:186 WARN] [Scripting] FILMCAM_R2 {"loaded":true,"pics":11,"dyn":7,"variants":18}
+19:41:12:069 WARN] [Scripting] FILMCAM_R2 {"op":"who","result":{"loc":[0.5,-60,0.5],"rot":{"y":-0.0000152587890625,"x":0},"gm":"Creative","site":null,"pics":7}}
+19:41:16:786 WARN] [Scripting] FILMCAM_R2 {"tag":"scene160/9","ev":"show","t":1797190876782,"tick":612,"chars":19321,"bytes":57721}
+19:41:16:788 WARN] [Scripting] FILMCAM_R2 {"op":"show","result":{"w":160,"h":120,"v":"9","scale":0.18,"build_ms":2,"glyphs":19200}}
+19:41:21:127 WARN] [Scripting] FILMCAM_R2 {"tag":"scene160/9","ev":"closed","t":1797190881125,"open_ms":4343,"canceled":true,"reason":"UserClosed"}
+19:41:22:182 WARN] [Scripting] FILMCAM_R2 {"tag":"hud/scene160","ev":"title","t":1797190882177,"chars":19331,"bytes":57736,"call_ms":5}
+19:41:22:185 WARN] [Scripting] FILMCAM_R2 {"op":"hudpic","result":{"w":160,"h":120,"chars":19331,"bytes":57736}}
+19:42:25:635 WARN] [Scripting] FILMCAM_R2 {"op":"cmd","result":1}
+19:42:26:074 WARN] [Scripting] FILMCAM_R2 {"op":"cmd","result":1}
+19:43:34:273 WARN] [Scripting] FILMCAM_R2 {"op":"clear","result":"ok"}
