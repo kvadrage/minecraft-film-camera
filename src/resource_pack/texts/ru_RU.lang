@@ -399,3 +399,5 @@ filmcam.dark.bw_costs=В Ч/Б: %s
 filmcam.guide.snap.store_refused=Украшенные горшки, полки, стойки для доспехов и спешики их тоже не берут
 filmcam.cmd.inspect.offline=%s (не в игре)
 filmcam.settings.capture_load_hint=Лёгкая: снимки дольше, игра плавнее
+## A-viewfinder polish
+filmcam.vf.menu_ready=Плёнка: готова ∙ %s

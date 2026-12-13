@@ -521,12 +521,17 @@ export function createViewfinder(ctx, platform) {
         }
         return { slotIndex, cam, job };
     }
-    /** @param {any} p @param {{ cam: any, job: any }} v */
+    /**
+     * The menu page. With no film loaded the body reads 'Film: ready ∙ <mode>' when a Film Roll is in the inventory, like
+     * the status line (hasRoll; the re-walk: 'No film' while a roll was there read as if it were missing), else 'No film'.
+     * @param {any} p @param {{ cam: any, job: any }} v
+     */
     function menuForm(p, v) {
         const { cam, job } = v;
         const body = job && job.kind === "capture"
             ? tr("filmcam.msg.menu.exposing")
-            : cam.film ? tr("filmcam.msg.menu.film", String(cam.film.n), String(cam.film.cap), modeName(cam.mode)) : tr("filmcam.msg.menu.nofilm", modeName(cam.mode));
+            : cam.film ? tr("filmcam.msg.menu.film", String(cam.film.n), String(cam.film.cap), modeName(cam.mode))
+                : tr(hasRoll(p) ? "filmcam.vf.menu_ready" : "filmcam.msg.menu.nofilm", modeName(cam.mode));
         /** @type {string[]} */
         const ids = [];
         /** @type {{ text: any }[]} */

@@ -10,7 +10,7 @@
 import { world, system, Player, GameMode, ItemStack, Direction, HudVisibility, BlockPermutation } from "@minecraft/server";
 import {
     M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, input, spy, captureStart, proveCapture, captured,
-    actionbarWith, CAPTURE, scriptedStart, scriptedEnd, proveChat, chatWith, chats, drive, press, hasKey, cmd,
+    actionbarWith, CAPTURE, scriptedStart, scriptedEnd, proveChat, chatWith, chats, drive, press, close, hasKey, cmd,
 } from "./e2e_harness.js";
 import { camera, loadedCamera, filmRolls } from "./e2e_fixtures.js";
 import { __vf } from "./engine/vf_engine.js";
@@ -692,6 +692,15 @@ test("viewfinder: the camera menu — Sneak + Aim opens it; [Mode] and [Zoom] go
         check("the page after [Mode] shows [Mode: Night view]", hasKey(r.shown[1]?.buttons?.[0]?.text, "filmcam.mode.night"));
         check("[Picture: Simple] from viewer.tierOf; pressing it → viewer.cycleTier", hasKey(r.shown[0]?.buttons?.[2]?.text, "filmcam.tier.simple") && cycle.calls.length === 1);
         check("[Help] → book.openChapter(player, 'camera')", help.calls.length === 1 && help.calls[0].args[1] === "camera", help.calls.map((c) => c.args[1]));
+        // re-walk: 'No film' read as if the roll were missing — with a Film Roll in the inventory the menu says what the
+        // status line says (the real inventory lookup, ctx.items.findIndex)
+        filmRolls(sim, 1, 3);
+        await sleep(14);
+        const rReady = await drive(async () => { sim.useItemInSlot(0); }, [close]);
+        check("no film loaded, a Film Roll in the inventory: the body 'Film: ready ∙ Night view' (filmcam.vf.menu_ready, as the status line), still no [Eject film]",
+            rReady.shown.length === 1 && hasKey(rReady.shown[0].body, "filmcam.vf.menu_ready") && hasKey(rReady.shown[0].body, "filmcam.mode.night") &&
+            !hasKey(rReady.shown[0].body, "filmcam.msg.menu.nofilm") && !(rReady.shown[0].buttons ?? []).some((b) => hasKey(b.text, "filmcam.msg.menu.btn.eject")),
+            rReady.shown.map((f) => JSON.stringify(f.body)));
         input.sneaking(sim, false);
         await sleep(14);
         check("the next raise uses the stored mode and zoom (the R5 fallback: the PS5 stick / keyboard under the lock are unverified)",

@@ -664,6 +664,28 @@ test("the status before the first shot: a Film Roll in the inventory reads 'Film
     }
 });
 
+test("the camera menu before the first shot says what the status line says (re-walk): a Film Roll in the inventory 'Film: ready ∙ <mode>', none 'No film ∙ <mode>', a loaded film 'Film: n/12 ∙ <mode>'", async () => {
+    const { p, c, vf, rec, platform } = setup();
+    const body = () => platform.shown.at(-1).body;
+    try {
+        p.inv = ["minecraft:dirt", "filmcam:film"];
+        await vf.menu(p, {});
+        assert.ok(hasKey(body(), "filmcam.vf.menu_ready") && hasKey(body(), "filmcam.mode.plain") && !hasKey(body(), "filmcam.msg.menu.nofilm"), `a roll to load: 'Film: ready ∙ Plain view' (${JSON.stringify(body())})`);
+        assert.ok(!platform.shown.at(-1).buttons.some((b) => b.text.translate === "filmcam.msg.menu.btn.eject"), "nothing loaded yet: no [Eject film]");
+        p.inv = ["minecraft:dirt"];
+        await vf.menu(p, {});
+        assert.ok(hasKey(body(), "filmcam.msg.menu.nofilm") && !hasKey(body(), "filmcam.vf.menu_ready"), "no roll: 'No film'");
+        p.inv = ["filmcam:film"];
+        p.hand.dp.set("filmcam:cam", serializeCam({ ...parseCam(p.hand.dp.get("filmcam:cam")), film: { roll: "r0ll0001", n: 3, cap: 12, by: "p1", byId: "p1", m: "p1p1p1" } }));
+        await vf.menu(p, {});
+        assert.ok(hasKey(body(), "filmcam.msg.menu.film") && !hasKey(body(), "filmcam.vf.menu_ready"), "a loaded film counts its frames, whatever else the inventory holds");
+        assert.equal(platform.shown.length, 3);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
 test("the camera menu: body and buttons; [Mode] and [Zoom] store on the camera and show the menu again; [Picture] cycles the tier; [Help] opens the camera chapter; [Eject film] only with a film and no job", async () => {
     const pressBtn = (key) => (form) => {
         const i = form.buttons.findIndex((b) => hasKey(b.text, key));
