@@ -81,14 +81,33 @@ Owner decisions:
 - Other agents (Codex …): `AGENTS.md` + `docs/agents/PROTOCOL.md`.
 
 ## Current version
-**v0.1.1** (unreleased; 0.1.1 since P2 changed the RP) — scaffold (2026-12-12, `bedrock-addon-pipeline` skill) on API 2.8.0 / game 1.26.30+; stage 0 (research +
-spikes) done except three render probes; v0.1 spec `docs/v0.1-SPEC.md`; stage-1 spikes S1–S10 done; **phase P1
-done** (pure modules + generated data + lang files + 590 unit tests, notes in `docs/p1-notes.md`); **phase P2 done**
-2026-12-13 (items, blocks, recipes, geometry, glyph sheets, overlays, heat particle, JSON UI, icons and block
-textures — all generated; notes in `docs/p2-notes.md`, the owner's contact sheet `docs/p2/looks.png`); the engine
-foundation for P3–P5 (2026-12-13: `docs/engine-plan.md` — the contract of the five parallel areas, `engine/registry.js`
-ENGINE, `engine/ctx.js` services, the press router, the work queue, the KV adapters, per-area E2E files); next the five
-areas in parallel worktrees, then the beta. Nothing released yet. The pack icon is a placeholder.
+**v0.1.1** (unreleased; 0.1.1 since P2 changed the RP; the beta build will be 0.1.2) — scaffold (2026-12-12,
+`bedrock-addon-pipeline` skill) on API 2.8.0 / game 1.26.30+; stage 0 (research + spikes) done; v0.1 spec
+`docs/v0.1-SPEC.md`; stage-1 spikes S1–S16 done; **P1 done** (pure modules + generated data + lang files, notes
+`docs/p1-notes.md`); **P2 done** 2026-12-13 (all content and art generated; `docs/p2-notes.md`, `docs/p2/looks.png`);
+the engine foundation (`docs/engine-plan.md`: ENGINE registry, ctx services, press router, work queue, KV adapters);
+**P3–P5 done 2026-12-13** as five parallel areas in worktrees, each built, reviewed adversarially and fixed, then merged
+into `feat/v0.1` (A viewfinder, B capture + film, C viewers + darkroom, D Photo Frames, E handbook + settings +
+commands) with the integration fixes below; next the integration check (retail walk, review, E2E battery) and the
+beta for the owner's iPad (host) + PS5 (guest). Nothing released yet. The pack icon is a placeholder.
+Integration choices for the beta (2026-12-13, the lead's — reversible, listed for the owner in the morning summary):
+- `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
+  1× 60°, 1.5× 42.10°, 2× 32.20°.
+- Area A ships the **R5 fallback on** (`vf_engine.js` MENU_ZOOM: the camera menu has [Zoom: …], a raise keeps the
+  stored mode and zoom — PS5/keyboard players get every zoom without the stick) and the **R1 fallback off**
+  (SNEAK_SHOOTS: Sneak = lower). The handbook reads both constants (`book_flow.js` VF_FALLBACKS).
+- **Raised taps shoot on every input** (`core/press.js`): with the camera raised a block or entity tap (the PS5's L2,
+  an iPad tap on something within reach) is the shutter, always cancelled — was "crosshair inputs only", which made
+  close-range shots impossible on touch.
+- **Sky for every clean miss above the horizon** (`core/capture_plan.js`): dir.y > SKY_MIN_DY with no hit is sky
+  whatever the reach (spec §6 said haze unless the reach was the full 96: on a host at simulation distance 4 — the
+  iPad — every level shot's sky became haze). Distant terrain beyond the ticking chunks shows as sky above the
+  horizon, haze below.
+- **Hidden stores refused** (`core/press.js`, extends decision 16): decorated pots, shelves (`*_shelf`) and armor
+  stands refuse an exposed film or a camera with shot frames (hint `filmcam.msg.store.refused`) — the sweep can't
+  see inside them (F41/F42), so such a film would look orphaned and could be pruned at the cap.
+- Shutter sound `random.click` (public) until the retail walk hears `camera.take_picture` (spec §6); the default
+  picture tier is **fine** (R3 passed; C's engine-plan note suggested simple); FINE_SCALE stays 0.24.
 
 ## Tech stack
 - `@minecraft/server` **2.8.0** + `@minecraft/server-ui` **2.0.0** (stable), `min_engine_version` **1.26.30**
@@ -109,8 +128,23 @@ src/behavior_pack/
   scripts/main.js          ← events, persistence, isAdmin, wiring; fail-closed init on worldLoad
   scripts/commands.js      ← /filmcam:… custom commands (GameDirectors, cheatsRequired:false, own isAdmin guard)
   scripts/forms.js         ← server-ui layer: title+body+buttons, UserBusy retry, swappable classes for tests
-  scripts/engine/blocks.js ← registerBlockComponents: filmcam:photo_frame (onBreak only; a stub until P5), called FIRST
-                             in startup in its own try/catch (F16)
+  scripts/engine/          ← the engine glue (docs/engine-plan.md; most modules have no @minecraft/server import and are
+                             unit-tested with fakes, tests/unit/engine_*.test.mjs):
+    foundation: registry.js (ENGINE: the 24 cross-area functions, stubs until implement()), ctx.js (shared services:
+      ctx.on dispatcher, sessions, items, KV, store, frames, settings, actionbar, prefs, rights, visibleEntities),
+      dispatch.js, kv.js, press_engine.js (every press over core/press.js), queue_engine.js (THE work queue),
+      blocks.js (registerBlockComponents, called FIRST in startup in its own try/catch, F16)
+    A viewfinder: viewfinder_engine.js (install) → vf_engine.js (reducer effects, exits, safety nets, menu; MENU_ZOOM,
+      SNEAK_SHOOTS), vf_thermal.js (thermal markers, own entity query, hot-block grid)
+    B capture + film: capture_engine.js / film_engine.js (installs), capture_env.js (the only B module with the game
+      API), capture_area.js (shutter, job, commit), capture_world.js (the CaptureWorld adapter, cameraEntities),
+      film_area.js (load, rewind, eject, sweep incl. cursor / ender chest / bundles, prune)
+    C viewers + darkroom: viewer_engine.js, viewer_flow.js, viewer_pages.js (negatives, snapshot and frame viewers,
+      tiers, render cache, damage log), darkroom_engine.js, darkroom_flow.js, darkroom_job.js, darkroom_pages.js
+    D Photo Frames: frame_engine.js (install), frame_logic.js (hang, take, break, pop, poll, support checks),
+      frame_wall.js (the WallRenderer hook for the R6 TextPrimitive renderer)
+    E handbook + settings + commands: book.js (install), book_flow.js (forms), book_give.js (auto-give to the first
+      operator), settings_engine.js, cmd_run.js, cmd_text.js, cmd_origin.js (sources, Success/Failure)
   items/, blocks/, recipes/ ← GENERATED by tools/gen-content.mjs (never edit by hand): 12 items (1.21.120), the
                              Darkroom Table and the Photo Frame (1.21.100, 20 permutations), 7 recipes (1.20.10)
   scripts/text.js          ← pure: RawMessage helpers, lines() "§r\n", pixel-font glyphs, durations with U+00A0
@@ -121,7 +155,8 @@ src/behavior_pack/
                              (ALBEDO_V1 ×256), palettes_v1 (DISPLAY256, PAL16), entity_colors_v1 (+ engine-only ids)
 src/resource_pack/
   manifest.json, texts/{languages.json, en_US, en_GB (= en_US through the spelling map color→colour, gray→grey),
-  ru_RU}.lang (266 keys each, same order; Russian frame texts say «Фоторамка» — vanilla «Рамка» = Item Frame)
+  ru_RU}.lang (same keys in the same order; areas append '## <area>' blocks — `*.lang merge=union` in .gitattributes;
+  Russian frame texts say «Фоторамка» — vanilla «Рамка» = Item Frame)
   textures/{items,blocks,particle,ui}/filmcam/*, textures/item_texture.json + terrain_texture.json (keys filmcam_*),
   font/glyph_F5.png + glyph_F6.png, ui/hud_screen.json + server_form.json (modifications only), particles/
   filmcam_heat.json ← GENERATED by tools/make-assets.py; the add-on's own textures only under namespaced folders
@@ -132,7 +167,9 @@ tests/unit/                ← node:test (npm test): one file per core module, f
                              collisions, pixel glyphs, no colour codes on buttons), text helpers, RP assets
 tests/e2e/                 ← headless BDS 1.26.66.1 by default (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
                              render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs)
-tests/e2e/bot/             ← real-client bots (bedrock-protocol): setup.sh, lib.mjs, items.mjs, run_bots.mjs
+tests/e2e/scripts/         ← the in-server suite: e2e_harness.js, e2e_tests.js, one e2e_<area>.js per area (viewfinder,
+                             capture, viewer, darkroom, frames, book), e2e_core / e2e_picture / e2e_fixtures
+tests/e2e/bot/             ← real-client bots (bedrock-protocol): setup.sh, lib.mjs, items.mjs, run_bots.mjs, bots_book.mjs
 tools/gen-data.mjs         ← generates scripts/data/* and tools/data/palettes_v1.json from tools/blockcolors/blocks.json,
                              @minecraft/vanilla-data (transitive dependency of @minecraft/server) and
                              tools/data/vanilla_entity_families.json (`--extract-entities <BDS behavior_packs dir>`
@@ -164,7 +201,7 @@ QUESTIONS.md               ← the in-game checklist (only what needs a screen) 
 ```
 
 ## Architecture
-Pure core (P1, 2026-12-12) — the engine glue (P3–P5, not written yet) owns every Minecraft call and passes state in:
+Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minecraft call and passes state in:
 - Formats (FROZEN; a change = a new version): `pixel` (32-bit raw pixel word v1), `codec` (W1 raw frames, P1 developed
   pictures, headers ≤ 1,024 B, store frame ≤ 27,000 B, snapshot / Photo Frame record ≤ 8,000 B — all UTF-8 bytes),
   the `data/*_v1` tables.
@@ -182,6 +219,13 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, not written yet) owns e
   reservations, sightings, prune), `darkroom` (plans, costs, develop-then-commit), `frames` (Photo Frame records,
   commitFrame incl. pop, caps 128/32, vanilla-frame rule), `settings` (registry `filmcam:settings` v1),
   `guide_content` (Camera Handbook pages from the code tables).
+Engine (P3–P5, 2026-12-13; contract `docs/engine-plan.md`): main.js installs the foundation, then the areas in a
+fixed order; each area fills its ENGINE functions with implement() and talks to the others only through ENGINE and
+ctx. One press router (press_engine) turns itemUse / before.playerInteractWithBlock / Entity into raise, shutter,
+menu, negatives, viewer, book, table and frame actions; one work queue runs capture (B) and develop (C) jobs in
+5 ms slices (2.5 ms at captureLoad light) with a 400-tick watchdog; world data goes through the KV adapters into the
+film store (`filmcam:fr|<roll>|<i>`) and the frame records. Measured on emulated BDS: a photo 0.35–0.66 s of script
+time over 62–94 ticks at 20 TPS; a 12-frame develop ≈ 340 ms over ~74 ticks; a negative page ≈ 20 ms over ~7 ticks.
 Patterns that worked (§4): logic in pure modules
 with no Minecraft imports + unit tests; before-events and command callbacks are read-only → writes, `form.show`,
 `addItem` via `system.run`; markers + safety nets for engine-driven actions (test each path separately); spread
@@ -299,14 +343,14 @@ Stage 1, 2026-12-12 (`spikes/stage1/FINDINGS.md`; BDS 1.26.30.5 / 1.26.66.1 / 1.
   throwing. F22 `weatherChange` dimension "overworld"; no event at load.
 - F23 Rays: passable shapes hit by their real shape; light_block never hit; structure_void only with passable; barrier
   always; glass full-cell, panes/bars by shape; excludeTypes SKIPS and continues (×1.5–2 cost), excludeTags ['glass']
-  does nothing; water hit only air→water; maxDistance floored and inclusive; a ray that would hit in a non-ticking
+  does nothing; water hit only air→water; maxDistance floored and inclusive (refined by F46: it counts cell steps); a ray that would hit in a non-ticking
   chunk throws, one crossing only unloaded space returns undefined. F24 (refines F7) a ray 18–19.5 µs (1.26.30.5 /
   1.26.66.1), 7–8 µs (1.26.70.3); light pair 1.5–2.5 µs; an 80×60 photo ≈ 5,400 rays + ~300 light reads.
   F25 Scheduling: a `system.runInterval` slice of 5 ms/tick keeps 20 TPS, 1.15–1.66 s per 80×60 photo; a runJob that
   busy-yields drops the server to ~1.7 TPS; BDS default watchdog prints nothing even for 400 ms spikes.
 - F26 `setFov` sends exact values (29.9/110.1 throw); **`setFov()` / `setFov({})` = FOV clear** (like `/camera
   fov_clear`); `camera.clear()` does not clear FOV; fade times sent as given (> 10 s throws). F27 Lock packets
-  accumulate bits and restore in reverse; script lock changes fire no event; HUD Reset of our list keeps others' hides;
+  accumulate bits and restore in reverse; script lock changes fire no event (CORRECTED by F44: they do, the next tick); HUD Reset of our list keeps others' hides;
   setTitle durations int32 ≥ 0 (fractions truncated), `setTitle('')` = clear; cancelling beforeEvents.entityHurt stops a
   raised attacker's hit; player.spawnParticle / player.playSound reach only the target, dimension.playSound everyone.
 - F28 Real clients fire world.beforeEvents.playerInteractWithBlock on our table and frame empty-handed or with an item
@@ -356,6 +400,37 @@ Retail render probes P2, 2026-12-13 (`spikes/render-p2/FINDINGS.md`; retail Andr
   hit a closed port). Tap «Trust and Join» within ~6–10 s; after a failure PLAY again on the SAME scene (no prompt the
   second time); never restart the scene or the game after a "Door". This explains the 2026-12-12 failures (the scratch
   join script never tapped Trust).
+
+Engine areas, 2026-12-13 (P3–P5 E2E on BDS 1.26.66.1 and 1.26.70.3 with simulated players unless marked; each in a
+committed E2E or unit test of its area):
+- F44 (A) Script `setPermissionCategory` DOES fire `world.afterEvents.playerInputPermissionCategoryChange`, the next
+  tick, batched in the order 2, 5, 6 (corrects F27); BDS sends no event when `/inputpermission` sets a lock to the value
+  it already has. So the viewfinder classifies each event (core `lockChangeAction`: never drops one of our categories;
+  a category we never lock lowers; a re-lock of ours is ignored; an enable of ours lowers only if it reads enabled now).
+  A teleported simulated player keeps `isOnGround` = true for ~3 ticks.
+- F45 (A, B) `dimension.getEntities({ excludeGameModes: [GameMode.Spectator] })` returns PLAYERS ONLY — every
+  non-player entity is dropped. Filter spectators in JavaScript (ctx.visibleEntities, B's cameraEntities and A's
+  thermal query do).
+- F46 (B) `getBlockFromRay` maxDistance counts CELL STEPS (≈ |Δx|+|Δy|+|Δz| of the cells), inclusive: a block 67.7
+  blocks out on a diagonal is missed with 70 and hit with 100 → cast with core `castSteps(from, dir, dist)`.
+  `isChunkLoaded()` is true exactly for TICKING chunks (ticking areas, and per player chunk distance² ≤ 17 at tick
+  distance 4); outside them chunks can still be in memory: `getBlock` → undefined, and a ray can RETURN a hit whose
+  `block.typeId` / `location` getters throw LocationInUnloadedChunkError (read them inside the try). Chaining a
+  `getItem()` copy's ItemInventoryComponent container CRASHES BDS 1.26.66.1 — hold the stack in a local first.
+  after.playerSpawn of a new simulated player fires later in its spawn tick (items given in that tick are seen).
+- F47 (D) A player's survival break of our frame fires before.playerBreakBlock, onBreak and after.playerBreakBlock in
+  the same tick; onBreak runs outside restricted mode (setBlockType, addItem, spawnItem work inside it);
+  `/setblock <frame> destroy` over a frame fires onBreak once with e.block = the new frame; `/setblock <frame>
+  replace` over a frame fires NO onBreak (refines F29 for a block replaced by itself); a script `setBlockType(frame)`
+  over a frame fires nothing and resets its states (pic 0, block_face 'down').
+- F48 (E, bots on 1.26.66.1) A custom command returning Success without a message sends no command_output packet; a
+  Failure without a message sends message_id "" (an empty red line on the client is likely) — player refusals that
+  already chatted return Success.
+- Simulated-player kit (D, B): `breakBlock` does nothing until the sim has been teleported after spawning;
+  Direction.North on a feet-level custom block does nothing (use the default face); `isFirstEvent` from
+  useItemInSlotOnBlock is not always true (keep one sim's taps ≥ 10 ticks apart: the press debounce); Adventure sims
+  fire the block before-event; which chunks are dead depends on the world's history (a removed sim or ticking area
+  unloads its chunks at once).
 
 ## Testing
 - `npm test` (unit: 659 tests, 2026-12-13; incl. content/recipes/rp_ui/icons: the generated files equal their

@@ -20,18 +20,17 @@ import { MODES } from "../core/viewfinder.js";
 import { FILM_CAP, FILM_STORE_MAX } from "../core/film_store.js";
 import { COSTS, AS_SHOT, FRAMES_PER_PORTION } from "../core/darkroom.js";
 import { createSettingsWriter } from "./settings_engine.js";
+import { MENU_ZOOM, SNEAK_SHOOTS } from "./vf_engine.js";
 
 /** The reader-only page-turn sound of every handbook button (spec §11, §13). */
 export const PAGE_TURN = "item.book.page_turn";
 /**
- * The camera's fallbacks as the beta build ships them, so the camera chapter describes the controls and the camera menu
- * the game really has (spec §3 Fallbacks). These are area A's build constants in engine/vf_engine.js (A's branch:
- * MENU_ZOOM = true — the R5 menu zoom, on for the beta; SNEAK_SHOOTS = false — the R1 Sneak shutter, off), mirrored
- * here because area E may not import another area's file before the merge. INTEGRATOR: after merging A, replace this
- * with `import { MENU_ZOOM, SNEAK_SHOOTS } from "./vf_engine.js"` → `{ menuZoom: MENU_ZOOM, sneakShoots: SNEAK_SHOOTS }`
- * (vf_engine.js imports no @minecraft/server, so the unit tests still load this module).
+ * The camera's fallbacks as the build ships them, so the camera chapter describes the controls and the camera menu
+ * the game really has (spec §3 Fallbacks): area A's build constants in engine/vf_engine.js (MENU_ZOOM — the R5 menu
+ * zoom; SNEAK_SHOOTS — the R1 Sneak shutter). vf_engine.js imports no @minecraft/server, so the unit tests still load
+ * this module.
  */
-export const VF_FALLBACKS = Object.freeze({ menuZoom: true, sneakShoots: false });
+export const VF_FALLBACKS = Object.freeze({ menuZoom: MENU_ZOOM, sneakShoots: SNEAK_SHOOTS });
 /** The viewer's picture tiers (registry.js Tier), in the order the [Picture: …] button cycles them. */
 export const TIERS = Object.freeze(/** @type {string[]} */ (Object.keys(TIER_KEYS)));
 

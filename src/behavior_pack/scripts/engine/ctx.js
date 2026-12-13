@@ -954,9 +954,10 @@ export const ctx = {
     visibleEntities(dimension, origin, radius, n, o = {}) {
         let found;
         try {
+            // No excludeGameModes: on BDS 1.26.66.1 / 1.26.70.3 that filter drops EVERY non-player entity (areas A and B,
+            // E2E 2026-12-13) — spectators are filtered below in JavaScript instead.
             found = dimension.getEntities({
-                location: origin, maxDistance: radius, excludeGameModes: [GameMode.Spectator],
-                excludeTypes: [...NOT_VISIBLE_TYPES], closest: Math.max(1, 2 * n),
+                location: origin, maxDistance: radius, excludeTypes: [...NOT_VISIBLE_TYPES], closest: Math.max(1, 2 * n),
             });
         } catch (e) {
             error("visibleEntities", e);
@@ -967,6 +968,7 @@ export const ctx = {
         for (const e of found) {
             try {
                 if (!e.isValid || (o.self && e.id === o.self.id)) continue;
+                if (e.typeId === "minecraft:player" && String(/** @type {Player} */ (e).getGameMode()) === GameMode.Spectator) continue;
                 if (!o.includeInvisible && e.getEffect("invisibility") !== undefined) continue;
                 const l = e.location;
                 out.push({ e, d: (l.x - origin.x) ** 2 + (l.y - origin.y) ** 2 + (l.z - origin.z) ** 2 });

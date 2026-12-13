@@ -14,15 +14,19 @@
 //    one tick (one tap can fire a block event and an itemUse in the same tick).
 //  * An event another add-on already cancelled (ev.cancel true) is ignored: no cancel, no action (it still updates
 //    the debounce timer: it is part of the same hold).
-//  * Camera RAISED: block and entity interactions are ALWAYS cancelled. itemUse is the shutter. A block or entity tap
-//    is the shutter only for crosshair inputs (lastInputModeUsed known and not Touch); on Touch (or unknown) it is
-//    dropped silently, so a stray tap while framing never fires.
-//  * IDLE, entity taps are never presses: no cancel, no action (trading, riding, leashing stay vanilla).
+//  * Camera RAISED: block and entity interactions are ALWAYS cancelled. itemUse is the shutter, and so is a block or
+//    entity tap, whatever the input (integration 2026-12-13, beta: the PS5's L2 and an iPad tap on something within
+//    reach arrive as block / entity events, and dropping them on Touch made close-range shots impossible there —
+//    while raised a tap has no other meaning). The debounce still allows one shutter per press.
+//  * IDLE, entity taps are never presses: no cancel, no action (trading, riding, leashing stay vanilla) — except an
+//    armor stand (HIDDEN_STORE_ENTITIES) with an exposed film or a camera with shot frames: cancel + HINT_STORE_REFUSED.
 //  * IDLE, block taps:
 //      our Darkroom Table or Photo Frame → cancel + that block's action (every press kind);
 //      vanilla item frames (decision 16): exposed film, or a camera whose film holds shot frames (film.n ≥ 1) →
 //        cancel + the refusal hint; a snapshot passes (icon only) with a one-time hint; a camera with no shot frame
 //        and the handbook pass;
+//      decorated pots and shelves (isHiddenStoreBlock): exposed film, or a camera with shot frames → cancel +
+//        HINT_STORE_REFUSED; anything else → vanilla acts;
 //      a vanilla interactive block (INTERACTIVE_V1, or a block with an inventory component) → no cancel, vanilla acts;
 //      any other block → cancel, then act as in the air.
 //  * In the air (or after that cancel): camera → the camera menu when sneaking and Sneak did not lower the camera in
@@ -43,6 +47,15 @@ export const SNAPSHOT_IDS = Object.freeze(["filmcam:snapshot_bw", "filmcam:snaps
 export const BLOCK_TABLE = "filmcam:darkroom_table";
 export const BLOCK_FRAME = "filmcam:photo_frame";
 export const VANILLA_FRAMES = Object.freeze(["minecraft:frame", "minecraft:glow_frame"]);
+/**
+ * Vanilla blocks and entities that take a held item where the sweep can't see it (F41/F42: decorated pots, shelves,
+ * armor stands): an exposed film or a camera with shot frames there would look unseen and could be pruned at the cap
+ * (decision 24) — so they are refused like vanilla item frames (integration 2026-12-13, extends decision 16).
+ */
+export const HIDDEN_STORE_ENTITIES = Object.freeze(["minecraft:armor_stand"]);
+/** @param {string | undefined} typeId */
+export const isHiddenStoreBlock = (typeId) => typeId === "minecraft:decorated_pot" || (typeof typeId === "string" && typeId.startsWith("minecraft:") && typeId.endsWith("_shelf"));
+export const HINT_STORE_REFUSED = "filmcam.msg.store.refused";
 export const HINT_VFRAME_REFUSED = "filmcam.msg.vframe.refused";
 export const HINT_VFRAME_SNAPSHOT = "filmcam.msg.vframe.snapshot";
 
@@ -62,6 +75,7 @@ export const HINT_VFRAME_SNAPSHOT = "filmcam.msg.vframe.snapshot";
  * @property {number | null} [sneakLowerTick] viewfinder.sneakLowerTick(state)
  * @property {string} [inputMode] inputInfo.lastInputModeUsed ("Touch", "KeyboardAndMouse", "Gamepad", "MotionController")
  * @property {{typeId: string, hasInventory?: boolean}} [block] the tapped block (block events)
+ * @property {{typeId: string}} [entity] the tapped entity (entity events)
  * @property {number} [filmShot] the held camera's film.n (0 or undefined: no shot frame)
  */
 /**
@@ -139,7 +153,7 @@ export function menuPress(sneaking, sneakLowerTick, tick) {
     return !(typeof sneakLowerTick === "number" && tick - sneakLowerTick < SNEAK_GUARD_TICKS);
 }
 
-/** A crosshair input (block / entity taps may be the shutter): known and not Touch. @param {string | undefined} mode */
+/** A crosshair input (known and not Touch); diagnostics only since 2026-12-13 — raised taps shoot on every input. @param {string | undefined} mode */
 export const isCrosshairInput = (mode) => typeof mode === "string" && mode.length > 0 && mode !== "Touch";
 
 /**
@@ -180,10 +194,14 @@ export function route(deb, ev) {
     if (ev.raised) {
         const shutter = kind === "camera" ? "shutter" : null;
         if (ev.source === "use") return out(false, shutter);
-        return out(true, isCrosshairInput(ev.inputMode) ? shutter : null);
+        return out(true, shutter);
     }
 
-    if (ev.source === "entity") return out(false, null);
+    const holdsFrames = kind === "exposed" || (kind === "camera" && (ev.filmShot ?? 0) >= 1);
+    if (ev.source === "entity") {
+        if (holdsFrames && ev.entity !== undefined && HIDDEN_STORE_ENTITIES.includes(ev.entity.typeId)) return out(true, null, HINT_STORE_REFUSED);
+        return out(false, null);
+    }
     if (ev.source === "use") return out(false, airAction(kind, ev));
 
     const block = ev.block;
@@ -191,10 +209,11 @@ export function route(deb, ev) {
         const ours = ourBlockAction(block.typeId);
         if (ours) return out(true, ours);
         if (isVanillaFrame(block.typeId)) {
-            if (kind === "exposed" || (kind === "camera" && (ev.filmShot ?? 0) >= 1)) return out(true, null, HINT_VFRAME_REFUSED);
+            if (holdsFrames) return out(true, null, HINT_VFRAME_REFUSED);
             if (kind === "snapshot") return out(false, null, HINT_VFRAME_SNAPSHOT, true);
             return out(false, null);
         }
+        if (holdsFrames && isHiddenStoreBlock(block.typeId)) return out(true, null, HINT_STORE_REFUSED);
         if (vanillaActs(block)) return out(false, null);
     }
     return out(true, airAction(kind, ev));

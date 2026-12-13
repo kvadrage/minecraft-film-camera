@@ -279,3 +279,23 @@ test("enqueue needs step and done; install() puts the queue on ctx.queue and rel
     assert.equal(ctx.queue.jobOf("a"), undefined);
     assert.deepEqual(log.filter((x) => x[0] === "released").map((x) => x[2]), ["left"]);
 });
+
+test("F34: a stale run of a stopped interval (still due in the tick its clearRun came) neither ticks nor stops the new one", () => {
+    const { c, ctx } = fakeCtx();
+    const q = createQueueEngine(ctx);
+    const log = [];
+    q.enqueue({ playerId: "p1", kind: "capture", reserve: 1, data: { roll: "r0ll0001" }, handlers: job(c, { log, units: 1 }) });
+    const [staleFn] = [...c.intervals.values()];
+    step(c); // the job runs and the queue empties: the interval is cleared
+    assert.equal(c.intervals.size, 0);
+    c.tick += SHUTTER_RELOCK_TICKS;
+    const log2 = [];
+    q.enqueue({ playerId: "p2", kind: "capture", reserve: 1, data: { roll: "r0ll0002" }, handlers: job(c, { log: log2, units: 2 }) });
+    assert.equal(c.intervals.size, 1, "a new interval");
+    staleFn(); // the old interval's run that was still due this tick
+    flush(c);
+    assert.deepEqual(log2, [], "the stale run did not tick the queue");
+    assert.equal(q.running(), true, "and did not stop the new interval");
+    step(c);
+    assert.deepEqual(log2.map((x) => x[0]), ["start", "step", "step", "finish", "released"]);
+});

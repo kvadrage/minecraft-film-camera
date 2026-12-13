@@ -120,7 +120,7 @@ test("the debounce: a press counts after 10 quiet ticks; a hold never re-arms (c
     }
 });
 
-test("camera raised: use = shutter; block / entity taps are cancelled and fire only for crosshair inputs", () => {
+test("camera raised: use = shutter; block / entity taps are cancelled and are the shutter on every input (Touch too)", () => {
     const { c, ctx } = fakeCtx();
     const rec = recordEngine();
     try {
@@ -132,7 +132,7 @@ test("camera raised: use = shutter; block / entity taps are cancelled and fire o
         const t1 = tap(c, p, CAMERA(), block("minecraft:stone"));
         flush(c);
         assert.equal(t1.cancel, true);
-        assert.equal(rec.calls.filter((x) => x.fn === "viewfinder.shutter").length, 1, "Touch: a stray tap never fires");
+        assert.equal(rec.calls.filter((x) => x.fn === "viewfinder.shutter").length, 2, "Touch: a tap on a block within reach is a close-range shot");
         c.tick += 20;
         c.mode.set(p.id, "KeyboardAndMouse");
         const t2 = tap(c, p, CAMERA(), block("filmcam:darkroom_table"));

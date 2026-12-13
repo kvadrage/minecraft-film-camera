@@ -248,29 +248,25 @@ test("no hit: sky only above dy 0.05 with the full reach, else haze at depth(rea
     assert.equal(shoot(createFakeWorld(), EYE, normalize(v(0, -0.5, 1))).word, hazeWord(depthCode(96)), "down into nothing: haze");
 });
 
-test("undefined with reach < 96 is haze (unknown country), unless the ray leaves the build height within reach", () => {
+test("a clean miss with reach < 96 is sky above dy 0.05 (a host at simulation distance 4), haze at depth(reach) below", () => {
     const world = createFakeWorld({ unloaded: ["0,1"] }); // z 16..31 in front of the eye
     const params = { origin: EYE, yaw: 0, pitch: 0, w: 16, h: 12, vfov: 70 };
     const res = runCapture(params, world);
     const isLoaded = loadedFn(world);
+    let sky = 0, haze = 0;
     rays(params).forEach((d, k) => {
         const r = reach(EYE, d, isLoaded);
         assert.ok(r < 96);
-        assert.equal(res.words[k], hazeWord(depthCode(r)), `pixel ${k}`);
+        if (d.y > SKY_MIN_DY) { assert.equal(res.words[k], SKY_WORD, `pixel ${k}`); sky++; } else { assert.equal(res.words[k], hazeWord(depthCode(r)), `pixel ${k}`); haze++; }
     });
-    assert.equal(res.stats.sky, 0);
-    // a low build height: upward rays that cross it within their reach are sky
-    const top = 72;
-    const res2 = runCapture({ ...params, heightRange: { min: -64, max: top } }, createFakeWorld({ unloaded: ["0,1"] }));
-    let sky = 0;
-    rays(params).forEach((d, k) => {
-        const r = reach(EYE, d, isLoaded);
-        const expectSky = d.y > SKY_MIN_DY && EYE.y + d.y * r >= top;
-        assert.equal(res2.words[k], expectSky ? SKY_WORD : hazeWord(depthCode(r)), `pixel ${k}`);
-        if (expectSky) sky++;
-    });
-    assert.ok(sky > 0 && sky < 192, `sky ${sky}`);
+    assert.ok(sky > 0 && haze > 0, `sky ${sky} haze ${haze}`);
+    assert.equal(res.stats.sky, sky);
+    assert.equal(res.stats.haze, haze);
+    // the build height no longer matters for a clean miss
+    const res2 = runCapture({ ...params, heightRange: { min: -64, max: 72 } }, createFakeWorld({ unloaded: ["0,1"] }));
+    assert.deepEqual([...res2.words], [...res.words]);
 });
+
 
 test("a throw (a hit in a not-ticking chunk) is haze at depth(reach), counted, and never escapes", () => {
     const world = wallZ(createFakeWorld({ notTicking: ["0,1"] }), 20, "stone");

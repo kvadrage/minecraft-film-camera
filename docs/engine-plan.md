@@ -188,6 +188,7 @@ with `ctx.run` (no writes, no forms, no actionbar, no sounds, no effects — F28
 | `before.entityHurt` | A (cancel a raised photographer's attack; fires for every entity: return fast when nobody is raised) |
 | `before.playerBreakBlock` | A (cancel the raised photographer's breaks), D (a full frame + no free slot → cancel + 'Make room…', deferred message) |
 | `after.playerBreakBlock`, `after.blockExplode` | D (support check of the side neighbours 1 tick later) |
+| `after.playerPlaceBlock` | D (a placed frame adopts the record left at its position at once; added at the merge, 2026-12-13) |
 | `after.entityItemDrop`, `after.playerDimensionChange`, `after.playerGameModeChange`, `after.playerInputModeChange`, `after.playerInputPermissionCategoryChange` | A |
 | `after.weatherChange` | B (world DP `filmcam:wx`) |
 | `after.blockContainerOpened` (or `after.playerInteractWithBlock`) | B (container sighting) |

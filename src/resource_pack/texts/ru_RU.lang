@@ -80,6 +80,7 @@ filmcam.msg.item.handbook=%s: как работает фотоаппарат
 ## Item frames (vanilla) and Photo Frames («Рамка» is the vanilla Item Frame: ours is always «Фоторамка»)
 filmcam.msg.vframe.snapshot=Повесьте снимок в фоторамку, чтобы видеть картинку
 filmcam.msg.vframe.refused=Отснятую плёнку и фотоаппарат с кадрами в рамку не вставить
+filmcam.msg.store.refused=Сюда нельзя положить отснятую плёнку и фотоаппарат с кадрами: храните их в сундуке
 filmcam.msg.frame.empty=Фоторамка пуста
 filmcam.msg.frame.hold=Возьмите снимок, чтобы повесить его сюда
 filmcam.msg.frame.view_only=Здесь можно только смотреть

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     DEBOUNCE_TICKS, SNEAK_GUARD_TICKS, SNAPSHOT_IDS, BLOCK_TABLE, BLOCK_FRAME, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT,
+    HINT_STORE_REFUSED, isHiddenStoreBlock,
     itemKind, debounceInit, newPress, ourBlockAction, isVanillaFrame, vanillaActs, menuPress, isCrosshairInput, route,
 } from "../../src/behavior_pack/scripts/core/press.js";
 import { INTERACTIVE_V1 } from "../../src/behavior_pack/scripts/data/interactive_v1.js";
@@ -164,20 +165,22 @@ test("route camera idle: Sneak + Aim opens the menu, except within 20 ticks afte
     assert.equal(menuPress(undefined, null, 5), false);
 });
 
-test("route camera raised: itemUse is the shutter; block and entity taps always cancelled, the shutter only for crosshair inputs", () => {
+test("route camera raised: itemUse is the shutter; block and entity taps are always cancelled and are the shutter on every input", () => {
     const use = r({ raised: true });
     assert.deepEqual([use.cancel, use.action], [false, "shutter"]);
     for (const source of ["block", "entity"]) {
         for (const id of [BLOCK_TABLE, "minecraft:chest", "minecraft:stone", "minecraft:frame"]) {
             const touch = r({ raised: true, source, inputMode: "Touch", block: block(id) });
-            assert.deepEqual([touch.cancel, touch.action, touch.hint], [true, null, null], `${source} ${id} on touch: silent`);
+            assert.deepEqual([touch.cancel, touch.action, touch.hint], [true, "shutter", null], `${source} ${id} on touch: a close-range shot`);
         }
         for (const inputMode of ["KeyboardAndMouse", "Gamepad"]) {
             const x = r({ raised: true, source, inputMode, block: block("minecraft:chest") });
             assert.deepEqual([x.cancel, x.action], [true, "shutter"], `${source} ${inputMode}`);
         }
         const unknown = r({ raised: true, source, inputMode: undefined, block: block("minecraft:stone") });
-        assert.deepEqual([unknown.cancel, unknown.action], [true, null], "unknown input mode: dropped like touch");
+        assert.deepEqual([unknown.cancel, unknown.action], [true, "shutter"], "unknown input mode: the shutter too");
+        const film = r({ raised: true, source, inputMode: "Touch", item: ITEMS.exposed, block: block("minecraft:stone") });
+        assert.deepEqual([film.cancel, film.action], [true, null], "only the camera shoots");
     }
     const sneakingRaised = r({ raised: true, sneaking: true });
     assert.equal(sneakingRaised.action, "shutter", "no menu from the viewfinder");
@@ -223,4 +226,30 @@ test("INTERACTIVE_V1 as the router sees it: frames and containers pass, the snap
 test("route: a block event without block info is treated as a plain block", () => {
     const x = r({ source: "block", item: ITEMS.snapshot });
     assert.deepEqual([x.cancel, x.action], [true, "viewer"]);
+});
+
+test("route: decorated pots, shelves and armor stands refuse exposed film and cameras with shot frames (hidden from the sweep)", () => {
+    for (const id of ["minecraft:decorated_pot", "minecraft:oak_shelf", "minecraft:pale_oak_shelf", "minecraft:crimson_shelf"]) {
+        assert.equal(isHiddenStoreBlock(id), true, id);
+        const ex = r({ source: "block", item: ITEMS.exposed, block: block(id) });
+        assert.deepEqual([ex.cancel, ex.action, ex.hint], [true, null, HINT_STORE_REFUSED], `${id} exposed`);
+        const shot = r({ source: "block", item: ITEMS.camera, filmShot: 3, block: block(id) });
+        assert.deepEqual([shot.cancel, shot.action, shot.hint], [true, null, HINT_STORE_REFUSED], `${id} camera with frames`);
+        const empty = r({ source: "block", item: ITEMS.camera, filmShot: 0, block: block(id) });
+        assert.deepEqual([empty.cancel, empty.action, empty.hint], [false, null, null], `${id} camera without frames: vanilla acts`);
+        const snap = r({ source: "block", item: SNAPSHOT_IDS[0], block: block(id) });
+        assert.deepEqual([snap.cancel, snap.action, snap.hint], [false, null, null], `${id} snapshot: vanilla acts`);
+    }
+    for (const id of ["minecraft:chiseled_bookshelf", "minecraft:bookshelf", "minecraft:chest", "minecraft:flower_pot"]) assert.equal(isHiddenStoreBlock(id), false, id);
+    const stand = { typeId: "minecraft:armor_stand" };
+    const ex = r({ source: "entity", item: ITEMS.exposed, entity: stand });
+    assert.deepEqual([ex.cancel, ex.action, ex.hint], [true, null, HINT_STORE_REFUSED]);
+    const shot = r({ source: "entity", item: ITEMS.camera, filmShot: 1, entity: stand });
+    assert.deepEqual([shot.cancel, shot.hint], [true, HINT_STORE_REFUSED]);
+    const empty = r({ source: "entity", item: ITEMS.camera, filmShot: 0, entity: stand });
+    assert.deepEqual([empty.cancel, empty.hint], [false, null], "a camera without frames: vanilla");
+    const cow = r({ source: "entity", item: ITEMS.exposed, entity: { typeId: "minecraft:cow" } });
+    assert.deepEqual([cow.cancel, cow.hint], [false, null], "other entities stay vanilla");
+    const noEntity = r({ source: "entity", item: ITEMS.exposed });
+    assert.deepEqual([noEntity.cancel, noEntity.hint], [false, null]);
 });

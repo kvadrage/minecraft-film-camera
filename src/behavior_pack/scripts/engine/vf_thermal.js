@@ -20,6 +20,7 @@ import {
     PARTICLE_ID, CANDIDATE_RADIUS, CANDIDATE_MAX, HOT_RAY_MAX, TICK_BUDGET, candidatesDue, filterCandidates, viewerSpawns,
     viewerDemand, nextLevel, dueViewers, hotDue, hotGridRows, hotGridDone, hotGridRays, collectHot,
 } from "../core/thermal.js";
+import { castSteps } from "../core/capture_plan.js";
 
 /**
  * @typedef {import("../core/thermal.js").Aabb} Aabb
@@ -152,7 +153,8 @@ export function createThermal(ctx, platform, viewOf) {
         if (!rows.length) return;
         for (const r of hotGridRays(dir, yaw, vfov, rows)) {
             try {
-                const hit = p.dimension.getBlockFromRay(eye, r.dir, { maxDistance: HOT_RAY_MAX, includeLiquidBlocks: true, includePassableBlocks: true });
+                // maxDistance counts cell steps, not blocks (area B, BDS 1.26.66.1 / 1.26.70.3): castSteps reaches HOT_RAY_MAX blocks
+                const hit = p.dimension.getBlockFromRay(eye, r.dir, { maxDistance: castSteps(eye, r.dir, HOT_RAY_MAX), includeLiquidBlocks: true, includePassableBlocks: true });
                 if (!hit) continue;
                 const b = hit.block.location, f = hit.faceLocation;
                 const point = { x: b.x + f.x, y: b.y + f.y, z: b.z + f.z };

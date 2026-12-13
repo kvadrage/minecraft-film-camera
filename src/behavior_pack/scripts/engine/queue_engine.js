@@ -120,7 +120,14 @@ export function createQueueEngine(ctx) {
     let lastTickRays = 0, lastTickMs = 0;
 
     function ensureInterval() {
-        if (interval === undefined) interval = ctx.runInterval(tick, 1, "queue");
+        if (interval !== undefined) return;
+        // F34 (S13): a clearRun does not cancel a run of that interval still due this tick — a stale run of a stopped
+        // interval must not tick (or stop) the new one, so each run checks that its own id is the live one. The first
+        // run comes +1 tick, after `id` is set.
+        const id = ctx.runInterval(() => {
+            if (interval === id) tick();
+        }, 1, "queue");
+        interval = id;
     }
     function stopInterval() {
         if (interval !== undefined) {

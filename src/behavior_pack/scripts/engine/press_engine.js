@@ -21,7 +21,7 @@
 // ITEM_HINT_TICKS per player (after.playerHotbarSelectedSlotChange), as a SOFT actionbar message: the viewfinder's
 // status line (a raise right after the selection) or a job's progress line replaces it at once.
 
-import { route, itemKind, newPress, ourBlockAction, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT } from "../core/press.js";
+import { route, itemKind, newPress, ourBlockAction, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT, HINT_STORE_REFUSED } from "../core/press.js";
 import { isRaised, sneakLowerTick } from "../core/viewfinder.js";
 import { CAM_DP, FILM_DP, SNAP_DP, camFilmShot } from "../core/item_data.js";
 import { ENGINE } from "./registry.js";
@@ -48,7 +48,10 @@ export const ROUTES = Object.freeze(/** @type {Readonly<Record<Action, readonly 
 /** A selection hint per item kind at most this often (spec §3: once per 60 s). */
 export const ITEM_HINT_TICKS = 1200;
 /** Sounds of the router's hints (spec §13: vframe.refused random.click 0.6; vframe.snapshot none). */
-export const HINT_OPTS = Object.freeze({ [HINT_VFRAME_REFUSED]: Object.freeze({ sound: "random.click", pitch: 0.6 }), [HINT_VFRAME_SNAPSHOT]: Object.freeze({}) });
+export const HINT_OPTS = Object.freeze({
+    [HINT_VFRAME_REFUSED]: Object.freeze({ sound: "random.click", pitch: 0.6 }), [HINT_VFRAME_SNAPSHOT]: Object.freeze({}),
+    [HINT_STORE_REFUSED]: Object.freeze({ sound: "random.click", pitch: 0.6 }),
+});
 /** The main property of each kind (PressInfo.data). */
 const DATA_KEY = Object.freeze({ camera: CAM_DP, exposed: FILM_DP, snapshot: SNAP_DP, handbook: undefined });
 
@@ -196,6 +199,11 @@ export function install(ctx) {
         if (source === "block") {
             raw.isFirstEvent = ev.isFirstEvent === true;
             if (ev.block) raw.block = { typeId: ev.block.typeId, hasInventory: hasInventory(ev.block) };
+        }
+        if (source === "entity") {
+            try {
+                if (ev.target) raw.entity = { typeId: ev.target.typeId };
+            } catch { /* gone */ }
         }
         if (kind === "camera") raw.filmShot = camFilmShot(readDP(stack, CAM_DP));
         const r = route(s.deb, raw);

@@ -42,9 +42,11 @@
 //    bottom; every hit is water-tinted by its distance from the eye.
 //  * Lava (a hot liquid) → opaque, emissive, hot. Plants and other passable shapes are hit by their real shape →
 //    a hit (foliage flag for plants, by id: isFoliage); leaves count as opaque (foliage). Solid / emissive → a hit.
-//  * No hit: sky if d.y > SKY_MIN_DY and (reach is the full maxReach or the ray leaves the build height within
-//    reach); otherwise haze at depth(reach). A throw is haze too (counted), so is a pixel that ran out of hops or
-//    whose castSteps is below 1 — except below a water surface, where all of these show the water itself.
+//  * No hit (a clean miss): sky if d.y > SKY_MIN_DY, whatever the reach (integration 2026-12-13: a host at
+//    simulation distance 4 — the iPad — keeps only ~4 chunks ticking, and the old rule "sky only with the full reach
+//    or above the build height" turned the whole sky of a level shot into haze); otherwise haze at depth(reach).
+//    A throw is haze too (counted), so is a pixel that ran out of hops or whose castSteps is below 1 — except below
+//    a water surface, where all of these show the water itself.
 //  * Entities: slab tests against the snapshotted boxes from the job origin (core/raymath.js rayBox); the nearer of
 //    block and entity wins (a tie goes to the block). Glass and water met before the entity tint it.
 //  * Light (F21): L = getLightLevel(c), S = getSkyLightLevel(c), c = hit cell + face normal (entities: the box centre
@@ -848,7 +850,7 @@ function tracePixel(job, k) {
         });
         st.blocks++;
         countBlock(job, hit, k);
-    } else if (missed && d.y > SKY_MIN_DY && (reachD >= job.maxReach || (job.topY !== undefined && o.y + d.y * reachD >= job.topY))) {
+    } else if (missed && d.y > SKY_MIN_DY) {
         word = SKY_WORD;
         st.sky++;
     } else {
