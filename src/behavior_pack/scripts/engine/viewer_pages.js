@@ -1,0 +1,284 @@
+// Film Camera — engine/viewer_pages.js: area C, the pages of the photo viewers (spec §7 Negatives, §9 Tiers) — pure:
+// no @minecraft/server import, node:test loads it (tests/unit/engine_viewer.test.mjs). viewer_flow.js reads the
+// world, renders the pictures and shows these pages; this module only decides what a page says.
+//
+// One page model for the three viewers — negatives (an exposed film, one frame per page), a snapshot (an item) and a
+// Photo Frame's snapshot (area D's FrameView):
+//   main page    the picture in the player's tier: fine (title FINE_MARKER + '§r' + caption, body = 80×60 F5 glyphs and
+//                nothing else — the RP draws the whole body at scale 0.24), simple (36×14 F6 glyphs in a plain body),
+//                text (the caption card); a blank frame says 'This frame is blank', a damaged picture 'This snapshot
+//                is damaged' with whatever caption is readable.
+//   details      the caption card (photographer, day, where, coordinates only while captionCoords is on, process ∙
+//                mode ∙ zoom, in the picture) + [Back].
+// Buttons, the ones the reader needs most first (spec §9; retail R3: on a phone no button shows under a fine
+// picture without scrolling — only the top edge of the first one): negatives [Next] [Previous] [Details]
+// [Picture: …] (+ [Darkroom Table] when opened from the table, last); a frame [Take the snapshot] [Details]
+// [Picture: …]; a snapshot [Details] [Picture: …]. [Details] only where the card is not the body already (not in
+// the text tier, not on a blank or damaged page); [Next] / [Previous] only with more than one frame (they wrap
+// around, so their places never move). No [Close] (the form's X), no colour codes on buttons.
+// Titles: 'Frame 3/12 ∙ Full color' (a snapshot: frame ∙ process) and 'Frame 3/12 ∙ 2×' (a negative: frame ∙ zoom)
+// with filmcam.viewer.title — the mode is in Details: the longer 'Frame 3/12 ∙ Full color ∙ Plain view' reached the
+// form's close X on a phone (retail R3, FINDINGS fix 8). A blank frame: 'Frame 3/12'.
+// Tiers: the player property filmcam:pref.tier (unset | fine | simple | text); unset reads DEFAULT_TIER, which is
+// 'fine' since the retail probe R3 passed (2026-12-13). [Picture: …] cycles fine → simple → text → fine.
+
+import { tr, lines } from "../text.js";
+import { fineTitle } from "../core/ui_codes.js";
+import { fineText, simpleText } from "../core/glyphs.js";
+import { simpleTier, pal16Pairs } from "../core/develop.js";
+import { captionLines, processName, zoomText } from "../core/caption.js";
+import { zoomFromCode } from "../core/zoom.js";
+import { FILM_CAP } from "../core/film_store.js";
+
+/** @typedef {"fine" | "simple" | "text"} Tier */
+
+/** The tier of a player who never chose one (spec §9 "Default tier": R3 passed on retail → fine). ONE constant. */
+export const DEFAULT_TIER = /** @type {Tier} */ ("fine");
+/** The [Picture: …] cycle order. */
+export const TIERS = Object.freeze(/** @type {Tier[]} */ (["fine", "simple", "text"]));
+/** The tier preference (ctx.prefs "tier" → player property filmcam:pref.tier). */
+export const TIER_PREF = "tier";
+/** At most one new render (a P1 decode or a development) per this many ticks per player (spec §9). */
+export const RENDER_GAP_TICKS = 10;
+/** Render cache entries (spec §9: ≥ 12 + 2 per open viewer). */
+export const CACHE_SIZE = 32;
+
+/** Lang keys of the viewers. */
+export const KEYS = Object.freeze({
+    title: "filmcam.viewer.title",                 // Frame %s/%s ∙ %s
+    titleBlank: "filmcam.msg.viewer.title_blank",  // Frame %s/%s
+    blank: "filmcam.msg.viewer.blank",             // This frame is blank
+    damaged: "filmcam.msg.viewer.damaged",         // This snapshot is damaged
+    allBlank: "filmcam.msg.dark.all_blank",        // All frames on this film are blank
+    next: "filmcam.msg.viewer.btn.next",           // Next
+    prev: "filmcam.msg.viewer.btn.prev",           // Previous
+    details: "filmcam.msg.viewer.btn.details",     // Details
+    take: "filmcam.msg.viewer.btn.take",           // Take the snapshot
+    back: "filmcam.viewer.back",                   // Back
+    picture: "filmcam.msg.menu.btn.picture",       // Picture: %s
+    snapshot: "Snapshot",                          // the item name (a title when the snap itself is unreadable)
+    exposed: "ExposedFilm",                        // the item name (the title of a film with no frames left)
+    table: "DarkroomTable",                        // the item name: [Darkroom Table] back to page D1
+});
+/** The tier names (filmcam.tier.fine | simple | text). */
+export const TIER_KEYS = Object.freeze({ fine: "filmcam.tier.fine", simple: "filmcam.tier.simple", text: "filmcam.tier.text" });
+
+/**
+ * @typedef {"next" | "prev" | "details" | "picture" | "take" | "back" | "table"} ButtonId
+ * @typedef {{ id: ButtonId, text: any }} Button
+ * @typedef {{ title: any, body: any, buttons: Button[] }} Page
+ * @typedef {Object} Picture  what a viewer page shows (viewer_flow.js renders and caches it)
+ * @property {string} process the DISPLAY256 process of the picture: bw | color | night | ir | negative
+ * @property {Record<string, any>} [header] the frame header (captions); absent when unreadable
+ * @property {Record<string, any>} [snap] a snapshot's filmcam:snap object (titles: fr, p)
+ * @property {Uint8Array} [indices] w·h DISPLAY256 indices (fine / simple tiers)
+ * @property {number} [w]
+ * @property {number} [h]
+ * @property {boolean} [blank] a negative whose store record is missing (spec §7)
+ * @property {boolean} [damaged] the data does not decode (spec §9: the text tier + 'This snapshot is damaged')
+ * @property {{ fine?: string, simple?: string }} [texts] the glyph bodies, built once per picture and tier
+ */
+
+/** @param {unknown} t @returns {t is Tier} */
+export function isTier(t) {
+    return typeof t === "string" && /** @type {readonly string[]} */ (TIERS).includes(t);
+}
+
+/** The tier a stored preference stands for (unset or junk → DEFAULT_TIER). @param {unknown} raw @returns {Tier} */
+export function effectiveTier(raw) {
+    return isTier(raw) ? raw : DEFAULT_TIER;
+}
+
+/** The next tier of the [Picture: …] cycle. @param {unknown} t @returns {Tier} */
+export function nextTier(t) {
+    return TIERS[(TIERS.indexOf(effectiveTier(t)) + 1) % TIERS.length];
+}
+
+/** [Picture: Fine] (the current tier; pressing it cycles). @param {Tier} tier @returns {Button} */
+export function pictureButton(tier) {
+    return { id: "picture", text: tr(KEYS.picture, tr(TIER_KEYS[effectiveTier(tier)])) };
+}
+
+/** @param {"next" | "prev" | "details" | "take" | "back"} id @returns {Button} */
+function button(id) {
+    return { id, text: tr(KEYS[id]) };
+}
+
+/**
+ * The zoom a per-frame code names ('n2' → 2), else the header's zoom, else undefined.
+ * @param {string | undefined} code
+ * @param {Record<string, any> | undefined} [header]
+ */
+export function zoomOf(code, header) {
+    const z = typeof code === "string" && code.length === 2 ? zoomFromCode(code[1]) : undefined;
+    if (z !== undefined) return z;
+    return header && typeof header.zoom === "number" && Number.isFinite(header.zoom) ? header.zoom : undefined;
+}
+
+/**
+ * A snapshot's title: 'Frame 3/12 ∙ Full color' (its frame index + 1 of a 12-frame roll, its process).
+ * @param {Record<string, any> | undefined} snap the filmcam:snap object (unreadable → the item name 'Snapshot')
+ */
+export function snapshotCaption(snap) {
+    if (!snap || typeof snap !== "object") return tr(KEYS.snapshot);
+    const i = Number.isInteger(snap.fr) && snap.fr >= 0 ? snap.fr : 0;
+    return tr(KEYS.title, String(i + 1), String(FILM_CAP), processName(snap.p) ?? { text: "—" });
+}
+
+/**
+ * A negative's title: 'Frame 3/12 ∙ 2×' (the zoom from the film's per-frame code, else the record's header).
+ * @param {number} i the frame index
+ * @param {number} cap the film's frames
+ * @param {string | undefined} code the film's per-frame code (spec §1 m: 'n2' = Night view 2×; '--' = unknown)
+ * @param {Record<string, any> | undefined} [header]
+ */
+export function negativeCaption(i, cap, code, header) {
+    const z = zoomOf(code, header);
+    return z === undefined ? blankCaption(i, cap) : tr(KEYS.title, String(i + 1), String(cap), zoomText(z));
+}
+
+/** A blank frame's title: 'Frame 3/12'. @param {number} i @param {number} cap */
+export function blankCaption(i, cap) {
+    return tr(KEYS.titleBlank, String(i + 1), String(cap));
+}
+
+/**
+ * The glyph body of a picture in a picture tier (fine: 60 lines of 80 F5 glyphs; simple: 14 lines of 36 F6 glyphs),
+ * built once and kept on the picture. "" when the picture has no indices or the tier is text.
+ * @param {Picture} pic
+ * @param {Tier} tier
+ * @returns {string}
+ */
+export function pictureText(pic, tier) {
+    if (!pic.indices || !pic.w || !pic.h || tier === "text") return "";
+    const texts = (pic.texts ??= {});
+    if (tier === "fine") return (texts.fine ??= fineText(pic.indices, pic.w, pic.h));
+    if (texts.simple === undefined) {
+        const st = simpleTier(pic.indices, pic.w, pic.h, pic.process);
+        texts.simple = simpleText(pal16Pairs(st.pal, st.w, st.h), st.w);
+    }
+    return texts.simple;
+}
+
+/** @param {Picture | undefined} pic */
+const readable = (pic) => !!pic && !pic.blank && !pic.damaged && !!pic.header;
+
+/**
+ * The caption card's lines (spec §9 text tier / Details): an anvil name first when the snapshot has one.
+ * @param {Picture} pic @param {unknown} settings the world settings at viewing time (captionCoords) @param {string} [name]
+ * @returns {any[]}
+ */
+function cardLines(pic, settings, name) {
+    const out = [];
+    if (typeof name === "string" && name.length) out.push({ text: name });
+    if (pic.header) out.push(...captionLines(pic.header, { process: pic.process, settings }));
+    return out;
+}
+
+/**
+ * The main page of a viewer.
+ * @param {{
+ *   kind: "negative" | "snapshot" | "frame", tier: Tier, caption: any, pic: Picture | undefined, settings?: unknown,
+ *   count?: number, canTake?: boolean, table?: boolean, name?: string,
+ * }} m caption: the title without the fine marker (snapshotCaption / negativeCaption / blankCaption); count: the
+ *   negatives' frames on the film; canTake: a frame viewer's [Take the snapshot]; table: opened from the darkroom
+ * @returns {Page}
+ */
+export function mainPage(m) {
+    const pic = m.pic;
+    const tier = effectiveTier(m.tier);
+    /** @type {Button[]} */
+    const buttons = [];
+    if (m.kind === "frame" && m.canTake) buttons.push(button("take"));
+    if (m.kind === "negative" && (m.count ?? 0) > 1) buttons.push(button("next"), button("prev"));
+    const ok = readable(pic);
+    if (ok && tier !== "text") buttons.push(button("details"));
+    buttons.push(pictureButton(tier));
+    if (m.table) buttons.push({ id: "table", text: tr(KEYS.table) });
+
+    if (!pic || pic.blank) return { title: m.caption, body: tr(KEYS.blank), buttons };
+    if (pic.damaged || !pic.header) return { title: m.caption, body: lines(tr(KEYS.damaged), ...cardLines(pic, m.settings)), buttons };
+    const glyphs = pictureText(pic, tier);
+    if (tier === "fine" && glyphs) return { title: fineTitle(m.caption), body: glyphs, buttons };
+    if (tier === "simple" && glyphs) return { title: m.caption, body: glyphs, buttons };
+    return { title: m.caption, body: lines(...cardLines(pic, m.settings, m.name)), buttons };
+}
+
+/**
+ * The Details page: the caption card and [Back].
+ * @param {{ caption: any, pic: Picture, settings?: unknown, name?: string }} m
+ * @returns {Page}
+ */
+export function detailsPage(m) {
+    return { title: m.caption, body: lines(...cardLines(m.pic, m.settings, m.name)), buttons: [button("back")] };
+}
+
+/**
+ * The page of a film with no frames left to show (fr empty: every frame was developed from a copy).
+ * @param {boolean} table opened from the darkroom
+ * @returns {Page}
+ */
+export function emptyFilmPage(table) {
+    return { title: tr(KEYS.exposed), body: tr(KEYS.allBlank), buttons: table ? [{ id: "table", text: tr(KEYS.table) }] : [] };
+}
+
+/** FNV-1a over UTF-16 code units (a cache key part, not a security hash). @param {string} s */
+export function hash32(s) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(16).padStart(8, "0");
+}
+
+/**
+ * The render-cache key of a snapshot picture: its data's own digest (two snapshots with one identity — copies of a
+ * roll developed the same day in different processes — never share an entry).
+ * @param {string} snapJson @param {string} pic
+ */
+export function snapshotKey(snapJson, pic) {
+    return `s|${hash32(snapJson)}|${pic.length}|${hash32(pic)}`;
+}
+
+/** The render-cache key of a negative (a store record never changes; it is only deleted). @param {string} roll @param {number} i */
+export function negativeKey(roll, i) {
+    return `n|${roll}|${i}`;
+}
+
+/**
+ * A small LRU map (the render cache).
+ * @template V
+ * @param {number} cap
+ */
+export function createLru(cap) {
+    /** @type {Map<string, V>} */
+    const m = new Map();
+    return {
+        /** @param {string} k @returns {V | undefined} */
+        get(k) {
+            const v = m.get(k);
+            if (v !== undefined) {
+                m.delete(k);
+                m.set(k, v);
+            }
+            return v;
+        },
+        /** @param {string} k @param {V} v */
+        set(k, v) {
+            m.delete(k);
+            m.set(k, v);
+            while (m.size > cap) m.delete(/** @type {string} */ (m.keys().next().value));
+        },
+        /** @param {string} k */
+        delete(k) {
+            m.delete(k);
+        },
+        get size() {
+            return m.size;
+        },
+        clear() {
+            m.clear();
+        },
+    };
+}

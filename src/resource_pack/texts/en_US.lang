@@ -297,3 +297,9 @@ filmcam.biome.basalt_deltas=Basalt Deltas
 filmcam.biome.end_islands=End Islands
 ## foundation (engine glue shared services): item lore
 filmcam.lore.film=Frames: %s ∙ %s
+## C-viewer
+filmcam.viewer.title=Frame %s/%s ∙ %s
+filmcam.viewer.back=Back
+filmcam.dark.choose=Which film do you want to develop?
+filmcam.dark.free=Creative mode: developing is free
+filmcam.dark.discarded=The film was discarded

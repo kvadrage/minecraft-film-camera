@@ -1,0 +1,185 @@
+// Film Camera — engine/darkroom_pages.js: area C, the Darkroom Table's pages (spec §8, §13) — pure: no
+// @minecraft/server import, node:test loads it (tests/unit/engine_darkroom.test.mjs). core/darkroom.js plans;
+// this module turns a plan (DarkroomPage) into what the player reads; engine/darkroom_flow.js shows it.
+//
+// Page D1 (ActionForm, title Darkroom Table; counts as 'Label: N' or 'Name ×N', §13):
+//   Exposed Film ∙ frames: 9 ∙ Alex
+//   Process: As shot: Full color ×6, Night enhancement ×3      (another choice: 'Process: Black & White ×9')
+//   Costs: Red Dye ×2, Yellow Dye ×2, Blue Dye or Lapis Lazuli ×2   (creative: 'Creative mode: developing is free')
+//   You have everything. | Missing: Blue Dye or Lapis Lazuli ×1    (alternatives always named)
+//   Room for snapshots: 5        (only when the capacity limits the plan)
+//   Blank frames: 2              (only when there are any)
+//   an all-blank film: 'All frames on this film are blank' and only [Discard the film]
+// Buttons in core/darkroom.js's order: [Develop snapshots: N] [Develop in Black & White] [Change process or frames]
+// [View negatives] / [Discard the film]. No [Close]: the form's X closes it.
+// Item names are {translate: <the item's localizationKey>} — the engine passes nameOf(typeId) (ItemStack's own key, so
+// every language gets the game's own word).
+
+import { tr, cat, lines, NBSP } from "../text.js";
+import { processName, modeName, zoomText } from "../core/caption.js";
+import { zoomFromCode } from "../core/zoom.js";
+import { changeForm } from "../core/darkroom.js";
+
+/** Lang keys of the darkroom pages. */
+export const KEYS = Object.freeze({
+    table: "DarkroomTable",                         // the item name: the forms' title
+    film: "filmcam.msg.dark.film",                  // Exposed Film ∙ frames: %s ∙ %s
+    process: "filmcam.msg.dark.process",            // Process: %s
+    costs: "filmcam.msg.dark.costs",                // Costs: %s
+    ok: "filmcam.msg.dark.ok",                      // You have everything.
+    missing: "filmcam.msg.dark.missing",            // Missing: %s
+    room: "filmcam.msg.dark.room",                  // Room for snapshots: %s
+    blank: "filmcam.msg.dark.blank",                // Blank frames: %s
+    allBlank: "filmcam.msg.dark.all_blank",         // All frames on this film are blank
+    or: "filmcam.msg.dark.or",                      // %s or %s
+    choice: "filmcam.msg.dark.choice",              // Process (the dropdown's label)
+    frame: "filmcam.msg.dark.frame",                // Frame %s ∙ %s ∙ %s (a toggle)
+    free: "filmcam.dark.free",                      // Creative mode: developing is free
+    choose: "filmcam.dark.choose",                  // Which film do you want to develop?
+    asShot: "filmcam.process.as_shot",              // As shot
+    btnDevelop: "filmcam.msg.dark.btn.develop",     // Develop snapshots: %s
+    btnBw: "filmcam.msg.dark.btn.bw",               // Develop in Black & White
+    btnChange: "filmcam.msg.dark.btn.change",       // Change process or frames
+    btnNegatives: "filmcam.msg.dark.btn.negatives", // View negatives
+    btnDiscard: "filmcam.msg.dark.btn.discard",     // Discard the film
+});
+export const LIST_SEP = ", ";
+
+/**
+ * @typedef {import("../core/darkroom.js").DarkroomPage} DarkroomPage
+ * @typedef {import("../core/darkroom.js").Need} Need
+ * @typedef {import("../core/darkroom.js").ProcessCount} ProcessCount
+ * @typedef {import("../core/darkroom.js").Choice} Choice
+ * @typedef {(typeId: string) => string} NameOf  an item id → its lang key (ItemStack.localizationKey)
+ * @typedef {"develop" | "bw" | "change" | "negatives" | "discard"} D1Button
+ * @typedef {import("../forms.js").ModalField} ModalField
+ */
+
+/** @param {any[]} parts @returns {any} */
+function joined(parts) {
+    /** @type {any[]} */
+    const out = [];
+    parts.forEach((p, i) => {
+        if (i) out.push(LIST_SEP);
+        out.push(p);
+    });
+    return cat(...out);
+}
+
+/** 'Name ×N' — always with its count in the costs and missing lines (§13), a no-break space before ×. @param {any} name @param {number} n */
+export function counted(name, n) {
+    return cat(name, `${NBSP}×${Math.max(0, Math.floor(n))}`);
+}
+
+/**
+ * An item and its alternatives: 'Ink Sac or Black Dye' (dark.or, nested for more than two).
+ * @param {readonly string[]} ids @param {NameOf} nameOf
+ */
+export function alternatives(ids, nameOf) {
+    const names = ids.map((id) => tr(nameOf(id)));
+    return names.slice(1).reduce((acc, n) => tr(KEYS.or, acc, n), names[0] ?? { text: "—" });
+}
+
+/** 'Red Dye ×2, Yellow Dye ×2, Blue Dye or Lapis Lazuli ×2'. @param {readonly Need[]} needs @param {NameOf} nameOf */
+export function needList(needs, nameOf) {
+    return joined(needs.map((n) => counted(alternatives(n.ids, nameOf), n.count)));
+}
+
+/** A dropdown entry / process name of a choice. @param {Choice} c */
+export function choiceName(c) {
+    return c === "as_shot" ? tr(KEYS.asShot) : processName(c) ?? { text: c };
+}
+
+/**
+ * 'Process: As shot: Full color ×6, Night enhancement ×3' / 'Process: Black & White ×9' / 'Process: As shot'.
+ * @param {DarkroomPage} page
+ */
+export function processLine(page) {
+    const list = joined(page.counts.map((c) => counted(processName(c.process) ?? { text: c.process }, c.count)));
+    if (page.choice.process === "as_shot") return tr(KEYS.process, page.counts.length ? cat(tr(KEYS.asShot), ": ", list) : tr(KEYS.asShot));
+    return tr(KEYS.process, page.counts.length ? list : choiceName(page.choice.process));
+}
+
+/**
+ * The body of page D1.
+ * @param {DarkroomPage} page
+ * @param {NameOf} nameOf
+ */
+export function d1Body(page, nameOf) {
+    const out = [tr(KEYS.film, String(page.frames), page.by || "—")];
+    if (page.allBlank) {
+        out.push(tr(KEYS.allBlank));
+        return lines(...out);
+    }
+    out.push(processLine(page));
+    if (page.develop.length) {
+        if (page.creative) out.push(tr(KEYS.free));
+        else {
+            if (page.needs.length) out.push(tr(KEYS.costs, needList(page.needs, nameOf)));
+            out.push(page.missing.length ? tr(KEYS.missing, needList(page.missing, nameOf)) : tr(KEYS.ok));
+        }
+    }
+    if (page.room !== null) out.push(tr(KEYS.room, String(page.room)));
+    if (page.blank.length) out.push(tr(KEYS.blank, String(page.blank.length)));
+    return lines(...out);
+}
+
+/**
+ * The buttons of page D1, in core/darkroom.js's order.
+ * @param {DarkroomPage} page
+ * @returns {{ id: D1Button, text: any }[]}
+ */
+export function d1Buttons(page) {
+    return page.buttons.map((id) => {
+        switch (id) {
+            case "develop":
+                return { id, text: tr(KEYS.btnDevelop, String(page.develop.length)) };
+            case "bw":
+                return { id, text: tr(KEYS.btnBw) };
+            case "change":
+                return { id, text: tr(KEYS.btnChange) };
+            case "negatives":
+                return { id, text: tr(KEYS.btnNegatives) };
+            default:
+                return { id, text: tr(KEYS.btnDiscard) };
+        }
+    });
+}
+
+/**
+ * The zoom of a per-frame code as text ('2×'), '—' when unknown.
+ * @param {string} code
+ */
+export function zoomLabel(code) {
+    const z = typeof code === "string" && code.length === 2 ? zoomFromCode(code[1]) : undefined;
+    return z === undefined ? "—" : zoomText(z);
+}
+
+/**
+ * [Change process or frames] (spec §8): exactly one dropdown (As shot | Black & White | Full color | Night enhancement |
+ * Infrared) and one toggle per remaining frame ('Frame 3 ∙ Night view ∙ 2×', on while selected).
+ * @param {DarkroomPage} page
+ * @returns {{ form: ReturnType<typeof changeForm>, title: any, fields: ModalField[] }}
+ */
+export function changePage(page) {
+    const form = changeForm(page);
+    /** @type {ModalField[]} */
+    const fields = [{ type: "dropdown", label: tr(KEYS.choice), items: form.choices.map(choiceName), default: Math.max(0, form.choice) }];
+    for (const f of form.frames) {
+        fields.push({ type: "toggle", label: tr(KEYS.frame, String(f.number), f.mode ? modeName(f.mode) : { text: "—" }, zoomLabel(f.code)), default: f.on });
+    }
+    return { form, title: tr(KEYS.btnChange), fields };
+}
+
+/**
+ * The film chooser when the inventory holds several exposed films and none is in the hand: one button per film,
+ * 'Exposed Film ∙ frames: 9 ∙ Alex'.
+ * @param {{ slot: number, frames: number, by: string }[]} films
+ */
+export function chooserPage(films) {
+    return {
+        title: tr(KEYS.table),
+        body: tr(KEYS.choose),
+        buttons: films.map((f) => ({ slot: f.slot, text: tr(KEYS.film, String(f.frames), f.by || "—") })),
+    };
+}
