@@ -179,7 +179,7 @@ with `ctx.run` (no writes, no forms, no actionbar, no sounds, no effects — F28
 |---|---|
 | `after.itemUse`, `before.playerInteractWithBlock`, `before.playerInteractWithEntity` | **press** only (§10) |
 | `after.playerHotbarSelectedSlotChange` | A (exit), press (selection hint) |
-| `input.button` | A (Sneak / Jump lower; the 20-tick sneak guard) |
+| `input.button` | A (Sneak / Jump lower; the "lowered by Sneak" mark, kept until the next Sneak press — beta fix round) |
 | `after.playerSpawn` | A (restoreIfStale +2 keep / +40), B (spawn scan, pending rewinds), E (first operator's book; honour `ctx.seams.autoBook`) |
 | `before.playerLeave` | F (session dropped at the end of the tick), queue (the player's job released, deferred), A (drop in-memory state), B (36-slot scan: reads only, store writes deferred) |
 | `after.playerLeave` | F (session safety net) |

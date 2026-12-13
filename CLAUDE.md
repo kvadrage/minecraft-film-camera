@@ -154,7 +154,8 @@ src/behavior_pack/
                              block_colors_v1 (1466 ids → albedo/kind/hot/biome), interactive_v1 (223 ids), albedo_v1
                              (ALBEDO_V1 ×256), palettes_v1 (DISPLAY256, PAL16), entity_colors_v1 (+ engine-only ids)
 src/resource_pack/
-  manifest.json, texts/{languages.json, en_US, en_GB (= en_US through the spelling map color→colour, gray→grey),
+  manifest.json, texts/{languages.json, en_US, en_GB (= en_US through the spelling map color→colour, gray→grey,
+  armor→armour),
   ru_RU}.lang (same keys in the same order; areas append '## <area>' blocks — `*.lang merge=union` in .gitattributes;
   Russian frame texts say «Фоторамка» — vanilla «Рамка» = Item Frame)
   textures/{items,blocks,particle,ui}/filmcam/*, textures/item_texture.json + terrain_texture.json (keys filmcam_*),
@@ -226,6 +227,18 @@ menu, negatives, viewer, book, table and frame actions; one work queue runs capt
 5 ms slices (2.5 ms at captureLoad light) with a 400-tick watchdog; world data goes through the KV adapters into the
 film store (`filmcam:fr|<roll>|<i>`) and the frame records. Measured on emulated BDS: a photo 0.35–0.66 s of script
 time over 62–94 ticks at 20 TPS; a 12-frame develop ≈ 340 ms over ~74 ticks; a negative page ≈ 20 ms over ~7 ticks.
+Beta fix round rules (2026-12-13): the "lowered by Sneak" mark (core/viewfinder.js sneakAt) lasts until the player's
+next Sneak press (the touch Sneak button is a toggle a script can't clear), and the camera menu opens on Sneak + Aim
+only without a live mark or with the Sneak button physically held (controller ○, keyboard Shift: inputInfo); while
+raised the actionbar shows ONE line (the control hint for 200 ticks after a raise or an input-mode change, else the
+status; "Film: ready" when no film is loaded and a Film Roll is in the inventory); the first-raise chat line names the
+menu keys of the player's input; core/actionbar.js has endAlert (a held alert such as 'Camera busy' ends early when a
+press passes, so its 'Click!' shows at once); 'Click!' holds ~20 ticks, then 'Exposing… N%'; background deliveries
+(rewinds, the handbook) count a cursor item as taking a slot; selection hints come 40 ticks after a slot change and
+only if nothing else holds the actionbar; hit points come from the ray's entry into the hit cell (F49), never from
+faceLocation; the darkroom offers [Develop in Full color] / [Develop in Black & White] with their costs when As shot
+is unaffordable; snapshot and Photo Frame viewers are titled "Snapshot" (or the name tag); viewer buttons play the
+page-turn sound; allays are hidden stores too.
 Patterns that worked (§4): logic in pure modules
 with no Minecraft imports + unit tests; before-events and command callbacks are read-only → writes, `form.show`,
 `addItem` via `system.run`; markers + safety nets for engine-driven actions (test each path separately); spread
@@ -430,6 +443,12 @@ committed E2E or unit test of its area):
   the block's corner: for solid blocks it is the FRACTIONAL part of the hit point, so on East, Up and South faces the
   coordinate along the normal reads 0 instead of 1 (West correct), and for liquids (water, lava) it is (0,0,0). Never
   compute the hit point as block.location + faceLocation — use the ray's entry into the hit cell (core/raymath.js).
+- F50 (B, BDS 1.26.66.1 E2E probes) F49 holds on 1.26.66.1 too (lava Up (0,0,0); magma Up (0.5,0,0.5); magma East
+  (0,0.5,0.5)). A ray that STARTS inside a full-cell block (persistent leaves, a cobweb) returns that block at the face
+  the ray leaves through, on all six sides (the face rayExitCell names; faceLocation 0 on its normal). Plants (tall
+  grass, flowers, saplings, ferns, short grass) are hit as per-position offset boxes that can reach past their cell;
+  from outside the engine names the face the ray enters. A standing photographer INSIDE tall grass gets the blades in
+  64–80 of 192 pixels of a level 16×12 capture (known for the beta).
 - Retail walk, 2026-12-13 (retail Android 1.26.70.3 vs BDS 1.26.70.3, touch): **R1 passes** — the Aim / Shoot
   (interact_button) button stays on screen in every raised state and fires itemUse; a tap on a block within reach fires
   before.playerInteractWithBlock (isFirstEvent true, after a playerSwingStart) and now shoots; a tap on the sky or far
@@ -447,17 +466,24 @@ committed E2E or unit test of its area):
   unloads its chunks at once).
 
 ## Testing
-- `npm test` (unit: 659 tests, 2026-12-13; incl. content/recipes/rp_ui/icons: the generated files equal their
+- `npm test` (unit: 966 tests, 2026-12-13 beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
-  `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose), `npm run typecheck` (tsc against the pinned typings; every module is
-  listed in tsconfig.json "files" — add new ones), `tools/build-mcaddon.sh`. Golden development checksums:
+  `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose; `tests/unit/lang_args.mjs` checks the
+  %s count of every {translate} the engine tests build against the lang files), `npm run typecheck` (tsc against the
+  pinned typings; tsconfig.json includes `src/behavior_pack/scripts/**/*.js`), `tools/build-mcaddon.sh`. Golden
+  development checksums:
   `GOLDEN=1 node --test tests/unit/develop.test.mjs` prints them (re-record only on purpose).
 - `tests/e2e/run.sh` — full suite on BDS 1.26.66.1 (the iPad's build; + restart persistence);
   `BDS_VERSION=1.26.30.5 tests/e2e/run.sh` (the minimum game — full suite, it has world-level simulated players);
   `BDS_VERSION=1.26.70.3 tests/e2e/run.sh` (the newest, = the retail client); `--nocheats` (the tests tagged
   `{ nocheats: true }` on a cheats-off server); `--bots` (real clients, cheats off; bedrock-protocol 3.61.0 → BDS
-  1.26.66.1 only). Last green run 2026-12-12 after the 2.8.0 bump: 1.26.30.5 13/13, 1.26.66.1 13/13, `--nocheats`
-  10/10, `--bots` 7/7, 1.26.70.3 13/13. `.data-1.26.13.1` / `.data-1.21.100.7` are no longer used. `tests/e2e/run-filter.sh
+  1.26.66.1 only). The merged v0.1 (2026-12-13): ~800 checks per full run (1.26.66.1 782/784 → 784/784 after the sky
+  test fix; 1.26.70.3 784/784; 1.26.30.5 782/784 → fixed; `--nocheats` 714/716 → fixed; `--bots` 45/45), the beta fix
+  round's runs are in docs/v0.1.2-RN.md. `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
+  `.data-<v>-sN`, build `.build-sN`, bot port 19170+N, lock `/tmp/bedrock-locks/filmcam-e2e-sN`; at most three BDS at
+  once via the run tokens `/tmp/bedrock-locks/filmcam-run-1..3`); `E2E_FILTER="area:"` runs only those tests. B's
+  weather check can time out when three BDS run at once (passes alone). `.data-1.26.13.1` / `.data-1.21.100.7` are no
+  longer used. `tests/e2e/run-filter.sh
   "name,…"` hot-reloads a running server (not for new files or changed command parameters).
 - Shared resources on this Mac (also used by Prank Chest): take the E2E lock `/tmp/bedrock-locks/filmcam-e2e` before
   `run.sh` (see `docs/agents/PROTOCOL.md`); this project's containers are `filmcam-bds` (bots on UDP
