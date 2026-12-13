@@ -20,6 +20,13 @@ Owner decisions:
 - 2026-12-12: exposed undeveloped film shows its frames as negatives; developing turns them into snapshot items.
 - 2026-12-12: developed snapshots can be put into frames and hung on walls like pictures ("like maps") — technique
   decided after stage 0 (no API draws into a map).
+- 2026-12-12 (after stage 0, DESIGN.md decisions 1–6, all recommendations accepted): **minimum game 1.26.30** (the
+  owner updates the Windows game from 1.26.13) → manifest `@minecraft/server` 2.8.0 (TextPrimitive; setFov, light
+  levels, getAABB included), `min_engine_version` 1.26.30 — not applied yet: the 2.8.0 typings (npm) and a BDS
+  1.26.30.x for the minimum-version smoke are downloads that need the owner's yes; E2E moves to BDS 1.26.66.1 /
+  1.26.70.3, bots stay on 1.26.66.1. Zoom: 1×/1.5×/2× by FOV + 4×/8× telephoto (only if it feels smooth, else ≤ 2×).
+  Wall frames in v0.1: our own photo-frame block with a process-styled generic picture, tap opens the snapshot; real
+  wall pixels = a TextPrimitive probe. Film roll = 12 frames.
 
 ## Owner and conventions (from Prank Chest — keep them)
 - **Messages to the owner are in Russian** — every message, including short progress notes during long runs.
