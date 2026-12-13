@@ -29,7 +29,8 @@
 //  * negative → the B/W luminance inverted on AMBER32: negative − 224 = 31 − (bw − 128).
 // Simple tier (§9): simpleTier() box-filters a decoded picture to 36 columns (36×27 for 80×60) over the palette
 // colours (negatives as inverted greys) and picks the nearest PAL16 colour of the process's subset;
-// pal16Pairs() packs two rows into one glyph byte (top·16 + bottom; an odd last row gets a black bottom).
+// pal16Pairs() packs two rows into one glyph byte (top·16 + bottom; an odd last row repeats itself as the bottom
+// half — retail R3, 2026-12-13: a black bottom half drew a solid black stripe under every 36×27 picture).
 // Snapshots are final (decision 21): changing any constant here changes only new snapshots — the golden checksums
 // in the test must then be re-recorded on purpose.
 
@@ -440,8 +441,9 @@ export function simpleTier(indices, w, h, process) {
 }
 
 /**
- * Two PAL16 rows per glyph: byte = top·16 + bottom, ceil(h/2) lines of w bytes; an odd last row gets a black (0)
- * bottom half.
+ * Two PAL16 rows per glyph: byte = top·16 + bottom, ceil(h/2) lines of w bytes. An odd last row (27 rows → 14 lines)
+ * repeats itself as the bottom half: the last line then shows that row 10 texels tall instead of a 5-texel black
+ * stripe under the picture (retail R3, 2026-12-13, spikes/render-p2 FINDINGS fix 3).
  * @param {ArrayLike<number>} pal w·h PAL16 indices
  * @param {number} w @param {number} h
  * @returns {Uint8Array} w·ceil(h/2) pair bytes, row-major
@@ -453,7 +455,7 @@ export function pal16Pairs(pal, w, h) {
     for (let l = 0; l < lines; l++) {
         for (let x = 0; x < w; x++) {
             const top = pal[2 * l * w + x] & 15;
-            const bottom = 2 * l + 1 < h ? pal[(2 * l + 1) * w + x] & 15 : 0;
+            const bottom = 2 * l + 1 < h ? pal[(2 * l + 1) * w + x] & 15 : top;
             out[l * w + x] = top * 16 + bottom;
         }
     }

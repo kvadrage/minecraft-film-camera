@@ -8,7 +8,8 @@
 //    TITLE_CLEAR (stage-0 frame docs/stage0/01 shows that box behind a codes-only title; equality, so the '%.Ns'
 //    counting rule does not matter and the box does not flash during the 1-tick TITLE_CLEAR at a lower).
 //  * server_form.json: the picture label is visible while the form title starts with FINE_MARKER
-//    (prefixExpr: '%.6s' or '%.9s' until probe R3 settles how '§' is counted); the main label gets the inverse.
+//    (prefixExpr: '%.9s' — retail R3 showed '%.Ns' keeps the first N UTF-8 BYTES, '§' = 2; the '%.6s' half of the
+//    expression is kept and harmless); the main label gets the inverse.
 // Hiding the overlay: setTitle(TITLE_CLEAR) — `title @s clear` and setTitle('') leave the binding on the last
 // text (F4, F27), so the overlay would stay.
 // The RP JSON files must use exactly these strings: a later unit test compares them (uiCodeLiterals).
@@ -111,15 +112,17 @@ export function isOurTitle(text) {
 }
 
 /**
- * The fine viewer's ActionForm title: FINE_MARKER followed by the caption, or exactly FINE_MARKER in the R3
- * fallback (the caption then moves to Details).
+ * The fine viewer's ActionForm title: FINE_MARKER, a reset '§r', then the caption — or exactly FINE_MARKER in the R3
+ * fallback (the caption then moves to Details). The reset: a caption right after the marker takes the marker's last
+ * colour code ('§p' = material gold, retail R3 2026-12-13); after '§r' it has the form's own title colour. The
+ * prefix test still sees the marker: it is the first 9 bytes ('%.9s', prefixExpr) and isFineTitle's prefix.
  * @param {any} [caption] a string or RawMessage
  * @param {boolean} [exact] default FINE_TITLE_EXACT
  * @returns {string | { rawtext: any[] }}
  */
 export function fineTitle(caption, exact = FINE_TITLE_EXACT) {
     if (exact || caption === undefined || caption === null || caption === "") return FINE_MARKER;
-    return { rawtext: [{ text: FINE_MARKER }, typeof caption === "string" ? { text: caption } : caption] };
+    return { rawtext: [{ text: `${FINE_MARKER}§r` }, typeof caption === "string" ? { text: caption } : caption] };
 }
 
 /**
@@ -152,10 +155,12 @@ function utf8Length(s) {
 }
 
 /**
- * A JSON UI prefix expression: (('%.Ns' * #binding) = 'code'). Whether the client counts N in characters ('§' = 1)
- * or in UTF-8 bytes ('§' = 2) is unknown until probe R3, so a code with multi-byte characters gets both slices:
- * ((('%.6s' * b) = '§f§c§p') or (('%.9s' * b) = '§f§c§p')) — one of them matches a title that starts with the code
- * under either counting, and neither matches a title that does not (the code itself must appear in full).
+ * A JSON UI prefix expression: (('%.Ns' * #binding) = 'code'). Retail R3 (Android 1.26.70.3, 2026-12-13) settled the
+ * counting: '%.Ns' keeps the first N UTF-8 BYTES ('§' = 2), so for '§f§c§p' the '%.9s' slice is the one that matches.
+ * A code with multi-byte characters still gets both slices, ((('%.6s' * b) = '§f§c§p') or (('%.9s' * b) =
+ * '§f§c§p')): the character slice never matches on that client (its 6 bytes are '§f§c'), it only keeps the test
+ * right on a client that might count characters, and neither half matches a title that does not start with the full
+ * code.
  * @param {string} binding
  * @param {string} code
  */

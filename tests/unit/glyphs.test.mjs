@@ -108,7 +108,8 @@ test("simple rows from the develop pipeline: 36×27 → 14 lines of 36 pair glyp
     for (let l = 0; l < 14; l++) for (let x = 0; x < 36; x++) {
         const v = back.bytes[l * 36 + x];
         assert.equal(v >> 4, st.pal[2 * l * 36 + x], "top half");
-        assert.equal(v & 15, 2 * l + 1 < 27 ? st.pal[(2 * l + 1) * 36 + x] : 0, "bottom half");
+        // row 27 doesn't exist: the last line repeats row 26 (develop.js pal16Pairs, retail R3: no black stripe)
+        assert.equal(v & 15, 2 * l + 1 < 27 ? st.pal[(2 * l + 1) * 36 + x] : st.pal[2 * l * 36 + x], "bottom half");
     }
 });
 
