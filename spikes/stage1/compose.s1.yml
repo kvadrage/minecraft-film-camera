@@ -1,0 +1,9 @@
+# Stage-1 spike override for tests/e2e/docker-compose.yml (same container filmcam-bds, same bot port 19143).
+# A separate world (S1_LEVEL) so the E2E world stays clean, and the spike RP mounted next to the test BP.
+# Used by spikes/stage1/run.sh: docker compose -f tests/e2e/docker-compose.yml -f spikes/stage1/compose.s1.yml …
+services:
+  bds:
+    environment:
+      LEVEL_NAME: "${S1_LEVEL:-filmcam-s1}"
+    volumes:
+      - "${S1_RP_DIR:?S1_RP_DIR must be set by spikes/stage1/run.sh}:/data/development_resource_packs/filmcam_rp"
