@@ -1,19 +1,41 @@
 # Film Camera
 
-A Minecraft Bedrock Edition add-on. (One paragraph: what it adds and why it is fun.)
+A Minecraft Bedrock Edition add-on: a hand-held analog photo camera. Stand still, raise the camera and look through
+its viewfinder — zoom in, switch to night vision or a thermal view — then press the shutter. The pictures go onto a
+film roll you craft from paper. Develop the exposed film at a Darkroom Table with dyes (black & white, full colour,
+night enhancement, infrared) and get snapshots: real pixel pictures of what was in the frame. Give them away, keep them
+in chests, or hang them on a wall in a Photo Frame for everyone to see. Without film the camera still works as
+binoculars, a night-vision device or a thermal viewer.
 
 > **NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**
 > Free add-on. Contact: kvadrage@gmail.com · [Issues](https://github.com/kvadrage/minecraft-film-camera/issues)
 
 ## ⚠️ Read this first
 
-- (What it changes in a world, what could surprise a player, what is never touched.)
 - **Achievements are switched off for good in any world that has this add-on** (true for every add-on that isn't
   from the Marketplace). Try it in a new world or a copy.
+- Undeveloped film keeps its pictures in the world itself (world data, up to 16 rolls), so anyone who holds an exposed
+  film can view and develop it. Develop your film to free room. Snapshots and Photo Frames carry their own pictures.
+- Removing the add-on leaves that world data in the world (harmless); the items disappear with the pack.
+- Items with pictures are never dropped on the ground by the add-on: with a full inventory it asks you to make room.
 
 ## Features
 
-- (…)
+- **Film Camera** — raise it while standing still: a 4:3 viewfinder, zoom 1×, 1.5×, 2×, plain view, night view and
+  thermal view (living creatures glow). The camera menu (Sneak + Aim) ejects the film and switches mode, zoom and the
+  picture style.
+- **Film Roll** (3 paper + an iron nugget): 12 frames, loaded automatically on the first shot. A finished roll becomes
+  **Exposed Film** — look at its negatives any time.
+- **Darkroom Table**: develop in **Black & White** (black dye or an ink sac), **Full colour** (red, yellow and blue dye),
+  **Night enhancement** (Night Developer) or **Infrared** (Infrared Developer) — one portion per 4 frames, free in
+  creative. "As shot" picks the process that matches the mode you shot in.
+- **Snapshots**: view them in three picture styles (fine, simple, text) with the photographer, the day, the place and
+  what is in the picture. Hang them in a **Photo Frame**; anyone can look, anyone can take it down (Adventure players
+  can only look).
+- **Camera Handbook** (book + glass pane; the first operator gets one): how everything works, and the world settings for
+  operators (coordinates on snapshots — off by default, capture load).
+- Works in multiplayer: everything is per player except the shutter sound; operators get `/filmcam:status`, `set`,
+  `book`, `frames`, `prune`, `inspect`, `release`, `debug`; everyone can use `/filmcam:fix` to reset their own view.
 
 ## Install
 
@@ -22,21 +44,25 @@ pre-releases: `/releases/latest` skips them). Or build it: `tools/build-mcaddon.
 Requires Bedrock **1.26.30** or newer. No experiments, no cheats.
 
 - **Windows, Android, ChromeOS:** open the `.mcaddon` file — Minecraft imports it.
-- **iPhone/iPad:** download the file in Safari, open it in the **Files** app (Downloads), tap **Share → Minecraft**
+- **iPhone/iPad:** download the file in Safari (or AirDrop it), open it in the **Files** app, tap **Share → Minecraft**
   (if Minecraft isn't listed, tap *More*). Tapping the file alone only shows a preview. Email doesn't work: Gmail
   refuses `.mcaddon` attachments — send the release link instead.
 - Then *World settings → Behavior packs → Film Camera → Activate* (its resource pack comes with it). If the import says
   *duplicate pack*, that version is already installed — just activate it. A newer version replaces the old one;
   the same version number is never replaced.
-- **Xbox, PlayStation, Switch:** join a world hosted on a PC/phone/tablet that has the add-on.
+- **Xbox, PlayStation, Switch:** join a world hosted on a PC, phone or tablet that has the add-on — the game downloads
+  the packs when you join. Both devices need the same game version.
 
 ## Development
 
 ```
 npm install                     # typings (tsc only; the game needs nothing)
-npm test                        # unit tests: lang files, names, text helpers, RP assets
+npm test                        # unit tests: core modules, content, assets, lang files
 npm run typecheck
-tests/e2e/run.sh                # headless BDS 1.26.13.1 in Docker: full suite + restart
+node tools/gen-content.mjs      # items, blocks, recipes, geometry (--check verifies)
+python3 tools/make-assets.py    # glyph sheets, overlays, particle, JSON UI, icons (--check verifies)
+tests/e2e/run.sh                # headless BDS 1.26.66.1 in Docker: full suite + restart (E2E_SLOT=N for parallel slots)
+BDS_VERSION=1.26.30.5 tests/e2e/run.sh   # the minimum game
 tests/e2e/run.sh --nocheats     # cheats off
 tests/e2e/run.sh --bots         # real-client bots (bedrock-protocol), cheats off
 tools/playtest/start.sh         # LAN server for a phone/tablet
@@ -44,7 +70,8 @@ tools/build-mcaddon.sh          # dist/FilmCamera-v<version>.mcaddon (refuses an
 ```
 
 Built with the `bedrock-addon-pipeline` playbook (unit tests, headless BDS end-to-end tests with simulated players,
-a scripted player, real-client bots, a real rendering client, a beta tester).
+a scripted player, real-client bots, a real rendering client, a beta tester). The implementation spec is
+`docs/v0.1-SPEC.md`, the engine contract `docs/engine-plan.md`.
 
 ## License
 
