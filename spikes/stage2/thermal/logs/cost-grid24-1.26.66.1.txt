@@ -1,0 +1,8 @@
+v01 {"msPerViewerTick": 1.38, "losPerTick": 0, "backPerTick": 0, "spawnsPerTick": 11.33, "refreshMsAvg": 0.033} {"losRays": 0, "backRays": 0, "occluded": 0, "hidden": 0, "clear": 0, "spawned": 3400, "dropped": 0, "ticks": 300, "ms": 414, "maxMs": 6, "refreshMs": 1, "hotMs": 125, "emitMs": 44}
+  cands 12 [8.14, 11.42, 11.42, 16.07, 17.95, 17.95, 24.05, 25.34, 25.34, 32.04, 33.02, 33.02]
+v02 {"msPerViewerTick": 1.433, "losPerTick": 8.67, "backPerTick": 1.01, "spawnsPerTick": 7.33, "refreshMsAvg": 0.033} {"losRays": 2600, "backRays": 303, "occluded": 303, "hidden": 400, "clear": 1897, "spawned": 2200, "dropped": 0, "ticks": 300, "ms": 430, "maxMs": 7, "refreshMs": 1, "hotMs": 109, "emitMs": 154}
+  cands 21 [8.14, 11.42, 11.42, 16.07, 17.95, 17.95, 24.05, 25.34, 25.34, 32.04, 33.02, 33.02, 40.03, 40.82, 40.82, 48.02, 48.69, 48.69, 56.02, 56.59, 56.59]
+v01 {"msPerViewerTick": 0.85, "losPerTick": 0, "backPerTick": 0, "spawnsPerTick": 11.33, "refreshMsAvg": 0.067} {"losRays": 0, "backRays": 0, "occluded": 0, "hidden": 0, "clear": 0, "spawned": 3400, "dropped": 0, "ticks": 300, "ms": 255, "maxMs": 6, "refreshMs": 2, "hotMs": 70, "emitMs": 14}
+  cands 12 [8.14, 11.42, 11.42, 16.07, 17.95, 17.95, 24.05, 25.34, 25.34, 32.04, 33.02, 33.02]
+v02 {"msPerViewerTick": 1.087, "losPerTick": 8.67, "backPerTick": 0.98, "spawnsPerTick": 7.33, "refreshMsAvg": 0.1} {"losRays": 2600, "backRays": 295, "occluded": 295, "hidden": 400, "clear": 1905, "spawned": 2200, "dropped": 0, "ticks": 300, "ms": 326, "maxMs": 6, "refreshMs": 3, "hotMs": 90, "emitMs": 116}
+  cands 21 [8.14, 11.42, 11.42, 16.07, 17.95, 17.95, 24.05, 25.34, 25.34, 32.04, 33.02, 33.02, 40.03, 40.82, 40.82, 48.02, 48.69, 48.69, 56.02, 56.59, 56.59]
