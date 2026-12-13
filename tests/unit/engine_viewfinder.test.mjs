@@ -3,7 +3,7 @@
 // functions of the other areas are replaced by recorders and restored after each test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createViewfinder, MENU_ZOOM, HINT_TICKS, SNEAK_KEY } from "../../src/behavior_pack/scripts/engine/vf_engine.js";
+import { createViewfinder, MENU_ZOOM, HINT_TICKS, SNEAK_KEY, __vf } from "../../src/behavior_pack/scripts/engine/vf_engine.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { initialState, isRaised, sneakLowerTick } from "../../src/behavior_pack/scripts/core/viewfinder.js";
 import { MARKER_KEY, parseMarker, serializeMarker, planMarker } from "../../src/behavior_pack/scripts/core/marker.js";
@@ -681,21 +681,118 @@ test("leave: memory only (the marker stays for the next spawn); a session whose 
     }
 });
 
-test("our own lock changes fire playerInputPermissionCategoryChange (BDS, the next tick): ignored; a foreign change of the same category after them still lowers", () => {
+/** Deliver permission-change events now, as BDS does for every lock change (ours included). */
+const deliverPerm = (c, p, evs) => {
+    for (const e of evs) emit(c, "after.playerInputPermissionCategoryChange", { player: p, category: e.category, enabled: e.enabled });
+};
+const locks3 = (p) => [p.locks[2], p.locks[6], p.locks[5]];
+
+test("our own lock events (BDS fires them the next tick) never lower the camera or strand a lock — also late (11+ ticks), repeated or reordered; the lower re-enables all three", () => {
     const { p, c, vf, rec } = setup();
     try {
         vf.raise(p, {});
         assert.equal(p.permEvents.length, 3, "three lock events pending");
         advance(c, 3);
-        assert.ok(isRaised(session(c, p).vf), "our own events never lower the camera");
-        // someone else re-disables Movement (an event with no change of ours behind it): foreign → lowered, and the restore
-        // leaves Movement to them
-        for (const fn of c.handlers.get("after.playerInputPermissionCategoryChange")) fn({ player: p, category: 2, enabled: false });
-        assert.ok(!isRaised(session(c, p).vf), "a foreign change lowers");
-        assert.deepEqual([p.locks[2], p.locks[6], p.locks[5]], [false, true, true], "never undo the foreign lock");
-        advance(c, 2);
+        assert.ok(isRaised(session(c, p).vf), "delivered the next tick: still raised");
+        vf.release(p);
+        advance(c, 12);
+        // the reviewer's case: our three events held back and delivered 11 ticks late (the old 10-tick window took them
+        // for foreign, dropped Movement from the marker and left it disabled with the marker gone)
+        vf.raise(p, {});
+        const ours = p.permEvents.splice(0);
+        advance(c, 11);
+        deliverPerm(c, p, ours);
+        deliverPerm(c, p, ours); // twice
+        deliverPerm(c, p, [...ours].reverse()); // in another order
+        assert.ok(isRaised(session(c, p).vf), "late, repeated or reordered own events: still raised");
+        assert.deepEqual(locks3(p), [false, false, false]);
+        assert.deepEqual(parseMarker(p.dp.get(MARKER_KEY)).locks, [2, 6, 5], "the marker still lists all three");
+        emit(c, "input.button", p, "sneak", c.tick);
+        assert.ok(!isRaised(session(c, p).vf));
+        assert.deepEqual(locks3(p), [true, true, true], "nothing stranded");
+        assert.equal(p.dp.get(MARKER_KEY), undefined);
+        advance(c, 3); // the lower's unlock events arrive with no session: nothing happens
+        assert.equal(vf.fix(p), "title", "/filmcam:fix has nothing left to restore");
+        assert.deepEqual(locks3(p), [true, true, true]);
         assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
+    }
+});
+
+test("a stale unlock event of the last session, delivered after a new raise (lower and raise in one tick), is ignored", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        vf.raise(p, {});
+        advance(c, 2);
+        emit(c, "input.button", p, "jump", c.tick); // the lower: three unlock events pending
+        vf.raise(p, {}); // raised again in the same tick: three lock events pending behind them
+        assert.ok(isRaised(session(c, p).vf));
+        assert.equal(p.permEvents.length, 6);
+        advance(c, 1); // 'enabled' ×3 (they read disabled now: stale), then 'disabled' ×3 (ours)
+        assert.ok(isRaised(session(c, p).vf), "stale unlocks never lower the new session");
+        assert.deepEqual(locks3(p), [false, false, false]);
+        emit(c, "input.button", p, "sneak", c.tick);
+        assert.deepEqual(locks3(p), [true, true, true]);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("someone else's lock changes while raised: Movement given back or Camera changed → lowered, nothing of ours left locked, their Camera lock kept; a re-lock of one of ours is ignored (the §18 limit: undone at our lower)", () => {
+    const cases = [
+        ["Movement enabled by /inputpermission", (p) => { p.locks[2] = true; return { category: 2, enabled: true }; }, true],
+        ["Camera disabled by /inputpermission", (p) => { p.locks[1] = false; return { category: 1, enabled: false }; }, true],
+        ["Jump disabled again (indistinguishable from ours)", (p) => { p.locks[6] = false; return { category: 6, enabled: false }; }, false],
+    ];
+    for (const [name, change, lowers] of cases) {
+        const { p, c, vf, rec } = setup();
+        try {
+            vf.raise(p, {});
+            advance(c, 2);
+            deliverPerm(c, p, [change(p)]);
+            assert.equal(!isRaised(session(c, p).vf), lowers, name);
+            if (!lowers) emit(c, "input.button", p, "jump", c.tick);
+            assert.deepEqual(locks3(p), [true, true, true], `${name}: Movement, Jump and Sneak enabled after the lower`);
+            assert.equal(p.dp.get(MARKER_KEY), undefined, `${name}: marker deleted`);
+            if (name.startsWith("Camera")) assert.equal(p.locks[1], false, "their Camera lock is never undone");
+            assert.deepEqual(c.errors, [], name);
+        } finally {
+            rec.restore();
+        }
+    }
+});
+
+test("night vision: a drift or held-check lower at a tick without the 20-tick poll removes ours (night and thermal) — the trace names the path", () => {
+    const acts = [
+        ["drift", (p, c) => { p.location = { ...p.location, x: p.location.x + 0.5 }; advance(c, 1); }, "tick:moved"],
+        ["held", (p, c) => { p.hand = { typeId: "minecraft:stick", dp: new Map() }; advance(c, 5); }, "tick:slot"],
+    ];
+    for (const mode of ["night", "thermal"]) {
+        for (const [name, act, path] of acts) {
+            const { p, c, vf, rec } = setup();
+            __vf.trace.length = 0;
+            __vf.traceOn = true;
+            try {
+                p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode, zoom: 1, film: null }));
+                vf.raise(p, {});
+                const t0 = session(c, p).vf.t;
+                assert.deepEqual(p.effects.get("night_vision"), { duration: NV_SIG, amplifier: 0 }, "ours added");
+                advance(c, 2);
+                act(p, c);
+                assert.ok(!isRaised(session(c, p).vf), `${mode} ${name}: lowered`);
+                const low = __vf.trace.filter((t) => t.op === "lowered");
+                assert.deepEqual(low.map((t) => t.arg), [path], `${mode} ${name}: the path`);
+                assert.notEqual((low[0].tick - t0) % 20, 0, "not an NV poll tick");
+                assert.equal(p.effects.get("night_vision"), undefined, `${mode} ${name}: ours removed (it stayed ~600 ticks before)`);
+                assert.equal(p.dp.get(MARKER_KEY), undefined);
+                assert.deepEqual(c.errors, []);
+            } finally {
+                __vf.traceOn = false;
+                __vf.trace.length = 0;
+                rec.restore();
+            }
+        }
     }
 });

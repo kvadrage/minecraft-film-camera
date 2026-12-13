@@ -11,12 +11,16 @@
 //    thermal on, sounds, the status line with the control hint, the first-raise chat line. Refusals: one actionbar line
 //    with random.click 0.6 (a Spectator gets nothing).
 //  * while raised (ctx.every 1): the joystick through ctx.input.movement (core/inputmap.js edges → zoom / mode), the
-//    held-camera check every 5 ticks (+ riding), the drift check every tick, the NV poll every 20, the title re-send
-//    every 100, the hint expiry; thermal markers (engine/vf_thermal.js). A throw in one player's tick lowers that
-//    camera (reason "error") and is logged; the other players go on.
+//    held-camera check every 5 ticks (+ riding), the drift check every tick, the NV reading every tick in a night mode
+//    (any exit restores by it; the reducer polls on its 20-tick schedule), the title re-send every 100, the hint
+//    expiry; thermal markers (engine/vf_thermal.js). A throw in one player's tick lowers that camera (reason "error")
+//    and is logged; the other players go on.
 //  * every exit is the reducer's lower = the marker's restore plan, then mode/zoom onto the camera found by its id,
 //    the message, ENGINE.film.rewindRetry: Sneak, Jump, slot change, the camera dropped, damage, death (the death path
-//    keeps the marker), moving, dimension, Spectator, riding, a foreign lock, /filmcam:release, /filmcam:fix, errors.
+//    keeps the marker), moving, dimension, Spectator, riding, a foreign lock change, /filmcam:release, /filmcam:fix,
+//    errors. Lock changes: our own setPermissionCategory calls fire playerInputPermissionCategoryChange too (BDS, the
+//    next tick; F27 said none), so core lockChangeAction() decides from the marker and the current state, and never
+//    drops one of our categories (a dropped one would stay locked after the restore).
 //  * safety nets (core/marker.js restoreIfStale): playerSpawn at +2 (keep) and +40, the world-load scan (also after
 //    /reload), a 20-tick watchdog over online players (it skips players whose spawn passes are still pending).
 //  * the camera menu (Sneak + Aim on the lowered camera, spec §3): [Eject film] → ENGINE.film.eject, [Mode: …],
@@ -27,7 +31,7 @@
 
 import { ENGINE, implement } from "./registry.js";
 import {
-    CAMERA_ID, CAMERA_DP, step, initialState, isRaised as vfRaised, dueChecks, newCamId, modeStep,
+    CAMERA_ID, CAMERA_DP, step, initialState, isRaised as vfRaised, isNightMode, dueChecks, newCamId, modeStep,
 } from "../core/viewfinder.js";
 import { MARKER_KEY, serializeMarker, restoreIfStale, fixPlan, spawnPasses, SPAWN_PASS_FINAL } from "../core/marker.js";
 import { canRaise, refusalKey, ringsUpdate, ringsDrop, RING_EVERY } from "../core/standing.js";
@@ -56,10 +60,6 @@ export const SOUND_MENU = "item.book.page_turn";
 export const SNEAK_KEY = "hudScreen.tooltip.basic.sneak";
 export const JUMP_KEY = "hudScreen.tooltip.basic.jump";
 export const MENU_ROUNDS_MAX = 20;
-/** Our own lock changes DO fire playerInputPermissionCategoryChange (E2E on BDS 1.26.66.1, 2026-12-13: the next tick;
- * F27 said script changes fire none): an event matching one of ours from the last OWN_LOCK_TICKS ticks is ours, not a
- * foreign /inputpermission, and must not lower the camera. */
-export const OWN_LOCK_TICKS = 10;
 const FIRST_PERSON = "minecraft:first_person";
 const HUD_HIDE = 0; // HudVisibility.Hide
 const HUD_RESET = 1; // HudVisibility.Reset
@@ -110,26 +110,6 @@ export function createViewfinder(ctx, platform) {
     const rings = new Map();
     /** Ids of the players whose camera is raised (fast paths for the busy before-events). @type {Set<string>} */
     const raisedIds = new Set();
-    /** Our recent lock changes per player (OWN_LOCK_TICKS), to tell their permission-change events from foreign ones. @type {Map<string, { category: number, enabled: boolean, tick: number }[]>} */
-    const ownLocks = new Map();
-    /** @param {string} id @param {number} category @param {boolean} enabled */
-    function noteOwnLock(id, category, enabled) {
-        const now = ctx.now();
-        const list = (ownLocks.get(id) ?? []).filter((x) => now >= x.tick && now - x.tick <= OWN_LOCK_TICKS);
-        list.push({ category, enabled, tick: now });
-        ownLocks.set(id, list);
-    }
-    /** Is this permission-change event one of our own changes? (consumes the match) @param {string} id @param {number} category @param {boolean} enabled */
-    function isOwnLockEvent(id, category, enabled) {
-        const list = ownLocks.get(id);
-        if (!list) return false;
-        const now = ctx.now();
-        const i = list.findIndex((x) => x.category === category && x.enabled === enabled && now >= x.tick && now - x.tick <= OWN_LOCK_TICKS);
-        if (i < 0) return false;
-        list.splice(i, 1);
-        if (!list.length) ownLocks.delete(id);
-        return true;
-    }
     const thermal = createThermal(ctx, { molang: platform.molang, rng, notVisibleTypes: platform.notVisibleTypes }, (s) => (vfRaised(s.vf) && s.vf.mode === "thermal" ? { vfov: zoomFov(s.vf.zoom) } : null));
 
     // ── readings ────────────────────────────────────────────────────────────────
@@ -172,14 +152,16 @@ export function createViewfinder(ctx, platform) {
             return false;
         }
     }
-    /** @param {any} p @param {number} category */
-    function lockEnabled(p, category) {
+    /** The category's state now, or undefined when it can't be read. @param {any} p @param {number} category @returns {boolean | undefined} */
+    function lockState(p, category) {
         try {
             return p.inputPermissions.isPermissionCategoryEnabled(category) === true;
         } catch {
-            return false;
+            return undefined;
         }
     }
+    /** @param {any} p @param {number} category */
+    const lockEnabled = (p, category) => lockState(p, category) === true;
     /** @param {any} p @returns {number[]} */
     function hiddenHud(p) {
         try {
@@ -271,14 +253,8 @@ export function createViewfinder(ctx, platform) {
                 if (slot) ctx.items.updateCam(slot, (/** @type {any} */ c) => (c.id ? null : { ...c, id: e.camId }));
                 break;
             }
-            case "lock":
-                p.inputPermissions.setPermissionCategory(e.category, false);
-                noteOwnLock(p.id, e.category, false);
-                break;
-            case "unlock":
-                p.inputPermissions.setPermissionCategory(e.category, true);
-                noteOwnLock(p.id, e.category, true);
-                break;
+            case "lock": p.inputPermissions.setPermissionCategory(e.category, false); break;
+            case "unlock": p.inputPermissions.setPermissionCategory(e.category, true); break;
             case "clearVelocity": p.clearVelocity(); break;
             case "hudHide": p.onScreenDisplay.setHudVisibility(HUD_HIDE, e.elements); break;
             case "hudReset": p.onScreenDisplay.setHudVisibility(HUD_RESET, e.elements); break;
@@ -364,6 +340,11 @@ export function createViewfinder(ctx, platform) {
         if (now) raisedIds.add(s.id);
         else raisedIds.delete(s.id);
         if (!was && now) s.a.joy = joyInit(); // a fresh detector starts disarmed: a stick pushed at the raise does nothing
+        if (was && !now && __vf.traceOn) {
+            // which path lowered it, "<event type>:<reason>" (the E2E tells a slot-change event from the 5-tick held check)
+            const why = /** @type {any} */ (s.vf).why ?? "";
+            __vf.trace.push({ player: s?.name ?? p?.name, op: "lowered", tick: ctx.now(), ok: true, arg: `${ev.type}:${why}` });
+        }
         exec(p, s, out.effects, native);
         if (was && !now) afterLower(p, s);
         return out;
@@ -665,7 +646,9 @@ export function createViewfinder(ctx, platform) {
             }
             ev.held = heldReading(p);
         }
-        if (due.nv) ev.nv = nvReading(p);
+        // every tick in a night mode, not only on the 20-tick poll: a held-check or drift lower in this tick restores
+        // by this reading, and without it our night vision stayed on the player (the reducer polls only when due)
+        if (isNightMode(s.vf.mode)) ev.nv = nvReading(p);
         stepVf(p, s, ev);
         if (vfRaised(s.vf) && a.hintUntil && now >= a.hintUntil) {
             a.hintUntil = 0;
@@ -747,13 +730,11 @@ export function createViewfinder(ctx, platform) {
             raisedIds.delete(id);
             thermal.stop(id);
             ringsDrop(rings, id);
-            ownLocks.delete(id);
         }, "A");
         ctx.on("after.playerLeave", (/** @type {any} */ ev) => {
             raisedIds.delete(ev.playerId);
             thermal.stop(ev.playerId);
             ringsDrop(rings, ev.playerId);
-            ownLocks.delete(ev.playerId);
         }, "A");
         ctx.on("after.entityDie", (/** @type {any} */ ev) => {
             if (!raisedIds.size) return;
@@ -814,12 +795,16 @@ export function createViewfinder(ctx, platform) {
             if (s) renderStatus(ev.player, s, true);
         }, "A");
         ctx.on("after.playerInputPermissionCategoryChange", (/** @type {any} */ ev) => {
-            // someone else used /inputpermission: lower and never undo their change. Our own lock changes fire this
-            // event too (the next tick, BDS 1.26.66.1): those are recognised and ignored.
-            const id = idOf(ev.player);
-            if (id === undefined || isOwnLockEvent(id, ev.category, ev.enabled === true)) return;
-            const s = raisedSession(id);
-            if (s) stepVf(ev.player, s, { type: "foreignLock", tick: ctx.now(), category: ev.category, nv: nvReading(ev.player) });
+            // Our own lock changes fire this event too (BDS: the next tick), indistinguishable from /inputpermission:
+            // core lockChangeAction() ignores a re-lock of one of our categories and a stale unlock, and lowers on
+            // anything else — never dropping one of our categories from the marker (it would stay locked).
+            if (!raisedIds.size) return;
+            const s = raisedSession(idOf(ev.player) ?? "");
+            if (!s) return;
+            const p = ev.player;
+            const category = ev.category, enabled = ev.enabled === true, current = lockState(p, category);
+            stepVf(p, s, { type: "foreignLock", tick: ctx.now(), category, enabled, current, nv: nvReading(p) });
+            if (ctx.debug) ctx.dbg(`viewfinder: lock change ${s.name} category ${category} → ${enabled ? "enabled" : "disabled"} (now ${current}): ${vfRaised(s.vf) ? "ignored" : "lowered"}`);
         }, "A");
         ctx.on("settings.changed", (/** @type {any} */ values) => {
             for (const id of [...raisedIds]) {

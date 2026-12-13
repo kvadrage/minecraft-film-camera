@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import {
     CAMERA_ID, MODES, SHUTTER_GUARD_TICKS, SLOT_CHECK_TICKS, TITLE_RESEND_TICKS, RAISE_FOV_EASE, SOUND_RAISE, MSG_HURT, MSG_MOVED,
     initialState, isRaised, sneakLowerTick, normalizeMode, modeStep, cameraSettings, cameraIdOf, newCamId, dueChecks,
-    heldCheck, step,
+    heldCheck, step, lockChangeAction,
 } from "../../src/behavior_pack/scripts/core/viewfinder.js";
-import { planRestore, serializeMarker, withoutLock, SOUND_LOWER, FOV_CLEAR_COMMAND } from "../../src/behavior_pack/scripts/core/marker.js";
+import { planRestore, serializeMarker, SOUND_LOWER, FOV_CLEAR_COMMAND } from "../../src/behavior_pack/scripts/core/marker.js";
 import { NV_SIG, NV_POLL_TICKS } from "../../src/behavior_pack/scripts/core/nv_policy.js";
 import { VF_CODE } from "../../src/behavior_pack/scripts/core/ui_codes.js";
 import { BASE_FOV, fovForZoom, ZOOM_EASE_S } from "../../src/behavior_pack/scripts/core/zoom.js";
@@ -228,7 +228,10 @@ const EXITS = {
     slotCheckOtherCamera: (tk, nv) => ({ type: "tick", tick: tk, held: { typeId: CAMERA_ID, cam: camDp("other123"), dim: DIM }, nv }),
     slotCheckDimension: (tk, nv) => ({ type: "tick", tick: tk, held: { typeId: CAMERA_ID, cam: camDp(), dim: "minecraft:nether" }, nv }),
     drift: (tk, nv) => ({ type: "tick", tick: tk, location: { x: 0.9, y: 64, z: 0.5, dim: DIM }, nv }),
-    foreignLock: (tk, nv) => ({ type: "foreignLock", tick: tk, category: 2, nv }),
+    // someone else's /inputpermission on a category we never lock (Camera)
+    foreignLockOther: (tk, nv) => ({ type: "foreignLock", tick: tk, category: 1, enabled: false, current: false, nv }),
+    // someone else gave Movement back while raised (it reads enabled now)
+    foreignLockEnable: (tk, nv) => ({ type: "foreignLock", tick: tk, category: 2, enabled: true, current: true, nv }),
 };
 
 for (const mode of MODES) {
@@ -244,16 +247,17 @@ for (const mode of MODES) {
             const ev = mkEv(tk, p.nv);
             const out = step(r.state, ev);
             assert.equal(out.state.s, "idle");
-            const used = name === "foreignLock" ? withoutLock(r.state.marker, 2) : r.state.marker;
+            const used = r.state.marker; // never a dropped category: every exit restores the whole marker
             const restore = out.effects.filter((e) => RESTORE_OPS.has(e.op));
             assert.deepEqual(restore, planRestore(used, { nv: ev.nv, now: tk }), "the restore steps are exactly the marker's plan");
             assert.deepEqual(out.effects.filter((e) => e.op === "unlock").map((e) => e.category), used.locks.slice().reverse());
             assert.equal(out.effects.filter((e) => e.op === "markerDelete").length, 1);
+            assert.equal(out.effects.some((e) => e.op === "markerWrite"), false, "a lower never rewrites the marker");
             assert.deepEqual(out.effects.find((e) => e.op === "cameraWrite"), { op: "cameraWrite", camId: CAM, mode, zoom: 1 });
             assert.deepEqual(out.effects.at(-1), { op: "rewindRetry" });
-            const body = name === "foreignLock" ? out.effects.slice(1) : out.effects;
-            if (mode === "thermal") assert.deepEqual(body[0], { op: "thermal", on: false }, "the markers stop first");
-            if (name === "foreignLock") p.locks.delete(2); // the foreign /inputpermission re-enabled Movement itself
+            if (mode === "thermal") assert.deepEqual(out.effects[0], { op: "thermal", on: false }, "the markers stop first");
+            if (mode !== "plain") assert.ok(out.effects.some((e) => e.op === "nvRemove"), "ours removed by this event's reading");
+            if (name === "foreignLockEnable") p.locks.delete(2); // the foreign /inputpermission re-enabled Movement itself
             exec(p, out.effects);
             assert.deepEqual(view(p), original);
             assert.equal(p.dp, undefined);
@@ -310,16 +314,70 @@ test("entityDie while raised: the death path", () => {
     assert.deepEqual(out.effects.slice(1), planRestore(state.marker, { death: true }).slice(1));
 });
 
-test("foreign lock: the category is dropped from the marker (written first), restore never re-enables it", () => {
+test("lock changes while raised (our own fire the event too): a re-lock of ours and a stale unlock are ignored; anything else lowers with the whole marker — no category is ever dropped", () => {
     const { state } = raised();
-    const out = step(state, { type: "foreignLock", tick: T0 + 50, category: 6, nv: null });
-    assert.equal(out.effects[0].op, "markerWrite");
-    assert.deepEqual(out.effects[0].marker.locks, [2, 5]);
-    assert.deepEqual(out.effects.filter((e) => e.op === "unlock").map((e) => e.category), [5, 2]);
-    assert.equal(out.state.s, "idle");
-    const other = step(state, { type: "foreignLock", tick: T0 + 50, category: 1, nv: null });
-    assert.deepEqual(other.effects[0].marker.locks, [2, 6, 5], "a category we never locked: nothing dropped");
-    assert.equal(other.state.s, "idle", "someone else is controlling the player: lower anyway");
+    const m = state.marker;
+    // the classifier
+    assert.equal(lockChangeAction(m, 2, false, false), "ignore", "Movement disabled: ours (any delay, any repeat) or a re-lock — nothing visible changed");
+    assert.equal(lockChangeAction(m, 6, false, undefined), "ignore");
+    assert.equal(lockChangeAction(m, 5, true, false), "ignore", "Sneak 'enabled' but disabled now: a stale unlock of an earlier session");
+    assert.equal(lockChangeAction(m, 2, true, true), "lower", "someone gave Movement back");
+    assert.equal(lockChangeAction(m, 2, true, undefined), "lower", "unknown state: lowering restores everything");
+    assert.equal(lockChangeAction(m, 1, false, false), "lower", "a category we never lock (Camera): someone else controls the player");
+    assert.equal(lockChangeAction(m, 1, true, true), "lower");
+    assert.equal(lockChangeAction({ ...m, locks: [2, 5] }, 6, false, false), "lower", "Jump was not ours (disabled before the raise)");
+    // the reducer
+    for (const [category, enabled, current] of [[2, false, false], [6, false, false], [5, false, true], [2, true, false], [6, true, false]]) {
+        const out = step(state, { type: "foreignLock", tick: T0 + 50, category, enabled, current, nv: null });
+        assert.equal(out.state, state, `${category}/${enabled}/${current}: still raised`);
+        assert.deepEqual(out.effects, [], `${category}/${enabled}/${current}: nothing done`);
+    }
+    for (const ev of [{ category: 6, enabled: true, current: true }, { category: 1, enabled: false, current: false }]) {
+        const out = step(state, { type: "foreignLock", tick: T0 + 50, ...ev, nv: null });
+        assert.equal(out.state.s, "idle", JSON.stringify(ev));
+        assert.equal(out.effects.some((e) => e.op === "markerWrite"), false, "the marker is never rewritten without a category");
+        assert.deepEqual(out.effects.filter((e) => e.op === "unlock").map((e) => e.category), [5, 6, 2], "every lock of ours re-enabled");
+        assert.equal(out.state.why, "foreignLock");
+    }
+    // an event without `enabled` (unknown) on a held category is never a reason to drop or lower
+    assert.equal(step(state, { type: "foreignLock", tick: T0 + 50, category: 2, nv: null }).state, state);
+});
+
+test("tick in a night mode: the reading comes every tick and any exit removes ours with it; the NV poll still runs only on its due ticks", () => {
+    for (const mode of ["night", "thermal"]) {
+        const { state } = raised({ mode });
+        const nvAt = (t) => ({ duration: NV_SIG - (t - T0), amplifier: 0 });
+        // a non-poll tick with the reading and nothing wrong: no poll, no marker write
+        assert.deepEqual(step(state, { type: "tick", tick: T0 + 3, location: ANCHOR, nv: nvAt(T0 + 3) }).effects, [], `${mode}: no poll off schedule`);
+        // ours low but off schedule: still no re-add until the due tick
+        const low = { duration: 300, amplifier: 0 };
+        assert.deepEqual(step(state, { type: "tick", tick: T0 + 7, location: ANCHOR, nv: low }).effects, []);
+        assert.deepEqual(ops(step(state, { type: "tick", tick: T0 + 20, location: ANCHOR, nv: { duration: NV_SIG - 20, amplifier: 0 } }).effects), [], "due, ours fine: nothing");
+        // drift at a non-poll tick (3): ours removed
+        const drift = step(state, { type: "tick", tick: T0 + 3, location: { x: 0.9, y: 64, z: 0.5, dim: DIM }, nv: nvAt(T0 + 3) });
+        assert.equal(drift.state.s, "idle");
+        assert.ok(drift.effects.some((e) => e.op === "nvRemove"), `${mode}: drift removes ours`);
+        assert.equal(drift.state.why, "moved");
+        // the held check at tick 5 (not an NV poll tick): ours removed
+        const held = step(state, { type: "tick", tick: T0 + 5, held: { typeId: "minecraft:stick", cam: undefined, dim: DIM }, location: ANCHOR, nv: nvAt(T0 + 5) });
+        assert.equal(held.state.s, "idle");
+        assert.ok(held.effects.some((e) => e.op === "nvRemove"), `${mode}: the held check removes ours`);
+        assert.equal(held.state.why, "slot");
+        // the old engine sent no reading off schedule: then nothing could be removed (why the engine reads every tick)
+        assert.equal(step(state, { type: "tick", tick: T0 + 3, location: { x: 0.9, y: 64, z: 0.5, dim: DIM } }).effects.some((e) => e.op === "nvRemove"), false);
+    }
+});
+
+test("a lowered state records why (diagnostics only); the death path says death; a fresh IDLE has none", () => {
+    const { state } = raised();
+    assert.equal(step(state, EXITS.jump(T0 + 20, null)).state.why, "jump");
+    assert.equal(step(state, EXITS.hotbar(T0 + 20, null)).state.why, "slot");
+    assert.equal(step(state, EXITS.slotCheckDimension(T0 + 20, null)).state.why, "dimension");
+    assert.equal(step(state, EXITS.hurt(T0 + 20, null)).state.why, "hurt");
+    assert.equal(step(state, { type: "die", tick: T0 + 20 }).state.why, "death");
+    assert.equal(step(state, { type: "hurt", tick: T0 + 20, damage: 30, health: 0 }).state.why, "death");
+    assert.equal(initialState().why, undefined);
+    assert.equal(step(state, { type: "leave" }).state.why, undefined, "leave is not a lower");
 });
 
 test("zoom while raised: absolute FOV per step, ends do nothing, telephoto enter / switch / leave; never lowers", () => {
