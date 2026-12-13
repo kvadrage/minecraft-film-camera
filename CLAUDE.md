@@ -34,6 +34,12 @@ Owner decisions:
   into snapshots, an empty Exposed Film «Отснятая плёнка» disappears; four snapshot ids (one per process, all named
   Snapshot «Снимок»); recipes: camera IRI/IGI, film 3 paper + iron nugget, darkroom table RB/##/## (red stained glass
   pane, glass bottle, planks), photo frame 8 sticks around paper.
+- 2026-12-12 (after the spec critique): Jump while raised only lowers the camera (menu = Sneak + Aim); items carrying
+  photo data are never dropped on the ground — with a full inventory the data stays where it is (camera keeps the full
+  roll, film keeps frames, frame keeps the snapshot) and the player is asked to make room; exact coordinates in
+  snapshot captions = a world setting in an add-on **settings book** (Prank Chest pattern, operators change world
+  settings), **off by default** (dimension + biome only); exposed film and cameras holding frames are refused by
+  vanilla item frames (hint), snapshots are allowed.
 
 ## Owner and conventions (from Prank Chest — keep them)
 - **Messages to the owner are in Russian** — every message, including short progress notes during long runs.
