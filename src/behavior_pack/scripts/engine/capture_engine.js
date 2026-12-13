@@ -1,17 +1,26 @@
-// Film Camera — engine/capture_engine.js: area B, capture (spec §6; phase P4).
-// Owner: the capture-and-film agent (docs/engine-plan.md). A stub until then: install() registers nothing.
+// Film Camera — engine/capture_engine.js: area B, the capture (spec §6; phase P4).
+// Owner: the capture-and-film agent (docs/engine-plan.md §2, §11 B). The logic is engine/capture_area.js and
+// engine/capture_world.js (no game import, unit-tested); this file wires it into the engine:
 //
-// B implements, with implement("capture", {...}): shutter(player, shot) — the §6 shutter after A's reducer said so:
-// steps 0 (a full roll waiting → rewind retry), 0b (store room + the automatic prune), 1 (film loading), 2 (the snapshot
-// reads of the shutter tick), 3 (sound at the head, fade, 'Click!'), 4 (ctx.queue.enqueue a "capture" job: reserve 1,
-// data.roll set so the prune skips it). The job's handlers run core/capture_plan.js over B's Dimension adapter in the
-// shared slice; finish() is the compare-and-set commit (store frame → roll record → camera data through
-// ctx.items.updateCam → lore → 'Click! Frames left: k'), returning false while it retries a camera on the cursor.
-// B calls ENGINE.viewfinder.refreshStatus after a commit or a film change. Events: after.weatherChange (world DP
-// filmcam:wx). Uses ctx.visibleEntities (shared with A's thermal markers).
-// More files of B: engine/capture_*.js, engine/film_*.js.
+//   implement("capture", { shutter })   A's reducer effect while raised: §6 steps 0–4, the job on ctx.queue, the commit
+//   after.weatherChange                 the overworld's weather into the world DP filmcam:wx (the frame header's wx)
+// The film side (loading, the rewind, the store-full prune and hints) is the film area of engine/film_engine.js.
+
+import { implement } from "./registry.js";
+import { MC_ENV } from "./capture_env.js";
+import { filmArea } from "./film_engine.js";
+import { createCaptureArea } from "./capture_area.js";
+
+/** @type {import("./capture_area.js").CaptureArea | null} */
+let area = null;
 
 /** @param {import("./ctx.js").Ctx} ctx */
 export function install(ctx) {
-    void ctx;
+    const cap = createCaptureArea(ctx, MC_ENV, filmArea(ctx));
+    area = cap;
+    implement("capture", { shutter: (player, shot) => cap.shutter(player, shot) });
+    ctx.on("after.weatherChange", (/** @type {any} */ ev) => cap.onWeather(ev), "B");
 }
+
+/** E2E only (tests/e2e/scripts/e2e_capture.js): the capture area of this script instance. */
+export const __captureTest = { area: () => area };

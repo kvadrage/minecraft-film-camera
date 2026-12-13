@@ -1,7 +1,8 @@
 // A voxel fake world for tests/unit/capture_plan.test.mjs: the subset of Dimension the capture core uses
 // (getBlockFromRay, isChunkLoaded, getLightLevel, getSkyLightLevel) plus the engine adapter's mapColor/blockName,
 // emulating the verified ray rules (F23):
-//  * maxDistance is floored and inclusive; a non-unit direction does not scale it (the direction is normalized);
+//  * maxDistance counts CELL STEPS, one per cell boundary crossed (BDS 1.26.66.1, E2E 2026-12-13: not the Euclidean
+//    length), floored and inclusive (F23); a non-unit direction does not scale it (the direction is normalized);
 //  * excludeTypes SKIPS a block and the ray goes on;
 //  * includePassableBlocks: plants/torches are hit by their real shape (a sub-box of the cell) only with it on;
 //    structure_void (a full cell) only with it on; barrier always; light_block never;
@@ -117,14 +118,14 @@ export function createFakeWorld(opt = {}) {
                 tDelta[a] = step[a] ? Math.abs(1 / d[a]) : Infinity;
             }
             let tEnter = 0, enterFace = null;
+            let steps = 0; // cell boundaries crossed so far: the engine walks cells while steps ≤ maxDistance
             const hitAt = (t, face, cell, id) => {
-                if (t > maxD) return { stop: true };
                 if (notTicking.has(chunkKey(cell.x, cell.z))) throw new Error("Trying to access location (…) which is not in a chunk currently loaded and ticking");
                 const p = { x: origin.x + d.x * t, y: origin.y + d.y * t, z: origin.z + d.z * t };
                 return { hit: { block: { typeId: id, location: { ...cell } }, face, faceLocation: { x: p.x - cell.x, y: p.y - cell.y, z: p.z - cell.z } } };
             };
             for (let guard = 0; guard < 4096; guard++) {
-                if (tEnter > maxD) return undefined;
+                if (steps > maxD) return undefined;
                 const id = visible(c.x, c.y, c.z);
                 const shape = id === undefined ? "none" : shapeOf(id);
                 let r = null;
@@ -158,6 +159,7 @@ export function createFakeWorld(opt = {}) {
                 tEnter = tNext[a];
                 tNext[a] += tDelta[a];
                 c[a] += step[a];
+                steps++;
                 enterFace = FACE_ENTER[a][step[a] > 0 ? 0 : 1];
             }
             return undefined;

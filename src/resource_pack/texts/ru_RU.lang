@@ -307,3 +307,6 @@ filmcam.dark.damaged=Повреждённые кадры: %s
 filmcam.dark.wait=Проявка… дождитесь снимков
 ## A-viewfinder
 filmcam.vf.hint.sneak_shoots=%s: снимок и опустить ∙ %s: опустить
+## B-capture (area B: capture and film)
+filmcam.capture.lost=Кадр потерян: попробуйте ещё раз
+filmcam.film.ejected=Плёнка вынута: фотоплёнка снова в инвентаре

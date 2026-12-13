@@ -308,3 +308,6 @@ filmcam.dark.damaged=Damaged frames: %s
 filmcam.dark.wait=Developing… wait for the snapshots
 ## A-viewfinder
 filmcam.vf.hint.sneak_shoots=%s: picture and lower ∙ %s: lower
+## B-capture (area B: capture and film)
+filmcam.capture.lost=The frame was lost: try again
+filmcam.film.ejected=Film ejected: the Film Roll is back in your inventory

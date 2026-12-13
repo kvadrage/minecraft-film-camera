@@ -6,7 +6,7 @@ import {
     createCapture, stepCapture, captureDone, captureProgress, captureResult, runCapture,
     nearestGeneral, glassTint, waterMix, glassFamily, isFoliage, blockHeat, isBars, nameHash, armorMaterial,
     entityAlbedo, entityHeat, MID_GREY, MAX_HOPS, WATER_DEPTH, SKY_MIN_DY, EXIT_STEP, TOP_BLOCKS, PLAYER_MIN_PX,
-    GLASS_DARKEN, WATER_MIX_MIN, FOLIAGE_RULES,
+    GLASS_DARKEN, WATER_MIX_MIN, FOLIAGE_RULES, castSteps,
 } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { basisFromView, basisFromRotation, rayCamera, rayDir, normalize } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { reach, chunkCache } from "../../src/behavior_pack/scripts/core/reach.js";
@@ -283,8 +283,41 @@ test("a throw (a hit in a not-ticking chunk) is haze at depth(reach), counted, a
     assert.equal(res.stats.haze, 48);
 });
 
-test("maxDistance = floor(rest), inclusive: integer, never past the reach; floor < 1 casts nothing", () => {
-    // the first casts carry floor(reach) (reach stops 0.01 before the unloaded column z ≥ 16)
+/**
+ * BDS 1.26.66.1 (E2E 2026-12-13): a ray into a chunk that is loaded but not ticking may also RETURN a hit whose block's
+ * typeId / location getters throw LocationInUnloadedChunkError. Hits in `dead` chunk columns come back like that.
+ * @param {ReturnType<typeof createFakeWorld>} world @param {string[]} dead "cx,cz" keys
+ */
+function deadHits(world, dead) {
+    const real = world.getBlockFromRay.bind(world);
+    world.getBlockFromRay = (o, d, opt) => {
+        const h = real(o, d, opt);
+        if (!h || !dead.includes(`${Math.floor(h.block.location.x / 16)},${Math.floor(h.block.location.z / 16)}`)) return h;
+        const at = h.block.location;
+        const boom = () => { throw new Error(`LocationInUnloadedChunkError: Trying to access location (${at.x}, ${at.y}, ${at.z}) which is not in a chunk currently loaded and ticking.`); };
+        return { face: h.face, faceLocation: h.faceLocation, block: { get typeId() { return boom(); }, get location() { return boom(); }, getComponent: boom } };
+    };
+    return world;
+}
+
+test("a hit whose block can't be read (its getters throw: a not-ticking chunk) is a throw too — haze at depth(reach), counted, never escapes; the capture goes on", () => {
+    const s = shoot(deadHits(wallZ(createFakeWorld(), 20, "stone"), ["0,1"]), EYE, SOUTH);
+    assert.equal(s.word, hazeWord(depthCode(96)));
+    assert.equal(s.stats.throws, 1);
+    assert.equal(s.casts.length, 1);
+    // a frame half behind the dead column: the rest is the wall, every dead pixel a counted haze pixel
+    const world = deadHits(wallZ(createFakeWorld(), 20, "stone"), ["-1,1"]);
+    const params = { origin: EYE, yaw: 0, pitch: 0, w: 16, h: 12, vfov: 70 };
+    let res;
+    assert.doesNotThrow(() => { res = runCapture(params, world); });
+    assert.ok(res.stats.throws > 0 && res.stats.throws < 192, `throws ${res.stats.throws}`);
+    assert.equal(res.stats.haze, res.stats.throws, "every unreadable hit is a haze pixel");
+    assert.equal(res.stats.blocks, 192 - res.stats.throws, "the readable part of the wall is still there");
+    assert.ok(res.top.some(([k]) => /stone/.test(k)), "the readable wall counted");
+});
+
+test("maxDistance = castSteps(from, d, rest): the engine counts cell steps (not the Euclidean length), so a ray walks every cell up to its reach and none past it; < 1 casts nothing", () => {
+    // the first casts carry the cell steps to the reach point (reach stops 0.01 before the unloaded column z ≥ 16)
     const world = wallZ(createFakeWorld({ unloaded: ["0,1"] }), 15, "stone");
     const params = { origin: EYE, yaw: 0, pitch: 0, w: 16, h: 12, vfov: 70 };
     const res = runCapture(params, world);
@@ -292,24 +325,39 @@ test("maxDistance = floor(rest), inclusive: integer, never past the reach; floor
     const ds = rays(params);
     assert.equal(world.calls.casts.length, 192);
     world.calls.casts.forEach((c, k) => {
+        const r = reach(EYE, ds[k], isLoaded);
+        const end = v(EYE.x + ds[k].x * r, EYE.y + ds[k].y * r, EYE.z + ds[k].z * r);
         assert.ok(Number.isInteger(c.options.maxDistance) && c.options.maxDistance >= 1, `cast ${k}`);
-        assert.equal(c.options.maxDistance, Math.floor(reach(EYE, ds[k], isLoaded)), `cast ${k}`);
+        assert.equal(c.options.maxDistance, castSteps(EYE, ds[k], r), `cast ${k}`);
+        assert.equal(c.options.maxDistance, Math.abs(Math.floor(end.x) - Math.floor(EYE.x)) + Math.abs(Math.floor(end.y) - Math.floor(EYE.y)) + Math.abs(Math.floor(end.z) - Math.floor(EYE.z)),
+            `cast ${k}: the Manhattan cell distance to the reach point`);
+        assert.ok(Math.floor(end.z) < 16, `cast ${k}: the reach point's cell is loaded (never past the reach)`);
         assert.equal(c.options.includePassableBlocks, true);
         assert.equal(c.options.includeLiquidBlocks, true);
         assert.equal(c.options.excludeTypes, undefined, "excludeTypes only on a re-cast");
     });
-    assert.equal(unpackPixel(res.words[6 * 16 + 8]).kind, KIND_BLOCK, "the wall at 6.57 < 7 is seen");
-    // a face at 7.5: missed with a reach of 7.99 (maxDistance 7), hit with 8 (inclusive)
+    assert.equal(res.stats.blocks, 192, "the wall at 6.57 is seen by every ray, the corners' too");
+    // axis-aligned: a face 7.5 out is seen with a reach of 7.99 (the cell 8 holds the reach point), missed with 7.49
     const o = v(8.5, 70.5, 0.5);
     const w2 = () => wallZ(createFakeWorld(), 8, "stone");
-    const miss = shoot(w2(), o, SOUTH, { maxReach: 7.99 });
-    assert.equal(miss.casts[0].options.maxDistance, 7);
-    assert.equal(miss.word, hazeWord(depthCode(7.99)));
-    const hit = shoot(w2(), o, SOUTH, { maxReach: 8 });
+    const hit = shoot(w2(), o, SOUTH, { maxReach: 7.99 });
     assert.equal(hit.casts[0].options.maxDistance, 8);
     assert.equal(hit.px.kind, KIND_BLOCK);
     assert.equal(hit.px.depth, depthCode(7.5));
-    // 0.39 to the unloaded column: floor < 1 → haze, no cast at all
+    const miss = shoot(w2(), o, SOUTH, { maxReach: 7.49 });
+    assert.equal(miss.casts[0].options.maxDistance, 7);
+    assert.equal(miss.word, hazeWord(depthCode(7.49)));
+    // diagonal: a wall 80.1 blocks out along a 45° ray. maxDistance 96 walks only ~68 blocks of it (cell steps, as the
+    // engine: E2E 2026-12-13); the cast's cell steps (135) reach it
+    const diag = normalize(v(1, 0, 1));
+    const wall = () => createFakeWorld().fill(65, 60, 0, 65, 80, 140, "stone");
+    assert.equal(wall().getBlockFromRay(EYE, diag, { maxDistance: 96 }), undefined, "maxDistance 96 stops short of a hit 80 blocks out on a diagonal");
+    const d45 = shoot(wall(), EYE, diag);
+    assert.equal(d45.casts[0].options.maxDistance, castSteps(EYE, diag, 96));
+    assert.ok(d45.casts[0].options.maxDistance > 130);
+    assert.equal(d45.px.kind, KIND_BLOCK, "the wall 80 blocks out on the diagonal is seen");
+    assert.equal(d45.px.depth, depthCode((65 - EYE.x) / diag.x));
+    // 0.39 to the unloaded column: the reach point is in the start cell → haze, no cast at all
     const edge = shoot(createFakeWorld({ unloaded: ["0,1"] }), v(8.5, 70.5, 15.6), SOUTH);
     assert.equal(edge.casts.length, 0);
     near(edge.stats.reachMax, 16 - 15.6 - 0.01, 1e-9);
