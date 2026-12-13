@@ -5,7 +5,7 @@ GameTest **simulated players** and a scripted player that answers the add-on's f
 with `--bots`, real-client bots); the server is restarted mid-test to check persistence. Works on macOS (Apple Silicon) and Linux.
 
 ```bash
-tests/e2e/run.sh                          # BDS 1.26.13.1 (the default build)
+tests/e2e/run.sh                          # BDS 1.26.66.1 (the default build); BDS_VERSION=1.26.30.5 = the minimum game
 BDS_VERSION=1.26.66.1 tests/e2e/run.sh    # any other BDS build
 tests/e2e/run.sh --keep                   # leave the server running afterwards
 tests/e2e/run-filter.sh "startup,player" # hot-reload + run only matching tests (server must be running)

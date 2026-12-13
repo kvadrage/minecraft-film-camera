@@ -52,14 +52,17 @@ Owner decisions:
 - Other agents (Codex …): `AGENTS.md` + `docs/agents/PROTOCOL.md`.
 
 ## Current version
-**v0.1.0** — scaffold (2026-12-12, `bedrock-addon-pipeline` skill); stage 0 (research + spikes) in progress. Nothing
+**v0.1.0** — scaffold (2026-12-12, `bedrock-addon-pipeline` skill) on API 2.8.0 / game 1.26.30+; stage 0 (research +
+spikes) done except three render probes; v0.1 spec in progress. Nothing
 released yet. The pack icon is a placeholder (pixel-art film camera from `tools/make-assets.py`).
 
 ## Tech stack
-- `@minecraft/server` **2.1.0** + `@minecraft/server-ui` **2.0.0** (stable), `min_engine_version` 1.21.100.
-  The owner's devices (2026-12): Windows 1.26.13 (supports stable server ≤ 2.6.0, server-ui ≤ 2.0.0), iPad 1.26.66
-  (server 2.11.0, server-ui 2.3.0), retail Android 1.26.70.3 in the emulator — so no DDUI, no `getPackSettings`
-  (2.8.0), no form images yet. 2.x vs 1.x: no `beforeEvents.itemUseOn`, `worldInitialize` → `afterEvents.worldLoad`,
+- `@minecraft/server` **2.8.0** + `@minecraft/server-ui` **2.0.0** (stable), `min_engine_version` **1.26.30**
+  (owner's decision 2026-12-12; applied the same day: typings from npm, BDS 1.26.30.5 downloaded with the owner's yes).
+  2.8.0 brings what v0.1 needs: `Camera.setFov` (2.2.0), light levels + `getBiome` (2.3.0), `Entity.getAABB` (2.4.0),
+  `TextPrimitive` / `world.primitiveShapesManager` (2.8.0). The owner's devices (2026-12): iPad 1.26.66 (server
+  2.11.0, server-ui 2.3.0), Windows being updated from 1.26.13 to ≥ 1.26.30, retail Android 1.26.70.3 in the emulator.
+  server-ui stays 2.0.0 (DDUI `CustomForm` is 2.1.0+, images 2.2.0 / game 1.26.50 — not needed yet). 2.x vs 1.x: no `beforeEvents.itemUseOn`, `worldInitialize` → `afterEvents.worldLoad`,
   `isValid` is a property, `GameMode.Creative`, the module runs in *early execution* (world reads throw until loaded).
 - Behavior pack + resource pack. BP uuid ebb0b9c0-142f-4a82-b69e-227e701bd01e — never change it (world data is tied to it).
   RP uuid f4e9991c-0edd-4194-9a69-e5c9ba2044fd. Pack icon: the same `pack_icon.png` in BP and RP, no watermark.
@@ -77,7 +80,7 @@ src/resource_pack/
   manifest.json, texts/{languages.json, en_US, en_GB (= en_US), ru_RU}.lang
   textures/…/filmcam/…      ← the add-on's own textures only under a namespaced folder (never a vanilla path)
 tests/unit/                ← node:test: lang files + names, text helpers, RP assets (npm test)
-tests/e2e/                 ← headless BDS 1.26.13.1 (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
+tests/e2e/                 ← headless BDS 1.26.66.1 by default (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
                              render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs)
 tests/e2e/bot/             ← real-client bots (bedrock-protocol): setup.sh, lib.mjs, items.mjs, run_bots.mjs
 tools/make-assets.py       ← generates the art (pure Python, no Pillow): pack icons now; item icons, block textures and
@@ -186,9 +189,12 @@ Stage 0, 2026-12-12 (`spikes/stage0/`, details and frames in `docs/DESIGN.md` F1
 
 ## Testing
 - `npm test` (unit), `npm run typecheck` (tsc against the pinned typings), `tools/build-mcaddon.sh`.
-- `tests/e2e/run.sh` — full suite on BDS 1.26.13.1 (+ restart persistence); `BDS_VERSION=1.26.66.1 tests/e2e/run.sh`
-  for the iPad's build; `BDS_VERSION=1.21.100.7 tests/e2e/run.sh --smoke` (minimum version); `--nocheats` (the tests
-  tagged `{ nocheats: true }` on a cheats-off server); `--bots` (real clients, cheats off). `tests/e2e/run-filter.sh
+- `tests/e2e/run.sh` — full suite on BDS 1.26.66.1 (the iPad's build; + restart persistence);
+  `BDS_VERSION=1.26.30.5 tests/e2e/run.sh` (the minimum game — full suite, it has world-level simulated players);
+  `BDS_VERSION=1.26.70.3 tests/e2e/run.sh` (the newest, = the retail client); `--nocheats` (the tests tagged
+  `{ nocheats: true }` on a cheats-off server); `--bots` (real clients, cheats off; bedrock-protocol 3.61.0 → BDS
+  1.26.66.1 only). Last green run 2026-12-12 after the 2.8.0 bump: 1.26.30.5 13/13, 1.26.66.1 13/13, `--nocheats`
+  10/10, `--bots` 7/7, 1.26.70.3 13/13. `.data-1.26.13.1` / `.data-1.21.100.7` are no longer used. `tests/e2e/run-filter.sh
   "name,…"` hot-reloads a running server (not for new files or changed command parameters).
 - Shared resources on this Mac (also used by Prank Chest): take the E2E lock `/tmp/bedrock-locks/filmcam-e2e` before
   `run.sh` (see `docs/agents/PROTOCOL.md`); this project's containers are `filmcam-bds` (bots on UDP
@@ -196,8 +202,8 @@ Stage 0, 2026-12-12 (`spikes/stage0/`, details and frames in `docs/DESIGN.md` F1
   one before starting the other); the client-emu AVD (emulator-5570) and scene port 19155 are one session at a time
   (lock `/tmp/bedrock-locks/emulator-5570`).
 - Never edit `tests/e2e/run.sh` / `tools/playtest/start.sh` while they run (bash reads them as it goes).
-- Run order before telling the owner something works: unit + typecheck → full E2E on the played versions →
-  `--smoke` → `--nocheats` → `--bots` → the rendering client walk (both languages) → the beta tester.
+- Run order before telling the owner something works: unit + typecheck → full E2E on 1.26.66.1 and 1.26.70.3 →
+  the minimum 1.26.30.5 → `--nocheats` → `--bots` → the rendering client walk (both languages) → the beta tester.
 - Still manual (`QUESTIONS.md`): sounds and their loudness, fun/feel, the iPad/Windows layouts.
 
 ## Release (skill §18, §21)

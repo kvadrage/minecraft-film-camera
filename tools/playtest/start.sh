@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start a LAN Bedrock server with the Film Camera addon (live from src/).
 #   tools/playtest/start.sh            # BDS 1.26.66.1
-#   BDS_VERSION=1.26.13.1 tools/playtest/start.sh
+#   BDS_VERSION=1.26.70.3 tools/playtest/start.sh   (default 1.26.66.1 = the iPad)
 #   tools/playtest/start.sh stop
 #   ALLOW_CHEATS=false tools/playtest/start.sh      # check that /filmcam: works without cheats
 #   DEFAULT_PLAYER_PERMISSION_LEVEL=member tools/playtest/start.sh   # joiners are Members (the member view)

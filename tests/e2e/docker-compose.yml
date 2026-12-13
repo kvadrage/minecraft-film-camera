@@ -12,7 +12,7 @@ services:
       - "${E2E_BOT_PORT:-19143}:19132/udp"   # real-client bots (tests/e2e/bot) connect here; 19132 is the LAN playtest server
     environment:
       EULA: "TRUE"
-      VERSION: "${BDS_VERSION:-1.26.13.1}"
+      VERSION: "${BDS_VERSION:-1.26.66.1}"
       LEVEL_NAME: "filmcam-e2e"
       LEVEL_TYPE: "flat"
       GAMEMODE: "survival"
@@ -26,7 +26,7 @@ services:
       CONTENT_LOG_CONSOLE_OUTPUT_ENABLED: "true"
       CONTENT_LOG_LEVEL: "verbose"
     volumes:
-      - ./.data-${BDS_VERSION:-1.26.13.1}:/data
+      - ./.data-${BDS_VERSION:-1.26.66.1}:/data
       - ./.build/filmcam_bp:/data/development_behavior_packs/filmcam_bp
     stdin_open: true
     tty: true

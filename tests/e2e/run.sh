@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # End-to-end test of the Film Camera addon on a headless Bedrock Dedicated Server.
 #
-#   tests/e2e/run.sh                 # BDS 1.26.13.1 (default), full suite + restart test
-#   BDS_VERSION=1.26.66.1 tests/e2e/run.sh
+#   tests/e2e/run.sh                 # BDS 1.26.66.1 (default: the owner's iPad build), full suite + restart test
+#   BDS_VERSION=1.26.30.5 tests/e2e/run.sh   # the minimum supported game (min_engine_version 1.26.30)
+#   BDS_VERSION=1.26.70.3 tests/e2e/run.sh   # the newest build (the retail client in the emulator)
 #   tests/e2e/run.sh --keep          # leave the server running afterwards
-#   BDS_VERSION=1.21.100.7 tests/e2e/run.sh --smoke   # oldest supported game (Script API 2.1.0): load + script-only checks
+#   tests/e2e/run.sh --smoke         # load + script-only checks (for BDS builds without world-level simulated players, < 1.21.120)
 #   tests/e2e/run.sh --nocheats      # cheats OFF: the tests tagged { nocheats: true } (the players' /filmcam: commands)
 #   tests/e2e/run.sh --bots          # cheats OFF, REAL clients (bedrock-protocol bots, tests/e2e/bot/run_bots.mjs)
 #
@@ -14,7 +15,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-export BDS_VERSION="${BDS_VERSION:-1.26.13.1}"
+export BDS_VERSION="${BDS_VERSION:-1.26.66.1}"
 KEEP=0
 SMOKE=0
 NOCHEATS=0
