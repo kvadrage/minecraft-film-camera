@@ -579,6 +579,7 @@ test("capture: eject — an unshot roll: Cancel keeps it, Eject gives the Film R
     try {
         const sim = await photographer("filmcam_eject", 10, 40, 0);
         proveCapture(sim);
+        proveChat(sim);
         const unshot = newRollId(M.ctx.store, Math.random);
         camera(sim, { slot: 0, film: { roll: unshot, n: 0, cap: 12, by: sim.name, byId: sim.id, m: "" } });
         let r = await drive(() => M.ENGINE.film.eject(sim), [confirmNo]);
@@ -593,10 +594,13 @@ test("capture: eject — an unshot roll: Cancel keeps it, Eject gives the Film R
         items().slot(sim, invFind(sim, ITEM_FILM))?.setItem(undefined);
         const { roll } = loadedCamera(sim, { shot: 3, slot: 0 });
         rolls.push(roll);
+        const chatEj = chats.length;
         r = await drive(() => M.ENGINE.film.eject(sim), [confirmYes]);
         const body = r.shown[0]?.body;
         check("a roll with 3 frames: 'Eject the film? Unshot frames are lost: 9'", hasKey(body, "filmcam.msg.eject.body") && JSON.stringify(body).includes('"9"'), body);
         check("Eject rewinds: an Exposed Film naming the roll (fr 0…2), the camera empty", filmOf(sim)?.film?.roll === roll && JSON.stringify(filmOf(sim)?.film?.fr) === "[0,1,2]" && camAt(sim)?.film === null, filmOf(sim)?.film);
+        check("…with 'Film ejected: develop it at a Darkroom Table' in the chat (not 'Film finished', which a full roll's rewind says)", !CHAT.ok ||
+            (chatWith(chatEj, sim.name, "filmcam.film.ejected_shot").length === 1 && chatWith(chatEj, sim.name, "filmcam.msg.film.finished").length === 0), { chatOk: CHAT.ok });
         // during a job
         filmRolls(sim, 1, 6);
         M.ENGINE.capture.shutter(sim, shot());

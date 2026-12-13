@@ -9,7 +9,8 @@
 //                           slot vanilla drops it): the pending retry, the 12th-frame commit and the eject run while
 //                           the inventory may be open.
 //  * eject(player)          the camera menu's [Eject film] (ENGINE.film.eject): the MessageForm confirmation
-//                           (eject.*), re-validated at the answer; an unshot roll gives the Film Roll back.
+//                           (eject.*), re-validated at the answer; an unshot roll gives the Film Roll back ('Film
+//                           ejected: the Film Roll is back …'), a shot one is rewound ('Film ejected: develop it …').
 //  * rewindRetry(player)    before every counted camera press and at every lower: cheap, never throws.
 //  * the pending set        players whose camera holds a full roll waiting for room: filled at spawn and when a rewind
 //                           finds no room, retried every 40 ticks (pendingTick).
@@ -100,6 +101,7 @@ export const FILM_MSG = Object.freeze({
     ejectNo: "filmcam.msg.eject.no",
     ejectYes: "filmcam.msg.eject.yes",
     ejected: "filmcam.film.ejected",
+    ejectedShot: "filmcam.film.ejected_shot",
 });
 /** Sounds (spec §13). */
 export const FILM_SOUND = Object.freeze({
@@ -378,9 +380,11 @@ export function createFilmArea(ctx, env) {
      * needs); the exposed film exists before the camera forgets the roll (a crash in between leaves two items naming one
      * roll, never a loss).
      * @param {any} player @param {CameraRef} o
+     * @param {string} [chatKey] the chat line: 'Film finished: develop it …' (a full roll), or the menu eject's 'Film
+     *   ejected: develop it …' (a partly shot roll the player took out)
      * @returns {RewindResult}
      */
-    function rewind(player, o) {
+    function rewind(player, o, chatKey = FILM_MSG.finished) {
         const at = locate(player, o);
         if (!at) return "gone";
         const f = /** @type {import("../core/item_data.js").CamFilm} */ (at.cam.film);
@@ -394,7 +398,7 @@ export function createFilmArea(ctx, env) {
         const w = ctx.items.updateCam(at.slot, (/** @type {any} */ c) => (c.film && c.film.roll === f.roll ? { ...c, film: null } : null));
         if (!w) ctx.log(`rewind: roll ${f.roll} is on the new Exposed Film, but the camera could not be emptied (two items name it)`);
         if (fullCameraIndex(player) < 0) pending.delete(player.id);
-        ctx.chat(player, FILM_MSG.finished, [], { sound: FILM_SOUND.roll });
+        ctx.chat(player, chatKey, [], { sound: FILM_SOUND.roll });
         try {
             touchRoll(ctx.store, f.roll, player.id, now, player.name);
         } catch (e) {
@@ -482,7 +486,7 @@ export function createFilmArea(ctx, env) {
             refresh(player);
             return;
         }
-        const r = rewind(player, o);
+        const r = rewind(player, o, FILM_MSG.ejectedShot); // 'Film ejected: develop it at a Darkroom Table'
         if (r === "noroom") ctx.msg(player, FILM_MSG.invFull, [], FILM_SOUND.refuse);
     }
 

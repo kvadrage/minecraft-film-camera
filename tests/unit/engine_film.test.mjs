@@ -163,6 +163,8 @@ test("eject of a roll with frames: the confirmation counts the unshot frames; Ej
         await settle();
         assert.equal(camAt(s.p).film, null);
         assert.equal(filmIn(s.p).film.roll, "shot0001");
+        assert.ok(s.c.chats.some((m) => m.key === "filmcam.film.ejected_shot" && m.opts.sound === "crossbow.loading.end"), "'Film ejected: develop it at a Darkroom Table'");
+        assert.ok(!s.c.chats.some((m) => m.key === "filmcam.msg.film.finished"), "not 'Film finished' (a full roll's rewind)");
     } finally {
         s.restore();
     }
@@ -201,6 +203,7 @@ test("a full roll ejects without a confirmation (nothing is lost)", () => {
         assert.equal(s.env.forms.length, 0);
         assert.equal(camAt(s.p).film, null);
         assert.equal(filmIn(s.p).film.shot, 12);
+        assert.deepEqual(s.c.chats.map((m) => m.key), ["filmcam.film.ejected_shot"], "a menu eject says 'Film ejected: develop it …'");
     } finally {
         s.restore();
     }
