@@ -316,6 +316,23 @@ test("the hidden-stores line names the vanilla blocks and mobs by the game's own
     }
 });
 
+test("the /filmcam:status page: the pack's name as its title in every language, the rays line says it reads 0 while developing, [OK] is the game's own word", () => {
+    for (const code of LANGS) assert.equal(readLang(code).get("filmcam.status.title"), "Film Camera", `${code}: the pack's name, untranslated`);
+    // the work queue counts rays only for captures: during a development the last work tick has none
+    assert.equal(readLang("en_US").get("filmcam.status.rays"), "Rays in the last work tick (0 while developing): %s ∙ time: %s");
+    assert.equal(readLang("ru_RU").get("filmcam.status.rays"), "Лучей за последний рабочий тик (при проявке 0): %s ∙ время: %s");
+    for (const code of LANGS) assert.ok(!readLang(code).has("filmcam.status.ok"), `${code}: the pages' [OK] is the vanilla gui.ok (RU «ОК»), not our own key`);
+});
+
+test("the vanilla keys our pages and buttons use exist in the game's own lang files (a missing one shows as the raw key)", { skip: !hasVanilla && "no vanilla lang files (tests/e2e/.data-*)" }, () => {
+    for (const code of LANGS) {
+        const vanilla = vanillaLang(code);
+        for (const k of ["gui.ok", "gui.cancel", "hudScreen.tooltip.basic.sneak", "hudScreen.tooltip.basic.jump"]) assert.ok(vanilla.get(k), `${code}: ${k}`);
+    }
+    assert.equal(vanillaLang("ru_RU").get("gui.ok"), "ОК", "Russian [OK] is the game's Cyrillic «ОК»");
+    assert.equal(vanillaLang("en_US").get("gui.ok"), "OK");
+});
+
 test("the touch Look control names the button the film and snapshots really have (filmcam.action.look), never the handbook's Read", () => {
     // the handbook chapters put it into 'Negatives: %s while holding the Exposed Film' and 'See a snapshot: %s …'
     for (const code of LANGS) {

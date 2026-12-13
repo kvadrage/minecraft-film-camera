@@ -61,6 +61,8 @@ export const VALUE_ENUM = "filmcam:value";
 export const ONOFF_ENUM = "filmcam:onoff";
 /** /filmcam:fix at most once per this many ticks per player (spec §11). */
 export const FIX_GAP = 20;
+/** The pages' one button: the game's own [OK] (vanilla gui.ok: "OK", RU «ОК»). */
+export const OK_KEY = "gui.ok";
 /** The refusal click of 'Make room in your inventory' (spec §13 inv.full: random.click at pitch 0.6). */
 const INV_FULL_SOUND = Object.freeze({ sound: "random.click", pitch: 0.6 });
 /** The answers of /filmcam:fix per ENGINE.viewfinder.fix result (registry.js FixResult). */
@@ -218,7 +220,7 @@ export function createCommands(ctx, deps) {
         const p = src.player;
         later("page", () => {
             if (!stillAllowed(src) || !p || !ctx.valid(p)) return;
-            deps.ui.show(deps.ui.actionForm(title, lines(...body()), [{ text: tr("filmcam.status.ok") }]), p, log).catch((e) => ctx.error("E page", e));
+            deps.ui.show(deps.ui.actionForm(title, lines(...body()), [{ text: tr(OK_KEY) }]), p, log).catch((e) => ctx.error("E page", e));
         });
     }
 
@@ -479,7 +481,7 @@ export function createCommands(ctx, deps) {
                 }
                 if (!p) log(`/filmcam:prune: ${pruneLine(r)}`);
                 else if (!ctx.valid(p)) return;
-                else if (r.dryRun) deps.ui.show(deps.ui.actionForm(tr("filmcam.cmd.prune.title"), lines(...pruneLines(r)), [{ text: tr("filmcam.status.ok") }]), p, log).catch((e) => ctx.error("E prune page", e));
+                else if (r.dryRun) deps.ui.show(deps.ui.actionForm(tr("filmcam.cmd.prune.title"), lines(...pruneLines(r)), [{ text: tr(OK_KEY) }]), p, log).catch((e) => ctx.error("E prune page", e));
                 else ctx.chat(p, "filmcam.msg.cmd.pruned", [String(r.rolls.length), String(r.frames)]);
             });
             return ok(src.player ? undefined : h === null ? "Film store dry run: the list follows in the log" : `Pruning rolls unseen for ${h} h: the result follows in the log`);

@@ -169,7 +169,8 @@ test("/filmcam:status: the operator's page with the registry's numbers; one Engl
         assert.equal(h.status(asPlayer(op)).ok, true);
         await flush();
         const page = c.shown[0];
-        assert.ok(hasKey(page.title, "filmcam.status.title") && hasKey(page.buttons[0].text, "filmcam.status.ok"));
+        assert.ok(hasKey(page.title, "filmcam.status.title"));
+        assert.deepEqual(page.buttons, [{ text: { translate: "gui.ok" } }], "one [OK]: the game's own word (RU «ОК»)");
         const b = page.body;
         assert.equal(arg(b, "filmcam.status.version", 0), "0.1.1");
         assert.equal(arg(b, "filmcam.status.raised", 0), "1");
@@ -434,6 +435,7 @@ test("/filmcam:prune: dry run page and console log; hours → 'Pruned rolls: …
         assert.deepEqual(rec.calls[0].args, [null]);
         const b = c.shown[0].body;
         assert.ok(hasKey(c.shown[0].title, "filmcam.cmd.prune.title") && hasKey(b, "filmcam.cmd.prune.held") && hasKey(b, "filmcam.cmd.prune.how"));
+        assert.deepEqual(c.shown[0].buttons, [{ text: { translate: "gui.ok" } }], "the dry-run page's [OK] is the game's own word too");
         assert.deepEqual([arg(b, "filmcam.cmd.prune.dry", 1), arg(b, "filmcam.cmd.prune.dry", 2)], ["1", "12"]);
         assert.equal(arg(b, "filmcam.cmd.prune.how", 0), "4", "'Delete them: /filmcam:prune 4' — the page's own age (a smaller number deletes more)");
         result = { ok: true, dryRun: false, minAge: 2 * TICKS_PER_HOUR, rolls: [entry, { ...entry, roll: "efgh5678", hold: "", holdName: "" }], frames: 24 };
@@ -478,6 +480,7 @@ test("/filmcam:inspect: a camera's roll (stored, blank, holder), an exposed film
     await flush();
     let b = c.shown.at(-1).body;
     assert.ok(hasKey(c.shown.at(-1).title, "filmcam.cmd.inspect.title"));
+    assert.deepEqual(c.shown.at(-1).buttons, [{ text: { translate: "gui.ok" } }]);
     assert.deepEqual([arg(b, "filmcam.cmd.inspect.camera", 0), arg(b, "filmcam.cmd.inspect.camera", 2)], ["cam00001", "2×"]);
     assert.deepEqual([arg(b, "filmcam.cmd.inspect.film", 0), arg(b, "filmcam.cmd.inspect.film", 1)], ["3", "12"]);
     assert.deepEqual([arg(b, "filmcam.cmd.inspect.roll", 0), arg(b, "filmcam.cmd.inspect.roll", 1)], ["abcd1234", "2"]);

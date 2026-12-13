@@ -136,9 +136,10 @@ test("book: player V1: an operator's /filmcam:status shows the full status page 
         check("isAdmin: the host yes, the guest (a Member) no", M.isAdmin(host) && !M.isAdmin(guest),
             { host: [host.playerPermissionLevel, host.commandPermissionLevel], guest: [guest.playerPermissionLevel, guest.commandPermissionLevel] });
         exposedFilm(host, { frames: 3, slot: 3, select: false });
-        const r = await drive(async () => { runAs(host, "filmcam:status"); }, [press("filmcam.status.ok")]);
+        const r = await drive(async () => { runAs(host, "filmcam:status"); }, [press("gui.ok")]);
         const page = r.shown[0], b = page?.body;
-        check("V1 the host sees the status page (title, body, [OK])", r.shown.length === 1 && hasKey(page.title, "filmcam.status.title") && hasKey(page.buttons?.[0]?.text, "filmcam.status.ok"), r.shown);
+        check("V1 the host sees the status page (title, body, [OK] — the game's own gui.ok)", r.shown.length === 1 && hasKey(page.title, "filmcam.status.title") &&
+            page.buttons?.length === 1 && hasKey(page.buttons[0].text, "gui.ok"), r.shown);
         check("V1 every scripted answer reached its form; the real server-ui builders accept the content", r.left === 0 && r.errors.length === 0, { left: r.left, errors: r.errors });
         check("version and uptime", argOf(b, "filmcam.status.version", 0) === M.VERSION && hasKey(b, "filmcam.status.uptime"));
         check("raised players and particles per second from ENGINE.viewfinder.status()", vf.calls.length >= 1 && argOf(b, "filmcam.status.raised", 0) === "1" &&
