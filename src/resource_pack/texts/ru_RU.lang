@@ -209,8 +209,8 @@ filmcam.guide.snap.take=Коснитесь фоторамки со снимко�
 filmcam.guide.snap.anyone=Забрать снимок из фоторамки может любой
 filmcam.guide.snap.adventure=Режим приключений: фоторамки только для просмотра
 filmcam.guide.snap.wall=Фоторамка без стены падает вместе со снимком
-filmcam.guide.snap.vframe_icon=В рамке виден только значок снимка
-filmcam.guide.snap.vframe_refused=Отснятую плёнку и фотоаппарат с кадрами в рамку не вставить
+filmcam.guide.snap.vframe_icon=В обычной рамке виден только значок снимка
+filmcam.guide.snap.vframe_refused=Отснятую плёнку и фотоаппарат с кадрами в обычную рамку не вставить
 ## Settings (the handbook's settings page and /filmcam:set)
 filmcam.settings.caption_coords=Координаты на снимках: %s
 filmcam.settings.telephoto=Телевик 4× и 8×: %s

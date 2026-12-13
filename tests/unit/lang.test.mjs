@@ -380,3 +380,10 @@ test("Russian: [Take the snapshot] is «Забрать снимок», never «�
     // texts about vanilla item frames say «рамка»
     for (const k of ["filmcam.msg.vframe.refused", "filmcam.guide.snap.vframe_icon"]) assert.ok(/(?<!\p{L})рамк/iu.test(ru.get(k)), k);
 });
+
+test("Russian: the handbook's item-frame lines say «обычная рамка», next to the chapter's «фоторамка» lines", () => {
+    const ru = readLang("ru_RU");
+    assert.equal(ru.get("filmcam.guide.snap.vframe_icon"), "В обычной рамке виден только значок снимка");
+    assert.equal(ru.get("filmcam.guide.snap.vframe_refused"), "Отснятую плёнку и фотоаппарат с кадрами в обычную рамку не вставить");
+    for (const k of ["filmcam.guide.snap.vframe_icon", "filmcam.guide.snap.vframe_refused"]) assert.ok(/(?<!\p{L})обычн\p{L}* рамк/iu.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
+});
