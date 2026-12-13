@@ -304,3 +304,5 @@ filmcam.dark.discarded=The film was discarded
 filmcam.viewer.frame_damaged=This frame is damaged
 filmcam.dark.damaged=Damaged frames: %s
 filmcam.dark.wait=Developing… wait for the snapshots
+## A-viewfinder
+filmcam.vf.hint.sneak_shoots=%s: picture and lower ∙ %s: lower

@@ -1,0 +1,826 @@
+// engine/vf_engine.js + engine/vf_thermal.js — area A, the viewfinder engine, driven through a fake ctx and fake players
+// (the real calls a Player gets: locks, HUD, camera, FOV, title, effects, particles, dynamic properties). The ENGINE
+// functions of the other areas are replaced by recorders and restored after each test.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createViewfinder, MENU_ZOOM, HINT_TICKS, SNEAK_KEY, __vf } from "../../src/behavior_pack/scripts/engine/vf_engine.js";
+import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
+import { initialState, isRaised, sneakLowerTick } from "../../src/behavior_pack/scripts/core/viewfinder.js";
+import { MARKER_KEY, parseMarker, serializeMarker, planMarker } from "../../src/behavior_pack/scripts/core/marker.js";
+import { parseCam, serializeCam } from "../../src/behavior_pack/scripts/core/item_data.js";
+import { VF_CODE, TITLE_CLEAR } from "../../src/behavior_pack/scripts/core/ui_codes.js";
+import { BASE_FOV, fovForZoom } from "../../src/behavior_pack/scripts/core/zoom.js";
+import { NV_SIG } from "../../src/behavior_pack/scripts/core/nv_policy.js";
+import { PARTICLE_ID, SURFACE_GAP } from "../../src/behavior_pack/scripts/core/thermal.js";
+import { createActionbar } from "../../src/behavior_pack/scripts/core/actionbar.js";
+
+setStubLogger(() => {});
+
+const DIM = "minecraft:overworld";
+const T0 = 1000;
+
+// ── fakes ──────────────────────────────────────────────────────────────────────
+/** A camera slot (a live ContainerSlot stand-in). */
+function cameraSlot(cam = { v: 1, id: "", mode: "plain", zoom: 1, film: null }) {
+    const dp = new Map();
+    if (cam) dp.set("filmcam:cam", serializeCam(cam));
+    return { typeId: "filmcam:camera", dp, lore: null };
+}
+
+/** A fake Player with the members the engine calls. */
+function fakePlayer(id = "p1", over = {}) {
+    const p = {
+        id, name: id, isValid: true, typeId: "minecraft:player", location: { x: 70.5, y: -60, z: 10.5 },
+        isOnGround: true, isSprinting: false, isFlying: false, isGliding: false, isSwimming: false, isInWater: false,
+        isClimbing: false, isSleeping: false, health: 20, riding: false, gameMode: "Survival",
+        dp: new Map(), locks: { 2: true, 5: true, 6: true, 1: true }, permEvents: [], hud: new Set(), title: "", titles: [], fov: "default",
+        fovs: [], cam: "default", effects: new Map(), particles: [], commands: [], eyeBlock: "minecraft:air",
+        hand: cameraSlot(), slotIndex: 0, rotation: { x: 0, y: 0 }, viewDir: { x: 0, y: 0, z: 1 },
+        dimension: {
+            id: DIM,
+            getBlock: () => ({ typeId: p.eyeBlock, isWaterlogged: false }),
+            getBlockFromRay: () => undefined,
+            getEntities: () => [],
+        },
+        getDynamicProperty: (k) => p.dp.get(k),
+        setDynamicProperty: (k, v) => (v === undefined ? p.dp.delete(k) : p.dp.set(k, v)),
+        inputPermissions: {
+            isPermissionCategoryEnabled: (c) => p.locks[c] !== false,
+            // like BDS 1.26.66.1 (E2E 2026-12-13): a script change fires playerInputPermissionCategoryChange the next tick
+            setPermissionCategory: (c, v) => { p.locks[c] = v; p.permEvents.push({ category: c, enabled: v }); },
+        },
+        onScreenDisplay: {
+            getHiddenHudElements: () => [...p.hud],
+            setHudVisibility: (v, els) => { for (const e of els) v === 0 ? p.hud.add(e) : p.hud.delete(e); },
+            setTitle: (t) => { p.title = t; p.titles.push(t); },
+        },
+        camera: {
+            setCamera: (preset) => { p.cam = preset; },
+            clear: () => { p.cam = "default"; },
+            setFov: (o) => { p.fov = o?.fov ?? "default"; p.fovs.push(p.fov); },
+        },
+        clearVelocity: () => {},
+        getHeadLocation: () => ({ x: p.location.x, y: p.location.y + 1.62, z: p.location.z }),
+        getViewDirection: () => p.viewDir,
+        getRotation: () => p.rotation,
+        getEffect: (n) => p.effects.get(n),
+        addEffect: (n, d, o) => {
+            const c = p.effects.get(n), a = o?.amplifier ?? 0;
+            if (!c || a > c.amplifier || (a === c.amplifier && d > c.duration)) p.effects.set(n, { duration: d, amplifier: a });
+        },
+        removeEffect: (n) => p.effects.delete(n),
+        getComponent: (n) => (n === "minecraft:health" ? { currentValue: p.health } : n === "minecraft:riding" ? (p.riding ? {} : undefined) : undefined),
+        runCommand: (c) => p.commands.push(c),
+        spawnParticle: (pid, loc, m) => p.particles.push({ id: pid, loc, m }),
+        ...over,
+    };
+    return p;
+}
+
+function fakeCtx(players = []) {
+    const c = {
+        tick: T0, handlers: new Map(), tasks: [], loads: [], timers: [], msgs: [], chats: [], sounds: [], status: [], errors: [],
+        sessions: new Map(), players, input: new Map(), mode: new Map(), prefs: new Map(), entities: [], jobs: new Map(),
+    };
+    const ctx = {
+        on: (name, fn) => { (c.handlers.get(name) ?? c.handlers.set(name, []).get(name)).push(fn); return () => {}; },
+        every: (n, tag, fn, offset = 0) => c.tasks.push({ n, tag, fn, offset }),
+        onWorldLoad: (tag, fn) => c.loads.push({ tag, fn }),
+        later: (ticks, fn) => c.timers.push({ at: c.tick + ticks, fn }),
+        run: (fn) => fn(),
+        now: () => c.tick,
+        log: () => {},
+        error: (where, err) => c.errors.push([where, String(err)]),
+        session: (p) => {
+            let s = c.sessions.get(p.id);
+            if (!s) c.sessions.set(p.id, (s = { id: p.id, name: p.name, player: p, vf: initialState(), ab: createActionbar(), a: {} }));
+            else s.player = p;
+            return s;
+        },
+        sessionOf: (id) => c.sessions.get(id),
+        players: () => c.players,
+        valid: (p) => !!p && p.isValid !== false,
+        input: {
+            movement: (p) => c.input.get(p.id) ?? { x: 0, y: 0 },
+            mode: (p) => c.mode.get(p.id) ?? "Touch",
+            sneaking: () => false,
+        },
+        isSpectator: (p) => p.gameMode === "Spectator",
+        items: {
+            mainhand: (p) => p.hand,
+            selected: (p) => p.slotIndex,
+            typeOf: (slot) => slot?.typeId,
+            readDP: (slot, k) => slot?.dp.get(k),
+            readCam: (slot) => (slot ? parseCam(slot.dp.get("filmcam:cam")) : null),
+            updateCam: (slot, fn) => {
+                if (slot?.typeId !== "filmcam:camera") return null;
+                const cur = parseCam(slot.dp.get("filmcam:cam"));
+                if (!cur) return null;
+                const next = fn({ ...cur, film: cur.film ? { ...cur.film } : null });
+                if (!next) return null;
+                slot.dp.set("filmcam:cam", serializeCam(next));
+                return next;
+            },
+            findCamera: (p, camId) => (p.hand?.typeId === "filmcam:camera" && parseCam(p.hand.dp.get("filmcam:cam"))?.id === camId ? { slot: p.hand, index: p.slotIndex } : undefined),
+        },
+        settings: { get: () => ({ telephoto: true, captionCoords: false, captureLoad: "normal" }), features: { telephoto: false } },
+        actionbar: { status: (p, content) => c.status.push({ player: p.id, content, tick: c.tick }) },
+        msg: (p, key, args = [], opts = {}) => c.msgs.push({ player: p.id, key, args, opts, tick: c.tick }),
+        chat: (p, key, args = []) => c.chats.push({ player: p.id, key, args }),
+        sound: (p, id, o = {}) => c.sounds.push({ player: p.id, id, ...o }),
+        prefs: { get: (p, n) => c.prefs.get(`${p.id}.${n}`), set: (p, n, v) => c.prefs.set(`${p.id}.${n}`, v) },
+        queue: { jobOf: (id) => c.jobs.get(id) },
+    };
+    return { c, ctx };
+}
+
+/** Record the other areas' ENGINE functions A calls; restore() puts the originals back. */
+function recordEngine(returns = {}) {
+    const calls = [];
+    const saved = [];
+    for (const [area, name] of [["capture", "shutter"], ["film", "rewindRetry"], ["film", "eject"], ["viewer", "tierOf"], ["viewer", "cycleTier"], ["book", "openChapter"]]) {
+        saved.push([area, name, ENGINE[area][name]]);
+        implement(area, { [name]: (...args) => { calls.push({ fn: `${area}.${name}`, args }); return returns[`${area}.${name}`]; } });
+    }
+    const savedVf = { ...ENGINE.viewfinder };
+    return { calls, restore: () => { for (const [a, n, f] of saved) implement(a, { [n]: f }); implement("viewfinder", savedVf); } };
+}
+
+/** The platform: recording forms answered by a script of answers. */
+function fakePlatform(answers = []) {
+    const shown = [];
+    return {
+        notVisibleTypes: ["minecraft:item", "minecraft:arrow"],
+        shown,
+        answers,
+        actionForm: (title, body, buttons) => ({ title, body, buttons }),
+        show: async (form) => { shown.push(form); const a = answers.shift(); return a ? a(form) : { canceled: true }; },
+        molang: (rgb, size) => ({ rgb, size }),
+        rng: () => 0.5,
+    };
+}
+
+/** Run the periodic tasks and timers for ticks (now, until]; effects tick down (F20: duration = the remaining ticks); the
+ * permission-change events of last tick's lock changes are delivered (BDS fires them for script changes too). */
+function advance(c, ticks) {
+    for (let i = 0; i < ticks; i++) {
+        c.tick++;
+        for (const p of c.players) {
+            const evs = p.permEvents.splice(0);
+            for (const e of evs) for (const fn of c.handlers.get("after.playerInputPermissionCategoryChange") ?? []) fn({ player: p, category: e.category, enabled: e.enabled });
+        }
+        for (const p of c.players) {
+            for (const [k, e] of p.effects) {
+                if (e.duration < 0) continue;
+                if (e.duration <= 1) p.effects.delete(k);
+                else p.effects.set(k, { ...e, duration: e.duration - 1 });
+            }
+        }
+        for (const t of c.tasks) if ((((c.tick - t.offset) % t.n) + t.n) % t.n === 0) t.fn(c.tick);
+        for (const tm of c.timers.filter((x) => x.at === c.tick)) tm.fn();
+    }
+}
+const emit = (c, name, ...args) => { for (const fn of c.handlers.get(name) ?? []) fn(...args); };
+const hasKey = (m, key) => JSON.stringify(m).includes(`"translate":"${key}"`);
+
+/** A fresh engine with one standing player (the ring filled). */
+function setup(over = {}, answers = []) {
+    const p = fakePlayer("p1", over);
+    const { c, ctx } = fakeCtx([p]);
+    const platform = fakePlatform(answers);
+    const rec = recordEngine({ "viewer.tierOf": "simple", "viewer.cycleTier": "fine" });
+    const vf = createViewfinder(ctx, platform);
+    vf.install();
+    advance(c, 10); // the location ring covers the standing window
+    return { p, c, ctx, vf, rec, platform };
+}
+const session = (c, p) => c.sessions.get(p.id);
+
+// ── tests ──────────────────────────────────────────────────────────────────────
+test("install: subscribes the viewfinder's events, the ring / loop / watchdog tasks, the world-load scan, and implements ENGINE.viewfinder", () => {
+    const { c, rec } = setup();
+    try {
+        for (const n of ["input.button", "after.playerSpawn", "before.playerLeave", "after.entityDie", "after.entityHurt", "before.entityHurt",
+            "before.playerBreakBlock", "after.playerHotbarSelectedSlotChange", "after.entityItemDrop", "after.playerDimensionChange",
+            "after.playerGameModeChange", "after.playerInputModeChange", "after.playerInputPermissionCategoryChange", "settings.changed"]) {
+            assert.ok(c.handlers.has(n), n);
+        }
+        assert.deepEqual(c.tasks.map((t) => [t.tag, t.n]), [["A rings", 2], ["A raised loop", 1], ["A watchdog", 20]]);
+        assert.deepEqual(c.loads.map((l) => l.tag), ["A restore scan"]);
+        for (const n of ["raise", "shutter", "menu", "refreshStatus", "isRaised", "release", "fix", "status"]) assert.equal(typeof ENGINE.viewfinder[n], "function");
+    } finally {
+        rec.restore();
+    }
+});
+
+test("raise: the write-ahead marker first, locks, HUD (never TouchControls), first person, FOV, title, sound, status + hint, first-raise chat, a new camera id", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        vf.raise(p, {});
+        const s = session(c, p);
+        assert.ok(isRaised(s.vf));
+        const m = parseMarker(p.dp.get(MARKER_KEY));
+        assert.ok(m, "marker written");
+        assert.deepEqual(m.locks, [2, 6, 5]);
+        assert.ok(!m.hud.includes(3) && m.hud.length === 12, `${m.hud}`);
+        assert.equal(m.t, s.vf.t);
+        assert.deepEqual([p.locks[2], p.locks[6], p.locks[5]], [false, false, false]);
+        assert.ok(!p.hud.has(3) && p.hud.size === 12, "TouchControls never hidden");
+        assert.equal(p.cam, "minecraft:first_person");
+        assert.equal(p.fov, BASE_FOV, "1× = 60°, the default slider value");
+        assert.equal(p.title, VF_CODE.plain);
+        assert.ok(c.sounds.some((x) => x.id === "item.spyglass.use"));
+        const st = c.status.at(-1);
+        assert.ok(hasKey(st.content, "filmcam.msg.vf.status_nofilm") && hasKey(st.content, "filmcam.msg.hint.touch") && hasKey(st.content, SNEAK_KEY), JSON.stringify(st.content));
+        assert.deepEqual(c.chats.map((x) => x.key), ["filmcam.msg.hint.first"]);
+        assert.equal(c.prefs.get("p1.seen"), true);
+        const cam = parseCam(p.hand.dp.get("filmcam:cam"));
+        assert.match(cam.id, /^[0-9a-z]{8}$/);
+        assert.equal(cam.id, s.vf.camId);
+        assert.ok(vf.isRaised(p) && ENGINE.viewfinder.isRaised(p));
+        assert.deepEqual(vf.status(), { raised: 1, names: ["p1"], particlesPerSecond: 0 });
+        // a second raise: no more first-raise line
+        vf.release(p);
+        advance(c, 12);
+        vf.raise(p, {});
+        assert.equal(c.chats.length, 1);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("raise refusals: moving, in the air, water, riding, a foreign lock (each with random.click 0.6); a Spectator gets nothing; the camera gone from the hand: nothing", () => {
+    const cases = [
+        ["still", (p, c) => { for (let i = 0; i < 5; i++) { p.location = { ...p.location, x: p.location.x + 0.1 }; advance(c, 2); } }],
+        ["air", (p) => { p.isOnGround = false; }],
+        ["water", (p) => { p.eyeBlock = "minecraft:water"; }],
+        ["ride", (p) => { p.riding = true; }],
+        ["locked", (p) => { p.locks[6] = false; }],
+    ];
+    for (const [reason, prep] of cases) {
+        const { p, c, vf, rec } = setup();
+        try {
+            prep(p, c);
+            vf.raise(p, {});
+            assert.ok(!isRaised(session(c, p).vf), reason);
+            assert.equal(c.msgs.at(-1)?.key, `filmcam.msg.refuse.${reason}`, reason);
+            assert.deepEqual([c.msgs.at(-1).opts.sound, c.msgs.at(-1).opts.pitch], ["random.click", 0.6]);
+            assert.equal(p.dp.get(MARKER_KEY), undefined, "nothing written");
+        } finally {
+            rec.restore();
+        }
+    }
+    const { p, c, vf, rec } = setup({ gameMode: "Spectator" });
+    try {
+        vf.raise(p, {});
+        assert.ok(!isRaised(session(c, p).vf) && c.msgs.length === 0, "Spectator: silent");
+        p.gameMode = "Survival";
+        p.hand = { typeId: "minecraft:stick", dp: new Map() };
+        vf.raise(p, {});
+        assert.ok(!isRaised(session(c, p).vf) && c.msgs.length === 0, "no camera in the hand any more");
+    } finally {
+        rec.restore();
+    }
+});
+
+test("the shutter: ignored for 10 ticks after the raise, then ENGINE.capture.shutter with the pose's mode, zoom and the FOV set", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        vf.raise(p, {});
+        advance(c, 5);
+        vf.shutter(p, {});
+        assert.equal(rec.calls.filter((x) => x.fn === "capture.shutter").length, 0, "within the guard");
+        advance(c, 6);
+        vf.shutter(p, {});
+        const shots = rec.calls.filter((x) => x.fn === "capture.shutter");
+        assert.equal(shots.length, 1);
+        assert.deepEqual(shots[0].args[1], { tick: c.tick, mode: "plain", zoom: 1, vfov: fovForZoom(1), tele: false });
+        assert.ok(isRaised(session(c, p).vf), "the shutter never lowers");
+        vf.release(p);
+        vf.shutter(p, {});
+        assert.equal(rec.calls.filter((x) => x.fn === "capture.shutter").length, 1, "lowered: no shutter");
+    } finally {
+        rec.restore();
+    }
+});
+
+test("the joystick: one zoom / mode step per push (re-arms below 0.25); FOV per zoom, night vision in night, thermal markers in thermal; the status re-renders", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        c.input.set("p1", { x: 0, y: 0.8 }); // pushed at the raise: nothing until released
+        vf.raise(p, {});
+        advance(c, 3);
+        assert.equal(session(c, p).vf.zoom, 1);
+        c.input.set("p1", { x: 0, y: 0 });
+        advance(c, 1);
+        c.input.set("p1", { x: 0, y: 0.8 });
+        advance(c, 4);
+        assert.equal(session(c, p).vf.zoom, 1.5, "one step per push");
+        assert.ok(Math.abs(p.fov - fovForZoom(1.5)) < 1e-9, `${p.fov}`);
+        assert.ok(c.sounds.some((x) => x.id === "random.click" && x.pitch === 0.9));
+        c.input.set("p1", { x: 0, y: 0 });
+        advance(c, 1);
+        c.input.set("p1", { x: -0.8, y: 0.1 }); // right = next mode
+        advance(c, 1);
+        const s = session(c, p);
+        assert.equal(s.vf.mode, "night");
+        assert.equal(p.title, VF_CODE.night);
+        assert.deepEqual(p.effects.get("night_vision"), { duration: NV_SIG, amplifier: 0 });
+        assert.ok(hasKey(c.status.at(-1).content, "filmcam.mode.night"));
+        c.input.set("p1", { x: 0, y: 0 });
+        advance(c, 1);
+        c.input.set("p1", { x: -0.8, y: 0 });
+        advance(c, 1);
+        assert.equal(s.vf.mode, "thermal");
+        assert.ok(vf.thermal.has("p1"));
+        c.input.set("p1", { x: 0, y: 0 });
+        advance(c, 1);
+        c.input.set("p1", { x: 0.8, y: 0 }); // left = previous mode
+        advance(c, 1);
+        assert.equal(s.vf.mode, "night");
+        assert.ok(!vf.thermal.has("p1"), "thermal off");
+        assert.ok(isRaised(s.vf), "zoom and mode changes never lower");
+        // lower: mode and zoom stored on the camera (the R5 fallback keeps the zoom for the next raise)
+        emit(c, "input.button", p, "jump", c.tick);
+        const cam = parseCam(p.hand.dp.get("filmcam:cam"));
+        assert.deepEqual([cam.mode, cam.zoom], ["night", 1.5]);
+        assert.equal(p.effects.get("night_vision"), undefined, "our night vision removed");
+        advance(c, 12);
+        vf.raise(p, {});
+        assert.deepEqual([session(c, p).vf.mode, session(c, p).vf.zoom], ["night", MENU_ZOOM ? 1.5 : 1]);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("lower by Sneak: the marker's restore (camera, FOV clear, title §r, HUD reset of our list, locks, marker deleted), the rewind retry, the sneak guard", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        p.hud.add(4); // someone else hid the crosshair before the raise: it stays hidden
+        vf.raise(p, {});
+        advance(c, 3);
+        emit(c, "input.button", p, "sneak", c.tick);
+        const s = session(c, p);
+        assert.ok(!isRaised(s.vf));
+        assert.equal(sneakLowerTick(s.vf), c.tick, "the 20-tick sneak guard starts");
+        assert.equal(p.cam, "default");
+        assert.equal(p.fov, "default", "setFov() = the FOV clear (F26)");
+        assert.equal(p.title, TITLE_CLEAR);
+        assert.deepEqual([...p.hud], [4], "only our hide reset");
+        assert.deepEqual([p.locks[2], p.locks[6], p.locks[5]], [true, true, true]);
+        assert.equal(p.dp.get(MARKER_KEY), undefined);
+        assert.ok(c.sounds.some((x) => x.id === "item.spyglass.stop_using"));
+        assert.ok(rec.calls.some((x) => x.fn === "film.rewindRetry"), "§7: the rewind is retried on lowering");
+        assert.equal(c.status.at(-1).content, null, "A's status line cleared");
+        assert.ok(!vf.isRaised(p));
+    } finally {
+        rec.restore();
+    }
+});
+
+test("every exit lowers: Jump, slot change, the camera dropped, damage (with the message), moving, dimension, Spectator, riding, a foreign lock, release, the 5-tick held check", () => {
+    const exits = [
+        ["jump", (p, c) => emit(c, "input.button", p, "jump", c.tick)],
+        ["slot", (p, c) => emit(c, "after.playerHotbarSelectedSlotChange", { player: p, newSlotSelected: 1, previousSlotSelected: 0 })],
+        ["drop", (p, c, s) => emit(c, "after.entityItemDrop", { entity: p, items: [{ getComponent: () => ({ itemStack: { typeId: "filmcam:camera", getDynamicProperty: () => serializeCam({ v: 1, id: s.vf.camId, mode: "plain", zoom: 1, film: null }) } }) }] })],
+        ["hurt", (p, c) => { p.health = 18; emit(c, "after.entityHurt", { hurtEntity: p, damage: 2 }); }, "filmcam.msg.lowered.hurt"],
+        ["moved", (p, c) => { p.location = { ...p.location, x: p.location.x + 0.5 }; advance(c, 1); }, "filmcam.msg.lowered.moved"],
+        ["dimension", (p, c) => emit(c, "after.playerDimensionChange", { player: p })],
+        ["spectator", (p, c) => emit(c, "after.playerGameModeChange", { player: p, toGameMode: "Spectator" })],
+        ["riding", (p, c) => { p.riding = true; advance(c, 5); }],
+        ["foreignLock", (p, c) => emit(c, "after.playerInputPermissionCategoryChange", { player: p, category: 1, enabled: false })],
+        ["release", (p, c, s, vf) => assert.equal(vf.release(p), true)],
+        ["held", (p, c) => { p.hand = { typeId: "minecraft:stick", dp: new Map() }; advance(c, 5); }],
+    ];
+    for (const [name, act, message] of exits) {
+        const { p, c, vf, rec } = setup();
+        try {
+            vf.raise(p, {});
+            advance(c, 1);
+            const s = session(c, p);
+            act(p, c, s, vf);
+            assert.ok(!isRaised(s.vf), name);
+            assert.equal(p.dp.get(MARKER_KEY), undefined, `${name}: marker deleted`);
+            assert.equal(p.locks[2], true, `${name}: movement back`);
+            if (message) assert.ok(c.msgs.some((m) => m.key === message), `${name}: ${message}`);
+            assert.equal(vf.release(p), false, `${name}: release after a lower answers false`);
+            assert.deepEqual(c.errors, [], name);
+        } finally {
+            rec.restore();
+        }
+    }
+});
+
+test("a mode change and a frame commit keep the camera raised; damage 0 is no exit; the guards cancel a raised photographer's breaks and attacks", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        vf.raise(p, {});
+        advance(c, 1);
+        vf.refreshStatus(p); // B after a frame commit
+        emit(c, "after.entityHurt", { hurtEntity: p, damage: 0 });
+        assert.ok(isRaised(session(c, p).vf));
+        const brk = { player: p, cancel: false };
+        emit(c, "before.playerBreakBlock", brk);
+        assert.equal(brk.cancel, true);
+        const hit = { damageSource: { damagingEntity: p }, hurtEntity: { id: "cow" }, cancel: false };
+        emit(c, "before.entityHurt", hit);
+        assert.equal(hit.cancel, true);
+        const other = { damageSource: { damagingEntity: { id: "p2" } }, hurtEntity: { id: "cow" }, cancel: false };
+        emit(c, "before.entityHurt", other);
+        assert.equal(other.cancel, false, "someone else's attack");
+        vf.release(p);
+        const brk2 = { player: p, cancel: false };
+        emit(c, "before.playerBreakBlock", brk2);
+        assert.equal(brk2.cancel, false, "lowered: vanilla");
+    } finally {
+        rec.restore();
+    }
+});
+
+test("death: a lethal hit is the death path (marker kept with dead = 1, client steps, no night vision re-add); the respawn passes finish it (+2 keep, +40 delete)", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        p.effects.set("night_vision", { duration: 2400, amplifier: 0 }); // the player's own potion
+        const raw = serializeCam({ v: 1, id: "abcd1234", mode: "night", zoom: 1, film: null });
+        p.hand.dp.set("filmcam:cam", raw);
+        vf.raise(p, {});
+        advance(c, 1);
+        p.health = 0;
+        emit(c, "after.entityHurt", { hurtEntity: p, damage: 30 });
+        emit(c, "after.entityDie", { deadEntity: p });
+        const m = parseMarker(p.dp.get(MARKER_KEY));
+        assert.ok(m && m.dead === 1, "marker kept, dead = 1");
+        assert.equal(p.cam, "default");
+        assert.equal(p.locks[2], true, "client steps done");
+        p.effects.clear(); // death clears effects
+        advance(c, 30);
+        assert.ok(p.dp.get(MARKER_KEY), "the watchdog skips a dead player");
+        p.health = 20;
+        emit(c, "after.playerSpawn", { player: p, initialSpawn: false });
+        advance(c, 2);
+        assert.ok(p.dp.get(MARKER_KEY), "+2: restored, marker kept");
+        assert.equal(p.effects.get("night_vision"), undefined, "the previous potion is never re-added after a death");
+        advance(c, 38);
+        assert.equal(p.dp.get(MARKER_KEY), undefined, "+40: marker deleted");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("restoreIfStale: a marker on a fresh player (a rejoin) is restored by the spawn passes; the watchdog restores one without a session after the passes; a live session is never touched", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        const m = planMarker({ t: 5, camId: "abcd1234", locks: [2, 6, 5], hud: [0, 1, 2, 4], nv: { own: 0, at: null, prev: null } });
+        p.dp.set(MARKER_KEY, serializeMarker(m));
+        for (const k of [2, 6, 5]) p.locks[k] = false;
+        for (const h of [0, 1, 2, 4]) p.hud.add(h);
+        emit(c, "after.playerSpawn", { player: p, initialSpawn: true });
+        advance(c, 2);
+        assert.equal(p.locks[2], true, "+2 restores");
+        assert.ok(p.dp.get(MARKER_KEY), "+2 keeps the marker");
+        advance(c, 38);
+        assert.equal(p.dp.get(MARKER_KEY), undefined);
+        assert.equal(p.hud.size, 0);
+        // the watchdog: a marker appears without a session (a crash between raise and memory) → restored within 20 ticks
+        p.dp.set(MARKER_KEY, serializeMarker(m));
+        p.locks[2] = false;
+        advance(c, 20);
+        assert.equal(p.dp.get(MARKER_KEY), undefined);
+        assert.equal(p.locks[2], true);
+        // a live session with its own marker is never restored by the watchdog
+        vf.raise(p, {});
+        advance(c, 40);
+        assert.ok(isRaised(session(c, p).vf) && p.dp.get(MARKER_KEY));
+        // the world-load scan (also after /reload) restores at once
+        vf.release(p);
+        p.dp.set(MARKER_KEY, serializeMarker(m));
+        p.locks[2] = false;
+        c.loads[0].fn();
+        assert.equal(p.dp.get(MARKER_KEY), undefined);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("/filmcam:fix: a live session lowers ('session'); a stored marker is restored ('marker'); nothing → only the title code ('title')", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        vf.raise(p, {});
+        assert.equal(vf.fix(p), "session");
+        assert.ok(!isRaised(session(c, p).vf));
+        p.dp.set(MARKER_KEY, serializeMarker(planMarker({ t: 5, camId: "x", locks: [2], hud: [], nv: undefined })));
+        p.locks[2] = false;
+        assert.equal(vf.fix(p), "marker");
+        assert.equal(p.locks[2], true);
+        assert.equal(p.dp.get(MARKER_KEY), undefined);
+        p.titles.length = 0;
+        p.locks[6] = false; // a lock someone else set: fix never lifts it
+        assert.equal(vf.fix(p), "title");
+        assert.deepEqual(p.titles, [TITLE_CLEAR]);
+        assert.equal(p.locks[6], false);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("night vision: a player's own potion with > 300 left is kept (ours not added), never removed at the lower", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "night", zoom: 1, film: null }));
+        p.effects.set("night_vision", { duration: 2400, amplifier: 0 });
+        vf.raise(p, {});
+        assert.deepEqual(p.effects.get("night_vision"), { duration: 2400, amplifier: 0 }, "theirs: nothing added");
+        advance(c, 5);
+        emit(c, "input.button", p, "sneak", c.tick);
+        assert.ok(p.effects.get("night_vision"), "theirs kept at the lower");
+    } finally {
+        rec.restore();
+    }
+});
+
+test("the camera menu: body and buttons; [Mode] and [Zoom] store on the camera and show the menu again; [Picture] cycles the tier; [Help] opens the camera chapter; [Eject film] only with a film and no job", async () => {
+    const pressBtn = (key) => (form) => {
+        const i = form.buttons.findIndex((b) => hasKey(b.text, key));
+        return i < 0 ? { canceled: true } : { canceled: false, selection: i };
+    };
+    const { p, c, vf, rec, platform } = setup({}, [pressBtn("filmcam.msg.menu.btn.mode"), pressBtn("filmcam.msg.menu.btn.zoom"), pressBtn("filmcam.msg.menu.btn.picture"), pressBtn("filmcam.msg.menu.btn.help")]);
+    try {
+        await vf.menu(p, {});
+        assert.equal(platform.shown.length, 4, "shown again after each change, closed by Help");
+        const f0 = platform.shown[0];
+        assert.ok(hasKey(f0.title, "filmcam.msg.menu.title") && hasKey(f0.body, "filmcam.msg.menu.nofilm"));
+        assert.deepEqual(f0.buttons.map((b) => b.text.translate), ["filmcam.msg.menu.btn.mode", "filmcam.msg.menu.btn.zoom", "filmcam.msg.menu.btn.picture", "filmcam.msg.menu.btn.help"], "no [Eject film] without a film");
+        assert.ok(hasKey(f0.buttons[2].text, "filmcam.tier.simple"), "[Picture: Simple] from ENGINE.viewer.tierOf");
+        const cam = parseCam(p.hand.dp.get("filmcam:cam"));
+        assert.deepEqual([cam.mode, cam.zoom], ["night", 1.5]);
+        assert.ok(hasKey(platform.shown[1].buttons[0].text, "filmcam.mode.night"), "the next page shows the new mode");
+        assert.ok(rec.calls.some((x) => x.fn === "viewer.cycleTier"));
+        assert.deepEqual(rec.calls.find((x) => x.fn === "book.openChapter")?.args[1], "camera");
+        assert.equal(c.sounds.filter((x) => x.id === "item.book.page_turn").length, 4);
+        // a film loaded: [Eject film] first → ENGINE.film.eject; with a job: hidden, 'Exposing…' for a capture
+        p.hand.dp.set("filmcam:cam", serializeCam({ ...cam, film: { roll: "r0ll0001", n: 3, cap: 12, by: "p1", byId: "p1", m: "p1p1p1" } }));
+        platform.answers.push(pressBtn("filmcam.msg.menu.btn.eject"));
+        await vf.menu(p, {});
+        const f = platform.shown.at(-1);
+        assert.ok(hasKey(f.body, "filmcam.msg.menu.film") && f.buttons[0].text.translate === "filmcam.msg.menu.btn.eject");
+        assert.ok(rec.calls.some((x) => x.fn === "film.eject"));
+        c.jobs.set("p1", { kind: "capture" });
+        await vf.menu(p, {});
+        const fj = platform.shown.at(-1);
+        assert.ok(hasKey(fj.body, "filmcam.msg.menu.exposing") && !fj.buttons.some((b) => b.text.translate === "filmcam.msg.menu.btn.eject"));
+        // a forged index, and a slot change between showing and answering: nothing happens
+        c.jobs.clear();
+        const before = p.hand.dp.get("filmcam:cam");
+        platform.answers.push(() => ({ canceled: false, selection: 99 }));
+        await vf.menu(p, {});
+        platform.answers.push((form) => { p.slotIndex = 4; return pressBtn("filmcam.msg.menu.btn.mode")(form); });
+        await vf.menu(p, {});
+        assert.equal(p.hand.dp.get("filmcam:cam"), before);
+        // raised: no menu
+        p.slotIndex = 0;
+        advance(c, 10);
+        vf.raise(p, {});
+        const n = platform.shown.length;
+        await vf.menu(p, {});
+        assert.equal(platform.shown.length, n);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("thermal: markers on the viewer's side of each mob's box (retail P2), only for that player, ≤ 160 spawns per tick; status counts them", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        const cow = { id: "cow1", typeId: "minecraft:cow", isValid: true, location: { x: 70.5, y: -60, z: 15.5 },
+            getAABB: () => ({ center: { x: 70.5, y: -59.35, z: 15.5 }, extent: { x: 0.45, y: 0.65, z: 0.45 } }),
+            getEffect: () => undefined, getComponent: () => undefined };
+        c.entities = [cow];
+        p.dimension.getEntities = (o) => { c.query = o; return c.entities; };
+        p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+        vf.raise(p, {});
+        advance(c, 1);
+        assert.ok(p.particles.length > 0 || c.tick % 3 !== 0, "the first tick reads the candidates at once");
+        advance(c, 11);
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        assert.ok(heat.length >= 6, `${heat.length} spawns`);
+        for (const h of heat) {
+            assert.ok(h.loc.z < 15.5 - 0.45 && h.loc.z >= 15.5 - 0.45 - SURFACE_GAP - 1e-9, `in front of the cow's north face: ${h.loc.z}`);
+            assert.deepEqual(h.m.rgb, [1, 0.45, 0.05]);
+            assert.ok(Math.abs(h.m.size - 0.54) < 1e-9);
+        }
+        assert.ok(vf.status().particlesPerSecond > 0);
+        assert.equal(c.query.excludeGameModes, undefined, "no excludeGameModes: it drops every non-player entity on BDS");
+        assert.ok(c.query.maxDistance === 40 && c.query.excludeTypes.includes("minecraft:item"), JSON.stringify(c.query));
+        vf.release(p);
+        const n = p.particles.length;
+        advance(c, 10);
+        assert.equal(p.particles.length, n, "no markers after the lower");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("the exception net: a throw in one raised player's tick lowers that camera and is logged; the other player goes on", () => {
+    const p1 = fakePlayer("p1"), p2 = fakePlayer("p2");
+    const { c, ctx } = fakeCtx([p1, p2]);
+    const rec = recordEngine();
+    try {
+        const vf = createViewfinder(ctx, fakePlatform());
+        vf.install();
+        advance(c, 10);
+        vf.raise(p1, {});
+        vf.raise(p2, {});
+        let boom = true;
+        const loc = p1.location;
+        Object.defineProperty(p1, "location", { get: () => { if (boom) throw new Error("boom"); return loc; }, configurable: true });
+        advance(c, 1);
+        boom = false;
+        assert.ok(!isRaised(c.sessions.get("p1").vf), "p1 lowered by the net");
+        assert.ok(isRaised(c.sessions.get("p2").vf), "p2 still raised");
+        assert.ok(c.errors.some(([w]) => w === "viewfinder tick"));
+    } finally {
+        rec.restore();
+    }
+});
+
+test("the status hint: shown after the raise, gone after HINT_TICKS; an input-mode change brings back the hint of the new device", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        vf.raise(p, {});
+        assert.ok(hasKey(c.status.at(-1).content, "filmcam.msg.hint.touch"));
+        advance(c, HINT_TICKS);
+        assert.ok(!hasKey(c.status.at(-1).content, "filmcam.msg.hint"), "hint expired");
+        c.mode.set("p1", "Gamepad");
+        emit(c, "after.playerInputModeChange", { player: p, newInputModeUsed: "Gamepad" });
+        assert.ok(hasKey(c.status.at(-1).content, "filmcam.msg.hint.controller"));
+        c.mode.set("p1", "KeyboardAndMouse");
+        emit(c, "after.playerInputModeChange", { player: p });
+        assert.ok(hasKey(c.status.at(-1).content, "filmcam.msg.hint.keyboard"));
+    } finally {
+        rec.restore();
+    }
+});
+
+test("leave: memory only (the marker stays for the next spawn); a session whose player is gone is dropped", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        vf.raise(p, {});
+        emit(c, "before.playerLeave", { player: p });
+        assert.ok(!isRaised(session(c, p).vf));
+        assert.ok(p.dp.get(MARKER_KEY), "the marker waits");
+        assert.equal(vf.status().raised, 0);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+/** Deliver permission-change events now, as BDS does for every lock change (ours included). */
+const deliverPerm = (c, p, evs) => {
+    for (const e of evs) emit(c, "after.playerInputPermissionCategoryChange", { player: p, category: e.category, enabled: e.enabled });
+};
+const locks3 = (p) => [p.locks[2], p.locks[6], p.locks[5]];
+
+test("our own lock events (BDS fires them the next tick) never lower the camera or strand a lock — also late (11+ ticks), repeated or reordered; the lower re-enables all three", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        vf.raise(p, {});
+        assert.equal(p.permEvents.length, 3, "three lock events pending");
+        advance(c, 3);
+        assert.ok(isRaised(session(c, p).vf), "delivered the next tick: still raised");
+        vf.release(p);
+        advance(c, 12);
+        // the reviewer's case: our three events held back and delivered 11 ticks late (the old 10-tick window took them
+        // for foreign, dropped Movement from the marker and left it disabled with the marker gone)
+        vf.raise(p, {});
+        const ours = p.permEvents.splice(0);
+        advance(c, 11);
+        deliverPerm(c, p, ours);
+        deliverPerm(c, p, ours); // twice
+        deliverPerm(c, p, [...ours].reverse()); // in another order
+        assert.ok(isRaised(session(c, p).vf), "late, repeated or reordered own events: still raised");
+        assert.deepEqual(locks3(p), [false, false, false]);
+        assert.deepEqual(parseMarker(p.dp.get(MARKER_KEY)).locks, [2, 6, 5], "the marker still lists all three");
+        emit(c, "input.button", p, "sneak", c.tick);
+        assert.ok(!isRaised(session(c, p).vf));
+        assert.deepEqual(locks3(p), [true, true, true], "nothing stranded");
+        assert.equal(p.dp.get(MARKER_KEY), undefined);
+        advance(c, 3); // the lower's unlock events arrive with no session: nothing happens
+        assert.equal(vf.fix(p), "title", "/filmcam:fix has nothing left to restore");
+        assert.deepEqual(locks3(p), [true, true, true]);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("a stale unlock event of the last session, delivered after a new raise (lower and raise in one tick), is ignored", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        vf.raise(p, {});
+        advance(c, 2);
+        emit(c, "input.button", p, "jump", c.tick); // the lower: three unlock events pending
+        vf.raise(p, {}); // raised again in the same tick: three lock events pending behind them
+        assert.ok(isRaised(session(c, p).vf));
+        assert.equal(p.permEvents.length, 6);
+        advance(c, 1); // 'enabled' ×3 (they read disabled now: stale), then 'disabled' ×3 (ours)
+        assert.ok(isRaised(session(c, p).vf), "stale unlocks never lower the new session");
+        assert.deepEqual(locks3(p), [false, false, false]);
+        emit(c, "input.button", p, "sneak", c.tick);
+        assert.deepEqual(locks3(p), [true, true, true]);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("someone else's lock changes while raised: Movement given back or Camera changed → lowered, nothing of ours left locked, their Camera lock kept; a re-lock of one of ours is ignored (the §18 limit: undone at our lower)", () => {
+    const cases = [
+        ["Movement enabled by /inputpermission", (p) => { p.locks[2] = true; return { category: 2, enabled: true }; }, true],
+        ["Camera disabled by /inputpermission", (p) => { p.locks[1] = false; return { category: 1, enabled: false }; }, true],
+        ["Jump disabled again (indistinguishable from ours)", (p) => { p.locks[6] = false; return { category: 6, enabled: false }; }, false],
+    ];
+    for (const [name, change, lowers] of cases) {
+        const { p, c, vf, rec } = setup();
+        try {
+            vf.raise(p, {});
+            advance(c, 2);
+            deliverPerm(c, p, [change(p)]);
+            assert.equal(!isRaised(session(c, p).vf), lowers, name);
+            if (!lowers) emit(c, "input.button", p, "jump", c.tick);
+            assert.deepEqual(locks3(p), [true, true, true], `${name}: Movement, Jump and Sneak enabled after the lower`);
+            assert.equal(p.dp.get(MARKER_KEY), undefined, `${name}: marker deleted`);
+            if (name.startsWith("Camera")) assert.equal(p.locks[1], false, "their Camera lock is never undone");
+            assert.deepEqual(c.errors, [], name);
+        } finally {
+            rec.restore();
+        }
+    }
+});
+
+test("night vision: a drift or held-check lower at a tick without the 20-tick poll removes ours (night and thermal) — the trace names the path", () => {
+    const acts = [
+        ["drift", (p, c) => { p.location = { ...p.location, x: p.location.x + 0.5 }; advance(c, 1); }, "tick:moved"],
+        ["held", (p, c) => { p.hand = { typeId: "minecraft:stick", dp: new Map() }; advance(c, 5); }, "tick:slot"],
+    ];
+    for (const mode of ["night", "thermal"]) {
+        for (const [name, act, path] of acts) {
+            const { p, c, vf, rec } = setup();
+            __vf.trace.length = 0;
+            __vf.traceOn = true;
+            try {
+                p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode, zoom: 1, film: null }));
+                vf.raise(p, {});
+                const t0 = session(c, p).vf.t;
+                assert.deepEqual(p.effects.get("night_vision"), { duration: NV_SIG, amplifier: 0 }, "ours added");
+                advance(c, 2);
+                act(p, c);
+                assert.ok(!isRaised(session(c, p).vf), `${mode} ${name}: lowered`);
+                const low = __vf.trace.filter((t) => t.op === "lowered");
+                assert.deepEqual(low.map((t) => t.arg), [path], `${mode} ${name}: the path`);
+                assert.notEqual((low[0].tick - t0) % 20, 0, "not an NV poll tick");
+                assert.equal(p.effects.get("night_vision"), undefined, `${mode} ${name}: ours removed (it stayed ~600 ticks before)`);
+                assert.equal(p.dp.get(MARKER_KEY), undefined);
+                assert.deepEqual(c.errors, []);
+            } finally {
+                __vf.traceOn = false;
+                __vf.trace.length = 0;
+                rec.restore();
+            }
+        }
+    }
+});
+
+test("riding is checked every tick, before the drift check: a seat that moves the player lowers as riding (no 'you moved'); the location in another dimension lowers as dimension", () => {
+    const acts = [
+        ["mounted (the seat moves the player)", (p) => { p.riding = true; p.location = { ...p.location, x: p.location.x + 0.4, y: p.location.y - 0.7 }; }, "exit:riding"],
+        ["teleported into the Nether", (p) => { p.dimension = { ...p.dimension, id: "minecraft:nether" }; p.location = { x: 8.5, y: 128, z: 1.5 }; }, "tick:dimension"],
+    ];
+    for (const [name, act, path] of acts) {
+        const { p, c, vf, rec } = setup();
+        __vf.trace.length = 0;
+        __vf.traceOn = true;
+        try {
+            vf.raise(p, {});
+            advance(c, 2); // the session's tick 3 comes next: no held check (every 5)
+            act(p);
+            advance(c, 1);
+            assert.ok(!isRaised(session(c, p).vf), name);
+            assert.deepEqual(__vf.trace.filter((t) => t.op === "lowered").map((t) => t.arg), [path], name);
+            assert.equal(c.msgs.some((m) => m.key === "filmcam.msg.lowered.moved"), false, `${name}: no 'Camera lowered: you moved'`);
+            assert.deepEqual(locks3(p), [true, true, true]);
+            assert.equal(p.dp.get(MARKER_KEY), undefined);
+            assert.deepEqual(c.errors, []);
+        } finally {
+            __vf.traceOn = false;
+            __vf.trace.length = 0;
+            rec.restore();
+        }
+    }
+});

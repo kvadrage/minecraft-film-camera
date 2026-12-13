@@ -4,13 +4,14 @@
 // step(state, event) → {state, effects[]}. The engine (scripts/engine/*) owns one state per player, feeds it events
 // and executes the returned effects IN ORDER, each in its own try/catch. Nothing here reads the world.
 //
-// States: IDLE {s: "idle", sneakAt} and RAISED {s: "raised", t, camId, mode, zoom, tele, anchor, shutterFrom, marker}.
+// States: IDLE {s: "idle", sneakAt, why?} and RAISED {s: "raised", t, camId, mode, zoom, tele, anchor, shutterFrom, marker}.
 //  * t = the raise tick = the session nonce (marker.t); marker = the in-memory copy of the player marker, always
 //    equal to what was last written (core/marker.js).
 //  * tele = the telephoto ladder (4×/8×) is allowed (shipped and the world setting on); a zoom of 4 or 8 is the
 //    telephoto camera. CAPTURING is NOT a state: the work queue owns it (a capture finishes after a lower).
 //  * sneakAt (IDLE) = the tick Sneak lowered the camera: for 20 ticks Sneak + Aim raises instead of opening the menu
-//    (core/press.js reads it through sneakLowerTick()).
+//    (core/press.js reads it through sneakLowerTick()). why (IDLE after a lower) = the exit reason ("death" for the
+//    death path): diagnostics only (the engine's E2E trace), nothing decides on it.
 //
 // Events (type):
 //  raise {tick, camId, camIdNew?, mode, zoom?, keepZoom?, tele?, anchor, locksEnabled, hiddenHud, nv, firstEver?}
@@ -25,16 +26,20 @@
 //  tick {tick, held?, location?, nv?} — the per-tick loop; dueChecks() says which readings to include this tick:
 //                              held {typeId, cam (the slot's filmcam:cam DP), dim} every 5 ticks (a wrong item, camId
 //                              or dimension lowers), location (+ dim) every tick (drift from the anchor > 0.35 / 0.6
-//                              lowers with 'Camera lowered: you moved'), nv every 20 ticks in a night mode (the NV
-//                              poll); the title is re-sent every 100 ticks.
+//                              lowers with 'Camera lowered: you moved'); the title is re-sent every 100 ticks. nv =
+//                              getEffect now, EVERY tick in a night mode: a held-check or drift lower can come in any
+//                              tick, and its restore removes ours only by this reading (without it our 613-tick effect
+//                              stayed on the player); the NV poll itself runs only on its due ticks (every 20).
 //  nvPoll {tick, nv}         — the NV poll on its own (same as tick with only nv).
 //  exit {tick, reason, nv}   — slot (hotbar change), drop (camera dropped), dimension, spectator, riding, release
 //                              (/filmcam:release), fix (/filmcam:fix), error (the exception net), moved, hurt.
 //  hurt {tick, damage, health, nv} — afterEvents.entityHurt on the raised player: damage ≤ 0 nothing; health ≤ 0 the
 //                              death path; else lower with 'Camera lowered: you were hurt'.
 //  die {tick}                — entityDie: the death path (marker.dead = 1, client steps only, marker kept).
-//  foreignLock {tick, category, nv} — playerInputPermissionCategoryChange (someone used /inputpermission): drop that
-//                              category from marker.locks (written first), then lower: restore never undoes it.
+//  foreignLock {tick, category, enabled, current?, nv} — playerInputPermissionCategoryChange while raised: enabled =
+//                              the event's value, current = isPermissionCategoryEnabled(category) read in the handler.
+//                              lockChangeAction() decides: ignore, or lower with the marker as it is — never a dropped
+//                              category (our own lock changes fire this event too, so a drop could strand a lock).
 //  settings {tick, tele}     — the telephoto setting changed; off drops 4×/8× to 2×.
 //  commit / film {tick}      — a frame commit or a film change while raised: the status re-renders, never a lower.
 //  breakBlock / attack       — guards (beforeEvents.playerBreakBlock by the photographer, beforeEvents.entityHurt
@@ -68,7 +73,7 @@ import { ZOOM_EASE_S, isTele, normalizeZoom, zoomFov, zoomPitch, zoomStep } from
 import { VF_CODE, VF_TITLE_RESEND_TICKS } from "./ui_codes.js";
 import { drifted } from "./standing.js";
 import { NV_POLL_TICKS, enterNight, exitNight, nvInit, pollNight, sameNv } from "./nv_policy.js";
-import { deathPlan, planMarker, planRestore, plannedHud, plannedLocks, withNv, withoutLock } from "./marker.js";
+import { deathPlan, planMarker, planRestore, plannedHud, plannedLocks, withNv } from "./marker.js";
 
 export const CAMERA_ID = "filmcam:camera";
 export const CAMERA_DP = "filmcam:cam";
@@ -92,7 +97,7 @@ export const MSG_MOVED = "filmcam.msg.lowered.moved";
 /** @typedef {import("./marker.js").RestoreStep} RestoreStep */
 /** @typedef {import("./nv_policy.js").NvReading} NvReading */
 /** @typedef {import("./nv_policy.js").NvState} NvState */
-/** @typedef {{s: "idle", sneakAt: number | null}} IdleState */
+/** @typedef {{s: "idle", sneakAt: number | null, why?: ExitReason | "death"}} IdleState  why: the last lower's reason (diagnostics) */
 /**
  * @typedef {Object} RaisedState
  * @property {"raised"} s
@@ -141,7 +146,7 @@ export const MSG_MOVED = "filmcam.msg.lowered.moved";
  *   | {type: "exit", tick: number, reason: ExitReason, nv?: NvReading | null}
  *   | {type: "hurt", tick: number, damage: number, health: number, nv?: NvReading | null}
  *   | {type: "die", tick: number}
- *   | {type: "foreignLock", tick: number, category: number, nv?: NvReading | null}
+ *   | {type: "foreignLock", tick: number, category: number, enabled?: boolean, current?: boolean, nv?: NvReading | null}
  *   | {type: "settings", tick: number, tele: boolean}
  *   | {type: "commit", tick: number}
  *   | {type: "film", tick: number}
@@ -256,6 +261,34 @@ export function heldCheck(state, held) {
     return "ok";
 }
 
+/**
+ * What a playerInputPermissionCategoryChange means for a raised camera (spec §2 "Exits", corrected 2026-12-13). Our
+ * own setPermissionCategory calls DO fire the event (BDS 1.26.66.1 and 1.26.70.3: the next tick, the three of a raise
+ * in one batch; F27 and spec §2 assumed they fire none), and nothing in an event tells ours from someone else's
+ * /inputpermission — a time window can't either (a late or repeated delivery of ours looked foreign). So this path
+ * NEVER drops a category from the marker: a dropped category of ours would stay disabled after the restore, with the
+ * marker gone and /filmcam:fix unable to lift it (no walking until a rejoin). The rule:
+ *  * a category the marker does not hold (we never locked it) → "lower": someone else controls the player now; the
+ *    restore never touches that category;
+ *  * a held category disabled (enabled false) → "ignore": it is disabled by us already, so nothing visible changed,
+ *    and it can't be told from our own lock event; a real foreign re-lock is undone at our lower (the spec §18 limit,
+ *    as for another add-on's script locks);
+ *  * a held category enabled while it reads disabled now (current false) → "ignore": a stale event (our own unlock of
+ *    an earlier session, delivered after a new raise);
+ *  * a held category enabled, and enabled now (or unknown) → "lower": someone gave that input back; the restore's
+ *    unlock of it is a no-op.
+ * @param {Marker} marker the live session's marker
+ * @param {number} category the event's InputPermissionCategory
+ * @param {boolean} enabled the event's new value
+ * @param {boolean | undefined} current isPermissionCategoryEnabled(category) read in the handler (undefined: unknown)
+ * @returns {"ignore" | "lower"}
+ */
+export function lockChangeAction(marker, category, enabled, current) {
+    if (!marker.locks.includes(category)) return "lower";
+    if (enabled !== true) return "ignore";
+    return current === false ? "ignore" : "lower";
+}
+
 /** @param {VfState} state @returns {{state: VfState, effects: Effect[]}} */
 const same = (state) => ({ state, effects: [] });
 
@@ -282,12 +315,10 @@ export function step(state, ev) {
             if (!(ev.damage > 0)) return same(state);
             return ev.health <= 0 ? death(state) : lower(state, "hurt", ev.nv, ev.tick);
         case "die": return death(state);
-        case "foreignLock": {
-            const marker = withoutLock(state.marker, ev.category);
-            const next = { ...state, marker };
-            const out = lower(next, "foreignLock", ev.nv, ev.tick);
-            return { state: out.state, effects: [{ op: "markerWrite", marker }, ...out.effects] };
-        }
+        case "foreignLock":
+            return lockChangeAction(state.marker, ev.category, ev.enabled === true, ev.current) === "lower"
+                ? lower(state, "foreignLock", ev.nv, ev.tick)
+                : same(state);
         case "settings": {
             const tele = ev.tele === true;
             const next = { ...state, tele };
@@ -407,7 +438,8 @@ function nvPollStep(state, nv, tick, fx) {
 }
 
 /**
- * The per-tick loop's readings (see the header): held check, drift, NV poll, title re-send.
+ * The per-tick loop's readings (see the header): held check, drift, NV poll, title re-send. An exit restores with
+ * this tick's NV reading (the engine sends it every tick in a night mode); the poll runs only when it is due.
  * @param {RaisedState} state
  * @param {Extract<VfEvent, {type: "tick"}>} ev
  * @returns {{state: VfState, effects: Effect[]}}
@@ -417,11 +449,17 @@ function tickStep(state, ev) {
         const h = heldCheck(state, ev.held);
         if (h !== "ok") return lower(state, h, ev.nv, ev.tick);
     }
-    if (ev.location !== undefined && drifted(state.anchor, ev.location)) return lower(state, "moved", ev.nv, ev.tick);
+    if (ev.location !== undefined) {
+        // another dimension is its own exit (no 'you moved'): the location comes every tick, so it sees a portal or a
+        // /tp before playerDimensionChange and the 5-tick held check do (drifted() alone would call it 'moved')
+        const dim = ev.location.dim;
+        if (dim !== undefined && state.anchor.dim !== undefined && dim !== state.anchor.dim) return lower(state, "dimension", ev.nv, ev.tick);
+        if (drifted(state.anchor, ev.location)) return lower(state, "moved", ev.nv, ev.tick);
+    }
     const due = dueChecks(state, ev.tick);
     /** @type {Effect[]} */
     const fx = due.title ? [{ op: "title", code: VF_CODE[state.mode] }] : [];
-    if (ev.nv !== undefined) return nvPollStep(state, ev.nv, ev.tick, fx);
+    if (due.nv && ev.nv !== undefined) return nvPollStep(state, ev.nv, ev.tick, fx);
     return { state, effects: fx };
 }
 
@@ -443,7 +481,7 @@ function lower(state, reason, nv, tick) {
     if (reason === "hurt") fx.push({ op: "message", key: MSG_HURT });
     if (reason === "moved") fx.push({ op: "message", key: MSG_MOVED });
     fx.push({ op: "rewindRetry" });
-    return { state: { s: "idle", sneakAt: reason === "sneak" ? tick : null }, effects: fx };
+    return { state: { s: "idle", sneakAt: reason === "sneak" ? tick : null, why: reason }, effects: fx };
 }
 
 /**
@@ -457,5 +495,5 @@ function death(state) {
     const fx = [];
     if (state.mode === "thermal") fx.push({ op: "thermal", on: false });
     fx.push(...deathPlan(state.marker));
-    return { state: initialState(), effects: fx };
+    return { state: { s: "idle", sneakAt: null, why: "death" }, effects: fx };
 }

@@ -3,10 +3,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     PARTICLE_ID, CANDIDATE_REFRESH_TICKS, CANDIDATE_RADIUS, CANDIDATE_MAX, CONE_FACTOR, EMIT_INTERVALS, VIEWER_BUDGET,
-    TICK_BUDGET, HOT_GRID_W, HOT_GRID_H, HOT_GRID_TICKS, HOT_GRID_PERIOD, HOT_MAX, HOT_PULL,
-    coneHalfAngle, inCone, candidatesDue, heatOf, markerColor, filterCandidates, markerSize, pointCount, pointsInBox,
-    entitySpawns, intervalFor, nextLevel, dueViewers, hotDue, viewerSpawns, viewerDemand, hotGridRows, hotGridDone,
-    hotGridRays, isHotBlock, collectHot,
+    TICK_BUDGET, HOT_GRID_W, HOT_GRID_H, HOT_GRID_TICKS, HOT_GRID_PERIOD, HOT_MAX, HOT_PULL, SIZE_K, SIZE_MIN, SIZE_MAX,
+    SURFACE_GAP, coneHalfAngle, inCone, candidatesDue, heatOf, markerColor, filterCandidates, markerSize, pointCount,
+    pointsInBox, towardEye, entitySpawns, intervalFor, nextLevel, dueViewers, hotDue, viewerSpawns, viewerDemand,
+    hotGridRows, hotGridDone, hotGridRays, isHotBlock, collectHot,
 } from "../../src/behavior_pack/scripts/core/thermal.js";
 
 const DEG = Math.PI / 180;
@@ -97,11 +97,14 @@ test("filterCandidates: not self, not inanimate, not armor_stand, not invisible 
     assert.equal(filterCandidates([e("side", "minecraft:cow", 0.5, { location: { x: 10, y: 65, z: 0.5 } })], { ...VIEWER, vfov: 30 }).length, 0, "zoomed in: the side is out of the cone");
 });
 
-test("marker size: clamp(0.25 · width, 0.15, 0.6); 1–4 points by height", () => {
-    assert.equal(markerSize(box(0, 0, 0, 0.2, 0.35, 0.2)), 0.15, "chicken: clamped up");
-    assert.ok(Math.abs(markerSize(COW) - 0.225) < 1e-12);
-    assert.equal(markerSize(box(0, 0, 0, 2, 2, 2)), 0.6, "ghast: clamped down");
-    assert.equal(markerSize(box(0, 0, 0, 0.3, 0.3, 0.9)), 0.45, "the larger horizontal side");
+test("marker size: clamp(0.6 · width, 0.3, 0.8) (raised after the retail probe); 1–4 points by height", () => {
+    assert.deepEqual([SIZE_K, SIZE_MIN, SIZE_MAX], [0.6, 0.3, 0.8]);
+    assert.equal(markerSize(box(0, 0, 0, 0.2, 0.35, 0.2)), 0.3, "chicken: clamped up");
+    assert.ok(Math.abs(markerSize(COW) - 0.54) < 1e-12, "cow: 0.6 × 0.9");
+    assert.ok(Math.abs(markerSize(box(0, 0, 0, 0.3, 0.9, 0.3)) - 0.36) < 1e-12, "player: 0.6 × 0.6");
+    assert.equal(markerSize(box(0, 0, 0, 2, 2, 2)), 0.8, "ghast: clamped down");
+    assert.equal(markerSize(GOLEM), 0.8, "iron golem: clamped down");
+    assert.ok(Math.abs(markerSize(box(0, 0, 0, 0.2, 0.3, 0.4)) - 0.48) < 1e-12, "the larger horizontal side");
     assert.equal(pointCount(box(0, 0, 0, 0.2, 0.35, 0.2)), 1);
     assert.equal(pointCount(COW), 2);
     assert.equal(pointCount(box(0, 0, 0, 0.3, 0.9, 0.3)), 3, "player 1.8 tall");
@@ -124,15 +127,75 @@ test("pointsInBox: every point strictly inside the box, for any rng, determinist
     assert.ok(ys.every((y, i) => i === 0 || y > ys[i - 1]), "spread over the height");
 });
 
-test("entitySpawns: colour and size per entity; lifeless → nothing", () => {
+/** Distance from a point to a box (0 inside). */
+const boxDist = (p, b) => Math.hypot(
+    Math.max(0, Math.abs(p.x - b.center.x) - b.extent.x), Math.max(0, Math.abs(p.y - b.center.y) - b.extent.y),
+    Math.max(0, Math.abs(p.z - b.center.z) - b.extent.z));
+/** Does the open segment a → b pass through the box's interior (slab test, a small margin inside the faces)? */
+function segmentHitsBox(a, b, bx) {
+    const d = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
+    let t0 = 0, t1 = 1;
+    for (const k of ["x", "y", "z"]) {
+        const lo = bx.center[k] - bx.extent[k] + 1e-6, hi = bx.center[k] + bx.extent[k] - 1e-6;
+        if (Math.abs(d[k]) < 1e-12) { if (a[k] <= lo || a[k] >= hi) return false; continue; }
+        let ta = (lo - a[k]) / d[k], tb = (hi - a[k]) / d[k];
+        if (ta > tb) [ta, tb] = [tb, ta];
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+        if (t0 >= t1) return false;
+    }
+    return true;
+}
+
+test("entitySpawns without an eye: colour and size per entity, points inside the box (stage-0 placement); lifeless → nothing", () => {
     const s = entitySpawns("warm", COW, lcg(1));
     assert.equal(s.length, 2);
     for (const p of s) {
         assert.deepEqual(p.rgb, [1, 0.45, 0.05]);
-        assert.ok(Math.abs(p.size - 0.225) < 1e-12);
+        assert.ok(Math.abs(p.size - 0.54) < 1e-12);
         assert.ok(inside(p, COW));
     }
     assert.deepEqual(entitySpawns("none", COW, lcg(1)), []);
+    assert.deepEqual(entitySpawns("none", COW, lcg(1), EYE), []);
+});
+
+test("entitySpawns with the eye: every point on the side of the box facing the viewer, SURFACE_GAP outside, visible from the eye (retail P2: inside points were hidden by the mob's body)", () => {
+    assert.equal(SURFACE_GAP, 0.05);
+    // the cow 5 blocks south of a viewer looking south: the points sit just in front of its north face (z = 4.55)
+    const s = entitySpawns("warm", COW, lcg(1), EYE);
+    assert.equal(s.length, 2);
+    for (const p of s) {
+        assert.ok(!inside(p, COW), `outside the box: ${JSON.stringify(p)}`);
+        assert.ok(p.z < COW.center.z - COW.extent.z && p.z > COW.center.z - COW.extent.z - SURFACE_GAP - 1e-9, `in front of the north face: z ${p.z}`);
+        assert.ok(boxDist(p, COW) > 0 && boxDist(p, COW) <= SURFACE_GAP + 1e-9, `${boxDist(p, COW)}`);
+        assert.ok(!segmentHitsBox(EYE, p, COW), "nothing of its own box between the point and the eye");
+        assert.deepEqual(p.rgb, [1, 0.45, 0.05]);
+    }
+    const ys = s.map((p) => p.y);
+    assert.ok(ys[1] > ys[0], "still spread over the height");
+    // seen from above (the viewer on a hill): the points go to the top face
+    const high = { x: 0, y: 75, z: 5 };
+    for (const p of entitySpawns("warm", COW, lcg(2), high)) assert.ok(p.y > COW.center.y + COW.extent.y, "above the top face");
+    // random boxes and eyes: always outside, within the gap and visible from the eye
+    const rng = lcg(99);
+    for (let i = 0; i < 400; i++) {
+        const b = box(rng() * 40 - 20, rng() * 40, rng() * 40 - 20, 0.1 + rng(), 0.1 + rng() * 1.5, 0.1 + rng());
+        const eye = { x: b.center.x + (rng() * 30 - 15), y: b.center.y + (rng() * 10 - 5), z: b.center.z + (rng() * 30 - 15) };
+        if (inside(eye, { center: b.center, extent: { x: b.extent.x + 0.2, y: b.extent.y + 0.2, z: b.extent.z + 0.2 } })) continue;
+        for (const p of entitySpawns("cold", b, rng, eye)) {
+            assert.ok(!inside(p, b), "outside");
+            assert.ok(boxDist(p, b) <= SURFACE_GAP + 1e-9, "within the gap");
+            assert.ok(!segmentHitsBox(eye, p, b), "visible from the eye");
+        }
+    }
+});
+
+test("towardEye: an eye inside the box (or at the point) leaves the point alone; an eye within the gap never gets the point behind it", () => {
+    const p = { x: 0, y: 64.8, z: 5.1 };
+    assert.deepEqual(towardEye(p, COW, { x: 0.1, y: 64.7, z: 5 }), p, "the eye inside the box");
+    assert.deepEqual(towardEye(p, COW, p), p, "the eye at the point");
+    const nearEye = { x: 0, y: 64.8, z: 4.53 }; // 0.02 in front of the north face
+    const q = towardEye(p, COW, nearEye);
+    assert.ok(q.z < COW.center.z - COW.extent.z && q.z > nearEye.z, `between the face and the eye: ${q.z}`);
 });
 
 test("viewerSpawns: ≤ 48 per viewer per emission, nearest entities first, never a split entity, hot blocks after", () => {
@@ -144,6 +207,11 @@ test("viewerSpawns: ≤ 48 per viewer per emission, nearest entities first, neve
     const hot = [{ key: "1,64,5", p: { x: 1, y: 64.5, z: 4.9 }, dist: 5 }, { key: "2,64,6", p: { x: 2, y: 64.5, z: 5.9 }, dist: 6 }];
     const all = viewerSpawns(mixed, hot, true, lcg(1));
     assert.equal(all.length, 4 + 2 + 2);
+    for (const [i, b] of [[0, GOLEM], [3, GOLEM], [4, COW], [5, COW]]) assert.ok(inside(all[i], b), "no eye: inside");
+    const seen = viewerSpawns(mixed, hot, true, lcg(1), undefined, EYE);
+    assert.equal(seen.length, 8);
+    for (const [i, b] of [[0, GOLEM], [3, GOLEM], [4, COW], [5, COW]]) assert.ok(!inside(seen[i], b) && boxDist(seen[i], b) <= SURFACE_GAP + 1e-9, "with the eye: on the surface");
+    assert.deepEqual(seen.slice(6).map((x) => [x.x, x.y, x.z]), [[1, 64.5, 4.9], [2, 64.5, 5.9]], "hot blocks keep their pulled points");
     assert.deepEqual(all.slice(6).map((s) => [s.x, s.y, s.z]), [[1, 64.5, 4.9], [2, 64.5, 5.9]]);
     assert.deepEqual(all[6].rgb, markerColor("hot"));
     assert.equal(viewerSpawns(mixed, hot, false, lcg(1)).length, 6, "hot blocks only on their emissions");
