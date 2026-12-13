@@ -276,6 +276,9 @@ test("book: settings page — a Member sees every value and 'Only operators…',
     const page = ui.shown[1];
     assert.ok(hasKey(page.body, "filmcam.settings.caption_coords") && hasKey(page.body, "filmcam.settings.capture_load") && hasKey(page.body, "filmcam.settings.only_ops"));
     assert.ok(hasKey(page.body, "filmcam.settings.capture_load_hint"), "what Light means");
+    const load = bodyLines(page.body).filter((l) => hasKey(l, "filmcam.settings.capture_load") || hasKey(l, "filmcam.settings.capture_load_hint"));
+    assert.equal(load.length, 1, "on the capture load line itself, in parentheses after the value — not a line of its own");
+    assert.ok(hasKey(load[0], "filmcam.settings.capture_load") && hasKey(load[0], "filmcam.settings.capture_load_hint"));
     assert.ok(!hasKey(page.body, "filmcam.settings.telephoto"), "telephoto stays hidden (FEATURES.telephoto false)");
     assert.deepEqual(page.buttons.map((b) => b.text.translate), ["filmcam.book.back"]);
 });

@@ -461,8 +461,7 @@ test("settings page, member: every value shown, 'Only operators can change these
     const p = settingsPage({ rules: RULES, values: { ...defaults(), captionCoords: true }, isAdmin: false, features: NO_TELE });
     assert.deepEqual(p.lines.map(flat), [
         "∙ <filmcam.settings.caption_coords|<filmcam.settings.on>>",
-        "∙ <filmcam.settings.capture_load|<filmcam.settings.normal>>",
-        "<filmcam.settings.capture_load_hint>",
+        "∙ <filmcam.settings.capture_load|<filmcam.settings.normal>> (<filmcam.settings.capture_load_hint>)",
         "<filmcam.settings.only_ops>",
     ]);
     assert.deepEqual(p.buttons.map((b) => b.id), ["back"]);
@@ -487,8 +486,7 @@ test("settings page, operator: a toggle / cycle button per listed option, then R
     assert.deepEqual(p.lines.map(flat), [
         "∙ <filmcam.settings.caption_coords|<filmcam.settings.off>>",
         "∙ <filmcam.settings.telephoto|<filmcam.settings.off>>",
-        "∙ <filmcam.settings.capture_load|<filmcam.settings.light>>",
-        "<filmcam.settings.capture_load_hint>",
+        "∙ <filmcam.settings.capture_load|<filmcam.settings.light>> (<filmcam.settings.capture_load_hint>)",
     ], "the values are shown in the body too, and what Light means");
     const q = settingsPage({ rules: RULES, values, isAdmin: true, features: NO_TELE });
     assert.deepEqual(q.buttons.map((b) => b.id), ["opt.captionCoords", "opt.captureLoad", "reset", "back"]);
@@ -497,12 +495,19 @@ test("settings page, operator: a toggle / cycle button per listed option, then R
     assert.equal(flat(r.buttons[1].label), "<filmcam.settings.capture_load|<filmcam.settings.normal>>");
 });
 
-test("settings page: 'Light: photos take longer, the game stays smoother' right under the capture load value, for everyone, whatever the value", () => {
+test("settings page: what Light means sits in parentheses on the capture load line itself — never a line of its own that reads like another setting — for everyone, whatever the value", () => {
+    // re-walk 2026-12-13: 'Light: photos take longer, the game stays smoother' under the bulleted values read like a third setting
     for (const isAdmin of [false, true]) for (const features of [TELE, NO_TELE]) for (const captureLoad of ["normal", "light"]) {
-        const ls = settingsPage({ rules: RULES, values: { ...defaults(), captureLoad }, isAdmin, features }).lines.map(flat);
-        const at = ls.findIndex((l) => l.startsWith("∙ <filmcam.settings.capture_load|"));
-        assert.ok(at >= 0 && ls[at + 1] === "<filmcam.settings.capture_load_hint>", JSON.stringify({ isAdmin, features, captureLoad, ls }));
-        assert.equal(ls.filter((l) => l.includes("capture_load_hint")).length, 1);
+        const p = settingsPage({ rules: RULES, values: { ...defaults(), captureLoad }, isAdmin, features });
+        const ls = p.lines.map(flat);
+        const why = JSON.stringify({ isAdmin, features, captureLoad, ls });
+        assert.equal(ls.find((l) => l.startsWith("∙ <filmcam.settings.capture_load|")),
+            `∙ <filmcam.settings.capture_load|<filmcam.settings.${captureLoad}>> (<filmcam.settings.capture_load_hint>)`, why);
+        assert.equal(ls.filter((l) => l.includes("capture_load_hint")).length, 1, why);
+        // every body line is a bulleted value; only a member's closing note isn't
+        assert.deepEqual(ls.filter((l) => !l.startsWith("∙ ")), isAdmin ? [] : ["<filmcam.settings.only_ops>"], why);
+        // the operator's buttons keep the bare 'Capture load: Normal'
+        for (const b of p.buttons) assert.ok(!flat(b.label).includes("capture_load_hint"), `${b.id} ${why}`);
     }
     assert.equal(KEY_ARGS["filmcam.settings.capture_load_hint"], 0);
 });
