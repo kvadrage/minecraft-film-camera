@@ -147,7 +147,7 @@ function fakeCtx(players = []) {
 function recordEngine(returns = {}) {
     const calls = [];
     const saved = [];
-    for (const [area, name] of [["capture", "shutter"], ["film", "rewindRetry"], ["film", "eject"], ["viewer", "tierOf"], ["viewer", "cycleTier"], ["book", "openChapter"]]) {
+    for (const [area, name] of [["capture", "shutter"], ["film", "rewindRetry"], ["film", "eject"], ["viewer", "tierOf"], ["viewer", "cycleTier"], ["viewer", "openCameraFrames"], ["book", "openChapter"]]) {
         saved.push([area, name, ENGINE[area][name]]);
         implement(area, { [name]: (...args) => { calls.push({ fn: `${area}.${name}`, args }); return returns[`${area}.${name}`]; } });
     }
@@ -750,17 +750,20 @@ test("the camera menu: body and buttons; [Mode] and [Zoom] store on the camera a
         assert.ok(rec.calls.some((x) => x.fn === "viewer.cycleTier"));
         assert.deepEqual(rec.calls.find((x) => x.fn === "book.openChapter")?.args[1], "camera");
         assert.equal(c.sounds.filter((x) => x.id === "item.book.page_turn").length, 4);
-        // a film loaded: [Eject film] first → ENGINE.film.eject; with a job: hidden, 'Exposing…' for a capture
+        // a film loaded with shot frames: [View frames] first (v0.2), [Eject film] next → ENGINE.film.eject; with a job:
+        // no [Eject film], 'Exposing…' for a capture
         p.hand.dp.set("filmcam:cam", serializeCam({ ...cam, film: { roll: "r0ll0001", n: 3, cap: 12, by: "p1", byId: "p1", m: "p1p1p1" } }));
         platform.answers.push(pressBtn("filmcam.msg.menu.btn.eject"));
         await vf.menu(p, {});
         const f = platform.shown.at(-1);
-        assert.ok(hasKey(f.body, "filmcam.msg.menu.film") && f.buttons[0].text.translate === "filmcam.msg.menu.btn.eject");
+        assert.ok(hasKey(f.body, "filmcam.msg.menu.film"));
+        assert.deepEqual(f.buttons.map((b) => b.text.translate).slice(0, 3), ["filmcam.vf.menu_frames", "filmcam.msg.menu.btn.eject", "filmcam.msg.menu.btn.mode"]);
         assert.ok(rec.calls.some((x) => x.fn === "film.eject"));
         c.jobs.set("p1", { kind: "capture" });
         await vf.menu(p, {});
         const fj = platform.shown.at(-1);
         assert.ok(hasKey(fj.body, "filmcam.msg.menu.exposing") && !fj.buttons.some((b) => b.text.translate === "filmcam.msg.menu.btn.eject"));
+        assert.equal(fj.buttons[0].text.translate, "filmcam.vf.menu_frames", "the frames so far can be viewed while one is being captured");
         // a forged index, and a slot change between showing and answering: nothing happens
         c.jobs.clear();
         const before = p.hand.dp.get("filmcam:cam");
@@ -776,6 +779,102 @@ test("the camera menu: body and buttons; [Mode] and [Zoom] store on the camera a
         const n = platform.shown.length;
         await vf.menu(p, {});
         assert.equal(platform.shown.length, n);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("v0.2 the camera menu's [View frames] (owner wish 5): only with shot frames on the loaded film; it calls ENGINE.viewer.openCameraFrames(player) — the menu closes when the viewer shows, comes back when it shows nothing or fails; a changed film does nothing", async () => {
+    const pressBtn = (key) => (form) => {
+        const i = form.buttons.findIndex((b) => hasKey(b.text, key));
+        return i < 0 ? { canceled: true } : { canceled: false, selection: i };
+    };
+    const { p, c, vf, rec, platform } = setup();
+    const calls = [];
+    let answer = () => true;
+    implement("viewer", { openCameraFrames: (pl) => { calls.push(pl); return answer(); } }); // P's viewer (a stub until it merges)
+    const film = (n, roll = "r0ll0001") => p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "plain", zoom: 1, film: { roll, n, cap: 12, by: "p1", byId: "p1", m: "p1".repeat(n) } }));
+    const ids = () => platform.shown.at(-1).buttons.map((b) => b.text.translate);
+    try {
+        await vf.menu(p, {});
+        assert.ok(!ids().includes("filmcam.vf.menu_frames"), "no film: no [View frames]");
+        film(0);
+        await vf.menu(p, {});
+        assert.ok(!ids().includes("filmcam.vf.menu_frames") && ids()[0] === "filmcam.msg.menu.btn.eject", "a film with nothing shot yet: no [View frames]");
+        film(2);
+        platform.answers.push(pressBtn("filmcam.vf.menu_frames"));
+        let n = platform.shown.length;
+        await vf.menu(p, {});
+        assert.equal(ids()[0], "filmcam.vf.menu_frames", "first, above [Eject film]");
+        assert.equal(calls.length, 1, "pressed: ENGINE.viewer.openCameraFrames");
+        assert.equal(calls[0], p, "with the player (the viewer reads the held camera itself)");
+        assert.equal(platform.shown.length, n + 1, "the viewer showed: the menu is not shown again");
+        assert.ok(c.sounds.some((x) => x.id === "item.book.page_turn"));
+        // the viewer had nothing to show (or is not merged yet: the stub answers false): the menu comes back
+        answer = () => false;
+        platform.answers.push(pressBtn("filmcam.vf.menu_frames"), () => ({ canceled: true }));
+        n = platform.shown.length;
+        await vf.menu(p, {});
+        assert.equal(calls.length, 2);
+        assert.equal(platform.shown.length, n + 2, "the menu again, then closed");
+        // the viewer throws: logged, the menu again
+        answer = () => { throw new Error("viewer broke"); };
+        platform.answers.push(pressBtn("filmcam.vf.menu_frames"), () => ({ canceled: true }));
+        await vf.menu(p, {});
+        assert.equal(calls.length, 3);
+        assert.deepEqual(c.errors.map((e) => e[0]), ["viewfinder menu openCameraFrames"]);
+        c.errors.length = 0;
+        // the film changed between showing and answering (ejected and another loaded): nothing
+        answer = () => true;
+        platform.answers.push((form) => { film(1, "r0ll0002"); return pressBtn("filmcam.vf.menu_frames")(form); });
+        await vf.menu(p, {});
+        assert.equal(calls.length, 3, "another roll: not opened");
+        platform.answers.push((form) => { film(0, "r0ll0002"); return pressBtn("filmcam.vf.menu_frames")(form); });
+        await vf.menu(p, {});
+        assert.equal(calls.length, 3, "no shot frames any more: not opened");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("v0.2 CamFilm.dev (area P's developed-frame list): every camera write of the viewfinder carries the film's other fields over — the first raise's id, the lower's mode / zoom, the menu's [Mode] and [Zoom]", async () => {
+    const pressBtn = (key) => (form) => {
+        const i = form.buttons.findIndex((b) => hasKey(b.text, key));
+        return i < 0 ? { canceled: true } : { canceled: false, selection: i };
+    };
+    const { p, c, ctx, vf, rec } = setup({}, [pressBtn("filmcam.msg.menu.btn.mode"), pressBtn("filmcam.msg.menu.btn.zoom"), () => ({ canceled: true })]);
+    // a camera store that keeps whatever the writers return (the real parseCam knows dev only once P adds it)
+    let stored = { v: 1, id: "", mode: "plain", zoom: 1, film: { roll: "r0ll0001", n: 3, cap: 12, by: "p1", byId: "p1", m: "p1p1p1", dev: [0, 2] } };
+    const sync = () => p.hand.dp.set("filmcam:cam", serializeCam(stored));
+    sync();
+    const writes = [];
+    ctx.items.readCam = (slot) => (slot === p.hand ? structuredClone(stored) : null);
+    ctx.items.updateCam = (slot, fn) => {
+        if (slot !== p.hand) return null;
+        const next = fn(structuredClone(stored));
+        if (!next) return null;
+        writes.push(next);
+        stored = next;
+        sync();
+        return next;
+    };
+    try {
+        vf.raise(p, {});
+        assert.match(stored.id, /^[0-9a-z]{8}$/, "the first raise wrote the camera id");
+        advance(c, 1); // the stick released after the raise arms the detector
+        c.input.set("p1", { x: 0, y: 0.8 }); // the stick forward: 1.5×
+        advance(c, 4);
+        c.input.set("p1", { x: 0, y: 0 });
+        advance(c, 1);
+        assert.equal(session(c, p).vf.zoom, 1.5);
+        emit(c, "input.button", p, "jump", c.tick);
+        assert.equal(stored.zoom, 1.5, "the lower stored the zoom");
+        await vf.menu(p, {});
+        assert.deepEqual([stored.mode, stored.zoom], ["night", 2], "[Mode] and [Zoom] stored");
+        assert.equal(writes.length, 4, "id, the lower, [Mode], [Zoom]");
+        for (const w of writes) assert.deepEqual(w.film.dev, [0, 2], "the developed frames kept by every write");
         assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();

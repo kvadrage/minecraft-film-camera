@@ -403,3 +403,5 @@ filmcam.settings.capture_load_hint=Лёгкая: снимки дольше, иг
 filmcam.vf.menu_ready=Плёнка: готова ∙ %s
 ## C-viewer polish
 filmcam.dark.process_frames=%s — кадров: %s
+## T-viewfinder v0.2
+filmcam.vf.menu_frames=Смотреть кадры

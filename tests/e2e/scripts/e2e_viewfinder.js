@@ -669,12 +669,13 @@ test("viewfinder: the shutter — a press while raised calls ENGINE.capture.shut
     }
 }, { nocheats: true });
 
-test("viewfinder: the camera menu — Sneak + Aim opens it; [Mode] and [Zoom] go onto the camera (the next raise uses them), [Picture] cycles the viewer tier, [Help] opens the handbook's camera chapter, [Eject film] → film.eject", async () => {
+test("viewfinder: the camera menu — Sneak + Aim opens it; [Mode] and [Zoom] go onto the camera (the next raise uses them), [Picture] cycles the viewer tier, [Help] opens the handbook's camera chapter, v0.2 [View frames] → viewer.openCameraFrames, [Eject film] → film.eject", async () => {
     scriptedStart();
     const cycle = spy("viewer", "cycleTier", { returns: "fine" });
     const tierOf = spy("viewer", "tierOf", { returns: "simple" });
     const help = spy("book", "openChapter");
     const eject = spy("film", "eject");
+    let frames;
     try {
         const sim = await stander("filmcam_vf_menu", 28, 4);
         camera(sim, { slot: 0 });
@@ -710,12 +711,23 @@ test("viewfinder: the camera menu — Sneak + Aim opens it; [Mode] and [Zoom] go
         loadedCamera(sim, { shot: 2, slot: 0 });
         input.sneaking(sim, true);
         await sleep(14);
+        // v0.2 (owner wish 5): [View frames] → ENGINE.viewer.openCameraFrames (area P's viewer; spied here: a stub until it merges)
+        frames = spy("viewer", "openCameraFrames", { returns: true });
+        const rf = await drive(async () => { sim.useItemInSlot(0); }, [press("filmcam.vf.menu_frames")]);
+        check("a camera with 2 shot frames: [View frames] first, [Eject film] next; pressed → viewer.openCameraFrames(the player), the menu not shown again",
+            rf.shown.length === 1 && hasKey(rf.shown[0].buttons?.[0]?.text, "filmcam.vf.menu_frames") && hasKey(rf.shown[0].buttons?.[1]?.text, "filmcam.msg.menu.btn.eject") &&
+            frames.calls.length === 1 && frames.calls[0].args[0]?.id === sim.id && rf.left === 0 && rf.errors.length === 0,
+            { shown: rf.shown.map((f) => (f.buttons ?? []).map((b) => b.text?.translate)), calls: frames.calls.length, errors: rf.errors });
+        frames.restore();
+        frames = spy("viewer", "openCameraFrames", { returns: false });
+        const rn = await drive(async () => { sim.useItemInSlot(0); }, [press("filmcam.vf.menu_frames"), close]);
+        check("the viewer shows nothing (false): the menu comes back", rn.shown.length === 2 && frames.calls.length === 1 && rn.left === 0, { shown: rn.shown.length, calls: frames.calls.length });
         const r2 = await drive(async () => { sim.useItemInSlot(0); }, [press("filmcam.msg.menu.btn.eject")]);
-        check("a camera with film: the body 'Film: 2/12 ∙ …', [Eject film] first → ENGINE.film.eject", r2.shown.length === 1 &&
-            hasKey(r2.shown[0].body, "filmcam.msg.menu.film") && hasKey(r2.shown[0].buttons?.[0]?.text, "filmcam.msg.menu.btn.eject") && eject.calls.length === 1,
+        check("a camera with film: the body 'Film: 2/12 ∙ …', [Eject film] → ENGINE.film.eject", r2.shown.length === 1 &&
+            hasKey(r2.shown[0].body, "filmcam.msg.menu.film") && hasKey(r2.shown[0].buttons?.[1]?.text, "filmcam.msg.menu.btn.eject") && eject.calls.length === 1,
             { shown: r2.shown.length, eject: eject.calls.length });
     } finally {
-        cycle.restore(); tierOf.restore(); help.restore(); eject.restore();
+        cycle.restore(); tierOf.restore(); help.restore(); eject.restore(); frames?.restore();
     }
 }, { nocheats: true });
 

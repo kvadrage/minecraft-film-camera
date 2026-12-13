@@ -404,3 +404,5 @@ filmcam.settings.capture_load_hint=Light: photos take longer, the game stays smo
 filmcam.vf.menu_ready=Film: ready ∙ %s
 ## C-viewer polish
 filmcam.dark.process_frames=%s — frames: %s
+## T-viewfinder v0.2
+filmcam.vf.menu_frames=View frames
