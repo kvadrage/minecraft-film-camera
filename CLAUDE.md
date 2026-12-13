@@ -44,6 +44,11 @@ Owner decisions:
   (`filmcam:handbook`, shapeless book + glass pane, the first operator gets one); if R1 shows the touch Aim button hides
   while raised, Sneak takes the picture and lowers, Jump lowers; a Photo Frame removed with no player involved drops its
   snapshot (the only exception to "never on the ground"); caps: 32 photo frames per player, 128 per world.
+- 2026-12-12 (after stage-1 spikes; replaces "data on items"): the camera and the exposed film keep their raw frames in
+  WORLD dynamic properties keyed by the roll id (items carry only ids, counters and small headers); a developed snapshot
+  carries only its developed picture (80×60 palette indices, compressed, ~2–6 KB) on the item; a photo frame keeps its
+  snapshot in its world record (visible to everyone); anyone holding an exposed film can view and develop it. A photo
+  frame whose support is gone pops like a vanilla item frame (frame + snapshot drop).
 
 ## Owner and conventions (from Prank Chest — keep them)
 - **Messages to the owner are in Russian** — every message, including short progress notes during long runs.
@@ -134,7 +139,7 @@ the E2E build only.
 - `isAdmin(p)` = `playerPermissionLevel === Operator` or `commandPermissionLevel >= GameDirectors`; the local world's
   host is an Operator; joiners default to Member.
 - Simulated players: Member (1) / command level Any (0), `commandPermissionLevel` writable; a script's `op` does NOT
-  make them Operators; `isFirstEvent` is always false; no `playerInteractWithBlock` when they open a chest; world-level
+  make them Operators; `isFirstEvent` was always false in Prank Chest's tests (but true with `useItemInSlotOnBlock`, F28); no `playerInteractWithBlock` when they open a chest; world-level
   spawning needs BDS ≥ 1.21.120 (older: `run.sh --smoke`).
 - Custom command parser: a `String` parameter can't take `30` (a number) or `1:30` (split at `:`) → Float + unit enum;
   parameters can't change on `/reload` → restart. `/reload` can't load a newly added script file → restart.
@@ -203,8 +208,54 @@ Stage 0, 2026-12-12 (`spikes/stage0/`, details and frames in `docs/DESIGN.md` F1
   `font_scale_factor`) — untested (the client could not connect, NetherNet, 2026-12-12).
 - `/fog push|remove`, `/effect`, `/camera fov_set|fov_clear` succeed from a script (BDS 1.26.13.1); movement getters
   (`isSprinting`, `isOnGround`, `isFlying`, `isGliding`, `isSwimming`, `isInWater`, `getVelocity`, riding) read sanely.
-- Rendering scene: after the game is force-stopped and restarted, the first joins often fail with "Multiplayer
-  Connection Failed … NetherNet"; a retry after ~10 s worked once, three retries failed another time.
+- Rendering scene joins (2026-12-12): after the game client was force-stopped and restarted — and after many quick
+  retries — joins failed for ~1 h with "Multiplayer Connection Failed … NetherNet" / "Locating server" while another
+  session's identical scene joined fine without restarting the game: don't restart the game between scenes, don't
+  hammer PLAY (one try, wait ~40 s). Swipes over a list's end become taps on a card (opened a third-party server page,
+  nothing pressed): scroll the Servers tab by swiping in the left margin (x≈120 on 2400×1080).
+Stage 1, 2026-12-12 (`spikes/stage1/FINDINGS.md`; BDS 1.26.30.5 / 1.26.66.1 / 1.26.70.3; bots on 1.26.66.1):
+- F15 Content formats load without content-log errors on all three builds, with and without experiments: items
+  1.21.120 (`menu_category none` items still /give-able), blocks 1.21.100 (20 permutations, int state, block_face
+  placement + placement_filter, custom component with onBreak), recipes 1.20.10 incl. `tag minecraft:planks`, a camera
+  preset in BP `cameras/presets` (1.19.50; `setCamera('filmcam:telephoto')` works, bots get player_effects/listener).
+  BDS validates nothing in the RP. F16 A block naming an unregistered custom component fails to load entirely.
+- F17 Item data: `ContainerSlot.setDynamicProperties` (25 props, 320,379 chars) in 14 ms, byte-exact; the limit is
+  32,767 UTF-8 BYTES per property (10,922 PUA chars ok, 10,923 throw); stackable items throw even with nameTag/lore;
+  byte-exact through chest moves, drop/pickup, restart and vanilla frame/glow_frame (also across a restart).
+  F18 `addItem` → undefined when all fits, else a NEW stack with the leftover (data kept); never throws when full.
+- F19 **Item dynamic properties travel in full in every item packet**: holding a 12-frame camera (320 KB) sends a
+  320,804 B mob_equipment to neighbours; one property change ≈ 1.28 MB to the holder; any inventory change resends the
+  whole inventory; drops (add_item_entity) and joins (add_player) carry it too; idle = nothing.
+- F20 Night vision: `Effect.duration` = remaining ticks; refresh/longer add is silent (no events); a shorter add of the
+  same amplifier is ignored; a higher amplifier replaces the remaining time; removeEffect removes everything incl. a
+  potion; `/effect infinite` = −1; milk removes it with no event; effectAdd before-event runs inside our addEffect.
+- F21 Light: total = max(block light, sky light) and sky light already includes time of day and weather (open sky noon
+  15/15, 13000 9/9, rain 14/14, thunder 11/11); Nether S = 0; reads in unloaded chunks return 15/current sky WITHOUT
+  throwing. F22 `weatherChange` dimension "overworld"; no event at load.
+- F23 Rays: passable shapes hit by their real shape; light_block never hit; structure_void only with passable; barrier
+  always; glass full-cell, panes/bars by shape; excludeTypes SKIPS and continues (×1.5–2 cost), excludeTags ['glass']
+  does nothing; water hit only air→water; maxDistance floored and inclusive; a ray that would hit in a non-ticking
+  chunk throws, one crossing only unloaded space returns undefined. F24 (refines F7) a ray 18–19.5 µs (1.26.30.5 /
+  1.26.66.1), 7–8 µs (1.26.70.3); light pair 1.5–2.5 µs; an 80×60 photo ≈ 5,400 rays + ~300 light reads.
+  F25 Scheduling: a `system.runInterval` slice of 5 ms/tick keeps 20 TPS, 1.15–1.66 s per 80×60 photo; a runJob that
+  busy-yields drops the server to ~1.7 TPS; BDS default watchdog prints nothing even for 400 ms spikes.
+- F26 `setFov` sends exact values (29.9/110.1 throw); **`setFov()` / `setFov({})` = FOV clear** (like `/camera
+  fov_clear`); `camera.clear()` does not clear FOV; fade times sent as given (> 10 s throws). F27 Lock packets
+  accumulate bits and restore in reverse; script lock changes fire no event; HUD Reset of our list keeps others' hides;
+  setTitle durations int32 ≥ 0 (fractions truncated), `setTitle('')` = clear; cancelling beforeEvents.entityHurt stops a
+  raised attacker's hit; player.spawnParticle / player.playSound reach only the target, dimension.playSound everyone.
+- F28 Real clients fire world.beforeEvents.playerInteractWithBlock on our table and frame empty-handed or with an item
+  (simulated players only via useItemInSlotOnBlock, and their isFirstEvent CAN be true); inside world before-events
+  dynamic-property writes are allowed, addEffect/setTitle/isPermissionCategoryEnabled throw. F29 Frame removal:
+  onBreak fires (deferred) for /setblock replace+destroy, /fill, /clone, script setBlockType, creative and survival
+  breaks — not for setPermutation; pistons can't move it, explosions don't destroy it; when the support goes the frame
+  stays floating (no event).
+- F30 Rights (cheats off, real clients): Members are refused GameDirectors commands by the engine; `/filmcam:fix`-style
+  Any commands work; `@a`/`@p` are refused even for Operators (permission.selector), `@s` and names work; enum values
+  are NOT enforced (validate in the callback). F31 ActionForm bodies up to 1 MiB reach a client intact.
+- The E2E harness's read-only check (`recordForm`: "world.setDynamicProperty throws") never fires — that write is
+  allowed in before-events; use `player.inputPermissions.isPermissionCategoryEnabled(...)` (throws there). The 2.8.0
+  reference is wrong that getLightLevel throws in unloaded chunks and that onBreak fires only in destroy mode.
 
 ## Testing
 - `npm test` (unit), `npm run typecheck` (tsc against the pinned typings), `tools/build-mcaddon.sh`.
