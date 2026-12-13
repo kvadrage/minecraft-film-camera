@@ -1,0 +1,83 @@
+{
+    "format_version": "1.20.20",
+    "sound_definitions": {
+        "filmcam.camera.shutter": {
+            "category": "player",
+            "min_distance": 2.0,
+            "max_distance": 16.0,
+            "sounds": [
+                { "name": "sounds/filmcam/shutter_a_1", "volume": 1.0 },
+                { "name": "sounds/filmcam/shutter_a_2", "volume": 1.0 },
+                { "name": "sounds/filmcam/shutter_a_3", "volume": 1.0 }
+            ]
+        },
+        "filmcam.camera.shutter_b": {
+            "category": "player",
+            "min_distance": 2.0,
+            "max_distance": 16.0,
+            "sounds": [
+                { "name": "sounds/filmcam/shutter_b_1", "volume": 1.0 },
+                { "name": "sounds/filmcam/shutter_b_2", "volume": 1.0 },
+                { "name": "sounds/filmcam/shutter_b_3", "volume": 1.0 }
+            ]
+        },
+        "filmcam.camera.shutter_c": {
+            "category": "player",
+            "min_distance": 2.0,
+            "max_distance": 16.0,
+            "sounds": [
+                { "name": "sounds/filmcam/shutter_c_1", "volume": 1.0 },
+                { "name": "sounds/filmcam/shutter_c_2", "volume": 1.0 },
+                { "name": "sounds/filmcam/shutter_c_3", "volume": 1.0 }
+            ]
+        },
+        "filmcam.camera.winder": {
+            "category": "player",
+            "min_distance": 2.0,
+            "max_distance": 12.0,
+            "sounds": [
+                { "name": "sounds/filmcam/winder_lever_1", "volume": 1.0 },
+                { "name": "sounds/filmcam/winder_lever_2", "volume": 1.0 },
+                { "name": "sounds/filmcam/winder_lever_3", "volume": 1.0 }
+            ]
+        },
+        "filmcam.camera.winder_motor": {
+            "category": "player",
+            "min_distance": 2.0,
+            "max_distance": 12.0,
+            "sounds": [
+                { "name": "sounds/filmcam/winder_motor_1", "volume": 1.0 },
+                { "name": "sounds/filmcam/winder_motor_2", "volume": 1.0 },
+                { "name": "sounds/filmcam/winder_motor_3", "volume": 1.0 }
+            ]
+        },
+        "filmcam.test.a_ogg": {
+            "category": "player",
+            "min_distance": 2.0,
+            "max_distance": 16.0,
+            "sounds": [ { "name": "sounds/filmcam/shutter_a_1", "volume": 1.0 } ]
+        },
+        "filmcam.test.a_wav": {
+            "category": "player",
+            "min_distance": 2.0,
+            "max_distance": 16.0,
+            "sounds": [ { "name": "sounds/filmcam/test/a_mono_wav", "volume": 1.0 } ]
+        },
+        "filmcam.test.att_default": {
+            "category": "player",
+            "sounds": [ { "name": "sounds/filmcam/shutter_a_1", "volume": 1.0 } ]
+        },
+        "filmcam.test.vol2": {
+            "category": "player",
+            "min_distance": 2.0,
+            "max_distance": 16.0,
+            "sounds": [ { "name": "sounds/filmcam/shutter_a_1", "volume": 2.0 } ]
+        },
+        "filmcam.test.flat": {
+            "category": "player",
+            "min_distance": 2.0,
+            "max_distance": 16.0,
+            "sounds": [ { "name": "sounds/filmcam/shutter_a_1", "volume": 1.0, "is3D": false } ]
+        }
+    }
+}
