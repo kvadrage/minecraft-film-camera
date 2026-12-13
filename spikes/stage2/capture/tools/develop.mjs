@@ -171,6 +171,26 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
         tiles.forEach(([label, im], k) => { const x = PAD + k * (TW + PAD); text(img, label, x, top, 2); img.blitTo(im, x, top + LH, TW, TH); });
         console.log("wrote", img.png(path.join(OUT, `compare-${scene}.png`)));
     }
+    // the adaptive-sampling trial: exact 160×120 | adaptive 160×120 | the pixels that differ (red: kind/albedo/face)
+    for (const scene of ["plains", "house", "night"]) {
+        const a = f70.get(`frame:${scene}:160x120:opt`), b = f70.get(`frame:${scene}:160x120:adapt`);
+        if (!a || !b) continue;
+        const { w, h } = a.header;
+        const diff = new Img(w, h, [0, 0, 0]);
+        let n = 0;
+        for (let i = 0; i < w * h; i++) {
+            if (a.words[i] === b.words[i]) continue;
+            n++;
+            const vis = (a.words[i] >>> 30) !== (b.words[i] >>> 30) || ((a.words[i] >>> 22) & 255) !== ((b.words[i] >>> 22) & 255) || ((a.words[i] >>> 9) & 3) !== ((b.words[i] >>> 9) & 3);
+            diff.set(i % w, Math.floor(i / w), vis ? [255, 60, 60] : [120, 120, 120]);
+        }
+        const tiles = [["160x120 12-BIT, EVERY PIXEL TRACED", variants(a).c12], ["160x120 12-BIT, ADAPTIVE (45 % OF THE RAYS)", variants(b).c12], [`DIFFERENT PIXELS: ${n} (RED = VISIBLE)`, diff]];
+        const TW = 640, TH = 480, PAD = 16, LH = 18, top = 40;
+        const img = new Img(PAD + tiles.length * (TW + PAD), top + LH + TH + PAD, [34, 34, 38]);
+        text(img, `FILM CAMERA V0.2 - "${scene.toUpperCase()}" - ADAPTIVE SAMPLING TRIAL (BDS 1.26.70.3, SAME SHUTTER)`, PAD, 14, 2);
+        tiles.forEach(([label, im], k) => { const x = PAD + k * (TW + PAD); text(img, label, x, top, 2); img.blitTo(im, x, top + LH, TW, TH); });
+        console.log("wrote", img.png(path.join(OUT, `adaptive-${scene}.png`)));
+    }
     fs.writeFileSync(path.join(OUT, "colour-counts.json"), JSON.stringify(summary, null, 1));
     console.log(JSON.stringify(summary));
 }
