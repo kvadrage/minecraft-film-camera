@@ -270,6 +270,18 @@ test("vanilla items are named by their exact vanilla names; the developers' line
     }
 });
 
+test("the touch Look control names the button the film and snapshots really have (filmcam.action.look), never the handbook's Read", () => {
+    // the handbook chapters put it into 'Negatives: %s while holding the Exposed Film' and 'See a snapshot: %s …'
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        const look = lang.get("filmcam.guide.ctl.touch.look");
+        assert.ok(look.includes(lang.get("filmcam.action.look")), `${code}: "${look}" names the item's Look button "${lang.get("filmcam.action.look")}"`);
+        assert.ok(!/read|читать/i.test(look), `${code}: "${look}" names a Read button the film and snapshots don't have`);
+    }
+    assert.equal(readLang("en_US").get("filmcam.guide.ctl.touch.look"), "the Look button, or a tap on a block");
+    assert.equal(readLang("ru_RU").get("filmcam.guide.ctl.touch.look"), "кнопка «Смотреть» или касание блока");
+});
+
 test("Russian: [Take the snapshot] is «Забрать снимок», never «Снять» (the shutter word); our frame is «Фоторамка», «Рамка» is vanilla", () => {
     const ru = readLang("ru_RU");
     assert.equal(ru.get("filmcam.msg.viewer.btn.take"), "Забрать снимок");

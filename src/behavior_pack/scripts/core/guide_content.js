@@ -60,7 +60,7 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.ctl.touch.zoom": 0,  // joystick forward / back
     "filmcam.guide.ctl.touch.mode": 0,  // joystick left / right
     "filmcam.guide.ctl.touch.menu": 1,  // %s, then Aim / Shoot
-    "filmcam.guide.ctl.touch.look": 0,  // the Look or Read button, or a tap on a block
+    "filmcam.guide.ctl.touch.look": 0,  // the Look button, or a tap on a block   (the film and snapshots have only Look)
     "filmcam.guide.ctl.keyboard.shoot": 0, // right click
     "filmcam.guide.ctl.keyboard.zoom": 0,  // W / S
     "filmcam.guide.ctl.keyboard.mode": 0,  // A / D
