@@ -94,7 +94,8 @@ spikes/stage0/             ← throwaway stage-0 spikes (README): spike.js + run
                              → PNG), api_probe.js (SPIKE_NOGT=1: runtime API surface), render/ (the retail-client spike:
                              glyph sheets, viewfinder overlay, FOV, night/thermal, telephoto, scaled photo viewers)
 store/curseforge/          ← store page kit (description EN then RU, summary, changelog, upload checklist)
-docs/                      ← api-2.8.0-reference.md (exact 2.8.0 signatures for v0.1, workflow-generated; verified
+docs/                      ← v0.1-SPEC.md (the implementation spec, English: draft from the design workflow; §16 stage-1
+                             spikes and §17 owner questions come first), api-2.8.0-reference.md (exact 2.8.0 signatures for v0.1, workflow-generated; verified
                              facts win), DESIGN.md (problem statement, stage 0, owner decisions — Russian), stage0/ (reviewed
                              frames from the retail client, no player names), release notes
                              vX.Y.Z-RN.md, the beta tester checklist (Russian)
