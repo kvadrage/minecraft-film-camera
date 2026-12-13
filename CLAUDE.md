@@ -59,6 +59,14 @@ Owner decisions:
   (https://github.com/kvadrage/minecraft-film-camera/releases/tag/v0.1.2-beta) carries the very file every gate tested
   (dist/FilmCamera-v0.1.2.mcaddon, sha1 e698e95cdd153339a9d5796441149f8a436eccc3; tag v0.1.2-beta = 7a74391); the
   release link went by email to the beta tester's address (kept in project memory, never in the repo).
+- 2026-12-13 (v0.2 wishes from the beta, the owner): (1) snapshots and the frames viewed from a film far better —
+  "like a screenshot" (impossible literally: no API reads the screen; the picture stays a raycast reconstruction) →
+  true colour without grain and more pixels; the RESOLUTION is chosen after sample images (pending); (2) raise while
+  flying in creative; (3) an instant shutter — no "Exposing…" wait, the frame is finished in the background; (4) a
+  realistic shutter sound; (5) view the frames of a film still in the camera, and develop a not fully shot film at the
+  darkroom table — the film STAYS in the camera and shooting goes on (owner's choice); (6) a useful thermal view:
+  living mobs and players visible at a distance and through obstacles within a reasonable range. Undeveloped frames
+  stay NEGATIVES (inverted colours) in the new quality (owner's choice); the darkroom still makes the positives.
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
