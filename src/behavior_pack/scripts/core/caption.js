@@ -9,7 +9,7 @@
 //   top ([[block localizationKey, px], …]), mobs ([[entity localizationKey, count], …]), who ([[player name, px], …]).
 // List entries may also be bare strings or {key|name, n} objects (tolerated, never required).
 // Caption card lines (the text tier and Details):
-//   Photographer: %s / Day: %s ∙ %s (morning | day | evening | night) / Where: %s ∙ %s (dimension ∙ biome) /
+//   Photographer: %s / Day: %s ∙ %s (morning | daytime | evening | night) / Where: %s ∙ %s (dimension ∙ biome) /
 //   Coordinates: %s — ONLY while the world setting captionCoords is on (decision 15, read at viewing time) /
 //   <process> ∙ <mode> ∙ <zoom> / In the picture: %s.
 // Counts follow the §13 rule — a number never stands before a counted noun: 'Label: N' or 'Name ×N' (×N only for
@@ -31,7 +31,7 @@ export const CAPTION_KEYS = Object.freeze({
 /** Parts of the day (the second %s of caption.day). */
 export const TOD_KEYS = Object.freeze({
     morning: "filmcam.msg.caption.tod.morning", // morning
-    day: "filmcam.msg.caption.tod.day", // day
+    day: "filmcam.msg.caption.tod.day", // daytime
     evening: "filmcam.msg.caption.tod.evening", // evening
     night: "filmcam.msg.caption.tod.night", // night
 });

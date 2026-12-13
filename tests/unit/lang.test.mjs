@@ -407,3 +407,17 @@ test("Russian negatives buttons page frames: «Следующий» / «Пред
         for (const k of ["filmcam.msg.viewer.btn.next", "filmcam.msg.viewer.btn.prev"]) assert.ok(!back.has(lang.get(k)), `${code} ${k}: "${lang.get(k)}" is also a [Back] label`);
     }
 });
+
+test("captions: the part of the day never repeats the day label ('Day: 5 ∙ daytime', «День: 5 ∙ днём»); the Russian photographer line is gender-neutral (battery 2026-12-13)", () => {
+    const PARTS = ["morning", "day", "evening", "night"];
+    const tod = (lang) => PARTS.map((p) => lang.get(`filmcam.msg.caption.tod.${p}`));
+    assert.deepEqual(tod(readLang("en_US")), ["morning", "daytime", "evening", "night"]);
+    assert.deepEqual(tod(readLang("ru_RU")), ["утром", "днём", "вечером", "ночью"]);
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        const label = lang.get("filmcam.msg.caption.day").split(":")[0].trim().toLowerCase(); // Day / День
+        for (const word of tod(lang)) assert.notEqual(word.toLowerCase(), label, `${code}: "${lang.get("filmcam.msg.caption.day")}" with "${word}"`);
+    }
+    assert.equal(readLang("ru_RU").get("filmcam.msg.caption.by"), "Фотограф: %s", "not the masculine «Снимал»");
+    assert.equal(readLang("en_US").get("filmcam.msg.caption.by"), "Photographer: %s");
+});

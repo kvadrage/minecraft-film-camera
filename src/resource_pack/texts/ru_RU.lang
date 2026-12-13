@@ -115,15 +115,15 @@ filmcam.msg.viewer.btn.prev=Предыдущий
 filmcam.msg.viewer.btn.details=Подробно
 filmcam.msg.viewer.btn.take=Забрать снимок
 ## Captions (the text tier and Details)
-filmcam.msg.caption.by=Снимал: %s
+filmcam.msg.caption.by=Фотограф: %s
 filmcam.msg.caption.day=День: %s ∙ %s
 filmcam.msg.caption.where=Где: %s ∙ %s
 filmcam.msg.caption.coords=Координаты: %s
 filmcam.msg.caption.in=В кадре: %s
-filmcam.msg.caption.tod.morning=утро
-filmcam.msg.caption.tod.day=день
-filmcam.msg.caption.tod.evening=вечер
-filmcam.msg.caption.tod.night=ночь
+filmcam.msg.caption.tod.morning=утром
+filmcam.msg.caption.tod.day=днём
+filmcam.msg.caption.tod.evening=вечером
+filmcam.msg.caption.tod.night=ночью
 ## Commands (players see these; the console gets English lines)
 filmcam.msg.cmd.no_player=Нет такого игрока
 filmcam.msg.cmd.bad_word=Неизвестное слово: %s

@@ -122,7 +122,7 @@ filmcam.msg.caption.where=Where: %s ∙ %s
 filmcam.msg.caption.coords=Coordinates: %s
 filmcam.msg.caption.in=In the picture: %s
 filmcam.msg.caption.tod.morning=morning
-filmcam.msg.caption.tod.day=day
+filmcam.msg.caption.tod.day=daytime
 filmcam.msg.caption.tod.evening=evening
 filmcam.msg.caption.tod.night=night
 ## Commands (players see these; the console gets English lines)
