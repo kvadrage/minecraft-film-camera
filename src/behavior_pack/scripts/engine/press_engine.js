@@ -22,8 +22,10 @@
 // status line (a raise right after the selection) or a job's progress line replaces it at once. The hint waits
 // ITEM_HINT_DELAY_TICKS after the slot change (the retail walk: the vanilla item-name popup sits at the same height
 // for ~2 s and the two overlapped) and is shown only if that last selection's kind is still in the main hand, the
-// camera is not raised and the item was not used meanwhile (that press had its own feedback — a refusal, a form —
-// which the hint would cut short); a newer slot change replaces a waiting hint; a hint not shown uses no rate limit.
+// camera is not raised, the item was not used meanwhile (that press had its own feedback — a refusal, a form — which
+// the hint would cut short) and no other message holds the actionbar (a job's commit or the darkroom's 'wait' that
+// came meanwhile: a newer message replaces a held one at once, core/actionbar.js — an earlier selection hint is no
+// such message); a newer slot change replaces a waiting hint; a hint not shown uses no rate limit.
 
 import { route, itemKind, newPress, ourBlockAction, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT, HINT_STORE_REFUSED } from "../core/press.js";
 import { isRaised, sneakLowerTick } from "../core/viewfinder.js";
@@ -54,6 +56,8 @@ export const ROUTES = Object.freeze(/** @type {Readonly<Record<Action, readonly 
 export const ITEM_HINT_TICKS = 1200;
 /** The selection hint comes this long after the slot change: the vanilla item-name popup shows for ~2 s at the same height. */
 export const ITEM_HINT_DELAY_TICKS = 40;
+/** The selection hints' lang keys: filmcam.msg.item.<kind> (spec §13). */
+const ITEM_HINT_KEY = "filmcam.msg.item.";
 /** Sounds of the router's hints (spec §13: vframe.refused random.click 0.6; vframe.snapshot none). */
 export const HINT_OPTS = Object.freeze({
     [HINT_VFRAME_REFUSED]: Object.freeze({ sound: "random.click", pitch: 0.6 }), [HINT_VFRAME_SNAPSHOT]: Object.freeze({}),
@@ -237,9 +241,23 @@ export function install(ctx) {
         return last !== undefined && t >= last && t - last < ITEM_HINT_TICKS;
     };
     /**
+     * Another message holds the player's actionbar (session.ab, core/actionbar.js: a message is held ≥ 60 ticks and a
+     * newer one replaces it at once): B's 'Click! Frames left' or 'make room' at a commit, the darkroom's soft 'wait',
+     * a refusal … — the hint must not cut it short. An earlier selection hint is no such message: the newer
+     * selection's hint replaces it.
+     * @param {any} s the session @param {number} t
+     */
+    const otherMessageHeld = (s, t) => {
+        const m = s.ab?.msg;
+        if (!m || !(t < m.until)) return false;
+        const key = m.content?.translate;
+        return !(typeof key === "string" && key.startsWith(ITEM_HINT_KEY));
+    };
+    /**
      * ITEM_HINT_DELAY_TICKS after the slot change (normal mode): the hint, if this is still the latest selection, the
      * player is here, the camera is not raised (its status line is the hint), no press of a filmcam item came since the
-     * selection (session.deb.last: every raw press event), and the main hand holds that kind.
+     * selection (session.deb.last: every raw press event), the main hand holds that kind and no other message holds the
+     * actionbar.
      * @param {any} player @param {PendingHint} hint
      */
     function showItemHint(player, hint) {
@@ -252,8 +270,9 @@ export function install(ctx) {
         if (itemKind(ctx.items.typeOf(ctx.items.mainhand(player))) !== hint.kind) return; // put away, dropped or moved
         const t = ctx.now();
         if (hintedLately(s, hint.kind, t)) return;
+        if (otherMessageHeld(s, t)) return; // a job's commit, the darkroom's 'wait' … keeps the line
         s.itemHintAt[hint.kind] = t;
-        ctx.msg(player, `filmcam.msg.item.${hint.kind}`, [{ translate: hint.name }], { soft: true });
+        ctx.msg(player, `${ITEM_HINT_KEY}${hint.kind}`, [{ translate: hint.name }], { soft: true });
     }
     ctx.on("after.playerHotbarSelectedSlotChange", (/** @type {any} */ ev) => {
         const player = ev.player;
