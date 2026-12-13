@@ -386,3 +386,5 @@ filmcam.book.ctl.controller.shoot_sneak=Использовать; %s снима�
 filmcam.book.ctl.keyboard.space=Пробел
 filmcam.cmd.frames.list_first=Сначала откройте список: /filmcam:frames
 filmcam.cmd.frames.changed=Фоторамка %s изменилась: откройте список заново
+## A-viewfinder beta fixes
+filmcam.vf.status_ready=%s ∙ %s ∙ Плёнка: готова

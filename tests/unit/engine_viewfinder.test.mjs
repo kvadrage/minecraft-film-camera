@@ -38,6 +38,7 @@ function fakePlayer(id = "p1", over = {}) {
         dp: new Map(), locks: { 2: true, 5: true, 6: true, 1: true }, permEvents: [], hud: new Set(), title: "", titles: [], fov: "default",
         fovs: [], cam: "default", effects: new Map(), particles: [], commands: [], eyeBlock: "minecraft:air",
         hand: cameraSlot(), slotIndex: 0, rotation: { x: 0, y: 0 }, viewDir: { x: 0, y: 0, z: 1 },
+        inv: [], // the other slots' typeIds (ctx.items.findIndex)
         dimension: {
             id: DIM,
             getBlock: () => ({ typeId: p.eyeBlock, isWaterlogged: false }),
@@ -124,6 +125,7 @@ function fakeCtx(players = []) {
                 return next;
             },
             findCamera: (p, camId) => (p.hand?.typeId === "filmcam:camera" && parseCam(p.hand.dp.get("filmcam:cam"))?.id === camId ? { slot: p.hand, index: p.slotIndex } : undefined),
+            findIndex: (p, typeId) => { const i = p.inv.indexOf(typeId); return i < 0 ? -1 : i + 1; },
         },
         settings: { get: () => ({ telephoto: true, captionCoords: false, captureLoad: "normal" }), features: { telephoto: false } },
         actionbar: { status: (p, content) => c.status.push({ player: p.id, content, tick: c.tick }) },
@@ -582,6 +584,28 @@ test("night vision: a player's own potion with > 300 left is kept (ours not adde
         advance(c, 5);
         emit(c, "input.button", p, "sneak", c.tick);
         assert.ok(p.effects.get("night_vision"), "theirs kept at the lower");
+    } finally {
+        rec.restore();
+    }
+});
+
+test("the status before the first shot: a Film Roll in the inventory reads 'Film: ready' (it loads at the first shot), none 'No film', a loaded film 'Film: n/12'", () => {
+    const { p, c, vf, rec } = setup();
+    const st = () => c.status.at(-1).content;
+    try {
+        p.inv = ["minecraft:dirt", "filmcam:film"];
+        vf.raise(p, {});
+        advance(c, HINT_TICKS);
+        assert.ok(hasKey(st(), "filmcam.vf.status_ready") && hasKey(st(), "filmcam.mode.plain") && !hasKey(st(), "filmcam.msg.vf.status_nofilm"), `a roll to load: 'Plain view ∙ 1× ∙ Film: ready' (${JSON.stringify(st())})`);
+        assert.equal(JSON.stringify(st()).match(/"translate"/g).length, 2, "one short line: the key with its mode word (the zoom is text)");
+        p.inv = ["minecraft:dirt"];
+        vf.refreshStatus(p);
+        assert.ok(hasKey(st(), "filmcam.msg.vf.status_nofilm") && !hasKey(st(), "filmcam.vf.status_ready"), "no roll: 'No film'");
+        p.inv = ["filmcam:film"];
+        p.hand.dp.set("filmcam:cam", serializeCam({ ...parseCam(p.hand.dp.get("filmcam:cam")), film: { roll: "r0ll0001", n: 0, cap: 12, by: "p1", byId: "p1", m: "" } }));
+        vf.refreshStatus(p); // B after the first shot loaded the roll
+        assert.ok(hasKey(st(), "filmcam.msg.vf.status") && JSON.stringify(st()).includes('"text":"0"') && !hasKey(st(), "filmcam.vf.status_ready"), "a loaded film counts its frames, whatever else the inventory holds");
+        assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
     }

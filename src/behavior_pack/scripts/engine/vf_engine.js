@@ -41,7 +41,7 @@ import { zoomFov, zoomLadder, normalizeZoom } from "../core/zoom.js";
 import { NV_EFFECT } from "../core/nv_policy.js";
 import { VF_TITLE_OPTIONS, TITLE_CLEAR, TITLE_CLEAR_OPTIONS } from "../core/ui_codes.js";
 import { modeName, zoomText } from "../core/caption.js";
-import { parseCam } from "../core/item_data.js";
+import { parseCam, ITEM_FILM } from "../core/item_data.js";
 import { tr } from "../text.js";
 import { createThermal } from "./vf_thermal.js";
 
@@ -227,14 +227,25 @@ export function createViewfinder(ctx, platform) {
         if (m === "Gamepad" || m === "MotionController") return tr("filmcam.msg.hint.controller", tr(SNEAK_KEY));
         return tr("filmcam.msg.hint.touch", tr(JUMP_KEY));
     }
-    /** The status line 'Night view ∙ 1.5× ∙ Film: 3/12'. @param {any} p @param {any} s */
+    /** A Film Roll anywhere in the inventory (the first shot loads it; spec §6). @param {any} p */
+    function hasRoll(p) {
+        try {
+            return ctx.items.findIndex(p, ITEM_FILM) >= 0;
+        } catch {
+            return false;
+        }
+    }
+    /**
+     * The status line 'Night view ∙ 1.5× ∙ Film: 3/12'; with no film loaded 'Film: ready' when a Film Roll is in the
+     * inventory (the walk: 'No film' before the first shot read as if the roll were missing), else 'No film'.
+     * @param {any} p @param {any} s
+     */
     function statusContent(p, s) {
         const vf = s.vf;
         const cam = ctx.items.readCam(ctx.items.mainhand(p));
         const f = cam?.film;
-        return f
-            ? tr("filmcam.msg.vf.status", modeName(vf.mode), zoomText(vf.zoom), String(f.n), String(f.cap))
-            : tr("filmcam.msg.vf.status_nofilm", modeName(vf.mode), zoomText(vf.zoom));
+        if (f) return tr("filmcam.msg.vf.status", modeName(vf.mode), zoomText(vf.zoom), String(f.n), String(f.cap));
+        return tr(hasRoll(p) ? "filmcam.vf.status_ready" : "filmcam.msg.vf.status_nofilm", modeName(vf.mode), zoomText(vf.zoom));
     }
     /**
      * Render A's actionbar line while raised — ONE line at a time (retail touch: a second line sat half under the

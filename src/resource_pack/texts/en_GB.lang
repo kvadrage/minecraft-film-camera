@@ -385,3 +385,5 @@ filmcam.book.ctl.controller.shoot_sneak=Use; %s takes the picture and lowers
 filmcam.book.ctl.keyboard.space=Space
 filmcam.cmd.frames.list_first=List the Photo Frames first: /filmcam:frames
 filmcam.cmd.frames.changed=Photo Frame %s changed since the list: list them again
+## A-viewfinder beta fixes
+filmcam.vf.status_ready=%s ∙ %s ∙ Film: ready

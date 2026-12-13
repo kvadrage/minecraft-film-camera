@@ -12,7 +12,7 @@ import {
     M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, input, spy, captureStart, proveCapture, captured,
     actionbarWith, CAPTURE, scriptedStart, proveChat, chatWith, chats, drive, press, hasKey, cmd,
 } from "./e2e_harness.js";
-import { camera, loadedCamera } from "./e2e_fixtures.js";
+import { camera, loadedCamera, filmRolls } from "./e2e_fixtures.js";
 import { __vf } from "./engine/vf_engine.js";
 import { MARKER_KEY, serializeMarker, planMarker } from "./core/marker.js";
 import { VF_CODE, TITLE_CLEAR } from "./core/ui_codes.js";
@@ -140,6 +140,13 @@ test("viewfinder: raise — a real press right after selecting the camera raises
         const st = actionbarWith(tFilm, sim.name, "filmcam.msg.vf.status_nofilm");
         check("a film change replaces the hint at once with the status line 'Plain view ∙ 1× ∙ No film', alone",
             st.length > 0 && hasKey(st.at(-1).value, "filmcam.mode.plain") && !hasKey(st.at(-1).value, "filmcam.msg.hint.keyboard"), captured(tFilm, sim.name, "actionbar").map((c) => c.value));
+        const tRoll = CAPTURE.calls.length;
+        const rollSlot = filmRolls(sim, 1, 5);
+        M.ENGINE.viewfinder.refreshStatus(sim);
+        const ready = actionbarWith(tRoll, sim.name, "filmcam.vf.status_ready");
+        check("a Film Roll in the inventory (it loads at the first shot): 'Plain view ∙ 1× ∙ Film: ready'", ready.length > 0 && hasKey(ready.at(-1).value, "filmcam.mode.plain"),
+            captured(tRoll, sim.name, "actionbar").map((c) => c.value));
+        sim.getComponent("minecraft:inventory").container.setItem(rollSlot, undefined);
         if (chatOk) check("the first raise ever: one chat line with the camera menu and the handbook", chatWith(c0, sim.name, "filmcam.msg.hint.first").length === 1, chats.slice(c0).map((c) => c.message));
         else info("chat capture", "not provable on this server: the first-raise line is unit-tested only");
         const cam = handCam(sim);
