@@ -74,13 +74,15 @@ if [[ -n "$FILTER" ]]; then MODE="$MODE-filter"; fi
 LOG_OUT="$(pwd)/$E2E_BUILD/e2e-$BDS_VERSION$MODE.log"
 
 log_lines() { docker logs "$C" 2>&1 | wc -l | tr -d ' '; }
-since() { docker logs "$C" 2>&1 | tail -n +"$1"; }
+# A server log can hold a NUL byte, and grep then prints "Binary file (standard input) matches" instead of the lines:
+# since() strips NULs, and every grep of a log reads it as text (-a; tests/unit/e2e_scripts.test.mjs checks both).
+since() { docker logs "$C" 2>&1 | tail -n +"$1" | tr -d '\000'; }
 wait_for() { # <start-line> <regex> <timeout-seconds>
   local start=$1 re=$2 t=$3
   for ((i = 0; i < t; i += 2)); do
     # no grep -q: with pipefail an early grep exit gives docker logs SIGPIPE (141) once the log outgrows the pipe
     # buffer, and the match would read as a failure
-    since "$start" | grep -E "$re" >/dev/null && return 0
+    since "$start" | grep -aE "$re" >/dev/null && return 0
     docker ps --format '{{.Names}}' | grep -x "$C" >/dev/null || { echo "container stopped" >&2; return 1; }
     sleep 2
   done
@@ -122,7 +124,7 @@ dc up -d >/dev/null
 S=$(( $(log_lines) + 1 ))
 dc restart >/dev/null   # always pick up the freshly built pack
 wait_for "$S" "FilmCamera\] v[0-9.]+ loaded" 600
-LOAD_ERRORS=$(since "$S" | grep -E "\[(ERROR)\]|\]\[error\]|-error|Error" | grep -v "FILMCAM_E2E" || true)
+LOAD_ERRORS=$(since "$S" | grep -aE "\[(ERROR)\]|\]\[error\]|-error|Error" | grep -av "FILMCAM_E2E" || true)
 
 run_event() { # <scriptevent id> <done-regex> <timeout>
   local s
@@ -147,7 +149,7 @@ elif [[ $BOTS == 1 ]]; then
   bot/setup.sh >/dev/null
   # BOT_PROTOCOL: chosen (or refused) at the top of this script
   node bot/run_bots.mjs >> "$LOG_OUT" 2>&1 || true
-  grep -E 'FILMCAM_E2E \{"done"' "$LOG_OUT" | tail -1 || true
+  grep -aE 'FILMCAM_E2E \{"done"' "$LOG_OUT" | tail -1 || true
 elif [[ $NOCHEATS == 1 ]]; then
   echo "== cheats off: the players' commands"
   run_event "filmcam_test:run #nocheats${FILTER:+ $FILTER}" 'FILMCAM_E2E \{"done"' 600
