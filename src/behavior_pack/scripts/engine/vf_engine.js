@@ -8,8 +8,8 @@
 //    over the location ring every online player gets every 2 ticks, the flags and the three locks read now), then the
 //    reducer's raise: the write-ahead marker FIRST (core/marker.js), the camera id (first raise), locks, clearVelocity,
 //    HUD hide (never TouchControls), first person, FOV of the zoom, the overlay title code, night vision (nv_policy),
-//    thermal on, sounds, the status line with the control hint, the first-raise chat line. Refusals: one actionbar line
-//    with random.click 0.6 (a Spectator gets nothing).
+//    thermal on, sounds, the control hint (then the status line: one actionbar line at a time), the first-raise chat
+//    line (by the input mode). Refusals: one actionbar line with random.click 0.6 (a Spectator gets nothing).
 //  * while raised (ctx.every 1): the joystick through ctx.input.movement (core/inputmap.js edges → zoom / mode), the
 //    riding check every tick, the held-camera check every 5 ticks, the drift check every tick (a dimension change
 //    first: its own exit, no 'you moved'), the NV reading every tick in a night mode
@@ -32,7 +32,7 @@
 
 import { ENGINE, implement } from "./registry.js";
 import {
-    CAMERA_ID, CAMERA_DP, step, initialState, isRaised as vfRaised, isNightMode, dueChecks, newCamId, modeStep,
+    CAMERA_ID, CAMERA_DP, step, initialState, isRaised as vfRaised, isNightMode, dueChecks, newCamId, modeStep, sneakLowerTick,
 } from "../core/viewfinder.js";
 import { MARKER_KEY, serializeMarker, restoreIfStale, fixPlan, spawnPasses, SPAWN_PASS_FINAL } from "../core/marker.js";
 import { canRaise, refusalKey, ringsUpdate, ringsDrop, RING_EVERY } from "../core/standing.js";
@@ -41,8 +41,8 @@ import { zoomFov, zoomLadder, normalizeZoom } from "../core/zoom.js";
 import { NV_EFFECT } from "../core/nv_policy.js";
 import { VF_TITLE_OPTIONS, TITLE_CLEAR, TITLE_CLEAR_OPTIONS } from "../core/ui_codes.js";
 import { modeName, zoomText } from "../core/caption.js";
-import { parseCam } from "../core/item_data.js";
-import { tr, lines } from "../text.js";
+import { parseCam, ITEM_FILM } from "../core/item_data.js";
+import { tr } from "../text.js";
 import { createThermal } from "./vf_thermal.js";
 
 /** R5 fallback (spec §3), ON for the beta (the PS5 stick and the keyboard under the Movement lock are unverified): the
@@ -51,7 +51,7 @@ export const MENU_ZOOM = true;
 /** R1 fallback (owner, 2026-12-12: only if the touch Aim button hides while raised): Sneak takes the picture at the pose
  * of that tick and then lowers; Jump lowers. A build constant, default off. */
 export const SNEAK_SHOOTS = false;
-/** The control hint under the status line shows this long after a raise or an input-mode change. */
+/** The control hint shows this long (instead of the status line) after a raise or an input-mode change. */
 export const HINT_TICKS = 200;
 export const WATCHDOG_TICKS = 20;
 export const SOUND_REFUSE = "random.click";
@@ -214,30 +214,60 @@ export function createViewfinder(ctx, platform) {
     }
 
     // ── the status line ─────────────────────────────────────────────────────────
-    /** The control hint for the player's input (spec §3: actions, not face buttons; vanilla Sneak / Jump words). @param {any} p */
+    /**
+     * The control hint for the player's input (spec §3: actions, not face buttons; vanilla Sneak / Jump words). Touch is
+     * taught Jump to lower: the touch Sneak button is a toggle, so a Sneak-lower leaves the player crouched (retail
+     * walk; Sneak still lowers).
+     * @param {any} p
+     */
     function hintFor(p) {
         if (SNEAK_SHOOTS) return tr("filmcam.vf.hint.sneak_shoots", tr(SNEAK_KEY), tr(JUMP_KEY));
         const m = ctx.input.mode(p);
         if (m === "KeyboardAndMouse") return tr("filmcam.msg.hint.keyboard");
         if (m === "Gamepad" || m === "MotionController") return tr("filmcam.msg.hint.controller", tr(SNEAK_KEY));
-        return tr("filmcam.msg.hint.touch", tr(SNEAK_KEY));
+        return tr("filmcam.msg.hint.touch", tr(JUMP_KEY));
     }
-    /** 'Night view ∙ 1.5× ∙ Film: 3/12' (+ the hint line). @param {any} p @param {any} s @param {boolean} withHint */
-    function statusContent(p, s, withHint) {
+    /**
+     * The first-raise chat line for the player's input, picked like hintFor: the camera menu is Sneak + Use on a
+     * controller, Shift + right click on a keyboard, Sneak + Aim / Shoot on touch (a controller has no Aim / Shoot).
+     * @param {any} p @returns {{ key: string, args: any[] }}
+     */
+    function firstHintFor(p) {
+        const m = ctx.input.mode(p);
+        if (m === "Gamepad" || m === "MotionController") return { key: "filmcam.vf.hint.first_controller", args: [tr(SNEAK_KEY)] };
+        if (m === "KeyboardAndMouse") return { key: "filmcam.vf.hint.first_keyboard", args: [] };
+        return { key: "filmcam.msg.hint.first", args: [tr(SNEAK_KEY)] };
+    }
+    /** A Film Roll anywhere in the inventory (the first shot loads it; spec §6). @param {any} p */
+    function hasRoll(p) {
+        try {
+            return ctx.items.findIndex(p, ITEM_FILM) >= 0;
+        } catch {
+            return false;
+        }
+    }
+    /**
+     * The status line 'Night view ∙ 1.5× ∙ Film: 3/12'; with no film loaded 'Film: ready' when a Film Roll is in the
+     * inventory (the walk: 'No film' before the first shot read as if the roll were missing), else 'No film'.
+     * @param {any} p @param {any} s
+     */
+    function statusContent(p, s) {
         const vf = s.vf;
         const cam = ctx.items.readCam(ctx.items.mainhand(p));
         const f = cam?.film;
-        const st = f
-            ? tr("filmcam.msg.vf.status", modeName(vf.mode), zoomText(vf.zoom), String(f.n), String(f.cap))
-            : tr("filmcam.msg.vf.status_nofilm", modeName(vf.mode), zoomText(vf.zoom));
-        return withHint ? lines(st, hintFor(p)) : st;
+        if (f) return tr("filmcam.msg.vf.status", modeName(vf.mode), zoomText(vf.zoom), String(f.n), String(f.cap));
+        return tr(hasRoll(p) ? "filmcam.vf.status_ready" : "filmcam.msg.vf.status_nofilm", modeName(vf.mode), zoomText(vf.zoom));
     }
-    /** Re-render the status line (A owns it while raised). @param {any} p @param {any} s @param {boolean} hint start the hint */
+    /**
+     * Render A's actionbar line while raised — ONE line at a time (retail touch: a second line sat half under the
+     * Aim / Shoot button): hint true (a raise, an input-mode change) shows the control hint alone for HINT_TICKS; any
+     * other render (a zoom, mode or film change, the hint's expiry) ends the hint at once and shows the status alone.
+     * @param {any} p @param {any} s @param {boolean} hint
+     */
     function renderStatus(p, s, hint) {
         if (!vfRaised(s.vf)) return;
-        const now = ctx.now();
-        if (hint) s.a.hintUntil = now + HINT_TICKS;
-        ctx.actionbar.status(p, statusContent(p, s, (s.a.hintUntil ?? 0) > now));
+        s.a.hintUntil = hint ? ctx.now() + HINT_TICKS : 0;
+        ctx.actionbar.status(p, hint ? hintFor(p) : statusContent(p, s));
     }
 
     // ── the effect executor ─────────────────────────────────────────────────────
@@ -287,10 +317,12 @@ export function createViewfinder(ctx, platform) {
             }
             case "status": renderStatus(p, s, e.hint === true); break;
             case "message": ctx.msg(p, e.key); break;
-            case "firstHint":
-                ctx.chat(p, "filmcam.msg.hint.first", [tr(SNEAK_KEY)]);
+            case "firstHint": {
+                const h = firstHintFor(p);
+                ctx.chat(p, h.key, h.args);
                 ctx.prefs.set(p, "seen", true);
                 break;
+            }
             case "shutter":
                 ENGINE.capture.shutter(p, { tick: ctx.now(), mode: e.mode, zoom: e.zoom, vfov: zoomFov(e.zoom), tele: false });
                 break;
@@ -592,7 +624,8 @@ export function createViewfinder(ctx, platform) {
         const live = vfRaised(s.vf) ? { t: s.vf.t, marker: s.vf.marker } : null;
         const r = restoreIfStale({ raw: readMarker(p), health: healthOf(p), session: live, nv: nvReading(p), now: ctx.now() }, opts);
         if (r.endSession) {
-            s.vf = initialState();
+            // a lower like any other: the "lowered by Sneak" mark stays until the player's next Sneak press
+            s.vf = { ...initialState(), sneakAt: sneakLowerTick(s.vf) };
             raisedIds.delete(s.id);
             afterLower(p, s);
         }
@@ -710,8 +743,17 @@ export function createViewfinder(ctx, platform) {
         });
 
         ctx.on("input.button", (/** @type {any} */ p, /** @type {"sneak" | "jump"} */ button, /** @type {number} */ tick) => {
-            const s = raisedSession(idOf(p) ?? "");
-            if (!s) return;
+            const id = idOf(p) ?? "";
+            const s = raisedSession(id);
+            if (!s) {
+                // lowered: the player's next Sneak press clears the "lowered by Sneak" mark (core/viewfinder.js; the
+                // touch Sneak toggle) — Sneak + Aim opens the camera menu again. Every Jump / Sneak of every player
+                // comes here: no session, or no mark, costs a map lookup.
+                if (button !== "sneak") return;
+                const idle = ctx.sessionOf(id);
+                if (idle && !vfRaised(idle.vf) && sneakLowerTick(idle.vf) !== null) stepVf(p, idle, { type: "button", tick, button });
+                return;
+            }
             if (SNEAK_SHOOTS && button === "sneak") stepVf(p, s, { type: "shutter", tick });
             stepVf(p, s, { type: "button", tick, button, nv: nvReading(p) });
         }, "A");

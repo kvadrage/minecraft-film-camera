@@ -3,17 +3,19 @@
 // functions of the other areas are replaced by recorders and restored after each test.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { createViewfinder, MENU_ZOOM, HINT_TICKS, SNEAK_KEY, __vf } from "../../src/behavior_pack/scripts/engine/vf_engine.js";
+import { createViewfinder, MENU_ZOOM, HINT_TICKS, SNEAK_KEY, JUMP_KEY, __vf } from "../../src/behavior_pack/scripts/engine/vf_engine.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { initialState, isRaised, sneakLowerTick } from "../../src/behavior_pack/scripts/core/viewfinder.js";
+import { route, debounceInit } from "../../src/behavior_pack/scripts/core/press.js";
 import { MARKER_KEY, parseMarker, serializeMarker, planMarker } from "../../src/behavior_pack/scripts/core/marker.js";
 import { parseCam, serializeCam } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { VF_CODE, TITLE_CLEAR } from "../../src/behavior_pack/scripts/core/ui_codes.js";
 import { BASE_FOV, fovForZoom } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { NV_SIG } from "../../src/behavior_pack/scripts/core/nv_policy.js";
-import { PARTICLE_ID, SURFACE_GAP } from "../../src/behavior_pack/scripts/core/thermal.js";
+import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_PULL } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { createActionbar } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import { checkKeyArgs, checkRaw, checkForm, assertLangArgs } from "./lang_args.mjs";
+import { rayBox, normalize, along } from "../../src/behavior_pack/scripts/core/raymath.js";
 
 afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
@@ -39,6 +41,7 @@ function fakePlayer(id = "p1", over = {}) {
         dp: new Map(), locks: { 2: true, 5: true, 6: true, 1: true }, permEvents: [], hud: new Set(), title: "", titles: [], fov: "default",
         fovs: [], cam: "default", effects: new Map(), particles: [], commands: [], eyeBlock: "minecraft:air",
         hand: cameraSlot(), slotIndex: 0, rotation: { x: 0, y: 0 }, viewDir: { x: 0, y: 0, z: 1 },
+        inv: [], // the other slots' typeIds (ctx.items.findIndex)
         dimension: {
             id: DIM,
             getBlock: () => ({ typeId: p.eyeBlock, isWaterlogged: false }),
@@ -125,6 +128,7 @@ function fakeCtx(players = []) {
                 return next;
             },
             findCamera: (p, camId) => (p.hand?.typeId === "filmcam:camera" && parseCam(p.hand.dp.get("filmcam:cam"))?.id === camId ? { slot: p.hand, index: p.slotIndex } : undefined),
+            findIndex: (p, typeId) => { const i = p.inv.indexOf(typeId); return i < 0 ? -1 : i + 1; },
         },
         settings: { get: () => ({ telephoto: true, captionCoords: false, captureLoad: "normal" }), features: { telephoto: false } },
         actionbar: { status: (p, content) => { checkRaw(content, "vf status"); c.status.push({ player: p.id, content, tick: c.tick }); } },
@@ -234,7 +238,10 @@ test("raise: the write-ahead marker first, locks, HUD (never TouchControls), fir
         assert.equal(p.title, VF_CODE.plain);
         assert.ok(c.sounds.some((x) => x.id === "item.spyglass.use"));
         const st = c.status.at(-1);
-        assert.ok(hasKey(st.content, "filmcam.msg.vf.status_nofilm") && hasKey(st.content, "filmcam.msg.hint.touch") && hasKey(st.content, SNEAK_KEY), JSON.stringify(st.content));
+        assert.ok(hasKey(st.content, "filmcam.msg.hint.touch") && !hasKey(st.content, "filmcam.msg.vf.status_nofilm"), `the control hint alone first: ${JSON.stringify(st.content)}`);
+        assert.ok(hasKey(st.content, JUMP_KEY) && !hasKey(st.content, SNEAK_KEY), `the touch hint teaches Jump to lower (Sneak would leave the player crouched): ${JSON.stringify(st.content)}`);
+        advance(c, HINT_TICKS);
+        assert.ok(hasKey(c.status.at(-1).content, "filmcam.msg.vf.status_nofilm"), "then the status 'Plain view ∙ 1× ∙ No film'");
         assert.deepEqual(c.chats.map((x) => x.key), ["filmcam.msg.hint.first"]);
         assert.equal(c.prefs.get("p1.seen"), true);
         const cam = parseCam(p.hand.dp.get("filmcam:cam"));
@@ -250,6 +257,32 @@ test("raise: the write-ahead marker first, locks, HUD (never TouchControls), fir
         assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
+    }
+});
+
+test("the first-raise chat line follows the input: a controller is told Sneak + Use, a keyboard Shift + right click, touch Sneak + Aim / Shoot — once per player", () => {
+    for (const [mode, key, args] of [
+        ["Gamepad", "filmcam.vf.hint.first_controller", [SNEAK_KEY]],
+        ["MotionController", "filmcam.vf.hint.first_controller", [SNEAK_KEY]],
+        ["KeyboardAndMouse", "filmcam.vf.hint.first_keyboard", []],
+        ["Touch", "filmcam.msg.hint.first", [SNEAK_KEY]],
+        [undefined, "filmcam.msg.hint.first", [SNEAK_KEY]],
+    ]) {
+        const { p, c, vf, rec } = setup();
+        try {
+            if (mode) c.mode.set("p1", mode);
+            else c.mode.set("p1", undefined);
+            vf.raise(p, {});
+            assert.deepEqual(c.chats.map((x) => x.key), [key], String(mode));
+            assert.deepEqual(c.chats[0].args.map((a) => a.translate), args, `${mode}: the vanilla Sneak word where the line names it`);
+            assert.equal(c.prefs.get("p1.seen"), true);
+            vf.release(p);
+            advance(c, 12);
+            vf.raise(p, {});
+            assert.equal(c.chats.length, 1, `${mode}: once per player`);
+        } finally {
+            rec.restore();
+        }
     }
 });
 
@@ -367,7 +400,7 @@ test("lower by Sneak: the marker's restore (camera, FOV clear, title §r, HUD re
         emit(c, "input.button", p, "sneak", c.tick);
         const s = session(c, p);
         assert.ok(!isRaised(s.vf));
-        assert.equal(sneakLowerTick(s.vf), c.tick, "the 20-tick sneak guard starts");
+        assert.equal(sneakLowerTick(s.vf), c.tick, "the 'lowered by Sneak' mark is set");
         assert.equal(p.cam, "default");
         assert.equal(p.fov, "default", "setFov() = the FOV clear (F26)");
         assert.equal(p.title, TITLE_CLEAR);
@@ -378,6 +411,69 @@ test("lower by Sneak: the marker's restore (camera, FOV clear, title §r, HUD re
         assert.ok(rec.calls.some((x) => x.fn === "film.rewindRetry"), "§7: the rewind is retried on lowering");
         assert.equal(c.status.at(-1).content, null, "A's status line cleared");
         assert.ok(!vf.isRaised(p));
+    } finally {
+        rec.restore();
+    }
+});
+
+test("the Sneak toggle (retail touch): after a Sneak-lower Aim / Shoot raises at any later time, also after a raise and a Jump-lower; the next Sneak press while lowered (input.button for idle sessions) brings Sneak + Aim = the menu back", () => {
+    const { p, c, vf, rec } = setup();
+    /** What a camera press in the air does now, crouched (the touch toggle) — core/press.js over this session's state. */
+    const aimWhileCrouched = (s) => route(debounceInit(), { source: "use", tick: c.tick, item: "filmcam:camera", raised: isRaised(s.vf), sneaking: true, sneakLowerTick: sneakLowerTick(s.vf), inputMode: "Touch" }).action;
+    try {
+        vf.raise(p, {});
+        advance(c, 3);
+        const s = session(c, p);
+        emit(c, "input.button", p, "sneak", c.tick); // the tap that lowers also turns crouching on (re-asserted by the client)
+        const mark = c.tick;
+        assert.ok(!isRaised(s.vf));
+        assert.equal(sneakLowerTick(s.vf), mark);
+        advance(c, 600);
+        assert.equal(aimWhileCrouched(s), "raise", "30 s later, still crouched: Aim raises (the old 20-tick window sent it to the menu)");
+        emit(c, "input.button", p, "jump", c.tick);
+        assert.equal(sneakLowerTick(s.vf), mark, "a Jump press while lowered changes nothing");
+        vf.raise(p, {});
+        assert.ok(isRaised(s.vf));
+        assert.equal(sneakLowerTick(s.vf), mark, "carried through the raise");
+        advance(c, 12);
+        emit(c, "input.button", p, "jump", c.tick); // the touch way down: the crouch stays on
+        assert.ok(!isRaised(s.vf));
+        assert.equal(sneakLowerTick(s.vf), mark, "a Jump-lower keeps the mark");
+        advance(c, 600);
+        assert.equal(aimWhileCrouched(s), "raise", "still crouched after the Jump-lower: Aim raises");
+        emit(c, "input.button", p, "sneak", c.tick); // the next Sneak press: the toggle off (or a new hold)
+        assert.equal(sneakLowerTick(s.vf), null, "the next Sneak press while lowered clears the mark");
+        assert.ok(!isRaised(s.vf), "and raises nothing");
+        assert.equal(aimWhileCrouched(s), "menu", "crouched again by a new press: Sneak + Aim opens the camera menu");
+        // a player without a session: a Sneak or Jump press creates none and throws nothing
+        const q = fakePlayer("p2");
+        emit(c, "input.button", q, "sneak", c.tick);
+        emit(c, "input.button", q, "jump", c.tick);
+        assert.equal(c.sessions.has("p2"), false);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("a safety-net lower (the marker gone under a live session: the watchdog ends it) keeps the 'lowered by Sneak' mark like every other lower", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        vf.raise(p, {});
+        advance(c, 3);
+        emit(c, "input.button", p, "sneak", c.tick);
+        const s = session(c, p);
+        const mark = sneakLowerTick(s.vf);
+        assert.equal(typeof mark, "number");
+        advance(c, 12);
+        vf.raise(p, {});
+        assert.ok(isRaised(s.vf));
+        p.dp.delete(MARKER_KEY); // someone deleted the player marker while raised
+        advance(c, 20);
+        assert.ok(!isRaised(s.vf), "the watchdog ended the session");
+        assert.equal(sneakLowerTick(s.vf), mark, "the crouch from the Sneak-lower is still on: the mark stays");
+        assert.deepEqual([p.locks[2], p.locks[6], p.locks[5]], [true, true, true], "restored from the session's own marker copy");
+        assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
     }
@@ -545,6 +641,28 @@ test("night vision: a player's own potion with > 300 left is kept (ours not adde
     }
 });
 
+test("the status before the first shot: a Film Roll in the inventory reads 'Film: ready' (it loads at the first shot), none 'No film', a loaded film 'Film: n/12'", () => {
+    const { p, c, vf, rec } = setup();
+    const st = () => c.status.at(-1).content;
+    try {
+        p.inv = ["minecraft:dirt", "filmcam:film"];
+        vf.raise(p, {});
+        advance(c, HINT_TICKS);
+        assert.ok(hasKey(st(), "filmcam.vf.status_ready") && hasKey(st(), "filmcam.mode.plain") && !hasKey(st(), "filmcam.msg.vf.status_nofilm"), `a roll to load: 'Plain view ∙ 1× ∙ Film: ready' (${JSON.stringify(st())})`);
+        assert.equal(JSON.stringify(st()).match(/"translate"/g).length, 2, "one short line: the key with its mode word (the zoom is text)");
+        p.inv = ["minecraft:dirt"];
+        vf.refreshStatus(p);
+        assert.ok(hasKey(st(), "filmcam.msg.vf.status_nofilm") && !hasKey(st(), "filmcam.vf.status_ready"), "no roll: 'No film'");
+        p.inv = ["filmcam:film"];
+        p.hand.dp.set("filmcam:cam", serializeCam({ ...parseCam(p.hand.dp.get("filmcam:cam")), film: { roll: "r0ll0001", n: 0, cap: 12, by: "p1", byId: "p1", m: "" } }));
+        vf.refreshStatus(p); // B after the first shot loaded the roll
+        assert.ok(hasKey(st(), "filmcam.msg.vf.status") && JSON.stringify(st()).includes('"text":"0"') && !hasKey(st(), "filmcam.vf.status_ready"), "a loaded film counts its frames, whatever else the inventory holds");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
 test("the camera menu: body and buttons; [Mode] and [Zoom] store on the camera and show the menu again; [Picture] cycles the tier; [Help] opens the camera chapter; [Eject film] only with a film and no job", async () => {
     const pressBtn = (key) => (form) => {
         const i = form.buttons.findIndex((b) => hasKey(b.text, key));
@@ -629,6 +747,91 @@ test("thermal: markers on the viewer's side of each mob's box (retail P2), only 
     }
 });
 
+/**
+ * A fake getBlockFromRay over a few cells that answers like BDS 1.26.70.3 (F49, integration walk): faceLocation is the
+ * FRACTIONAL part of the hit point for solid blocks — so on East, Up and South faces the coordinate along the normal
+ * reads 0 instead of 1 — and (0,0,0) for liquids.
+ * @param {{ cell: {x: number, y: number, z: number}, typeId: string, liquid?: boolean }[]} cells
+ */
+function f49World(cells) {
+    return (o, d) => {
+        let best = null;
+        for (const c of cells) {
+            const h = rayBox(o, normalize(d), c.cell, { x: c.cell.x + 1, y: c.cell.y + 1, z: c.cell.z + 1 });
+            if (h && (!best || h.t < best.h.t)) best = { c, h };
+        }
+        if (!best) return undefined;
+        const { c, h } = best;
+        const hit = along(o, normalize(d), h.t);
+        const frac = (v) => v - Math.floor(v);
+        const faceLocation = c.liquid ? { x: 0, y: 0, z: 0 } : { x: frac(hit.x), y: frac(hit.y), z: frac(hit.z) };
+        const axis = { East: "x", West: "x", Up: "y", Down: "y", South: "z", North: "z" }[h.face];
+        if (!c.liquid) faceLocation[axis] = 0; // on a face plane the fractional part is 0 (East / Up / South: should be 1)
+        return { block: { location: { ...c.cell }, typeId: c.typeId }, face: h.face, faceLocation };
+    };
+}
+
+test("thermal hot blocks (F49): the marker sits just outside the block on the side the viewer sees, never buried — a lava pool and a magma floor in the ground (Up face) and a magma block standing on it", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        // the eye at (70.5, -58.38, 10.5) looks south and down at a grass floor (y -61) with the hot cells in it
+        const eye = p.getHeadLocation();
+        const lava = { x: 70, y: -61, z: 13 }, floor = { x: 72, y: -61, z: 14 }, block = { x: 68, y: -60, z: 13 };
+        const key = (b) => `${b.x},${b.y},${b.z}`;
+        const hotCells = new Map([[key(lava), "minecraft:lava"], [key(floor), "minecraft:magma"], [key(block), "minecraft:magma"]]);
+        const cells = [];
+        for (let x = 64; x <= 80; x++) for (let z = 8; z <= 24; z++) {
+            const g = { x, y: -61, z };
+            cells.push({ cell: g, typeId: hotCells.get(key(g)) ?? "minecraft:grass_block", liquid: key(g) === key(lava) });
+        }
+        // the standing block's north side is covered by stone: the viewer sees its East and Up faces (both read 0, F49)
+        cells.push({ cell: block, typeId: "minecraft:magma" }, { cell: { x: block.x, y: block.y, z: block.z - 1 }, typeId: "minecraft:stone" });
+        const solid = new Set(cells.map((x) => key(x.cell)));
+        p.dimension.getBlockFromRay = f49World(cells);
+        p.viewDir = normalize({ x: 0, y: -1.62, z: 3 });
+        p.rotation = { x: 28.4, y: 0 };
+        p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+        vf.raise(p, {});
+        advance(c, 40); // two hot-grid cycles (4 ticks of rays each second) and their emissions
+        const hot = p.particles.filter((x) => x.id === PARTICLE_ID && x.m.size === HOT_SIZE).map((x) => x.loc);
+        const boxDist = (q, b) => Math.hypot(
+            Math.max(0, b.x - q.x, q.x - (b.x + 1)), Math.max(0, b.y - q.y, q.y - (b.y + 1)), Math.max(0, b.z - q.z, q.z - (b.z + 1)));
+        /** Does the open segment a → q pass through the cell's interior? */
+        const crosses = (a, q, b) => {
+            let t0 = 0, t1 = 1;
+            for (const k of ["x", "y", "z"]) {
+                const d = q[k] - a[k], lo = b[k] + 1e-6, hi = b[k] + 1 - 1e-6;
+                if (Math.abs(d) < 1e-12) { if (a[k] <= lo || a[k] >= hi) return false; continue; }
+                let ta = (lo - a[k]) / d, tb = (hi - a[k]) / d;
+                if (ta > tb) [ta, tb] = [tb, ta];
+                t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+                if (t0 >= t1) return false;
+            }
+            return true;
+        };
+        const cellOf = (q) => key({ x: Math.floor(q.x), y: Math.floor(q.y), z: Math.floor(q.z) });
+        for (const [name, b, extra] of [
+            ["lava in the ground (faceLocation 0,0,0)", lava, (q, cell) => q.y > cell.y + 1],
+            ["magma in the ground (the Up face read as 0)", floor, (q, cell) => q.y > cell.y + 1],
+            ["a magma block on the ground (its East / Up faces read as 0)", block, (q, cell) => q.x > cell.x + 1 || q.y > cell.y + 1],
+        ]) {
+            const ms = hot.filter((q) => boxDist(q, b) <= 0.25);
+            assert.ok(ms.length >= 1, `${name}: a marker (${hot.length} hot markers in all: ${JSON.stringify(hot.slice(0, 4))})`);
+            for (const q of ms) {
+                const where = `${JSON.stringify(q)}, eye ${JSON.stringify(eye)}`;
+                assert.ok(boxDist(q, b) > 0 && boxDist(q, b) <= HOT_PULL + 1e-9, `${name}: just outside the block (${where})`);
+                assert.ok(!solid.has(cellOf(q)), `${name}: not buried in this or a neighbouring block (${where})`);
+                assert.ok(!crosses(eye, q, b), `${name}: on the viewer's side of the block (${where})`);
+                assert.ok(extra(q, b), `${name}: in front of a face the viewer sees (${where})`);
+            }
+        }
+        assert.deepEqual(c.errors, []);
+        assert.equal(vf.thermal.stats.rayThrows, 0);
+    } finally {
+        rec.restore();
+    }
+});
+
 test("the exception net: a throw in one raised player's tick lowers that camera and is logged; the other player goes on", () => {
     const p1 = fakePlayer("p1"), p2 = fakePlayer("p2");
     const { c, ctx } = fakeCtx([p1, p2]);
@@ -652,19 +855,50 @@ test("the exception net: a throw in one raised player's tick lowers that camera 
     }
 });
 
-test("the status hint: shown after the raise, gone after HINT_TICKS; an input-mode change brings back the hint of the new device", () => {
+/** One actionbar line: a single translate, never two lines joined (core text.js lines() puts "§r\n" between them). */
+const oneLine = (m) => !JSON.stringify(m).includes("\\n");
+const isHint = (m) => hasKey(m, "filmcam.msg.hint.touch") || hasKey(m, "filmcam.msg.hint.controller") || hasKey(m, "filmcam.msg.hint.keyboard");
+const isStatus = (m) => /"translate":"filmcam\.(msg\.vf\.status|msg\.vf\.status_nofilm|vf\.status_ready)"/.test(JSON.stringify(m));
+
+test("the actionbar shows ONE line while raised (retail touch: a second line sat under the Aim / Shoot button): the hint after a raise or an input-mode change, the status at once on the first zoom / mode / film change and when the hint expires", () => {
     const { p, c, vf, rec } = setup();
     try {
         vf.raise(p, {});
-        assert.ok(hasKey(c.status.at(-1).content, "filmcam.msg.hint.touch"));
-        advance(c, HINT_TICKS);
-        assert.ok(!hasKey(c.status.at(-1).content, "filmcam.msg.hint"), "hint expired");
+        const first = c.status.at(-1).content;
+        assert.ok(isHint(first) && !isStatus(first) && oneLine(first), `the raise: the hint alone (${JSON.stringify(first)})`);
+        advance(c, HINT_TICKS - 1);
+        assert.ok(isHint(c.status.at(-1).content), "still the hint one tick before it expires");
+        advance(c, 1);
+        const expired = c.status.at(-1).content;
+        assert.ok(isStatus(expired) && !isHint(expired) && oneLine(expired), `expired: the status alone (${JSON.stringify(expired)})`);
         c.mode.set("p1", "Gamepad");
         emit(c, "after.playerInputModeChange", { player: p, newInputModeUsed: "Gamepad" });
-        assert.ok(hasKey(c.status.at(-1).content, "filmcam.msg.hint.controller"));
+        const pad = c.status.at(-1).content;
+        assert.ok(hasKey(pad, "filmcam.msg.hint.controller") && hasKey(pad, SNEAK_KEY) && !isStatus(pad) && oneLine(pad), "an input-mode change: the new device's hint alone (the controller hint still names Sneak)");
+        // the first zoom step during the hint: the status at once, and the hint never comes back by itself
+        advance(c, 20);
+        c.input.set("p1", { x: 0, y: 0.8 });
+        advance(c, 2);
+        c.input.set("p1", { x: 0, y: 0 });
+        const zoomed = c.status.at(-1).content;
+        assert.equal(session(c, p).vf.zoom, 1.5);
+        assert.ok(isStatus(zoomed) && !isHint(zoomed) && oneLine(zoomed), `a zoom step replaces the hint at once (${JSON.stringify(zoomed)})`);
+        const n = c.status.length;
+        advance(c, HINT_TICKS);
+        assert.ok(c.status.slice(n).every((x) => !isHint(x.content)), "no hint after the zoom, not even at the old expiry");
+        // a mode step and a film change during a hint: the status at once
         c.mode.set("p1", "KeyboardAndMouse");
         emit(c, "after.playerInputModeChange", { player: p });
-        assert.ok(hasKey(c.status.at(-1).content, "filmcam.msg.hint.keyboard"));
+        assert.ok(hasKey(c.status.at(-1).content, "filmcam.msg.hint.keyboard") && oneLine(c.status.at(-1).content));
+        c.input.set("p1", { x: -0.8, y: 0 });
+        advance(c, 1);
+        c.input.set("p1", { x: 0, y: 0 });
+        assert.ok(isStatus(c.status.at(-1).content) && hasKey(c.status.at(-1).content, "filmcam.mode.night"), "a mode step: the status");
+        emit(c, "after.playerInputModeChange", { player: p });
+        assert.ok(isHint(c.status.at(-1).content));
+        vf.refreshStatus(p); // B after a film load, commit, rewind or eject
+        assert.ok(isStatus(c.status.at(-1).content) && !isHint(c.status.at(-1).content), "a film change: the status");
+        assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
     }

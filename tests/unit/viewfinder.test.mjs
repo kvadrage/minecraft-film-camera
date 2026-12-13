@@ -265,7 +265,7 @@ for (const mode of MODES) {
     }
 }
 
-test("exit messages: hurt and moved say why; Sneak starts the sneak guard, every other exit clears it", () => {
+test("exit messages: hurt and moved say why; Sneak sets the 'lowered by Sneak' mark, a session without one gets none from the other exits", () => {
     const { state } = raised();
     const hurt = step(state, EXITS.hurt(T0 + 20, null));
     assert.deepEqual(hurt.effects.find((e) => e.op === "message"), { op: "message", key: MSG_HURT });
@@ -277,6 +277,36 @@ test("exit messages: hurt and moved say why; Sneak starts the sneak guard, every
     for (const name of ["jump", "hotbar", "hurt", "drift", "error"]) {
         assert.equal(sneakLowerTick(step(state, EXITS[name](T0 + 20, null)).state), null, name);
     }
+});
+
+test("the 'lowered by Sneak' mark (the touch Sneak toggle): kept through raises and every other lower until the player's next Sneak press while lowered", () => {
+    // retail walk, touch 1.26.70.3: the Sneak tap that lowers the camera also turns crouching on, and the client
+    // re-asserts it — the player stays crouched until they press Sneak again, however the camera goes up and down
+    const s1 = step(raised().state, EXITS.sneak(T0 + 20, null)).state;
+    assert.equal(sneakLowerTick(s1), T0 + 20);
+    const up = step(s1, raiseEv({ tick: T0 + 400 }));
+    assert.equal(up.state.s, "raised");
+    assert.equal(sneakLowerTick(up.state), T0 + 20, "a raise carries the mark into the session");
+    for (const name of ["jump", "hotbar", "drop", "hurt", "drift", "slotCheckItem", "riding", "release", "fix", "error", "foreignLockOther"]) {
+        assert.equal(sneakLowerTick(step(up.state, EXITS[name](T0 + 437, null)).state), T0 + 20, `${name}: the crouch is still on, the mark kept`);
+    }
+    assert.equal(sneakLowerTick(step(up.state, { type: "die", tick: T0 + 437 }).state), T0 + 20, "death keeps it (a stale mark is harmless: it only matters while sneaking)");
+    assert.equal(sneakLowerTick(step(up.state, EXITS.sneak(T0 + 437, null)).state), T0 + 437, "a Sneak lower in the new session renews it");
+    const zoomed = step(up.state, { type: "zoom", tick: T0 + 410, delta: 1 }).state;
+    assert.equal(sneakLowerTick(step(zoomed, EXITS.jump(T0 + 437, null)).state), T0 + 20, "zoom and mode steps keep it in the session");
+
+    const down = step(up.state, EXITS.jump(T0 + 437, null)).state;
+    const jump = step(down, { type: "button", tick: T0 + 500, button: "jump" });
+    assert.equal(jump.state, down, "a Jump press while lowered: nothing");
+    const same = step(down, { type: "button", tick: T0 + 20, button: "sneak" });
+    assert.equal(same.state, down, "a Sneak press in the mark's own tick is the lowering press itself: kept");
+    const next = step(down, { type: "button", tick: T0 + 900, button: "sneak" });
+    assert.deepEqual(next.effects, []);
+    assert.equal(next.state.s, "idle");
+    assert.equal(sneakLowerTick(next.state), null, "the next Sneak press (the toggle off, or a new hold) clears it");
+    assert.equal(next.state.why, "jump", "the last lower's reason stays (diagnostics)");
+    const fresh = step(next.state, raiseEv({ tick: T0 + 950 })).state;
+    assert.equal(sneakLowerTick(step(fresh, EXITS.jump(T0 + 990, null)).state), null, "after the clear the next sessions carry none");
 });
 
 test("Jump only lowers (decision 13): no menu, no shutter; the next raise is a fresh session", () => {

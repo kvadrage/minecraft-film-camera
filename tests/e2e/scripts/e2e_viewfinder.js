@@ -7,12 +7,12 @@
 // on the server (setFov, setCamera, camera.clear) are checked through vf_engine's effect trace (the call returned); the
 // rest is read back from the player: locks, hidden HUD elements, effects, the marker property, titles / actionbar / sounds
 // (the harness's capture), particles (a spawnParticle recorder below).
-import { world, system, Player, GameMode, ItemStack, Direction, HudVisibility } from "@minecraft/server";
+import { world, system, Player, GameMode, ItemStack, Direction, HudVisibility, BlockPermutation } from "@minecraft/server";
 import {
     M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, input, spy, captureStart, proveCapture, captured,
-    actionbarWith, CAPTURE, scriptedStart, proveChat, chatWith, chats, drive, press, hasKey, cmd,
+    actionbarWith, CAPTURE, scriptedStart, scriptedEnd, proveChat, chatWith, chats, drive, press, hasKey, cmd,
 } from "./e2e_harness.js";
-import { camera, loadedCamera } from "./e2e_fixtures.js";
+import { camera, loadedCamera, filmRolls } from "./e2e_fixtures.js";
 import { __vf } from "./engine/vf_engine.js";
 import { MARKER_KEY, serializeMarker, planMarker } from "./core/marker.js";
 import { VF_CODE, TITLE_CLEAR } from "./core/ui_codes.js";
@@ -80,6 +80,24 @@ function segmentHitsBox(a, b, box) {
 const boxDist = (p, b) => Math.hypot(
     Math.max(0, Math.abs(p.x - b.center.x) - b.extent.x), Math.max(0, Math.abs(p.y - b.center.y) - b.extent.y),
     Math.max(0, Math.abs(p.z - b.center.z) - b.extent.z));
+/** A block cell as a box. */
+const cellBox = (c) => ({ center: { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 }, extent: { x: 0.5, y: 0.5, z: 0.5 } });
+/** The block at a point's cell is air (a marker there is not buried in this or a neighbouring block). */
+const inAir = (q) => {
+    try {
+        return dim.getBlock({ x: Math.floor(q.x), y: Math.floor(q.y), z: Math.floor(q.z) })?.typeId === "minecraft:air";
+    } catch {
+        return false;
+    }
+};
+/**
+ * A hot-block marker the viewer can see (F49): just outside the cell (≤ 0.15: the hit point pulled 0.1 toward the eye),
+ * in an air cell, and the line of sight eye → marker does not pass through the block.
+ */
+const inFrontOf = (eye, q, cell) => {
+    const d = boxDist(q, cellBox(cell));
+    return d > 0 && d <= 0.15 && inAir(q) && !segmentHitsBox(eye, q, cellBox(cell));
+};
 
 // ── raise, the marker, the client state, Sneak ─────────────────────────────────
 test("viewfinder: raise — a real press right after selecting the camera raises it: marker, locks, HUD, first person, FOV, overlay code, sound, status + hint, first-raise line; Sneak restores all of it", async () => {
@@ -113,10 +131,24 @@ test("viewfinder: raise — a real press right after selecting the camera raises
         check(`first person set, the FOV of 1× (${fovForZoom(1)}°, the default slider) set — the calls returned`, traced(sim, "firstPerson").some((t) => t.ok) &&
             traced(sim, "setFov").some((t) => t.ok && t.arg === fovForZoom(1)), __vf.trace.filter((t) => t.player === sim.name).map((t) => `${t.op}:${t.ok}`));
         check("the raise sound item.spyglass.use (this player only)", captured(t0, sim.name, "sound").some((c) => c.value === "item.spyglass.use"));
-        const st = actionbarWith(t0, sim.name, "filmcam.msg.vf.status_nofilm");
-        check("the status line 'Plain view ∙ 1× ∙ No film' with the control hint of the input (simulated players read KeyboardAndMouse)",
-            st.length > 0 && hasKey(st.at(-1).value, "filmcam.mode.plain") && hasKey(st.at(-1).value, "filmcam.msg.hint.keyboard"), st.map((c) => c.value));
-        if (chatOk) check("the first raise ever: one chat line with the camera menu and the handbook", chatWith(c0, sim.name, "filmcam.msg.hint.first").length === 1, chats.slice(c0).map((c) => c.message));
+        const hint = actionbarWith(t0, sim.name, "filmcam.msg.hint.keyboard");
+        check("the raise shows the control hint of the input ALONE, one line (simulated players read KeyboardAndMouse; retail touch: a second line sat under the Aim / Shoot button)",
+            hint.length > 0 && actionbarWith(t0, sim.name, "filmcam.msg.vf.status_nofilm").length === 0 && !JSON.stringify(hint.at(-1).value).includes("\\n"),
+            captured(t0, sim.name, "actionbar").map((c) => c.value));
+        const tFilm = CAPTURE.calls.length;
+        M.ENGINE.viewfinder.refreshStatus(sim); // as B does after a film change
+        const st = actionbarWith(tFilm, sim.name, "filmcam.msg.vf.status_nofilm");
+        check("a film change replaces the hint at once with the status line 'Plain view ∙ 1× ∙ No film', alone",
+            st.length > 0 && hasKey(st.at(-1).value, "filmcam.mode.plain") && !hasKey(st.at(-1).value, "filmcam.msg.hint.keyboard"), captured(tFilm, sim.name, "actionbar").map((c) => c.value));
+        const tRoll = CAPTURE.calls.length;
+        const rollSlot = filmRolls(sim, 1, 5);
+        M.ENGINE.viewfinder.refreshStatus(sim);
+        const ready = actionbarWith(tRoll, sim.name, "filmcam.vf.status_ready");
+        check("a Film Roll in the inventory (it loads at the first shot): 'Plain view ∙ 1× ∙ Film: ready'", ready.length > 0 && hasKey(ready.at(-1).value, "filmcam.mode.plain"),
+            captured(tRoll, sim.name, "actionbar").map((c) => c.value));
+        sim.getComponent("minecraft:inventory").container.setItem(rollSlot, undefined);
+        if (chatOk) check("the first raise ever: one chat line with the camera menu and the handbook, for the keyboard (Shift + right click: the input a simulated player reads)",
+            chatWith(c0, sim.name, "filmcam.vf.hint.first_keyboard").length === 1 && chatWith(c0, sim.name, "filmcam.msg.hint.first").length === 0, chats.slice(c0).map((c) => c.message));
         else info("chat capture", "not provable on this server: the first-raise line is unit-tested only");
         const cam = handCam(sim);
         check("a fresh camera got its 8-character id at the first raise (the session's camId)", /^[0-9a-z]{8}$/.test(cam?.id ?? "") && cam.id === vfOf(sim)?.camId, cam);
@@ -135,7 +167,7 @@ test("viewfinder: raise — a real press right after selecting the camera raises
         check("…the overlay hidden by the title §r", captured(t1, sim.name, "title").some((c) => c.value === TITLE_CLEAR));
         check("…the camera and the FOV cleared (the calls returned)", traced(sim, "camClear").some((t) => t.ok) && traced(sim, "fovClear").some((t) => t.ok));
         check("…the sound item.spyglass.stop_using", captured(t1, sim.name, "sound").some((c) => c.value === "item.spyglass.stop_using"));
-        check("…the 20-tick sneak guard started (Sneak + Aim right after raises instead of opening the menu)", typeof vfOf(sim)?.sneakAt === "number", vfOf(sim));
+        check("…the 'lowered by Sneak' mark set (Sneak + Aim raises instead of opening the menu until the next Sneak press)", typeof vfOf(sim)?.sneakAt === "number", vfOf(sim));
         check("the camera keeps its id and the mode/zoom of the raise", handCam(sim)?.id === cam?.id && handCam(sim)?.mode === "plain" && handCam(sim)?.zoom === 1, handCam(sim));
     } finally {
         traceOff();
@@ -436,9 +468,13 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
             await sleep(3);
         };
         const fovSet = (z) => traced(sim, "setFov").some((t) => t.ok && Math.abs(t.arg - fovForZoom(z)) < 1e-6);
+        const tz = CAPTURE.calls.length;
         await push({ x: 0, y: 0.8 });
         await sleep(4); // held: no repeat
         check("stick forward: 1.5× (FOV 42.10°), one step per push", vfOf(sim)?.zoom === 1.5 && fovSet(1.5), { zoom: vfOf(sim)?.zoom });
+        const firstZoom = actionbarWith(tz, sim.name, "filmcam.msg.vf.status");
+        check("the first zoom step replaced the control hint at once with the status line alone ('Plain view ∙ 1.5× ∙ Film: 2/12')",
+            firstZoom.length > 0 && firstZoom.every((c) => !hasKey(c.value, "filmcam.msg.hint.keyboard")), captured(tz, sim.name, "actionbar").map((c) => c.value));
         await push({ x: 0, y: 0.8 });
         check("again: 2× (FOV 32.20°, above the 30° floor)", vfOf(sim)?.zoom === 2 && fovSet(2), vfOf(sim)?.zoom);
         await push({ x: 0, y: 0.8 });
@@ -468,10 +504,11 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
         const th = __vf.engine?.thermal;
         const v = th?.viewer(sim.id);
         info("thermal engine", { stats: th?.stats, level: th?.level(), viewer: v && { start: v.start, cands: (v.cands ?? []).map((c) => [c.id, c.heat, Math.round(c.dist * 10) / 10]), hot: v.hot.length, demand: v.demand }, recs: recs.length, cow: cow?.isValid });
-        const magmaBox = { center: { x: magma.x + 0.5, y: magma.y + 0.5, z: magma.z + 0.5 }, extent: { x: 0.5, y: 0.5, z: 0.5 } };
+        const magmaBox = cellBox(magma);
         const atMagma = recs.filter((r) => r.name === sim.name && boxDist(r.loc, magmaBox) <= 0.2);
-        check("the hot-block grid: markers at the magma block's face (pulled 0.1 toward the eye)", atMagma.length >= 1 && atMagma.every((r) => boxDist(r.loc, magmaBox) > 0),
-            { n: atMagma.length, hot: __vf.engine?.thermal?.viewer(sim.id)?.hot?.length });
+        const badMagma = atMagma.filter((r) => !inFrontOf(r.eye, r.loc, magma));
+        check("the hot-block grid: markers just outside the magma block's face on the viewer's side (pulled 0.1 toward the eye; not buried, the line of sight clear)",
+            atMagma.length >= 1 && badMagma.length === 0, { n: atMagma.length, bad: badMagma.slice(0, 3), hot: __vf.engine?.thermal?.viewer(sim.id)?.hot?.length });
         const mine = recs.filter((r) => r.name === sim.name && r.box && boxDist(r.loc, magmaBox) > 0.2);
         check("heat markers spawned for the viewer (player.spawnParticle filmcam:heat)", mine.length >= 4, mine.length);
         const bad = mine.filter((r) => boxDist(r.loc, r.box) === 0 || boxDist(r.loc, r.box) > SURFACE_GAP + 0.01 || segmentHitsBox(r.eye, r.loc, r.box));
@@ -502,6 +539,80 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
         try { cow?.remove(); } catch { /* */ }
         try { if (magma) dim.setBlockType(magma, "minecraft:air"); } catch { /* */ }
         traceOff();
+    }
+}, { nocheats: true });
+
+test("viewfinder: thermal hot blocks (F49) — markers on the side the viewer sees, just outside the block, never buried: a lava pool and a magma floor in the ground (Up face), a magma block standing on it (East / Up faces)", async () => {
+    // the photographer at (80.5, 20.5) looks south (teleported with a 40° pitch, which a simulated player's head did not
+    // keep on BDS 1.26.66.1): the hot cells lie 2.5–3.5 blocks ahead, where the 16×12 grid sees each of them at any pitch
+    // 0–45° (checked offline with core hotGridRays). faceLocation is the fractional part of the hit for solid blocks
+    // (East / Up / South read 0, not 1) and (0,0,0) for liquids (F49, BDS 1.26.70.3 and 1.26.66.1): the old point
+    // block.location + faceLocation lay inside the block, so these markers were buried — the retail walk saw none.
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 20;
+    // (each hot cell at least a block from the others, so a marker within 0.25 of a cell is that cell's)
+    const lava = { x: X0, y: Y - 1, z: Z0 + 3 }, floor = { x: X0 + 2, y: Y - 1, z: Z0 + 3 };
+    const block = { x: X0 - 2, y: Y, z: Z0 + 3 }, cover = { x: X0 - 2, y: Y, z: Z0 + 2 };
+    const recs = [];
+    const origSP = Player.prototype.spawnParticle;
+    const was = {};
+    try {
+        const sim = spawnSim("filmcam_vf_hot", X0, Z0, 0);
+        sim.teleport({ x: X0 + 0.5, y: Y, z: Z0 + 0.5 }, { dimension: dim, rotation: { x: 40, y: 0 } });
+        for (const [k, c] of Object.entries({ lava, floor })) was[k] = dim.getBlock(c)?.typeId;
+        dim.setBlockType(lava, "minecraft:lava");
+        dim.setBlockType(floor, "minecraft:magma");
+        dim.setBlockType(block, "minecraft:magma");
+        dim.setBlockType(cover, "minecraft:stone"); // the standing block's north side covered: its East and Up faces show
+        camera(sim, { slot: 0, mode: "thermal" });
+        await sleep(14);
+        // the raw hits behind F49 on this server (evidence only: the engine no longer reads faceLocation)
+        const eye0 = sim.getHeadLocation();
+        const probe = (target) => {
+            const d = { x: target.x - eye0.x, y: target.y - eye0.y, z: target.z - eye0.z };
+            const n = Math.hypot(d.x, d.y, d.z);
+            try {
+                const h = dim.getBlockFromRay(eye0, { x: d.x / n, y: d.y / n, z: d.z / n }, { maxDistance: 12, includeLiquidBlocks: true, includePassableBlocks: true });
+                return h && { block: h.block.typeId, at: h.block.location, face: String(h.face), faceLocation: h.faceLocation };
+            } catch (e) {
+                return String(e);
+            }
+        };
+        info("F49 raw ray hits (faceLocation as this server reports it)", {
+            lavaTop: probe({ x: lava.x + 0.5, y: lava.y + 1, z: lava.z + 0.5 }), magmaTop: probe({ x: floor.x + 0.5, y: floor.y + 1, z: floor.z + 0.5 }),
+            magmaEast: probe({ x: block.x + 1, y: block.y + 0.5, z: block.z + 0.5 }),
+        });
+        Player.prototype.spawnParticle = function (id, loc, vars) {
+            try {
+                if (id === PARTICLE_ID && this.name === sim.name) recs.push({ loc: { x: loc.x, y: loc.y, z: loc.z }, eye: this.getHeadLocation(), tick: system.currentTick });
+            } catch { /* */ }
+            return origSP.call(this, id, loc, vars);
+        };
+        const throws0 = __vf.engine?.thermal?.stats?.rayThrows ?? 0; // the stats count since the server started
+        check("raised in the thermal view", raiseNow(sim) && vfOf(sim)?.mode === "thermal", vfOf(sim));
+        await sleep(45); // two hot-grid cycles (4 ticks of rays each second) and their emissions
+        const th = __vf.engine?.thermal;
+        info("thermal engine", { stats: th?.stats, hot: th?.viewer(sim.id)?.hot?.map((h) => [h.key, Math.round(h.dist * 100) / 100]), recs: recs.length,
+            rotation: sim.getRotation(), view: sim.getViewDirection(), eye: sim.getHeadLocation() });
+        for (const [name, c, face] of [
+            ["the lava pool (a liquid: faceLocation 0,0,0)", lava, (q) => q.y > lava.y + 1],
+            ["the magma floor (its Up face)", floor, (q) => q.y > floor.y + 1],
+            ["the standing magma block (its East / Up faces)", block, (q) => q.x > block.x + 1 || q.y > block.y + 1],
+        ]) {
+            const near = recs.filter((r) => boxDist(r.loc, cellBox(c)) <= 0.25);
+            const bad = near.filter((r) => !inFrontOf(r.eye, r.loc, c) || !face(r.loc));
+            check(`${name}: heat markers just outside it, in the air on the face the viewer sees, the line of sight clear`, near.length >= 1 && bad.length === 0,
+                { n: near.length, bad: bad.slice(0, 3), cell: c });
+        }
+        check("no ray threw during this view (every grid ray hit the floor inside the ticking area)", th !== undefined && th.stats.rayThrows === throws0, { throws0, stats: th?.stats });
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        Player.prototype.spawnParticle = origSP;
+        try { dim.setBlockType(block, "minecraft:air"); } catch { /* */ }
+        try { dim.setBlockType(cover, "minecraft:air"); } catch { /* */ }
+        try { dim.setBlockType(lava, was.lava ?? "minecraft:grass_block"); } catch { /* */ }
+        try { dim.setBlockType(floor, was.floor ?? "minecraft:grass_block"); } catch { /* */ }
     }
 }, { nocheats: true });
 
@@ -596,6 +707,194 @@ test("viewfinder: the camera menu — Sneak + Aim opens it; [Mode] and [Zoom] go
             { shown: r2.shown.length, eject: eject.calls.length });
     } finally {
         cycle.restore(); tierOf.restore(); help.restore(); eject.restore();
+    }
+}, { nocheats: true });
+
+test("viewfinder: a raised block tap is the shutter on every input — a Touch player's tap on a door within reach shoots once and is cancelled (the door stays shut)", async () => {
+    // integration rule (core/press.js, 2026-12-13): with the camera raised a block or entity tap is the shutter, always
+    // cancelled, whatever the input — it was "crosshair inputs only", which made close-range shots impossible on an iPad
+    const X0 = Z.x0 + 24, Z0 = Z.z0 + 24;
+    const door = { x: X0, y: Y, z: Z0 + 2 }, doorTop = { x: X0, y: Y + 1, z: Z0 + 2 };
+    const name = "filmcam_vf_touch";
+    const shot = spy("capture", "shutter");
+    // the block before-event as its LAST subscriber sees it: after the press router set (or left) ev.cancel
+    const taps = [];
+    const onTap = world.beforeEvents.playerInteractWithBlock.subscribe((ev) => {
+        try {
+            if (ev.player.name === name) taps.push({ typeId: ev.block.typeId, cancel: ev.cancel, first: ev.isFirstEvent, tick: system.currentTick });
+        } catch { /* a read failed: the checks see no entry */ }
+    });
+    const openBit = () => dim.getBlock(door)?.permutation.getState("open_bit");
+    scriptedStart();
+    try {
+        const sim = spawnSim(name, X0, Z0, 0);
+        input.mode(sim, "Touch");
+        dim.getBlock(door)?.setPermutation(BlockPermutation.resolve("minecraft:wooden_door", { upper_block_bit: false, open_bit: false }));
+        dim.getBlock(doorTop)?.setPermutation(BlockPermutation.resolve("minecraft:wooden_door", { upper_block_bit: true, open_bit: false }));
+        camera(sim, { slot: 0 });
+        await sleep(14);
+        check("setup: a whole wooden door stands closed 1.5 blocks ahead", dim.getBlock(doorTop)?.typeId === "minecraft:wooden_door" && openBit() === false, { open: openBit() });
+        const chatOk = proveChat(sim);
+        const c0 = chats.length;
+        sim.useItemInSlot(0);
+        await waitFor(() => isUp(sim), 10, 1);
+        check("Touch (injected): a real press raised the camera", isUp(sim), state(sim));
+        if (chatOk) check("…the first-raise line for touch: Sneak + Aim / Shoot (filmcam.msg.hint.first with the vanilla Sneak)",
+            chatWith(c0, sim.name, "filmcam.msg.hint.first").length === 1 && chatWith(c0, sim.name, "filmcam.vf.hint.first_keyboard").length === 0, chats.slice(c0).map((c) => c.message));
+        await sleep(12); // past the 10-tick shutter guard and the press debounce
+        const t0 = taps.length;
+        sim.useItemInSlotOnBlock(0, door, Direction.North, { x: 0.5, y: 0.5, z: 0 });
+        await sleep(4);
+        const onDoor = taps.slice(t0).filter((t) => t.typeId === "minecraft:wooden_door");
+        check("the tap reached the block before-event and the press router cancelled it", onDoor.length >= 1 && onDoor.every((t) => t.cancel === true), onDoor);
+        check("…so vanilla did not act: the door stayed shut", openBit() === false, { open: openBit() });
+        check("…and it was the shutter: ENGINE.capture.shutter once, for this player, with the raised pose", shot.calls.length === 1 && shot.calls[0].args[0]?.id === sim.id &&
+            shot.calls[0].args[1]?.mode === "plain" && shot.calls[0].args[1]?.zoom === 1, shot.calls.map((c) => c.args[1]));
+        check("…the camera stays raised", isUp(sim), state(sim));
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        world.beforeEvents.playerInteractWithBlock.unsubscribe(onTap);
+        shot.restore();
+        scriptedEnd();
+        for (const p of [doorTop, door]) try { dim.setBlockType(p, "minecraft:air"); } catch { /* */ }
+    }
+}, { nocheats: true });
+
+test("viewfinder: the Sneak toggle — after a Sneak-lower a touch player stays crouched: Aim / Shoot raises again any time later (not the menu), also after a Jump-lower, until the next Sneak press; a PS5 (○ hold) and a keyboard (Shift) get the menu from a new press, or with ○ still held from the press that lowered", async () => {
+    // retail walk (touch, 1.26.70.3): the Sneak button is a toggle and the client re-asserts isSneaking, so the tap that
+    // lowered the camera leaves the player crouched. Simulated players have no input: the Sneak / Jump presses and the
+    // crouch (isSneaking) are injected (ctx.inject), the Aim / Shoot / Use presses are real (useItemInSlot → itemUse).
+    const menu = spy("viewfinder", "menu");
+    scriptedStart();
+    captureStart();
+    try {
+        const sim = await stander("filmcam_vf_toggle", 8, 28);
+        proveCapture(sim);
+        input.mode(sim, "Touch");
+        camera(sim, { slot: 0 });
+        await sleep(14);
+        const aim = async () => {
+            sim.useItemInSlot(0);
+            await sleep(3);
+        };
+        const tHint = CAPTURE.calls.length;
+        await aim();
+        check("touch: raised", isUp(sim), state(sim));
+        const touchHint = actionbarWith(tHint, sim.name, "filmcam.msg.hint.touch");
+        check("…the touch control hint teaches the vanilla Jump to lower, not Sneak (a Sneak tap leaves the player crouched)", touchHint.length > 0 &&
+            hasKey(touchHint.at(-1).value, "hudScreen.tooltip.basic.jump") && !hasKey(touchHint.at(-1).value, "hudScreen.tooltip.basic.sneak"), captured(tHint, sim.name, "actionbar").map((c) => c.value));
+        await sleep(12);
+        input.sneak(sim); // the Sneak tap lowers ...
+        input.sneaking(sim, true); // ... and turns crouching on for good (the touch toggle)
+        await sleep(2);
+        const mark = vfOf(sim)?.sneakAt;
+        check("a Sneak press lowers and sets the 'lowered by Sneak' mark", !isUp(sim) && typeof mark === "number", vfOf(sim));
+        await sleep(30);
+        await aim();
+        check("30 ticks later, still crouched: Aim / Shoot RAISES the camera (the old 20-tick guard opened the camera menu)", isUp(sim) && menu.calls.length === 0,
+            { raised: isUp(sim), menu: menu.calls.length });
+        await sleep(12);
+        input.jump(sim); // the touch way down: the crouch stays on
+        await sleep(30);
+        check("a Jump-lower keeps the mark (the crouch is still on)", !isUp(sim) && vfOf(sim)?.sneakAt === mark, vfOf(sim));
+        M.inject.sneakHeld(sim.id, true); // a held Sneak button reading: touch reports a 1-tick pulse, never trusted there
+        await aim();
+        M.inject.sneakHeld(sim.id, undefined);
+        check("…so Aim / Shoot raises again, no menu (on touch even a held Sneak reading changes nothing: the mark decides)", isUp(sim) && menu.calls.length === 0,
+            { raised: isUp(sim), menu: menu.calls.length });
+        await sleep(12);
+        input.jump(sim);
+        await sleep(12);
+        input.sneak(sim); // the next Sneak tap: the toggle off
+        input.sneaking(sim, false);
+        await sleep(2);
+        check("the next Sneak press while lowered clears the mark (and raises nothing)", vfOf(sim)?.sneakAt === null && !isUp(sim), vfOf(sim));
+        input.sneak(sim); // and on again: crouched by a new press
+        input.sneaking(sim, true);
+        await sleep(12);
+        await aim();
+        check("crouched by a new Sneak press, Aim / Shoot opens the camera menu", menu.calls.length === 1 && !isUp(sim), { menu: menu.calls.length, raised: isUp(sim) });
+        input.sneaking(sim, false);
+
+        // a PS5 guest (Gamepad: ○ is hold-to-sneak, L2 = Use) — a fresh player: the first raise names Sneak + Use
+        const pad = await stander("filmcam_vf_pad", 12, 28);
+        proveCapture(pad);
+        input.mode(pad, "Gamepad");
+        camera(pad, { slot: 0 });
+        await sleep(14);
+        const chatOk = proveChat(pad);
+        const c0 = chats.length, t0 = CAPTURE.calls.length;
+        pad.useItemInSlot(0);
+        await sleep(3);
+        check("PS5: L2 raised the camera", isUp(pad), state(pad));
+        if (chatOk) check("…the first-raise line for a controller: Sneak + Use (filmcam.vf.hint.first_controller), not Aim / Shoot",
+            chatWith(c0, pad.name, "filmcam.vf.hint.first_controller").length === 1 && chatWith(c0, pad.name, "filmcam.msg.hint.first").length === 0, chats.slice(c0).map((c) => c.message));
+        const padHint = actionbarWith(t0, pad.name, "filmcam.msg.hint.controller");
+        check("…the control hint for a controller names the vanilla Sneak to lower", padHint.length > 0 && hasKey(padHint.at(-1).value, "hudScreen.tooltip.basic.sneak"),
+            captured(t0, pad.name, "actionbar").map((c) => c.value));
+        await sleep(12);
+        input.sneak(pad); // ○ pressed: lowers
+        input.sneaking(pad, true);
+        await sleep(3);
+        input.sneaking(pad, false); // ○ released
+        check("PS5: ○ lowers", !isUp(pad) && typeof vfOf(pad)?.sneakAt === "number", vfOf(pad));
+        await sleep(12);
+        pad.useItemInSlot(0);
+        await sleep(3);
+        check("…L2 without ○ raises again", isUp(pad) && menu.calls.length === 1, { raised: isUp(pad), menu: menu.calls.length });
+        await sleep(12);
+        input.jump(pad);
+        await sleep(12);
+        input.sneak(pad); // ○ held again: a new press
+        input.sneaking(pad, true);
+        await sleep(12);
+        pad.useItemInSlot(0);
+        await sleep(3);
+        check("PS5: ○ held again (a new press) + L2 opens the camera menu", menu.calls.length === 2 && !isUp(pad), { menu: menu.calls.length, raised: isUp(pad) });
+        input.sneaking(pad, false);
+        // the beta checklist's PS5 path (the stick may not work under the lock → the menu for zoom and mode): on the RAISED
+        // camera hold ○ — that press lowers it and sets the mark — and press L2 while still holding
+        await sleep(12);
+        pad.useItemInSlot(0);
+        await sleep(3);
+        check("PS5: L2 raised the camera again", isUp(pad), state(pad));
+        await sleep(12);
+        input.sneak(pad); // ○ pressed on the raised camera: lowers, sets the mark ...
+        input.sneaking(pad, true);
+        M.inject.sneakHeld(pad.id, true); // ... and stays held (getButtonState Pressed: a simulated player can't hold a button)
+        await sleep(12);
+        check("PS5: ○ on the raised camera lowers it (the mark set)", !isUp(pad) && typeof vfOf(pad)?.sneakAt === "number", vfOf(pad));
+        pad.useItemInSlot(0);
+        await sleep(3);
+        check("PS5: L2 while still holding that ○ opens the camera menu (the mark alone re-raised the camera every time)", menu.calls.length === 3 && !isUp(pad),
+            { menu: menu.calls.length, raised: isUp(pad) });
+        M.inject.sneakHeld(pad.id, undefined);
+        input.sneaking(pad, false);
+
+        // keyboard: Shift is hold-to-sneak, right click = Use
+        input.mode(pad, "KeyboardAndMouse");
+        await sleep(12);
+        pad.useItemInSlot(0);
+        await sleep(3);
+        check("keyboard: right click raised", isUp(pad), state(pad));
+        await sleep(12);
+        input.sneak(pad); // Shift: lowers
+        input.sneaking(pad, true);
+        await sleep(3);
+        input.sneaking(pad, false);
+        await sleep(12);
+        input.sneak(pad); // Shift held again
+        input.sneaking(pad, true);
+        await sleep(12);
+        pad.useItemInSlot(0);
+        await sleep(3);
+        check("keyboard: Shift-lower, then Shift held again + right click opens the camera menu", menu.calls.length === 4 && !isUp(pad), { menu: menu.calls.length, raised: isUp(pad) });
+        input.sneaking(pad, false);
+    } finally {
+        menu.restore();
+        scriptedEnd();
     }
 }, { nocheats: true });
 
