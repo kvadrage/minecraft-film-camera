@@ -200,7 +200,7 @@ test("the camera chapter starts with the reader's controls: a header and the fiv
 
 test("controls per input kind follow spec §3: vanilla Sneak/Jump on touch and controller, keys only for the keyboard", () => {
     const S = `<${VANILLA_KEYS.sneak}>`, J = `<${VANILLA_KEYS.jump}>`;
-    assert.equal(flat(controlCell("lower", "touch")), `<filmcam.guide.ctl.either|${S}|${J}>`);
+    assert.equal(flat(controlCell("lower", "touch")), `<filmcam.guide.ctl.either|${J}|${S}>`);
     assert.equal(flat(controlCell("lower", "controller")), `<filmcam.guide.ctl.either|${S}|${J}>`);
     assert.equal(flat(controlCell("lower", "keyboard")), "<filmcam.guide.ctl.keyboard.lower>");
     assert.equal(flat(controlCell("menu", "touch")), `<filmcam.guide.ctl.touch.menu|${S}>`);
@@ -216,6 +216,22 @@ test("controls per input kind follow spec §3: vanilla Sneak/Jump on touch and c
         assert.ok(!(c.keyboard.args ?? []).length, `${c.action}: keyboard keys are its own words`);
         assert.ok(!c.touch.key.includes("keyboard") && !c.controller.key.includes("keyboard"), c.action);
     }
+});
+
+test("touch: 'Lower: Jump or Sneak' — Jump first (the touch Sneak button is a toggle: a Sneak-lower leaves the reader crouched and the next Aim opens the menu); only the touch row", () => {
+    const S = `<${VANILLA_KEYS.sneak}>`, J = `<${VANILLA_KEYS.jump}>`;
+    for (const fb of [{}, { menuZoom: true }]) {
+        const touch = chapterPage("camera", 0, ctx({ kind: "touch", rules: { ...RULES, ...fb } })).lines.map(flat);
+        assert.equal(touch[4], `∙ <filmcam.guide.act.lower|<filmcam.guide.ctl.either|${J}|${S}>>`, JSON.stringify(fb));
+        const pad = chapterPage("camera", 0, ctx({ kind: "controller", rules: { ...RULES, ...fb } })).lines.map(flat);
+        assert.equal(pad[4], `∙ <filmcam.guide.act.lower|<filmcam.guide.ctl.either|${S}|${J}>>`, "the controller keeps Sneak first");
+        const kb = chapterPage("camera", 0, ctx({ kind: "keyboard", rules: { ...RULES, ...fb } })).lines.map(flat);
+        assert.equal(kb[4], "∙ <filmcam.guide.act.lower|<filmcam.guide.ctl.keyboard.lower>>");
+    }
+    // the menu line still names Sneak: the camera menu is Sneak, then Aim / Shoot
+    assert.equal(flat(controlCell("menu", "touch")), `<filmcam.guide.ctl.touch.menu|${S}>`);
+    const lower = CONTROLS.find((c) => c.action === "lower");
+    assert.deepEqual([lower?.touch.args, lower?.controller.args], [["jump", "sneak"], ["sneak", "jump"]]);
 });
 
 test("[Other controls] cycles touch → keyboard → controller on the controls page; Next and Back keep the kind", () => {
@@ -269,6 +285,19 @@ test("darkroom costs are generated from the cost table: 'Name ×N', alternatives
     assert.deepEqual(costs, [`∙ <filmcam.guide.dark.cost|<filmcam.process.bw>|[minecraft:black_dye]${NBSP}×2>`]);
 });
 
+test("the portion line is a header ('… ∙ one portion costs:'): a cost line always follows it on its page, and no costs means no header", () => {
+    for (const rules of [RULES, { ...RULES, costs: RULES.costs.slice(0, 1) }, { ...RULES, costs: [...RULES.costs, ...RULES.costs] }]) {
+        const pages = chapterLines("darkroom", { rules, nameOf }).map((p) => p.map(flat));
+        const page = pages.find((p) => p.some((l) => l.startsWith("<filmcam.guide.dark.portion|")));
+        assert.ok(page, "the header is there");
+        const at = page.findIndex((l) => l.startsWith("<filmcam.guide.dark.portion|"));
+        assert.ok(page[at + 1]?.startsWith("∙ <filmcam.guide.dark.cost|"), `${rules.costs.length} costs: ${page[at + 1]}`);
+    }
+    const none = chapterLines("darkroom", { rules: { ...RULES, costs: [] }, nameOf }).flat().map(flat);
+    assert.ok(!none.some((l) => l.includes("filmcam.guide.dark.portion")), "no cost table: no header left hanging");
+    assert.ok(none.includes("∙ <filmcam.guide.dark.creative>"), "the creative line stays");
+});
+
 test("'As shot' lines come from the darkroom's mode → process table", () => {
     const first = chapterLines("darkroom", ctx())[0].map(flat);
     assert.deepEqual(first.slice(2, 5), [
@@ -298,6 +327,19 @@ test("snapshots chapter: the picture tiers come from the rules; the vanilla item
     assert.ok(text.includes("∙ <filmcam.guide.snap.vframe_icon>"));
     assert.ok(text.includes("∙ <filmcam.guide.snap.vframe_refused>"));
     assert.ok(text.includes("∙ <filmcam.guide.snap.adventure>"));
+});
+
+test("snapshots chapter: decorated pots, shelves, armor stands and allays refuse them too — right under the item-frame refusal, on its page", () => {
+    // core/press.js refuses an exposed film or a camera with shot frames there (integration 2026-12-13, spec §11): the
+    // sweep can't see inside them, so the film would look orphaned and could be pruned at the cap
+    for (const fb of FALLBACKS) for (const kind of INPUT_KINDS) {
+        const pages = chapterLines("snapshots", ctx({ kind, rules: { ...RULES, ...fb } })).map((p) => p.map(flat));
+        const page = pages.find((p) => p.includes("∙ <filmcam.guide.snap.vframe_refused>"));
+        assert.ok(page, `${kind}: the item-frame page`);
+        assert.equal(page[page.indexOf("∙ <filmcam.guide.snap.vframe_refused>") + 1], "∙ <filmcam.guide.snap.store_refused>", `${kind} ${JSON.stringify(fb)}`);
+        assert.equal(pages.flat().filter((l) => l.includes("store_refused")).length, 1, "once");
+    }
+    assert.equal(KEY_ARGS["filmcam.guide.snap.store_refused"], 0);
 });
 
 test("missing rule data never throws and never invents a value: the line is left out", () => {
@@ -338,8 +380,27 @@ test("R5 fallback (menuZoom, the beta build): the zoom line adds 'or the camera 
     }
     assert.equal(flat(controlLine("zoom", "controller", CONTROLS, { menuZoom: true })),
         "<filmcam.guide.act.zoom|<filmcam.book.ctl.or_menu|<filmcam.guide.ctl.controller.zoom>>>");
-    assert.equal(flat(controlLine("mode", "controller", CONTROLS, { menuZoom: true })), "<filmcam.guide.act.mode|<filmcam.guide.ctl.controller.mode>>", "only the zoom");
+    assert.equal(flat(controlLine("zoom", "controller", CONTROLS, { menuZoom: false })), "<filmcam.guide.act.zoom|<filmcam.guide.ctl.controller.zoom>>", "the zoom only with menuZoom");
     assert.equal(chapterLines("camera", ctx({ rules: { ...RULES, menuZoom: /** @type {any} */ ("yes") } })).at(-1).map(flat)[0], "∙ <filmcam.guide.camera.menu>", "strictly true");
+});
+
+test("the mode line always adds 'or the camera menu' (the menu's [Mode: …] sets the mode the next raise uses, in every build)", () => {
+    for (const fb of FALLBACKS) for (const kind of INPUT_KINDS) {
+        const c = ctx({ kind, rules: { ...RULES, ...fb } });
+        const modeLine = chapterPage("camera", 0, c).lines.map(flat)[3];
+        const cell = flat(controlCell("mode", kind, fb.sneakShoots ? SNEAK_SHOOT_CONTROLS : CONTROLS));
+        assert.equal(modeLine, `∙ <filmcam.guide.act.mode|<filmcam.book.ctl.or_menu|${cell}>>`, `${kind} ${JSON.stringify(fb)}`);
+    }
+    for (const o of [{}, { menuZoom: true }, { menuZoom: false }]) {
+        assert.equal(flat(controlLine("mode", "touch", CONTROLS, o)), "<filmcam.guide.act.mode|<filmcam.book.ctl.or_menu|<filmcam.guide.ctl.touch.mode>>>", JSON.stringify(o));
+    }
+    // the other lines never name the menu: shoot, lower, menu (the menu line is the menu itself)
+    for (const a of /** @type {const} */ (["shoot", "lower", "menu"])) {
+        for (const kind of INPUT_KINDS) assert.ok(!flat(controlLine(a, kind, CONTROLS, { menuZoom: true })).includes("or_menu"), `${a} ${kind}`);
+    }
+    // a custom controls table gets it too
+    const custom = CONTROLS.map((c) => (c.action === "mode" ? { ...c, touch: { key: "filmcam.guide.ctl.touch.zoom" } } : c));
+    assert.equal(flat(controlLine("mode", "touch", custom)), "<filmcam.guide.act.mode|<filmcam.book.ctl.or_menu|<filmcam.guide.ctl.touch.zoom>>>");
 });
 
 test("R1 fallback (sneakShoots): Sneak takes the picture and lowers, Jump lowers — on every input kind", () => {
@@ -395,6 +456,7 @@ test("settings page, member: every value shown, 'Only operators can change these
     assert.deepEqual(p.lines.map(flat), [
         "∙ <filmcam.settings.caption_coords|<filmcam.settings.on>>",
         "∙ <filmcam.settings.capture_load|<filmcam.settings.normal>>",
+        "<filmcam.settings.capture_load_hint>",
         "<filmcam.settings.only_ops>",
     ]);
     assert.deepEqual(p.buttons.map((b) => b.id), ["back"]);
@@ -416,12 +478,27 @@ test("settings page, operator: a toggle / cycle button per listed option, then R
     assert.deepEqual(p.buttons[0].go, { to: "option", option: "captionCoords" });
     assert.deepEqual(p.buttons[3].go, { to: "reset" });
     assert.ok(!p.lines.map(flat).includes("<filmcam.settings.only_ops>"));
-    assert.equal(p.lines.length, 3, "the values are shown in the body too");
+    assert.deepEqual(p.lines.map(flat), [
+        "∙ <filmcam.settings.caption_coords|<filmcam.settings.off>>",
+        "∙ <filmcam.settings.telephoto|<filmcam.settings.off>>",
+        "∙ <filmcam.settings.capture_load|<filmcam.settings.light>>",
+        "<filmcam.settings.capture_load_hint>",
+    ], "the values are shown in the body too, and what Light means");
     const q = settingsPage({ rules: RULES, values, isAdmin: true, features: NO_TELE });
     assert.deepEqual(q.buttons.map((b) => b.id), ["opt.captionCoords", "opt.captureLoad", "reset", "back"]);
     // a broken stored value shows its default, never a raw word
     const r = settingsPage({ rules: RULES, values: { captureLoad: "heavy" }, isAdmin: true, features: NO_TELE });
     assert.equal(flat(r.buttons[1].label), "<filmcam.settings.capture_load|<filmcam.settings.normal>>");
+});
+
+test("settings page: 'Light: photos take longer, the game stays smoother' right under the capture load value, for everyone, whatever the value", () => {
+    for (const isAdmin of [false, true]) for (const features of [TELE, NO_TELE]) for (const captureLoad of ["normal", "light"]) {
+        const ls = settingsPage({ rules: RULES, values: { ...defaults(), captureLoad }, isAdmin, features }).lines.map(flat);
+        const at = ls.findIndex((l) => l.startsWith("∙ <filmcam.settings.capture_load|"));
+        assert.ok(at >= 0 && ls[at + 1] === "<filmcam.settings.capture_load_hint>", JSON.stringify({ isAdmin, features, captureLoad, ls }));
+        assert.equal(ls.filter((l) => l.includes("capture_load_hint")).length, 1);
+    }
+    assert.equal(KEY_ARGS["filmcam.settings.capture_load_hint"], 0);
 });
 
 test("reset confirmation: Cancel is the vanilla word and comes first; Reset second", () => {

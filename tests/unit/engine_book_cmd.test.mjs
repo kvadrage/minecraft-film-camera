@@ -4,7 +4,7 @@ import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createCommands, framesTakeAnswer, FIX_GAP, FIX_KEYS } from "../../src/behavior_pack/scripts/engine/cmd_run.js";
 import { sourceOf, resultOf, FAILED_MESSAGE } from "../../src/behavior_pack/scripts/engine/cmd_origin.js";
-import { statusLines, statusLine, inspectLines, framesLines, framesLine, pruneLines, pruneLine, kbText, CONSOLE_LIST_MAX } from "../../src/behavior_pack/scripts/engine/cmd_text.js";
+import { statusLines, statusLine, inspectLines, framesLines, framesLine, pruneLines, pruneLine, kbText, hoursText, CONSOLE_LIST_MAX } from "../../src/behavior_pack/scripts/engine/cmd_text.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { defaults, parseStored, serializeSettings, FEATURES } from "../../src/behavior_pack/scripts/core/settings.js";
 import { memoryKV, loadStore, commitStoreFrame, FILM_STORE_MAX, ORPHAN_AGE, TICKS_PER_HOUR } from "../../src/behavior_pack/scripts/core/film_store.js";
@@ -79,7 +79,7 @@ function fakeCtx(o = {}) {
         valid: (p) => !!p && p.gone !== true,
         session: (p) => { let s = c.sessions.get(p.id); if (!s) c.sessions.set(p.id, (s = { e: {} })); return s; },
         playerById: (id) => c.players.find((p) => p.id === id),
-        chat: (p, key, args = []) => { checkKeyArgs(key, args, "cmd chat"); c.chats.push({ player: p.id, key, args }); },
+        chat: (p, key, args = [], opts) => { checkKeyArgs(key, args, "cmd chat"); c.chats.push(opts === undefined ? { player: p.id, key, args } : { player: p.id, key, args, opts }); },
         msg: (p, key, args = [], opts = {}) => { checkKeyArgs(key, args, "cmd msg"); c.msgs.push({ player: p.id, key, args, opts }); },
         settings: {
             features: FEATURES,
@@ -172,7 +172,8 @@ test("/filmcam:status: the operator's page with the registry's numbers; one Engl
         assert.equal(h.status(asPlayer(op)).ok, true);
         await flush();
         const page = c.shown[0];
-        assert.ok(hasKey(page.title, "filmcam.status.title") && hasKey(page.buttons[0].text, "filmcam.status.ok"));
+        assert.ok(hasKey(page.title, "filmcam.status.title"));
+        assert.deepEqual(page.buttons, [{ text: { translate: "gui.ok" } }], "one [OK]: the game's own word (RU «ОК»)");
         const b = page.body;
         assert.equal(arg(b, "filmcam.status.version", 0), "0.1.1");
         assert.equal(arg(b, "filmcam.status.raised", 0), "1");
@@ -345,18 +346,20 @@ test("/filmcam:frames: the list page / console line; n → ENGINE.frames.adminTa
         await flush();
         assert.deepEqual(rec.calls.at(-1).args, [op, C]);
         assert.equal(c.chats.at(-1).key, "filmcam.cmd.no_access", "D re-checks isAdmin: 'Only operators can do this.'");
+        // a full inventory answers in CHAT like every other answer of the command (review R6), with the refusal click
+        const FULL = { player: "op", key: "filmcam.msg.inv.full", args: [], opts: { sound: "random.click", pitch: 0.6 } };
         take = { ok: false, outcome: "inv_full", msg: { key: "filmcam.msg.inv.full" } };
-        const m0 = c.msgs.length;
+        const m0 = c.msgs.length, c0 = c.chats.length;
         h.frames(asPlayer(op), 2);
         await flush();
-        assert.equal(c.msgs.length, m0 + 1);
-        assert.equal(c.msgs.at(-1).key, "filmcam.msg.inv.full");
+        assert.deepEqual(c.chats.slice(c0), [FULL], "adminTake's inv_full");
         c.free = false;
         const calls = rec.calls.length;
         h.frames(asPlayer(op), 1);
         await flush();
-        assert.equal(c.msgs.at(-1).key, "filmcam.msg.inv.full");
+        assert.deepEqual(c.chats.at(-1), FULL, "the pre-check");
         assert.equal(rec.calls.length, calls, "a full inventory never reaches adminTake");
+        assert.equal(c.msgs.length, m0, "never the actionbar");
         for (const bad of [0, 3, -1, 1.5]) {
             const r = h.frames(asPlayer(op), bad);
             assert.equal(r.ok, false);
@@ -435,7 +438,9 @@ test("/filmcam:prune: dry run page and console log; hours → 'Pruned rolls: …
         assert.deepEqual(rec.calls[0].args, [null]);
         const b = c.shown[0].body;
         assert.ok(hasKey(c.shown[0].title, "filmcam.cmd.prune.title") && hasKey(b, "filmcam.cmd.prune.held") && hasKey(b, "filmcam.cmd.prune.how"));
+        assert.deepEqual(c.shown[0].buttons, [{ text: { translate: "gui.ok" } }], "the dry-run page's [OK] is the game's own word too");
         assert.deepEqual([arg(b, "filmcam.cmd.prune.dry", 1), arg(b, "filmcam.cmd.prune.dry", 2)], ["1", "12"]);
+        assert.equal(arg(b, "filmcam.cmd.prune.how", 0), "4", "'Delete them: /filmcam:prune 4' — the page's own age (a smaller number deletes more)");
         result = { ok: true, dryRun: false, minAge: 2 * TICKS_PER_HOUR, rolls: [entry, { ...entry, roll: "efgh5678", hold: "", holdName: "" }], frames: 24 };
         h.prune(asPlayer(op), 2);
         await flush();
@@ -478,6 +483,7 @@ test("/filmcam:inspect: a camera's roll (stored, blank, holder), an exposed film
     await flush();
     let b = c.shown.at(-1).body;
     assert.ok(hasKey(c.shown.at(-1).title, "filmcam.cmd.inspect.title"));
+    assert.deepEqual(c.shown.at(-1).buttons, [{ text: { translate: "gui.ok" } }]);
     assert.deepEqual([arg(b, "filmcam.cmd.inspect.camera", 0), arg(b, "filmcam.cmd.inspect.camera", 2)], ["cam00001", "2×"]);
     assert.deepEqual([arg(b, "filmcam.cmd.inspect.film", 0), arg(b, "filmcam.cmd.inspect.film", 1)], ["3", "12"]);
     assert.deepEqual([arg(b, "filmcam.cmd.inspect.roll", 0), arg(b, "filmcam.cmd.inspect.roll", 1)], ["abcd1234", "2"]);
@@ -503,6 +509,28 @@ test("/filmcam:inspect: a camera's roll (stored, blank, holder), an exposed film
     await flush();
     assert.ok(hasKey(c.shown.at(-1).body, "filmcam.cmd.inspect.none"));
     assert.ok(/player/.test(h.inspect(CONSOLE).message ?? ""));
+});
+
+test("/filmcam:inspect: an offline holder reads '%s (offline)' in the reader's language — the stored name, '—' without one, never the raw player id", async () => {
+    const op = player("op");
+    const { c, h, flush, ctx } = fakeCtx({ admins: ["op"], players: [op] });
+    const GONE = "-4294967295"; // a player id; that player is not online
+    const slot = (typeId, dp = {}) => ({ typeId, amount: 1, dp, getDynamicPropertyIds: () => Object.keys(dp), getItem: () => ({ localizationKey: typeId.replace("filmcam:", "") }) });
+    for (const [roll, name, shown] of [["offl0001", "Bob", "Bob"], ["offl0002", "", "—"]]) {
+        commitStoreFrame(ctx.store, { roll, itemN: 0, frame: '{"v":1,"h":{},"px":"W1:"}', by: "Ann", byId: "1", playerId: GONE, playerName: name, now: c.tick - 100 });
+        c.slot = slot("filmcam:exposed_film", { "filmcam:film": serializeFilm({ v: 1, roll, cap: 12, shot: 1, by: "Ann", byId: "1", t0: 0, t1: 0, fr: [0], m: "p1" }) });
+        h.inspect(asPlayer(op));
+        await flush();
+        const b = c.shown.at(-1).body;
+        assert.deepEqual(findKey(b, "filmcam.cmd.inspect.seen")?.with?.rawtext?.[1], { translate: "filmcam.cmd.inspect.offline", with: { rawtext: [{ text: shown }] } }, name || "no name");
+        assert.ok(!JSON.stringify(b).includes(GONE), "never the raw player id");
+        assert.ok(!texts(b).some((t) => /offline/i.test(t)), "no English word inside the translated page");
+    }
+    // the online holder by name, nobody as 'nobody'
+    assert.deepEqual(inspectLines({ typeId: "filmcam:exposed_film", amount: 1, props: [{ id: "filmcam:film", bytes: 9 }], kind: "exposed", film: null,
+        roll: { roll: "r", known: true, stored: 1, blank: [], seenAge: 0, holder: "Sam", offline: false } }).at(-1).with.rawtext[1], { text: "Sam" });
+    assert.deepEqual(inspectLines({ typeId: "filmcam:exposed_film", amount: 1, props: [{ id: "filmcam:film", bytes: 9 }], kind: "exposed", film: null,
+        roll: { roll: "r", known: true, stored: 1, blank: [], seenAge: 0, holder: "", offline: false } }).at(-1).with.rawtext[1], { translate: "filmcam.cmd.inspect.nobody" });
 });
 
 test("before the world is ready every command answers 'still starting' and does nothing", async () => {
@@ -538,6 +566,15 @@ test("texts: every text node is pixel-font only, units ride on lang keys, no 'Er
     assert.ok(hasKey(framesLines(many, 128), "dimension.dimensionName1"), "the vanilla dimension names");
     const dry = { ok: true, dryRun: true, minAge: ORPHAN_AGE, rolls: [], frames: 0 };
     assert.ok(!hasKey(pruneLines(dry), "filmcam.cmd.prune.how"), "nothing to delete: no how-to line");
+    // the how-to line names the age the page listed, in hours as /filmcam:prune takes them (the dry run lists 4 h)
+    const roll = { roll: "r1", by: "", byId: "", frames: 1, unseenTicks: ORPHAN_AGE, unseenHours: 4, hold: "", holdName: "" };
+    for (const [minAge, hours] of [[ORPHAN_AGE, "4"], [2.5 * TICKS_PER_HOUR, "2.5"], [0.25 * TICKS_PER_HOUR, "0.25"], [1.1 * TICKS_PER_HOUR, "1.1"], [Math.round(TICKS_PER_HOUR / 3), "0.34"]]) {
+        assert.equal(arg(pruneLines({ ...dry, minAge, rolls: [roll], frames: 1 }), "filmcam.cmd.prune.how", 0), hours, `${minAge} ticks`);
+        // typed back (/filmcam:prune rounds hours to ticks like core planPrune), it never reaches a younger roll than listed
+        assert.ok(Math.round(Number(hours) * TICKS_PER_HOUR) >= minAge, `${hours} h`);
+    }
+    assert.equal(Math.round(Number(hoursText(ORPHAN_AGE)) * TICKS_PER_HOUR), ORPHAN_AGE, "whole hours: exactly the listed age");
+    assert.equal(hoursText(Number.NaN), "?", "never a made-up age");
     assert.match(pruneLine(dry), /^dry run: rolls unseen for 4 h or more: 0, frames 0$/);
     assert.deepEqual(inspectLines(null), [{ translate: "filmcam.cmd.inspect.none" }]);
     for (const line of [statusLine(d), framesLine(many, 128), pruneLine(dry)]) assert.ok(!/Error/.test(line));

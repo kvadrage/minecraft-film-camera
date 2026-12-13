@@ -55,12 +55,12 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.act.mode": 1,        // Change the mode: %s
     "filmcam.guide.act.lower": 1,       // Lower: %s
     "filmcam.guide.act.menu": 1,        // Camera menu (camera lowered): %s
-    "filmcam.guide.ctl.either": 2,      // %s or %s   (vanilla Sneak, Jump)
+    "filmcam.guide.ctl.either": 2,      // %s or %s   (vanilla Jump, Sneak on touch; Sneak, Jump on a controller)
     "filmcam.guide.ctl.touch.shoot": 0, // the Aim / Shoot button
     "filmcam.guide.ctl.touch.zoom": 0,  // joystick forward / back
     "filmcam.guide.ctl.touch.mode": 0,  // joystick left / right
     "filmcam.guide.ctl.touch.menu": 1,  // %s, then Aim / Shoot
-    "filmcam.guide.ctl.touch.look": 0,  // the Look or Read button, or a tap on a block
+    "filmcam.guide.ctl.touch.look": 0,  // the Look button, or a tap on a block   (the film and snapshots have only Look)
     "filmcam.guide.ctl.keyboard.shoot": 0, // right click
     "filmcam.guide.ctl.keyboard.zoom": 0,  // W / S
     "filmcam.guide.ctl.keyboard.mode": 0,  // A / D
@@ -84,7 +84,7 @@ export const KEY_ARGS = Object.freeze({
     // the camera's build fallbacks (GuideRules.menuZoom = the R5 menu zoom, GuideRules.sneakShoots = the R1 Sneak shutter)
     "filmcam.book.menu_zoom": 0,        // The camera menu: eject the film, the mode, the zoom, the picture, help
     "filmcam.book.menu_keeps": 0,       // The mode and zoom chosen in the menu are used at the next raise
-    "filmcam.book.ctl.or_menu": 1,      // %s, or the camera menu
+    "filmcam.book.ctl.or_menu": 1,      // %s, or the camera menu   (the mode line always; the zoom line with menuZoom)
     "filmcam.book.ctl.touch.shoot_sneak": 1,      // the Aim / Shoot button raises, %s takes the picture and lowers
     "filmcam.book.ctl.keyboard.shoot_sneak": 0,   // right click; Shift takes the picture and lowers
     "filmcam.book.ctl.controller.shoot_sneak": 1, // Use; %s takes the picture and lowers
@@ -98,14 +98,14 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.film.creative": 0,   // Creative mode: film is never used up
     "filmcam.guide.film.negatives": 1,  // Negatives: %s while holding the Exposed Film
     "filmcam.guide.film.anyone": 0,     // Anyone holding the film can view and develop it
-    "filmcam.guide.film.store": 1,      // The world keeps undeveloped film ∙ rolls in all: %s
+    "filmcam.guide.film.store": 1,      // Undeveloped film is kept in the world ∙ room for rolls: %s
     "filmcam.guide.film.free": 0,       // When it is full, develop film to free room for new shots
-    "filmcam.guide.film.blank": 0,      // A blank frame was lost or developed from a copy: it costs nothing
+    "filmcam.guide.film.blank": 0,      // A blank frame has no picture any more (lost or already developed): it costs nothing
     // darkroom
     "filmcam.guide.dark.table": 0,      // Tap a Darkroom Table while you carry an Exposed Film
     "filmcam.guide.dark.as_shot": 0,    // As shot: every frame gets the process of its mode
     "filmcam.guide.dark.change": 0,     // Change process or frames: another process, or skip frames
-    "filmcam.guide.dark.portion": 1,    // Costs per portion ∙ frames per portion: %s
+    "filmcam.guide.dark.portion": 1,    // Frames per portion: %s ∙ one portion costs:   (the cost lines follow it)
     "filmcam.guide.dark.cost": 2,       // %s: %s   (process, ingredients)
     "filmcam.guide.dark.creative": 0,   // Creative mode: developing is free
     "filmcam.guide.dark.night_dev": 0,  // Night Developer ×3: glass bottle, glow ink sac, golden carrot
@@ -126,8 +126,10 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.snap.wall": 0,       // A frame whose wall is gone drops with its snapshot
     "filmcam.guide.snap.vframe_icon": 0,    // Item frames show only a snapshot's icon
     "filmcam.guide.snap.vframe_refused": 0, // Item frames don't take exposed film or a camera with frames
+    "filmcam.guide.snap.store_refused": 0,  // Decorated pots, shelves, armor stands and allays don't take them either
     // settings page (option labels and value words: settings.js)
     "filmcam.settings.only_ops": 0,     // Only operators can change these.
+    "filmcam.settings.capture_load_hint": 0, // Light: photos take longer, the game stays smoother
     "filmcam.settings.reset": 0,        // Reset to defaults
     "filmcam.settings.reset_body": 0,   // Reset every Film Camera setting of this world?
     "filmcam.settings.reset_done": 0,   // Film Camera settings reset to defaults
@@ -219,9 +221,12 @@ export const ACTION_KEYS = Object.freeze({
 
 /**
  * One row per action, one cell per input kind (spec §3). Hints name actions, not face buttons; keys appear only
- * for the keyboard; Sneak and Jump are the game's own words. The build's fallbacks change them through GuideRules
- * (engine/book_flow.js fills them from area A's build constants): sneakShoots → SNEAK_SHOOT_CONTROLS (R1), menuZoom →
- * 'or the camera menu' on the zoom line (R5); GuideRules.controls replaces the table outright.
+ * for the keyboard; Sneak and Jump are the game's own words. Touch lowers with 'Jump or Sneak', Jump first: the touch
+ * Sneak button is a toggle a script can't clear (retail walk 2026-12-13), so a Sneak-lower leaves the reader crouched
+ * and the next Aim / Shoot opens the camera menu — the in-game touch hint names Jump too. The build's fallbacks change
+ * them through GuideRules (engine/book_flow.js fills them from area A's build constants): sneakShoots →
+ * SNEAK_SHOOT_CONTROLS (R1), menuZoom → 'or the camera menu' on the zoom line (R5; the mode line has it in every
+ * build, controlLine); GuideRules.controls replaces the table outright.
  * @type {readonly Control[]}
  */
 export const CONTROLS = Object.freeze(/** @type {Control[]} */ ([
@@ -245,7 +250,7 @@ export const CONTROLS = Object.freeze(/** @type {Control[]} */ ([
     },
     {
         action: "lower",
-        touch: { key: "filmcam.guide.ctl.either", args: ["sneak", "jump"] },
+        touch: { key: "filmcam.guide.ctl.either", args: ["jump", "sneak"] },
         keyboard: { key: "filmcam.guide.ctl.keyboard.lower" },
         controller: { key: "filmcam.guide.ctl.either", args: ["sneak", "jump"] },
     },
@@ -311,7 +316,8 @@ export const CAMERA_PAGE_ACTIONS = Object.freeze(/** @type {Action[]} */ (["shoo
  *   framesPerPortion / costs / asShot: the darkroom's tables; tiers: the viewer's picture tiers;
  *   controls: a controls table that replaces the built-in ones (default CONTROLS, or SNEAK_SHOOT_CONTROLS);
  *   menuZoom: the camera menu has [Zoom: …] and a raise keeps the zoom stored on the camera (the R5 fallback: area A's
- *   build constant MENU_ZOOM) — the zoom control line adds 'or the camera menu' and the menu line names the zoom;
+ *   build constant MENU_ZOOM) — the zoom control line adds 'or the camera menu' (as the mode line always does: the
+ *   menu's [Mode: …] is in every build) and the menu line names the zoom;
  *   sneakShoots: Sneak takes the picture and lowers, Jump lowers (the R1 fallback: area A's SNEAK_SHOOTS).
  * @typedef {import("./settings.js").Features} Features
  * @typedef {{
@@ -422,8 +428,10 @@ export function controlCell(action, kind, controls = CONTROLS) {
 }
 
 /**
- * 'Lower: Sneak or Jump' — an action with its control for the input kind (undefined for Look, which has no line).
- * With o.menuZoom (the R5 fallback) the zoom line reads 'Zoom in and out: joystick forward / back, or the camera menu'.
+ * 'Lower: Jump or Sneak' — an action with its control for the input kind (undefined for Look, which has no line).
+ * The camera menu has [Mode: …] in every build (spec §3; the next raise uses the camera's stored mode), so the mode line
+ * always reads 'Change the mode: joystick left / right, or the camera menu'; the zoom line does with o.menuZoom (the R5
+ * fallback: [Zoom: …] in the menu, the zoom kept for the next raise): 'Zoom in and out: …, or the camera menu'.
  * @param {Action} action
  * @param {InputKind} kind
  * @param {readonly Control[]} [controls]
@@ -432,7 +440,7 @@ export function controlCell(action, kind, controls = CONTROLS) {
 export function controlLine(action, kind, controls = CONTROLS, o = {}) {
     const label = ACTION_KEYS[action];
     let cell = controlCell(action, kind, controls);
-    if (cell && action === "zoom" && o.menuZoom === true) cell = tr("filmcam.book.ctl.or_menu", cell);
+    if (cell && (action === "mode" || (action === "zoom" && o.menuZoom === true))) cell = tr("filmcam.book.ctl.or_menu", cell);
     return label && cell ? tr(label, cell) : undefined;
 }
 
@@ -514,10 +522,11 @@ export function chapterLines(chapter, ctx) {
                 .map((m) => item(cat(modeLabel(m), ` ${ARROW} `, processLabel(asShot[m])))),
             item(tr("filmcam.guide.dark.change")),
         ]);
-        // costs: the header and the creative line stay with the first and last cost page
+        // costs: the header ('Frames per portion: 4 ∙ one portion costs:', only above cost lines) and the creative
+        // line stay with the first and last cost page
         const costLines = (r.costs ?? []).map((c) => item(costLine(c, nameOf)));
         const all = [
-            r.framesPerPortion > 0 ? tr("filmcam.guide.dark.portion", String(r.framesPerPortion)) : undefined,
+            r.framesPerPortion > 0 && costLines.length ? tr("filmcam.guide.dark.portion", String(r.framesPerPortion)) : undefined,
             ...costLines,
             item(tr("filmcam.guide.dark.creative")),
         ].filter(Boolean);
@@ -543,7 +552,13 @@ export function chapterLines(chapter, ctx) {
             item(tr("filmcam.guide.snap.adventure")),
             item(tr("filmcam.guide.snap.wall")),
         ]);
-        sections.push([item(tr("filmcam.guide.snap.vframe_icon")), item(tr("filmcam.guide.snap.vframe_refused"))]);
+        // vanilla holders: item frames (decision 16), then the hidden stores core/press.js refuses the same way
+        // (integration 2026-12-13: the sweep can't see inside them, F41/F42)
+        sections.push([
+            item(tr("filmcam.guide.snap.vframe_icon")),
+            item(tr("filmcam.guide.snap.vframe_refused")),
+            item(tr("filmcam.guide.snap.store_refused")),
+        ]);
     }
     return sections.map((s) => s.filter((l) => l !== undefined)).flatMap((s) => chunk(s)).filter((s) => s.length > 0);
 }
@@ -604,8 +619,9 @@ export function chapterPage(chapter, index, ctx) {
 }
 
 /**
- * The settings page: everyone sees the current values; operators also get a button per listed option (toggle /
- * cycle), [Reset to defaults] and [Back]; everyone else reads 'Only operators can change these.' and gets [Back].
+ * The settings page: everyone sees the current values (the capture load line followed by what Light means: 'Light:
+ * photos take longer, the game stays smoother'); operators also get a button per listed option (toggle / cycle),
+ * [Reset to defaults] and [Back]; everyone else reads 'Only operators can change these.' and gets [Back].
  * book.js re-checks isAdmin before every write.
  * @param {GuideContext} ctx
  * @returns {Page}
@@ -617,7 +633,9 @@ export function settingsPage(ctx) {
     /** @param {import("./settings.js").Option} o */
     const valueOf = (o) => validValue(o, values[o.id]) ?? o.def;
     /** @type {any[]} */
-    const ls = opts.map((o) => item(optionLine(o, valueOf(o))));
+    const ls = opts.flatMap((o) => (o.id === "captureLoad"
+        ? [item(optionLine(o, valueOf(o))), tr("filmcam.settings.capture_load_hint")]
+        : [item(optionLine(o, valueOf(o)))]));
     /** @type {PageButton[]} */
     const buttons = [];
     if (ctx.isAdmin) {

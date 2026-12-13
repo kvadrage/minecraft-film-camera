@@ -26,7 +26,7 @@ import { storedFrames, deleteFrames, FILM_STORE_MAX } from "./core/film_store.js
 import { rayBudgetMs } from "./core/queue.js";
 import {
     M, test, check, info, sleep, waitFor, cmd, ZONES, nocheats, spawnSim, removeSims, makeOperator, runAs, input, persist,
-    scriptedStart, scriptedEnd, proveChat, chatWith, chats, forms, drive, press, confirmYes, confirmNo, close, hasKey, findKey, CHAT,
+    scriptedStart, scriptedEnd, proveChat, chatWith, chats, forms, drive, press, confirmYes, confirmNo, close, busy, hasKey, findKey, CHAT,
     captureStart, captureEnd, proveCapture, captured, CAPTURE, spy,
 } from "./e2e_harness.js";
 import { loadedCamera, exposedFilm, snapshot, fillInventory, header } from "./e2e_fixtures.js";
@@ -136,9 +136,10 @@ test("book: player V1: an operator's /filmcam:status shows the full status page 
         check("isAdmin: the host yes, the guest (a Member) no", M.isAdmin(host) && !M.isAdmin(guest),
             { host: [host.playerPermissionLevel, host.commandPermissionLevel], guest: [guest.playerPermissionLevel, guest.commandPermissionLevel] });
         exposedFilm(host, { frames: 3, slot: 3, select: false });
-        const r = await drive(async () => { runAs(host, "filmcam:status"); }, [press("filmcam.status.ok")]);
+        const r = await drive(async () => { runAs(host, "filmcam:status"); }, [press("gui.ok")]);
         const page = r.shown[0], b = page?.body;
-        check("V1 the host sees the status page (title, body, [OK])", r.shown.length === 1 && hasKey(page.title, "filmcam.status.title") && hasKey(page.buttons?.[0]?.text, "filmcam.status.ok"), r.shown);
+        check("V1 the host sees the status page (title, body, [OK] — the game's own gui.ok)", r.shown.length === 1 && hasKey(page.title, "filmcam.status.title") &&
+            page.buttons?.length === 1 && hasKey(page.buttons[0].text, "gui.ok"), r.shown);
         check("V1 every scripted answer reached its form; the real server-ui builders accept the content", r.left === 0 && r.errors.length === 0, { left: r.left, errors: r.errors });
         check("version and uptime", argOf(b, "filmcam.status.version", 0) === M.VERSION && hasKey(b, "filmcam.status.uptime"));
         check("raised players and particles per second from ENGINE.viewfinder.status()", vf.calls.length >= 1 && argOf(b, "filmcam.status.raised", 0) === "1" &&
@@ -163,6 +164,38 @@ test("book: player V1: an operator's /filmcam:status shows the full status page 
         vf.restore();
         scriptedEnd();
         removeSims();
+    }
+}, { nocheats: true });
+
+// ── forms.js: the UserBusy retry (review R4) ───────────────────────────────────
+test("book: a page answered 'busy' (the chat still open after a slash command, always on touch) is offered again every 5 ticks until it shows; 'Close the chat to see the page.' once", async () => {
+    scriptedStart();
+    try {
+        const op = spawnSim("filmcam_busy_op", Z.x0 + 28, Z.z0 + 16);
+        await sleep(10);
+        makeOperator(op);
+        check("chat capture works (the hint checks below are real)", proveChat(op));
+        /** n busy answers, then [OK]; the tick of every offer */
+        const run = async (n) => {
+            const ticks = [];
+            const at = (answer) => (rec) => { ticks.push(system.currentTick); return answer(rec); };
+            const c0 = chats.length;
+            const r = await drive(async () => { runAs(op, "filmcam:status"); }, [...Array.from({ length: n }, () => at(busy)), at(press("gui.ok"))], 10);
+            const offered = r.shown.filter((f) => hasKey(f.title, "filmcam.status.title"));
+            return { r, offered, ticks, gaps: ticks.slice(1).map((t, i) => t - ticks[i]), hints: said(c0, op, "filmcam.form.close_chat").length };
+        };
+        // forms.js: retry every 5 ticks (up to 60 s); the hint once, with the 7th busy answer (BUSY_HINT_AFTER 6)
+        const many = await run(9);
+        check("9 busy answers: the status page was offered 10 times, the same form each time, then it showed and [OK] was pressed",
+            many.offered.length === 10 && many.r.shown.length === 10 && many.r.left === 0 && many.r.errors.length === 0 &&
+            many.offered.every((f) => f.body === many.offered[0].body && hasKey(f.buttons?.[0]?.text, "gui.ok")), { offered: many.offered.length, left: many.r.left, errors: many.r.errors });
+        check("…each offer 5 ticks after the last (forms.js sleeps 5 ticks between tries)", many.gaps.length === 9 && many.gaps.every((g) => g >= 5 && g <= 6), many.gaps);
+        check("…'Close the chat to see the page.' sent once, not once per retry", many.hints === 1, many.hints);
+        const few = await run(6);
+        check("6 busy answers: the page shows at the 7th offer, and no hint yet (it comes only with the 7th busy answer)",
+            few.offered.length === 7 && few.r.left === 0 && few.hints === 0, { offered: few.offered.length, left: few.r.left, hints: few.hints });
+    } finally {
+        scriptedEnd();
     }
 }, { nocheats: true });
 
@@ -342,6 +375,28 @@ test("book: /filmcam:inspect shows the held item's data — a loaded camera's ro
             argOf(b, "filmcam.cmd.inspect.roll", 0) === cam.roll && argOf(b, "filmcam.cmd.inspect.roll", 1) === "2" && argOf(b, "filmcam.cmd.inspect.blank", 0) === "2" &&
             argOf(b, "filmcam.cmd.inspect.seen", 1) === op.name, bodyLines(b));
         check("…and its property with its schema version and bytes", JSON.stringify(b).includes("filmcam:cam v1: ") && hasKey(b, "filmcam.status.bytes"));
+        // an offline holder (review R9): '%s (offline)' in the reader's language, '—' without a stored name, never the
+        // raw player id. The holder is set in memory right before the command; a sweep pass (every 40 ticks) landing in
+        // between re-stamps the operator, so that attempt is repeated.
+        const GONE = "-77";
+        const offlineHolder = async (name) => {
+            for (let attempt = 0; attempt < 3; attempt++) {
+                const e = M.ctx.store.rolls.get(cam.roll);
+                if (!e) return { error: "no roll entry" };
+                e.hold = GONE;
+                e.holdName = name;
+                const rr = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close], 2);
+                const holder = argOf(rr.shown[0]?.body, "filmcam.cmd.inspect.seen", 1);
+                if (holder !== op.name) return { holder, raw: JSON.stringify(rr.shown[0]?.body ?? null) };
+                info("offline holder", "a sweep re-stamped the holder before the page was built: repeated");
+            }
+            return { error: "the sweep raced three times" };
+        };
+        for (const [name, shown] of [["filmcam_gone", "filmcam_gone"], ["", "—"]]) {
+            const o = await offlineHolder(name);
+            check(`an offline holder ${name ? "with" : "without"} a stored name: 'Last seen … ∙ holder: ${shown} (offline)' through filmcam.cmd.inspect.offline, never the player id`,
+                o.holder?.translate === "filmcam.cmd.inspect.offline" && argOf(o.holder, "filmcam.cmd.inspect.offline", 0) === shown && !o.raw?.includes(`"${GONE}`) && !/offline/i.test(o.raw?.replace(/filmcam\.cmd\.inspect\.offline/g, "") ?? "x"), o);
+        }
         exposedFilm(op, { frames: 3, slot: 1 });
         r = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close]);
         b = r.shown[0]?.body;
@@ -466,8 +521,10 @@ test("book: /filmcam:frames lists the Photo Frame records (n, dimension, x y z, 
         check("a number that isn't listed: 'There is no Photo Frame number 7'", n === TOLD && said(c0, op, "filmcam.cmd.frames.bad").some((x) => argOf(x.message, "filmcam.cmd.frames.bad", 0) === "7"));
         fillInventory(op);
         const calls = at.calls.length;
+        c0 = chats.length;
         await as(op, "filmcam:frames 1");
-        check("a full inventory: refused before anything is taken (decision 14)", at.calls.length === calls);
+        check("a full inventory: refused before anything is taken (decision 14), 'Make room in your inventory' in chat like the command's other answers (review R6)",
+            at.calls.length === calls && said(c0, op, "filmcam.msg.inv.full").length === 1, chats.slice(c0).map((x) => x.message));
         const rc = cmd("filmcam:frames 1");
         check("from the console: refused (the snapshot needs an inventory)", (rc?.successCount ?? 0) === 0 && at.calls.length === calls);
         check("the console's list works", (cmd("filmcam:frames")?.successCount ?? 0) > 0);
@@ -503,6 +560,7 @@ test("book: /filmcam:prune — a dry run page and hours through ENGINE.film.prun
         check("no hours: ENGINE.film.prune(null), a dry-run page: 'Rolls unseen for 4 h: 1 ∙ frames: 12', the roll, how to delete", pr.calls.length === 1 && pr.calls[0].args[0] === null &&
             hasKey(r.shown[0]?.title, "filmcam.cmd.prune.title") && argOf(b, "filmcam.cmd.prune.dry", 1) === "1" && argOf(b, "filmcam.cmd.prune.dry", 2) === "12" &&
             hasKey(b, "filmcam.cmd.prune.entry") && hasKey(b, "filmcam.cmd.prune.how"), bodyLines(b));
+        check("…'Delete them: /filmcam:prune 4' — the page's own age, never '<hours>' (a smaller number deletes more)", argOf(b, "filmcam.cmd.prune.how", 0) === "4", findKey(b, "filmcam.cmd.prune.how"));
         result = { ok: true, dryRun: false, minAge: 108000, rolls: [entry, { ...entry, roll: "efgh5678" }], frames: 24 };
         let c0 = chats.length;
         await as(op, "filmcam:prune 1.5");
@@ -618,14 +676,20 @@ test("book: the camera chapter starts with the reader's controls (Gamepad → co
             [press("filmcam.book.other_controls"), press("filmcam.book.other_controls"), press("filmcam.book.other_controls"), close]);
         const kinds = r.shown.map((f) => bodyLines(f.body)[0]?.with?.rawtext?.[0]?.translate);
         check("controller first, then touch, keyboard and mouse, controller", JSON.stringify(kinds) === JSON.stringify(["filmcam.guide.kind.controller", "filmcam.guide.kind.touch", "filmcam.guide.kind.keyboard", "filmcam.guide.kind.controller"]), kinds);
-        const ctl = r.shown[0], kb = r.shown[2];
+        const ctl = r.shown[0], touch = r.shown[1], kb = r.shown[2];
         check("the controller page names the left stick and the vanilla Sneak / Jump", hasKey(ctl.body, "filmcam.guide.ctl.controller.zoom") && hasKey(ctl.body, "hudScreen.tooltip.basic.sneak") && hasKey(ctl.body, "hudScreen.tooltip.basic.jump"));
+        const lowerWords = (page) => (findKey(bodyLines(page?.body).find((l) => hasKey(l, "filmcam.guide.act.lower")), "filmcam.guide.ctl.either")?.with?.rawtext ?? []).map((x) => x.translate);
+        check("touch lowers with 'Jump or Sneak' (Jump first: the touch Sneak button is a toggle), the controller with 'Sneak or Jump'",
+            JSON.stringify(lowerWords(touch)) === JSON.stringify(["hudScreen.tooltip.basic.jump", "hudScreen.tooltip.basic.sneak"]) &&
+            JSON.stringify(lowerWords(ctl)) === JSON.stringify(["hudScreen.tooltip.basic.sneak", "hudScreen.tooltip.basic.jump"]), { touch: lowerWords(touch), controller: lowerWords(ctl) });
         check("the keyboard page names the keys", hasKey(kb.body, "filmcam.guide.ctl.keyboard.zoom") && hasKey(kb.body, "filmcam.guide.ctl.keyboard.lower"));
         check("five control lines under the header", bodyLines(ctl.body).length === 6);
         // the camera menu as the build has it (A's R5 fallback MENU_ZOOM: [Zoom: …] in the menu, kept for the next raise)
         const zoomLine = bodyLines(ctl.body).find((l) => hasKey(l, "filmcam.guide.act.zoom"));
         check(`the zoom line ${VF_FALLBACKS.menuZoom ? "adds 'or the camera menu'" : "names only the stick"} (the build's menu zoom: ${VF_FALLBACKS.menuZoom})`,
             hasKey(zoomLine, "filmcam.book.ctl.or_menu") === VF_FALLBACKS.menuZoom, zoomLine);
+        const modeLines = r.shown.slice(0, 3).map((f) => bodyLines(f.body).find((l) => hasKey(l, "filmcam.guide.act.mode")));
+        check("the mode line adds 'or the camera menu' on every input kind (the menu's [Mode: …] is in every build)", modeLines.every((l) => hasKey(l, "filmcam.book.ctl.or_menu")), modeLines);
         const end = await drive(async () => { __book.book()?.openChapter(reader, "camera", 2).catch((e) => info("camera page 3", String(e))); }, [close]);
         const menuLines = bodyLines(end.shown[0]?.body);
         check(`the camera's last page lists the camera menu ${VF_FALLBACKS.menuZoom ? "with [Zoom: …] and says the zoom is kept for the next raise" : "without a zoom"}`,
@@ -644,6 +708,9 @@ test("book: ENGINE.book.openChapter opens one chapter without the item (A's [Hel
         let r = await drive(async () => { M.ENGINE.book.openChapter(reader, "darkroom"); }, [press("filmcam.book.next"), close]);
         check("darkroom: 'Darkroom ∙ 1/n', then its cost page (one line per process of the darkroom's cost table)", hasKey(r.shown[0]?.title, "filmcam.book.darkroom") &&
             argOf(r.shown[0]?.title, "filmcam.book.page", 1) === "1" && bodyLines(r.shown[1]?.body).filter((l) => hasKey(l, "filmcam.guide.dark.cost")).length === 4, r.shown.map((f) => f.title));
+        const cl = bodyLines(r.shown[1]?.body);
+        check("…headed by 'Frames per portion: 4 ∙ one portion costs:' with the cost lines right under it", hasKey(cl[0], "filmcam.guide.dark.portion") && argOf(cl[0], "filmcam.guide.dark.portion", 0) === "4" &&
+            hasKey(cl[1], "filmcam.guide.dark.cost"), cl);
         r = await drive(async () => { M.ENGINE.book.openChapter(reader, "camera"); }, [press("filmcam.book.back"), close]);
         check("camera: page 1, and [Back] leads to the main page", hasKey(r.shown[0]?.title, "filmcam.book.camera") && hasKey(r.shown[1]?.title, "CameraHandbook"));
         r = await drive(async () => { M.ENGINE.book.openChapter(reader, "settings"); }, [close]);
@@ -666,6 +733,9 @@ test("book: settings page — a Member sees every value and 'Only operators can 
         const r = await drive(async () => { m.useItemInSlot(0); }, [press("filmcam.book.settings"), close]);
         const page = r.shown[1];
         check("the values and the note", hasKey(page?.body, "filmcam.settings.caption_coords") && hasKey(page?.body, "filmcam.settings.capture_load") && hasKey(page?.body, "filmcam.settings.only_ops"), page);
+        const sl = bodyLines(page?.body);
+        check("…and what Light means, right under the capture load value ('Light: photos take longer, the game stays smoother')",
+            hasKey(sl[sl.findIndex((l) => hasKey(l, "filmcam.settings.capture_load")) + 1], "filmcam.settings.capture_load_hint"), sl);
         check("no setting buttons: only [Back]", JSON.stringify(page?.buttons?.map((b) => b.text.translate)) === JSON.stringify(["filmcam.book.back"]));
         check("telephoto is not listed (FEATURES.telephoto false)", !hasKey(page?.body, "filmcam.settings.telephoto"));
     } finally {

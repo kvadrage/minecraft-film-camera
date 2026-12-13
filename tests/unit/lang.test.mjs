@@ -13,8 +13,17 @@ const BP = join(ROOT, "src/behavior_pack");
 const TEXTS = join(ROOT, "src/resource_pack/texts");
 const LANGS = JSON.parse(readFileSync(join(TEXTS, "languages.json"), "utf8"));
 const NS = "filmcam";
-/** The vanilla lang files of the minimum and the newest test server (downloaded by tests/e2e/run.sh; not in git). */
-const VANILLA_DIRS = ["1.26.30.5", "1.26.70.3"].map((v) => join(ROOT, `tests/e2e/.data-${v}/resource_packs/vanilla/texts`));
+/**
+ * The vanilla lang files of the minimum and the newest test server (downloaded by tests/e2e/run.sh; not in git): the
+ * classic data dir .data-<v>, else a slot's copy .data-<v>-s<N> (E2E_SLOT=N; a worktree has only those).
+ */
+const E2E_DIR = join(ROOT, "tests/e2e");
+const VANILLA_DIRS = ["1.26.30.5", "1.26.70.3"].flatMap((v) => {
+    const classic = `.data-${v}`;
+    const names = existsSync(E2E_DIR) ? readdirSync(E2E_DIR).filter((n) => n === classic || (n.startsWith(`${classic}-s`) && /^\d+$/.test(n.slice(classic.length + 2)))) : [];
+    const pick = names.includes(classic) ? classic : names.sort()[0];
+    return pick ? [join(E2E_DIR, pick, "resource_packs/vanilla/texts")] : [];
+});
 
 /** The item and block names of decisions 1, 12 and 17 (spec §1): key = the English name with spaces removed. */
 const ITEM_NAMES = ["FilmCamera", "FilmRoll", "ExposedFilm", "Snapshot", "DarkroomTable", "PhotoFrame", "NightDeveloper", "InfraredDeveloper", "CameraHandbook"];
@@ -35,8 +44,11 @@ function readLang(code) {
     return out;
 }
 
-/** en_GB = en_US through this spelling map (spec §13); the map runs on values only, never on keys. */
-const SPELLING_GB = Object.freeze([[/([Cc])olor/g, "$1olour"], [/([Gg])ray/g, "$1rey"]]);
+/**
+ * en_GB = en_US through this spelling map (spec §13); the map runs on values only, never on keys. armor → armour since
+ * the handbook names the vanilla Armor Stand (en_GB's own lang: 'Armour Stand').
+ */
+const SPELLING_GB = Object.freeze([[/([Cc])olor/g, "$1olour"], [/([Gg])ray/g, "$1rey"], [/([Aa])rmor/g, "$1rmour"]]);
 /** @param {string} s */
 function british(s) {
     return SPELLING_GB.reduce((acc, [re, to]) => acc.replace(re, /** @type {string} */ (to)), s);
@@ -119,19 +131,21 @@ test("languages.json lists exactly the .lang files", () => {
     assert.deepEqual([...LANGS].sort(), ["en_GB", "en_US", "ru_RU"]);
 });
 
-test("the en_GB spelling map: color → colour, gray → grey, case kept, nothing else touched", () => {
+test("the en_GB spelling map: color → colour, gray → grey, armor → armour, case kept, nothing else touched", () => {
     assert.equal(british("Full color"), "Full colour");
     assert.equal(british("Colored glass, gray and Gray"), "Coloured glass, grey and Grey");
+    assert.equal(british("armor stands and an Armor Stand"), "armour stands and an Armour Stand");
     assert.equal(british("Night view ∙ 2×"), "Night view ∙ 2×");
     assert.equal(british(british("color")), "colour", "applying it twice changes nothing more");
+    assert.equal(british(british("armor")), "armour");
 });
 
 test("en_GB is en_US through the spelling map: the same keys in the same order, values mapped", () => {
     const us = readLang("en_US"), gb = readLang("en_GB");
     assert.deepEqual([...gb.keys()], [...us.keys()]);
     for (const [k, v] of us) assert.equal(gb.get(k), british(v), `en_GB ${k}`);
-    for (const [k, v] of us) assert.ok(!/colour|grey/i.test(v), `en_US ${k} uses a British spelling: "${v}"`);
-    for (const [k, v] of gb) assert.ok(!/color|gray/i.test(v), `en_GB ${k} uses an American spelling: "${v}"`);
+    for (const [k, v] of us) assert.ok(!/colour|grey|armour/i.test(v), `en_US ${k} uses a British spelling: "${v}"`);
+    for (const [k, v] of gb) assert.ok(!/color|gray|armor/i.test(v), `en_GB ${k} uses an American spelling: "${v}"`);
     // the map is not idle: the add-on has colour words (the colour process)
     assert.ok([...us].some(([k, v]) => gb.get(k) !== v), "at least one en_GB value differs from en_US");
 });
@@ -270,6 +284,88 @@ test("vanilla items are named by their exact vanilla names; the developers' line
     }
 });
 
+/**
+ * Does `line` name the vanilla `name` in any grammatical form? Each word of the name must appear, in order, with at
+ * most its ending changed (a word longer than four letters loses its last two: «Спешик» → «спеш…», "Armor" → "arm…").
+ * @param {string} line @param {string} name
+ */
+function namesInAnyForm(line, name) {
+    const stem = (w) => (w.length > 4 ? w.slice(0, -2) : w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(name.toLowerCase().split(/\s+/).map((w) => `(?<!\\p{L})${stem(w)}\\p{L}*`).join(" "), "u").test(line.toLowerCase());
+}
+
+test("the hidden-stores line (filmcam.guide.snap.store_refused): its English, en_GB's armour, its Russian", () => {
+    assert.equal(readLang("en_US").get("filmcam.guide.snap.store_refused"), "Decorated pots, shelves, armor stands and allays don't take them either");
+    assert.equal(readLang("en_GB").get("filmcam.guide.snap.store_refused"), "Decorated pots, shelves, armour stands and allays don't take them either");
+    assert.equal(readLang("ru_RU").get("filmcam.guide.snap.store_refused"), "Украшенные горшки, полки, стойки для доспехов и спешики их тоже не берут");
+    // the name check below bites: the allay's subtitles say «Тихоня», its name is «Спешик»
+    assert.ok(namesInAnyForm("и спешики их", "Спешик") && !namesInAnyForm("и тихони их", "Спешик") && namesInAnyForm("armour stands", "Armour Stand"));
+});
+
+test("the hidden-stores line names the vanilla blocks and mobs by the game's own names (any plural form)", { skip: !hasVanilla && "no vanilla lang files (tests/e2e/.data-*)" }, () => {
+    // shelves: the game names them per wood ('Oak Shelf', «Полка из дуба»): the line uses the shelf word itself
+    const HEAD = { en_US: -1, en_GB: -1, ru_RU: 0 };
+    for (const code of LANGS) {
+        const line = readLang(code).get("filmcam.guide.snap.store_refused"), vanilla = vanillaLang(code);
+        for (const n of ["tile.decorated_pot.name", "item.armor_stand.name", "entity.allay.name"]) {
+            assert.ok(vanilla.get(n), `${code}: vanilla ${n}`);
+            assert.ok(namesInAnyForm(line, vanilla.get(n)), `${code}: "${line}" must name ${n} "${vanilla.get(n)}"`);
+        }
+        const shelf = vanilla.get("tile.oak_shelf.name")?.split(/\s+/).at(HEAD[code]);
+        assert.ok(shelf && namesInAnyForm(line, shelf), `${code}: "${line}" must name shelves ("${shelf}")`);
+    }
+});
+
+test("the handbook's clearer lines (integration check 2026-12-13): the store is room for rolls, the portion line heads the costs, a blank frame has no picture", () => {
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.guide.film.store"), "Undeveloped film is kept in the world ∙ room for rolls: %s");
+    assert.equal(ru.get("filmcam.guide.film.store"), "Непроявленная плёнка хранится в мире ∙ места для плёнок: %s");
+    assert.equal(en.get("filmcam.guide.dark.portion"), "Frames per portion: %s ∙ one portion costs:");
+    assert.equal(ru.get("filmcam.guide.dark.portion"), "Кадров на одну порцию: %s ∙ одна порция стоит:");
+    assert.equal(en.get("filmcam.guide.film.blank"), "A blank frame has no picture any more (lost or already developed): it costs nothing");
+    assert.equal(ru.get("filmcam.guide.film.blank"), "В пустом кадре картинки больше нет (потеряна или уже проявлена): за него не платят");
+    // the portion line is the header of the cost lines under it (core/guide_content.js puts them right after it)
+    for (const code of LANGS) assert.ok(readLang(code).get("filmcam.guide.dark.portion").endsWith(":"), `${code}: the portion line ends with ':'`);
+});
+
+test("the settings page explains capture load: the hint starts with the page's own word for Light", () => {
+    assert.equal(readLang("en_US").get("filmcam.settings.capture_load_hint"), "Light: photos take longer, the game stays smoother");
+    assert.equal(readLang("ru_RU").get("filmcam.settings.capture_load_hint"), "Лёгкая: снимки дольше, игра плавнее");
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        assert.ok(lang.get("filmcam.settings.capture_load_hint").toLowerCase().startsWith(`${lang.get("filmcam.settings.light").toLowerCase()}:`), `${code}: names the value as [Capture load: …] does`);
+    }
+});
+
+test("the /filmcam:status page: the pack's name as its title in every language, the rays line says it reads 0 while developing, [OK] is the game's own word", () => {
+    for (const code of LANGS) assert.equal(readLang(code).get("filmcam.status.title"), "Film Camera", `${code}: the pack's name, untranslated`);
+    // the work queue counts rays only for captures: during a development the last work tick has none
+    assert.equal(readLang("en_US").get("filmcam.status.rays"), "Rays in the last work tick (0 while developing): %s ∙ time: %s");
+    assert.equal(readLang("ru_RU").get("filmcam.status.rays"), "Лучей за последний рабочий тик (при проявке 0): %s ∙ время: %s");
+    for (const code of LANGS) assert.ok(!readLang(code).has("filmcam.status.ok"), `${code}: the pages' [OK] is the vanilla gui.ok (RU «ОК»), not our own key`);
+});
+
+test("the vanilla keys our pages and buttons use exist in the game's own lang files (a missing one shows as the raw key)", { skip: !hasVanilla && "no vanilla lang files (tests/e2e/.data-*)" }, () => {
+    for (const code of LANGS) {
+        const vanilla = vanillaLang(code);
+        for (const k of ["gui.ok", "gui.cancel", "hudScreen.tooltip.basic.sneak", "hudScreen.tooltip.basic.jump"]) assert.ok(vanilla.get(k), `${code}: ${k}`);
+    }
+    assert.equal(vanillaLang("ru_RU").get("gui.ok"), "ОК", "Russian [OK] is the game's Cyrillic «ОК»");
+    assert.equal(vanillaLang("en_US").get("gui.ok"), "OK");
+});
+
+test("the touch Look control names the button the film and snapshots really have (filmcam.action.look), never the handbook's Read", () => {
+    // the handbook chapters put it into 'Negatives: %s while holding the Exposed Film' and 'See a snapshot: %s …'
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        const look = lang.get("filmcam.guide.ctl.touch.look");
+        assert.ok(look.includes(lang.get("filmcam.action.look")), `${code}: "${look}" names the item's Look button "${lang.get("filmcam.action.look")}"`);
+        assert.ok(!/read|читать/i.test(look), `${code}: "${look}" names a Read button the film and snapshots don't have`);
+    }
+    assert.equal(readLang("en_US").get("filmcam.guide.ctl.touch.look"), "the Look button, or a tap on a block");
+    assert.equal(readLang("ru_RU").get("filmcam.guide.ctl.touch.look"), "кнопка «Смотреть» или касание блока");
+});
+
 test("Russian: [Take the snapshot] is «Забрать снимок», never «Снять» (the shutter word); our frame is «Фоторамка», «Рамка» is vanilla", () => {
     const ru = readLang("ru_RU");
     assert.equal(ru.get("filmcam.msg.viewer.btn.take"), "Забрать снимок");
@@ -283,4 +379,17 @@ test("Russian: [Take the snapshot] is «Забрать снимок», never «�
     }
     // texts about vanilla item frames say «рамка»
     for (const k of ["filmcam.msg.vframe.refused", "filmcam.guide.snap.vframe_icon"]) assert.ok(/(?<!\p{L})рамк/iu.test(ru.get(k)), k);
+});
+
+test("Russian /filmcam:inspect: the roll id is the film's code («Код плёнки»), not a film called «abcd1234»", () => {
+    const ru = readLang("ru_RU");
+    assert.equal(ru.get("filmcam.cmd.inspect.roll"), "Код плёнки: %s ∙ кадров в хранилище: %s");
+    assert.equal(ru.get("filmcam.cmd.inspect.snapshot"), "Снимок: %s ∙ код плёнки %s ∙ кадр %s");
+});
+
+test("Russian: the handbook's item-frame lines say «обычная рамка», next to the chapter's «фоторамка» lines", () => {
+    const ru = readLang("ru_RU");
+    assert.equal(ru.get("filmcam.guide.snap.vframe_icon"), "В обычной рамке виден только значок снимка");
+    assert.equal(ru.get("filmcam.guide.snap.vframe_refused"), "Отснятую плёнку и фотоаппарат с кадрами в обычную рамку не вставить");
+    for (const k of ["filmcam.guide.snap.vframe_icon", "filmcam.guide.snap.vframe_refused"]) assert.ok(/(?<!\p{L})обычн\p{L}* рамк/iu.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
 });

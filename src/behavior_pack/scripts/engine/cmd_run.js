@@ -41,7 +41,8 @@ import { statusLines, statusLine, inspectLines, framesLines, framesLine, pruneLi
  * The answer to ENGINE.frames.adminTake's FrameResult (area D; core/frames.js commitFrame "take" with admin), mapped
  * outcome by outcome — never D's message keys passed through blindly:
  *   ok → 'Snapshot taken from Photo Frame %s'; "rights" (D re-checks isAdmin: e.g. an NPC button a Member clicked) →
- *   'Only operators can do this.'; "inv_full" → 'Make room in your inventory' (actionbar, as the pre-check);
+ *   'Only operators can do this.'; "inv_full" → 'Make room in your inventory' (in chat with the refusal click, as the
+ *   pre-check: every answer of the command is a chat line, review R6);
  *   "gone" / "empty" / "stale" / anything else → 'That Photo Frame holds no snapshot now'.
  * @param {{ ok?: boolean, outcome?: string } | undefined} r
  * @returns {{ kind: "taken" | "rights" | "inv_full" | "empty", key: string }}
@@ -60,6 +61,10 @@ export const VALUE_ENUM = "filmcam:value";
 export const ONOFF_ENUM = "filmcam:onoff";
 /** /filmcam:fix at most once per this many ticks per player (spec §11). */
 export const FIX_GAP = 20;
+/** The pages' one button: the game's own [OK] (vanilla gui.ok: "OK", RU «ОК»). */
+export const OK_KEY = "gui.ok";
+/** The refusal click of 'Make room in your inventory' (spec §13 inv.full: random.click at pitch 0.6). */
+const INV_FULL_SOUND = Object.freeze({ sound: "random.click", pitch: 0.6 });
 /** The answers of /filmcam:fix per ENGINE.viewfinder.fix result (registry.js FixResult). */
 export const FIX_KEYS = Object.freeze({
     session: "filmcam.cmd.fix.session",
@@ -215,7 +220,7 @@ export function createCommands(ctx, deps) {
         const p = src.player;
         later("page", () => {
             if (!stillAllowed(src) || !p || !ctx.valid(p)) return;
-            deps.ui.show(deps.ui.actionForm(title, lines(...body()), [{ text: tr("filmcam.status.ok") }]), p, log).catch((e) => ctx.error("E page", e));
+            deps.ui.show(deps.ui.actionForm(title, lines(...body()), [{ text: tr(OK_KEY) }]), p, log).catch((e) => ctx.error("E page", e));
         });
     }
 
@@ -256,8 +261,9 @@ export function createCommands(ctx, deps) {
             const r = read("roll", () => rollStatus(ctx.store, roll, listed, now));
             if (!r) return undefined;
             const online = r.hold ? ctx.playerById(r.hold) : undefined;
-            const holder = r.hold ? (online ? online.name : `${r.holdName || r.hold} (offline)`) : "";
-            return { roll, known: r.known, stored: r.stored, blank: r.blank, seenAge: r.seenAge, holder };
+            // the holder's name only — an offline holder's stored name ("" unknown), never the raw player id (review R9)
+            const holder = r.hold ? (online ? String(online.name) : r.holdName) : "";
+            return { roll, known: r.known, stored: r.stored, blank: r.blank, seenAge: r.seenAge, holder, offline: !!r.hold && !online };
         };
         if (typeId === ITEM_CAMERA) {
             d.kind = "camera";
@@ -441,13 +447,13 @@ export function createCommands(ctx, deps) {
                     return;
                 }
                 if (!ctx.items.hasFreeSlot(p)) {
-                    ctx.msg(p, "filmcam.msg.inv.full", [], { sound: "random.click", pitch: 0.6 });
+                    ctx.chat(p, "filmcam.msg.inv.full", [], INV_FULL_SOUND); // in chat, like the command's other answers
                     return;
                 }
                 const r = ENGINE.frames.adminTake(p, want.key);
                 if (!ctx.valid(p)) return;
                 const out = framesTakeAnswer(r);
-                if (out.kind === "inv_full") ctx.msg(p, "filmcam.msg.inv.full", [], { sound: "random.click", pitch: 0.6 });
+                if (out.kind === "inv_full") ctx.chat(p, out.key, [], INV_FULL_SOUND);
                 else ctx.chat(p, out.key, out.kind === "taken" ? [String(k)] : []);
             });
             return ok();
@@ -475,7 +481,7 @@ export function createCommands(ctx, deps) {
                 }
                 if (!p) log(`/filmcam:prune: ${pruneLine(r)}`);
                 else if (!ctx.valid(p)) return;
-                else if (r.dryRun) deps.ui.show(deps.ui.actionForm(tr("filmcam.cmd.prune.title"), lines(...pruneLines(r)), [{ text: tr("filmcam.status.ok") }]), p, log).catch((e) => ctx.error("E prune page", e));
+                else if (r.dryRun) deps.ui.show(deps.ui.actionForm(tr("filmcam.cmd.prune.title"), lines(...pruneLines(r)), [{ text: tr(OK_KEY) }]), p, log).catch((e) => ctx.error("E prune page", e));
                 else ctx.chat(p, "filmcam.msg.cmd.pruned", [String(r.rolls.length), String(r.frames)]);
             });
             return ok(src.player ? undefined : h === null ? "Film store dry run: the list follows in the log" : `Pruning rolls unseen for ${h} h: the result follows in the log`);
