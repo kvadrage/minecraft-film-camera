@@ -18,6 +18,10 @@
                          gap every 12 px; without an opaque image those gaps showed the world through the form's
                          translucent body (retail R3, spikes/render-p2 FINDINGS fix 5) — now they are a uniform dark
                          grid. The image keeps the label's verified geometry (["100%", "default"] inside it).
+                         The label centres its lines (text_alignment center): the body is ~201 GUI px wide and a
+                         picture row 192, so a left-aligned picture left ~9 GUI px of the dark backing on its right
+                         only (the integration walk on retail 1.26.70.3); every row is 80 glyphs of advance 10, so
+                         centring moves the whole picture as one block, ~4.5 GUI px of backing on each side.
 
 Every vanilla element is touched only through "modifications" (insert a control, append bindings); every control
 of ours is named filmcam_*. The codes and bindings below are the strings of src/behavior_pack/scripts/core/ui_codes.js
@@ -162,6 +166,7 @@ def server_form():
             "shadow": False,
             "size": ["100%", "default"],
             "color": [1, 1, 1],
+            "text_alignment": "center",  # every row is equally wide: the picture is centred on the backing
             "layer": 1,  # one above the backing image (a child's layer is relative to its parent)
             "bindings": [{"binding_name": FORM_TEXT_BINDING}],
         },
