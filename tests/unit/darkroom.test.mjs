@@ -197,8 +197,12 @@ test("the one-tap Full color fallback: 'As shot' unaffordable (no Night Develope
     assert.deepEqual(pp.buttons, ["change", "negatives"]);
     // another process chosen, a Visitor, a job still queued, creative → no fallback
     assert.equal(planDarkroom({ film: NINE, filmSlot: 0, hasFrame: hasAll, slots: dyes, choice: { process: "ir" } }).color, null);
-    assert.deepEqual(planDarkroom({ film: NINE, filmSlot: 0, hasFrame: hasAll, slots: dyes, visitor: true }).buttons, ["negatives"]);
-    assert.deepEqual(planDarkroom({ film: NINE, filmSlot: 0, hasFrame: hasAll, slots: dyes, developing: true }).buttons, ["negatives"]);
+    // (with dyes and an ink sac: no fallback plan at all, so D1 names no fallback costs to a player who can't press one)
+    const dyesInk = inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 3], 2: [YELLOW, 3], 3: [BLUE, 3], 4: [INK, 3] });
+    for (const o of [{ visitor: true }, { developing: true }]) {
+        const pg = planDarkroom({ film: NINE, filmSlot: 0, hasFrame: hasAll, slots: dyesInk, ...o });
+        assert.deepEqual([pg.buttons, pg.color, pg.bw], [["negatives"], null, null], JSON.stringify(o));
+    }
     const free = planDarkroom({ film: NINE, filmSlot: 0, hasFrame: hasAll, slots: inv({ 0: [EXPOSED_FILM, 1] }), creative: true });
     assert.deepEqual(free.buttons, ["develop", "change", "negatives"]);
     assert.equal(free.color, null);
