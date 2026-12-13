@@ -50,6 +50,7 @@ Ports and the emulator are shared by **every add-on repo on this Mac**; a contai
 | Resource | Scope | Rule |
 |---|---|---|
 | `filmcam-bds` (E2E) + host UDP 19143 (`E2E_BOT_PORT`, bots) | this repo and its worktrees | lock `filmcam-e2e`; the port must differ from the other repos' |
+| E2E slots `filmcam-bds-s<N>` (`E2E_SLOT=N tests/e2e/run.sh`: data `.data-<v>-s<N>`, build `.build-s<N>`, bot UDP 19170+N) | one agent per slot | lock `filmcam-e2e-s<N>`; v0.1 engine areas A=3, B=4, C=5, D=6, E=7, the integrator 2, the main session 1 (docs/engine-plan.md §9); at most 3 full runs at once on this Mac (Docker ~7.7 GiB, ~0.9 GiB per BDS) |
 | other add-on repos' containers (Prank Chest: `prankchest-bds` on UDP 19140, `prankchest-play`, `prankchest-x-*`) | their own sessions | never stop, restart or reconfigure them |
 | `filmcam-play` (LAN server for devices), TCP+UDP 19132 | Mac-wide port: one play server at a time | the owner's: never stop it or another repo's `*-play` (a tester may be on it); joining is fine; port taken → ask |
 | `emulator-5570` (the owner's signed-in AVD, retail game) + its scene server, TCP+UDP 19155 | Mac-wide, one session at a time | lock `emulator-5570`; never wipe or re-create the AVD, sign out, switch accounts, buy or update the game (its version pins every scene BDS); leave it as found (language, settings) |
@@ -67,7 +68,7 @@ rm -rf "$L"
 ```
 Before an emulator session also check that nothing else drives it (`docker ps` shows nothing on 19155). A lock older
 than 2 hours whose holder runs nothing (`docker ps`, `ps`, its STATUS.md) is stale: note it in your STATUS.md and
-remove it.
+remove it. A live lock is never removed: wait and retry (every 2 min), and report it if it is still held after 30 min.
 
 ## Safety and limits (all agents)
 - Accounts, sign-ins, purchases, 2FA, store logins: owner only. Prepare everything up to that step, then ask.
