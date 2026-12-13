@@ -316,10 +316,11 @@ test("the hidden-stores line names the vanilla blocks and mobs by the game's own
     }
 });
 
-test("the handbook's clearer lines (integration check 2026-12-13): the store is room for rolls, the portion line heads the costs, a blank frame has no picture", () => {
+test("the handbook's clearer lines (integration check 2026-12-13): each player's room for rolls, the portion line heads the costs, a blank frame has no picture", () => {
     const en = readLang("en_US"), ru = readLang("ru_RU");
-    assert.equal(en.get("filmcam.guide.film.store"), "Undeveloped film is kept in the world ∙ room for rolls: %s");
-    assert.equal(ru.get("filmcam.guide.film.store"), "Непроявленная плёнка хранится в мире ∙ места для плёнок: %s");
+    // the number is FILM_SHARE_MAX in rolls (core/guide_content.js): what one photographer may keep, not the world's store
+    assert.equal(en.get("filmcam.guide.film.store"), "Undeveloped film is kept in the world ∙ room for rolls per player: %s");
+    assert.equal(ru.get("filmcam.guide.film.store"), "Непроявленная плёнка хранится в мире ∙ у каждого места для плёнок: %s");
     assert.equal(en.get("filmcam.guide.dark.portion"), "Frames per portion: %s ∙ one portion costs:");
     assert.equal(ru.get("filmcam.guide.dark.portion"), "Кадров на одну порцию: %s ∙ одна порция стоит:");
     assert.equal(en.get("filmcam.guide.film.blank"), "A blank frame has no picture any more (lost or already developed): it costs nothing");

@@ -183,7 +183,7 @@ filmcam.guide.film.full=Inventory full: the camera keeps the roll until there is
 filmcam.guide.film.creative=Creative mode: film is never used up
 filmcam.guide.film.negatives=Negatives: %s while holding the Exposed Film
 filmcam.guide.film.anyone=Anyone holding the film can view and develop it
-filmcam.guide.film.store=Undeveloped film is kept in the world ∙ room for rolls: %s
+filmcam.guide.film.store=Undeveloped film is kept in the world ∙ room for rolls per player: %s
 filmcam.guide.film.free=When it is full, develop film to free room for new shots
 filmcam.guide.film.blank=A blank frame has no picture any more (lost or already developed): it costs nothing
 ## Camera Handbook: darkroom

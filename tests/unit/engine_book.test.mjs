@@ -8,7 +8,7 @@ import { createGiver, BOOK_FLAG, JOIN_DELAY, RETRY_TICKS } from "../../src/behav
 import { defaults, parseStored, serializeSettings, FEATURES } from "../../src/behavior_pack/scripts/core/settings.js";
 import { MAX_LINES, CHAPTERS } from "../../src/behavior_pack/scripts/core/guide_content.js";
 import { COSTS, AS_SHOT, FRAMES_PER_PORTION } from "../../src/behavior_pack/scripts/core/darkroom.js";
-import { FILM_CAP, FILM_STORE_MAX } from "../../src/behavior_pack/scripts/core/film_store.js";
+import { FILM_CAP, FILM_SHARE_MAX, FILM_STORE_MAX } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { checkKeyArgs, checkForm, assertLangArgs } from "./lang_args.mjs";
 
 afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
@@ -168,7 +168,7 @@ test("guideRules come from the code's own tables (the handbook can't drift from 
     assert.deepEqual(guideRules({ settings: { get: () => defaults(), features: { telephoto: true } } }).zoomSteps, [1, 1.5, 2, 4, 8]);
     assert.deepEqual(r.modes, ["plain", "night", "thermal"]);
     assert.equal(r.filmFrames, FILM_CAP);
-    assert.equal(r.storeFrames, FILM_STORE_MAX);
+    assert.equal(r.shareFrames, FILM_SHARE_MAX, "each photographer's room (the shutter's per-player cap), not the world's");
     assert.equal(r.framesPerPortion, FRAMES_PER_PORTION);
     assert.equal(r.costs, COSTS);
     assert.equal(r.asShot, AS_SHOT);
@@ -180,6 +180,19 @@ test("guideRules come from the code's own tables (the handbook can't drift from 
     assert.equal(r.sneakShoots, false);
     const other = guideRules(ctx, { menuZoom: false, sneakShoots: true });
     assert.deepEqual([other.menuZoom, other.sneakShoots], [false, true]);
+});
+
+test("book: the film chapter gives the reader's own room — FILM_SHARE_MAX / FILM_CAP = 8 rolls (the shutter refuses the 9th), never the world's 16", async () => {
+    const { ctx } = fakeCtx();
+    const ui = fakeUi();
+    const book = createBook(ctx, ui);
+    ui.answers.push(press("filmcam.book.next"));
+    await book.openChapter(P("r"), "film", 0);
+    const line = ui.shown.flatMap((f) => bodyLines(f.body)).find((l) => hasKey(l, "filmcam.guide.film.store"));
+    const n = line?.rawtext?.[1]?.with?.rawtext?.[0]?.text;
+    assert.equal(n, String(FILM_SHARE_MAX / FILM_CAP), JSON.stringify(line));
+    assert.equal(n, "8");
+    assert.notEqual(n, String(FILM_STORE_MAX / FILM_CAP), "the world's cap is no player's room");
 });
 
 test("book: the camera chapter describes the beta's camera menu — [Zoom: …] in the menu line, 'or the camera menu' on the zoom line", async () => {

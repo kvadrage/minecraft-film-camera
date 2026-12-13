@@ -5,9 +5,9 @@
 // (the texts live in the RP lang files). engine/book.js turns a page into an ActionForm (title + body +
 // buttons only) and follows each button's `go`.
 //
-// Nothing the code decides is written into a lang text: the zoom ladder, the modes, the frames per roll, the
-// store's size, the darkroom's costs and 'As shot' mapping and the picture tiers come in through
-// GuideRules from the tables the code itself uses (book.js passes zoomLadder(), the darkroom cost table, …),
+// Nothing the code decides is written into a lang text: the zoom ladder, the modes, the frames per roll, each
+// photographer's room in the film store, the darkroom's costs and 'As shot' mapping and the picture tiers come in
+// through GuideRules from the tables the code itself uses (book.js passes zoomLadder(), the darkroom cost table, …),
 // and the control lines come from CONTROLS, so the handbook can't drift from the game.
 //
 // Lang keys are written out in full below (lower case, so tests/unit/lang.test.mjs finds every one);
@@ -98,7 +98,7 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.film.creative": 0,   // Creative mode: film is never used up
     "filmcam.guide.film.negatives": 1,  // Negatives: %s while holding the Exposed Film
     "filmcam.guide.film.anyone": 0,     // Anyone holding the film can view and develop it
-    "filmcam.guide.film.store": 1,      // Undeveloped film is kept in the world ∙ room for rolls: %s
+    "filmcam.guide.film.store": 1,      // Undeveloped film is kept in the world ∙ room for rolls per player: %s
     "filmcam.guide.film.free": 0,       // When it is full, develop film to free room for new shots
     "filmcam.guide.film.blank": 0,      // A blank frame has no picture any more (lost or already developed): it costs nothing
     // darkroom
@@ -302,7 +302,7 @@ export const CAMERA_PAGE_ACTIONS = Object.freeze(/** @type {Action[]} */ (["shoo
  *   zoomSteps: readonly number[],
  *   modes: readonly string[],
  *   filmFrames: number,
- *   storeFrames: number,
+ *   shareFrames: number,
  *   framesPerPortion: number,
  *   costs: readonly ProcessCost[],
  *   asShot: Readonly<Record<string, string>>,
@@ -312,7 +312,9 @@ export const CAMERA_PAGE_ACTIONS = Object.freeze(/** @type {Action[]} */ (["shoo
  *   sneakShoots?: boolean,
  * }} GuideRules
  *   zoomSteps: the ladder the running game offers (core/zoom.js zoomLadder(telephoto on and shipped));
- *   modes: the live modes in order; filmFrames: frames per roll (12); storeFrames: FILM_STORE_MAX (192);
+ *   modes: the live modes in order; filmFrames: frames per roll (12); shareFrames: FILM_SHARE_MAX (96), the
+ *   undeveloped frames one photographer may keep (the shutter refuses beyond it) — the film chapter shows it as rolls
+ *   (8), never the world's FILM_STORE_MAX (192 = 16 rolls, more than any one player gets);
  *   framesPerPortion / costs / asShot: the darkroom's tables; tiers: the viewer's picture tiers;
  *   controls: a controls table that replaces the built-in ones (default CONTROLS, or SNEAK_SHOOT_CONTROLS);
  *   menuZoom: the camera menu has [Zoom: …] and a raise keeps the zoom stored on the camera (the R5 fallback: area A's
@@ -505,7 +507,8 @@ export function chapterLines(chapter, ctx) {
             item(tr("filmcam.guide.film.full")),
             item(tr("filmcam.guide.film.creative")),
         ]);
-        const rolls = r.filmFrames > 0 && r.storeFrames > 0 ? Math.floor(r.storeFrames / r.filmFrames) : 0;
+        // each photographer's room (FILM_SHARE_MAX in rolls): the shutter refuses the reader's next shot beyond it
+        const rolls = r.filmFrames > 0 && r.shareFrames > 0 ? Math.floor(r.shareFrames / r.filmFrames) : 0;
         sections.push([
             look ? item(tr("filmcam.guide.film.negatives", look)) : undefined,
             item(tr("filmcam.guide.film.anyone")),

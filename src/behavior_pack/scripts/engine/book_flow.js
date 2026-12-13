@@ -3,9 +3,10 @@
 // scripted player swaps their classes), everything else through ctx (tests/unit/engine_book.test.mjs drives fakes).
 //
 // Pages are core/guide_content.js data (title, ≤ 6 body lines, buttons with a `go`), built from the code's OWN tables
-// (guideRules below: the zoom ladder the game offers, the modes, frames per roll, the store's size, the darkroom's costs
-// and 'As shot' table, the picture tiers), so the handbook can't drift from the game. Each page is one ActionForm (title
-// + body + buttons only); a pressed button plays the page-turn sound for the reader only (F27) and follows its `go`:
+// (guideRules below: the zoom ladder the game offers, the modes, frames per roll, each photographer's room in the film
+// store, the darkroom's costs and 'As shot' table, the picture tiers), so the handbook can't drift from the game.
+// Each page is one ActionForm (title + body + buttons only); a pressed button plays the page-turn sound for the reader
+// only (F27) and follows its `go`:
 //   main → the five chapters for everyone · chapter → its pages ([Next], [Other controls] on the camera's controls
 //   page, [Back]) · settings → everyone sees the values; operators get a button per listed option and [Reset to defaults].
 // Settings writes go through engine/settings_engine.js: the operator's rights are re-checked right before every write,
@@ -17,7 +18,7 @@ import { mainPage, chapterPage, settingsPage, resetConfirm, pageBody, inputKindO
 import { telephotoEnabled, optionById, valueKey } from "../core/settings.js";
 import { zoomLadder } from "../core/zoom.js";
 import { MODES } from "../core/viewfinder.js";
-import { FILM_CAP, FILM_STORE_MAX } from "../core/film_store.js";
+import { FILM_CAP, FILM_SHARE_MAX } from "../core/film_store.js";
 import { COSTS, AS_SHOT, FRAMES_PER_PORTION } from "../core/darkroom.js";
 import { createSettingsWriter } from "./settings_engine.js";
 import { MENU_ZOOM, SNEAK_SHOOTS } from "./vf_engine.js";
@@ -73,7 +74,7 @@ export function guideRules(ctx, fallbacks = VF_FALLBACKS) {
         zoomSteps: zoomLadder(telephotoEnabled(ctx.settings.get(), ctx.settings.features)),
         modes: [...MODES],
         filmFrames: FILM_CAP,
-        storeFrames: FILM_STORE_MAX,
+        shareFrames: FILM_SHARE_MAX, // the reader's own room (the shutter's per-photographer cap), not the world's
         framesPerPortion: FRAMES_PER_PORTION,
         costs: COSTS,
         asShot: AS_SHOT,

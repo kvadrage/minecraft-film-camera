@@ -20,7 +20,7 @@ const RULES = Object.freeze({
     zoomSteps: [1, 1.5, 2],
     modes: ["plain", "night", "thermal"],
     filmFrames: 12,
-    storeFrames: 192,
+    shareFrames: 96,
     framesPerPortion: 4,
     costs: [
         { process: "bw", slots: [{ ids: ["minecraft:ink_sac", "minecraft:black_dye"], count: 1 }] },
@@ -310,15 +310,21 @@ test("'As shot' lines come from the darkroom's mode → process table", () => {
     assert.ok(!other.some((l) => l.includes("filmcam.mode.night")));
 });
 
-test("film chapter: frames per roll and the store's rolls (192 / 12 = 16) come from the rules; Look follows the input kind", () => {
+test("film chapter: frames per roll and each photographer's room in rolls (FILM_SHARE_MAX 96 / 12 = 8) come from the rules; Look follows the input kind", () => {
     const text = chapterLines("film", ctx({ kind: "keyboard" })).flat().map(flat);
     assert.ok(text.includes("∙ <filmcam.guide.film.frames|12>"));
-    assert.ok(text.includes("∙ <filmcam.guide.film.store|16>"));
+    // the shutter refuses a photographer's 97th undeveloped frame (the 9th roll): the world's 192 / 12 = 16 is never the reader's room
+    assert.ok(text.includes("∙ <filmcam.guide.film.store|8>"), JSON.stringify(text));
+    assert.ok(!text.some((l) => l.includes("film.store|16")));
     assert.ok(text.includes("∙ <filmcam.guide.film.negatives|<filmcam.guide.ctl.keyboard.look>>"));
     const touch = chapterLines("film", ctx({ kind: "touch" })).flat().map(flat);
     assert.ok(touch.includes("∙ <filmcam.guide.film.negatives|<filmcam.guide.ctl.touch.look>>"));
-    const other = chapterLines("film", { rules: { ...RULES, storeFrames: 96 }, nameOf }).flat().map(flat);
-    assert.ok(other.includes("∙ <filmcam.guide.film.store|8>"));
+    const other = chapterLines("film", { rules: { ...RULES, shareFrames: 48 }, nameOf }).flat().map(flat);
+    assert.ok(other.includes("∙ <filmcam.guide.film.store|4>"));
+    // a partial roll is no room for a roll (rounded down); no share at all leaves the line out
+    assert.ok(chapterLines("film", { rules: { ...RULES, shareFrames: 100 }, nameOf }).flat().map(flat).includes("∙ <filmcam.guide.film.store|8>"));
+    const none = chapterLines("film", { rules: { ...RULES, shareFrames: 0 }, nameOf }).flat().map(flat);
+    assert.ok(!none.some((l) => l.includes("filmcam.guide.film.store")));
 });
 
 test("snapshots chapter: the picture tiers come from the rules; the vanilla item frame rules are there", () => {
