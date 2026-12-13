@@ -6,6 +6,7 @@
 #   BOTS=1 spikes/stage1/run.sh               cheats OFF, transport raknet (real-client bots on UDP 19143; 1.26.66.1 only)
 #   NOEXP=1 spikes/stage1/run.sh              a fresh world WITHOUT experiments + a production-like manifest (S1)
 #   FRAME_INTERACT=1 spikes/stage1/run.sh     the frame component also registers onPlayerInteract
+#   RUN_TAG=x spikes/stage1/run.sh            boot log logs/boot-<version>-<world>[…]-x.txt (keeps the S1–S10 ones)
 #   spikes/stage1/run.sh stop                 stop the container
 # Then: spikes/stage1/op.sh '{"op":…}'  /  spikes/stage1/cmd.sh '<console command>'.
 # Needs the E2E world of that version (tests/e2e/run.sh creates it) and the lock /tmp/bedrock-locks/filmcam-e2e.
@@ -70,6 +71,7 @@ if ! wait_log "$start" "$marker" 600; then
 fi
 sleep 2
 tag="$BDS_VERSION-$S1_LEVEL"; [[ "${BOTS:-0}" == 1 ]] && tag+=-bots; [[ "${FRAME_INTERACT:-0}" == 1 ]] && tag+=-fi; true
+[[ -n "${RUN_TAG:-}" ]] && tag+="-$RUN_TAG"; true   # RUN_TAG=s13: keep earlier boot logs (S11+ runs)
 docker logs filmcam-bds 2>&1 | tail -n +"$start" > "$logdir/boot-$tag.txt"
 echo "== content log (errors/warnings) since start:"
 grep -nE " (ERROR|WARN)\]|\]\[(error|warning)\]|-error|-warning|Error|Warning" "$logdir/boot-$tag.txt" | grep -v "FILMCAM_" || echo "   (none)"

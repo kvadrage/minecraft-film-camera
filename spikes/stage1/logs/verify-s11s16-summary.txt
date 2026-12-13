@@ -1,0 +1,106 @@
+VERIFY pass over S11–S16 (2026-12-13, independent verifier). The spike agents' own ops were re-run unchanged; new independent
+checks live in scripts/v_verify.js (v_bc, v_dp_write/v_dp_check = exact string equality without hashes or manifests, v_r1,
+v_ender, v_shulker_break). A fresh world copy filmcam-vfy per build (deleted afterwards). Raw answers: logs/ops-<build>-verify.jsonl;
+bot records: logs/verify-bots-1.26.66.1.jsonl; restarts: logs/verify-restarts-<build>.txt; boots, the SIGKILL timeline, the S13 and
+watchdog lines: logs/verify-docker-excerpts-<build>.txt; autosave writes: logs/verify-dbwatch-1.26.66.1.txt (1.26.30.5: inside its
+excerpts file). Boot logs: logs/boot-<build>-filmcam-vfy*-verify*.txt. BDS in Docker (emulated): timings are ratios.
+
+== S14 world store
+- Value limit (s14_limits): 32,767 UTF-8 B passes and 32,768 throws for ASCII, 2-, 3- and 4-byte characters; a 98,301-B string throws;
+  a throwing write keeps the old value. Identical on 1.26.30.5, 1.26.66.1 and (new) 1.26.70.3.
+- getDynamicPropertyTotalByteCount counts the KEY in UTF-8 bytes (v_bc, 3 builds): Cyrillic key (14 chars, 18 B) + 1,000 ASCII → +1,020;
+  ASCII key (14) → +1,016; 10 emoji (20 UTF-16 units, 40 B) → +56. Formula key B + value B + 2 confirmed.
+- Keys up to 32,767 chars are accepted and listed in-session (3 builds); never written across a save (only the 21–32-char store keys
+  were persisted and read back after restarts).
+- Byte-exact after restarts: 1.26.66.1 s14_verify 336/336 after a graceful restart, after a SIGKILL restart and after a second graceful
+  restart; v_dp_check 8/8 strings of exactly 32,767 B of mixed 1–4-byte UTF-8 (surrogate pairs, Cyrillic keys) and 4/4 (set C) every
+  time. 1.26.30.5: 50/50 + 8/8 (graceful), 50/50 + C 4/4 (after SIGKILL). 1.26.70.3: 8/8 (graceful).
+- Crash durability (new, direct test): a write survives only if an autosave happened after it.
+  1.26.66.1: C written 09:32:28.3, autosave blob (+6,565,981 B) 09:32:47.6, B written 09:32:54.7, docker kill (SIGKILL) 09:32:55.3 →
+  C 4/4 exact, B 0/4 missing (its marker too); boot totalBytes 6,563,244 = the value right after C.
+  1.26.30.5: autosave 09:46:06.8, B written 09:46:12.7, SIGKILL 09:46:13.3 → C 4/4, B 0/4.
+  system.currentTick also rewinds to the last save: 58,459 (B's write) → 58,213 at the next worldLoad; 1.26.30.5 6,349 → 6,216.
+- Whole-blob rewrite every 30 s with no script writes: 1.26.66.1 at 6.17 MB +6,173,928 / +6,174,918 / +6,175,757 B (09:30:30,
+  09:31:00, 09:31:31); at 6.56 MB +6.57–6.60 MB at 09:36:10, 09:36:40, 09:37:10 (idle window 09:35:57–09:37:38); each flushed to an
+  .ldb of 551,748–552,271 B (6.17 MB). With an empty store (09:27–09:29) no such writes. 1.26.30.5 at 1.23 MB: +1,233,257 B at
+  09:46:53 and 09:47:24, idle. The build writes no world property periodically (main.js / e2e_tests.js checked).
+- Save tick, 1.26.66.1 at 6.56 MB, 100 s idle: 2,013 ticks, TPS 20, p50 50, p99 56, max 63 ms; the three longest ticks (63, 59, 57 ms)
+  are the three autosaves (09:36:04.9, 09:36:35.0, 09:37:05.0) → +7–13 ms.
+- Packet silence: bot 4.5 blocks away during s14_fill (336 writes, 170 B → 6,169,566 B): 90 packets, 2,327 B in 3.8 s, max 31 B
+  (move_player, move_entity_delta, set_entity_data, sync_world_clocks, current_structure_feature); 0 packets ≥ 2 KB. Baseline 20 s:
+  789 packets, max 31 B. Same recorder (buffer length) that saw 320 KB packets in S3.
+- Fill costs (1.26.66.1): setDynamicProperty avg 0.094 ms per 26,647-B frame (max 1), 0.055 per 8,000-B record, 0.063 per roll record;
+  43 ticks, max 54 ms. 1.26.30.5 (50 writes): frames 0.083 ms.
+- R1: 192 fresh real captures (1.26.66.1, same poses as S14): median 1,931 chars, ratio 0.075 (0.016–0.123), 4,915,776 → 369,236 chars.
+  In-engine round trip (v_r1: W1 decode → encodeR1 → decodeR1 → compare 4,800 words) 192/192 exact; the record with R1 instead of W1
+  (1,024-B padded header) median 2,975 B, max 4,194 B, 192 records 569,684 B. 1.26.30.5: 24/24 exact, ratio median 0.085. Noise frames:
+  25,806 chars, round trip 4/4. Node (s14_codec.js over core/): 200 synthetic frames exact, max 25,806 chars.
+  The S14 agent's "round-tripped byte-exact on all 384 frames" has no evidence in its code or logs (s14_store.js never calls
+  decodeR1); the property itself holds (above).
+- Largest legal W1 record: header 1,024 B → 26,647 B; a 1,025-B header is refused ("header: 1025 bytes, more than 1024") — node,
+  core/codec.js.
+- Load time vs store size: NOT reproduced. Same world, 1.26.66.1, Starting Server → Server started: empty 7,547 / 6,717 ms, 6.43 MB
+  6,800 ms, 6.56 MB 6,406 ms (after SIGKILL) / 7,469 ms — the spread (±0.6 s) exceeds the claimed +0.45 s at 6 MB.
+- Shutdown hang: not reproduced in 5 graceful stops (512–1,208 ms, all "Quit correctly"), one of them 20 s after save hold/query/resume
+  at 6.56 MB (1,208 ms).
+- Capture cost (side measurement): 1.26.66.1 155–424 ms of script time per photo (median 322); 1.26.30.5 (first 24 poses) 368–660 ms
+  (median 547) — above the reported 155–603 ms range / 455 ms median.
+
+== S16 storage paths and visibility
+- Paths, 1.26.66.1, all byte-exact (7,450 B per trio): shulker box filled → sim breakBlock (13 ticks) → item entity → pickup (10 ticks)
+  → placed again; death (kill): the 3 item entities exist inside entityDie at 1.12 / 1.12 / 1.62 blocks, picked up by another sim in
+  20 ticks, keepOnDeath film kept through death and respawn (also 1.26.30.5: identical); /clone copy (copy AND original exact) and
+  move; /structure memory, disk and StructureManager createFromWorld+place for a chest and for item entities; hopper → chest 18 ticks;
+  decorated pot: the sim's held film goes in (hand empty), the pot has no inventory component, /setblock destroy drops it exact (250 B).
+- Block / entity containers (s16_vis, s16_entvis, 1.26.66.1): exactly the reported list (chest, trapped chest, barrel, shulker boxes,
+  copper chest, hopper, dropper, dispenser, furnace, brewing stand readable; lectern/jukebox 1 slot; ender_chest, decorated_pot,
+  oak_shelf, crafter, chiseled_bookshelf, flower_pot, frame: no component; chest minecart, chest boat, hopper minecart readable).
+- Shulker box ITEM — BUILD-DEPENDENT. 1.26.30.5 and 1.26.66.1: no ItemInventoryComponent (new item; a real box broken with a film
+  inside, as item entity, in a sim's inventory, in a chest: v_shulker_break 1.26.30.5, s16_shulker 1.26.66.1). 1.26.70.3: the item HAS
+  minecraft:inventory (27 slots): a new box item holds the trio byte-exact, it reads in a player's inventory and survives placing
+  (s16_shulker_write: final 7,450 B in the placed box); a real broken box exposes its film byte-exact as item entity, in a sim's
+  inventory and in a chest (v_shulker_break).
+- Ender inventory: minecraft:ender_inventory (27 slots) readable/writable via getItem/setItem on 1.26.30.5, 1.26.66.1, 1.26.70.3;
+  /replaceitem slot.enderchest and hasitem location=slot.enderchest agree. ContainerSlot: isValid false and hasItem / typeId / getItem /
+  getDynamicProperty / setItem all throw ("The container slot is either empty or is no longer loaded.") on 1.26.30.5 and 1.26.66.1
+  (filled and empty slots; s16_scan_cost 113,400/113,400 throws); on 1.26.70.3 it works like an inventory slot (filled: valid, typeId,
+  DP; slot.setItem ok). → getItem is the only accessor that works on every supported build.
+- Events: real client (bot, 1.26.66.1, cheats off) opening chest, barrel, white shulker box, ender chest, trapped chest, copper chest,
+  hopper: before.playerInteractWithBlock, after.playerInteractWithBlock and blockContainerOpened in the same tick (e.g. 59724 ×3),
+  blockContainerClosed on close; a same-tick scan reads the 3 items with their properties (ender chest: "no container"); decorated pot
+  and oak shelf: no container_open; real-client ender chest round trip (hotbar → ender slot 0 → hotbar 5) byte-exact, the script saw
+  the snapshot in ender_inventory meanwhile. Simulated players on all three builds: chest, white shulker box, ender chest →
+  blockContainerOpened only (no playerInteractWithBlock); barrel → nothing. The blockContainer*/entityContainer* signals subscribe on
+  1.26.30.5, 1.26.66.1 and 1.26.70.3.
+- Scan costs (1.26.66.1, µs per 36-slot scan, median of 7×300): cached ContainerSlot+hasItem+typeId 10 (empty) / 23 (full);
+  getSlot(i) every time 90–117; getItem(i).typeId 17 / 307; sighting 10 / 27 / 37 (3 ours) / 100 (12 ours); ender getItem 13 / 200.
+- Kit: s16_shulker fails on 1.26.70.3 with "Failed to get property 'size'." at s16_storage.js:384 — it reads the ItemInventoryComponent
+  container of an unreferenced getItem() copy (line 383); s16_shulker_write / v_shulker_break, which hold the ItemStack, work. On
+  1.26.30.5/1.26.66.1 the line is never reached (no component).
+
+== S13 runInterval failure
+- 1.26.66.1: throw on run 3 → 8/8 runs; throw on every run from 3 in a 200-run interval → 200/200 (197 consecutive throws, never
+  unsubscribed); 199 S13_BOOM console lines in the run = one per throw; TypeError, interval 5 → 8/8. 1.26.30.5 and 1.26.70.3: every
+  run from 3 in 60 runs → 60/60.
+- clearRun, three builds: A clears B in A's run 2 → B still runs in that tick, never after (A78, B78, A79, B79, A80, …); B clears C →
+  "B91, B-cleared-C, C91", then no C; clearRun(self) + a new interval inside the callback → first run +1.
+- First runs (1.26.66.1): runInterval +1 tick from an op (53 ms), from playerHotbarSelectedSlotChange, and from a scriptevent run by a
+  script command (+1, 50 ms); system.run inside the after-events +0, from an op +1; runTimeout(0) +0, runTimeout(1) +1.
+- Default watchdog (1.26.66.1): a 12-s callback → after 10,001 ms "InternalError: interrupted", "[Watchdog] 10001 ms hang detected",
+  "Unhandled critical exception of type 'Hang'", "Watchdog shutting down server"; the interval ran and hung twice more (10,000 ms each)
+  during the shutdown; the container exited with code 6.
+
+== S11 writes vs playerInventoryItemChange (1.26.66.1 and 1.26.30.5, simulated player)
+- Every write that changes the camera (getSlot / Mainhand setDynamicProperty, setLore through both, getItem copy + setDynamicProperty +
+  setItem, delete, a new value; slot 0 selected and slot 3) → exactly 1 event per subscription (no options and ignoreQuantityChange),
+  dt 0, 0 events inside the call; setItem(getItem()) through the three accessors and a same-value write → 0 events;
+  ignoreQuantityChange drops only amount changes (dirt 1→2, slot.amount = 3).
+
+== S12 / S15
+- Not re-measured (logs consistent). Re-checked: typeId of an empty inventory slot throws, hasItem() false (v_ender, three builds).
+
+== State after this pass
+filmcam-bds stopped (exit 0, last config 1.26.30.5 / filmcam-vfy); the filmcam-vfy copies deleted on all three builds; server.properties
+of the three data dirs say level-name=filmcam-vfy and .data-1.26.66.1 allow-cheats=false (the compose env overrides both on every
+start; tests/e2e/run.sh sets its own). Lock untouched. Logs of the spike agents unchanged (the verifier's appended lines were moved to
+the verify-* files).

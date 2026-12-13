@@ -1,0 +1,27 @@
+[2026-12-13 06:34:24:906 INFO] Player disconnected: S15Bot, xuid: , pfid: 
+[2026-12-13 06:34:27:781 INFO] Script event filmcam_s1:op has been sent
+[2026-12-13 06:34:38:354 ERROR] [Scripting] [Film Camera (E2E TEST BUILD)] InternalError: interrupted    at now (s13_interval.js)
+    at busy (s13_interval.js:8)
+    at <anonymous> (s13_interval.js:180)
+[2026-12-13 06:34:38:355 ERROR] [Scripting] [Watchdog] 10001 ms hang detected in 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 06:34:38:357 ERROR] [Scripting] [Watchdog] Unhandled critical exception of type 'Hang' in behavior pack 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 06:34:38:358 INFO] [Scripting] Watchdog shutting down server
+[2026-12-13 06:34:38:358 ERROR] [Watchdog] Unhandled critical exception of type 'Hang' in behavior pack 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 06:34:38:358 INFO] Server stop requested.
+[2026-12-13 06:34:38:376 INFO] Stopping server...
+[2026-12-13 06:34:48:359 ERROR] [Scripting] [Film Camera (E2E TEST BUILD)] InternalError: interrupted    at busy (s13_interval.js:8)
+    at <anonymous> (s13_interval.js:180)
+[2026-12-13 06:34:48:360 ERROR] [Scripting] [Watchdog] 10000 ms hang detected in 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 06:34:48:360 ERROR] [Scripting] [Watchdog] Unhandled critical exception of type 'Hang' in behavior pack 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 06:34:48:360 INFO] [Scripting] Watchdog shutting down server
+[2026-12-13 06:34:48:360 ERROR] [Watchdog] Unhandled critical exception of type 'Hang' in behavior pack 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 06:34:48:360 INFO] Server stop requested.
+[2026-12-13 06:34:58:368 ERROR] [Scripting] [Film Camera (E2E TEST BUILD)] InternalError: interrupted    at busy (s13_interval.js:8)
+    at <anonymous> (s13_interval.js:180)
+[2026-12-13 06:34:58:369 ERROR] [Scripting] [Watchdog] 10000 ms hang detected in 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 06:34:58:369 ERROR] [Scripting] [Watchdog] Unhandled critical exception of type 'Hang' in behavior pack 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 06:34:58:369 INFO] [Scripting] Watchdog shutting down server
+[2026-12-13 06:34:58:369 ERROR] [Watchdog] Unhandled critical exception of type 'Hang' in behavior pack 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 06:34:58:369 INFO] Server stop requested.
+Quit correctly
+2026-12-13T06:34:58.758Z	WARN	mc-server-runner	Minecraft server failed. Inspect logs above for errors that indicate cause. DO NOT report this line as an error.	{"exitCode": 6}
