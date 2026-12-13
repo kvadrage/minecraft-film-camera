@@ -1,0 +1,84 @@
+[2;36mDEBU[0m[0000] Using /data to match uid and gid             
+[2;36mDEBU[0m[0000] Resolved UID=0 from match path               
+[2;36mDEBU[0m[0000] Resolved GID=0 from match path               
+[2;36mDEBU[0m[0000] Forwarding signal                             [2;36msignal[0m=terminated
+[2;36mDEBU[0m[0000] Sending message on stdin due to SIGTERM       [2;36mmessage[0m=stop
+Image info: buildtime=2026-11-27T14:18:38.109Z,version=latest,revision=e5838a09dc04b01c6d36aec6dcba3fae75e627e5
+Using given version 1.26.66.1
+Starting Bedrock server...
+NO LOG FILE! - setting up server logging...
+[2026-12-13 19:14:45:814 INFO] Starting Server
+[2026-12-13 19:14:45:814 INFO] Version: 1.26.66.1
+[2026-12-13 19:14:45:814 INFO] Session ID: 1a70aaa8-194d-4b56-8609-f52b732ed030
+[2026-12-13 19:14:45:814 INFO] Build ID: 53696239
+[2026-12-13 19:14:45:814 INFO] Branch: r/26_u6
+[2026-12-13 19:14:45:814 INFO] Commit ID: cb39b93aee4586408851619d83ed05780bbd842b
+[2026-12-13 19:14:45:814 INFO] Configuration: Publish
+[2026-12-13 19:14:45:818 INFO] Contents of server.properties: {"allow-cheats":"true","allow-inbound-script-debugging":"false","allow-list":"false","allow-outbound-script-debugging":"false","block-network-ids-are-hashes":"true","chat-restriction":"None","client-side-chunk-generation-enabled":"true","compression-algorithm":"zlib","compression-threshold":"1","content-log-console-output-enabled":"true","content-log-file-enabled":"true","content-log-level":"verbose","default-player-permission-level":"operator","difficulty":"peaceful","disable-custom-skins":"false","disable-persona":"false","disable-player-interaction":"false","enable-lan-visibility":"false","force-gamemode":"false","gamemode":"creative","level-name":"filmcam-cap","level-type":"FLAT","max-players":"10","max-threads":"8","online-mode":"false","persistent-ticking-area-max-chunks":"100","persistent-ticking-area-max-count":"10","player-idle-timeout":"30","player-movement-action-direction-threshold":"0.85","player-position-acceptance-threshold":"0.5","script-debugger-auto-attach":"disabled","server-authoritative-block-breaking-pick-range-scalar":"1.5","server-authoritative-dismount-strict":"false","server-authoritative-entity-attack-range-tolerance":"0.5","server-authoritative-entity-attack-range-validation":"disabled","server-authoritative-entity-attack-request-validation":"disabled","server-authoritative-entity-interactions-strict":"false","server-authoritative-movement-strict":"false","server-build-radius-ratio":"Disabled","server-name":"Dedicated Server","server-port":"19132","server-portv6":"19133","server-udp-ports":"19132","texturepack-required":"false","tick-distance":"4","transient-ticking-area-max-chunks":"300","transport":"raknet","view-distance":"32"}
+[2026-12-13 19:14:45:819 INFO] Level Name: filmcam-cap
+[2026-12-13 19:14:45:821 INFO] Profiler config ('bootstrap.json') load result: success=1, errorMessage=(null)
+[2026-12-13 19:14:45:830 INFO] No CDN config file found at: cdn_config.json for dedicated server
+[2026-12-13 19:14:45:830 INFO] Game mode: 1 Creative
+[2026-12-13 19:14:45:830 INFO] Difficulty: 0 PEACEFUL
+[2026-12-13 19:14:45:847 INFO] Content logging to console is enabled.
+[2026-12-13 19:14:45:914 INFO] 
+
+#####################################################
+#                                                   #
+#               LOADING VANILLA WORLD               #
+#                                                   #
+#####################################################
+[2026-12-13 19:14:47:293 INFO] Content logging to disk is enabled. Writing log to: ./ContentLog2026-12-13_19-14-47.txt
+[2026-12-13 19:14:47:301 INFO] Opening level 'worlds/filmcam-cap/db'
+[2;36mDEBU[0m[0000] Using /data to match uid and gid             
+[2;36mDEBU[0m[0000] Resolved UID=0 from match path               
+[2;36mDEBU[0m[0000] Resolved GID=0 from match path               
+Image info: buildtime=2026-11-27T14:18:38.109Z,version=latest,revision=e5838a09dc04b01c6d36aec6dcba3fae75e627e5
+Using given version 1.26.66.1
+Starting Bedrock server...
+NO LOG FILE! - setting up server logging...
+[2026-12-13 19:14:49:100 INFO] Starting Server
+[2026-12-13 19:14:49:100 INFO] Version: 1.26.66.1
+[2026-12-13 19:14:49:100 INFO] Session ID: f7500541-866d-4dca-8835-07d68e256bd7
+[2026-12-13 19:14:49:100 INFO] Build ID: 53696239
+[2026-12-13 19:14:49:100 INFO] Branch: r/26_u6
+[2026-12-13 19:14:49:100 INFO] Commit ID: cb39b93aee4586408851619d83ed05780bbd842b
+[2026-12-13 19:14:49:100 INFO] Configuration: Publish
+[2026-12-13 19:14:49:105 INFO] Contents of server.properties: {"allow-cheats":"true","allow-inbound-script-debugging":"false","allow-list":"false","allow-outbound-script-debugging":"false","block-network-ids-are-hashes":"true","chat-restriction":"None","client-side-chunk-generation-enabled":"true","compression-algorithm":"zlib","compression-threshold":"1","content-log-console-output-enabled":"true","content-log-file-enabled":"true","content-log-level":"verbose","default-player-permission-level":"operator","difficulty":"peaceful","disable-custom-skins":"false","disable-persona":"false","disable-player-interaction":"false","enable-lan-visibility":"false","force-gamemode":"false","gamemode":"creative","level-name":"filmcam-cap","level-type":"FLAT","max-players":"10","max-threads":"8","online-mode":"false","persistent-ticking-area-max-chunks":"100","persistent-ticking-area-max-count":"10","player-idle-timeout":"30","player-movement-action-direction-threshold":"0.85","player-position-acceptance-threshold":"0.5","script-debugger-auto-attach":"disabled","server-authoritative-block-breaking-pick-range-scalar":"1.5","server-authoritative-dismount-strict":"false","server-authoritative-entity-attack-range-tolerance":"0.5","server-authoritative-entity-attack-range-validation":"disabled","server-authoritative-entity-attack-request-validation":"disabled","server-authoritative-entity-interactions-strict":"false","server-authoritative-movement-strict":"false","server-build-radius-ratio":"Disabled","server-name":"Dedicated Server","server-port":"19132","server-portv6":"19133","server-udp-ports":"19132","texturepack-required":"false","tick-distance":"4","transient-ticking-area-max-chunks":"300","transport":"raknet","view-distance":"32"}
+[2026-12-13 19:14:49:105 INFO] Level Name: filmcam-cap
+[2026-12-13 19:14:49:107 INFO] Profiler config ('bootstrap.json') load result: success=1, errorMessage=(null)
+[2026-12-13 19:14:49:116 INFO] No CDN config file found at: cdn_config.json for dedicated server
+[2026-12-13 19:14:49:116 INFO] Game mode: 1 Creative
+[2026-12-13 19:14:49:116 INFO] Difficulty: 0 PEACEFUL
+[2026-12-13 19:14:49:133 INFO] Content logging to console is enabled.
+[2026-12-13 19:14:49:201 INFO] 
+
+#####################################################
+#                                                   #
+#               LOADING VANILLA WORLD               #
+#                                                   #
+#####################################################
+[2026-12-13 19:14:50:546 INFO] Content logging to disk is enabled. Writing log to: ./ContentLog2026-12-13_19-14-50.txt
+[2026-12-13 19:14:50:555 INFO] Opening level 'worlds/filmcam-cap/db'
+[2026-12-13 19:14:51:713 INFO] Pack Stack - [00] Film Camera (CAPTURE SPIKE v0.2) (id: ebb0b9c0-142f-4a82-b69e-227e701bd01e, version: 0.1.2) @ development_behavior_packs/filmcam_bp
+[2026-12-13 19:14:54:707 INFO] Signed in to signaling service successfully
+[2026-12-13 19:14:57:224 INFO] IPv4 supported, port: 19132: Used for gameplay and LAN discovery
+[2026-12-13 19:14:57:224 INFO] IPv6 supported, port: 19133: Used for gameplay
+[2026-12-13 19:14:57:283 INFO] Server started.
+[2026-12-13 19:14:57:283 ERROR] ================ TRANSPORT TYPE ERROR  ===================
+[2026-12-13 19:14:57:283 ERROR] Your current connection type is not set to NetherNet. In this release, NetherNet is the only supported transport type.
+[2026-12-13 19:14:57:283 ERROR] Players will not be able to connect to your game without NetherNet.
+[2026-12-13 19:14:57:283 ERROR] 
+[2026-12-13 19:14:57:283 ERROR] To switch, set 'transport=nethernet' in server.properties.
+[2026-12-13 19:14:57:283 ERROR] 
+[2026-12-13 19:14:57:283 ERROR] For more information, please reference the included bedrock_server_how_to.html file.
+[2026-12-13 19:14:57:284 ERROR] =======================================================
+[2026-12-13 19:14:57:285 INFO] ================ TELEMETRY MESSAGE ===================
+[2026-12-13 19:14:57:285 INFO] Server Telemetry is currently not enabled. 
+[2026-12-13 19:14:57:285 INFO] Enabling this telemetry helps us improve the game.
+[2026-12-13 19:14:57:285 INFO] 
+[2026-12-13 19:14:57:285 INFO] To enable this feature, add the line 'emit-server-telemetry=true'
+[2026-12-13 19:14:57:285 INFO] to the server.properties file in the handheld/src-server directory
+[2026-12-13 19:14:57:285 INFO] ======================================================
+[2026-12-13 19:14:58:301 WARN] [Scripting] FILMCAM_CAP_LOADED {"tick":46}
+
