@@ -265,19 +265,46 @@ export function fakeEnv(o = {}) {
     return env;
 }
 
-/** A camera stack with data. @param {any} cam */
-export function cameraStack(cam) {
+/**
+ * core/item_data.js's camera format, keeping the film fields it doesn't know (yet): area P adds an optional
+ * CamFilm.dev (docs/v0.2-PLAN.md) that every camera write must round-trip. With these, a write that rebuilds the film
+ * object instead of changing it drops the field — what the round-trip tests catch.
+ * @param {unknown} raw
+ */
+export function parseCamKeep(raw) {
+    const c = parseCam(raw);
+    if (!c || !c.film || typeof raw !== "string") return c;
+    try {
+        const o = JSON.parse(raw).film;
+        for (const k of Object.keys(o ?? {})) if (!(k in c.film)) /** @type {any} */ (c.film)[k] = o[k];
+    } catch { /* parseCam read it */ }
+    return c;
+}
+/** @param {any} cam */
+export function serializeCamKeep(cam) {
+    const json = serializeCam(cam);
+    if (!cam.film) return json;
+    const o = JSON.parse(json);
+    for (const k of Object.keys(cam.film)) if (!(k in o.film)) o.film[k] = cam.film[k];
+    return JSON.stringify(o);
+}
+
+/** A camera stack with data (keep: unknown film fields are stored too). @param {any} cam @param {boolean} [keep] */
+export function cameraStack(cam, keep = false) {
     const s = new FakeStack(ITEM_CAMERA);
-    s.dp.set(CAM_DP, serializeCam(cam));
+    s.dp.set(CAM_DP, keep ? serializeCamKeep(cam) : serializeCam(cam));
     s.lore = camLore(cam);
     return s;
 }
 
 /**
  * The fake ctx (the members area B uses, with engine/ctx.js semantics). c: its state (tick, ms clock, messages …).
- * @param {{ tick?: number }} [o]
+ * keepUnknown: the camera helpers keep film fields core/item_data.js doesn't know (parseCamKeep / serializeCamKeep).
+ * @param {{ tick?: number, keepUnknown?: boolean }} [o]
  */
 export function fakeCtx(o = {}) {
+    const readC = o.keepUnknown ? parseCamKeep : parseCam;
+    const writeC = o.keepUnknown ? serializeCamKeep : serializeCam;
     const c = {
         tick: o.tick ?? 1000, ms: 0,
         /** @type {any[]} */ msgs: [], /** @type {any[]} */ chats: [], /** @type {any[]} */ sounds: [], /** @type {any[]} */ soundsAt: [],
@@ -303,14 +330,14 @@ export function fakeCtx(o = {}) {
         selected: (/** @type {any} */ p) => p.selectedSlotIndex,
         slot: (/** @type {any} */ p, /** @type {number} */ i) => (Number.isInteger(i) && i >= 0 && i < 36 ? p.inv.getSlot(i) : undefined),
         typeOf,
-        readCam: (/** @type {any} */ src) => parseCam(src?.getDynamicProperty(CAM_DP)),
+        readCam: (/** @type {any} */ src) => readC(src?.getDynamicProperty(CAM_DP)),
         writeCam(/** @type {any} */ t, /** @type {any} */ cam) {
-            t.setDynamicProperty(CAM_DP, serializeCam(cam));
+            t.setDynamicProperty(CAM_DP, writeC(cam));
             t.setLore(camLore(cam));
         },
         updateCam(/** @type {any} */ slot, /** @type {(c: any) => any} */ fn) {
             if (typeOf(slot) !== ITEM_CAMERA) return null;
-            const cur = parseCam(slot.getDynamicProperty(CAM_DP));
+            const cur = readC(slot.getDynamicProperty(CAM_DP));
             if (!cur) return null;
             const next = fn({ ...cur, film: cur.film ? { ...cur.film } : null });
             if (!next) return null;
@@ -320,7 +347,7 @@ export function fakeCtx(o = {}) {
         findCamera(/** @type {any} */ p, /** @type {string} */ camId) {
             if (!camId) return undefined;
             const sel = p.selectedSlotIndex;
-            const isIt = (/** @type {any} */ s) => typeOf(s) === ITEM_CAMERA && parseCam(s.getDynamicProperty(CAM_DP))?.id === camId;
+            const isIt = (/** @type {any} */ s) => typeOf(s) === ITEM_CAMERA && readC(s.getDynamicProperty(CAM_DP))?.id === camId;
             const first = items.slot(p, sel);
             if (first && isIt(first)) return { slot: first, index: sel };
             for (let i = 0; i < 36; i++) {

@@ -1,13 +1,16 @@
-// Film Camera — engine/film_area.js: area B, the film lifecycle around the world film store (spec §7; decisions 14,
-// 21, 23–25). No @minecraft/server import: ctx (engine/ctx.js) and a CaptureEnv (engine/capture_env.js) come in, so
-// node:test drives it with fakes (tests/unit/engine_film.test.mjs). engine/film_engine.js installs it.
+// Film Camera — engine/film_area.js: the film lifecycle around the world film store (spec §7; decisions 14, 21,
+// 23–25; v0.2 docs/v0.2-PLAN.md S). No @minecraft/server import: ctx (engine/ctx.js) and a CaptureEnv
+// (engine/capture_env.js) come in, so node:test drives it with fakes (tests/unit/engine_film.test.mjs).
+// engine/film_engine.js installs it.
 //
 //  * rewind(player, o)      §7 steps 1–4: a free slot, a new Exposed Film naming the roll (ctx.items.give: never
 //                           dropped, decision 14), only then the camera's film = null, the chat line, a sighting.
 //                           No frame data moves: the exposed film takes over the roll id (decision 21). A slot stays
 //                           free for an item on the inventory cursor (it comes back when the screen closes; with no
 //                           slot vanilla drops it): the pending retry, the 12th-frame commit and the eject run while
-//                           the inventory may be open.
+//                           the inventory may be open. v0.2: frames already developed in the camera (CamFilm.dev, area
+//                           P) stay out of the Exposed Film's fr; a roll with every shot frame developed gives no
+//                           Exposed Film (an empty one disappears): the camera just lets the film go.
 //  * eject(player)          the camera menu's [Eject film] (ENGINE.film.eject): the MessageForm confirmation
 //                           (eject.*), re-validated at the answer; an unshot roll gives the Film Roll back ('Film
 //                           ejected: the Film Roll is back …'), a shot one is rewound ('Film ejected: develop it …').
@@ -28,7 +31,7 @@
 import { ENGINE } from "./registry.js";
 import { headerOf } from "./capture_world.js";
 import {
-    sightHolder, sightLoose, touchRoll, sightedRoll, rollInfo, readFrame, takeOpHint, prune as corePrune,
+    sightHolder, sightLoose, touchRoll, sightedRoll, rollInfo, readFrame, takeOpHint, deleteRoll, prune as corePrune,
 } from "../core/film_store.js";
 import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, ITEM_FILM, parseCam } from "../core/item_data.js";
 import { tr } from "../text.js";
@@ -89,6 +92,20 @@ export function findCameraOf(ctx, player, camId, roll) {
     return undefined;
 }
 
+/**
+ * The frames of a camera's film already developed in the camera (CamFilm.dev, area P: a sorted list of frame indices;
+ * absent = none), as a set of valid indices below n. Unknown film fields are read, never required.
+ * @param {any} f a CamFilm
+ * @returns {Set<number>}
+ */
+export function developedOf(f) {
+    /** @type {Set<number>} */
+    const out = new Set();
+    const dev = f && Array.isArray(f.dev) ? f.dev : [];
+    for (const i of dev) if (Number.isInteger(i) && i >= 0 && i < f.n) out.add(i);
+    return out;
+}
+
 /** Lang keys (spec §13; the B keys at the end of the lang files). */
 export const FILM_MSG = Object.freeze({
     finished: "filmcam.msg.film.finished",
@@ -103,6 +120,8 @@ export const FILM_MSG = Object.freeze({
     ejectYes: "filmcam.msg.eject.yes",
     ejected: "filmcam.film.ejected",
     ejectedShot: "filmcam.film.ejected_shot",
+    finishedEmpty: "filmcam.film.finished_empty",
+    ejectedEmpty: "filmcam.film.ejected_empty",
 });
 /** Sounds (spec §13). */
 export const FILM_SOUND = Object.freeze({
@@ -115,8 +134,9 @@ export const FILM_SOUND = Object.freeze({
  * @typedef {import("./capture_env.js").CaptureEnv} CaptureEnv
  * @typedef {import("../core/film_store.js").PruneEntry} PruneEntry
  * @typedef {"done" | "noroom" | "gone" | "empty"} RewindResult
- *   done: the exposed film is in the inventory and the camera is empty; noroom: no free slot (nothing moved);
- *   gone: no camera with that roll; empty: the roll has no shot frame (nothing to rewind)
+ *   done: the exposed film is in the inventory and the camera is empty (or, every shot frame developed, just empty);
+ *   noroom: no free slot (nothing moved); gone: no camera with that roll; empty: the roll has no shot frame (nothing
+ *   to rewind)
  * @typedef {{ camId?: string, index?: number, roll?: string }} CameraRef
  *   how to find the camera: by its id (selected slot first, then the 36), else the slot index; roll re-checked
  */
@@ -399,10 +419,13 @@ export function createFilmArea(ctx, env) {
         if (!at) return "gone";
         const f = /** @type {import("../core/item_data.js").CamFilm} */ (at.cam.film);
         if (f.n < 1) return "empty";
-        if (room(player) < 1) return "noroom"; // a free slot that an item on the cursor needs does not count
         const now = ctx.now();
+        // the frames to develop: every shot frame but those developed in the camera already (CamFilm.dev, area P)
+        const dev = developedOf(f);
         const fr = [];
-        for (let i = 0; i < f.n; i++) fr.push(i);
+        for (let i = 0; i < f.n; i++) if (!dev.has(i)) fr.push(i);
+        if (!fr.length) return letGo(player, at.slot, f, chatKey === FILM_MSG.ejectedShot ? FILM_MSG.ejectedEmpty : FILM_MSG.finishedEmpty);
+        if (room(player) < 1) return "noroom"; // a free slot that an item on the cursor needs does not count
         const film = { v: /** @type {1} */ (1), roll: f.roll, cap: f.cap, shot: f.n, by: f.by, byId: f.byId, t0: firstShotTick(f.roll) ?? now, t1: now, fr, m: f.m };
         if (!ctx.items.give(player, ctx.items.newExposedFilm(film))) return "noroom";
         const w = ctx.items.updateCam(at.slot, (/** @type {any} */ c) => (c.film && c.film.roll === f.roll ? { ...c, film: null } : null));
@@ -413,6 +436,28 @@ export function createFilmArea(ctx, env) {
             touchRoll(ctx.store, f.roll, player.id, now, player.name);
         } catch (e) {
             ctx.error("B rewind sighting", e);
+        }
+        refresh(player);
+        return "done";
+    }
+
+    /**
+     * A roll whose every shot frame was developed in the camera: no Exposed Film (an empty one disappears) — the camera
+     * lets the film go, the chat says so, and a roll record with no frame left is deleted (a copy's next frame would
+     * write a new one).
+     * @param {any} player @param {any} slot @param {import("../core/item_data.js").CamFilm} f @param {string} chatKey
+     * @returns {RewindResult}
+     */
+    function letGo(player, slot, f, chatKey) {
+        const w = ctx.items.updateCam(slot, (/** @type {any} */ c) => (c.film && c.film.roll === f.roll ? { ...c, film: null } : null));
+        if (!w) return "gone";
+        if (fullCameraIndex(player) < 0) pending.delete(player.id);
+        ctx.chat(player, chatKey, [], { sound: FILM_SOUND.roll });
+        try {
+            const e = rollInfo(ctx.store, f.roll);
+            if (e && e.frames.size === 0) deleteRoll(ctx.store, f.roll);
+        } catch (e) {
+            ctx.error("B rewind empty roll", e);
         }
         refresh(player);
         return "done";

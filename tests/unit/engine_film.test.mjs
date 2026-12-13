@@ -541,3 +541,71 @@ test("rewind with copies: the camera holding the roll is found by id AND roll, e
         s.restore();
     }
 });
+
+test("v0.2 frames developed in the camera (area P's CamFilm.dev, kept by every camera write) stay out of the Exposed Film's fr at the rewind; junk in dev is ignored", () => {
+    const f = fakeCtx({ keepUnknown: true });
+    const env = fakeEnv();
+    const p = fakePlayer({ dim: fakeDimension(f.c) });
+    f.c.players.push(p);
+    const film = createFilmArea(f.ctx, env);
+    const orig = ENGINE.viewfinder.refreshStatus;
+    ENGINE.viewfinder.refreshStatus = () => {};
+    try {
+        storeFrames(f, p, "devd0001", 5);
+        const cam = loaded("devd0001", 6);
+        p.inv.setItem(0, cameraStack({ ...cam, film: { ...cam.film, dev: [1, 3, 3, -1, 2.5, 99, "x"] } }, true));
+        assert.equal(film.rewind(p, { camId: "cam00001" }), "done");
+        const got = filmIn(p);
+        assert.equal(got.film.shot, 6);
+        assert.deepEqual(got.film.fr, [0, 2, 4, 5], "every shot frame but the developed 1 and 3");
+        assert.equal(got.film.m, "p1".repeat(6), "the codes as they are");
+        assert.ok(f.c.chats.some((m) => m.key === "filmcam.msg.film.finished"));
+    } finally {
+        ENGINE.viewfinder.refreshStatus = orig;
+    }
+});
+
+test("v0.2 a roll with every shot frame developed in the camera: no Exposed Film (an empty one disappears) — the camera lets the film go, 'Film finished: every frame is developed already' (the eject: 'Film ejected: …'), an empty roll record is deleted, the pending set cleared", () => {
+    const f = fakeCtx({ keepUnknown: true });
+    const env = fakeEnv({ answers: [{ selection: 1 }] });
+    const p = fakePlayer({ dim: fakeDimension(f.c) });
+    f.c.players.push(p);
+    const film = createFilmArea(f.ctx, env);
+    const orig = ENGINE.viewfinder.refreshStatus;
+    const refreshed = [];
+    ENGINE.viewfinder.refreshStatus = (pl) => refreshed.push(pl.name);
+    try {
+        // a full roll whose 12 frames were developed (area P deleted their records; the roll record is left)
+        storeFrames(f, p, "alld0001", 2);
+        for (const i of [0, 1]) f.store.kv.set(frameKey("alld0001", i), undefined);
+        rollInfo(f.store, "alld0001").frames.clear();
+        const cam = loaded("alld0001", 12);
+        p.inv.setItem(0, cameraStack({ ...cam, film: { ...cam.film, dev: [...Array(12).keys()] } }, true));
+        for (let i = 1; i < 36; i++) p.inv.setItem(i, new FakeStack("minecraft:dirt", 64)); // no room needed for nothing
+        film.addPending(p.id);
+        assert.equal(film.retryFull(p), "done");
+        assert.equal(camAt(p).film, null, "the camera is empty");
+        assert.equal(filmIn(p), null, "no Exposed Film");
+        assert.deepEqual(f.c.chats.map((m) => [m.key, m.opts.sound]), [["filmcam.film.finished_empty", "crossbow.loading.end"]]);
+        assert.equal(rollInfo(f.store, "alld0001"), undefined, "the empty roll record is gone");
+        assert.equal(f.kv.get(rollKey("alld0001")), undefined);
+        assert.ok(!film.pending.has(p.id));
+        assert.deepEqual(refreshed, ["Alex"]);
+        // the eject of a partly shot roll whose shot frames are all developed; a copy's frame keeps the roll record
+        storeFrames(f, p, "alld0002", 3);
+        for (const i of [0, 1]) f.store.kv.set(frameKey("alld0002", i), undefined);
+        rollInfo(f.store, "alld0002").frames.delete(0);
+        rollInfo(f.store, "alld0002").frames.delete(1);
+        const c2 = loaded("alld0002", 2);
+        p.inv.setItem(0, cameraStack({ ...c2, film: { ...c2.film, dev: [0, 1] } }, true));
+        f.c.chats.length = 0;
+        film.finishEject(p, { camId: "cam00001", index: 0, roll: "alld0002" });
+        assert.equal(camAt(p).film, null);
+        assert.equal(filmIn(p), null);
+        assert.deepEqual(f.c.chats.map((m) => m.key), ["filmcam.film.ejected_empty"]);
+        assert.ok(rollInfo(f.store, "alld0002"), "a roll record with a frame left (a copy's) stays");
+        assert.deepEqual(f.c.errors, []);
+    } finally {
+        ENGINE.viewfinder.refreshStatus = orig;
+    }
+});
