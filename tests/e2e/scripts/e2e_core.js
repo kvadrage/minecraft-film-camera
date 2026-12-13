@@ -352,7 +352,7 @@ test("core: selection hints — a filmcam item's hint comes ITEM_HINT_DELAY_TICK
             sim.selectedSlotIndex = 6;
             await sleep(ITEM_HINT_DELAY_TICKS + 5);
             const book = actionbarWith(f3, sim.name, "filmcam.msg.item.handbook");
-            check("selected again and kept: the handbook's hint, 40 ticks later (the put-away one used no rate limit)", book.length === 1 &&
+            check(`selected again and kept: the handbook's hint, ${ITEM_HINT_DELAY_TICKS} ticks later (the put-away one used no rate limit)`, book.length === 1 &&
                 book[0].tick - t3 >= ITEM_HINT_DELAY_TICKS - 1, book.map((c) => c.tick - t3));
             // another area's message inside the delay (B's commit 'Click! Frames left: 7' after a shot) keeps the line:
             // the hint reads the real session.ab (press_engine otherMessageHeld), and is skipped

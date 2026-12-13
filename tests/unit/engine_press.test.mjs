@@ -340,7 +340,7 @@ test("our blocks with any other item or an empty hand: table → darkroom, frame
 });
 
 test("selection hints wait out the vanilla item-name popup: shown ITEM_HINT_DELAY_TICKS after the slot change, only if that kind is still held and was not used meanwhile", () => {
-    assert.equal(ITEM_HINT_DELAY_TICKS, 40, "the popup sits at the same height for ~2 s (retail walk)");
+    assert.equal(ITEM_HINT_DELAY_TICKS, 60, "the popup sits at the same height and is gone from ~2.8 s (re-walk: at 40 ticks the hint overlapped its fade)");
     const { c, ctx } = fakeCtx();
     const p = player();
     /** A slot change to this stack: the main hand holds it from now on. */
@@ -356,7 +356,7 @@ test("selection hints wait out the vanilla item-name popup: shown ITEM_HINT_DELA
     advance(c, 1);
     assert.deepEqual(c.msgs.map((m) => [m.key, m.args, m.opts]), [["filmcam.msg.item.camera", [{ translate: "Camera" }], { soft: true }]],
         "then the hint, with the item's name, soft (a raise replaces it at once)");
-    assert.equal(ctx.session(p).itemHintAt.camera, 540, "the rate limit counts from the hint shown");
+    assert.equal(ctx.session(p).itemHintAt.camera, 500 + ITEM_HINT_DELAY_TICKS, "the rate limit counts from the hint shown");
     sel(CAMERA());
     advance(c, ITEM_HINT_DELAY_TICKS);
     assert.equal(keys().length, 1, "once per kind per ITEM_HINT_TICKS");
@@ -373,20 +373,20 @@ test("selection hints wait out the vanilla item-name popup: shown ITEM_HINT_DELA
     advance(c, ITEM_HINT_DELAY_TICKS);
     assert.deepEqual(keys().slice(1), ["filmcam.msg.item.handbook"], "selected again and kept: its hint");
 
-    // the delay counts from the LAST selection: scrolling over two films shows one hint, 40 ticks after the second
+    // the delay counts from the LAST selection: scrolling over two films shows one hint, the delay after the second
     sel(stack("filmcam:exposed_film"));
     advance(c, 10);
     sel(stack("filmcam:exposed_film"));
     advance(c, ITEM_HINT_DELAY_TICKS - 1);
-    assert.equal(keys().length, 2, "not 40 ticks after the first film");
+    assert.equal(keys().length, 2, "not the delay after the first film");
     advance(c, 1);
-    assert.deepEqual(keys().slice(2), ["filmcam.msg.item.exposed"], "one hint, 40 ticks after the second");
+    assert.deepEqual(keys().slice(2), ["filmcam.msg.item.exposed"], "one hint, the delay after the second");
 
     // the slot kept but the item gone (dropped, moved in the inventory): nothing
     sel(stack("filmcam:snapshot_ir"));
     advance(c, 20);
     c.held.set(p.id, undefined);
-    advance(c, 20);
+    advance(c, ITEM_HINT_DELAY_TICKS - 20);
     assert.equal(keys().length, 3, "the main hand no longer holds a snapshot");
 
     // raised within the delay: the viewfinder's status line is the hint
@@ -394,7 +394,7 @@ test("selection hints wait out the vanilla item-name popup: shown ITEM_HINT_DELA
     sel(CAMERA());
     advance(c, 20);
     ctx.session(p).vf = { s: "raised", t: 1, camId: "abcd1234", mode: "plain", zoom: 1, tele: false, anchor: { x: 0, y: 0, z: 0 }, shutterFrom: 0, marker: /** @type {any} */ ({}) };
-    advance(c, 20);
+    advance(c, ITEM_HINT_DELAY_TICKS - 20);
     assert.equal(keys().length, 3, "no hint over the raised viewfinder");
     ctx.session(p).vf = initialState();
     sel(CAMERA());
@@ -434,7 +434,7 @@ test("a delayed selection hint never cuts another area's message short (B's 'Cli
     const shown = () => ctx.session(p).ab.msg?.content?.translate;
 
     // shot, then the hotbar moved to a snapshot while the capture job ran (no press of ours since): the job's commit
-    // posts its message inside the delay — the hint would replace it 10 ticks into its 60-tick hold
+    // posts its message inside the delay — the hint would replace it halfway through its 60-tick hold
     sel(stack("filmcam:snapshot_bw"));
     advance(c, 30);
     ctx.msg(p, "filmcam.msg.shot.done", ["7"]); // capture_area.js commit (also 'filmcam.msg.film.make_room' there)
@@ -458,15 +458,21 @@ test("a delayed selection hint never cuts another area's message short (B's 'Cli
     advance(c, ITEM_HINT_DELAY_TICKS);
     assert.deepEqual(keys().slice(2), ["filmcam.msg.item.snapshot"]);
 
-    // an earlier selection hint is no obstacle: the handbook selected 10 ticks after the snapshot's hint appeared — its
-    // hint comes while the snapshot's is still held and replaces it (else the snapshot's would stay over the handbook)
+    // an earlier selection hint is no obstacle: the handbook selected 10 ticks after the snapshot's hint appeared — with
+    // the 60-tick delay that hint's own 60-tick hold is over when the handbook's is due, and the handbook's shows
     advance(c, 10);
     sel(stack("filmcam:handbook"));
-    advance(c, ITEM_HINT_DELAY_TICKS - 1);
-    assert.ok(shown() === "filmcam.msg.item.snapshot" && ctx.session(p).ab.msg.until > c.tick + 1, "the snapshot's hint is still held when the handbook's is due");
-    advance(c, 1);
+    advance(c, ITEM_HINT_DELAY_TICKS);
     assert.deepEqual(keys().slice(3), ["filmcam.msg.item.handbook"]);
     assert.equal(shown(), "filmcam.msg.item.handbook");
+    // … and one still held (a longer hold) gives way too: else the snapshot's would stay over the camera's
+    ctx.msg(p, "filmcam.msg.item.snapshot", [{ translate: "Snapshot" }], { soft: true, hold: 200 });
+    sel(CAMERA());
+    advance(c, ITEM_HINT_DELAY_TICKS - 1);
+    assert.ok(shown() === "filmcam.msg.item.snapshot" && ctx.session(p).ab.msg.until > c.tick + 1, "a selection hint is still held when the camera's is due");
+    advance(c, 1);
+    assert.equal(keys().at(-1), "filmcam.msg.item.camera");
+    assert.equal(shown(), "filmcam.msg.item.camera");
 });
 
 test("a throwing rewind retry (B) is logged and the routed handler still runs: the raise, the shutter, the table", () => {
