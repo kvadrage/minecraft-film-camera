@@ -76,7 +76,7 @@ LOG_OUT="$(pwd)/$E2E_BUILD/e2e-$BDS_VERSION$MODE.log"
 log_lines() { docker logs "$C" 2>&1 | wc -l | tr -d ' '; }
 # A server log can hold a NUL byte, and grep then prints "Binary file (standard input) matches" instead of the lines:
 # since() strips NULs, and every grep of a log reads it as text (-a; tests/unit/e2e_scripts.test.mjs checks both).
-since() { docker logs "$C" 2>&1 | tail -n +"$1" | tr -d '\000'; }
+since() { docker logs "$C" 2>&1 | tail -n +"$1" | LC_ALL=C tr -d '\000'; }
 wait_for() { # <start-line> <regex> <timeout-seconds>
   local start=$1 re=$2 t=$3
   for ((i = 0; i < t; i += 2)); do
