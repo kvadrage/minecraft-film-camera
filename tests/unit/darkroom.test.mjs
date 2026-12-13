@@ -164,6 +164,50 @@ test("the one-tap Black & White shortcut appears only when 'As shot' is unafford
     assert.deepEqual(chosen.buttons, ["change", "negatives"]);
 });
 
+test("the one-tap Full color fallback: 'As shot' unaffordable (no Night Developer), colour affordable → [Develop in Full color] for every frame, before the B/W one", () => {
+    const hasAll = stored(NINE.fr);
+    // NINE = 6 plain + 3 night: 'As shot' needs 2 colour portions + 1 Night Developer; in colour 9 frames = 3 portions
+    const dyes = inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 3], 2: [YELLOW, 3], 3: [LAPIS, 3] });
+    const p = planDarkroom({ film: NINE, filmSlot: 0, hasFrame: hasAll, slots: dyes });
+    assert.equal(p.affordable, false, "'As shot' misses the Night Developer");
+    assert.deepEqual(p.buttons, ["color", "change", "negatives"]);
+    assert.ok(p.color);
+    assert.deepEqual(p.color.develop.map((f) => [f.i, f.process]), NINE.fr.map((i) => [i, "color"]), "every live frame in colour");
+    assert.deepEqual(p.color.needs.map((n) => [[...n.ids], n.count]), [[[RED], 3], [[YELLOW], 3], [[BLUE, LAPIS], 3]]);
+    assert.equal(p.bw, null, "no ink sac or black dye: no B/W fallback");
+    const job = developJob(p, "color");
+    assert.deepEqual(job, { roll: ROLL, filmSlot: 0, frames: NINE.fr.map((i) => ({ i, process: "color" })) });
+    assert.deepEqual(pressDevelop(p, p, "color"), { ok: true, job });
+    assert.equal(developJob(p, "bw"), null);
+    // both fallbacks: colour first
+    const both = planDarkroom({ film: NINE, filmSlot: 0, hasFrame: hasAll, slots: inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 3], 2: [YELLOW, 3], 3: [BLUE, 3], 4: [INK, 3] }) });
+    assert.deepEqual(both.buttons, ["color", "bw", "change", "negatives"]);
+    // a Night Developer arrives: 'As shot' is affordable → [Develop snapshots: 9], no fallback; a stale colour press is refused
+    const rich = planDarkroom({ film: NINE, filmSlot: 0, hasFrame: hasAll, slots: inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 3], 2: [YELLOW, 3], 3: [LAPIS, 3], 4: [NIGHT, 1] }) });
+    assert.deepEqual(rich.buttons, ["develop", "change", "negatives"]);
+    assert.equal(rich.color, null);
+    assert.deepEqual(pressDevelop(p, rich, "color"), { ok: false, msg: MSG.changed });
+    // colour unaffordable too (2 portions for 9 frames) → only the B/W fallback
+    const short = planDarkroom({ film: NINE, filmSlot: 0, hasFrame: hasAll, slots: inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 2], 2: [YELLOW, 2], 3: [BLUE, 2], 4: [INK, 3] }) });
+    assert.deepEqual(short.buttons, ["bw", "change", "negatives"]);
+    // a film of plain frames only: 'As shot' IS colour — no second button for the same plan
+    const plain = film([0, 1, 2], "p1p1p1");
+    const pp = planDarkroom({ film: plain, filmSlot: 0, hasFrame: stored(plain.fr), slots: inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 1], 2: [YELLOW, 1] }) });
+    assert.equal(pp.color, null);
+    assert.deepEqual(pp.buttons, ["change", "negatives"]);
+    // another process chosen, a Visitor, a job still queued, creative → no fallback
+    assert.equal(planDarkroom({ film: NINE, filmSlot: 0, hasFrame: hasAll, slots: dyes, choice: { process: "ir" } }).color, null);
+    // (with dyes and an ink sac: no fallback plan at all, so D1 names no fallback costs to a player who can't press one)
+    const dyesInk = inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 3], 2: [YELLOW, 3], 3: [BLUE, 3], 4: [INK, 3] });
+    for (const o of [{ visitor: true }, { developing: true }]) {
+        const pg = planDarkroom({ film: NINE, filmSlot: 0, hasFrame: hasAll, slots: dyesInk, ...o });
+        assert.deepEqual([pg.buttons, pg.color, pg.bw], [["negatives"], null, null], JSON.stringify(o));
+    }
+    const free = planDarkroom({ film: NINE, filmSlot: 0, hasFrame: hasAll, slots: inv({ 0: [EXPOSED_FILM, 1] }), creative: true });
+    assert.deepEqual(free.buttons, ["develop", "change", "negatives"]);
+    assert.equal(free.color, null);
+});
+
 test("blank frames are never planned or charged and are counted on D1", () => {
     const f = film([0, 1, 2, 3, 4, 5], "p1p1p1p1p1p1");
     const slots = inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 1], 2: [YELLOW, 1], 3: [BLUE, 1] });

@@ -4,9 +4,9 @@ import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
     DEFAULT_TIER, TIERS, RENDER_GAP_TICKS, effectiveTier, nextTier, pictureButton, snapshotCaption, negativeCaption,
-    blankCaption, mainPage, detailsPage, pictureText, snapshotKey, negativeKey, createLru, zoomOf, KEYS,
+    blankCaption, mainPage, detailsPage, pictureText, snapshotKey, negativeKey, createLru, zoomOf, KEYS, shortName, TITLE_NAME_MAX,
 } from "../../src/behavior_pack/scripts/engine/viewer_pages.js";
-import { createViewer, frameHeader, NEG_MIN_ROWS } from "../../src/behavior_pack/scripts/engine/viewer_flow.js";
+import { createViewer, frameHeader, NEG_MIN_ROWS, SOUND_PAGE } from "../../src/behavior_pack/scripts/engine/viewer_flow.js";
 import { createDamageLog } from "../../src/behavior_pack/scripts/engine/darkroom_job.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { memoryKV, loadStore, newRollId, commitStoreFrame, FILM_CAP, deleteFrames, rollInfo, frameKey } from "../../src/behavior_pack/scripts/core/film_store.js";
@@ -53,7 +53,7 @@ function fakeWorld() {
     const t = { now: 1000, ms: 0, msPerCall: 0 };
     const timers = [];
     const sessions = new Map(), prefs = new Map(), players = new Map();
-    const errors = [];
+    const errors = [], sounds = [];
     let settings = Object.freeze({ captionCoords: false, telephoto: true, captureLoad: "normal" });
     const slotOf = (p, i) => {
         if (!Number.isInteger(i) || i < 0 || i >= 36) return undefined;
@@ -84,6 +84,7 @@ function fakeWorld() {
         error: (where, e) => errors.push([where, String(e)]),
         dbg: () => {},
         log: () => {},
+        sound: (p, id, o = {}) => sounds.push({ p: p.id, id, o }),
         store,
         settings: { get: () => settings },
         prefs: { get: (p, n) => prefs.get(`${p.id}|${n}`), set: (p, n, v) => prefs.set(`${p.id}|${n}`, v) },
@@ -104,7 +105,7 @@ function fakeWorld() {
         },
     };
     const w = {
-        ctx, store, t, errors, prefs, players,
+        ctx, store, t, errors, sounds, prefs, players,
         setSettings: (o) => { settings = Object.freeze({ ...settings, ...o }); },
         player(name = "Alex") {
             const p = { id: `id-${name}`, name, inv: Array(36).fill(null), selected: 0, isValid: true };
@@ -215,25 +216,39 @@ test("tiers: the default is fine (one constant, R3 passed); unset and junk read 
     assert.deepEqual(pictureButton("simple").text, { translate: "filmcam.msg.menu.btn.picture", with: { rawtext: [{ translate: "filmcam.tier.simple" }] } });
 });
 
-test("titles: 'Frame 3/12' for a snapshot, 'Frame 3/12 ∙ 2×' for a negative — no mode, no process (R3: a long title reached the close X)", () => {
-    assert.equal(render(snapshotCaption({ fr: 2, p: "color" })), "Frame 3/12");
-    assert.deepEqual(snapshotCaption({ fr: 2, p: "night" }), blankCaption(2, 12), "the same key and arguments as a blank frame's title");
+test("titles: a snapshot is 'Snapshot' (or its anvil name, short), never 'Frame 3/12'; a negative 'Frame 3/12 ∙ 2×' — no mode, no process (R3: a long title reached the close X)", () => {
+    assert.deepEqual(snapshotCaption(undefined), { translate: "Snapshot" }, "the item's own name («Снимок»)");
+    assert.equal(render(snapshotCaption()), "Snapshot");
+    for (const bad of ["", "   ", "§c§l", 42]) assert.deepEqual(snapshotCaption(/** @type {any} */ (bad)), { translate: "Snapshot" }, JSON.stringify(bad));
+    assert.deepEqual(snapshotCaption("Gallery"), { text: "Gallery" }, "an anvil name");
+    assert.deepEqual(snapshotCaption("  Gallery "), { text: "Gallery" });
+    // a long name is cut to TITLE_NAME_MAX visible characters, the last one '…' (pixel font)
+    assert.equal(TITLE_NAME_MAX, 18);
+    assert.equal(shortName("Grandma's house by the lake"), "Grandma's house b…");
+    assert.equal(shortName("Бабушкин дом у озера летом"), "Бабушкин дом у оз…");
+    assert.equal(shortName("A sunny day in May"), "A sunny day in May", "exactly 18: kept");
+    assert.equal(shortName("Our house in front "), "Our house in front", "trimmed first");
+    assert.equal(shortName("Twelve snapshots: a new day"), "Twelve snapshots:…", "no space before the '…'");
+    // formatting codes are kept and not counted ('§' + one character is not drawn)
+    assert.equal(shortName("§cRed§r barn at sunset, day 4"), "§cRed§r barn at sunse…", "17 visible + '…'");
+    assert.equal(shortName("§cRed barn"), "§cRed barn");
+    // negatives and blank frames keep their titles
     assert.equal(render(negativeCaption(2, 12, "n2")), "Frame 3/12 ∙ 2×");
     assert.equal(render(negativeCaption(0, 12, "th")), "Frame 1/12 ∙ 1.5×");
     assert.equal(render(negativeCaption(4, 12, "--", { zoom: 2 })), "Frame 5/12 ∙ 2×", "an unknown code: the record's zoom");
     assert.equal(render(negativeCaption(4, 12, "--")), "Frame 5/12", "nothing known: the blank title");
     assert.equal(render(blankCaption(2, 12)), "Frame 3/12");
-    assert.equal(render(snapshotCaption(undefined)), "Snapshot");
     assert.equal(zoomOf("p8"), 8);
     // the longest title any viewer can show: R3's 'Frame 3/12 ∙ Full color ∙ Plain view' (36 characters, ≈ 175 GUI px)
     // reached the X; 'Frame 12/12 ∙ Night enhancement' (31, ≈ 167 GUI px) would have been barely shorter
+    const visible = (t) => t.replace(/§./g, "");
     const titles = [
-        ...["bw", "color", "night", "ir"].map((p) => render(snapshotCaption({ fr: 11, p }))),
+        render(snapshotCaption()), render(snapshotCaption("x".repeat(50))), render(snapshotCaption("§a".repeat(30) + "y".repeat(40))),
         ...["p1", "ph", "n2", "t4", "p8", "--"].map((c) => render(negativeCaption(11, 12, c))),
-    ];
+    ].map(visible);
     const longest = titles.sort((a, b) => b.length - a.length)[0];
-    assert.equal(longest, "Frame 12/12 ∙ 1.5×");
-    assert.ok(longest.length <= 18, longest);
+    assert.equal(longest.length, 18, longest);
+    assert.ok(titles.every((t) => t.length <= 18), titles.join(" | "));
 });
 
 test("main page buttons, the ones the reader needs most first: negatives Next/Previous/Details/Picture (+ Darkroom Table last), a frame Take first, a snapshot Details/Picture", () => {
@@ -321,6 +336,41 @@ test("negatives: Look opens frame 1 in fine — the marker title 'Frame 1/12 ∙
     assert.deepEqual(buttonKeys(ui.shown[4]), [KEYS.back]);
     assert.equal(rollInfo(w.store, roll).hold, p.id, "opening the negatives is a sighting (hold = the viewer)");
     assert.deepEqual(w.errors, []);
+});
+
+test("every viewer button plays the page-turn sound (item.book.page_turn) for the presser only — [Next] [Previous] [Details] [Back] [Picture] [Take the snapshot] [Darkroom Table]; closing plays nothing", async () => {
+    assert.equal(SOUND_PAGE, "item.book.page_turn", "spec §13, the handbook's sound");
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+    const p = w.player(), other = w.player("Blake");
+    giveFilm(w, p, { frames: 3 });
+    ui.answers.push(press(KEYS.next), press(KEYS.prev), press(KEYS.details), press(KEYS.back), press(KEYS.picture));
+    v.openNegatives(p, press0());
+    await w.tick(120);
+    assert.equal(ui.shown.length, 6, "five presses, then the sixth page closed");
+    assert.deepEqual(w.sounds, Array(5).fill({ p: p.id, id: SOUND_PAGE, o: {} }), "one per press, to the presser only; none for the close");
+    assert.ok(!w.sounds.some((x) => x.p === other.id));
+    // a frame's [Take the snapshot]
+    const saved = ENGINE.frames.take;
+    implement("frames", { take: () => true });
+    try {
+        const s = giveSnapshot(w, p, { process: "bw", slot: 5 });
+        const record = { v: 1, id: SNAPSHOT_IDS.bw, snap: JSON.parse(s.snap), pic: s.pic, by: "Blake", byId: "-3" };
+        ui.answers.push(press(KEYS.take));
+        v.openFrame(p, { key: "filmcam:pf|minecraft:overworld|1|2|3", pos: { dim: "minecraft:overworld", x: 1, y: 2, z: 3 }, record, canTake: true });
+        await w.tick(20);
+    } finally {
+        implement("frames", { take: saved });
+    }
+    assert.equal(w.sounds.length, 6, "[Take the snapshot]");
+    assert.ok(w.sounds.every((x) => x.p === p.id && x.id === SOUND_PAGE));
+    // the darkroom's way back (a fresh world: the fixture makes one roll per world)
+    const w2 = fakeWorld(), ui2 = fakeUi(), v2 = createViewer(w2.ctx, ui2);
+    const p2 = w2.player();
+    const { roll } = giveFilm(w2, p2, { frames: 1, slot: 7 });
+    ui2.answers.push(press(KEYS.table));
+    v2.openNegativesOf(p2, { roll, slot: 7, table: () => {} });
+    await w2.tick(30);
+    assert.deepEqual(w2.sounds, [{ p: p2.id, id: SOUND_PAGE, o: {} }], "[Darkroom Table]");
 });
 
 test("negatives: a frame whose record is missing is blank ('Frame 2/12', 'This frame is blank', no Details); the text tier reads the header only (no development)", async () => {
@@ -453,7 +503,7 @@ test("snapshots: the fine body is the decoded picture; Details; a damaged pictur
     v.openSnapshot(p, { slot: 0 });
     await w.tick(20);
     assert.equal(ui.shown.length, 3);
-    assert.equal(render(ui.shown[0].title).replace(/§./g, ""), "Frame 3/12");
+    assert.equal(render(ui.shown[0].title).replace(/§./g, ""), "Snapshot", "the item's name, not 'Frame 3/12'");
     assert.equal(ui.shown[0].body, fineText(decodeSnapshot(s.snap, s.pic).indices, W, H));
     assert.deepEqual(buttonKeys(ui.shown[0]), [KEYS.details, KEYS.picture]);
     assert.ok(hasKey(ui.shown[1].body, "filmcam.process.night"));
@@ -466,6 +516,16 @@ test("snapshots: the fine body is the decoded picture; Details; a damaged pictur
     assert.ok(hasKey(ui2.shown[0].body, KEYS.damaged) && hasKey(ui2.shown[0].body, "filmcam.msg.caption.by"), JSON.stringify(ui2.shown[0].body).slice(0, 160));
     assert.deepEqual(buttonKeys(ui2.shown[0]), [KEYS.picture]);
     assert.deepEqual(w2.errors, [], "a damaged snapshot is no engine error");
+    assert.deepEqual(ui2.shown[0].title, { translate: "Snapshot" }, "a damaged one is titled 'Snapshot' too");
+    // a snapshot renamed in an anvil: its name is the title (short), the full name heads Details
+    const w3 = fakeWorld(), ui3 = fakeUi(), v3 = createViewer(w3.ctx, ui3);
+    const p3 = w3.player();
+    giveSnapshot(w3, p3, { name: "Grandma's house by the lake" });
+    ui3.answers.push(press(KEYS.details));
+    v3.openSnapshot(p3, { slot: 0 });
+    await w3.tick(20);
+    assert.equal(render(ui3.shown[0].title).replace(/§./g, ""), "Grandma's house b…");
+    assert.equal(ui3.shown[1].body.rawtext[0].text, "Grandma's house by the lake", "Details: the full name first");
 });
 
 test("a Photo Frame (area D's FrameView): [Take the snapshot] first when canTake → ENGINE.frames.take(player, key, the identity shown); not offered to view-only players", async () => {
@@ -481,10 +541,12 @@ test("a Photo Frame (area D's FrameView): [Take the snapshot] first when canTake
         v.openFrame(p, { key: "filmcam:pf|minecraft:overworld|1|2|3", pos: { dim: "minecraft:overworld", x: 1, y: 2, z: 3 }, record, canTake: true });
         await w.tick(10);
         assert.deepEqual(buttonKeys(ui.shown[0]), [KEYS.take, KEYS.details, KEYS.picture]);
+        assert.equal(render(ui.shown[0].title).replace(/§./g, ""), "Gallery", "titled by the snapshot's name, not 'Frame 3/12'");
         assert.deepEqual(calls, [{ player: p.id, key: "filmcam:pf|minecraft:overworld|1|2|3", ident: { roll: "abcd1234", fr: 2, day: 7 } }]);
-        v.openFrame(p, { key: "k", pos: { dim: "minecraft:overworld", x: 1, y: 2, z: 3 }, record, canTake: false });
+        v.openFrame(p, { key: "k", pos: { dim: "minecraft:overworld", x: 1, y: 2, z: 3 }, record: { ...record, name: undefined }, canTake: false });
         await w.tick(10);
         assert.deepEqual(buttonKeys(ui.shown[1]), [KEYS.details, KEYS.picture]);
+        assert.deepEqual(ui.shown[1].title.rawtext?.at(-1) ?? ui.shown[1].title, { translate: "Snapshot" }, "no name: 'Snapshot'");
         assert.equal(calls.length, 1);
     } finally {
         implement("frames", { take: saved });

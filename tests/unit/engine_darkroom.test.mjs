@@ -20,6 +20,9 @@ import {
 } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { zoomCode } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { checkKeyArgs, checkForm, assertLangArgs } from "./lang_args.mjs";
+import { createQueueEngine } from "../../src/behavior_pack/scripts/engine/queue_engine.js";
+import { createActionbar, postMessage, setProgress, render as renderActionbar, MESSAGE_HOLD_TICKS } from "../../src/behavior_pack/scripts/core/actionbar.js";
+import { tr } from "../../src/behavior_pack/scripts/text.js";
 
 afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
@@ -226,6 +229,7 @@ const EN = {
     "item.dye.black.name": "Ink Sac", "item.dye.black_new.name": "Black Dye", "item.dye.red.name": "Red Dye", "item.dye.yellow.name": "Yellow Dye",
     "item.dye.blue_new.name": "Blue Dye", "item.dye.blue.name": "Lapis Lazuli", NightDeveloper: "Night Developer", InfraredDeveloper: "Infrared Developer",
     "filmcam.dark.damaged": "Damaged frames: %s", "filmcam.dark.wait": "Developing… wait for the snapshots",
+    "filmcam.dark.color_costs": "In Full color: %s", "filmcam.dark.bw_costs": "In Black & White: %s",
 };
 function render(m) {
     if (m === undefined || m === null) return "";
@@ -336,6 +340,44 @@ test("[Change process or frames]: one dropdown (As shot first) and one toggle pe
     assert.deepEqual(chooser.buttons.map((b) => [b.slot, render(b.text)]), [[3, "Exposed Film ∙ frames: 9 ∙ Alex"], [7, "Exposed Film ∙ frames: 2 ∙ —"]]);
 });
 
+test("D1: dyes but no developers for a plain / night / thermal film → [Develop in Full color] (then [Develop in Black & White]) with what each fallback costs; pressing it develops every frame in colour", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 8 });
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 3, slot: 0 });
+    p.inv.splice(1, 4, item("minecraft:red_dye", 1), item("minecraft:yellow_dye", 1), item("minecraft:lapis_lazuli", 1), item("minecraft:ink_sac", 1));
+    const page = pageOf(w, p);
+    assert.deepEqual(bodyLines(d1Body(page, nameOf)), [
+        "Exposed Film ∙ frames: 3 ∙ Alex",
+        "Process: As shot: Full color ×1, Night enhancement ×1, Infrared ×1",
+        "Costs: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1, Night Developer ×1, Infrared Developer ×1",
+        "Missing: Night Developer ×1, Infrared Developer ×1",
+        "In Full color: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1",
+        "In Black & White: Ink Sac or Black Dye ×1",
+    ]);
+    assert.deepEqual(btnIds(page), ["color", "bw", "change", "negatives"], "colour first");
+    assert.deepEqual(d1Buttons(page)[0].text, { translate: KEYS.btnColor });
+    assert.deepEqual(d1Buttons(page)[1].text, { translate: KEYS.btnBw });
+    // without the ink sac only the colour fallback (and its line) is left
+    const noInk = pageOf(w, { ...p, inv: p.inv.map((x, k) => (k === 4 ? null : x)) });
+    assert.deepEqual(btnIds(noInk), ["color", "change", "negatives"]);
+    assert.ok(!bodyLines(d1Body(noInk, nameOf)).some((l) => l.startsWith("In Black & White")));
+    // press [Develop in Full color]
+    ui.answers.push(press(KEYS.btnColor));
+    dark.open(p, { slot: 0 });
+    await settle();
+    assert.equal(w.queued.length, 1);
+    assert.deepEqual(w.queued[0].job.data.frames, [{ i: 0, process: "color" }, { i: 1, process: "color" }, { i: 2, process: "color" }]);
+    w.runJob();
+    const snaps = p.inv.filter((x) => x && x.typeId.startsWith("filmcam:snapshot_"));
+    assert.deepEqual(snaps.map((s) => s.typeId), Array(3).fill(SNAPSHOT_IDS.color), "three colour snapshots");
+    assert.deepEqual(["minecraft:red_dye", "minecraft:yellow_dye", "minecraft:lapis_lazuli", "minecraft:ink_sac"].map((id) => p.inv.reduce((n, x) => n + (x?.typeId === id ? x.amount : 0), 0)),
+        [0, 0, 0, 1], "one colour portion used, the ink sac kept");
+    assert.ok(!p.inv.some((x) => x?.typeId === ITEM_EXPOSED), "the emptied film is gone");
+    assert.equal(rollInfo(w.store, roll), undefined);
+    assert.deepEqual(w.errors, []);
+});
+
 // ── the develop job and the commit ─────────────────────────────────────────────
 test("the develop job: one record read, one row or one encode per step (never a whole frame), progress rises to 100 %", () => {
     const w = fakeWorld();
@@ -396,6 +438,7 @@ test("develop and commit: exact ingredients consumed, three snapshots (the last 
     assert.equal(w.store.kv.get(frameKey(roll, 0)), undefined);
     assert.deepEqual(w.sounds, [{ p: p.id, id: DONE_SOUND }]);
     assert.deepEqual(w.chats, [{ p: p.id, key: DARK_MSG.done, args: ["3"] }]);
+    assert.deepEqual(w.msgs, [{ p: p.id, key: DARK_MSG.done, args: ["3"], opts: {} }], "the same line on the actionbar (it replaces 'Developing… N%')");
     assert.deepEqual(w.errors, []);
 });
 
@@ -612,6 +655,71 @@ test("the job's handlers: released with an error or by the watchdog → 'Somethi
     assert.deepEqual(h.progress(job), { translate: "filmcam.msg.dark.developing", with: { rawtext: [{ text: "100%" }] } });
 });
 
+test("the commit's last actionbar line is 'Snapshots developed: 3' — 'Developing… N%' no longer stays until it fades (the real work queue and actionbar arbiter)", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    // the player's actionbar as main.js drives it: one arbiter state; whatever render() returns is sent to the client
+    const ab = createActionbar();
+    const sent = [];
+    const t = { tick: 5000, ms: 0 };
+    const send = () => {
+        const c = renderActionbar(ab, t.tick);
+        if (c !== undefined) sent.push(c);
+    };
+    const intervals = new Map(), deferred = [];
+    let nextId = 1;
+    const q = createQueueEngine({
+        now: () => t.tick,
+        clock: () => (t.ms += 0.25), // every clock read costs 0.25 ms: the 5 ms slice ends after ~20 rows, the job spans ticks
+        runInterval: (fn) => { const id = nextId++; intervals.set(id, fn); return id; },
+        clearRun: (id) => intervals.delete(id),
+        run: (fn) => deferred.push(fn),
+        error: (where, e) => w.errors.push([where, String(e)]),
+        dbg: () => {},
+        settings: { get: () => ({ captureLoad: "normal" }) },
+        actionbar: { progress: (_p, content) => { setProgress(ab, content, t.tick); send(); } },
+        playerById: (id) => w.players.get(id),
+        on: () => () => {},
+        queue: undefined,
+    });
+    w.ctx.queue = q;
+    w.ctx.now = () => t.tick;
+    w.ctx.msg = (pl, key, args = [], opts = {}) => {
+        w.msgs.push({ p: pl.id, key, args, opts });
+        postMessage(ab, tr(key, ...args), t.tick, opts.hold, opts.soft === true);
+        send();
+    };
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 2 });
+    const p = w.player();
+    giveFilm(w, p, { frames: 3, modes: ["plain"], slot: 0 });
+    p.inv.splice(1, 3, ...COLOR_SET());
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(p, { slot: 0 });
+    await settle();
+    assert.equal(q.jobOf(p.id)?.kind, "develop");
+    let ticks = 0;
+    while (q.running() && ticks < 400) {
+        t.tick += 1;
+        ticks += 1;
+        for (const fn of [...intervals.values()]) fn();
+        while (deferred.length) deferred.shift()();
+        send(); // main.js renders every player's actionbar every tick
+    }
+    assert.equal(q.running(), false, "the job finished");
+    assert.equal(snapsOf(p).length, 3);
+    const progress = sent.filter((c) => c?.translate === "filmcam.msg.dark.developing");
+    assert.ok(progress.length >= 3 && ticks >= 3, `the progress line showed over several ticks (${progress.length} lines, ${ticks} ticks)`);
+    assert.deepEqual(sent.at(-1), tr(DARK_MSG.done, "3"), "the last line the client got: 'Snapshots developed: 3'");
+    // later ticks: the message is held, refreshed, then left to fade — no progress line ever comes back
+    const n = sent.length;
+    for (let k = 0; k <= MESSAGE_HOLD_TICKS + 60; k++) {
+        t.tick += 1;
+        send();
+    }
+    assert.ok(sent.slice(n).every((c) => JSON.stringify(c) === JSON.stringify(tr(DARK_MSG.done, "3"))), JSON.stringify(sent.slice(n)));
+    assert.deepEqual(w.chats.map((c) => [c.key, c.args]), [[DARK_MSG.done, ["3"]]], "and in chat as before");
+    assert.deepEqual(w.errors, []);
+});
+
 // ── review fixes: damaged records, another player's film, a job still queued, the cursor ───────────────────────
 const snapsOf = (p) => p.inv.filter((x) => x && x.typeId.startsWith("filmcam:snapshot_"));
 const btnKeys = (form) => form.buttons.map((b) => b.text.translate);
@@ -650,7 +758,7 @@ test("a record that does not decode: the job skips and logs it, the commit devel
     assert.equal(w.store.kv.get(frameKey(roll, 1)), future, "the record is kept: it may be a newer version's");
     assert.ok(damaged.has(roll, 1), "logged for the next plan");
     assert.deepEqual(w.chats.map((c) => [c.key, c.args]), [[DARK_MSG.done, ["2"]], [KEY_DAMAGED, ["1"]]]);
-    assert.deepEqual(w.msgs, [], "no 'Something changed'");
+    assert.deepEqual(w.msgs.map((m) => [m.key, m.args]), [[DARK_MSG.done, ["2"]]], "no 'Something changed': the actionbar says 'Snapshots developed: 2'");
     // D1 again: the damaged frame is all that is left
     ui.answers.push(press(KEYS.btnDiscard));
     dark.open(p, { slot: 0 });
@@ -660,7 +768,7 @@ test("a record that does not decode: the job skips and logs it, the commit devel
     assert.equal(p.inv[0], null, "[Discard the film] removed the film");
     assert.equal(rollInfo(w.store, roll), undefined, "and deleted its roll, the damaged record with it");
     assert.equal(damaged.has(roll, 1), false, "the discarded roll is forgotten");
-    assert.deepEqual(w.msgs.map((m) => m.key), [KEY_DISCARDED]);
+    assert.deepEqual(w.msgs.map((m) => m.key), [DARK_MSG.done, KEY_DISCARDED], "the develop's 'Snapshots developed: 2', then the discard's line");
     assert.deepEqual(w.errors, []);
 });
 

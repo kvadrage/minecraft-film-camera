@@ -27,7 +27,8 @@
 //              4 the film: developed and blank indices leave fr (their m codes become '--'), or the emptied film
 //                is gone; 5 the developed frame records deleted (an emptied film: its roll) — snapshots exist
 //                before anything is deleted; 6 ui.cartography_table.take_result + chat 'Snapshots developed: N'
-//                (+ 'Damaged frames: N' when the job skipped any).
+//                and the same line on the actionbar, which replaces the progress line at once (+ 'Damaged frames:
+//                N' in chat when the job skipped any).
 //   progress 'Developing… N%' on the actionbar (the queue posts it every tick it runs, clears it at the release)
 //   released anything but "done" ("error", "watchdog") tells the player 'Something changed: nothing was developed'
 //            ("left": nobody to tell; "cancel": never used).
@@ -314,6 +315,9 @@ export function commitDevelop(ctx, player, d, deps = {}) {
             ctx.error(`darkroom commit ${e.type}`, err);
         }
     }
+    // the final actionbar line: the queue only clears the progress line at the release (nothing is sent then), so
+    // 'Developing… 99%' would stay on the client until it fades — the chat line alone said the snapshots were there
+    if (tail.developed > 0) ctx.msg(player, DARK_MSG.done, [String(tail.developed)]);
     if (!tail.deleteRoll) {
         try {
             touchRoll(ctx.store, d.roll, player.id, ctx.now(), player.name);

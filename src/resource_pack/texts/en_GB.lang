@@ -391,3 +391,7 @@ filmcam.vf.hint.first_controller=Camera menu: %s + Use ∙ the Camera Handbook e
 filmcam.vf.hint.first_keyboard=Camera menu: Shift + right click ∙ the Camera Handbook explains the rest
 ## B-capture beta fixes
 filmcam.film.ejected_shot=Film ejected: develop it at a Darkroom Table
+## C-viewer beta fixes
+filmcam.msg.dark.btn.color=Develop in Full colour
+filmcam.dark.color_costs=In Full colour: %s
+filmcam.dark.bw_costs=In Black & White: %s

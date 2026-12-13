@@ -8,7 +8,8 @@
 //   with the costs). Opening is our own access to the roll (a sighting: touchRoll).
 //   Page D1 (darkroom_pages.js) from the film's fr and m and the store index alone — every page is planned again from
 //   fresh reads (core planDarkroom), so it never shows a stale plan:
-//     [Develop snapshots: N] / [Develop in Black & White] → the quick re-validation (core pressDevelop: the page
+//     [Develop snapshots: N] / [Develop in Full color] / [Develop in Black & White] (the one-tap fallbacks when 'As
+//        shot' is unaffordable) → the quick re-validation (core pressDevelop: the page
 //        rebuilt now must offer the same job) → a "develop" job in the shared work queue (darkroom_job.js), the
 //        player's name and id and the world day go into the snapshots (snap.dev). A refused job (the player's own
 //        capture still running, a full queue) → 'Camera busy, try again'. A job that has to wait behind other
@@ -128,7 +129,8 @@ export function createDarkroom(ctx, ui, deps) {
 
     /**
      * [Develop …]: the quick re-validation, then the develop job.
-     * @param {any} player @param {DarkroomPage} shown @param {PlanChoice | null} choice @param {"develop" | "bw"} button
+     * @param {any} player @param {DarkroomPage} shown @param {PlanChoice | null} choice
+     * @param {import("../core/darkroom.js").DevelopButton} button
      */
     function develop(player, shown, choice, button) {
         const fresh = planFor(player, shown.filmSlot, choice, shown.roll);
@@ -220,7 +222,7 @@ export function createDarkroom(ctx, ui, deps) {
             if (!alive(player, token) || !r || r.canceled || typeof r.selection !== "number") return;
             const b = buttons[r.selection];
             if (!b) return;
-            if (b.id === "develop" || b.id === "bw") {
+            if (b.id === "develop" || b.id === "color" || b.id === "bw") {
                 develop(player, page, choice, b.id);
                 return;
             }

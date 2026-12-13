@@ -5,15 +5,20 @@
 // What these prove on BDS with simulated players and the scripted player (fake forms): a real Look (itemUse, and a tap
 // on a block) reaches the viewers through the press router; the fine tier is the default (the marker title with the
 // '§r' reset, the body = exactly the frame's development and nothing else); Next / Previous wrap; Details and Back;
-// blank frames; a frame record that does not decode ('This frame is damaged', cached, logged for the darkroom); the
-// [Picture: …] cycle stored in filmcam:pref.tier; the text tier; snapshots ('Frame 3/12' titles) and a damaged one;
-// area D's frame viewer with [Take the snapshot] first; captionCoords; the render cache and its 10-tick gap; the
-// negative's development sliced over ticks with the server kept at speed; Look aimed at grass (cancelled, the
-// viewer), at a whole door (left to vanilla: not cancelled, the door opens) and at our Photo Frame (area D's tap).
+// the page-turn sound of every button; blank frames; a frame record that does not decode ('This frame is damaged',
+// cached, logged for the darkroom); the [Picture: …] cycle stored in filmcam:pref.tier; the text tier; snapshots
+// (titled 'Snapshot', or by their anvil name, short) and a damaged one; area D's frame viewer with [Take the
+// snapshot] first; captionCoords; the render cache and its 10-tick gap; the negative's development sliced over ticks
+// with the server kept at speed; Look aimed at grass (cancelled, the viewer), at a whole door (left to vanilla: not
+// cancelled, the door opens) and at our Photo Frame (area D's tap).
 import { Direction, BlockPermutation, system, world } from "@minecraft/server";
-import { M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, scriptedStart, scriptedEnd, drive, press, hasKey, findKey, spy, forms as recordedForms } from "./e2e_harness.js";
+import {
+    M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, scriptedStart, scriptedEnd, drive, press, hasKey, findKey, spy, forms as recordedForms,
+    captureStart, captureEnd, proveCapture, captured, CAPTURE,
+} from "./e2e_harness.js";
 import { exposedFilm, snapshot } from "./e2e_fixtures.js";
 import { getViewer, damageLog } from "./engine/viewer_engine.js";
+import { SOUND_PAGE } from "./engine/viewer_flow.js";
 import { decodeStoreFrame, decodeSnapshot } from "./core/codec.js";
 import { readFrame, deleteFrames, rollInfo, frameKey } from "./core/film_store.js";
 import { develop } from "./core/develop.js";
@@ -26,7 +31,7 @@ const K = {
     title: "filmcam.viewer.title", blankTitle: "filmcam.msg.viewer.title_blank", blank: "filmcam.msg.viewer.blank",
     damaged: "filmcam.msg.viewer.damaged", frameDamaged: "filmcam.viewer.frame_damaged", next: "filmcam.msg.viewer.btn.next",
     prev: "filmcam.msg.viewer.btn.prev", details: "filmcam.msg.viewer.btn.details", take: "filmcam.msg.viewer.btn.take",
-    back: "filmcam.viewer.back", picture: "filmcam.msg.menu.btn.picture",
+    back: "filmcam.viewer.back", picture: "filmcam.msg.menu.btn.picture", snapshot: "Snapshot",
 };
 /** The caption node of a viewer title (inside the fine marker's rawtext, or the title itself). */
 const captionOf = (title) => (title?.rawtext ? title.rawtext[title.rawtext.length - 1] : title);
@@ -46,12 +51,15 @@ function negativeBody(roll, i) {
     return rec.ok ? fineText(develop(rec.words, rec.header, "negative"), rec.header.w, rec.header.h) : `bad record: ${rec.reason}`;
 }
 
-test("viewer: Look with an exposed film opens its negatives — fine by default (marker + '§r' title, the frame's negative and nothing else), Next / Previous wrap, Details and Back", async () => {
+test("viewer: Look with an exposed film opens its negatives — fine by default (marker + '§r' title, the frame's negative and nothing else), Next / Previous wrap, Details and Back; every button plays the page-turn sound for the presser", async () => {
     const sim = freshSim("fc_neg", Z.x0 + 4, Z.z0 + 4);
     await sleep(10);
     const f = exposedFilm(sim, { frames: 3, slot: 0 });
     scriptedStart();
+    captureStart();
     try {
+        check("the harness observes the sim's sounds", proveCapture(sim), CAPTURE.calls.slice(-3));
+        const s0 = CAPTURE.calls.length;
         const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.next), press(K.prev), press(K.prev), press(K.details), press(K.back)], 60);
         const shown = r.shown.filter((x) => x.player === sim.name);
         check("six pages, every answer used, no form errors", shown.length === 6 && r.left === 0 && r.errors.length === 0, { shown: shown.length, left: r.left, errors: r.errors });
@@ -71,7 +79,11 @@ test("viewer: Look with an exposed film opens its negatives — fine by default 
             hasKey(det.body, "filmcam.mode.thermal") && JSON.stringify(buttonKeys(det)) === JSON.stringify([K.back]) && !isFine(det), det.body);
         check("Back shows the picture again", isFine(shown[5]) && shown[5].body === negativeBody(f.roll, 2));
         check("viewing the negatives is a sighting: the roll's holder is the viewer", rollInfo(M.ctx.store, f.roll)?.hold === sim.id, rollInfo(M.ctx.store, f.roll));
+        const turns = captured(s0, sim.name, "sound").filter((x) => x.value === SOUND_PAGE);
+        check("five buttons pressed ([Next] [Previous] [Previous] [Details] [Back]): five page-turn sounds (item.book.page_turn) for that player, none for the close",
+            turns.length === 5, captured(s0, sim.name, "sound").map((x) => x.value));
     } finally {
+        captureEnd();
         scriptedEnd();
     }
 }, { nocheats: true });
@@ -156,7 +168,7 @@ test("viewer: [Picture: …] cycles fine → simple → text → fine and stores
     }
 }, { nocheats: true });
 
-test("viewer: Look with a snapshot — the fine body is the snapshot's own picture, the title 'Frame 1/12' (the process is in Details), Details; a damaged picture → the text tier with 'This snapshot is damaged'", async () => {
+test("viewer: Look with a snapshot — the fine body is the snapshot's own picture, the title 'Snapshot' (the frame and process are in Details), Details; a damaged picture → the text tier with 'This snapshot is damaged'; a renamed one is titled by its name, short", async () => {
     const sim = freshSim("fc_snap", Z.x0 + 16, Z.z0 + 4);
     await sleep(10);
     const s = snapshot(sim, { process: "night", slot: 0 });
@@ -165,8 +177,8 @@ test("viewer: Look with a snapshot — the fine body is the snapshot's own pictu
         const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.details), press(K.back)], 30);
         const shown = r.shown.filter((x) => x.player === sim.name);
         check("three pages: picture, Details, picture", shown.length === 3 && r.errors.length === 0, { shown: shown.length, errors: r.errors });
-        check("the title: 'Frame 1/12' after the fine marker (short: it must stay clear of the form's close X)", isFine(shown[0]) &&
-            captionOf(shown[0].title)?.translate === K.blankTitle && JSON.stringify(argsOf(captionOf(shown[0].title))) === JSON.stringify(["1", "12"]), shown[0]?.title);
+        check("the title: 'Snapshot' (the item's name) after the fine marker — not 'Frame 1/12', which read like a 12-picture album", isFine(shown[0]) &&
+            captionOf(shown[0].title)?.translate === K.snapshot && !captionOf(shown[0].title)?.with, shown[0]?.title);
         const d = decodeSnapshot(s.snap, s.pic);
         check("the body is the snapshot's decoded picture, exactly", d.ok === true && shown[0].body === fineText(d.indices, 80, 60));
         check("buttons: [Details] [Picture: Fine]", JSON.stringify(buttonKeys(shown[0])) === JSON.stringify([K.details, K.picture]), buttonKeys(shown[0]));
@@ -178,6 +190,15 @@ test("viewer: Look with a snapshot — the fine body is the snapshot's own pictu
         const bad = r2.shown.filter((x) => x.player === sim.name)[0];
         check("damaged: 'This snapshot is damaged' and the readable caption, no picture, no marker", bad && hasKey(bad.body, K.damaged) && hasKey(bad.body, "filmcam.msg.caption.where") && !isFine(bad), bad?.body);
         check("damaged: only [Picture]", JSON.stringify(buttonKeys(bad)) === JSON.stringify([K.picture]), buttonKeys(bad));
+        check("damaged: titled 'Snapshot' too", bad?.title?.translate === K.snapshot, bad?.title);
+        // renamed in an anvil: the name is the title, cut to 18 visible characters; Details starts with the full name
+        snapshot(sim, { process: "color", slot: 1, select: true, name: "Grandma's house by the lake" });
+        await sleep(12);
+        const r3 = await drive(async () => { sim.useItemInSlot(1); }, [press(K.details)], 30);
+        const named = r3.shown.filter((x) => x.player === sim.name);
+        check("named: the title is the name, short ('Grandma's house b…'), after the fine marker", isFine(named[0]) && captionOf(named[0].title)?.text === "Grandma's house b…",
+            named[0]?.title);
+        check("named: Details starts with the full name", named[1]?.body?.rawtext?.[0]?.text === "Grandma's house by the lake", named[1]?.body?.rawtext?.[0]);
     } finally {
         scriptedEnd();
     }
@@ -196,8 +217,7 @@ test("viewer: area D's frame viewer — [Take the snapshot] first when the playe
         const r = await drive(async () => { M.ENGINE.viewer.openFrame(sim, { key, pos, record, canTake: true }); }, [press(K.take)], 20);
         const page = r.shown.filter((x) => x.player === sim.name)[0];
         check("buttons: [Take the snapshot] [Details] [Picture]", JSON.stringify(buttonKeys(page)) === JSON.stringify([K.take, K.details, K.picture]), buttonKeys(page));
-        check("the frame's picture: 'Frame 5/12', fine", isFine(page) && captionOf(page.title)?.translate === K.blankTitle &&
-            JSON.stringify(argsOf(captionOf(page.title))) === JSON.stringify(["5", "12"]), page?.title);
+        check("the frame's picture, fine, titled by the snapshot's name 'Gallery' (not 'Frame 5/12')", isFine(page) && captionOf(page.title)?.text === "Gallery", page?.title);
         const c = take.calls[0];
         check("[Take the snapshot] → ENGINE.frames.take(player, key, {roll, fr, day})", take.calls.length === 1 && c.args[0]?.id === sim.id && c.args[1] === key &&
             JSON.stringify(c.args[2]) === JSON.stringify({ roll: "e2eview1", fr: 4, day: 5 }), c && { player: c.args[0]?.name, key: c.args[1], ident: c.args[2] });

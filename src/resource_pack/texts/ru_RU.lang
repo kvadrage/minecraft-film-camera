@@ -392,3 +392,7 @@ filmcam.vf.hint.first_controller=Меню камеры: %s + «Использо�
 filmcam.vf.hint.first_keyboard=Меню камеры: Shift + ПКМ ∙ остальное — в Справочнике фотографа
 ## B-capture beta fixes
 filmcam.film.ejected_shot=Плёнка вынута: проявите её на проявочном столе
+## C-viewer beta fixes
+filmcam.msg.dark.btn.color=Проявить в цвете
+filmcam.dark.color_costs=В цвете: %s
+filmcam.dark.bw_costs=В Ч/Б: %s

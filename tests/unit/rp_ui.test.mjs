@@ -275,6 +275,7 @@ test("server_form: filmcam_pic_text is the form body at font_scale_factor FINE_S
     assert.equal(pic.shadow, false);
     assert.deepEqual(pic.color, [1, 1, 1]);
     assert.deepEqual(pic.size, ["100%", "default"], "the label geometry retail R3 rendered");
+    assert.equal(pic.text_alignment, "center", "the picture centred on its backing (left-aligned it left ~9 GUI px of dark on the right only)");
     assert.equal(pic.offset, undefined, "the offset moved to the backing image");
     assert.equal(pic.layer, 1, "drawn above the backing image");
     assert.deepEqual([...uiCodeLiterals(FORM_TEXT)], [FINE_MARKER]);

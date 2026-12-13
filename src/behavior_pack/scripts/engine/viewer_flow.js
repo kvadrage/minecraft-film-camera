@@ -18,6 +18,8 @@
 // (viewer_pages.js snapshotKey / negativeKey), CACHE_SIZE entries, LRU. At most one new render (a decode or a
 // development) per RENDER_GAP_TICKS per player: a faster [Next] waits out the gap before its page is shown.
 // One flow per player: a newer viewer (or the darkroom, which shares the token) ends the older one at its next step.
+// Every button pressed ([Next] [Previous] [Details] [Take the snapshot] [Picture: …] [Back] [Darkroom Table]) plays the
+// page-turn sound for that player only (spec §13, like the handbook's buttons; player.playSound, F27).
 // Every flow runs in its own promise with an error net: a throw is ctx.error("viewer …"), never an unhandled
 // rejection, and never another player's problem.
 
@@ -40,6 +42,8 @@ export const NEG_SLICE_MS = 3;
 export const NEG_MIN_ROWS = 4;
 /** A loop guard: pages one flow may show. */
 export const MAX_PAGES = 500;
+/** The sound of every viewer button (spec §13 viewer.btn.*: item.book.page_turn), for the presser only. */
+export const SOUND_PAGE = "item.book.page_turn";
 const SNAPSHOT_TYPES = Object.freeze(Object.values(SNAPSHOT_IDS));
 
 /**
@@ -68,6 +72,8 @@ const SNAPSHOT_TYPES = Object.freeze(Object.values(SNAPSHOT_IDS));
  * @property {(player: any) => boolean} valid
  * @property {(where: string, err: unknown) => void} error
  * @property {(m: string) => void} dbg
+ * @property {(player: any, id: string, o?: { pitch?: number, volume?: number }) => void} sound a sound only this
+ *   player hears (ctx.sound: player.playSound, errors caught there)
  * @property {{ selected(p: any): number, slot(p: any, i: number): any, typeOf(s: any): string | undefined,
  *   readFilm(s: any): any, readSnapshot(s: any): { snap: unknown, pic: unknown },
  *   findIndex(p: any, typeId: string, match?: (s: any, i: number) => boolean): number }} items
@@ -323,7 +329,7 @@ export function createViewer(ctx, ui, o = {}) {
             return { ...p, count: fr.length };
         }
         const pic = await snapshotPicture(player, view.snapJson, view.pic);
-        const caption = snapshotCaption(pic.snap);
+        const caption = snapshotCaption(view.name);
         if (page === "details" && !pic.damaged && pic.header) return detailsPage({ caption, pic, settings, name: view.name });
         return mainPage({ kind: view.kind, tier, caption, pic, settings, canTake: view.canTake === true, name: view.name });
     }
@@ -369,6 +375,7 @@ export function createViewer(ctx, ui, o = {}) {
             if (!alive(player, token) || !r || r.canceled || typeof r.selection !== "number") return;
             const b = built.buttons[r.selection];
             if (!b) return;
+            ctx.sound(player, SOUND_PAGE);
             const next = act(player, view, b.id, built.count ?? 0);
             if (!next) return;
             page = next;

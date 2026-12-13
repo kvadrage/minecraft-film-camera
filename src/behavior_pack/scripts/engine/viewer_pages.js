@@ -17,12 +17,14 @@
 // [Picture: …]; a snapshot [Details] [Picture: …]. [Details] only where the card is not the body already (not in
 // the text tier, not on a blank or damaged page); [Next] / [Previous] only with more than one frame (they wrap
 // around, so their places never move). No [Close] (the form's X), no colour codes on buttons.
-// Titles: a snapshot (an item's or a Photo Frame's) 'Frame 3/12'; a negative 'Frame 3/12 ∙ 2×' (frame ∙ zoom, with
-// filmcam.viewer.title); a blank frame 'Frame 3/12'. The mode and the process are in Details (and on the snapshot's
-// lore). Why so short: 'Frame 3/12 ∙ Full color ∙ Plain view' (≈ 175 GUI px) ended ≈ 7 GUI px left of the form's close
-// X on a phone (retail R3, FINDINGS cosmetics 3 / fix 8; measured on shots/r3-simple-text.jpg), and the longest title
-// with the process alone, 'Frame 12/12 ∙ Night enhancement' (≈ 167 GUI px), would be only ≈ 4 GUI px further from it
-// — too close to trust unchecked on the iPad. 'Frame 12/12 ∙ 1.5×' is ≈ 95 GUI px.
+// Titles: a snapshot (an item's or a Photo Frame's) 'Snapshot' («Снимок», the item's name), or its anvil name when it
+// has one, cut to TITLE_NAME_MAX visible characters ('Frame 5/12' read like a 12-picture album, integration battery);
+// a negative 'Frame 3/12 ∙ 2×' (frame ∙ zoom, with filmcam.viewer.title); a blank frame 'Frame 3/12'. The mode and the
+// process are in Details (and on the snapshot's lore). Why so short: 'Frame 3/12 ∙ Full color ∙ Plain view'
+// (≈ 175 GUI px) ended ≈ 7 GUI px left of the form's close X on a phone (retail R3, FINDINGS cosmetics 3 / fix 8;
+// measured on shots/r3-simple-text.jpg), and the longest title with the process alone, 'Frame 12/12 ∙ Night
+// enhancement' (≈ 167 GUI px), would be only ≈ 4 GUI px further from it — too close to trust unchecked on the iPad.
+// 'Frame 12/12 ∙ 1.5×' is ≈ 95 GUI px; a name keeps to the same 18 characters (≈ 110 GUI px, 126 at the widest glyphs).
 // Tiers: the player property filmcam:pref.tier (unset | fine | simple | text); unset reads DEFAULT_TIER, which is
 // 'fine' since the retail probe R3 passed (2026-12-13). [Picture: …] cycles fine → simple → text → fine.
 
@@ -32,7 +34,6 @@ import { fineText, simpleText } from "../core/glyphs.js";
 import { simpleTier, pal16Pairs } from "../core/develop.js";
 import { captionLines, zoomText } from "../core/caption.js";
 import { zoomFromCode } from "../core/zoom.js";
-import { FILM_CAP } from "../core/film_store.js";
 
 /** @typedef {"fine" | "simple" | "text"} Tier */
 
@@ -44,13 +45,18 @@ export const TIERS = Object.freeze(/** @type {Tier[]} */ (["fine", "simple", "te
 export const TIER_PREF = "tier";
 /** At most one new render (a P1 decode or a development) per this many ticks per player (spec §9). */
 export const RENDER_GAP_TICKS = 10;
+/**
+ * A snapshot title's anvil name, in visible characters ('§' + the next character is a formatting code, not drawn): a
+ * longer name is cut to TITLE_NAME_MAX − 1 characters + '…', as long as the longest negative title (see the header).
+ */
+export const TITLE_NAME_MAX = 18;
 /** Render cache entries (spec §9: ≥ 12 + 2 per open viewer). */
 export const CACHE_SIZE = 32;
 
 /** Lang keys of the viewers. */
 export const KEYS = Object.freeze({
     title: "filmcam.viewer.title",                 // Frame %s/%s ∙ %s (a negative: the zoom)
-    titleBlank: "filmcam.msg.viewer.title_blank",  // Frame %s/%s (a snapshot, a blank frame)
+    titleBlank: "filmcam.msg.viewer.title_blank",  // Frame %s/%s (a blank frame, a negative of unknown zoom)
     blank: "filmcam.msg.viewer.blank",             // This frame is blank
     damaged: "filmcam.msg.viewer.damaged",         // This snapshot is damaged
     frameDamaged: "filmcam.viewer.frame_damaged",  // This frame is damaged (a negative)
@@ -61,7 +67,7 @@ export const KEYS = Object.freeze({
     take: "filmcam.msg.viewer.btn.take",           // Take the snapshot
     back: "filmcam.viewer.back",                   // Back
     picture: "filmcam.msg.menu.btn.picture",       // Picture: %s
-    snapshot: "Snapshot",                          // the item name (a title when the snap itself is unreadable)
+    snapshot: "Snapshot",                          // the item name: the title of a snapshot without an anvil name
     exposed: "ExposedFilm",                        // the item name (the title of a film with no frames left)
     table: "DarkroomTable",                        // the item name: [Darkroom Table] back to page D1
 });
@@ -75,7 +81,7 @@ export const TIER_KEYS = Object.freeze({ fine: "filmcam.tier.fine", simple: "fil
  * @typedef {Object} Picture  what a viewer page shows (viewer_flow.js renders and caches it)
  * @property {string} process the DISPLAY256 process of the picture: bw | color | night | ir | negative
  * @property {Record<string, any>} [header] the frame header (captions); absent when unreadable
- * @property {Record<string, any>} [snap] a snapshot's filmcam:snap object (titles: fr, p)
+ * @property {Record<string, any>} [snap] a snapshot's filmcam:snap object (no title reads it any more)
  * @property {Uint8Array} [indices] w·h DISPLAY256 indices (fine / simple tiers)
  * @property {number} [w]
  * @property {number} [h]
@@ -121,14 +127,42 @@ export function zoomOf(code, header) {
 }
 
 /**
- * A snapshot's title: 'Frame 3/12' (its frame index + 1 of a 12-frame roll; the process is in Details and on the
- * lore — with it the title could reach the form's close X, see the header).
- * @param {Record<string, any> | undefined} snap the filmcam:snap object (unreadable → the item name 'Snapshot')
+ * An anvil name as a title: at most `max` visible characters (formatting codes kept, not counted), a longer one cut
+ * to max − 1 + '…'; "" when nothing visible is left (blank, or codes only).
+ * @param {string} name
+ * @param {number} [max]
  */
-export function snapshotCaption(snap) {
-    if (!snap || typeof snap !== "object") return tr(KEYS.snapshot);
-    const i = Number.isInteger(snap.fr) && snap.fr >= 0 ? snap.fr : 0;
-    return blankCaption(i, FILM_CAP);
+export function shortName(name, max = TITLE_NAME_MAX) {
+    const chars = Array.from(typeof name === "string" ? name.trim() : "");
+    let visible = 0;
+    for (let i = 0; i < chars.length; i++) {
+        if (chars[i] === "§") i += 1;
+        else visible += 1;
+    }
+    if (!visible) return "";
+    if (visible <= max) return chars.join("");
+    let out = "";
+    for (let i = 0, n = 0; i < chars.length && n < max - 1; i++) {
+        if (chars[i] === "§") {
+            out += chars[i] + (chars[i + 1] ?? "");
+            i += 1;
+        } else {
+            out += chars[i];
+            n += 1;
+        }
+    }
+    return `${out.trimEnd()}…`;
+}
+
+/**
+ * A snapshot's title (an item's or a Photo Frame's): its anvil name, short (shortName), else 'Snapshot' — the item's
+ * own name. Never 'Frame 3/12': that read like an album of 12 pictures. The mode and the process are in Details and on
+ * the lore; a snapshot's frame number is shown nowhere now (Details and the lore never had it).
+ * @param {string | undefined} [name] the item's name tag (a frame record's name)
+ */
+export function snapshotCaption(name) {
+    const short = typeof name === "string" ? shortName(name) : "";
+    return short ? { text: short } : tr(KEYS.snapshot);
 }
 
 /**
