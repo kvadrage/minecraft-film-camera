@@ -426,6 +426,20 @@ committed E2E or unit test of its area):
 - F48 (E, bots on 1.26.66.1) A custom command returning Success without a message sends no command_output packet; a
   Failure without a message sends message_id "" (an empty red line on the client is likely) — player refusals that
   already chatted return Success.
+- F49 (integration walk, BDS 1.26.70.3 probe, 7 hits) `BlockRaycastHit.faceLocation` is NOT the typings' offset from
+  the block's corner: for solid blocks it is the FRACTIONAL part of the hit point, so on East, Up and South faces the
+  coordinate along the normal reads 0 instead of 1 (West correct), and for liquids (water, lava) it is (0,0,0). Never
+  compute the hit point as block.location + faceLocation — use the ray's entry into the hit cell (core/raymath.js).
+- Retail walk, 2026-12-13 (retail Android 1.26.70.3 vs BDS 1.26.70.3, touch): **R1 passes** — the Aim / Shoot
+  (interact_button) button stays on screen in every raised state and fires itemUse; a tap on a block within reach fires
+  before.playerInteractWithBlock (isFirstEvent true, after a playerSwingStart) and now shoots; a tap on the sky or far
+  terrain fires nothing; a tap on a mob within reach is an attack (no playerInteractWithEntity). **R5 passes on touch**:
+  getMovementVector reads the joystick under the Movement lock. The touch Sneak button is a TOGGLE and a script's
+  `player.isSneaking = false` is re-asserted by the client within 0.5 s (so a Sneak-lower leaves the player crouched —
+  touch players are taught Jump to lower). `player.setRotation` does not move a real client's view (a teleport with a
+  rotation does). The in-world pause Settings on Android 1.26.70.3 has no Language entry (main menu → Settings →
+  Language, then rejoin the same scene: no trust prompt). `scene.sh console reload` picks up an edited probe file in the
+  scene's BP copy. A photo on the retail scene cost 310–338 ms of script on average (max 667 ms), ~3.4 s at 20 TPS.
 - Simulated-player kit (D, B): `breakBlock` does nothing until the sim has been teleported after spawning;
   Direction.North on a feet-level custom block does nothing (use the default face); `isFirstEvent` from
   useItemInSlotOnBlock is not always true (keep one sim's taps ≥ 10 ticks apart: the press debounce); Adventure sims

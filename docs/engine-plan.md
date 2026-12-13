@@ -384,8 +384,8 @@ player's job is released by the queue itself (`before.playerLeave`, deferred). R
   `.build-s<n>/forms-<lang><same suffix>.md`. The run fails on any failed check, a content-log error while loading, an
   unparsable line, or a form with a missing key / coloured button / non-pixel glyph / misplaced picture (render_forms).
 - **What the foundation's E2E showed on BDS 1.26.66.1** (2026-12-13, simulated players): `inputInfo.lastInputModeUsed`
-  reads **"KeyboardAndMouse"** (a crosshair input: raised block taps are shutter presses — inject `"Touch"` to test the
-  touch rule) and `getMovementVector()` reads {0, 0}; a script's `sim.selectedSlotIndex = n` **fires**
+  reads **"KeyboardAndMouse"** (raised block taps are shutter presses on every input since the integration — inject
+  `"Touch"` to test a touch tap) and `getMovementVector()` reads {0, 0}; a script's `sim.selectedSlotIndex = n` **fires**
   `playerHotbarSelectedSlotChange` (the slot exit and the selection hint are testable); `isPermissionCategoryEnabled`
   throws inside a before-event (the scripted player's restricted-mode probe works); the actionbar / title / sound
   capture works; `useItemInSlotOnBlock` delivers the block before-event (our table with the camera and with a dye).
@@ -398,7 +398,7 @@ player's job is released by the queue itself (`before.playerLeave`, deferred). R
 The press engine subscribes `after.itemUse`, `before.playerInteractWithBlock`, `before.playerInteractWithEntity`
 (spec §2 names `afterEvents.itemUse`; it can't be cancelled and needn't be) and routes every press:
 - A held filmcam item → `core/press.js route()` in the event: the debounce, the cancel (set in the before-event), the
-  action, the hint — reading the viewfinder from `session.vf` (§6) and the touch rule from `ctx.input.mode`.
+  action, the hint — reading the viewfinder from `session.vf` (§6) and the input mode from `ctx.input.mode`.
 - Our **Darkroom Table / Photo Frame tapped with anything else or an empty hand** (F28: real clients fire the
   before-event either way; spec §8 opens the table, spec §10 answers frame taps with any item) → cancel + `table` / `frame` with
   `kind: null`, its own debounce. Sneaking with an item in hand passes to vanilla (place against it, as on a chest).
@@ -414,7 +414,7 @@ The press engine subscribes `after.itemUse`, `before.playerInteractWithBlock`, `
 |---|---|---|
 | `raise` | `viewfinder.raise` | camera idle: in the air, or on a plain block (cancelled first) |
 | `menu` | `viewfinder.menu` | camera idle + sneaking (not within 20 ticks of a Sneak lower) |
-| `shutter` | `viewfinder.shutter` | camera raised: itemUse; a block / entity tap only for crosshair inputs (on Touch: cancelled, dropped) |
+| `shutter` | `viewfinder.shutter` | camera raised: itemUse, and a block / entity tap on every input (always cancelled; integration 2026-12-13 — on Touch it was dropped, which made close-range shots impossible on the iPad) |
 | `negatives` | `viewer.openNegatives` | exposed film in the air or on a plain block |
 | `viewer` | `viewer.openSnapshot` | snapshot in the air or on a plain block |
 | `book` | `book.open` | handbook in the air or on a plain block |
