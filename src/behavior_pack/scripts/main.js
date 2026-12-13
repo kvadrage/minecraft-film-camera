@@ -19,7 +19,7 @@ import * as frameEngine from "./engine/frame_engine.js";
 import * as settingsEngine from "./engine/settings_engine.js";
 import * as bookEngine from "./engine/book.js";
 
-export const VERSION = "0.1.1";
+export const VERSION = "0.1.2";
 ctx.boot({ version: VERSION });
 
 // The install order is the order of every event's handlers and every periodic task: the foundation's queue and press

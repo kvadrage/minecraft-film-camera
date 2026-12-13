@@ -81,7 +81,7 @@ Owner decisions:
 - Other agents (Codex …): `AGENTS.md` + `docs/agents/PROTOCOL.md`.
 
 ## Current version
-**v0.1.1** (unreleased; 0.1.1 since P2 changed the RP; the beta build will be 0.1.2) — scaffold (2026-12-12,
+**v0.1.2** (the beta build for the owner's iPad + PS5, 2026-12-13; unreleased) — scaffold (2026-12-12,
 `bedrock-addon-pipeline` skill) on API 2.8.0 / game 1.26.30+; stage 0 (research + spikes) done; v0.1 spec
 `docs/v0.1-SPEC.md`; stage-1 spikes S1–S16 done; **P1 done** (pure modules + generated data + lang files, notes
 `docs/p1-notes.md`); **P2 done** 2026-12-13 (all content and art generated; `docs/p2-notes.md`, `docs/p2/looks.png`);
