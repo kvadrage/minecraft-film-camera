@@ -44,6 +44,7 @@
     "src/behavior_pack/scripts/data/entity_colors_v1.js",
     "src/behavior_pack/scripts/data/interactive_v1.js",
     "src/behavior_pack/scripts/data/palettes_v1.js",
+    "src/behavior_pack/scripts/engine/blocks.js",
     "src/behavior_pack/scripts/forms.js",
     "src/behavior_pack/scripts/main.js",
     "src/behavior_pack/scripts/text.js",

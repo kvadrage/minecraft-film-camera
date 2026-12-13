@@ -95,10 +95,11 @@ test("JSON UI expressions match the stage-0 spike's working bindings", () => {
     assert.equal(HUD_TITLE_BINDING, "#hud_title_text_string");
     assert.equal(FORM_TITLE_BINDING, "#title_text");
     assert.equal(equalsExpr(HUD_TITLE_BINDING, VF_CODE.plain), "(#hud_title_text_string = '§f§c§1')");
-    // spikes/stage0/render/.build/rp/ui/server_form.json, retail-verified layout
-    assert.equal(prefixExpr(FORM_TITLE_BINDING, FINE_MARKER), "(('%.6s' * #title_text) = '§f§c§p')");
-    assert.equal(prefixExpr(FORM_TITLE_BINDING, CODE_PREFIX), "(('%.4s' * #title_text) = '§f§c')");
-    assert.equal(prefixExpr(HUD_TITLE_BINDING, CODE_PREFIX), "(('%.4s' * #hud_title_text_string) = '§f§c')");
+    // R3 decides whether the client counts '%.Ns' in characters or UTF-8 bytes: both slices until then
+    assert.equal(prefixExpr(FORM_TITLE_BINDING, FINE_MARKER), "((('%.6s' * #title_text) = '§f§c§p') or (('%.9s' * #title_text) = '§f§c§p'))");
+    assert.equal(prefixExpr(FORM_TITLE_BINDING, CODE_PREFIX), "((('%.4s' * #title_text) = '§f§c') or (('%.6s' * #title_text) = '§f§c'))");
+    assert.equal(prefixExpr(HUD_TITLE_BINDING, CODE_PREFIX), "((('%.4s' * #hud_title_text_string) = '§f§c') or (('%.6s' * #hud_title_text_string) = '§f§c'))");
+    assert.equal(prefixExpr("#t", "ab"), "(('%.2s' * #t) = 'ab')", "an ASCII code needs one slice");
 });
 
 test("uiCodeLiterals finds every quoted code in a JSON UI text (for the RP check)", () => {

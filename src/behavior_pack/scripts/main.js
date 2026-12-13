@@ -3,10 +3,11 @@
 // execution"): subscribe to events and system.run* here, read the world only after worldLoad (init()).
 import { world, system, PlayerPermissionLevel, CommandPermissionLevel } from "@minecraft/server";
 import { registerCommands } from "./commands.js";
+import { registerBlockComponents } from "./engine/blocks.js";
 import { actionForm, show } from "./forms.js";
 import { tr, lines, durationRaw, durationText, NS } from "./text.js";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.1.1";
 const LOG = "[FilmCamera]";
 let ready = false;
 let loadedAt = 0;
@@ -58,8 +59,15 @@ function errorMessage(player, key) {
     } catch { /* player left */ }
 }
 
-// Custom commands are registered before the world loads (read-only callbacks: writes via system.run).
+// Startup (before the world loads). The block components come FIRST, in their own try/catch: a block naming an
+// unregistered custom component fails to load entirely (F16), so nothing else may stop their registration.
+// Custom commands next (read-only callbacks: writes via system.run).
 system.beforeEvents.startup.subscribe((ev) => {
+    try {
+        registerBlockComponents(ev.blockComponentRegistry, { log: (m) => console.warn(`${LOG} ${m}`) });
+    } catch (e) {
+        console.warn(`${LOG} block components not registered: ${e}`);
+    }
     registerCommands(ev.customCommandRegistry, { isAdmin, statusText, openStatus, errorMessage });
 });
 

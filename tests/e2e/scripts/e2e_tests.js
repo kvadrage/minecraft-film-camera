@@ -5,12 +5,13 @@
 // `#nocheats` alone runs the tests registered with { nocheats: true } (run.sh --nocheats, a cheats-off server).
 // The bot runner (tests/e2e/bot/run_bots.mjs) uses filmcam_test:bot {"id":N,"op":…} → FILMCAM_BOT {…}.
 // Patterns and their reasons: skill bedrock-addon-pipeline, references/pipeline.md §10–§12.
-import { world, system, GameMode, CommandPermissionLevel, Player } from "@minecraft/server";
+import { world, system, GameMode, CommandPermissionLevel, Player, ItemTypes, BlockTypes, ItemStack, BlockPermutation, BlockStates } from "@minecraft/server";
 import { ActionFormData as RealActionFormData, ModalFormData as RealModalFormData, MessageFormData as RealMessageFormData } from "@minecraft/server-ui";
 import * as gt from "@minecraft/server-gametest";
 import { __internals as M } from "./main.js";
 import { useFormClasses } from "./forms.js";
 import { REGISTERED as COMMAND_DEFS } from "./commands.js";
+import { REGISTERED_BLOCK_COMPONENTS } from "./engine/blocks.js";
 
 const out = (obj) => console.warn("FILMCAM_E2E " + JSON.stringify(obj));
 const sleep = (t) => new Promise((r) => system.runTimeout(r, Math.max(1, t)));
@@ -253,6 +254,134 @@ test("player V1: an operator's /filmcam:status shows the status page; a Member i
         scriptedEnd();
         removeSims();
     }
+}, { nocheats: true });
+
+// ── content (P2, spec §1): item and block types, the frame's 20 permutations, script placement ─────────────────
+// No cheats needed (script calls only). The frame's pic clamp and its record logic are the frame engine's (P5).
+/** id → [display_name key (= localizationKey, F15), max stack] */
+const CONTENT_ITEMS = {
+    "filmcam:camera": ["FilmCamera", 1], "filmcam:film": ["FilmRoll", 16], "filmcam:exposed_film": ["ExposedFilm", 1],
+    "filmcam:snapshot_bw": ["Snapshot", 1], "filmcam:snapshot_color": ["Snapshot", 1], "filmcam:snapshot_night": ["Snapshot", 1],
+    "filmcam:snapshot_ir": ["Snapshot", 1], "filmcam:night_developer": ["NightDeveloper", 16],
+    "filmcam:ir_developer": ["InfraredDeveloper", 16], "filmcam:darkroom_table": ["DarkroomTable", 64],
+    "filmcam:photo_frame": ["PhotoFrame", 16], "filmcam:handbook": ["CameraHandbook", 1],
+};
+const TABLE_ID = "filmcam:darkroom_table", FRAME_ID = "filmcam:photo_frame";
+const FRAME_FACES = ["north", "west", "south", "east"];
+/** The block a frame hangs on = its position minus the normal of its block_face (spec §10). */
+const SUPPORT_OFFSET = { north: { x: 0, z: 1 }, south: { x: 0, z: -1 }, west: { x: 1, z: 0 }, east: { x: -1, z: 0 } };
+const CONTENT_AREA = { x: 40, z: 26 }; // inside e2e_area, away from the simulated players' spots
+const near = (a, b) => typeof a === "number" && Math.abs(a - b) < 0.01;
+const statesOf = (b) => { try { return b ? { type: b.typeId, states: b.permutation.getAllStates() } : undefined; } catch (e) { return String(e); } };
+/** The face a ray from in front of a frame (coming toward its wall) hits first. */
+const FRONT_FACE = { north: "North", south: "South", west: "West", east: "East" };
+/**
+ * Does the frame's selection box turn with the permutation's minecraft:transformation? (assumed by tools/gen-content.mjs:
+ * one selection_box = the plate at the south edge for rotation 0; Bedrock Wiki: the transformation applies to the
+ * geometry, collision box and selection box; unverified for west/south/east until this check and the retail walk.)
+ * A ray from 1.25 blocks in front of the frame's centre straight toward its wall must hit the frame at the plate's front,
+ * 1/16 from the wall. An unturned box misses it (west/east: the ray passes beside the box into the wall; south: it hits
+ * the box's back at the far edge). The north frame (rotation 0) is the control: if it misses, the ray does not use the
+ * selection box and nothing is said about the rotation.
+ * @returns {{ ok: boolean, detail: any }}
+ */
+function plateHit(pos, face) {
+    const off = SUPPORT_OFFSET[face];
+    const o = { x: pos.x + 0.5 - 1.25 * off.x, y: pos.y + 0.5, z: pos.z + 0.5 - 1.25 * off.z };
+    let h;
+    try {
+        h = dim.getBlockFromRay(o, { x: off.x, y: 0, z: off.z }, { maxDistance: 3, includePassableBlocks: true, includeLiquidBlocks: false });
+    } catch (e) {
+        return { ok: false, detail: { face, error: String(e) } };
+    }
+    if (!h) return { ok: false, detail: { face, hit: null, origin: dim.getBlock(o)?.typeId } };
+    const loc = h.block.location;
+    // faceLocation is relative to the block's corner (S6); an absolute value is converted just in case
+    const rel = (v, c) => (v >= -0.001 && v <= 1.001 ? v : v - c);
+    const fl = { x: rel(h.faceLocation.x, loc.x), y: rel(h.faceLocation.y, loc.y), z: rel(h.faceLocation.z, loc.z) };
+    const axis = off.x !== 0 ? "x" : "z", want = (off.x || off.z) > 0 ? 15 / 16 : 1 / 16;
+    const ok = h.block.typeId === FRAME_ID && loc.x === pos.x && loc.y === pos.y && loc.z === pos.z && h.face === FRONT_FACE[face] && near(fl[axis], want);
+    return { ok, detail: { face, type: h.block.typeId, at: loc, hitFace: h.face, faceLocation: fl, want: { [axis]: want, face: FRONT_FACE[face] } } };
+}
+
+test("content: every item id has an ItemType and a stack with its max amount and name key", async () => {
+    for (const [id, [key, max]] of Object.entries(CONTENT_ITEMS)) {
+        const t = ItemTypes.get(id);
+        check(`${id}: ItemTypes.get finds it`, t?.id === id, t?.id);
+        let s, err;
+        try { s = new ItemStack(id); } catch (e) { err = String(e); }
+        check(`${id}: new ItemStack works, maxAmount ${max}`, s?.maxAmount === max, s ? s.maxAmount : err);
+        check(`${id}: stackable only when max > 1`, s !== undefined && s.isStackable === (max > 1), s?.isStackable);
+        check(`${id}: localizationKey is the lang key ${key}`, s?.localizationKey === key, s?.localizationKey);
+    }
+}, { nocheats: true });
+
+test("content: both block types exist and the 20 photo-frame permutations resolve with their states", async () => {
+    check("the photo-frame component was registered at startup (else the block would not load, F16)", REGISTERED_BLOCK_COMPONENTS.includes(FRAME_ID), REGISTERED_BLOCK_COMPONENTS);
+    for (const id of [TABLE_ID, FRAME_ID]) check(`${id}: BlockTypes.get finds it`, BlockTypes.get(id)?.id === id, BlockTypes.get(id)?.id);
+    let table;
+    try { table = BlockPermutation.resolve(TABLE_ID); } catch (e) { info("table resolve failed", String(e)); }
+    check("the table resolves with no states", table !== undefined && Object.keys(table.getAllStates()).length === 0, table?.getAllStates());
+    const pic = BlockStates.get("filmcam:pic");
+    check("the state filmcam:pic has exactly the values 0..4", JSON.stringify(pic?.validValues) === "[0,1,2,3,4]", pic?.validValues);
+    const bad = [];
+    let ok = 0;
+    for (const face of FRAME_FACES) {
+        for (let p = 0; p <= 4; p++) {
+            try {
+                const perm = BlockPermutation.resolve(FRAME_ID, { "minecraft:block_face": face, "filmcam:pic": p });
+                if (perm.getState("minecraft:block_face") === face && perm.getState("filmcam:pic") === p) ok++;
+                else bad.push({ face, p, states: perm.getAllStates() });
+            } catch (e) {
+                bad.push({ face, p, error: String(e) });
+            }
+        }
+    }
+    check("all 20 face × pic permutations resolve and hold their states", ok === 20 && bad.length === 0, bad);
+}, { nocheats: true });
+
+test("content: the table and a frame on each wall face, placed by script, read back (a ray finds each frame's plate at its wall) and are removed", async () => {
+    const at = (dx, dz) => ({ x: CONTENT_AREA.x + dx, y: Y, z: CONTENT_AREA.z + dz });
+    const placed = [];
+    try {
+        const tPos = at(0, 0);
+        dim.setBlockType(tPos, TABLE_ID);
+        placed.push(tPos);
+        const tb = dim.getBlock(tPos);
+        check("the table reads back after setBlockType", tb?.typeId === TABLE_ID, tb?.typeId);
+        const mc = tb?.getComponent("minecraft:map_color")?.color;
+        check("the table's map colour is #7A2A2A", !!mc && near(mc.red, 0x7a / 255) && near(mc.green, 0x2a / 255) && near(mc.blue, 0x2a / 255), mc);
+        let i = 0;
+        for (const face of FRAME_FACES) {
+            const pos = at(4 + 4 * i, 0), off = SUPPORT_OFFSET[face];
+            const sup = { x: pos.x + off.x, y: pos.y, z: pos.z + off.z };
+            dim.setBlockType(sup, "minecraft:stone"); // the wall it hangs on
+            placed.push(sup);
+            const pic = i + 1; // bw, color, night, ir
+            dim.getBlock(pos)?.setPermutation(BlockPermutation.resolve(FRAME_ID, { "minecraft:block_face": face, "filmcam:pic": pic }));
+            placed.push(pos);
+            const b = dim.getBlock(pos);
+            check(`frame on the ${face} face reads back with block_face ${face} and pic ${pic}`, b?.typeId === FRAME_ID &&
+                b.permutation.getState("minecraft:block_face") === face && b.permutation.getState("filmcam:pic") === pic, statesOf(b));
+            check(`frame on the ${face} face carries the filmcam:photo_frame component`, !!b?.getComponent(FRAME_ID), b?.typeId);
+            const ray = plateHit(pos, face);
+            check(face === "north" ? "control: a ray toward the wall hits the north frame's plate (rays see the selection box)"
+                : `the ${face} frame's selection box turned with its transformation: a ray hits its plate at the wall`, ray.ok, ray.detail);
+            i++;
+        }
+        // a pic change keeps the face (S8): what the frame engine does on hang and take
+        const f0 = dim.getBlock(at(4, 0));
+        f0?.setPermutation(f0.permutation.withState("filmcam:pic", 0));
+        const f1 = dim.getBlock(at(4, 0));
+        check("setting pic 0 keeps block_face", f1?.permutation.getState("filmcam:pic") === 0 && f1.permutation.getState("minecraft:block_face") === FRAME_FACES[0], statesOf(f1));
+    } finally {
+        for (const p of [...placed].reverse()) {
+            try { dim.setBlockType(p, "minecraft:air"); } catch (e) { info("cleanup failed", `${JSON.stringify(p)}: ${e}`); }
+        }
+    }
+    await sleep(2); // onBreak runs deferred (F29); the P2 stub does nothing
+    const left = placed.filter((p) => dim.getBlock(p)?.typeId !== "minecraft:air");
+    check("everything placed was removed", placed.length === 9 && left.length === 0, { placed: placed.length, left: left.map((p) => statesOf(dim.getBlock(p))) });
 }, { nocheats: true });
 
 async function runAll(filter) {

@@ -1,0 +1,36 @@
+{
+    "format_version": "1.20.10",
+    "minecraft:recipe_shaped": {
+        "description": {
+            "identifier": "filmcam:photo_frame_recipe"
+        },
+        "tags": ["crafting_table"],
+        "pattern": ["SSS", "SPS", "SSS"],
+        "key": {
+            "S": {
+                "item": "minecraft:stick"
+            },
+            "P": {
+                "item": "minecraft:paper"
+            }
+        },
+        "unlock": [
+            {
+                "item": "filmcam:snapshot_bw"
+            },
+            {
+                "item": "filmcam:snapshot_color"
+            },
+            {
+                "item": "filmcam:snapshot_night"
+            },
+            {
+                "item": "filmcam:snapshot_ir"
+            }
+        ],
+        "result": {
+            "item": "filmcam:photo_frame",
+            "count": 1
+        }
+    }
+}

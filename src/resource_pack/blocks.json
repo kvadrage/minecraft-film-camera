@@ -1,0 +1,9 @@
+{
+    "format_version": [1, 1, 0],
+    "filmcam:darkroom_table": {
+        "sound": "wood"
+    },
+    "filmcam:photo_frame": {
+        "sound": "itemframe"
+    }
+}

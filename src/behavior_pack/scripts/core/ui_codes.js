@@ -4,15 +4,16 @@
 // A code is a run of formatting codes ("§f§c§1"): the game renders nothing for it, so a client without our
 // RP sees an empty title, and our RP's bindings compare the title text with these strings:
 //  * hud_screen.json: filmcam_vf has one child per mode, visible while #hud_title_text_string equals its
-//    code; a second modification hides the dark title box while the title starts with CODE_PREFIX
-//    (stage-0 frame docs/stage0/01 shows that box behind a codes-only title).
+//    code; a second modification hides the dark title box while the title equals one of the VF codes or
+//    TITLE_CLEAR (stage-0 frame docs/stage0/01 shows that box behind a codes-only title; equality, so the '%.Ns'
+//    counting rule does not matter and the box does not flash during the 1-tick TITLE_CLEAR at a lower).
 //  * server_form.json: the picture label is visible while the form title starts with FINE_MARKER
-//    ("('%.6s' * #title_text) = '§f§c§p'"); the main label gets the inverse binding.
+//    (prefixExpr: '%.6s' or '%.9s' until probe R3 settles how '§' is counted); the main label gets the inverse.
 // Hiding the overlay: setTitle(TITLE_CLEAR) — `title @s clear` and setTitle('') leave the binding on the last
 // text (F4, F27), so the overlay would stay.
 // The RP JSON files must use exactly these strings: a later unit test compares them (uiCodeLiterals).
 
-/** Every code starts with this; the title-box hide checks it ('%.4s'). */
+/** Every code starts with this (isOurTitle). */
 export const CODE_PREFIX = "§f§c";
 
 /** Viewfinder overlay code per live mode (spec §2, raise step 7). */
@@ -140,14 +141,28 @@ export function equalsExpr(binding, code) {
     return `(${binding} = '${code}')`;
 }
 
+/** UTF-8 byte length of a string (no TextEncoder: the game's script runtime need not have it). @param {string} s */
+function utf8Length(s) {
+    let n = 0;
+    for (const ch of s) {
+        const c = /** @type {number} */ (ch.codePointAt(0));
+        n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+    }
+    return n;
+}
+
 /**
- * A JSON UI prefix expression: (('%.Ns' * #binding) = 'code') with N = code.length in UTF-16 units ('§' is
- * one unit; R3 checks that the client counts it the same way).
+ * A JSON UI prefix expression: (('%.Ns' * #binding) = 'code'). Whether the client counts N in characters ('§' = 1)
+ * or in UTF-8 bytes ('§' = 2) is unknown until probe R3, so a code with multi-byte characters gets both slices:
+ * ((('%.6s' * b) = '§f§c§p') or (('%.9s' * b) = '§f§c§p')) — one of them matches a title that starts with the code
+ * under either counting, and neither matches a title that does not (the code itself must appear in full).
  * @param {string} binding
  * @param {string} code
  */
 export function prefixExpr(binding, code) {
-    return `(('%.${code.length}s' * ${binding}) = '${code}')`;
+    const slice = (/** @type {number} */ n) => `(('%.${n}s' * ${binding}) = '${code}')`;
+    const chars = [...code].length, bytes = utf8Length(code);
+    return chars === bytes ? slice(chars) : `(${slice(chars)} or ${slice(bytes)})`;
 }
 
 /**

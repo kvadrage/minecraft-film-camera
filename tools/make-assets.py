@@ -1,70 +1,42 @@
 #!/usr/bin/env python3
-"""Generate Film Camera art (pure Python, no Pillow).
+"""Generate the Film Camera art and the resource-pack JSON that goes with it — the single entry point (pure Python,
+no Pillow, deterministic: a second run changes no byte; files are written only when their content differs — for a
+PNG, when the decoded picture differs, so a Python with another zlib build (zlib-ng) neither fails --check nor
+rewrites the committed PNGs, although its compressed bytes differ).
 
-    python3 tools/make-assets.py        # rewrites the files below; commit them together with this script
+    python3 tools/make-assets.py            # rewrites the files below; commit them together with the generator
+    python3 tools/make-assets.py --check    # writes nothing; exit 1 if a generated file is missing or differs
 
-Writes:
-  src/behavior_pack/pack_icon.png and src/resource_pack/pack_icon.png  (the same 512x512 picture: a 32x32
-                                                                         pixel-art film camera scaled x16)
-Item icons, block textures and the photo glyph sheets will be added here when those items exist.
+Modules (tools/assets/, imported after this script puts that directory first on sys.path):
+  png.py       Img (put/get/blend/rect/disc/line/blit/scale/png), read_png, same_png, the output sink emit()/write_json()
+  sheets.py    src/resource_pack/font/glyph_F5.png, glyph_F6.png       (spec §9 "Sheets", F10; tools/data/palettes_v1.json)
+  overlay.py   src/resource_pack/textures/ui/filmcam/vf_{mask,plain,night,thermal}.png   (spec §2 "Overlay", F4)
+  particle.py  src/resource_pack/particles/filmcam_heat.json + textures/particle/filmcam/heat.png   (spec §5, F6)
+  ui.py        src/resource_pack/ui/hud_screen.json, ui/server_form.json  (modifications only; core/ui_codes.js)
+  icons.py     src/resource_pack/textures/items/filmcam/*.png, textures/blocks/filmcam/*.png, item_texture.json,
+               terrain_texture.json (spec §1, §10) + the owner's contact sheet docs/p2/looks.png — the "icons" hook
+This script itself draws the pack icon: src/behavior_pack/pack_icon.png and src/resource_pack/pack_icon.png (the same
+512x512 picture: a 32x32 pixel-art film camera scaled x16, RGB).
 """
-import struct
-import zlib
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+ASSETS = ROOT / "tools" / "assets"
+sys.dont_write_bytecode = True  # no tools/assets/__pycache__ in the working tree
+sys.path.insert(0, str(ASSETS))
 
+import png  # noqa: E402  (tools/assets/png.py)
+import overlay  # noqa: E402
+import particle  # noqa: E402
+import sheets  # noqa: E402
+import ui  # noqa: E402
+from png import Img, mix  # noqa: E402
 
-# -- a tiny RGBA image + PNG writer ------------------------------------------------------------------
-class Img:
-    def __init__(self, w, h, fill=(0, 0, 0, 0)):
-        self.w, self.h = w, h
-        self.px = [[fill] * w for _ in range(h)]
+BP = ROOT / "src" / "behavior_pack"
+RP = ROOT / "src" / "resource_pack"
 
-    def put(self, x, y, c):
-        if 0 <= x < self.w and 0 <= y < self.h:
-            self.px[y][x] = c if len(c) == 4 else (*c, 255)
-
-    def rect(self, x, y, w, h, c):
-        for j in range(y, y + h):
-            for i in range(x, x + w):
-                self.put(i, j, c)
-
-    def disc(self, cx, cy, r, c):
-        for j in range(int(cy - r - 1), int(cy + r + 2)):
-            for i in range(int(cx - r - 1), int(cx + r + 2)):
-                if (i + 0.5 - cx) ** 2 + (j + 0.5 - cy) ** 2 <= r * r:
-                    self.put(i, j, c)
-
-    def scaled(self, k):
-        out = Img(self.w * k, self.h * k)
-        out.px = [[self.px[y // k][x // k] for x in range(self.w * k)] for y in range(self.h * k)]
-        return out
-
-    def png(self, path, rgb=False):
-        rows = []
-        for row in self.px:
-            line = bytearray([0])
-            for c in row:
-                line += bytes(c[:3] if rgb else c)
-            rows.append(bytes(line))
-        raw = b"".join(rows)
-
-        def chunk(tag, data):
-            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-
-        color_type = 2 if rgb else 6
-        ihdr = struct.pack(">IIBBBBB", self.w, self.h, 8, color_type, 0, 0, 0)
-        data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_bytes(data)
-
-
-def mix(a, b, t):
-    return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3)) + (255,)
-
-
-# -- palette -------------------------------------------------------------------------------------------
+# -- pack icon palette -------------------------------------------------------------------------------------
 SKY_TOP = (58, 44, 92)
 SKY_LOW = (236, 132, 74)
 BODY = (38, 38, 44)
@@ -117,12 +89,44 @@ def pack_icon():
     return im
 
 
-def main():
-    icon = pack_icon().scaled(16)
-    for pack in ("behavior_pack", "resource_pack"):
-        icon.png(ROOT / "src" / pack / "pack_icon.png", rgb=True)
-    print("wrote src/{behavior_pack,resource_pack}/pack_icon.png (512x512)")
+def main(argv):
+    check = "--check" in argv
+    png.begin(check=check)
+
+    # 1. pack icons (BP and RP: the same picture)
+    icon = pack_icon().scale(16)
+    for pack in (BP, RP):
+        icon.png(pack / "pack_icon.png", rgb=True)
+
+    # 2. glyph pages F5 / F6 of the photo viewers
+    sheets.build(RP)
+    # 3. viewfinder overlay textures
+    overlay.build(RP)
+    # 4. thermal marker particle
+    particle.build(RP)
+    # 5. JSON UI modifications (they name the overlay textures above)
+    ui.build(RP)
+
+    # 6. ===== HOOK "icons" — item icons, block textures, item/terrain atlases (tools/assets/icons.py) =====
+    #    icons.build(rp) and icons.contact_sheet(path) write through png.emit / Img.png / png.write_json like the
+    #    steps above, so --check and the "only changed files are written" rule cover them too.
+    import icons  # noqa: E402
+
+    icons.build(RP)
+    icons.contact_sheet(ROOT / "docs" / "p2" / "looks.png")
+    # ===== end of HOOK "icons" =====
+
+    files = png.report()
+    changed = [(p, s) for p, s in files if s != "same"]
+    for p, s in changed:
+        shown = p.relative_to(ROOT) if p.is_relative_to(ROOT) else p
+        print(f"{'would ' if check else ''}{'write' if s == 'new' else 'update'} {shown}")
+    if check:
+        print(f"{len(files)} generated files, {len(changed)} out of date")
+        return 1 if changed else 0
+    print(f"{len(files)} generated files, {len(changed)} written")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main(sys.argv[1:]))
