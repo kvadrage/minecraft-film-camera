@@ -9,8 +9,8 @@
 //  * An alert (postMessage(…, alert = true): a refusal the player must see, 'Camera busy, try again') is a message
 //    that no ordinary message replaces while it is held (beta walk 2026-12-13: a second tap's 'Camera busy' was
 //    overwritten a few ticks later by the commit's 'Click! Frames left: N', so the tap seemed to do nothing). An
-//    ordinary message posted meanwhile keeps its own hold window and shows once the alert is gone, for what is left
-//    of it; a newer alert replaces the alert.
+//    ordinary message posted meanwhile waits and shows its whole hold once the alert is gone (a newer one replaces
+//    it as usual); one already showing when the alert came keeps its own window. A newer alert replaces the alert.
 //  * Whatever is visible is re-sent when its content changes (the status re-renders at once on any zoom,
 //    mode or film change) and every REFRESH_TICKS: the actionbar fades after ~3 s even with the HUD hidden
 //    (verified), so a line that should stay is refreshed before that.
@@ -32,7 +32,8 @@ export const REFRESH_TICKS = 40;
 export const PROGRESS_TTL_TICKS = 400;
 
 /**
- * @typedef {{ content: any, sig: string, until: number, seq: number, soft?: boolean }} MessageSlot
+ * @typedef {{ content: any, sig: string, until: number, seq: number, soft?: boolean, wait?: number }} MessageSlot
+ *   wait: posted under a held alert — its hold, counted from when the alert is gone (until is Infinity meanwhile)
  * @typedef {{ content: any, sig: string, until: number }} ProgressSlot
  * @typedef {{ content: any, sig: string }} StatusSlot
  * @typedef {"msg" | "progress" | "status"} Kind
@@ -70,6 +71,10 @@ export function postMessage(s, content, now, hold = MESSAGE_HOLD_TICKS, soft = f
         return;
     }
     if (soft === true) m.soft = true;
+    if (s.alert && now < s.alert.until) { // under a held alert: wait, then the whole hold
+        m.until = Infinity;
+        m.wait = h;
+    }
     s.msg = m;
 }
 
@@ -126,6 +131,10 @@ export function clearAll(s) {
  */
 export function visible(s, now) {
     if (s.alert && now >= s.alert.until) s.alert = null;
+    if (!s.alert && s.msg && s.msg.wait !== undefined) { // the alert is gone: a message that waited behind it starts now
+        s.msg.until = now + s.msg.wait;
+        delete s.msg.wait;
+    }
     if (s.msg && now >= s.msg.until) s.msg = null;
     if (s.progress && now >= s.progress.until) s.progress = null;
     if (s.alert) return { kind: "msg", content: s.alert.content, key: `msg#${s.alert.seq}` };

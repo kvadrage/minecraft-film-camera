@@ -436,7 +436,7 @@ test("the progress line: 'Exposing… N%' while the job runs", () => {
     }
 });
 
-test("the camera is seen working (beta walk 2026-12-13): 'Click!' holds 20 ticks, 'Exposing… 0%' at the shutter, then the queue's 'Exposing… N%'; a second tap's 'Camera busy' (an alert) stays its full hold over the progress and the commit's 'Click! Frames left', which shows after it — through the real arbiter", () => {
+test("the camera is seen working (beta walk 2026-12-13): 'Click!' holds 20 ticks, 'Exposing… 0%' at the shutter, then the queue's 'Exposing… N%'; a second tap's 'Camera busy' (an alert) stays its full hold over the progress and the commit's 'Click! Frames left', which shows its whole hold after it — through the real arbiter", () => {
     // ~5,400 rays at 0.07 ms each in 5-ms slices ≈ 76 ticks: the retail scene's ~3.4 s
     const s = setup({ film: { roll: "seqn0001", n: 0, cap: 12, by: "Alex", byId: "-100", m: "" }, dim: { msPerRay: 0.07 } });
     try {
@@ -479,9 +479,8 @@ test("the camera is seen working (beta walk 2026-12-13): 'Click!' holds 20 ticks
         assert.deepEqual(at(tBusy), ["filmcam.msg.shot.busy"]);
         const during = sent.filter(([t]) => t > tBusy && t < tBusy + 60);
         assert.ok(during.every(([, c]) => c === "filmcam.msg.shot.busy"), `'Camera busy' held its 60 ticks: ${JSON.stringify(during)}`);
-        assert.deepEqual(at(tBusy + 60), ["filmcam.msg.shot.done"], "then 'Click! Frames left: 11'");
-        assert.equal(sent.at(-1)[1], "status", "and the status");
-        assert.ok(sent.at(-1)[0] >= done.tick + 60 - 1, "after the commit's line had its hold");
+        assert.deepEqual(at(tBusy + 60), ["filmcam.msg.shot.done"], "then 'Click! Frames left: 11' — which waited behind the alert");
+        assert.deepEqual(sent.at(-1), [tBusy + 120, "status"], "and the status, after that line's whole hold");
     } finally {
         s.restore();
     }
