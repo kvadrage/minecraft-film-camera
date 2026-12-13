@@ -79,8 +79,13 @@ tools/build-mcaddon.sh     ← dist/FilmCamera-v<version>.mcaddon; refuses on ve
                              under a released version (tag vX.Y.Z or vX.Y.Z-*), without pack icons
 tools/playtest/            ← LAN BDS for phones/tablets (NetherNet, port 19132)
 tools/client-emu/          ← the retail game in the Android emulator (shared AVD via CLIENT_EMU_LOCAL), scene.sh
+tools/client-emu/scene.sh  ← SCENE_BP_DIR / SCENE_RP_DIR=<dir> run other packs (a spike build) instead of src/
+spikes/stage0/             ← throwaway stage-0 spikes (README): spike.js + run.sh/op.sh/photo.sh (BDS probes, ray photos
+                             → PNG), api_probe.js (SPIKE_NOGT=1: runtime API surface), render/ (the retail-client spike:
+                             glyph sheets, viewfinder overlay, FOV, night/thermal, telephoto, scaled photo viewers)
 store/curseforge/          ← store page kit (description EN then RU, summary, changelog, upload checklist)
-docs/                      ← DESIGN.md (problem statement, stage 0, owner decisions — Russian), release notes
+docs/                      ← DESIGN.md (problem statement, stage 0, owner decisions — Russian), stage0/ (reviewed
+                             frames from the retail client, no player names), release notes
                              vX.Y.Z-RN.md, the beta tester checklist (Russian)
 QUESTIONS.md               ← the in-game checklist (only what needs a screen) + open questions
 ```
@@ -129,7 +134,48 @@ the E2E build only.
   Changing env (cheats, permission) recreates the container — its log starts over.
 
 ## Verified facts — this add-on (do not re-litigate)
-- (Add each engine fact once it is verified on BDS: version, test name, date.)
+Stage 0, 2026-12-12 (`spikes/stage0/`, details and frames in `docs/DESIGN.md` F1–F14). "Retail" = the real game
+1.26.70.3 on Android (emulator, touch) against BDS 1.26.70.3; "BDS" = 1.26.13.1 in Docker.
+- **Runtime API surface ≠ typings:** a pack declaring `@minecraft/server` 2.1.0 on BDS 1.26.13.1 (fresh world, no
+  experiments) gets `Camera.setFov`, `Dimension/Block.getLightLevel/getSkyLightLevel`, `Entity.getAABB`,
+  `Player.setPropertyOverrideForEntity`, `CameraFovOptions`; on BDS 1.21.100.7 none of them, and `/camera … fov_set`
+  is a syntax error there. The engine binds the newest compatible 2.x → feature-detect or raise the manifest version.
+  First stable (research): setFov 2.2.0 / game 1.21.111; light levels + getBiome 2.3.0 / 1.21.120; getAABB 2.4.0 /
+  1.21.130. The E2E test build's beta gametest dependency is NOT what exposes them (checked without it).
+- **FOV floor 30°:** `camera.setFov({fov})` throws below 30 ("Custom FOV must be within [30.0, 110.0]");
+  `/camera @s fov_set 10` silently renders as 30. Zoom by FOV is ~2–2.3× at most (retail). No clearFov in the API —
+  restore with `/camera @s fov_clear`.
+- **Telephoto works:** a `minecraft:free` camera set every tick N blocks ahead along `getViewDirection()` with the
+  head rotation follows the player's look — swipes still rotate the player while the free camera is active (retail;
+  smoothness not judged yet). Clamp N by a ray so the camera stays out of blocks.
+- **Viewfinder overlay:** `ui/hud_screen.json` with only `modifications` (insert into `root_panel` controls) + an
+  image bound to `#hud_title_text_string` = a code shows/hides a full-screen overlay per player (retail, RP served by
+  the server). `title @s clear` does NOT hide it (the binding keeps the last text) — set the title to "§r". Use
+  `keep_ratio: false` or the 20:9 screen edges stay uncovered.
+- **Night vision:** `addEffect("night_vision", d, {showParticles:false})` / `getEffect` / `removeEffect` work; the
+  night scene renders bright (retail).
+- **Thermal markers:** a custom additive particle (`particles_add`, no lighting component, tint from
+  `variable.color` set by `MolangVariableMap.setColorRGB`) spawned with `player.spawnParticle` inside each mob's
+  `getAABB()` every 3 ticks makes mobs glow for that player only (retail). Filter non-living entities (armor stands).
+- **Raycast photo:** `getBlockFromRay` ≈ 12 µs per ray (2000 rays × 64 blocks = 24 ms, BDS under emulation); a 48×27
+  photo with entity boxes took 69 ms on BDS / 31–39 ms in the retail scene → spread over ticks. Rays into an unloaded
+  chunk THROW ("not in a chunk currently loaded and ticking"); glass stops a ray (re-cast behind see-through blocks).
+- **map_color:** `block.getComponent("minecraft:map_color")` exists only on tinted blocks (grass_block, short_grass,
+  oak_leaves, water → `tintedColor` with the biome tint, tint Grass/DefaultFoliage/Water); stone, sand, wool, glass,
+  lava, logs, dirt, snow, torch, campfire, magma have none → ship our own block colour table.
+- **Item dynamic properties:** ≤ 32767 chars per string property (32768 throws); 40 × 30000-char properties on one
+  item worked; stackable items throw ("Cannot set dynamic properties on stackable items"); the data survives a chest
+  round-trip and a server restart (BDS).
+- **Glyph pictures:** font sheets `font/glyph_E2…E9.png` from the add-on RP render in ActionForm bodies (retail).
+  Geometry: 1 sheet texel ≈ 1 GUI px (5 screen px on 2400×1080); bigger sheets do NOT shrink glyphs (a 512 sheet
+  draws them 2× larger); line pitch 10 texels; a 1-texel gap after every glyph; advance = trimmed opaque width + 1;
+  content taller than 10 texels is covered by the next line; a too-long line wraps with a hyphen. The ActionForm body
+  is ~200 GUI px wide → a standard form fits only ~36×20 px pictures; finer pictures need scaled text (JSON UI
+  `font_scale_factor`) — untested (the client could not connect, NetherNet, 2026-12-12).
+- `/fog push|remove`, `/effect`, `/camera fov_set|fov_clear` succeed from a script (BDS 1.26.13.1); movement getters
+  (`isSprinting`, `isOnGround`, `isFlying`, `isGliding`, `isSwimming`, `isInWater`, `getVelocity`, riding) read sanely.
+- Rendering scene: after the game is force-stopped and restarted, the first joins often fail with "Multiplayer
+  Connection Failed … NetherNet"; a retry after ~10 s worked once, three retries failed another time.
 
 ## Testing
 - `npm test` (unit), `npm run typecheck` (tsc against the pinned typings), `tools/build-mcaddon.sh`.
