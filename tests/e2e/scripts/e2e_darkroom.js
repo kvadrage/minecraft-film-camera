@@ -354,6 +354,7 @@ test("darkroom: the commit re-validates — an ingredient taken away while the j
 
 test("darkroom: [View negatives] opens the negatives of the film on the table; [Darkroom Table] returns to D1; several films and none in hand → the chooser", async () => {
     const sim = spawnSim("fd_neg", Z.x0 + 14, Z.z0 + 26, 0);
+    M.ctx.prefs.set(sim, "tier", undefined);
     const pos = placeTable(Z.x0 + 14, Z.z0 + 26);
     scriptedStart();
     try {

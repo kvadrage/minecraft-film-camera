@@ -32,6 +32,12 @@ const captionOf = (title) => (title?.rawtext ? title.rawtext[title.rawtext.lengt
 const argsOf = (node) => (node?.with?.rawtext ?? []).map((x) => x.text ?? x.translate);
 const buttonKeys = (f) => (f?.buttons ?? []).map((b) => b.text?.translate);
 const isFine = (f) => f?.title?.rawtext?.[0]?.text === `${FINE_MARKER}§r`;
+/** A simulated player with no stored picture tier (a crashed earlier run must not leave one behind). */
+function freshSim(name, x, z) {
+    const sim = spawnSim(name, x, z, 0);
+    try { M.ctx.prefs.set(sim, "tier", undefined); } catch (e) { info("tier preference not cleared", String(e)); }
+    return sim;
+}
 /** The 'negative' development of a stored frame as the fine body (what the viewer must show). */
 function negativeBody(roll, i) {
     const rec = decodeStoreFrame(readFrame(M.ctx.store, roll, i));
@@ -39,7 +45,7 @@ function negativeBody(roll, i) {
 }
 
 test("viewer: Look with an exposed film opens its negatives — fine by default (marker + '§r' title, the frame's negative and nothing else), Next / Previous wrap, Details and Back", async () => {
-    const sim = spawnSim("fc_neg", Z.x0 + 4, Z.z0 + 4, 0);
+    const sim = freshSim("fc_neg", Z.x0 + 4, Z.z0 + 4);
     await sleep(10);
     const f = exposedFilm(sim, { frames: 3, slot: 0 });
     scriptedStart();
@@ -69,7 +75,7 @@ test("viewer: Look with an exposed film opens its negatives — fine by default 
 }, { nocheats: true });
 
 test("viewer: a blank frame (its store record gone) — 'Frame 2/12', 'This frame is blank', no Details; the text tier shows the caption card and develops nothing", async () => {
-    const sim = spawnSim("fc_blank", Z.x0 + 8, Z.z0 + 4, 0);
+    const sim = freshSim("fc_blank", Z.x0 + 8, Z.z0 + 4);
     await sleep(10);
     const f = exposedFilm(sim, { frames: 3, slot: 0 });
     deleteFrames(M.ctx.store, f.roll, [1]);
@@ -98,7 +104,7 @@ test("viewer: a blank frame (its store record gone) — 'Frame 2/12', 'This fram
 }, { nocheats: true });
 
 test("viewer: [Picture: …] cycles fine → simple → text → fine and stores filmcam:pref.tier; simple = 36×14 F6 glyphs; the camera menu's tierOf / cycleTier agree", async () => {
-    const sim = spawnSim("fc_tier", Z.x0 + 12, Z.z0 + 4, 0);
+    const sim = freshSim("fc_tier", Z.x0 + 12, Z.z0 + 4);
     await sleep(10);
     exposedFilm(sim, { frames: 1, slot: 0 });
     scriptedStart();
@@ -122,7 +128,7 @@ test("viewer: [Picture: …] cycles fine → simple → text → fine and stores
 }, { nocheats: true });
 
 test("viewer: Look with a snapshot — the fine body is the snapshot's own picture, the title 'Frame 1/12 ∙ Night enhancement', Details; a damaged picture → the text tier with 'This snapshot is damaged'", async () => {
-    const sim = spawnSim("fc_snap", Z.x0 + 16, Z.z0 + 4, 0);
+    const sim = freshSim("fc_snap", Z.x0 + 16, Z.z0 + 4);
     await sleep(10);
     const s = snapshot(sim, { process: "night", slot: 0 });
     scriptedStart();
@@ -148,7 +154,7 @@ test("viewer: Look with a snapshot — the fine body is the snapshot's own pictu
 }, { nocheats: true });
 
 test("viewer: area D's frame viewer — [Take the snapshot] first when the player may take it; it calls ENGINE.frames.take with the frame's key and the identity shown; not offered to view-only players", async () => {
-    const sim = spawnSim("fc_frame", Z.x0 + 20, Z.z0 + 4, 0);
+    const sim = freshSim("fc_frame", Z.x0 + 20, Z.z0 + 4);
     await sleep(10);
     const s = snapshot(sim, { process: "bw", slot: 5, select: false, roll: "e2eview1", fr: 4 });
     const take = spy("frames", "take", { returns: true });
@@ -175,7 +181,7 @@ test("viewer: area D's frame viewer — [Take the snapshot] first when the playe
 }, { nocheats: true });
 
 test("viewer: captionCoords — Details shows 'Coordinates: x y z' only while the world setting is on (read at viewing time)", async () => {
-    const sim = spawnSim("fc_coords", Z.x0 + 24, Z.z0 + 4, 0);
+    const sim = freshSim("fc_coords", Z.x0 + 24, Z.z0 + 4);
     await sleep(10);
     snapshot(sim, { process: "color", slot: 0 });
     scriptedStart();
@@ -195,7 +201,7 @@ test("viewer: captionCoords — Details shows 'Coordinates: x y z' only while th
 }, { nocheats: true });
 
 test("viewer: the render cache and the rate limit — a revisited frame is not developed again, new renders are ≥ 10 ticks apart, each development is sliced over ticks and the server keeps its speed", async () => {
-    const sim = spawnSim("fc_cache", Z.x0 + 28, Z.z0 + 4, 0);
+    const sim = freshSim("fc_cache", Z.x0 + 28, Z.z0 + 4);
     await sleep(10);
     exposedFilm(sim, { frames: 3, slot: 0 });
     const v = getViewer();
@@ -220,7 +226,7 @@ test("viewer: the render cache and the rate limit — a revisited frame is not d
 }, { nocheats: true });
 
 test("viewer: Look aimed at blocks — an exposed film on grass opens the negatives; a snapshot on a door leaves the door to vanilla; a snapshot on our Photo Frame goes to ENGINE.frames.tap", async () => {
-    const sim = spawnSim("fc_aim", Z.x0 + 4, Z.z0 + 14, 0);
+    const sim = freshSim("fc_aim", Z.x0 + 4, Z.z0 + 14);
     const grass = { x: Z.x0 + 4, y: Y - 1, z: Z.z0 + 16 };
     const door = { x: Z.x0 + 6, y: Y, z: Z.z0 + 16 };
     const wall = { x: Z.x0 + 8, y: Y, z: Z.z0 + 17 }, frame = { x: Z.x0 + 8, y: Y, z: Z.z0 + 16 };
