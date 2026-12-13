@@ -542,3 +542,30 @@ test("cameraEntities (B's visibleEntities): mobs are found; spectators, invisibl
     assert.deepEqual(cameraEntities(dim, { x: 8.5, y: -58.4, z: 10 }, 96, 1, self, []).map((e) => e.typeId), ["minecraft:sheep"], "the nearest n");
     assert.deepEqual(cameraEntities({ getEntities: () => { throw new Error("x"); } }, { x: 0, y: 0, z: 0 }, 96, 64, null, []), [], "a failing query: none");
 });
+
+test("copies: a copy whose roll the other camera filled meanwhile loses the frame; with frames of its own it rewinds, with none its film is unloaded", () => {
+    const s = setup();
+    try {
+        shootAndRun(s); // the original: frame 0 → roll.next 1
+        const a = camOf(s.p);
+        const roll = a.film.roll;
+        rollInfo(s.store, roll).next = 12; // the original shot the rest of the roll (as far as the store knows)
+        // a copy made before any shot: n 0
+        s.p.inv.setItem(0, cameraStack({ ...a, film: { ...a.film, n: 0, m: "" } }));
+        tick(s.c, 11);
+        s.c.chats.length = 0;
+        shootAndRun(s);
+        assert.ok(s.c.chats.some((m) => m.key === "filmcam.msg.shot.lost_film"), "the frame is lost");
+        assert.equal(camOf(s.p).film, null, "nothing of its own to rewind: the film is unloaded");
+        assert.equal(s.p.inv.find((x) => x.typeId === ITEM_EXPOSED), -1, "no empty Exposed Film");
+        // a copy with frames of its own (n 1) rewinds into an Exposed Film
+        s.p.inv.setItem(0, cameraStack({ ...a, film: { ...a.film, n: 1 } }));
+        tick(s.c, 11);
+        shootAndRun(s);
+        assert.equal(camOf(s.p).film, null);
+        const fi = s.p.inv.find((x) => x.typeId === ITEM_EXPOSED);
+        assert.ok(fi >= 0 && parseFilmData(s.p.inv.items[fi].getDynamicProperty(FILM_DP)).roll === roll);
+    } finally {
+        s.restore();
+    }
+});

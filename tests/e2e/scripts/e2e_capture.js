@@ -458,10 +458,21 @@ test("capture: sightings — the sweep stamps the holder; a film gone by /clear 
         drop = dim.spawnItem(stack, { x: 12.5, y: Y + 0.2, z: 56.5 }); // 6 blocks away: never picked up
         const seenC = await waitFor(() => rollInfo(M.ctx.store, c.roll)?.seen > 5, 220, 4);
         check("an item entity near a player is seen within 200 ticks (hold '')", !!seenC && rollInfo(M.ctx.store, c.roll)?.hold === "", rollInfo(M.ctx.store, c.roll));
+        // a dead player's drops are seen where they fell, 1 tick after entityDie (F42: the drops exist by then)
+        const victim = spawnSim("filmcam_sight_d", 20, 60, 0);
+        await sleep(10);
+        const d = exposedFilm(victim, { frames: 1, slot: 0 });
+        rolls.push(d.roll);
+        Object.assign(rollInfo(M.ctx.store, d.roll), { hold: "", holdName: "", seen: 5 });
+        const t0 = system.currentTick;
+        victim.kill();
+        const seenD = await waitFor(() => rollInfo(M.ctx.store, d.roll)?.seen >= t0, 10, 1);
+        check("a dead player's dropped film is seen 1 tick after the death (hold '')", !!seenD && rollInfo(M.ctx.store, d.roll)?.hold === "" &&
+            rollInfo(M.ctx.store, d.roll)?.seen - t0 <= 3, { rec: rollInfo(M.ctx.store, d.roll), t0 });
     } finally {
         try { drop?.remove(); } catch { /* picked up or gone */ }
         try { dim.setBlockType(chestPos, "minecraft:air"); } catch { /* */ }
-        for (const e of dim.getEntities({ type: "minecraft:item", location: { x: 8, y: Y, z: 58 }, maxDistance: 8 })) try { e.remove(); } catch { /* */ }
+        for (const e of dim.getEntities({ type: "minecraft:item", location: { x: 14, y: Y, z: 58 }, maxDistance: 12 })) try { e.remove(); } catch { /* */ }
         dropRolls(...rolls);
     }
 });

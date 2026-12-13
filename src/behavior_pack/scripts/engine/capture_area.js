@@ -240,9 +240,14 @@ export function createCaptureArea(ctx, env, film) {
         if (r.ok === false) {
             remember(player, d, `refused_${r.reason}`, -1);
             if (r.reason === "full") {
-                // a copy of this camera filled the roll meanwhile (spec §7 Copies): lost, then the rewind
+                // a copy of this camera filled the roll meanwhile (spec §7 Copies): lost, then the rewind; a copy that
+                // shot nothing of its own has nothing to rewind: its film is unloaded (the next shot loads a new roll)
                 ctx.chat(player, CAPTURE_MSG.lostFilm, [], FILM_SOUND.refuse);
-                rewindFull(player, { camId: d.camId, index: found.index, roll: d.roll });
+                if (f.n >= 1) rewindFull(player, { camId: d.camId, index: found.index, roll: d.roll });
+                else {
+                    ctx.items.updateCam(found.slot, (/** @type {any} */ c) => (c.film && c.film.roll === d.roll && c.film.n === 0 ? { ...c, film: null } : null));
+                    refresh(player);
+                }
             } else refuseStore(player, r.reason);
             return true;
         }
