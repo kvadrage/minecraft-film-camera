@@ -192,9 +192,9 @@ export const SPECTATOR = "Spectator";
 /**
  * The entities a camera can see near `origin` (spec §6 visibleEntities): no spectators, no item / orb / projectile /
  * cloud / lightning types (`hiddenTypes`), not `self`, not invisible, the nearest n.
- * B's own copy of ctx.visibleEntities, because that one asks the engine for excludeGameModes: [Spectator], and on BDS
- * 1.26.66.1 that filter drops EVERY non-player entity (E2E probe 2026-12-13: a sheep in range is found without it and
- * not with it) — a photo would never show a mob. Spectators are filtered here in JavaScript instead.
+ * B's own copy of the ctx.visibleEntities rules (written while the shared query still passed excludeGameModes:
+ * [Spectator], which drops EVERY non-player entity — F45; the shared one no longer does). Spectators are filtered here in
+ * JavaScript, never by the engine query.
  * @param {any} dim
  * @param {Vec3} origin
  * @param {number} radius
@@ -259,8 +259,8 @@ function isWaterAt(block) {
 
 /**
  * Every read of the shutter tick (spec §6 step 2; §4: the pose of the shutter tick): the job's start() only runs
- * createCapture on what this returns, however late it starts. Entities: cameraEntities (see there: not
- * ctx.visibleEntities, whose engine filter drops every mob).
+ * createCapture on what this returns, however late it starts. Entities: cameraEntities (B's copy of the
+ * ctx.visibleEntities rules; spectators filtered in JavaScript, F45).
  * @param {{ now(): number, version: string, kv: { get(key: string): unknown } }} ctx
  * @param {CaptureEnv} env
  * @param {any} player

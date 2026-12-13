@@ -5,9 +5,9 @@
 //
 // One viewer per raised player in the thermal mode (started / stopped by the reducer's `thermal` effect):
 //  * candidates at once, then every CANDIDATE_REFRESH_TICKS: the entities within 40 blocks of the eye (the same rules as
-//    ctx.visibleEntities — no items, orbs, projectiles, clouds, lightning, spectators, not self — but its own query: the
-//    shared one passes excludeGameModes [Spectator], which drops EVERY non-player entity on BDS 1.26.66.1 (E2E
-//    2026-12-13; reported to the integrator), so spectators are filtered here in JavaScript); invisible entities included
+//    ctx.visibleEntities — no items, orbs, projectiles, clouds, lightning, spectators, not self — but its own query, and
+//    spectators are filtered here in JavaScript: an engine excludeGameModes filter drops EVERY non-player entity, F45);
+//    invisible entities included
 //    (core filterCandidates drops only invisible PLAYERS: an invisible mob still glows in the thermal view);
 //  * per emission (dueViewers: staggered, 3 → 6 → 9 ticks under load) a FRESH getAABB() per candidate → core
 //    viewerSpawns with the viewer's eye: the points sit on the side of each box facing the viewer (retail P2: points
@@ -97,7 +97,7 @@ export function createThermal(ctx, platform, viewOf) {
 
     /**
      * The entities near the eye a thermal viewer may see: not self, not a spectator, none of the never-visible types.
-     * (Not ctx.visibleEntities: its excludeGameModes drops every non-player entity, see the header.)
+     * (Its own copy of the ctx.visibleEntities rules, see the header; never excludeGameModes, F45.)
      * @param {any} p @param {any} eye @returns {any[]}
      */
     function entitiesNear(p, eye) {

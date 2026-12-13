@@ -4,7 +4,8 @@ A Minecraft Bedrock Edition add-on: a hand-held analog photo camera. Stand still
 its viewfinder — zoom in, switch to night vision or a thermal view — then press the shutter. The pictures go onto a
 film roll you craft from paper. Develop the exposed film at a Darkroom Table with dyes (black & white, full colour,
 night enhancement, infrared) and get snapshots: real pixel pictures of what was in the frame. Give them away, keep them
-in chests, or hang them on a wall in a Photo Frame for everyone to see. Without film the camera still works as
+in chests, or hang them on a wall in a Photo Frame — anyone can tap it to see the snapshot (in this version the frame
+shows a picture of the process, not the photo itself). Without film the camera still works as
 binoculars, a night-vision device or a thermal viewer.
 
 > **NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**
@@ -14,10 +15,11 @@ binoculars, a night-vision device or a thermal viewer.
 
 - **Achievements are switched off for good in any world that has this add-on** (true for every add-on that isn't
   from the Marketplace). Try it in a new world or a copy.
-- Undeveloped film keeps its pictures in the world itself (world data, up to 16 rolls), so anyone who holds an exposed
+- Undeveloped film keeps its pictures in the world itself (world data, up to 16 rolls per world and 8 per photographer), so anyone who holds an exposed
   film can view and develop it. Develop your film to free room. Snapshots and Photo Frames carry their own pictures.
 - Removing the add-on leaves that world data in the world (harmless); the items disappear with the pack.
 - Items with pictures are never dropped on the ground by the add-on: with a full inventory it asks you to make room.
+  The one exception: a Photo Frame whose wall is removed pops like an item frame and drops its snapshot.
 
 ## Features
 

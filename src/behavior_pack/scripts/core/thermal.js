@@ -1,8 +1,8 @@
 // Thermal markers (spec §5 "Thermal markers", §11 budgets) — pure (no Minecraft imports), unit-tested in
 // tests/unit/thermal.test.mjs. The engine queries, reads boxes, casts rays and spawns; this module decides.
 //
-//  * Candidates, refreshed every CANDIDATE_REFRESH_TICKS from the shared visibleEntities(eye, 40, 16) (§6: spectators,
-//    items, projectiles … are already excluded by the engine query): not the viewer, not the inanimate family, not
+//  * Candidates, refreshed every CANDIDATE_REFRESH_TICKS from the engine's entity query within 40 blocks (vf_thermal.js:
+//    items, projectiles … excluded by type, spectators in JavaScript — F45): not the viewer, not the inanimate family, not
 //    armor_stand, not an invisible PLAYER (fairness; invisible mobs still glow), not a heat class "none" type, and
 //    inside the view cone: half-angle = CONE_FACTOR × the half-diagonal FOV of the viewfinder (vfov + 4:3 aspect).
 //    Nearest first, at most CANDIDATE_MAX.
