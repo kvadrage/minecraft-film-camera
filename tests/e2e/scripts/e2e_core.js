@@ -320,6 +320,11 @@ test("core: hidden stores — an exposed film (or a camera with frames) tapped o
 }, { nocheats: true });
 
 test("core: selection hints — a filmcam item's hint comes ITEM_HINT_DELAY_TICKS after the selection (past the vanilla name popup) if still held, once per minute (the harness sees the actionbar)", async () => {
+    // the slot changes the engine saw for this sim: no hint after a change that fired is a failure, not an info line
+    // (the delayed hint reads the real main hand — ctx.items.mainhand / typeOf — which no unit test covers)
+    /** @type {number[]} */
+    const slotEvents = [];
+    const offSlot = M.ctx.on("after.playerHotbarSelectedSlotChange", (ev) => { if (ev.player?.name === "filmcam_hint") slotEvents.push(ev.newSlotSelected); }, "e2e");
     captureStart();
     try {
         const sim = spawnSim("filmcam_hint", Z.x0 + 14, Z.z0 + 4, 0);
@@ -349,13 +354,17 @@ test("core: selection hints — a filmcam item's hint comes ITEM_HINT_DELAY_TICK
             const book = actionbarWith(f3, sim.name, "filmcam.msg.item.handbook");
             check("selected again and kept: the handbook's hint, 40 ticks later (the put-away one used no rate limit)", book.length === 1 &&
                 book[0].tick - t3 >= ITEM_HINT_DELAY_TICKS - 1, book.map((c) => c.tick - t3));
-        } else info("a script's selectedSlotIndex fired no playerHotbarSelectedSlotChange", "the hint is checked by a real client (bots / retail walk)");
+        } else if (slotEvents.includes(4)) {
+            check(`selecting a snapshot fired playerHotbarSelectedSlotChange, so its hint must come ${ITEM_HINT_DELAY_TICKS} ticks later`, false,
+                { slotEvents, actionbar: captured(from, sim.name, "actionbar").map((c) => c.value) });
+        } else info("a script's selectedSlotIndex fired no playerHotbarSelectedSlotChange", { slotEvents, note: "the hint is checked by a real client (bots / retail walk)" });
         const n = CAPTURE.calls.length;
         M.ctx.msg(sim, "filmcam.msg.inv.full", [], { sound: "random.click", pitch: 0.6 });
         await sleep(2);
         check("ctx.msg: the arbiter sends the line and its sound", actionbarWith(n, sim.name, "filmcam.msg.inv.full").length === 1 &&
             captured(n, sim.name, "sound").some((c) => c.value === "random.click"), CAPTURE.calls.slice(n));
     } finally {
+        offSlot();
         captureEnd();
     }
 }, { nocheats: true });
