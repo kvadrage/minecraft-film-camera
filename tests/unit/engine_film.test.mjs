@@ -541,3 +541,121 @@ test("rewind with copies: the camera holding the roll is found by id AND roll, e
         s.restore();
     }
 });
+
+test("v0.2 the rewind waits while frames of the roll still expose (their capture jobs): 'pending', nothing moves; retryFull keeps the player pending; the eject says 'Camera busy'; once the jobs are gone it rewinds", () => {
+    const s = setup();
+    try {
+        storeFrames(s, s.p, "pend0001", 11);
+        s.p.inv.setItem(0, cameraStack(loaded("pend0001", 12)));
+        // a frame of the roll still exposing — another player's (a copy of the camera) or the photographer's own
+        const q = s.ctx.queue.enqueue({ playerId: "-200", kind: "capture", reserve: 1, data: { roll: "pend0001", i: 11 }, handlers: { step: () => 1, done: () => false } });
+        assert.equal(q.ok, true);
+        assert.equal(s.film.rewind(s.p, { camId: "cam00001" }), "pending");
+        assert.equal(camAt(s.p).film.n, 12, "the camera keeps the roll");
+        assert.equal(filmIn(s.p), null, "no Exposed Film yet");
+        assert.equal(s.film.retryFull(s.p), "pending");
+        assert.ok(s.film.pending.has(s.p.id), "pending: the 40-tick retry rewinds after the last frame");
+        s.film.finishEject(s.p, { camId: "cam00001", index: 0, roll: "pend0001" });
+        assert.deepEqual(s.c.msgs.map((m) => [m.key, m.opts.alert]), [["filmcam.msg.shot.busy", true]], "the eject answers 'Camera busy'");
+        // a capture of another roll doesn't hold it back
+        if (q.ok) s.ctx.queue.cancel(q.job.jobId);
+        s.ctx.queue.enqueue({ playerId: "-201", kind: "capture", reserve: 1, data: { roll: "othr0001", i: 0 }, handlers: { step: () => 1, done: () => false } });
+        s.film.pendingTick();
+        assert.equal(camAt(s.p).film, null, "rewound");
+        assert.deepEqual(filmIn(s.p)?.film.fr, [...Array(12).keys()]);
+        assert.ok(!s.film.pending.has(s.p.id));
+    } finally {
+        s.restore();
+    }
+});
+
+test("v0.2 frames developed in the camera (area P's CamFilm.dev, kept by every camera write) stay out of the Exposed Film's fr at the rewind and go with it as FilmData.dev (sorted, shot frames only; none → no dev key); junk in dev is ignored", () => {
+    const f = fakeCtx({ keepUnknown: true });
+    const env = fakeEnv();
+    const p = fakePlayer({ dim: fakeDimension(f.c) });
+    f.c.players.push(p);
+    const film = createFilmArea(f.ctx, env);
+    const orig = ENGINE.viewfinder.refreshStatus;
+    ENGINE.viewfinder.refreshStatus = () => {};
+    // what the rewind hands to ctx.items.newExposedFilm: core/item_data.js serializeFilm stores FilmData.dev once area
+    // P's format knows it (this branch's drops the unknown field), so the hand-over is what is checked here
+    /** @type {any[]} */
+    const handed = [];
+    const newExposedFilm = f.ctx.items.newExposedFilm;
+    f.ctx.items.newExposedFilm = (/** @type {any} */ data) => {
+        handed.push(JSON.parse(JSON.stringify(data)));
+        return newExposedFilm(data);
+    };
+    try {
+        storeFrames(f, p, "devd0001", 5);
+        const cam = loaded("devd0001", 6);
+        // 3 before 1, 3 twice, junk, and 8: below cap but not shot yet (n 6) — never a developed frame
+        p.inv.setItem(0, cameraStack({ ...cam, film: { ...cam.film, dev: [3, 1, 3, -1, 2.5, 8, 99, "x"] } }, true));
+        assert.equal(film.rewind(p, { camId: "cam00001" }), "done");
+        const got = filmIn(p);
+        assert.equal(got.film.shot, 6);
+        assert.deepEqual(got.film.fr, [0, 2, 4, 5], "every shot frame but the developed 1 and 3");
+        assert.equal(got.film.m, "p1".repeat(6), "the codes as they are");
+        assert.ok(f.c.chats.some((m) => m.key === "filmcam.msg.film.finished"));
+        // docs/v0.2-PLAN.md: CamFilm.dev is "carried to the Exposed Film at the rewind" (FilmData.dev: its viewers show
+        // those frames as 'Developed') — sorted, each once, only shot frames
+        assert.equal(handed.length, 1);
+        assert.deepEqual(handed[0].dev, [1, 3], "the developed frames go with the film");
+        assert.deepEqual(handed[0].fr, [0, 2, 4, 5]);
+        // a film with nothing developed carries no dev at all: byte-identical to a v0.1 Exposed Film
+        storeFrames(f, p, "devd0002", 2);
+        p.inv.setItem(0, cameraStack(loaded("devd0002", 2), true));
+        assert.equal(film.rewind(p, { camId: "cam00001" }), "done");
+        assert.equal(handed.length, 2);
+        assert.equal("dev" in handed[1], false, "no dev key without developed frames");
+        assert.deepEqual(Object.keys(handed[1]), ["v", "roll", "cap", "shot", "by", "byId", "t0", "t1", "fr", "m"]);
+    } finally {
+        f.ctx.items.newExposedFilm = newExposedFilm;
+        ENGINE.viewfinder.refreshStatus = orig;
+    }
+});
+
+test("v0.2 a roll with every shot frame developed in the camera: no Exposed Film (an empty one disappears) — the camera lets the film go, 'Film finished: every frame is developed already' (the eject: 'Film ejected: …'), an empty roll record is deleted, the pending set cleared", () => {
+    const f = fakeCtx({ keepUnknown: true });
+    const env = fakeEnv({ answers: [{ selection: 1 }] });
+    const p = fakePlayer({ dim: fakeDimension(f.c) });
+    f.c.players.push(p);
+    const film = createFilmArea(f.ctx, env);
+    const orig = ENGINE.viewfinder.refreshStatus;
+    const refreshed = [];
+    ENGINE.viewfinder.refreshStatus = (pl) => refreshed.push(pl.name);
+    try {
+        // a full roll whose 12 frames were developed (area P deleted their records; the roll record is left)
+        storeFrames(f, p, "alld0001", 2);
+        for (const i of [0, 1]) f.store.kv.set(frameKey("alld0001", i), undefined);
+        rollInfo(f.store, "alld0001").frames.clear();
+        const cam = loaded("alld0001", 12);
+        p.inv.setItem(0, cameraStack({ ...cam, film: { ...cam.film, dev: [...Array(12).keys()] } }, true));
+        for (let i = 1; i < 36; i++) p.inv.setItem(i, new FakeStack("minecraft:dirt", 64)); // no room needed for nothing
+        film.addPending(p.id);
+        assert.equal(film.retryFull(p), "done");
+        assert.equal(camAt(p).film, null, "the camera is empty");
+        assert.equal(filmIn(p), null, "no Exposed Film");
+        assert.deepEqual(f.c.chats.map((m) => [m.key, m.opts.sound]), [["filmcam.film.finished_empty", "crossbow.loading.end"]]);
+        assert.equal(rollInfo(f.store, "alld0001"), undefined, "the empty roll record is gone");
+        assert.equal(f.kv.get(rollKey("alld0001")), undefined);
+        assert.ok(!film.pending.has(p.id));
+        assert.deepEqual(refreshed, ["Alex"]);
+        // the eject of a partly shot roll whose shot frames are all developed; a copy's frame keeps the roll record
+        storeFrames(f, p, "alld0002", 3);
+        for (const i of [0, 1]) f.store.kv.set(frameKey("alld0002", i), undefined);
+        rollInfo(f.store, "alld0002").frames.delete(0);
+        rollInfo(f.store, "alld0002").frames.delete(1);
+        const c2 = loaded("alld0002", 2);
+        p.inv.setItem(0, cameraStack({ ...c2, film: { ...c2.film, dev: [0, 1] } }, true));
+        f.c.chats.length = 0;
+        film.finishEject(p, { camId: "cam00001", index: 0, roll: "alld0002" });
+        assert.equal(camAt(p).film, null);
+        assert.equal(filmIn(p), null);
+        assert.deepEqual(f.c.chats.map((m) => m.key), ["filmcam.film.ejected_empty"]);
+        assert.ok(rollInfo(f.store, "alld0002"), "a roll record with a frame left (a copy's) stays");
+        assert.deepEqual(f.c.errors, []);
+    } finally {
+        ENGINE.viewfinder.refreshStatus = orig;
+    }
+});

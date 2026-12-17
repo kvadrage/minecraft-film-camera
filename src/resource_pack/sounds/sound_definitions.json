@@ -1,0 +1,25 @@
+{
+    "format_version": "1.20.20",
+    "sound_definitions": {
+        "filmcam.camera.shutter": {
+            "category": "player",
+            "min_distance": 2.0,
+            "max_distance": 16.0,
+            "sounds": [
+                { "name": "sounds/filmcam/shutter_1", "volume": 1.0 },
+                { "name": "sounds/filmcam/shutter_2", "volume": 1.0 },
+                { "name": "sounds/filmcam/shutter_3", "volume": 1.0 }
+            ]
+        },
+        "filmcam.camera.winder": {
+            "category": "player",
+            "min_distance": 1.0,
+            "max_distance": 8.0,
+            "sounds": [
+                { "name": "sounds/filmcam/winder_1", "volume": 1.0 },
+                { "name": "sounds/filmcam/winder_2", "volume": 1.0 },
+                { "name": "sounds/filmcam/winder_3", "volume": 1.0 }
+            ]
+        }
+    }
+}

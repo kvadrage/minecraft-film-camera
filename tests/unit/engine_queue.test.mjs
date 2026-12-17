@@ -3,7 +3,7 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createQueueEngine, install, SLICE_BY_KIND } from "../../src/behavior_pack/scripts/engine/queue_engine.js";
-import { QUEUE_CAP, JOB_WATCHDOG_TICKS, SHUTTER_RELOCK_TICKS } from "../../src/behavior_pack/scripts/core/queue.js";
+import { QUEUE_CAP, JOB_WATCHDOG_TICKS, JOB_MAX_TICKS, SHUTTER_RELOCK_TICKS, PLAYER_CAPTURES_MAX, RECOVER_TICKS } from "../../src/behavior_pack/scripts/core/queue.js";
 import { checkRaw, assertLangArgs } from "./lang_args.mjs";
 
 afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
@@ -87,8 +87,8 @@ test("one active job world-wide: a second player's job waits; refusals: player, 
     const { c, ctx } = fakeCtx();
     const q = createQueueEngine(ctx);
     const log = [];
-    // 5 ms budget, 1 ms per unit, the clock is read every 16 rays: a 40-unit job needs several ticks
-    q.enqueue({ playerId: "a", kind: "capture", handlers: job(c, { units: 40, rays: 16, ms: 1, log }) });
+    // a 20 ms capture budget, 1 ms per unit, the clock is read every 16 rays: a 60-unit job needs several ticks
+    q.enqueue({ playerId: "a", kind: "capture", handlers: job(c, { units: 60, rays: 16, ms: 1, log }) });
     q.enqueue({ playerId: "b", kind: "develop", handlers: job(c, { units: 2, log }) });
     assert.deepEqual(q.enqueue({ playerId: "a", kind: "develop", handlers: job(c) }), { ok: false, reason: "player" });
     step(c);
@@ -103,19 +103,87 @@ test("one active job world-wide: a second player's job waits; refusals: player, 
     assert.deepEqual(q.enqueue({ playerId: "late", kind: "capture", handlers: job(c) }), { ok: false, reason: "full" });
 });
 
-test("the time budget: captureLoad light (2.5 ms) does fewer units per tick than normal (5 ms), read when the job starts", () => {
-    const perTick = (load) => {
+test("the time budget, read when the job starts: a capture runs 20 ms per tick (5 ms with captureLoad light); a develop job 5 ms (2.5 ms light)", () => {
+    const perTick = (load, kind) => {
         const { c, ctx } = fakeCtx(load);
         const q = createQueueEngine(ctx);
         const log = [];
-        q.enqueue({ playerId: "p", kind: "capture", handlers: job(c, { units: 1000, rays: 16, ms: 0.5, log }) });
+        q.enqueue({ playerId: "p", kind, handlers: job(c, { units: 1000, rays: 16, ms: 0.5, log }) });
         step(c);
         return log.filter((x) => x[0] === "step").length;
     };
-    const normal = perTick("normal"), light = perTick("light");
-    assert.ok(normal > light && light >= 2, `normal ${normal}, light ${light}`);
-    assert.equal(normal, 10);
-    assert.equal(light, 5);
+    assert.equal(perTick("normal", "capture"), 40, "v0.2: 20 ms / 0.5 ms (the 5-ms slices of v0.1 lost 25–40 % to per-slice costs)");
+    assert.equal(perTick("light", "capture"), 10, "captureLoad light: 5 ms");
+    assert.equal(perTick("normal", "develop"), 10, "develop: 5 ms");
+    assert.equal(perTick("light", "develop"), 5, "develop, light: 2.5 ms");
+});
+
+test("v0.2 the capture pacer: a slow tick (> 60 ms between two slices) backs the capture off to 10, then 5 ms; fast ticks bring 20 back; status() shows it; a new busy period starts at 20", () => {
+    const { c, ctx } = fakeCtx();
+    const q = createQueueEngine(ctx);
+    const log = [];
+    const units = () => log.filter((x) => x[0] === "step").length;
+    q.enqueue({ playerId: "p", kind: "capture", handlers: job(c, { units: 100000, rays: 16, ms: 0.5, log }) });
+    step(c); // the first slice: no tick measured yet
+    assert.equal(units(), 40, "20 ms");
+    assert.equal(q.status().captureRayMs, 20);
+    const slice = () => { const n = units(); step(c); return units() - n; };
+    c.ms += 30; // with the 20 ms slice: a 50-ms tick
+    assert.equal(slice(), 40, "a tick of 50 ms: still 20 ms");
+    c.ms += 45; // 20 + 45 = 65 ms: slow
+    assert.equal(slice(), 20, "after a 65-ms tick: 10 ms");
+    assert.equal(q.status().captureRayMs, 10);
+    c.ms += 60; // 10 + 60 = 70 ms: slow again
+    assert.equal(slice(), 10, "after another slow tick: 5 ms");
+    c.ms += 200;
+    assert.equal(slice(), 10, "never below 5 ms");
+    for (let k = 0; k < RECOVER_TICKS - 1; k++) slice(); // fast ticks (5 ms each)
+    assert.equal(slice(), 20, `${RECOVER_TICKS} fast ticks: 10 ms again`);
+    for (let k = 0; k < RECOVER_TICKS - 1; k++) slice();
+    assert.equal(slice(), 40, "and 20 ms");
+    // a develop job is not paced: its 5 ms come from the setting alone
+    const d = fakeCtx();
+    const dq = createQueueEngine(d.ctx);
+    const dlog = [];
+    dq.enqueue({ playerId: "p", kind: "develop", handlers: job(d.c, { units: 100000, rays: 0, ms: 0.5, log: dlog }) });
+    step(d.c);
+    d.c.ms += 100;
+    step(d.c);
+    assert.equal(dlog.filter((x) => x[0] === "step").length, 20, "develop: 10 rows of 0.5 ms each tick, slow or not");
+    // a new busy period starts over at 20 ms
+    const e = fakeCtx();
+    const eq = createQueueEngine(e.ctx);
+    const elog = [];
+    eq.enqueue({ playerId: "p", kind: "capture", handlers: job(e.c, { units: 50, rays: 16, ms: 0.5, log: elog }) });
+    step(e.c);
+    e.c.ms += 100;
+    step(e.c); // the job ends in this (slow) tick: the queue empties, the interval stops
+    assert.equal(eq.running(), false);
+    assert.equal(eq.status().captureRayMs, 10, "the slow tick was counted");
+    eq.enqueue({ playerId: "q", kind: "capture", handlers: job(e.c, { units: 1000, rays: 16, ms: 0.5, log: elog }) });
+    const before = elog.filter((x) => x[0] === "step").length;
+    e.c.ms += 500; // a long pause between the two busy periods is no tick
+    step(e.c);
+    assert.equal(elog.filter((x) => x[0] === "step").length - before, 40, "20 ms again");
+    assert.equal(eq.status().captureRayMs, 20);
+    assert.deepEqual(c.errors, []);
+});
+
+test("v0.2 per player: up to PLAYER_CAPTURES_MAX captures (perPlayer), run in order; the next is refused; a one-job kind still waits for none; jobsOf lists them", () => {
+    const { c, ctx } = fakeCtx();
+    const q = createQueueEngine(ctx);
+    const log = [];
+    const cap = () => q.enqueue({ playerId: "a", kind: "capture", reserve: 1, perPlayer: PLAYER_CAPTURES_MAX, handlers: job(c, { units: 2, log }) });
+    const r = [cap(), cap(), cap()];
+    assert.ok(r.every((x) => x.ok), JSON.stringify(r));
+    assert.deepEqual(cap(), { ok: false, reason: "player" });
+    assert.deepEqual(q.enqueue({ playerId: "a", kind: "develop", handlers: job(c) }), { ok: false, reason: "player" });
+    assert.deepEqual(q.jobsOf("a").map((j) => j.jobId), ["j1", "j2", "j3"]);
+    assert.equal(q.reserved(), 3);
+    for (let i = 0; i < 10 && q.running(); i++) step(c);
+    assert.deepEqual(log.filter((x) => x[0] === "released").map((x) => x[1]), ["j1", "j2", "j3"], "in shutter order");
+    assert.equal(cap().ok, true, "a capture is never relocked after a release");
+    assert.deepEqual(q.enqueue({ playerId: "a", kind: "develop", handlers: job(c) }), { ok: false, reason: "player" });
 });
 
 test("a throwing step / start / finish releases the job with 'error' (logged once) and the queue goes on", () => {
@@ -161,6 +229,50 @@ test("finish() returning false parks the job (B's commit retry); wait() paces th
     assert.equal(q.running(), false);
 });
 
+test("v0.2 the watchdog releases a job that stopped working, never one that is only slow: a capture of more than 400 ticks of slices (a 160×120 frame at the 5-ms budget of captureLoad light) ends 'done'; a job held by wait() is released 400 ticks after its last step; one that never ends, 2400 ticks after its activation", () => {
+    const { c, ctx } = fakeCtx("light");
+    const q = createQueueEngine(ctx);
+    const reasons = (/** @type {any[]} */ log) => log.filter((x) => x[0] === "released").map((x) => x[2]);
+    // 5 ms per tick at 0.5 ms per unit of 16 rays → 10 units per tick: 6,000 units are 600 ticks of steady work
+    const log = [];
+    q.enqueue({ playerId: "slow", kind: "capture", reserve: 1, handlers: job(c, { units: 6000, rays: 16, ms: 0.5, log }) });
+    let ticks = 0;
+    while (q.running() && ticks < 1000) {
+        step(c);
+        ticks += 1;
+    }
+    assert.deepEqual(reasons(log), ["done"], "a capture that keeps working is not lost to the watchdog");
+    assert.equal(ticks, 600);
+    assert.ok(ticks > JOB_WATCHDOG_TICKS, "longer than the watchdog's 400 ticks");
+    assert.equal(q.status().stats.capture.errors, 0);
+    // a develop job (2.5 ms per tick at light: 5 units) of 2,500 units: 500 ticks
+    const logD = [];
+    q.enqueue({ playerId: "dev", kind: "develop", handlers: job(c, { units: 2500, rays: 0, ms: 0.5, log: logD }) });
+    for (ticks = 0; q.running() && ticks < 1000; ticks++) step(c);
+    assert.deepEqual([reasons(logD), ticks], [["done"], 500], "a long development neither");
+    // a job that stops working (held by wait() after 100 ticks of steps) is released 400 ticks after its last step
+    const logH = [];
+    let hold = false;
+    q.enqueue({ playerId: "held", kind: "capture", reserve: 1, handlers: { ...job(c, { units: 1e9, rays: 16, ms: 0.5, log: logH }), wait: () => hold } });
+    for (let i = 0; i < 100; i++) step(c);
+    const worked = c.tick;
+    hold = true;
+    while (q.running() && c.tick < worked + 1000) step(c);
+    assert.deepEqual(reasons(logH), ["watchdog"]);
+    assert.equal(c.tick - worked, JOB_WATCHDOG_TICKS + 1, "400 ticks without a step, then released");
+    assert.equal(q.reserved(), 0);
+    // a job that works for ever is released 2400 ticks after its activation: the one active slot is never held for good
+    const logE = [];
+    const endless = { ...job(c, { units: 1e9, rays: 16, ms: 0.5 }), released: (/** @type {any} */ j, /** @type {string} */ reason) => logE.push(["released", j.jobId, reason]) };
+    q.enqueue({ playerId: "endless", kind: "capture", handlers: endless });
+    step(c); // activated in this tick
+    const started = c.tick;
+    while (q.running() && c.tick < started + JOB_MAX_TICKS + 100) step(c);
+    assert.deepEqual(reasons(logE), ["watchdog"]);
+    assert.equal(c.tick - started, JOB_MAX_TICKS + 1);
+    assert.deepEqual(c.errors, []);
+});
+
 test("develop slices stay inside the budget: ray-less rows are timed one by one (no 32-row floor), light load halves them", () => {
     assert.deepEqual({ ...SLICE_BY_KIND.develop }, { minRays: 1, checkEvery: 1 });
     assert.deepEqual({ ...SLICE_BY_KIND.capture }, {}, "captures keep the spec's 16-ray clock checks and 32-ray floor");
@@ -178,26 +290,27 @@ test("develop slices stay inside the budget: ray-less rows are timed one by one 
     assert.equal(l.rows, 8, "light: 2.5 ms");
     assert.ok(l.ms < 2.5 + 0.33 + 1e-9, `light: ${l.ms} ms`);
     assert.equal(rowsPerTick("normal", 20).rows, 1, "a row slower than the whole budget still makes progress: one per tick");
-    // a capture step that reports 0 rays (haze) still counts 1 towards its 16 / 32 (unchanged)
+    // a capture step that reports 0 rays (haze) still counts 1 towards its 16-ray clock checks (unchanged): 20 ms at
+    // 0.33 ms per unit → the first check past 20 ms, at 64 units
     const { c, ctx } = fakeCtx();
     const q = createQueueEngine(ctx);
     const log = [];
     q.enqueue({ playerId: "p", kind: "capture", handlers: job(c, { units: 1000, rays: 0, ms: 0.33, log }) });
     step(c);
-    assert.equal(log.filter((x) => x[0] === "step").length, 32);
+    assert.equal(log.filter((x) => x[0] === "step").length, 64);
 });
 
 test("start() and finish() are timed into the job's stats; a start() that used the whole budget gets no slice that tick", () => {
     const { c, ctx } = fakeCtx();
     const q = createQueueEngine(ctx);
     const log = [];
-    const h = { ...job(c, { units: 3, rays: 10, ms: 1, log }), start: () => { c.ms += 6; log.push(["start"]); }, finish: () => { c.ms += 2; log.push(["finish"]); } };
+    const h = { ...job(c, { units: 3, rays: 10, ms: 1, log }), start: () => { c.ms += 21; log.push(["start"]); }, finish: () => { c.ms += 2; log.push(["finish"]); } };
     q.enqueue({ playerId: "p", kind: "capture", handlers: h });
     step(c);
-    assert.deepEqual(log.map((x) => x[0]), ["start"], "6 ms of start() > the 5 ms budget: no steps in that tick");
+    assert.deepEqual(log.map((x) => x[0]), ["start"], "21 ms of start() > the 20 ms capture budget: no steps in that tick");
     step(c);
     assert.deepEqual(log.map((x) => x[0]), ["start", "step", "step", "step", "finish", "released"]);
-    assert.equal(q.status().stats.capture.ms, 6 + 3 + 2, "start + steps + finish");
+    assert.equal(q.status().stats.capture.ms, 21 + 3 + 2, "start + steps + finish");
 });
 
 test("a parked job (its commit waits) keeps its reservation and its player's lock while the next player's job runs and finishes", () => {
@@ -268,19 +381,40 @@ test("cancel and releasePlayer release exactly once (queued or active); the rele
     assert.equal(q.running(), false);
 });
 
-test("enqueue needs step and done; install() puts the queue on ctx.queue and releases a leaving player's job (deferred)", () => {
+test("enqueue needs step and done; install() puts the queue on ctx.queue and releases a leaving player's jobs (deferred) — all but the keepOnLeave ones (v0.2 captures)", () => {
     const { c, ctx } = fakeCtx();
     assert.throws(() => createQueueEngine(ctx).enqueue(/** @type {any} */ ({ playerId: "a", kind: "capture", handlers: {} })), TypeError);
     install(ctx);
     assert.ok(ctx.queue && typeof ctx.queue.enqueue === "function");
     const log = [];
-    ctx.queue.enqueue({ playerId: "a", kind: "capture", handlers: job(c, { units: 100, rays: 16, ms: 1, log }) });
+    ctx.queue.enqueue({ playerId: "a", kind: "develop", handlers: job(c, { units: 100, rays: 16, ms: 1, log }) });
     c.handlers.get("before.playerLeave")({ player: { id: "a" } });
     assert.equal(ctx.queue.jobOf("a")?.playerId, "a", "nothing released inside the (restricted) before-event");
     flush(c); // the deferred release
     flush(c); // its released callback
     assert.equal(ctx.queue.jobOf("a"), undefined);
     assert.deepEqual(log.filter((x) => x[0] === "released").map((x) => x[2]), ["left"]);
+    // captures (keepOnLeave) outlive the leave: the commit needs nothing of the player
+    const klog = [];
+    const k1 = ctx.queue.enqueue({ playerId: "b", kind: "capture", perPlayer: 3, keepOnLeave: true, handlers: job(c, { units: 2, log: klog }) });
+    const k2 = ctx.queue.enqueue({ playerId: "b", kind: "capture", perPlayer: 3, keepOnLeave: true, handlers: job(c, { units: 2, log: klog }) });
+    const plain = ctx.queue.enqueue({ playerId: "b", kind: "capture", perPlayer: 3, handlers: job(c, { units: 2, log: klog }) });
+    assert.ok(k1.ok && k2.ok && plain.ok);
+    c.handlers.get("before.playerLeave")({ player: { id: "b" } });
+    flush(c);
+    flush(c);
+    assert.deepEqual(ctx.queue.jobsOf("b").map((j) => j.jobId), [k1.ok && k1.job.jobId, k2.ok && k2.job.jobId], "the two keepOnLeave captures stay");
+    assert.deepEqual(klog.filter((x) => x[0] === "released").map((x) => [x[1], x[2]]), [[plain.ok && plain.job.jobId, "left"]]);
+    for (let i = 0; i < 5 && ctx.queue.jobsOf("b").length; i++) step(c);
+    assert.deepEqual(klog.filter((x) => x[0] === "released").map((x) => x[2]), ["left", "done", "done"], "they ran to their end");
+    // releasePlayer, asked for explicitly, releases every job of the player, keepOnLeave or not
+    ctx.queue.enqueue({ playerId: "c", kind: "capture", perPlayer: 3, keepOnLeave: true, handlers: job(c, { units: 100, rays: 16, ms: 1, log: klog }) });
+    ctx.queue.enqueue({ playerId: "c", kind: "capture", perPlayer: 3, keepOnLeave: true, handlers: job(c, { units: 100, rays: 16, ms: 1, log: klog }) });
+    assert.equal(ctx.queue.releasePlayer("c"), true);
+    assert.equal(ctx.queue.releasePlayer("c"), false);
+    flush(c);
+    assert.deepEqual(klog.filter((x) => x[0] === "released").map((x) => x[2]).slice(-2), ["left", "left"]);
+    assert.equal(ctx.queue.status().size, 0);
 });
 
 test("F34: a stale run of a stopped interval (still due in the tick its clearRun came) neither ticks nor stops the new one", () => {

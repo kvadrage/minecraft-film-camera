@@ -933,11 +933,16 @@ export const ctx = {
         }
         if (opts.sound) ctx.sound(player, opts.sound, opts);
     },
-    /** A sound only this player hears (F27). @param {Player} player @param {string} id @param {{ pitch?: number, volume?: number }} [o] */
+    /**
+     * A sound only this player hears (F27): at the player, or at `location` (v0.2: the shutter other players hear at
+     * the photographer's head — positional, never dimension.playSound, which the photographer would hear twice).
+     * @param {Player} player @param {string} id @param {{ pitch?: number, volume?: number, location?: Vector3 }} [o]
+     */
     sound(player, id, o = {}) {
         try {
-            /** @type {{ pitch?: number, volume?: number }} */
+            /** @type {{ pitch?: number, volume?: number, location?: Vector3 }} */
             const opt = {};
+            if (o.location !== undefined) opt.location = { x: o.location.x, y: o.location.y, z: o.location.z };
             if (o.pitch !== undefined) opt.pitch = o.pitch;
             if (o.volume !== undefined) opt.volume = o.volume;
             player.playSound(id, opt);

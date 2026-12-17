@@ -1,72 +1,86 @@
-// Film Camera — engine/capture_area.js: area B, the shutter, the capture job and its commit (spec §6; decisions 14,
-// 21, 23–25; F21–F25). No @minecraft/server import: ctx (engine/ctx.js), a CaptureEnv (engine/capture_env.js) and the
-// film area (engine/film_area.js) come in, so node:test drives it with fakes (tests/unit/engine_capture.test.mjs).
-// engine/capture_engine.js installs it.
+// Film Camera — engine/capture_area.js: the shutter, the capture job and its commit (spec §6; decisions 14, 21, 23–25;
+// F21–F25; v0.2 docs/v0.2-PLAN.md S — the instant shutter, the capture queue, the sound). No @minecraft/server import:
+// ctx (engine/ctx.js), a CaptureEnv (engine/capture_env.js) and the film area (engine/film_area.js) come in, so
+// node:test drives it with fakes (tests/unit/engine_capture.test.mjs). engine/capture_engine.js installs it.
 //
-// shutter(player, shot) — ENGINE.capture.shutter, A's reducer effect while raised, run in the press tick (normal mode):
-//   0  the player has a job (or the 10-tick relock), or the queue is full → 'Camera busy, try again'. A full roll
-//      waiting for room → retry the rewind; still no room → 'Film finished: make room for the Exposed Film'.
+// shutter(player, shot) — ENGINE.capture.shutter, the viewfinder's reducer effect while raised, run in the press tick
+// (normal mode). v0.2: the shot is taken AT ONCE ('Click!' and the shutter sound in the press tick, no 'Exposing…'
+// wait); the frame is reserved on the film in that tick and exposes in the background:
+//   0  the player already has PLAYER_CAPTURES_MAX (3) jobs, or the queue is full (QUEUE_CAP 16) → 'Camera busy, try
+//      again' (an alert). A full roll (n = cap): while frames of it are still exposing its rewind waits → 'Camera busy';
+//      else the rewind now; no room → 'Film finished: make room for the Exposed Film'.
 //   0b room in the world film store for one more frame (stored + reserved + 1 ≤ 192, the photographer's share ≤ 96),
 //      else the automatic prune (core ensureRoom, after a fresh scan); still full → the store hints (+ the operators'
 //      pointer once per 12,000 ticks). Nothing is consumed.
-//   1  no film loaded → take one Film Roll from the 36 slots (creative: not consumed), a new roll id → 'Film loaded ∙
-//      frames: 12' (held only CLICK_HOLD_TICKS, like 'Click!'); no Film Roll → 'No film: put a Film Roll in your
-//      inventory'.
+//   1  no film loaded → a Film Roll from the 36 slots (creative: not consumed), a new roll id → 'Film loaded ∙ frames:
+//      12' (held CLICK_HOLD_TICKS); no Film Roll → 'No film: put a Film Roll in your inventory'.
 //   2  every read of this tick (engine/capture_world.js readSnapshot): the pose, FOV, clock, weather, biome, entities.
-//   3  the public shutter sound at the head (SHUTTER_SOUND, everyone nearby), the black fade, 'Click!' (held only
-//      CLICK_HOLD_TICKS, then 'Exposing… N%' until the commit).
-//   4  ctx.queue.enqueue a "capture" job: reserve 1, data.roll (the prune never touches it); 'Exposing… 0%' at once.
-//   'Camera busy, try again' is an actionbar alert: the commit's 'Click! Frames left: k' waits behind it; the next press
-//   the camera takes ends it (ctx.actionbar.endAlert), so that press's answer shows at once.
-// The job, in the shared slice (docs/engine-plan.md §8): start() = createCapture on the stored reads; step() = one
-// pixel (its rays), then the W1 record a few rows at a time; finish() = the compare-and-set commit:
-//   the camera by camId AND roll (selected slot, then the 36; a copy with the same id but another roll never takes the
-//   frame), else by camId alone (its other roll = 'The frame was lost: the film was changed'); not found = on the
-//   cursor or in a chest → PARK: retried every 10 ticks for 200, then 'The frame was lost: the camera left your
-//   inventory'; core commitStoreFrame allocates i = max(n, roll.next), re-checks the room and writes the store frame,
-//   then the roll record; then the camera (n = i + 1, m code) and its lore (ctx.items.updateCam), 'Click! Frames left:
-//   k', ENGINE.viewfinder.refreshStatus; i + 1 = cap → the rewind. A lost frame moves no counter. A roll a copy filled
-//   meanwhile ('full'): the frame is lost and the camera is marked full (n = cap), so the full-roll path takes over.
+//   2b the frame is RESERVED on the film: the camera's n + 1 and the frame's code, one item write (the status line, the
+//      lore and the viewers count it at once; a film loaded by this shot is written with it).
+//   3  the shutter sound: the photographer hears SHUTTER_SOUND (player.playSound, volume 1, pitch 0.97–1.03); every
+//      other player in the same dimension within 16 blocks hears it at the photographer's head (volume 0.6) — never
+//      dimension.playSound, the photographer would hear it twice; the winder WINDER_DELAY_TICKS later, photographer
+//      only, not on the roll's last frame; the black fade; 'Click! Frames left: k' (held CLICK_HOLD_TICKS) unless
+//      'Film loaded' shows.
+//   4  ctx.queue.enqueue a "capture" job: reserve 1 store frame, data.roll + data.i (the reserved index: the prune
+//      never touches the roll, area P's viewer shows the frame as being exposed), perPlayer 3, keepOnLeave (the job
+//      needs nothing of the player after this tick).
+//   'Camera busy, try again' is an actionbar alert; the next press the camera takes ends it (ctx.actionbar.endAlert),
+//   so that press's 'Click!' shows at once.
+// The job, in the shared slice (docs/engine-plan.md §8; the queue's capture budget is 20 ms per tick, backing off to
+// 10 / 5): start() = createCapture on the stored reads; step() = one pixel (its rays), then the store record a few
+// rows at a time; finish() = the commit — the store frame at the reserved index (core commitStoreFrame: i = max(i,
+// roll.next), so a copy of the camera that took the index meanwhile never loses its frame to ours), then the roll
+// record. The commit needs neither the camera nor the player: the camera counted the frame at the shutter, so a
+// camera on the cursor or in a chest, or a photographer who left, still gets the frame. A copy that took the index:
+// the frame goes to the next index and the camera, when it is in the inventory, counts it there (the reserved index
+// reads '--'). A lost frame (the store full at the commit, an error, the watchdog, a copy filled the roll) gives its
+// index back when it is the camera's last one (no counter moved, as in v0.1); an earlier one stays a blank frame.
+// released() (after the job left the queue): the roll's last frame — once no frame of a full roll is exposing any
+// more, the rewind (engine/film_area.js; no room → the hint and the pending set).
 
 import { ENGINE } from "./registry.js";
 import { readSnapshot, dimensionAdapter, frameHeader, createFrameEncoder, shotCode, weatherWord, WX_PROPERTY } from "./capture_world.js";
-import { FILM_MSG, FILM_SOUND, findCameraOf } from "./film_area.js";
-import { createCapture, stepCapture, captureDone, captureProgress, captureResult } from "../core/capture_plan.js";
-import { QUEUE_CAP } from "../core/queue.js";
-import { ensureRoom, commitStoreFrame, newRollId, rollInfo, setCode, FILM_CAP } from "../core/film_store.js";
+import { FILM_MSG, FILM_SOUND, findCameraOf, pendingCaptures } from "./film_area.js";
+import { createCapture, stepCapture, captureDone, captureResult } from "../core/capture_plan.js";
+import { QUEUE_CAP, PLAYER_CAPTURES_MAX } from "../core/queue.js";
+import { ensureRoom, commitStoreFrame, newRollId, rollInfo, setCode, FILM_CAP, SKIPPED_CODE } from "../core/film_store.js";
 import { ITEM_CAMERA, ITEM_FILM } from "../core/item_data.js";
 import { newCamId } from "../core/viewfinder.js";
-import { tr } from "../text.js";
 
 /**
- * The shutter sound: public, at the photographer's head, volume 0.7 (spec §6 step 3; §11: the only public sound of a
- * shot). Spec §6: 'random.click' until the retail walk (P9, §14) hears 'camera.take_picture' — the server validates no
- * sound names, so this is a build constant, not a runtime fallback; whether the iPad and PS5 clients know
- * camera.take_picture is unverified (spikes/stage1 FINDINGS 'Left unsettled'), and a sound a client doesn't know is
- * silent for everyone. P9 hears it → set "camera.take_picture" here (one public sound, no second layer).
+ * Our sound event "filmcam.camera.<name>" (RP sounds/sound_definitions.json). Built, never written as a quoted
+ * "filmcam." literal: the lang tests take every such literal in the scripts for a lang key (docs/engine-plan.md §1).
+ * @param {string} name
  */
-export const SHUTTER_SOUND = "random.click";
-export const SHUTTER_VOLUME = 0.7;
+const cameraSound = (name) => ["filmcam", "camera", name].join(".");
+/**
+ * The shutter (v0.2 wish 4; spikes/stage2/sound: variant A "classic", three takes) and the film winder (the lever,
+ * three takes): files sounds/filmcam/shutter_1..3.ogg and winder_1..3.ogg.
+ */
+export const SHUTTER_SOUND = cameraSound("shutter");
+export const WINDER_SOUND = cameraSound("winder");
+/** The photographer's shutter: full volume, a pitch in [min, max] (the takes vary a little more). */
+export const SHUTTER_VOLUME = 1;
+export const SHUTTER_PITCH = Object.freeze({ min: 0.97, max: 1.03 });
+/** Every other player in the same dimension within SHUTTER_HEAR_RADIUS blocks hears it at the photographer's head. */
+export const SHUTTER_NEAR_VOLUME = 0.6;
+export const SHUTTER_HEAR_RADIUS = 16;
+/** The winder: this many ticks after the shutter, the photographer only, not on the roll's last frame. */
+export const WINDER_DELAY_TICKS = 9;
+export const WINDER_VOLUME = 0.7;
 /** The black fade of the shutter (seconds; skipped in telephoto, spec §6 step 3). */
 export const SHUTTER_FADE = Object.freeze({ fadeInTime: 0.1, holdTime: 0.05, fadeOutTime: 0.35 });
-/** A camera not found at the commit (the inventory cursor, a chest): retried this often, this long (spec §6). */
-export const CURSOR_RETRY_EVERY = 10;
-export const CURSOR_RETRY_TICKS = 200;
 /**
- * 'Click!' holds the actionbar this long, then 'Exposing… N%' shows until the commit (beta walk 2026-12-13: a photo takes
- * ~3.4 s on the retail scene and the 3-s 'Click!' hid the progress — the camera seemed idle). A roll's first shot posts
- * 'Film loaded ∙ frames: 12' instead of 'Click!', with the same hold (re-walk 2026-12-13: its 60 ticks hid the whole
- * progress). core/actionbar.js BRIEF_HOLD_TICKS.
+ * 'Click! Frames left: k' and a roll's first 'Film loaded ∙ frames: 12' hold the actionbar this long, then the
+ * viewfinder's status line ('Film: 3/12', which already counts the frame) shows again. core/actionbar.js BRIEF_HOLD_TICKS.
  */
 export const CLICK_HOLD_TICKS = 20;
 
 /** Lang keys (spec §13). */
 export const CAPTURE_MSG = Object.freeze({
-    click: "filmcam.msg.shot.click",
-    exposing: "filmcam.msg.shot.exposing",
     done: "filmcam.msg.shot.done",
     busy: "filmcam.msg.shot.busy",
-    lostCamera: "filmcam.msg.shot.lost_camera",
     lostFilm: "filmcam.msg.shot.lost_film",
     lost: "filmcam.capture.lost",
     loaded: "filmcam.msg.film.loaded",
@@ -84,8 +98,12 @@ export const CAPTURE_MSG = Object.freeze({
  * @typedef {import("../core/capture_plan.js").CaptureStats} CaptureStats
  * @typedef {Object} CaptureData  job.data of a capture job (everything read at the shutter, plus the job's state)
  * @property {string} roll the roll the frame goes to (the prune skips it: ctx.queue.queuedRolls)
- * @property {string} byId the roll's photographer (share reservations: ctx.queue.reserved)
- * @property {string} camId the camera the commit looks for
+ * @property {number} i the frame index reserved on the film at the shutter (the camera's n before it)
+ * @property {number} cap the roll's frames
+ * @property {string} by the roll's photographer (a new roll record)
+ * @property {string} byId the roll's photographer's id (share reservations: ctx.queue.reserved)
+ * @property {string} playerName the shooter's name (the roll record's holder)
+ * @property {string} camId the camera that took the frame
  * @property {string} code the per-frame code (mode letter + zoom character)
  * @property {import("./capture_world.js").HeaderBase} base
  * @property {import("../core/capture_plan.js").CaptureParams} params
@@ -98,8 +116,7 @@ export const CAPTURE_MSG = Object.freeze({
  * @property {number} startMs
  * @property {number} startTick
  * @property {number} ms wall time of the capture (start → last pixel)
- * @property {number} [retryUntil] the commit's cursor retries end here
- * @property {number} [nextTry] the next commit retry
+ * @property {number} [holdUntil] E2E seam: the job waits until this tick (the watchdog test stalls a capture)
  * @property {CaptureStats} [stats]
  */
 /**
@@ -107,6 +124,15 @@ export const CAPTURE_MSG = Object.freeze({
  * @typedef {{ roll: string, i: number, outcome: string, stats: CaptureStats | undefined, ms: number, ticks: number,
  *   startTick: number, endTick: number, shutterTick: number, header: Record<string, any> | undefined }} LastCapture
  */
+
+/**
+ * The film's code string without frame i's code: cut when it is the last code (indices past m read '--'), else '--'.
+ * @param {string} m @param {number} i
+ */
+export function dropCode(m, i) {
+    const s = typeof m === "string" ? m : "";
+    return s.length <= 2 * i + 2 ? s.slice(0, 2 * i) : setCode(s, i, SKIPPED_CODE);
+}
 
 /**
  * @param {any} ctx engine/ctx.js (or a fake with the same members)
@@ -128,7 +154,7 @@ export function createCaptureArea(ctx, env, film) {
             ctx.error("B refreshStatus", e);
         }
     };
-    /** 'Camera busy, try again' as an alert: the commit's 'Click! Frames left' a few ticks later must not hide it. @param {any} player */
+    /** 'Camera busy, try again' as an alert: a message of the frames still exposing must not hide it. @param {any} player */
     const busy = (player) => ctx.msg(player, CAPTURE_MSG.busy, [], { ...FILM_SOUND.busy, alert: true });
     /** @param {any} player @param {"store" | "share"} reason */
     function refuseStore(player, reason) {
@@ -144,10 +170,53 @@ export function createCaptureArea(ctx, env, film) {
         };
         if (outcome === "stored") commits++;
         else lost++;
-        ctx.dbg(`capture ${outcome}: roll ${d.roll} frame ${i} for ${player?.name ?? "?"} — ${d.ms} ms, ${last.ticks} ticks, ${d.stats?.casts ?? 0} rays, ${d.stats?.throws ?? 0} throws`);
+        ctx.dbg(`capture ${outcome}: roll ${d.roll} frame ${i} (reserved ${d.i}) for ${player?.name ?? d.playerName} — ${d.ms} ms, ${last.ticks} ticks, ${d.stats?.casts ?? 0} rays, ${d.stats?.throws ?? 0} throws`);
+    }
+    /** The player is online (a capture outlives its photographer's leave). @param {any} p */
+    const online = (p) => !!p && ctx.valid(p);
+
+    /**
+     * A lost frame gives its reserved index back when it is still the camera's last one (n = i + 1: no counter moved,
+     * as in v0.1); with frames reserved after it, it stays a blank frame. Only a camera in the photographer's inventory.
+     * @param {any} player @param {CaptureData} d
+     */
+    function unreserve(player, d) {
+        if (!online(player)) return;
+        const found = findCameraOf(ctx, player, d.camId, d.roll);
+        if (!found) return;
+        const w = ctx.items.updateCam(found.slot, (/** @type {any} */ c) => (c.film && c.film.roll === d.roll && c.film.n === d.i + 1
+            ? { ...c, film: { ...c.film, n: d.i, m: String(c.film.m).slice(0, 2 * d.i) } } : null));
+        if (w) refresh(player);
     }
 
-    /** The job handlers (one object per job: they close over nothing but the area). */
+    /**
+     * The rewind of a full roll (the shutter's step 0, the last frame's release); no room → the hint and the pending
+     * set (retried on every press, at every lower, every 40 ticks). While frames of the roll still expose: "pending".
+     * @param {any} player @param {import("./film_area.js").CameraRef} ref
+     */
+    function rewindFull(player, ref) {
+        const r = film.rewind(player, ref);
+        if (r === "noroom") {
+            film.addPending(player.id);
+            ctx.msg(player, FILM_MSG.makeRoom, [], FILM_SOUND.refuse);
+        } else if (r === "pending") film.addPending(player.id);
+        return r;
+    }
+
+    /**
+     * After a job of the roll left the queue: once no frame of the roll is exposing any more and the camera's roll is
+     * full, the rewind (docs/v0.2-PLAN.md S: the rewind waits for the roll's pending captures).
+     * @param {any} player @param {CaptureData} d
+     */
+    function rewindWhenDone(player, d) {
+        if (!online(player) || pendingCaptures(ctx, d.roll) > 0) return;
+        const found = findCameraOf(ctx, player, d.camId, d.roll);
+        if (!found) return; // on the cursor, in a chest: the sweep, the spawn scan or the next press finds it full
+        const c = ctx.items.readCam(found.slot);
+        if (c && c.film && c.film.n >= c.film.cap) rewindFull(player, { camId: d.camId, index: found.index, roll: d.roll });
+    }
+
+    /** The job handlers (one object for every job: they close over nothing but the area). */
     const handlers = {
         /** O(1): the capture core on the reads of the shutter tick (docs/engine-plan.md §8). @param {Job} job */
         start(job) {
@@ -184,73 +253,47 @@ export function createCaptureArea(ctx, env, film) {
         done(job) {
             return /** @type {CaptureData} */ (job.data).record !== undefined;
         },
-        /** Pace the cursor retries. @param {Job} job */
+        /** E2E seam only (holdUntil): nothing in play holds a capture. @param {Job} job */
         wait(job) {
-            const d = /** @type {CaptureData} */ (job.data);
-            return d.nextTry !== undefined && ctx.now() < d.nextTry;
+            const h = /** @type {CaptureData} */ (job.data).holdUntil;
+            return h !== undefined && ctx.now() < h;
         },
-        /** The compare-and-set commit (false = park: the camera is not in the inventory right now). @param {Job} job */
+        /** The commit (never parks: it needs neither the camera nor the player). @param {Job} job */
         finish(job) {
-            return commit(job);
+            commit(job);
+            return true;
         },
         /**
-         * 'Exposing… 40%' (0 % before start(), 99 % while the record is encoded); nothing once the picture is finished (a
-         * parked commit waits silently). @param {Job} job
+         * Exactly once, after the job left the queue. A frame that wasn't stored is lost: its index goes back if it is
+         * the camera's last; an error or the watchdog tells the photographer. Then the roll's rewind, if this was the
+         * last frame of a full roll still exposing. @param {Job} job @param {string} reason
          */
-        progress(job) {
-            const d = /** @type {CaptureData} */ (job.data);
-            if (d.record !== undefined) return null;
-            const p = d.cj ? captureProgress(d.cj) : d.enc ? 1 : 0;
-            return tr(CAPTURE_MSG.exposing, `${Math.min(99, Math.floor(p * 100))}%`);
-        },
-        /** Exactly once. An error or the watchdog loses the frame: tell the photographer. @param {Job} job @param {string} reason */
         released(job, reason) {
-            if (reason !== "error" && reason !== "watchdog") return;
             const d = /** @type {CaptureData} */ (job.data);
             const p = ctx.playerById(job.playerId);
-            remember(p, d, reason, -1);
-            if (p && ctx.valid(p)) ctx.chat(p, CAPTURE_MSG.lost, [], FILM_SOUND.refuse);
+            if (reason !== "done") {
+                remember(p, d, reason, -1);
+                unreserve(p, d);
+                if (online(p) && (reason === "error" || reason === "watchdog")) ctx.chat(p, CAPTURE_MSG.lost, [], FILM_SOUND.refuse);
+            }
+            rewindWhenDone(p, d);
         },
     };
 
     /**
-     * The commit (spec §6 Commit), in the tick of the last step or a later retry. true = the job ends.
+     * The commit (spec §6 Commit; v0.2: into the store only — the camera counted the frame at the shutter), in the tick of
+     * the last step. Returns whether the frame was stored.
      * @param {Job} job
      */
     function commit(job) {
         const d = /** @type {CaptureData} */ (job.data);
         const now = ctx.now();
         const player = ctx.playerById(job.playerId);
-        if (!player || !ctx.valid(player)) {
-            remember(player, d, "left", -1);
-            return true; // the frame is discarded
-        }
-        // the camera with this id AND this roll first: a copy with the same id holding another roll (an eject and a new
-        // film on one of two /clone copies) must not take the frame, nor make it 'lost' while the right one is here
-        const found = findCameraOf(ctx, player, d.camId, d.roll) ?? ctx.items.findCamera(player, d.camId);
-        if (!found) {
-            if (d.retryUntil === undefined) d.retryUntil = now + CURSOR_RETRY_TICKS;
-            if (now >= d.retryUntil) {
-                remember(player, d, "lost_camera", -1);
-                ctx.chat(player, CAPTURE_MSG.lostCamera, [], FILM_SOUND.refuse);
-                return true;
-            }
-            d.nextTry = now + CURSOR_RETRY_EVERY;
-            return false;
-        }
-        d.nextTry = undefined;
-        const cam = ctx.items.readCam(found.slot);
-        if (!cam || !cam.film || cam.film.roll !== d.roll) {
-            remember(player, d, "lost_film", -1);
-            ctx.chat(player, CAPTURE_MSG.lostFilm, [], FILM_SOUND.refuse);
-            return true;
-        }
-        const f = cam.film;
-        const owner = rollInfo(ctx.store, d.roll)?.byId ?? f.byId;
+        const owner = rollInfo(ctx.store, d.roll)?.byId ?? d.byId;
         const others = (/** @type {Job} */ j) => j.jobId !== job.jobId;
         const r = commitStoreFrame(ctx.store, {
-            roll: d.roll, itemN: f.n, cap: f.cap, frame: /** @type {string} */ (d.record), by: f.by, byId: f.byId,
-            playerId: player.id, playerName: player.name, now,
+            roll: d.roll, itemN: d.i, cap: d.cap, frame: /** @type {string} */ (d.record), by: d.by, byId: d.byId,
+            playerId: String(job.playerId), playerName: d.playerName, now,
             reservedOthers: ctx.queue.reserved(others),
             reservedShareOthers: ctx.queue.reserved((j) => others(j) && j.data?.byId === owner),
         });
@@ -258,55 +301,71 @@ export function createCaptureArea(ctx, env, film) {
             remember(player, d, `refused_${r.reason}`, -1);
             if (r.reason === "full") {
                 // a copy of this camera filled the roll meanwhile (spec §7 Copies): the frame is lost. The camera is
-                // marked full (n = cap, its m kept: the copy's indices read '--', their titles come from the headers),
-                // so the full-roll path takes over — the rewind now, or with no room the shutter's step 0 refusal, the
-                // pending set and the sweep (a camera left at n < cap would run every later capture to the end only to
-                // lose it here). A copy that shot nothing of its own has nothing to rewind: its film is unloaded (the
-                // next shot loads a new roll).
-                ctx.chat(player, CAPTURE_MSG.lostFilm, [], FILM_SOUND.refuse);
-                if (f.n >= 1) {
-                    ctx.items.updateCam(found.slot, (/** @type {any} */ c) => (c.film && c.film.roll === d.roll && c.film.n < c.film.cap
-                        ? { ...c, film: { ...c.film, n: c.film.cap } } : null));
-                    if (rewindFull(player, { camId: d.camId, index: found.index, roll: d.roll }) !== "done") refresh(player);
-                } else {
-                    ctx.items.updateCam(found.slot, (/** @type {any} */ c) => (c.film && c.film.roll === d.roll && c.film.n === 0 ? { ...c, film: null } : null));
-                    refresh(player);
+                // marked full (n = cap; the reserved index reads '--', a copy's frame is there), so the full-roll path
+                // takes over once nothing of the roll exposes any more (released → the rewind; with no room the
+                // shutter's step 0 refusal, the pending set and the sweep). A copy that had shot nothing of its own
+                // (i = 0) has nothing to rewind: its film is unloaded (the next shot loads a new roll).
+                if (online(player)) {
+                    ctx.chat(player, CAPTURE_MSG.lostFilm, [], FILM_SOUND.refuse);
+                    const found = findCameraOf(ctx, player, d.camId, d.roll);
+                    if (found) {
+                        ctx.items.updateCam(found.slot, (/** @type {any} */ c) => (!c.film || c.film.roll !== d.roll ? null
+                            : d.i === 0 ? { ...c, film: null } : { ...c, film: { ...c.film, n: c.film.cap, m: dropCode(c.film.m, d.i) } }));
+                        refresh(player);
+                    }
                 }
-            } else refuseStore(player, r.reason);
-            return true;
+            } else {
+                unreserve(player, d);
+                if (online(player)) refuseStore(player, r.reason);
+            }
+            return false;
         }
-        const w = ctx.items.updateCam(found.slot, (/** @type {any} */ c) => (c.film && c.film.roll === d.roll
-            ? { ...c, film: { ...c.film, n: Math.max(c.film.n, r.i + 1), m: setCode(c.film.m, r.i, d.code) } }
-            : null));
-        if (!w || !w.film) {
-            // stored, not counted: a later commit reuses or a reload reconciles the index (spec §6 write order)
-            remember(player, d, "uncounted", r.i);
-            ctx.log(`capture: frame ${d.roll}|${r.i} stored, but the camera could not be updated`);
-            return true;
+        if (r.i !== d.i && online(player)) {
+            // a copy took the reserved index meanwhile: the frame went to the next free one (never over another frame);
+            // the camera counts it there and its reserved index reads '--' (a copy's frame is there)
+            const found = findCameraOf(ctx, player, d.camId, d.roll);
+            if (found) {
+                ctx.items.updateCam(found.slot, (/** @type {any} */ c) => (c.film && c.film.roll === d.roll
+                    ? { ...c, film: { ...c.film, n: Math.min(c.film.cap, Math.max(c.film.n, r.i + 1)), m: setCode(setCode(c.film.m, d.i, SKIPPED_CODE), r.i, d.code) } }
+                    : null));
+            }
         }
         remember(player, d, "stored", r.i);
-        ctx.msg(player, CAPTURE_MSG.done, [String(Math.max(0, w.film.cap - w.film.n))]);
-        refresh(player);
-        if (w.film.n >= w.film.cap) rewindFull(player, { camId: d.camId, index: found.index, roll: d.roll });
+        if (online(player)) refresh(player);
         return true;
     }
 
     /**
-     * The rewind of a full roll (the commit of the last frame, the shutter's step 0); no room → the hint and the
-     * pending set (retried on every press, at every lower, every 40 ticks).
-     * @param {any} player @param {import("./film_area.js").CameraRef} ref
+     * Room in the queue for one more capture of this player: fewer than PLAYER_CAPTURES_MAX jobs of theirs, fewer than
+     * QUEUE_CAP in all (the same rules ctx.queue.enqueue applies; checked first so nothing is used for a refused shot).
+     * @param {any} player
      */
-    function rewindFull(player, ref) {
-        const r = film.rewind(player, ref);
-        if (r === "noroom") {
-            film.addPending(player.id);
-            ctx.msg(player, FILM_MSG.makeRoom, [], FILM_SOUND.refuse);
-        }
-        return r;
+    function queueRoom(player) {
+        return ctx.queue.jobsOf(String(player.id)).length < PLAYER_CAPTURES_MAX && ctx.queue.jobs().length < QUEUE_CAP;
     }
 
     /**
-     * ENGINE.capture.shutter (spec §6 steps 0–4). Never throws (a failure is a ctx.error, the press goes on).
+     * The shutter sound (docs/v0.2-PLAN.md S): the photographer at full volume (player.playSound: at the player), every
+     * other player in the same dimension within SHUTTER_HEAR_RADIUS at the photographer's head — one pitch for all.
+     * @param {any} player @param {any} dim @param {{ x: number, y: number, z: number }} head
+     */
+    function shutterSound(player, dim, head) {
+        const pitch = SHUTTER_PITCH.min + (SHUTTER_PITCH.max - SHUTTER_PITCH.min) * env.rng();
+        ctx.sound(player, SHUTTER_SOUND, { volume: SHUTTER_VOLUME, pitch });
+        const dimId = dim?.id;
+        for (const other of ctx.players()) {
+            let near = false;
+            try {
+                if (other.id === player.id || !ctx.valid(other) || other.dimension?.id !== dimId) continue;
+                const l = other.getHeadLocation ? other.getHeadLocation() : other.location;
+                near = (l.x - head.x) ** 2 + (l.y - head.y) ** 2 + (l.z - head.z) ** 2 <= SHUTTER_HEAR_RADIUS ** 2;
+            } catch { /* gone */ }
+            if (near) ctx.sound(other, SHUTTER_SOUND, { location: head, volume: SHUTTER_NEAR_VOLUME, pitch });
+        }
+    }
+
+    /**
+     * ENGINE.capture.shutter (spec §6 steps 0–4, v0.2). Never throws (a failure is a ctx.error, the press goes on).
      * @param {any} player
      * @param {ShotRequest} shot
      */
@@ -321,8 +380,9 @@ export function createCaptureArea(ctx, env, film) {
     /** @param {any} player @param {ShotRequest} shot */
     function shutterSteps(player, shot) {
         if (!ctx.valid(player)) return;
-        // 0: one job per player (and the relock after it), at most QUEUE_CAP jobs: refuse before anything is used
-        if (ctx.queue.isBusy(player.id) || ctx.queue.status().size >= QUEUE_CAP) {
+        // 0: at most PLAYER_CAPTURES_MAX frames of a player expose at once, QUEUE_CAP jobs in all: refuse before
+        // anything is used
+        if (!queueRoom(player)) {
             busy(player);
             return;
         }
@@ -337,15 +397,19 @@ export function createCaptureArea(ctx, env, film) {
             ctx.dbg(`shutter: ${player.name}'s camera data is unreadable: left alone`);
             return;
         }
-        // 0: a full roll waiting for room → retry the rewind; still no room → the hint
+        // 0: a full roll — its frames still exposing come first (the rewind waits for them); then the rewind, or the hint
         if (cam.film && cam.film.n >= cam.film.cap) {
+            if (pendingCaptures(ctx, cam.film.roll) > 0) {
+                busy(player);
+                return;
+            }
             const r = rewindFull(player, { camId: cam.id, index, roll: cam.film.roll });
             if (r !== "done") return;
             slot = ctx.items.slot(player, index);
             cam = ctx.items.readCam(slot);
             if (!cam || ctx.items.typeOf(slot) !== ITEM_CAMERA) return;
         }
-        // the commit finds the camera by its id: a camera without one (never raised by the viewfinder) gets one now
+        // the frames are traced back to the camera by its id: a camera without one (never raised) gets one now
         if (!cam.id) {
             const id = newCamId(env.rng);
             cam = ctx.items.updateCam(slot, (/** @type {any} */ c) => (c.id ? null : { ...c, id })) ?? ctx.items.readCam(slot);
@@ -372,50 +436,71 @@ export function createCaptureArea(ctx, env, film) {
             refuseStore(player, room.reason);
             return;
         }
+        // 2: every read of the shutter tick (before anything is used: a read that fails costs nothing)
+        const snap = readSnapshot(ctx, env, player, shot);
+        const code = shotCode(snap.base.mode, snap.base.zoom);
+        // 1 + 2b: the frame reserved on the film (n + 1, its code) — with a film this shot loads, in the same write
+        const camId = /** @type {string} */ (cam.id);
+        /** @type {any} */
+        let w;
         let loaded = false;
+        let i = 0;
         if (!cam.film) {
             const creative = ctx.isCreative(player);
             if (!creative && !ctx.items.takeOne(player, rollIndex, ITEM_FILM)) {
                 ctx.msg(player, CAPTURE_MSG.noFilm, [], FILM_SOUND.busy);
                 return;
             }
-            const filmData = { roll: newRollId(ctx.store, env.rng), n: 0, cap: FILM_CAP, by: String(player.name), byId: String(player.id), m: "" };
-            const w = ctx.items.updateCam(slot, (/** @type {any} */ c) => (c.film ? null : { ...c, film: filmData }));
+            const filmData = { roll: newRollId(ctx.store, env.rng), n: 1, cap: FILM_CAP, by: String(player.name), byId: String(player.id), m: setCode("", 0, code) };
+            w = ctx.items.updateCam(slot, (/** @type {any} */ c) => (c.film ? null : { ...c, film: filmData }));
             if (!w || !w.film) {
                 if (!creative) ctx.items.give(player, env.newItem(ITEM_FILM, 1)); // the roll goes back
                 ctx.dbg(`shutter: ${player.name}'s camera could not take the film`);
                 return;
             }
-            cam = w;
             loaded = true;
-            // as brief as 'Click!' (which it replaces on this shot): the exposure's progress shows after it
-            ctx.msg(player, CAPTURE_MSG.loaded, [String(FILM_CAP)], { sound: FILM_SOUND.roll, hold: CLICK_HOLD_TICKS });
+        } else {
+            const f = cam.film;
+            i = f.n;
+            w = ctx.items.updateCam(slot, (/** @type {any} */ c) => (c.film && c.film.roll === f.roll && c.film.n === i
+                ? { ...c, film: { ...c.film, n: i + 1, m: setCode(c.film.m, i, code) } } : null));
+            if (!w || !w.film) {
+                ctx.dbg(`shutter: ${player.name}'s camera could not reserve frame ${i}`);
+                return;
+            }
         }
-        const f = /** @type {import("../core/item_data.js").CamFilm} */ (cam.film);
-        // 2: every read of the shutter tick
-        const snap = readSnapshot(ctx, env, player, shot);
-        // 3: feedback (the public shutter at the head — everyone nearby, the photographer included; 'Click!' unless
-        // 'Film loaded' is showing)
-        ctx.soundAt(snap.dim, snap.head, SHUTTER_SOUND, { volume: SHUTTER_VOLUME });
+        const f = /** @type {import("../core/item_data.js").CamFilm} */ (w.film);
+        // 3: the shot, at once — the sound, the fade, 'Click!' ('Film loaded' on a roll's first shot)
+        shutterSound(player, snap.dim, snap.head);
         if (!shot?.tele) {
             try {
                 player.camera.fade({ fadeTime: SHUTTER_FADE, fadeColor: { red: 0, green: 0, blue: 0 } });
             } catch { /* a client without the fade: the sound and the message are enough */ }
         }
-        if (!loaded) ctx.msg(player, CAPTURE_MSG.click, [], { hold: CLICK_HOLD_TICKS });
+        if (loaded) ctx.msg(player, CAPTURE_MSG.loaded, [String(FILM_CAP)], { sound: FILM_SOUND.roll, hold: CLICK_HOLD_TICKS });
+        else ctx.msg(player, CAPTURE_MSG.done, [String(Math.max(0, f.cap - f.n))], { hold: CLICK_HOLD_TICKS });
+        if (f.n < f.cap) {
+            ctx.later(WINDER_DELAY_TICKS, () => {
+                if (ctx.valid(player)) ctx.sound(player, WINDER_SOUND, { volume: WINDER_VOLUME });
+            }, "B winder");
+        }
         // 4: the job (reserves one store frame until it is released)
         /** @type {CaptureData} */
         const data = {
-            roll: f.roll, byId: f.byId, camId: cam.id, code: shotCode(snap.base.mode, snap.base.zoom), base: snap.base,
-            params: snap.params, dim: snap.dim, shutterTick: now, cj: null, enc: null, record: undefined,
+            roll: f.roll, i, cap: f.cap, by: f.by, byId: f.byId, playerName: String(player.name), camId, code,
+            base: snap.base, params: snap.params, dim: snap.dim, shutterTick: now, cj: null, enc: null, record: undefined,
             startMs: 0, startTick: now, ms: 0,
         };
-        const q = ctx.queue.enqueue({ playerId: String(player.id), kind: "capture", reserve: 1, data, handlers });
-        if (q.ok === false) busy(player);
-        // 'Exposing… 0%' at once: a job waiting behind another player's still shows the camera at work after 'Click!'
-        // (the queue updates the line from the job's first slice and clears it at the release)
-        else ctx.actionbar.progress(player, handlers.progress(q.job));
-        if (loaded) refresh(player);
+        const q = ctx.queue.enqueue({
+            playerId: String(player.id), kind: "capture", reserve: 1, perPlayer: PLAYER_CAPTURES_MAX, keepOnLeave: true, data, handlers,
+        });
+        if (q.ok === false) {
+            // not expected (step 0 checked the same rules in this tick): the frame is not taken after all
+            unreserve(player, data);
+            busy(player);
+            return;
+        }
+        refresh(player);
     }
 
     return {
