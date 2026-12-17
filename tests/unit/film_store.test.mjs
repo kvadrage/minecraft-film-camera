@@ -4,12 +4,14 @@ import assert from "node:assert/strict";
 import {
     FRAME_KEY_PREFIX, ROLL_KEY_PREFIX, FILM_STORE_MAX, FILM_SHARE_MAX, FILM_CAP, ORPHAN_AGE, TICKS_PER_HOUR,
     PRUNE_TARGET_FREE, PRUNE_MIN_HOURS, SEEN_WRITE_TICKS, FRAME_BYTES_EST, ROLL_RECORD_MAX, OP_HINT_TICKS, HOLD_NAME_MAX,
-    holdNameOf, isRollId, frameKey, rollKey, parseKey, newRollId, setCode, encodeRollRecord, decodeRollRecord, assertFrameRecord,
+    holdNameOf, isRollId, frameKey, rollKey, partKey, parseKey, newRollId, setCode, encodeRollRecord, decodeRollRecord, assertFrameRecord,
     memoryKV, loadStore, storedFrames, shareOf, rollInfo, hasFrame, blankIndices, readFrame, roomCheck, ensureRoom,
     takeOpHint, allocateIndex, commitStoreFrame, deleteFrames, deleteRoll, sightHolder, sightLoose, touchRoll, sightedRoll,
     planAutoPrune, planPrune, prune, storeStatus, rollStatus,
+    FILM_STORE_BYTES_MAX, FILM_SHARE_BYTES_MAX, FRAME_RESERVE_BYTES, PART_BYTES_EST, PRUNE_TARGET_FREE_BYTES,
+    frameParts, frameBytes, storedBytes, shareBytes, measureBytes,
 } from "../../src/behavior_pack/scripts/core/film_store.js";
-import { STORE_FRAME_MAX } from "../../src/behavior_pack/scripts/core/codec.js";
+import { STORE_FRAME_MAX, encodeStoreFrame, decodeStoreFrame, storeRecordParts, storeRecordJson, utf8Bytes } from "../../src/behavior_pack/scripts/core/codec.js";
 
 // ── helpers ────────────────────────────────────────────────────────────────────
 
@@ -86,11 +88,15 @@ test("keys: 'filmcam:fr|<roll>|<i>' and 'filmcam:roll|<roll>' round-trip; other 
     assert.equal(rollKey("ab12cd34"), "filmcam:roll|ab12cd34");
     assert.deepEqual(parseKey("filmcam:fr|ab12cd34|11"), { type: "frame", roll: "ab12cd34", i: 11 });
     assert.deepEqual(parseKey("filmcam:roll|ab12cd34"), { type: "roll", roll: "ab12cd34" });
+    // v0.2: part k ≥ 1 of a multi-part frame record
+    assert.deepEqual(parseKey("filmcam:fr|ab12cd34|1|2"), { type: "part", roll: "ab12cd34", i: 1, k: 2 });
+    assert.equal(partKey("ab12cd34", 1, 2), "filmcam:fr|ab12cd34|1|2");
     for (const k of ["filmcam:settings", "filmcam:pf|minecraft:overworld|1|2|3", "filmcam:fr|ab12cd34", "filmcam:fr|ab12cd34|x",
-        "filmcam:fr|ab12cd34|01", "filmcam:fr|AB12CD34|1", "filmcam:fr|short|1", "filmcam:fr|ab12cd34|1|2", "filmcam:roll|",
-        "filmcam:roll|ab12cd345", 42, undefined]) {
+        "filmcam:fr|ab12cd34|01", "filmcam:fr|AB12CD34|1", "filmcam:fr|short|1", "filmcam:fr|ab12cd34|1|0", "filmcam:fr|ab12cd34|1|01",
+        "filmcam:fr|ab12cd34|1|100", "filmcam:fr|ab12cd34|1|x", "filmcam:fr|ab12cd34|1|2|3", "filmcam:roll|", "filmcam:roll|ab12cd345", 42, undefined]) {
         assert.equal(parseKey(k), null, String(k));
     }
+    for (const bad of [0, 100, 1.5]) assert.throws(() => partKey("ab12cd34", 1, bad), RangeError);
     assert.throws(() => frameKey("bad", 0), RangeError);
     assert.throws(() => frameKey("ab12cd34", -1), RangeError);
     assert.throws(() => frameKey("ab12cd34", 1.5), RangeError);
@@ -565,5 +571,290 @@ test("blank frames, readFrame, rollStatus and storeStatus", () => {
     assert.equal(readFrame(s, R(0), 1), undefined);
     assert.deepEqual(rollStatus(s, R(0), [0, 1, 2, 3], now), { known: true, stored: 2, blank: [1, 3], seenAge: now, hold: "", holdName: "", by: "Alex", byId: "P1", next: 4 });
     assert.deepEqual(rollStatus(s, "gone0000", [0, 1], now), { known: false, stored: 0, blank: [0, 1], seenAge: null, hold: "", holdName: "", by: "", byId: "", next: 0 });
-    assert.deepEqual(storeStatus(s, now), { frames: 14, max: 192, shareMax: 96, rolls: 2, unseen: 1, bytes: 14 * 26650 });
+    assert.deepEqual(storeStatus(s, now), { frames: 14, max: 192, shareMax: 96, rolls: 2, unseen: 1, bytes: 14 * 26650, budgetBytes: 14 * 26650, bytesMax: 192 * 26650 });
+});
+
+// ── v0.2: multi-part frame records and the byte budget ─────────────────────────
+
+/** A real v0.2 record: a 160×120 frame of noise (the R1 worst case: 4 parts) or of a few colours (1 part). */
+function v02Record(kind = "noise", seed = 1) {
+    let a = seed >>> 0;
+    const rnd = () => { a = (Math.imul(a ^ (a >>> 15), 0x2c1b3c6d) + 0x6d2b79f5) >>> 0; return a; };
+    const words = Uint32Array.from({ length: 19200 }, (_, i) => (kind === "noise" ? rnd() : (i % 160 < 80 ? 0x80aa1234 : 0x91bb0000)));
+    const header = { v: 1, w: 160, h: 120, pal: 1, mode: "plain", zoom: 1, by: "Алёна", byId: "P1", tick: 7, top: [], mobs: [], who: [] };
+    return { rec: encodeStoreFrame(header, words), words };
+}
+const F36 = (key, value) => utf8Bytes(key) + utf8Bytes(value) + 2;
+
+test("v0.2 constants: a byte budget of v0.1's worst-case store (192 W1 frames), half of it per photographer; a queued shot reserves one v0.1 frame", () => {
+    assert.equal(FILM_STORE_BYTES_MAX, 192 * 26650);
+    assert.equal(FILM_SHARE_BYTES_MAX, 96 * 26650);
+    assert.equal(FRAME_RESERVE_BYTES, 26650);
+    assert.equal(PRUNE_TARGET_FREE_BYTES, 12 * 26650);
+    assert.equal(PART_BYTES_EST, STORE_FRAME_MAX + 32);
+});
+
+test("commit of a multi-part record: parts 1…3 first, part 0, then the roll record; each part ≤ 27,000 B; readFrame joins them back exactly; the exact bytes are kept", () => {
+    const { s, kv } = storeWith([]);
+    const { rec, words } = v02Record("noise");
+    const parts = storeRecordParts(rec);
+    assert.equal(parts.length, 4);
+    const r = commitStoreFrame(s, { roll: "aaaaaaaa", itemN: 0, frame: rec, by: "Alex", byId: "P1", playerId: "P1", now: 5 });
+    assert.deepEqual(r, { ok: true, i: 0, next: 1 });
+    assert.deepEqual(kv.sets, [partKey("aaaaaaaa", 0, 3), partKey("aaaaaaaa", 0, 2), partKey("aaaaaaaa", 0, 1), frameKey("aaaaaaaa", 0), rollKey("aaaaaaaa")]);
+    for (let k = 0; k < 4; k++) {
+        const v = kv.map.get(k ? partKey("aaaaaaaa", 0, k) : frameKey("aaaaaaaa", 0));
+        assert.equal(v, parts[k]);
+        assert.ok(utf8Bytes(v) <= STORE_FRAME_MAX);
+    }
+    const back = readFrame(s, "aaaaaaaa", 0);
+    assert.equal(back, rec);
+    assert.deepEqual(decodeStoreFrame(back).words, words);
+    const e = rollInfo(s, "aaaaaaaa");
+    assert.equal(e.parts.get(0), 4);
+    const exact = parts.reduce((n, p, k) => n + F36(k ? partKey("aaaaaaaa", 0, k) : frameKey("aaaaaaaa", 0), p), 0);
+    assert.equal(e.bytes.get(0), exact);
+    assert.equal(frameBytes(e, 0), exact);
+    assert.equal(storedBytes(s), exact);
+    assert.equal(storeStatus(s, 5).budgetBytes, exact);
+    assert.equal(storeStatus(s, 5).bytes, 26650, "the page's v0.1 estimate stays as it was");
+    // a one-part v0.2 record: one key, like v0.1
+    const small = v02Record("flat").rec;
+    kv.sets.length = 0;
+    commitStoreFrame(s, { roll: "aaaaaaaa", itemN: 1, frame: small, by: "Alex", byId: "P1", playerId: "P1", now: 6 });
+    assert.deepEqual(kv.sets, [frameKey("aaaaaaaa", 1), rollKey("aaaaaaaa")]);
+    assert.equal(readFrame(s, "aaaaaaaa", 1), small);
+    assert.equal(e.parts.has(1), false);
+});
+
+test("frameParts / the commit refuse a record whose parts don't match the count it declares (nothing written)", () => {
+    const { s, kv } = storeWith([]);
+    const { rec } = v02Record("noise");
+    assert.throws(() => frameParts(rec.replace('"n":4', '"n":3')), RangeError);
+    assert.throws(() => frameParts("x".repeat(27001)), RangeError, "over one property without n");
+    assert.throws(() => frameParts(undefined), RangeError);
+    assert.deepEqual(frameParts(FRAME), [FRAME]);
+    const base = { roll: "bbbbbbbb", itemN: 0, by: "A", byId: "P1", playerId: "P1", now: 1 };
+    assert.throws(() => commitStoreFrame(s, { ...base, frame: rec.replace('"n":4', '"n":2') }), RangeError);
+    assert.deepEqual(kv.sets, []);
+    assert.equal(rollInfo(s, "bbbbbbbb"), undefined);
+});
+
+test("load: part keys join their frame (the part count), part keys without their part 0 are deleted; no value is read", () => {
+    const kv = loggingKV();
+    const { rec } = v02Record("noise");
+    const parts = storeRecordParts(rec);
+    parts.forEach((p, k) => kv.map.set(k ? partKey("cccccccc", 2, k) : frameKey("cccccccc", 2), p));
+    kv.map.set(rollKey("cccccccc"), encodeRollRecord({ by: "Alex", byId: "P1", next: 3, seen: 9, hold: "" }));
+    kv.map.set(partKey("cccccccc", 5, 1), "stale"); // its part 0 is gone (a crash between deletes)
+    kv.map.set(partKey("dddddddd", 0, 1), "stale"); // a roll with no frames at all
+    const res = loadStore(kv, 100);
+    assert.deepEqual(kv.gets, [rollKey("cccccccc")]);
+    assert.deepEqual(res.orphanParts.sort(), [partKey("cccccccc", 5, 1), partKey("dddddddd", 0, 1)].sort());
+    assert.equal(kv.map.has(partKey("cccccccc", 5, 1)), false);
+    assert.equal(kv.map.has(partKey("dddddddd", 0, 1)), false);
+    assert.equal(rollInfo(res.store, "dddddddd"), undefined);
+    const e = rollInfo(res.store, "cccccccc");
+    assert.deepEqual([...e.frames], [2]);
+    assert.equal(e.parts.get(2), 4);
+    assert.equal(e.bytes.size, 0, "sizes unknown after a load");
+    assert.equal(frameBytes(e, 2), 4 * PART_BYTES_EST, "estimated per part");
+    assert.equal(readFrame(res.store, "cccccccc", 2), rec, "readFrame joins the parts");
+});
+
+test("delete: every part goes with its frame — those the index knows and those part 0 declares; the roll record stays until deleteRoll", () => {
+    const { s, kv } = storeWith([]);
+    const { rec } = v02Record("noise");
+    commitStoreFrame(s, { roll: "eeeeeeee", itemN: 0, frame: rec, by: "A", byId: "P1", playerId: "P1", now: 1 });
+    commitStoreFrame(s, { roll: "eeeeeeee", itemN: 1, frame: v02Record("noise", 2).rec, by: "A", byId: "P1", playerId: "P1", now: 1 });
+    // an index that forgot frame 1's parts (an entry made elsewhere): part 0's n still names them
+    rollInfo(s, "eeeeeeee").parts.delete(1);
+    kv.sets.length = 0;
+    assert.equal(deleteFrames(s, "eeeeeeee", [0]), 1);
+    assert.deepEqual(kv.sets, [`-${frameKey("eeeeeeee", 0)}`, `-${partKey("eeeeeeee", 0, 1)}`, `-${partKey("eeeeeeee", 0, 2)}`, `-${partKey("eeeeeeee", 0, 3)}`]);
+    assert.equal(deleteRoll(s, "eeeeeeee"), 1);
+    assert.deepEqual([...kv.map.keys()].filter((k) => k.includes("eeeeeeee")), [], "no key of the roll is left");
+    assert.equal(storedBytes(s), 0);
+});
+
+test("a frame index reused by a smaller record (a crash before the roll record): the stale parts are deleted, the bytes replaced", () => {
+    const { s, kv } = storeWith([]);
+    commitStoreFrame(s, { roll: "ffffffff", itemN: 0, frame: v02Record("noise").rec, by: "A", byId: "P1", playerId: "P1", now: 1 });
+    // the camera's n still says 0 (the crash), roll.next says 1: next = max(n, roll.next) = 1 → simulate the reuse
+    const e = rollInfo(s, "ffffffff");
+    e.next = 0;
+    const small = v02Record("flat").rec;
+    kv.sets.length = 0;
+    const r = commitStoreFrame(s, { roll: "ffffffff", itemN: 0, frame: small, by: "A", byId: "P1", playerId: "P1", now: 2 });
+    assert.deepEqual(r, { ok: true, i: 0, next: 1 });
+    assert.deepEqual(kv.sets.slice(0, 4), [`-${partKey("ffffffff", 0, 1)}`, `-${partKey("ffffffff", 0, 2)}`, `-${partKey("ffffffff", 0, 3)}`, frameKey("ffffffff", 0)]);
+    assert.equal(readFrame(s, "ffffffff", 0), small);
+    assert.equal(e.parts.has(0), false);
+    assert.equal(storedBytes(s), F36(frameKey("ffffffff", 0), small));
+});
+
+test("readFrame with a later part missing: the record up to the gap — decodeStoreFrame refuses it as damaged, never a throw", () => {
+    const { s, kv } = storeWith([]);
+    commitStoreFrame(s, { roll: "gggggggg", itemN: 0, frame: v02Record("noise").rec, by: "A", byId: "P1", playerId: "P1", now: 1 });
+    kv.map.delete(partKey("gggggggg", 0, 2));
+    const raw = readFrame(s, "gggggggg", 0);
+    assert.equal(storeRecordParts(raw).length, 2, "parts 0 and 1");
+    const d = decodeStoreFrame(raw);
+    assert.equal(d.ok, false);
+    assert.match(d.reason, /2 of 4 parts/);
+});
+
+test("the byte budget: under the frame caps, a store whose bytes would pass FILM_STORE_BYTES_MAX refuses 'store', a photographer past FILM_SHARE_BYTES_MAX 'share'", () => {
+    const { s } = storeWith([]);
+    // 49 four-part noise frames ≈ 4.97 MB under four photographers — far under 192 frames
+    let n = 0;
+    for (let k = 0; storedBytes(s) + FRAME_RESERVE_BYTES <= FILM_STORE_BYTES_MAX; k++) {
+        const roll = R(100 + Math.floor(k / 12)); // a roll's photographer is its first commit's: one per roll, four in turn
+        const big = storedBytes(s) + 105000 <= FILM_STORE_BYTES_MAX; // four-part noise frames, then small ones to the brim
+        const r = commitStoreFrame(s, { roll, itemN: k % 12, frame: v02Record(big ? "noise" : "flat", k + 1).rec, by: "A", byId: `P${Math.floor(k / 12) % 4}`, playerId: "x", now: 1 });
+        assert.equal(r.ok, true, `frame ${k}: ${JSON.stringify(r)}`);
+        n++;
+    }
+    assert.ok(n >= 40 && storedFrames(s) < 100, `${n} frames, ${storedBytes(s)} B`);
+    assert.deepEqual(roomCheck(s, { byId: "P9" }), { ok: false, reason: "store" }, "one more reserved v0.1 frame doesn't fit");
+    assert.deepEqual(roomCheck(s, { byId: "P9", addBytes: 1000 }), { ok: true }, "a small record still fits");
+    // the commit with the real size: a four-part record is refused, nothing written
+    const before = storedBytes(s);
+    const big = commitStoreFrame(s, { roll: "hhhhhhhh", itemN: 0, frame: v02Record("noise", 999).rec, by: "B", byId: "P9", playerId: "x", now: 2 });
+    assert.deepEqual(big, { ok: false, reason: "store" });
+    assert.equal(storedBytes(s), before);
+    assert.equal(rollInfo(s, "hhhhhhhh"), undefined);
+    // the share: one photographer at half the budget
+    const t = storeWith([]).s;
+    for (let k = 0; shareBytes(t, "P1") + FRAME_RESERVE_BYTES <= FILM_SHARE_BYTES_MAX; k++) {
+        const big = shareBytes(t, "P1") + 105000 <= FILM_SHARE_BYTES_MAX;
+        const r = commitStoreFrame(t, { roll: R(200 + Math.floor(k / 12)), itemN: k % 12, frame: v02Record(big ? "noise" : "flat", k + 50).rec, by: "A", byId: "P1", playerId: "x", now: 1 });
+        assert.equal(r.ok, true, `share frame ${k}: ${JSON.stringify(r)}`);
+    }
+    assert.ok(shareOf(t, "P1") < FILM_SHARE_MAX, "the frame share has room");
+    assert.deepEqual(roomCheck(t, { byId: "P1" }), { ok: false, reason: "share" });
+    assert.deepEqual(roomCheck(t, { byId: "P2" }), { ok: true }, "another photographer has room");
+});
+
+test("the byte budget after a load: estimates first (no value read); only a check the estimates would fail reads the real sizes (measureBytes), once", () => {
+    const kv = loggingKV();
+    // 60 one-part frames of 2 KB and 10 four-part frames: estimated 60·26,650 + 40·27,032 ≈ 2.68 MB, real ≈ 1.17 MB
+    const small = v02Record("flat").rec;
+    for (let k = 0; k < 60; k++) kv.map.set(frameKey(R(300 + Math.floor(k / 12)), k % 12), small);
+    for (let k = 0; k < 10; k++) {
+        const roll = R(400 + Math.floor(k / 12)), i = k % 12;
+        storeRecordParts(v02Record("noise", k + 7).rec).forEach((p, j) => kv.map.set(j ? partKey(roll, i, j) : frameKey(roll, i), p));
+    }
+    const { store: s } = loadStore(kv, 10);
+    kv.gets.length = 0;
+    const est = storedBytes(s);
+    assert.equal(est, 60 * 26650 + 10 * 4 * PART_BYTES_EST);
+    assert.deepEqual(roomCheck(s, { byId: "", add: 1 }), { ok: true });
+    assert.deepEqual(kv.gets, [], "the estimates fit: nothing read");
+    // a check the estimates fail: the sizes are measured (values read once) and it passes
+    const addBytes = FILM_STORE_BYTES_MAX - est + 1;
+    assert.deepEqual(roomCheck(s, { byId: "", addBytes }), { ok: true });
+    assert.ok(kv.gets.length >= 70, `${kv.gets.length} values read`);
+    const real = storedBytes(s);
+    assert.ok(real < est / 2, `real ${real} vs estimated ${est}`);
+    let exact = 0;
+    for (const [k, v] of kv.map) if (k.startsWith(FRAME_KEY_PREFIX)) exact += F36(k, v);
+    assert.equal(real, exact, "measured: every property of every frame, its parts too (F36)");
+    kv.gets.length = 0;
+    assert.equal(measureBytes(s), 0, "nothing left to measure");
+    assert.deepEqual(roomCheck(s, { byId: "", addBytes }), { ok: true });
+    assert.deepEqual(kv.gets, []);
+});
+
+test("the byte budget after a load, the share: a photographer whose estimates pass the share is measured (only their rolls) before a refusal", () => {
+    const kv = loggingKV();
+    // P1: 60 two-part records of 27,010 B — estimated 2 parts × 27,032 each (3.24 MB, over the 2.56 MB share), really
+    // 27,063 B each (1.62 MB); P2: one small frame
+    const two = storeRecordJson("{}", "R1:" + "A".repeat(27010 - 28 - 3)); // {"v":1,"n":2,"h":{},"px":"…"}: 28 B around the payload
+    assert.equal(utf8Bytes(two), 27010);
+    assert.equal(storeRecordParts(two).length, 2);
+    for (let k = 0; k < 60; k++) {
+        const roll = R(600 + Math.floor(k / 12)), i = k % 12;
+        storeRecordParts(two).forEach((p, j) => kv.map.set(j ? partKey(roll, i, j) : frameKey(roll, i), p));
+        if (i === 0) kv.map.set(rollKey(roll), encodeRollRecord({ by: "Alex", byId: "P1", next: 12, seen: 1, hold: "" }));
+    }
+    kv.map.set(frameKey("zzzzzzzz", 0), v02Record("flat").rec);
+    kv.map.set(rollKey("zzzzzzzz"), encodeRollRecord({ by: "Bea", byId: "P2", next: 1, seen: 1, hold: "" }));
+    const { store: s } = loadStore(kv, 10);
+    assert.equal(shareBytes(s, "P1"), 60 * 2 * PART_BYTES_EST);
+    assert.ok(shareBytes(s, "P1") > FILM_SHARE_BYTES_MAX && storedBytes(s) + FRAME_RESERVE_BYTES <= FILM_STORE_BYTES_MAX);
+    kv.gets.length = 0;
+    assert.deepEqual(roomCheck(s, { byId: "P1" }), { ok: true }, "the real sizes fit the share");
+    assert.equal(kv.gets.length, 120, "P1's 60 frames read, two parts each");
+    assert.ok(kv.gets.every((k) => !k.includes("zzzzzzzz")), "nobody else's");
+    let exact = 0;
+    for (const [k, v] of kv.map) if (k.startsWith(FRAME_KEY_PREFIX) && !k.includes("zzzzzzzz")) exact += F36(k, v);
+    assert.equal(shareBytes(s, "P1"), exact, "every part counted (F36)");
+    assert.ok(exact < 0.52 * 60 * 2 * PART_BYTES_EST);
+    assert.equal(frameBytes(rollInfo(s, "zzzzzzzz"), 0), FRAME_BYTES_EST, "P2's frame is still an estimate");
+});
+
+test("the byte budget counts queued captures (FRAME_RESERVE_BYTES each) and, at the commit, the record's real bytes — a small record fits where a reserve would not, a four-part one is refused where a reserve would fit", () => {
+    const { s } = storeWith([]);
+    commitStoreFrame(s, { roll: "kkkkkkkk", itemN: 0, frame: v02Record("flat").rec, by: "A", byId: "P1", playerId: "x", now: 1 });
+    const e = rollInfo(s, "kkkkkkkk");
+    // the world: room for exactly one more reserved frame
+    e.bytes.set(0, FILM_STORE_BYTES_MAX - FRAME_RESERVE_BYTES - 100);
+    assert.deepEqual(roomCheck(s, { byId: "P2" }), { ok: true });
+    assert.deepEqual(roomCheck(s, { byId: "P2", reserved: 1 }), { ok: false, reason: "store" }, "a queued capture holds its bytes");
+    // the share: the same for the photographer's own queue
+    e.bytes.set(0, FILM_SHARE_BYTES_MAX - FRAME_RESERVE_BYTES - 100);
+    assert.deepEqual(roomCheck(s, { byId: "P1" }), { ok: true });
+    assert.deepEqual(roomCheck(s, { byId: "P1", reservedShare: 1 }), { ok: false, reason: "share" });
+    assert.deepEqual(roomCheck(s, { byId: "P2", reservedShare: 1 }), { ok: true }, "another photographer's share is their own");
+    // the commit: 10,000 B free in the world — a reserve would not fit, the small record does
+    const small = v02Record("flat", 3).rec;
+    assert.ok(F36(frameKey("mmmmmmmm", 0), small) < 10000);
+    e.bytes.set(0, FILM_STORE_BYTES_MAX - 10000);
+    assert.deepEqual(roomCheck(s, { byId: "P2" }), { ok: false, reason: "store" });
+    assert.deepEqual(commitStoreFrame(s, { roll: "mmmmmmmm", itemN: 0, frame: small, by: "B", byId: "P2", playerId: "x", now: 2 }), { ok: true, i: 0, next: 1 });
+    deleteRoll(s, "mmmmmmmm");
+    // 50,000 B free: a reserve fits, a four-part record (≈ 104 KB) does not — refused, nothing written
+    e.bytes.set(0, FILM_STORE_BYTES_MAX - 50000);
+    assert.deepEqual(roomCheck(s, { byId: "P2" }), { ok: true });
+    assert.deepEqual(commitStoreFrame(s, { roll: "nnnnnnnn", itemN: 0, frame: v02Record("noise", 5).rec, by: "B", byId: "P2", playerId: "x", now: 3 }), { ok: false, reason: "store" });
+    assert.equal(rollInfo(s, "nnnnnnnn"), undefined);
+    // the others' reservations count at the commit too
+    e.bytes.set(0, FILM_STORE_BYTES_MAX - FRAME_RESERVE_BYTES - 10000);
+    assert.deepEqual(commitStoreFrame(s, { roll: "mmmmmmmm", itemN: 0, frame: small, by: "B", byId: "P2", playerId: "x", now: 4, reservedOthers: 1 }), { ok: true, i: 0, next: 1 });
+    assert.deepEqual(commitStoreFrame(s, { roll: "mmmmmmmm", itemN: 1, frame: small, by: "B", byId: "P2", playerId: "x", now: 4, reservedOthers: 2 }), { ok: false, reason: "store" });
+});
+
+test("a record of more than STORE_PARTS_MAX parts is refused even when it declares them; a frame whose part 0 was damaged still loses every part the index knows", () => {
+    const five = `{"v":1,"n":5,"h":{},"px":"R1:${"A".repeat(4 * STORE_FRAME_MAX)}"}`;
+    assert.equal(storeRecordParts(five).length, 5);
+    assert.throws(() => frameParts(five), /5 parts, more than 4/);
+    const { s, kv } = storeWith([]);
+    assert.throws(() => commitStoreFrame(s, { roll: "qqqqqqqq", itemN: 0, frame: five, by: "A", byId: "P1", playerId: "x", now: 1 }), RangeError);
+    assert.deepEqual(kv.sets, []);
+    commitStoreFrame(s, { roll: "qqqqqqqq", itemN: 0, frame: v02Record("noise").rec, by: "A", byId: "P1", playerId: "x", now: 1 });
+    kv.map.set(frameKey("qqqqqqqq", 0), "garbage"); // part 0 no longer declares its parts
+    assert.equal(deleteFrames(s, "qqqqqqqq", [0]), 1);
+    assert.deepEqual([...kv.map.keys()].filter((k) => k.startsWith(FRAME_KEY_PREFIX)), [], "parts 1…3 went with it");
+});
+
+test("the automatic prune frees bytes too: one orphan roll of small frames isn't enough when bytes bind, the next one goes as well", () => {
+    const { s } = storeWith([]);
+    const now = 1_000_000;
+    // two old orphan rolls (12 small frames each), then big frames until the bytes are nearly full
+    for (const [roll, seed] of [["oooooooo", 1], ["pppppppp", 2]]) {
+        for (let i = 0; i < 12; i++) commitStoreFrame(s, { roll, itemN: i, frame: v02Record("flat", seed).rec, by: "Gone", byId: `G${seed}`, playerId: "", now: 0 });
+        Object.assign(rollInfo(s, roll), { hold: "", seen: now - ORPHAN_AGE - 10 - seed });
+    }
+    for (let k = 0; storedBytes(s) + 110000 <= FILM_STORE_BYTES_MAX; k++) {
+        commitStoreFrame(s, { roll: R(500 + Math.floor(k / 12)), itemN: k % 12, frame: v02Record("noise", k + 1).rec, by: "A", byId: `P${Math.floor(k / 12) % 4}`, playerId: "x", now });
+    }
+    assert.ok(storedFrames(s) < FILM_STORE_MAX - 12, "the frames have room");
+    const plan = planAutoPrune(s, { now });
+    assert.deepEqual(plan.map((p) => p.roll), ["pppppppp", "oooooooo"], "oldest first, both: small frames free few bytes");
+    // a shot whose bytes don't fit: the world refusal runs the prune, which deletes both orphans
+    const r = ensureRoom(s, { byId: "P1", now, addBytes: 110000 });
+    assert.deepEqual(r.pruned.map((p) => p.roll), ["pppppppp", "oooooooo"]);
+    assert.equal(rollInfo(s, "oooooooo"), undefined);
+    assert.equal(rollInfo(s, "pppppppp"), undefined);
 });
