@@ -46,13 +46,17 @@
 import { entityColor, DEFAULT_ENTITY_COLOR, HEAT_MARKER_RGB } from "../data/entity_colors_v1.js";
 import { blockColor } from "../data/block_colors_v1.js";
 import { basisFromView, rayCamera, rayDir } from "./raymath.js";
+import { QUERY_MAX, viewHalfAngle, inCone, nearestInCone as nearestIn } from "./entity_view.js";
 
 export const PARTICLE_ID = "filmcam:heat";
 export const CANDIDATE_REFRESH_TICKS = 10;
 export const CANDIDATE_RADIUS = 64;
 export const CANDIDATE_MAX = 24;
-/** The engine query's `closest`: the nearest this many entities around the eye, in every direction (one location read each). */
-export const QUERY_MAX = 256;
+/**
+ * The engine query's `closest`: the nearest this many entities around the eye, in every direction (one location read
+ * each) — core/entity_view.js QUERY_MAX (256), the module the camera's entity query shares the view test with.
+ */
+export { QUERY_MAX, inCone };
 /** Of those, the nearest this many inside the view cone get the full read (filterCandidates then keeps CANDIDATE_MAX living ones). */
 export const PREFILTER_MAX = 2 * CANDIDATE_MAX;
 export const CONE_FACTOR = 1.3;
@@ -119,8 +123,6 @@ export const COLD_RGB = Object.freeze([0.55, 0.85, 1.0]);
 /** Players seen through blocks (owner default 2026-12-13: "notSneaking" — sneaking hides you like a name tag). @type {XrayPlayers} */
 export const XRAY_PLAYERS = "notSneaking";
 
-const DEG = Math.PI / 180;
-
 /** @typedef {import("./raymath.js").Vec3} Vec3 */
 /** @typedef {import("../data/entity_colors_v1.js").HeatClass} HeatClass */
 /** @typedef {{center: Vec3, extent: Vec3}} Aabb  Entity.getAABB() */
@@ -149,25 +151,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
  * @returns {number}
  */
 export function coneHalfAngle(vfov, aspect = VIEW_ASPECT) {
-    const tv = Math.tan((vfov * DEG) / 2);
-    const diag = Math.atan(Math.hypot(tv, aspect * tv));
-    return Math.min(Math.PI, CONE_FACTOR * diag);
-}
-
-/**
- * Is `point` within `half` radians of the view direction from `eye`? A point at the eye counts as inside.
- * @param {Vec3} eye
- * @param {Vec3} dir unit view direction
- * @param {Vec3} point
- * @param {number} half
- * @returns {boolean}
- */
-export function inCone(eye, dir, point, half) {
-    const v = { x: point.x - eye.x, y: point.y - eye.y, z: point.z - eye.z };
-    const l = Math.hypot(v.x, v.y, v.z);
-    if (l < 1e-9 || half >= Math.PI) return true;
-    const cos = (v.x * dir.x + v.y * dir.y + v.z * dir.z) / l;
-    return cos >= Math.cos(half);
+    return Math.min(Math.PI, CONE_FACTOR * viewHalfAngle(vfov, aspect));
 }
 
 /**
@@ -206,17 +190,7 @@ export function markerColor(heat) {
  * @returns {T[]}
  */
 export function nearestInCone(located, viewer, max = PREFILTER_MAX) {
-    const half = coneHalfAngle(viewer.vfov, viewer.aspect ?? VIEW_ASPECT);
-    const eye = viewer.eye;
-    /** @type {{ref: T, d: number}[]} */
-    const seen = [];
-    for (const e of located) {
-        const l = e.location;
-        if (!inCone(eye, viewer.dir, l, half)) continue;
-        seen.push({ ref: e.ref, d: Math.hypot(l.x - eye.x, l.y - eye.y, l.z - eye.z) });
-    }
-    seen.sort((a, b) => a.d - b.d);
-    return seen.slice(0, Math.max(0, max)).map((x) => x.ref);
+    return nearestIn(located, { eye: viewer.eye, dir: viewer.dir, half: coneHalfAngle(viewer.vfov, viewer.aspect ?? VIEW_ASPECT) }, max);
 }
 
 /**
