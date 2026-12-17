@@ -216,7 +216,8 @@ export function createCommands(ctx, deps) {
             queue,
             activeName: active ? read("player", () => ctx.playerById(active.playerId)?.name) : undefined,
             // v0.2, the instant shutter: the frames still being exposed (capture jobs in the queue) and the time per tick
-            // a capture job gets now — the pacer's 20 / 10 / 5 ms, or 5 with the world setting captureLoad light
+            // a capture job gets now — the pacer's 20 / 10 / 5 ms, or 5 with the world setting captureLoad light (the
+            // page shows it only while frames are being exposed: idle, the queue reports the last busy period's level)
             exposing: read("queue jobs", () => (typeof ctx.queue?.jobs === "function" ? ctx.queue.jobs().filter((/** @type {any} */ j) => j && j.kind === "capture").length : undefined)),
             captureMs: queue ? (settings.captureLoad === "light" ? CAPTURE_RAY_MS_LIGHT : queue.captureRayMs) : undefined,
             store: read("store", () => storeData(now)),

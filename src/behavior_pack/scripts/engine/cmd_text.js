@@ -36,7 +36,9 @@ import { dimensionName, modeName, processName, zoomText } from "../core/caption.
  * }} StatusData
  *   Every reading may be missing (it threw): the page shows "?" for it, never fails. unseenAge: ORPHAN_AGE in ticks.
  *   exposing: capture jobs in the work queue — frames still finishing after the instant shutter (v0.2); captureMs: the
- *   time per tick a capture job gets now (the pacer's 20 / 10 / 5 ms, 5 with captureLoad light).
+ *   time per tick a capture job gets now (the pacer's 20 / 10 / 5 ms, 5 with captureLoad light) — shown only while
+ *   exposing > 0: with no capture in the queue the pacer's level is the LAST busy period's (the next one starts at 20
+ *   again, engine/queue_engine.js), so an idle page would show a budget no capture gets.
  *   store (core storeStatus; v0.2): budgetBytes of bytesMax is the film store's BYTE BUDGET beside the frame caps — what
  *   the shutter's room check counts (F36 bytes of the frame records: exact for frames committed or measured in this
  *   session, the rest by estimate) against FILM_STORE_BYTES_MAX; estimated: how many stored frames still count by
@@ -63,6 +65,17 @@ export const KIND_KEYS = Object.freeze({ capture: "filmcam.status.kind.capture",
 const kindRaw = (kind) => (Object.prototype.hasOwnProperty.call(KIND_KEYS, kind) ? tr(KIND_KEYS[kind]) : { text: kind });
 /** On / Off in the reader's language (the settings' own words). @param {boolean} on */
 export const onOffRaw = (on) => tr(on ? "filmcam.settings.on" : "filmcam.settings.off");
+/** Frames are being exposed now (a readable count above zero): only then is a capture's time per tick a live number. @param {StatusData} d */
+const exposingNow = (d) => typeof d.exposing === "number" && d.exposing > 0;
+/**
+ * 'Frames being exposed: 2 ∙ capture time per tick: 20 ms'; with none in the queue 'Frames being exposed: 0' alone
+ * (the pacer's level is stale then: see StatusData).
+ * @param {StatusData} d
+ */
+export function exposingRaw(d) {
+    const frames = tr("filmcam.status.exposing", num(d.exposing));
+    return exposingNow(d) ? cat(frames, SEP, tr("filmcam.status.capture_ms", msRaw(d.captureMs))) : frames;
+}
 /**
  * The film store's byte budget: '812.4/4996.9 KB' — used of allowed, like the page's 'frames 3/192' — and, while some
  * frames are still counted by estimate, ' ∙ frames sized by estimate: N'.
@@ -83,8 +96,8 @@ function kindNumbers(s) {
  * The status page body, line by line (spec §11: version, raised players, queue and the active job's age, average/max
  * capture ms, rays per tick, particles per second, frames/FRAME_MAX, the film store, the world's property bytes, the
  * settings; plus the debug log, failures since the start and areas not ready, for the beta). v0.2: the frames still
- * being exposed with a capture's time per tick, and the film store's byte budget (used/allowed) instead of v0.1's
- * 'about … KB' estimate.
+ * being exposed — while there are any, with a capture's time per tick — and the film store's byte budget
+ * (used/allowed) instead of v0.1's 'about … KB' estimate.
  * @param {StatusData} d
  * @returns {any[]} RawMessages (scripts/text.js lines() joins them)
  */
@@ -98,7 +111,7 @@ export function statusLines(d) {
     if (q && q.active) {
         out.push(tr("filmcam.status.active", kindRaw(q.active.kind), d.activeName ?? q.active.playerId, durationRaw(q.active.age)));
     } else out.push(tr("filmcam.status.active_none"));
-    out.push(tr("filmcam.status.exposing", num(d.exposing), msRaw(d.captureMs)));
+    out.push(exposingRaw(d));
     const cap = kindNumbers(q?.stats?.capture), dev = kindNumbers(q?.stats?.develop);
     out.push(tr("filmcam.status.captures", num(cap.jobs), msRaw(cap.avg), msRaw(cap.max)));
     out.push(tr("filmcam.status.developments", num(dev.jobs), msRaw(dev.avg), msRaw(dev.max)));
@@ -130,7 +143,7 @@ export function statusLine(d) {
         `running ${durationText(d.uptime)}`,
         `raised ${d.vf ? num(d.vf.raised) : "?"}${d.vf && d.vf.names.length ? ` (${d.vf.names.join(", ")})` : ""}`,
         `queue ${q ? num(q.size) : "?"} (waiting ${q ? num(q.waiting) : "?"}, parked ${q ? num(q.parked) : "?"}), active ${active}`,
-        `frames being exposed ${num(d.exposing)} at ${num(d.captureMs)} ms per tick`,
+        `frames being exposed ${num(d.exposing)}${exposingNow(d) ? ` at ${num(d.captureMs)} ms per tick` : ""}`,
         `captures ${num(cap.jobs)} avg ${num(Math.round(cap.avg))} ms max ${num(Math.round(cap.max))} ms`,
         `developments ${num(dev.jobs)} avg ${num(Math.round(dev.avg))} ms max ${num(Math.round(dev.max))} ms`,
         `last tick ${num(q?.lastTickRays)} rays ${num(q?.lastTickMs)} ms`,

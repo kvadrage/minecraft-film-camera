@@ -11,6 +11,7 @@ import {
     memoryKV, loadStore, commitStoreFrame, measureBytes, storedBytes, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, FRAME_BYTES_EST, ORPHAN_AGE, TICKS_PER_HOUR,
 } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT } from "../../src/behavior_pack/scripts/core/queue.js";
+import { createQueueEngine } from "../../src/behavior_pack/scripts/engine/queue_engine.js";
 import { loadFrames, FRAME_MAX } from "../../src/behavior_pack/scripts/core/frames.js";
 import { serializeCam, serializeFilm } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { isPixelGlyph } from "../../src/behavior_pack/scripts/text.js";
@@ -202,7 +203,7 @@ test("/filmcam:status: the operator's page with the registry's numbers; one Engl
         assert.match(line, /store frames 1\/192, rolls 1/);
         assert.match(line, /store frames 1\/192, rolls 1, unseen 4 h 0, data 0\/4996\.9 KB;/, "the byte budget: this session's tiny frame is counted exactly, of FILM_STORE_BYTES_MAX");
         assert.ok(!/about|estimate/.test(line), "nothing estimated: nothing labelled so");
-        assert.match(line, /frames being exposed 0 at 20 ms per tick;/);
+        assert.match(line, /; frames being exposed 0; captures 2 avg/, "nothing is being exposed: no capture budget is claimed");
         assert.match(line, /captionCoords=off captureLoad=normal/);
         assert.ok(!/Error/.test(line), "never the word run.sh greps for");
     } finally {
@@ -249,19 +250,22 @@ test("v0.2 /filmcam:status: the film store line shows the byte budget — used/a
     }
 });
 
-test("v0.2 /filmcam:status: 'Frames being exposed: N' counts the capture jobs in the queue, with the time per tick a capture gets now (the pacer's 20 / 10 / 5 ms; 5 with captureLoad light)", async () => {
+test("v0.2 /filmcam:status: 'Frames being exposed: N' counts the capture jobs in the queue; while there are any, the line adds the time per tick a capture gets now (the pacer's 20 / 10 / 5 ms; 5 with captureLoad light)", async () => {
     const op = player("op");
     const mk = (o) => fakeCtx({ admins: ["op"], players: [op], ...o });
     const QUEUE = (captureRayMs) => ({ size: 3, waiting: 2, parked: 0, reserved: 2, active: { jobId: "j1", playerId: "op", kind: "capture", age: 12 }, stats: undefined, lastTickRays: 100, lastTickMs: 19, captureRayMs });
     const rec = engine({ "viewfinder.status": { raised: 0, names: [], particlesPerSecond: 0 } });
+    /** The body line that carries the key (a line is one element of the page's rawtext). */
+    const lineOf = (body, key) => body.rawtext.find((x) => hasKey(x, key));
     try {
         for (const [level, ms] of CAPTURE_RAY_MS.entries()) {
             const { c, h, flush } = mk({ queue: QUEUE(ms), jobs: [captureJob("abcd1234", 0), captureJob("abcd1234", 1), { jobId: "d", playerId: "x", kind: "develop", reserve: 0, data: { roll: "abcd1234" } }] });
             h.status(asPlayer(op));
             await flush();
-            const line = findKey(c.shown[0].body, "filmcam.status.exposing");
+            const line = lineOf(c.shown[0].body, "filmcam.status.exposing");
             assert.equal(arg(line, "filmcam.status.exposing", 0), "2", "two capture jobs; the develop job is no frame being exposed");
-            assert.equal(arg(findKey(line, "filmcam.status.ms"), "filmcam.status.ms", 0), String(ms), `pacer level ${level}`);
+            assert.deepEqual(line.rawtext.map((x) => x.translate ?? x.text), ["filmcam.status.exposing", " ∙ ", "filmcam.status.capture_ms"], "'Frames being exposed: 2 ∙ capture time per tick: …'");
+            assert.equal(arg(findKey(line, "filmcam.status.capture_ms"), "filmcam.status.ms", 0), String(ms), `pacer level ${level}`);
             assert.match(h.status(CONSOLE).message ?? "", new RegExp(`frames being exposed 2 at ${ms} ms per tick;`));
         }
         assert.deepEqual([...CAPTURE_RAY_MS], [20, 10, 5]);
@@ -269,19 +273,63 @@ test("v0.2 /filmcam:status: 'Frames being exposed: N' counts the capture jobs in
         const light = mk({ queue: QUEUE(20), jobs: [captureJob("abcd1234", 0)], stored: '{"v":1,"captureLoad":"light"}' });
         light.h.status(asPlayer(op));
         await light.flush();
-        const l = findKey(light.c.shown[0].body, "filmcam.status.exposing");
-        assert.deepEqual([arg(l, "filmcam.status.exposing", 0), arg(findKey(l, "filmcam.status.ms"), "filmcam.status.ms", 0)], ["1", String(CAPTURE_RAY_MS_LIGHT)]);
+        const l = lineOf(light.c.shown[0].body, "filmcam.status.exposing");
+        assert.deepEqual([arg(l, "filmcam.status.exposing", 0), arg(findKey(l, "filmcam.status.capture_ms"), "filmcam.status.ms", 0)], ["1", String(CAPTURE_RAY_MS_LIGHT)]);
         // the line sits right under the queue's own lines
-        const keys = light.c.shown[0].body.rawtext.map((x) => x.translate).filter(Boolean);
-        assert.equal(keys[keys.indexOf("filmcam.status.exposing") - 1], "filmcam.status.active");
-        // a queue that can't be read: '?', never a made-up number
+        const body = light.c.shown[0].body.rawtext.filter((x) => x.text !== "§r\n");
+        assert.ok(hasKey(body[body.indexOf(l) - 1], "filmcam.status.active"), "under 'Active job: …'");
+        // a queue that can't be read: '?', never a made-up number (and no budget beside an unknown count)
         const broken = mk({});
         broken.ctx.queue.status = () => { throw new Error("queue broke"); };
         delete broken.ctx.queue.jobs;
         broken.h.status(asPlayer(op));
         await broken.flush();
-        const q = findKey(broken.c.shown[0].body, "filmcam.status.exposing");
-        assert.deepEqual([arg(q, "filmcam.status.exposing", 0), arg(findKey(q, "filmcam.status.ms"), "filmcam.status.ms", 0)], ["?", "?"]);
+        const q = lineOf(broken.c.shown[0].body, "filmcam.status.exposing");
+        assert.deepEqual(q, { translate: "filmcam.status.exposing", with: { rawtext: [{ text: "?" }] } });
+    } finally {
+        rec.restore();
+    }
+});
+
+test("v0.2 /filmcam:status with nothing being exposed says 'Frames being exposed: 0' and no time per tick: the queue's pacer still holds the LAST busy period's level then (the next capture starts at 20 ms again), so an idle page would show a budget no capture gets", async () => {
+    const op = player("op");
+    const rec = engine({ "viewfinder.status": { raised: 0, names: [], particlesPerSecond: 0 } });
+    try {
+        // the real queue engine after a slow busy period: its status keeps the backed-off level while it is idle…
+        let now = 100, clock = 0;
+        const intervals = new Map();
+        const qctx = {
+            now: () => now, clock: () => clock, runInterval: (fn) => { const id = intervals.size + 1 + now; intervals.set(id, fn); return id; }, clearRun: (id) => intervals.delete(id),
+            run: (fn) => fn(), error: (w, e) => { throw e; }, settings: { get: () => ({ captureLoad: "normal" }) }, actionbar: { progress() {} }, playerById: () => undefined, on: () => () => {},
+        };
+        const queue = createQueueEngine(/** @type {any} */ (qctx));
+        const tick = (ms) => { now += 1; clock += ms; for (const fn of [...intervals.values()]) fn(); };
+        let finished = false;
+        const capture = () => queue.enqueue({ playerId: "op", kind: "capture", perPlayer: 3, data: { roll: "abcd1234", i: 0 }, handlers: { step: () => { clock += 6; return 40; }, done: () => finished, finish() {} } });
+        capture();
+        tick(50); tick(200); tick(200); // two slow ticks: 20 → 10 → 5 ms
+        assert.deepEqual([queue.status().size, queue.status().captureRayMs], [1, 5], "busy: the pacer backed off to 5 ms");
+        const { c, h, flush, ctx } = fakeCtx({ admins: ["op"], players: [op] });
+        ctx.queue = queue;
+        const exposingLine = async () => { h.status(asPlayer(op)); await flush(); return c.shown.at(-1).body.rawtext.find((x) => hasKey(x, "filmcam.status.exposing")); };
+        let l = await exposingLine();
+        assert.deepEqual([arg(l, "filmcam.status.exposing", 0), arg(findKey(l, "filmcam.status.capture_ms"), "filmcam.status.ms", 0)], ["1", "5"], "a frame is being exposed: its live budget");
+        assert.match(h.status(CONSOLE).message ?? "", /; frames being exposed 1 at 5 ms per tick;/);
+        finished = true;
+        tick(50);
+        assert.deepEqual([queue.status().size, queue.running(), queue.status().captureRayMs], [0, false, 5], "idle now, and the queue still reports the old level");
+        l = await exposingLine();
+        assert.deepEqual(l, { translate: "filmcam.status.exposing", with: { rawtext: [{ text: "0" }] } }, "the page: the count alone");
+        assert.ok(!hasKey(c.shown.at(-1).body, "filmcam.status.capture_ms"));
+        const line = h.status(CONSOLE).message ?? "";
+        assert.match(line, /; frames being exposed 0; captures /);
+        assert.ok(!/ms per tick/.test(line), line);
+        // …and the next capture does start at the full budget
+        finished = false;
+        capture();
+        l = await exposingLine();
+        assert.equal(arg(findKey(l, "filmcam.status.capture_ms"), "filmcam.status.ms", 0), String(CAPTURE_RAY_MS[0]));
+        assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
     }

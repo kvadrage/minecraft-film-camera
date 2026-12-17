@@ -176,9 +176,9 @@ test("book: player V1: an operator's /filmcam:status shows the full status page 
             dataOf(b) === `${kb(st.budgetBytes)}/${kb(FILM_STORE_BYTES_MAX)}` && st.bytesMax === FILM_STORE_BYTES_MAX && st.budgetBytes > 0 && st.budgetBytes < 3 * FRAME_BYTES_EST &&
             !hasKey(b, "filmcam.status.store_est"), { shown: dataOf(b), budgetBytes: st.budgetBytes, bytesMax: st.bytesMax });
         info("v0.2 store bytes", { frames: st.frames, budgetBytes: st.budgetBytes, v01Estimate: st.bytes, note: "3 fixture frames (80×60, R1 records) on emulated BDS; v0.1 printed the estimate" });
-        check("v0.2 'Frames being exposed: 0 ∙ capture time per tick: N ms' — no capture job in the queue; N is the queue's capture budget now (the pacer's 20 / 10 / 5 ms)",
-            argOf(b, "filmcam.status.exposing", 0) === "0" && argOf(findKey(b, "filmcam.status.exposing"), "filmcam.status.ms", 0) === String(M.ctx.queue.status().captureRayMs) &&
-            CAPTURE_RAY_MS.includes(M.ctx.queue.status().captureRayMs), findKey(b, "filmcam.status.exposing"));
+        check("v0.2 'Frames being exposed: 0' — no capture job in the queue, so no time per tick beside it (idle, the queue's pacer holds the last busy period's level; the next capture starts at 20 ms again)",
+            argOf(b, "filmcam.status.exposing", 0) === "0" && !hasKey(b, "filmcam.status.capture_ms") && CAPTURE_RAY_MS.includes(M.ctx.queue.status().captureRayMs),
+            { line: findKey(b, "filmcam.status.exposing"), queue: M.ctx.queue.status().captureRayMs });
         // as after a world load: the index knows the frames' keys, not their sizes — the budget counts them by estimate
         M.inject.reloadWorldStore();
         const held = M.ctx.queue.enqueue({ playerId: "filmcam_e2e_status", kind: "capture", reserve: 0, data: { roll: "zzzz0000", i: 0 }, handlers: { wait: () => true, step: () => 0, done: () => false, finish() {} } });
@@ -188,8 +188,9 @@ test("book: player V1: an operator's /filmcam:status shows the full status page 
             const b2 = r2.shown[0]?.body;
             check("v0.2 after a reload of the store (as at world load) the 3 frames count by estimate: '78.1/4996.9 KB ∙ frames sized by estimate: 3' (3 × FRAME_BYTES_EST)",
                 dataOf(b2) === `${kb(3 * FRAME_BYTES_EST)}/${kb(FILM_STORE_BYTES_MAX)}` && argOf(b2, "filmcam.status.store_est", 0) === "3", findKey(b2, "filmcam.status.store_old"));
-            check("v0.2 a capture job in the queue: 'Frames being exposed: 1'; with captureLoad light a capture gets 5 ms per tick",
-                held.ok === true && argOf(b2, "filmcam.status.exposing", 0) === "1" && argOf(findKey(b2, "filmcam.status.exposing"), "filmcam.status.ms", 0) === String(CAPTURE_RAY_MS_LIGHT), findKey(b2, "filmcam.status.exposing"));
+            check("v0.2 a capture job in the queue: 'Frames being exposed: 1 ∙ capture time per tick: 5 ms' — with captureLoad light a capture gets 5 ms per tick",
+                held.ok === true && argOf(b2, "filmcam.status.exposing", 0) === "1" && argOf(findKey(b2, "filmcam.status.capture_ms"), "filmcam.status.ms", 0) === String(CAPTURE_RAY_MS_LIGHT),
+                bodyLines(b2).find((l) => hasKey(l, "filmcam.status.exposing")));
             const line = cmd("filmcam:status");
             check("v0.2 the console's line still answers", (line?.successCount ?? 0) > 0);
         } finally {

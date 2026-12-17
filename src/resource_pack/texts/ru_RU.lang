@@ -428,4 +428,5 @@ filmcam.cmd.inspect.kept=Хранятся кадры: %s
 filmcam.cmd.inspect.dev=Проявленные кадры: %s
 filmcam.cmd.inspect.exposing=Кадры ещё готовятся: %s
 filmcam.status.store_est=кадров по оценке: %s
-filmcam.status.exposing=Кадров готовится: %s ∙ время съёмки за тик: %s
+filmcam.status.exposing=Кадров готовится: %s
+filmcam.status.capture_ms=время съёмки за тик: %s

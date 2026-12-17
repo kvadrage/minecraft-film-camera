@@ -527,8 +527,12 @@ test("v0.2 /filmcam:status: the store line shows the byte budget itself (no 'abo
     for (const code of LANGS) assert.ok(!/about|около/i.test(readLang(code).get("filmcam.status.store_old")), `${code}: v0.1's estimate wording`);
     assert.equal(en.get("filmcam.status.store_est"), "frames sized by estimate: %s");
     assert.equal(ru.get("filmcam.status.store_est"), "кадров по оценке: %s");
-    assert.equal(en.get("filmcam.status.exposing"), "Frames being exposed: %s ∙ capture time per tick: %s");
-    assert.equal(ru.get("filmcam.status.exposing"), "Кадров готовится: %s ∙ время съёмки за тик: %s");
+    // the count and — only while frames are being exposed (engine/cmd_text.js exposingRaw) — a capture's time per tick, joined by ' ∙ '
+    assert.equal(en.get("filmcam.status.exposing"), "Frames being exposed: %s");
+    assert.equal(ru.get("filmcam.status.exposing"), "Кадров готовится: %s");
+    assert.equal(en.get("filmcam.status.capture_ms"), "capture time per tick: %s");
+    assert.equal(ru.get("filmcam.status.capture_ms"), "время съёмки за тик: %s");
+    for (const code of LANGS) assert.ok(/^\p{Ll}/u.test(readLang(code).get("filmcam.status.capture_ms")), `${code}: a part after ' ∙ ' starts in lower case, like 'frames sized by estimate'`);
 });
 
 test("v0.2 texts, edited: a camera frame's viewer pages are whole sentences like their neighbours ('This frame is blank'); Russian says «кадр готовится», never «Экспозиция», wherever v0.2 still shows a frame finishing; the camera menu's line no longer asks to wait for the frame", () => {
