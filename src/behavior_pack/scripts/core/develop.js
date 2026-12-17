@@ -16,8 +16,8 @@
 // stage-2 captures of up to 19,200 pixels) — so developRows() develops each such word once per context and looks the
 // others up (context.memo). Exactly the codes developPixel() gives, pixel for pixel. Measured in the engine (E2E
 // 'viewer: the v0.2 picture sizes', emulated BDS 1.26.66.1, the fixture scene at 160×120, 37 % of it sky): colour
-// 69 → 33 ms, B/W 56 → 31, night 98 → 51, IR 60 → 20 (before its sky was memoized too), negative 71 → 34. Gradient
-// sky pixels stay the cost (≈ 4 µs each there).
+// 69 → 33 ms, B/W 56 → 31, night 98 → 51, IR 60 → 2 (its sky is one word too), negative 71 → 34. Gradient sky
+// pixels stay the cost (≈ 4 µs each there).
 //
 // The pipeline per pixel (§9), unchanged from v0.1 up to the colour (pixelColor):
 //  * sky (kind 0): the sky gradient along the pixel's ray (core/sky.js; the ray from the header's yaw, pitch, vfov
