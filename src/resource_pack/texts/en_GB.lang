@@ -405,3 +405,8 @@ filmcam.dark.process_frames=%s — frames: %s
 ## S-shutter v0.2
 filmcam.film.finished_empty=Film finished: every frame is developed already
 filmcam.film.ejected_empty=Film ejected: every frame is developed already
+## P-picture v0.2
+filmcam.viewer.developed=Developed
+filmcam.viewer.exposing=Being exposed…
+filmcam.dark.cam_film=Film in the camera ∙ frames: %s ∙ %s
+filmcam.dark.nothing=Nothing to develop yet

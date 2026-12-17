@@ -5,7 +5,7 @@ import {
     FRAMES_PER_PORTION, EXPOSED_FILM, INVENTORY_SLOTS, PROCESSES, CHOICES, AS_SHOT, AS_SHOT_FALLBACK, COSTS, DONE_SOUND, MSG,
     isProcess, parseFilm, frameCode, modeOfCode, asShotProcess, chooseFilm, findFilm, costOf, emptySlots, allocate, fitPlan,
     planDarkroom, changeForm, parseChangeAnswer, developJob, samePlan, pressDevelop, planCommit, commitTail, planDiscard,
-    snapshotSnap,
+    snapshotSnap, camCommitTail,
 } from "../../src/behavior_pack/scripts/core/darkroom.js";
 import { SNAPSHOT_IDS, encodeSnapshot, decodeSnapshot } from "../../src/behavior_pack/scripts/core/codec.js";
 
@@ -546,4 +546,81 @@ test("the cursor: fitPlan keeps `reserved` slots free off the total (a slot the 
     assert.equal(planCommit(job, fresh).ok, true);
     assert.deepEqual(planCommit(job, { ...fresh, carried: 1 }), { ok: false, reason: "capacity", msg: MSG.changed });
     assert.equal(planCommit(job, { ...fresh, carried: 0 }).ok, true);
+});
+
+// ── v0.2: dev marks and a film in the camera ──────────────────────────────────
+
+test("parseFilm (v0.2): dev = the frames developed in the camera — sorted, each once, below cap; never in fr; absent when empty", () => {
+    const f = parseFilm(JSON.stringify({ ...film([0, 1, 2, 3], "p1p1p1p1"), dev: [2, 0, 0, 77, "1"] }));
+    assert.deepEqual(f?.dev, [0, 2]);
+    assert.deepEqual(f?.fr, [1, 3], "a dev frame never stays in fr (whatever the rewind wrote)");
+    const plain = parseFilm(JSON.stringify(film([0, 1], "p1p1")));
+    assert.ok(plain && !("dev" in plain), "a v0.1 film reads exactly as before");
+    // the plan never sees a dev frame: it is not in fr
+    const page = planDarkroom({ film: /** @type {any} */ (f), filmSlot: 0, hasFrame: () => true, slots: inv({ 1: [RED, 1], 2: [YELLOW, 1], 3: [BLUE, 1] }) });
+    assert.deepEqual(page.live, [1, 3]);
+    assert.deepEqual(page.planned.map((x) => x.i), [1, 3]);
+});
+
+test("a camera's film (camera: true): never empties, frames without a record are not blank, no [Discard the film]; nothing to develop → nothing + [View negatives]", () => {
+    // frames 0–3 shot, 0 developed (not in fr), 3 still being exposed (no record)
+    const camFilm = film([1, 2, 3], "p1p1p1n2");
+    const slots = inv({ 4: [RED, 1], 5: [YELLOW, 1], 6: [BLUE, 1], 7: [NIGHT, 1] });
+    const page = planDarkroom({ film: camFilm, filmSlot: 0, hasFrame: stored([1, 2]), slots, camera: true });
+    assert.equal(page.camera, true);
+    assert.equal(page.nothing, false);
+    assert.deepEqual(page.blank, [], "no 'Blank frames' for a frame being exposed");
+    assert.deepEqual(page.live, [1, 2]);
+    assert.equal(page.filmEmpties, false, "the camera keeps its film");
+    assert.equal(page.allBlank, false);
+    assert.deepEqual(page.buttons, ["develop", "change", "negatives"]);
+    // the same frames as an Exposed Film: frame 3 is blank and the film would empty into the last snapshot
+    const exposed = planDarkroom({ film: camFilm, filmSlot: 0, hasFrame: stored([1, 2]), slots });
+    assert.deepEqual(exposed.blank, [3]);
+    assert.equal(exposed.filmEmpties, true);
+    // nothing with a record: 'nothing', only [View negatives] (never [Discard the film] for a film in a camera)
+    const none = planDarkroom({ film: film([3], "p1p1p1n2"), filmSlot: 0, hasFrame: stored([]), slots, camera: true });
+    assert.equal(none.nothing, true);
+    assert.deepEqual(none.buttons, ["negatives"]);
+    const damagedOnly = planDarkroom({ film: film([2], "p1p1p1"), filmSlot: 0, hasFrame: stored([2]), isDamaged: (i) => i === 2, slots, camera: true });
+    assert.equal(damagedOnly.nothing, true);
+    assert.deepEqual(damagedOnly.buttons, ["negatives"]);
+    // capacity: no film slot to free — 2 frames, 1 free slot → room for 1
+    const tight = planDarkroom({ film: film([0, 1], "p1p1"), filmSlot: 0, hasFrame: stored([0, 1]), slots: inv({ 0: [JUNK, 1] }, { full: true }).map((x, k) => (k === 5 ? undefined : x)), creative: true, camera: true });
+    assert.equal(tight.develop.length, 1);
+    assert.equal(tight.room, 1);
+});
+
+test("planCommit for a camera's film: every snapshot is added (none replaces the film); blank frames are not dropped", () => {
+    const camFilm = film([0, 1, 2], "p1p1p1");
+    const slots = inv({ 3: [RED, 1], 4: [YELLOW, 1], 5: [BLUE, 1] });
+    const page = planDarkroom({ film: camFilm, filmSlot: 0, hasFrame: stored([0, 1, 2]), slots, camera: true });
+    const job = developJob(page, "develop");
+    assert.ok(job);
+    const c = planCommit(/** @type {any} */ (job), { film: camFilm, filmSlot: 9, hasFrame: stored([0, 1, 2]), slots, camera: true });
+    assert.equal(c.ok, true);
+    if (!c.ok) return;
+    assert.deepEqual(c.deliver.map((d) => d.to), ["add", "add", "add"]);
+    assert.equal(c.filmEmpties, false);
+    assert.deepEqual(c.blank, []);
+    assert.equal(c.filmSlot, 9, "the camera's slot as found at the commit");
+    // a planned frame whose record vanished (a copy developed it) is skipped, not dropped from any fr
+    const c2 = planCommit(/** @type {any} */ (job), { film: camFilm, filmSlot: 0, hasFrame: stored([0, 2]), slots, camera: true });
+    assert.equal(c2.ok, true);
+    if (c2.ok) assert.deepEqual([c2.deliver.map((d) => d.i), c2.blank], [[0, 2], []]);
+});
+
+test("camCommitTail: the delivered frames marked developed on the camera and their records deleted — never the roll", () => {
+    const plan = { roll: ROLL, filmSlot: 4, deliver: [{ i: 1 }, { i: 2 }, { i: 5 }] };
+    const t = camCommitTail(plan, [5, 1, 99]);
+    assert.equal(t.developed, 2);
+    assert.deepEqual(t.dev, [1, 5]);
+    assert.deepEqual(t.effects, [
+        { type: "camDev", slot: 4, roll: ROLL, dev: [1, 5] },
+        { type: "deleteFrames", roll: ROLL, frames: [1, 5] },
+        { type: "sound", id: DONE_SOUND },
+        { type: "chat", key: MSG.done, args: ["2"] },
+    ]);
+    assert.ok(!t.effects.some((e) => e.type === "deleteRoll" || e.type === "removeFilm" || e.type === "film"));
+    assert.deepEqual(camCommitTail(plan, []), { developed: 0, dev: [], effects: [] }, "nothing delivered: nothing changes");
 });

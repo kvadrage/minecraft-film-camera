@@ -3,8 +3,11 @@
 // in ZONES.viewer; leave nothing behind (remove placed blocks; sims, injections, settings and fixture rolls are reset by
 // the harness after each test). Engine failures (ctx.error) during a test fail it.
 // What these prove on BDS with simulated players and the scripted player (fake forms): a real Look (itemUse, and a tap
-// on a block) reaches the viewers through the press router; the fine tier is the default (the marker title with the
-// '§r' reset, the body = exactly the frame's development and nothing else); Next / Previous wrap; Details and Back;
+// on a block) reaches the viewers through the press router; the fine tier is the default (the picture width's marker
+// title with the '§r' reset, the body = exactly the frame's true-colour development and nothing else; v0.2); Next /
+// Previous wrap; Details and Back; a v0.1 P1 snapshot still drawn (page F5); the camera menu's [View frames]
+// (ENGINE.viewer.openCameraFrames: 'Developed', 'Being exposed…'); the v0.2 picture sizes 160×120 and 120×90 in the
+// engine (developed, P2, drawn under their width's marker; the costs of a 160×120 picture as an info line);
 // the page-turn sound of every button; blank frames; a frame record that does not decode ('This frame is damaged',
 // cached, logged for the darkroom); the [Picture: …] cycle stored in filmcam:pref.tier; the text tier; snapshots
 // (titled 'Snapshot', or by their anvil name, short) and a damaged one; area D's frame viewer with [Take the
@@ -19,11 +22,12 @@ import {
 import { exposedFilm, snapshot } from "./e2e_fixtures.js";
 import { getViewer, damageLog } from "./engine/viewer_engine.js";
 import { SOUND_PAGE } from "./engine/viewer_flow.js";
-import { decodeStoreFrame, decodeSnapshot } from "./core/codec.js";
+import { decodeStoreFrame, decodeSnapshot, encodeSnapshotP2 } from "./core/codec.js";
 import { readFrame, deleteFrames, rollInfo, frameKey } from "./core/film_store.js";
 import { develop } from "./core/develop.js";
-import { fineText, parsePicture } from "./core/glyphs.js";
-import { FINE_MARKER } from "./core/ui_codes.js";
+import { fineText, tcText, parsePicture } from "./core/glyphs.js";
+import { FINE_MARKER, PICTURE_MARKERS } from "./core/ui_codes.js";
+import { loadedCamera, sceneWordsAt, header } from "./e2e_fixtures.js";
 import { defaults } from "./core/settings.js";
 
 const Z = ZONES.viewer;
@@ -38,17 +42,18 @@ const captionOf = (title) => (title?.rawtext ? title.rawtext[title.rawtext.lengt
 /** The text arguments of a {translate, with} node. */
 const argsOf = (node) => (node?.with?.rawtext ?? []).map((x) => x.text ?? x.translate);
 const buttonKeys = (f) => (f?.buttons ?? []).map((b) => b.text?.translate);
-const isFine = (f) => f?.title?.rawtext?.[0]?.text === `${FINE_MARKER}§r`;
+/** A picture page: the title starts with a picture marker (every one starts with FINE_MARKER), then '§r'. */
+const isFine = (f) => Object.values(PICTURE_MARKERS).some((m) => f?.title?.rawtext?.[0]?.text === `${m}§r`) && String(f?.title?.rawtext?.[0]?.text).startsWith(FINE_MARKER);
 /** A simulated player with no stored picture tier (a crashed earlier run must not leave one behind). */
 function freshSim(name, x, z) {
     const sim = spawnSim(name, x, z, 0);
     try { M.ctx.prefs.set(sim, "tier", undefined); } catch (e) { info("tier preference not cleared", String(e)); }
     return sim;
 }
-/** The 'negative' development of a stored frame as the fine body (what the viewer must show). */
+/** The 'negative' development of a stored frame as the fine body (what the viewer must show: true colour, v0.2). */
 function negativeBody(roll, i) {
     const rec = decodeStoreFrame(readFrame(M.ctx.store, roll, i));
-    return rec.ok ? fineText(develop(rec.words, rec.header, "negative"), rec.header.w, rec.header.h) : `bad record: ${rec.reason}`;
+    return rec.ok ? tcText(develop(rec.words, rec.header, "negative"), rec.header.w, rec.header.h) : `bad record: ${rec.reason}`;
 }
 
 test("viewer: Look with an exposed film opens its negatives — fine by default (marker + '§r' title, the frame's negative and nothing else), Next / Previous wrap, Details and Back; every button plays the page-turn sound for the presser", async () => {
@@ -68,8 +73,9 @@ test("viewer: Look with an exposed film opens its negatives — fine by default 
             ["1", "12", "1×"], ["2", "12", "1.5×"], ["1", "12", "1×"], ["3", "12", "2×"], ["3", "12", "2×"], ["3", "12", "2×"],
         ]) && captionOf(shown[0].title)?.translate === K.title, caps);
         check("the default tier is fine: the marker, then a reset, then the caption", isFine(shown[0]) && isFine(shown[1]), shown[0].title);
-        check("the fine body is exactly frame 1's 'negative' development (80×60 glyphs, nothing else)", shown[0].body === negativeBody(f.roll, 0),
-            { got: parsePicture(shown[0].body) && { ...parsePicture(shown[0].body), bytes: undefined } });
+        check("the fine body is exactly frame 1's 'negative' development in true colour (80×60 glyphs, nothing else)", shown[0].body === negativeBody(f.roll, 0),
+            { got: parsePicture(shown[0].body) && { ...parsePicture(shown[0].body), values: undefined } });
+        check("…under the 80-wide picture marker", shown[0].title?.rawtext?.[0]?.text === `${PICTURE_MARKERS[80]}§r`, shown[0].title);
         check("…and frame 2's on the next page", shown[1].body === negativeBody(f.roll, 1));
         check("buttons: [Next] [Previous] [Details] [Picture: Fine]", JSON.stringify(buttonKeys(shown[0])) === JSON.stringify([K.next, K.prev, K.details, K.picture]) &&
             hasKey(shown[0].buttons[3].text, "filmcam.tier.fine"), buttonKeys(shown[0]));
@@ -144,24 +150,25 @@ test("viewer: a frame record that does not decode ({v:9,…}: a newer version's)
     }
 }, { nocheats: true });
 
-test("viewer: [Picture: …] cycles fine → simple → text → fine and stores filmcam:pref.tier; simple = 36×14 F6 glyphs; the camera menu's tierOf / cycleTier agree", async () => {
+test("viewer: [Picture: …] cycles fine → text → fine and stores filmcam:pref.tier (v0.2: the simple tier is retired, a stored 'simple' reads as fine); the camera menu's tierOf / cycleTier agree", async () => {
     const sim = freshSim("fc_tier", Z.x0 + 12, Z.z0 + 4);
     await sleep(10);
     exposedFilm(sim, { frames: 1, slot: 0 });
     scriptedStart();
     try {
         check("no stored tier yet: ENGINE.viewer.tierOf reads the default 'fine'", sim.getDynamicProperty("filmcam:pref.tier") === undefined && M.ENGINE.viewer.tierOf(sim) === "fine");
+        M.ctx.prefs.set(sim, "tier", "simple"); // v0.1's retired tier, as a beta tester's world may hold it
+        check("a stored 'simple' reads as fine", M.ENGINE.viewer.tierOf(sim) === "fine");
         const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.picture), press(K.picture), press(K.picture)], 40);
         const shown = r.shown.filter((x) => x.player === sim.name);
         const pages = shown.map((x) => (isFine(x) ? "fine" : parsePicture(typeof x.body === "string" ? x.body : "")?.page ?? (hasKey(x.body, "filmcam.msg.caption.where") ? "text" : "?")));
-        check("pages: fine, simple, text, fine", JSON.stringify(pages) === JSON.stringify(["fine", "simple", "text", "fine"]), pages);
-        const simple = parsePicture(shown[1]?.body);
-        check("the simple page is 14 lines of 36 F6 glyphs in a plain body (no marker)", simple?.page === "simple" && simple.w === 36 && simple.lines === 14 && !isFine(shown[1]), simple && { w: simple.w, lines: simple.lines });
+        check("pages: fine, text, fine, text", JSON.stringify(pages) === JSON.stringify(["fine", "text", "fine", "text"]), pages);
+        check("the fine page is true colour (pages E2–F2)", parsePicture(shown[0]?.body)?.page === "tc", parsePicture(shown[0]?.body)?.page);
         const labels = shown.map((x) => findKey(x.buttons.find((b) => hasKey(b.text, K.picture))?.text, K.picture)?.with?.rawtext?.[0]?.translate);
-        check("the button names the current tier: Fine, Simple, Text, Fine", JSON.stringify(labels) === JSON.stringify(["filmcam.tier.fine", "filmcam.tier.simple", "filmcam.tier.text", "filmcam.tier.fine"]), labels);
-        check("the choice is stored in the player property filmcam:pref.tier", sim.getDynamicProperty("filmcam:pref.tier") === "fine", sim.getDynamicProperty("filmcam:pref.tier"));
+        check("the button names the current tier: Fine, Text, Fine, Text", JSON.stringify(labels) === JSON.stringify(["filmcam.tier.fine", "filmcam.tier.text", "filmcam.tier.fine", "filmcam.tier.text"]), labels);
+        check("the choice is stored in the player property filmcam:pref.tier", sim.getDynamicProperty("filmcam:pref.tier") === "text", sim.getDynamicProperty("filmcam:pref.tier"));
         const next = M.ENGINE.viewer.cycleTier(sim);
-        check("ENGINE.viewer.cycleTier (the camera menu's [Picture: …]) stores and returns the next tier", next === "simple" && sim.getDynamicProperty("filmcam:pref.tier") === "simple" && M.ENGINE.viewer.tierOf(sim) === "simple");
+        check("ENGINE.viewer.cycleTier (the camera menu's [Picture: …]) stores and returns the next tier", next === "fine" && sim.getDynamicProperty("filmcam:pref.tier") === "fine" && M.ENGINE.viewer.tierOf(sim) === "fine");
     } finally {
         M.ctx.prefs.set(sim, "tier", undefined);
         scriptedEnd();
@@ -180,7 +187,7 @@ test("viewer: Look with a snapshot — the fine body is the snapshot's own pictu
         check("the title: 'Snapshot' (the item's name) after the fine marker — not 'Frame 1/12', which read like a 12-picture album", isFine(shown[0]) &&
             captionOf(shown[0].title)?.translate === K.snapshot && !captionOf(shown[0].title)?.with, shown[0]?.title);
         const d = decodeSnapshot(s.snap, s.pic);
-        check("the body is the snapshot's decoded picture, exactly", d.ok === true && shown[0].body === fineText(d.indices, 80, 60));
+        check("the body is the snapshot's decoded P2 picture, exactly (true colour)", d.ok === true && d.format === "P2" && shown[0].body === tcText(d.codes, 80, 60));
         check("buttons: [Details] [Picture: Fine]", JSON.stringify(buttonKeys(shown[0])) === JSON.stringify([K.details, K.picture]), buttonKeys(shown[0]));
         check("Details: the card names Night enhancement and the photographer", hasKey(shown[1].body, "filmcam.process.night") && hasKey(shown[1].body, "filmcam.msg.caption.by"), shown[1]?.body);
         // damage the picture
@@ -267,10 +274,21 @@ test("viewer: the render cache and the rate limit — a revisited frame is not d
         check("five pages shown (1, 2, 1, 2, 3)", r.shown.filter((x) => x.player === sim.name).length === 5, r.shown.length);
         check("three developments for five pages: frames 1 and 2 came from the cache the second time", s1.renders - s0.renders === 3 && s1.hits - s0.hits >= 2, { renders: s1.renders - s0.renders, hits: s1.hits - s0.hits });
         check("new renders at least 10 ticks apart", mine.length === 3 && mine.every((t, k) => k === 0 || t - mine[k - 1] >= 10), mine);
-        check("each 80×60 development was sliced over several ticks", s1.slices - s0.slices > 3, { slices: s1.slices - s0.slices });
         const tps = ticks / Math.max(0.05, secs);
         check("the server kept ≥ 18 TPS while the negatives were developed", tps >= 18, { ticks, secs, tps: Math.round(tps * 10) / 10 });
-        info("viewer stats", { ...s1, renderTicks: undefined });
+        // the slices: 5 ms a tick, 2.5 ms while the world setting captureLoad is light (the same three frames again,
+        // from an empty cache) — an 80×60 frame is 2 slices or so at 5 ms, a 160×120 one about 7
+        const normal = s1.slices - s0.slices;
+        M.ctx.settings.save({ ...defaults(), captureLoad: "light" });
+        v.clearCache();
+        await sleep(12);
+        const r2 = await drive(async () => { sim.useItemInSlot(0); }, [press(K.next), press(K.next)], 60);
+        const s2 = v.stats();
+        const light = s2.slices - s1.slices;
+        check("three more developments at captureLoad light", r2.shown.filter((x) => x.player === sim.name).length === 3 && s2.renders - s1.renders === 3, { shown: r2.shown.length, renders: s2.renders - s1.renders });
+        check("each development is sliced over ticks: at light (2.5 ms a tick) over several, and over more of them than at 5 ms", normal >= 3 && light > 3 && light > normal,
+            { normal, light, sliceMsMax: s2.sliceMsMax });
+        info("viewer stats", { ...s2, renderTicks: undefined });
     } finally {
         scriptedEnd();
     }
@@ -348,5 +366,99 @@ test("viewer: Look aimed at blocks — on grass an exposed film opens the negati
         tap.restore();
         scriptedEnd();
         for (const p of placed) try { dim.setBlockType(p, "minecraft:air"); } catch { /* */ }
+    }
+}, { nocheats: true });
+
+test("viewer: the camera menu's [View frames] (ENGINE.viewer.openCameraFrames) — the held camera's frames: a negative in true colour, a developed one 'Developed', one without a record while a capture of the roll runs 'Being exposed…'; false without a film", async () => {
+    const sim = freshSim("fc_camfr", Z.x0 + 8, Z.z0 + 10);
+    await sleep(10);
+    check("an empty hand: false, nothing opened", M.ENGINE.viewer.openCameraFrames(sim) === false);
+    const c = loadedCamera(sim, { shot: 3, slot: 0, select: true });
+    // frame 1 developed in the camera (record deleted, dev marked); frame 3's record gone while a capture of the roll runs
+    deleteFrames(M.ctx.store, c.roll, [0, 2]);
+    M.ctx.items.updateCam(M.ctx.items.slot(sim, 0), (cam) => ({ ...cam, film: { ...cam.film, dev: [0] } }));
+    const jobs = M.ctx.queue.jobs;
+    M.ctx.queue.jobs = () => [...jobs(), { kind: "capture", data: { roll: c.roll } }];
+    scriptedStart();
+    try {
+        await sleep(2);
+        let opened;
+        const r = await drive(async () => { opened = M.ENGINE.viewer.openCameraFrames(sim); }, [press(K.next), press(K.next), press(K.next)], 40);
+        const shown = r.shown.filter((x) => x.player === sim.name);
+        check("opened: true; four pages (frames 1, 2, 3, 1)", opened === true && shown.length === 4 && r.errors.length === 0, { opened, shown: shown.length, errors: r.errors });
+        check("frame 1: 'Developed' (no Details)", hasKey(shown[0]?.body, "filmcam.viewer.developed") && !isFine(shown[0]) &&
+            JSON.stringify(buttonKeys(shown[0])) === JSON.stringify([K.next, K.prev, K.picture]), { body: shown[0]?.body, buttons: buttonKeys(shown[0]) });
+        check("frame 2: its negative in true colour under the 80-wide marker", isFine(shown[1]) && shown[1].body === negativeBody(c.roll, 1), shown[1]?.title);
+        check("frame 3: 'Being exposed…' (a capture of the roll is in the queue)", hasKey(shown[2]?.body, "filmcam.viewer.exposing"), shown[2]?.body);
+        check("Next wraps to frame 1", hasKey(shown[3]?.body, "filmcam.viewer.developed"));
+    } finally {
+        M.ctx.queue.jobs = jobs;
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("viewer: a v0.1 snapshot (a P1 picture) still opens — drawn with page F5 at 80 wide under the 80-wide marker", async () => {
+    const sim = freshSim("fc_p1", Z.x0 + 12, Z.z0 + 10);
+    await sleep(10);
+    const s = snapshot(sim, { process: "bw", slot: 0, p1: true });
+    scriptedStart();
+    try {
+        const r = await drive(async () => { sim.useItemInSlot(0); }, [], 20);
+        const page = r.shown.filter((x) => x.player === sim.name)[0];
+        const d = decodeSnapshot(s.snap, s.pic);
+        check("decodes as P1 and the body is its DISPLAY256 picture on page F5", d.ok === true && d.format === "P1" && page?.body === fineText(d.indices, 80, 60), parsePicture(page?.body)?.page);
+        check("the 80-wide marker, Details and Picture", page?.title?.rawtext?.[0]?.text === `${PICTURE_MARKERS[80]}§r` && JSON.stringify(buttonKeys(page)) === JSON.stringify([K.details, K.picture]), page?.title);
+    } finally {
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("viewer: the v0.2 picture sizes in the engine — a 160×120 snapshot (the default capture size) and a 120×90 one: P2 of exactly the development, the page under that width's picture marker (the RP's 0.12 / 0.16 labels), the body = its rows of true-colour glyphs; what a 160×120 picture costs", async () => {
+    const sim = freshSim("fc_size", Z.x0 + 16, Z.z0 + 10);
+    await sleep(10);
+    scriptedStart();
+    try {
+        for (const [w, h] of [[160, 120], [120, 90]]) {
+            const s = snapshot(sim, { process: "color", slot: 0, w, h, fr: 1 });
+            const d = decodeSnapshot(s.snap, s.pic);
+            check(`${w}×${h}: the snapshot decodes as P2 into exactly the developed codes (≤ 12,000 bytes)`, d.ok === true && d.format === "P2" && d.codes.length === w * h &&
+                d.codes.every((v, k) => v === s.codes[k]) && s.snap.length + s.pic.length <= 12000, d.ok ? { chars: s.snap.length + s.pic.length } : d);
+            const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.details)], 30);
+            const shown = r.shown.filter((x) => x.player === sim.name);
+            const pp = parsePicture(typeof shown[0]?.body === "string" ? shown[0].body : "");
+            check(`${w}×${h}: the page is under the ${w}-wide picture marker`, shown[0]?.title?.rawtext?.[0]?.text === `${PICTURE_MARKERS[w]}§r` && r.errors.length === 0, { title: shown[0]?.title, errors: r.errors });
+            check(`${w}×${h}: the body is the picture and nothing else: ${h} lines of ${w} true-colour glyphs`, d.ok === true && shown[0]?.body === tcText(d.codes, w, h) &&
+                pp?.page === "tc" && pp.w === w && pp.lines === h, pp && { page: pp.page, w: pp.w, lines: pp.lines });
+            check(`${w}×${h}: Details shows the caption card`, hasKey(shown[1]?.body, "filmcam.process.color") && !isFine(shown[1]), shown[1]?.body);
+            await sleep(12);
+        }
+        // what a 160×120 picture costs in this engine (three runs each, one run per tick; ms): the develop job and the
+        // negatives viewer slice these over ticks — never a whole frame in one
+        const words = sceneWordsAt(160, 120, 1), hd = header({ w: 160, h: 120, by: sim.name, byId: sim.id });
+        const cost = {};
+        const time = async (name, fn) => {
+            let best = Infinity, sum = 0;
+            for (let k = 0; k < 3; k++) {
+                await sleep(1);
+                const t0 = Date.now();
+                fn();
+                const ms = Date.now() - t0;
+                best = Math.min(best, ms);
+                sum += ms;
+            }
+            cost[name] = { best, mean: Math.round(sum / 3) };
+        };
+        const out = {};
+        for (const p of ["color", "bw", "night", "ir", "negative"]) await time(`develop ${p}`, () => { out[p] = develop(words, hd, p); });
+        const snapObj = { v: 1, p: "color", roll: "e2esize0", fr: 0, dev: { by: sim.name, byId: sim.id, day: 5 }, h: hd };
+        let enc;
+        await time("encode P2", () => { enc = encodeSnapshotP2(snapObj, out.color); });
+        await time("decode P2", () => { decodeSnapshot(enc.snap, enc.pic); });
+        await time("glyph body", () => { tcText(out.negative, 160, 120); });
+        info("a 160×120 picture in this engine (ms: best and mean of 3)", cost);
+        check("a 160×120 development is far below a second, its P2 encode and its glyph body far below 100 ms (a sanity bound, not a budget)",
+            Object.entries(cost).every(([k, v]) => v.best < (k.startsWith("develop") ? 1000 : 100)), cost);
+    } finally {
+        scriptedEnd();
     }
 }, { nocheats: true });

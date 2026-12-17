@@ -1,14 +1,25 @@
-// Development of raw frames into DISPLAY256 pictures (spec §9) — pure (no Minecraft imports), deterministic.
-// Tests: tests/unit/develop.test.mjs.
+// Development of raw frames into true-colour pictures (spec §9; v0.2: docs/v0.2-PLAN.md "P — the picture") — pure
+// (no Minecraft imports), deterministic. Tests: tests/unit/develop.test.mjs.
 //
-// develop(words, header, process) → Uint8Array w×h of DISPLAY256 indices, inside the process's range
-// (codec.js PROCESS_RANGES): colour 0–127 (COLOR128), bw 128–159 (GREY32), night 160–191 (NIGHT32),
-// ir 192–223 (IRONBOW32), negative 224–255 (AMBER32). It runs once per frame at the darkroom (the snapshot's final
-// picture) and per page for negatives.
+// develop(words, header, process) → Uint16Array w×h of TRUE-COLOUR CODES (TC codes), any w×h:
+//   0–4095     rgb444 = r·256 + g·16 + b, each channel an index into LEVELS (16 perceptual levels, below)
+//   4096–4351  grey: TC_GREY + g, g = 0–255 (the B/W process's fine grey ramp)
+// A TC code c is drawn by the glyph U+E200 + c (core/glyphs.js: pages E2–F1 hold the 4096 colours, page F2 the 256
+// greys; tools/assets/sheets.py draws them from LEVELS). Snapshots store the codes as P2 pictures (core/codec.js:
+// a per-picture palette + tokens); v0.1's P1 pictures (DISPLAY256 indices, PROCESS_SECTION) stay readable there.
+// It runs once per frame at the darkroom (the snapshot's final picture) and per page for negatives.
 // Row-sliceable: prepareDevelop() once, then developRows() over any split of [0, h) — every pixel depends only on
-// its own word, its (x, y) and the frame-wide context, so any chunking gives the same bytes.
+// its own word, its (x, y) and the frame-wide context, so any chunking gives the same codes.
+// The word memo (v0.2, for 160×120 frames): only a SKY pixel reads its (x, y) (the sky gradient along its ray) — and
+// not even that in the IR process (one level for all sky) or under a uniform sky (Nether, End); every other pixel's
+// code is a function of its word and the context alone, and a real picture has few distinct words (117–268 in the
+// stage-2 captures of up to 19,200 pixels) — so developRows() develops each such word once per context and looks the
+// others up (context.memo). Exactly the codes developPixel() gives, pixel for pixel. Measured in the engine (E2E
+// 'viewer: the v0.2 picture sizes', emulated BDS 1.26.66.1, the fixture scene at 160×120, 37 % of it sky): colour
+// 69 → 33 ms, B/W 56 → 31, night 98 → 51, IR 60 → 2 (its sky is one word too), negative 71 → 34. Gradient sky
+// pixels stay the cost (≈ 4 µs each there).
 //
-// The pipeline per pixel (§9):
+// The pipeline per pixel (§9), unchanged from v0.1 up to the colour (pixelColor):
 //  * sky (kind 0): the sky gradient along the pixel's ray (core/sky.js; the ray from the header's yaw, pitch, vfov
 //    as in raymath.js), sun and moon discs included;
 //  * haze (kind 1, unknown country): the fog colour;
@@ -19,18 +30,22 @@
 //        weather inside (F21), so there is NO daylight factor; floor 0.06, or 0.12 where S is always 0 (Nether, End);
 //      S only tells sky-lit from block-lit: L > S → a slight warm tint (strength (L − S)/15);
 //      face shade up 1.0, N/S 0.8, E/W 0.65, down 0.5; emissive → brightness 1, no shade, no tint.
+// Then each channel is quantized to the nearest of LEVELS — no dither (v0.2, the owner's wish 1: "true colour
+// without grain"; v0.1's COLOR128 + 4×4 Bayer dither made the grain, the lavender sky and the olive grass).
 // Processes:
-//  * color    → COLOR128 nearest (squared RGB distance on 5-bit buckets) after a 4×4 ordered (Bayer) dither;
-//  * bw       → Rec. 601 luminance → GREY32 (no dither);
+//  * color    → the colour, rgb444;
+//  * bw       → Rec. 601 luminance → one of 256 greys (equal sRGB steps);
 //  * night    → brightness b' = min(1, max(L/15, floor)^0.45·1.6) instead of b (sky and haze: the same curve on
-//               their luminance), plus hashed grain (seeded by header.tick) → NIGHT32;
-//  * ir       → heat level by the word's heat class + 0.08·foliage + 0.05·emissive → IRONBOW32 (monotonic in heat:
-//               the class gaps exceed the flag terms); sky 0, haze a dim constant;
-//  * negative → the B/W luminance inverted on AMBER32: negative − 224 = 31 − (bw − 128).
-// Simple tier (§9): simpleTier() box-filters a decoded picture to 36 columns (36×27 for 80×60) over the palette
-// colours (negatives as inverted greys) and picks the nearest PAL16 colour of the process's subset;
-// pal16Pairs() packs two rows into one glyph byte (top·16 + bottom; an odd last row repeats itself as the bottom
-// half — retail R3, 2026-12-13: a black bottom half drew a solid black stripe under every 36×27 picture).
+//               their luminance) → NIGHT_RAMP (phosphor green) → rgb444; no grain any more (v0.1 added a hashed
+//               ±0.05 grain: true colour without grain, and noise would also make every pixel a P2 literal);
+//  * ir       → heat level by the word's heat class + 0.08·foliage + 0.05·emissive → IR_RAMP (ironbow, luma rising)
+//               → rgb444 (monotonic in heat: the class gaps exceed the flag terms); sky 0, haze a dim constant;
+//  * negative → the colour inverted per channel (1 − v) before the quantization: a plain per-pixel inversion in true
+//               colour (owner, 2026-12-13: negatives stay, in the new quality).
+// LEVELS, the perceptual 12-bit levels: round(255·(k/15)^1.5), k = 0…15 — denser in the darks than linear steps of
+// 17 (stage-2 skeptic: linear 12-bit shifted the hues of 45 % of the dark pixels of the night capture; with these
+// levels 3.7 %, measured on the capture spike's real 160×120 frames, and CIELAB ΔE over ALBEDO_V1 × light × shade:
+// mean 3.29 vs 3.94 linear, darks 2.67 vs 3.71, brights 5.04 vs 3.98 — the brights trade a little for the night).
 // Snapshots are final (decision 21): changing any constant here changes only new snapshots — the golden checksums
 // in the test must then be re-recorded on purpose.
 
@@ -41,16 +56,20 @@ import {
 import { basisFromRotation, rayCamera, rayDir } from "./raymath.js";
 import { skyEnv, skyColorAt, fogFraction, isSkyless } from "./sky.js";
 import { ALBEDO_V1 } from "../data/albedo_v1.js";
-import { DISPLAY256, PAL16, COLOR128_START, GREY32_START, NIGHT32_START, IRONBOW32_START, AMBER32_START } from "../data/palettes_v1.js";
+import { COLOR128_START, GREY32_START, NIGHT32_START, IRONBOW32_START, AMBER32_START } from "../data/palettes_v1.js";
 
 /** @typedef {"color" | "bw" | "night" | "ir" | "negative"} Process */
 /** @typedef {import("./sky.js").SkyEnv} SkyEnv */
 /** @typedef {import("./raymath.js").RayCamera} RayCamera */
 
-/** Every process develop() knows, in DISPLAY256 order. @type {ReadonlyArray<Process>} */
+/** Every process develop() knows. @type {ReadonlyArray<Process>} */
 export const PROCESSES = Object.freeze(/** @type {Process[]} */ (["color", "bw", "night", "ir", "negative"]));
 
-/** First DISPLAY256 index and level count per process. @type {Readonly<Record<Process, readonly [number, number]>>} */
+/**
+ * v0.1's DISPLAY256 section per process (first index, level count): the P1 pictures of v0.1 snapshots (codec.js
+ * PROCESS_RANGES validates them) and the item icons' palettes (tools/assets/icons.py). develop() no longer writes them.
+ * @type {Readonly<Record<Process, readonly [number, number]>>}
+ */
 export const PROCESS_SECTION = Object.freeze({
     color: Object.freeze(/** @type {[number, number]} */ ([COLOR128_START, 128])),
     bw: Object.freeze(/** @type {[number, number]} */ ([GREY32_START, 32])),
@@ -58,6 +77,89 @@ export const PROCESS_SECTION = Object.freeze({
     ir: Object.freeze(/** @type {[number, number]} */ ([IRONBOW32_START, 32])),
     negative: Object.freeze(/** @type {[number, number]} */ ([AMBER32_START, 32])),
 });
+
+// ── True-colour codes ──────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The exponent of the perceptual levels: LEVELS[k] = round(255·(k/15)^LEVEL_GAMMA). */
+export const LEVEL_GAMMA = 1.5;
+/**
+ * The 16 values (0..255) a channel of an rgb444 code stands for — FROZEN with the glyph pages E2–F1
+ * (tools/assets/sheets.py draws texel (LEVELS[r], LEVELS[g], LEVELS[b]) for code r·256 + g·16 + b).
+ */
+export const LEVELS = Object.freeze([0, 4, 12, 23, 35, 49, 65, 81, 99, 119, 139, 160, 182, 206, 230, 255]);
+/** The first grey code (TC_GREY + g, g = 0–255): the glyph U+F200 + g. */
+export const TC_GREY = 4096;
+/** How many TC codes exist (4096 colours + 256 greys). */
+export const TC_COUNT = 4352;
+/** The glyph of TC code 0 (page E2); code c is U+E200 + c (greys run on into page F2). */
+export const TC_GLYPH_BASE = 0xe200;
+
+/** The nearest LEVELS index of every 0..255 value (ties go to the darker level). */
+const LEVEL_OF = (() => {
+    const t = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) {
+        let best = 0, bestD = Infinity;
+        for (let k = 0; k < 16; k++) {
+            const d = Math.abs(LEVELS[k] - v);
+            if (d < bestD) { bestD = d; best = k; }
+        }
+        t[v] = best;
+    }
+    return t;
+})();
+
+/** @param {number} v @param {number} lo @param {number} hi */
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+/** Rec. 601 luma of 0..1 channels. @param {number} r @param {number} g @param {number} b */
+const luma01 = (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b;
+
+/**
+ * The LEVELS index nearest to a channel value 0..1 (out-of-range values clamp; NaN reads 0).
+ * @param {number} v
+ * @returns {number} 0–15
+ */
+export function levelIndex(v) {
+    return LEVEL_OF[Math.round(clamp(v, 0, 1) * 255) | 0];
+}
+
+/**
+ * The rgb444 code of a colour (0..1 per channel), each channel on its nearest perceptual level.
+ * @param {number} r @param {number} g @param {number} b
+ * @returns {number} 0–4095
+ */
+export function rgbCode(r, g, b) {
+    return (levelIndex(r) << 8) | (levelIndex(g) << 4) | levelIndex(b);
+}
+
+/**
+ * The grey code of a luminance 0..1: TC_GREY + round(y·255).
+ * @param {number} y
+ * @returns {number} 4096–4351
+ */
+export function greyCode(y) {
+    return TC_GREY + (Math.round(clamp(y, 0, 1) * 255) | 0);
+}
+
+/**
+ * The colour a TC code shows, 0..255 per channel (the glyph's ink). Throws RangeError outside 0…TC_COUNT − 1.
+ * @param {number} code
+ * @returns {[number, number, number]}
+ */
+export function codeColor(code) {
+    if (!Number.isInteger(code) || code < 0 || code >= TC_COUNT) throw new RangeError(`TC code ${String(code)}`);
+    if (code >= TC_GREY) {
+        const g = code - TC_GREY;
+        return [g, g, g];
+    }
+    return [LEVELS[code >> 8], LEVELS[(code >> 4) & 15], LEVELS[code & 15]];
+}
+
+/** @param {unknown} c @returns {boolean} */
+export function isTcCode(c) {
+    return Number.isInteger(c) && /** @type {number} */ (c) >= 0 && /** @type {number} */ (c) < TC_COUNT;
+}
+
+// ── The processes' constants ──────────────────────────────────────────────────────────────────────────────────────
 
 export const FLOOR = 0.06;
 export const FLOOR_SKYLESS = 0.12;
@@ -68,11 +170,9 @@ export const FACE_SHADE = Object.freeze([1.0, 0.8, 0.65, 0.5]);
 export const WARM_TINT = Object.freeze([1.0, 0.92, 0.78]);
 export const NIGHT_EXP = 0.45;
 export const NIGHT_GAIN = 1.6;
-/** Grain amplitude of the night process (± half of it). */
-export const NIGHT_GRAIN = 0.1;
 /**
  * IR level by heat class 0 none … 6 hot, 7 reserved (= hot): even steps of 0.165, wider than both flag terms together
- * plus one IRONBOW32 level (0.13 + 1/31), so a hotter class is a higher index whatever its flags.
+ * plus one 32-level step (0.13 + 1/31), so a hotter class is a hotter colour whatever its flags.
  */
 export const IR_HEAT = Object.freeze([0, 0.165, 0.33, 0.495, 0.66, 0.825, 0.99, 0.99]);
 export const IR_FOLIAGE = 0.08;
@@ -80,28 +180,30 @@ export const IR_EMISSIVE = 0.05;
 /** IR level of haze (unknown country) and sky. */
 export const IR_HAZE = 0.18;
 export const IR_SKY = 0;
-/** Ordered-dither amplitude in 0..255 units (the offset spans ±half of it). */
-export const DITHER_AMP = 32;
-/** 4×4 Bayer matrix, row-major. */
-export const BAYER4 = Object.freeze([0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]);
+/**
+ * A ramp key: [t, [r, g, b]] (0..255), frozen.
+ * @param {number} t @param {number} r @param {number} g @param {number} b
+ * @returns {readonly [number, readonly number[]]}
+ */
+function rampKey(t, r, g, b) {
+    return Object.freeze(/** @type {[number, readonly number[]]} */ ([t, Object.freeze([r, g, b])]));
+}
+/**
+ * The night process's ramp, level 0..1 → colour 0..255 (v0.1's NIGHT32 keys, tools/gen-data.mjs): night-vision phosphor
+ * green, dark to pale, interpolated linearly between the keys.
+ * @type {ReadonlyArray<readonly [number, readonly number[]]>}
+ */
+export const NIGHT_RAMP = Object.freeze([rampKey(0, 0, 6, 0), rampKey(0.5, 20, 140, 30), rampKey(0.85, 120, 235, 110), rampKey(1, 215, 255, 190)]);
+/**
+ * The IR process's ramp (v0.1's IRONBOW32 keys): black - blue - purple - red - orange - yellow - white, luma rising.
+ * @type {ReadonlyArray<readonly [number, readonly number[]]>}
+ */
+export const IR_RAMP = Object.freeze([
+    rampKey(0, 0, 0, 0), rampKey(0.15, 30, 0, 110), rampKey(0.33, 120, 0, 150), rampKey(0.5, 200, 30, 110),
+    rampKey(0.65, 240, 90, 30), rampKey(0.8, 255, 160, 0), rampKey(0.92, 255, 220, 70), rampKey(1, 255, 255, 235),
+]);
 /** Header defaults for missing fields (a damaged or test header still develops). */
 export const DEFAULT_VFOV = 70;
-
-/** Simple tier width; the height keeps the frame's aspect (27 for 80×60, 16 for 96×43). */
-export const SIMPLE_W = 36;
-/** PAL16 indices each process may use in the simple tier (§9: each process uses its own subset). */
-export const PAL16_SUBSETS = Object.freeze({
-    color: Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]),
-    bw: Object.freeze([0, 1, 2, 3, 4]),
-    negative: Object.freeze([0, 1, 2, 3, 4]),
-    night: Object.freeze([0, 4, 5, 6, 7]),
-    ir: Object.freeze([0, 4, 8, 12, 13, 14, 15]),
-});
-
-/** @param {number} v @param {number} lo @param {number} hi */
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-/** Rec. 601 luma of 0..1 channels. @param {number} r @param {number} g @param {number} b */
-const luma01 = (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b;
 
 /** @param {unknown} p @returns {p is Process} */
 export function isProcess(p) {
@@ -110,18 +212,6 @@ export function isProcess(p) {
 
 /** @param {unknown} v @param {number} def @returns {number} */
 const num = (v, def) => (typeof v === "number" && Number.isFinite(v) ? v : def);
-
-/**
- * A 32-bit integer hash of (x, y, seed) (murmur3-style finaliser); the night grain's noise.
- * @param {number} x @param {number} y @param {number} seed
- * @returns {number} 0 … 2^32 − 1
- */
-export function hash32(x, y, seed) {
-    let h = Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul(y | 0, 0x165667b1) ^ Math.imul(seed | 0, 0x9e3779b1);
-    h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
-    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-    return (h ^ (h >>> 16)) >>> 0;
-}
 
 /**
  * Brightness of a lit surface before the face shade: max(L/15, floor)^0.8 (§9). No daylight factor (F21).
@@ -156,23 +246,39 @@ export function irLevel(w) {
 }
 
 /**
- * Index of a level 0..1 in a 32-step section.
- * @param {number} start @param {number} v
+ * A ramp's colour at t (clamped to 0..1), 0..1 per channel, written into `out` (linear between the keys).
+ * @param {ReadonlyArray<readonly [number, readonly number[]]>} keys sorted by t, first 0, last 1
+ * @param {number} t
+ * @param {number[]} out length 3
  */
-const level32 = (start, v) => start + Math.round(clamp(v, 0, 1) * 31);
+export function rampColor(keys, t, out) {
+    const v = clamp(Number.isFinite(t) ? t : 0, 0, 1);
+    let k = 0;
+    while (k < keys.length - 2 && v > keys[k + 1][0]) k++;
+    const [t0, a] = keys[k];
+    const [t1, b] = keys[k + 1];
+    const u = t1 > t0 ? (v - t0) / (t1 - t0) : 0;
+    out[0] = (a[0] + (b[0] - a[0]) * u) / 255;
+    out[1] = (a[1] + (b[1] - a[1]) * u) / 255;
+    out[2] = (a[2] + (b[2] - a[2]) * u) / 255;
+}
 
 /**
- * The frame-wide state of one development: the sky, the ray camera for sky pixels, the colour cache.
+ * The frame-wide state of one development: the sky, the ray camera for sky pixels, and the word memo.
  * @typedef {{
- *   w: number, h: number, process: Process, skyless: boolean, env: SkyEnv, cam: RayCamera, seed: number,
- *   fogY: number, fogNight: number, cache: Uint8Array
+ *   w: number, h: number, process: Process, skyless: boolean, env: SkyEnv, cam: RayCamera,
+ *   fogY: number, fogNight: number, memo: Map<number, number>, skyFlat: boolean, computed: number,
  * }} DevelopContext
+ *   memo: the code of every word developRows() has met whose code depends on the word alone (every non-sky word;
+ *   sky words too when skyFlat); skyFlat: a sky pixel's code doesn't depend on its ray (the IR process, a uniform
+ *   sky); computed: how many pixels developRows() really developed (the others came from the memo) — diagnostics and
+ *   tests.
  */
 
 /**
  * Everything develop() derives from the header once. Missing header fields use defaults (Overworld, noon, clear,
- * yaw 0, pitch 0, vfov 70, seed 0). Throws RangeError on an unknown process or a size that isn't positive integers.
- * @param {Record<string, any>} header frame header v1 (§6): w, h, dim, biome, tod, wx, moon, uw, yaw, pitch, vfov, tick
+ * yaw 0, pitch 0, vfov 70). Throws RangeError on an unknown process or a size that isn't positive integers.
+ * @param {Record<string, any>} header frame header v1 (§6): w, h, dim, biome, tod, wx, moon, uw, yaw, pitch, vfov
  * @param {string} process
  * @returns {DevelopContext}
  */
@@ -186,10 +292,8 @@ export function prepareDevelop(header, process) {
     const cam = rayCamera(basisFromRotation(num(header.yaw, 0), num(header.pitch, 0)), w, h, vfov);
     const fogY = luma01(env.fog[0] / 255, env.fog[1] / 255, env.fog[2] / 255);
     return {
-        w, h, process, skyless: isSkyless(header.dim), env, cam,
-        seed: num(header.tick, 0) | 0,
-        fogY, fogNight: nightCurve(fogY),
-        cache: new Uint8Array(32768),
+        w, h, process, skyless: isSkyless(header.dim), env, cam, fogY, fogNight: nightCurve(fogY),
+        memo: new Map(), skyFlat: process === "ir" || !!env.uniform, computed: 0,
     };
 }
 
@@ -235,13 +339,13 @@ export function pixelColor(ctx, word, x, y, out) {
 }
 
 /**
- * The night process's level 0..1 of a pixel, before the grain.
+ * The night process's level 0..1 of a pixel.
  * @param {DevelopContext} ctx
  * @param {number} word @param {number} x @param {number} y
  * @param {number[]} tmp scratch of length 3
  * @returns {number}
  */
-function nightLevel(ctx, word, x, y, tmp) {
+export function nightLevel(ctx, word, x, y, tmp) {
     const kind = kindOf(word);
     if (kind === KIND_SKY) {
         pixelColor(ctx, word, x, y, tmp);
@@ -256,79 +360,80 @@ function nightLevel(ctx, word, x, y, tmp) {
 }
 
 /**
- * Nearest COLOR128 entry to a 0..255 colour, via the 5-bit bucket cache of the context.
- * @param {DevelopContext} ctx
- * @param {number} r @param {number} g @param {number} b 0..255
- * @returns {number} 0–127
- */
-function nearestColor128(ctx, r, g, b) {
-    const qr = clamp(Math.round(r), 0, 255) >> 3, qg = clamp(Math.round(g), 0, 255) >> 3, qb = clamp(Math.round(b), 0, 255) >> 3;
-    const key = (qr << 10) | (qg << 5) | qb;
-    const hit = ctx.cache[key];
-    if (hit) return COLOR128_START + hit - 1;
-    const cr = (qr << 3) | 4, cg = (qg << 3) | 4, cb = (qb << 3) | 4;
-    let best = 0, bestD = Infinity;
-    for (let i = 0; i < 128; i++) {
-        const c = DISPLAY256[COLOR128_START + i];
-        const d = (c[0] - cr) ** 2 + (c[1] - cg) ** 2 + (c[2] - cb) ** 2;
-        if (d < bestD) { bestD = d; best = i; }
-    }
-    ctx.cache[key] = best + 1;
-    return COLOR128_START + best;
-}
-
-/**
- * The DISPLAY256 index of one pixel.
+ * The TC code of one pixel.
  * @param {DevelopContext} ctx
  * @param {number} word @param {number} x @param {number} y
  * @param {number[]} tmp scratch of length 3
- * @returns {number}
+ * @returns {number} 0 … TC_COUNT − 1
  */
 export function developPixel(ctx, word, x, y, tmp) {
     switch (ctx.process) {
-        case "color": {
+        case "color":
             pixelColor(ctx, word, x, y, tmp);
-            const o = ((BAYER4[((y & 3) << 2) | (x & 3)] + 0.5) / 16 - 0.5) * DITHER_AMP;
-            return nearestColor128(ctx, tmp[0] * 255 + o, tmp[1] * 255 + o, tmp[2] * 255 + o);
-        }
+            return rgbCode(tmp[0], tmp[1], tmp[2]);
         case "bw":
             pixelColor(ctx, word, x, y, tmp);
-            return level32(GREY32_START, luma01(tmp[0], tmp[1], tmp[2]));
+            return greyCode(luma01(tmp[0], tmp[1], tmp[2]));
         case "negative":
             pixelColor(ctx, word, x, y, tmp);
-            return AMBER32_START + 31 - Math.round(clamp(luma01(tmp[0], tmp[1], tmp[2]), 0, 1) * 31);
-        case "night": {
-            const grain = (hash32(x, y, ctx.seed) / 4294967296 - 0.5) * NIGHT_GRAIN;
-            return level32(NIGHT32_START, nightLevel(ctx, word, x, y, tmp) + grain);
-        }
+            return rgbCode(1 - tmp[0], 1 - tmp[1], 1 - tmp[2]);
+        case "night":
+            rampColor(NIGHT_RAMP, nightLevel(ctx, word, x, y, tmp), tmp);
+            return rgbCode(tmp[0], tmp[1], tmp[2]);
         case "ir": {
             const kind = kindOf(word);
-            const v = kind === KIND_SKY ? IR_SKY : kind === KIND_HAZE ? IR_HAZE : irLevel(word);
-            return level32(IRONBOW32_START, v);
+            rampColor(IR_RAMP, kind === KIND_SKY ? IR_SKY : kind === KIND_HAZE ? IR_HAZE : irLevel(word), tmp);
+            return rgbCode(tmp[0], tmp[1], tmp[2]);
         }
     }
     throw new RangeError(`develop: unknown process ${String(ctx.process)}`);
 }
 
 /**
- * Develops rows [y0, y1) of a frame into `out` (w·h bytes, row-major). Rows outside [0, h) are clipped.
+ * Develops rows [y0, y1) of a frame into `out` (w·h codes, row-major). Rows outside [0, h) are clipped. Every pixel
+ * gets exactly developPixel()'s code; a word whose code doesn't depend on the pixel's place (every non-sky word; a
+ * sky word when ctx.skyFlat) is developed once per context and then read from ctx.memo (the same word as the pixel to
+ * its left: not even looked up).
  * @param {DevelopContext} ctx from prepareDevelop()
  * @param {ArrayLike<number>} words the raw frame's w·h pixel words
- * @param {Uint8Array} out w·h DISPLAY256 indices
+ * @param {Uint16Array} out w·h TC codes
  * @param {number} y0 first row
  * @param {number} y1 one past the last row
  * @returns {number} the row to continue from: min(y1, h) (or y0 when y0 is already past the end)
  */
 export function developRows(ctx, words, out, y0, y1) {
-    const { w, h } = ctx;
+    const { w, h, memo, skyFlat } = ctx;
     if (!words || words.length !== w * h) throw new RangeError(`develop: ${words ? words.length : 0} words, expected ${w * h}`);
     if (!out || out.length !== w * h) throw new RangeError(`develop: output of ${out ? out.length : 0}, expected ${w * h}`);
     const a = Math.max(0, Math.floor(y0)), b = Math.min(h, Math.floor(y1));
     const tmp = [0, 0, 0];
+    let computed = 0;
     for (let y = a; y < b; y++) {
         const row = y * w;
-        for (let x = 0; x < w; x++) out[row + x] = developPixel(ctx, words[row + x] >>> 0, x, y, tmp);
+        let last = -1, lastCode = 0; // the previous memoized word of this row and its code (−1: none; a word is ≥ 0)
+        for (let x = 0; x < w; x++) {
+            const word = words[row + x] >>> 0;
+            if (word === last) {
+                out[row + x] = lastCode;
+                continue;
+            }
+            if (!skyFlat && kindOf(word) === KIND_SKY) {
+                out[row + x] = developPixel(ctx, word, x, y, tmp);
+                computed++;
+                continue;
+            }
+            let code = memo.get(word);
+            if (code === undefined) {
+                code = developPixel(ctx, word, x, y, tmp);
+                memo.set(word, code);
+                computed++;
+            }
+            out[row + x] = code;
+            last = word;
+            lastCode = code;
+        }
     }
+    ctx.computed += computed;
     return Math.max(a, b);
 }
 
@@ -337,143 +442,11 @@ export function developRows(ctx, words, out, y0, y1) {
  * @param {ArrayLike<number>} words w·h raw pixel words (core/pixel.js)
  * @param {Record<string, any>} header frame header v1 (§6)
  * @param {string} process "color" | "bw" | "night" | "ir" | "negative"
- * @returns {Uint8Array} w·h DISPLAY256 indices inside the process's range
+ * @returns {Uint16Array} w·h TC codes
  */
 export function develop(words, header, process) {
     const ctx = prepareDevelop(header, process);
-    const out = new Uint8Array(ctx.w * ctx.h);
+    const out = new Uint16Array(ctx.w * ctx.h);
     developRows(ctx, words, out, 0, ctx.h);
-    return out;
-}
-
-// ── Simple tier (§9) ───────────────────────────────────────────────────────────────────────────────────────────────
-
-/**
- * The simple tier's size for a w×h picture: 36 columns, rows keeping the aspect (36×27 for 80×60, 36×16 for 96×43).
- * @param {number} w @param {number} h
- * @returns {{ w: number, h: number }}
- */
-export function simpleSize(w, h) {
-    return { w: SIMPLE_W, h: Math.max(1, Math.round((SIMPLE_W * h) / w)) };
-}
-
-/**
- * The colour a DISPLAY256 index shows in the simple tier: its palette colour, but AMBER32 (negatives) as the inverted
- * grey its index stands for ("inverted greys", §7).
- * @param {number} idx 0–255
- * @returns {readonly number[]}
- */
-export function simpleSourceColor(idx) {
-    if (idx >= AMBER32_START) {
-        const g = ((idx - AMBER32_START) / 31) * 255;
-        return [g, g, g];
-    }
-    return DISPLAY256[idx];
-}
-
-/** simpleSourceColor of every index, flat (r, g, b per index): the simple tier's box filter reads it 9 times a cell. */
-const SIMPLE_SOURCE = (() => {
-    const t = new Float64Array(256 * 3);
-    for (let i = 0; i < 256; i++) {
-        const c = simpleSourceColor(i);
-        t[3 * i] = c[0]; t[3 * i + 1] = c[1]; t[3 * i + 2] = c[2];
-    }
-    return t;
-})();
-
-/**
- * Area weights of an n → m box filter along one axis: for each target cell the source cells it overlaps and the
- * overlap (in source units; the weights of a cell sum to n/m).
- * @param {number} n source cells @param {number} m target cells
- * @returns {Array<Array<[number, number]>>}
- */
-export function boxWeights(n, m) {
-    /** @type {Array<Array<[number, number]>>} */
-    const out = [];
-    for (let j = 0; j < m; j++) {
-        const lo = (j * n) / m, hi = ((j + 1) * n) / m;
-        /** @type {Array<[number, number]>} */
-        const cells = [];
-        for (let s = Math.floor(lo); s < hi && s < n; s++) {
-            const ov = Math.min(hi, s + 1) - Math.max(lo, s);
-            if (ov > 1e-12) cells.push([s, ov]);
-        }
-        out.push(cells);
-    }
-    return out;
-}
-
-/**
- * Nearest PAL16 colour among a subset (squared RGB distance; ties go to the subset's earlier entry).
- * @param {number} r @param {number} g @param {number} b 0..255
- * @param {readonly number[]} subset PAL16 indices
- * @returns {number}
- */
-export function nearestPal16(r, g, b, subset) {
-    let best = subset[0], bestD = Infinity;
-    for (let s = 0; s < subset.length; s++) {
-        const i = subset[s];
-        const c = PAL16[i];
-        const d = (c[0] - r) ** 2 + (c[1] - g) ** 2 + (c[2] - b) ** 2;
-        if (d < bestD) { bestD = d; best = i; }
-    }
-    return best;
-}
-
-/**
- * The simple tier of a decoded picture: an area box filter over the palette colours down to simpleSize(w, h), then
- * the nearest PAL16 colour of the process's subset.
- * @param {ArrayLike<number>} indices w·h DISPLAY256 indices (a decoded P1 picture or a fresh development)
- * @param {number} w @param {number} h
- * @param {string} process the picture's process (picks the PAL16 subset)
- * @returns {{ w: number, h: number, pal: Uint8Array }} PAL16 indices, row-major
- */
-export function simpleTier(indices, w, h, process) {
-    if (!isProcess(process)) throw new RangeError(`simple tier: unknown process ${String(process)}`);
-    if (!indices || indices.length !== w * h) throw new RangeError(`simple tier: ${indices ? indices.length : 0} indices, expected ${w * h}`);
-    const size = simpleSize(w, h);
-    const cols = boxWeights(w, size.w), rows = boxWeights(h, size.h);
-    const subset = PAL16_SUBSETS[process];
-    const pal = new Uint8Array(size.w * size.h);
-    // plain index loops and a flat colour table: the game's script engine interprets this (no iterator, no
-    // destructuring, no array per pixel); the sums run in the same order as before, so the result is bit-identical
-    for (let j = 0; j < size.h; j++) {
-        const rj = rows[j];
-        for (let i = 0; i < size.w; i++) {
-            const ci = cols[i];
-            let r = 0, g = 0, b = 0, n = 0;
-            for (let a = 0; a < rj.length; a++) {
-                const row = rj[a][0] * w, wy = rj[a][1];
-                for (let c = 0; c < ci.length; c++) {
-                    const k = ci[c][1] * wy;
-                    const q = 3 * indices[row + ci[c][0]];
-                    r += SIMPLE_SOURCE[q] * k; g += SIMPLE_SOURCE[q + 1] * k; b += SIMPLE_SOURCE[q + 2] * k; n += k;
-                }
-            }
-            pal[j * size.w + i] = nearestPal16(r / n, g / n, b / n, subset);
-        }
-    }
-    return { w: size.w, h: size.h, pal };
-}
-
-/**
- * Two PAL16 rows per glyph: byte = top·16 + bottom, ceil(h/2) lines of w bytes. An odd last row (27 rows → 14 lines)
- * repeats itself as the bottom half: the last line then shows that row 10 texels tall instead of a 5-texel black
- * stripe under the picture (retail R3, 2026-12-13, spikes/render-p2 FINDINGS fix 3).
- * @param {ArrayLike<number>} pal w·h PAL16 indices
- * @param {number} w @param {number} h
- * @returns {Uint8Array} w·ceil(h/2) pair bytes, row-major
- */
-export function pal16Pairs(pal, w, h) {
-    if (!pal || pal.length !== w * h) throw new RangeError(`pairs: ${pal ? pal.length : 0} entries, expected ${w * h}`);
-    const lines = Math.ceil(h / 2);
-    const out = new Uint8Array(w * lines);
-    for (let l = 0; l < lines; l++) {
-        for (let x = 0; x < w; x++) {
-            const top = pal[2 * l * w + x] & 15;
-            const bottom = 2 * l + 1 < h ? pal[(2 * l + 1) * w + x] & 15 : top;
-            out[l * w + x] = top * 16 + bottom;
-        }
-    }
     return out;
 }

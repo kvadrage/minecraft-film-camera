@@ -1,26 +1,29 @@
 // E2E — the viewers' picture glyphs in logs and form reports. Shared by the harness (in the test pack: every
 // tests/e2e/scripts/*.js is copied flat into scripts/) and tests/e2e/render_forms.mjs (node). No imports.
 //
-// A picture body (spec §9, core/glyphs.js) is rows of glyphs from two rare font pages: fine = U+F500 + DISPLAY256 index
-// (80 per row, 60 rows, ~14 KB of UTF-8), simple = U+F600 + a PAL16 pair (36 per row, 14 rows). Logged whole, one fine
-// form would make a FILMCAM_E2E line of ~15 KB, and the pixel-font check of render_forms would reject every glyph. So
-// each run of consecutive lines made only of picture glyphs becomes ONE placeholder line
-//     [picture fine 80x60 #1a2b3c4d]      (page, longest row × rows, FNV-1a hash of the run)
+// A picture body (spec §9, core/glyphs.js) is rows of glyphs from our font pages: true colour (v0.2) = U+E200 + a TC
+// code (pages E2–F2: a developed negative or a P2 snapshot; 160 per row and 120 rows at the default capture size,
+// ~57 KB of UTF-8), fine (v0.1 P1 snapshots) = U+F500 + a DISPLAY256 index (80 per row, 60 rows). Logged whole, one
+// picture form would make a FILMCAM_E2E line of 15–57 KB, and the pixel-font check of render_forms would reject every
+// glyph. So each run of consecutive lines made only of picture glyphs becomes ONE placeholder line
+//     [picture tc 160x120 #1a2b3c4d]      (page family, longest row × rows, FNV-1a hash of the run)
 // in the logged copy; the in-memory form record keeps the real body for the tests. A line that mixes picture glyphs
 // with other text is left alone (render_forms then reports the glyphs: they belong in pure picture rows only).
 
-/** The two picture pages: fine F5xx, simple F6xx. */
+/** The picture pages: true colour E200–F2FF, v0.1 fine F500–F5FF. */
+export const TC_FIRST = 0xe200;
+export const TC_LAST = 0xf2ff;
 export const PICTURE_FIRST = 0xf500;
-export const PICTURE_LAST = 0xf6ff;
-const ANY_PICTURE = /[-]/;
-const PICTURE_LINE = /^[-]+$/;
+export const PICTURE_LAST = 0xf5ff;
+const ANY_PICTURE = /[\ue200-\uf2ff\uf500-\uf5ff]/;
+const PICTURE_LINE = /^[\ue200-\uf2ff\uf500-\uf5ff]+$/;
 /** A placeholder line written by collapsePictureText. */
-export const PLACEHOLDER = /^\[picture (fine|simple|mixed) (\d+)x(\d+) #([0-9a-f]{8})\]$/;
+export const PLACEHOLDER = /^\[picture (tc|fine|mixed) (\d+)x(\d+) #([0-9a-f]{8})\]$/;
 
 /** @param {string} ch one character */
 export function isPictureChar(ch) {
     const c = ch.codePointAt(0) ?? 0;
-    return c >= PICTURE_FIRST && c <= PICTURE_LAST;
+    return (c >= TC_FIRST && c <= TC_LAST) || (c >= PICTURE_FIRST && c <= PICTURE_LAST);
 }
 
 /** FNV-1a over UTF-16 code units → 8 hex digits (a stable digest, not a security hash). @param {string} s */
@@ -48,17 +51,17 @@ export function collapsePictureText(s) {
             i += 1;
             continue;
         }
-        let j = i, w = 0, fine = false, simple = false;
+        let j = i, w = 0, tc = false, fine = false;
         while (j < lines.length && PICTURE_LINE.test(lines[j])) {
             const l = lines[j];
             w = Math.max(w, l.length);
             for (let k = 0; k < l.length; k++) {
-                if (l.charCodeAt(k) < 0xf600) fine = true;
-                else simple = true;
+                if (l.charCodeAt(k) >= PICTURE_FIRST) fine = true;
+                else tc = true;
             }
             j += 1;
         }
-        const kind = fine && simple ? "mixed" : fine ? "fine" : "simple";
+        const kind = fine && tc ? "mixed" : tc ? "tc" : "fine";
         out.push(`[picture ${kind} ${w}x${j - i} #${hash32(lines.slice(i, j).join("\n"))}]`);
         i = j;
     }

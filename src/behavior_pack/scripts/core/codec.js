@@ -7,26 +7,40 @@
 //     P1 token streams (below) of the four byte planes of the raw words, the most significant byte first: plane p holds
 //     (word >>> (24 − 8p)) & 255 of every pixel row-major, its tokens never reach into the next plane). 7–15 % of W1 on
 //     real captures; worst case (noise, all literals) 4·(n + ceil(n/128)) bytes, W1 + 0.8 %. v0.1 refused it by name.
-// P1  developed picture: "P1:" + base64url(a token stream over the w×h DISPLAY256 index bytes, row-major, one plane):
+// P1  developed picture (v0.1): "P1:" + base64url(a token stream over the w×h DISPLAY256 index bytes, row-major, one
+//     plane):
 //       0x00–0x7F  literal: (t+1) bytes follow                        1…128 bytes
 //       0x80–0xBF  repeat the next byte (t−0x7D) times                3…66
 //       0xC0–0xFF  copy (t−0xBD) bytes from the row above (pos − w)   3…66, never on row 0
 //     Tokens run on across row ends. Worst case (all literals): n + ceil(n/128) bytes = 4,838 B → 6,454 chars (80×60).
+//     Still read (and drawn: glyph page F5) forever; v0.2 writes P2.
+// P2  developed picture (v0.2, true colour): "P2:" + base64url(bytes):
+//       byte 0              palette count − 1 (1…256 entries)
+//       2 bytes per entry   a TC code (core/develop.js: 0–4095 rgb444, 4096–4351 grey), big-endian, < TC_COUNT
+//       the rest            the P1 token stream over the w×h palette indices (each < count), row-major
+//     The palette holds the picture's own colours (real captures: 46–67 of them); an encoder that meets more than 256
+//     keeps the 256 most frequent and maps the others to the nearest of them (RGB distance). Sizes (stage-2 capture
+//     spike, 12-bit without dither): 1.0–1.7 KB at 80×60, 1.6–2.4 KB at 120×90, 2.2–3.2 KB at 160×120 (4.3–5.9 KB
+//     with the see-through plants); fitP2() reduces the palette (then the resolution) of the rare picture over its cap.
 // Records: store frame {"v":1,"h":header,"px":"W1:…" | "R1:…"} ≤ 27,000 B, one property (§7: v0.1 writes W1, v0.2 R1 —
 //          the "R1:" prefix v0.1 reserved for exactly this, so the envelope stays version 1). A v0.2 record larger than one
 //          property declares its part count — {"v":1,"n":N,"h":header,"px":"R1:…"}, N = 2…STORE_PARTS_MAX — and the
 //          store keeps it as N parts of ≤ 27,000 B cut at character boundaries (storeRecordParts): part 0 under
 //          filmcam:fr|<roll>|<i>, part k under filmcam:fr|<roll>|<i>|<k> (core/film_store.js), written and deleted
 //          together; readers join the parts (film_store readFrame) and decodeStoreFrame checks N against them.
-//          Snapshot snap JSON + pic ≤ 8,000 B (§1); Photo Frame record ≤ 8,000 B (§10); frame header JSON ≤ 1 KB
-//          (1,024 B) (§6). Sizes are UTF-8 bytes (F17).
+//          Snapshot snap JSON + pic ≤ 8,000 B with a P1 picture (§1), ≤ 12,000 B with a P2 picture (the v0.2 hard cap);
+//          Photo Frame record ≤ 8,000 B with P1 (§10), ≤ 12,288 B with P2 (room for the hanger's names around any P2
+//          snapshot); frame header JSON ≤ 1 KB (1,024 B) (§6). Sizes are UTF-8 bytes (F17).
 // Encoders assert (throw RangeError: a bug, never written). Decoders validate everything and return
 // {ok:false, reason} — they never throw, so damaged data falls back to the text tier ('This snapshot is damaged').
 // Every shipped format needs a reader forever: never change one — a new format gets a new prefix.
 
+import { TC_COUNT, TC_GREY, codeColor } from "./develop.js";
+
 export const W1_PREFIX = "W1:";
 export const R1_PREFIX = "R1:";
 export const P1_PREFIX = "P1:";
+export const P2_PREFIX = "P2:";
 
 /**
  * The capture sizes that can be written and read: v0.1's 80×60 (and 96×43 if R2 shows a horizontal FOV), v0.2's 120×90
@@ -37,6 +51,20 @@ export const FRAME_SIZES = Object.freeze([
     Object.freeze({ w: 80, h: 60 }), Object.freeze({ w: 96, h: 43 }), Object.freeze({ w: 120, h: 90 }), Object.freeze({ w: 160, h: 120 }),
 ]);
 
+/**
+ * The picture sizes a snapshot may carry: v0.1's capture sizes and the v0.2 ones (docs/v0.2-PLAN.md: 120×90 and
+ * 160×120; the default capture is 160×120). P2 pictures and snapshot headers are checked against this list; the raw
+ * frame sizes are FRAME_SIZES (area Q adds the v0.2 sizes there).
+ */
+export const PICTURE_SIZES = Object.freeze([
+    Object.freeze({ w: 80, h: 60 }), Object.freeze({ w: 96, h: 43 }), Object.freeze({ w: 120, h: 90 }), Object.freeze({ w: 160, h: 120 }),
+]);
+/**
+ * The sizes a P1 picture can have: v0.1's two capture sizes, FROZEN with the format. P1 is v0.1's picture and never
+ * grows with the raw frame sizes (FRAME_SIZES gains 120×90 and 160×120 in v0.2): a larger picture is a P2 picture.
+ */
+export const P1_SIZES = Object.freeze([Object.freeze({ w: 80, h: 60 }), Object.freeze({ w: 96, h: 43 })]);
+
 export const HEADER_MAX = 1024;
 /** One store property: a single-part record, or one part of a larger one (≤ PROPERTY_MAX, F36). */
 export const STORE_FRAME_MAX = 27000;
@@ -46,6 +74,14 @@ export const STORE_PARTS_MAX = 4;
 export const STORE_RECORD_MAX = STORE_PARTS_MAX * STORE_FRAME_MAX;
 export const SNAPSHOT_DATA_MAX = 8000;
 export const PHOTO_FRAME_RECORD_MAX = 8000;
+/** snap JSON + a P2 picture (v0.2): the hard cap; fitP2() reduces a picture until it fits (F19: item data rides in
+ *  every inventory packet, so a snapshot stays small). */
+export const SNAPSHOT_P2_MAX = 12000;
+/** A Photo Frame record carrying a P2 picture: every P2 snapshot fits with its hanger's names (≤ 288 B of keys,
+ *  id, by and byId); a name tag that doesn't fit is shortened (core/frames.js encodeHangRecord). */
+export const PHOTO_FRAME_RECORD_P2_MAX = 12288;
+/** A P2 palette holds at most this many colours. */
+export const P2_PALETTE_MAX = 256;
 /** F17: a dynamic property string holds at most 32,767 UTF-8 bytes. */
 export const PROPERTY_MAX = 32767;
 
@@ -99,6 +135,24 @@ const isObject = (x) => typeof x === "object" && x !== null && !Array.isArray(x)
  */
 export function isFrameSize(w, h) {
     return FRAME_SIZES.some((s) => s.w === w && s.h === h);
+}
+
+/**
+ * @param {unknown} w
+ * @param {unknown} h
+ * @returns {boolean}
+ */
+export function isPictureSize(w, h) {
+    return PICTURE_SIZES.some((s) => s.w === w && s.h === h);
+}
+
+/**
+ * @param {unknown} w
+ * @param {unknown} h
+ * @returns {boolean}
+ */
+export function isP1Size(w, h) {
+    return P1_SIZES.some((s) => s.w === w && s.h === h);
 }
 
 /**
@@ -414,7 +468,7 @@ function rangeOf(process) {
  * @returns {string}
  */
 export function encodeP1(indices, w, h, process) {
-    if (!isFrameSize(w, h)) throw new RangeError(`P1: unsupported size ${show(w)}×${show(h)}`);
+    if (!isP1Size(w, h)) throw new RangeError(`P1: unsupported size ${show(w)}×${show(h)}`);
     const range = rangeOf(process);
     if (!range) throw new RangeError(`P1: unknown process ${show(process)}`);
     const n = w * h;
@@ -442,7 +496,7 @@ export function decodeP1(payload, w, h, process) {
         if (typeof payload !== "string") return fail("P1: no payload string");
         const pre = prefixError(payload, P1_PREFIX);
         if (pre) return fail(pre);
-        if (typeof w !== "number" || typeof h !== "number" || !isFrameSize(w, h)) return fail(`P1: unsupported size ${show(w)}×${show(h)}`);
+        if (typeof w !== "number" || typeof h !== "number" || !isP1Size(w, h)) return fail(`P1: unsupported size ${show(w)}×${show(h)}`);
         const range = rangeOf(process);
         if (!range) return fail(`P1: unknown process ${show(process)}`);
         const tokens = base64urlDecode(payload.slice(P1_PREFIX.length));
@@ -637,6 +691,204 @@ export function decodeR1(payload, w, h) {
         if (i !== len) return fail(`R1: ${len - i} bytes after the fourth plane`);
         return { ok: /** @type {const} */ (true), words };
     });
+}
+
+// ── P2: developed picture, true colour (v0.2) ──────────────────────────────────────────────────────────────────────
+
+/**
+ * The palette of a picture: its distinct TC codes, the most frequent first (ties: the lower code), at most
+ * P2_PALETTE_MAX; with more, the others are drawn with the nearest kept colour (squared RGB distance of codeColor; ties:
+ * the earlier entry) — the only lossy case.
+ * @param {ArrayLike<number>} codes TC codes (asserted)
+ * @returns {{ palette: number[], index: Uint8Array, distinct: number }}
+ */
+export function p2Palette(codes) {
+    const n = codes.length;
+    const count = new Uint32Array(TC_COUNT);
+    for (let i = 0; i < n; i++) {
+        const c = codes[i];
+        if (!Number.isInteger(c) || c < 0 || c >= TC_COUNT) throw new RangeError(`P2: code ${show(c)} at pixel ${i} is not a TC code`);
+        count[c]++;
+    }
+    /** @type {number[]} */
+    const used = [];
+    for (let c = 0; c < TC_COUNT; c++) if (count[c]) used.push(c);
+    used.sort((a, b) => count[b] - count[a] || a - b);
+    const palette = used.slice(0, P2_PALETTE_MAX);
+    const slot = new Int16Array(TC_COUNT).fill(-1);
+    palette.forEach((c, k) => { slot[c] = k; });
+    for (let u = P2_PALETTE_MAX; u < used.length; u++) {
+        const [r, g, b] = codeColor(used[u]);
+        let best = 0, bestD = Infinity;
+        for (let k = 0; k < palette.length; k++) {
+            const q = codeColor(palette[k]);
+            const d = (q[0] - r) ** 2 + (q[1] - g) ** 2 + (q[2] - b) ** 2;
+            if (d < bestD) { bestD = d; best = k; }
+        }
+        slot[used[u]] = best;
+    }
+    const index = new Uint8Array(n);
+    for (let i = 0; i < n; i++) index[i] = slot[codes[i]];
+    return { palette, index, distinct: used.length };
+}
+
+/**
+ * "P2:" + base64url(count − 1, the palette as big-endian 16-bit TC codes, the P1 tokens over the indices). Exact for a
+ * picture of ≤ 256 colours (p2Palette). Throws RangeError on a size that isn't a PICTURE_SIZES entry, a wrong count or a
+ * value that isn't a TC code.
+ * @param {ArrayLike<number>} codes w·h TC codes, row-major
+ * @param {number} w
+ * @param {number} h
+ * @returns {string}
+ */
+export function encodeP2(codes, w, h) {
+    if (!isPictureSize(w, h)) throw new RangeError(`P2: unsupported size ${show(w)}×${show(h)}`);
+    const n = w * h;
+    if (!codes || codes.length !== n) throw new RangeError(`P2: ${codes ? codes.length : 0} codes, expected ${n}`);
+    const { palette, index } = p2Palette(codes);
+    const tokens = encodeP1Tokens(index, w);
+    const bytes = new Uint8Array(1 + 2 * palette.length + tokens.length);
+    bytes[0] = palette.length - 1;
+    palette.forEach((c, k) => {
+        bytes[1 + 2 * k] = c >>> 8;
+        bytes[2 + 2 * k] = c & 255;
+    });
+    bytes.set(tokens, 1 + 2 * palette.length);
+    return P2_PREFIX + base64urlEncode(bytes);
+}
+
+/**
+ * @param {unknown} payload
+ * @param {unknown} w
+ * @param {unknown} h
+ * @param {string} [process] when given, a snapshot process: "bw" pictures hold greys only, the others colours only
+ * @returns {{ ok: true, codes: Uint16Array, palette: number[] } | Failure}
+ */
+export function decodeP2(payload, w, h, process) {
+    return guarded("P2", () => {
+        if (typeof payload !== "string") return fail("P2: no payload string");
+        const pre = prefixError(payload, P2_PREFIX);
+        if (pre) return fail(pre);
+        if (typeof w !== "number" || typeof h !== "number" || !isPictureSize(w, h)) return fail(`P2: unsupported size ${show(w)}×${show(h)}`);
+        if (process !== undefined && !(typeof process === "string" && hasOwn(SNAPSHOT_IDS, process))) return fail(`P2: unknown process ${show(process)}`);
+        const bytes = base64urlDecode(payload.slice(P2_PREFIX.length));
+        if (!bytes) return fail("P2: not base64url");
+        if (bytes.length < 3) return fail("P2: no palette");
+        const count = bytes[0] + 1;
+        if (bytes.length < 1 + 2 * count) return fail(`P2: the palette of ${count} colours is cut short`);
+        /** @type {number[]} */
+        const palette = [];
+        for (let k = 0; k < count; k++) {
+            const c = (bytes[1 + 2 * k] << 8) | bytes[2 + 2 * k];
+            if (c >= TC_COUNT) return fail(`P2: palette entry ${k} = ${c} is not a TC code`);
+            if (process !== undefined && (process === "bw") !== (c >= TC_GREY)) return fail(`P2: palette entry ${k} = ${c} doesn't belong to a ${process} picture`);
+            palette.push(c);
+        }
+        const n = w * h;
+        const r = decodeP1Tokens(bytes.subarray(1 + 2 * count), w, n, 0, count - 1);
+        if (r.ok !== true) return fail(`P2: ${r.reason.replace(/^P1: /, "")}`);
+        const codes = new Uint16Array(n);
+        for (let i = 0; i < n; i++) codes[i] = palette[r.bytes[i]];
+        return { ok: /** @type {const} */ (true), codes, palette };
+    });
+}
+
+/**
+ * A TC code with fewer levels: an rgb444 channel on `levels` of its 16 levels (both ends kept: black and white stay),
+ * a grey on levels² of its 256 (16 → 256, 8 → 64, 4 → 16).
+ * @param {number} c
+ * @param {number} levels 2…16
+ * @returns {number}
+ */
+export function coarsenCode(c, levels) {
+    if (levels >= 16) return c;
+    if (c >= TC_GREY) {
+        const m = levels * levels - 1;
+        return TC_GREY + Math.round(Math.round(((c - TC_GREY) * m) / 255) * (255 / m));
+    }
+    const q = (/** @type {number} */ k) => Math.round(Math.round((k * (levels - 1)) / 15) * (15 / (levels - 1)));
+    return (q(c >> 8) << 8) | (q((c >> 4) & 15) << 4) | q(c & 15);
+}
+
+/**
+ * The reduction ladder of fitP2: levels per colour channel (greys: levels²) and the block size (each b×b block drawn in
+ * its top-left pixel's colour). The last step always fits a 160×120 picture into 12,000 bytes whatever its content:
+ * every 4th row is 40 runs of 4 (repeat tokens, ≤ 2 bytes each), the 3 rows below it 3 copy tokens each — ≤ 2,670 bytes
+ * of tokens + ≤ 129 of palette (64 colours or 16 greys) ≈ 3.7 K chars.
+ */
+export const P2_LADDER = Object.freeze([
+    Object.freeze({ levels: 16, block: 1 }), Object.freeze({ levels: 8, block: 1 }), Object.freeze({ levels: 4, block: 1 }),
+    Object.freeze({ levels: 4, block: 2 }), Object.freeze({ levels: 4, block: 4 }),
+]);
+
+/**
+ * The codes of one ladder step.
+ * @param {ArrayLike<number>} codes @param {number} w @param {number} h @param {{ levels: number, block: number }} step
+ * @returns {ArrayLike<number>}
+ */
+export function reduceCodes(codes, w, h, step) {
+    if (step.levels >= 16 && step.block <= 1) return codes;
+    const out = new Uint16Array(w * h);
+    const b = Math.max(1, step.block | 0);
+    for (let y = 0; y < h; y++) {
+        const sy = y - (y % b);
+        for (let x = 0; x < w; x++) out[y * w + x] = coarsenCode(codes[sy * w + x - (x % b)], step.levels);
+    }
+    return out;
+}
+
+/**
+ * The P2 picture of at most maxChars characters: the exact picture, else the first ladder step that fits (palette
+ * reduction, then blocks). Throws RangeError (a bug) when not even the last step fits.
+ * @param {ArrayLike<number>} codes w·h TC codes
+ * @param {number} w
+ * @param {number} h
+ * @param {number} maxChars the room for the payload ("P2:" included)
+ * @returns {{ pic: string, step: number }} step: the P2_LADDER index used (0 = exact)
+ */
+export function fitP2(codes, w, h, maxChars) {
+    for (let k = 0; k < P2_LADDER.length; k++) {
+        const pic = encodeP2(reduceCodes(codes, w, h, P2_LADDER[k]), w, h);
+        if (pic.length <= maxChars) return { pic, step: k };
+    }
+    throw new RangeError(`P2: no reduction of a ${w}×${h} picture fits ${maxChars} chars`);
+}
+
+/**
+ * The format of a picture payload by its prefix, or null.
+ * @param {unknown} pic
+ * @returns {"P1" | "P2" | null}
+ */
+export function pictureFormat(pic) {
+    if (typeof pic !== "string") return null;
+    const pre = pic.slice(0, 3);
+    return pre === P1_PREFIX ? "P1" : pre === P2_PREFIX ? "P2" : null;
+}
+
+/** The snapshot cap for a picture: 12,000 bytes with P2, else v0.1's 8,000. @param {unknown} pic */
+export function snapshotMax(pic) {
+    return pictureFormat(pic) === "P2" ? SNAPSHOT_P2_MAX : SNAPSHOT_DATA_MAX;
+}
+
+/** The Photo Frame record cap for a picture: 12,288 bytes with P2, else v0.1's 8,000. @param {unknown} pic */
+export function photoFrameRecordMax(pic) {
+    return pictureFormat(pic) === "P2" ? PHOTO_FRAME_RECORD_P2_MAX : PHOTO_FRAME_RECORD_MAX;
+}
+
+/**
+ * A snapshot picture of either format, validated against the snap's size and process.
+ * @param {unknown} pic
+ * @param {number} w @param {number} h
+ * @param {string} process
+ * @returns {{ ok: true, format: "P1", indices: Uint8Array } | { ok: true, format: "P2", codes: Uint16Array } | Failure}
+ */
+export function decodePicture(pic, w, h, process) {
+    if (pictureFormat(pic) === "P2") {
+        const r = decodeP2(pic, w, h, process);
+        return r.ok === true ? { ok: /** @type {const} */ (true), format: /** @type {const} */ ("P2"), codes: r.codes } : r;
+    }
+    const r = decodeP1(pic, w, h, process);
+    return r.ok === true ? { ok: /** @type {const} */ (true), format: /** @type {const} */ ("P1"), indices: r.indices } : r;
 }
 
 // ── Frame header (§6) ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -883,6 +1135,40 @@ export function decodeStoreFrame(input) {
 // ── Snapshot item data: filmcam:snap + filmcam:pic (§1, §9) ───────────────────────────────────────────────────────
 
 /**
+ * Why a snapshot's header is not one a picture can carry (headerError with PICTURE_SIZES: a v0.2 snapshot is 160×120
+ * while v0.1 store frames are 80×60), or null.
+ * @param {unknown} h
+ * @returns {string | null}
+ */
+function pictureHeaderError(h) {
+    if (!isObject(h)) return "header: not an object";
+    if (h.v !== 1) return `header: version ${show(h.v)}, expected 1`;
+    if (!isPictureSize(h.w, h.h)) return `header: unsupported size ${show(h.w)}×${show(h.h)}`;
+    const bytes = utf8Bytes(JSON.stringify(h));
+    if (bytes > HEADER_MAX) return `header: ${bytes} bytes, more than ${HEADER_MAX}`;
+    return null;
+}
+
+/**
+ * A snapshot's header from its JSON or object: a v1 header of a PICTURE_SIZES size, ≤ 1 KB. decodeHeader() is for raw
+ * frames (FRAME_SIZES); a picture may be a size no raw frame of this build has, and a damaged snapshot still shows
+ * the caption card of the header it carries (viewer_flow.js).
+ * @param {unknown} x header JSON or an already parsed header object
+ * @returns {{ ok: true, header: Header } | Failure}
+ */
+export function decodePictureHeader(x) {
+    return guarded("header", () => {
+        let h = x;
+        if (typeof x === "string") {
+            if (utf8Bytes(x) > HEADER_MAX) return fail(`header: more than ${HEADER_MAX} bytes`);
+            h = JSON.parse(x);
+        }
+        const err = pictureHeaderError(h);
+        return err ? fail(err) : { ok: /** @type {const} */ (true), header: /** @type {Header} */ (h) };
+    });
+}
+
+/**
  * @param {unknown} s
  * @returns {string | null}
  */
@@ -890,12 +1176,13 @@ function snapError(s) {
     if (!isObject(s)) return "snapshot: not an object";
     if (s.v !== 1) return `snapshot: version ${show(s.v)}, expected 1`;
     if (typeof s.p !== "string" || !hasOwn(SNAPSHOT_IDS, s.p)) return `snapshot: unknown process ${show(s.p)}`;
-    return headerError(s.h);
+    return pictureHeaderError(s.h);
 }
 
 /**
- * The two property values of a snapshot. Throws RangeError on a bad snap or header, an index outside the process's
- * range, or snap + pic over 8,000 bytes (asserted before writing, §1).
+ * The two property values of a v0.1 snapshot (a P1 picture; kept for the tests and fixtures of old data — the darkroom
+ * writes P2 with encodeSnapshotP2). Throws RangeError on a bad snap or header, an index outside the process's range,
+ * or snap + pic over 8,000 bytes (asserted before writing, §1).
  * @param {Snap} snap {v:1, p, roll, fr, dev, h}
  * @param {ArrayLike<number>} indices the developed picture, h.w·h.h DISPLAY256 indices
  * @returns {{ snap: string, pic: string }}
@@ -911,11 +1198,39 @@ export function encodeSnapshot(snap, indices) {
 }
 
 /**
- * Validates both properties: v1 snap with a known process, a v1 header of an allowed size, a P1 picture of exactly
- * w×h indices inside the process's range.
+ * The two property values of a v0.2 snapshot: the P2 picture of the developed TC codes (core/develop.js), fitted into
+ * SNAPSHOT_P2_MAX with the snap (fitP2: the exact picture, else a reduced one). Throws RangeError on a bad snap or
+ * header (a v1 header of a PICTURE_SIZES size, ≤ 1 KB), codes of the wrong count or kind (greys for "bw", colours for
+ * the other processes), or a snap too long to leave room for any picture.
+ * @param {Snap} snap {v:1, p, roll, fr, dev, h}
+ * @param {ArrayLike<number>} codes the developed picture, h.w·h.h TC codes
+ * @returns {{ snap: string, pic: string, step: number }} step: the P2_LADDER step used (0 = exact)
+ */
+export function encodeSnapshotP2(snap, codes) {
+    const err = snapError(snap);
+    if (err) throw new RangeError(err);
+    const w = snap.h.w, h = snap.h.h;
+    if (!codes || codes.length !== w * h) throw new RangeError(`snapshot: ${codes ? codes.length : 0} codes, expected ${w * h}`);
+    const grey = snap.p === "bw";
+    for (let i = 0; i < codes.length; i++) {
+        const c = codes[i];
+        if (!Number.isInteger(c) || c < 0 || c >= TC_COUNT || (c >= TC_GREY) !== grey) {
+            throw new RangeError(`snapshot: code ${show(c)} at pixel ${i} doesn't belong to a ${snap.p} picture`);
+        }
+    }
+    const json = JSON.stringify(snap);
+    const room = SNAPSHOT_P2_MAX - utf8Bytes(json);
+    const { pic, step } = fitP2(codes, w, h, room);
+    return { snap: json, pic, step };
+}
+
+/**
+ * Validates both properties: v1 snap with a known process, a v1 header of a picture size, then the picture by its
+ * prefix — P1 (v0.1: exactly w×h DISPLAY256 indices inside the process's range) or P2 (v0.2: exactly w×h TC codes of
+ * the process's kind). The byte caps are the encoders' (asserted before writing), not checked here.
  * @param {unknown} snapJson the filmcam:snap value
  * @param {unknown} pic the filmcam:pic value
- * @returns {{ ok: true, snap: Snap, indices: Uint8Array } | Failure}
+ * @returns {{ ok: true, snap: Snap, format: "P1", indices: Uint8Array } | { ok: true, snap: Snap, format: "P2", codes: Uint16Array } | Failure}
  */
 export function decodeSnapshot(snapJson, pic) {
     return guarded("snapshot", () => {
@@ -923,18 +1238,21 @@ export function decodeSnapshot(snapJson, pic) {
         const snap = JSON.parse(snapJson);
         const err = snapError(snap);
         if (err) return fail(err);
-        const r = decodeP1(pic, snap.h.w, snap.h.h, snap.p);
-        return r.ok === true ? { ok: /** @type {const} */ (true), snap: /** @type {Snap} */ (snap), indices: r.indices } : r;
+        const r = decodePicture(pic, snap.h.w, snap.h.h, snap.p);
+        if (r.ok !== true) return r;
+        return r.format === "P2"
+            ? { ok: /** @type {const} */ (true), snap: /** @type {Snap} */ (snap), format: r.format, codes: r.codes }
+            : { ok: /** @type {const} */ (true), snap: /** @type {Snap} */ (snap), format: r.format, indices: r.indices };
     });
 }
 
 // ── Photo Frame record filmcam:pf|<dim>|x|y|z (§10) ───────────────────────────────────────────────────────────────
 
 /**
- * {"v":1,"id","snap":{…},"pic":"P1:…","name"?,"by","byId"}; throws RangeError on a bad snap, an id that isn't the
- * snap's process, a pic that doesn't decode (the full P1 decode against the snap's size and process range, ≈ 1 ms:
- * the encoder never writes a record decodePhotoFrameRecord() rejects), or a record over 8,000 bytes. name is left
- * out when undefined.
+ * {"v":1,"id","snap":{…},"pic":"P1:…" | "P2:…","name"?,"by","byId"}; throws RangeError on a bad snap, an id that isn't
+ * the snap's process, a pic that doesn't decode (the full decode of its format against the snap's size and process,
+ * ≈ 1 ms: the encoder never writes a record decodePhotoFrameRecord() rejects), or a record over its format's cap
+ * (8,000 bytes with P1, 12,288 with P2). name is left out when undefined.
  * @param {{ id: string, snap: Snap, pic: string, name?: string, by: string, byId: string }} rec
  * @returns {string}
  */
@@ -942,18 +1260,20 @@ export function encodePhotoFrameRecord(rec) {
     const err = snapError(rec.snap);
     if (err) throw new RangeError(err);
     if (rec.id !== SNAPSHOT_IDS[rec.snap.p]) throw new RangeError(`photo frame: id ${show(rec.id)} doesn't match process ${rec.snap.p}`);
-    if (typeof rec.pic !== "string" || rec.pic.slice(0, 3) !== P1_PREFIX) throw new RangeError("photo frame: pic is not a P1 payload");
-    const pic = decodeP1(rec.pic, rec.snap.h.w, rec.snap.h.h, rec.snap.p);
+    if (pictureFormat(rec.pic) === null) throw new RangeError("photo frame: pic is not a P1 or P2 payload");
+    const pic = decodePicture(rec.pic, rec.snap.h.w, rec.snap.h.h, rec.snap.p);
     if (pic.ok !== true) throw new RangeError(`photo frame: ${pic.reason}`);
     const json = JSON.stringify({ v: 1, id: rec.id, snap: rec.snap, pic: rec.pic, name: rec.name, by: rec.by, byId: rec.byId });
     const bytes = utf8Bytes(json);
-    if (bytes > PHOTO_FRAME_RECORD_MAX) throw new RangeError(`photo frame: ${bytes} bytes, more than ${PHOTO_FRAME_RECORD_MAX}`);
+    const max = photoFrameRecordMax(rec.pic);
+    if (bytes > max) throw new RangeError(`photo frame: ${bytes} bytes, more than ${max}`);
     return json;
 }
 
 /**
  * @param {unknown} json the property value
- * @returns {{ ok: true, record: Record<string, any>, indices: Uint8Array } | Failure}
+ * @returns {{ ok: true, record: Record<string, any>, format: "P1", indices: Uint8Array } |
+ *   { ok: true, record: Record<string, any>, format: "P2", codes: Uint16Array } | Failure}
  */
 export function decodePhotoFrameRecord(json) {
     return guarded("photo frame", () => {
@@ -964,7 +1284,10 @@ export function decodePhotoFrameRecord(json) {
         const err = snapError(rec.snap);
         if (err) return fail(err);
         if (rec.id !== SNAPSHOT_IDS[rec.snap.p]) return fail(`photo frame: id ${show(rec.id)} doesn't match process ${rec.snap.p}`);
-        const r = decodeP1(rec.pic, rec.snap.h.w, rec.snap.h.h, rec.snap.p);
-        return r.ok === true ? { ok: /** @type {const} */ (true), record: rec, indices: r.indices } : r;
+        const r = decodePicture(rec.pic, rec.snap.h.w, rec.snap.h.h, rec.snap.p);
+        if (r.ok !== true) return r;
+        return r.format === "P2"
+            ? { ok: /** @type {const} */ (true), record: rec, format: r.format, codes: r.codes }
+            : { ok: /** @type {const} */ (true), record: rec, format: r.format, indices: r.indices };
     });
 }

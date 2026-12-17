@@ -3,9 +3,14 @@
 // through deps.nameOf (tests/unit/engine_darkroom.test.mjs drives it with fakes).
 //
 // A press on the table (any item, or none: the press router, F28) → open():
-//   Spectator: nothing. The film: the held exposed film, else the only one in the inventory, else a chooser
-//   (core/darkroom.js chooseFilm); no film → the handbook's darkroom chapter (ENGINE.book.openChapter, the help page
-//   with the costs). Opening is our own access to the roll (a sighting: touchRoll).
+//   Spectator: nothing. A held camera with a loaded film (v0.2, owner 2026-12-13): that film, developed where it is —
+//   page D1 for its shot frames not developed yet that have a store record; the camera keeps the film and its next
+//   frame number, the developed frames are marked on it (CamFilm.dev, darkroom_job.js). When it has nothing to develop
+//   now (every frame developed, or still being exposed) the table goes on as without a camera, and with no Exposed Film
+//   either says 'Nothing to develop yet' on the actionbar. Otherwise the film: the held exposed film, else the only one
+//   in the inventory, else a chooser (core/darkroom.js chooseFilm); no film → the handbook's darkroom chapter
+//   (ENGINE.book.openChapter, the help page with the costs). Opening is our own access to the roll (a sighting:
+//   touchRoll).
 //   Page D1 (darkroom_pages.js) from the film's fr and m and the store index alone — every page is planned again from
 //   fresh reads (core planDarkroom), so it never shows a stale plan:
 //     [Develop snapshots: N] / [Develop in Full color] / [Develop in Black & White] (the one-tap fallbacks when 'As
@@ -23,7 +28,8 @@
 //     [Change process or frames] → a ModalForm (forms.modalForm: one dropdown + one toggle per remaining frame),
 //        validated like a forged answer (core parseChangeAnswer), then D1 again with that choice (closing it: D1 with
 //        the old choice).
-//     [View negatives] → the negatives viewer (engine/viewer_flow.js) with a last button [Darkroom Table] back to D1.
+//     [View negatives] → the negatives viewer (engine/viewer_flow.js; a camera's film: its frames viewer) with a last
+//        button [Darkroom Table] back to D1.
 //     [Discard the film] (nothing to develop: blank and damaged frames only) → re-validated (core planDiscard), the
 //        film item removed, its roll deleted.
 //   Rights (spec §11): Adventure players develop; a Visitor only sees [View negatives] (core planDarkroom), and every
@@ -34,13 +40,16 @@ import { ENGINE } from "./registry.js";
 import { tr } from "../text.js";
 import { hasFrame, deleteRoll, touchRoll } from "../core/film_store.js";
 import { chooseFilm, findFilm, planDarkroom, pressDevelop, parseChangeAnswer, planDiscard, parseFilm, MSG as DARK_MSG } from "../core/darkroom.js";
-import { parseFilmData } from "../core/item_data.js";
+import { ITEM_CAMERA, parseFilmData } from "../core/item_data.js";
 import { KEYS, d1Body, d1Buttons, changePage, chooserPage } from "./darkroom_pages.js";
-import { readInventory, rightsOf, filmOf, developData, developHandlers, createDamageLog, REFUSE_SOUND } from "./darkroom_job.js";
+import {
+    readInventory, rightsOf, filmOf, developData, developHandlers, createDamageLog, cameraFilm, findCameraOf, REFUSE_SOUND,
+} from "./darkroom_job.js";
 
 export const KEY_BUSY = "filmcam.msg.shot.busy";         // Camera busy, try again
 export const KEY_DISCARDED = "filmcam.dark.discarded";   // The film was discarded
 export const KEY_WAIT = KEYS.wait;                       // Developing… wait for the snapshots
+export const KEY_NOTHING = KEYS.nothing;                 // Nothing to develop yet (a camera's film)
 /** A loop guard: D1 pages one flow may show. */
 export const MAX_PAGES = 200;
 /**
@@ -64,6 +73,7 @@ export const WAIT_HOLD_TICKS = 400;
  * @property {(title: any, fields: any[], submit?: any) => any} modalForm
  * @typedef {Object} DarkroomDeps
  * @property {() => ({ openNegativesOf(player: any, o: { roll: string, slot: number, table?: () => void }): void,
+ *   openCameraFramesOf?(player: any, o: { camId: string, roll: string, slot: number, table?: () => void }): void,
  *   claim(player: any): number, alive(player: any, token: number): boolean } | undefined)} viewer
  * @property {(typeId: string) => string} nameOf an item id → its lang key (ItemStack.localizationKey)
  * @property {() => number} day the world's day (world.getDay) for snap.dev.day
@@ -72,6 +82,8 @@ export const WAIT_HOLD_TICKS = 400;
  * @typedef {import("../core/darkroom.js").Choice} Choice
  * @typedef {import("../core/darkroom.js").PlanChoice} PlanChoice
  * @typedef {import("../core/darkroom.js").DarkroomPage} DarkroomPage
+ * @typedef {{ slot: number, roll?: string, camId?: string }} Source  the film on the table: an Exposed Film in `slot`
+ *   (roll: that film wherever it is now), or with camId the film of that camera (v0.2; roll set; slot the camera's)
  */
 
 /**
@@ -110,19 +122,31 @@ export function createDarkroom(ctx, ui, deps) {
     }
 
     /**
-     * Page D1 planned from fresh reads: the film in filmSlot, or (with a roll) the film of that roll wherever it is now.
-     * @param {any} player @param {number} filmSlot @param {PlanChoice | null} choice @param {string} [roll]
+     * Page D1 planned from fresh reads: the film in source.slot, or (with a roll) the film of that roll wherever it is
+     * now; a camera's film: that camera found again by its id and roll.
+     * @param {any} player @param {Source} source @param {PlanChoice | null} choice
      * @returns {{ page: DarkroomPage, filmSlot: number } | null} null: the film is gone (or unreadable)
      */
-    function planFor(player, filmSlot, choice, roll) {
+    function planFor(player, source, choice) {
         const slots = readInventory(ctx, player);
-        const k = roll ? findFilm(slots, filmSlot, roll) : filmSlot;
-        const film = k >= 0 ? parseFilmData(slots[k]?.film) : null;
-        if (!film || (roll && film.roll !== roll)) return null;
+        /** @type {import("../core/darkroom.js").FilmData | null} */
+        let film;
+        let k;
+        if (source.camId) {
+            const found = findCameraOf(ctx, player, source.camId, /** @type {string} */ (source.roll), source.slot);
+            film = found ? cameraFilm(found.cam.film) : null;
+            k = found ? found.slot : -1;
+        } else {
+            k = source.roll ? findFilm(slots, source.slot, source.roll) : source.slot;
+            film = k >= 0 ? parseFilmData(slots[k]?.film) : null;
+            if (film && source.roll && film.roll !== source.roll) film = null;
+        }
+        if (!film) return null;
+        const roll = film.roll;
         const r = rightsOf(ctx, player);
         const page = planDarkroom({
-            film, filmSlot: k, hasFrame: (i) => hasFrame(ctx.store, film.roll, i), slots, creative: r.creative, visitor: r.visitor,
-            choice: choice ?? undefined, isDamaged: (i) => damaged.has(film.roll, i), developing: developing(player),
+            film, filmSlot: k, hasFrame: (i) => hasFrame(ctx.store, roll, i), slots, creative: r.creative, visitor: r.visitor,
+            choice: choice ?? undefined, isDamaged: (i) => damaged.has(roll, i), developing: developing(player), camera: !!source.camId,
         });
         return { page, filmSlot: k };
     }
@@ -131,9 +155,10 @@ export function createDarkroom(ctx, ui, deps) {
      * [Develop …]: the quick re-validation, then the develop job.
      * @param {any} player @param {DarkroomPage} shown @param {PlanChoice | null} choice
      * @param {import("../core/darkroom.js").DevelopButton} button
+     * @param {Source} source
      */
-    function develop(player, shown, choice, button) {
-        const fresh = planFor(player, shown.filmSlot, choice, shown.roll);
+    function develop(player, shown, choice, button, source) {
+        const fresh = planFor(player, { ...source, slot: shown.filmSlot, roll: shown.roll }, choice);
         const r = pressDevelop(shown, fresh ? fresh.page : null, button);
         if (r.ok !== true) {
             ctx.msg(player, DARK_MSG.changed, [], REFUSE_SOUND);
@@ -143,7 +168,7 @@ export function createDarkroom(ctx, ui, deps) {
         try {
             day = Math.floor(deps.day());
         } catch { /* unknown: day 0 */ }
-        const data = developData(r.job, { by: String(player.name), byId: String(player.id), day });
+        const data = developData(r.job, { by: String(player.name), byId: String(player.id), day }, source.camId);
         const q = ctx.queue.enqueue({ playerId: player.id, kind: "develop", data, handlers });
         if (q.ok !== true) {
             ctx.msg(player, KEY_BUSY, [], { sound: "random.click" });
@@ -197,18 +222,18 @@ export function createDarkroom(ctx, ui, deps) {
 
     /**
      * Page D1 and its buttons, until the player leaves it.
-     * @param {any} player @param {number} token @param {number} filmSlot @param {string | undefined} roll
-     * @param {PlanChoice | null} choice
+     * @param {any} player @param {number} token @param {Source} source @param {PlanChoice | null} choice
      */
-    async function d1(player, token, filmSlot, roll, choice) {
+    async function d1(player, token, source, choice) {
         let touched = false;
+        let filmSlot = source.slot;
         for (let n = 0; n < MAX_PAGES; n++) {
             if (!alive(player, token)) return;
-            const st = planFor(player, filmSlot, choice, roll);
+            const st = planFor(player, { ...source, slot: filmSlot }, choice);
             if (!st) return;
             const page = st.page;
             filmSlot = st.filmSlot;
-            roll = page.roll;
+            source = { ...source, slot: filmSlot, roll: page.roll };
             if (!touched) {
                 touched = true;
                 try {
@@ -223,7 +248,7 @@ export function createDarkroom(ctx, ui, deps) {
             const b = buttons[r.selection];
             if (!b) return;
             if (b.id === "develop" || b.id === "color" || b.id === "bw") {
-                develop(player, page, choice, b.id);
+                develop(player, page, choice, b.id, source);
                 return;
             }
             if (b.id === "discard") {
@@ -232,8 +257,10 @@ export function createDarkroom(ctx, ui, deps) {
             }
             if (b.id === "negatives") {
                 const v = deps.viewer();
-                const theRoll = page.roll;
-                if (v) v.openNegativesOf(player, { roll: theRoll, slot: filmSlot, table: () => reopen(player, theRoll, choice) });
+                const back = { ...source };
+                const table = () => reopen(player, back, choice);
+                if (v && source.camId) v.openCameraFramesOf?.(player, { camId: source.camId, roll: page.roll, slot: filmSlot, table });
+                else if (v) v.openNegativesOf(player, { roll: page.roll, slot: filmSlot, table });
                 return;
             }
             // change
@@ -244,12 +271,28 @@ export function createDarkroom(ctx, ui, deps) {
     }
 
     /**
-     * Back to D1 from the negatives viewer ([Darkroom Table]): the film of that roll, wherever it is now.
-     * @param {any} player @param {string} roll @param {PlanChoice | null} choice
+     * Back to D1 from the negatives viewer ([Darkroom Table]): the film of that roll, wherever it is now (a camera's
+     * film: that camera).
+     * @param {any} player @param {string | Source} source a roll (an Exposed Film) or the source D1 showed
+     * @param {PlanChoice | null} choice
      */
-    function reopen(player, roll, choice) {
+    function reopen(player, source, choice) {
         const token = claim(player);
-        d1(player, token, -1, roll, choice).catch((e) => ctx.error("darkroom", e));
+        const src = typeof source === "string" ? { slot: -1, roll: source } : source;
+        d1(player, token, src, choice).catch((e) => ctx.error("darkroom", e));
+    }
+
+    /**
+     * The held camera when it carries a film (v0.2: developed at the table where it is), or null.
+     * @param {any} player @param {any} press
+     * @returns {{ slot: number, cam: any } | null}
+     */
+    function heldCamera(player, press) {
+        const index = press && Number.isInteger(press.slot) && press.slot >= 0 ? press.slot : ctx.items.selected(player);
+        const s = ctx.items.slot(player, index);
+        if (ctx.items.typeOf(s) !== ITEM_CAMERA) return null;
+        const cam = ctx.items.readCam(s);
+        return cam && cam.id && cam.film ? { slot: index, cam } : null;
     }
 
     /**
@@ -267,19 +310,31 @@ export function createDarkroom(ctx, ui, deps) {
         return p.buttons[r.selection]?.slot;
     }
 
-    /** @param {any} player @param {any} _press */
-    async function openFlow(player, _press) {
+    /** @param {any} player @param {any} press */
+    async function openFlow(player, press) {
         if (ctx.isSpectator(player)) return;
         const token = claim(player);
+        const held = heldCamera(player, press);
+        if (held) {
+            const source = { slot: held.slot, roll: held.cam.film.roll, camId: held.cam.id };
+            const st = planFor(player, source, null);
+            if (st && !st.page.nothing) {
+                await d1(player, token, source, null);
+                return;
+            }
+        }
         const slots = readInventory(ctx, player);
         const pick = chooseFilm(slots, ctx.items.selected(player));
         if (pick.kind === "none") {
-            ENGINE.book.openChapter(player, "darkroom");
+            // a held camera whose film has nothing to develop now (every frame developed, or still being exposed) and
+            // no Exposed Film to develop instead: say so (the handbook chapter is for a table tapped without any film)
+            if (held) ctx.msg(player, KEY_NOTHING, [], REFUSE_SOUND);
+            else ENGINE.book.openChapter(player, "darkroom");
             return;
         }
         const filmSlot = pick.kind === "list" ? await chooseOne(player, token, pick.slots, slots) : pick.slot;
         if (filmSlot === undefined) return;
-        await d1(player, token, filmSlot, undefined, null);
+        await d1(player, token, { slot: filmSlot }, null);
     }
 
     return {

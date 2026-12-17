@@ -406,3 +406,8 @@ filmcam.dark.process_frames=%s — кадров: %s
 ## S-shutter v0.2
 filmcam.film.finished_empty=Плёнка отснята: все кадры уже проявлены
 filmcam.film.ejected_empty=Плёнка вынута: все кадры уже проявлены
+## P-picture v0.2
+filmcam.viewer.developed=Проявлен
+filmcam.viewer.exposing=Экспозиция…
+filmcam.dark.cam_film=Плёнка в фотоаппарате ∙ кадров: %s ∙ %s
+filmcam.dark.nothing=Пока нечего проявлять

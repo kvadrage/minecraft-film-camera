@@ -2,16 +2,25 @@
 // §11 C). No @minecraft/server import: the world comes through ctx, the forms through an injected ui
 // (scripts/forms.js in the game; fakes in tests/unit/engine_viewer.test.mjs).
 //
-// Three viewers share one loop: build the page (viewer_pages.js) → show it → act on the button → build the next.
+// Four viewers share one loop: build the page (viewer_pages.js) → show it → act on the button → build the next.
 //  * negatives: the exposed film is found again by its roll on every page (the hinted slot first, then the 36
-//    slots); a frame whose store record is missing is blank; each page develops the frame's raw words with the
-//    'negative' process — sliced over ticks (NEG_SLICE_MS per tick, at least NEG_MIN_ROWS rows) instead of one
-//    10–20 ms spike on the iPad host, and only for the fine and simple tiers (the text tier reads the header alone).
-//    A record that does not decode (a corrupt one, or a newer version's) shows 'This frame is damaged', is cached as
-//    such (no second decode) and goes into the damage log shared with the darkroom (which then never plans or
-//    charges it). Opening the negatives is our own access to the roll: a sighting (core touchRoll: hold = the viewer).
-//  * snapshots: the item's filmcam:snap + filmcam:pic, a P1 decode (codec.decodeSnapshot: never throws; damaged →
-//    the text tier with 'This snapshot is damaged').
+//    slots); the pages are its frames still to develop and those developed in the camera (FilmData.dev: 'Developed',
+//    viewer_pages.js filmPages); a frame whose store record is missing is blank; each page develops the frame's raw
+//    words with the 'negative' process (true colour inverted, core/develop.js) — sliced over ticks (NEG_SLICE_MS per
+//    tick, half of it while the world setting captureLoad is light, at least NEG_MIN_ROWS rows) instead of one spike
+//    on the iPad host (a 160×120 frame: ≈ 34 ms in one tick on emulated BDS 1.26.66.1, more with more sky), and only
+//    for the fine tier (the text tier reads the header alone). A record that does not decode (a corrupt one, or a
+//    newer version's) shows
+//    'This frame is damaged', is cached as such (no second decode) and goes into the damage log shared with the
+//    darkroom (which then never plans or charges it). Opening the negatives is our own access to the roll: a sighting
+//    (core touchRoll: hold = the viewer).
+//  * camera frames (v0.2, ENGINE.viewer.openCameraFrames: the camera menu's [View frames]; the darkroom's [View
+//    negatives] for a camera's film): the held camera found again by its id and roll on every page; the pages are its
+//    shot frames 0 … n − 1 (and a pending capture's reserved index beyond n, when its job says data.i): developed ones
+//    'Developed' (CamFilm.dev), stored ones their negative, and one without a record 'Being exposed…' while a capture
+//    of the roll is in the work queue (its data.i when the job has one; any capture of the roll otherwise), else blank.
+//  * snapshots: the item's filmcam:snap + filmcam:pic, decoded by its format (codec.decodeSnapshot: P2 true colour, or
+//    v0.1's P1; never throws; damaged → the text tier with 'This snapshot is damaged').
 //  * a Photo Frame (area D's FrameView): the record read in the tap's tick; [Take the snapshot] first when the player
 //    may take it → ENGINE.frames.take(player, key, the identity this viewer showed) — D commits and answers.
 // The render cache (spec §9): decoded / developed pictures and their glyph bodies, keyed by the data itself
@@ -24,21 +33,27 @@
 // rejection, and never another player's problem.
 
 import { ENGINE } from "./registry.js";
-import { decodeSnapshot, decodeStoreFrame, decodeHeader, SNAPSHOT_IDS } from "../core/codec.js";
+import { decodeSnapshot, decodeStoreFrame, decodeHeader, decodePictureHeader, SNAPSHOT_IDS } from "../core/codec.js";
 import { prepareDevelop, developRows } from "../core/develop.js";
 import { hasFrame, readFrame, touchRoll } from "../core/film_store.js";
 import { frameCode } from "../core/darkroom.js";
 import { identityOf } from "../core/frames.js";
-import { ITEM_EXPOSED } from "../core/item_data.js";
+import { ITEM_CAMERA, ITEM_EXPOSED, devList } from "../core/item_data.js";
 import { createDamageLog } from "./darkroom_job.js";
 import {
     TIER_PREF, RENDER_GAP_TICKS, CACHE_SIZE, effectiveTier, nextTier, snapshotCaption, negativeCaption, blankCaption,
-    mainPage, detailsPage, emptyFilmPage, snapshotKey, negativeKey, createLru,
+    mainPage, detailsPage, emptyFilmPage, snapshotKey, negativeKey, createLru, filmPages,
 } from "./viewer_pages.js";
 
-/** A negative's development: at most this many ms per tick… */
-export const NEG_SLICE_MS = 3;
-/** …but at least this many rows (60 rows → at most 15 ticks). */
+/**
+ * A negative's development: at most this many ms per tick (the work queue's own develop budget, core/queue.js) — half
+ * of it while the world setting captureLoad is light. v0.1 took 3 ms for its 80×60 frames (≈ 20 ms, ≈ 7 ticks a
+ * page); a 160×120 frame is four times the pixels and, with core/develop.js's word memo, ≈ 34 ms on emulated BDS
+ * 1.26.66.1 (measured on the E2E fixture scene, 37 % of it sky; an all-sky frame would be ≈ 75 ms by the per-pixel
+ * cost): ≈ 7 ticks a page at 5 ms, where 3 ms would take ≈ 12.
+ */
+export const NEG_SLICE_MS = 5;
+/** …but at least this many rows (a 60-row frame → at most 15 ticks, a 120-row one → at most 30). */
 export const NEG_MIN_ROWS = 4;
 /** A loop guard: pages one flow may show. */
 export const MAX_PAGES = 500;
@@ -57,9 +72,11 @@ const SNAPSHOT_TYPES = Object.freeze(Object.values(SNAPSHOT_IDS));
  * @property {(form: any, player: any, log?: (m: string) => void) => Promise<any>} show
  * @property {(title: any, body: any, buttons: { text: any }[]) => any} actionForm
  * @typedef {{ kind: "negative", roll: string, slot: number, index: number, table?: () => void }} NegativeView
+ * @typedef {{ kind: "camera", camId: string, roll: string, slot: number, index: number, table?: () => void }} CameraView
  * @typedef {{ kind: "snapshot" | "frame", snapJson: string, pic: string, name?: string, key?: string, canTake?: boolean, ident?: any }} SnapshotView
- * @typedef {NegativeView | SnapshotView} View
- * @typedef {{ renders: number, hits: number, waits: number, slices: number, flows: number, renderTicks: { player: string, tick: number }[] }} ViewerStats
+ * @typedef {NegativeView | CameraView | SnapshotView} View
+ * @typedef {{ renders: number, hits: number, waits: number, slices: number, sliceMsMax: number, flows: number, renderTicks: { player: string, tick: number }[] }} ViewerStats
+ *   sliceMsMax: the longest development slice so far, in ms (one tick's share of a negative)
  */
 
 /**
@@ -75,11 +92,12 @@ const SNAPSHOT_TYPES = Object.freeze(Object.values(SNAPSHOT_IDS));
  * @property {(player: any, id: string, o?: { pitch?: number, volume?: number }) => void} sound a sound only this
  *   player hears (ctx.sound: player.playSound, errors caught there)
  * @property {{ selected(p: any): number, slot(p: any, i: number): any, typeOf(s: any): string | undefined,
- *   readFilm(s: any): any, readSnapshot(s: any): { snap: unknown, pic: unknown },
+ *   readFilm(s: any): any, readCam(s: any): any, readSnapshot(s: any): { snap: unknown, pic: unknown },
  *   findIndex(p: any, typeId: string, match?: (s: any, i: number) => boolean): number }} items
  * @property {any} store
  * @property {{ get(): any }} settings
  * @property {{ get(p: any, name: string): unknown, set(p: any, name: string, v: any): void }} prefs
+ * @property {{ jobs(): { kind: string, data?: any }[] }} [queue] the work queue (pending captures: 'Being exposed…')
  */
 
 /**
@@ -120,10 +138,18 @@ export function createViewer(ctx, ui, o = {}) {
     const cache = createLru(o.cacheSize ?? CACHE_SIZE);
     const damaged = o.damaged ?? createDamageLog();
     /** @type {ViewerStats} */
-    const stats = { renders: 0, hits: 0, waits: 0, slices: 0, flows: 0, renderTicks: [] };
+    const stats = { renders: 0, hits: 0, waits: 0, slices: 0, sliceMsMax: 0, flows: 0, renderTicks: [] };
     const sleep = (/** @type {number} */ ticks) => new Promise((res) => ctx.later(ticks, () => res(undefined), "viewer wait"));
     const bag = (/** @type {any} */ player) => ctx.session(player).c;
     const log = (/** @type {string} */ m) => ctx.dbg(`viewer: ${m}`);
+    /** The world settings now (captionCoords, captureLoad), or undefined when they can't be read. */
+    const settingsNow = () => {
+        try {
+            return ctx.settings.get();
+        } catch {
+            return undefined;
+        }
+    };
 
     // ── flows: one per player (the darkroom shares the token) ──────────────────
     /** A new flow for the player; older ones stop at their next step. @param {any} player */
@@ -180,24 +206,27 @@ export function createViewer(ctx, ui, o = {}) {
     }
 
     /**
-     * Develop a frame row by row over ticks (NEG_SLICE_MS per tick, at least NEG_MIN_ROWS rows). Returns undefined when
-     * `still()` turns false between slices (the flow ended: the player left or opened something else).
+     * Develop a frame row by row over ticks (NEG_SLICE_MS per tick — half while captureLoad is light — and at least
+     * NEG_MIN_ROWS rows). Returns undefined when `still()` turns false between slices (the flow ended: the player left
+     * or opened something else).
      * @param {Record<string, any>} header @param {ArrayLike<number>} words @param {string} process
      * @param {() => boolean} still
-     * @returns {Promise<Uint8Array | undefined>}
+     * @returns {Promise<Uint16Array | undefined>}
      */
     async function developSliced(header, words, process, still) {
         const dctx = prepareDevelop(header, process);
-        const out = new Uint8Array(dctx.w * dctx.h);
+        const out = new Uint16Array(dctx.w * dctx.h);
         let row = 0;
         for (;;) {
+            const budget = settingsNow()?.captureLoad === "light" ? NEG_SLICE_MS / 2 : NEG_SLICE_MS;
             const t0 = ctx.clock();
             let n = 0;
-            while (row < dctx.h && (n < NEG_MIN_ROWS || ctx.clock() - t0 < NEG_SLICE_MS)) {
+            while (row < dctx.h && (n < NEG_MIN_ROWS || ctx.clock() - t0 < budget)) {
                 row = developRows(dctx, words, out, row, row + 1);
                 n += 1;
             }
             stats.slices += 1;
+            stats.sliceMsMax = Math.max(stats.sliceMsMax, ctx.clock() - t0);
             if (row >= dctx.h) return out;
             await sleep(1);
             if (!still()) return undefined;
@@ -221,10 +250,13 @@ export function createViewer(ctx, ui, o = {}) {
         /** @type {Picture} */
         let e;
         if (d.ok === true) {
-            e = { process: d.snap.p, snap: d.snap, header: d.snap.h, indices: d.indices, w: d.snap.h.w, h: d.snap.h.h };
+            e = { process: d.snap.p, snap: d.snap, header: d.snap.h, w: d.snap.h.w, h: d.snap.h.h };
+            if (d.format === "P2") e.codes = d.codes;
+            else e.indices = d.indices;
         } else {
             const snap = parseObject(snapJson);
-            const hd = snap ? decodeHeader(snap.h) : undefined;
+            // a picture's header (PICTURE_SIZES), not a raw frame's: a damaged 160×120 snapshot keeps its caption card
+            const hd = snap ? decodePictureHeader(snap.h) : undefined;
             e = { process: typeof snap?.p === "string" ? snap.p : "color", snap, header: hd?.ok === true ? hd.header : undefined, damaged: true };
             log(`a damaged snapshot (${player.name}): ${d.reason}`);
         }
@@ -242,7 +274,7 @@ export function createViewer(ctx, ui, o = {}) {
         const key = negativeKey(roll, i);
         const blank = () => /** @type {Picture} */ ({ process: "negative", blank: true });
         const hit = cache.get(key);
-        if (hit && (hit.indices || hit.damaged || !needIndices)) {
+        if (hit && (hit.codes || hit.damaged || !needIndices)) {
             stats.hits += 1;
             return hit;
         }
@@ -271,12 +303,33 @@ export function createViewer(ctx, ui, o = {}) {
             cache.set(key, bad);
             return bad;
         }
-        const indices = await developSliced(rec.header, rec.words, "negative", still);
-        if (!indices) return { process: "negative", header: rec.header }; // abandoned: the caller's flow is gone
+        const codes = await developSliced(rec.header, rec.words, "negative", still);
+        if (!codes) return { process: "negative", header: rec.header }; // abandoned: the caller's flow is gone
         /** @type {Picture} */
-        const e = { process: "negative", header: rec.header, indices, w: rec.header.w, h: rec.header.h };
+        const e = { process: "negative", header: rec.header, codes, w: rec.header.w, h: rec.header.h };
         cache.set(key, e);
         return e;
+    }
+
+    /**
+     * The captures of a roll still in the work queue: how many, and the reserved frame indices of those whose job data
+     * names one (data.i).
+     * @param {string} roll
+     * @returns {{ count: number, at: Set<number> }}
+     */
+    function pendingOf(roll) {
+        const at = new Set();
+        let count = 0;
+        try {
+            for (const j of ctx.queue?.jobs() ?? []) {
+                if (j.kind !== "capture" || j.data?.roll !== roll) continue;
+                count += 1;
+                if (Number.isInteger(j.data.i) && j.data.i >= 0) at.add(j.data.i);
+            }
+        } catch (e) {
+            ctx.error("viewer pending captures", e);
+        }
+        return { count, at };
     }
 
     // ── the pages ─────────────────────────────────────────────────────────────────
@@ -295,13 +348,37 @@ export function createViewer(ctx, ui, o = {}) {
         return film ? { slot: k, film } : null;
     }
 
-    const settingsNow = () => {
-        try {
-            return ctx.settings.get();
-        } catch {
-            return undefined;
-        }
-    };
+    /**
+     * The camera of a camera-frames view, found again (the hinted slot first, then the 36 slots by id and roll).
+     * @param {any} player @param {CameraView} view
+     * @returns {{ slot: number, cam: any } | null}
+     */
+    function findCamera(player, view) {
+        const isIt = (/** @type {any} */ s) => {
+            if (ctx.items.typeOf(s) !== ITEM_CAMERA) return false;
+            const c = ctx.items.readCam(s);
+            return !!c && c.id === view.camId && !!c.film && c.film.roll === view.roll;
+        };
+        const hinted = ctx.items.slot(player, view.slot);
+        if (hinted && isIt(hinted)) return { slot: view.slot, cam: ctx.items.readCam(hinted) };
+        const k = ctx.items.findIndex(player, ITEM_CAMERA, (s) => isIt(s));
+        if (k < 0) return null;
+        const cam = ctx.items.readCam(ctx.items.slot(player, k));
+        return cam && cam.film ? { slot: k, cam } : null;
+    }
+
+    /**
+     * The pages of a camera's film: its shot frames and a pending capture's reserved index beyond them.
+     * @param {any} film CamFilm
+     * @returns {{ pages: number[], pending: { count: number, at: Set<number> } }}
+     */
+    function cameraPages(film) {
+        const pending = pendingOf(film.roll);
+        const shot = [];
+        for (let i = 0; i < film.n; i++) shot.push(i);
+        for (const i of pending.at) if (i < film.cap) shot.push(i);
+        return { pages: filmPages(shot, devList(film.dev, film.cap)), pending };
+    }
 
     /**
      * @param {any} player @param {View} view @param {"main" | "details"} page
@@ -311,22 +388,39 @@ export function createViewer(ctx, ui, o = {}) {
     async function build(player, view, page, still) {
         const tier = tierOf(player);
         const settings = settingsNow();
-        if (view.kind === "negative") {
-            const found = findFilm(player, view);
-            if (!found) return null;
-            view.slot = found.slot;
-            const fr = /** @type {number[]} */ (found.film.fr);
-            if (!fr.length) return emptyFilmPage(!!view.table);
-            view.index = ((view.index % fr.length) + fr.length) % fr.length;
-            const i = fr[view.index], cap = found.film.cap;
-            const pic = hasFrame(ctx.store, view.roll, i)
-                ? await negativePicture(player, view.roll, i, page === "main" && tier !== "text", still)
-                : /** @type {Picture} */ ({ process: "negative", blank: true });
-            const caption = pic.blank ? blankCaption(i, cap) : negativeCaption(i, cap, frameCode(found.film.m, i), pic.header);
-            const showDetails = page === "details" && !pic.blank && !pic.damaged && !!pic.header;
+        if (view.kind === "negative" || view.kind === "camera") {
+            /** @type {{ pages: number[], dev: Set<number>, cap: number, m: string, pending: { count: number, at: Set<number> } | null }} */
+            let f;
+            if (view.kind === "negative") {
+                const found = findFilm(player, view);
+                if (!found) return null;
+                view.slot = found.slot;
+                const dev = devList(found.film.dev, found.film.cap);
+                f = { pages: filmPages(found.film.fr, dev), dev: new Set(dev), cap: found.film.cap, m: found.film.m, pending: null };
+            } else {
+                const found = findCamera(player, view);
+                if (!found) return null;
+                view.slot = found.slot;
+                const film = found.cam.film;
+                const { pages, pending } = cameraPages(film);
+                f = { pages, dev: new Set(devList(film.dev, film.cap)), cap: film.cap, m: film.m, pending };
+            }
+            const count = f.pages.length;
+            if (!count) return emptyFilmPage(!!view.table);
+            view.index = ((view.index % count) + count) % count;
+            const i = f.pages[view.index];
+            const code = frameCode(f.m, i);
+            /** @type {Picture} */
+            let pic;
+            if (f.dev.has(i)) pic = { process: "negative", developed: true };
+            else if (hasFrame(ctx.store, view.roll, i)) pic = await negativePicture(player, view.roll, i, page === "main" && tier !== "text", still);
+            else if (f.pending && (f.pending.at.has(i) || (f.pending.count > 0 && f.pending.at.size === 0))) pic = { process: "negative", exposing: true };
+            else pic = { process: "negative", blank: true };
+            const caption = pic.blank ? blankCaption(i, f.cap) : negativeCaption(i, f.cap, code, pic.header);
+            const showDetails = page === "details" && !pic.blank && !pic.damaged && !pic.developed && !pic.exposing && !!pic.header;
             const p = showDetails ? detailsPage({ caption, pic, settings })
-                : mainPage({ kind: "negative", tier, caption, pic, settings, count: fr.length, table: !!view.table });
-            return { ...p, count: fr.length };
+                : mainPage({ kind: view.kind, tier, caption, pic, settings, count, table: !!view.table });
+            return { ...p, count };
         }
         const pic = await snapshotPicture(player, view.snapJson, view.pic);
         const caption = snapshotCaption(view.name);
@@ -343,7 +437,7 @@ export function createViewer(ctx, ui, o = {}) {
         switch (id) {
             case "next":
             case "prev":
-                if (view.kind === "negative" && count > 0) view.index = (view.index + (id === "next" ? 1 : count - 1)) % count;
+                if ((view.kind === "negative" || view.kind === "camera") && count > 0) view.index = (view.index + (id === "next" ? 1 : count - 1)) % count;
                 return "main";
             case "details":
                 return "details";
@@ -353,10 +447,10 @@ export function createViewer(ctx, ui, o = {}) {
                 cycleTier(player);
                 return "main";
             case "take":
-                if (view.kind !== "negative" && view.key) ENGINE.frames.take(player, view.key, view.ident);
+                if ((view.kind === "snapshot" || view.kind === "frame") && view.key) ENGINE.frames.take(player, view.key, view.ident);
                 return null;
             case "table":
-                if (view.kind === "negative") view.table?.();
+                if (view.kind === "negative" || view.kind === "camera") view.table?.();
                 return null;
         }
         return null;
@@ -417,6 +511,40 @@ export function createViewer(ctx, ui, o = {}) {
         openNegativesOf(player, { roll: film.roll, slot: index });
     }
 
+    /**
+     * The frames of the film in a camera the player carries (the darkroom's [View negatives] for a camera's film).
+     * @param {any} player
+     * @param {{ camId: string, roll: string, slot: number, index?: number, table?: () => void }} o table: [Darkroom Table]
+     */
+    function openCameraFramesOf(player, o) {
+        try {
+            touchRoll(ctx.store, o.roll, player.id, ctx.now(), player.name);
+        } catch (e) {
+            ctx.error("viewer touchRoll", e);
+        }
+        /** @type {CameraView} */
+        const view = { kind: "camera", camId: o.camId, roll: o.roll, slot: o.slot, index: o.index ?? 0, table: o.table };
+        start(player, (token) => loop(player, token, view));
+    }
+
+    /**
+     * The camera menu's [View frames] (ENGINE.viewer.openCameraFrames): the frames of the film in the held camera so
+     * far. false — nothing opened — when the selected slot holds no camera with a loaded film that has a frame to show
+     * (shot, developed, or reserved by a pending capture) or the camera has no id yet.
+     * @param {any} player
+     * @returns {boolean}
+     */
+    function openCameraFrames(player) {
+        const index = ctx.items.selected(player);
+        const slot = ctx.items.slot(player, index);
+        if (ctx.items.typeOf(slot) !== ITEM_CAMERA) return false;
+        const cam = ctx.items.readCam(slot);
+        if (!cam || !cam.id || !cam.film) return false;
+        if (!cameraPages(cam.film).pages.length) return false;
+        openCameraFramesOf(player, { camId: cam.id, roll: cam.film.roll, slot: index });
+        return true;
+    }
+
     /** A press with a snapshot (ENGINE.viewer.openSnapshot). @param {any} player @param {PressInfo} press */
     function openSnapshot(player, press) {
         const { slot } = pressedSlot(player, press);
@@ -449,7 +577,7 @@ export function createViewer(ctx, ui, o = {}) {
     }
 
     return {
-        openNegatives, openSnapshot, openFrame, openNegativesOf, tierOf, cycleTier,
+        openNegatives, openSnapshot, openFrame, openNegativesOf, openCameraFrames, openCameraFramesOf, tierOf, cycleTier,
         /** Claim the player's flow (the darkroom starts its own forms with it). */
         claim, alive,
         /** Diagnostics for the E2E: renders, cache hits, waits for the gap, development slices. */

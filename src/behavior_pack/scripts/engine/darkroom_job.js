@@ -7,8 +7,9 @@
 //   step     ONE small unit, returning 0 rays (develop slices are timed after every step, SLICE_BY_KIND):
 //              · read + decode the next planned frame's store record (codec.decodeStoreFrame), or
 //              · develop one row of it (core/develop.js developRows), or
-//              · encode the finished frame into the snapshot's filmcam:snap + filmcam:pic (codec.encodeSnapshot,
-//                ≤ 8,000 bytes asserted) — never a whole frame in one step (10–20 ms on the host).
+//              · encode the finished frame into the snapshot's filmcam:snap + filmcam:pic (codec.encodeSnapshotP2:
+//                the true-colour picture as P2, ≤ 12,000 bytes, a reduced palette for the rare picture over it) —
+//                never a whole frame in one step (10–20 ms on the host).
 //            A frame whose record is gone is skipped (blank now: the commit drops it); a record that doesn't decode
 //            or a picture that doesn't encode is skipped and logged (kept in the store and on the film — never
 //            deleted: it may be a newer version's record). An undecodable record also goes into the damage log
@@ -29,15 +30,20 @@
 //                before anything is deleted; 6 ui.cartography_table.take_result + chat 'Snapshots developed: N'
 //                and the same line on the actionbar, which replaces the progress line at once (+ 'Damaged frames:
 //                N' in chat when the job skipped any).
+//            A camera's film (v0.2, data.camId): the camera is found again by its id and roll (the planned slot
+//            first), its film read as a FilmData of its shot frames not developed yet; it never empties (every
+//            snapshot is added); step 4 marks the developed frames on the camera (CamFilm.dev, read-modify-write:
+//            the film object, n and m stay whatever the camera holds now — shooting may have gone on), step 5
+//            deletes their records, never the roll (core/darkroom.js camCommitTail).
 //   progress 'Developing… N%' on the actionbar (the queue posts it every tick it runs, clears it at the release)
 //   released anything but "done" ("error", "watchdog") tells the player 'Something changed: nothing was developed'
 //            ("left": nobody to tell; "cancel": never used).
 
-import { decodeStoreFrame, encodeSnapshot } from "../core/codec.js";
+import { decodeStoreFrame, encodeSnapshotP2 } from "../core/codec.js";
 import { prepareDevelop, developRows } from "../core/develop.js";
 import { hasFrame, readFrame, deleteFrames, deleteRoll, touchRoll } from "../core/film_store.js";
-import { planCommit, commitTail, findFilm, snapshotSnap, MSG as DARK_MSG } from "../core/darkroom.js";
-import { FILM_DP, ITEM_EXPOSED, parseFilmData } from "../core/item_data.js";
+import { planCommit, commitTail, camCommitTail, findFilm, snapshotSnap, MSG as DARK_MSG } from "../core/darkroom.js";
+import { FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, parseFilmData, camUndeveloped, withDev } from "../core/item_data.js";
 
 /** The refusal sound of §13 (dark.changed: random.click at pitch 0.6). */
 export const REFUSE_SOUND = Object.freeze({ sound: "random.click", pitch: 0.6 });
@@ -89,9 +95,10 @@ export function createDamageLog(cap = DAMAGE_LOG_MAX) {
  * @typedef {{ snap: string, pic: string } | { skip: "blank" | "damaged" | "encode", reason?: string }} FrameResult
  * @typedef {{
  *   roll: string, filmSlot: number, frames: { i: number, process: Process }[], by: string, byId: string, day: number,
- *   k: number, cur: null | { header: Record<string, any>, words: Uint32Array, out: Uint8Array, dctx: any, row: number },
- *   results: Map<number, FrameResult>,
+ *   k: number, cur: null | { header: Record<string, any>, words: Uint32Array, out: Uint16Array, dctx: any, row: number },
+ *   results: Map<number, FrameResult>, camId?: string,
  * }} DevelopData
+ *   camId: the film is in this camera (v0.2; filmSlot is then the camera's slot)
  */
 
 /**
@@ -115,6 +122,7 @@ export function createDamageLog(cap = DAMAGE_LOG_MAX) {
  *   writeFilm(s: any, film: any): void, newSnapshot(item: { typeId: string, snap: string, pic: string }): any,
  *   give(p: any, stack: any): boolean, clearSlot(p: any, i: number, expect: (s: any) => boolean): boolean,
  *   replaceSlot(p: any, i: number, expect: (s: any) => boolean, stack: any): boolean, selected(p: any): number,
+ *   readCam(s: any): any, updateCam(s: any, fn: (cam: any) => any): any,
  * }} items
  */
 
@@ -150,12 +158,69 @@ export function filmOf(ctx, roll) {
  * The develop job's data (ctx.queue.enqueue's data; data.roll keeps the prune away).
  * @param {{ roll: string, filmSlot: number, frames: { i: number, process: Process }[] }} job core developJob()
  * @param {{ by: string, byId: string, day: number }} dev the developer and the day of development (snap.dev)
+ * @param {string} [camId] the film is in this camera (v0.2)
  * @returns {DevelopData}
  */
-export function developData(job, dev) {
-    return {
+export function developData(job, dev, camId) {
+    /** @type {DevelopData} */
+    const d = {
         roll: job.roll, filmSlot: job.filmSlot, frames: job.frames.map((f) => ({ i: f.i, process: f.process })),
         by: dev.by, byId: dev.byId, day: dev.day, k: 0, cur: null, results: new Map(),
+    };
+    if (camId) d.camId = camId;
+    return d;
+}
+
+/**
+ * A camera's film as the darkroom plans it (v0.2): a FilmData whose fr is the shot frames not developed yet.
+ * @param {any} film CamFilm
+ * @returns {import("../core/darkroom.js").FilmData}
+ */
+export function cameraFilm(film) {
+    return { v: 1, roll: film.roll, cap: film.cap, shot: film.n, by: film.by, byId: film.byId, fr: camUndeveloped(film), m: film.m };
+}
+
+/**
+ * The camera holding a roll, found again: the preferred slot if it still holds the camera with this id and roll, else
+ * the first of the 36 slots that does; null when it left the inventory (or its film is another roll now).
+ * @param {DarkroomCtx} ctx @param {any} player @param {string} camId @param {string} roll @param {number} preferred
+ * @returns {{ slot: number, cam: any } | null}
+ */
+export function findCameraOf(ctx, player, camId, roll, preferred) {
+    const at = (/** @type {number} */ k) => {
+        try {
+            const s = ctx.items.slot(player, k);
+            if (ctx.items.typeOf(s) !== ITEM_CAMERA) return null;
+            const cam = ctx.items.readCam(s);
+            return cam && cam.id === camId && cam.film && cam.film.roll === roll ? cam : null;
+        } catch {
+            return null;
+        }
+    };
+    if (Number.isInteger(preferred) && preferred >= 0 && preferred < 36) {
+        const cam = at(preferred);
+        if (cam) return { slot: preferred, cam };
+    }
+    for (let k = 0; k < 36; k++) {
+        const cam = at(k);
+        if (cam) return { slot: k, cam };
+    }
+    return null;
+}
+
+/**
+ * An expect() for writes to a camera's slot: it still holds the camera with this id and roll.
+ * @param {DarkroomCtx} ctx @param {string} camId @param {string} roll
+ */
+export function cameraOf(ctx, camId, roll) {
+    return (/** @type {any} */ s) => {
+        try {
+            if (ctx.items.typeOf(s) !== ITEM_CAMERA) return false;
+            const c = ctx.items.readCam(s);
+            return !!c && c.id === camId && !!c.film && c.film.roll === roll;
+        } catch {
+            return false;
+        }
     };
 }
 
@@ -183,7 +248,7 @@ export function developStep(ctx, d, damaged) {
             return 0;
         }
         const dctx = prepareDevelop(rec.header, f.process);
-        d.cur = { header: rec.header, words: rec.words, out: new Uint8Array(dctx.w * dctx.h), dctx, row: 0 };
+        d.cur = { header: rec.header, words: rec.words, out: new Uint16Array(dctx.w * dctx.h), dctx, row: 0 };
         return 0;
     }
     const c = d.cur;
@@ -193,7 +258,9 @@ export function developStep(ctx, d, damaged) {
     }
     try {
         const snap = snapshotSnap({ process: f.process, roll: d.roll, i: f.i, header: c.header, by: d.by, byId: d.byId, day: d.day });
-        d.results.set(f.i, encodeSnapshot(snap, c.out));
+        const enc = encodeSnapshotP2(snap, c.out);
+        if (enc.step > 0) ctx.dbg(`darkroom: frame ${d.roll}|${f.i} reduced to fit the snapshot cap (ladder step ${enc.step})`);
+        d.results.set(f.i, { snap: enc.snap, pic: enc.pic });
     } catch (e) {
         d.results.set(f.i, { skip: "encode", reason: String(e) });
         ctx.error(`darkroom encode ${d.roll}|${f.i}`, e);
@@ -256,12 +323,14 @@ export function commitDevelop(ctx, player, d, deps = {}) {
         ctx.dbg(`darkroom: nothing to commit for ${player.name}: damaged frames ${damaged.join(", ")} of ${d.roll}`);
         return { ok: false, reason: "damaged" };
     }
-    // 1. re-validate against same-tick reads
+    // 1. re-validate against same-tick reads (a camera's film: the camera found again by its id and roll)
     const slots = readInventory(ctx, player);
-    const filmSlot = findFilm(slots, d.filmSlot, d.roll);
-    const film = filmSlot >= 0 ? parseFilmData(slots[filmSlot]?.film) : null;
+    const camera = d.camId ? findCameraOf(ctx, player, d.camId, d.roll, d.filmSlot) : null;
+    const filmSlot = d.camId ? (camera ? camera.slot : -1) : findFilm(slots, d.filmSlot, d.roll);
+    const film = d.camId ? (camera ? cameraFilm(camera.cam.film) : null) : filmSlot >= 0 ? parseFilmData(slots[filmSlot]?.film) : null;
     const plan = planCommit({ roll: d.roll, filmSlot: d.filmSlot, frames: ready }, {
         film, filmSlot, hasFrame: (i) => hasFrame(ctx.store, d.roll, i), slots, ...rightsOf(ctx, player), carried: carriedBy(ctx, deps, player),
+        camera: !!d.camId,
     });
     if (plan.ok !== true || !film) return refuse(plan.ok === true ? "film" : plan.reason);
     // 2. consume exactly: check every take first (same tick: nothing can differ), then take
@@ -292,20 +361,28 @@ export function commitDevelop(ctx, player, d, deps = {}) {
         let ok = false;
         try {
             const stack = ctx.items.newSnapshot({ typeId: dv.typeId, snap: res.snap, pic: res.pic });
-            ok = dv.to === "add" ? ctx.items.give(player, stack) : ctx.items.replaceSlot(player, plan.filmSlot, filmOf(ctx, d.roll), stack);
+            ok = dv.to === "add" || d.camId ? ctx.items.give(player, stack) : ctx.items.replaceSlot(player, plan.filmSlot, filmOf(ctx, d.roll), stack);
         } catch (e) {
             ctx.error(`darkroom deliver ${d.roll}|${dv.i}`, e);
         }
         if (!ok) break; // a leftover (F18; not expected after the same-tick capacity check): this frame and the rest stay on the film
         delivered.push(dv.i);
     }
-    // 4–6. the film, the store, the feedback (core commitTail: snapshots exist before anything is deleted)
-    const tail = commitTail(film, plan, delivered);
+    // 4–6. the film (or the camera's dev marks), the store, the feedback (core commitTail / camCommitTail: snapshots
+    // exist before anything is deleted)
+    const tail = d.camId ? { ...camCommitTail(plan, delivered), deleteRoll: false } : commitTail(film, plan, delivered);
     for (const e of tail.effects) {
         try {
             if (e.type === "film") {
                 const s = ctx.items.slot(player, e.slot);
                 if (filmOf(ctx, d.roll)(s)) ctx.items.writeFilm(s, { ...film, fr: e.fr, m: e.m });
+            } else if (e.type === "camDev") {
+                // the camera as it is now (it may have shot on meanwhile): its film object kept, dev ∪ the developed
+                const s = ctx.items.slot(player, e.slot);
+                const camId = /** @type {string} */ (d.camId);
+                if (cameraOf(ctx, camId, e.roll)(s)) {
+                    ctx.items.updateCam(s, (/** @type {any} */ c) => (c.id === camId && c.film && c.film.roll === e.roll ? { ...c, film: withDev(c.film, e.dev) } : null));
+                } else ctx.log(`darkroom: the camera of ${e.roll} left slot ${e.slot} before its frames were marked developed`);
             } else if (e.type === "removeFilm") ctx.items.clearSlot(player, e.slot, filmOf(ctx, d.roll));
             else if (e.type === "deleteRoll") deleteRoll(ctx.store, e.roll);
             else if (e.type === "deleteFrames") deleteFrames(ctx.store, e.roll, e.frames);

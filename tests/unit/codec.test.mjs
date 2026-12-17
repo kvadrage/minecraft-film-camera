@@ -11,7 +11,12 @@ import {
     encodeStoreFrame, decodeStoreFrame, encodeSnapshot, decodeSnapshot, encodePhotoFrameRecord, decodePhotoFrameRecord,
     encodeStoreFrameW1, createStoreFrameEncoder, storeRecordParts, storeRecordPartCount, storeRecordJson,
     r1MaxBytes, r1MaxChars, createR1Encoder, encodeR1, decodeR1,
+    P2_PREFIX, PICTURE_SIZES, SNAPSHOT_P2_MAX, PHOTO_FRAME_RECORD_P2_MAX, P2_PALETTE_MAX, P2_LADDER, isPictureSize,
+    p2Palette, encodeP2, decodeP2, coarsenCode, reduceCodes, fitP2, pictureFormat, snapshotMax, photoFrameRecordMax,
+    decodePicture, encodeSnapshotP2, decodePictureHeader, P1_SIZES, isP1Size,
 } from "../../src/behavior_pack/scripts/core/codec.js";
+import { develop, codeColor, TC_GREY, TC_COUNT } from "../../src/behavior_pack/scripts/core/develop.js";
+import { captures } from "./captures.mjs";
 import {
     packPixel, hazeWord, depthCode, SKY_WORD, KIND_BLOCK, KIND_ENTITY, FACE_UP, FACE_NS, FACE_EW,
     HEAT_AMBIENT, HEAT_BODY, HEAT_LIGHT, FLAG_FOLIAGE, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE,
@@ -976,4 +981,339 @@ test("storeRecordJson: n is the part count of the record that carries it, also r
     }
     assert.deepEqual(storeRecordParts("abc"), ["abc"]);
     assert.deepEqual([storeRecordPartCount(undefined), storeRecordPartCount("x"), storeRecordPartCount('{"v":1,"n":3,"h":{}')], [0, 1, 3]);
+});
+
+// ── P2: true-colour pictures (v0.2) ──────────────────────────────────────────────────────────────────────────────────
+
+const PSIZES = PICTURE_SIZES.map(({ w, h }) => [w, h]);
+/** Random TC codes drawn from `k` colours (rgb444 for colour processes, greys for "bw"). */
+function randomCodes(w, h, k, r, grey = false) {
+    const pool = Array.from({ length: k }, () => (grey ? TC_GREY + Math.floor(r() * 256) : Math.floor(r() * 4096)));
+    return Uint16Array.from({ length: w * h }, () => pool[Math.floor(r() * k)]);
+}
+/** A blocky picture (long runs and repeated rows) of `k` colours. */
+function blockyCodes(w, h, k, r) {
+    const pool = Array.from({ length: k }, () => Math.floor(r() * 4096));
+    const out = new Uint16Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out[y * w + x] = pool[(Math.floor(x / 7) + 3 * Math.floor(y / 5)) % k];
+    return out;
+}
+
+test("picture sizes: v0.1's 80×60 and 96×43 and the v0.2 capture sizes 120×90 and 160×120; the v0.2 caps", () => {
+    assert.deepEqual(PSIZES, [[80, 60], [96, 43], [120, 90], [160, 120]]);
+    for (const [w, h] of PSIZES) assert.ok(isPictureSize(w, h));
+    for (const { w, h } of FRAME_SIZES) assert.ok(isPictureSize(w, h), "every raw frame size is a picture size");
+    assert.ok(!isPictureSize(160, 90) && !isPictureSize("80", 60) && !isPictureSize(240, 180));
+    assert.equal(P2_PREFIX, "P2:");
+    assert.equal(SNAPSHOT_P2_MAX, 12000);
+    assert.equal(PHOTO_FRAME_RECORD_P2_MAX, 12288);
+    assert.equal(P2_PALETTE_MAX, 256);
+    assert.ok(PHOTO_FRAME_RECORD_P2_MAX - SNAPSHOT_P2_MAX >= 211, "the record's own keys, id, by (32 × 4 B) and byId fit around any snapshot");
+    assert.ok(SNAPSHOT_P2_MAX < PROPERTY_MAX && PHOTO_FRAME_RECORD_P2_MAX < PROPERTY_MAX);
+});
+
+test("P2 format, frozen: count − 1, big-endian 16-bit TC codes, then P1 tokens over the palette indices", () => {
+    // 80×60: the top half colour 0x123 (2,400 px), the bottom half grey 4096 + 200 (2,400 px): a tie → the lower code first
+    const codes = new Uint16Array(4800);
+    codes.fill(0x123, 0, 2400);
+    codes.fill(TC_GREY + 200, 2400);
+    const pic = encodeP2(codes, 80, 60);
+    const bytes = base64urlDecode(pic.slice(3));
+    assert.deepEqual([...bytes.subarray(0, 5)], [1, 0x01, 0x23, 0x10, 0xc8], "2 colours: 0x123, then 4296 = 0x10C8");
+    assert.deepEqual([...bytes.subarray(5)], [...encodeP1Tokens(new Uint8Array(4800).fill(1, 2400), 80)]);
+    assert.equal(pic, P2_PREFIX + base64urlEncode(bytes));
+    // the most frequent colour first
+    const p = p2Palette(Uint16Array.from([7, 9, 9, 7, 9, 3]));
+    assert.deepEqual(p.palette, [9, 7, 3]);
+    assert.deepEqual([...p.index], [1, 0, 0, 1, 0, 2]);
+    assert.equal(p.distinct, 3);
+    // a one-colour picture: count byte 0, one entry, a few repeat tokens
+    const flat = base64urlDecode(encodeP2(new Uint16Array(19200).fill(0xfff), 160, 120).slice(3));
+    assert.deepEqual([...flat.subarray(0, 3)], [0, 0x0f, 0xff]);
+    assert.ok(flat.length < 300, `${flat.length} bytes`);
+});
+
+test("P2 round trips exactly at every picture size with ≤ 256 colours (colours, greys, a mix)", () => {
+    const r = rng(41);
+    for (const [w, h] of PSIZES) {
+        for (const k of [1, 2, 17, 60, 255, 256]) {
+            for (const codes of [randomCodes(w, h, k, r), randomCodes(w, h, k, r, true), blockyCodes(w, h, k, r)]) {
+                const d = decodeP2(encodeP2(codes, w, h), w, h);
+                assert.equal(d.ok, true, `${w}×${h} k ${k}`);
+                assert.deepEqual(d.codes, codes);
+                assert.ok(d.palette.length <= k);
+            }
+        }
+    }
+    const mixed = Uint16Array.from({ length: 4800 }, (_, i) => (i % 3 ? i % 4096 % 200 : TC_GREY + (i % 50)));
+    assert.deepEqual(decodeP2(encodeP2(mixed, 80, 60), 80, 60).codes, mixed);
+});
+
+test("P2 with more than 256 colours keeps the 256 most frequent; the others take the nearest kept colour", () => {
+    const r = rng(7);
+    const codes = Uint16Array.from({ length: 19200 }, () => Math.floor(r() * 4096));
+    const pal = p2Palette(codes);
+    assert.ok(pal.distinct > 256);
+    assert.equal(pal.palette.length, 256);
+    const d = decodeP2(encodeP2(codes, 160, 120), 160, 120);
+    assert.equal(d.ok, true);
+    const kept = new Set(pal.palette);
+    let exact = 0;
+    for (let i = 0; i < codes.length; i++) {
+        if (codes[i] === d.codes[i]) { exact++; continue; }
+        assert.ok(!kept.has(codes[i]), "a kept colour is never replaced");
+        assert.ok(kept.has(d.codes[i]));
+        const [r0, g0, b0] = codeColor(codes[i]);
+        const dist = (c) => { const q = codeColor(c); return (q[0] - r0) ** 2 + (q[1] - g0) ** 2 + (q[2] - b0) ** 2; };
+        const best = Math.min(...pal.palette.map(dist));
+        assert.equal(dist(d.codes[i]), best, `pixel ${i}: the nearest kept colour`);
+    }
+    assert.ok(exact > 0);
+});
+
+test("P2 encoder asserts: size, count, TC codes only", () => {
+    assert.throws(() => encodeP2(new Uint16Array(100), 10, 10), /unsupported size/);
+    assert.throws(() => encodeP2(new Uint16Array(4799), 80, 60), /4799 codes/);
+    assert.throws(() => encodeP2(Array(4800).fill(TC_COUNT), 80, 60), /not a TC code/);
+    assert.throws(() => encodeP2(Array(4800).fill(1.5), 80, 60), /not a TC code/);
+    assert.throws(() => encodeP2(Array(4800).fill(-1), 80, 60), /not a TC code/);
+});
+
+test("P2 decoder: prefix, size, palette, entries, indices, pixel count, the process's kind → a reason, never a throw", () => {
+    const good = encodeP2(blockyCodes(80, 60, 5, rng(3)), 80, 60);
+    const bytes = base64urlDecode(good.slice(3));
+    const make = (b) => P2_PREFIX + base64urlEncode(b);
+    const greys = encodeP2(new Uint16Array(4800).fill(TC_GREY + 9), 80, 60);
+    const cases = [
+        [[undefined, 80, 60], /no payload/],
+        [[good, 80, 61], /unsupported size/],
+        [["P1:" + good.slice(3), 80, 60], /unknown format "P1:"/],
+        [["R1:" + good.slice(3), 80, 60], /R1 format is reserved/],
+        [[P2_PREFIX + "!!!", 80, 60], /not base64url/],
+        [[make([0]), 80, 60], /no palette/],
+        [[make([4, 0, 1, 0, 2, 0]), 80, 60], /cut short/],
+        [[make([0, 0x11, 0x00, 0x80, 0]), 80, 60], /not a TC code/],
+        [[make([0, 0x0f, 0xff, 0x80, 1]), 80, 60], /outside 0–0/, "an index past the palette"],
+        [[make([...bytes.subarray(0, 11), 0xc0]), 80, 60], /copy on row 0/],
+        [[good.slice(0, -4), 80, 60], /pixels|ends inside|base64url/],
+        [[good, 80, 60, "bw"], /doesn't belong to a bw picture/],
+        [[greys, 80, 60, "color"], /doesn't belong to a color picture/],
+        [[good, 80, 60, "negative"], /unknown process/],
+    ];
+    for (const [[pl, w, h, proc], re] of cases) failsWith(noThrow(() => decodeP2(pl, w, h, proc), String(pl).slice(0, 20)), re, String(pl).slice(0, 20));
+    assert.equal(decodeP2(greys, 80, 60, "bw").ok, true);
+    assert.equal(decodeP2(good, 80, 60, "ir").ok, true);
+    // fuzz: mutations never throw; every success is a full picture of TC codes
+    const r = rng(99);
+    for (let k = 0; k < 600; k++) {
+        const b = Uint8Array.from(bytes);
+        for (let m = 0; m < 1 + Math.floor(r() * 4); m++) b[Math.floor(r() * b.length)] = Math.floor(r() * 256);
+        const d = noThrow(() => decodeP2(make(b.subarray(0, Math.max(1, b.length - Math.floor(r() * 3)))), 80, 60), `fuzz ${k}`);
+        if (d.ok) assert.ok(d.codes.length === 4800 && d.codes.every((c) => c < TC_COUNT));
+    }
+});
+
+test("P2 on real captures (the stage-2 spike's frames): every process round-trips exactly; 160×120 ≤ 3.4 K chars in colour, ≤ 7 K with the trials", () => {
+    const caps = captures();
+    assert.equal(caps.length, 12);
+    for (const c of caps) {
+        for (const p of ["color", "bw", "night", "ir", "negative"]) {
+            const codes = develop(c.words, c.header, p);
+            const pal = p2Palette(codes);
+            assert.ok(pal.distinct <= 256, `${c.key} ${p}: ${pal.distinct} colours, exact`);
+            const pic = encodeP2(codes, c.w, c.h);
+            const d = decodeP2(pic, c.w, c.h, p === "negative" ? undefined : p);
+            assert.equal(d.ok, true, `${c.key} ${p}`);
+            assert.deepEqual(d.codes, codes);
+            if (p === "color") {
+                const limit = c.trials ? 7000 : c.w === 160 ? 3400 : c.w === 120 ? 2600 : 1800;
+                assert.ok(pic.length <= limit, `${c.key}: ${pic.length} chars`);
+            }
+            assert.ok(pic.length < 8000, `${c.key} ${p}: under v0.1's cap`);
+        }
+    }
+});
+
+test("coarsenCode keeps black and white and lands on `levels` levels per channel (greys: levels²); reduceCodes draws blocks", () => {
+    for (const levels of [8, 4, 2]) {
+        const ch = new Set(), gr = new Set();
+        for (let c = 0; c < 4096; c++) {
+            const q = coarsenCode(c, levels);
+            assert.ok(q >= 0 && q < 4096);
+            ch.add(q >> 8);
+            assert.equal(coarsenCode(q, levels), q, "idempotent");
+        }
+        for (let g = 0; g < 256; g++) gr.add(coarsenCode(TC_GREY + g, levels) - TC_GREY);
+        assert.equal(ch.size, levels, `${levels} channel levels`);
+        assert.equal(gr.size, levels * levels, `${levels * levels} greys`);
+        assert.equal(coarsenCode(0, levels), 0);
+        assert.equal(coarsenCode(0xfff, levels), 0xfff);
+        assert.equal(coarsenCode(TC_GREY, levels), TC_GREY);
+        assert.equal(coarsenCode(TC_GREY + 255, levels), TC_GREY + 255);
+    }
+    for (let c = 0; c < TC_COUNT; c += 37) assert.equal(coarsenCode(c, 16), c);
+    const codes = Uint16Array.from({ length: 12 * 8 }, (_, i) => i);
+    const b4 = reduceCodes(codes, 12, 8, { levels: 16, block: 4 });
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 12; x++) assert.equal(b4[y * 12 + x], codes[(y - (y % 4)) * 12 + x - (x % 4)]);
+    assert.equal(reduceCodes(codes, 12, 8, P2_LADDER[0]), codes, "step 0 is the picture itself");
+});
+
+test("fitP2: the exact picture when it fits; reduced step by step when not; the last step fits any 160×120 noise", () => {
+    const r = rng(5);
+    const scene = develop(captures()[2].words, captures()[2].header, "color");
+    assert.deepEqual(fitP2(scene, 160, 120, 12000), { pic: encodeP2(scene, 160, 120), step: 0 });
+    const noise = Uint16Array.from({ length: 19200 }, () => Math.floor(r() * 4096));
+    const exact = encodeP2(noise, 160, 120);
+    assert.ok(exact.length > 20000, `noise is ${exact.length} chars exact`);
+    const f = fitP2(noise, 160, 120, 10750);
+    assert.ok(f.step > 0 && f.pic.length <= 10750, `step ${f.step}: ${f.pic.length}`);
+    assert.equal(f.pic, encodeP2(reduceCodes(noise, 160, 120, P2_LADDER[f.step]), 160, 120));
+    for (let k = 0; k < f.step; k++) assert.ok(encodeP2(reduceCodes(noise, 160, 120, P2_LADDER[k]), 160, 120).length > 10750, `step ${k} did not fit`);
+    // the worst case: 160×120 noise of all 4,352 codes, a snapshot with a 1,024-byte header and long names
+    for (const grey of [false, true]) {
+        const worst = Uint16Array.from({ length: 19200 }, () => (grey ? TC_GREY + Math.floor(r() * 256) : Math.floor(r() * 4096)));
+        const last = encodeP2(reduceCodes(worst, 160, 120, P2_LADDER[P2_LADDER.length - 1]), 160, 120);
+        assert.ok(last.length < 4300, `the last step: ${last.length} chars`);
+    }
+    assert.throws(() => fitP2(noise, 160, 120, 50), /no reduction/);
+});
+
+test("snapshot P2: encodeSnapshotP2 round-trips through decodeSnapshot; ≤ 12,000 B with a 1,024-byte header, long names, any noise", () => {
+    const r = rng(11);
+    for (const [w, h] of PSIZES) {
+        for (const p of SNAP_PROCESSES) {
+            const snap = snapOf(p, headerOfBytes(1024, w, h), LONG_DEV);
+            const grey = p === "bw";
+            const noise = Uint16Array.from({ length: w * h }, () => (grey ? TC_GREY + Math.floor(r() * 256) : Math.floor(r() * 4096)));
+            const data = encodeSnapshotP2(snap, noise);
+            assert.ok(utf8Bytes(data.snap) + utf8Bytes(data.pic) <= SNAPSHOT_P2_MAX, `${w}×${h} ${p}`);
+            const d = decodeSnapshot(data.snap, data.pic);
+            assert.equal(d.ok, true, `${w}×${h} ${p}`);
+            assert.equal(d.format, "P2");
+            assert.deepEqual(d.snap, snap);
+            assert.equal(data.pic, encodeP2(reduceCodes(noise, w, h, P2_LADDER[data.step]), w, h), "the first ladder step that fits");
+            assert.deepEqual(d.codes, decodeP2(data.pic, w, h).codes);
+            const typical = Uint16Array.from({ length: w * h }, (_, i) => (grey ? TC_GREY : 0) + ((i >> 5) % 40) * (grey ? 6 : 101));
+            const t = encodeSnapshotP2(snapOf(p, typicalHeader(w, h)), typical);
+            assert.equal(t.step, 0);
+            assert.deepEqual(decodeSnapshot(t.snap, t.pic).codes, typical, "a typical picture is exact");
+        }
+    }
+    // a real capture, every snapshot process, 160×120: exact, a few KB
+    for (const c of captures().filter((x) => x.w === 160)) {
+        for (const p of SNAP_PROCESSES) {
+            const codes = develop(c.words, c.header, p);
+            const data = encodeSnapshotP2(snapOf(p, c.header), codes);
+            assert.equal(data.step, 0, `${c.key} ${p}: exact`);
+            assert.deepEqual(decodeSnapshot(data.snap, data.pic).codes, codes);
+            assert.ok(utf8Bytes(data.snap) + data.pic.length <= 8000, `${c.key} ${p}: within v0.1's cap too`);
+        }
+    }
+});
+
+test("snapshot P2 encoder asserts: process, header, picture size and count, codes of the process's kind", () => {
+    const hd = typicalHeader(160, 120);
+    const colour = new Uint16Array(19200).fill(0x5a3), greys = new Uint16Array(19200).fill(TC_GREY + 3);
+    assert.throws(() => encodeSnapshotP2(snapOf("negative", hd), colour), /unknown process/);
+    assert.throws(() => encodeSnapshotP2(snapOf("color", { ...hd, v: 2 }), colour), /header: version/);
+    assert.throws(() => encodeSnapshotP2(snapOf("color", { ...hd, w: 160, h: 90 }), colour), /unsupported size/);
+    assert.throws(() => encodeSnapshotP2(snapOf("color", typicalHeader(80, 60)), colour), /19200 codes/);
+    assert.throws(() => encodeSnapshotP2(snapOf("bw", hd), colour), /doesn't belong to a bw picture/);
+    assert.throws(() => encodeSnapshotP2(snapOf("night", hd), greys), /doesn't belong to a night picture/);
+    assert.throws(() => encodeSnapshotP2(snapOf("color", headerOfBytes(1025, 160, 120)), colour), /more than 1024/);
+    assert.doesNotThrow(() => encodeSnapshotP2(snapOf("bw", hd), greys));
+});
+
+test("snapshots of both formats decode: P1 (v0.1, format P1, DISPLAY256 indices) and P2 (format P2, TC codes)", () => {
+    const p1 = encodeSnapshot(snapOf("night", typicalHeader()), developScene("night", 80, 60));
+    const d1 = decodeSnapshot(p1.snap, p1.pic);
+    assert.equal(d1.ok, true);
+    assert.equal(d1.format, "P1");
+    assert.deepEqual(d1.indices, developScene("night", 80, 60));
+    assert.equal(d1.codes, undefined);
+    const p2 = encodeSnapshotP2(snapOf("night", typicalHeader()), new Uint16Array(4800).fill(0x2a1));
+    const d2 = decodeSnapshot(p2.snap, p2.pic);
+    assert.equal(d2.format, "P2");
+    assert.equal(d2.indices, undefined);
+    assert.deepEqual([pictureFormat(p1.pic), pictureFormat(p2.pic), pictureFormat("W1:"), pictureFormat(5)], ["P1", "P2", null, null]);
+    assert.deepEqual([snapshotMax(p1.pic), snapshotMax(p2.pic), photoFrameRecordMax(p1.pic), photoFrameRecordMax(p2.pic)], [8000, 12000, 8000, 12288]);
+    // a P2 picture under a v0.2 size, a P1 picture only under v0.1 sizes
+    const big = encodeSnapshotP2(snapOf("ir", typicalHeader(120, 90)), new Uint16Array(10800).fill(0xf00));
+    assert.equal(decodeSnapshot(big.snap, big.pic).ok, true);
+    failsWith(decodeSnapshot(big.snap, "P1:" + big.pic.slice(3)), /P1: unsupported size 120×90/, "P1 at 120×90");
+    failsWith(decodeSnapshot(p2.snap, "P3:" + p2.pic.slice(3)), /unknown format "P3:"/, "an unknown picture format");
+    assert.equal(decodePicture(p2.pic, 80, 60, "night").ok, true);
+    failsWith(decodePicture(p2.pic, 80, 60, "bw"), /bw picture/, "the process kind");
+});
+
+test("Photo Frame record with a P2 picture: ≤ 12,288 B with any P2 snapshot and long names; round trip; damaged P2 refused", () => {
+    const r = rng(17);
+    for (const p of SNAP_PROCESSES) {
+        const snap = snapOf(p, headerOfBytes(1024, 160, 120), LONG_DEV);
+        const noise = Uint16Array.from({ length: 19200 }, () => (p === "bw" ? TC_GREY + Math.floor(r() * 256) : Math.floor(r() * 4096)));
+        const { pic, step } = encodeSnapshotP2(snap, noise);
+        const rec = { id: SNAPSHOT_IDS[p], snap, pic, by: "Ж".repeat(32), byId: "-12345678901234567" };
+        const json = encodePhotoFrameRecord(rec);
+        assert.ok(utf8Bytes(json) <= PHOTO_FRAME_RECORD_P2_MAX, `${p}: ${utf8Bytes(json)} B`);
+        const d = decodePhotoFrameRecord(json);
+        assert.equal(d.ok, true);
+        assert.equal(d.format, "P2");
+        assert.deepEqual(d.record, { v: 1, ...rec });
+        assert.equal(pic, encodeP2(reduceCodes(noise, 160, 120, P2_LADDER[step]), 160, 120));
+        assert.deepEqual(d.codes, decodeP2(pic, 160, 120).codes);
+    }
+    const snap = snapOf("color", typicalHeader(160, 120));
+    const { pic } = encodeSnapshotP2(snap, new Uint16Array(19200).fill(0x777));
+    const base = { id: SNAPSHOT_IDS.color, snap, pic, by: "Alex", byId: "-1" };
+    for (const [bad, re] of [[pic.slice(0, -2), /pixels|ends inside|base64url/], [P2_PREFIX + base64urlEncode([0, 0x11, 0, 0x80, 0]), /not a TC code/],
+        [encodeSnapshotP2(snapOf("bw", typicalHeader(160, 120)), new Uint16Array(19200).fill(TC_GREY)).pic, /color picture/]]) {
+        assert.equal(decodePhotoFrameRecord(JSON.stringify({ v: 1, ...base, pic: bad })).ok, false);
+        assert.throws(() => encodePhotoFrameRecord({ ...base, pic: bad }), (e) => e instanceof RangeError && re.test(e.message), bad.slice(0, 12));
+    }
+    // a P1 record keeps v0.1's 8,000-byte cap
+    const p1snap = snapOf("bw", headerOfBytes(1024), LONG_DEV);
+    const p1pic = encodeSnapshot(p1snap, worstCase("bw", 80, 60)).pic;
+    assert.throws(() => encodePhotoFrameRecord({ ...base, id: SNAPSHOT_IDS.bw, snap: p1snap, pic: p1pic, name: "N".repeat(400) }), /more than 8000/);
+});
+
+test("decodePictureHeader: a snapshot's header at every picture size (decodeHeader is for raw frames); version, size, oversize, junk → a reason, never a throw", () => {
+    for (const [w, h] of PSIZES) {
+        const hd = typicalHeader(w, h);
+        const d = noThrow(() => decodePictureHeader(JSON.stringify(hd)), `${w}×${h}`);
+        assert.equal(d.ok, true, `${w}×${h}`);
+        assert.deepEqual(d.header, hd);
+        assert.deepEqual(decodePictureHeader(hd).header, hd, "an already parsed header");
+    }
+    // the header of a v0.2 picture is no raw-frame header in a build whose raw frames are smaller
+    if (!isFrameSize(160, 120)) assert.equal(decodeHeader(typicalHeader(160, 120)).ok, false);
+    assert.equal(decodePictureHeader(headerOfBytes(1024, 160, 120)).ok, true, "1,024 bytes fit");
+    const cases = [
+        [JSON.stringify({ ...typicalHeader(160, 120), v: 2 }), /version 2/],
+        [JSON.stringify({ ...typicalHeader(), w: 240, h: 180 }), /unsupported size/],
+        [JSON.stringify(headerOfBytes(1025, 160, 120)), /more than 1024/],
+        [headerOfBytes(1025, 160, 120), /1025 bytes, more than 1024/],
+        ["[1,2,3]", /not an object/],
+        ["{", /internal error/],
+        [undefined, /not an object/],
+    ];
+    for (const [x, re] of cases) failsWith(noThrow(() => decodePictureHeader(x), String(x).slice(0, 30)), re, String(x).slice(0, 30));
+});
+
+test("P1 is v0.1's picture: 80×60 and 96×43 only, whatever raw sizes the codec stores (FRAME_SIZES gains 120×90 and 160×120 with area Q) — a larger picture is P2", () => {
+    assert.deepEqual(P1_SIZES.map(({ w, h }) => [w, h]), [[80, 60], [96, 43]]);
+    assert.ok(Object.isFrozen(P1_SIZES) && P1_SIZES.every((x) => Object.isFrozen(x)));
+    assert.ok(isP1Size(80, 60) && isP1Size(96, 43) && !isP1Size(120, 90) && !isP1Size(160, 120) && !isP1Size("80", 60));
+    const zeros = (w, h) => P1_PREFIX + base64urlEncode(encodeP1Tokens(new Uint8Array(w * h), w));
+    for (const [w, h] of PSIZES) {
+        if (isP1Size(w, h)) {
+            assert.equal(decodeP1(encodeP1(new Uint8Array(w * h), w, h), w, h).ok, true, `${w}×${h}`);
+            continue;
+        }
+        assert.throws(() => encodeP1(new Uint8Array(w * h), w, h), /P1: unsupported size/, `encodeP1 ${w}×${h}`);
+        failsWith(decodeP1(zeros(w, h), w, h), /P1: unsupported size/, `decodeP1 ${w}×${h}`);
+        assert.throws(() => encodeSnapshot(snapOf("color", typicalHeader(w, h)), new Uint8Array(w * h)), /P1: unsupported size/, `a v0.1 snapshot ${w}×${h}`);
+        failsWith(decodeSnapshot(JSON.stringify(snapOf("color", typicalHeader(w, h))), zeros(w, h)), /P1: unsupported size/, `a P1 picture under a ${w}×${h} header`);
+    }
+    // the rule does not follow the raw sizes: a raw frame size reads as a P1 picture only if it is one of v0.1's
+    for (const { w, h } of FRAME_SIZES) assert.equal(decodeP1(zeros(w, h), w, h).ok, isP1Size(w, h), `${w}×${h}`);
 });

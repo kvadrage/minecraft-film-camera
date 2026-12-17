@@ -6,13 +6,15 @@
 //   loadedCamera(sim, o)  a camera whose film holds `shot` frames written to the world film store → { roll, camId }
 //   filmRolls(sim, n)     Film Rolls (stackable, no data)
 //   exposedFilm(sim, o)   an Exposed Film whose frames are written to the store → { roll, slot, film }
-//   snapshot(sim, o)      a developed snapshot (P1 picture from core/develop.js) → { slot, typeId, snap, pic }
+//   snapshot(sim, o)      a developed snapshot (v0.2: the P2 picture of core/develop.js's true colour, as the darkroom
+//                         makes it; o.p1: a v0.1 P1 snapshot; o.w, o.h: another picture size — 120×90, 160×120)
+//                         → { slot, typeId, snap, pic, codes | indices }
 //   give(sim, id, n, s)   any vanilla item (darkroom ingredients)
 //   cleanupFixtures()     deletes every roll the fixtures created (the harness runs it after each test)
 import { ItemStack, system } from "@minecraft/server";
 import { __internals as M } from "./main.js";
 import { packPixel, hazeWord, depthCode, SKY_WORD, KIND_BLOCK, KIND_ENTITY, HEAT_AMBIENT, HEAT_ORGANIC, HEAT_BODY, FACE_UP, FACE_NS, FACE_EW, FLAG_FOLIAGE } from "./core/pixel.js";
-import { encodeStoreFrame, encodeSnapshot, SNAPSHOT_IDS } from "./core/codec.js";
+import { encodeStoreFrame, encodeSnapshot, encodeSnapshotP2, SNAPSHOT_IDS, PROCESS_RANGES } from "./core/codec.js";
 import { newRollId, commitStoreFrame, deleteRoll, FILM_CAP } from "./core/film_store.js";
 import { develop } from "./core/develop.js";
 import { snapshotSnap } from "./core/darkroom.js";
@@ -62,14 +64,31 @@ export function sceneWords(variant = 0) {
 }
 
 /**
+ * The scene at another picture size (v0.2: 120×90, 160×120): sceneWords() scaled, nearest neighbour.
+ * @param {number} w @param {number} h @param {number} [variant]
+ * @returns {Uint32Array}
+ */
+export function sceneWordsAt(w, h, variant = 0) {
+    const src = sceneWords(variant);
+    if (w === W && h === H) return src;
+    const out = new Uint32Array(w * h);
+    for (let y = 0; y < h; y++) {
+        const row = Math.floor((y * H) / h) * W;
+        for (let x = 0; x < w; x++) out[y * w + x] = src[row + Math.floor((x * W) / w)];
+    }
+    return out;
+}
+
+/**
  * A frame header v1 (spec §6) with realistic fields.
- * @param {{ mode?: string, zoom?: number, by?: string, byId?: string, tick?: number, eye?: number[] }} [o]
+ * @param {{ mode?: string, zoom?: number, by?: string, byId?: string, tick?: number, eye?: number[], w?: number, h?: number }} [o]
+ *   w, h: the picture size (default 80×60)
  */
 export function header(o = {}) {
     const zoom = o.zoom ?? 1;
     const tick = o.tick ?? system.currentTick;
     return {
-        v: 1, w: W, h: H, pal: 1, mode: o.mode ?? "plain", zoom, vfov: Math.round(fovForZoom(zoom) * 100) / 100, tele: 0,
+        v: 1, w: o.w ?? W, h: o.h ?? H, pal: 1, mode: o.mode ?? "plain", zoom, vfov: Math.round(fovForZoom(zoom) * 100) / 100, tele: 0,
         dim: "minecraft:overworld", biome: "minecraft:plains", tod: 6000, day: 5, moon: 0, wx: "clear", uw: 0,
         eye: o.eye ?? [40.5, -58.38, 40.5], yaw: 0, pitch: 0, by: o.by ?? "Fixture", byId: o.byId ?? "-1", at: tick, tick,
         reach: 96, top: [["tile.grass.name", 2400], ["tile.stone.stone.name", 480], ["tile.planks.oak.name", 120]],
@@ -151,20 +170,34 @@ export function exposedFilm(sim, o = {}) {
 }
 
 /**
- * A developed snapshot (the real development of the fixture scene; the item as the darkroom makes it).
+ * A developed snapshot (the real development of the fixture scene; the item as the darkroom makes it: a v0.2 P2
+ * picture). o.p1: a v0.1 snapshot instead (a P1 picture of DISPLAY256 indices in the process's range: old data).
+ * o.w, o.h: the picture size of a P2 snapshot (default 80×60; v0.2 captures are 160×120).
  * @param {any} sim
- * @param {{ process?: "bw" | "color" | "night" | "ir", slot?: number, select?: boolean, name?: string, roll?: string, fr?: number }} [o]
+ * @param {{ process?: "bw" | "color" | "night" | "ir", slot?: number, select?: boolean, name?: string, roll?: string, fr?: number, p1?: boolean, w?: number, h?: number }} [o]
  */
 export function snapshot(sim, o = {}) {
     const process = o.process ?? "color";
-    const h = header({ mode: AS_SHOT_MODE[process], by: sim.name, byId: sim.id });
-    const indices = develop(sceneWords(o.fr ?? 0), h, process);
+    const pw = o.p1 ? W : o.w ?? W, ph = o.p1 ? H : o.h ?? H;
+    const h = header({ mode: AS_SHOT_MODE[process], by: sim.name, byId: sim.id, w: pw, h: ph });
     const snapObj = snapshotSnap({ process, roll: o.roll ?? newRollId(null, Math.random), i: o.fr ?? 0, header: h, by: sim.name, byId: sim.id, day: 5 });
-    const { snap, pic } = encodeSnapshot(snapObj, indices);
+    /** @type {Uint16Array | undefined} */
+    let codes;
+    /** @type {Uint8Array | undefined} */
+    let indices;
+    let snap, pic;
+    if (o.p1) {
+        const [lo, hi] = PROCESS_RANGES[process];
+        indices = Uint8Array.from({ length: W * H }, (_, i) => lo + ((i >> 6) % (hi - lo + 1)));
+        ({ snap, pic } = encodeSnapshot(snapObj, indices));
+    } else {
+        codes = develop(sceneWordsAt(pw, ph, o.fr ?? 0), h, process);
+        ({ snap, pic } = encodeSnapshotP2(snapObj, codes));
+    }
     const item = { typeId: SNAPSHOT_IDS[process], snap, pic, name: o.name };
     const slot = o.slot ?? 0;
     put(sim, M.ctx.items.newSnapshot(item), slot, o.select !== false);
-    return { slot, typeId: item.typeId, snap, pic, snapObj, indices };
+    return { slot, typeId: item.typeId, snap, pic, snapObj, codes, indices };
 }
 
 /** Any item stack into a slot (darkroom ingredients, blocks). @param {any} sim @param {string} typeId @param {number} amount @param {number} slot */

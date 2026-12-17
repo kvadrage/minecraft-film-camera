@@ -1,15 +1,22 @@
-"""Glyph pages of the photo viewers (spec §9 "Sheets"; F10; src/behavior_pack/scripts/core/glyphs.js).
+"""Glyph pages of the photo viewers (spec §9 "Sheets"; F10; src/behavior_pack/scripts/core/glyphs.js, core/develop.js).
 
-    font/glyph_F5.png  fine tier: glyph U+F500 + i = one pixel of colour DISPLAY256[i]; 256x256, 16x16 cells, ink 9x10
-                       at the cell's top-left -> advance 9 + 1 = 10, line pitch 10 (FINE_ADVANCE, LINE_PITCH)
-    font/glyph_F6.png  simple tier: glyph U+F600 + pair = two stacked pixels, top PAL16[pair >> 4], bottom
-                       PAL16[pair & 15]; ink 4x10 (two 4x5 pixels) at the cell's top-left -> advance 5 (SIMPLE_ADVANCE)
+    font/glyph_E2.png … glyph_F1.png  true colour (v0.2): glyph U+E200 + c for the rgb444 code c = r·256 + g·16 + b
+                       (core/develop.js TC codes) — page E2 + r, glyph g·16 + b at cell (column b, row g); one pixel of
+                       colour (LEVELS[r], LEVELS[g], LEVELS[b]) where LEVELS are the 16 perceptual levels of develop.js
+    font/glyph_F2.png  greys (v0.2, the B/W process's fine ramp): glyph U+F200 + g = grey (g, g, g), g = 0…255; U+F200
+                       is U+E200 + 4096, so every TC code c is the glyph U+E200 + c
+    font/glyph_F5.png  v0.1 pictures (P1 snapshots): glyph U+F500 + i = one pixel of colour DISPLAY256[i]
+Every page: 256x256, 16x16 cells, a solid ink 9x10 at the cell's top-left -> advance 9 + 1 = 10, line pitch 10
+(FINE_ADVANCE, LINE_PITCH). The v0.1 simple tier's page F6 is retired with the tier (v0.2).
 
 F10 (retail 1.26.70.3): 1 sheet texel = 1 GUI px, the game trims a glyph to its opaque width and adds a 1-texel gap;
 line pitch 10 texels and ink taller than 10 is covered by the next line. So the ink is fully opaque, fills the whole
-pitch and everything else in a cell is fully transparent. Only these two (rare) pages are shipped.
-The colours come from tools/data/palettes_v1.json (written by tools/gen-data.mjs with the same colours as
-src/behavior_pack/scripts/data/palettes_v1.js); tests/unit/rp_ui.test.mjs decodes both PNGs and checks every cell.
+pitch and everything else in a cell is fully transparent (the render spike: any 10th column with alpha >= 1 widens
+the advance). The stage-2 render spike drew the same pages with linear levels (17*v) and measured them pixel-exact on
+retail 1.26.70.3: glyph colours render without gamma or tint. Vanilla 1.26.70.3 uses only PUA pages E0 and E1.
+DISPLAY256 comes from tools/data/palettes_v1.json (written by tools/gen-data.mjs with the same colours as
+src/behavior_pack/scripts/data/palettes_v1.js); tests/unit/rp_ui.test.mjs decodes every page and checks every cell
+against develop.js (LEVELS) and the palettes.
 """
 import json
 from pathlib import Path
@@ -21,9 +28,16 @@ PALETTES = ROOT / "tools" / "data" / "palettes_v1.json"
 
 SHEET = 256
 CELL = 16
-F5_INK = (9, 10)  # w, h
-F6_PIXEL = (4, 5)  # one of the two stacked pixels
-FILES = ("font/glyph_F5.png", "font/glyph_F6.png")
+INK = (9, 10)  # w, h — every picture glyph
+# core/develop.js LEVELS = round(255 * (k / 15) ** 1.5): the perceptual levels of an rgb444 channel (frozen)
+LEVELS = (0, 4, 12, 23, 35, 49, 65, 81, 99, 119, 139, 160, 182, 206, 230, 255)
+assert len(LEVELS) == 16 and all(LEVELS[k] < LEVELS[k + 1] for k in range(15))
+TC_PAGE = 0xE2  # pages E2..F1 (colours), then F2 (greys)
+GREY_PAGE = TC_PAGE + 16
+TC_FILES = tuple(f"font/glyph_{TC_PAGE + r:02X}.png" for r in range(16))
+GREY_FILE = f"font/glyph_{GREY_PAGE:02X}.png"
+P1_FILE = "font/glyph_F5.png"
+FILES = TC_FILES + (GREY_FILE, P1_FILE)
 
 
 def load_palettes(path=PALETTES):
@@ -51,25 +65,33 @@ def cell_origin(i):
     return (i % 16) * CELL, (i // 16) * CELL
 
 
-def glyph_f5(display256):
+def page(colour_of):
+    """A page whose glyph i is a 9x10 ink of colour_of(i)."""
     im = Img(SHEET, SHEET)
-    for i, c in enumerate(display256):
+    for i in range(256):
         x, y = cell_origin(i)
-        im.rect(x, y, F5_INK[0], F5_INK[1], c)
+        im.rect(x, y, INK[0], INK[1], colour_of(i))
     return im
 
 
-def glyph_f6(pal16):
-    im = Img(SHEET, SHEET)
-    pw, ph = F6_PIXEL
-    for pair in range(256):
-        x, y = cell_origin(pair)
-        im.rect(x, y, pw, ph, pal16[pair >> 4])
-        im.rect(x, y + ph, pw, ph, pal16[pair & 15])
-    return im
+def glyph_tc(r):
+    """Page E2 + r: glyph g*16 + b = the rgb444 colour (r, g, b) on the perceptual levels."""
+    return page(lambda i: (LEVELS[r], LEVELS[i >> 4], LEVELS[i & 15]))
+
+
+def glyph_grey():
+    """Page F2: glyph g = grey g."""
+    return page(lambda g: (g, g, g))
+
+
+def glyph_f5(display256):
+    return page(lambda i: display256[i])
 
 
 def build(rp):
-    display256, pal16 = load_palettes()
-    glyph_f5(display256).png(Path(rp) / FILES[0])
-    glyph_f6(pal16).png(Path(rp) / FILES[1])
+    rp = Path(rp)
+    for r in range(16):
+        glyph_tc(r).png(rp / TC_FILES[r])
+    glyph_grey().png(rp / GREY_FILE)
+    display256, _pal16 = load_palettes()
+    glyph_f5(display256).png(rp / P1_FILE)

@@ -7,9 +7,12 @@
 //    code; a second modification hides the dark title box while the title equals one of the VF codes or
 //    TITLE_CLEAR (stage-0 frame docs/stage0/01 shows that box behind a codes-only title; equality, so the '%.Ns'
 //    counting rule does not matter and the box does not flash during the 1-tick TITLE_CLEAR at a lower).
-//  * server_form.json: the picture label is visible while the form title starts with FINE_MARKER
-//    (prefixExpr: '%.9s' — retail R3 showed '%.Ns' keeps the first N UTF-8 BYTES, '§' = 2; the '%.6s' half of the
-//    expression is kept and harmless); the main label gets the inverse.
+//  * server_form.json: one picture label pair per picture width (v0.2: core/glyphs.js PICTURE_SCALES), visible while
+//    the form title starts with that width's marker (PICTURE_MARKERS = FINE_MARKER + one code per width; prefixExpr
+//    '%.12s' — retail R3 showed '%.Ns' keeps the first N UTF-8 BYTES, '§' = 2; the character half of the expression is
+//    kept and harmless; the stage-2 render spike showed 16 such 12-byte markers each showing only its own label); the
+//    main label is hidden while the title starts with FINE_MARKER ('%.9s': the expression v0.1 shipped, retail R3),
+//    which every picture marker starts with — so only constructs retail has shown are used.
 // Hiding the overlay: setTitle(TITLE_CLEAR) — `title @s clear` and setTitle('') leave the binding on the last
 // text (F4, F27), so the overlay would stay.
 // The RP JSON files must use exactly these strings: a later unit test compares them (uiCodeLiterals).
@@ -31,6 +34,14 @@ export const VF_MODES = Object.freeze(/** @type {("plain" | "night" | "thermal")
 export const FINE_MARKER = "§f§c§p";
 
 /**
+ * The picture marker per picture width (v0.2): FINE_MARKER + one code. The title of a viewer page whose body is a
+ * w-glyph-wide picture starts with it, so the RP shows the label pair of that width's scale (core/glyphs.js
+ * PICTURE_SCALES: 80 → 0.24, 96 → 0.2, 120 → 0.16, 160 → 0.12) and hides the body label (its FINE_MARKER prefix).
+ * @type {Readonly<Record<number, string>>}
+ */
+export const PICTURE_MARKERS = Object.freeze({ 80: `${FINE_MARKER}§0`, 96: `${FINE_MARKER}§1`, 120: `${FINE_MARKER}§2`, 160: `${FINE_MARKER}§3` });
+
+/**
  * R3 fallback (a build constant): if the client counts '§' differently in '%.Ns', the fine-viewer title is
  * exactly FINE_MARKER (an equality check in the JSON) and the caption moves to Details.
  */
@@ -49,8 +60,8 @@ export const VF_TITLE_RESEND_TICKS = 100;
 export const HUD_TITLE_BINDING = "#hud_title_text_string";
 export const FORM_TITLE_BINDING = "#title_text";
 
-/** Every code the RP must know (overlay codes first, then the fine marker). */
-export const ALL_CODES = Object.freeze([VF_CODE.plain, VF_CODE.night, VF_CODE.thermal, FINE_MARKER]);
+/** Every code the RP must know (overlay codes first, then the fine marker, then the picture markers). */
+export const ALL_CODES = Object.freeze([VF_CODE.plain, VF_CODE.night, VF_CODE.thermal, FINE_MARKER, ...Object.values(PICTURE_MARKERS)]);
 
 /**
  * Bedrock formatting-code characters: colours 0-9 a-f, the material colours g h i j m n p q s t u v,
@@ -112,27 +123,51 @@ export function isOurTitle(text) {
 }
 
 /**
- * The fine viewer's ActionForm title: FINE_MARKER, a reset '§r', then the caption — or exactly FINE_MARKER in the R3
- * fallback (the caption then moves to Details). The reset: a caption right after the marker takes the marker's last
- * colour code ('§p' = material gold, retail R3 2026-12-13); after '§r' it has the form's own title colour. The
- * prefix test still sees the marker: it is the first 9 bytes ('%.9s', prefixExpr) and isFineTitle's prefix.
+ * The fine viewer's ActionForm title for a picture `w` glyphs wide (default 80): that width's marker, a reset '§r',
+ * then the caption — or exactly the marker in the R3 fallback (the caption then moves to Details). The reset: a
+ * caption right after the marker takes the marker's last colour code (retail R3 2026-12-13: '§p' = material gold);
+ * after '§r' it has the form's own title colour. The prefix tests still see the marker: it is the first 12 bytes.
  * @param {any} [caption] a string or RawMessage
  * @param {boolean} [exact] default FINE_TITLE_EXACT
+ * @param {number} [w] the picture's width (PICTURE_MARKERS; another width throws RangeError)
  * @returns {string | { rawtext: any[] }}
  */
-export function fineTitle(caption, exact = FINE_TITLE_EXACT) {
-    if (exact || caption === undefined || caption === null || caption === "") return FINE_MARKER;
-    return { rawtext: [{ text: `${FINE_MARKER}§r` }, typeof caption === "string" ? { text: caption } : caption] };
+export function fineTitle(caption, exact = FINE_TITLE_EXACT, w = 80) {
+    const marker = pictureMarker(w);
+    if (marker === undefined) throw new RangeError(`fine title: no marker for a picture ${String(w)} wide`);
+    if (exact || caption === undefined || caption === null || caption === "") return marker;
+    return { rawtext: [{ text: `${marker}§r` }, typeof caption === "string" ? { text: caption } : caption] };
 }
 
 /**
- * true if a resolved form title is a fine-viewer title (prefix check, or equality in the R3 fallback).
+ * true if a resolved form title is a fine-viewer title (the FINE_MARKER prefix every picture marker has, or equality
+ * with a picture marker in the R3 fallback).
  * @param {unknown} text
  * @param {boolean} [exact] default FINE_TITLE_EXACT
  */
 export function isFineTitle(text, exact = FINE_TITLE_EXACT) {
     if (typeof text !== "string") return false;
-    return exact ? text === FINE_MARKER : text.startsWith(FINE_MARKER);
+    return exact ? Object.values(PICTURE_MARKERS).includes(text) : text.startsWith(FINE_MARKER);
+}
+
+/**
+ * The picture marker of a picture `w` glyphs wide, or undefined when the RP has no label pair for that width.
+ * @param {number} w
+ * @returns {string | undefined}
+ */
+export function pictureMarker(w) {
+    return Object.prototype.hasOwnProperty.call(PICTURE_MARKERS, w) ? PICTURE_MARKERS[w] : undefined;
+}
+
+/**
+ * The width whose picture marker starts a resolved form title, or undefined (not a picture page).
+ * @param {unknown} text
+ * @returns {number | undefined}
+ */
+export function pictureWidthOfTitle(text) {
+    if (typeof text !== "string") return undefined;
+    for (const [w, m] of Object.entries(PICTURE_MARKERS)) if (text.startsWith(m)) return Number(w);
+    return undefined;
 }
 
 /**

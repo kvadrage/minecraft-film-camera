@@ -10,8 +10,10 @@ import {
 } from "../../src/behavior_pack/scripts/core/frames.js";
 import { memoryKV } from "../../src/behavior_pack/scripts/core/film_store.js";
 import {
-    SNAPSHOT_IDS, PROCESS_RANGES, PHOTO_FRAME_RECORD_MAX, encodeSnapshot, encodePhotoFrameRecord, decodePhotoFrameRecord, utf8Bytes,
+    SNAPSHOT_IDS, PROCESS_RANGES, PHOTO_FRAME_RECORD_MAX, PHOTO_FRAME_RECORD_P2_MAX, encodeSnapshot, encodeSnapshotP2, encodePhotoFrameRecord,
+    decodePhotoFrameRecord, utf8Bytes,
 } from "../../src/behavior_pack/scripts/core/codec.js";
+import { TC_GREY } from "../../src/behavior_pack/scripts/core/develop.js";
 
 // ── fixtures ───────────────────────────────────────────────────────────────────
 
@@ -750,4 +752,75 @@ test("nextPollKeys: 8 records per pass, round-robin", () => {
     assert.deepEqual(nextPollKeys(loadFrames(memoryKV()).frames), []);
     const small = loadFrames(memoryKV(new Map([[KEY, recordJson("bw")]]))).frames;
     assert.deepEqual(nextPollKeys(small), [KEY], "fewer records than a batch: each once");
+});
+
+// ── v0.2: P2 pictures in Photo Frame records ──────────────────────────────────
+
+/**
+ * A v0.2 snapshot (a P2 picture, 160×120). worst: a 1,024-byte header, long names and noise (the encoder reduces it
+ * to fit 12,000 bytes).
+ * @param {"bw" | "color" | "night" | "ir"} process
+ */
+function p2Snapshot(process = "color", worst = false) {
+    const h = { v: 1, w: 160, h: 120, pal: 1, mode: "plain", zoom: 1, dim: DIM, biome: "", by: "LongGamertag1234", byId: "-12345678901234567", av: "0.2.0" };
+    if (worst) h.biome = "x".repeat(1024 - utf8Bytes(JSON.stringify(h)));
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const grey = process === "bw";
+    const codes = Uint16Array.from({ length: 160 * 120 }, (_, i) => (worst ? (grey ? TC_GREY + Math.floor(rnd() * 256) : Math.floor(rnd() * 4096)) : (grey ? TC_GREY + (i % 50) : (i >> 6) % 4096)));
+    const snap = { v: 1, p: process, roll: "k3x9q2zp", fr: 7, dev: { by: "LongGamertag1234", byId: "-12345678901234567", day: 1234567 }, h };
+    const enc = encodeSnapshotP2(snap, codes);
+    return { typeId: SNAPSHOT_IDS[process], snap: enc.snap, pic: enc.pic, ident: { roll: "k3x9q2zp", fr: 7, day: 1234567 } };
+}
+
+test("readRecord accepts a P2 picture (v0.2) as well as v0.1's P1; anything else is still refused", () => {
+    const s = p2Snapshot("ir");
+    const json = encodePhotoFrameRecord({ id: s.typeId, snap: JSON.parse(s.snap), pic: s.pic, by: "Alex", byId: "P1" });
+    assert.equal(readRecord(json)?.pic, s.pic);
+    assert.equal(expectedPic(readRecord(json)), PIC_OF_PROCESS.ir);
+    assert.equal(readRecord(JSON.stringify({ ...JSON.parse(json), pic: "W1:AAAA" })), null);
+    assert.equal(readRecord(JSON.stringify({ ...JSON.parse(json), pic: "P3:AAAA" })), null);
+    assert.ok(readRecord(recordJson("bw")), "v0.1 records still read");
+});
+
+test("hang and take a v0.2 snapshot: the record carries the P2 picture whole; the item comes back byte for byte", () => {
+    const w = world();
+    const s = p2Snapshot("night");
+    w.addPlayer("P1", { slots: [{ ...s }] });
+    const r = commitFrame(w.fs, { type: "hang", pos: POS, playerId: "P1", held: heldOf(s, 0) }, w.env, 0);
+    assert.equal(r.ok, true);
+    const dec = decodePhotoFrameRecord(w.kv.map.get(KEY));
+    assert.equal(dec.ok, true);
+    if (dec.ok) {
+        assert.equal(dec.format, "P2");
+        assert.equal(dec.record.pic, s.pic);
+    }
+    const t = commitFrame(w.fs, { type: "take", pos: POS, playerId: "P1", ident: s.ident }, w.env, 1);
+    assert.equal(t.ok, true);
+    const back = w.players.get("P1")?.items[0];
+    assert.deepEqual({ typeId: back.typeId, snap: back.snap, pic: back.pic }, { typeId: s.typeId, snap: s.snap, pic: s.pic });
+});
+
+test("encodeHangRecord with a P2 picture: the cap is 12,288 B — any P2 snapshot hangs with its hanger; a long name is shortened to fit", () => {
+    for (const p of /** @type {const} */ (["bw", "color", "night", "ir"])) {
+        const s = p2Snapshot(p, true);
+        const base = { id: s.typeId, snap: JSON.parse(s.snap), pic: s.pic, by: "Ж".repeat(32), byId: "-12345678901234567" };
+        const bare = encodeHangRecord(base);
+        assert.ok(bare && utf8Bytes(bare.json) <= PHOTO_FRAME_RECORD_P2_MAX, `${p}: the bare record fits`);
+        const r = encodeHangRecord({ ...base, name: "Н".repeat(255) });
+        assert.ok(r);
+        assert.ok(utf8Bytes(r.json) <= PHOTO_FRAME_RECORD_P2_MAX, `${p}: ${utf8Bytes(r.json)} B`);
+    }
+    // a picture big enough that the name must give way: the room left is under a 255-character Cyrillic name (765 B)
+    const s = p2Snapshot("color", true);
+    const filler = { id: s.typeId, snap: JSON.parse(s.snap), pic: s.pic, by: "Ж".repeat(32), byId: "-12345678901234567" };
+    const room = PHOTO_FRAME_RECORD_P2_MAX - utf8Bytes(encodePhotoFrameRecord(filler));
+    const padded = { ...filler, byId: filler.byId + "9".repeat(Math.max(0, room - 300)) };
+    const cut = encodeHangRecord({ ...padded, name: "Н".repeat(255) });
+    assert.ok(cut && cut.name !== undefined && cut.name.length < 255 && cut.name.length > 0, `shortened: ${cut?.name?.length}`);
+    assert.ok(utf8Bytes(cut.json) <= PHOTO_FRAME_RECORD_P2_MAX);
+    assert.throws(() => encodePhotoFrameRecord({ ...padded, name: cut.name + "Н" }), /more than 12288/, "the longest start that fits");
+    const small = p2Snapshot("color");
+    const base = { id: small.typeId, snap: JSON.parse(small.snap), pic: small.pic, by: "Alex", byId: "P1" };
+    assert.deepEqual(encodeHangRecord({ ...base, name: "Н".repeat(255) }), { json: encodePhotoFrameRecord({ ...base, name: "Н".repeat(255) }), name: "Н".repeat(255) }, "a typical P2 picture keeps a 255-character name");
 });
