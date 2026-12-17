@@ -5,9 +5,11 @@
 //  * dimensionAdapter(dim, env)   the CaptureWorld core/capture_plan.js casts its rays through (F21–F24): rays, light,
 //                                 chunk probes, map colours and block names; a ray's excludeTypes keeps only the ids
 //                                 this server knows (an id from a newer vanilla-data must never fail a whole re-cast).
-//  * entitySnap(e)                one entity as the shutter sees it (getAABB, type, name key, colour, chest armour, fire).
+//  * entitySnap(e)                one entity as the shutter sees it (getAABB, type, body yaw, name key, colour, chest
+//                                 armour, fire).
 //  * readSnapshot(ctx, env, p, s) EVERY read of the shutter tick (spec §6 step 2, §4): pose, FOV, clock, weather, biome,
-//                                 underwater eye, build height, entities → { base (header fields), params (createCapture) }.
+//                                 underwater eye, build height, entities → { base (header fields), params (createCapture,
+//                                 with the v0.2 capture rules CAPTURE_RULES) }.
 //  * frameHeader(base, res, x)    the frame header v1 (spec §6), trimmed to 1 KB by core/codec.js fitHeader.
 //  * createFrameEncoder(h, words) the v0.2 store record {"v":1,"h":…,"px":"R1:…"} (with "n" past one property) built a
 //                                 few hundred plane bytes per step (so the capture job's last steps stay small units of
@@ -34,6 +36,17 @@ export const HEADER_PAL = 1;
 export const WX_PROPERTY = "filmcam:wx";
 /** Plane bytes the store-record encoder takes per step (R1: 4·w·h in all; ≈ 0.1–0.2 ms a step on emulated BDS). */
 export const ENCODE_POSITIONS = 480;
+/**
+ * The v0.2 capture rules (docs/v0.2-PLAN.md "Defaults while the owner decides": on; each flag off = the v0.1 result,
+ * bit-exact): plantPass — thin plants (short and tall grass, ferns, flowers, saplings, crops, vines) are see-through
+ * where their texel columns are empty, and never drawn within a block of the lens; mobModels — the ~20 most common mobs
+ * as simple box models (core/mobmodels.js), turned by their body yaw, instead of one box; adaptive — at ADAPTIVE_MIN_W
+ * pixels wide and more, a half-resolution grid first, the pixels between equal grid neighbours copied (entities always
+ * traced in full).
+ */
+export const CAPTURE_RULES = Object.freeze({ plantPass: true, mobModels: true, adaptive: true });
+/** Adaptive sampling only from this picture width on (the spike measured it at 120×90 and 160×120). */
+export const ADAPTIVE_MIN_W = 120;
 /** The per-frame code's mode letter (spec §1 m: mode p|n|t + zoom 1|h|2|4|8). */
 export const MODE_LETTER = Object.freeze(/** @type {Readonly<Record<string, string>>} */ ({ plain: "p", night: "n", thermal: "t" }));
 
@@ -143,8 +156,9 @@ export function dimensionAdapter(dim, env) {
 // ── entities ───────────────────────────────────────────────────────────────────
 
 /**
- * One entity as the capture sees it (spec §6 step 2): its box (getAABB), type, name key, the minecraft:color value
- * (sheep, shulkers …), for players the name and the chest armour, whether it burns. null when it can't be read (it
+ * One entity as the capture sees it (spec §6 step 2): its box (getAABB), type, body yaw (getRotation().y: what a mob's
+ * model is turned by — its head may look up to ~75° away; a player's is the look yaw), name key, the minecraft:color
+ * value (sheep, shulkers …), for players the name and the chest armour, whether it burns. null when it can't be read (it
  * vanished, or has no box).
  * @param {any} e an Entity
  * @returns {EntitySnap | null}
@@ -161,6 +175,10 @@ export function entitySnap(e) {
             extent: { x: Math.abs(box.extent.x), y: Math.abs(box.extent.y), z: Math.abs(box.extent.z) },
             id: String(e.id),
         };
+        try {
+            const yaw = e.getRotation()?.y;
+            if (finite(yaw)) s.yaw = yaw;
+        } catch { /* no yaw: the model stays off for it (one box) */ }
         try {
             const k = e.localizationKey;
             if (typeof k === "string" && k) s.localizationKey = k;
@@ -323,7 +341,10 @@ export function readSnapshot(ctx, env, player, shot) {
         by: String(player.name), byId: String(player.id), at: clock(env.absoluteTime, tick), tick, av: String(ctx.version),
     };
     /** @type {CaptureParams} */
-    const params = { origin, yaw, pitch, w: CAPTURE_W, h: CAPTURE_H, vfov, maxReach: REACH_MAX, uw, entities };
+    const params = {
+        origin, yaw, pitch, w: CAPTURE_W, h: CAPTURE_H, vfov, maxReach: REACH_MAX, uw, entities,
+        plantPass: CAPTURE_RULES.plantPass, mobModels: CAPTURE_RULES.mobModels, adaptive: CAPTURE_RULES.adaptive && CAPTURE_W >= ADAPTIVE_MIN_W,
+    };
     if (heightRange) params.heightRange = heightRange;
     if (waterTint) params.waterTint = waterTint;
     return { base, params, dim, head };

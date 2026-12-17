@@ -6,7 +6,7 @@ import { createCaptureArea, SHUTTER_SOUND, CURSOR_RETRY_TICKS, CLICK_HOLD_TICKS 
 import { createActionbar, postMessage, setProgress, setStatus, render, endAlert } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import {
     createFrameEncoder, headerOf, readSnapshot, dimensionAdapter, knownBlockTypes, entitySnap, shotCode, weatherWord,
-    WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H, ENCODE_POSITIONS,
+    WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H, CAPTURE_RULES, ADAPTIVE_MIN_W, ENCODE_POSITIONS,
 } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import { createFilmArea } from "../../src/behavior_pack/scripts/engine/film_area.js";
 import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
@@ -608,7 +608,7 @@ test("readSnapshot: every read of the shutter tick — pose, FOV (zoomFov when t
     const dim = fakeDimension(f.c, stageWorld(), { waterAtEye: true, biome: "minecraft:river" });
     const p = fakePlayer({ dim, rot: { x: 12.345, y: -33.333 } });
     const ent = (o) => ({ isValid: true, getEffect: () => undefined, getGameMode: () => "Survival", ...o });
-    const sheep = ent({ typeId: "minecraft:sheep", id: "7", location: { x: 9, y: -60, z: 12 }, localizationKey: "entity.sheep.name", getAABB: () => ({ center: { x: 9, y: -59.35, z: 12 }, extent: { x: 0.45, y: 0.65, z: 0.45 } }), getComponent: (k) => (k === "minecraft:color" ? { value: 14 } : undefined) });
+    const sheep = ent({ typeId: "minecraft:sheep", id: "7", location: { x: 9, y: -60, z: 12 }, localizationKey: "entity.sheep.name", getAABB: () => ({ center: { x: 9, y: -59.35, z: 12 }, extent: { x: 0.45, y: 0.65, z: 0.45 } }), getComponent: (k) => (k === "minecraft:color" ? { value: 14 } : undefined), getRotation: () => ({ x: 0, y: 123.5 }) });
     const other = ent({ typeId: "minecraft:player", id: "8", name: "Bob", location: { x: 10, y: -60, z: 13 }, getAABB: () => ({ center: { x: 10, y: -59.1, z: 13 }, extent: { x: 0.3, y: 0.9, z: 0.3 } }),
         getComponent: (k) => (k === "minecraft:equippable" ? { getEquipment: () => ({ typeId: "minecraft:iron_chestplate" }) } : k === "minecraft:onfire" ? {} : undefined) });
     const broken = ent({ typeId: "minecraft:cow", id: "9", location: { x: 11, y: -60, z: 14 }, getAABB: () => { throw new Error("gone"); } });
@@ -633,7 +633,15 @@ test("readSnapshot: every read of the shutter tick — pose, FOV (zoomFov when t
     assert.equal(s.params.entities[1].name, "Bob");
     assert.equal(s.params.entities[1].armor, "minecraft:iron_chestplate");
     assert.equal(s.params.entities[1].onFire, true);
+    assert.equal(s.params.entities[0].yaw, 123.5, "the body yaw a model turns by");
+    assert.equal(s.params.entities[1].yaw, undefined, "no getRotation: no yaw (that entity stays one box)");
     assert.equal(s.params.vfov, zoomFov(2));
+    // the v0.2 capture rules (each off = v0.1): see-through plants and mob models on, adaptive only from 120 px wide
+    assert.deepEqual(CAPTURE_RULES, { plantPass: true, mobModels: true, adaptive: true });
+    assert.equal(s.params.plantPass, true);
+    assert.equal(s.params.mobModels, true);
+    assert.equal(s.params.adaptive, CAPTURE_W >= ADAPTIVE_MIN_W);
+    assert.equal(ADAPTIVE_MIN_W, 120);
     assert.deepEqual(s.params.origin, p.getHeadLocation());
     assert.equal(entitySnap({ typeId: "x", getAABB: () => ({ center: { x: 0 }, extent: {} }) }), null);
     assert.equal(shotCode("thermal", 1.5), "th");
