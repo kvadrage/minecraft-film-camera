@@ -33,6 +33,7 @@ import { frameStatus, frameList, FRAME_MAX } from "../core/frames.js";
 import { matchSetting, matchValue, valueKey, valueWord, settingsText } from "../core/settings.js";
 import { parseCam, parseFilmData, camUndeveloped, devList, CAM_DP, FILM_DP, SNAP_DP, PIC_DP, ITEM_CAMERA, ITEM_EXPOSED } from "../core/item_data.js";
 import { decodeSnapshot, utf8Bytes } from "../core/codec.js";
+import { CAPTURE_RAY_MS_LIGHT } from "../core/queue.js";
 import { tr, lines, durationRaw } from "../text.js";
 import { createSettingsWriter } from "./settings_engine.js";
 import { statusLines, statusLine, inspectLines, framesLines, framesLine, pruneLines, pruneLine, hoursTicks } from "./cmd_text.js";
@@ -190,22 +191,39 @@ export function createCommands(ctx, deps) {
             return undefined;
         }
     }
+    /**
+     * The film store's numbers (core storeStatus: the frame caps and, v0.2, the byte budget) plus how many stored frames
+     * the budget still counts by estimate (a frame's exact bytes are known from its commit in this session or from a
+     * measurement; after a world load the others count FRAME_BYTES_EST or PART_BYTES_EST per part — RollEntry.bytes).
+     * @param {number} now
+     */
+    function storeData(now) {
+        const st = storeStatus(ctx.store, now);
+        let estimated = 0;
+        for (const e of ctx.store.rolls.values()) for (const i of e.frames) if (!e.bytes?.has(i)) estimated++;
+        return { ...st, estimated };
+    }
     /** Everything the status shows, read now (reads only: safe inside the callback). */
     function statusData() {
         const now = ctx.now();
         const queue = read("queue", () => ctx.queue.status());
         const active = queue?.active;
+        const settings = ctx.settings.get();
         return {
             version: ctx.version,
             uptime: Math.max(0, now - ctx.readyTick),
             vf: read("viewfinder", () => ENGINE.viewfinder.status()),
             queue,
             activeName: active ? read("player", () => ctx.playerById(active.playerId)?.name) : undefined,
-            store: read("store", () => storeStatus(ctx.store, now)),
+            // v0.2, the instant shutter: the frames still being exposed (capture jobs in the queue) and the time per tick
+            // a capture job gets now — the pacer's 20 / 10 / 5 ms, or 5 with the world setting captureLoad light
+            exposing: read("queue jobs", () => (typeof ctx.queue?.jobs === "function" ? ctx.queue.jobs().filter((/** @type {any} */ j) => j && j.kind === "capture").length : undefined)),
+            captureMs: queue ? (settings.captureLoad === "light" ? CAPTURE_RAY_MS_LIGHT : queue.captureRayMs) : undefined,
+            store: read("store", () => storeData(now)),
             unseenAge: ORPHAN_AGE,
             frames: read("frames", () => frameStatus(ctx.frames)),
             worldBytes: read("world bytes", () => ctx.kv.totalBytes()),
-            settings: ctx.settings.get(),
+            settings,
             features: ctx.settings.features,
             debug: ctx.debug === true,
             failures: ctx.health.errorCount,

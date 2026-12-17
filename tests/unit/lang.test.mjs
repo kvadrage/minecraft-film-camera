@@ -519,3 +519,14 @@ test("v0.2 /filmcam:inspect names a roll's frames: stored, developed, being expo
     assert.ok(/blank/i.test(en.get("filmcam.cmd.inspect.blank")) && /blank/i.test(en.get("filmcam.msg.viewer.blank")));
     assert.ok(/пуст/i.test(ru.get("filmcam.cmd.inspect.blank")) && /пуст/i.test(ru.get("filmcam.msg.viewer.blank")));
 });
+
+test("v0.2 /filmcam:status: the store line shows the byte budget itself (no 'about' / «около»: an estimated part is named by its own note); the frames being exposed have their line", () => {
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.status.store_old"), "Rolls unseen for %s: %s ∙ store data: %s");
+    assert.equal(ru.get("filmcam.status.store_old"), "Плёнок не видно дольше %s: %s ∙ данные хранилища: %s");
+    for (const code of LANGS) assert.ok(!/about|около/i.test(readLang(code).get("filmcam.status.store_old")), `${code}: v0.1's estimate wording`);
+    assert.equal(en.get("filmcam.status.store_est"), "frames sized by estimate: %s");
+    assert.equal(ru.get("filmcam.status.store_est"), "кадров по оценке: %s");
+    assert.equal(en.get("filmcam.status.exposing"), "Frames being exposed: %s ∙ capture time per tick: %s");
+    assert.equal(ru.get("filmcam.status.exposing"), "Кадров готовится: %s ∙ время съёмки за тик: %s");
+});

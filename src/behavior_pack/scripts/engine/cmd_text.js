@@ -14,7 +14,7 @@ import { dimensionName, modeName, processName, zoomText } from "../core/caption.
  * @typedef {{
  *   size: number, waiting: number, parked: number, reserved?: number,
  *   active: { jobId: string, playerId: string, kind: string, age: number } | null,
- *   stats?: Record<string, KindStats>, lastTickRays?: number, lastTickMs?: number,
+ *   stats?: Record<string, KindStats>, lastTickRays?: number, lastTickMs?: number, captureRayMs?: number,
  * }} QueueStatusLike
  * @typedef {{
  *   version: string,
@@ -22,7 +22,9 @@ import { dimensionName, modeName, processName, zoomText } from "../core/caption.
  *   vf?: { raised: number, names: string[], particlesPerSecond: number },
  *   queue?: QueueStatusLike,
  *   activeName?: string,
- *   store?: { frames: number, max: number, rolls: number, unseen: number, bytes: number },
+ *   exposing?: number,
+ *   captureMs?: number,
+ *   store?: { frames: number, max: number, rolls: number, unseen: number, bytes?: number, budgetBytes?: number, bytesMax?: number, estimated?: number },
  *   unseenAge: number,
  *   frames?: { frames: number, max: number, bytes: number },
  *   worldBytes?: number,
@@ -33,8 +35,13 @@ import { dimensionName, modeName, processName, zoomText } from "../core/caption.
  *   stubs: string[],
  * }} StatusData
  *   Every reading may be missing (it threw): the page shows "?" for it, never fails. unseenAge: ORPHAN_AGE in ticks.
- *   store.bytes is core storeStatus's ESTIMATE (FRAME_BYTES_EST per stored frame): shown as 'about …', never as a
- *   measured size — the world's real total is worldBytes (getDynamicPropertyTotalByteCount).
+ *   exposing: capture jobs in the work queue — frames still finishing after the instant shutter (v0.2); captureMs: the
+ *   time per tick a capture job gets now (the pacer's 20 / 10 / 5 ms, 5 with captureLoad light).
+ *   store (core storeStatus; v0.2): budgetBytes of bytesMax is the film store's BYTE BUDGET beside the frame caps — what
+ *   the shutter's room check counts (F36 bytes of the frame records: exact for frames committed or measured in this
+ *   session, the rest by estimate) against FILM_STORE_BYTES_MAX; estimated: how many stored frames still count by
+ *   estimate (the page says so, never shows an estimate as a measured size). store.bytes is v0.1's flat estimate
+ *   (FRAME_BYTES_EST per frame), no longer shown. The world's real total is worldBytes (getDynamicPropertyTotalByteCount).
  */
 
 const SEP = " ∙ ";
@@ -56,6 +63,15 @@ export const KIND_KEYS = Object.freeze({ capture: "filmcam.status.kind.capture",
 const kindRaw = (kind) => (Object.prototype.hasOwnProperty.call(KIND_KEYS, kind) ? tr(KIND_KEYS[kind]) : { text: kind });
 /** On / Off in the reader's language (the settings' own words). @param {boolean} on */
 export const onOffRaw = (on) => tr(on ? "filmcam.settings.on" : "filmcam.settings.off");
+/**
+ * The film store's byte budget: '812.4/4996.9 KB' — used of allowed, like the page's 'frames 3/192' — and, while some
+ * frames are still counted by estimate, ' ∙ frames sized by estimate: N'.
+ * @param {StatusData["store"]} s
+ */
+export function storeDataRaw(s) {
+    const used = tr("filmcam.status.kb", `${kbText(s?.budgetBytes)}/${kbText(s?.bytesMax)}`);
+    return s && typeof s.estimated === "number" && s.estimated > 0 ? cat(used, SEP, tr("filmcam.status.store_est", String(s.estimated))) : used;
+}
 
 /** Average and longest ms of one job kind. @param {KindStats | undefined} s */
 function kindNumbers(s) {
@@ -66,7 +82,9 @@ function kindNumbers(s) {
 /**
  * The status page body, line by line (spec §11: version, raised players, queue and the active job's age, average/max
  * capture ms, rays per tick, particles per second, frames/FRAME_MAX, the film store, the world's property bytes, the
- * settings; plus the debug log, failures since the start and areas not ready, for the beta).
+ * settings; plus the debug log, failures since the start and areas not ready, for the beta). v0.2: the frames still
+ * being exposed with a capture's time per tick, and the film store's byte budget (used/allowed) instead of v0.1's
+ * 'about … KB' estimate.
  * @param {StatusData} d
  * @returns {any[]} RawMessages (scripts/text.js lines() joins them)
  */
@@ -80,6 +98,7 @@ export function statusLines(d) {
     if (q && q.active) {
         out.push(tr("filmcam.status.active", kindRaw(q.active.kind), d.activeName ?? q.active.playerId, durationRaw(q.active.age)));
     } else out.push(tr("filmcam.status.active_none"));
+    out.push(tr("filmcam.status.exposing", num(d.exposing), msRaw(d.captureMs)));
     const cap = kindNumbers(q?.stats?.capture), dev = kindNumbers(q?.stats?.develop);
     out.push(tr("filmcam.status.captures", num(cap.jobs), msRaw(cap.avg), msRaw(cap.max)));
     out.push(tr("filmcam.status.developments", num(dev.jobs), msRaw(dev.avg), msRaw(dev.max)));
@@ -89,7 +108,7 @@ export function statusLines(d) {
     out.push(tr("filmcam.status.frames", f ? num(f.frames) : "?", f ? num(f.max) : "?", kbRaw(f?.bytes)));
     const s = d.store;
     out.push(tr("filmcam.status.store", s ? num(s.frames) : "?", s ? num(s.max) : "?", s ? num(s.rolls) : "?"));
-    out.push(tr("filmcam.status.store_old", durationRaw(d.unseenAge), s ? num(s.unseen) : "?", kbRaw(s?.bytes)));
+    out.push(tr("filmcam.status.store_old", durationRaw(d.unseenAge), s ? num(s.unseen) : "?", storeDataRaw(s)));
     out.push(tr("filmcam.status.world", kbRaw(d.worldBytes)));
     for (const o of listedOptions(d.features)) out.push(cat(BULLET, optionLine(o, d.settings[o.id])));
     out.push(tr("filmcam.status.debug", onOffRaw(d.debug)));
@@ -111,12 +130,13 @@ export function statusLine(d) {
         `running ${durationText(d.uptime)}`,
         `raised ${d.vf ? num(d.vf.raised) : "?"}${d.vf && d.vf.names.length ? ` (${d.vf.names.join(", ")})` : ""}`,
         `queue ${q ? num(q.size) : "?"} (waiting ${q ? num(q.waiting) : "?"}, parked ${q ? num(q.parked) : "?"}), active ${active}`,
+        `frames being exposed ${num(d.exposing)} at ${num(d.captureMs)} ms per tick`,
         `captures ${num(cap.jobs)} avg ${num(Math.round(cap.avg))} ms max ${num(Math.round(cap.max))} ms`,
         `developments ${num(dev.jobs)} avg ${num(Math.round(dev.avg))} ms max ${num(Math.round(dev.max))} ms`,
         `last tick ${num(q?.lastTickRays)} rays ${num(q?.lastTickMs)} ms`,
         `particles/s ${d.vf ? num(d.vf.particlesPerSecond) : "?"}`,
         `photo frames ${d.frames ? `${num(d.frames.frames)}/${num(d.frames.max)}` : "?"} (${kbText(d.frames?.bytes)} KB)`,
-        `store frames ${d.store ? `${num(d.store.frames)}/${num(d.store.max)}` : "?"}, rolls ${d.store ? num(d.store.rolls) : "?"}, unseen ${durationText(d.unseenAge)} ${d.store ? num(d.store.unseen) : "?"}, about ${kbText(d.store?.bytes)} KB (estimate)`,
+        `store frames ${d.store ? `${num(d.store.frames)}/${num(d.store.max)}` : "?"}, rolls ${d.store ? num(d.store.rolls) : "?"}, unseen ${durationText(d.unseenAge)} ${d.store ? num(d.store.unseen) : "?"}, data ${kbText(d.store?.budgetBytes)}/${kbText(d.store?.bytesMax)} KB${d.store && typeof d.store.estimated === "number" && d.store.estimated > 0 ? ` (frames sized by estimate: ${d.store.estimated})` : ""}`,
         `world data ${kbText(d.worldBytes)} KB`,
         settingsLine(d.settings, d.features),
         `debug ${d.debug ? "on" : "off"}`,

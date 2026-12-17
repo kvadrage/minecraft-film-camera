@@ -23,8 +23,8 @@ import { MAX_LINES, pageCount, CHAPTERS } from "./core/guide_content.js";
 import { captionLines } from "./core/caption.js";
 import { encodePhotoFrameRecord } from "./core/codec.js";
 import { frameKey, frameCount, FRAME_MAX } from "./core/frames.js";
-import { storedFrames, deleteFrames, FILM_STORE_MAX } from "./core/film_store.js";
-import { rayBudgetMs, PLAYER_CAPTURES_MAX } from "./core/queue.js";
+import { storedFrames, deleteFrames, storeStatus, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, FRAME_BYTES_EST } from "./core/film_store.js";
+import { rayBudgetMs, PLAYER_CAPTURES_MAX, CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT } from "./core/queue.js";
 import { XRAY_SPAN, XRAY_RANGE, XRAY_PLAYERS } from "./core/thermal.js";
 import {
     M, test, check, info, sleep, waitFor, cmd, ZONES, nocheats, spawnSim, removeSims, makeOperator, runAs, input, persist,
@@ -154,6 +154,34 @@ test("book: player V1: an operator's /filmcam:status shows the full status page 
             ["filmcam.status.queue", "filmcam.status.captures", "filmcam.status.developments", "filmcam.status.rays", "filmcam.status.store_old", "filmcam.status.world",
                 "filmcam.settings.caption_coords", "filmcam.settings.capture_load", "filmcam.status.debug", "filmcam.status.failures"].every((k) => hasKey(b, k)) &&
             (hasKey(b, "filmcam.status.active") || hasKey(b, "filmcam.status.active_none")), bodyLines(b).map((l) => l.translate ?? l.rawtext?.[1]?.translate));
+        // v0.2: the byte budget beside the frame caps (core storeStatus budgetBytes / bytesMax), and the frames still exposing
+        const kb = (bytes) => String(Math.round(bytes / 102.4) / 10);
+        const dataOf = (body) => argOf(findKey(body, "filmcam.status.store_old")?.with?.rawtext?.[2], "filmcam.status.kb", 0);
+        const st = storeStatus(M.ctx.store, system.currentTick);
+        check("v0.2 the film store's data is the byte budget 'used/allowed KB' (core storeStatus budgetBytes of FILM_STORE_BYTES_MAX): the fixture's 3 frames were committed in this session, so their real bytes — no estimate note, never 'about'",
+            dataOf(b) === `${kb(st.budgetBytes)}/${kb(FILM_STORE_BYTES_MAX)}` && st.bytesMax === FILM_STORE_BYTES_MAX && st.budgetBytes > 0 && st.budgetBytes < 3 * FRAME_BYTES_EST &&
+            !hasKey(b, "filmcam.status.store_est"), { shown: dataOf(b), budgetBytes: st.budgetBytes, bytesMax: st.bytesMax });
+        info("v0.2 store bytes", { frames: st.frames, budgetBytes: st.budgetBytes, v01Estimate: st.bytes, note: "3 fixture frames (80×60, R1 records) on emulated BDS; v0.1 printed the estimate" });
+        check("v0.2 'Frames being exposed: 0 ∙ capture time per tick: N ms' — no capture job in the queue; N is the queue's capture budget now (the pacer's 20 / 10 / 5 ms)",
+            argOf(b, "filmcam.status.exposing", 0) === "0" && argOf(findKey(b, "filmcam.status.exposing"), "filmcam.status.ms", 0) === String(M.ctx.queue.status().captureRayMs) &&
+            CAPTURE_RAY_MS.includes(M.ctx.queue.status().captureRayMs), findKey(b, "filmcam.status.exposing"));
+        // as after a world load: the index knows the frames' keys, not their sizes — the budget counts them by estimate
+        M.inject.reloadWorldStore();
+        const held = M.ctx.queue.enqueue({ playerId: "filmcam_e2e_status", kind: "capture", reserve: 0, data: { roll: "zzzz0000", i: 0 }, handlers: { wait: () => true, step: () => 0, done: () => false, finish() {} } });
+        try {
+            await as(host, "filmcam:set captureLoad light");
+            const r2 = await drive(async () => { runAs(host, "filmcam:status"); }, [press("gui.ok")]);
+            const b2 = r2.shown[0]?.body;
+            check("v0.2 after a reload of the store (as at world load) the 3 frames count by estimate: '78.1/4996.9 KB ∙ frames sized by estimate: 3' (3 × FRAME_BYTES_EST)",
+                dataOf(b2) === `${kb(3 * FRAME_BYTES_EST)}/${kb(FILM_STORE_BYTES_MAX)}` && argOf(b2, "filmcam.status.store_est", 0) === "3", findKey(b2, "filmcam.status.store_old"));
+            check("v0.2 a capture job in the queue: 'Frames being exposed: 1'; with captureLoad light a capture gets 5 ms per tick",
+                held.ok === true && argOf(b2, "filmcam.status.exposing", 0) === "1" && argOf(findKey(b2, "filmcam.status.exposing"), "filmcam.status.ms", 0) === String(CAPTURE_RAY_MS_LIGHT), findKey(b2, "filmcam.status.exposing"));
+            const line = cmd("filmcam:status");
+            check("v0.2 the console's line still answers", (line?.successCount ?? 0) > 0);
+        } finally {
+            if (held.ok) M.ctx.queue.cancel(held.job.jobId);
+            resetSettings();
+        }
         const stubs = planStatus().filter((x) => !x.implemented).map((x) => x.path);
         check("'Not ready yet' lists exactly the ENGINE functions still on their stubs (none after the merge)", hasKey(b, "filmcam.status.not_ready") === stubs.length > 0 &&
             (!stubs.length || argOf(b, "filmcam.status.not_ready", 0) === stubs.join(", ")), stubs);
