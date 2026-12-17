@@ -628,10 +628,19 @@ test("viewfinder: thermal v0.2 x-ray (owner wish 6) — a cow and a standing pla
         if (block !== "air") fills.push([x0, y0, z0, x1, y1, z1]);
         cmd(`fill ${x0} ${y0} ${z0} ${x1} ${y1} ${z1} ${block}`);
     };
-    /** A mob at a block's centre that does not walk away (slowness 255, as the spike pinned them). */
+    /**
+     * A mob at a block's centre that does not walk away (slowness 255, as the spike pinned them) — always an ADULT: the
+     * vanilla spawn event makes 5 % of the cows calves (cow.json minecraft:entity_spawned: weight 95 adult / 5 baby,
+     * scale 0.5), and a calf's back does not clear the 1-block wall of phase 3 (its top aim passes 0.27 below the wall's
+     * top: no marker at all — the one failed run in four on 2026-12-13). ageable_grow_up drops the baby group.
+     */
     const pinned = (type, x, z) => {
         const e = dim.spawnEntity(type, { x: x + 0.5, y: Y, z: z + 0.5 });
         try { e.addEffect("slowness", 2400, { amplifier: 255, showParticles: false }); } catch { /* */ }
+        // now, and once more after the entity's own spawn event has surely run (every phase reads ≥ 14 ticks later)
+        const grow = () => { try { if (e.isValid) e.triggerEvent("minecraft:ageable_grow_up"); } catch { /* no such event: not ageable */ } };
+        grow();
+        system.runTimeout(grow, 2);
         mobs.push(e);
         return e;
     };
@@ -711,7 +720,11 @@ test("viewfinder: thermal v0.2 x-ray (owner wish 6) — a cow and a standing pla
         from = recs.length;
         await sleep(15);
         const farM = (f) => recs.slice(f).filter((r) => r.fbox && Math.abs(len(sub(r.loc, eye)) - PROJECT_MAX) < 0.01);
-        check("a far cow (29 blocks) behind a high wall: beyond the 28-block x-ray range, hidden", farM(from).length === 0 && F.isValid, farM(from).length);
+        check("the far cow is an adult (extent.y 0.65; a calf's back would not clear the low wall)", F.getAABB().extent.y > 0.6, F.getAABB().extent);
+        // ANY marker on its line of sight: an x-ray marker would sit at the wall's near face (25 blocks out), not 16 out
+        const behindHigh = toward(from, F.getAABB());
+        check("a far cow (29 blocks) behind a high wall: beyond the 28-block x-ray range, hidden — no marker anywhere on its line of sight", behindHigh.length === 0 && recs.length === from && F.isValid,
+            { toward: behindHigh.slice(0, 3).map((r) => r.loc), all: recs.length - from });
         fill(X0 - 2, Y + 1, Z0 + 26, X0 + 3, Y + 3, Z0 + 26, "air"); // 1 block high now
         await sleep(14);
         const st0 = { ...th()?.stats };
@@ -824,7 +837,9 @@ test("viewfinder: thermal v0.2 cost — 24 villagers 8–17 blocks away behind a
         check("24 candidates (radius 64, at most 24)", v?.cands?.length === 24, v?.cands?.length);
         check("≤ 40 occlusion rays per emission (line of sight, top and reverse together)", maxRays > 0 && maxRays <= 40, maxRays);
         check("≤ 48 spawns per emission", maxSpawns > 0 && maxSpawns <= 48, maxSpawns);
-        check("the span cache saves reverse rays (cached > cast)", d("cachedSpans") > d("backRays") && d("backRays") > 0, { cached: d("cachedSpans"), back: d("backRays") });
+        // one reverse ray per candidate per 10 ticks: per 4 emissions 1 cast + 11 cached aims (3 points a villager) — without
+        // the cache between emissions only the 2 other points of the same emission would reuse it (cached = 2 × cast)
+        check("the span cache saves reverse rays between emissions (cached > 4 × cast)", d("cachedSpans") > 4 * d("backRays") && d("backRays") > 0, { cached: d("cachedSpans"), back: d("backRays") });
         check("markers through the wall, no ray threw", d("occluded") > 0 && d("losThrows") === 0, { occluded: d("occluded"), throws: d("losThrows") });
         input.jump(sim);
         await sleep(2);
