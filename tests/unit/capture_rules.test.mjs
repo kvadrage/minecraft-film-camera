@@ -280,6 +280,9 @@ test("mobModels: a mob shorter than MODEL_MIN_ROWS picture rows stays one box �
     assert.equal(jobAt(0.5 + 34.5).boxes[0].model, null, "3.9 rows tall: one box");
     // …and through a long lens (vfov 32.2, the 2× zoom) the same cow 60 blocks out is 4.5 rows tall: the model again
     assert.ok(createCapture({ origin: v(0.5, 65.5, 0.5), yaw: 0, pitch: 0, w: 160, h: 120, vfov: 32.2, entities: [cow(60.5)], mobModels: true }, w).boxes[0].model);
+    // a mob whose centre lies on or behind the camera plane is close: the model
+    assert.ok(jobAt(0.5).boxes[0].model, "the eye at the cow's centre");
+    assert.ok(jobAt(0.3).boxes[0].model, "the cow's centre 0.2 behind the eye");
 });
 
 // ── adaptive ───────────────────────────────────────────────────────────────────
@@ -416,4 +419,41 @@ test("mobModels: a one-box entity in front of a model keeps its own colour (a mo
     }
     assert.ok(px > 30, `${px} crate pixels`);
     assert.ok(both.stats.entities > only.stats.entities, "the cow shows around it");
+});
+
+test("adaptive: ties in the header lists still go by the FIRST pixel row-major, though the grid is traced before the pixels between", () => {
+    // blocks: an 8×4 wall painted pixel by pixel — stone (A) and dirt (B) 12 px each, sand (C) 8. Stone's first pixel
+    // (1, 0) is no grid pixel and is traced after dirt's (2, 0); its first GRID pixel is (0, 2)
+    const W = 8, H = 4, vfov = 4;
+    const paint = ["CABBBBBB", "CCBBBBBB", "AAAAAACC", "AAAAACCC"];
+    const ids = { A: "minecraft:stone", B: "minecraft:dirt", C: "minecraft:sand" };
+    const cam = rayCamera(basisFromRotation(0, 0), W, H, vfov);
+    const wall = {
+        getBlockFromRay(from, d) {
+            // the pixel of this ray (rayDir inverted at yaw 0, pitch 0: forward +z, right −x), its hit on the plane z = 40
+            const i = Math.round(((-d.x / d.z / cam.th + 1) / 2) * W - 0.5), j = Math.round(((1 - d.y / d.z / cam.tv) / 2) * H - 0.5);
+            const t = (40 - from.z) / d.z;
+            return { block: { typeId: ids[paint[j][i]], location: v(Math.floor(from.x + d.x * t), Math.floor(from.y + d.y * t), 40) }, face: "North", faceLocation: v(0, 0, 0) };
+        },
+        isChunkLoaded: () => true, getLightLevel: () => 15, getSkyLightLevel: () => 15,
+    };
+    const params = { origin: v(0.5, 70.5, 0.5), yaw: 0, pitch: 0, w: W, h: H, vfov };
+    const full = runCapture(params, wall), ad = runCapture({ ...params, adaptive: true }, wall);
+    assert.deepEqual(full.top, [["minecraft:stone", 12], ["minecraft:dirt", 12], ["minecraft:sand", 8]], "row-major: stone's pixel 1 comes before dirt's pixel 2");
+    assert.deepEqual(Array.from(ad.words), Array.from(full.words));
+    assert.ok(ad.stats.copied >= 5, `${ad.stats.copied} copied`);
+    assert.deepEqual(ad.top, full.top, "adaptive: the same order");
+    // mobs: a cow whose top row is odd (its first pixel (10, 5) is traced after the grid) and a pig one row lower and to
+    // the left (its first pixel (2, 6) IS a grid pixel, traced before the cow's first grid pixel (10, 6))
+    const empty = { getBlockFromRay: () => undefined, isChunkLoaded: () => true, getLightLevel: () => 15, getSkyLightLevel: () => 15 };
+    const cow = { typeId: "minecraft:cow", center: v(2.175, 2.125, 10.1), extent: v(0.725, 1.125, 0.1) };
+    const pig = { typeId: "minecraft:pig", center: v(6.0, 1.7, 10.1), extent: v(0.7, 1.2, 0.1) };
+    const shot = { origin: v(0, 0, 0), yaw: 0, pitch: 0, w: 32, h: 24, vfov: 60, entities: [pig, cow] };
+    const fullM = runCapture(shot, empty), adM = runCapture({ ...shot, adaptive: true }, empty);
+    const firstOf = (r, albedoKind) => r.words.findIndex((x, k) => unpackPixel(x).kind === KIND_ENTITY && albedoKind(k));
+    assert.equal(firstOf(fullM, (k) => k % 32 >= 8), 5 * 32 + 10, "the cow's first pixel");
+    assert.equal(firstOf(fullM, (k) => k % 32 < 8), 6 * 32 + 2, "the pig's first pixel");
+    assert.deepEqual(fullM.mobs, [["entity.cow.name", 1], ["entity.pig.name", 1]]);
+    assert.deepEqual(Array.from(adM.words), Array.from(fullM.words));
+    assert.deepEqual(adM.mobs, fullM.mobs, "adaptive: the cow still comes first");
 });

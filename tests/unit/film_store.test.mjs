@@ -858,3 +858,37 @@ test("the automatic prune frees bytes too: one orphan roll of small frames isn't
     assert.equal(rollInfo(s, "oooooooo"), undefined);
     assert.equal(rollInfo(s, "pppppppp"), undefined);
 });
+
+test("load: a frame's part count is its highest part key + 1, whatever order the world lists the ids in", () => {
+    const { rec } = v02Record("noise");
+    const parts = storeRecordParts(rec);
+    assert.equal(parts.length, 4);
+    for (const order of [[3, 1, 2, 0], [2, 0, 3, 1], [0, 3, 2, 1]]) {
+        const kv = loggingKV();
+        for (const k of order) kv.map.set(k ? partKey("eeeeeeee", 0, k) : frameKey("eeeeeeee", 0), parts[k]);
+        kv.map.set(rollKey("eeeeeeee"), encodeRollRecord({ by: "Alex", byId: "P1", next: 1, seen: 9, hold: "" }));
+        const res = loadStore(kv, 100);
+        const e = rollInfo(res.store, "eeeeeeee");
+        assert.equal(e.parts.get(0), 4, `ids in the order ${order}`);
+        assert.equal(storedBytes(res.store), 4 * PART_BYTES_EST, "the estimate counts every part");
+        assert.deepEqual(res.orphanParts, []);
+        assert.equal(readFrame(res.store, "eeeeeeee", 0), rec);
+    }
+});
+
+test("the automatic prune's byte target counts the queued captures: bytes that are free only without their reserve are not free", () => {
+    const { s } = storeWith([]);
+    const now = 1_000_000;
+    for (let i = 0; i < 12; i++) commitStoreFrame(s, { roll: "oooooooo", itemN: i, frame: v02Record("flat", 1).rec, by: "Gone", byId: "G1", playerId: "", now: 0 });
+    Object.assign(rollInfo(s, "oooooooo"), { hold: "", seen: now - ORPHAN_AGE - 10 });
+    // big frames until a little more than the target is free
+    for (let k = 0; storedBytes(s) + 110000 + PRUNE_TARGET_FREE_BYTES <= FILM_STORE_BYTES_MAX; k++) {
+        commitStoreFrame(s, { roll: R(600 + Math.floor(k / 12)), itemN: k % 12, frame: v02Record("noise", k + 1).rec, by: "A", byId: `P${Math.floor(k / 12) % 4}`, playerId: "x", now });
+    }
+    const free = FILM_STORE_BYTES_MAX - storedBytes(s);
+    assert.ok(free >= PRUNE_TARGET_FREE_BYTES, "without queued captures the byte target is met");
+    assert.deepEqual(planAutoPrune(s, { now }), [], "…so nothing is pruned");
+    const reserved = Math.floor((free - PRUNE_TARGET_FREE_BYTES) / FRAME_RESERVE_BYTES) + 1;
+    assert.ok(FILM_STORE_MAX - storedFrames(s) - reserved >= PRUNE_TARGET_FREE, "the frames stay free either way: only the bytes bind");
+    assert.deepEqual(planAutoPrune(s, { now, reserved }).map((p) => p.roll), ["oooooooo"], `${reserved} queued captures take the free bytes below the target`);
+});
