@@ -11,7 +11,7 @@ import {
     encodeStoreFrame, decodeStoreFrame, encodeSnapshot, decodeSnapshot, encodePhotoFrameRecord, decodePhotoFrameRecord,
     P2_PREFIX, PICTURE_SIZES, SNAPSHOT_P2_MAX, PHOTO_FRAME_RECORD_P2_MAX, P2_PALETTE_MAX, P2_LADDER, isPictureSize,
     p2Palette, encodeP2, decodeP2, coarsenCode, reduceCodes, fitP2, pictureFormat, snapshotMax, photoFrameRecordMax,
-    decodePicture, encodeSnapshotP2,
+    decodePicture, encodeSnapshotP2, decodePictureHeader,
 } from "../../src/behavior_pack/scripts/core/codec.js";
 import { develop, codeColor, TC_GREY, TC_COUNT } from "../../src/behavior_pack/scripts/core/develop.js";
 import { captures } from "./captures.mjs";
@@ -1046,4 +1046,27 @@ test("Photo Frame record with a P2 picture: ≤ 12,288 B with any P2 snapshot an
     const p1snap = snapOf("bw", headerOfBytes(1024), LONG_DEV);
     const p1pic = encodeSnapshot(p1snap, worstCase("bw", 80, 60)).pic;
     assert.throws(() => encodePhotoFrameRecord({ ...base, id: SNAPSHOT_IDS.bw, snap: p1snap, pic: p1pic, name: "N".repeat(400) }), /more than 8000/);
+});
+
+test("decodePictureHeader: a snapshot's header at every picture size (decodeHeader is for raw frames); version, size, oversize, junk → a reason, never a throw", () => {
+    for (const [w, h] of PSIZES) {
+        const hd = typicalHeader(w, h);
+        const d = noThrow(() => decodePictureHeader(JSON.stringify(hd)), `${w}×${h}`);
+        assert.equal(d.ok, true, `${w}×${h}`);
+        assert.deepEqual(d.header, hd);
+        assert.deepEqual(decodePictureHeader(hd).header, hd, "an already parsed header");
+    }
+    // the header of a v0.2 picture is no raw-frame header in a build whose raw frames are smaller
+    if (!isFrameSize(160, 120)) assert.equal(decodeHeader(typicalHeader(160, 120)).ok, false);
+    assert.equal(decodePictureHeader(headerOfBytes(1024, 160, 120)).ok, true, "1,024 bytes fit");
+    const cases = [
+        [JSON.stringify({ ...typicalHeader(160, 120), v: 2 }), /version 2/],
+        [JSON.stringify({ ...typicalHeader(), w: 240, h: 180 }), /unsupported size/],
+        [JSON.stringify(headerOfBytes(1025, 160, 120)), /more than 1024/],
+        [headerOfBytes(1025, 160, 120), /1025 bytes, more than 1024/],
+        ["[1,2,3]", /not an object/],
+        ["{", /internal error/],
+        [undefined, /not an object/],
+    ];
+    for (const [x, re] of cases) failsWith(noThrow(() => decodePictureHeader(x), String(x).slice(0, 30)), re, String(x).slice(0, 30));
 });

@@ -790,6 +790,25 @@ function pictureHeaderError(h) {
 }
 
 /**
+ * A snapshot's header from its JSON or object: a v1 header of a PICTURE_SIZES size, ≤ 1 KB. decodeHeader() is for raw
+ * frames (FRAME_SIZES); a picture may be a size no raw frame of this build has, and a damaged snapshot still shows
+ * the caption card of the header it carries (viewer_flow.js).
+ * @param {unknown} x header JSON or an already parsed header object
+ * @returns {{ ok: true, header: Header } | Failure}
+ */
+export function decodePictureHeader(x) {
+    return guarded("header", () => {
+        let h = x;
+        if (typeof x === "string") {
+            if (utf8Bytes(x) > HEADER_MAX) return fail(`header: more than ${HEADER_MAX} bytes`);
+            h = JSON.parse(x);
+        }
+        const err = pictureHeaderError(h);
+        return err ? fail(err) : { ok: /** @type {const} */ (true), header: /** @type {Header} */ (h) };
+    });
+}
+
+/**
  * @param {unknown} s
  * @returns {string | null}
  */

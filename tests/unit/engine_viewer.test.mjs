@@ -802,3 +802,19 @@ test("the camera's frames: a capture job naming its reserved index (data.i) beyo
     assert.equal(back, 1);
     assert.deepEqual([...w.errors, ...w2.errors], []);
 });
+
+// ── review round (v0.2): what the tests above could not catch ──────────────────
+test("a damaged v0.2 snapshot (160×120, its P2 picture cut short) keeps its caption card: 'This snapshot is damaged' + who, where, when — a picture's header is no raw-frame header", async () => {
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+    const p = w.player();
+    const s = giveSnapshot(w, p, { big: true, pic: "P2:AAAA" });
+    assert.equal(decodeSnapshot(s.snap, "P2:AAAA").ok, false, "the fixture is damaged");
+    v.openSnapshot(p, { slot: 0 });
+    await w.tick(10);
+    assert.equal(ui.shown.length, 1);
+    assert.ok(hasKey(ui.shown[0].body, KEYS.damaged), "says it is damaged");
+    assert.ok(hasKey(ui.shown[0].body, "filmcam.msg.caption.by") && hasKey(ui.shown[0].body, "filmcam.msg.caption.where"),
+        `the card of its 160×120 header: ${JSON.stringify(ui.shown[0].body).slice(0, 200)}`);
+    assert.deepEqual(buttonKeys(ui.shown[0]), [KEYS.picture]);
+    assert.deepEqual(w.errors, []);
+});

@@ -33,7 +33,7 @@
 // rejection, and never another player's problem.
 
 import { ENGINE } from "./registry.js";
-import { decodeSnapshot, decodeStoreFrame, decodeHeader, SNAPSHOT_IDS } from "../core/codec.js";
+import { decodeSnapshot, decodeStoreFrame, decodeHeader, decodePictureHeader, SNAPSHOT_IDS } from "../core/codec.js";
 import { prepareDevelop, developRows } from "../core/develop.js";
 import { hasFrame, readFrame, touchRoll } from "../core/film_store.js";
 import { frameCode } from "../core/darkroom.js";
@@ -255,7 +255,8 @@ export function createViewer(ctx, ui, o = {}) {
             else e.indices = d.indices;
         } else {
             const snap = parseObject(snapJson);
-            const hd = snap ? decodeHeader(snap.h) : undefined;
+            // a picture's header (PICTURE_SIZES), not a raw frame's: a damaged 160×120 snapshot keeps its caption card
+            const hd = snap ? decodePictureHeader(snap.h) : undefined;
             e = { process: typeof snap?.p === "string" ? snap.p : "color", snap, header: hd?.ok === true ? hd.header : undefined, damaged: true };
             log(`a damaged snapshot (${player.name}): ${d.reason}`);
         }
