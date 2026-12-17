@@ -30,10 +30,10 @@ const PLAYER = "minecraft:player";
 /**
  * The query's `closest`: the nearest this many entities within the radius, in every direction, get one location read
  * (in the shutter tick: once per photo). Measured on BDS 1.26.66.1 under emulation (E2E 'capture: a crowd beside the
- * photographer', 2026-12-17; means of 30 calls on a 1-ms clock): the query itself 0.1 ms for 152 entities and 0.27 ms
- * for 502; a location read 0.8–1.4 µs, a box read 2.5–4 µs. All entity reads of one shutter with the cow in view and
- * the crowd beside: 0.6–0.7 ms at 150 chickens (the v0.1 query: 1.0–1.1 ms, for 64 chickens and no cow) and
- * 1.9–2.2 ms at 500 (v0.1: 1.1–1.2 ms). Past 1,024 entities within 96 blocks the nearest 1,024 are looked at.
+ * photographer', four runs on 2026-12-17; means of 30 calls on a 1-ms clock): the query itself 0.1 ms for 152 entities
+ * and 0.27–0.30 ms for 502; a location read 0.8–1.4 µs, a box read 2.5–4 µs. All entity reads of one shutter with the
+ * cow in view and the crowd beside: 0.6–0.7 ms at 150 chickens (the v0.1 query: 1.0–1.1 ms, for 64 chickens and no
+ * cow) and 1.9–2.3 ms at 500 (v0.1: 1.1–1.7 ms). Past 1,024 entities within 96 blocks the nearest 1,024 are looked at.
  */
 export const CAMERA_QUERY_MAX = 1024;
 /** A picture's aspect (tan(hfov/2) / tan(vfov/2)) when the view names none: 4:3, the viewfinder's window. */
