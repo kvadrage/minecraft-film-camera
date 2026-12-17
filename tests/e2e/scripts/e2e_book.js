@@ -23,7 +23,7 @@ import { MAX_LINES, pageCount, CHAPTERS } from "./core/guide_content.js";
 import { captionLines } from "./core/caption.js";
 import { encodePhotoFrameRecord } from "./core/codec.js";
 import { frameKey, frameCount, FRAME_MAX } from "./core/frames.js";
-import { storedFrames, deleteFrames, storeStatus, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, FRAME_BYTES_EST } from "./core/film_store.js";
+import { storedFrames, deleteFrames, storeStatus, partKey, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, FRAME_BYTES_EST } from "./core/film_store.js";
 import { rayBudgetMs, PLAYER_CAPTURES_MAX, CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT } from "./core/queue.js";
 import { XRAY_SPAN, XRAY_RANGE, XRAY_PLAYERS } from "./core/thermal.js";
 import {
@@ -35,6 +35,20 @@ import { loadedCamera, exposedFilm, snapshot, fillInventory, header } from "./e2
 
 const Z = ZONES.book;
 const HANDBOOK = "filmcam:handbook";
+
+// engine/ctx.js logs what the film store repaired at world load — once, before any test can run. This module is loaded
+// before the world exists (e2e_entry.js), so the lines are collected from here on (the persistence test reads them).
+const LOAD_LOG = { ok: false, lines: /** @type {string[]} */ ([]) };
+try {
+    const warn = console.warn;
+    console.warn = (...args) => {
+        try {
+            if (typeof args[0] === "string" && args[0].includes("film store at load")) LOAD_LOG.lines.push(args[0]);
+        } catch { /* never break a log line */ }
+        return warn(...args);
+    };
+    LOAD_LOG.ok = true;
+} catch { /* console.warn can't be wrapped here: the persistence test says so */ }
 const STORY = ["camera", "film", "darkroom", "snapshots"];
 
 // ── helpers ────────────────────────────────────────────────────────────────────
@@ -1062,6 +1076,23 @@ persist("book: the world settings and the first operator's book flag survive a r
         createSettingsWriter(M.ctx).reset(undefined);
         world.setDynamicProperty("filmcam_test:book", undefined);
         check("reset to the defaults and the earlier flag afterwards", JSON.stringify(M.ctx.settings.get()) === JSON.stringify(defaults()) && (M.ctx.kv.get(BOOK_FLAG) ?? null) === (saved?.flag ?? null));
+    },
+});
+
+// ── the film store's load findings (engine/ctx.js, v0.2: orphan parts of multi-part frame records) ─────────────────
+/** Part 1 of a frame whose part 0 never made it (a frame's parts k ≥ 1 are written first, part 0 last: core/film_store.js). */
+const ORPHAN_PART = partKey("orph0001", 4, 1);
+persist("book: v0.2 — a frame part left without its frame (a crash between the writes of one multi-part record) is deleted at the next world load, and the load says so once in the log", {
+    async a() {
+        M.ctx.kv.set(ORPHAN_PART, "x");
+        check("the orphan part is in the world before the restart", M.ctx.kv.get(ORPHAN_PART) === "x" && ORPHAN_PART === "filmcam:fr|orph0001|4|1", ORPHAN_PART);
+    },
+    async b() {
+        check("the log is observed from before the world load (console.warn wrapped when this module loaded)", LOAD_LOG.ok);
+        check("the part is gone after the restart (core loadStore deleted it)", M.ctx.kv.get(ORPHAN_PART) === undefined, M.ctx.kv.get(ORPHAN_PART));
+        const lines = LOAD_LOG.lines.filter((l) => l.includes(ORPHAN_PART));
+        check("ctx logged it once at load: 'film store at load: frame parts without their frame deleted: filmcam:fr|orph0001|4|1'",
+            lines.length === 1 && lines[0].includes("film store at load: frame parts without their frame deleted: ") && !/Error/.test(lines[0]), LOAD_LOG.lines);
     },
 });
 
