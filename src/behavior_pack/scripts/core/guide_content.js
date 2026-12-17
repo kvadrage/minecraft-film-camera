@@ -88,7 +88,7 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.camera.nofilm": 0,   // Without film it is binoculars, night vision and a thermal viewer
     "filmcam.guide.camera.lowered": 0,  // Getting hurt or switching items lowers it too
     "filmcam.guide.camera.menu": 0,     // The camera menu: view frames, eject the film, the mode, the picture, help
-    "filmcam.guide.camera.instant": 0,  // The shutter is instant: the frame finishes by itself while you shoot on
+    "filmcam.guide.camera.instant": 0,  // The shutter is instant: the frame finishes by itself while you keep shooting
     "filmcam.guide.camera.pending": 1,  // Frames finishing at a time: up to %s ∙ with more the camera is busy for a moment
     "filmcam.guide.camera.shutter": 0,  // After a click the film winds on ∙ players nearby hear the shutter
     // the thermal view (GuideRules.thermal: core/thermal.js XRAY_SPAN, XRAY_RANGE, XRAY_PLAYERS)
@@ -120,7 +120,7 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.film.blank": 0,      // A blank frame has no picture any more (lost or already developed): it costs nothing
     // darkroom
     "filmcam.guide.dark.table": 0,      // Tap a Darkroom Table while you carry an Exposed Film
-    "filmcam.guide.dark.camera": 0,     // Or with the camera in hand: its shot frames are developed, the film stays in it and you shoot on
+    "filmcam.guide.dark.camera": 0,     // Or with the camera in hand: its frames are developed, the film stays in it — keep shooting
     "filmcam.guide.dark.as_shot": 0,    // As shot: every frame gets the process of its mode
     "filmcam.guide.dark.change": 0,     // Change process or frames: another process, or skip frames
     "filmcam.guide.dark.portion": 1,    // Frames per portion: %s ∙ one portion costs:   (the cost lines follow it)

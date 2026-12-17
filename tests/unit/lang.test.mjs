@@ -452,7 +452,7 @@ test("v0.2 the instant shutter: no handbook or first-raise line tells the reader
     }
     // the check bites: v0.1's progress line would fail it
     assert.ok(/exposing/i.test(readLang("en_US").get("filmcam.msg.shot.exposing")) && /экспозиц/i.test(readLang("ru_RU").get("filmcam.msg.shot.exposing")));
-    assert.equal(readLang("en_US").get("filmcam.guide.camera.instant"), "The shutter is instant: the frame finishes by itself while you shoot on");
+    assert.equal(readLang("en_US").get("filmcam.guide.camera.instant"), "The shutter is instant: the frame finishes by itself while you keep shooting");
     assert.equal(readLang("ru_RU").get("filmcam.guide.camera.instant"), "Затвор срабатывает сразу: кадр готовится сам, а вы снимаете дальше");
 });
 
@@ -497,7 +497,7 @@ test("v0.2 the camera menu's lines list [View frames] first, in the menu button'
 
 test("v0.2 Russian handbook lines use the add-on's own words: «Фотоаппарат» at the table (never «камера» for the item there), «Тепловизор», «Творческий режим», «кадр» for a frame on film", () => {
     const ru = readLang("ru_RU");
-    assert.equal(ru.get("filmcam.guide.dark.camera"), "Или с фотоаппаратом в руке: его кадры проявятся, плёнка останется в нём — снимайте дальше");
+    assert.equal(ru.get("filmcam.guide.dark.camera"), "Или с фотоаппаратом в руке: кадры проявятся, плёнка останется в нём — снимайте дальше");
     assert.ok(!/камер/i.test(ru.get("filmcam.guide.dark.camera")));
     assert.ok(ru.get("filmcam.guide.camera.fly").startsWith(ru.get("filmcam.guide.film.creative").split(":")[0]), "the same «Творческий режим» as the film chapter");
     assert.equal(ru.get("filmcam.guide.film.cam_frames"), "Плёнка ещё в фотоаппарате: «%s» в меню камеры");
