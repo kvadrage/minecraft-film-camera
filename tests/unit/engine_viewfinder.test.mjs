@@ -743,7 +743,20 @@ test("the camera menu: body and buttons; [Mode] and [Zoom] store on the camera a
         const f0 = platform.shown[0];
         assert.ok(hasKey(f0.title, "filmcam.msg.menu.title") && hasKey(f0.body, "filmcam.msg.menu.nofilm"));
         assert.deepEqual(f0.buttons.map((b) => b.text.translate), ["filmcam.msg.menu.btn.mode", "filmcam.msg.menu.btn.zoom", "filmcam.msg.menu.btn.picture", "filmcam.msg.menu.btn.help"], "no [Eject film] without a film");
-        assert.ok(hasKey(f0.buttons[2].text, "filmcam.tier.simple"), "[Picture: Simple] from ENGINE.viewer.tierOf");
+        assert.ok(hasKey(f0.buttons[2].text, "filmcam.tier.fine") && !hasKey(f0.buttons[2].text, "filmcam.tier.simple"),
+            "v0.2: the menu never offers the retired simple tier — a 'simple' from ENGINE.viewer.tierOf (a v0.1 value) reads [Picture: Fine]");
+        for (const [t, key] of [["fine", "filmcam.tier.fine"], ["text", "filmcam.tier.text"], ["sharp", "filmcam.tier.text"]]) {
+            const saved = ENGINE.viewer.tierOf;
+            implement("viewer", { tierOf: () => /** @type {any} */ (t) });
+            try {
+                platform.answers.push(() => ({ canceled: true }));
+                await vf.menu(p, {});
+                assert.ok(hasKey(platform.shown.at(-1).buttons[2].text, key), `tierOf '${t}' → ${key} (the label names what the viewers draw; junk reads as the stub's text)`);
+            } finally {
+                implement("viewer", { tierOf: saved });
+            }
+        }
+        platform.shown.length = 4;
         const cam = parseCam(p.hand.dp.get("filmcam:cam"));
         assert.deepEqual([cam.mode, cam.zoom], ["night", 1.5]);
         assert.ok(hasKey(platform.shown[1].buttons[0].text, "filmcam.mode.night"), "the next page shows the new mode");

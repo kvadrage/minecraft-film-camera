@@ -68,7 +68,13 @@ const FIRST_PERSON = "minecraft:first_person";
 const HUD_HIDE = 0; // HudVisibility.Hide
 const HUD_RESET = 1; // HudVisibility.Reset
 const EASE_LINEAR = "Linear"; // EasingType.Linear
-const TIERS = Object.freeze(["fine", "simple", "text"]);
+/**
+ * The picture tiers the camera menu's [Picture: …] label knows (v0.2: fine and text — the simple tier is retired; the
+ * button's cycle is the viewers' own, ENGINE.viewer.cycleTier: fine → text → fine, engine/viewer_pages.js TIERS).
+ */
+const TIERS = Object.freeze(["fine", "text"]);
+/** v0.1's retired tier (a value an older build stored) reads as this one, as in the viewers (effectiveTier). */
+const RETIRED_TIER = "fine";
 
 /**
  * @typedef {import("../core/viewfinder.js").VfState} VfState
@@ -563,6 +569,7 @@ export function createViewfinder(ctx, platform) {
         try {
             const t = ENGINE.viewer.tierOf(p);
             if (TIERS.includes(t)) tier = t;
+            else if (/** @type {string} */ (t) === "simple") tier = RETIRED_TIER; // never offered: 'Picture: Simple' named a tier no viewer draws
         } catch (e) {
             ctx.error("viewfinder menu tierOf", e);
         }
