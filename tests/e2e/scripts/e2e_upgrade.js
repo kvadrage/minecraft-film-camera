@@ -298,6 +298,9 @@ test("upgrade: a v0.1.2 camera whose full roll was never rewound (12/12: the inv
         const film = slot === undefined ? null : filmAt(sim, slot);
         check("an Exposed Film of that roll with frames 1–12; the camera is empty", !!film && film.roll === R.roll && film.shot === 12 && JSON.stringify(film.fr) === JSON.stringify(R.frames) &&
             film.m === R.m && film.by === camData("cameraFull").film.by && camAt(sim, 0)?.film === null, { film, cam: camAt(sim, 0) });
+        const first = decodeStoreFrame(recordFor(R.roll, 0, "p1"));
+        check("the film's t0 is the shutter tick of the roll's first frame, read from the v0.1.2 record's header (not the tick of the rewind)", !!film && first.ok === true && Number.isInteger(first.header.tick) &&
+            film.t0 === first.header.tick && film.t0 !== system.currentTick, film && { t0: film.t0, t1: film.t1, tick: first.ok === true ? first.header.tick : first.reason });
         check("all twelve v0.1.2 records are still in the store, untouched", rollInfo(M.ctx.store, R.roll)?.frames.size === 12 && R.frames.every((i) => M.ctx.kv.get(storeFrameKey(R.roll, i)) === recordFor(R.roll, i, "p1")));
         if (slot !== undefined) {
             inv(sim).swapItems(slot, 1, inv(sim));
