@@ -14,7 +14,8 @@
 //   1. the WIDE query (closest: CAMERA_QUERY_MAX);
 //   2. one location read each;
 //   3. the nearest inside the picture's cone (the cone through the picture's corners), widened by BOX_REACH blocks
-//      around each location — the location is the feet, the box reaches around it;
+//      around each location — the location is the feet, the box reaches around it. A type whose box reaches farther
+//      (LARGE_TYPES: the ender dragon) is asked for by type and tested with its own reach;
 //   4. nearest first, until n are kept: the entity's box (getAABB) against the same cone — its bounding sphere,
 //      BOX_SLACK × as large + BOX_PAD (a mob model is scaled by the box's height and turned by the body yaw: its long
 //      side can pass the square box) — then the other reads (game mode, invisibility). core/capture_plan.js drops by the
@@ -40,11 +41,21 @@ export const CAMERA_QUERY_MAX = 1024;
 export const VIEW_ASPECT = 4 / 3;
 /**
  * Blocks around an entity's location (its feet) that its box may reach: the wide location test before a box is read.
- * 5 covers every mob up to the ghast (4 × 4 × 4: its far top corner is 4.9 from its feet); only the ender dragon's
- * 13-block box is wider (kept while its centre is within 5 blocks of the picture's cone). A larger value would read
- * the box of every neighbour that far around the photographer: the pen the query must not drown in.
+ * 5 covers every mob up to the ghasts (4.02 × 4 × 4.02: the far top corner is 4.91 from the feet); only the ender
+ * dragon's box is wider (LARGE_TYPES). A larger value would read the box of every neighbour that far around the
+ * photographer: the pen the query must not drown in.
  */
 export const BOX_REACH = 5;
+/**
+ * The entity types whose box reaches farther from the feet than BOX_REACH, each with its reach in blocks. In the
+ * vanilla data of BDS 1.26.66.1 that is the ender dragon alone (collision box 13 × 4; getAABB on that build: extent
+ * 6.5, 2, 6.5 around a centre 2 above the feet — its far top corner is 10.02 from them); the next largest are the
+ * ghasts. With a view each is asked for by type — one more engine query: 0.01–0.05 ms with 0–500 other entities
+ * around (BDS 1.26.66.1 under emulation, means of 100–300 calls on a 1-ms clock) — and takes its own reach in the
+ * location test; the wide query leaves these types out, so none is read twice. With BOX_REACH alone a dragon beside
+ * the photographer was dropped while a third of the picture was its box.
+ */
+export const LARGE_TYPES = Object.freeze([Object.freeze({ type: "minecraft:ender_dragon", reach: 10.5 })]);
 /** The box test's sphere: BOX_SLACK × the box's half-diagonal + BOX_PAD blocks (see the header, step 4). */
 export const BOX_SLACK = 2;
 export const BOX_PAD = 0.5;
@@ -76,15 +87,19 @@ const isVec = (v) => !!v && typeof v === "object" && Number.isFinite(/** @type {
  * @returns {any[]}
  */
 export function visibleEntities(dimension, origin, radius, n, o = {}) {
+    const view = o.view && isVec(o.view.dir) && o.view.vfov > 0 && o.view.vfov < 180 ? o.view : null;
+    const hidden = o.hiddenTypes ?? [];
+    // the types with their own reach: only a view has a location test to widen
+    const large = view ? LARGE_TYPES.filter((t) => !hidden.includes(t.type)) : [];
     let found;
     try {
         // never excludeGameModes: that filter drops EVERY non-player entity (F45) — spectators are filtered below
-        found = dimension.getEntities({ location: origin, maxDistance: radius, excludeTypes: [...(o.hiddenTypes ?? [])], closest: CAMERA_QUERY_MAX });
+        found = dimension.getEntities({ location: origin, maxDistance: radius, excludeTypes: [...hidden, ...large.map((t) => t.type)], closest: CAMERA_QUERY_MAX });
     } catch (e) {
         if (o.onError) o.onError(e);
         return [];
     }
-    /** @type {{ ref: any, location: Vec3 }[]} */
+    /** @type {{ ref: any, location: Vec3, margin?: number }[]} */
     const located = [];
     for (const e of found ?? []) {
         try {
@@ -92,7 +107,16 @@ export function visibleEntities(dimension, origin, radius, n, o = {}) {
             if (isVec(l)) located.push({ ref: e, location: l });
         } catch { /* gone */ }
     }
-    const view = o.view && isVec(o.view.dir) && o.view.vfov > 0 && o.view.vfov < 180 ? o.view : null;
+    for (const t of large) {
+        try {
+            for (const e of dimension.getEntities({ type: t.type, location: origin, maxDistance: radius }) ?? []) {
+                try {
+                    const l = e.location;
+                    if (isVec(l)) located.push({ ref: e, location: l, margin: t.reach });
+                } catch { /* gone */ }
+            }
+        } catch { /* a type this server does not know: none of it is here */ }
+    }
     const dir = view ? view.dir : { x: 0, y: 0, z: 1 };
     const half = view ? viewHalfAngle(view.vfov, view.aspect ?? VIEW_ASPECT) : Math.PI;
     const near = nearestInCone(located, { eye: origin, dir, half, margin: view ? BOX_REACH : 0 });

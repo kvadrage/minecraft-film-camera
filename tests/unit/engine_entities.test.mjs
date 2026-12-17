@@ -1,24 +1,33 @@
 // Unit tests for engine/entities.js — the entity query of the camera (the picture's cameraEntities and
 // ctx.visibleEntities run it), over a fake Dimension whose getEntities cuts like the engine: maxDistance, then the
-// `closest` nearest in EVERY direction; with excludeGameModes it returns players only (F45).
+// `closest` nearest in EVERY direction; `type` returns that type alone; with excludeGameModes it returns players only
+// (F45).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { visibleEntities, CAMERA_QUERY_MAX, VIEW_ASPECT, BOX_REACH, BOX_SLACK, BOX_PAD, SPECTATOR } from "../../src/behavior_pack/scripts/engine/entities.js";
-import { cameraEntities, ENTITY_MAX, ENTITY_RADIUS } from "../../src/behavior_pack/scripts/engine/capture_world.js";
+import { visibleEntities, CAMERA_QUERY_MAX, VIEW_ASPECT, BOX_REACH, BOX_SLACK, BOX_PAD, LARGE_TYPES, SPECTATOR } from "../../src/behavior_pack/scripts/engine/entities.js";
+import { cameraEntities, entitySnap, ENTITY_MAX, ENTITY_RADIUS } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import { QUERY_MAX, viewHalfAngle, sphereInCone } from "../../src/behavior_pack/scripts/core/entity_view.js";
 import { forwardFromRotation } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { zoomFov } from "../../src/behavior_pack/scripts/core/zoom.js";
+import { runCapture } from "../../src/behavior_pack/scripts/core/capture_plan.js";
+import { MOB_MODELS, placeModel } from "../../src/behavior_pack/scripts/core/mobmodels.js";
+import { createFakeWorld } from "./fakeworld.mjs";
 
 const DEG = Math.PI / 180;
 /** The photographer's eye and view: looking south (+z), level, 1× (60°), 4:3. */
 const EYE = { x: 8.5, y: -58.38, z: 8.5 };
 const VIEW = { dir: forwardFromRotation(0, 0), vfov: zoomFov(1), aspect: 4 / 3 };
 const FEET_Y = -60;
+/** Collision boxes [width, height] (the vanilla data of BDS 1.26.66.1: the 20 mobs with a model, and the largest ones). */
 const SIZES = /** @type {Record<string, [number, number]>} */ ({
     "minecraft:chicken": [0.6, 0.8], "minecraft:cow": [0.9, 1.3], "minecraft:sheep": [0.9, 1.3], "minecraft:player": [0.6, 1.8],
-    "minecraft:zombie": [0.6, 1.9], "minecraft:ghast": [4, 4], "minecraft:pig": [0.9, 0.9], "minecraft:arrow": [0.25, 0.25],
+    "minecraft:zombie": [0.6, 1.9], "minecraft:ghast": [4.02, 4], "minecraft:pig": [0.9, 0.9], "minecraft:arrow": [0.25, 0.25],
+    "minecraft:skeleton": [0.6, 1.9], "minecraft:creeper": [0.6, 1.8], "minecraft:spider": [1.4, 0.9], "minecraft:villager_v2": [0.6, 1.9],
+    "minecraft:wolf": [0.6, 0.8], "minecraft:cat": [0.48, 0.56], "minecraft:horse": [1.4, 1.6], "minecraft:iron_golem": [1.4, 2.9],
+    "minecraft:fox": [0.7, 0.6], "minecraft:rabbit": [0.67, 0.67], "minecraft:llama": [0.9, 1.87], "minecraft:goat": [0.9, 1.3],
+    "minecraft:bee": [0.55, 0.5], "minecraft:axolotl": [0.75, 0.42], "minecraft:ender_dragon": [13, 4], "minecraft:happy_ghast": [4, 4],
 });
 
 let ids = 0;
@@ -27,7 +36,7 @@ let ids = 0;
  * @param {string} typeId @param {number} x @param {number} z @param {Record<string, any>} [o]
  */
 function ent(typeId, x, z, o = {}) {
-    const [w, h] = SIZES[typeId] ?? [0.6, 1.8];
+    const [w, h] = (SIZES[typeId] ?? [0.6, 1.8]).map((v) => v * (o.scale ?? 1));
     const loc = { x, y: o.y ?? FEET_Y, z };
     const reads = { location: 0, aabb: 0, effect: 0, mode: 0 };
     return {
@@ -50,6 +59,8 @@ function ent(typeId, x, z, o = {}) {
             reads.mode++;
             return o.mode ?? "Survival";
         },
+        getRotation: () => ({ x: 0, y: o.yaw ?? 0 }),
+        getComponent: () => undefined,
     };
 }
 /** A point `d` blocks from the eye (on the ground), `deg` off the view direction toward +x. */
@@ -65,13 +76,25 @@ function fakeDim(entities) {
             dim.queries.push(q);
             const d = (/** @type {any} */ e) => { const l = e.__loc; return Math.hypot(l.x - q.location.x, l.y - q.location.y, l.z - q.location.z); };
             for (const e of dim.entities) { const r = e.reads.location; try { e.__loc = e.location; } catch { e.__loc = { x: 1e9, y: 0, z: 0 }; } e.reads.location = r; }
-            let list = dim.entities.filter((e) => !(q.excludeTypes ?? []).includes(e.typeId) && (q.maxDistance === undefined || d(e) <= q.maxDistance));
+            let list = dim.entities.filter((e) => (q.type === undefined || e.typeId === q.type) && !(q.excludeTypes ?? []).includes(e.typeId) && (q.maxDistance === undefined || d(e) <= q.maxDistance));
             if (q.excludeGameModes) list = list.filter((e) => e.typeId === "minecraft:player" && !q.excludeGameModes.includes(e.getGameMode())); // F45
             if (q.closest !== undefined) list = [...list].sort((a, b) => d(a) - d(b)).slice(0, q.closest);
             return list;
         },
     };
     return dim;
+}
+
+/** A CaptureWorld over a fake voxel world (the capture core's own reads; no entities: they come in the params). */
+function worldAdapter(world) {
+    return {
+        getBlockFromRay(l, d, o) {
+            const h = world.getBlockFromRay(l, d, o);
+            return h ? { face: h.face, faceLocation: h.faceLocation, block: { typeId: h.block.typeId, location: h.block.location } } : h;
+        },
+        isChunkLoaded: (l) => world.isChunkLoaded(l), getLightLevel: (l) => world.getLightLevel(l), getSkyLightLevel: (l) => world.getSkyLightLevel(l),
+        mapColor: () => undefined, blockName: () => "tile.grass.name",
+    };
 }
 
 /** n chickens beside and behind the photographer (90°…270° off the view), 2–12 blocks away: nearer than anything ahead. */
@@ -127,15 +150,22 @@ test("the query is wide and never filters game modes in the engine (F45); the co
     const dim = fakeDim([...chickens, cow, pig, self]);
     const got = visibleEntities(dim, EYE, 96, 64, { self, view: VIEW, hiddenTypes: ["minecraft:item", "minecraft:arrow"] });
     assert.deepEqual(got, [pig, cow], "nearest first");
-    assert.equal(dim.queries.length, 1, "one engine query");
+    const large = LARGE_TYPES.map((t) => t.type);
+    assert.deepEqual(large, ["minecraft:ender_dragon"]);
+    assert.equal(dim.queries.length, 1 + large.length, "one wide engine query, and one by type for each type with its own reach");
     const q = dim.queries[0];
     assert.deepEqual(q.location, EYE);
     assert.equal(q.maxDistance, 96);
     assert.equal(q.closest, CAMERA_QUERY_MAX);
     assert.ok(CAMERA_QUERY_MAX >= 4 * QUERY_MAX && CAMERA_QUERY_MAX >= 8 * 2 * ENTITY_MAX, "far wider than the old 2 × n");
-    assert.deepEqual(q.excludeTypes, ["minecraft:item", "minecraft:arrow"]);
+    assert.deepEqual(q.excludeTypes, ["minecraft:item", "minecraft:arrow", ...large], "the hidden types, and the large ones (asked for by type: never read twice)");
     assert.equal("excludeGameModes" in q, false, "never excludeGameModes: it drops every mob (F45)");
     assert.deepEqual(Object.keys(q).sort(), ["closest", "excludeTypes", "location", "maxDistance"]);
+    assert.deepEqual(dim.queries.slice(1), large.map((type) => ({ type, location: EYE, maxDistance: 96 })), "by type: no cut, no game-mode filter");
+    // without a view there is no location test to widen: the one wide query, the large types in it
+    const dim1 = fakeDim([ent("minecraft:cow", ...off(0, 40)), ent("minecraft:pig", ...off(20, 12))]);
+    visibleEntities(dim1, EYE, 96, 64, { hiddenTypes: ["minecraft:item"] });
+    assert.deepEqual(dim1.queries, [{ location: EYE, maxDistance: 96, excludeTypes: ["minecraft:item"], closest: CAMERA_QUERY_MAX }]);
     // one location read each; a box only for those whose location passes the wide cone; the rest only for those in view
     assert.ok(chickens.every((e) => e.reads.location === 1), "one location read per entity of the query");
     const boxed = chickens.filter((e) => e.reads.aabb > 0);
@@ -247,6 +277,126 @@ test("the picture's cone: the FOV of the zoom used and the aspect decide; a mob'
         else dropped++;
     }
     assert.ok(kept > 300 && dropped > 1500, `the test is no pass-through (${kept} kept, ${dropped} dropped)`);
+});
+
+test("an ender dragon beside the photographer (its box is 13 × 4 × 13: the far corner 10 blocks from its feet): feet outside the picture's cone by more than BOX_REACH, a part of the box in the picture — it is among the picture's entities and the capture draws it; behind the photographer it is not; a hidden type is not asked for", () => {
+    const large = LARGE_TYPES.find((t) => t.type === "minecraft:ender_dragon");
+    assert.ok(large && large.reach >= Math.hypot(6.5, 4, 6.5) && large.reach < 12, "its reach covers the box's far top corner (10.02)");
+    assert.ok(LARGE_TYPES.every((t) => t.reach > BOX_REACH));
+    assert.ok(Math.hypot(SIZES["minecraft:ghast"][0] / 2, SIZES["minecraft:ghast"][1], SIZES["minecraft:ghast"][0] / 2) < BOX_REACH, "the next largest boxes (the ghasts) are within BOX_REACH");
+    // feet 13 blocks to the side and 4 ahead: 73° off the view axis (the cone: 43.9°; BOX_REACH at 13.7 blocks adds
+    // 21.4°: not enough). Its box reaches to 6.5 blocks from the axis, 10.5 blocks ahead: inside the picture's edge (37.6°)
+    const dragon = ent("minecraft:ender_dragon", EYE.x - 13, EYE.z + 4, { yaw: 30 });
+    const d = Math.hypot(13, 4, EYE.y - FEET_Y), angle = Math.acos(4 / d) / DEG;
+    const half = viewHalfAngle(VIEW.vfov, VIEW.aspect) / DEG;
+    assert.ok(angle > half + Math.asin(BOX_REACH / d) / DEG + 5 && angle < half + Math.asin(large.reach / d) / DEG, `the feet are ${angle.toFixed(1)}° off: past BOX_REACH's margin, within the dragon's own`);
+    const chickens = crowd(140);
+    const cow = ent("minecraft:cow", ...off(3, 30));
+    const dim = fakeDim([...chickens, dragon, cow]);
+    assert.deepEqual(visibleEntities(dim, EYE, 96, 64, { view: VIEW }), [dragon, cow], "nearest first, the crowd beside left out");
+    assert.deepEqual(dragon.reads, { location: 1, aabb: 1, effect: 1, mode: 0 }, "read once (the wide query leaves its type out)");
+    // the capture draws it: the picture with the query's entities has the dragon's pixels, as the picture with every entity
+    const world = createFakeWorld();
+    world.fill(-40, -61, -40, 60, -61, 60, "grass_block");
+    const adapter = worldAdapter(world);
+    const shot = (list) => runCapture({ origin: EYE, yaw: 0, pitch: 0, w: 80, h: 60, vfov: VIEW.vfov, maxReach: 96, entities: list.map(entitySnap).filter(Boolean), mobModels: true, plantPass: true, adaptive: false }, adapter);
+    const inView = shot(visibleEntities(dim, EYE, 96, 64, { view: VIEW })), every = shot([dragon, cow, ...chickens]);
+    assert.deepEqual(inView.words, every.words);
+    const px = inView.mobs.find(([k]) => k === "entity.ender_dragon.name");
+    assert.ok(px && px[1] === 1 && inView.stats.entities > 100, `the dragon is in the picture (${inView.stats.entities} entity pixels of 4,800)`);
+    // behind the photographer: out of the picture (asked for, read, dropped by its box)
+    const behind = ent("minecraft:ender_dragon", ...off(180, 30));
+    assert.deepEqual(visibleEntities(fakeDim([behind, cow]), EYE, 96, 64, { view: VIEW }), [cow]);
+    // straight above while looking level, 30 blocks up: not in the picture either
+    const above = ent("minecraft:ender_dragon", EYE.x, EYE.z, { y: FEET_Y + 30 });
+    assert.deepEqual(visibleEntities(fakeDim([above]), EYE, 96, 64, { view: VIEW }), []);
+    // the photographer inside the box (standing under a perched dragon): always kept
+    const over = ent("minecraft:ender_dragon", EYE.x + 5, EYE.z - 5, { y: FEET_Y - 1 });
+    assert.deepEqual(visibleEntities(fakeDim([over]), EYE, 96, 64, { view: { ...VIEW, dir: forwardFromRotation(0, -80) } }), [over]);
+    // beyond the radius by its feet: not asked for; a caller that hides the type: no query by type, and it stays hidden
+    assert.deepEqual(visibleEntities(fakeDim([dragon]), EYE, 10, 64, { view: VIEW }), []);
+    const dimH = fakeDim([dragon, cow]);
+    assert.deepEqual(visibleEntities(dimH, EYE, 96, 64, { view: VIEW, hiddenTypes: ["minecraft:ender_dragon"] }), [cow]);
+    assert.equal(dimH.queries.length, 1);
+    // a server that fails the query by type: the rest of the picture's entities are still returned
+    const dimF = fakeDim([dragon, cow]);
+    const real = dimF.getEntities;
+    dimF.getEntities = (q) => { if (q.type) throw new Error("unknown type"); return real(q); };
+    assert.deepEqual(visibleEntities(dimF, EYE, 96, 64, { view: VIEW }), [cow]);
+    // without a view: the plain nearest, the dragon among them, read once
+    const dimN = fakeDim([dragon, cow]);
+    assert.deepEqual(visibleEntities(dimN, EYE, 96, 64, {}), [dragon, cow]);
+    assert.equal(dimN.queries.length, 1);
+});
+
+test("the box test's sphere holds every placed mob model: core/capture_plan.js keeps a model by the bounding sphere of its own box — turned by the body yaw, scaled by the height, longer than the mob's square box — and that sphere lies inside BOX_SLACK × the box's half-diagonal + BOX_PAD around the box centre, and inside BOX_REACH around the feet (adults and babies, every yaw)", () => {
+    let models = 0;
+    for (const [type, parts] of Object.entries(MOB_MODELS)) {
+        const size = SIZES[type];
+        assert.ok(size, `${type}: a collision box in this test's table`);
+        for (const scale of [1, 0.5]) {
+            const w = size[0] * scale, h = size[1] * scale;
+            for (let yaw = -180; yaw < 180; yaw += 15) {
+                const e = { center: { x: 0, y: h / 2, z: 0 }, extent: { x: w / 2, y: h / 2, z: w / 2 }, yaw };
+                const m = placeModel(parts, e, 0);
+                assert.ok(m);
+                const c = { x: (m.min.x + m.max.x) / 2, y: (m.min.y + m.max.y) / 2, z: (m.min.z + m.max.z) / 2 };
+                const r = Math.hypot(m.max.x - c.x, m.max.y - c.y, m.max.z - c.z);
+                const fromBox = Math.hypot(c.x - e.center.x, c.y - e.center.y, c.z - e.center.z) + r;
+                const sphere = BOX_SLACK * Math.hypot(e.extent.x, e.extent.y, e.extent.z) + BOX_PAD;
+                assert.ok(fromBox <= sphere, `${type} ×${scale} at yaw ${yaw}: the model reaches ${fromBox.toFixed(2)} from the box centre, the box test's sphere ${sphere.toFixed(2)}`);
+                assert.ok(Math.hypot(c.x, c.y, c.z) + r <= BOX_REACH, `${type} ×${scale} at yaw ${yaw}: within BOX_REACH of the feet`);
+            }
+        }
+        models++;
+    }
+    assert.equal(models, 20);
+});
+
+test("the picture with the query's entities is the picture with EVERY entity around, pixel for pixel: random scenes of the 20 modelled mobs, ghasts and dragons — around the eye, around the frame's edge, anywhere within 70 blocks — at every zoom, level, up and down (core/capture_plan.js with mob models on draws both)", () => {
+    // a world with no block in it (every ray is a clean miss: sky or haze): the entities alone make the pictures differ
+    const adapter = { getBlockFromRay: () => undefined, isChunkLoaded: () => true, getLightLevel: () => 15, getSkyLightLevel: () => 15, mapColor: () => undefined, blockName: () => "" };
+    const types = [...Object.keys(MOB_MODELS), "minecraft:ghast", "minecraft:happy_ghast", "minecraft:ender_dragon"];
+    let seed = 20261217;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32);
+    let kept = 0, all = 0, entityPixels = 0, dragons = 0;
+    for (let s = 0; s < 160; s++) {
+        const eye = { x: 8.5, y: -58.38 + (s % 5 === 0 ? rnd() * 10 : 0), z: 8.5 };
+        const yaw = rnd() * 360 - 180, pitch = [0, 0, -30, 40, 75, -80][s % 6], vfov = [zoomFov(1), zoomFov(1.5), zoomFov(2), 66][s % 4];
+        const f = forwardFromRotation(yaw, pitch);
+        // two unit vectors across the view direction
+        const up = Math.abs(f.y) > 0.9 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
+        const rl = Math.hypot(f.y * up.z - f.z * up.y, f.z * up.x - f.x * up.z, f.x * up.y - f.y * up.x);
+        const r = { x: (f.y * up.z - f.z * up.y) / rl, y: (f.z * up.x - f.x * up.z) / rl, z: (f.x * up.y - f.y * up.x) / rl };
+        const u = { x: r.y * f.z - r.z * f.y, y: r.z * f.x - r.x * f.z, z: r.x * f.y - r.y * f.x };
+        const list = [];
+        const n = 4 + Math.floor(rnd() * 26);
+        for (let k = 0; k < n; k++) {
+            const type = types[Math.floor(rnd() * types.length)];
+            let x, y, z;
+            if (k % 4 === 0) { // around the eye, in any direction
+                const a = rnd() * 2 * Math.PI, d = rnd() * 4;
+                x = eye.x + Math.sin(a) * d; z = eye.z + Math.cos(a) * d; y = FEET_Y + (rnd() < 0.3 ? rnd() * 3 : 0);
+            } else if (k % 4 === 1) { // around the frame's edge: 30°…60° off the view direction, any side
+                const o = (30 + rnd() * 30) * DEG, roll = rnd() * 2 * Math.PI, d = 2 + rnd() * 60;
+                const side = { x: r.x * Math.cos(roll) + u.x * Math.sin(roll), y: r.y * Math.cos(roll) + u.y * Math.sin(roll), z: r.z * Math.cos(roll) + u.z * Math.sin(roll) };
+                x = eye.x + (f.x * Math.cos(o) + side.x * Math.sin(o)) * d; y = eye.y + (f.y * Math.cos(o) + side.y * Math.sin(o)) * d - 0.6; z = eye.z + (f.z * Math.cos(o) + side.z * Math.sin(o)) * d;
+            } else { // anywhere within 70 blocks, some of them in the air
+                const a = rnd() * 2 * Math.PI, d = rnd() * 70;
+                x = eye.x + Math.sin(a) * d; z = eye.z + Math.cos(a) * d; y = FEET_Y + (rnd() < 0.3 ? rnd() * 20 : 0);
+            }
+            list.push(ent(type, x, z, { y, yaw: rnd() * 360 - 180, scale: rnd() < 0.15 ? 0.5 : 1 }));
+            if (type === "minecraft:ender_dragon") dragons++;
+        }
+        const inView = visibleEntities(fakeDim(list), eye, 96, 1e9, { view: { dir: f, vfov, aspect: 4 / 3 } });
+        const params = (ents) => ({ origin: eye, yaw, pitch, w: 64, h: 48, vfov, maxReach: 96, entities: ents.map(entitySnap).filter(Boolean), mobModels: true, plantPass: true, adaptive: false });
+        const a = runCapture(params(inView), adapter), b = runCapture(params(list), adapter);
+        assert.deepEqual(a.words, b.words, `scene ${s} (yaw ${yaw.toFixed(1)}, pitch ${pitch}, FOV ${vfov.toFixed(1)}): ${inView.length} of ${list.length} entities kept`);
+        assert.deepEqual(a.mobs, b.mobs);
+        kept += inView.length; all += list.length; entityPixels += b.stats.entities;
+    }
+    assert.ok(kept < all / 2 && kept > all / 10, `the query is no pass-through (${kept} of ${all} entities kept)`);
+    assert.ok(entityPixels > 20000 && dragons > 50, `the scenes have mobs in the picture (${entityPixels} entity pixels, ${dragons} dragons)`);
 });
 
 test("more than n in view: the nearest n, nearest first — and a herd in view is cut by distance, not by the query's order", () => {

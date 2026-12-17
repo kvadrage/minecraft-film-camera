@@ -16,7 +16,7 @@ import { __captureTest } from "./engine/capture_engine.js";
 import { __filmTest } from "./engine/film_engine.js";
 import { SHUTTER_SOUND, WINDER_SOUND, WINDER_DELAY_TICKS, SHUTTER_NEAR_VOLUME, CLICK_HOLD_TICKS } from "./engine/capture_area.js";
 import { WX_PROPERTY, headerOf, dimensionAdapter, cameraEntities, entitySnap, readSnapshot, weatherOfEvent, CAPTURE_W, CAPTURE_H, ENTITY_MAX, ENTITY_RADIUS } from "./engine/capture_world.js";
-import { CAMERA_QUERY_MAX } from "./engine/entities.js";
+import { CAMERA_QUERY_MAX, BOX_REACH, LARGE_TYPES } from "./engine/entities.js";
 import { MC_ENV } from "./engine/capture_env.js";
 import { decodeStoreFrame, encodeStoreFrame, encodeStoreFrameW1, storeRecordParts, utf8Bytes } from "./core/codec.js";
 import { castSteps, runCapture, createCapture, stepCapture, captureDone, captureResult } from "./core/capture_plan.js";
@@ -29,6 +29,7 @@ import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, ITEM_FILM, parseCam, parseF
 import { kindOf, albedoOf, heatOf, depthOf, faceOf, hasFlag, depthCode, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, KIND_SKY, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, FLAG_FOLIAGE, HEAT_HOT, FACE_UP } from "./core/pixel.js";
 import { blockColor } from "./data/block_colors_v1.js";
 import { zoomFov } from "./core/zoom.js";
+import { viewHalfAngle } from "./core/entity_view.js";
 import { basisFromRotation, forwardFromRotation, rayCamera, rayDir, rayBox, rayExitCell, faceExitT, hitDistance } from "./core/raymath.js";
 
 const Z = ZONES.capture;
@@ -1650,6 +1651,54 @@ test(`capture: a crowd beside the photographer (v0.2) — ${CROWD.n} chickens in
         fill(0, Y, CROWD.wallZ, 31, Y + 14, CROWD.wallZ, "air");
         dropRolls(roll);
     }
+}, { nocheats: true });
+
+// The ender dragon's box (13 × 4 × 13) reaches 10 blocks from its feet — twice BOX_REACH, the margin the query's location
+// test gives every other mob. With that margin alone a dragon beside the photographer was dropped while a part of its box
+// was in the picture; engine/entities.js LARGE_TYPES asks for it by type and gives it its own reach.
+test("capture: an ender dragon beside the photographer (v0.2) — its feet are far outside the picture's cone, a part of its 13 × 4 × 13 box is in the picture: the picture's query returns it, once (by type, with its own reach), the shutter's snapshot holds it, and a capture of that snapshot has its pixels and names it; the dragon lives for one tick", async () => {
+    let dragon, r;
+    const sim = await photographer("filmcam_dragon", 16, 37, 0, GameMode.Survival, 0);
+    const eye = sim.getHeadLocation(), rot = sim.getRotation();
+    const hidden = MC_ENV.hiddenEntityTypes;
+    const view = { dir: forwardFromRotation(rot.y, rot.x), vfov: zoomFov(1), aspect: CAPTURE_W / CAPTURE_H };
+    try {
+        // spawned, read and removed in ONE tick: it never flies, breaks a block or attacks anything
+        dragon = dim.spawnEntity("minecraft:ender_dragon", { x: eye.x + 13, y: Y, z: eye.z + 4 });
+        const box = dragon.getAABB(), loc = dragon.location, id = dragon.id;
+        const count = (list) => list.filter((e) => e.id === id).length;
+        const snap = readSnapshot(M.ctx, MC_ENV, sim, shot());
+        const res = runCapture({ ...snap.params, w: 80, h: 60, adaptive: false }, dimensionAdapter(dim, MC_ENV));
+        r = {
+            box, loc,
+            inView: count(cameraEntities(dim, eye, ENTITY_RADIUS, ENTITY_MAX, sim, hidden, view)),
+            viaCtx: count(M.ctx.visibleEntities(dim, eye, ENTITY_RADIUS, ENTITY_MAX, { self: sim, view })),
+            around: count(cameraEntities(dim, eye, ENTITY_RADIUS, ENTITY_MAX, sim, hidden)),
+            byType: dim.getEntities({ type: "minecraft:ender_dragon", location: eye, maxDistance: ENTITY_RADIUS }).length,
+            snapshot: snap.params.entities.map((e) => e.typeId), mobs: res.mobs, entityPixels: res.stats.entities, total: res.words.length,
+        };
+    } catch (e) {
+        r = { error: String(e) };
+    } finally {
+        try { dragon?.remove(); } catch { /* */ }
+    }
+    info("the dragon beside the photographer", r);
+    if (!check("an ender dragon can be spawned, read and removed in one tick", !r.error && !!r.box && dragon?.isValid === false, r.error ?? "ok")) return;
+    const to = { x: r.loc.x - eye.x, y: r.loc.y - eye.y, z: r.loc.z - eye.z };
+    const d = Math.hypot(to.x, to.y, to.z);
+    const deg = (a) => Math.round((a * 1800) / Math.PI) / 10;
+    const off = Math.acos((to.x * view.dir.x + to.y * view.dir.y + to.z * view.dir.z) / d), half = viewHalfAngle(view.vfov, view.aspect);
+    const reach = LARGE_TYPES.find((t) => t.type === "minecraft:ender_dragon")?.reach ?? 0;
+    check("the dragon's box as the engine gives it: 13 × 4 × 13, its centre 2 above its feet — the far top corner 10.02 blocks from the feet, inside its reach in LARGE_TYPES",
+        Math.abs(r.box.extent.x - 6.5) < 0.01 && Math.abs(r.box.extent.y - 2) < 0.01 && Math.abs(r.box.extent.z - 6.5) < 0.01 && Math.abs(r.box.center.y - r.loc.y - 2) < 0.01 &&
+        reach >= Math.hypot(r.box.extent.x, 2 * r.box.extent.y, r.box.extent.z) && reach > BOX_REACH, { box: r.box, loc: r.loc, reach });
+    check(`the scene: its feet are ${deg(off)}° off the view axis — outside the picture's cone (${deg(half)}°) even with BOX_REACH around them (+${deg(Math.asin(BOX_REACH / d))}° at ${Math.round(d * 10) / 10} blocks), inside it with the dragon's own reach`,
+        off > half + Math.asin(BOX_REACH / d) + 0.05 && off < half + Math.asin(Math.min(1, reach / d)), { off: deg(off), half: deg(half), d });
+    check("the picture's query returns the dragon, once: cameraEntities and ctx.visibleEntities with the view, and the shutter's snapshot (readSnapshot) holds it",
+        r.inView === 1 && r.viaCtx === 1 && r.snapshot.filter((t) => t === "minecraft:ender_dragon").length === 1, { inView: r.inView, viaCtx: r.viaCtx, snapshot: r.snapshot });
+    check("…and without a view it is returned once too (the one wide query); a query by type finds it", r.around === 1 && r.byType === 1, { around: r.around, byType: r.byType });
+    check("a capture of that snapshot shows it: entity pixels at the picture's edge, and the mob list names it once",
+        r.entityPixels >= 20 && r.entityPixels < r.total / 2 && r.mobs.some(([k, n]) => /ender_dragon/.test(k) && n === 1), { entityPixels: r.entityPixels, mobs: r.mobs });
 }, { nocheats: true });
 
 // ── odd places, and photographers who go away while their frames expose ──────────
