@@ -88,7 +88,8 @@
 //       speckle that reads as grain (the skeptic's note 7; pictures from BDS 1.26.66.1, 2026-12-17).
 //    mobModels — the ~20 most common mobs are simple box models (core/mobmodels.js) turned by the snapshotted body yaw
 //       and scaled to their AABB: the model's world AABB is the culling and pre-test box, the parts decide the hit (a part
-//       albedo or the entity's own); the light still comes from the entity's centre.
+//       albedo or the entity's own); the light still comes from the entity's centre. A mob shorter than MODEL_MIN_ROWS
+//       picture rows stays one box (a far model's thin parts fall between the pixel rays: the mob would vanish).
 //    adaptive — a half-resolution grid (even column and row) is traced first; every other pixel copies its grid
 //       neighbours (left/right, up/down, or the four diagonal ones) when there are at least two and they all carry the
 //       same word AND were counted for the same block type, else it is traced. A pixel inside an entity box's screen
@@ -247,6 +248,13 @@ export const SKY_MIN_DY = 0.05;
 export const EXIT_STEP = 0.01;
 /** plantPass: a thin plant struck closer than this to the eye (blocks) is always passed — the grass one stands in or beside. */
 export const PLANT_NEAR = 1;
+/**
+ * mobModels: an entity whose box is shorter than this many picture rows stays one box. A model that small shows no shape,
+ * and its thin parts fall between the pixel rays: of the mobs a box still showed, the model lost 12.5 % at 1–2 rows,
+ * 2.7 % at 2–3 and 0.7 % at 3–4 (all 20 models, random yaws; none from 4 rows on) — gone from the picture and from the
+ * header's mob list.
+ */
+export const MODEL_MIN_ROWS = 4;
 /** The origin's own cell counts as returned at its exit face when the ray leaves through the hit face this close to its exit. */
 const EXIT_TOL = 1e-4;
 /** Header counters (§6). */
@@ -669,6 +677,17 @@ function modelInViewCone(m, o, cam) {
 }
 
 /**
+ * How many picture rows an entity's box is tall, seen at its centre's depth along the view axis (mobModels: below
+ * MODEL_MIN_ROWS it stays one box). Infinity for a centre on or behind the camera plane (it is close: the model).
+ * @param {EntitySnap} e @param {Vec3} o @param {RayCamera} cam
+ */
+function rowsTall(e, o, cam) {
+    const c = e.center;
+    const zc = (c.x - o.x) * cam.f.x + (c.y - o.y) * cam.f.y + (c.z - o.z) * cam.f.z;
+    return zc > 0 ? (e.extent.y * cam.h) / (zc * cam.tv) : Infinity;
+}
+
+/**
  * A capture job for one photo: validates the snapshot, prepares the ray camera, the per-job chunk cache (and O1: every
  * column within maxReach loaded?), the light and tint caches, the entity boxes (models placed with mobModels; those
  * outside the view cone dropped) and their screen rectangles (O5), and the adaptive pixel order. Nothing is cast yet.
@@ -733,7 +752,7 @@ export function createCapture(params, world) {
         const b = entityBox(ents[e], e);
         if (models) {
             const parts = modelOf(ents[e].typeId);
-            const m = parts ? placeModel(parts, ents[e], b.albedo) : null;
+            const m = parts && rowsTall(ents[e], origin, cam) >= MODEL_MIN_ROWS ? placeModel(parts, ents[e], b.albedo) : null;
             if (m) {
                 b.model = m;
                 b.min = m.min;

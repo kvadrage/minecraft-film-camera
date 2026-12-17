@@ -40,7 +40,8 @@ export const ENCODE_POSITIONS = 480;
  * The v0.2 capture rules (docs/v0.2-PLAN.md "Defaults while the owner decides": on; each flag off = the v0.1 result,
  * bit-exact): plantPass — thin plants (short and tall grass, ferns, flowers, saplings, crops, vines) are see-through
  * where their texel columns are empty, and never drawn within a block of the lens; mobModels — the ~20 most common mobs
- * as simple box models (core/mobmodels.js), turned by their body yaw, instead of one box; adaptive — at ADAPTIVE_MIN_W
+ * as simple box models (core/mobmodels.js), turned by their body yaw, instead of one box (a mob under 4 picture rows
+ * tall stays a box: core/capture_plan.js MODEL_MIN_ROWS); adaptive — at ADAPTIVE_MIN_W
  * pixels wide and more, a half-resolution grid first, the pixels between equal grid neighbours copied (entities always
  * traced in full).
  */

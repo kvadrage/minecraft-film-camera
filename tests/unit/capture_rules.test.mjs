@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     runCapture, createCapture, stepCapture, captureDone, captureResult, plantCover, plantHash, MAX_HOPS, NOT_THIN, PLANT_NEAR,
-    isFoliage,
+    isFoliage, MODEL_MIN_ROWS,
 } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { unpackPixel, KIND_ENTITY, KIND_BLOCK } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { blockColor } from "../../src/behavior_pack/scripts/data/block_colors_v1.js";
@@ -246,6 +246,40 @@ test("mobModels: an eye inside a model's box still sees its other parts (no box 
     stepCapture(job, Infinity);
     const r = captureResult(job);
     assert.ok(r.stats.entities > 0, "the horse shows");
+});
+
+test("mobModels: a mob shorter than MODEL_MIN_ROWS picture rows stays one box — far away a model's thin parts fall between the pixel rays and the mob would vanish from the picture and from the header's mob list", () => {
+    assert.equal(MODEL_MIN_ROWS, 4);
+    // an empty world (every ray a clean miss): nothing but the mob, sky and haze around it
+    const w = { getBlockFromRay: () => undefined, isChunkLoaded: () => true, getLightLevel: () => 15, getSkyLightLevel: () => 15 };
+    const mobs = (r) => r.mobs.reduce((s, [, n]) => s + n, 0);
+    // a spider 64 blocks out in an 80×60 picture (its box 0.7 rows tall: one or two pixels), a chicken 48 blocks out and a
+    // skeleton 60 blocks out at 160×120 (1.5 and 3.4 rows), each at eight places and yaws
+    const far = [
+        [{ typeId: "minecraft:spider", center: v(0.2, 64.45, 64), extent: v(0.7, 0.45, 0.7) }, { w: 80, h: 60 }],
+        [{ typeId: "minecraft:chicken", center: v(0.2, 64.35, 48), extent: v(0.2, 0.35, 0.2) }, { w: 160, h: 120 }],
+        [{ typeId: "minecraft:skeleton", center: v(0.2, 64.995, 60), extent: v(0.3, 0.995, 0.3) }, { w: 160, h: 120 }],
+    ];
+    let shown = 0;
+    for (const [e, size] of far) {
+        for (let k = 0; k < 8; k++) {
+            const mob = { ...e, center: v(e.center.x + k * 0.11, e.center.y, e.center.z), yaw: k * 45 };
+            const p = { origin: v(0.5, 65.62, 0.5), yaw: 0, pitch: 2, vfov: 60, ...size, entities: [mob] };
+            const box = runCapture(p, w), mdl = runCapture({ ...p, mobModels: true }, w);
+            assert.deepEqual(Array.from(mdl.words), Array.from(box.words), `${e.typeId} #${k}: the far mob is drawn as its box`);
+            assert.deepEqual(mdl.mobs, box.mobs, `${e.typeId} #${k}: the header lists it as before`);
+            shown += mobs(box);
+        }
+    }
+    assert.ok(shown >= 20, `${shown} of the 24 far mobs show (each a pixel or three)`);
+    // the limit is the box's height in rows at its depth: a cow 1.3 blocks tall in a 160×120 picture at vfov 60 is 4 rows
+    // tall 33.8 blocks out (rows = 2·extent.y · h / (2·tan(vfov/2) · depth))
+    const cow = (z) => ({ typeId: "minecraft:cow", center: v(0.5, 65.5, z), extent: v(0.45, 0.65, 0.45), yaw: 90 });
+    const jobAt = (z) => createCapture({ origin: v(0.5, 65.5, 0.5), yaw: 0, pitch: 0, w: 160, h: 120, vfov: 60, entities: [cow(z)], mobModels: true }, w);
+    assert.ok(jobAt(0.5 + 33).boxes[0].model, "4.1 rows tall: the model");
+    assert.equal(jobAt(0.5 + 34.5).boxes[0].model, null, "3.9 rows tall: one box");
+    // …and through a long lens (vfov 32.2, the 2× zoom) the same cow 60 blocks out is 4.5 rows tall: the model again
+    assert.ok(createCapture({ origin: v(0.5, 65.5, 0.5), yaw: 0, pitch: 0, w: 160, h: 120, vfov: 32.2, entities: [cow(60.5)], mobModels: true }, w).boxes[0].model);
 });
 
 // ── adaptive ───────────────────────────────────────────────────────────────────
