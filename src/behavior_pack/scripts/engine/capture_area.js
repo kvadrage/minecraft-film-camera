@@ -24,7 +24,9 @@
 //      'Film loaded' shows.
 //   4  ctx.queue.enqueue a "capture" job: reserve 1 store frame, data.roll + data.i (the reserved index: the prune
 //      never touches the roll, area P's viewer shows the frame as being exposed), perPlayer 3, keepOnLeave (the job
-//      needs nothing of the player after this tick).
+//      needs nothing of the player after this tick). The shot is ACCEPTED now: its tick goes onto the player's
+//      session (session.shotAt) — the press router ignores every shutter press of the next SHOT_GAP_TICKS (core/
+//      press.js: a double tap takes one frame, not two).
 //   'Camera busy, try again' is an actionbar alert; the next press the camera takes ends it (ctx.actionbar.endAlert),
 //   so that press's 'Click!' shows at once.
 // The job, in the shared slice (docs/engine-plan.md §8; the queue's capture budget is 20 ms per tick, backing off to
@@ -174,6 +176,18 @@ export function createCaptureArea(ctx, env, film) {
     }
     /** The player is online (a capture outlives its photographer's leave). @param {any} p */
     const online = (p) => !!p && ctx.valid(p);
+    /**
+     * An accepted shot: its tick onto the player's session. The press router (engine/press_engine.js) reads it for the
+     * shot gap — no other shutter press of this player counts for SHOT_GAP_TICKS (core/press.js).
+     * @param {any} player @param {number} now
+     */
+    function markShot(player, now) {
+        try {
+            ctx.session(player).shotAt = now;
+        } catch (e) {
+            ctx.error("B shot mark", e);
+        }
+    }
 
     /**
      * A lost frame gives its reserved index back when it is still the camera's last one (n = i + 1: no counter moved,
@@ -500,6 +514,7 @@ export function createCaptureArea(ctx, env, film) {
             busy(player);
             return;
         }
+        markShot(player, now);
         refresh(player);
     }
 

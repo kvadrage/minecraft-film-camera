@@ -181,6 +181,37 @@ test("v0.2 instant shutter: three shots in a row are taken at once — 'Film loa
     }
 });
 
+test("v0.2 the shot gap's stamp: an ACCEPTED shot puts its tick on the player's session (session.shotAt — the press router drops the shutter presses of the next 12 ticks); a refused press ('No film', 'Camera busy', a full store) stamps nothing", () => {
+    const s = setup({ rolls: 0 });
+    try {
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.film.none"]);
+        assert.equal(s.ctx.session(s.p).shotAt, undefined, "'No film': not a shot, no gap");
+        s.p.inv.setItem(1, new FakeStack("filmcam:film", 2));
+        s.c.tick += 5;
+        const t1 = s.c.tick;
+        s.cap.shutter(s.p, { ...SHOT, tick: t1 });
+        assert.equal(camOf(s.p).film.n, 1);
+        assert.equal(s.ctx.session(s.p).shotAt, t1, "the first frame: accepted in its press tick");
+        s.c.tick += 13;
+        const t2 = s.c.tick;
+        s.cap.shutter(s.p, { ...SHOT, tick: t2 });
+        assert.equal(s.ctx.session(s.p).shotAt, t2, "every accepted shot moves the stamp");
+        s.c.tick += 13;
+        const t3 = s.c.tick;
+        s.cap.shutter(s.p, { ...SHOT, tick: t3 });
+        assert.equal(s.ctx.queue.jobsOf(s.p.id).length, PLAYER_CAPTURES_MAX);
+        s.c.tick += 13;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick }); // a fourth while three expose
+        assert.equal(keys(s.c.msgs).at(-1), "filmcam.msg.shot.busy");
+        assert.equal(s.ctx.session(s.p).shotAt, t3, "'Camera busy' is no shot: the stamp stays at the last accepted one");
+        assert.equal(camOf(s.p).film.n, 3);
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
 test("v0.2 the sound: the photographer hears the shutter (volume 1, pitch 0.97–1.03); another player in the same dimension within 16 blocks hears it at the photographer's head (volume 0.6, the same pitch); one farther away or in another dimension hears nothing; the winder 9 ticks later for the photographer only (0.7); none after the roll's last frame", () => {
     const s = setup({ film: { roll: "snd00001", n: 10, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(10) } });
     try {

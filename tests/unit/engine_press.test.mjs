@@ -207,6 +207,50 @@ test("camera raised: use = shutter; block / entity taps are cancelled and are th
     }
 });
 
+test("the shot gap (v0.2): after an accepted shot (session.shotAt, the capture area's stamp) the next shutter presses of that player are dropped for 12 ticks — taps cancelled, no rewind retry, no viewfinder.shutter, no message; another player and a lowered camera are not held back", () => {
+    const { c, ctx } = fakeCtx();
+    const rec = recordEngine();
+    try {
+        const p = player(), other = player("p2");
+        const raised = () => ({ s: "raised", t: 1, camId: "abcd1234", mode: "plain", zoom: 1, tele: false, anchor: { x: 0, y: 0, z: 0 }, shutterFrom: 0, marker: /** @type {any} */ ({}) });
+        ctx.session(p).vf = raised();
+        ctx.session(other).vf = raised();
+        const shutters = (id) => rec.calls.filter((x) => x.fn === "viewfinder.shutter" && x.player === id).length;
+        // an iPad double / triple tap on a block within reach (each tap a first event: the debounce counts them all)
+        tap(c, p, CAMERA(), block("minecraft:stone"), true); flush(c);
+        assert.equal(shutters(p.id), 1);
+        ctx.session(p).shotAt = c.tick; // the capture area took the frame
+        const before = rec.calls.length;
+        for (const dt of [3, 3, 5]) { // +3, +6, +11
+            c.tick += dt;
+            const ev = tap(c, p, CAMERA(), block("minecraft:stone"), true);
+            flush(c);
+            assert.equal(ev.cancel, true, "a raised tap is cancelled whatever the gap says (the door stays shut)");
+        }
+        const e = touch(c, p, CAMERA()); flush(c); // an entity tap in the same tick as the last block tap never counts twice
+        assert.equal(e.cancel, true);
+        assert.equal(rec.calls.length, before, "within the gap nothing runs: no viewfinder.shutter, no rewind retry");
+        assert.equal(c.msgs.length, 0, "…and nothing is said");
+        tap(c, other, CAMERA(), block("minecraft:stone"), true); flush(c);
+        assert.equal(shutters(other.id), 1, "the other player's shutter is its own");
+        c.tick += 1; // +12
+        tap(c, p, CAMERA(), block("minecraft:stone"), true); flush(c);
+        assert.equal(shutters(p.id), 2, "12 ticks after the shot the shutter takes a press again");
+        // a shot that was NOT accepted ('Camera busy', 'No film': no stamp) leaves the next press alone
+        c.tick += 3;
+        tap(c, p, CAMERA(), block("minecraft:stone"), true); flush(c);
+        assert.equal(shutters(p.id), 3, "no stamp since tick 500: only accepted shots start a gap");
+        // lowered within the gap: the press raises (the gap is the shutter's alone)
+        ctx.session(p).shotAt = c.tick;
+        ctx.session(p).vf = initialState();
+        c.tick += 2;
+        tap(c, p, CAMERA(), block("minecraft:stone"), true); flush(c);
+        assert.equal(rec.calls.at(-1).fn, "viewfinder.raise");
+    } finally {
+        rec.restore();
+    }
+});
+
 test("idle block taps: our table / frame (cancel + action with the block), vanilla-interactive and containers pass, plain blocks raise", () => {
     const { c } = fakeCtx();
     const rec = recordEngine();

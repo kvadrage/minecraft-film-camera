@@ -6,6 +6,7 @@ import {
     DEBOUNCE_TICKS, SNAPSHOT_IDS, BLOCK_TABLE, BLOCK_FRAME, HINT_VFRAME_REFUSED, HINT_VFRAME_SNAPSHOT,
     HINT_STORE_REFUSED, HIDDEN_STORE_ENTITIES, isHiddenStoreBlock,
     itemKind, debounceInit, newPress, ourBlockAction, isVanillaFrame, vanillaActs, menuPress, isCrosshairInput, route,
+    SHOT_GAP_TICKS, shotGapOpen,
 } from "../../src/behavior_pack/scripts/core/press.js";
 import { INTERACTIVE_V1 } from "../../src/behavior_pack/scripts/data/interactive_v1.js";
 
@@ -221,6 +222,53 @@ test("route camera raised: itemUse is the shutter; block and entity taps are alw
     assert.equal(isCrosshairInput("Touch"), false);
     assert.equal(isCrosshairInput(""), false);
     assert.equal(isCrosshairInput("MotionController"), true);
+});
+
+test("the shot gap (v0.2): a shutter press less than 12 ticks after the player's last accepted shot takes no frame — silently, on every path; three deliberate shots in two seconds are all taken", () => {
+    assert.equal(SHOT_GAP_TICKS, 12);
+    assert.equal(shotGapOpen(null, 100), true, "no shot yet");
+    assert.equal(shotGapOpen(undefined, 100), true);
+    assert.equal(shotGapOpen(100, 100), false, "the tick of the shot itself");
+    assert.equal(shotGapOpen(100, 111), false, "11 ticks later: still closed");
+    assert.equal(shotGapOpen(100, 112), true, "12 ticks later: open");
+    assert.equal(shotGapOpen(500, 100), true, "a clock that went back never locks the shutter");
+    assert.equal(shotGapOpen(NaN, 100), true);
+    // an iPad double tap on a block within reach: every tap is a first event, so the debounce counts each of them
+    let deb = debounceInit();
+    const tap = (tick, lastShot) => {
+        const x = route(deb, { source: "block", tick, item: ITEMS.camera, raised: true, isFirstEvent: true, inputMode: "Touch", block: block("minecraft:stone"), lastShot });
+        deb = x.state;
+        return x;
+    };
+    const first = tap(100, null);
+    assert.deepEqual([first.counts, first.cancel, first.action], [true, true, "shutter"], "the first tap shoots");
+    for (const t of [103, 106, 111]) {
+        const again = tap(t, 100); // the capture area accepted the shot of tick 100
+        assert.deepEqual([again.counts, again.cancel, again.action, again.hint], [true, true, null, null], `a tap at +${t - 100}: cancelled, counted by the debounce, but no shutter and no hint`);
+    }
+    assert.equal(tap(112, 100).action, "shutter", "12 ticks after the shot the shutter takes a press again");
+    // the same for an entity tap and for the Shoot button (itemUse: 10 quiet ticks re-arm it, the gap is 12)
+    assert.deepEqual([r({ raised: true, source: "entity", tick: 105, entity: { typeId: "minecraft:cow" }, lastShot: 100 }).cancel, r({ raised: true, source: "entity", tick: 105, entity: { typeId: "minecraft:cow" }, lastShot: 100 }).action], [true, null]);
+    const button = route({ last: 100 }, { source: "use", tick: 110, item: ITEMS.camera, raised: true, lastShot: 100 });
+    assert.deepEqual([button.counts, button.cancel, button.action], [true, false, null], "the Shoot button 10 ticks after a shot: the debounce counts it (v0.1 shot again), the gap drops it");
+    assert.equal(route({ last: 100 }, { source: "use", tick: 112, item: ITEMS.camera, raised: true, lastShot: 100 }).action, "shutter");
+    // three deliberate shots in two seconds: each accepted shot moves lastShot
+    let last = null;
+    const taken = [];
+    deb = debounceInit();
+    for (const t of [200, 214, 228]) {
+        const x = route(deb, { source: "use", tick: t, item: ITEMS.camera, raised: true, lastShot: last });
+        deb = x.state;
+        if (x.action === "shutter") {
+            taken.push(t);
+            last = t;
+        }
+    }
+    assert.deepEqual(taken, [200, 214, 228]);
+    // the gap is the shutter's alone: a lowered camera raises, other items act, whatever lastShot says
+    assert.equal(r({ raised: false, tick: 101, lastShot: 100 }).action, "raise");
+    assert.equal(r({ raised: false, tick: 101, lastShot: 100, item: ITEMS.exposed }).action, "negatives");
+    assert.equal(r({ raised: true, tick: 101, lastShot: 100, item: ITEMS.exposed }).action, null, "raised with another item: nothing, as before");
 });
 
 test("route: vanilla item frames (decision 16) refuse exposed film and cameras with shot frames; snapshots pass with a one-time hint", () => {
