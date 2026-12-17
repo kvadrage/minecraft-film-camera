@@ -15,7 +15,7 @@ import { camera, loadedCamera, filmRolls, exposedFilm, fillInventory, give } fro
 import { __captureTest } from "./engine/capture_engine.js";
 import { __filmTest } from "./engine/film_engine.js";
 import { SHUTTER_SOUND, WINDER_SOUND, WINDER_DELAY_TICKS, SHUTTER_NEAR_VOLUME, CLICK_HOLD_TICKS } from "./engine/capture_area.js";
-import { WX_PROPERTY, headerOf, dimensionAdapter, cameraEntities, entitySnap, readSnapshot, CAPTURE_W, CAPTURE_H, ENTITY_MAX, ENTITY_RADIUS } from "./engine/capture_world.js";
+import { WX_PROPERTY, headerOf, dimensionAdapter, cameraEntities, entitySnap, readSnapshot, weatherOfEvent, CAPTURE_W, CAPTURE_H, ENTITY_MAX, ENTITY_RADIUS } from "./engine/capture_world.js";
 import { CAMERA_QUERY_MAX } from "./engine/entities.js";
 import { MC_ENV } from "./engine/capture_env.js";
 import { decodeStoreFrame, encodeStoreFrame, encodeStoreFrameW1, storeRecordParts, utf8Bytes } from "./core/codec.js";
@@ -1653,22 +1653,69 @@ test(`capture: a crowd beside the photographer (v0.2) — ${CROWD.n} chickens in
 }, { nocheats: true });
 
 // ── weather ─────────────────────────────────────────────────────────────────────
-test("capture: the weather — a weather change is kept in the world DP filmcam:wx (the frame header's wx)", async () => {
+// What BDS 1.26.66.1 does (probed 2026-12-17 with a raw subscription logging every event of a full run):
+//  * a /weather command (and Dimension.setWeather) fires before- and after.weatherChange INSIDE the command, in its
+//    tick, with dimension "overworld"; a change the weather cycle makes by itself (a rain that ends when its time is
+//    up) fires them with dimension "Overworld" — a capital O;
+//  * the engine compares the new weather with the one its rain and lightning LEVELS still imply, and those move 0.01 a
+//    tick: for up to 100 ticks after a change the "previous weather" is the old one, and a command for the weather
+//    the fading levels still show fires NO event at all (`weather thunder` within 100 ticks of the `weather clear`
+//    that ended a thunderstorm; `weather rain` 5 ticks after a clear from rain). That was this test's flake: it began
+//    with `weather clear` and went on 5 ticks later, so it failed whenever the suite reached it during a thunderstorm
+//    — the world's own cycle starts one 6,000–18,000 ticks after the last `weather clear`, about the length of a full
+//    run — and passed in every short, filtered run.
+// So: every step starts from a SETTLED sky (WX_SETTLE_TICKS after the last change), and the checks read the event the
+// engine really fired.
+const WX_SETTLE_TICKS = 120;
+test("capture: the weather — a weather change is kept in the world DP filmcam:wx (the frame header's wx): rain, thunder and clear by command, each from a settled sky, in the command's own tick; the weather cycle's own change arrives as dimension \"Overworld\" and weatherOfEvent reads it", async () => {
+    /** @type {{ tick: number, dim: string, prev: string, next: string, word: string | null }[]} */
+    const seen = [];
+    const onWx = (ev) => { try { seen.push({ tick: system.currentTick, dim: String(ev.dimension), prev: String(ev.previousWeather), next: String(ev.newWeather), word: weatherOfEvent(ev) }); } catch { /* */ } };
+    const wx = () => M.ctx.kv.get(WX_PROPERTY);
+    let subscribed = false;
     try {
-        // a known start: a world that already rains fires no weatherChange for 'weather rain' (nothing changes), and the
-        // world's own weather cycle runs during the suite; the change itself may take a few seconds under a busy VM
-        cmd("weather clear");
-        await waitFor(() => M.ctx.kv.get(WX_PROPERTY) === "clear", 200, 2);
-        await sleep(5);
-        cmd("weather rain");
-        const rain = await waitFor(() => M.ctx.kv.get(WX_PROPERTY) === "rain", 200, 2);
-        check("weather rain → filmcam:wx 'rain'", !!rain, M.ctx.kv.get(WX_PROPERTY));
-        cmd("weather thunder");
-        const thunder = await waitFor(() => M.ctx.kv.get(WX_PROPERTY) === "thunder", 200, 2);
-        check("weather thunder → 'thunder'", !!thunder, M.ctx.kv.get(WX_PROPERTY));
+        world.afterEvents.weatherChange.subscribe(onWx);
+        subscribed = true;
+        /** One /weather command: the events it fired within 2 ticks (tick 0 = the command's own) and the DP after them. */
+        const command = async (c) => {
+            const n = seen.length, t = system.currentTick;
+            cmd(c);
+            await sleep(2);
+            return { c, events: seen.slice(n).map((e) => ({ ...e, tick: e.tick - t })), wx: wx() };
+        };
+        const changed = (r, prev, next) => r.events.length === 1 && r.events[0].tick === 0 && r.events[0].prev === prev && r.events[0].next === next && r.events[0].dim === "overworld" && r.wx === next.toLowerCase();
+        // a settled clear sky, whatever the world's own cycle was doing (its levels need 100 ticks to fade)
+        const first = await command("weather clear");
+        await sleep(WX_SETTLE_TICKS);
+        info("the start: `weather clear` (an event only if the world's own weather was not clear)", first);
+        const rain = await command("weather rain");
+        check("weather rain from a settled clear sky: one event in the command's tick (Clear → Rain, dimension \"overworld\"), filmcam:wx 'rain'", changed(rain, "Clear", "Rain"), rain);
+        await sleep(WX_SETTLE_TICKS);
+        const thunder = await command("weather thunder");
+        check("weather thunder from settled rain: Rain → Thunder, filmcam:wx 'thunder'", changed(thunder, "Rain", "Thunder"), thunder);
+        await sleep(WX_SETTLE_TICKS);
+        const clear = await command("weather clear");
+        check("weather clear from a settled thunderstorm: Thunder → Clear, filmcam:wx 'clear'", changed(clear, "Thunder", "Clear"), clear);
+        // the engine's lag, logged (not judged: another build may differ): thunder again while the lightning still fades
+        await sleep(20);
+        const lag = await command("weather thunder");
+        info("`weather thunder` 22 ticks after the clear that ended a thunderstorm (BDS 1.26.66.1: no event at all, so filmcam:wx keeps 'clear' in a thunderstorm — two weather changes within 100 ticks; known)", lag);
+        await command("weather clear");
+        await sleep(WX_SETTLE_TICKS);
+        // the weather cycle's own change: a 5-tick rain ends by itself
+        const n0 = seen.length, t0 = system.currentTick;
+        cmd("weather rain 5");
+        const ended = await waitFor(() => seen.slice(n0).find((e) => e.next === "Clear"), 100, 1);
+        const own = seen.slice(n0).map((e) => ({ ...e, tick: e.tick - t0 }));
+        check("a rain of 5 ticks: Clear → Rain by the command (\"overworld\"), then the cycle's own Rain → Clear 5 ticks later — its dimension id is \"Overworld\" (any case of \"overworld\")",
+            own.length === 2 && own[0].next === "Rain" && own[0].dim === "overworld" && own[0].tick === 0 && !!ended && own[1].prev === "Rain" && own[1].tick >= 4 && own[1].tick <= 8 && /^overworld$/i.test(own[1].dim), own);
+        check("…and weatherOfEvent reads the cycle's own event as the overworld's: 'clear'", own.length === 2 && own[1].word === "clear" && own[0].word === "rain", own.map((e) => [e.dim, e.word]));
+        info("filmcam:wx after the weather cycle's own change (the add-on's handler; 'clear' once engine/capture_area.js onWeather uses weatherOfEvent)", { wx: wx(), dimension: own[1]?.dim });
     } finally {
+        if (subscribed) try { world.afterEvents.weatherChange.unsubscribe(onWx); } catch { /* */ }
         cmd("weather clear");
-        await waitFor(() => M.ctx.kv.get(WX_PROPERTY) === "clear", 40, 2);
+        await sleep(2);
+        try { M.ctx.kv.set(WX_PROPERTY, "clear"); } catch { /* */ } // the sky is clear: never leave a stale word behind
     }
 }, { nocheats: true });
 
