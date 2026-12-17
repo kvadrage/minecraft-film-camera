@@ -2,11 +2,16 @@
 
     particles/filmcam_heat.json          format 1.10.0, material particles_add (additive), no lighting component;
                                          tint from variable.color (MolangVariableMap.setColorRGB), billboard size
-                                         from variable.size (setFloat; core/thermal.js clamps it to 0.15..0.6)
-    textures/particle/filmcam/heat.png   a 16x16 white dot with a soft radial alpha (the tint colours it)
+                                         from variable.size (setFloat; core/thermal.js sets it: v0.2 = the marker's
+                                         angle x its own distance)
+    textures/particle/filmcam/heat.png   a 16x16 white DISC (v0.2): alpha 1 out to r 4.5 of 8 texels, then linear down
+                                         to 0 at r 7.5 (the tint colours it)
 
-Exactly the stage-0 spike's particle that rendered on retail 1.26.70.3 (docs/stage0/03-thermal.jpg): one particle per
-spawn, 0.3 s life, so the 3-tick emission (0.15 s) keeps a mob glowing without stacking up.
+The particle JSON is the stage-0 spike's, which rendered on retail 1.26.70.3 (docs/stage0/03-thermal.jpg): one particle
+per spawn, 0.3 s life, so the 3-tick emission (0.15 s) keeps a mob glowing without stacking up. The texture is the
+stage-2 thermal spike's "heat_b" (spikes/stage2/thermal/make_rp.py disc(), seen on retail 1.26.70.3): flatter and
+brighter than v0.1's soft dot (alpha (1 - d)^1.2), so a marker fills the angle core/thermal.js gives it — the spike
+measured the projected markers' sizes with this disc; with the soft dot far blobs read smaller.
 """
 from pathlib import Path
 
@@ -18,13 +23,27 @@ JSON_FILE = "particles/filmcam_heat.json"
 FORMAT_VERSION = "1.10.0"
 
 
+DISC_FULL = 4.5  # texels from the centre (8, 8): alpha 1 up to here
+DISC_EDGE = 7.5  # ... linear down to 0 here (the texture's corners and its outermost half texel stay clear)
+
+
+def disc_alpha(r):
+    """The disc's alpha (0..1) at r texels from the centre."""
+    if r <= DISC_FULL:
+        return 1.0
+    if r >= DISC_EDGE:
+        return 0.0
+    return (DISC_EDGE - r) / (DISC_EDGE - DISC_FULL)
+
+
 def heat_texture():
     im = Img(16, 16)
     for y in range(16):
         for x in range(16):
-            d = ((x - 7.5) ** 2 + (y - 7.5) ** 2) ** 0.5 / 8
-            if d < 1:
-                im.put(x, y, (255, 255, 255, int(255 * (1 - d) ** 1.2)))
+            r = ((x + 0.5 - 8) ** 2 + (y + 0.5 - 8) ** 2) ** 0.5
+            a = disc_alpha(r)
+            if a > 0:
+                im.put(x, y, (255, 255, 255, round(255 * a)))
     return im
 
 

@@ -378,13 +378,30 @@ test("particles/filmcam_heat.json: identifier = thermal.PARTICLE_ID, format 1.10
     assert.deepEqual(c["minecraft:emitter_rate_instant"], { num_particles: 1 }, "one particle per spawnParticle");
 });
 
-test("the heat texture is a 16×16 white dot with a radial alpha (the tint colours it)", () => {
+test("the heat texture is the v0.2 disc, 16×16 and white (the tint colours it): alpha 1 out to r 4.5 of 8 texels, linear down to 0 at r 7.5", () => {
+    // the stage-2 thermal spike's heat_b (spikes/stage2/thermal/make_rp.py disc()). v0.1's soft dot (alpha (1 − d)^1.2
+    // from the very centre: 255 nowhere) fails this — a projected marker read smaller than the angle core/thermal.js
+    // gives it
     const img = png("textures/particle/filmcam/heat.png");
     assert.equal(img.w, 16);
     assert.equal(img.h, 16);
-    assert.deepEqual(img.at(0, 0), [0, 0, 0, 0]);
-    const mid = img.at(7, 7);
-    assert.ok(mid[0] === 255 && mid[1] === 255 && mid[2] === 255 && mid[3] > 200, `centre ${mid}`);
+    let full = 0, soft = 0, clear = 0;
+    for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+            const r = Math.hypot(x + 0.5 - 8, y + 0.5 - 8);
+            const a = r <= 4.5 ? 1 : r >= 7.5 ? 0 : (7.5 - r) / 3;
+            const want = a > 0 ? [255, 255, 255, Math.round(255 * a)] : [0, 0, 0, 0];
+            assert.deepEqual(img.at(x, y), want, `texel (${x}, ${y}) at r ${r.toFixed(2)}`);
+            if (want[3] === 255) full++;
+            else if (want[3] > 0) soft++;
+            else clear++;
+        }
+    }
+    // a flat core (the 60 texels within r 4.5), a soft rim, clear corners and a clear outermost ring of texels
+    assert.deepEqual([full, soft, clear], [60, 112, 84]);
+    for (let k = 0; k < 16; k++) for (const [x, y] of [[k, 0], [k, 15], [0, k], [15, k]]) assert.equal(img.at(x, y)[3], 0, `edge texel (${x}, ${y})`);
+    // the same picture mirrored both ways (a billboard that looks the same whichever way it is turned)
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) assert.deepEqual(img.at(x, y), img.at(15 - x, 15 - y));
 });
 
 test("every texture the UI files and the particle name exists as a .png under a filmcam folder", () => {
