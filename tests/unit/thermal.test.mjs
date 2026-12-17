@@ -9,7 +9,7 @@ import {
     coneHalfAngle, inCone, candidatesDue, heatOf, markerColor, filterCandidates, markerSize, pointCount,
     pointsInBox, towardEye, intervalFor, nextLevel, dueViewers, hotDue, viewerDemand, viewerLoad,
     hotGridRows, hotGridDone, hotGridRays, isHotBlock, collectHot,
-    targetsV2, topAim, aimCount, markV2, xrayAllowed, markerColorV2, dimmed, emitV2,
+    targetsV2, topAim, aimCount, markV2, xrayAllowed, markerColorV2, dimmed, emitV2, QUERY_MAX, PREFILTER_MAX, nearestInCone,
 } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { rayBox } from "../../src/behavior_pack/scripts/core/raymath.js";
 
@@ -138,6 +138,22 @@ test("filterCandidates: not self, not inanimate, not armor_stand, not invisible 
     assert.equal(near.length, CANDIDATE_MAX);
     assert.equal(near[0].id, "c0");
     assert.equal(filterCandidates([e("side", "minecraft:cow", 0.5, { location: { x: 10, y: 65, z: 0.5 } })], { ...VIEWER, vfov: 30 }).length, 0, "zoomed in: the side is out of the cone");
+});
+
+test("nearestInCone (the engine's pre-filter): the nearest entities IN VIEW, whatever stands beside or behind the viewer; at most 2 × 24 get the full read; the engine query's cut is wide", () => {
+    assert.deepEqual([QUERY_MAX, PREFILTER_MAX], [256, 2 * CANDIDATE_MAX]);
+    const at = (deg, r, ref) => ({ ref, location: { x: Math.sin(deg * DEG) * r, y: 64, z: Math.cos(deg * DEG) * r } });
+    // 200 mobs 2–6 blocks away beside and behind (70°…290° off the view), three ahead at 10, 30 and 60 blocks
+    const crowd = Array.from({ length: 200 }, (_, i) => at(70 + (i * 220) / 199, 2 + (i % 5), `side${i}`));
+    const ahead = [at(5, 60, "far"), at(-40, 10, "near"), at(0, 30, "mid")];
+    assert.deepEqual(nearestInCone([...crowd, ...ahead], VIEWER), ["near", "mid", "far"], "only the mobs in view, nearest first");
+    assert.deepEqual(nearestInCone([...ahead, ...crowd], { ...VIEWER, vfov: 30 }), ["mid", "far"], "zoomed in: a narrower cone (31°: the mob 40° off is out)");
+    const row = Array.from({ length: 100 }, (_, i) => at(0, 2 + i * 0.5, i));
+    const kept = nearestInCone([...row].reverse(), VIEWER);
+    assert.equal(kept.length, PREFILTER_MAX);
+    assert.deepEqual(kept, Array.from({ length: PREFILTER_MAX }, (_, i) => i), "the nearest 48 in view");
+    assert.deepEqual(nearestInCone(row, VIEWER, 3), [0, 1, 2]);
+    assert.deepEqual(nearestInCone([], VIEWER), []);
 });
 
 test("marker size: clamp(0.6 · width, 0.3, 0.8) (raised after the retail probe); 1–4 points by height", () => {

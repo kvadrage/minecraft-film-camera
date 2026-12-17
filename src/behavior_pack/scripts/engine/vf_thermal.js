@@ -8,7 +8,9 @@
 //    rules as ctx.visibleEntities — no items, orbs, projectiles, clouds, lightning, spectators, not self — but its own
 //    query, and spectators are filtered here in JavaScript: an engine excludeGameModes filter drops EVERY non-player
 //    entity, F45); invisible entities included (core filterCandidates drops only invisible PLAYERS: an invisible mob
-//    still glows in the thermal view);
+//    still glows in the thermal view). The query's `closest` cut counts every direction, so it is wide (core QUERY_MAX)
+//    and core nearestInCone keeps the nearest in VIEW from one location read each — only those get the full read
+//    (effects, families, fire): a herd beside or behind the viewer never pushes a far mob ahead out of the list;
 //  * per emission (dueViewers: staggered, 3 → 6 → 9 ticks under load) a FRESH getAABB() per candidate, players' isSneaking
 //    → core emitV2 (v0.2 projected markers, owner wish 6): its occlusion rays are this module's occlusionRay —
 //    getBlockFromRay with liquids, without passable blocks, up to the aim (castSteps: maxDistance counts cell steps,
@@ -23,8 +25,8 @@
 // Unloaded-chunk throws (rays, particles) are swallowed and counted; nothing here may throw into the tick loop.
 
 import {
-    PARTICLE_ID, CANDIDATE_RADIUS, CANDIDATE_MAX, HOT_RAY_MAX, TICK_BUDGET, candidatesDue, filterCandidates, emitV2,
-    viewerDemand, viewerLoad, nextLevel, dueViewers, hotDue, hotGridRows, hotGridDone, hotGridRays, collectHot,
+    PARTICLE_ID, CANDIDATE_RADIUS, QUERY_MAX, HOT_RAY_MAX, TICK_BUDGET, candidatesDue, nearestInCone, filterCandidates,
+    emitV2, viewerDemand, viewerLoad, nextLevel, dueViewers, hotDue, hotGridRows, hotGridDone, hotGridRays, collectHot,
 } from "../core/thermal.js";
 import { castSteps } from "../core/capture_plan.js";
 import { rayBox, rayExitCell, along } from "../core/raymath.js";
@@ -115,21 +117,30 @@ export function createThermal(ctx, platform, viewOf) {
     }
 
     /**
-     * The entities near the eye a thermal viewer may see: not self, not a spectator, none of the never-visible types.
-     * (Its own copy of the ctx.visibleEntities rules, see the header; never excludeGameModes, F45.)
-     * @param {any} p @param {any} eye @returns {any[]}
+     * The entities in view a thermal viewer may see, nearest first: not self, not a spectator, none of the never-visible
+     * types. (Its own copy of the ctx.visibleEntities rules, see the header; never excludeGameModes, F45.) The query's
+     * `closest` counts every direction, so it asks for core QUERY_MAX and core nearestInCone picks the nearest inside
+     * the view cone from one location read each.
+     * @param {any} p @param {any} eye @param {any} dir @param {number} vfov @returns {any[]}
      */
-    function entitiesNear(p, eye) {
+    function entitiesNear(p, eye, dir, vfov) {
         let found;
         try {
-            found = p.dimension.getEntities({ location: eye, maxDistance: CANDIDATE_RADIUS, excludeTypes: [...(platform.notVisibleTypes ?? [])], closest: 2 * CANDIDATE_MAX });
+            found = p.dimension.getEntities({ location: eye, maxDistance: CANDIDATE_RADIUS, excludeTypes: [...(platform.notVisibleTypes ?? [])], closest: QUERY_MAX });
         } catch (e) {
             ctx.error("thermal entities", e);
             return [];
         }
+        /** @type {{ ref: any, location: any }[]} */
+        const located = [];
+        for (const e of found ?? []) {
+            try {
+                located.push({ ref: e, location: e.location });
+            } catch { /* gone */ }
+        }
         /** @type {any[]} */
         const out = [];
-        for (const e of found ?? []) {
+        for (const e of nearestInCone(located, { eye, dir, vfov })) {
             try {
                 if (!e.isValid || e.id === p.id) continue;
                 if (e.typeId === "minecraft:player" && String(e.getGameMode()) === "Spectator") continue;
@@ -144,7 +155,7 @@ export function createThermal(ctx, platform, viewOf) {
      * @param {Viewer} v @param {any} p @param {any} eye @param {any} dir @param {number} vfov
      */
     function refresh(v, p, eye, dir, vfov) {
-        const ents = entitiesNear(p, eye);
+        const ents = entitiesNear(p, eye, dir, vfov);
         /** @type {EntityInfo[]} */
         const infos = [];
         /** @type {Map<string, any>} */

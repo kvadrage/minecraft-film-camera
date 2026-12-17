@@ -12,7 +12,7 @@ import { parseCam, serializeCam } from "../../src/behavior_pack/scripts/core/ite
 import { VF_CODE, TITLE_CLEAR } from "../../src/behavior_pack/scripts/core/ui_codes.js";
 import { BASE_FOV, fovForZoom } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { NV_SIG } from "../../src/behavior_pack/scripts/core/nv_policy.js";
-import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_PULL, OCC_DIM, OCC_PULL, MIN_ANGLE, PROJECT_MAX, COLD_RGB, RAY_BUDGET } from "../../src/behavior_pack/scripts/core/thermal.js";
+import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_PULL, OCC_DIM, OCC_PULL, MIN_ANGLE, PROJECT_MAX, COLD_RGB, RAY_BUDGET, CANDIDATE_MAX, QUERY_MAX } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { createActionbar } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import { checkKeyArgs, checkRaw, checkForm, assertLangArgs } from "./lang_args.mjs";
 import { ACTIONBAR_MAX, lineWidth, renderLine } from "./actionbar_width.mjs";
@@ -903,7 +903,7 @@ test("thermal: markers on the viewer's side of each mob's box (retail P2), only 
         }
         assert.ok(vf.status().particlesPerSecond > 0);
         assert.equal(c.query.excludeGameModes, undefined, "no excludeGameModes: it drops every non-player entity on BDS");
-        assert.ok(c.query.maxDistance === 64 && c.query.closest === 48 && c.query.excludeTypes.includes("minecraft:item"), `v0.2: radius 64, the 48 closest (${JSON.stringify(c.query)})`);
+        assert.ok(c.query.maxDistance === 64 && c.query.closest === QUERY_MAX && c.query.excludeTypes.includes("minecraft:item"), `v0.2: radius 64 (${JSON.stringify(c.query)})`);
         vf.release(p);
         const n = p.particles.length;
         advance(c, 10);
@@ -949,13 +949,22 @@ function fakeMob(id, typeId, center, extent, over = {}) {
 function thermalScene(entities, rayFn) {
     const t = setup();
     t.c.entities = entities;
-    t.p.dimension.getEntities = (o) => { t.c.query = o; return t.c.entities; };
+    // like the engine: within maxDistance of the query's location, and with `closest` the nearest that many IN EVERY
+    // DIRECTION (the query knows no view cone)
+    t.p.dimension.getEntities = (o) => {
+        t.c.query = o;
+        const d = (e) => dist3(e.location, o.location);
+        const near = t.c.entities.filter((e) => d(e) <= o.maxDistance);
+        return o.closest === undefined ? near : [...near].sort((a, b) => d(a) - d(b)).slice(0, o.closest);
+    };
     t.p.dimension.getBlockFromRay = rayFn;
     t.p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
     t.vf.raise(t.p, {});
     return t;
 }
-const dist3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+function dist3(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
 
 test("thermal v0.2 x-ray (owner wish 6): a cow behind a wall shows just in front of the wall's near face at 75 % brightness; a standing player behind it shows, a sneaking one does not; the occlusion rays hit liquids and skip passable blocks; the stats count it", () => {
     // the eye (70.5, -58.38, 10.5) looks south; a stone wall z 15, y -61..-57; a cow and a player 4–5 blocks behind it
@@ -1064,6 +1073,49 @@ test("thermal v0.2: an occlusion ray that throws (a non-ticking chunk) hides tha
         assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
+    }
+});
+
+test("thermal v0.2 candidates are the nearest mobs IN VIEW (plan: radius 64, ≤ 24 nearest first): a crowd beside and behind the viewer does not push a far cow ahead out of the entity query; the mobs out of the view cost one location read each, no component reads", () => {
+    // the viewer (70.5, 10.5) looks south at 1× (cone half-angle 57°); 60 chickens in an arc 3–5 blocks around it, from
+    // 75° to 285° off the view direction — beside and behind, none in view; a cow 30 blocks ahead in clear sight
+    let reads = 0;
+    const chickens = Array.from({ length: 60 }, (_, i) => {
+        const a = ((75 + (i * 210) / 59) * Math.PI) / 180, r = 3 + (i % 3);
+        return fakeMob(`ch${i}`, "minecraft:chicken", { x: 70.5 + r * Math.sin(a), y: -59.65, z: 10.5 + r * Math.cos(a) }, { x: 0.2, y: 0.35, z: 0.2 },
+            { getComponent: () => { reads++; return undefined; }, getEffect: () => { reads++; return undefined; } });
+    });
+    const cow = fakeMob("cow", "minecraft:cow", { x: 70.5, y: -59.35, z: 40.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    const { p, c, vf, rec } = thermalScene([...chickens, cow], wallWorld([]));
+    try {
+        advance(c, 12);
+        const eye = p.getHeadLocation();
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        const blobs = heat.filter((h) => Math.abs(dist3(h.loc, eye) - PROJECT_MAX) < 1e-6);
+        assert.ok(blobs.length >= 3, `the far cow shows (one blob per emission): ${blobs.length} of ${heat.length} markers`);
+        assert.deepEqual(vf.thermal.viewer("p1").cands.map((x) => x.id), ["cow"], "the only mob in view is the candidate");
+        assert.equal(heat.length, blobs.length, "nothing for the chickens out of view");
+        assert.equal(reads, 0, "mobs out of the view cone: no family / effect / fire reads");
+        assert.deepEqual([c.query.maxDistance, c.query.closest], [64, QUERY_MAX], "the query's cut is wide (every direction counts in it)");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+    // a crowd IN view: the nearest 24 are the candidates (the cow behind them waits), and at most 2 × 24 entities get the
+    // full read however many the query returns
+    let full = 0;
+    const herd = Array.from({ length: 80 }, (_, i) => fakeMob(`h${i}`, "minecraft:chicken", { x: 66.5 + (i % 9), y: -59.65, z: 13.5 + Math.floor(i / 9) }, { x: 0.2, y: 0.35, z: 0.2 },
+        { getEffect: () => { full++; return undefined; } }));
+    const t = thermalScene([...herd, fakeMob("cow", "minecraft:cow", { x: 70.5, y: -59.35, z: 40.5 }, { x: 0.45, y: 0.65, z: 0.45 })], wallWorld([]));
+    try {
+        advance(t.c, 2);
+        const cands = t.vf.thermal.viewer("p1").cands;
+        assert.equal(cands.length, CANDIDATE_MAX);
+        assert.ok(cands.every((x) => x.id.startsWith("h")) && cands.every((x, i) => i === 0 || cands[i - 1].dist <= x.dist), "the nearest 24, nearest first");
+        assert.equal(full, 2 * CANDIDATE_MAX, "the full read for the 48 nearest in view only");
+        assert.deepEqual(t.c.errors, []);
+    } finally {
+        t.rec.restore();
     }
 });
 

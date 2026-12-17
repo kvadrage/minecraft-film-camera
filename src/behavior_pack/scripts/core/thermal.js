@@ -7,6 +7,9 @@
 //    JavaScript — F45): not the viewer, not the inanimate family, not armor_stand, not an invisible PLAYER (never, also
 //    through walls; invisible mobs still glow), not a heat class "none" type, and inside the view cone: half-angle =
 //    CONE_FACTOR × the half-diagonal FOV of the viewfinder (vfov + 4:3 aspect). Nearest first, at most CANDIDATE_MAX 24.
+//    The engine's query knows no cone — its `closest` cut counts every direction — so it asks for the QUERY_MAX nearest
+//    and nearestInCone picks the PREFILTER_MAX nearest IN VIEW from one location read each, before the costly reads
+//    (families, effects, fire): a herd beside or behind the viewer never pushes a far mob ahead out of the list.
 //  * v0.2 projected markers (emitV2): every marker lies ON THE LINE OF SIGHT eye → its aim, its billboard sized by angle
 //    (variable.size = the billboard HALF-size = angle × the marker's own distance), so it shows at the target's screen
 //    position with the target's angular size wherever on the line it sits (the raised photographer cannot move: no
@@ -48,6 +51,10 @@ export const PARTICLE_ID = "filmcam:heat";
 export const CANDIDATE_REFRESH_TICKS = 10;
 export const CANDIDATE_RADIUS = 64;
 export const CANDIDATE_MAX = 24;
+/** The engine query's `closest`: the nearest this many entities around the eye, in every direction (one location read each). */
+export const QUERY_MAX = 256;
+/** Of those, the nearest this many inside the view cone get the full read (filterCandidates then keeps CANDIDATE_MAX living ones). */
+export const PREFILTER_MAX = 2 * CANDIDATE_MAX;
 export const CONE_FACTOR = 1.3;
 /** The viewfinder's aspect (CAPTURE_ASPECT, 4:3). */
 export const VIEW_ASPECT = 4 / 3;
@@ -186,6 +193,30 @@ export function candidatesDue(tick, start) {
 /** The marker colour of a heat class (r, g, b in 0…1), null for none. @param {HeatClass} heat */
 export function markerColor(heat) {
     return HEAT_MARKER_RGB[heat];
+}
+
+/**
+ * The engine's pre-filter before its full entity reads (see the header): of the entities the query returned, each with
+ * its location, those inside the view cone, nearest the eye first, at most `max`. The engine's `closest` cut alone
+ * would count the mobs beside and behind the viewer too.
+ * @template T
+ * @param {{ref: T, location: Vec3}[]} located
+ * @param {{eye: Vec3, dir: Vec3, vfov: number, aspect?: number}} viewer
+ * @param {number} [max]
+ * @returns {T[]}
+ */
+export function nearestInCone(located, viewer, max = PREFILTER_MAX) {
+    const half = coneHalfAngle(viewer.vfov, viewer.aspect ?? VIEW_ASPECT);
+    const eye = viewer.eye;
+    /** @type {{ref: T, d: number}[]} */
+    const seen = [];
+    for (const e of located) {
+        const l = e.location;
+        if (!inCone(eye, viewer.dir, l, half)) continue;
+        seen.push({ ref: e.ref, d: Math.hypot(l.x - eye.x, l.y - eye.y, l.z - eye.z) });
+    }
+    seen.sort((a, b) => a.d - b.d);
+    return seen.slice(0, Math.max(0, max)).map((x) => x.ref);
 }
 
 /**
