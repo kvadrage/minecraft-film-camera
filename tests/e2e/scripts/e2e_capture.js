@@ -1518,7 +1518,7 @@ test("capture: sightings beyond the 36 slots (F41) — a film in the player's en
 // never read: no entity pixels, not in the header's mob list. engine/entities.js asks wide (CAMERA_QUERY_MAX), reads one
 // location each and keeps the nearest inside the picture's cone (core/entity_view.js).
 const CROWD = Object.freeze({ x0: 2, x1: 30, z0: 32, z1: 35, wallZ: 60, sim: { x: 16, z: 37 }, cowZ: 55.5, n: 150 });
-test(`capture: a crowd beside the photographer (v0.2) — ${CROWD.n} chickens in a pen beside and behind, every one nearer than a cow 18 blocks ahead: the engine's closest-128 cut never returns the cow, the picture's query does; a real shutter picture has the cow in its header's mob list and entity pixels where the cow stands, no chicken; ctx.visibleEntities with the view agrees; the cost of the shutter tick's reads in the crowd`, async () => {
+test(`capture: a crowd beside the photographer (v0.2) — ${CROWD.n} chickens in a pen beside and behind, every one nearer than a cow 18 blocks ahead: the engine's closest-128 cut never returns the cow, the picture's query does; a real shutter picture has the cow in its header's mob list and entity pixels where the cow stands, no chicken; ctx.visibleEntities with the view agrees; the cost of the shutter tick's reads in the crowd — beside, and AROUND the photographer (the query's worst case), where the picture with the query's entities is, pixel for pixel, the picture with every entity`, async () => {
     const mobs = [];
     let roll;
     const addChickens = async (n) => {
@@ -1644,6 +1644,49 @@ test(`capture: a crowd beside the photographer (v0.2) — ${CROWD.n} chickens in
         const c2 = await cost("500 chickens beside, the cow in view");
         check("the wider query's cost: all of the shutter tick's reads (readSnapshot) take under 20 ms even with 500 mobs beside the photographer, and the snapshot is still the cow alone",
             c1.readSnapshotUs < 20000 && c2.readSnapshotUs < 20000 && c1.snapshotEntities === 1 && c2.snapshotEntities === 1 && c2.returned >= 500, { c1: c1.readSnapshotUs, c2: c2.readSnapshotUs, n: [c1.snapshotEntities, c2.snapshotEntities] });
+        // the query's worst case: a crowd AROUND the photographer — every neighbour within BOX_REACH of the eye passes
+        // the location test and gets a box read, in view or not. 120 more chickens in a disc of 6.5 blocks around the
+        // eye (not in the pen's glass: z ≥ 36.4; the pen itself is the crowd behind), and grown mobs with models at the
+        // frame's edges (their long sides pass their square boxes)
+        const AROUND = 120;
+        for (let k = 0, placed = 0; placed < AROUND; k++) {
+            const a = k * 2.39996, r = 1.2 + 5.3 * Math.sqrt((k * 0.61803) % 1);
+            const z = eye.z + Math.cos(a) * r;
+            if (z < CROWD.z1 + 1.4) continue;
+            mobs.push(pinned(dim.spawnEntity("minecraft:chicken", { x: eye.x + Math.sin(a) * r, y: Y, z }), 6000));
+            if (++placed % 40 === 0) await sleep(1);
+        }
+        for (const [type, deg, d] of [["minecraft:horse", 40, 4], ["minecraft:iron_golem", 46, 6], ["minecraft:llama", -39, 5], ["minecraft:pig", 56, 3], ["minecraft:sheep", -60, 4]]) {
+            const a = (deg * Math.PI) / 180;
+            try { mobs.push(pinned(grownUp(dim.spawnEntity(type, { x: eye.x - Math.sin(a) * d, y: Y, z: eye.z + Math.cos(a) * d })), 6000)); } catch (e) { info(`no ${type} at the frame's edge`, String(e)); }
+        }
+        await sleep(20);
+        const near = mobs.filter((e) => e.isValid && dist(e) <= BOX_REACH).length;
+        const c3 = await cost(`500 chickens beside, ${AROUND} around (${near} mobs within ${BOX_REACH} blocks of the eye), mobs at the frame's edges`);
+        check(`the cost with the crowd AROUND the photographer: readSnapshot under 20 ms, its snapshot the nearest in view (more than the cow, at most ${ENTITY_MAX}) — v0.1 read 64 of whatever stood nearest`,
+            c3.readSnapshotUs < 20000 && c3.snapshotEntities > 10 && c3.snapshotEntities <= ENTITY_MAX && near >= 40 && c3.returned >= 500 + AROUND, { us: c3.readSnapshotUs, old: c3.entitiesOldUs, entities: c3.snapshotEntities, near, returned: c3.returned });
+        // nothing in a picture is lost to the query: a capture with the view query's entities against a capture with
+        // EVERY entity around (both snapshots in one tick; 80×60, mob models on), the photographer turned all the way round
+        const adapter = dimensionAdapter(dim, MC_ENV);
+        const eq = { poses: 0, differ: 0, pixels: 0, entityPixels: 0, inView: [Infinity, 0], all: 0, worst: [] };
+        for (const pitch of [0, 35]) {
+            for (let yaw = -180; yaw < 180; yaw += 30) {
+                const v = { dir: forwardFromRotation(yaw, pitch), vfov: zoomFov(1), aspect: 4 / 3 };
+                const A = cameraEntities(dim, eye, ENTITY_RADIUS, 5000, sim, hidden, v).map(entitySnap).filter(Boolean);
+                const B = cameraEntities(dim, eye, ENTITY_RADIUS, 5000, sim, hidden).map(entitySnap).filter(Boolean);
+                const p = { origin: eye, yaw, pitch, w: 80, h: 60, vfov: v.vfov, maxReach: 96, uw: false, plantPass: true, mobModels: true, adaptive: false };
+                const ra = runCapture({ ...p, entities: A }, adapter), rb = runCapture({ ...p, entities: B }, adapter);
+                let d = 0;
+                for (let i = 0; i < ra.words.length; i++) if (ra.words[i] !== rb.words[i]) d++;
+                eq.poses++; eq.all = B.length; eq.entityPixels += rb.stats.entities;
+                eq.inView = [Math.min(eq.inView[0], A.length), Math.max(eq.inView[1], A.length)];
+                if (d) { eq.differ++; eq.pixels += d; if (eq.worst.length < 4) eq.worst.push({ yaw, pitch, d, a: A.length, b: B.length }); }
+                await sleep(1);
+            }
+        }
+        info("the picture with the view query's entities against the picture with every entity around", eq);
+        check("in 24 poses (every 30°, level and 35° down) the picture with the view query's entities is, pixel for pixel, the picture with every entity around — the query drops nothing a picture shows",
+            eq.poses === 24 && eq.differ === 0 && eq.all >= 500 + AROUND && eq.inView[0] > 0 && eq.inView[0] < eq.all / 4 && eq.entityPixels > 5000, eq);
     } finally {
         for (const e of mobs) try { e.remove(); } catch { /* */ }
         for (const e of dim.getEntities({ location: { x: 16, y: Y, z: 34 }, maxDistance: 20, type: "minecraft:item" })) try { e.remove(); } catch { /* eggs */ }

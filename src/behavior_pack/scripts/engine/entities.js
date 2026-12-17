@@ -35,6 +35,13 @@ const PLAYER = "minecraft:player";
  * and 0.27–0.30 ms for 502; a location read 0.8–1.4 µs, a box read 2.5–4 µs. All entity reads of one shutter with the
  * cow in view and the crowd beside: 0.6–0.7 ms at 150 chickens (the v0.1 query: 1.0–1.1 ms, for 64 chickens and no
  * cow) and 1.9–2.3 ms at 500 (v0.1: 1.1–1.7 ms). Past 1,024 entities within 96 blocks the nearest 1,024 are looked at.
+ * The worst case is a crowd AROUND the photographer: every neighbour within BOX_REACH of the eye gets a box read and
+ * the snapshot fills up to n. One shutter's reads then took 1.7 ms with 150 chickens in a disc of 6.5 blocks around the
+ * eye, 2.3 ms with 300 and 2.9 ms with 500 (a review probe: one run, means of 20 calls; the v0.1 query 1.05–1.15 ms),
+ * and 3.9 ms in that E2E's last stage (500 beside, 120 around, larger mobs at the frame's edges: 168 within BOX_REACH,
+ * 64 kept; one run). Of 2.1 ms for the query alone at 500 around: the engine query 0.3, the 501 location reads 0.7, the
+ * cone with its sort 0.4, the reads of the nearest in view until 64 are kept 0.6 (the engine's list came nearest
+ * first, with and without `closest`, in the one scene checked: not relied on).
  */
 export const CAMERA_QUERY_MAX = 1024;
 /** A picture's aspect (tan(hfov/2) / tan(vfov/2)) when the view names none: 4:3, the viewfinder's window. */
