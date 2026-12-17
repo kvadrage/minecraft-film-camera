@@ -71,6 +71,24 @@ async function photographer(name, x, z, yaw = 0, mode = GameMode.Survival, pitch
     return sim;
 }
 
+/**
+ * A mob that is never a baby. dim.spawnEntity gives a BABY 5 % of the time for cows, sheep, pigs, chickens and
+ * villagers (the vanilla minecraft:entity_spawned event: weight 95 adult / 5 baby; BDS 1.26.66.1 data) — half the box,
+ * a quarter of the pixels, under MODEL_MIN_ROWS sooner — so a mob whose box, pixels or model a check reads is grown up:
+ * now, and once more after the entity's own spawn event has surely run (read it ≥ 3 ticks later).
+ */
+function grownUp(e) {
+    const grow = () => { try { if (e.isValid) e.triggerEvent("minecraft:ageable_grow_up"); } catch { /* not ageable */ } };
+    grow();
+    system.runTimeout(grow, 2);
+    return e;
+}
+/** A mob that stays where it is (slowness 255). */
+function pinned(e, ticks = 2400) {
+    try { e.addEffect("slowness", ticks, { amplifier: 255, showParticles: false }); } catch { /* */ }
+    return e;
+}
+
 // ── the stage scene ────────────────────────────────────────────────────────────
 test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone, a barrier, a torch and a sheep in front of a wall — decodes as expected, no ray throws, TPS ≥ 19; v0.2: the shot is taken at once (the camera counts it, the shutter sound to the photographer, the winder 9 ticks later), the frame exposes in slices of the 20-ms budget, nothing via dimension.playSound, no 'Exposing…' line", async () => {
     // the photographer at (16, 36) looks south at a wall 12 blocks away; the wall fills the whole 4:3 frame, so no ray
@@ -90,7 +108,7 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
         fill(12, FLOOR, 39, 13, FLOOR, 40, "lava");
         cmd(`setblock 14 ${Y} 45 glowstone`);
         cmd(`setblock 15 ${Y} 40 torch`);
-        sheep = dim.spawnEntity("minecraft:sheep", { x: 20.5, y: Y, z: 45.5 });
+        sheep = grownUp(dim.spawnEntity("minecraft:sheep", { x: 20.5, y: Y, z: 45.5 })); // its pixels are checked: never a lamb
         sheep.addEffect("slowness", 600, { amplifier: 255, showParticles: false });
         const sim = spawnSim("filmcam_stage", 16, 36, 0);
         await sleep(20);
@@ -100,6 +118,7 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
         M.ctx.soundAt = (d, loc, id, o) => { sounds.push({ dim: d.id, loc, id, o }); return realSoundAt(d, loc, id, o); };
         info("ctx.visibleEntities sees (foundation: its excludeGameModes filter drops every mob on BDS; B queries without it)",
             M.ctx.visibleEntities(dim, sim.getHeadLocation(), 96, 64, { self: sim }).map((e) => e.typeId));
+        check("the sheep is an adult (extent.y 0.65; a lamb's box is half that)", sheep.getAABB().extent.y > 0.6, sheep.getAABB().extent);
         const from = CAPTURE.calls.length;
         const t0 = system.currentTick, ms0 = Date.now();
         M.ENGINE.capture.shutter(sim, shot());
@@ -570,10 +589,11 @@ test("capture: v0.2 core — bit-exact with the v0.1 core on this engine (every 
         const adapter = dimensionAdapter(dim, MC_ENV);
         const real = [];
         try {
-            real.push(dim.spawnEntity("minecraft:cow", { x: 11.5, y: Y, z: 44.5 }), dim.spawnEntity("minecraft:pig", { x: 19.5, y: Y, z: 42.5 }));
+            // adults (their boxes go into every pose's snapshot: the same picture and timings in every run)
+            real.push(grownUp(dim.spawnEntity("minecraft:cow", { x: 11.5, y: Y, z: 44.5 })), grownUp(dim.spawnEntity("minecraft:pig", { x: 19.5, y: Y, z: 42.5 })));
             for (const e of real) e.addEffect("slowness", 600, { amplifier: 255, showParticles: false });
         } catch (e) { info("v0.2 core: no real mobs", String(e)); }
-        await sleep(2);
+        await sleep(4);
         const snaps = [...cameraEntities(dim, Q_POSES[0].origin, 96, 64, null, MC_ENV.hiddenEntityTypes).map(entitySnap).filter(Boolean), ...Q_MOBS];
         info("v0.2 core: real entities snapshotted (type, body yaw)", snaps.filter((s) => s.id).map((s) => [s.typeId, s.yaw]));
         check("the real mobs carry a finite body yaw from getRotation() (what a model turns by)", real.length === 0 || snaps.filter((s) => s.id).every((s) => Number.isFinite(s.yaw)), snaps.filter((s) => s.id).map((s) => s.yaw));

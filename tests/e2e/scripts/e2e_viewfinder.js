@@ -489,6 +489,9 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
 
         const eye0 = sim.getHeadLocation();
         cow = dim.spawnEntity("minecraft:cow", { x: eye0.x, y: Y, z: eye0.z + 4 });
+        // an adult (5 % of spawned cows are calves, half the box: fewer marker points per emission) — now, and again
+        // after the entity's own spawn event; the markers are read ≥ 30 ticks later
+        for (const t of [0, 2]) system.runTimeout(() => { try { if (cow?.isValid) cow.triggerEvent("minecraft:ageable_grow_up"); } catch { /* */ } }, t);
         magma = { x: Math.floor(eye0.x) + 1, y: Y + 1, z: Math.floor(eye0.z) + 3 }; // a hot block at eye height, right of the cow
         dim.setBlockType(magma, "minecraft:magma");
         Player.prototype.spawnParticle = function (id, loc, vars) {
@@ -511,6 +514,7 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
             atMagma.length >= 1 && badMagma.length === 0, { n: atMagma.length, bad: badMagma.slice(0, 3), hot: __vf.engine?.thermal?.viewer(sim.id)?.hot?.length });
         const mine = recs.filter((r) => r.name === sim.name && r.box && boxDist(r.loc, magmaBox) > 0.2);
         check("heat markers spawned for the viewer (player.spawnParticle filmcam:heat)", mine.length >= 4, mine.length);
+        check("the cow is an adult (extent.y 0.65; a calf's half-size box gets fewer marker points an emission)", cow.isValid && cow.getAABB().extent.y > 0.6, cow.isValid ? cow.getAABB().extent : "gone");
         const bad = mine.filter((r) => boxDist(r.loc, r.box) === 0 || boxDist(r.loc, r.box) > SURFACE_GAP + 0.01 || segmentHitsBox(r.eye, r.loc, r.box));
         check("every marker sits just outside the cow's box on the side facing the viewer (retail P2: inside points were hidden)", mine.length > 0 && bad.length === 0,
             { bad: bad.slice(0, 3), n: mine.length });
@@ -837,6 +841,9 @@ test("viewfinder: thermal v0.2 cost — 24 villagers 8–17 blocks away behind a
             try { e.addEffect("slowness", 2400, { amplifier: 255, showParticles: false }); } catch { /* */ }
             mobs.push(e);
         }
+        // all adults: a spawned villager is a child 5 % of the time (of 24, 71 % of the runs have one), with half the
+        // box and so fewer aims (core pointCount: by the box's height) — the cached spans counted below assume 3 a villager
+        for (const t of [0, 2]) system.runTimeout(() => { for (const e of mobs) try { if (e.isValid) e.triggerEvent("minecraft:ageable_grow_up"); } catch { /* */ } }, t);
         const sim = spawnSim("filmcam_vf_cost", X0, Z0 + 1, 0);
         camera(sim, { slot: 0, mode: "thermal" });
         await sleep(14);
@@ -885,6 +892,8 @@ test("viewfinder: thermal v0.2 cost — 24 villagers 8–17 blocks away behind a
             maxRays, maxSpawns, cands: v?.cands?.length, losThrows: d("losThrows"),
         });
         check("24 candidates (radius 64, at most 24)", v?.cands?.length === 24, v?.cands?.length);
+        const heights = mobs.filter((e) => e.isValid).map((e) => Math.round(e.getAABB().extent.y * 200) / 100);
+        check("the 24 villagers are adults (1.9 high; a child is half that)", heights.length === 24 && heights.every((h) => h > 1.5), [...new Set(heights)]);
         check("≤ 40 occlusion rays per emission (line of sight, top and reverse together)", maxRays > 0 && maxRays <= 40, maxRays);
         check("≤ 48 spawns per emission", maxSpawns > 0 && maxSpawns <= 48, maxSpawns);
         // one reverse ray per candidate per 10 ticks: per 4 emissions 1 cast + 11 cached aims (3 points a villager) — without
