@@ -11,6 +11,8 @@ import {
 } from "../../src/behavior_pack/scripts/core/glyphs.js";
 import { develop, TC_COUNT, TC_GLYPH_BASE } from "../../src/behavior_pack/scripts/core/develop.js";
 import { packPixel, KIND_BLOCK } from "../../src/behavior_pack/scripts/core/pixel.js";
+import { PICTURE_SIZES, FRAME_SIZES } from "../../src/behavior_pack/scripts/core/codec.js";
+import { pictureMarker } from "../../src/behavior_pack/scripts/core/ui_codes.js";
 
 /** Every DISPLAY256 index, repeated over an 80×60 picture. */
 const allIndices = (w = 80, h = 60) => Uint8Array.from({ length: w * h }, (_, i) => (i * 37 + (i >> 8)) & 255);
@@ -48,6 +50,17 @@ test("a label scale per picture width: 80 → 0.24, 96 → 0.2, 120 → 0.16, 16
     assert.ok(PICTURE_WIDTH <= BODY_WIDTH, "no line wraps (a wrapped line gets a hyphen, F10)");
     assert.equal(pictureScale(100), undefined);
     assert.equal(pictureScale(/** @type {any} */ ("toString")), undefined);
+});
+
+test("every size the codec lets a picture or a raw frame have can be drawn: its width has a label scale and a picture marker", () => {
+    // a size added to codec.js (FRAME_SIZES is area Q's list, PICTURE_SIZES this area's) without a label pair would
+    // show its pictures as the caption card only (viewer_pages.js pictureText): add the width to PICTURE_SCALES,
+    // ui_codes.js PICTURE_MARKERS and tools/assets/ui.py together
+    for (const { w, h } of [...PICTURE_SIZES, ...FRAME_SIZES]) {
+        assert.equal(typeof pictureScale(w), "number", `${w}×${h}: no label scale`);
+        assert.equal(typeof pictureMarker(w), "string", `${w}×${h}: no picture marker`);
+        assert.ok(textHeight(tcText(new Uint16Array(w * h), w, h), /** @type {number} */ (pictureScale(w))) <= BODY_HEIGHT, `${w}×${h} fits the body's height`);
+    }
 });
 
 test("true-colour rows: h lines of w glyphs U+E200 + code, read back exactly, at every v0.2 size", () => {
