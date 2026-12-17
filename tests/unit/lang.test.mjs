@@ -530,3 +530,26 @@ test("v0.2 /filmcam:status: the store line shows the byte budget itself (no 'abo
     assert.equal(en.get("filmcam.status.exposing"), "Frames being exposed: %s ∙ capture time per tick: %s");
     assert.equal(ru.get("filmcam.status.exposing"), "Кадров готовится: %s ∙ время съёмки за тик: %s");
 });
+
+test("v0.2 texts, edited: a camera frame's viewer pages are whole sentences like their neighbours ('This frame is blank'); Russian says «кадр готовится», never «Экспозиция», wherever v0.2 still shows a frame finishing; the camera menu's line no longer asks to wait for the frame", () => {
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.viewer.developed"), "This frame is developed already");
+    assert.equal(ru.get("filmcam.viewer.developed"), "Кадр уже проявлен");
+    assert.equal(en.get("filmcam.viewer.exposing"), "This frame is still being exposed…");
+    assert.equal(ru.get("filmcam.viewer.exposing"), "Кадр ещё готовится…");
+    // the same shape as the other frame pages of the viewers
+    for (const k of ["filmcam.msg.viewer.blank", "filmcam.viewer.frame_damaged", "filmcam.viewer.developed", "filmcam.viewer.exposing"]) {
+        assert.ok(en.get(k).startsWith("This frame is "), `en_US ${k}: "${en.get(k)}"`);
+        assert.ok(/кадр/i.test(ru.get(k)), `ru_RU ${k}: "${ru.get(k)}"`);
+    }
+    // the camera menu while the last frames finish (its [Eject film] is hidden then): what happens, not an order to wait
+    assert.equal(en.get("filmcam.msg.menu.exposing"), "The last frames are still being exposed: the film can be ejected in a moment");
+    assert.equal(ru.get("filmcam.msg.menu.exposing"), "Последние кадры ещё готовятся: плёнку можно будет вынуть чуть позже");
+    for (const code of LANGS) assert.ok(!/\bwait|дождитесь/i.test(readLang(code).get("filmcam.msg.menu.exposing")), `${code}: v0.1's 'wait for the frame'`);
+    // every line v0.2 shows for a frame still finishing uses one plain Russian word, «готовится» (a child reads it)
+    const SHOWN = ["filmcam.msg.menu.exposing", "filmcam.viewer.exposing", "filmcam.cmd.inspect.exposing", "filmcam.status.exposing", "filmcam.guide.camera.instant", "filmcam.guide.camera.pending"];
+    for (const k of SHOWN) {
+        assert.ok(/готов[ия]тся/i.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
+        assert.ok(!/экспозиц|экспонир/i.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
+    }
+});

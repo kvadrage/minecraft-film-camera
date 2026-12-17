@@ -62,7 +62,7 @@ filmcam.msg.store.op_hint=Хранилище плёнки заполнено: /f
 filmcam.msg.menu.title=Фотоаппарат
 filmcam.msg.menu.film=Плёнка: %s/%s ∙ %s
 filmcam.msg.menu.nofilm=Без плёнки ∙ %s
-filmcam.msg.menu.exposing=Экспозиция… дождитесь кадра
+filmcam.msg.menu.exposing=Последние кадры ещё готовятся: плёнку можно будет вынуть чуть позже
 filmcam.msg.menu.btn.eject=Вынуть плёнку
 filmcam.msg.menu.btn.mode=Режим: %s
 filmcam.msg.menu.btn.zoom=Зум: %s
@@ -407,8 +407,8 @@ filmcam.dark.process_frames=%s — кадров: %s
 filmcam.film.finished_empty=Плёнка отснята: все кадры уже проявлены
 filmcam.film.ejected_empty=Плёнка вынута: все кадры уже проявлены
 ## P-picture v0.2
-filmcam.viewer.developed=Проявлен
-filmcam.viewer.exposing=Экспозиция…
+filmcam.viewer.developed=Кадр уже проявлен
+filmcam.viewer.exposing=Кадр ещё готовится…
 filmcam.dark.cam_film=Плёнка в фотоаппарате ∙ кадров: %s ∙ %s
 filmcam.dark.nothing=Пока нечего проявлять
 ## T-viewfinder v0.2

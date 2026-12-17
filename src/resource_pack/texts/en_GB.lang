@@ -61,7 +61,7 @@ filmcam.msg.store.op_hint=The film store is full: /filmcam:status shows it, /fil
 filmcam.msg.menu.title=Film Camera
 filmcam.msg.menu.film=Film: %s/%s ∙ %s
 filmcam.msg.menu.nofilm=No film ∙ %s
-filmcam.msg.menu.exposing=Exposing… wait for the frame
+filmcam.msg.menu.exposing=The last frames are still being exposed: the film can be ejected in a moment
 filmcam.msg.menu.btn.eject=Eject film
 filmcam.msg.menu.btn.mode=Mode: %s
 filmcam.msg.menu.btn.zoom=Zoom: %s
@@ -406,8 +406,8 @@ filmcam.dark.process_frames=%s — frames: %s
 filmcam.film.finished_empty=Film finished: every frame is developed already
 filmcam.film.ejected_empty=Film ejected: every frame is developed already
 ## P-picture v0.2
-filmcam.viewer.developed=Developed
-filmcam.viewer.exposing=Being exposed…
+filmcam.viewer.developed=This frame is developed already
+filmcam.viewer.exposing=This frame is still being exposed…
 filmcam.dark.cam_film=Film in the camera ∙ frames: %s ∙ %s
 filmcam.dark.nothing=Nothing to develop yet
 ## T-viewfinder v0.2
