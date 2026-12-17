@@ -12,15 +12,18 @@
 //                card); a blank frame says 'This frame is blank', a damaged picture 'This snapshot is damaged' (a
 //                negative whose store record does not decode: 'This frame is damaged') with whatever caption is
 //                readable; a frame developed while the film was in the camera (CamFilm.dev, carried to the Exposed
-//                Film) 'Developed'; a camera frame whose capture is still running 'Being exposed…'.
+//                Film) 'Developed'; a camera frame whose capture is still running 'Being exposed…' with [Look again]
+//                (a form can't refresh itself: the button builds the page anew — the negative once it is stored).
 //   details      the caption card (photographer, day, where, coordinates only while captionCoords is on, process ∙
 //                mode ∙ zoom, in the picture) + [Back].
 // Buttons, the ones the reader needs most first (spec §9; retail R3: on a phone no button shows under a fine
 // picture without scrolling — only the top edge of the first one): negatives and camera frames [Next] [Previous]
 // [Details] [Picture: …] (+ [Darkroom Table] when opened from the table, last); a frame [Take the snapshot]
 // [Details] [Picture: …]; a snapshot [Details] [Picture: …]. [Details] only where the card is not the body already
-// (not in the text tier, not on a blank, damaged, developed or exposing page); [Next] / [Previous] only with more than
-// one frame (they wrap around, so their places never move). No [Close] (the form's X), no colour codes on buttons.
+// (not in the text tier, not on a blank, damaged, developed or exposing page); an exposing page has [Look again] in
+// its place (with one frame the page's only other button was [Picture: …], which rebuilt the page but switched the
+// tier); [Next] / [Previous] only with more than one frame (they wrap around, so their places never move). No [Close]
+// (the form's X), no colour codes on buttons.
 // Titles: a snapshot (an item's or a Photo Frame's) 'Snapshot' («Снимок», the item's name), or its anvil name when it
 // has one, cut to TITLE_NAME_MAX visible characters ('Frame 5/12' read like a 12-picture album, integration battery);
 // a negative 'Frame 3/12 ∙ 2×' (frame ∙ zoom, with filmcam.viewer.title); a blank frame 'Frame 3/12'. The mode and the
@@ -71,6 +74,7 @@ export const KEYS = Object.freeze({
     details: "filmcam.msg.viewer.btn.details",     // Details
     take: "filmcam.msg.viewer.btn.take",           // Take the snapshot
     back: "filmcam.viewer.back",                   // Back
+    again: "filmcam.viewer.again",                 // Look again (a frame still being exposed: build the page anew)
     picture: "filmcam.msg.menu.btn.picture",       // Picture: %s
     snapshot: "Snapshot",                          // the item name: the title of a snapshot without an anvil name
     exposed: "ExposedFilm",                        // the item name (the title of a film with no frames left)
@@ -80,7 +84,7 @@ export const KEYS = Object.freeze({
 export const TIER_KEYS = Object.freeze({ fine: "filmcam.tier.fine", text: "filmcam.tier.text" });
 
 /**
- * @typedef {"next" | "prev" | "details" | "picture" | "take" | "back" | "table"} ButtonId
+ * @typedef {"next" | "prev" | "details" | "picture" | "take" | "back" | "table" | "again"} ButtonId
  * @typedef {{ id: ButtonId, text: any }} Button
  * @typedef {{ title: any, body: any, buttons: Button[] }} Page
  * @typedef {Object} Picture  what a viewer page shows (viewer_flow.js renders and caches it)
@@ -118,7 +122,7 @@ export function pictureButton(tier) {
     return { id: "picture", text: tr(KEYS.picture, tr(TIER_KEYS[effectiveTier(tier)])) };
 }
 
-/** @param {"next" | "prev" | "details" | "take" | "back"} id @returns {Button} */
+/** @param {"next" | "prev" | "details" | "take" | "back" | "again"} id @returns {Button} */
 function button(id) {
     return { id, text: tr(KEYS[id]) };
 }
@@ -241,6 +245,7 @@ export function mainPage(m) {
     if (film && (m.count ?? 0) > 1) buttons.push(button("next"), button("prev"));
     const ok = readable(pic);
     if (ok && tier !== "text") buttons.push(button("details"));
+    if (film && pic?.exposing) buttons.push(button("again")); // the way forward: the negative once the frame is stored
     buttons.push(pictureButton(tier));
     if (m.table) buttons.push({ id: "table", text: tr(KEYS.table) });
 

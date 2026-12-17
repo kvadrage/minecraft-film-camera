@@ -412,3 +412,5 @@ filmcam.dark.cam_film=Film in the camera ∙ frames: %s ∙ %s
 filmcam.dark.nothing=Nothing to develop yet
 ## T-viewfinder v0.2
 filmcam.vf.menu_frames=View frames
+## flow v0.2
+filmcam.viewer.again=Look again

@@ -305,7 +305,10 @@ test("main page buttons, the ones the reader needs most first: negatives Next/Pr
     assert.deepEqual(ids({ kind: "camera", tier: "fine", caption: "c", pic: neg, count: 3 }), ["next", "prev", "details", "picture"], "the camera's frames page like negatives");
     assert.deepEqual(ids({ kind: "negative", tier: "fine", caption: "c", pic: neg, count: 1 }), ["details", "picture"], "one frame: no Next/Previous");
     assert.deepEqual(ids({ kind: "camera", tier: "fine", caption: "c", pic: { process: "negative", developed: true }, count: 2 }), ["next", "prev", "picture"], "developed: no Details");
-    assert.deepEqual(ids({ kind: "camera", tier: "fine", caption: "c", pic: { process: "negative", exposing: true }, count: 2 }), ["next", "prev", "picture"], "being exposed: no Details");
+    assert.deepEqual(ids({ kind: "camera", tier: "fine", caption: "c", pic: { process: "negative", exposing: true }, count: 2 }), ["next", "prev", "again", "picture"], "being exposed: [Look again] where Details would be");
+    assert.deepEqual(ids({ kind: "camera", tier: "text", caption: "c", pic: { process: "negative", exposing: true }, count: 1, table: true }), ["again", "picture", "table"],
+        "one frame being exposed: [Look again] first — the page's only button was [Picture: …], which also switched the tier");
+    assert.deepEqual(mainPage({ kind: "camera", tier: "fine", caption: "c", pic: { process: "negative", exposing: true }, count: 1 }).buttons[0].text, { translate: KEYS.again });
     assert.deepEqual(ids({ kind: "frame", tier: "fine", caption: "c", pic, canTake: true }), ["take", "details", "picture"]);
     assert.deepEqual(ids({ kind: "frame", tier: "fine", caption: "c", pic, canTake: false }), ["details", "picture"]);
     assert.deepEqual(ids({ kind: "snapshot", tier: "simple", caption: "c", pic }), ["details", "picture"], "v0.1's simple reads as fine");
@@ -761,7 +764,7 @@ test("the camera's frames: stored → the negative, developed → 'Developed', n
     assert.equal(parsePicture(ui.shown[2].body)?.page, "tc");
     assert.deepEqual(ui.shown[3].body, { translate: KEYS.exposing });
     assert.equal(render(ui.shown[3].title), "Frame 4/12 ∙ 2×", "the per-frame code names its zoom");
-    assert.deepEqual(buttonKeys(ui.shown[3]), [KEYS.next, KEYS.prev, KEYS.picture], "no Details while it is exposed");
+    assert.deepEqual(buttonKeys(ui.shown[3]), [KEYS.next, KEYS.prev, KEYS.again, KEYS.picture], "no Details while it is exposed: [Look again] in its place");
     assert.deepEqual(ui.shown[4].body, { translate: KEYS.developed }, "wraps around");
     // the capture finished: the same frame without a record is blank now
     w.jobs.length = 0;
@@ -800,6 +803,41 @@ test("the camera's frames: a capture job naming its reserved index (data.i) beyo
     await w2.tick(20);
     assert.deepEqual(buttonKeys(ui2.shown[0]), [KEYS.details, KEYS.picture, KEYS.table]);
     assert.equal(back, 1);
+    assert.deepEqual([...w.errors, ...w2.errors], []);
+});
+
+test("a 'Being exposed…' page has a way forward: [Look again] builds the page anew — still 'Being exposed…' while the capture runs, the frame's negative once it is stored (the tier untouched, the page-turn sound); a lost frame reads blank", async () => {
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+    const p = w.player();
+    // the roll's only frame was just shot: reserved on the film (n 1), no record yet, its capture in the queue
+    const { roll } = giveCamera(w, p, { shot: 1, stored: 0 });
+    w.jobs.push({ kind: "capture", data: { roll, i: 0 } });
+    const store = () => {
+        assert.ok(commitStoreFrame(w.store, { roll, itemN: 0, frame: encodeStoreFrame(header({ by: p.name, byId: p.id }), sceneWords(0)), by: p.name, byId: p.id, playerId: p.id, playerName: p.name, now: w.t.now }).ok);
+        w.jobs.length = 0;
+    };
+    ui.answers.push(press(KEYS.again), (f) => { store(); return press(KEYS.again)(f); });
+    assert.equal(v.openCameraFrames(p), true);
+    await w.tick(80);
+    assert.equal(ui.shown.length, 3);
+    assert.deepEqual(ui.shown[0].body, { translate: KEYS.exposing });
+    assert.deepEqual(buttonKeys(ui.shown[0]), [KEYS.again, KEYS.picture], "one frame: [Look again] and [Picture: …] (no Next / Previous, no Details)");
+    assert.deepEqual(ui.shown[1].body, { translate: KEYS.exposing }, "looked again too early: the same page");
+    assert.equal(parsePicture(ui.shown[2].body)?.page, "tc", "the capture stored the frame: [Look again] shows its negative");
+    assert.equal(render(ui.shown[2].title).replace(/§./g, ""), "Frame 1/12 ∙ 1×");
+    assert.deepEqual(buttonKeys(ui.shown[2]), [KEYS.details, KEYS.picture]);
+    assert.equal(v.tierOf(p), "fine", "the tier was never switched to get there");
+    assert.equal(w.sounds.filter((x) => x.id === SOUND_PAGE).length, 2, "the button plays the page-turn sound like every viewer button");
+    // the capture was lost instead (the watchdog, an error): no job, no record — the frame reads blank
+    const w2 = fakeWorld(), ui2 = fakeUi(), v2 = createViewer(w2.ctx, ui2);
+    const p2 = w2.player();
+    const c2 = giveCamera(w2, p2, { shot: 1, stored: 0 });
+    w2.jobs.push({ kind: "capture", data: { roll: c2.roll, i: 0 } });
+    ui2.answers.push((f) => { w2.jobs.length = 0; return press(KEYS.again)(f); });
+    assert.equal(v2.openCameraFrames(p2), true);
+    await w2.tick(40);
+    assert.deepEqual(ui2.shown[1].body, { translate: KEYS.blank });
+    assert.deepEqual(buttonKeys(ui2.shown[1]), [KEYS.picture], "blank: nothing to look for again");
     assert.deepEqual([...w.errors, ...w2.errors], []);
 });
 

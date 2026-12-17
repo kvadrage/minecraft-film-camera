@@ -413,3 +413,5 @@ filmcam.dark.cam_film=Плёнка в фотоаппарате ∙ кадров:
 filmcam.dark.nothing=Пока нечего проявлять
 ## T-viewfinder v0.2
 filmcam.vf.menu_frames=Смотреть кадры
+## flow v0.2
+filmcam.viewer.again=Посмотреть ещё раз
