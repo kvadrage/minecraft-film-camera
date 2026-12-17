@@ -482,6 +482,39 @@ test("v0.2 a full roll with ONE frame still exposing (fewer than the three jobs 
     }
 });
 
+test("v0.2 a full roll whose frames the Darkroom Table is developing in the camera (the develop job queued behind the last captures): once they are stored the release does NOT rewind under the job, a shutter press answers 'Camera busy' (not silence); after the job the pending retry gives the Exposed Film", () => {
+    const s = setup({ film: { roll: "tabl0001", n: 11, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(11) } });
+    try {
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick }); // the roll's last frame
+        assert.equal(camOf(s.p).film.n, 12);
+        // [Develop] at the table at once: the darkroom's job (data.roll + data.camId) queues behind the capture
+        let developed = false;
+        const q = s.ctx.queue.enqueue({
+            playerId: s.p.id, kind: "develop", perPlayer: PLAYER_CAPTURES_MAX + 1, data: { roll: "tabl0001", camId: "cam00001", frames: [] },
+            handlers: { step: () => { s.c.ms += 1; return 0; }, done: () => developed }, // a step costs time: the slice ends
+        });
+        assert.equal(q.ok, true);
+        tickUntil(s.c, () => s.cap.last?.i === 11, 3000);
+        tick(s.c, 3); // the capture's release ran
+        assert.equal(typeof s.kv.get(frameKey("tabl0001", 11)), "string", "the last frame is stored");
+        assert.equal(camOf(s.p).film?.roll, "tabl0001", "…and the film is still in the camera: the development's commit will find it");
+        assert.equal(s.p.inv.find((x) => x.typeId === ITEM_EXPOSED), -1);
+        assert.ok(s.film.pending.has(s.p.id), "the photographer is pending: the retry rewinds after the development");
+        s.c.msgs.length = 0;
+        s.c.tick += 20;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(s.c.msgs.map((m) => [m.key, m.opts.alert]), [["filmcam.msg.shot.busy", true]], "a press on the full roll meanwhile: 'Camera busy, try again' (the old code said nothing)");
+        developed = true;
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0, 100);
+        s.film.pendingTick();
+        assert.equal(camOf(s.p).film, null, "rewound once the development left the queue");
+        assert.ok(s.p.inv.find((x) => x.typeId === ITEM_EXPOSED) >= 0);
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
 test("v0.2 a shot the queue refuses after the frame was reserved (not expected: step 0 checked the same rules) gives the frame back and answers 'Camera busy'", () => {
     const s = setup({ film: { roll: "refu0001", n: 4, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(4) } });
     const enqueue = s.ctx.queue.enqueue;

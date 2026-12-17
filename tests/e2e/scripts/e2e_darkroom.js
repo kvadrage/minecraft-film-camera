@@ -370,7 +370,7 @@ test("darkroom: Adventure players develop (spec §11); in creative developing is
     }
 }, { nocheats: true });
 
-test("darkroom: the commit re-validates — an ingredient taken away while the job waits in the queue → 'Something changed: nothing was developed', nothing consumed, the frames kept; [Develop] while the player's own capture runs → 'Camera busy'", async () => {
+test("darkroom: the commit re-validates — an ingredient taken away while the job waits in the queue → 'Something changed: nothing was developed', nothing consumed, the frames kept; [Develop] while the player's own capture runs (v0.2) → no 'Camera busy': the job waits behind it ('Developing… wait for the snapshots') and commits after it", async () => {
     const sim = spawnSim("fd_reval", Z.x0 + 10, Z.z0 + 26, 0);
     const pos = placeTable(Z.x0 + 10, Z.z0 + 26);
     scriptedStart();
@@ -395,16 +395,23 @@ test("darkroom: the commit re-validates — an ingredient taken away while the j
         check("'Something changed: nothing was developed' on the actionbar", actionbarWith(from, sim.name, K.changed).length >= 1, captured(from, sim.name, "actionbar").map((x) => JSON.stringify(x.value).slice(0, 80)));
         check("nothing consumed, nothing developed, both frames still on the film and in the store", counts(sim)["minecraft:red_dye"] === 1 && counts(sim)["minecraft:blue_dye"] === 1 &&
             snapshotsOf(sim).length === 0 && rollInfo(M.ctx.store, f.roll)?.frames.size === 2 && M.ctx.items.readFilm(M.ctx.items.slot(sim, 0))?.fr.length === 2, counts(sim));
-        // a second job of the same player is refused: their own capture (a develop job of theirs hides [Develop]
-        // instead — the queued-job test below)
+        // v0.2 (the instant shutter): the player's own capture still exposing does not refuse the development — the job
+        // queues behind it (v0.1.x: one job per player → 'Camera busy, try again'; a develop job of theirs hides
+        // [Develop] instead — the queued-job test below)
         give(sim, "minecraft:yellow_dye", 1, 2);
         const until2 = system.currentTick + 40;
-        M.ctx.queue.enqueue({ playerId: sim.id, kind: "capture", data: {}, handlers: { step: () => 1, done: () => system.currentTick >= until2 } });
+        M.ctx.queue.enqueue({ playerId: sim.id, kind: "capture", perPlayer: 3, data: {}, handlers: { step: () => 1, done: () => system.currentTick >= until2 } });
         await sleep(12);
         const from2 = CAPTURE.calls.length;
         const r2 = await drive(async () => { tapTable(sim, 0, pos); }, [press(K.develop)], 3);
-        check("D1 still offers [Develop] while the player's capture runs", buttonKeys(r2.shown.filter((x) => x.player === sim.name)[0])[0] === K.develop);
-        check("'Camera busy, try again' while the player's own capture runs", actionbarWith(from2, sim.name, K.busy).length >= 1);
+        check("D1 offers [Develop] while the player's capture runs", buttonKeys(r2.shown.filter((x) => x.player === sim.name)[0])[0] === K.develop);
+        const mine = M.ctx.queue.jobsOf(sim.id).map((j) => j.kind);
+        check("the develop job is queued behind the player's own capture (no 'Camera busy')", JSON.stringify(mine) === '["capture","develop"]' && actionbarWith(from2, sim.name, K.busy).length === 0,
+            { mine, busy: actionbarWith(from2, sim.name, K.busy).length });
+        check("…and says 'Developing… wait for the snapshots' at once", actionbarWith(from2, sim.name, K.wait).length >= 1, captured(from2, sim.name, "actionbar").map((x) => JSON.stringify(x.value).slice(0, 80)));
+        await jobDone(sim);
+        check("after the capture it commits: both frames developed, one colour portion used, the film and its roll gone", snapshotsOf(sim).length === 2 && !counts(sim)["minecraft:red_dye"] &&
+            !counts(sim)["filmcam:exposed_film"] && !rollInfo(M.ctx.store, f.roll), counts(sim));
     } finally {
         captureEnd();
         scriptedEnd();

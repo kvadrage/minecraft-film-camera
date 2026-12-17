@@ -7,8 +7,9 @@
 // (normal mode). v0.2: the shot is taken AT ONCE ('Click!' and the shutter sound in the press tick, no 'Exposing…'
 // wait); the frame is reserved on the film in that tick and exposes in the background:
 //   0  the player already has PLAYER_CAPTURES_MAX (3) jobs, or the queue is full (QUEUE_CAP 16) → 'Camera busy, try
-//      again' (an alert). A full roll (n = cap): while frames of it are still exposing its rewind waits → 'Camera busy';
-//      else the rewind now; no room → 'Film finished: make room for the Exposed Film'.
+//      again' (an alert). A full roll (n = cap): while frames of it are still exposing — or being developed in the
+//      camera at the Darkroom Table — its rewind waits → 'Camera busy'; else the rewind now; no room → 'Film
+//      finished: make room for the Exposed Film'.
 //   0b room in the world film store for one more frame (stored + reserved + 1 ≤ 192, the photographer's share ≤ 96),
 //      else the automatic prune (core ensureRoom, after a fresh scan); still full → the store hints (+ the operators'
 //      pointer once per 12,000 ticks). Nothing is consumed.
@@ -418,6 +419,8 @@ export function createCaptureArea(ctx, env, film) {
                 return;
             }
             const r = rewindFull(player, { camId: cam.id, index, roll: cam.film.roll });
+            // "pending" here: the table is developing this film in the camera (the rewind waits for that job too)
+            if (r === "pending") busy(player);
             if (r !== "done") return;
             slot = ctx.items.slot(player, index);
             cam = ctx.items.readCam(slot);

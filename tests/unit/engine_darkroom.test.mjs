@@ -9,7 +9,7 @@ import {
     developData, developStep, developDone, developPercent, commitDevelop, developHandlers, readInventory, createDamageLog, KEY_DAMAGED,
     REFUSE_SOUND, DAMAGE_LOG_MAX,
 } from "../../src/behavior_pack/scripts/engine/darkroom_job.js";
-import { createDarkroom, KEY_BUSY, KEY_DISCARDED, KEY_WAIT, KEY_NOTHING, WAIT_HOLD_TICKS } from "../../src/behavior_pack/scripts/engine/darkroom_flow.js";
+import { createDarkroom, KEY_BUSY, KEY_DISCARDED, KEY_WAIT, KEY_NOTHING, WAIT_HOLD_TICKS, DEVELOP_PER_PLAYER } from "../../src/behavior_pack/scripts/engine/darkroom_flow.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { memoryKV, loadStore, newRollId, commitStoreFrame, FILM_CAP, deleteFrames, rollInfo, hasFrame, frameKey } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { encodeStoreFrame, decodeSnapshot, SNAPSHOT_IDS, utf8Bytes } from "../../src/behavior_pack/scripts/core/codec.js";
@@ -67,6 +67,8 @@ function fakeWorld() {
     /** the queue's jobs not run yet, and the active one (another player's when blockQueue() was called) */
     const pending = [];
     let active = null;
+    /** capture jobs still in the queue (frames being exposed), ahead of every develop job (FIFO) */
+    const captures = [];
     let queueOk = true;
     let seed = 12345;
     const rng = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
@@ -106,14 +108,19 @@ function fakeWorld() {
         sound: (p, id) => sounds.push({ p: p.id, id }),
         queue: {
             enqueue: (spec) => {
-                if (!queueOk) return { ok: false, reason: "player" };
+                if (!queueOk) return { ok: false, reason: "full" };
+                // core/queue.js enqueue: at most perPlayer jobs of the player, this one included (default 1)
+                const limit = Number.isInteger(spec.perPlayer) && spec.perPlayer > 1 ? spec.perPlayer : 1;
+                if (ctx.queue.jobsOf(spec.playerId).length >= limit) return { ok: false, reason: "player" };
                 const job = { jobId: `j${queued.length + 1}`, playerId: spec.playerId, kind: spec.kind, data: spec.data };
-                queued.push({ job, handlers: spec.handlers });
+                queued.push({ job, handlers: spec.handlers, perPlayer: spec.perPlayer });
                 pending.push(job);
                 return { ok: true, job };
             },
-            jobOf: (id) => [active, ...pending].find((j) => j && j.playerId === id),
-            status: () => ({ waiting: pending.length, active: active ? { jobId: active.jobId } : null }),
+            jobs: () => [...(active ? [active] : []), ...captures, ...pending],
+            jobsOf: (id) => ctx.queue.jobs().filter((j) => j.playerId === id),
+            jobOf: (id) => ctx.queue.jobs().find((j) => j.playerId === id),
+            status: () => ({ waiting: captures.length + pending.length - (active || !captures.length ? 0 : 1), active: active ? { jobId: active.jobId } : captures.length ? { jobId: captures[0].jobId } : null }),
         },
         items: {
             selected: (p) => p.selected,
@@ -163,6 +170,14 @@ function fakeWorld() {
         /** Another player's job holds the one active slot (ours would wait behind it). */
         blockQueue: () => { active = { jobId: "other", playerId: "id-other", kind: "capture" }; },
         unblockQueue: () => { active = null; },
+        /** A capture of `player` still in the queue: frame i of the roll is being exposed (v0.2, the instant shutter). */
+        exposing(player, roll, i) {
+            const job = { jobId: `c${captures.length + 1}`, playerId: player.id, kind: "capture", data: { roll, i } };
+            captures.push(job);
+            return job;
+        },
+        /** The captures left the queue (their frames stored by the test, or lost). */
+        exposed: () => { captures.length = 0; },
         player(name = "Alex", o = {}) {
             const p = { id: `id-${name}`, name, inv: Array(36).fill(null), selected: 0, isValid: true, mode: "survival", ...o };
             players.set(p.id, p);
@@ -1059,25 +1074,25 @@ test("a held camera's film (v0.2): D1 for its shot frames; the snapshots are add
     assert.deepEqual(w.msgs.at(-1), { p: p.id, key: KEY_NOTHING, args: [], opts: REFUSE_SOUND });
 });
 
-test("a camera's film: developed and still-exposed frames are never planned; nothing to develop → 'Nothing to develop yet'; the film never empties into a snapshot", async () => {
+test("a camera's film: developed frames are never planned; a frame with neither a record nor a capture is blank — counted ('Blank frames: 1'), never planned; nothing to develop → 'Nothing to develop yet'; the film never empties into a snapshot", async () => {
     const w = fakeWorld(), ui = fakeUi();
     const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 1 });
     const p = w.player("Cam", { mode: "creative" });
-    // frames 0 developed, 1 and 2 stored, 3 still being exposed (no record yet)
+    // frames 0 developed, 1 and 2 stored, 3 lost (no record, no capture job)
     giveCamera(w, p, { shot: 4, stored: 3, dev: [0], slot: 2 });
     p.selected = 2;
     ui.answers.push(press(KEYS.btnDevelop));
     dark.open(p, camPress(2));
     await settle();
     const lines = bodyLines(ui.shown[0].body);
-    assert.equal(lines[0], "Film in the camera ∙ frames: 3 ∙ Cam", "frames still to develop: 1, 2, 3");
+    assert.equal(lines[0], "Film in the camera ∙ frames: 3 ∙ Cam", "frames not developed yet: 1, 2, 3");
     assert.ok(lines.includes("Process: As shot (Full color — frames: 2)"), "only the stored ones: " + lines.join(" | "));
-    assert.ok(!lines.some((l) => l.startsWith("Blank frames")), "a frame being exposed is not 'blank'");
+    assert.ok(lines.includes("Blank frames: 1"), "the page says why 3 frames give 2 snapshots (v0.1.x counted the lost frame with no explanation): " + lines.join(" | "));
     assert.deepEqual(w.queued[0].job.data.frames.map((f) => f.i), [1, 2]);
     w.runJob();
     assert.deepEqual(camOf(p, 2).film.dev, [0, 1, 2]);
     assert.equal(camOf(p, 2).film.n, 4);
-    // frame 3 still has no record: nothing to develop yet
+    // frame 3 has no record and nothing exposes it: nothing to develop
     dark.open(p, camPress(2));
     await settle();
     assert.equal(ui.shown.length, 1);
@@ -1091,6 +1106,64 @@ test("a camera's film: developed and still-exposed frames are never planned; not
     await settle();
     assert.equal(ui2.shown.length, 0);
     assert.equal(w2.msgs.at(-1).key, KEY_NOTHING);
+});
+
+test("v0.2 [Develop] while the player's own captures are still exposing (a child shoots and runs to the table): no 'Camera busy' — the frames being exposed are planned and charged with the rest, the develop job queues behind the captures (perPlayer 4) and says 'Developing… wait for the snapshots'; stored by then they are developed, a lost one is dropped and not charged", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 1 });
+    const p = w.player("Kid");
+    // five frames shot: 0 and 1 stored, 2–4 still being exposed (three capture jobs of the player in the queue)
+    const { roll } = giveCamera(w, p, { shot: 5, stored: 2, slot: 0 });
+    for (const i of [2, 3, 4]) w.exposing(p, roll, i);
+    p.inv.splice(1, 3, item("minecraft:red_dye", 2), item("minecraft:yellow_dye", 2), item("minecraft:blue_dye", 2));
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(p, camPress(0));
+    await settle();
+    assert.deepEqual(bodyLines(ui.shown[0].body).slice(0, 3), [
+        "Film in the camera ∙ frames: 5 ∙ Kid", "Process: As shot (Full color — frames: 5)", "Costs: Red Dye\u00a0×2, Yellow Dye\u00a0×2, Blue Dye or Lapis Lazuli\u00a0×2",
+    ], "all five frames, two portions: the frames still exposing count");
+    assert.ok(!bodyLines(ui.shown[0].body).some((l) => l.startsWith("Blank frames")), "a frame being exposed is not blank");
+    assert.deepEqual([ui.shown[0].buttons[0].text.translate, render(ui.shown[0].buttons[0].text.with)], [KEYS.btnDevelop, "5"], "[Develop snapshots: 5]");
+    assert.equal(w.queued.length, 1, "the develop job is queued — the old one-job-per-player enqueue was refused: 'Camera busy, try again'");
+    assert.equal(w.queued[0].perPlayer, DEVELOP_PER_PLAYER);
+    assert.equal(DEVELOP_PER_PLAYER, 4, "the develop job behind up to 3 captures");
+    assert.deepEqual(w.queued[0].job.data.frames.map((f) => f.i), [0, 1, 2, 3, 4]);
+    assert.deepEqual(w.msgs.map((m) => [m.key, m.opts]), [[KEY_WAIT, { soft: true, hold: WAIT_HOLD_TICKS }]], "behind the captures: the wait line, never 'Camera busy'");
+    // the table again meanwhile: 'Developing… wait' and no second develop job (the captures are ahead of the develop job:
+    // jobOf alone would name a capture)
+    dark.open(p, camPress(0));
+    await settle();
+    assert.deepEqual(bodyLines(ui.shown[1].body), ["Film in the camera ∙ frames: 5 ∙ Kid", "Developing… wait for the snapshots"]);
+    assert.deepEqual(btnKeys(ui.shown[1]), [KEYS.btnNegatives]);
+    assert.equal(w.queued.length, 1);
+    // the captures finish first (FIFO): frames 2 and 3 are stored, frame 4 was lost
+    for (const i of [2, 3]) {
+        assert.ok(commitStoreFrame(w.store, { roll, itemN: i, frame: encodeStoreFrame(header({ by: p.name, byId: p.id }), sceneWords(i)), by: p.name, byId: p.id, playerId: p.id, playerName: p.name, now: w.t.now }).ok);
+    }
+    w.exposed();
+    w.runJob();
+    assert.equal(snapsOf(p).length, 4, "frames 0–3 developed");
+    assert.deepEqual(camOf(p).film.dev, [0, 1, 2, 3]);
+    assert.equal(camOf(p).film.n, 5);
+    assert.deepEqual([p.inv[1]?.amount, p.inv[2]?.amount, p.inv[3]?.amount], [1, 1, 1], "four frames: one portion — the lost frame is not charged");
+    assert.equal(w.chats.at(-1).key, DARK_MSG.done);
+    assert.deepEqual(w.chats.at(-1).args, ["4"]);
+    assert.deepEqual(w.errors, []);
+    // an Exposed Film on the table while the player's captures (of the roll in their camera) still expose: queued too
+    const w2 = fakeWorld(), ui2 = fakeUi();
+    const dark2 = createDarkroom(w2.ctx, ui2, { viewer: () => undefined, nameOf, day: () => 1 });
+    const q = w2.player("Kid");
+    const f2 = giveFilm(w2, q, { frames: 2, modes: ["plain"] });
+    deleteFrames(w2.store, f2.roll, [1]); // frame 2 of this film is blank…
+    q.inv.splice(1, 3, ...COLOR_SET());
+    for (const i of [0, 1, 2]) w2.exposing(q, "0therr0ll", i); // …and a capture of ANOTHER roll at the same index changes nothing
+    ui2.answers.push(press(KEYS.btnDevelop));
+    dark2.open(q, { slot: 0 });
+    await settle();
+    assert.ok(bodyLines(ui2.shown[0].body).includes("Blank frames: 1"), "only captures of this roll count: " + bodyLines(ui2.shown[0].body).join(" | "));
+    assert.equal(w2.queued.length, 1);
+    assert.deepEqual(w2.queued[0].job.data.frames.map((f) => f.i), [0]);
+    assert.deepEqual(w2.msgs.map((m) => m.key), [KEY_WAIT]);
 });
 
 test("a camera's film: shooting goes on between the press and the commit — the commit marks dev on the camera as it is now (n and m kept)", async () => {
@@ -1217,17 +1290,17 @@ test("a camera's D1 with nothing to develop (back from its frames by [Darkroom T
     const damaged = createDamageLog();
     const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 1, damaged });
     const p = w.player("Cam", { mode: "creative" });
-    // three shot frames: 0 developed, 1 stored but known damaged, 2 still being exposed
+    // three shot frames: 0 developed, 1 stored but known damaged, 2 lost (no record, nothing exposes it)
     const { roll, camId } = giveCamera(w, p, { shot: 3, stored: 2, dev: [0] });
     dark.reopen(p, { slot: 0, roll, camId }, null); // what the viewer's [Darkroom Table] calls
     await settle();
     assert.equal(ui.shown.length, 1, "D1 is shown (a tap on the table would not: it says so on the actionbar)");
-    assert.deepEqual(bodyLines(ui.shown[0].body), ["Film in the camera ∙ frames: 2 ∙ Cam", "Process: As shot (Full color — frames: 1)", "Creative mode: developing is free"],
-        "frame 2 has a record: it can be developed");
+    assert.deepEqual(bodyLines(ui.shown[0].body), ["Film in the camera ∙ frames: 2 ∙ Cam", "Process: As shot (Full color — frames: 1)", "Creative mode: developing is free", "Blank frames: 1"],
+        "frame 2 has a record: it can be developed; the lost frame 3 is counted as blank");
     damaged.add(roll, 1);
     dark.reopen(p, { slot: 0, roll, camId }, null);
     await settle();
-    assert.deepEqual(bodyLines(ui.shown[1].body), ["Film in the camera ∙ frames: 2 ∙ Cam", "Nothing to develop yet", "Damaged frames: 1"]);
+    assert.deepEqual(bodyLines(ui.shown[1].body), ["Film in the camera ∙ frames: 2 ∙ Cam", "Nothing to develop yet", "Blank frames: 1", "Damaged frames: 1"]);
     assert.deepEqual(btnKeys(ui.shown[1]), [KEYS.btnNegatives], "no develop button, no [Discard the film]: the film is in the camera");
     // every frame developed: the page says so too, without a damaged line
     const w2 = fakeWorld(), ui2 = fakeUi();
