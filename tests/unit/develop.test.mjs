@@ -18,6 +18,8 @@ import {
 } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { PROCESS_RANGES } from "../../src/behavior_pack/scripts/core/codec.js";
 import { skyEnv, fogFraction } from "../../src/behavior_pack/scripts/core/sky.js";
+import { kindOf } from "../../src/behavior_pack/scripts/core/pixel.js";
+import { captures } from "./captures.mjs";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -544,6 +546,79 @@ test("rows sliced in any chunking give exactly the whole development", () => {
             assert.deepEqual(out2, whole, `${p} fresh contexts, reversed`);
         }
     }
+});
+
+test("the word memo: developRows gives developPixel's code for every pixel — real captures at every size, random words, every process and sky", () => {
+    /** The reference: every pixel on its own, no memo. */
+    const perPixel = (words, hd, p) => {
+        const ctx = prepareDevelop(hd, p), out = new Uint16Array(hd.w * hd.h), tmp = [0, 0, 0];
+        for (let y = 0; y < hd.h; y++) for (let x = 0; x < hd.w; x++) out[y * hd.w + x] = developPixel(ctx, words[y * hd.w + x] >>> 0, x, y, tmp);
+        assert.equal(ctx.computed, 0, "developPixel itself never counts or memoizes");
+        assert.equal(ctx.memo.size, 0);
+        return out;
+    };
+    for (const c of captures()) {
+        for (const p of PROCESSES) {
+            assert.deepEqual(develop(c.words, c.header, p), perPixel(c.words, c.header, p), `${c.key} ${p}`);
+            if (c.w !== 160) continue;
+            // the same words under the uniform skies (the sky is memoized there)
+            for (const dim of ["minecraft:nether", "minecraft:the_end"]) {
+                const hd = { ...c.header, dim };
+                assert.deepEqual(develop(c.words, hd, p), perPixel(c.words, hd, p), `${c.key} ${p} ${dim}`);
+            }
+        }
+    }
+    // random words (every kind, flag and light; hardly a repeat) and the synthetic scene under every sky
+    for (const [name, hd] of Object.entries(HEADERS)) {
+        for (const p of PROCESSES) {
+            assert.deepEqual(develop(randomFrame(11), hd, p), perPixel(randomFrame(11), hd, p), `random ${name} ${p}`);
+            assert.deepEqual(develop(scene(), hd, p), perPixel(scene(), hd, p), `scene ${name} ${p}`);
+        }
+    }
+    // a non-sky word between two sky runs, a word repeated across a row end, a sky pixel right after its twin word
+    const sky = 0, a = packPixel({ kind: KIND_BLOCK, albedo: 5, L: 15, S: 15, heat: 0, face: FACE_UP, depth: depthCode(5), flags: 0 });
+    const b = packPixel({ kind: KIND_BLOCK, albedo: 9, L: 7, S: 0, heat: 0, face: FACE_EW, depth: depthCode(30), flags: 0 });
+    const hd = { ...HEADERS.sunset, w: 4, h: 3 };
+    const words = Uint32Array.from([sky, a, sky, a, a, b, b, sky, sky, sky, a, b]);
+    for (const p of PROCESSES) assert.deepEqual(develop(words, hd, p), perPixel(words, hd, p), `edge rows ${p}`);
+});
+
+test("the word memo: only sky pixels and each distinct other word are developed — a 160×120 capture needs a third of the work or less", () => {
+    for (const c of captures()) {
+        const n = c.w * c.h;
+        let sky = 0;
+        const distinct = new Set();
+        for (let i = 0; i < n; i++) {
+            if (kindOf(c.words[i]) === KIND_SKY) sky++;
+            else distinct.add(c.words[i]);
+        }
+        for (const p of ["color", "bw", "negative", "night"]) {
+            const ctx = prepareDevelop(c.header, p), out = new Uint16Array(n);
+            // sliced like the darkroom job and the negatives viewer: one row a call, one shared context
+            for (let y = 0; y < c.h; y++) developRows(ctx, c.words, out, y, y + 1);
+            assert.equal(ctx.computed, sky + distinct.size, `${c.key} ${p}: sky pixels + distinct words`);
+            assert.equal(ctx.memo.size, distinct.size);
+            assert.ok(distinct.size <= 300, `${c.key}: ${distinct.size} distinct words`);
+            if (c.w === 160) assert.ok(ctx.computed <= 0.36 * n, `${c.key} ${p}: ${ctx.computed} of ${n} pixels developed`);
+            // a second pass over the same context develops only the sky again
+            developRows(ctx, c.words, out, 0, c.h);
+            assert.equal(ctx.computed, 2 * sky + distinct.size);
+        }
+        // IR gives all sky one level, and the Nether's and the End's sky is one colour: there the sky is one more word
+        const skyWords = new Set(Array.from(c.words).filter((w) => kindOf(w) === KIND_SKY)).size;
+        for (const [p, hd] of [["ir", c.header], ["color", { ...c.header, dim: "minecraft:nether" }], ["night", { ...c.header, dim: "minecraft:the_end" }]]) {
+            const ctx = prepareDevelop(hd, p);
+            assert.equal(ctx.skyFlat, true, `${p} ${hd.dim}`);
+            developRows(ctx, c.words, new Uint16Array(n), 0, c.h);
+            assert.equal(ctx.computed, skyWords + distinct.size, `${c.key} ${p} ${hd.dim}: the sky is memoized too`);
+        }
+        assert.equal(prepareDevelop(c.header, "color").skyFlat, false, "an Overworld sky is a gradient: every sky pixel has its own ray");
+    }
+    // no sky at all (indoors): the whole frame costs its distinct words
+    const wall = new Uint32Array(160 * 120).fill(packPixel({ kind: KIND_BLOCK, albedo: 11, L: 9, S: 0, heat: 0, face: FACE_NS, depth: depthCode(4), flags: 0 }));
+    const ctx = prepareDevelop({ ...HEADERS.noon, w: 160, h: 120 }, "color");
+    developRows(ctx, wall, new Uint16Array(wall.length), 0, 120);
+    assert.equal(ctx.computed, 1);
 });
 
 test("developRows clips to the frame and returns where to continue", () => {

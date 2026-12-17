@@ -10,6 +10,14 @@
 // It runs once per frame at the darkroom (the snapshot's final picture) and per page for negatives.
 // Row-sliceable: prepareDevelop() once, then developRows() over any split of [0, h) — every pixel depends only on
 // its own word, its (x, y) and the frame-wide context, so any chunking gives the same codes.
+// The word memo (v0.2, for 160×120 frames): only a SKY pixel reads its (x, y) (the sky gradient along its ray) — and
+// not even that in the IR process (one level for all sky) or under a uniform sky (Nether, End); every other pixel's
+// code is a function of its word and the context alone, and a real picture has few distinct words (117–268 in the
+// stage-2 captures of up to 19,200 pixels) — so developRows() develops each such word once per context and looks the
+// others up (context.memo). Exactly the codes developPixel() gives, pixel for pixel. Measured in the engine (E2E
+// 'viewer: the v0.2 picture sizes', emulated BDS 1.26.66.1, the fixture scene at 160×120, 37 % of it sky): colour
+// 69 → 33 ms, B/W 56 → 31, night 98 → 51, IR 60 → 20 (before its sky was memoized too), negative 71 → 34. Gradient
+// sky pixels stay the cost (≈ 4 µs each there).
 //
 // The pipeline per pixel (§9), unchanged from v0.1 up to the colour (pixelColor):
 //  * sky (kind 0): the sky gradient along the pixel's ray (core/sky.js; the ray from the header's yaw, pitch, vfov
@@ -256,11 +264,15 @@ export function rampColor(keys, t, out) {
 }
 
 /**
- * The frame-wide state of one development: the sky, the ray camera for sky pixels.
+ * The frame-wide state of one development: the sky, the ray camera for sky pixels, and the word memo.
  * @typedef {{
  *   w: number, h: number, process: Process, skyless: boolean, env: SkyEnv, cam: RayCamera,
- *   fogY: number, fogNight: number,
+ *   fogY: number, fogNight: number, memo: Map<number, number>, skyFlat: boolean, computed: number,
  * }} DevelopContext
+ *   memo: the code of every word developRows() has met whose code depends on the word alone (every non-sky word;
+ *   sky words too when skyFlat); skyFlat: a sky pixel's code doesn't depend on its ray (the IR process, a uniform
+ *   sky); computed: how many pixels developRows() really developed (the others came from the memo) — diagnostics and
+ *   tests.
  */
 
 /**
@@ -279,7 +291,10 @@ export function prepareDevelop(header, process) {
     const vfov = clamp(num(header.vfov, DEFAULT_VFOV), 1, 179);
     const cam = rayCamera(basisFromRotation(num(header.yaw, 0), num(header.pitch, 0)), w, h, vfov);
     const fogY = luma01(env.fog[0] / 255, env.fog[1] / 255, env.fog[2] / 255);
-    return { w, h, process, skyless: isSkyless(header.dim), env, cam, fogY, fogNight: nightCurve(fogY) };
+    return {
+        w, h, process, skyless: isSkyless(header.dim), env, cam, fogY, fogNight: nightCurve(fogY),
+        memo: new Map(), skyFlat: process === "ir" || !!env.uniform, computed: 0,
+    };
 }
 
 /**
@@ -375,7 +390,10 @@ export function developPixel(ctx, word, x, y, tmp) {
 }
 
 /**
- * Develops rows [y0, y1) of a frame into `out` (w·h codes, row-major). Rows outside [0, h) are clipped.
+ * Develops rows [y0, y1) of a frame into `out` (w·h codes, row-major). Rows outside [0, h) are clipped. Every pixel
+ * gets exactly developPixel()'s code; a word whose code doesn't depend on the pixel's place (every non-sky word; a
+ * sky word when ctx.skyFlat) is developed once per context and then read from ctx.memo (the same word as the pixel to
+ * its left: not even looked up).
  * @param {DevelopContext} ctx from prepareDevelop()
  * @param {ArrayLike<number>} words the raw frame's w·h pixel words
  * @param {Uint16Array} out w·h TC codes
@@ -384,15 +402,38 @@ export function developPixel(ctx, word, x, y, tmp) {
  * @returns {number} the row to continue from: min(y1, h) (or y0 when y0 is already past the end)
  */
 export function developRows(ctx, words, out, y0, y1) {
-    const { w, h } = ctx;
+    const { w, h, memo, skyFlat } = ctx;
     if (!words || words.length !== w * h) throw new RangeError(`develop: ${words ? words.length : 0} words, expected ${w * h}`);
     if (!out || out.length !== w * h) throw new RangeError(`develop: output of ${out ? out.length : 0}, expected ${w * h}`);
     const a = Math.max(0, Math.floor(y0)), b = Math.min(h, Math.floor(y1));
     const tmp = [0, 0, 0];
+    let computed = 0;
     for (let y = a; y < b; y++) {
         const row = y * w;
-        for (let x = 0; x < w; x++) out[row + x] = developPixel(ctx, words[row + x] >>> 0, x, y, tmp);
+        let last = -1, lastCode = 0; // the previous memoized word of this row and its code (−1: none; a word is ≥ 0)
+        for (let x = 0; x < w; x++) {
+            const word = words[row + x] >>> 0;
+            if (word === last) {
+                out[row + x] = lastCode;
+                continue;
+            }
+            if (!skyFlat && kindOf(word) === KIND_SKY) {
+                out[row + x] = developPixel(ctx, word, x, y, tmp);
+                computed++;
+                continue;
+            }
+            let code = memo.get(word);
+            if (code === undefined) {
+                code = developPixel(ctx, word, x, y, tmp);
+                memo.set(word, code);
+                computed++;
+            }
+            out[row + x] = code;
+            last = word;
+            lastCode = code;
+        }
     }
+    ctx.computed += computed;
     return Math.max(a, b);
 }
 
