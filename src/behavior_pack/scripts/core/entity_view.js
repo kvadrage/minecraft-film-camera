@@ -82,6 +82,8 @@ export function sphereInCone(eye, dir, center, r, half) {
 /**
  * Steps 2–3 of the pattern above: of the entities a wide query returned, each with its location, those inside the view
  * cone (widened by cone.margin: sphereInCone's rule; margin 0: inCone's), nearest the eye first, at most `max`.
+ * An entry whose location is no finite point is nowhere and is left out: its distance would be NaN, which no cone test
+ * rejects and no sort can place (the thermal view's own loop dropped it before this module took the loop over).
  * The loop runs once per entity of the query (hundreds in a crowd, in the script engine's interpreter), so for a cone
  * narrower than a half-space it compares cosines without a trigonometric call per entity:
  * angle ≤ half + asin(m / d)  ⇔  cos(angle) ≥ cos(half)·√(1 − (m/d)²) − sin(half)·(m/d).
@@ -102,6 +104,7 @@ export function nearestInCone(located, cone, max = Infinity) {
         const l = e.location;
         const x = l.x - ex, y = l.y - ey, z = l.z - ez;
         const d = Math.sqrt(x * x + y * y + z * z);
+        if (!(d < Infinity)) continue;
         if (!all && d >= 1e-9 && d > margin) {
             if (!narrow) {
                 if (margin > 0 ? !sphereInCone(eye, dir, l, margin, half) : !inCone(eye, dir, l, half)) continue;

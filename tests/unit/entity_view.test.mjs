@@ -113,6 +113,21 @@ test("nearestInCone keeps exactly what inCone (margin 0) and sphereInCone (a mar
     }
 });
 
+test("nearestInCone leaves out an entry whose location is no finite point (NaN, ±Infinity) — in a narrow cone, a wide one and a full one, with and without a margin — and the rest stays nearest first; core/thermal.js' nearestInCone too (its own loop dropped such an entry before the loop moved here)", () => {
+    const b = { ref: "b", location: at(0, 9) }, a = { ref: "a", location: at(5, 3) };
+    const bad = [
+        { ref: "nan", location: { x: NaN, y: 0, z: 5 } }, { ref: "nan3", location: { x: NaN, y: NaN, z: NaN } },
+        { ref: "inf", location: { x: Infinity, y: 0, z: 1 } }, { ref: "-inf", location: { x: 0, y: 0, z: -Infinity } },
+    ];
+    for (const half of [30 * DEG, 120 * DEG, Math.PI]) {
+        for (const margin of [0, 5]) {
+            assert.deepEqual(nearestInCone([bad[0], b, bad[1], bad[2], a, bad[3]], { eye: EYE, dir: AHEAD, half, margin }), ["a", "b"], `half ${half / DEG}°, margin ${margin}`);
+            assert.deepEqual(nearestInCone(bad, { eye: EYE, dir: AHEAD, half, margin }), []);
+        }
+    }
+    assert.deepEqual(thermal.nearestInCone([...bad, b, a], { eye: EYE, dir: AHEAD, vfov: 60 }), ["a", "b"]);
+});
+
 test("core/thermal.js shares it: QUERY_MAX and inCone are the same exports, its cone is CONE_FACTOR × the view's half-diagonal, its nearestInCone keeps PREFILTER_MAX", () => {
     assert.equal(QUERY_MAX, 256);
     assert.equal(thermal.QUERY_MAX, QUERY_MAX);
@@ -126,4 +141,9 @@ test("core/thermal.js shares it: QUERY_MAX and inCone are the same exports, its 
     const off = [{ ref: "x", location: at(50, 10) }];
     assert.deepEqual(thermal.nearestInCone(off, viewer), ["x"]);
     assert.deepEqual(nearestInCone(off, { eye: EYE, dir: AHEAD, half: viewHalfAngle(60, 4 / 3) }), []);
+    // a viewer's own aspect is its cone's: 55° off is inside 1.3 × 43.9° (4:3, the default) and outside 1.3 × 39.2° (1:1)
+    const side = [{ ref: "y", location: at(55, 10) }];
+    assert.deepEqual(thermal.nearestInCone(side, viewer), ["y"]);
+    assert.deepEqual(thermal.nearestInCone(side, { ...viewer, aspect: 4 / 3 }), ["y"]);
+    assert.deepEqual(thermal.nearestInCone(side, { ...viewer, aspect: 1 }), []);
 });
