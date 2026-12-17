@@ -508,7 +508,7 @@ const staleBeyond = (d, zStale) => ({
     getLightLevel: (l) => d.getLightLevel(l),
     getSkyLightLevel: (l) => d.getSkyLightLevel(l),
 });
-test("capture: an unloaded edge — reach() keeps every ray out of the columns isChunkLoaded() calls unloaded (no throw, haze at the edge); hits in a chunk that is loaded but not ticking (unreadable blocks) are counted throws and haze words — no ctx.error, TPS ≥ 19, the job well under the 400-tick watchdog, also at captureLoad light", async () => {
+test("capture: an unloaded edge — reach() keeps every ray out of the columns isChunkLoaded() calls unloaded (no throw, haze at the edge); hits in a chunk that is loaded but not ticking (unreadable blocks) are counted throws and haze words — no ctx.error, TPS ≥ 19, the job within its ticks for the frame's size (never lost to the watchdog), also at captureLoad light", async () => {
     let roll;
     const shots = [];
     try {
@@ -573,12 +573,16 @@ test("capture: an unloaded edge — reach() keeps every ray out of the columns i
         check("…every throw became a haze word (haze ≥ throws), the wall's pixels haze (never sky) at the depth an unknown-country pixel has there", haze >= b.throws &&
             kindOf(at(b, 40, 15)) === KIND_HAZE && depthOf(at(b, 40, 15)) < depthCode(96) && kindOf(at(b, 40, 29)) === KIND_HAZE && depthOf(at(b, 40, 29)) === depthOf(at(a, 40, 29)),
             { haze, throws: b.throws, p40_15: at(b, 40, 15), p40_29: at(b, 40, 29), a40_29: at(a, 40, 29) });
-        check("…TPS stayed ≥ 19 and the job ended well under the 400-tick watchdog (≤ 200 ticks)", b.ended && b.tps >= 19 && b.jobTicks <= 200, { tps: b.tps, jobTicks: b.jobTicks, cpuMs: b.cpuMs });
+        // the ticks a frame may take scale with its pixels: an 80×60 frame took 12 ticks at the 20-ms budget and 86–94 at
+        // the 5-ms one on emulated BDS (2026-12-13), so 160×120 needs up to ~380 — more than the watchdog's 400 ticks
+        // on a slower host, which is why the watchdog releases only a job that stopped working (core/queue.js)
+        const tickLimit = Math.ceil((200 * CAPTURE_W * CAPTURE_H) / (80 * 60));
+        check(`…TPS stayed ≥ 19 and the job ended within ${tickLimit} ticks (200 per 80×60 pixels)`, b.ended && b.tps >= 19 && b.jobTicks <= tickLimit, { tps: b.tps, jobTicks: b.jobTicks, cpuMs: b.cpuMs });
         // C: the same at captureLoad light (a capture's RAY_MS 5: the longest a capture can take)
         M.ctx.settings.save({ ...M.ctx.settings.get(), captureLoad: "light" });
         const c = await take("unreadable wall, captureLoad light", true);
-        check("captureLoad light: throws counted, stored, TPS ≥ 19, ≤ 200 ticks (the watchdog is 400), no ctx.error", c.outcome === "stored" && c.throws === b.throws && c.tps >= 19 &&
-            c.jobTicks <= 200 && c.errors.length === 0, { throws: c.throws, tps: c.tps, jobTicks: c.jobTicks, errors: c.errors });
+        check(`captureLoad light: throws counted, stored (not lost to the watchdog), TPS ≥ 19, ≤ ${tickLimit} ticks, no ctx.error`, c.outcome === "stored" && c.throws === b.throws && c.tps >= 19 &&
+            c.jobTicks <= tickLimit && c.errors.length === 0, { throws: c.throws, tps: c.tps, jobTicks: c.jobTicks, errors: c.errors });
         check("the camera counted the three frames", camAt(sim)?.film?.n === 3, camAt(sim));
     } finally {
         try { M.ctx.settings.save({ ...M.ctx.settings.get(), captureLoad: "normal" }); } catch { /* the harness resets too */ }

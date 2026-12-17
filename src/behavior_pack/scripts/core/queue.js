@@ -12,8 +12,13 @@
 // it is released (§6 step 4, §7).
 // Parked jobs: a job whose work is done but whose commit must wait is park()ed: it keeps its reservation, its player's
 // lock and its place in the cap, but no longer holds the one active slot, so other players' captures and developments
-// go on meanwhile. The engine retries its commit and releases it like any job; the watchdog ages it from its
-// activation as before.
+// go on meanwhile. The engine retries its commit and releases it like any job; the watchdog ages it like an active
+// one.
+// The watchdog (v0.2): an active or parked job is released when it did NO WORK for JOB_WATCHDOG_TICKS (the engine marks
+// every tick whose slice did a step: markWork), and JOB_MAX_TICKS after its activation whatever it does. v0.1 aged a
+// job from its activation alone; a 160×120 capture at the 5-ms budget (captureLoad light, or the pacer backed off on
+// a slow host — exactly where it matters) and a 12-frame development at 2.5 ms need more than 400 ticks of steady
+// work, and every one of them would have been lost.
 //
 // Slice: each tick the step works on the active job until the time budget is spent, reading the injected clock every
 // CLOCK_CHECK_EVERY rays and never stopping before MIN_RAYS_PER_TICK rays (F25; runJob is not used). The budget:
@@ -27,8 +32,13 @@
 export const QUEUE_CAP = 16;
 /** Capture jobs one player may have queued (v0.2 instant shutter): the next shutter answers 'Camera busy'. */
 export const PLAYER_CAPTURES_MAX = 3;
-/** An active job older than this is released by the watchdog and its frame reported lost (20 s). */
+/** An active or parked job that did no work for this long is released by the watchdog and its frame reported lost (20 s). */
 export const JOB_WATCHDOG_TICKS = 400;
+/**
+ * Whatever it does, an active or parked job is released this long after its activation (2 min): nothing holds the one
+ * active slot for ever. Far above any real job: a 160×120 capture at the 32-ray floor needs about 700 ticks.
+ */
+export const JOB_MAX_TICKS = 2400;
 /** The shutter stays locked until the player's job is released + this. */
 export const SHUTTER_RELOCK_TICKS = 10;
 export const MIN_RAYS_PER_TICK = 32;
@@ -54,9 +64,11 @@ export const RECOVER_TICKS = 20;
  *   reserve: number,
  *   enqueuedTick: number,
  *   startedTick: number | undefined,
+ *   workedTick: number | undefined,
  *   data: any,
  * }} Job
  *   reserve: film-store frames this job holds until released (1 for a capture that will store a frame).
+ *   workedTick: the last tick a slice of the job did work (markWork; undefined before its first step).
  *   data: the engine's payload (camId, roll, pose, results …), never read here.
  * @typedef {{ active: Job | null, pending: Job[], parked: Job[], seq: number, relock: Map<string, number> }} WorkQueue
  *   parked: jobs whose commit waits for a retry (see park()), oldest first.
@@ -159,7 +171,7 @@ export function enqueue(q, spec, now) {
     q.seq += 1;
     const reserve = Number.isFinite(spec.reserve) && /** @type {number} */ (spec.reserve) > 0 ? Math.floor(/** @type {number} */ (spec.reserve)) : 0;
     /** @type {Job} */
-    const job = { jobId: `j${q.seq}`, playerId: spec.playerId, kind: spec.kind, reserve, enqueuedTick: now, startedTick: undefined, data: spec.data };
+    const job = { jobId: `j${q.seq}`, playerId: spec.playerId, kind: spec.kind, reserve, enqueuedTick: now, startedTick: undefined, workedTick: undefined, data: spec.data };
     q.pending.push(job);
     return { ok: true, job, startInterval: wasEmpty };
 }
@@ -251,16 +263,32 @@ export function jobAge(job, now) {
 }
 
 /**
- * The watchdog: an active or parked job older than JOB_WATCHDOG_TICKS (counted from its activation) is released (the
- * engine reports its frame lost). Waiting jobs are not aged: with QUEUE_CAP jobs of a few seconds each a job may
- * legitimately wait longer.
+ * A slice of the job did work in this tick (the engine calls it after every slice that did a step): the watchdog ages
+ * a job from its last work.
+ * @param {Job} job
+ * @param {number} now
+ */
+export function markWork(job, now) {
+    job.workedTick = now;
+}
+
+/**
+ * The watchdog: an active or parked job that did no work for more than JOB_WATCHDOG_TICKS — since its last marked work
+ * (markWork), or since its activation when it never worked — is released (the engine reports its frame lost); so is a
+ * job more than JOB_MAX_TICKS past its activation, whatever it does. A job that keeps working is not stuck: a long
+ * capture or development on a slow host is never lost for being slow. Waiting jobs are not aged: with QUEUE_CAP jobs
+ * of a few seconds each a job may legitimately wait longer.
  * @param {WorkQueue} q
  * @param {number} now
  * @returns {{ job: Job, stopInterval: boolean }[]} the released jobs
  */
 export function watchdog(q, now) {
     const out = [];
-    const old = (/** @type {Job | null} */ j) => !!j && j.startedTick !== undefined && now - j.startedTick > JOB_WATCHDOG_TICKS;
+    const old = (/** @type {Job | null} */ j) => {
+        if (!j || j.startedTick === undefined) return false;
+        const alive = j.workedTick !== undefined && j.workedTick > j.startedTick ? j.workedTick : j.startedTick;
+        return now - alive > JOB_WATCHDOG_TICKS || now - j.startedTick > JOB_MAX_TICKS;
+    };
     for (const j of [q.active, ...q.parked]) {
         if (!old(j)) continue;
         const r = release(q, /** @type {Job} */ (j).jobId, now);

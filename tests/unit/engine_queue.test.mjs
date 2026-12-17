@@ -3,7 +3,7 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createQueueEngine, install, SLICE_BY_KIND } from "../../src/behavior_pack/scripts/engine/queue_engine.js";
-import { QUEUE_CAP, JOB_WATCHDOG_TICKS, SHUTTER_RELOCK_TICKS, PLAYER_CAPTURES_MAX, RECOVER_TICKS } from "../../src/behavior_pack/scripts/core/queue.js";
+import { QUEUE_CAP, JOB_WATCHDOG_TICKS, JOB_MAX_TICKS, SHUTTER_RELOCK_TICKS, PLAYER_CAPTURES_MAX, RECOVER_TICKS } from "../../src/behavior_pack/scripts/core/queue.js";
 import { checkRaw, assertLangArgs } from "./lang_args.mjs";
 
 afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
@@ -227,6 +227,50 @@ test("finish() returning false parks the job (B's commit retry); wait() paces th
     for (let i = 0; i < JOB_WATCHDOG_TICKS + 5 && q.running(); i++) step(c);
     assert.deepEqual(log.filter((x) => x[0] === "released").map((x) => x[2]), ["done", "watchdog"]);
     assert.equal(q.running(), false);
+});
+
+test("v0.2 the watchdog releases a job that stopped working, never one that is only slow: a capture of more than 400 ticks of slices (a 160×120 frame at the 5-ms budget of captureLoad light) ends 'done'; a job held by wait() is released 400 ticks after its last step; one that never ends, 2400 ticks after its activation", () => {
+    const { c, ctx } = fakeCtx("light");
+    const q = createQueueEngine(ctx);
+    const reasons = (/** @type {any[]} */ log) => log.filter((x) => x[0] === "released").map((x) => x[2]);
+    // 5 ms per tick at 0.5 ms per unit of 16 rays → 10 units per tick: 6,000 units are 600 ticks of steady work
+    const log = [];
+    q.enqueue({ playerId: "slow", kind: "capture", reserve: 1, handlers: job(c, { units: 6000, rays: 16, ms: 0.5, log }) });
+    let ticks = 0;
+    while (q.running() && ticks < 1000) {
+        step(c);
+        ticks += 1;
+    }
+    assert.deepEqual(reasons(log), ["done"], "a capture that keeps working is not lost to the watchdog");
+    assert.equal(ticks, 600);
+    assert.ok(ticks > JOB_WATCHDOG_TICKS, "longer than the watchdog's 400 ticks");
+    assert.equal(q.status().stats.capture.errors, 0);
+    // a develop job (2.5 ms per tick at light: 5 units) of 2,500 units: 500 ticks
+    const logD = [];
+    q.enqueue({ playerId: "dev", kind: "develop", handlers: job(c, { units: 2500, rays: 0, ms: 0.5, log: logD }) });
+    for (ticks = 0; q.running() && ticks < 1000; ticks++) step(c);
+    assert.deepEqual([reasons(logD), ticks], [["done"], 500], "a long development neither");
+    // a job that stops working (held by wait() after 100 ticks of steps) is released 400 ticks after its last step
+    const logH = [];
+    let hold = false;
+    q.enqueue({ playerId: "held", kind: "capture", reserve: 1, handlers: { ...job(c, { units: 1e9, rays: 16, ms: 0.5, log: logH }), wait: () => hold } });
+    for (let i = 0; i < 100; i++) step(c);
+    const worked = c.tick;
+    hold = true;
+    while (q.running() && c.tick < worked + 1000) step(c);
+    assert.deepEqual(reasons(logH), ["watchdog"]);
+    assert.equal(c.tick - worked, JOB_WATCHDOG_TICKS + 1, "400 ticks without a step, then released");
+    assert.equal(q.reserved(), 0);
+    // a job that works for ever is released 2400 ticks after its activation: the one active slot is never held for good
+    const logE = [];
+    const endless = { ...job(c, { units: 1e9, rays: 16, ms: 0.5 }), released: (/** @type {any} */ j, /** @type {string} */ reason) => logE.push(["released", j.jobId, reason]) };
+    q.enqueue({ playerId: "endless", kind: "capture", handlers: endless });
+    step(c); // activated in this tick
+    const started = c.tick;
+    while (q.running() && c.tick < started + JOB_MAX_TICKS + 100) step(c);
+    assert.deepEqual(reasons(logE), ["watchdog"]);
+    assert.equal(c.tick - started, JOB_MAX_TICKS + 1);
+    assert.deepEqual(c.errors, []);
 });
 
 test("develop slices stay inside the budget: ray-less rows are timed one by one (no 32-row floor), light load halves them", () => {

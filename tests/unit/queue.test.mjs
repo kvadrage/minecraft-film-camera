@@ -2,11 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    QUEUE_CAP, PLAYER_CAPTURES_MAX, JOB_WATCHDOG_TICKS, SHUTTER_RELOCK_TICKS, MIN_RAYS_PER_TICK, CLOCK_CHECK_EVERY, RAY_MS_BY_LOAD,
+    QUEUE_CAP, PLAYER_CAPTURES_MAX, JOB_WATCHDOG_TICKS, JOB_MAX_TICKS, SHUTTER_RELOCK_TICKS, MIN_RAYS_PER_TICK, CLOCK_CHECK_EVERY, RAY_MS_BY_LOAD,
     CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT, SLOW_TICK_MS, RECOVER_TICKS,
     createQueue, jobs, size, isEmpty, jobOf, jobsOf, findJob, isPlayerBusy, enqueue, startNext, release, releasePlayer,
     jobAge, watchdog, reservedFrames, queueStatus, rayBudgetMs, raysPerTick, ticksForJob, runSlice, park, parkedJobs,
-    perPlayerLimit, createPacer, pace, captureBudgetMs,
+    perPlayerLimit, createPacer, pace, captureBudgetMs, markWork,
 } from "../../src/behavior_pack/scripts/core/queue.js";
 
 /** @param {any} r */
@@ -15,7 +15,7 @@ function ok(r) {
     return r.job;
 }
 
-test("the numbers: cap 16 (v0.2: 3 captures per player), watchdog 400 ticks (20 s), relock 10, floor 32 rays, clock every 16 rays, develop 5 / 2.5 ms, captures 20 → 10 → 5 ms (light 5) after ticks over 60 ms, 20 fast ticks to step back", () => {
+test("the numbers: cap 16 (v0.2: 3 captures per player), watchdog 400 ticks without work (20 s) and 2400 in all (2 min), relock 10, floor 32 rays, clock every 16 rays, develop 5 / 2.5 ms, captures 20 → 10 → 5 ms (light 5) after ticks over 60 ms, 20 fast ticks to step back", () => {
     assert.equal(QUEUE_CAP, 16);
     assert.equal(PLAYER_CAPTURES_MAX, 3);
     assert.deepEqual([...CAPTURE_RAY_MS], [20, 10, 5]);
@@ -23,6 +23,7 @@ test("the numbers: cap 16 (v0.2: 3 captures per player), watchdog 400 ticks (20 
     assert.equal(SLOW_TICK_MS, 60);
     assert.equal(RECOVER_TICKS, 20);
     assert.equal(JOB_WATCHDOG_TICKS, 400);
+    assert.equal(JOB_MAX_TICKS, 2400);
     assert.equal(SHUTTER_RELOCK_TICKS, 10);
     assert.equal(MIN_RAYS_PER_TICK, 32);
     assert.equal(CLOCK_CHECK_EVERY, 16);
@@ -287,6 +288,42 @@ test("watchdog: a parked job is aged from its activation like an active one", ()
     assert.equal(watchdog(q, 701)[0].job, b);
 });
 
+test("v0.2 watchdog: a job that keeps working is not stuck — it is aged from its last work (markWork: a 160×120 capture at the 5-ms budget works for more than 400 ticks), released 400 ticks after it stopped, and 2400 ticks after its activation whatever it does", () => {
+    const q = createQueue();
+    const a = ok(enqueue(q, { playerId: "A", kind: "capture", reserve: 1 }, 0));
+    assert.equal(a.workedTick, undefined, "no work before its first slice");
+    startNext(q, 10);
+    for (let t = 11; t <= 900; t++) {
+        markWork(a, t); // the engine: a slice of this tick did a step
+        assert.deepEqual(watchdog(q, t), [], `still working at tick ${t}: not lost for being slow`);
+    }
+    assert.equal(jobOf(q, "A"), a);
+    // it stops working (held, or its commit keeps waiting): 400 ticks after its last work it is released
+    assert.deepEqual(watchdog(q, 900 + JOB_WATCHDOG_TICKS), [], "400 ticks without work: not yet");
+    assert.equal(watchdog(q, 900 + JOB_WATCHDOG_TICKS + 1)[0].job, a);
+    // whatever it does, a job is released JOB_MAX_TICKS after its activation: nothing holds the active slot for ever
+    const b = ok(enqueue(q, { playerId: "B", kind: "develop" }, 1400));
+    startNext(q, 2000);
+    markWork(b, 2000 + JOB_MAX_TICKS);
+    assert.deepEqual(watchdog(q, 2000 + JOB_MAX_TICKS), [], "exactly 2400 ticks after its activation: not yet");
+    markWork(b, 2000 + JOB_MAX_TICKS + 1);
+    assert.equal(watchdog(q, 2000 + JOB_MAX_TICKS + 1)[0].job, b, "still working, but its two minutes are over");
+    // a parked job is aged from its last work too
+    const c = ok(enqueue(q, { playerId: "C", kind: "develop" }, 5000));
+    startNext(q, 5000);
+    markWork(c, 5300);
+    park(q, c.jobId);
+    assert.deepEqual(watchdog(q, 5300 + JOB_WATCHDOG_TICKS), []);
+    assert.equal(watchdog(q, 5300 + JOB_WATCHDOG_TICKS + 1)[0].job, c);
+    // a waiting job is never aged, and a mark never makes a job older than its activation
+    const d = ok(enqueue(q, { playerId: "D", kind: "capture" }, 6000));
+    markWork(d, 6000);
+    assert.deepEqual(watchdog(q, 9000), [], "waiting: not aged");
+    startNext(q, 9000);
+    assert.deepEqual(watchdog(q, 9000 + JOB_WATCHDOG_TICKS), [], "aged from its activation, not from an older mark");
+    assert.equal(watchdog(q, 9000 + JOB_WATCHDOG_TICKS + 1)[0].job, d);
+});
+
 // ── Slice budget ──────────────────────────────────────────────────────────────
 
 test("v0.2 capture budget: 20 ms; a tick over 60 ms backs off one level at once (10, then 5); 20 fast ticks in a row step back up one level; light load 5 ms whatever the level", () => {
@@ -301,8 +338,8 @@ test("v0.2 capture budget: 20 ms; a tick over 60 ms backs off one level at once 
     assert.equal(captureBudgetMs("normal", pace(p, 50)), 10, "20 fast ticks: 10 ms");
     for (let k = 1; k < 10; k++) pace(p, 50);
     assert.equal(pace(p, 70), 2, "a slow tick in the middle of the recovery drops a level and restarts the count");
-    for (let k = 0; k < RECOVER_TICKS; k++) pace(p, 50);
-    assert.equal(p.level, 1);
+    for (let k = 1; k < RECOVER_TICKS; k++) assert.equal(pace(p, 50), 2, `the count restarted: fast tick ${k} of 20 after the slow one is still 5 ms`);
+    assert.equal(pace(p, 50), 1, "20 fast ticks after the slow one: 10 ms");
     for (let k = 0; k < RECOVER_TICKS; k++) pace(p, 50);
     assert.equal(p.level, 0, "back at 20 ms");
     for (let k = 0; k < 50; k++) pace(p, 50);
