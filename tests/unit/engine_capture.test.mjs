@@ -11,6 +11,7 @@ import {
 import { createActionbar, postMessage, setProgress, setStatus, render, endAlert } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import {
     createFrameEncoder, headerOf, readSnapshot, dimensionAdapter, knownBlockTypes, entitySnap, shotCode, weatherWord,
+    weatherOfEvent, readWeather,
     WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H, CAPTURE_SIZE, CAPTURE_RULES, ADAPTIVE_MIN_W,
     ENCODE_POSITIONS,
 } from "../../src/behavior_pack/scripts/engine/capture_world.js";
@@ -834,6 +835,28 @@ test("weather: after.weatherChange stores the overworld's weather word; other di
     } finally {
         s.restore();
     }
+});
+
+test("weatherOfEvent: the overworld's weather word whatever case the event's dimension id has — a /weather command's event says \"overworld\", the weather cycle's own says \"Overworld\" (BDS 1.26.66.1); another dimension's event is null", () => {
+    assert.equal(weatherOfEvent({ dimension: "overworld", newWeather: "Rain", previousWeather: "Clear" }), "rain", "a /weather command, Dimension.setWeather");
+    assert.equal(weatherOfEvent({ dimension: "Overworld", newWeather: "Clear", previousWeather: "Rain" }), "clear", "the weather cycle's own change: a capital O");
+    assert.equal(weatherOfEvent({ dimension: "Overworld", newWeather: "Thunder" }), "thunder");
+    assert.equal(weatherOfEvent({ dimension: "minecraft:overworld", newWeather: "Thunder" }), "thunder");
+    assert.equal(weatherOfEvent({ dimension: "MINECRAFT:OVERWORLD", newWeather: "Rain" }), "rain");
+    assert.equal(weatherOfEvent({ dimension: "nether", newWeather: "Rain" }), null);
+    assert.equal(weatherOfEvent({ dimension: "Nether", newWeather: "Rain" }), null);
+    assert.equal(weatherOfEvent({ dimension: "the_end", newWeather: "Thunder" }), null);
+    assert.equal(weatherOfEvent({ dimension: "TheEnd", newWeather: "Thunder" }), null);
+    assert.equal(weatherOfEvent({ newWeather: "Rain" }), "rain", "no dimension named: the overworld's");
+    assert.equal(weatherOfEvent({ dimension: "overworld", newWeather: "Snow" }), "clear", "an unknown weather is clear");
+    assert.equal(weatherOfEvent(undefined), "clear");
+    // the world DP as readSnapshot reads it
+    const kv = new Map();
+    const wx = weatherOfEvent({ dimension: "Overworld", newWeather: "Rain" });
+    if (wx) kv.set(WX_PROPERTY, wx);
+    assert.equal(readWeather({ get: (k) => kv.get(k) }), "rain");
+    assert.equal(readWeather(undefined), "clear");
+    assert.equal(readWeather({ get: () => { throw new Error("x"); } }), "clear");
 });
 
 test("readSnapshot: every read of the shutter tick — pose, FOV (zoomFov when the request's is bad), clock, biome, the underwater eye and its tint, entities", () => {

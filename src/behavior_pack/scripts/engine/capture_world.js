@@ -20,7 +20,8 @@
 //                                 encodeStoreFrame (core/codec.js createStoreFrameEncoder, unit-tested).
 //  * headerOf(record)             a stored frame's header without parsing its payload (the rewind's t0): a whole record,
 //                                 the joined parts of one, or its part 0 alone (the header is always in part 0).
-//  * weather: WX_PROPERTY (world DP filmcam:wx, kept by after.weatherChange, F22), weatherWord(), readWeather().
+//  * weather: WX_PROPERTY (world DP filmcam:wx, kept by after.weatherChange, F22), weatherWord(), weatherOfEvent()
+//    (the overworld's event, whatever case its dimension id has), readWeather().
 
 import { FRAME_SIZES, createStoreFrameEncoder, fitHeader } from "../core/codec.js";
 import { REACH_MAX } from "../core/reach.js";
@@ -103,6 +104,21 @@ const isVec = (v) => !!v && typeof v === "object" && finite(/** @type {any} */ (
 export function weatherWord(v) {
     const s = typeof v === "string" ? v.toLowerCase() : "";
     return s === "rain" || s === "thunder" ? s : "clear";
+}
+
+/**
+ * The weather word a weatherChange event carries for the OVERWORLD, or null for another dimension's event. The id is
+ * compared without case: BDS 1.26.66.1 names the dimension "overworld" in the event of a /weather command (and of
+ * Dimension.setWeather) but "Overworld", with a capital O, in the event of a change the weather cycle makes by itself —
+ * the rain that starts and stops in every survival world (E2E 'capture: the weather'). An event that names no
+ * dimension is taken for the overworld's.
+ * @param {any} ev a WeatherChangeAfterEvent
+ * @returns {Weather | null}
+ */
+export function weatherOfEvent(ev) {
+    const d = ev?.dimension;
+    if (typeof d === "string" && !d.toLowerCase().endsWith("overworld")) return null;
+    return weatherWord(ev?.newWeather);
 }
 
 /**
