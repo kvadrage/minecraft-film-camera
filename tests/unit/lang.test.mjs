@@ -7,6 +7,7 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPixelGlyph, NBSP } from "../../src/behavior_pack/scripts/text.js";
+import { KEY_ARGS as HANDBOOK_KEYS } from "../../src/behavior_pack/scripts/core/guide_content.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BP = join(ROOT, "src/behavior_pack");
@@ -432,4 +433,73 @@ test("captions: the part of the day never repeats the day label ('Day: 5 ∙ day
     }
     assert.equal(readLang("ru_RU").get("filmcam.msg.caption.by"), "Фотограф: %s", "not the masculine «Снимал»");
     assert.equal(readLang("en_US").get("filmcam.msg.caption.by"), "Photographer: %s");
+});
+
+// ── v0.2 (owner wishes 2026-12-13): the handbook's and the commands' texts ───────
+
+/** The lang lines the Camera Handbook's pages are made of (core/guide_content.js KEY_ARGS), plus the first-raise chat lines. */
+const HANDBOOK_LINES = [...Object.keys(HANDBOOK_KEYS), "filmcam.msg.hint.first", "filmcam.vf.hint.first_controller", "filmcam.vf.hint.first_keyboard"];
+
+test("v0.2 the instant shutter: no handbook or first-raise line tells the reader to wait for a frame or says 'Exposing…'", () => {
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        for (const k of HANDBOOK_LINES) {
+            assert.ok(lang.has(k), `${code}: ${k}`);
+            // ('Exposed Film' is the item's name: only the progress words count)
+            assert.ok(!/exposing|being exposed|\bwait|экспозиц|дождитесь|подожд/i.test(lang.get(k)), `${code} ${k}: "${lang.get(k)}"`);
+        }
+    }
+    // the check bites: v0.1's progress line would fail it
+    assert.ok(/exposing/i.test(readLang("en_US").get("filmcam.msg.shot.exposing")) && /экспозиц/i.test(readLang("ru_RU").get("filmcam.msg.shot.exposing")));
+    assert.equal(readLang("en_US").get("filmcam.guide.camera.instant"), "The shutter is instant: the frame finishes by itself while you shoot on");
+    assert.equal(readLang("ru_RU").get("filmcam.guide.camera.instant"), "Затвор срабатывает сразу: кадр готовится сам, а вы снимаете дальше");
+});
+
+test("v0.2 the handbook types no number: a digit in a handbook line is a recipe's own count (checked against the generated recipes); everything else comes in as %s from the code", () => {
+    const recipe = (name) => JSON.parse(readFileSync(join(BP, "recipes", `${name}.json`), "utf8"));
+    const cam = recipe("camera")["minecraft:recipe_shaped"];
+    const iron = Object.entries(cam.key).find(([, v]) => v.item === "minecraft:iron_ingot")?.[0];
+    const RECIPE_NUMBERS = {
+        "filmcam.guide.camera.craft": [cam.pattern.join("").split(iron).length - 1],
+        "filmcam.guide.dark.night_dev": [recipe("night_developer")["minecraft:recipe_shapeless"].result.count],
+        "filmcam.guide.dark.ir_dev": [recipe("ir_developer")["minecraft:recipe_shapeless"].result.count],
+    };
+    assert.deepEqual(RECIPE_NUMBERS, { "filmcam.guide.camera.craft": [4], "filmcam.guide.dark.night_dev": [3], "filmcam.guide.dark.ir_dev": [3] });
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        for (const k of Object.keys(HANDBOOK_KEYS).filter((x) => /^filmcam\.(guide|book)\./.test(x))) {
+            const digits = (lang.get(k).match(/\d+/g) ?? []).map(Number);
+            assert.deepEqual(digits, RECIPE_NUMBERS[k] ?? [], `${code} ${k}: "${lang.get(k)}"`);
+        }
+    }
+    // the lines that show the code's numbers take them as arguments
+    assert.deepEqual([HANDBOOK_KEYS["filmcam.guide.camera.pending"], HANDBOOK_KEYS["filmcam.guide.camera.xray"]], [1, 2]);
+});
+
+test("v0.2 the camera menu's lines list [View frames] first, in the menu button's own words; the film chapter's line takes the button's label as its %s; the thermal lines open with the mode's name", () => {
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        const button = lang.get("filmcam.vf.menu_frames").toLowerCase();
+        for (const k of ["filmcam.guide.camera.menu", "filmcam.book.menu_zoom"]) {
+            const list = lang.get(k).slice(lang.get(k).indexOf(":") + 1).trim().toLowerCase();
+            assert.ok(list.startsWith(`${button},`), `${code} ${k}: "${lang.get(k)}" must start its list with "${button}"`);
+        }
+        assert.ok(lang.get("filmcam.guide.film.cam_frames").includes("%s"), `${code}: the button's label comes in`);
+        assert.ok(lang.get("filmcam.guide.camera.thermal").startsWith(`${lang.get("filmcam.mode.thermal")}:`), `${code}: "${lang.get("filmcam.guide.camera.thermal")}" opens with the mode's name`);
+    }
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.book.menu_zoom"), "The camera menu: view frames, eject the film, the mode, the zoom, the picture, help");
+    assert.equal(ru.get("filmcam.book.menu_zoom"), "Меню: смотреть кадры, вынуть плёнку, режим, зум, картинка, справка");
+    assert.equal(en.get("filmcam.guide.camera.xray"), "It sees them through walls: thickness up to %s, distance up to %s (in blocks)");
+    assert.equal(ru.get("filmcam.guide.camera.xray"), "Он видит их и сквозь стены: толщина до %s, расстояние до %s (в блоках)");
+});
+
+test("v0.2 Russian handbook lines use the add-on's own words: «Фотоаппарат» at the table (never «камера» for the item there), «Тепловизор», «Творческий режим», «кадр» for a frame on film", () => {
+    const ru = readLang("ru_RU");
+    assert.equal(ru.get("filmcam.guide.dark.camera"), "Или с фотоаппаратом в руке: его кадры проявятся, плёнка останется в нём — снимайте дальше");
+    assert.ok(!/камер/i.test(ru.get("filmcam.guide.dark.camera")));
+    assert.ok(ru.get("filmcam.guide.camera.fly").startsWith(ru.get("filmcam.guide.film.creative").split(":")[0]), "the same «Творческий режим» as the film chapter");
+    assert.equal(ru.get("filmcam.guide.film.cam_frames"), "Плёнка ещё в фотоаппарате: «%s» в меню камеры");
+    // a frame still on the film is «кадр»; «снимок» is the developed Snapshot item
+    for (const k of ["filmcam.guide.camera.instant", "filmcam.guide.camera.pending"]) assert.ok(/кадр/i.test(ru.get(k)) && !/снимк|снимок/i.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
 });

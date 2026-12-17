@@ -172,8 +172,8 @@ filmcam.guide.camera.zoom=Zoom: %s
 filmcam.guide.camera.modes=Modes: %s
 filmcam.guide.camera.nofilm=Without film it is binoculars, night vision and a thermal viewer
 filmcam.guide.camera.lowered=Getting hurt or switching items lowers it too
-filmcam.guide.camera.menu=The camera menu: eject the film, the mode, the picture, help
-filmcam.guide.camera.shutter=Players nearby hear the shutter
+filmcam.guide.camera.menu=The camera menu: view frames, eject the film, the mode, the picture, help
+filmcam.guide.camera.shutter=After a click the film winds on to the next frame ∙ players nearby hear the shutter
 ## Camera Handbook: film and negatives
 filmcam.guide.film.load=Keep a Film Roll in your inventory: the first shot loads it
 filmcam.guide.film.frames=Frames per roll: %s
@@ -375,7 +375,7 @@ filmcam.cmd.inspect.snapshot=Snapshot: %s ∙ roll %s ∙ frame %s
 filmcam.cmd.inspect.developed=Developed by: %s ∙ day: %s
 filmcam.cmd.inspect.picture=Picture: %s×%s ∙ %s
 filmcam.cmd.inspect.readable=readable
-filmcam.book.menu_zoom=The camera menu: eject the film, the mode, the zoom, the picture, help
+filmcam.book.menu_zoom=The camera menu: view frames, eject the film, the mode, the zoom, the picture, help
 filmcam.book.menu_keeps=The mode and zoom chosen in the menu are used at the next raise
 filmcam.book.ctl.or_menu=%s, or the camera menu
 filmcam.book.ctl.touch.shoot_sneak=the Aim / Shoot button raises, %s takes the picture and lowers
@@ -412,3 +412,14 @@ filmcam.dark.cam_film=Film in the camera ∙ frames: %s ∙ %s
 filmcam.dark.nothing=Nothing to develop yet
 ## T-viewfinder v0.2
 filmcam.vf.menu_frames=View frames
+## book v0.2
+filmcam.guide.camera.fly=Creative mode: you can raise it while flying too ∙ stop in the air first
+filmcam.guide.camera.instant=The shutter is instant: the frame finishes by itself while you shoot on
+filmcam.guide.camera.pending=Frames finishing at a time: up to %s ∙ with more the camera is busy for a moment
+filmcam.guide.camera.thermal=Thermal view: mobs and players glow ∙ far ones as one spot
+filmcam.guide.camera.xray=It sees them through walls: thickness up to %s, distance up to %s (in blocks)
+filmcam.guide.camera.xray_sneak=While sneaking you do not show through walls
+filmcam.guide.camera.xray_never=Players do not show through walls
+filmcam.guide.camera.water=Water hides them like a wall
+filmcam.guide.film.cam_frames=Film still in the camera: %s in the camera menu
+filmcam.guide.dark.camera=Or with the camera in hand: its shot frames are developed, the film stays in it and you shoot on

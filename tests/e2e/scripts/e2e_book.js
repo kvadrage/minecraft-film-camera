@@ -14,7 +14,8 @@ import { REGISTERED as COMMAND_DEFS } from "./commands.js";
 import { __book } from "./engine/book.js";
 import { BOOK_FLAG, JOIN_DELAY, RETRY_TICKS } from "./engine/book_give.js";
 import { FIX_GAP, FIX_KEYS } from "./engine/cmd_run.js";
-import { PAGE_TURN, VF_FALLBACKS } from "./engine/book_flow.js";
+import { PAGE_TURN, VF_FALLBACKS, TIERS } from "./engine/book_flow.js";
+import { TIERS as VIEWER_TIERS } from "./engine/viewer_pages.js";
 import { createSettingsWriter } from "./engine/settings_engine.js";
 import { planStatus } from "./engine/registry.js";
 import { defaults, SETTINGS_PROPERTY } from "./core/settings.js";
@@ -23,7 +24,8 @@ import { captionLines } from "./core/caption.js";
 import { encodePhotoFrameRecord } from "./core/codec.js";
 import { frameKey, frameCount, FRAME_MAX } from "./core/frames.js";
 import { storedFrames, deleteFrames, FILM_STORE_MAX } from "./core/film_store.js";
-import { rayBudgetMs } from "./core/queue.js";
+import { rayBudgetMs, PLAYER_CAPTURES_MAX } from "./core/queue.js";
+import { XRAY_SPAN, XRAY_RANGE, XRAY_PLAYERS } from "./core/thermal.js";
 import {
     M, test, check, info, sleep, waitFor, cmd, ZONES, nocheats, spawnSim, removeSims, makeOperator, runAs, input, persist,
     scriptedStart, scriptedEnd, proveChat, chatWith, chats, forms, drive, press, confirmYes, confirmNo, close, busy, hasKey, findKey, CHAT,
@@ -717,6 +719,46 @@ test("book: ENGINE.book.openChapter opens one chapter without the item (A's [Hel
         check("settings: the settings page", hasKey(r.shown[0]?.title, "filmcam.book.settings") && hasKey(r.shown[0]?.body, "filmcam.settings.caption_coords"));
         r = await drive(async () => { M.ENGINE.book.openChapter(reader, "nonsense"); }, [close]);
         check("an unknown chapter: the main page", hasKey(r.shown[0]?.title, "CameraHandbook"));
+    } finally {
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("book: v0.2 — the handbook tells the game as it is: the instant shutter (frames finishing at once = the queue's limit), raising in Creative flight, [View frames], the table with the camera in hand, the thermal view's limits, Fine and Text only", async () => {
+    scriptedStart();
+    try {
+        const reader = spawnSim("filmcam_v02", Z.x0 + 14, Z.z0 + 12);
+        await sleep(10);
+        const nextAll = [press("filmcam.book.next"), press("filmcam.book.next"), press("filmcam.book.next"), close];
+        /** the numbers (text arguments) of the body line carrying key */
+        const argsOf = (ls, key) => (findKey(ls.find((l) => hasKey(l, key)), key)?.with?.rawtext ?? []).map((a) => a.text ?? a.translate);
+        let r = await drive(async () => { M.ENGINE.book.openChapter(reader, "camera"); }, nextAll);
+        const cam = r.shown.filter((f) => hasKey(f.title, "filmcam.book.camera")).map((f) => bodyLines(f.body));
+        check("the camera chapter has four pages (controls, raising it, the shot and the menu, the thermal view), each 1–6 lines", cam.length === 4 && cam.every((p) => p.length >= 1 && p.length <= MAX_LINES) && r.errors.length === 0,
+            { pages: cam.map((p) => p.length), errors: r.errors });
+        check("page 2: 'Stand still …' and, right under it, the Creative flight line (core/standing.js supported() allows a creative flyer)",
+            hasKey(cam[1]?.[1], "filmcam.guide.camera.still") && hasKey(cam[1]?.[2], "filmcam.guide.camera.fly"), cam[1]);
+        check(`page 3: the instant shutter, 'Frames finishing at a time: up to ${PLAYER_CAPTURES_MAX}' (core/queue.js PLAYER_CAPTURES_MAX), then the camera menu`,
+            hasKey(cam[2]?.[0], "filmcam.guide.camera.instant") && JSON.stringify(argsOf(cam[2] ?? [], "filmcam.guide.camera.pending")) === JSON.stringify([String(PLAYER_CAPTURES_MAX)]) &&
+            (hasKey(cam[2], "filmcam.book.menu_zoom") || hasKey(cam[2], "filmcam.guide.camera.menu")), cam[2]);
+        check(`page 4: the thermal view through walls 'thickness up to ${XRAY_SPAN}, distance up to ${XRAY_RANGE}' (core/thermal.js XRAY_SPAN / XRAY_RANGE), the players' rule (${XRAY_PLAYERS}), water`,
+            hasKey(cam[3], "filmcam.guide.camera.thermal") && JSON.stringify(argsOf(cam[3] ?? [], "filmcam.guide.camera.xray")) === JSON.stringify([String(XRAY_SPAN), String(XRAY_RANGE)]) &&
+            hasKey(cam[3], "filmcam.guide.camera.xray_sneak") === (XRAY_PLAYERS === "notSneaking") && hasKey(cam[3], "filmcam.guide.camera.xray_never") === (XRAY_PLAYERS === "never") &&
+            hasKey(cam[3], "filmcam.guide.camera.water"), cam[3]);
+        const all = cam.flat();
+        check("no page of the chapter says 'Exposing…' or 'wait'", !all.some((l) => /exposing|wait/.test(JSON.stringify(l))), all.length);
+        r = await drive(async () => { M.ENGINE.book.openChapter(reader, "film"); }, [press("filmcam.book.next"), close]);
+        const film = bodyLines(r.shown[1]?.body);
+        check("the film chapter: under the Exposed Film's negatives, the film still in the camera — the camera menu's [View frames] by its own label",
+            hasKey(film[0], "filmcam.guide.film.negatives") && hasKey(film[1], "filmcam.guide.film.cam_frames") && hasKey(film[1], "filmcam.vf.menu_frames") && film.length <= MAX_LINES, film);
+        r = await drive(async () => { M.ENGINE.book.openChapter(reader, "darkroom"); }, [close]);
+        const dark = bodyLines(r.shown[0]?.body);
+        check("the darkroom chapter: an Exposed Film — or the camera in hand, whose film stays in it", hasKey(dark[0], "filmcam.guide.dark.table") && hasKey(dark[1], "filmcam.guide.dark.camera") && dark.length <= MAX_LINES, dark);
+        r = await drive(async () => { M.ENGINE.book.openChapter(reader, "snapshots"); }, [close]);
+        const tiers = bodyLines(r.shown[0]?.body).find((l) => hasKey(l, "filmcam.guide.snap.tiers"));
+        check("the snapshot chapter lists the viewers' tiers — Fine and Text; the Simple tier is retired",
+            JSON.stringify(TIERS) === JSON.stringify([...VIEWER_TIERS]) && JSON.stringify(TIERS) === JSON.stringify(["fine", "text"]) &&
+            hasKey(tiers, "filmcam.tier.fine") && hasKey(tiers, "filmcam.tier.text") && !hasKey(tiers, "filmcam.tier.simple"), { TIERS, tiers });
     } finally {
         scriptedEnd();
     }

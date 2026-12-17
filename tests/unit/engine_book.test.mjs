@@ -3,10 +3,14 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createSettingsWriter, install as installSettings } from "../../src/behavior_pack/scripts/engine/settings_engine.js";
-import { createBook, guideRules, isChapter, PAGE_TURN, TIERS, VF_FALLBACKS } from "../../src/behavior_pack/scripts/engine/book_flow.js";
+import { createBook, guideRules, isChapter, PAGE_TURN, TIERS, VF_FALLBACKS, CREATIVE_FLIGHT } from "../../src/behavior_pack/scripts/engine/book_flow.js";
 import { createGiver, BOOK_FLAG, JOIN_DELAY, RETRY_TICKS } from "../../src/behavior_pack/scripts/engine/book_give.js";
 import { defaults, parseStored, serializeSettings, FEATURES } from "../../src/behavior_pack/scripts/core/settings.js";
-import { MAX_LINES, CHAPTERS } from "../../src/behavior_pack/scripts/core/guide_content.js";
+import { MAX_LINES, CHAPTERS, TIER_KEYS } from "../../src/behavior_pack/scripts/core/guide_content.js";
+import { PLAYER_CAPTURES_MAX } from "../../src/behavior_pack/scripts/core/queue.js";
+import { XRAY_SPAN, XRAY_RANGE, XRAY_PLAYERS } from "../../src/behavior_pack/scripts/core/thermal.js";
+import { canRaise } from "../../src/behavior_pack/scripts/core/standing.js";
+import { TIERS as VIEWER_TIERS } from "../../src/behavior_pack/scripts/engine/viewer_pages.js";
 import { COSTS, AS_SHOT, FRAMES_PER_PORTION } from "../../src/behavior_pack/scripts/core/darkroom.js";
 import { FILM_CAP, FILM_SHARE_MAX, FILM_STORE_MAX } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { checkKeyArgs, checkForm, assertLangArgs } from "./lang_args.mjs";
@@ -172,7 +176,12 @@ test("guideRules come from the code's own tables (the handbook can't drift from 
     assert.equal(r.framesPerPortion, FRAMES_PER_PORTION);
     assert.equal(r.costs, COSTS);
     assert.equal(r.asShot, AS_SHOT);
-    assert.deepEqual(TIERS, ["fine", "simple", "text"]);
+    // v0.2: the tiers are the viewers' own cycle (engine/viewer_pages.js) — Fine and Text, the Simple tier is retired
+    assert.deepEqual(TIERS, ["fine", "text"]);
+    assert.deepEqual(TIERS, [...VIEWER_TIERS], "the handbook lists what [Picture: …] cycles");
+    assert.deepEqual(r.tiers, TIERS);
+    for (const t of TIERS) assert.ok(Object.prototype.hasOwnProperty.call(TIER_KEYS, t), `${t}: every viewer tier has its name key`);
+    assert.deepEqual(Object.keys(TIER_KEYS).sort(), [...TIERS].sort(), "…and the handbook knows no tier the viewers lack");
     assert.ok(isChapter("camera") && isChapter("settings") && !isChapter("toString") && !isChapter(5));
     // the camera's build fallbacks: the beta ships A's R5 menu zoom (MENU_ZOOM true) and not the R1 Sneak shutter
     assert.deepEqual(VF_FALLBACKS, { menuZoom: true, sneakShoots: false }, "mirrors area A's MENU_ZOOM / SNEAK_SHOOTS");
@@ -180,6 +189,61 @@ test("guideRules come from the code's own tables (the handbook can't drift from 
     assert.equal(r.sneakShoots, false);
     const other = guideRules(ctx, { menuZoom: false, sneakShoots: true });
     assert.deepEqual([other.menuZoom, other.sneakShoots], [false, true]);
+});
+
+test("v0.2 guideRules: the instant shutter's limit, the thermal view's limits and the creative-flight rule are the code's own (queue.js, thermal.js, standing.js)", () => {
+    const { ctx } = fakeCtx();
+    const r = guideRules(ctx);
+    assert.equal(r.captures, PLAYER_CAPTURES_MAX, "frames of one player finishing at once");
+    assert.deepEqual(r.thermal, { span: XRAY_SPAN, range: XRAY_RANGE, players: XRAY_PLAYERS });
+    // the flight line follows the raise rule itself: a creative flyer standing still may raise, a Survival flyer may not
+    const flyer = (creative) => canRaise({
+        now: 100, ring: [92, 94, 96, 98].map((t) => ({ t, x: 0, y: 70, z: 0 })), location: { x: 0, y: 70, z: 0 },
+        isOnGround: false, isSprinting: false, isFlying: true, isGliding: false, isSwimming: false, isInWater: false, isClimbing: false, isSleeping: false,
+        riding: false, spectator: false, creative, enabled: { movement: true, jump: true, sneak: true },
+    });
+    assert.equal(CREATIVE_FLIGHT, flyer(true).ok, "CREATIVE_FLIGHT is what canRaise answers a hovering creative player");
+    assert.equal(flyer(false).reason, "air", "…and only in Creative");
+    assert.equal(r.creativeFlight, CREATIVE_FLIGHT);
+    assert.equal(CREATIVE_FLIGHT, true, "v0.2 ships owner wish 2");
+});
+
+test("v0.2 book: the camera chapter's pages carry the code's numbers — 'up to 3' frames at once, the thermal view through walls 3 thick within 28 — and the flight line", async () => {
+    const { ctx } = fakeCtx();
+    const ui = fakeUi();
+    const book = createBook(ctx, ui);
+    ui.answers.push(press("filmcam.book.next"), press("filmcam.book.next"), press("filmcam.book.next"));
+    await book.openChapter(P("r"), "camera", 0);
+    assert.equal(ui.shown.length, 4, "four pages");
+    const [, raise, shot, thermal] = ui.shown.map((f) => bodyLines(f.body));
+    const argsOf = (ls, key) => ls.map((l) => l.rawtext?.[1]).find((n) => n?.translate === key)?.with?.rawtext?.map((a) => a.text);
+    assert.ok(raise.some((l) => hasKey(l, "filmcam.guide.camera.still")) && raise.some((l) => hasKey(l, "filmcam.guide.camera.fly")), "standing still, or flying in Creative");
+    assert.ok(shot.some((l) => hasKey(l, "filmcam.guide.camera.instant")), "the instant shutter");
+    assert.deepEqual(argsOf(shot, "filmcam.guide.camera.pending"), [String(PLAYER_CAPTURES_MAX)]);
+    assert.deepEqual(argsOf(shot, "filmcam.guide.camera.pending"), ["3"]);
+    assert.deepEqual(argsOf(thermal, "filmcam.guide.camera.xray"), [String(XRAY_SPAN), String(XRAY_RANGE)]);
+    assert.deepEqual(argsOf(thermal, "filmcam.guide.camera.xray"), ["3", "28"]);
+    assert.ok(thermal.some((l) => hasKey(l, "filmcam.guide.camera.xray_sneak")), "XRAY_PLAYERS notSneaking: a sneaking player is hidden behind walls");
+    assert.ok(thermal.some((l) => hasKey(l, "filmcam.guide.camera.water")));
+    for (const f of ui.shown) assert.ok(bodyLines(f.body).length <= MAX_LINES);
+});
+
+test("v0.2 book: the film chapter points to the camera menu's [View frames]; the darkroom chapter says the camera in hand works too; the snapshot chapter lists Fine and Text only", async () => {
+    const { ctx } = fakeCtx();
+    const ui = fakeUi();
+    const book = createBook(ctx, ui, { nameOf: (id) => ({ text: id }) });
+    ui.answers.push(press("filmcam.book.next"));
+    await book.openChapter(P("r"), "film", 0);
+    const frames = ui.shown.flatMap((f) => bodyLines(f.body)).find((l) => hasKey(l, "filmcam.guide.film.cam_frames"));
+    assert.ok(frames && hasKey(frames, "filmcam.vf.menu_frames"), "the button by its own label");
+    ui.shown.length = 0;
+    await book.openChapter(P("r"), "darkroom", 0);
+    const first = bodyLines(ui.shown[0].body);
+    assert.ok(hasKey(first[0], "filmcam.guide.dark.table") && hasKey(first[1], "filmcam.guide.dark.camera"), "an Exposed Film, or the camera in hand");
+    ui.shown.length = 0;
+    await book.openChapter(P("r"), "snapshots", 0);
+    const tiers = bodyLines(ui.shown[0].body).find((l) => hasKey(l, "filmcam.guide.snap.tiers"));
+    assert.ok(hasKey(tiers, "filmcam.tier.fine") && hasKey(tiers, "filmcam.tier.text") && !hasKey(tiers, "filmcam.tier.simple"), JSON.stringify(tiers));
 });
 
 test("book: the film chapter gives the reader's own room — FILM_SHARE_MAX / FILM_CAP = 8 rolls (the shutter refuses the 9th), never the world's 16", async () => {

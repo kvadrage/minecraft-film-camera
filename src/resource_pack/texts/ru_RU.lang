@@ -173,8 +173,8 @@ filmcam.guide.camera.zoom=Зум: %s
 filmcam.guide.camera.modes=Режимы: %s
 filmcam.guide.camera.nofilm=Без плёнки это бинокль, прибор ночного видения и тепловизор
 filmcam.guide.camera.lowered=Урон или смена предмета тоже опускают камеру
-filmcam.guide.camera.menu=Меню: вынуть плёнку, режим, картинка, справка
-filmcam.guide.camera.shutter=Игроки рядом слышат щелчок затвора
+filmcam.guide.camera.menu=Меню: смотреть кадры, вынуть плёнку, режим, картинка, справка
+filmcam.guide.camera.shutter=После щелчка плёнка перематывается на следующий кадр ∙ игроки рядом слышат затвор
 ## Camera Handbook: film and negatives
 filmcam.guide.film.load=Держите фотоплёнку в инвентаре: первый снимок заправит её
 filmcam.guide.film.frames=Кадров на плёнке: %s
@@ -376,7 +376,7 @@ filmcam.cmd.inspect.snapshot=Снимок: %s ∙ код плёнки %s ∙ к�
 filmcam.cmd.inspect.developed=Проявил: %s ∙ день: %s
 filmcam.cmd.inspect.picture=Картинка: %s×%s ∙ %s
 filmcam.cmd.inspect.readable=читается
-filmcam.book.menu_zoom=Меню: вынуть плёнку, режим, зум, картинка, справка
+filmcam.book.menu_zoom=Меню: смотреть кадры, вынуть плёнку, режим, зум, картинка, справка
 filmcam.book.menu_keeps=Режим и зум из меню действуют при следующем наведении
 filmcam.book.ctl.or_menu=%s или меню камеры
 filmcam.book.ctl.touch.shoot_sneak=кнопка «Навести / Снять» наводит, %s снимает и опускает
@@ -413,3 +413,14 @@ filmcam.dark.cam_film=Плёнка в фотоаппарате ∙ кадров:
 filmcam.dark.nothing=Пока нечего проявлять
 ## T-viewfinder v0.2
 filmcam.vf.menu_frames=Смотреть кадры
+## book v0.2
+filmcam.guide.camera.fly=Творческий режим: наводить можно и в полёте ∙ сначала остановитесь в воздухе
+filmcam.guide.camera.instant=Затвор срабатывает сразу: кадр готовится сам, а вы снимаете дальше
+filmcam.guide.camera.pending=Готовится кадров за раз: до %s ∙ если больше, камера ненадолго занята
+filmcam.guide.camera.thermal=Тепловизор: мобы и игроки светятся ∙ дальние — одним пятном
+filmcam.guide.camera.xray=Он видит их и сквозь стены: толщина до %s, расстояние до %s (в блоках)
+filmcam.guide.camera.xray_sneak=Пока вы крадётесь, вас сквозь стены не видно
+filmcam.guide.camera.xray_never=Игроков сквозь стены не видно
+filmcam.guide.camera.water=Вода скрывает их, как стена
+filmcam.guide.film.cam_frames=Плёнка ещё в фотоаппарате: «%s» в меню камеры
+filmcam.guide.dark.camera=Или с фотоаппаратом в руке: его кадры проявятся, плёнка останется в нём — снимайте дальше
