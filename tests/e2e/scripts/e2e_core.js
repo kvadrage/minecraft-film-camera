@@ -25,7 +25,7 @@ test("core: startup — the add-on initialised, every planned ENGINE function is
     check("add-on initialised", M.isReady());
     info("dimension id", dim.id);
     const plan = M.planStatus();
-    check("every planned cross-area function exists in ENGINE", plan.length === 24 &&
+    check("every planned cross-area function exists in ENGINE", plan.length === 25 &&
         plan.every((p) => typeof M.ENGINE[p.path.split(".")[0]][p.path.split(".")[1]] === "function"), plan.length);
     info("implemented so far", plan.filter((p) => p.implemented).map((p) => p.path));
     check("no init hook failed", M.ctx.health.initFailed.length === 0, M.ctx.health.initFailed);
