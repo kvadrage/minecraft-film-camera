@@ -10,7 +10,11 @@
 //   * the writers leave it alone — a read-modify-write gives back the same bytes but for the field it changes, and
 //     loading the store writes nothing;
 //   * what was half done goes on (a v0.2 frame beside v0.1 frames on one roll; an old frame developed into a v0.2
-//     snapshot; an old snapshot hung again).
+//     snapshot; an old snapshot hung again);
+//   * an old frame develops into the picture v0.1.2 itself made of it: tests/unit/fixtures/world_v012_developed.json
+//     holds what the develop.js of tag v0.1.2-beta gave for the three genuine frames (block means), and today's
+//     development must match it block by block — the other tests would pass on a black or channel-swapped picture;
+//   * the sweep still recognises the old items, so no old roll looks orphaned to the prune.
 // The E2E twin (tests/e2e/scripts/e2e_upgrade.js) plants the same strings in a world; the last test here keeps the
 // two copies equal.
 import { test } from "node:test";
@@ -27,10 +31,10 @@ import {
 } from "../../src/behavior_pack/scripts/core/item_data.js";
 import {
     memoryKV, loadStore, rollInfo, readFrame, storedFrames, storedBytes, storeStatus, measureBytes, roomCheck, commitStoreFrame,
-    deleteFrames, decodeRollRecord, encodeRollRecord, setCode, frameKey, rollKey, parseKey, touchRoll, FRAME_BYTES_EST,
-    FILM_STORE_MAX, FILM_STORE_BYTES_MAX,
+    deleteFrames, decodeRollRecord, encodeRollRecord, setCode, frameKey, rollKey, parseKey, touchRoll, sightedRoll, sightHolder,
+    planAutoPrune, planPrune, FRAME_BYTES_EST, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, ORPHAN_AGE,
 } from "../../src/behavior_pack/scripts/core/film_store.js";
-import { develop, isTcCode, TC_GREY } from "../../src/behavior_pack/scripts/core/develop.js";
+import { develop, isTcCode, codeColor, TC_GREY } from "../../src/behavior_pack/scripts/core/develop.js";
 import { parseFilm, frameCode, modeOfCode, asShotProcess, snapshotSnap } from "../../src/behavior_pack/scripts/core/darkroom.js";
 import { fineText, fineRows, tcText, parsePicture, pictureScale } from "../../src/behavior_pack/scripts/core/glyphs.js";
 import { PICTURE_MARKERS } from "../../src/behavior_pack/scripts/core/ui_codes.js";
@@ -41,9 +45,12 @@ import { parseStored, serializeSettings, SETTINGS_PROPERTY } from "../../src/beh
 import { parseMarker, serializeMarker, restoreIfStale, MARKER_KEY, RAISE_LOCKS } from "../../src/behavior_pack/scripts/core/marker.js";
 import { effectiveTier, nextTier, TIERS } from "../../src/behavior_pack/scripts/engine/viewer_pages.js";
 import { frameHeader } from "../../src/behavior_pack/scripts/engine/viewer_flow.js";
+import { headerOf } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import { createGiver, BOOK_FLAG, JOIN_DELAY } from "../../src/behavior_pack/scripts/engine/book_give.js";
 
 const FX = JSON.parse(readFileSync(new URL("./fixtures/world_v012.json", import.meta.url), "utf8"));
+/** What v0.1.2's own develop.js made of the fixture's three W1 frames (block means; see the file's _about). */
+const DEV012 = JSON.parse(readFileSync(new URL("./fixtures/world_v012_developed.json", import.meta.url), "utf8"));
 const I = FX.items;
 const CAM = I.camera.props["filmcam:cam"], CAM_FULL = I.cameraFull.props["filmcam:cam"];
 const FILM = I.film.props["filmcam:film"], FILM_PART = I.filmPartial.props["filmcam:film"];
@@ -159,6 +166,8 @@ test("W1 store records: one property each, decoded to 80×60 words and their hea
         assert.deepEqual([d.header.v, d.header.w, d.header.h, d.header.av], [1, 80, 60, "0.1.2"]);
         assert.equal(d.header.mode, { p: "plain", n: "night", t: "thermal" }[code]);
         assert.deepEqual(frameHeader(rec), d.header, "the text tier's header reader (engine/viewer_flow.js) reads it too");
+        assert.deepEqual(headerOf(rec), d.header, "and the rewind's (engine/capture_world.js: the Exposed Film's t0 is the first frame's tick)");
+        assert.ok(Number.isInteger(d.header.tick) && d.header.tick > 0);
         assert.equal(encodeStoreFrameW1(d.header, d.words), rec, "decode → encodeStoreFrameW1 is the genuine record");
     }
 });
@@ -188,6 +197,58 @@ test("an old frame developed today: every process gives an 80×60 true-colour pi
     assert.equal(pictureScale(80), 0.24);
 });
 
+/**
+ * The bounds of 'the same picture' (0–255 per channel, over a picture's 48 blocks × 3 channels). Measured 2026-12-17
+ * between v0.1.2's development and today's on the three genuine frames: mean |Δ| ≤ 5.9 in every process; the worst
+ * single block 54 (a colour v0.1's palette could not hold: its dither mixed two far colours), 12 outside colour.
+ * A deliberate retune of the levels stays inside; a wrong channel, row order, brightness or process does not.
+ */
+const SAME_PICTURE = Object.freeze({ mean: 9, block: 72 });
+
+test("an old frame developed today is the picture v0.1.2 ITSELF made of it — the same colours block by block, only finer; its negative is that picture inverted", () => {
+    const { w: BW, h: BH, px: PX } = DEV012.blocks;
+    assert.deepEqual([BW * PX, BH * PX], [80, 60]);
+    assert.deepEqual(Object.keys(DEV012.frames).sort(), Object.keys(FX.world).filter((k) => k.startsWith("filmcam:fr|")).sort(), "a reference for every genuine frame");
+    /** The mean colour of each block of a developed picture. @param {Uint16Array} codes */
+    const blocksOf = (codes) => {
+        const sum = new Float64Array(BW * BH * 3);
+        for (let i = 0; i < codes.length; i++) {
+            const x = i % 80, y = (i - x) / 80, b = (Math.floor(y / PX) * BW + Math.floor(x / PX)) * 3;
+            const c = codeColor(codes[i]);
+            sum[b] += c[0]; sum[b + 1] += c[1]; sum[b + 2] += c[2];
+        }
+        return Array.from(sum, (v) => v / (PX * PX));
+    };
+    for (const [key, ref] of Object.entries(DEV012.frames)) {
+        const d = decodeStoreFrame(FX.world[key]);
+        assert.ok(d.ok === true);
+        if (d.ok !== true) continue;
+        assert.deepEqual(Object.keys(ref), ["color", "bw", "night", "ir"]);
+        for (const [process, want] of Object.entries(ref)) {
+            assert.equal(want.length, BW * BH * 3);
+            assert.ok(new Set(want).size > 8, "the reference is a picture, not one flat colour");
+            const got = blocksOf(develop(d.words, d.header, /** @type {any} */ (process)));
+            let sum = 0, worst = 0;
+            for (let j = 0; j < want.length; j++) {
+                const e = Math.abs(got[j] - want[j]);
+                sum += e;
+                if (e > worst) worst = e;
+            }
+            const mean = sum / want.length;
+            assert.ok(mean <= SAME_PICTURE.mean && worst <= SAME_PICTURE.block,
+                `${key} developed in ${process}: mean |Δ| ${mean.toFixed(1)} (≤ ${SAME_PICTURE.mean}), worst block ${worst.toFixed(0)} (≤ ${SAME_PICTURE.block}) against v0.1.2's picture`);
+        }
+        // the negative the viewers show for an undeveloped frame: the colour picture inverted, within one level step
+        const color = develop(d.words, d.header, "color"), negative = develop(d.words, d.header, "negative");
+        let off = 0;
+        for (let i = 0; i < color.length; i++) {
+            const a = codeColor(color[i]), b = codeColor(negative[i]);
+            if (Math.abs(a[0] + b[0] - 255) > 26 || Math.abs(a[1] + b[1] - 255) > 26 || Math.abs(a[2] + b[2] - 255) > 26) off++;
+        }
+        assert.equal(off, 0, `${key}: every pixel of the negative is the inverse of the colour picture`);
+    }
+});
+
 test("loading the v0.1.2 store: the index is built from the keys and NOTHING is written or repaired", () => {
     const { kv, writes } = plantedStore();
     const before = new Map(kv.map);
@@ -214,6 +275,31 @@ test("loading the v0.1.2 store: the index is built from the keys and NOTHING is 
     const after = JSON.parse(String(kv.map.get(rollKey(camObj.film.roll))));
     assert.deepEqual(Object.keys(after), ["v", "by", "byId", "next", "seen", "hold", "holdName"]);
     assert.deepEqual([after.by, after.byId, after.next, after.hold, after.holdName], [JSON.parse(CAM).film.by, JSON.parse(CAM).film.byId, 5, "-77", "Guest"]);
+});
+
+test("the sweep still sees the v0.1.2 items: each camera and Exposed Film names its roll, so no old film ever looks orphaned to the prune", () => {
+    const items = /** @type {[any, string][]} */ ([[I.camera, "filmcam:cam"], [I.cameraFull, "filmcam:cam"], [I.film, "filmcam:film"], [I.filmPartial, "filmcam:film"]]);
+    const rolls = items.map(([it, dp]) => sightedRoll(it.typeId, it.props[dp]));
+    assert.deepEqual(rolls, [camObj.film.roll, JSON.parse(CAM_FULL).film.roll, JSON.parse(FILM).roll, partObj.roll], "the roll each item shows to the inventory scan");
+    for (const it of SNAPS) assert.equal(sightedRoll(it.typeId, it.props["filmcam:snap"]), null, "a snapshot names no roll (its picture is on the item)");
+    const { kv, writes } = plantedStore();
+    const s = loadStore(kv, 9000).store;
+    const holder = camObj.film.byId; // the player whose inventory held all four when the old world closed
+    for (const r of rolls) assert.equal(rollInfo(s, /** @type {string} */ (r))?.hold, holder, "v0.1.2 recorded the holder in every roll record");
+    // long after (12 h of world time), the holder still offline, the store at its cap (the other frames reserved):
+    // nothing of the holder's is pruned automatically
+    const later = 9000 + 3 * ORPHAN_AGE;
+    assert.deepEqual(planAutoPrune(s, { now: later, reserved: FILM_STORE_MAX - storedFrames(s) }), [], "a roll last seen in an offline player's inventory is never pruned automatically");
+    // the holder joins the updated world: the scan of its inventory finds the four items and stamps their rolls
+    assert.equal(sightHolder(s, holder, /** @type {string[]} */ (rolls), later, "BetaKid"), 4);
+    for (const r of rolls) {
+        const e = rollInfo(s, /** @type {string} */ (r));
+        assert.deepEqual([e?.seen, e?.hold, e?.holdName], [later, holder, "BetaKid"]);
+    }
+    assert.ok(writes.every(([k]) => k.startsWith("filmcam:roll|")), "only roll records are written by a sighting");
+    const plan = planPrune(s, { now: later + ORPHAN_AGE, hours: 4, online: [holder] });
+    assert.ok(plan.ok === true && plan.rolls.length === 0, "/filmcam:prune never takes a roll that is in an online inventory");
+    assert.equal(storedFrames(s), 37, "every old frame is still stored");
 });
 
 test("caps and the byte budget count v0.1 frames sensibly: one estimate per frame, a little above its real size", () => {
