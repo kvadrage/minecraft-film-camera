@@ -774,6 +774,56 @@ test("viewfinder: thermal v0.2 x-ray (owner wish 6) — a cow and a standing pla
     }
 }, { nocheats: true });
 
+test("viewfinder: thermal v0.2 candidates — 60 chickens beside the viewer (out of the view, nearer than anything else) do not push a cow 24 blocks ahead out of the candidates: it shows as one blob 16 blocks out", async () => {
+    // the entity query's `closest` cut counts every direction: with the 48 nearest (the build before the review fix) the
+    // chickens filled the query and the cow was never a candidate
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
+    const recs = [];
+    const origSP = Player.prototype.spawnParticle;
+    const mobs = [];
+    const still = (e) => { try { e.addEffect("slowness", 2400, { amplifier: 255, showParticles: false }); } catch { /* */ } mobs.push(e); return e; };
+    try {
+        const sim = spawnSim("filmcam_vf_crowd", X0, Z0, 0);
+        camera(sim, { slot: 0, mode: "thermal" });
+        // two rows on each side of the viewer at its own z (87°–100° off the view direction; the cone is 57°), 2–9 blocks away
+        for (const side of [-1, 1]) for (let i = 0; i < 15; i++) for (const dz of [-0.6, 0.1]) still(dim.spawnEntity("minecraft:chicken", { x: X0 + 0.5 + side * (2 + i * 0.5), y: Y, z: Z0 + 0.5 + dz }));
+        const cow = still(dim.spawnEntity("minecraft:cow", { x: X0 + 0.5, y: Y, z: Z0 + 24.5 }));
+        system.runTimeout(() => { try { cow.triggerEvent("minecraft:ageable_grow_up"); } catch { /* */ } }, 2); // never a calf (5 % of spawned cows)
+        await sleep(14);
+        Player.prototype.spawnParticle = function (id, loc, vars) {
+            try {
+                if (id === PARTICLE_ID && this.name === sim.name) recs.push({ x: loc.x, y: loc.y, z: loc.z });
+            } catch { /* */ }
+            return origSP.call(this, id, loc, vars);
+        };
+        check("raised in the thermal view", raiseNow(sim) && vfOf(sim)?.mode === "thermal", vfOf(sim));
+        await sleep(20);
+        const from = recs.length;
+        await sleep(15);
+        const eye = sim.getHeadLocation();
+        const len = (v) => Math.hypot(v.x, v.y, v.z);
+        const to = (p) => ({ x: p.x - eye.x, y: p.y - eye.y, z: p.z - eye.z });
+        const beside = mobs.filter((e) => e.isValid && e.typeId === "minecraft:chicken").map((e) => to(e.location));
+        const v = __vf.engine?.thermal?.viewer(sim.id);
+        const cands = (v?.cands ?? []).map((c) => [c.id === cow.id ? "cow" : c.id, c.heat, Math.round(c.dist * 10) / 10]);
+        info("crowd", { chickens: beside.length, nearest: Math.min(...beside.map(len)), farthest: Math.max(...beside.map(len)), maxZ: Math.max(...beside.map((b) => b.z)), cands, recs: recs.length - from });
+        check("60 chickens beside the viewer: all nearer than the cow, none ahead (out of the view cone)", beside.length === 60 && beside.every((b) => len(b) < 12 && b.z < 1.2),
+            { n: beside.length, maxZ: Math.max(...beside.map((b) => b.z)) });
+        check("the cow 24 blocks ahead is the candidate (the only mob in view)", cands.length === 1 && cands[0][0] === "cow", cands);
+        const c = to(cow.getAABB().center);
+        const blobs = recs.slice(from).filter((r) => Math.abs(len(to(r)) - PROJECT_MAX) < 0.01);
+        const off = (r) => { const a = to(r); return Math.acos(Math.min(1, (a.x * c.x + a.y * c.y + a.z * c.z) / (len(a) * len(c)))); };
+        check("…and it shows: one blob per emission 16 blocks out on the line to its centre, nothing for the chickens", blobs.length >= 3 && blobs.length === recs.length - from && blobs.every((r) => off(r) < 0.004),
+            { blobs: blobs.length, all: recs.length - from, off: blobs.slice(0, 3).map(off) });
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        Player.prototype.spawnParticle = origSP;
+        for (const e of mobs) try { e.remove(); } catch { /* */ }
+    }
+}, { nocheats: true });
+
 test("viewfinder: thermal v0.2 cost — 24 villagers 8–17 blocks away behind a wall: ≤ 40 occlusion rays and ≤ 48 spawns per emission (the skeptic's ray cap), the span cache saves reverse rays; the time per viewer tick is logged", async () => {
     const X0 = Z.x0 + 16, Z0 = Z.z0;
     const mobs = [];
