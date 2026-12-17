@@ -15,7 +15,8 @@ import { camera, loadedCamera, filmRolls, exposedFilm, fillInventory, give } fro
 import { __captureTest } from "./engine/capture_engine.js";
 import { __filmTest } from "./engine/film_engine.js";
 import { SHUTTER_SOUND, WINDER_SOUND, WINDER_DELAY_TICKS, SHUTTER_NEAR_VOLUME, CLICK_HOLD_TICKS } from "./engine/capture_area.js";
-import { WX_PROPERTY, headerOf, dimensionAdapter, cameraEntities, entitySnap, CAPTURE_W, CAPTURE_H } from "./engine/capture_world.js";
+import { WX_PROPERTY, headerOf, dimensionAdapter, cameraEntities, entitySnap, readSnapshot, CAPTURE_W, CAPTURE_H, ENTITY_MAX, ENTITY_RADIUS } from "./engine/capture_world.js";
+import { CAMERA_QUERY_MAX } from "./engine/entities.js";
 import { MC_ENV } from "./engine/capture_env.js";
 import { decodeStoreFrame, encodeStoreFrame, encodeStoreFrameW1, storeRecordParts, utf8Bytes } from "./core/codec.js";
 import { castSteps, runCapture, createCapture, stepCapture, captureDone, captureResult } from "./core/capture_plan.js";
@@ -28,7 +29,7 @@ import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, ITEM_FILM, parseCam, parseF
 import { kindOf, albedoOf, heatOf, depthOf, faceOf, hasFlag, depthCode, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, KIND_SKY, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, FLAG_FOLIAGE, HEAT_HOT, FACE_UP } from "./core/pixel.js";
 import { blockColor } from "./data/block_colors_v1.js";
 import { zoomFov } from "./core/zoom.js";
-import { basisFromRotation, rayCamera, rayDir, rayExitCell, faceExitT, hitDistance } from "./core/raymath.js";
+import { basisFromRotation, forwardFromRotation, rayCamera, rayDir, rayBox, rayExitCell, faceExitT, hitDistance } from "./core/raymath.js";
 
 const Z = ZONES.capture;
 const FLOOR = Y - 1;
@@ -116,7 +117,9 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
         camera(sim, { slot: 0 });
         filmRolls(sim, 2, 1);
         M.ctx.soundAt = (d, loc, id, o) => { sounds.push({ dim: d.id, loc, id, o }); return realSoundAt(d, loc, id, o); };
-        info("ctx.visibleEntities sees (foundation: its excludeGameModes filter drops every mob on BDS; B queries without it)",
+        check("ctx.visibleEntities sees the sheep (no engine excludeGameModes filter: it would drop every mob, F45) and not the photographer",
+            M.ctx.visibleEntities(dim, sim.getHeadLocation(), 96, 64, { self: sim }).some((e) => e.id === sheep.id) &&
+            !M.ctx.visibleEntities(dim, sim.getHeadLocation(), 96, 64, { self: sim }).some((e) => e.id === sim.id),
             M.ctx.visibleEntities(dim, sim.getHeadLocation(), 96, 64, { self: sim }).map((e) => e.typeId));
         check("the sheep is an adult (extent.y 0.65; a lamb's box is half that)", sheep.getAABB().extent.y > 0.6, sheep.getAABB().extent);
         const from = CAPTURE.calls.length;
@@ -1507,6 +1510,147 @@ test("capture: sightings beyond the 36 slots (F41) — a film in the player's en
         } catch { /* the sim is gone */ }
     }
 });
+
+// ── v0.2: the picture's entities are the nearest IN VIEW ─────────────────────────
+// The engine's entity query cuts with `closest: k` in EVERY direction. The v0.1 query asked for the 2 × 64 nearest
+// around the photographer, so from 128 entities on (a pen, a herd, a village beside or behind) a mob in the frame was
+// never read: no entity pixels, not in the header's mob list. engine/entities.js asks wide (CAMERA_QUERY_MAX), reads one
+// location each and keeps the nearest inside the picture's cone (core/entity_view.js).
+const CROWD = Object.freeze({ x0: 2, x1: 30, z0: 32, z1: 35, wallZ: 60, sim: { x: 16, z: 37 }, cowZ: 55.5, n: 150 });
+test(`capture: a crowd beside the photographer (v0.2) — ${CROWD.n} chickens in a pen beside and behind, every one nearer than a cow 18 blocks ahead: the engine's closest-128 cut never returns the cow, the picture's query does; a real shutter picture has the cow in its header's mob list and entity pixels where the cow stands, no chicken; ctx.visibleEntities with the view agrees; the cost of the shutter tick's reads in the crowd`, async () => {
+    const mobs = [];
+    let roll;
+    const addChickens = async (n) => {
+        for (let i = 0; i < n; i++) {
+            const k = mobs.length;
+            // two rows inside the pen (z 33.3 / 34.4), x 3.3 … 29.7
+            mobs.push(pinned(dim.spawnEntity("minecraft:chicken", { x: 3.3 + ((k * 0.37) % 26.4), y: Y, z: k % 2 ? 33.3 : 34.4 }), 6000));
+            if (i % 50 === 49) await sleep(1);
+        }
+    };
+    try {
+        // the pen: glass, two blocks high (no ray of a picture taken looking south meets it); a wall closes the view
+        fill(CROWD.x0, Y, CROWD.z0, CROWD.x1, Y + 1, CROWD.z0, "glass");
+        fill(CROWD.x0, Y, CROWD.z1, CROWD.x1, Y + 1, CROWD.z1, "glass");
+        fill(CROWD.x0, Y, CROWD.z0, CROWD.x0, Y + 1, CROWD.z1, "glass");
+        fill(CROWD.x1, Y, CROWD.z0, CROWD.x1, Y + 1, CROWD.z1, "glass");
+        fill(0, Y, CROWD.wallZ, 31, Y + 14, CROWD.wallZ, "stone");
+        const sim = await photographer("filmcam_crowd", CROWD.sim.x, CROWD.sim.z, 0, GameMode.Survival, 0);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 2, 1);
+        const cow = pinned(grownUp(dim.spawnEntity("minecraft:cow", { x: CROWD.sim.x + 0.5, y: Y, z: CROWD.cowZ })), 6000);
+        mobs.push(cow);
+        await addChickens(CROWD.n);
+        await sleep(20);
+        const eye = sim.getHeadLocation(), rot = sim.getRotation();
+        const hidden = MC_ENV.hiddenEntityTypes;
+        const dist = (e) => { const l = e.location; return Math.hypot(l.x - eye.x, l.y - eye.y, l.z - eye.z); };
+        const chickens = mobs.filter((e) => e.isValid && e.typeId === "minecraft:chicken");
+        const cowDist = dist(cow);
+        check(`the scene: ${CROWD.n} chickens, all behind the photographer (z < the eye's − 2) and nearer than the cow; the cow an adult ${Math.round(cowDist)} blocks ahead; the photographer looks south, level`,
+            chickens.length === CROWD.n && chickens.every((e) => e.location.z < eye.z - 2 && dist(e) < cowDist) && cow.getAABB().extent.y > 0.6 && Math.abs(rot.x) < 1.5 && Math.abs(rot.y) < 1.5,
+            { chickens: chickens.length, nearest: Math.min(...chickens.map(dist)), farthest: Math.max(...chickens.map(dist)), maxZ: Math.max(...chickens.map((e) => e.location.z)), eyeZ: eye.z, cowDist, cowBox: cow.getAABB().extent, rot });
+        // the engine fact behind the bug: `closest` counts every direction
+        const cut = dim.getEntities({ location: eye, maxDistance: ENTITY_RADIUS, excludeTypes: [...hidden], closest: 2 * ENTITY_MAX });
+        check(`the engine's cut: getEntities({ closest: ${2 * ENTITY_MAX} }) around the eye returns ${2 * ENTITY_MAX} entities and not the cow (what the v0.1 snapshot read)`,
+            cut.length === 2 * ENTITY_MAX && !cut.some((e) => e.id === cow.id), { n: cut.length, types: [...new Set(cut.map((e) => e.typeId))] });
+        const wide = dim.getEntities({ location: eye, maxDistance: ENTITY_RADIUS, excludeTypes: [...hidden], closest: CAMERA_QUERY_MAX });
+        check(`…the wide cut (closest: ${CAMERA_QUERY_MAX}) returns the cow among all of them`, wide.some((e) => e.id === cow.id) && wide.length >= CROWD.n + 2, wide.length);
+        const view = { dir: forwardFromRotation(rot.y, rot.x), vfov: zoomFov(1), aspect: CAPTURE_W / CAPTURE_H };
+        const inView = cameraEntities(dim, eye, ENTITY_RADIUS, ENTITY_MAX, sim, hidden, view);
+        check("cameraEntities with the picture's view: the cow, and only it (nothing else is in the picture)", inView.length === 1 && inView[0].id === cow.id, inView.map((e) => e.typeId));
+        const around = cameraEntities(dim, eye, ENTITY_RADIUS, ENTITY_MAX, sim, hidden);
+        check(`…without a view it is the nearest ${ENTITY_MAX} around the eye: chickens, no cow, never the photographer`, around.length === ENTITY_MAX && around.every((e) => e.typeId === "minecraft:chicken"), [...new Set(around.map((e) => e.typeId))]);
+        const viaCtx = M.ctx.visibleEntities(dim, eye, ENTITY_RADIUS, ENTITY_MAX, { self: sim, view });
+        const viaCtx24 = M.ctx.visibleEntities(dim, eye, 64, 24, { self: sim, view: { dir: view.dir, vfov: view.vfov } });
+        check("ctx.visibleEntities with the view: the cow too (n 64 within 96 blocks; n 24 within 64 blocks, the default 4:3 aspect)", viaCtx.length === 1 && viaCtx[0].id === cow.id && viaCtx24.length === 1 && viaCtx24[0].id === cow.id,
+            { n64: viaCtx.map((e) => e.typeId), n24: viaCtx24.map((e) => e.typeId) });
+        check("…and without one the nearest n around, the photographer left out", M.ctx.visibleEntities(dim, eye, ENTITY_RADIUS, 5, { self: sim }).every((e) => e.typeId === "minecraft:chicken") &&
+            M.ctx.visibleEntities(dim, eye, ENTITY_RADIUS, 5, { self: sim }).length === 5);
+        // the real shutter
+        const e0 = engineErrorCount();
+        const ms0 = Date.now();
+        M.ENGINE.capture.shutter(sim, shot());
+        const shutterMs = Date.now() - ms0;
+        const job = M.ctx.queue.jobOf(sim.id);
+        roll = job?.data?.roll;
+        check("the shutter's snapshot (job.data.params.entities) holds the cow and nothing else", job?.data?.params?.entities?.length === 1 && job.data.params.entities[0].id === cow.id && job.data.params.entities[0].typeId === "minecraft:cow",
+            job?.data?.params?.entities?.map((e) => e.typeId));
+        await settled(sim);
+        const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, 0));
+        check("the frame was stored and decodes, no engine error", dec.ok === true && engineErrorsSince(e0).length === 0, dec.ok === true ? "ok" : { dec, errors: engineErrorsSince(e0) });
+        if (dec.ok !== true) return;
+        const h = dec.header, W = h.w, H = h.h;
+        check("the header's mob list: the cow, once — no chicken", (h.mobs ?? []).length === 1 && h.mobs[0][0] === "entity.cow.name" && h.mobs[0][1] === 1, h.mobs);
+        // entity pixels where the cow stands: every entity pixel's ray meets the cow's box (0.5 block of slack: the model
+        // is turned and its long side passes the square box), and the pixel aimed at the box centre is an entity pixel
+        const box = cow.getAABB();
+        const slack = 0.5;
+        const min = { x: box.center.x - box.extent.x - slack, y: box.center.y - box.extent.y - slack, z: box.center.z - box.extent.z - slack };
+        const max = { x: box.center.x + box.extent.x + slack, y: box.center.y + box.extent.y + slack, z: box.center.z + box.extent.z + slack };
+        const camR = rayCamera(basisFromRotation(h.yaw, h.pitch), W, H, h.vfov);
+        const o = { x: h.eye[0], y: h.eye[1], z: h.eye[2] };
+        const to = { x: box.center.x - o.x, y: box.center.y - o.y, z: box.center.z - o.z };
+        const toLen = Math.hypot(to.x, to.y, to.z);
+        let ent = 0, outside = 0, best = -2, bestKind = -1, bestAt = null;
+        for (let j = 0; j < H; j++) {
+            for (let i = 0; i < W; i++) {
+                const w = dec.words[j * W + i], d = rayDir(camR, i, j);
+                const cos = (d.x * to.x + d.y * to.y + d.z * to.z) / toLen;
+                if (cos > best) { best = cos; bestKind = kindOf(w); bestAt = [i, j]; }
+                if (kindOf(w) !== KIND_ENTITY) continue;
+                ent++;
+                if (!rayBox(o, d, min, max)) outside++;
+            }
+        }
+        // the cow's box is 1.3 high: at 18 blocks about 1.3 · H / (2 · 18 · tan 30°) rows
+        const rows = (2 * box.extent.y * H) / (2 * toLen * Math.tan((h.vfov * Math.PI) / 360));
+        info("the cow in the picture", { mobs: h.mobs, entityPixels: ent, outsideTheBox: outside, centrePixel: bestAt, rows: Math.round(rows * 10) / 10, cowDist: Math.round(toLen * 10) / 10, shutterMs });
+        check("entity pixels where the cow stands: the pixel aimed at its box centre is an entity pixel, every entity pixel's ray meets its box, and there are many (≥ a fifth of rows²)",
+            bestKind === KIND_ENTITY && ent >= (rows * rows) / 5 && outside === 0, { bestKind, bestAt, ent, outside, rows });
+        // the cost of the shutter tick's reads (Date.now: 1-ms steps, so the mean of many calls)
+        const timeIt = (fn, reps) => { const t0 = Date.now(); let r; for (let i = 0; i < reps; i++) r = fn(); return { us: Math.round(((Date.now() - t0) * 1000) / reps), r }; };
+        const oldSnapshot = () => { // the v0.1 query and its 64 full reads
+            const found = dim.getEntities({ location: eye, maxDistance: ENTITY_RADIUS, excludeTypes: [...hidden], closest: 2 * ENTITY_MAX });
+            const out = [];
+            for (const e of found) {
+                if (!e.isValid || e.id === sim.id) continue;
+                if (e.typeId === "minecraft:player" && String(e.getGameMode()) === "Spectator") continue;
+                if (e.getEffect("invisibility") !== undefined) continue;
+                const l = e.location;
+                out.push({ e, d: (l.x - eye.x) ** 2 + (l.y - eye.y) ** 2 + (l.z - eye.z) ** 2 });
+            }
+            out.sort((p, q) => p.d - q.d);
+            return out.slice(0, ENTITY_MAX).map((x) => entitySnap(x.e)).filter(Boolean);
+        };
+        const cost = async (label) => {
+            const n = mobs.filter((e) => e.isValid).length;
+            const query = timeIt(() => dim.getEntities({ location: eye, maxDistance: ENTITY_RADIUS, excludeTypes: [...hidden], closest: CAMERA_QUERY_MAX }).length, 30);
+            await sleep(1);
+            const newRead = timeIt(() => cameraEntities(dim, eye, ENTITY_RADIUS, ENTITY_MAX, sim, hidden, view).map(entitySnap).length, 30);
+            await sleep(1);
+            const oldRead = timeIt(() => oldSnapshot().length, 30);
+            await sleep(1);
+            const snap = timeIt(() => readSnapshot(M.ctx, MC_ENV, sim, shot()).params.entities.length, 30);
+            await sleep(1);
+            const r = { mobs: n, returned: query.r, wideQueryUs: query.us, entitiesNewUs: newRead.us, entitiesNew: newRead.r, entitiesOldUs: oldRead.us, entitiesOld: oldRead.r, readSnapshotUs: snap.us, snapshotEntities: snap.r };
+            info(`the shutter tick's entity reads, ${label} (µs, the mean of 30 calls; emulated BDS)`, r);
+            return r;
+        };
+        const c1 = await cost(`${CROWD.n} chickens beside, the cow in view`);
+        await addChickens(500 - CROWD.n);
+        await sleep(10);
+        const c2 = await cost("500 chickens beside, the cow in view");
+        check("the wider query's cost: all of the shutter tick's reads (readSnapshot) take under 20 ms even with 500 mobs beside the photographer, and the snapshot is still the cow alone",
+            c1.readSnapshotUs < 20000 && c2.readSnapshotUs < 20000 && c1.snapshotEntities === 1 && c2.snapshotEntities === 1 && c2.returned >= 500, { c1: c1.readSnapshotUs, c2: c2.readSnapshotUs, n: [c1.snapshotEntities, c2.snapshotEntities] });
+    } finally {
+        for (const e of mobs) try { e.remove(); } catch { /* */ }
+        for (const e of dim.getEntities({ location: { x: 16, y: Y, z: 34 }, maxDistance: 20, type: "minecraft:item" })) try { e.remove(); } catch { /* eggs */ }
+        fill(CROWD.x0, Y, CROWD.z0, CROWD.x1, Y + 1, CROWD.z1, "air");
+        fill(0, Y, CROWD.wallZ, 31, Y + 14, CROWD.wallZ, "air");
+        dropRolls(roll);
+    }
+}, { nocheats: true });
 
 // ── weather ─────────────────────────────────────────────────────────────────────
 test("capture: the weather — a weather change is kept in the world DP filmcam:wx (the frame header's wx)", async () => {
