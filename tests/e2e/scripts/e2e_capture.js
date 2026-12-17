@@ -321,13 +321,15 @@ test("capture: depths from the ray, never block.location + faceLocation (F49) â€
         const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, 0));
         check("the frame was stored and decodes", dec.ok === true, dec.ok === true ? "ok" : dec);
         if (dec.ok !== true) return;
-        const camR = rayCamera(basisFromRotation(rot.y, rot.x), 80, 60, zoomFov(1));
+        // the frame's own size (80Ã—60 in v0.1, CAPTURE_WÃ—CAPTURE_H now): every pixel is judged by its own ray
+        const W = dec.header.w, H = dec.header.h, scale = (W * H) / (80 * 60);
+        const camR = rayCamera(basisFromRotation(rot.y, rot.x), W, H, zoomFov(1));
         const inPond = (x, z) => x >= POND.x0 && x < POND.x1 + 1 && z >= POND.z0 && z < POND.z1 + 1;
         let floor = 0, pond = 0, edge = 0, up = 0;
         const floorBad = [], pondBad = [];
-        for (let j = 0; j < 60; j++) {
-            for (let i = 0; i < 80; i++) {
-                const d = rayDir(camR, i, j), w = dec.words[j * 80 + i];
+        for (let j = 0; j < H; j++) {
+            for (let i = 0; i < W; i++) {
+                const d = rayDir(camR, i, j), w = dec.words[j * W + i];
                 const tTop = (Y - o.y) / d.y; // the floor plane: the grass tops and the pond's surface
                 if (!(tTop > 0) || tTop > 12) { up++; continue; } // a ray at or above the horizon (only if the pitch failed)
                 if (!inPond(o.x + d.x * tTop, o.z + d.z * tTop)) {
@@ -347,10 +349,11 @@ test("capture: depths from the ray, never block.location + faceLocation (F49) â€
                 }
             }
         }
-        info("floor and pond pixels", { floor, pond, edge, up, eye: { x: r3(o.x), y: r3(o.y), z: r3(o.z) }, rot, top: dec.header.top });
-        check("every floor pixel: a block word, face Up, at depthCode(the distance to the floor plane along its ray), no water flag", floor >= 3000 && up === 0 && floorBad.length === 0,
+        info("floor and pond pixels", { w: W, h: H, floor, pond, edge, up, eye: { x: r3(o.x), y: r3(o.y), z: r3(o.z) }, rot, top: dec.header.top });
+        check(`the frame has the capture's size (${CAPTURE_W}Ã—${CAPTURE_H}); the pixels below are read at that size`, W === CAPTURE_W && H === CAPTURE_H, { W, H });
+        check("every floor pixel: a block word, face Up, at depthCode(the distance to the floor plane along its ray), no water flag", floor >= 3000 * scale && up === 0 && floorBad.length === 0,
             { floor, up, bad: floorBad.length, first: floorBad.slice(0, 6) });
-        check("every pond pixel whose ray reaches the bottom inside the pond: the water flag and the BOTTOM's depth (not the water itself)", pond >= 40 && pondBad.length === 0,
+        check("every pond pixel whose ray reaches the bottom inside the pond: the water flag and the BOTTOM's depth (not the water itself)", pond >= 40 * scale && pondBad.length === 0,
             { pond, edge, bad: pondBad.length, first: pondBad.slice(0, 6) });
     } finally {
         fill(POND.x0, FLOOR, POND.z0, POND.x1, FLOOR, POND.z1, "grass_block");
