@@ -96,7 +96,7 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.camera.xray": 2,     // It sees them through walls: thickness up to %s, distance up to %s (in blocks)
     "filmcam.guide.camera.xray_sneak": 0, // While sneaking you do not show through walls
     "filmcam.guide.camera.xray_never": 0, // Players do not show through walls
-    "filmcam.guide.camera.water": 0,    // Water hides them like a wall
+    "filmcam.guide.camera.water": 0,    // Water counts as a wall: deep water hides them   (the same limits: a mob under a little water still shows)
     // the camera's build fallbacks (GuideRules.menuZoom = the R5 menu zoom, GuideRules.sneakShoots = the R1 Sneak shutter)
     "filmcam.book.menu_zoom": 0,        // The camera menu: view frames, eject the film, the mode, the zoom, the picture, help
     "filmcam.book.menu_keeps": 0,       // The mode and zoom chosen in the menu are used at the next raise
@@ -498,7 +498,9 @@ const positive = (n) => typeof n === "number" && Number.isFinite(n) && n > 0;
 
 /**
  * The thermal view's lines (v0.2, owner wish 6): what glows, how far it shows through walls (both numbers from the
- * code), the players' rule, water. Without the rules only the two lines that carry no number or rule.
+ * code), the players' rule, water — to core/thermal.js an obstacle like any block (the line of sight is cast with
+ * liquids): a mob under at most XRAY_SPAN blocks of water still shows, a deeper one is hidden. Without the rules only
+ * the two lines that carry no number or rule.
  * @param {ThermalRules | undefined} t
  * @returns {any[]}
  */

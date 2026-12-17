@@ -8,6 +8,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPixelGlyph, NBSP } from "../../src/behavior_pack/scripts/text.js";
 import { KEY_ARGS as HANDBOOK_KEYS } from "../../src/behavior_pack/scripts/core/guide_content.js";
+import { markV2, XRAY_SPAN } from "../../src/behavior_pack/scripts/core/thermal.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BP = join(ROOT, "src/behavior_pack");
@@ -495,6 +496,28 @@ test("v0.2 the camera menu's lines list [View frames] first, in the menu button'
     assert.equal(ru.get("filmcam.book.menu_zoom"), "Меню: смотреть кадры, вынуть плёнку, режим, зум, картинка, справка");
     assert.equal(en.get("filmcam.guide.camera.xray"), "It sees them through walls: thickness up to %s, distance up to %s (in blocks)");
     assert.equal(ru.get("filmcam.guide.camera.xray"), "Он видит их и сквозь стены: толщина до %s, расстояние до %s (в блоках)");
+});
+
+test("v0.2 the thermal page's water line states the rule — water counts as a wall, so deep water hides and a little water does not (core/thermal.js: the wall limits apply to the water on the line of sight) — never a bare 'water hides them'", () => {
+    // the rule the line tells, from the core itself: the eye in the air, the water's surface 6 blocks along the line of
+    // sight; the ray back from a target under water finds no surface (F23: water is hit only from the air), so the
+    // obstacle is the whole way under water
+    const eye = { x: 0, y: 0, z: 0 }, SURFACE = 6;
+    const underWater = (/** @type {number} */ blocks) => {
+        const d = SURFACE + blocks;
+        return markV2(eye, { q: { x: 0, y: 0, z: d }, d, u: { x: 0, y: 0, z: 1 }, ang: 0.03, dc: d, far: false }, { hitT: SURFACE, backT: Infinity, cos: 1 }, true);
+    };
+    assert.equal(underWater(XRAY_SPAN - 1)?.occluded, true, "under a little water: shown, like behind a thin wall");
+    assert.equal(underWater(XRAY_SPAN)?.occluded, true);
+    assert.equal(underWater(XRAY_SPAN + 0.5), null, "deeper than a wall may be thick: hidden");
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.guide.camera.water"), "Water counts as a wall: deep water hides them");
+    assert.equal(ru.get("filmcam.guide.camera.water"), "Вода считается стеной: в глубокой воде их не видно");
+    for (const code of LANGS) {
+        const line = readLang(code).get("filmcam.guide.camera.water");
+        assert.ok(/deep water|глубокой воде/.test(line), `${code}: "${line}" names what hides`);
+        assert.ok(!/^(Water hides them|Вода скрывает их)/.test(line), `${code}: "${line}" — shallow water does not hide`);
+    }
 });
 
 test("v0.2 Russian handbook lines use the add-on's own words: «Фотоаппарат» at the table (never «камера» for the item there), «Тепловизор», «Творческий режим», «кадр» for a frame on film", () => {
