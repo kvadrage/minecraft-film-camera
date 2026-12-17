@@ -59,8 +59,11 @@ export const KEY_NOTHING = KEYS.nothing;                 // Nothing to develop y
 /** A loop guard: D1 pages one flow may show. */
 export const MAX_PAGES = 200;
 /**
- * How long the soft 'Developing… wait for the snapshots' line may stand while the job waits behind others (the job's
- * own progress line replaces it at once when it starts; 400 = the queue's watchdog, longer than any wait it allows).
+ * How long the soft 'Developing… wait for the snapshots' line may stand while the job waits behind others (20 s; the
+ * job's own progress line replaces it at once when it starts). No bound of the queue: its watchdog ages a job from its
+ * last work (JOB_WATCHDOG_TICKS 400 without a step, JOB_MAX_TICKS 2400 in all, core/queue.js), so the jobs ahead may
+ * together run longer than this — the actionbar is then empty until the job starts, and the table's page D1 still
+ * says 'Developing… wait for the snapshots'.
  */
 export const WAIT_HOLD_TICKS = 400;
 /**

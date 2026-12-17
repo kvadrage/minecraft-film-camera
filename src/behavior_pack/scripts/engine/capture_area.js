@@ -240,7 +240,7 @@ export function createCaptureArea(ctx, env, film) {
             d.startMs = ctx.clock();
             d.startTick = ctx.now();
         },
-        /** One pixel (its rays); after the last pixel, the record ENCODE_ROWS rows per step (0 rays). @param {Job} job */
+        /** One pixel (its rays); after the last pixel, the record ENCODE_POSITIONS plane bytes per step (0 rays). @param {Job} job */
         step(job) {
             const d = /** @type {CaptureData} */ (job.data);
             if (d.cj && !captureDone(d.cj)) {

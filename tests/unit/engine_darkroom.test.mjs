@@ -975,7 +975,7 @@ test("a develop job waiting behind another player's job says 'Developing… wait
     await settle();
     assert.equal(w.queued.length, 1, "queued behind the other job");
     assert.deepEqual(w.msgs.map((m) => [m.key, m.opts]), [[KEY_WAIT, { soft: true, hold: WAIT_HOLD_TICKS }]]);
-    assert.equal(WAIT_HOLD_TICKS >= 400, true, "the hint outlasts any wait the queue's watchdog allows");
+    assert.equal(WAIT_HOLD_TICKS >= 400, true, "the hint stands at least 20 s (longer waits: page D1 says the same line)");
     // the table again while the job waits: no develop button that would only say 'Camera busy'
     dark.open(p, { slot: 0 });
     await settle();
