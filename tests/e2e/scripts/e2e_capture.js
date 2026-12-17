@@ -14,16 +14,17 @@ import { camera, loadedCamera, filmRolls, exposedFilm, fillInventory, give } fro
 import { __captureTest } from "./engine/capture_engine.js";
 import { __filmTest } from "./engine/film_engine.js";
 import { SHUTTER_SOUND, CLICK_HOLD_TICKS } from "./engine/capture_area.js";
-import { WX_PROPERTY, headerOf, dimensionAdapter } from "./engine/capture_world.js";
+import { WX_PROPERTY, headerOf, dimensionAdapter, cameraEntities, entitySnap } from "./engine/capture_world.js";
 import { MC_ENV } from "./engine/capture_env.js";
-import { decodeStoreFrame, encodeStoreFrame, utf8Bytes } from "./core/codec.js";
-import { castSteps, runCapture } from "./core/capture_plan.js";
+import { decodeStoreFrame, encodeStoreFrame, encodeStoreFrameW1, storeRecordParts, utf8Bytes } from "./core/codec.js";
+import { castSteps, runCapture, createCapture, stepCapture, captureDone, captureResult } from "./core/capture_plan.js";
+import * as V01 from "./e2e_capture_plan_v01.js";
 import {
     rollInfo, frameKey, rollKey, storedFrames, readFrame, deleteRoll, commitStoreFrame, newRollId, FILM_STORE_MAX,
-    FILM_SHARE_MAX, ORPHAN_AGE,
+    FILM_SHARE_MAX, ORPHAN_AGE, storeStatus,
 } from "./core/film_store.js";
 import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, ITEM_FILM, parseCam, parseFilmData } from "./core/item_data.js";
-import { kindOf, albedoOf, heatOf, depthOf, faceOf, hasFlag, depthCode, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, KIND_SKY, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, HEAT_HOT, FACE_UP } from "./core/pixel.js";
+import { kindOf, albedoOf, heatOf, depthOf, faceOf, hasFlag, depthCode, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, KIND_SKY, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, FLAG_FOLIAGE, HEAT_HOT, FACE_UP } from "./core/pixel.js";
 import { blockColor } from "./data/block_colors_v1.js";
 import { zoomFov } from "./core/zoom.js";
 import { basisFromRotation, rayCamera, rayDir, rayExitCell, faceExitT, hitDistance } from "./core/raymath.js";
@@ -471,6 +472,279 @@ test("capture: F23 probe — a ray starting inside leaves gets them back at the 
         for (const c of [LEAF, WEB, GRASS, TALL_UP, TALL]) cmd(`setblock ${c.x} ${c.y} ${c.z} air`);
     }
 }, { nocheats: true });
+
+// ── v0.2 capture core and raw store (area Q, docs/v0.2-PLAN.md) ──────────────────
+// The optimized core against the v0.1 core kept verbatim (e2e_capture_plan_v01.js) on THIS engine; the three capture
+// rules and what each costs on its own (the skeptic of the stage-2 spike: the mob models' cost was never isolated); the
+// v0.2 store records (R1, parts over 27,000 B) in the real world properties. All in ZONES.capture, removed again.
+const Q = Object.freeze({ x0: 2, x1: 29, wallZ: 60 });
+/** Two capture jobs stepped in lockstep, `per` pixels each per tick: both read every pixel's blocks in the same tick. */
+async function lockstep(pairs, per = 300) {
+    let ms = pairs.map(() => 0);
+    for (;;) {
+        let open = false;
+        for (let k = 0; k < pairs.length; k++) {
+            const [mod, job] = pairs[k];
+            if (mod.captureDone(job)) continue;
+            open = true;
+            const t0 = Date.now();
+            mod.stepCapture(job, per);
+            ms[k] += Date.now() - t0;
+        }
+        if (!open) return ms;
+        await sleep(1);
+    }
+}
+/** One capture sliced over ticks (≈ `budget` ms of script per tick) → { result, ms (script), ticks }. */
+async function sliced(params, adapter, budget = 20) {
+    const job = createCapture(params, adapter);
+    let ms = 0, ticks = 0;
+    while (!captureDone(job)) {
+        const t0 = Date.now();
+        do stepCapture(job, 16); while (!captureDone(job) && Date.now() - t0 < budget);
+        ms += Date.now() - t0;
+        ticks++;
+        await sleep(1);
+    }
+    return { result: captureResult(job), ms, ticks, job };
+}
+/**
+ * The v0.2 scene: a floor, a back wall, glass, water, lava, a pane and bars, leaves, plants, a torch, our table. It must
+ * stand still while it is photographed several times: no plant on the water or within two blocks of the lava (a plant
+ * without its ground pops at the next block update; lava sets fire to what grows beside it).
+ */
+function buildQScene() {
+    fill(Q.x0, Y, Q.wallZ, Q.x1, Y + 14, Q.wallZ, "stone");
+    fill(Q.x0, FLOOR, 36, Q.x1, FLOOR, Q.wallZ, "grass");
+    fill(8, Y, 50, 11, Y + 2, 50, "glass");
+    fill(18, FLOOR, 46, 21, FLOOR, 49, "water");
+    fill(5, FLOOR, 44, 6, FLOOR, 45, "lava");
+    cmd(`setblock 13 ${Y} 52 glass_pane`);
+    cmd(`setblock 14 ${Y} 52 iron_bars`);
+    fill(23, Y + 2, 53, 25, Y + 4, 55, 'oak_leaves ["persistent_bit"=true]');
+    cmd(`setblock 24 ${Y} 54 oak_log`);
+    cmd(`setblock 24 ${Y + 1} 54 oak_log`);
+    cmd(`setblock 15 ${Y} 47 torch`);
+    cmd(`setblock 12 ${Y} 56 filmcam:darkroom_table`);
+    cmd(`setblock 16 ${Y + 2} 49 barrier`);
+    // a meadow: short grass, tall grass, ferns, flowers across the middle
+    for (let x = Q.x0; x <= Q.x1; x++) {
+        for (let z = 38; z <= 46; z++) {
+            if ((x >= 18 && x <= 21 && z >= 46) || (x >= 3 && x <= 8 && z >= 42)) continue; // the water; the lava and around it
+            const hsh = (x * 31 + z * 17) % 7;
+            if (hsh === 0) cmd(`setblock ${x} ${Y} ${z} short_grass`);
+            else if (hsh === 1) cmd(`setblock ${x} ${Y} ${z} poppy`);
+            else if (hsh === 2) cmd(`setblock ${x} ${Y} ${z} fern`);
+            else if (hsh === 3 && z % 2 === 0) { cmd(`setblock ${x} ${Y} ${z} tall_grass ["upper_block_bit"=false]`); cmd(`setblock ${x} ${Y + 1} ${z} tall_grass ["upper_block_bit"=true]`); }
+        }
+    }
+}
+function clearQScene() {
+    fill(Q.x0, Y, 36, Q.x1, Y + 14, Q.wallZ, "air");
+    fill(Q.x0, FLOOR, 36, Q.x1, FLOOR, Q.wallZ, "grass");
+}
+/** Synthetic entities (deterministic: the capture only sees snapshots) — vanilla boxes, turned. */
+const Q_MOBS = [
+    ["minecraft:cow", 7.5, 43.5, 0.45, 0.7, 30], ["minecraft:pig", 10.5, 41.5, 0.45, 0.45, -60], ["minecraft:sheep", 13.5, 44.5, 0.45, 0.65, 100],
+    ["minecraft:chicken", 15.5, 40.5, 0.2, 0.35, 10], ["minecraft:zombie", 18.5, 45.5, 0.3, 0.975, 180], ["minecraft:skeleton", 21.5, 43.5, 0.3, 0.995, 200],
+    ["minecraft:creeper", 24.5, 41.5, 0.3, 0.85, 160], ["minecraft:spider", 9.5, 48.5, 0.7, 0.45, 75], ["minecraft:villager_v2", 12.5, 51.5, 0.3, 0.975, 190],
+    ["minecraft:wolf", 17.5, 50.5, 0.3, 0.425, -100], ["minecraft:horse", 22.5, 49.5, 0.7, 0.8, 120], ["minecraft:iron_golem", 26.5, 54.5, 0.7, 1.45, 170],
+].map(([typeId, x, z, ex, ey, yaw]) => ({ typeId, center: { x, y: Y + ey, z }, extent: { x: ex, y: ey, z: ex }, yaw, color: 5 }));
+const Q_POSES = [
+    { label: "level", origin: { x: 16.37, y: Y + 1.62, z: 34.41 }, yaw: 0, pitch: 4 },
+    { label: "down at the meadow", origin: { x: 14.6, y: Y + 3.1, z: 35.2 }, yaw: 12, pitch: 32 },
+    { label: "across, through the glass", origin: { x: 3.4, y: Y + 1.6, z: 47.3 }, yaw: -80, pitch: 2 },
+    { label: "from the corner", origin: { x: 28.6, y: Y + 1.7, z: 36.6 }, yaw: 35, pitch: 8 },
+];
+
+test("capture: v0.2 core — bit-exact with the v0.1 core on this engine (every rule off): four poses at 80×60 and 160×120, reach 16 (every column loaded: O1 on), an unreadable wall (throwing getters); words, header counters and stats identical", async () => {
+    try {
+        buildQScene();
+        await sleep(5);
+        const adapter = dimensionAdapter(dim, MC_ENV);
+        const real = [];
+        try {
+            real.push(dim.spawnEntity("minecraft:cow", { x: 11.5, y: Y, z: 44.5 }), dim.spawnEntity("minecraft:pig", { x: 19.5, y: Y, z: 42.5 }));
+            for (const e of real) e.addEffect("slowness", 600, { amplifier: 255, showParticles: false });
+        } catch (e) { info("v0.2 core: no real mobs", String(e)); }
+        await sleep(2);
+        const snaps = [...cameraEntities(dim, Q_POSES[0].origin, 96, 64, null, MC_ENV.hiddenEntityTypes).map(entitySnap).filter(Boolean), ...Q_MOBS];
+        info("v0.2 core: real entities snapshotted (type, body yaw)", snaps.filter((s) => s.id).map((s) => [s.typeId, s.yaw]));
+        check("the real mobs carry a finite body yaw from getRotation() (what a model turns by)", real.length === 0 || snaps.filter((s) => s.id).every((s) => Number.isFinite(s.yaw)), snaps.filter((s) => s.id).map((s) => s.yaw));
+        const runs = [];
+        const compare = async (label, params, adp = adapter) => {
+            const jobs = [V01.createCapture(params, adp), createCapture(params, adp)];
+            const ms = await lockstep([[V01, jobs[0]], [{ captureDone, stepCapture }, jobs[1]]]);
+            const a = V01.captureResult(jobs[0]), b = captureResult(jobs[1]);
+            let diff = 0;
+            for (let i = 0; i < a.words.length; i++) if (a.words[i] !== b.words[i]) diff++;
+            const same = diff === 0 && JSON.stringify([a.top, a.mobs, a.who, a.stats]) === JSON.stringify([b.top, b.mobs, b.who, b.stats]);
+            runs.push({ label, w: params.w, diff, same, v01ms: ms[0], v02ms: ms[1], casts: a.stats.casts, throws: a.stats.throws, entities: a.stats.entities, allLoaded: jobs[1].allLoaded });
+            if (!same) info(`v0.2 core MISMATCH ${label} ${params.w}×${params.h}`, { diff, a: [a.top, a.mobs, a.stats], b: [b.top, b.mobs, b.stats] });
+            return { a, b, job: jobs[1] };
+        };
+        for (const p of Q_POSES) {
+            for (const [w, h] of [[80, 60], [160, 120]]) await compare(p.label, { ...p, w, h, vfov: 60, maxReach: 96, entities: snaps, heightRange: { min: -64, max: 320 } });
+        }
+        const o1 = await compare("reach 16", { ...Q_POSES[0], w: 80, h: 60, vfov: 60, maxReach: 16, entities: snaps });
+        // the wall's blocks unreadable, as in a chunk loaded but not ticking (getters throw)
+        const stale = {
+            ...adapter,
+            getBlockFromRay(l, d, o) {
+                const hh = adapter.getBlockFromRay(l, d, o);
+                if (!hh || hh.block.location.z < Q.wallZ) return hh;
+                const boom = () => { throw new Error("LocationInUnloadedChunkError: not in a chunk currently loaded and ticking"); };
+                return { face: hh.face, faceLocation: hh.faceLocation, block: { get typeId() { return boom(); }, get location() { return boom(); }, getComponent: boom } };
+            },
+        };
+        const st = await compare("unreadable wall", { ...Q_POSES[0], w: 80, h: 60, vfov: 60, maxReach: 96, entities: snaps }, stale);
+        info("v0.2 core vs v0.1 on BDS (script ms in lockstep, same rays)", runs);
+        check("every capture is bit-identical: words, top / mobs / who and stats", runs.every((r) => r.same), runs.filter((r) => !r.same));
+        check("…the scenes hit entities, glass, water and plants (the paths ran)", runs.some((r) => r.entities > 100), runs.map((r) => r.entities));
+        check("…at reach 16 every column within reach is loaded: O1 ran", o1.job.allLoaded === true, { allLoaded: o1.job.allLoaded });
+        check("…the unreadable wall: throws counted in both cores alike", st.a.stats.throws > 100, { throws: st.a.stats.throws });
+        const v01 = runs.filter((r) => r.w === 160).reduce((s, r) => s + r.v01ms, 0), v02 = runs.filter((r) => r.w === 160).reduce((s, r) => s + r.v02ms, 0);
+        info("v0.2 core: script time at 160×120 over the four poses (v0.1 core → v0.2 core)", { v01ms: v01, v02ms: v02, saved: `${Math.round(100 - (100 * v02) / Math.max(1, v01))} %` });
+    } finally {
+        for (const e of dim.getEntities({ location: { x: 16, y: Y, z: 48 }, maxDistance: 20, excludeTypes: ["minecraft:player"] })) { try { e.remove(); } catch { /* gone */ } }
+        clearQScene();
+    }
+}, { nocheats: true });
+
+test("capture: v0.2 rules on this engine — mob models change only entity pixels (same rays), see-through plants open the meadow, adaptive halves the rays (entities traced); the script cost of each rule on its own at 160×120", async () => {
+    try {
+        buildQScene();
+        await sleep(20); // the light of the new blocks settles
+        const adapter = dimensionAdapter(dim, MC_ENV);
+        const pose = Q_POSES[1];
+        const base = { ...pose, w: 160, h: 120, vfov: 60, maxReach: 96, entities: Q_MOBS, heightRange: { min: -64, max: 320 } };
+        const configs = { off: {}, mobModels: { mobModels: true }, plantPass: { plantPass: true }, adaptive: { adaptive: true }, all: { mobModels: true, plantPass: true, adaptive: true } };
+        const names = Object.keys(configs);
+        // the pictures: every configuration in lockstep, so each reads the world in the same ticks (off and mobModels and
+        // plantPass even pixel by pixel) — a block or a light level that changes between two captures can't pass for a rule
+        const jobs = names.map((name) => createCapture({ ...base, ...configs[name] }, adapter));
+        await lockstep(jobs.map((job) => [{ captureDone, stepCapture }, job]), 120);
+        const res = Object.fromEntries(names.map((name, k) => [name, captureResult(jobs[k])]));
+        const off = res.off, mm = res.mobModels, pp = res.plantPass, ad = res.adaptive, all = res.all;
+        // the cost: each configuration on its own, sliced like the engine's job (20 ms a tick), three rounds interleaved
+        /** @type {Record<string, number[]>} */
+        const ms = Object.fromEntries(names.map((name) => [name, []]));
+        let again = null;
+        for (let round = 0; round < 3; round++) {
+            for (const name of names) {
+                const r = await sliced({ ...base, ...configs[name] }, adapter, 20);
+                ms[name].push(r.ms);
+                if (name === "off") again = r.result;
+            }
+        }
+        const med = (a) => [...a].sort((x, y) => x - y)[1];
+        const table = Object.fromEntries(names.map((k) => [k, { ms: ms[k], median: med(ms[k]), casts: res[k].stats.casts, entities: res[k].stats.entities, copied: res[k].stats.copied ?? 0 }]));
+        const pct = (k) => Math.round((100 * (table[k].median - table.off.median)) / Math.max(1, table.off.median));
+        info("v0.2 rules: script ms per 160×120 capture (3 runs, median) and rays", table);
+        info("v0.2 rules: cost of each rule on its own vs off (median script ms)", { mobModels: `${pct("mobModels")} %`, plantPass: `${pct("plantPass")} %`, adaptive: `${pct("adaptive")} %`, all: `${pct("all")} %`, entitiesInView: off.mobs.reduce((s, [, n]) => s + n, 0) + off.who.length, entityPixels: [off.stats.entities, mm.stats.entities] });
+        const recHeader = { v: 1, w: 160, h: 120, pal: 1, mode: "plain", zoom: 1, by: "q", byId: "q", tick: 1, top: [], mobs: [], who: [] };
+        info("v0.2 rules: the store record of each picture (R1, UTF-8 bytes; W1 would be 102,403 + the header)", Object.fromEntries(names.map((k) => [k, utf8Bytes(encodeStoreFrame(recHeader, res[k].words))])));
+        // did the scene stand still? (the first capture against the last 'off' of the timing rounds, seconds later)
+        const moved = [];
+        for (let k = 0; k < off.words.length && again; k++) if (off.words[k] !== again.words[k]) moved.push(k);
+        info("v0.2 rules: the scene between the first and the last capture (words that changed with every rule off)", {
+            changed: moved.length,
+            sample: moved.slice(0, 6).map((k) => ({ px: [k % 160, Math.floor(k / 160)], was: [kindOf(off.words[k]), albedoOf(off.words[k]), depthOf(off.words[k]), (off.words[k] >>> 14) & 255], now: [kindOf(again.words[k]), albedoOf(again.words[k]), depthOf(again.words[k]), (again.words[k] >>> 14) & 255] })),
+        });
+        let mmOther = 0, mmChanged = 0;
+        for (let k = 0; k < off.words.length; k++) {
+            if (off.words[k] === mm.words[k]) continue;
+            mmChanged++;
+            if (kindOf(off.words[k]) !== KIND_ENTITY && kindOf(mm.words[k]) !== KIND_ENTITY) mmOther++;
+        }
+        check("mob models: the same rays as off, only pixels with an entity in one of the two pictures change", mm.stats.casts === off.stats.casts && mmOther === 0 && mmChanged > 0, { casts: [mm.stats.casts, off.stats.casts], mmOther, mmChanged });
+        check("…every modelled mob still shows", mm.mobs.reduce((s, [, n]) => s + n, 0) >= off.mobs.reduce((s, [, n]) => s + n, 0) - 1, { off: off.mobs, models: mm.mobs });
+        const plant = (r) => r.top.filter(([k]) => /tallgrass|red_flower|double_plant|fern/.test(k)).reduce((s, [, n]) => s + n, 0);
+        let ppOther = 0;
+        for (let k = 0; k < off.words.length; k++) {
+            if (off.words[k] !== pp.words[k] && !(kindOf(off.words[k]) === KIND_BLOCK && hasFlag(off.words[k], FLAG_FOLIAGE))) ppOther++;
+        }
+        check("see-through plants: more rays, fewer plant pixels (the meadow opens); only pixels that showed foliage change", pp.stats.casts > off.stats.casts && plant(pp) < 0.8 * plant(off) && ppOther === 0,
+            { casts: [pp.stats.casts, off.stats.casts], plants: [plant(pp), plant(off)], ppOther, top: pp.top });
+        let adDiff = 0, adEnt = 0;
+        for (let k = 0; k < off.words.length; k++) {
+            if (ad.words[k] === off.words[k]) continue;
+            adDiff++;
+            if (kindOf(off.words[k]) === KIND_ENTITY || kindOf(ad.words[k]) === KIND_ENTITY) adEnt++;
+        }
+        check("adaptive: ≤ 70 % of the rays, ≤ 1 % of the pixels differ, no entity pixel differs, every copy counted", ad.stats.casts <= 0.7 * off.stats.casts && adDiff <= 0.01 * off.words.length && adEnt === 0 &&
+            ad.stats.sky + ad.stats.haze + ad.stats.blocks + ad.stats.entities === off.words.length, { casts: [ad.stats.casts, off.stats.casts], adDiff, adEnt, copied: ad.stats.copied });
+        check("all three: consistent counters", all.stats.sky + all.stats.haze + all.stats.blocks + all.stats.entities === all.words.length && all.stats.pixels === all.words.length, all.stats);
+        // the photographer standing IN tall grass (F50: the engine hits its shape from inside): with the rule the plant at
+        // the lens is never drawn, whatever its texel columns say
+        const T = { x: 27, y: Y, z: 56 };
+        cmd(`setblock ${T.x} ${T.y} ${T.z} tall_grass ["upper_block_bit"=false]`);
+        cmd(`setblock ${T.x} ${T.y + 1} ${T.z} tall_grass ["upper_block_bit"=true]`);
+        await sleep(5);
+        const tallKey = (() => { try { return dim.getBlock(T)?.localizationKey; } catch { return undefined; } })();
+        const inGrass = [0, 90, -90].map((yaw) => {
+            const p = { origin: { x: T.x + 0.31, y: T.y + 1.62, z: T.z + 0.62 }, yaw, pitch: 0, w: 32, h: 24, vfov: 60, maxReach: 12 };
+            const a = runCapture(p, adapter), b = runCapture({ ...p, plantPass: true }, adapter);
+            const px = (r) => r.top.find(([k]) => k === tallKey)?.[1] ?? 0;
+            return { yaw, off: px(a), on: px(b), hopLimit: b.stats.hopLimit, top: b.top.slice(0, 3) };
+        });
+        check("see-through plants: an eye inside tall grass — off, the grass covers part of the picture; on, not one pixel of it (and no ray runs out of casts)",
+            typeof tallKey === "string" && inGrass.some((r) => r.off > 50) && inGrass.every((r) => r.on === 0 && r.hopLimit === 0), { tallKey, inGrass });
+    } finally {
+        clearQScene();
+    }
+}, { nocheats: true });
+
+test("capture: v0.2 store — a 160×120 noise frame is four world properties (each ≤ 27,000 B: BDS takes them), readFrame joins them byte-exact, a reload rebuilds the index with the parts, deleteRoll removes all four; a v0.1 W1 record still reads; the byte budget counts both", async () => {
+    const store = () => M.ctx.store;
+    const roll = newRollId(store(), Math.random);
+    try {
+        const words = Uint32Array.from({ length: 19200 }, () => Math.floor(Math.random() * 2 ** 32));
+        const header = { v: 1, w: 160, h: 120, pal: 1, mode: "plain", zoom: 1, by: "Тест", byId: "q", tick: system.currentTick, top: [], mobs: [], who: [] };
+        const rec = encodeStoreFrame(header, words);
+        const w1 = encodeStoreFrameW1({ ...header, w: 80, h: 60 }, words.subarray(0, 4800));
+        const before = storeStatus(store(), system.currentTick).budgetBytes;
+        const r0 = commitStoreFrame(store(), { roll, itemN: 0, frame: rec, by: "Тест", byId: "q", playerId: "", playerName: "", now: system.currentTick });
+        const r1 = commitStoreFrame(store(), { roll, itemN: 1, frame: w1, by: "Тест", byId: "q", playerId: "", playerName: "", now: system.currentTick });
+        check("both commits stored", r0.ok === true && r1.ok === true, { r0, r1 });
+        const keys = M.ctx.kv.ids().filter((k) => k.startsWith(`filmcam:fr|${roll}|0`));
+        const sizes = keys.map((k) => utf8Bytes(String(M.ctx.kv.get(k))));
+        check("frame 0 is four properties, each ≤ 27,000 B, as the world stored them", keys.length === 4 && sizes.every((b) => b <= 27000) && sizes.reduce((s, b) => s + b, 0) === utf8Bytes(rec), { keys, sizes, record: utf8Bytes(rec) });
+        const back = readFrame(store(), roll, 0);
+        const dec = decodeStoreFrame(back);
+        check("readFrame joins them byte-exact and the record decodes (R1, 160×120)", back === rec && dec.ok === true && dec.words.every((x, i) => x === words[i]), dec.ok ? "ok" : dec);
+        const decW1 = decodeStoreFrame(readFrame(store(), roll, 1));
+        check("the v0.1 W1 record beside it still decodes", decW1.ok === true && decW1.words.every((x, i) => x === words[i]), decW1.ok ? "ok" : decW1);
+        const added = storeStatus(store(), system.currentTick).budgetBytes - before;
+        check("the byte budget counts both exactly (F36: key + value + 2 per property)", added === keys.reduce((s, k) => s + utf8Bytes(k) + utf8Bytes(String(M.ctx.kv.get(k))) + 2, 0) + utf8Bytes(frameKey(roll, 1)) + utf8Bytes(w1) + 2, { added });
+        M.inject.reloadWorldStore();
+        const e = rollInfo(store(), roll);
+        check("after a reload: the index has both frames, frame 0 with four parts; readFrame still joins it", !!e && e.frames.has(0) && e.frames.has(1) && e.parts?.get(0) === 4 && readFrame(store(), roll, 0) === rec, e && { frames: [...e.frames], parts: [...(e.parts ?? [])] });
+        deleteRoll(store(), roll);
+        check("deleteRoll removes every key of the roll (all four parts)", M.ctx.kv.ids().filter((k) => k.includes(roll)).length === 0, M.ctx.kv.ids().filter((k) => k.includes(roll)));
+    } finally {
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
+persist("capture: a four-part v0.2 frame survives a restart (the index rebuilt from its part keys, the parts joined byte-exact)", {
+    async a() {
+        const roll = newRollId(M.ctx.store, Math.random);
+        const words = Uint32Array.from({ length: 19200 }, (_, i) => (Math.imul(i + 1, 2654435761) >>> 0));
+        const rec = encodeStoreFrame({ v: 1, w: 160, h: 120, pal: 1, mode: "plain", zoom: 1, by: "q", byId: "q", tick: 1, top: [], mobs: [], who: [] }, words);
+        const r = commitStoreFrame(M.ctx.store, { roll, itemN: 0, frame: rec, by: "q", byId: "q", playerId: "", playerName: "", now: system.currentTick });
+        check("phase A: a four-part frame stored", r.ok === true && storeRecordParts(rec).length === 4, r);
+        M.ctx.kv.set("filmcam_test:capture_q", JSON.stringify({ roll, bytes: rec.length }));
+    },
+    async b() {
+        const saved = JSON.parse(String(M.ctx.kv.get("filmcam_test:capture_q") ?? "null"));
+        const e = saved ? rollInfo(M.ctx.store, saved.roll) : undefined;
+        const rec = saved ? readFrame(M.ctx.store, saved.roll, 0) : undefined;
+        check("phase B: the frame is in the rebuilt index with its four parts, joined byte-exact, decodes", !!e && e.parts?.get(0) === 4 && typeof rec === "string" && rec.length === saved.bytes && decodeStoreFrame(rec).ok === true, e && { parts: [...(e.parts ?? [])] });
+        if (saved) dropRolls(saved.roll);
+        M.ctx.kv.set("filmcam_test:capture_q", undefined);
+    },
+});
 
 // ── an unloaded edge, and the ray-throw path ────────────────────────────────────
 // BDS ticks the chunks within a chunk distance² ≤ 17 of each player's chunk (and the ticking areas); isChunkLoaded() is
