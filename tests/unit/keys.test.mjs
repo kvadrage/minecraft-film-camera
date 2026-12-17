@@ -53,8 +53,9 @@ const CONTRACT = Object.freeze({
     [`${M}refuse.perspective`]: 0,
     [`${M}lowered.hurt`]: 0, [`${M}lowered.moved`]: 0,
     [`${M}film.loaded`]: 1, [`${M}film.none`]: 0,
-    [`${M}shot.click`]: 0, [`${M}shot.exposing`]: 1, [`${M}shot.done`]: 1, [`${M}shot.busy`]: 0,
-    [`${M}shot.lost_camera`]: 0, [`${M}shot.lost_film`]: 0,
+    // v0.2 (the instant shutter): shot.click, shot.exposing ('Exposing… %s') and shot.lost_camera are retired — 'Click!
+    // Frames left: N' (shot.done) shows at once, no frame waits on the screen, and the commit needs no camera
+    [`${M}shot.done`]: 1, [`${M}shot.busy`]: 0, [`${M}shot.lost_film`]: 0,
     [`${M}film.finished`]: 0, [`${M}film.make_room`]: 0, [`${M}inv.full`]: 0,
     [`${M}store.full`]: 0, [`${M}store.share`]: 0, [`${M}store.op_hint`]: 0,
     [`${M}menu.title`]: 0, [`${M}menu.film`]: 3, [`${M}menu.nofilm`]: 1, [`${M}menu.exposing`]: 0,
@@ -117,7 +118,7 @@ function exportedKeys() {
 }
 
 test("the spec's §13 contract: every key exists in en_US, en_GB and ru_RU with exactly its number of %s", () => {
-    assert.ok(Object.keys(CONTRACT).length > 120);
+    assert.ok(Object.keys(CONTRACT).length > 110);
     for (const code of LANGS) {
         const lang = LANG[code];
         assert.deepEqual(Object.keys(CONTRACT).filter((k) => !lang.has(k)), [], `${code} misses contract keys`);
@@ -168,6 +169,40 @@ test("biome names: en_US holds caption.js's BIOME_EN, and no biome key the code 
     }
     // Russian biome names are translated, not left in English
     for (const k of expected) assert.notEqual(LANG.ru_RU.get(k), en.get(k), `ru_RU ${k}`);
+});
+
+/** Lang keys the pack's content names: every "filmcam.…" string in the generated BP items and blocks (interact buttons). */
+function contentKeys() {
+    const out = new Set();
+    for (const dir of ["items", "blocks"]) {
+        const d = join(ROOT, "src/behavior_pack", dir);
+        for (const n of existsSync(d) ? readdirSync(d).filter((x) => x.endsWith(".json")) : []) {
+            for (const m of readFileSync(join(d, n), "utf8").matchAll(/"(filmcam\.[a-z0-9_.]+)"/g)) out.add(m[1]);
+        }
+    }
+    return out;
+}
+
+/** v0.1 lines that v0.2 no longer shows (docs/v0.2-PLAN.md S: the instant shutter). */
+const RETIRED = [`${M}shot.click`, `${M}shot.exposing`, `${M}shot.lost_camera`];
+/**
+ * Contract keys no code shows that stay on purpose: §13's viewer title (the viewers title with filmcam.viewer.title
+ * since v0.1; tests/unit/e2e_forms.test.mjs renders this one as its sample line).
+ */
+const UNSHOWN_KEPT = [`${M}viewer.title`];
+
+test("no dead contract keys: every filmcam.* key the contract lists is still written in the scripts, listed in a core key table or named by the pack's items — a line the game stopped showing leaves the lang files (v0.2: 'Exposing… %s', 'Click!', 'the camera left your inventory')", () => {
+    const { fixed, prefixes } = scanKeys(SCRIPT_FILES);
+    const tables = exportedKeys(), content = contentKeys();
+    assert.ok(content.has("filmcam.action.camera") && content.has("filmcam.action.look"), "the items' interact buttons are found");
+    const used = (/** @type {string} */ k) => fixed.has(k) || tables.has(k) || content.has(k) || [...prefixes.keys()].some((p) => k.startsWith(p));
+    assert.deepEqual(Object.keys(CONTRACT).filter((k) => k.startsWith("filmcam.") && !used(k)), UNSHOWN_KEPT, "contract keys nothing shows any more");
+    for (const k of RETIRED) {
+        assert.ok(!used(k) && !Object.prototype.hasOwnProperty.call(CONTRACT, k), `${k}: retired`);
+        for (const code of LANGS) assert.ok(!LANG[code].has(k), `${code}: ${k} is a line no code shows`);
+    }
+    // the check bites: a contract key that IS shown passes, a made-up one would not
+    assert.ok(used(`${M}shot.done`) && used("filmcam.tier.fine") && !used("filmcam.msg.shot.made_up"));
 });
 
 test("no orphan keys: every lang key is in the contract, in a core key table, or written in the scripts", () => {

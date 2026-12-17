@@ -45,11 +45,8 @@ filmcam.msg.lowered.moved=Camera lowered: you moved
 ## Film and shutter
 filmcam.msg.film.loaded=Film loaded ∙ frames: %s
 filmcam.msg.film.none=No film: put a Film Roll in your inventory
-filmcam.msg.shot.click=Click!
-filmcam.msg.shot.exposing=Exposing… %s
 filmcam.msg.shot.done=Click! Frames left: %s
 filmcam.msg.shot.busy=Camera busy, try again
-filmcam.msg.shot.lost_camera=The frame was lost: the camera left your inventory
 filmcam.msg.shot.lost_film=The frame was lost: the film was changed
 filmcam.msg.film.finished=Film finished: develop it at a Darkroom Table
 filmcam.msg.film.make_room=Film finished: make room for the Exposed Film

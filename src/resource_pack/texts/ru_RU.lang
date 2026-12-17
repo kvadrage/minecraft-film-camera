@@ -46,11 +46,8 @@ filmcam.msg.lowered.moved=Камера опущена: вы сдвинулись
 ## Film and shutter
 filmcam.msg.film.loaded=Плёнка заправлена ∙ кадров: %s
 filmcam.msg.film.none=Нет плёнки: положите фотоплёнку в инвентарь
-filmcam.msg.shot.click=Щёлк!
-filmcam.msg.shot.exposing=Экспозиция… %s
 filmcam.msg.shot.done=Щёлк! Осталось кадров: %s
 filmcam.msg.shot.busy=Камера занята, попробуйте ещё раз
-filmcam.msg.shot.lost_camera=Кадр потерян: фотоаппарата нет в инвентаре
 filmcam.msg.shot.lost_film=Кадр потерян: плёнку сменили
 filmcam.msg.film.finished=Плёнка отснята: проявите её на проявочном столе
 filmcam.msg.film.make_room=Плёнка отснята: освободите место в инвентаре

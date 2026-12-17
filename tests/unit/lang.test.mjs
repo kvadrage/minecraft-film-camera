@@ -450,8 +450,10 @@ test("v0.2 the instant shutter: no handbook or first-raise line tells the reader
             assert.ok(!/exposing|being exposed|\bwait|экспозиц|дождитесь|подожд/i.test(lang.get(k)), `${code} ${k}: "${lang.get(k)}"`);
         }
     }
-    // the check bites: v0.1's progress line would fail it
-    assert.ok(/exposing/i.test(readLang("en_US").get("filmcam.msg.shot.exposing")) && /экспозиц/i.test(readLang("ru_RU").get("filmcam.msg.shot.exposing")));
+    // the check bites: v0.1's progress line ('Exposing… %s', gone from the lang files with the wait) and its menu line would fail it
+    const waits = (/** @type {string} */ t) => /exposing|being exposed|\bwait|экспозиц|дождитесь|подожд/i.test(t);
+    assert.ok(waits("Exposing… %s") && waits("Экспозиция… %s") && waits("Exposing… wait for the frame") && waits("Экспозиция… дождитесь кадра"));
+    for (const code of LANGS) assert.ok(!readLang(code).has("filmcam.msg.shot.exposing"), `${code}: the 'Exposing… N%' line is gone`);
     assert.equal(readLang("en_US").get("filmcam.guide.camera.instant"), "The shutter is instant: the frame finishes by itself while you keep shooting");
     assert.equal(readLang("ru_RU").get("filmcam.guide.camera.instant"), "Затвор срабатывает сразу: кадр готовится сам, а вы снимаете дальше");
 });
