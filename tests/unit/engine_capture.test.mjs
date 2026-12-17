@@ -181,7 +181,7 @@ test("v0.2 instant shutter: three shots in a row are taken at once — 'Film loa
     }
 });
 
-test("v0.2 the shot gap's stamp: an ACCEPTED shot puts its tick on the player's session (session.shotAt — the press router drops the shutter presses of the next 12 ticks); a refused press ('No film', 'Camera busy', a full store) stamps nothing", () => {
+test("v0.2 the shot gap's stamp: an ACCEPTED shot puts its tick on the player's session (session.shotAt — the press router drops the shutter presses of the next 12 ticks); a refused press ('No film', 'Camera busy' past three pending) stamps nothing", () => {
     const s = setup({ rolls: 0 });
     try {
         s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
@@ -209,6 +209,42 @@ test("v0.2 the shot gap's stamp: an ACCEPTED shot puts its tick on the player's 
         assert.deepEqual(s.c.errors, []);
     } finally {
         s.restore();
+    }
+});
+
+test("v0.2 the shot gap's stamp is moved by NO refusal: a full film store, the photographer's share, and a full roll whose last frame still exposes ('Camera busy') leave session.shotAt where the last accepted shot put it — a press 12 ticks after a refusal is never dropped for a shot that was not taken", () => {
+    // the world cap, then the photographer's share: the store hints, nothing stamped
+    const s = setup();
+    try {
+        s.store.rolls.set("held0001", { by: "X", byId: "x", next: 192, seen: s.c.tick, hold: "offline1", holdName: "X", frames: new Set([...Array(FILM_STORE_MAX).keys()]), wroteSeen: s.c.tick });
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.store.full"]);
+        assert.equal(s.ctx.session(s.p).shotAt, undefined, "'The film store is full': not a shot, no gap");
+        s.store.rolls.delete("held0001");
+        s.store.rolls.set("mine0001", { by: "Alex", byId: s.p.id, next: 96, seen: s.c.tick, hold: s.p.id, holdName: "Alex", frames: new Set([...Array(FILM_SHARE_MAX).keys()]), wroteSeen: s.c.tick });
+        s.c.tick += 3;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.store.full", "filmcam.msg.store.share"]);
+        assert.equal(s.ctx.session(s.p).shotAt, undefined, "the photographer's share: no gap either");
+        assert.equal(camOf(s.p).film, null, "nothing was loaded or reserved");
+    } finally {
+        s.restore();
+    }
+    // a full roll whose last frame still exposes: the press is refused two ticks after the accepted shot
+    const f = setup({ film: { roll: "gapf0001", n: 11, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(11) } });
+    try {
+        const t0 = f.c.tick;
+        f.cap.shutter(f.p, { ...SHOT, tick: t0 }); // the roll's last frame
+        assert.equal(f.ctx.session(f.p).shotAt, t0);
+        tick(f.c, 2);
+        assert.equal(f.ctx.queue.jobsOf(f.p.id).length, 1, "the frame is still exposing");
+        f.c.msgs.length = 0;
+        f.cap.shutter(f.p, { ...SHOT, tick: f.c.tick });
+        assert.deepEqual(keys(f.c.msgs), ["filmcam.msg.shot.busy"]);
+        assert.equal(f.ctx.session(f.p).shotAt, t0, "'Camera busy' on the full roll: the stamp stays at the shot that was taken");
+        assert.deepEqual(f.c.errors, []);
+    } finally {
+        f.restore();
     }
 });
 
