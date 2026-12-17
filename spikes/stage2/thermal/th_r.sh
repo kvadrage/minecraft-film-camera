@@ -3,7 +3,7 @@
 # main checkout) and prints the FILMCAM_TH answer (appends it to logs/ops-scene.jsonl). Player names are never printed.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-main=/Users/alex/Dev/minecraft-film-camera
+main=~/Dev/minecraft-film-camera
 L="$(cat "$main/tools/client-emu/.local-path")"
 id=$(cat "$L/scenes/filmcam/active.cid")
 s=$(( $(docker logs "$id" 2>&1 | wc -l) + 1 ))

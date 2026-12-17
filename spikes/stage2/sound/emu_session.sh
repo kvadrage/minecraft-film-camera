@@ -13,7 +13,7 @@
 # emu_analyse.py (validated on a synthetic recording) is ready for a setup whose audio path works.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-main=/Users/alex/Dev/minecraft-film-camera
+main=~/Dev/minecraft-film-camera
 export CLIENT_EMU_LOCAL="$(cat "$main/tools/client-emu/.local-path")"
 CAP="$CLIENT_EMU_LOCAL/captures/filmcam"
 A=("$main/tools/client-emu/avd.sh" adb)

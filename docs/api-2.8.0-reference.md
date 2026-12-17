@@ -7,9 +7,9 @@ things to check on BDS before relying on them.
 
 # REFERENCE "view": the viewfinder APIs in @minecraft/server 2.8.0 (Camera, FOV, free camera, fade, ScreenDisplay, HUD)
 
-**Typings used.** TO is `/Users/alex/Dev/minecraft-film-camera/node_modules/@minecraft/server/index.d.ts`. Its header (line 18) says `"version": "2.8.0"`, so it is the stable module: every member below is **stable** for a manifest that declares `2.8.0`, and nothing here is beta. FROM is the 2.1.0 file at `/Users/alex/Dev/minecraft-security-cams/node_modules/@minecraft/server/index.d.ts`.
+**Typings used.** TO is `~/Dev/minecraft-film-camera/node_modules/@minecraft/server/index.d.ts`. Its header (line 18) says `"version": "2.8.0"`, so it is the stable module: every member below is **stable** for a manifest that declares `2.8.0`, and nothing here is beta. FROM is the 2.1.0 file at `~/Dev/minecraft-security-cams/node_modules/@minecraft/server/index.d.ts`.
 
-**What I checked.** I diffed every declaration below between the two files with comments stripped (script in `/private/tmp/claude-501/s/527577041868/scratchpad/api-audit/ref-view/extract.mjs`).
+**What I checked.** I diffed every declaration below between the two files with comments stripped (script in `<scratchpad>/api-audit/ref-view/extract.mjs`).
 - Only three Camera members are new: `attachToEntity`, `playAnimation` and `setFov`.
 - Four types are new: `CameraFovOptions`, `CameraAttachOptions`, the spline/animation types and `EntityAttachPoint`.
 - Everything else matches 2.1.0 exactly. The one difference is doc wording: "read-only mode" became "restricted-execution mode", which means the same thing.
@@ -131,7 +131,7 @@ Custom preset for v0.1. The folder is BP `cameras/presets/` (Learn's tutorial wr
 
 Then call `p.camera.setCamera("filmcam:tele", { location, rotation })`.
 
-Related verified facts from the sibling project, retail 1.26.70.3 (`/Users/alex/Dev/minecraft-security-cams/CLAUDE.md`, "Verified facts"):
+Related verified facts from the sibling project, retail 1.26.70.3 (`~/Dev/minecraft-security-cams/CLAUDE.md`, "Verified facts"):
 - `setCamera` works for a Member with cheats off, and each player's camera is separate.
 - The camera view and a hidden HUD **survive death and respawn**, so clear them on death. After a rejoin or a server restart the view is normal again.
 - `setCamera` re-centres the chunk publisher on the camera.
@@ -244,12 +244,12 @@ p.camera.fade({ fadeColor: { red: 0, green: 0, blue: 0 }, fadeTime: { fadeInTime
 
 # REFERENCE "input": @minecraft/server 2.8.0, controls and item-use events (Film Camera v0.1)
 
-TO = `/Users/alex/Dev/minecraft-film-camera/node_modules/@minecraft/server/index.d.ts` (2.8.0). FROM = `/Users/alex/Dev/minecraft-security-cams/node_modules/@minecraft/server/index.d.ts` (2.1.0). server-ui 2.0.0 is the same package on both sides and has no input members, so nothing changes there.
+TO = `~/Dev/minecraft-film-camera/node_modules/@minecraft/server/index.d.ts` (2.8.0). FROM = `~/Dev/minecraft-security-cams/node_modules/@minecraft/server/index.d.ts` (2.1.0). server-ui 2.0.0 is the same package on both sides and has no input members, so nothing changes there.
 
 ## Headline
 - **Every member in this brief is stable in 2.8.0, and 2.1.0 already had each one with an identical signature.** I diffed each declaration with a script. The only changes are in doc comments: "can't be called in read-only mode" became "can't be called in restricted-execution mode", and `HotbarEventOptions.allowedSlots` gained `Bounds: [0, 8]`.
 - **The stable package has no beta members** (no "beta" text anywhere in the 2.8.0 typings).
-- **Checked with tsc.** I wrote a probe that uses all of the APIs below. Against TO it compiles with 0 errors. Against FROM it gets 7 errors, all on members that are new in 2.8.0: `ControlScheme`, `EntitySwingSource`, `HeldItemOption`, `playerSwingStart`, `get/setControlScheme`. The probe is `/private/tmp/claude-501/s/527577041868/scratchpad/api-audit/ref-input/tc/probe.js`, with `tsconfig.json` (TO) and `tsconfig.from.json` (FROM). It also confirms three typings facts (`@ts-expect-error`):
+- **Checked with tsc.** I wrote a probe that uses all of the APIs below. Against TO it compiles with 0 errors. Against FROM it gets 7 errors, all on members that are new in 2.8.0: `ControlScheme`, `EntitySwingSource`, `HeldItemOption`, `playerSwingStart`, `get/setControlScheme`. The probe is `<scratchpad>/api-audit/ref-input/tc/probe.js`, with `tsconfig.json` (TO) and `tsconfig.from.json` (FROM). It also confirms three typings facts (`@ts-expect-error`):
   - `InputButton` has no `Use` member.
   - The item custom-component hook `onReleaseUse` is not in 2.8.0 stable. Microsoft Learn marks it pre-release: https://learn.microsoft.com/en-us/minecraft/creator/scriptapi/minecraft/server/itemcustomcomponent
   - `ItemUseBeforeEvent.itemStack` can be assigned (it is not readonly).
@@ -272,7 +272,7 @@ Notes on the enums:
 - **Sneak on touch is a pulse.** The doc for `InputButton.Sneak` (2037-2047) says: on touch it is "only be pressed for 1 tick or less and then it will be released immediately", and "Dismounting a horse or exiting a boat will not send a Sneak button change event".
 - **Movement implies the others.** The doc for `Movement` (2096-2100) says disabling it "is equivalent to disabling jump, sneak, lateral movement, mount, and dismount".
 - **Leave `Camera` (1) enabled.** The viewfinder needs head rotation, and the telephoto mode depends on it (verified fact F3).
-- There is no category 3. The network lock bits are `1 << category` (Movement 4, Sneak 32, Jump 64), verified in the sibling V-Cams project: `/Users/alex/Dev/minecraft-security-cams/CLAUDE.md:223-225`.
+- There is no category 3. The network lock bits are `1 << category` (Movement 4, Sneak 32, Jump 64), verified in the sibling V-Cams project: `~/Dev/minecraft-security-cams/CLAUDE.md:223-225`.
 
 ## 2. Player / Entity members
 | Signature (verbatim) | TO line | Notes | F: |
@@ -368,7 +368,7 @@ Every `subscribe` above has the form `subscribe(callback: (arg0: X) => void): (a
 2. **Defer writes from before-events.** Inside the `beforeEvents.itemUse` / `playerInteractWith*` callbacks, set only `cancel` and record into Maps. Run `setPermissionCategory`, `isPermissionCategoryEnabled` (a read, but RX), `selectedSlotIndex =`, `isSneaking =`, `setControlScheme`, `startItemCooldown` and slot writes through `system.run`.
 3. **Handle all three paths for one press.**
    - The same press reaches the script as `afterEvents.itemUse` when the player uses the item in the air or taps the touch interact button.
-   - Aimed at a block within reach, it arrives as `beforeEvents.playerInteractWithBlock` instead (17694: `block`, `blockFace`, `cancel`, `faceLocation`, `isFirstEvent`, `itemStack?`, `player`), never `itemUse`. This is verified in the playbook §4: `/Users/alex/.claude/skills/bedrock-addon-pipeline/references/pipeline.md:189-190`.
+   - Aimed at a block within reach, it arrives as `beforeEvents.playerInteractWithBlock` instead (17694: `block`, `blockFace`, `cancel`, `faceLocation`, `isFirstEvent`, `itemStack?`, `player`), never `itemUse`. This is verified in the playbook §4: `~/.claude/skills/bedrock-addon-pipeline/references/pipeline.md:189-190`.
    - Aimed at a mob, it plausibly arrives as `beforeEvents.playerInteractWithEntity` (17852: `cancel`, `itemStack?`, `player`, `target`; no `isFirstEvent`).
    - While the player is in the viewfinder, cancel those interactions when the held item is `filmcam:camera`, and treat them as the shutter. Otherwise a chest, door or villager reacts.
    - Outside the viewfinder, deciding which blocks the camera takes over is a product choice. The darkroom table and photo frame should keep their own UI.
@@ -424,13 +424,13 @@ if (lock) ip.setPermissionCategory(InputPermissionCategory.Movement, false); // 
 
 # Lifecycle reference: state restore and safety nets, @minecraft/server 2.8.0
 
-**Sources.** TO = `/Users/alex/Dev/minecraft-film-camera/node_modules/@minecraft/server/index.d.ts` (2.8.0). FROM = `/Users/alex/Dev/minecraft-security-cams/node_modules/@minecraft/server/index.d.ts` (2.1.0). Line numbers are given as "TO Lnnnn / FROM Lnnnn"; "new" means the member is absent from the FROM typings.
+**Sources.** TO = `~/Dev/minecraft-film-camera/node_modules/@minecraft/server/index.d.ts` (2.8.0). FROM = `~/Dev/minecraft-security-cams/node_modules/@minecraft/server/index.d.ts` (2.1.0). Line numbers are given as "TO Lnnnn / FROM Lnnnn"; "new" means the member is absent from the FROM typings.
 
 **Stability.** Both are stable (non-beta) packages: `grep -c '@beta'` and `grep -c '@rc'` both return 0 in TO. Everything below is stable.
 
 **Server-ui.** server-ui stays at 2.0.0 with the same file, so it is not affected here.
 
-**Typecheck.** `npm run typecheck` passes. A probe written against these signatures typechecks against TO: `/private/tmp/claude-501/s/527577041868/scratchpad/api-audit/ref-lifecycle/lifecycle_probe.js` (its tsconfig is in the same folder).
+**Typecheck.** `npm run typecheck` passes. A probe written against these signatures typechecks against TO: `<scratchpad>/api-audit/ref-lifecycle/lifecycle_probe.js` (its tsconfig is in the same folder).
 
 ## 0. Execution privileges (what tsc can't see)
 
@@ -548,7 +548,7 @@ Shared notes:
 
 ## 6. Pattern to code (meets DESIGN R2 and R11)
 
-A working precedent is in Security Cams: `/Users/alex/Dev/minecraft-security-cams/src/behavior_pack/scripts/cams_engine.js` L267-292 (`endView`, `restoreMarker`) and L420-446 (subscriptions).
+A working precedent is in Security Cams: `~/Dev/minecraft-security-cams/src/behavior_pack/scripts/cams_engine.js` L267-292 (`endView`, `restoreMarker`) and L420-446 (subscriptions).
 
 1. **Write the marker first, in a read-write context, before changing anything.**
    - Example: `player.setDynamicProperty("filmcam:vf", JSON.stringify({v:1, t: system.currentTick, nv:"ours"|null, prevNv:{d,a}|null, fov:1, cam:1, title:1, lock:["Movement",…], fog:"filmcam:…"}))`.
@@ -562,7 +562,7 @@ A working precedent is in Security Cams: `/Users/alex/Dev/minecraft-security-cam
    - `playerSpawn`: respawn, and `initialSpawn`, which covers leave, crash and restart.
    - **`init()` after `worldLoad` or `/reload`:** scan `world.getAllPlayers()` for markers, because `playerSpawn` does not fire for players already present when the script restarts.
    - On a lethal hit, `entityHurt` precedes `entityDie`. If health ≤ 0, keep the marker and restore at the next spawn (Security Cams pattern).
-   - Sibling project's verified fact: on retail 1.26.70.3, camera view, input locks and hidden HUD **survive death and respawn** (`/Users/alex/Dev/minecraft-security-cams/CLAUDE.md` L183-184).
+   - Sibling project's verified fact: on retail 1.26.70.3, camera view, input locks and hidden HUD **survive death and respawn** (`~/Dev/minecraft-security-cams/CLAUDE.md` L183-184).
 4. **`beforeEvents.playerLeave` and `shutdown`:** drop in-memory state only. Nothing else.
 5. **Night vision policy.**
    - Use a rolling duration of about 300–400 ticks, refreshed about every 100 ticks. Never let it drop under 200 ticks: that avoids the "last 10 seconds" flashing (player reports: https://feedback.minecraft.net/hc/en-us/community/posts/360072221272-As-part-of-Distortion-Effects-Night-Vision-should-not-flash-in-last-10-sec). It also bounds the leak if the pack is removed after a crash. DESIGN.md L138 says the same.
@@ -583,7 +583,7 @@ A working precedent is in Security Cams: `/Users/alex/Dev/minecraft-security-cam
 
 ### Uncertainties (lifecycle)
 
-- Do un-annotated writes (Entity/World.setDynamicProperty, setDynamicProperties) throw in restricted callbacks: beforeEvents.playerLeave, effectAdd, and system.beforeEvents.shutdown? The typings say nothing. The project's E2E harness assumes world.setDynamicProperty throws in read-only mode (tests/e2e/scripts/e2e_tests.js:97-101). Cheapest test: the BDS spike harness (spikes/stage0/run.sh + op.sh) with the subscriptions from /private/tmp/claude-501/s/527577041868/scratchpad/api-audit/ref-lifecycle/lifecycle_probe.js. It logs tryIt() results for a dynamic-property write in the effectAdd before-event, in playerLeave before, and in shutdown. Read the shutdown write back after `stop` and a restart with op 'boot'.
+- Do un-annotated writes (Entity/World.setDynamicProperty, setDynamicProperties) throw in restricted callbacks: beforeEvents.playerLeave, effectAdd, and system.beforeEvents.shutdown? The typings say nothing. The project's E2E harness assumes world.setDynamicProperty throws in read-only mode (tests/e2e/scripts/e2e_tests.js:97-101). Cheapest test: the BDS spike harness (spikes/stage0/run.sh + op.sh) with the subscriptions from <scratchpad>/api-audit/ref-lifecycle/lifecycle_probe.js. It logs tryIt() results for a dynamic-property write in the effectAdd before-event, in playerLeave before, and in shutdown. Read the shutdown write back after `stop` and a restart with op 'boot'.
 - Is the Player still valid one tick after beforeEvents.playerLeave? If so, system.run cleanup on leave would work. Does playerLeave fire for every connected player before system.beforeEvents.shutdown on a BDS `stop`? Cheapest test: the same probe, ending the session with SimulatedPlayer.disconnect() if the bound gametest module has it (check with the spike 'api' op's protoNames on a sim). Otherwise use one real-client bot (run.sh --bots) that disconnects, then `stop` with a bot connected.
 - Effect.duration: does it return the remaining ticks or the original ('entire specified') duration, as the docs suggest? What is the exact typeId format ('minecraft:night_vision' or 'night_vision')? What does an infinite effect (/effect … infinite) report as duration, and does our addEffect(397) shorten it? Cheapest test: BDS with a simulated player, probe ops 'nv' (reads at 0 and +100 ticks) and 'infinite'.
 - Is beforeEvents.effectAdd raised synchronously inside our addEffect call, so an `adding` flag set around the call identifies our own adds? Does it fire again on a refresh of an effect that is already present? On which tick does afterEvents.effectAdd arrive? Cheapest test: probe op 'nv'; its log records oursFlag and the tick for both events.
@@ -598,7 +598,7 @@ A working precedent is in Security Cams: `/Users/alex/Dev/minecraft-security-cam
 
 ## Capture reference: ray-traced photos on `@minecraft/server` 2.8.0 (stable)
 
-Line numbers point to the TO typings, `/Users/alex/Dev/minecraft-film-camera/node_modules/@minecraft/server/index.d.ts` (2.8.0, header line 18). The FROM column says whether `/Users/alex/Dev/minecraft-security-cams/node_modules/@minecraft/server/index.d.ts` (2.1.0) already had the member, with its line there.
+Line numbers point to the TO typings, `~/Dev/minecraft-film-camera/node_modules/@minecraft/server/index.d.ts` (2.8.0, header line 18). The FROM column says whether `~/Dev/minecraft-security-cams/node_modules/@minecraft/server/index.d.ts` (2.1.0) already had the member, with its line there.
 
 The 2.8.0 typings contain no `@beta` or "pre-release" text (`grep -c` gives 0), so everything below is **stable**. No `@minecraft/server-ui` member is used for capture; server-ui stays at 2.0.0. I re-ran `npm run typecheck`: 0 errors.
 
@@ -760,7 +760,7 @@ function startCapture(player, shot, onDone) {            // shot: {w,h,fovDeg,ma
   })());
 }
 ```
-The scratch mock run is at `/private/tmp/claude-501/s/527577041868/scratchpad/api-audit/ref-capture/sketch.mjs`.
+The scratch mock run is at `<scratchpad>/api-audit/ref-capture/sketch.mjs`.
 
 ### Uncertainties (capture)
 
@@ -781,9 +781,9 @@ The scratch mock run is at `/private/tmp/claude-501/s/527577041868/scratchpad/ap
 
 # Render reference: `@minecraft/server` 2.8.0 (stable), game 1.26.30 and newer
 
-**Typings used.** TO = `/Users/alex/Dev/minecraft-film-camera/node_modules/@minecraft/server/index.d.ts`. Its header reads `"version": "2.8.0"` and package.json says `2.8.0`, so it is the stable package, not a beta. FROM = `/Users/alex/Dev/minecraft-security-cams/node_modules/@minecraft/server/index.d.ts` (2.1.0).
+**Typings used.** TO = `~/Dev/minecraft-film-camera/node_modules/@minecraft/server/index.d.ts`. Its header reads `"version": "2.8.0"` and package.json says `2.8.0`, so it is the stable package, not a beta. FROM = `~/Dev/minecraft-security-cams/node_modules/@minecraft/server/index.d.ts` (2.1.0).
 
-**Typecheck experiment.** I compiled a strict tsc probe against TO from the scratch directory (`/private/tmp/claude-501/s/527577041868/scratchpad/api-audit/ref-render/probe.ts`). Every quoted member compiles. Every "not in 2.8.0" item below fails with TS2339, TS2540 or TS2673.
+**Typecheck experiment.** I compiled a strict tsc probe against TO from the scratch directory (`<scratchpad>/api-audit/ref-render/probe.ts`). Every quoted member compiles. Every "not in 2.8.0" item below fails with TS2339, TS2540 or TS2673.
 
 **server-ui.** Nothing in `@minecraft/server-ui` 2.0.0 is relevant to rendering. For context only, 1.26.30 also ships server-ui 2.1.0 ([MS Learn 1.26.30 notes](https://learn.microsoft.com/en-us/minecraft/creator/documents/update1.26.30)). The manifest keeps 2.0.0.
 
@@ -964,7 +964,7 @@ CLAUDE.md is out of sync with the code. "Tech stack" (line 59) still says `@mine
 
 # Items and blocks reference: @minecraft/server 2.8.0 (stable), server-ui 2.0.0 (unchanged)
 
-TO = `/Users/alex/Dev/minecraft-film-camera/node_modules/@minecraft/server/index.d.ts` (2.8.0). FROM = `/Users/alex/Dev/minecraft-security-cams/node_modules/@minecraft/server/index.d.ts` (2.1.0). Every member below comes from the stable npm 2.8.0 typings. None has an `@beta` marker.
+TO = `~/Dev/minecraft-film-camera/node_modules/@minecraft/server/index.d.ts` (2.8.0). FROM = `~/Dev/minecraft-security-cams/node_modules/@minecraft/server/index.d.ts` (2.1.0). Every member below comes from the stable npm 2.8.0 typings. None has an `@beta` marker.
 
 **Legend**
 - **R**: the typings say it "can't be called / edited in restricted-execution mode". Restricted mode covers before-event callbacks and custom-command callbacks. FROM uses the older words "read-only mode" for the same thing.

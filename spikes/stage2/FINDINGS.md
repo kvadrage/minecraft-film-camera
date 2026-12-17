@@ -8,7 +8,7 @@ sounds; not in the repo).
 
 ## capture
 
-The capture spike is finished on BDS 1.26.66.1 (the iPad's build) and 1.26.70.3 (the retail build). It ran in E2E slot 4, as amd64 under Rosetta on an M4 Pro. Everything is committed in 5 commits on spike/v0.2-capture, in /Users/alex/Dev/minecraft-film-camera/.worktrees/b-capture/spikes/stage2/capture. Nothing in src/ was changed and nothing was pushed.
+The capture spike is finished on BDS 1.26.66.1 (the iPad's build) and 1.26.70.3 (the retail build). It ran in E2E slot 4, as amd64 under Rosetta on an M4 Pro. Everything is committed in 5 commits on spike/v0.2-capture, in ~/Dev/minecraft-film-camera/.worktrees/b-capture/spikes/stage2/capture. Nothing in src/ was changed and nothing was pushed.
 
 What I did:
 - Built three deterministic scenes on a flat world: plains, a house with a cow and a pig, and the same house at night.
@@ -511,7 +511,7 @@ Confirmed: 19 of 24.
 
 Skeptic's notes:
 
-Checked against the spike report on spike/v0.2-thermal (11a81cc). I read the code and logs in /Users/alex/Dev/minecraft-film-camera/.worktrees/a-viewfinder/spikes/stage2/thermal/, the six owner images and the private th2-* captures, and re-ran the cheap measurements myself. Nothing in the worktree was edited or committed.
+Checked against the spike report on spike/v0.2-thermal (11a81cc). I read the code and logs in ~/Dev/minecraft-film-camera/.worktrees/a-viewfinder/spikes/stage2/thermal/, the six owner images and the private th2-* captures, and re-ran the cheap measurements myself. Nothing in the worktree was edited or committed.
 
 How the re-runs were done: BDS 1.26.66.1 on a scratch clone of the slot-3 data. Container filmcam-bds-vth, compose project filmcam-vth; I held /tmp/bedrock-locks/filmcam-e2e-s3 and run token filmcam-run-1. The container was removed afterwards, both locks released, and the emulator not touched. The host was heavily loaded (load average ~14), so absolute ms values are inflated; compare ratios only.
 
@@ -559,7 +559,7 @@ Files (all in <scratchpad>/v02/verify-thermal/):
 
 ## sound
 
-Sound spike (v0.2 wish 4), branch spike/v0.2-sound, worktree /Users/alex/Dev/minecraft-film-camera/.worktrees/e-book, 4 signed-off commits, not pushed.
+Sound spike (v0.2 wish 4), branch spike/v0.2-sound, worktree ~/Dev/minecraft-film-camera/.worktrees/e-book, 4 signed-off commits, not pushed.
 
 What is done:
 - Original shutter sounds: three variants plus two film-advance sounds, synthesized in pure Python (stdlib only, deterministic).

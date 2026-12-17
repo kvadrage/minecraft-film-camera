@@ -30,8 +30,8 @@ artifacts/local/  big or private stuff — gitignored (recordings, full logs, sc
    branch — `feat/v0.1` when this repo was set up), writes BRIEF.md and the summary in PROMPT-executor.md,
    commits, pushes, and hands the owner PROMPT-executor.md to paste into the executor.
 2. **Start** — the executor works in its own worktree, so the shared checkout's branch never moves under another
-   agent (`git -C /Users/alex/Dev/minecraft-film-camera worktree add .worktrees/<slug> -b <agent>/<slug> --no-track origin/<base>`, gitignored),
-   clones untracked things instead of downloading (`cp -cR /Users/alex/Dev/minecraft-film-camera/node_modules .`, `tests/e2e/.data-*` before E2E),
+   agent (`git -C ~/Dev/minecraft-film-camera worktree add .worktrees/<slug> -b <agent>/<slug> --no-track origin/<base>`, gitignored),
+   clones untracked things instead of downloading (`cp -cR ~/Dev/minecraft-film-camera/node_modules .`, `tests/e2e/.data-*` before E2E),
    sets `state: researching`, commits, pushes.
 3. **Work** — small, signed-off commits on its branch; STATUS.md updated at every phase change and at least once per
    working session; evidence into artifacts/. Things that must outlive the task (SDKs, device images, caches) go

@@ -7,7 +7,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 if [[ "${SCENE:-0}" == 1 ]]; then
-  L="$(cat "$root/../../tools/client-emu/.local-path" 2>/dev/null || cat /Users/alex/Dev/minecraft-film-camera/tools/client-emu/.local-path)"
+  L="$(cat "$root/../../tools/client-emu/.local-path" 2>/dev/null || cat ~/Dev/minecraft-film-camera/tools/client-emu/.local-path)"
   C="$(cat "$L/scenes/filmcam/active.cid")"; tag=scene
 else
   C=filmcam-bds-s7; tag="${BDS_VERSION:-1.26.66.1}"

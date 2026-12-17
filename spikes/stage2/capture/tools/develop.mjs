@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Stage-2 capture spike — offline development of the dumped real captures into PNGs and contact sheets.
-//   node spikes/stage2/capture/tools/develop.mjs [out-dir]   (default: the owner scratchpad v02/capture)
+//   node spikes/stage2/capture/tools/develop.mjs [out-dir]   (default: ./spike-out)
 // Reads every logs/parts-*.jsonl (FILMCAM_CAP_PART frame dumps: {header, words: base64url big-endian uint32}) and
 // develops each frame with the REAL core (src/behavior_pack/scripts/core/develop.js):
 //   (i)   shipped fine tier: develop(…, "color") = COLOR128 + 4×4 Bayer dither, drawn with DISPLAY256
@@ -20,7 +20,7 @@ import { developRgb, quantizeRgb, unpackRgb, decodeR1Tokens } from "../scripts/c
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const logs = path.join(here, "..", "logs");
-const OUT = process.argv[2] ?? "/private/tmp/claude-501/s/527577041868/scratchpad/v02/capture";
+const OUT = process.argv[2] ?? "spike-out";
 fs.mkdirSync(OUT, { recursive: true });
 
 /** Every dumped frame, the latest dump of each key: Map key → {header, words}. */

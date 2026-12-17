@@ -3,8 +3,8 @@
 # dir (private), optionally cropped (full-res x,y,w,h), resized to WIDTH, stacked with a white gap (scratchpad
 # montage.py, no Pillow), saved as JPEG q82.
 set -euo pipefail
-S=/private/tmp/claude-501/s/527577041868/scratchpad
-CAP="$(cat /Users/alex/Dev/minecraft-film-camera/tools/client-emu/.local-path)/captures/filmcam"
+S="${SCRATCH:?set SCRATCH to an output folder}"
+CAP="$(cat ~/Dev/minecraft-film-camera/tools/client-emu/.local-path)/captures/filmcam"
 T="$(mktemp -d "$S/v02/thermal/.mt-XXXX")"
 out="$1"; W="$2"; shift 2; parts=(); n=0
 for spec in "$@"; do

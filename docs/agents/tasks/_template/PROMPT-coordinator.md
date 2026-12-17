@@ -1,6 +1,6 @@
 # Промт для сессии Claude-координатора — вставить целиком
 
-Ты координируешь задачу «{{TITLE}}» в репозитории Film Camera (`/Users/alex/Dev/minecraft-film-camera`). Исполнитель — {{EXECUTOR}} на ветке
+Ты координируешь задачу «{{TITLE}}» в репозитории Film Camera (`~/Dev/minecraft-film-camera`). Исполнитель — {{EXECUTOR}} на ветке
 `{{EXECUTOR}}/{{SLUG}}`, базовая ветка — `{{BASE}}`.
 - Протокол: `docs/agents/PROTOCOL.md`. Задание: `docs/agents/tasks/{{TASK}}/BRIEF.md`.
 - Правила проекта: `CLAUDE.md` и `AGENTS.md`. Пайплайн: скилл `bedrock-addon-pipeline`.
