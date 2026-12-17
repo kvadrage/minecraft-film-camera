@@ -420,6 +420,72 @@ test("v0.2 the rewind waits for the roll's pending captures: the last three shut
     }
 });
 
+test("v0.2 a full roll with ONE frame still exposing (fewer than the three jobs that fill the player's queue): the next shutter answers 'Camera busy, try again' (an alert, random.click) — not silence, not 'make room' — and uses nothing", () => {
+    const s = setup({ film: { roll: "last0001", n: 11, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(11) } });
+    try {
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick }); // the roll's last frame: n 12, one job
+        assert.equal(camOf(s.p).film.n, 12);
+        assert.equal(s.ctx.queue.jobsOf(s.p.id).length, 1, "one capture pending: the player's queue has room");
+        s.c.msgs.length = 0;
+        s.c.chats.length = 0;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(s.c.msgs.map((m) => [m.key, m.opts.alert, m.opts.sound]), [["filmcam.msg.shot.busy", true, "random.click"]], "the full roll's frame is still exposing");
+        assert.deepEqual(s.c.chats, [], "no 'Film finished' yet");
+        assert.equal(s.ctx.queue.jobsOf(s.p.id).length, 1, "nothing queued");
+        assert.equal(s.p.inv.items[1].amount, 3, "no Film Roll used");
+        assert.equal(shutterSounds(s).length, 1, "no shutter sound for the refused press");
+        assert.equal(s.p.inv.find((x) => x.typeId === ITEM_EXPOSED), -1, "no Exposed Film before the last frame is stored");
+        assert.equal(camOf(s.p).film.roll, "last0001");
+        // once the frame is stored its release rewinds; the next press then loads a new roll
+        tickUntil(s.c, () => s.p.inv.find((x) => x.typeId === ITEM_EXPOSED) >= 0, 3000);
+        assert.equal(camOf(s.p).film, null);
+        s.c.msgs.length = 0;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.film.loaded"]);
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("v0.2 a shot the queue refuses after the frame was reserved (not expected: step 0 checked the same rules) gives the frame back and answers 'Camera busy'", () => {
+    const s = setup({ film: { roll: "refu0001", n: 4, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(4) } });
+    const enqueue = s.ctx.queue.enqueue;
+    try {
+        s.ctx.queue.enqueue = () => ({ ok: false, reason: "full" });
+        s.cap.shutter(s.p, { ...SHOT, mode: "night", tick: s.c.tick });
+        assert.equal(camOf(s.p).film.n, 4, "the reserved frame is given back: nothing counted");
+        assert.equal(camOf(s.p).film.m, "p1".repeat(4), "and its code");
+        assert.equal(keys(s.c.msgs).at(-1), "filmcam.msg.shot.busy");
+        assert.equal(s.c.msgs.at(-1).opts.alert, true);
+        s.ctx.queue.enqueue = enqueue;
+        assert.equal(s.ctx.queue.status().size, 0);
+        shootAndRun(s);
+        assert.equal(camOf(s.p).film.n, 5, "the next shot takes the index");
+        assert.deepEqual([...rollInfo(s.store, "refu0001").frames], [4]);
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.ctx.queue.enqueue = enqueue;
+        s.restore();
+    }
+});
+
+test("v0.2 the winder is not played to a photographer who left before it (9 ticks after the shutter); the frame is stored all the same", () => {
+    const s = setup({ film: { roll: "wind0001", n: 3, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(3) } });
+    try {
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        s.ctx.queue.leave(s.p.id);
+        s.p.isValid = false;
+        tick(s.c, WINDER_DELAY_TICKS + 2);
+        assert.deepEqual(s.c.sounds.filter((x) => x.id === WINDER_SOUND), [], "no winder for a player who is gone");
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0, 3000);
+        assert.ok(typeof s.kv.get(frameKey("wind0001", 3)) === "string", "the frame is stored");
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
 test("v0.2 an unknown optional film field (area P's CamFilm.dev) survives the shutter (the id write and the reservation), the commits (also a copy's), a lost frame's give-back, and is carried at the rewind: developed frames stay out of the Exposed Film's fr", () => {
     const s = setup({ keep: true, film: { roll: "keep0001", n: 4, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(4), dev: [0, 2], extra: "x" } });
     try {
