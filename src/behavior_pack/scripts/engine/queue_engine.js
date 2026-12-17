@@ -1,10 +1,10 @@
 // Film Camera — engine/queue_engine.js: THE work queue (spec §6 Work queue + Slice, §8 develop jobs, §11 budgets, F25;
 // v0.2: the instant shutter, docs/v0.2-PLAN.md S). Capture jobs and develop jobs share one queue over core/queue.js:
-// FIFO, at most 16 jobs world-wide, up to 3 captures per player (one job of any other kind), ONE active job, one
-// system.runInterval(step, 1) that exists only while the queue is non-empty, a time budget per tick, a watchdog (400
-// ticks without work, 2400 in all), and release() as the only way out — exactly once, whatever happens (done, error,
-// watchdog, cancel, the player leaving). No @minecraft/server import: everything goes through ctx (tests/unit/engine_queue.test.mjs drives a
-// fake ctx).
+// FIFO, at most 16 jobs world-wide, up to 3 captures per player (a development of theirs may queue behind them as a
+// fourth job), ONE active job, one system.runInterval(step, 1) that exists only while the queue is non-empty, a time
+// budget per tick, a watchdog (400 ticks without work, 2400 in all), and release() as the only way out — exactly
+// once, whatever happens (done, error, watchdog, cancel, the player leaving). No @minecraft/server import: everything
+// goes through ctx (tests/unit/engine_queue.test.mjs drives a fake ctx).
 //
 // The budget per tick: a develop job's RAY_MS (5 ms, 2.5 ms with captureLoad = light) is read when it starts; a capture
 // job's is set every tick by the pacer (core/queue.js): 20 ms, backing off to 10 / 5 after a slow tick (> 60 ms between
@@ -30,8 +30,9 @@
 //   released(job, reason, error?)  optional: exactly once after the job left the queue, run with ctx.run (never
 //                 inside your own step/finish); reason "done" | "error" | "watchdog" | "cancel" | "left"
 // enqueue options: perPlayer (jobs the player may have, this one included; default 1 — then the player also stays
-// locked SHUTTER_RELOCK_TICKS after a release), keepOnLeave (the job outlives its player's leave: a capture needs
-// nothing of the player after the shutter tick; other jobs are released with "left").
+// locked SHUTTER_RELOCK_TICKS after a release; captures pass 3, the darkroom's development 4: it waits behind the
+// player's own captures), keepOnLeave (the job outlives its player's leave: a capture needs nothing of the player
+// after the shutter tick; other jobs are released with "left").
 // A throw from start/step/done/finish releases the job with "error" (logged). The progress line is cleared at release.
 // The watchdog covers active and parked jobs: one that did no step for 400 ticks (held by wait(), a commit that keeps
 // waiting) is released, and any job 2400 ticks after its activation; a job whose slices keep working is never lost for

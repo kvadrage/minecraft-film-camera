@@ -370,8 +370,9 @@ export function createDarkroom(ctx, ui, deps) {
         const slots = readInventory(ctx, player);
         const pick = chooseFilm(slots, ctx.items.selected(player));
         if (pick.kind === "none") {
-            // a held camera whose film has nothing to develop now (every frame developed, or still being exposed) and
-            // no Exposed Film to develop instead: say so (the handbook chapter is for a table tapped without any film)
+            // a held camera whose film has nothing to develop now (every frame developed, lost or known damaged — a
+            // frame still being exposed IS planned) and no Exposed Film to develop instead: say so (the handbook
+            // chapter is for a table tapped without any film)
             if (held) ctx.msg(player, KEY_NOTHING, [], REFUSE_SOUND);
             else ENGINE.book.openChapter(player, "darkroom");
             return;
