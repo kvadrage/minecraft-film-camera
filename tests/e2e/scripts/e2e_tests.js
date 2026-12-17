@@ -9,3 +9,4 @@ import "./e2e_viewer.js";
 import "./e2e_darkroom.js";
 import "./e2e_frames.js";
 import "./e2e_book.js";
+import "./e2e_upgrade.js";
