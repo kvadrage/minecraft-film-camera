@@ -7,8 +7,10 @@
 //    slots); the pages are its frames still to develop and those developed in the camera (FilmData.dev: 'Developed',
 //    viewer_pages.js filmPages); a frame whose store record is missing is blank; each page develops the frame's raw
 //    words with the 'negative' process (true colour inverted, core/develop.js) — sliced over ticks (NEG_SLICE_MS per
-//    tick, at least NEG_MIN_ROWS rows) instead of one 10–20 ms spike on the iPad host, and only for the fine tier (the
-//    text tier reads the header alone). A record that does not decode (a corrupt one, or a newer version's) shows
+//    tick, half of it while the world setting captureLoad is light, at least NEG_MIN_ROWS rows) instead of one spike
+//    on the iPad host (a 160×120 frame: ≈ 34 ms in one tick on emulated BDS 1.26.66.1, more with more sky), and only
+//    for the fine tier (the text tier reads the header alone). A record that does not decode (a corrupt one, or a
+//    newer version's) shows
 //    'This frame is damaged', is cached as such (no second decode) and goes into the damage log shared with the
 //    darkroom (which then never plans or charges it). Opening the negatives is our own access to the roll: a sighting
 //    (core touchRoll: hold = the viewer).
@@ -43,9 +45,15 @@ import {
     mainPage, detailsPage, emptyFilmPage, snapshotKey, negativeKey, createLru, filmPages,
 } from "./viewer_pages.js";
 
-/** A negative's development: at most this many ms per tick… */
-export const NEG_SLICE_MS = 3;
-/** …but at least this many rows (60 rows → at most 15 ticks). */
+/**
+ * A negative's development: at most this many ms per tick (the work queue's own develop budget, core/queue.js) — half
+ * of it while the world setting captureLoad is light. v0.1 took 3 ms for its 80×60 frames (≈ 20 ms, ≈ 7 ticks a
+ * page); a 160×120 frame is four times the pixels and, with core/develop.js's word memo, ≈ 34 ms on emulated BDS
+ * 1.26.66.1 (measured on the E2E fixture scene, 37 % of it sky; an all-sky frame would be ≈ 75 ms by the per-pixel
+ * cost): ≈ 7 ticks a page at 5 ms, where 3 ms would take ≈ 12.
+ */
+export const NEG_SLICE_MS = 5;
+/** …but at least this many rows (a 60-row frame → at most 15 ticks, a 120-row one → at most 30). */
 export const NEG_MIN_ROWS = 4;
 /** A loop guard: pages one flow may show. */
 export const MAX_PAGES = 500;
@@ -67,7 +75,8 @@ const SNAPSHOT_TYPES = Object.freeze(Object.values(SNAPSHOT_IDS));
  * @typedef {{ kind: "camera", camId: string, roll: string, slot: number, index: number, table?: () => void }} CameraView
  * @typedef {{ kind: "snapshot" | "frame", snapJson: string, pic: string, name?: string, key?: string, canTake?: boolean, ident?: any }} SnapshotView
  * @typedef {NegativeView | CameraView | SnapshotView} View
- * @typedef {{ renders: number, hits: number, waits: number, slices: number, flows: number, renderTicks: { player: string, tick: number }[] }} ViewerStats
+ * @typedef {{ renders: number, hits: number, waits: number, slices: number, sliceMsMax: number, flows: number, renderTicks: { player: string, tick: number }[] }} ViewerStats
+ *   sliceMsMax: the longest development slice so far, in ms (one tick's share of a negative)
  */
 
 /**
@@ -129,10 +138,18 @@ export function createViewer(ctx, ui, o = {}) {
     const cache = createLru(o.cacheSize ?? CACHE_SIZE);
     const damaged = o.damaged ?? createDamageLog();
     /** @type {ViewerStats} */
-    const stats = { renders: 0, hits: 0, waits: 0, slices: 0, flows: 0, renderTicks: [] };
+    const stats = { renders: 0, hits: 0, waits: 0, slices: 0, sliceMsMax: 0, flows: 0, renderTicks: [] };
     const sleep = (/** @type {number} */ ticks) => new Promise((res) => ctx.later(ticks, () => res(undefined), "viewer wait"));
     const bag = (/** @type {any} */ player) => ctx.session(player).c;
     const log = (/** @type {string} */ m) => ctx.dbg(`viewer: ${m}`);
+    /** The world settings now (captionCoords, captureLoad), or undefined when they can't be read. */
+    const settingsNow = () => {
+        try {
+            return ctx.settings.get();
+        } catch {
+            return undefined;
+        }
+    };
 
     // ── flows: one per player (the darkroom shares the token) ──────────────────
     /** A new flow for the player; older ones stop at their next step. @param {any} player */
@@ -189,8 +206,9 @@ export function createViewer(ctx, ui, o = {}) {
     }
 
     /**
-     * Develop a frame row by row over ticks (NEG_SLICE_MS per tick, at least NEG_MIN_ROWS rows). Returns undefined when
-     * `still()` turns false between slices (the flow ended: the player left or opened something else).
+     * Develop a frame row by row over ticks (NEG_SLICE_MS per tick — half while captureLoad is light — and at least
+     * NEG_MIN_ROWS rows). Returns undefined when `still()` turns false between slices (the flow ended: the player left
+     * or opened something else).
      * @param {Record<string, any>} header @param {ArrayLike<number>} words @param {string} process
      * @param {() => boolean} still
      * @returns {Promise<Uint16Array | undefined>}
@@ -200,13 +218,15 @@ export function createViewer(ctx, ui, o = {}) {
         const out = new Uint16Array(dctx.w * dctx.h);
         let row = 0;
         for (;;) {
+            const budget = settingsNow()?.captureLoad === "light" ? NEG_SLICE_MS / 2 : NEG_SLICE_MS;
             const t0 = ctx.clock();
             let n = 0;
-            while (row < dctx.h && (n < NEG_MIN_ROWS || ctx.clock() - t0 < NEG_SLICE_MS)) {
+            while (row < dctx.h && (n < NEG_MIN_ROWS || ctx.clock() - t0 < budget)) {
                 row = developRows(dctx, words, out, row, row + 1);
                 n += 1;
             }
             stats.slices += 1;
+            stats.sliceMsMax = Math.max(stats.sliceMsMax, ctx.clock() - t0);
             if (row >= dctx.h) return out;
             await sleep(1);
             if (!still()) return undefined;
@@ -358,14 +378,6 @@ export function createViewer(ctx, ui, o = {}) {
         for (const i of pending.at) if (i < film.cap) shot.push(i);
         return { pages: filmPages(shot, devList(film.dev, film.cap)), pending };
     }
-
-    const settingsNow = () => {
-        try {
-            return ctx.settings.get();
-        } catch {
-            return undefined;
-        }
-    };
 
     /**
      * @param {any} player @param {View} view @param {"main" | "details"} page

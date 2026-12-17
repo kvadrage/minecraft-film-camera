@@ -8,7 +8,7 @@ import {
     blankCaption, mainPage, detailsPage, pictureText, snapshotKey, negativeKey, createLru, zoomOf, KEYS, shortName, TITLE_NAME_MAX,
     filmPages,
 } from "../../src/behavior_pack/scripts/engine/viewer_pages.js";
-import { createViewer, frameHeader, NEG_MIN_ROWS, SOUND_PAGE } from "../../src/behavior_pack/scripts/engine/viewer_flow.js";
+import { createViewer, frameHeader, NEG_MIN_ROWS, NEG_SLICE_MS, SOUND_PAGE } from "../../src/behavior_pack/scripts/engine/viewer_flow.js";
 import { createDamageLog } from "../../src/behavior_pack/scripts/engine/darkroom_job.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { memoryKV, loadStore, newRollId, commitStoreFrame, FILM_CAP, deleteFrames, rollInfo, frameKey } from "../../src/behavior_pack/scripts/core/film_store.js";
@@ -546,20 +546,29 @@ test("the render cache and the rate limit: the same frame twice is one render; a
     assert.ok(st.waits >= 1, "the second render waited");
 });
 
-test("a negative's development is sliced over ticks (NEG_MIN_ROWS rows at least, a few ms per tick)", async () => {
-    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
-    w.t.msPerCall = 1; // every clock read costs 1 ms: the 3 ms budget ends a slice after the minimum rows
-    const p = w.player();
-    giveFilm(w, p, { frames: 1 });
-    v.openNegatives(p, press0());
-    await w.tick(3);
-    assert.equal(ui.shown.length, 0, "not shown before the development finished");
-    await w.tick(40);
-    assert.equal(ui.shown.length, 1);
-    // 1 ms per clock read: the minimum rows, then two more until the 3 ms are spent → 6 rows per tick, 10 slices
-    const slices = v.stats().slices;
-    assert.ok(slices > 1 && slices <= Math.ceil(H / NEG_MIN_ROWS), `slices ${slices}`);
-    assert.equal(slices, 10);
+test("a negative's development is sliced over ticks (NEG_MIN_ROWS rows at least, NEG_SLICE_MS = 5 ms per tick; half of it while captureLoad is light)", async () => {
+    assert.equal(NEG_SLICE_MS, 5, "the work queue's develop budget (core/queue.js RAY_MS_BY_LOAD.normal)");
+    assert.equal(NEG_MIN_ROWS, 4);
+    /** The slices one 60-row negative takes when every clock read costs 1 ms. @param {string} [load] */
+    const run = async (load) => {
+        const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+        if (load) w.setSettings({ captureLoad: load });
+        w.t.msPerCall = 1;
+        const p = w.player();
+        giveFilm(w, p, { frames: 1 });
+        v.openNegatives(p, press0());
+        await w.tick(3);
+        assert.equal(ui.shown.length, 0, "not shown before the development finished");
+        await w.tick(40);
+        assert.equal(ui.shown.length, 1);
+        return v.stats().slices;
+    };
+    // 1 ms per clock read: the minimum 4 rows unread, then a row per read until the budget is spent — 5 ms: 4 more rows
+    // (8 a tick → 8 slices for 60 rows); light, 2.5 ms: 2 more (6 a tick → 10 slices, v0.1's 3 ms pace)
+    const normal = await run(), light = await run("light");
+    assert.equal(normal, Math.ceil(H / (NEG_MIN_ROWS + 4)));
+    assert.equal(light, Math.ceil(H / (NEG_MIN_ROWS + 2)));
+    assert.ok(normal > 1 && light <= Math.ceil(H / NEG_MIN_ROWS), `slices ${normal}, ${light}`);
 });
 
 test("snapshots: the fine body is the decoded picture; Details; a damaged picture falls back to the text tier with 'This snapshot is damaged'", async () => {
