@@ -72,6 +72,29 @@
 //       the same order as before (a box reaching behind the camera plane, or a basis that is not orthonormal: all);
 //    O6 no per-pixel allocations on the common path (reused cast options, the word packed inline, layer objects only
 //       where glass or water is met).
+//  * Three capture rules, each off = v0.1 bit-exact (params; engine/capture_world.js CAPTURE_RULES sets them):
+//    plantPass — a thin plant (block kind "plant" and foliage: grasses, ferns, flowers, saplings, crops, vines — not the
+//       bushy, flat or solid ones, NOT_THIN) is opaque only where a hash of its cell and the hit's texel column (1/16
+//       block along the face struck; on a top or bottom face the column across the camera's heading, hashed like the side
+//       faces that look at the camera, so a blade runs on over the top) is below its cover (0.3 short grass, fern, short
+//       dry grass, dead bush; 0.4 the tall ones; 0.55 the rest); elsewhere the ray passes it (that type is excluded and
+//       the ray re-cast from the same origin, like an invisible block). A thin plant struck closer than PLANT_NEAR to the
+//       eye — the grass the photographer stands in or right beside — is always passed: at the lens one texel column is a
+//       bar across the picture, and from inside the plant every ray would get the same column (all or nothing). Passing
+//       excludes the TYPE for the rest of that ray, so from inside tall grass the other tall grass is missing too (a
+//       re-cast from behind the plant would start inside the next block, which the engine returns at its far face —
+//       BDS 1.26.66.1 probe 2026-12-17 — and the origin rule above would then see through it). Both only while a
+//       re-cast is left (MAX_HOPS). The spike hashed per pixel; per texel column the meadow shows blades instead of a
+//       speckle that reads as grain (the skeptic's note 7; pictures from BDS 1.26.66.1, 2026-12-17).
+//    mobModels — the ~20 most common mobs are simple box models (core/mobmodels.js) turned by the snapshotted body yaw
+//       and scaled to their AABB: the model's world AABB is the culling and pre-test box, the parts decide the hit (a part
+//       albedo or the entity's own); the light still comes from the entity's centre.
+//    adaptive — a half-resolution grid (even column and row) is traced first; every other pixel copies its grid
+//       neighbours (left/right, up/down, or the four diagonal ones) when there are at least two and they all carry the
+//       same word AND were counted for the same block type, else it is traced. A pixel inside an entity box's screen
+//       rectangle (O5's) is always traced, so mobs and players are never thinned. A copied pixel counts like the pixel it
+//       copies in every header counter (sky / haze / blocks / entities, the top list, stats.copied) — the spike's trial
+//       left them out; it casts nothing, so the stats' rays, light reads and reach skip it.
 
 import { rayCamera, rayDir, rayBox, rayExitCell, along, basisFromRotation, hitDistance, faceExitT } from "./raymath.js";
 import { reach, chunkCache, chunkOf, CHUNK_SIZE, REACH_MAX } from "./reach.js";
@@ -80,6 +103,7 @@ import {
     HEAT_COLD, HEAT_AMBIENT, HEAT_ORGANIC, HEAT_LIGHT, HEAT_HOT, FLAG_WATER, FLAG_GLASS, FLAG_EMISSIVE, FLAG_FOLIAGE,
 } from "./pixel.js";
 import { blockColor, blockIdsV1 } from "../data/block_colors_v1.js";
+import { modelOf, placeModel, rayModel } from "./mobmodels.js";
 import {
     ALBEDO_V1, nearestAlbedo, ALBEDO_MAP_COUNT, ALBEDO_TINT_START, ALBEDO_TINT_COUNT, ALBEDO_WATER_START,
     ALBEDO_WATER_COUNT,
@@ -122,9 +146,11 @@ import {
  *   color?: number,
  *   armor?: string,
  *   onFire?: boolean,
+ *   yaw?: number,
  * }} EntitySnap
  *   color: the minecraft:color component value 0..15 (sheep, shulkers …); armor: the chest slot item id (players);
- *   name: the player's name (who, and the clothes colour hash).
+ *   name: the player's name (who, and the clothes colour hash); yaw: the body yaw (getRotation().y, degrees) a model
+ *   is turned by (mobModels; without it the entity stays one box).
  */
 /**
  * @typedef {{
@@ -141,40 +167,49 @@ import {
  *   uw?: boolean,
  *   waterTint?: RGB01,
  *   entities?: EntitySnap[],
+ *   plantPass?: boolean,
+ *   mobModels?: boolean,
+ *   adaptive?: boolean,
  * }} CaptureParams
  *   origin: the eye or the telephoto location; basis (core/raymath.js), else yaw/pitch from getRotation();
  *   vfov: the FOV actually set (degrees); aspect: tan(h/2)/tan(v/2), default w/h; maxReach: 96;
  *   heightRange: the dimension's build height (max exclusive) for the sky rule and the chunk probe's y;
- *   uw: the eye block is water; waterTint: the eye block's map_color (default: the water map colour).
+ *   uw: the eye block is water; waterTint: the eye block's map_color (default: the water map colour);
+ *   plantPass / mobModels / adaptive: the v0.2 capture rules (header), each off (absent) = v0.1.
  */
 /**
  * @typedef {{
  *   min: Vec3, max: Vec3, center: Vec3, albedo: number, heat: number, flags: number, key: string,
- *   player: boolean, mob: boolean, px: number, first: number, i0: number, i1: number,
+ *   player: boolean, mob: boolean, px: number, first: number,
+ *   model: import("./mobmodels.js").PlacedModel | null, eyeInside: boolean, i0: number, i1: number,
  * }} EntityBox
- *   i0 / i1: the columns of its screen rectangle (O5; its rows are in the job's boxRows).
+ *   min / max: the entity's AABB, or its placed model's world AABB (mobModels); center: the entity's (its light cell);
+ *   eyeInside: the origin lies in a model's AABB (its parts are tested without the AABB pre-test); i0 / i1: the
+ *   columns of its screen rectangle (O5; its rows are in the job's boxRows).
  */
 /**
  * @typedef {{
  *   pixels: number, casts: number, hops: number, throws: number, hopLimit: number,
  *   sky: number, haze: number, blocks: number, entities: number,
  *   lightReads: number, lightHits: number, lightErrors: number,
- *   reachMin: number, reachMax: number, unknown: string[],
+ *   reachMin: number, reachMax: number, unknown: string[], copied?: number,
  * }} CaptureStats
  *   casts: getBlockFromRay calls; hops: casts after a pixel's first; hopLimit: pixels that ran out of casts;
  *   lightReads: adapter light reads (one getLightLevel + one getSkyLightLevel each); lightHits: cache hits;
- *   unknown: block ids outside block_colors_v1, once each (the engine logs them once).
+ *   unknown: block ids outside block_colors_v1, once each (the engine logs them once); copied: pixels the adaptive
+ *   rule copied (only with params.adaptive).
  */
 /**
  * Everything the hit rules read from a block type (O4), once per type.
  * @typedef {{ entry: BlockColor | undefined, glassLayer: boolean, invisible: boolean, water: boolean, rgb: RGB | null,
- *   tint: boolean, biomeTinted: boolean, flags: number, heat: number }} TypeInfo
+ *   tint: boolean, biomeTinted: boolean, flags: number, heat: number, cover: number }} TypeInfo
+ *   cover: the share of its cell a thin plant covers (plantPass), 1 for every other type.
  */
 /**
  * A cell's map_color reading for one block type (O2/O4), with the albedos made from it, each when first needed (−1).
  * @typedef {{ typeId: string, rgb: RGB | null, tint: number, gen: number, deep: number }} TintEntry
  */
-/** @typedef {{ key: string, px: number, first: number }} BlockCount  a top-list entry */
+/** @typedef {{ key: string, px: number, first: number, sid: number }} BlockCount  a top-list entry; sid: its index in counts */
 /**
  * @typedef {{
  *   w: number, h: number, total: number, next: number,
@@ -183,12 +218,15 @@ import {
  *   boxes: EntityBox[], boxRows: number[][], words: Uint32Array,
  *   ox: number, oy: number, oz: number,
  *   light: Map<number | string, number>, tints: Map<number | string, TintEntry>, typeInfo: Map<string, TypeInfo>,
- *   blocks: Map<string, BlockCount>,
+ *   blocks: Map<string, BlockCount>, counts: BlockCount[],
  *   unknownSeen: Set<string>, stats: CaptureStats,
  *   optsPlain: CastOptions, optsEx: CastOptions,
+ *   plantPass: boolean, alongZ: boolean, order: Int32Array | null, src: Int32Array | null,
  * }} CaptureJob
  *   allLoaded: O1; boxRows: per picture row, the boxes whose screen rectangle covers it (O5); ox/oy/oz: the origin's
- *   cell (the numeric cache keys).
+ *   cell (the numeric cache keys); counts: the top-list entries by sid; alongZ: the camera heads more along z than along x
+ *   (plantPass: which columns a plant's top takes); order: the adaptive pixel order (null: row-major);
+ *   src: per pixel what it was counted for (adaptive: 0 sky or haze, sid + 1 a block type, −(box + 1) an entity).
  */
 /**
  * @typedef {{ words: Uint32Array, top: [string, number][], mobs: [string, number][], who: [string, number][],
@@ -207,6 +245,8 @@ export const GLASS_DARKEN = 0.4;
 export const SKY_MIN_DY = 0.05;
 /** Step past an exit face or into the water when re-casting (§6). */
 export const EXIT_STEP = 0.01;
+/** plantPass: a thin plant struck closer than this to the eye (blocks) is always passed — the grass one stands in or beside. */
+export const PLANT_NEAR = 1;
 /** The origin's own cell counts as returned at its exit face when the ray leaves through the hit face this close to its exit. */
 const EXIT_TOL = 1e-4;
 /** Header counters (§6). */
@@ -463,6 +503,8 @@ function entityBox(e, i) {
         mob: !player && col.heat !== "none",
         px: 0,
         first: -1,
+        model: null,
+        eyeInside: false,
         i0: 0,
         i1: -1,
     };
@@ -481,6 +523,76 @@ function inViewCone(b, o, cam) {
     const cos = (v.x * cam.f.x + v.y * cam.f.y + v.z * cam.f.z) / dist;
     const angle = Math.acos(Math.max(-1, Math.min(1, cos)));
     return angle <= Math.atan(Math.hypot(cam.th, cam.tv)) + Math.asin(Math.min(1, r / dist)) + 1e-9;
+}
+
+// ── v0.2 rules: thin plants ───────────────────────────────────────────────────
+
+/**
+ * Foliage of kind "plant" that is no thin sprite (plantPass leaves it opaque): bushy or solid shapes (azaleas, chorus,
+ * cocoa pods, the big dripleaf's leaf, a bamboo stalk — hit by its own thin shape anyway, a shelf mushroom) and the flat
+ * ones seen from above (lily pads, petals, wildflowers, leaf litter, a spore blossom under a ceiling). Ids without
+ * "minecraft:"; tests/unit/capture_rules.test.mjs checks each against block_colors_v1.
+ */
+export const NOT_THIN = Object.freeze([
+    "azalea", "flowering_azalea", "chorus_flower", "chorus_plant", "cocoa", "big_dripleaf", "bamboo", "shelf_mushroom",
+    "waterlily", "pink_petals", "wildflowers", "leaf_litter", "spore_blossom",
+]);
+
+/**
+ * The share of its cell a thin plant covers (plantPass): 0.3 short grass, fern, short dry grass and dead bush; 0.4 tall
+ * grass, large fern, tall dry grass; 0.55 every other thin foliage plant (flowers, saplings, crops, vines …). 1 (opaque)
+ * for every block that isn't of kind "plant" or isn't foliage (rails, kelp, seagrass, unknown ids …) or is NOT_THIN.
+ * @param {string} typeId
+ * @param {BlockColor | undefined} entry
+ */
+export function plantCover(typeId, entry) {
+    if (!entry || entry.kind !== "plant" || !isFoliage(typeId)) return 1;
+    const bare = typeId.slice(typeId.indexOf(":") + 1);
+    if (NOT_THIN.includes(bare)) return 1;
+    if (bare === "short_grass" || bare === "fern" || bare === "short_dry_grass" || bare === "deadbush") return 0.3;
+    if (bare === "tall_grass" || bare === "large_fern" || bare === "tall_dry_grass") return 0.4;
+    return 0.55;
+}
+
+/** One murmur3 block mix of a 32-bit integer into the hash. @param {number} h @param {number} k */
+function mix32(h, k) {
+    k = Math.imul(k | 0, 0xcc9e2d51);
+    k = (k << 15) | (k >>> 17);
+    k = Math.imul(k, 0x1b873593);
+    h ^= k;
+    h = (h << 13) | (h >>> 19);
+    return (Math.imul(h, 5) + 0xe6546b64) | 0;
+}
+
+/**
+ * A deterministic [0, 1) per plant cell and texel column (u, v: see plantOpen): murmur3's mixing of the five integers
+ * and its finaliser.
+ * @param {number} x @param {number} y @param {number} z @param {number} u @param {number} v
+ */
+export function plantHash(x, y, z, u, v) {
+    let hh = mix32(mix32(mix32(mix32(mix32(0x9747b28c, x), y), z), u), v);
+    hh ^= hh >>> 16;
+    hh = Math.imul(hh, 0x85ebca6b);
+    hh ^= hh >>> 13;
+    hh = Math.imul(hh, 0xc2b2ae35);
+    hh ^= hh >>> 16;
+    return (hh >>> 0) / 4294967296;
+}
+
+/**
+ * Whether a ray passes a thin plant it struck at distance t on `face` in cell `loc`: the hit's texel column is empty
+ * (plantHash ≥ cover). The column is the hit point's 1/16-block position ALONG the face — x on a north or south face,
+ * z on an east or west one (v 16 / 17 tells them apart) — never the coordinate across it (the face's own plane, often a
+ * texel boundary: rounding would flip it), so a face seen head-on is vertical stripes. The top and the bottom take the
+ * columns of the side faces that look at the camera (x when it heads more along z, `alongZ`, else z): a blade runs on
+ * from the side over the top, away from the camera — a hash of both coordinates there was a dotted lattice.
+ * @param {Vec3} o @param {Vec3} d @param {number} t @param {Vec3} loc @param {string} face @param {number} cover
+ * @param {boolean} alongZ
+ */
+function plantOpen(o, d, t, loc, face, cover, alongZ) {
+    const byX = face === "North" || face === "South" || (alongZ && face !== "East" && face !== "West");
+    return byX ? plantHash(loc.x, loc.y, loc.z, Math.floor((o.x + d.x * t - loc.x) * 16), 16) >= cover
+        : plantHash(loc.x, loc.y, loc.z, Math.floor((o.z + d.z * t - loc.z) * 16), 17) >= cover;
 }
 
 // ── The job ───────────────────────────────────────────────────────────────────
@@ -542,9 +654,24 @@ function boxRect(b, o, cam, w, h) {
 }
 
 /**
+ * Whether a placed model can show in the picture: inViewCone's test with the bounding sphere of its world AABB.
+ * @param {{ min: Vec3, max: Vec3 }} m @param {Vec3} o @param {RayCamera} cam
+ */
+function modelInViewCone(m, o, cam) {
+    const c = { x: (m.min.x + m.max.x) / 2, y: (m.min.y + m.max.y) / 2, z: (m.min.z + m.max.z) / 2 };
+    const r = Math.hypot(m.max.x - c.x, m.max.y - c.y, m.max.z - c.z);
+    const v = { x: c.x - o.x, y: c.y - o.y, z: c.z - o.z };
+    const dist = Math.hypot(v.x, v.y, v.z);
+    if (dist <= r) return true;
+    const cos = (v.x * cam.f.x + v.y * cam.f.y + v.z * cam.f.z) / dist;
+    const angle = Math.acos(Math.max(-1, Math.min(1, cos)));
+    return angle <= Math.atan(Math.hypot(cam.th, cam.tv)) + Math.asin(Math.min(1, r / dist)) + 1e-9;
+}
+
+/**
  * A capture job for one photo: validates the snapshot, prepares the ray camera, the per-job chunk cache (and O1: every
- * column within maxReach loaded?), the light and tint caches, the entity boxes (those outside the view cone dropped) and
- * their screen rectangles (O5). Nothing is cast yet.
+ * column within maxReach loaded?), the light and tint caches, the entity boxes (models placed with mobModels; those
+ * outside the view cone dropped) and their screen rectangles (O5), and the adaptive pixel order. Nothing is cast yet.
  * Throws RangeError on a bad size, FOV or origin.
  * @param {CaptureParams} params
  * @param {CaptureWorld} world
@@ -597,13 +724,25 @@ export function createCapture(params, world) {
             }
         }
     }
-    // the entity boxes in view, with their screen rectangles (O5)
+    // the entity boxes (v0.1: the AABB; mobModels: the placed model) in view, with their screen rectangles (O5)
+    const models = params.mobModels === true;
     /** @type {EntityBox[]} */
     const boxes = [];
     const ents = params.entities ?? [];
     for (let e = 0; e < ents.length; e++) {
         const b = entityBox(ents[e], e);
-        if (inViewCone(b, origin, cam)) boxes.push(b);
+        if (models) {
+            const parts = modelOf(ents[e].typeId);
+            const m = parts ? placeModel(parts, ents[e], b.albedo) : null;
+            if (m) {
+                b.model = m;
+                b.min = m.min;
+                b.max = m.max;
+                b.eyeInside = origin.x >= m.min.x && origin.x <= m.max.x && origin.y >= m.min.y && origin.y <= m.max.y &&
+                    origin.z >= m.min.z && origin.z <= m.max.z;
+            }
+        }
+        if (b.model ? modelInViewCone(b, origin, cam) : inViewCone(b, origin, cam)) boxes.push(b);
     }
     const ortho = orthonormal(cam);
     /** @type {number[][]} */
@@ -615,11 +754,21 @@ export function createCapture(params, world) {
         boxes[b].i1 = r[1];
         for (let j = r[2]; j <= r[3]; j++) boxRows[j].push(b);
     }
+    // adaptive: the half-resolution grid first, then every other pixel (row-major both)
+    let order = null, src = null;
+    if (params.adaptive === true) {
+        order = new Int32Array(w * h);
+        let q = 0;
+        for (let j = 0; j < h; j += 2) for (let i = 0; i < w; i += 2) order[q++] = j * w + i;
+        for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if ((i | j) & 1) order[q++] = j * w + i;
+        src = new Int32Array(w * h);
+    }
     /** @type {CaptureStats} */
     const stats = {
         pixels: 0, casts: 0, hops: 0, throws: 0, hopLimit: 0, sky: 0, haze: 0, blocks: 0, entities: 0,
         lightReads: 0, lightHits: 0, lightErrors: 0, reachMin: Infinity, reachMax: 0, unknown: [],
     };
+    if (order) stats.copied = 0;
     return {
         w, h, total: w * h, next: 0,
         origin, cam, maxReach, topY: hr ? hr.max : undefined, uw: Boolean(params.uw),
@@ -627,10 +776,11 @@ export function createCapture(params, world) {
         world, isLoaded, allLoaded, boxes, boxRows,
         words: new Uint32Array(w * h),
         ox: Math.floor(origin.x), oy: Math.floor(origin.y), oz: Math.floor(origin.z),
-        light: new Map(), tints: new Map(), typeInfo: new Map(), blocks: new Map(), unknownSeen: new Set(),
+        light: new Map(), tints: new Map(), typeInfo: new Map(), blocks: new Map(), counts: [], unknownSeen: new Set(),
         stats,
         optsPlain: { maxDistance: 0, includeLiquidBlocks: true, includePassableBlocks: true },
         optsEx: { maxDistance: 0, includeLiquidBlocks: true, includePassableBlocks: true, excludeTypes: NO_TYPES },
+        plantPass: params.plantPass === true, alongZ: Math.abs(cam.f.z) >= Math.abs(cam.f.x), order, src,
     };
 }
 
@@ -654,10 +804,10 @@ export const captureDone = (job) => job.next >= job.total;
 export const captureProgress = (job) => (job.total ? job.next / job.total : 1);
 
 /**
- * Advances up to `budget` pixels, row-major from the top-left, tracing each (its hops always finish in the same call);
- * returns the getBlockFromRay calls made. Default 1 pixel (core/queue.js runSlice's unit of work); Infinity runs to the
- * end; a budget below 1 or a finished job does nothing (0). A throw from the adapter outside getBlockFromRay propagates
- * with the job still at the failing pixel.
+ * Advances up to `budget` pixels — row-major from the top-left, or in the adaptive order (the grid first) — tracing
+ * each (its hops always finish in the same call) or, adaptive, copying it; returns the getBlockFromRay calls made.
+ * Default 1 pixel (core/queue.js runSlice's unit of work); Infinity runs to the end; a budget below 1 or a finished job
+ * does nothing (0). A throw from the adapter outside getBlockFromRay propagates with the job still at the failing pixel.
  * @param {CaptureJob} job
  * @param {number} [budget]
  * @returns {number}
@@ -668,8 +818,12 @@ export function stepCapture(job, budget = 1) {
     if (!(n >= 1)) return 0;
     let casts = 0;
     const end = job.next + n;
+    const order = job.order;
     while (job.next < end) {
-        casts += tracePixel(job, job.next);
+        if (order) {
+            const k = order[job.next];
+            if (!copyPixel(job, k)) casts += tracePixel(job, k);
+        } else casts += tracePixel(job, job.next);
         job.next++;
     }
     return casts;
@@ -818,6 +972,7 @@ function typeInfoOf(job, typeId) {
             biomeTinted: entry ? entry.biome === "grass" || entry.biome === "foliage" : false,
             flags: entry ? (isFoliage(typeId) ? FLAG_FOLIAGE : 0) | (entry.kind === "emissive" || (entry.kind === "liquid" && entry.hot) ? FLAG_EMISSIVE : 0) : 0,
             heat: blockHeat(typeId, entry),
+            cover: plantCover(typeId, entry),
         };
         job.typeInfo.set(typeId, ti);
     }
@@ -825,15 +980,16 @@ function typeInfoOf(job, typeId) {
 }
 
 /**
- * Counts a block pixel for the header's top list (by type; the localizationKey read once per type).
+ * Counts a block pixel for the header's top list (by type; the localizationKey read once per type) → its entry.
  * @param {CaptureJob} job @param {string} typeId @param {RayHit} hit @param {number} k
+ * @returns {BlockCount}
  */
 function countBlock(job, typeId, hit, k) {
-    const b = job.blocks.get(typeId);
+    let b = job.blocks.get(typeId);
     if (b) {
         b.px++;
         if (k < b.first) b.first = k;
-        return;
+        return b;
     }
     let key;
     try {
@@ -841,7 +997,10 @@ function countBlock(job, typeId, hit, k) {
     } catch {
         key = undefined;
     }
-    job.blocks.set(typeId, { key: typeof key === "string" && key ? key : typeId, px: 1, first: k });
+    b = { key: typeof key === "string" && key ? key : typeId, px: 1, first: k, sid: job.counts.length };
+    job.counts.push(b);
+    job.blocks.set(typeId, b);
+    return b;
 }
 
 /**
@@ -889,6 +1048,52 @@ function faceCode(f) {
  */
 const packWord = (kind, albedo, lv, heat, face, depth, flags) =>
     ((kind << 30) | (albedo << 22) | ((lv >> 4) << 18) | ((lv & 15) << 14) | (heat << 11) | (face << 9) | (depth << 4) | flags) >>> 0;
+
+/**
+ * Adaptive: copies pixel k (not on the grid, outside every entity rectangle) from its grid neighbours when there are at
+ * least two and they agree on the word and on what they were counted for; counts it like them. false = trace it.
+ * @param {CaptureJob} job @param {number} k
+ */
+function copyPixel(job, k) {
+    const w = job.w, i = k % w, j = (k - i) / w;
+    if (((i | j) & 1) === 0) return false; // a grid pixel
+    const row = job.boxRows[j];
+    for (let q = 0; q < row.length; q++) {
+        const box = job.boxes[row[q]];
+        if (i >= box.i0 && i <= box.i1) return false; // an entity may show here: trace it
+    }
+    const words = job.words, src = /** @type {Int32Array} */ (job.src);
+    const ia = i & 1 ? i - 1 : i, ib = i & 1 ? i + 1 : i, ja = j & 1 ? j - 1 : j, jb = j & 1 ? j + 1 : j;
+    let n = 0, v = 0, s = 0;
+    for (let jj = ja; jj <= jb; jj += 2) {
+        if (jj >= job.h) continue;
+        for (let ii = ia; ii <= ib; ii += 2) {
+            if (ii >= w) continue;
+            const q = jj * w + ii;
+            if (n === 0) {
+                v = words[q];
+                s = src[q];
+            } else if (words[q] !== v || src[q] !== s) return false;
+            n++;
+        }
+    }
+    if (n < 2) return false;
+    words[k] = v;
+    src[k] = s;
+    // counted like its neighbours; their `first` pixel stays: the neighbour up and / or left of k comes before it
+    const st = job.stats;
+    if (s > 0) {
+        job.counts[s - 1].px++;
+        st.blocks++;
+    } else if (s < 0) {
+        job.boxes[-s - 1].px++; // (never met: a pixel beside an entity pixel lies in that entity's rectangle)
+        st.entities++;
+    } else if (v === SKY_WORD) st.sky++;
+    else st.haze++;
+    st.pixels++;
+    st.copied = (st.copied ?? 0) + 1;
+    return true;
+}
 
 /**
  * Traces pixel k (row-major index) into job.words[k] and the counters. Returns the getBlockFromRay calls made.
@@ -974,7 +1179,8 @@ function tracePixel(job, k) {
             }
             continue; // from the same origin
         }
-        if (ti.invisible) {
+        if (ti.invisible || (job.plantPass && ti.cover < 1 && casts < MAX_HOPS &&
+            (t < PLANT_NEAR || plantOpen(o, d, t, loc, face, ti.cover, job.alongZ)))) {
             if (!exclude.includes(typeId)) exclude = exclude.concat([typeId]);
             continue; // from the same origin
         }
@@ -997,21 +1203,31 @@ function tracePixel(job, k) {
     const tMax = hitF ? tF : water ? Math.min(water.end, reachD) : reachD;
     // entities: the nearer of block and entity wins (a tie goes to the block); only the boxes whose screen rectangle
     // holds this pixel (O5), in their order
-    let best = -1, bestT = tMax, bestFace = "Up";
+    let best = -1, bestT = tMax, bestFace = "Up", bestAlbedo = -1;
     const row = job.boxRows[j];
     for (let q = 0; q < row.length; q++) {
         const b = row[q];
         const box = job.boxes[b];
         if (i < box.i0 || i > box.i1) continue;
-        const bh = rayBox(o, d, box.min, box.max, bestT);
-        if (bh && bh.t < bestT) { best = b; bestT = bh.t; bestFace = bh.face; }
+        const m = box.model;
+        if (m) {
+            if (!box.eyeInside) {
+                const bh = rayBox(o, d, box.min, box.max, bestT);
+                if (!bh || !(bh.t < bestT)) continue;
+            }
+            const mh = rayModel(m, o, d, bestT);
+            if (mh && mh.t < bestT) { best = b; bestT = mh.t; bestFace = mh.face; bestAlbedo = mh.albedo; }
+        } else {
+            const bh = rayBox(o, d, box.min, box.max, bestT);
+            if (bh && bh.t < bestT) { best = b; bestT = bh.t; bestFace = bh.face; bestAlbedo = -1; }
+        }
     }
 
     const layered = glass !== null || water !== null || job.uw;
-    let word;
+    let word, s = 0;
     if (best >= 0) {
         const box = job.boxes[best];
-        let albedo = box.albedo, fl = 0;
+        let albedo = bestAlbedo >= 0 ? bestAlbedo : box.albedo, fl = 0;
         if (layered) {
             const seen = throughLayers(job, albedo, bestT, glass, water);
             albedo = seen.albedo;
@@ -1024,6 +1240,7 @@ function tracePixel(job, k) {
         box.px++;
         if (box.first < 0 || k < box.first) box.first = k;
         st.entities++;
+        s = -(best + 1);
     } else if (hitF) {
         const ti = /** @type {TypeInfo} */ (infoF), entry = ti.entry;
         let albedo, flags = 0;
@@ -1054,8 +1271,8 @@ function tracePixel(job, k) {
         word = packWord(KIND_BLOCK, albedo, lv, ti.heat, faceCode(faceF), depthCode(tF), flags | fl);
         st.blocks++;
         // a water-path pixel counts as water
-        if (water && water.t < tF) countBlock(job, water.typeId, water.hit, k);
-        else countBlock(job, typeF, hitF, k);
+        const counted = water && water.t < tF ? countBlock(job, water.typeId, water.hit, k) : countBlock(job, typeF, hitF, k);
+        s = counted.sid + 1;
     } else if (water) {
         // the water itself: no bottom within WATER_DEPTH (or the re-cast threw)
         const loc = water.loc, n = NORMALS[water.face] ?? NORMALS.Up, te = water.te;
@@ -1070,7 +1287,7 @@ function tracePixel(job, k) {
         const lv = lightAt(job, loc.x + n.x, loc.y + n.y, loc.z + n.z, loc.x, loc.y, loc.z);
         word = packWord(KIND_BLOCK, seen.albedo, lv, HEAT_AMBIENT, faceCode(water.face), depthCode(water.t), seen.flags);
         st.blocks++;
-        countBlock(job, water.typeId, water.hit, k);
+        s = countBlock(job, water.typeId, water.hit, k).sid + 1;
     } else if (missed && d.y > SKY_MIN_DY) {
         word = SKY_WORD;
         st.sky++;
@@ -1079,6 +1296,7 @@ function tracePixel(job, k) {
         st.haze++;
     }
     job.words[k] = word;
+    if (job.src) job.src[k] = s;
     st.pixels++;
     return casts;
 }

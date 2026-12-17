@@ -1,0 +1,385 @@
+// The v0.2 capture rules of src/behavior_pack/scripts/core/capture_plan.js (docs/v0.2-PLAN.md Q): plantPass (thin
+// plants see-through by texel column), mobModels (core/mobmodels.js box models turned by body yaw) and adaptive (the
+// half-resolution grid, the copies counted, entities traced in full). Each rule off is v0.1 bit-exact: that is
+// tests/unit/capture_exact.test.mjs.   run: node --test tests/unit/capture_rules.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+    runCapture, createCapture, stepCapture, captureDone, captureResult, plantCover, plantHash, MAX_HOPS, NOT_THIN, PLANT_NEAR,
+    isFoliage,
+} from "../../src/behavior_pack/scripts/core/capture_plan.js";
+import { unpackPixel, KIND_ENTITY, KIND_BLOCK } from "../../src/behavior_pack/scripts/core/pixel.js";
+import { blockColor } from "../../src/behavior_pack/scripts/data/block_colors_v1.js";
+import { modelOf } from "../../src/behavior_pack/scripts/core/mobmodels.js";
+import { rayCamera, rayDir, basisFromRotation } from "../../src/behavior_pack/scripts/core/raymath.js";
+import { createFakeWorld } from "./fakeworld.mjs";
+
+const v = (x, y, z) => ({ x, y, z });
+const cover = (id) => plantCover(`minecraft:${id}`, blockColor(`minecraft:${id}`));
+
+// ── plantPass ──────────────────────────────────────────────────────────────────
+
+test("plantCover: short grass, fern, short dry grass, dead bush 0.3; the tall ones 0.4; other foliage plants 0.55; everything else 1", () => {
+    for (const id of ["short_grass", "fern", "short_dry_grass", "deadbush"]) assert.equal(cover(id), 0.3, id);
+    for (const id of ["tall_grass", "large_fern", "tall_dry_grass"]) assert.equal(cover(id), 0.4, id);
+    for (const id of ["poppy", "dandelion", "oak_sapling", "wheat", "sweet_berry_bush", "sunflower"]) assert.equal(cover(id), 0.55, id);
+    // not foliage, not a plant kind, or no table entry: always opaque
+    for (const id of ["rail", "kelp", "seagrass", "oak_leaves", "stone", "glass", "torch"]) assert.equal(cover(id), 1, id);
+    assert.equal(plantCover("custom:grass", undefined), 1);
+    // foliage plants that are no thin sprites stay opaque: bushy, solid or flat ones (each a real id of that kind)
+    for (const id of NOT_THIN) {
+        const e = blockColor(`minecraft:${id}`);
+        assert.ok(e && e.kind === "plant" && isFoliage(`minecraft:${id}`), `${id} is a foliage plant of block_colors_v1`);
+        assert.equal(cover(id), 1, id);
+    }
+    for (const id of ["azalea", "waterlily", "chorus_flower", "pink_petals", "bamboo"]) assert.ok(NOT_THIN.includes(id), id);
+    for (const id of ["vine", "reeds", "wheat", "sweet_berry_bush", "weeping_vines", "red_mushroom"]) assert.equal(cover(id), 0.55, `${id} is thin`);
+});
+
+test("plantHash: deterministic, in [0, 1), spread evenly over cells and texel columns", () => {
+    assert.equal(plantHash(3, 64, -7, 5, 9), plantHash(3, 64, -7, 5, 9));
+    let below = 0, n = 0;
+    for (let x = -20; x < 20; x++) for (let u = 0; u < 16; u++) {
+        const hsh = plantHash(x, 64, x * 3, u, 15 - u);
+        assert.ok(hsh >= 0 && hsh < 1);
+        if (hsh < 0.3) below++;
+        n++;
+    }
+    assert.ok(Math.abs(below / n - 0.3) < 0.05, `${below}/${n} below 0.3`);
+});
+
+/** A meadow of short grass on grass blocks in front of a stone wall; the eye 1.62 above the meadow. */
+function meadow(id = "short_grass") {
+    // fuller plant boxes than the fake world's default sprite, so a ray rarely slips between them
+    const box = { min: { x: 0.05, y: 0, z: 0.05 }, max: { x: 0.95, y: 0.8, z: 0.95 } };
+    const w = createFakeWorld({
+        tints: { "minecraft:short_grass": { red: 0.5, green: 0.75, blue: 0.3 }, "minecraft:grass_block": { red: 0.45, green: 0.7, blue: 0.3 } },
+        shapes: { [`minecraft:${id}`]: { box, passable: true } },
+    });
+    w.fill(-30, 63, -5, 30, 63, 40, "grass_block").fill(-30, 64, 0, 30, 64, 30, id).fill(-30, 64, 31, 30, 80, 31, "stone");
+    return w;
+}
+const MEADOW = { origin: v(0.37, 65.62, -3.43), yaw: 0, pitch: 25, w: 64, h: 48, vfov: 60 };
+
+test("plantPass: a short-grass meadow shows about 30 % grass (its cover) instead of all grass; the rest shows the ground through it", () => {
+    const off = runCapture(MEADOW, meadow());
+    const on = runCapture({ ...MEADOW, plantPass: true }, meadow());
+    const px = (r, key) => r.top.find(([k]) => k === key)?.[1] ?? 0;
+    const all = MEADOW.w * MEADOW.h;
+    assert.ok(px(off, "tile.short_grass.name") > 0.3 * all, `off: ${px(off, "tile.short_grass.name")} of ${all} px are grass`);
+    const share = px(on, "tile.short_grass.name") / px(off, "tile.short_grass.name");
+    assert.ok(share > 0.15 && share < 0.5, `on: ${(share * 100).toFixed(1)} % of the grass pixels stay grass`);
+    assert.ok(px(on, "tile.grass_block.name") > px(off, "tile.grass_block.name") + 0.5 * px(on, "tile.short_grass.name"), JSON.stringify([on.top, off.top]));
+    assert.ok(on.stats.casts > off.stats.casts, "a pass costs a re-cast");
+    assert.equal(on.stats.hopLimit, 0);
+    assert.equal(on.stats.sky + on.stats.haze + on.stats.blocks + on.stats.entities, all);
+});
+
+test("plantPass decides by texel column, not by pixel: a plant seen face-on is whole vertical stripes (blades), never a speckle", () => {
+    // one poppy, close: its box's north face fills many pixels; every picture column through it is all poppy or all
+    // the wall behind, from the box's top to its bottom
+    const w = createFakeWorld();
+    w.fill(-10, 63, -10, 10, 63, 10, "stone").fill(-10, 64, 3, 10, 70, 3, "stone");
+    w.set(0, 64, 0, "poppy");
+    const params = { origin: v(0.5, 64.3, -0.9), yaw: 0, pitch: 0, w: 96, h: 72, vfov: 40, plantPass: true };
+    const r = runCapture(params, w);
+    const off = runCapture({ ...params, plantPass: false }, w);
+    const isPlant = (x) => unpackPixel(x).albedo === blockColor("minecraft:poppy").albedo; // the PLANT colour; the stone is STONE
+    const poppyOff = (k) => isPlant(off.words[k]);
+    let cols = 0, mixed = 0, open = 0, kept = 0;
+    for (let i = 0; i < params.w; i++) {
+        const rows = [];
+        for (let j = 0; j < params.h; j++) if (poppyOff(j * params.w + i)) rows.push(j);
+        if (rows.length < 8) continue;
+        cols++;
+        const inner = rows.slice(2, -2); // away from the box's top and bottom edges
+        const states = new Set(inner.map((j) => isPlant(r.words[j * params.w + i])));
+        if (states.size > 1) mixed++;
+        if (states.has(false)) open++;
+        if (states.has(true)) kept++;
+    }
+    assert.ok(cols >= 20, `${cols} columns see the poppy's face`);
+    assert.equal(mixed, 0, "no picture column is part plant, part wall");
+    assert.ok(open > 0 && kept > 0, `open ${open}, kept ${kept} columns`);
+});
+
+test("plantPass: a plant's top takes the columns of its side that looks at the camera — seen from above through a long lens, a picture column through it is all plant or all ground, from the far edge of its top to the foot of its side (no dotted lattice)", () => {
+    for (const [yaw, label] of [[0, "heading +z: the north face's columns"], [-90, "heading +x: the west face's columns"]]) {
+        const box = { min: { x: 0.1, y: 0, z: 0.1 }, max: { x: 0.9, y: 0.8, z: 0.9 } };
+        const w = createFakeWorld({ shapes: { "minecraft:fern": { box, passable: true } } });
+        w.fill(-10, 63, -10, 10, 63, 10, "stone").set(0, 64, 0, "fern");
+        // 20 blocks back along the heading and 11.5 above the fern, looking 30° down at it through a 4° lens: its top and
+        // one side, nearly without perspective (a picture column is a world column to a third of a texel)
+        const back = yaw === 0 ? v(0.5, 64.4 + 11.547, -19.5) : v(-19.5, 64.4 + 11.547, 0.5);
+        const params = { origin: back, yaw, pitch: 30, w: 96, h: 72, vfov: 4 };
+        const off = runCapture(params, w), on = runCapture({ ...params, plantPass: true }, w);
+        const fernAlbedo = blockColor("minecraft:fern").albedo;
+        const isFern = (x) => unpackPixel(x).albedo === fernAlbedo && unpackPixel(x).kind === KIND_BLOCK && (x & 8) !== 0; // foliage
+        let cols = 0, mixed = 0, open = 0, kept = 0, tops = 0;
+        for (let i = 0; i < params.w; i++) {
+            const rows = [];
+            for (let j = 0; j < params.h; j++) if (isFern(off.words[j * params.w + i])) rows.push(j);
+            if (rows.length < 12) continue;
+            cols++;
+            if (rows.some((j) => unpackPixel(off.words[j * params.w + i]).face === 0)) tops++; // FACE_UP: the top shows in this column
+            const states = new Set(rows.slice(2, -2).map((j) => isFern(on.words[j * params.w + i])));
+            if (states.size > 1) mixed++;
+            if (states.has(false)) open++;
+            if (states.has(true)) kept++;
+        }
+        assert.ok(cols >= 30 && tops >= 30, `${label}: ${cols} columns see the fern, ${tops} of them its top`);
+        // (a column on a texel boundary may change sides once between the near and the far edge)
+        assert.ok(mixed <= 0.15 * cols, `${label}: ${mixed} of ${cols} picture columns are part plant, part ground`);
+        assert.ok(open > 0.3 * cols && kept > 0.1 * cols, `${label}: open ${open}, kept ${kept} columns`);
+    }
+});
+
+test("plantPass: a thin plant closer than PLANT_NEAR to the eye is never drawn — beside the lens it would be bars across the picture; farther plants of another type still show their blades", () => {
+    assert.equal(PLANT_NEAR, 1);
+    const box = { min: { x: 0, y: 0, z: 0.1 }, max: { x: 1, y: 1, z: 0.9 } };
+    const w = createFakeWorld({ shapes: { "minecraft:tall_grass": { box, passable: true }, "minecraft:fern": { box, passable: true } } });
+    w.fill(-10, 63, -10, 10, 63, 12, "stone").fill(-10, 64, 12, 10, 70, 12, "stone");
+    w.fill(-3, 64, 1, 3, 66, 1, "tall_grass"); // a hedge of tall grass 0.6 blocks in front of the eye
+    w.fill(-3, 64, 5, 3, 66, 5, "fern"); // ferns 4.6 blocks out
+    const params = { origin: v(0.5, 65.5, 0.5), yaw: 0, pitch: 0, w: 48, h: 36, vfov: 50 };
+    const px = (r, key) => r.top.find(([k]) => k === key)?.[1] ?? 0;
+    const off = runCapture(params, w);
+    assert.equal(px(off, "tile.tall_grass.name"), 48 * 36, "off: the hedge at the lens is the whole picture");
+    const on = runCapture({ ...params, plantPass: true }, w);
+    assert.equal(px(on, "tile.tall_grass.name"), 0, "on: no pixel of it");
+    const ferns = px(on, "tile.fern.name") / (48 * 36);
+    assert.ok(ferns > 0.15 && ferns < 0.5, `the ferns behind show their blades (${(ferns * 100).toFixed(0)} % of the picture; cover 0.3)`);
+    assert.ok(px(on, "tile.stone.name") > 0.4 * 48 * 36, "…and the wall between them");
+    // the same hedge 1.6 blocks out is drawn again (its blades)
+    const far = runCapture({ ...params, origin: v(0.5, 65.5, -0.5), plantPass: true }, w);
+    assert.ok(px(far, "tile.tall_grass.name") > 0.2 * 48 * 36, JSON.stringify(far.top));
+});
+
+test("plantPass: a plant met on the last cast a pixel has (MAX_HOPS) stays opaque — never haze for a passed plant", () => {
+    const w = createFakeWorld();
+    // barrier, structure_void, glass, then short grass: the grass is the 4th cast
+    w.set(0, 64, 2, "barrier").set(0, 64, 3, "structure_void").set(0, 64, 4, "glass").set(0, 64, 5, "short_grass").fill(-3, 60, 9, 3, 70, 9, "stone");
+    const shot = (plantPass) => runCapture({ origin: v(0.5, 64.3, 0.5), basis: { f: v(0, 0, 1), r: v(-1, 0, 0), u: v(0, 1, 0) }, w: 1, h: 1, vfov: 10, plantPass }, w);
+    for (const pp of [false, true]) {
+        const r = shot(pp);
+        assert.equal(r.stats.casts, MAX_HOPS, `plantPass ${pp}: four casts`);
+        assert.equal(r.stats.hopLimit, 0);
+        assert.equal(unpackPixel(r.words[0]).kind, KIND_BLOCK);
+        assert.deepEqual(r.top, [["tile.short_grass.name", 1]]);
+    }
+});
+
+test("plantPass: rails, kelp and leaves are never passed", () => {
+    const w = createFakeWorld({ shapes: { "minecraft:kelp": "full" } });
+    w.fill(-5, 63, -5, 5, 63, 20, "stone").fill(-5, 64, 2, 5, 64, 2, "rail").fill(-5, 65, 4, 5, 66, 4, "oak_leaves").fill(-5, 67, 6, 5, 68, 6, "kelp").fill(-5, 60, 12, 5, 75, 12, "stone");
+    const base = { origin: v(0.5, 65.5, -1.5), yaw: 0, pitch: 10, w: 32, h: 24, vfov: 70 };
+    const off = runCapture(base, w), on = runCapture({ ...base, plantPass: true }, w);
+    assert.deepEqual(Array.from(on.words), Array.from(off.words));
+});
+
+// ── mobModels ──────────────────────────────────────────────────────────────────
+
+/** A stone wall 8 blocks south of the eye, a cow side-on in front of it (yaw 90: facing −x). */
+function cowScene(yaw = 90) {
+    const w = createFakeWorld();
+    w.fill(-10, 60, 8, 10, 75, 8, "stone").fill(-10, 63, -2, 10, 63, 8, "grass_block");
+    const cow = { typeId: "minecraft:cow", center: v(0.5, 64.7, 4.5), extent: v(0.45, 0.7, 0.45), yaw };
+    return { w, cow };
+}
+const COW_SHOT = { origin: v(0.5, 65.1, -1.5), yaw: 0, pitch: 4, w: 96, h: 72, vfov: 40 };
+
+test("mobModels: a cow side-on is legs, body and head — rays between the legs reach the wall that its box hid; its colours come from the model", () => {
+    const { w, cow } = cowScene();
+    const box = runCapture({ ...COW_SHOT, entities: [cow] }, w);
+    const mdl = runCapture({ ...COW_SHOT, entities: [cow], mobModels: true }, w);
+    const entPx = (r) => r.words.filter((x) => unpackPixel(x).kind === KIND_ENTITY).length;
+    assert.ok(entPx(mdl) > 50, `${entPx(mdl)} model pixels`);
+    // under the body, between the legs: entity in the box picture, the wall or the floor in the model picture
+    let gaps = 0;
+    for (let k = 0; k < box.words.length; k++) {
+        if (unpackPixel(box.words[k]).kind === KIND_ENTITY && unpackPixel(mdl.words[k]).kind !== KIND_ENTITY) gaps++;
+    }
+    assert.ok(gaps > 20, `${gaps} pixels see past the model where the box was`);
+    const albedos = new Set(mdl.words.filter((x) => unpackPixel(x).kind === KIND_ENTITY).map((x) => unpackPixel(x).albedo));
+    assert.ok(albedos.size >= 3, `the model's colours: ${[...albedos]}`);
+    assert.deepEqual(box.mobs, [["entity.cow.name", 1]]);
+    assert.deepEqual(mdl.mobs, [["entity.cow.name", 1]]);
+    assert.equal(mdl.stats.casts, box.stats.casts, "the models change no block cast");
+});
+
+test("mobModels: the model turns with the body yaw — facing the camera the cow is narrow, side-on it is long", () => {
+    const width = (yaw) => {
+        const { w, cow } = cowScene(yaw);
+        const r = runCapture({ ...COW_SHOT, entities: [cow], mobModels: true }, w);
+        let lo = Infinity, hi = -Infinity;
+        r.words.forEach((x, k) => { if (unpackPixel(x).kind === KIND_ENTITY) { lo = Math.min(lo, k % COW_SHOT.w); hi = Math.max(hi, k % COW_SHOT.w); } });
+        return hi - lo + 1;
+    };
+    const side = width(90), front = width(180), back = width(0);
+    assert.ok(side > front + 8, `side ${side} px, front ${front} px`);
+    assert.ok(Math.abs(front - back) <= 2, `front ${front}, back ${back}`);
+});
+
+test("mobModels: OWN parts take the entity's own colour (a sheep's wool dye, a player's armour); no yaw or no model → one box as before", () => {
+    const w = createFakeWorld();
+    w.fill(-10, 60, 8, 10, 75, 8, "stone");
+    const sheep = { typeId: "minecraft:sheep", color: 14, center: v(0.5, 64.6, 4.5), extent: v(0.45, 0.65, 0.45), yaw: 90 };
+    const r = runCapture({ ...COW_SHOT, entities: [sheep], mobModels: true }, w);
+    const albedos = new Set(r.words.filter((x) => unpackPixel(x).kind === KIND_ENTITY).map((x) => unpackPixel(x).albedo));
+    assert.ok(albedos.has(160 + 14), `the red wool (174) among ${[...albedos]}`);
+    // without a yaw, or a type without a model: exactly the v0.1 box
+    for (const e of [{ ...sheep, yaw: undefined }, { typeId: "minecraft:panda", center: v(0.5, 64.6, 4.5), extent: v(0.7, 0.6, 0.7), yaw: 30 }]) {
+        const off = runCapture({ ...COW_SHOT, entities: [e] }, w);
+        const on = runCapture({ ...COW_SHOT, entities: [e], mobModels: true }, w);
+        assert.deepEqual(Array.from(on.words), Array.from(off.words), e.typeId);
+    }
+});
+
+test("mobModels: an eye inside a model's box still sees its other parts (no box pre-test then); the parts around the eye are back faces", () => {
+    const w = createFakeWorld();
+    w.fill(-10, 60, 8, 10, 75, 8, "stone");
+    // a horse facing +z whose model's box holds the eye: above its rump, behind its neck, looking at the neck and back
+    const horse = { typeId: "minecraft:horse", center: v(0.5, 64.8, 2.5), extent: v(0.7, 0.8, 0.7), yaw: 0 };
+    const job = createCapture({ origin: v(0.5, 65.4, 2.0), yaw: 0, pitch: 20, w: 32, h: 24, vfov: 70, entities: [horse], mobModels: true }, w);
+    assert.equal(job.boxes.length, 1);
+    assert.equal(job.boxes[0].eyeInside, true);
+    stepCapture(job, Infinity);
+    const r = captureResult(job);
+    assert.ok(r.stats.entities > 0, "the horse shows");
+});
+
+// ── adaptive ───────────────────────────────────────────────────────────────────
+
+/** A 160×120 scene: a floor, a wall of stone and andesite (one map colour), a tree, two mobs and a player. */
+function scene() {
+    const w = createFakeWorld({ lightFn: (c) => ({ L: 15, S: 15 }) });
+    w.fill(-40, 63, -10, 40, 63, 60, "grass_block").fill(-40, 64, 40, -1, 90, 40, "stone").fill(0, 64, 40, 40, 90, 40, "andesite");
+    w.fill(6, 64, 20, 6, 68, 20, "oak_log").fill(4, 69, 18, 8, 71, 22, "oak_leaves");
+    w.set(-3, 64, 12, "poppy").set(-2, 64, 12, "torch");
+    const entities = [
+        { typeId: "minecraft:cow", center: v(-4.5, 64.7, 16.5), extent: v(0.45, 0.7, 0.45), yaw: 60 },
+        { typeId: "minecraft:pig", center: v(2.5, 64.45, 9.5), extent: v(0.45, 0.45, 0.45), yaw: -30 },
+        { typeId: "minecraft:player", name: "Ann", center: v(11.5, 64.9, 25.5), extent: v(0.3, 0.9, 0.3), yaw: 200 },
+    ];
+    return { w, params: { origin: v(0.37, 65.62, -4.43), yaw: 0, pitch: 6, w: 160, h: 120, vfov: 60, entities } };
+}
+
+test("adaptive: about half the casts at 160×120, under 1 % of the pixels differ, every entity pixel is traced (identical), every copy is counted", () => {
+    const { w, params } = scene();
+    const full = runCapture(params, w);
+    const ad = runCapture({ ...params, adaptive: true }, w);
+    const n = params.w * params.h;
+    assert.ok(ad.stats.casts < 0.7 * full.stats.casts, `casts ${ad.stats.casts} vs ${full.stats.casts}`);
+    let diff = 0;
+    for (let k = 0; k < n; k++) {
+        if (ad.words[k] !== full.words[k]) diff++;
+        if (unpackPixel(full.words[k]).kind === KIND_ENTITY) assert.equal(ad.words[k], full.words[k], `entity pixel ${k}`);
+    }
+    assert.ok(diff <= 0.01 * n, `${diff} of ${n} pixels differ`);
+    assert.equal(ad.stats.pixels, n);
+    assert.equal(ad.stats.sky + ad.stats.haze + ad.stats.blocks + ad.stats.entities, n, "copies counted as sky / haze / blocks");
+    assert.ok(ad.stats.copied > 0.3 * n, `${ad.stats.copied} copied`);
+    assert.equal(ad.stats.entities, full.stats.entities);
+    assert.deepEqual([ad.mobs, ad.who], [full.mobs, full.who]);
+    // the top list counts the copies: its pixels add up like the full trace's, per type within the differing pixels
+    const sum = (r) => r.top.reduce((s, [, c]) => s + c, 0);
+    assert.ok(Math.abs(sum(ad) - sum(full)) <= diff, `top sums ${sum(ad)} vs ${sum(full)}`);
+    for (const [k, c] of full.top) {
+        const got = ad.top.find(([kk]) => kk === k)?.[1] ?? 0;
+        assert.ok(Math.abs(got - c) <= diff, `${k}: ${got} vs ${c}`);
+    }
+    assert.equal(full.stats.copied, undefined, "no 'copied' without the rule");
+});
+
+test("adaptive: a copy needs grid neighbours counted for the same block type — stone and andesite share every word, yet each keeps its own count", () => {
+    const { w, params } = scene();
+    const full = runCapture({ ...params, entities: [] }, w);
+    const ad = runCapture({ ...params, entities: [], adaptive: true }, w);
+    const px = (r, key) => r.top.find(([k]) => k === key)?.[1] ?? 0;
+    let diff = 0;
+    for (let k = 0; k < ad.words.length; k++) if (ad.words[k] !== full.words[k]) diff++;
+    // the boundary between the stone and the andesite is straight: no pixel there may go to the wrong type
+    assert.ok(Math.abs(px(ad, "tile.stone.name") - px(full, "tile.stone.name")) <= diff, `${px(ad, "tile.stone.name")} vs ${px(full, "tile.stone.name")}`);
+    assert.ok(Math.abs(px(ad, "tile.andesite.name") - px(full, "tile.andesite.name")) <= diff);
+    assert.ok(px(full, "tile.stone.name") > 1000 && px(full, "tile.andesite.name") > 1000, JSON.stringify(full.top));
+});
+
+test("adaptive: slicing changes nothing; the grid comes first, the copies cast nothing", () => {
+    const { w, params } = scene();
+    const p = { ...params, w: 80, h: 60, adaptive: true };
+    const one = runCapture(p, w);
+    for (const budget of [1, 7, 333]) {
+        const job = createCapture(p, w);
+        while (!captureDone(job)) stepCapture(job, budget);
+        const r = captureResult(job);
+        assert.deepEqual(Array.from(r.words), Array.from(one.words), `budget ${budget}`);
+        assert.equal(JSON.stringify([r.top, r.mobs, r.who, r.stats]), JSON.stringify([one.top, one.mobs, one.who, one.stats]));
+    }
+    const job = createCapture(p, w);
+    assert.equal(job.order[0], 0);
+    assert.equal(job.order[1], 2, "the grid: every other column…");
+    assert.equal(job.order[40], 2 * 80, "…of every other row");
+    const before = w.calls.casts.length;
+    stepCapture(job, 40 * 30); // the whole grid
+    const gridCasts = w.calls.casts.length - before;
+    assert.ok(gridCasts >= 1200, "every grid pixel is traced");
+});
+
+test("adaptive: a pixel with fewer than two grid neighbours (the last column and the last row of an even picture) is traced, every other pixel of a flat wall is copied", () => {
+    const w = createFakeWorld();
+    w.fill(-30, 40, 10, 30, 100, 10, "stone");
+    const params = { origin: v(0.5, 70.5, 0.5), yaw: 0, pitch: 0, w: 8, h: 6, vfov: 10 }; // narrow: one depth code
+    const full = runCapture(params, w);
+    const ad = runCapture({ ...params, adaptive: true }, w);
+    assert.equal(new Set(full.words).size, 1, "one word everywhere");
+    assert.deepEqual(Array.from(ad.words), Array.from(full.words));
+    // 12 grid pixels; of the 36 others, (7, 0|2|4) and (0|2|4|6, 5) have one grid neighbour and (7, 5) one diagonal: traced
+    assert.equal(ad.stats.copied, 28);
+    assert.equal(ad.stats.casts, 48 - 28);
+    assert.deepEqual(ad.top, full.top);
+});
+
+test("adaptive: copies of sky count as sky, copies of haze as haze", () => {
+    const w = createFakeWorld();
+    const params = { origin: v(0.5, 70.5, 0.5), yaw: 0, pitch: 0, w: 40, h: 30, vfov: 60 };
+    const full = runCapture(params, w);
+    const ad = runCapture({ ...params, adaptive: true }, w);
+    assert.ok(full.stats.sky > 400 && full.stats.haze > 400, JSON.stringify(full.stats));
+    assert.deepEqual(Array.from(ad.words), Array.from(full.words));
+    assert.deepEqual([ad.stats.sky, ad.stats.haze, ad.stats.blocks], [full.stats.sky, full.stats.haze, 0]);
+    assert.ok(ad.stats.copied > 600, `${ad.stats.copied} copied`);
+});
+
+test("adaptive: an entity smaller than a pixel, between four grid pixels that all see the wall, is still there (its screen rectangle is traced)", () => {
+    const w = createFakeWorld();
+    w.fill(-40, 40, 40, 40, 100, 40, "stone");
+    const base = { origin: v(0.5, 70.5, 0.5), yaw: 0, pitch: 0, w: 80, h: 60, vfov: 60 };
+    // a bat 20 blocks out on the ray through pixel (41, 31): odd column, odd row
+    const d = rayDir(rayCamera(basisFromRotation(0, 0), 80, 60, 60), 41, 31);
+    const bat = { typeId: "minecraft:bat", center: v(0.5 + 20 * d.x, 70.5 + 20 * d.y, 0.5 + 20 * d.z), extent: v(0.08, 0.08, 0.08) };
+    const k = 31 * 80 + 41;
+    const full = runCapture({ ...base, entities: [bat] }, w);
+    assert.equal(unpackPixel(full.words[k]).kind, KIND_ENTITY);
+    assert.equal(full.stats.entities, 1, "one pixel");
+    const ad = runCapture({ ...base, entities: [bat], adaptive: true }, w);
+    assert.equal(ad.words[k], full.words[k]);
+    assert.equal(ad.stats.entities, 1);
+    assert.deepEqual(ad.mobs, [["entity.bat.name", 1]]);
+    assert.ok(ad.stats.copied > 2000, "the wall around it is copied");
+});
+
+test("mobModels: a one-box entity in front of a model keeps its own colour (a model part's albedo never leaks to the next box)", () => {
+    const { w, cow } = cowScene();
+    const crate = { typeId: "minecraft:chest_minecart", center: v(0.5, 64.6, 2.5), extent: v(0.25, 0.25, 0.25) };
+    assert.equal(modelOf(crate.typeId), undefined, "no model: one box");
+    const only = runCapture({ ...COW_SHOT, entities: [crate] }, w);
+    const both = runCapture({ ...COW_SHOT, entities: [cow, crate], mobModels: true }, w); // the model first, then the box
+    let px = 0;
+    for (let k = 0; k < only.words.length; k++) {
+        if (unpackPixel(only.words[k]).kind !== KIND_ENTITY) continue;
+        px++;
+        assert.equal(both.words[k], only.words[k], `pixel ${k}: the crate is nearer than the cow`);
+    }
+    assert.ok(px > 30, `${px} crate pixels`);
+    assert.ok(both.stats.entities > only.stats.entities, "the cow shows around it");
+});
