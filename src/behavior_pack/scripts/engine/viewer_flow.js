@@ -76,8 +76,9 @@ const SNAPSHOT_TYPES = Object.freeze(Object.values(SNAPSHOT_IDS));
  * @typedef {{ kind: "camera", camId: string, roll: string, slot: number, index: number, table?: () => void }} CameraView
  * @typedef {{ kind: "snapshot" | "frame", snapJson: string, pic: string, name?: string, key?: string, canTake?: boolean, ident?: any }} SnapshotView
  * @typedef {NegativeView | CameraView | SnapshotView} View
- * @typedef {{ renders: number, hits: number, waits: number, slices: number, sliceMsMax: number, flows: number, renderTicks: { player: string, tick: number }[] }} ViewerStats
- *   sliceMsMax: the longest development slice so far, in ms (one tick's share of a negative)
+ * @typedef {{ renders: number, hits: number, waits: number, slices: number, sliceMs: number, sliceMsMax: number, flows: number, renderTicks: { player: string, tick: number }[] }} ViewerStats
+ *   sliceMs: the development slices' time so far, summed, in ms; sliceMsMax: the longest one (one tick's share of a
+ *   negative)
  */
 
 /**
@@ -139,7 +140,7 @@ export function createViewer(ctx, ui, o = {}) {
     const cache = createLru(o.cacheSize ?? CACHE_SIZE);
     const damaged = o.damaged ?? createDamageLog();
     /** @type {ViewerStats} */
-    const stats = { renders: 0, hits: 0, waits: 0, slices: 0, sliceMsMax: 0, flows: 0, renderTicks: [] };
+    const stats = { renders: 0, hits: 0, waits: 0, slices: 0, sliceMs: 0, sliceMsMax: 0, flows: 0, renderTicks: [] };
     const sleep = (/** @type {number} */ ticks) => new Promise((res) => ctx.later(ticks, () => res(undefined), "viewer wait"));
     const bag = (/** @type {any} */ player) => ctx.session(player).c;
     const log = (/** @type {string} */ m) => ctx.dbg(`viewer: ${m}`);
@@ -226,8 +227,10 @@ export function createViewer(ctx, ui, o = {}) {
                 row = developRows(dctx, words, out, row, row + 1);
                 n += 1;
             }
+            const dt = ctx.clock() - t0;
             stats.slices += 1;
-            stats.sliceMsMax = Math.max(stats.sliceMsMax, ctx.clock() - t0);
+            stats.sliceMs += dt;
+            stats.sliceMsMax = Math.max(stats.sliceMsMax, dt);
             if (row >= dctx.h) return out;
             await sleep(1);
             if (!still()) return undefined;
