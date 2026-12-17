@@ -587,8 +587,8 @@ export function planDiscard(roll, fresh) {
 }
 
 /**
- * The snapshot's filmcam:snap object (spec §1): {v:1, p, roll, fr, dev:{by, byId, day}, h}. codec.encodeSnapshot()
- * asserts it with the picture (≤ 8,000 bytes) before writing.
+ * The snapshot's filmcam:snap object (spec §1): {v:1, p, roll, fr, dev:{by, byId, day}, h}. codec.encodeSnapshotP2()
+ * asserts it and fits the picture next to it (≤ 12,000 bytes together; v0.1's encodeSnapshot: ≤ 8,000) before writing.
  * @param {{ process: Process, roll: string, i: number, header: Record<string, any>, by: string, byId: string, day: number }} o
  */
 export function snapshotSnap(o) {
