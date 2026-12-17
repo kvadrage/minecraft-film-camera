@@ -10,8 +10,9 @@
 //                           slot vanilla drops it): the pending retry, the 12th-frame release and the eject run while
 //                           the inventory may be open. v0.2: it waits while frames of the roll are still exposing
 //                           (their capture jobs: "pending"); frames already developed in the camera (CamFilm.dev, area
-//                           P) stay out of the Exposed Film's fr; a roll with every shot frame developed gives no
-//                           Exposed Film (an empty one disappears): the camera just lets the film go.
+//                           P) stay out of the Exposed Film's fr and go with it as FilmData.dev (its viewers show them
+//                           as 'Developed'); a roll with every shot frame developed gives no Exposed Film (an empty
+//                           one disappears): the camera just lets the film go.
 //  * eject(player)          the camera menu's [Eject film] (ENGINE.film.eject): the MessageForm confirmation
 //                           (eject.*), re-validated at the answer; an unshot roll gives the Film Roll back ('Film
 //                           ejected: the Film Roll is back …'), a shot one is rewound ('Film ejected: develop it …').
@@ -443,7 +444,13 @@ export function createFilmArea(ctx, env) {
         for (let i = 0; i < f.n; i++) if (!dev.has(i)) fr.push(i);
         if (!fr.length) return letGo(player, at.slot, f, chatKey === FILM_MSG.ejectedShot ? FILM_MSG.ejectedEmpty : FILM_MSG.finishedEmpty);
         if (room(player) < 1) return "noroom"; // a free slot that an item on the cursor needs does not count
-        const film = { v: /** @type {1} */ (1), roll: f.roll, cap: f.cap, shot: f.n, by: f.by, byId: f.byId, t0: firstShotTick(f.roll) ?? now, t1: now, fr, m: f.m };
+        // the marks go with the film (FilmData.dev, core/item_data.js: sorted, absent when none — a film without
+        // developed frames is byte-identical to v0.1's): its viewers show those frames as 'Developed'
+        const carried = [...dev].sort((a, b) => a - b);
+        const film = {
+            v: /** @type {1} */ (1), roll: f.roll, cap: f.cap, shot: f.n, by: f.by, byId: f.byId, t0: firstShotTick(f.roll) ?? now, t1: now, fr, m: f.m,
+            ...(carried.length ? { dev: carried } : {}),
+        };
         if (!ctx.items.give(player, ctx.items.newExposedFilm(film))) return "noroom";
         const w = ctx.items.updateCam(at.slot, (/** @type {any} */ c) => (c.film && c.film.roll === f.roll ? { ...c, film: null } : null));
         if (!w) ctx.log(`rewind: roll ${f.roll} is on the new Exposed Film, but the camera could not be emptied (two items name it)`);

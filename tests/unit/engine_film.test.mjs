@@ -569,7 +569,7 @@ test("v0.2 the rewind waits while frames of the roll still expose (their capture
     }
 });
 
-test("v0.2 frames developed in the camera (area P's CamFilm.dev, kept by every camera write) stay out of the Exposed Film's fr at the rewind; junk in dev is ignored", () => {
+test("v0.2 frames developed in the camera (area P's CamFilm.dev, kept by every camera write) stay out of the Exposed Film's fr at the rewind and go with it as FilmData.dev (sorted, shot frames only; none → no dev key); junk in dev is ignored", () => {
     const f = fakeCtx({ keepUnknown: true });
     const env = fakeEnv();
     const p = fakePlayer({ dim: fakeDimension(f.c) });
@@ -577,17 +577,40 @@ test("v0.2 frames developed in the camera (area P's CamFilm.dev, kept by every c
     const film = createFilmArea(f.ctx, env);
     const orig = ENGINE.viewfinder.refreshStatus;
     ENGINE.viewfinder.refreshStatus = () => {};
+    // what the rewind hands to ctx.items.newExposedFilm: core/item_data.js serializeFilm stores FilmData.dev once area
+    // P's format knows it (this branch's drops the unknown field), so the hand-over is what is checked here
+    /** @type {any[]} */
+    const handed = [];
+    const newExposedFilm = f.ctx.items.newExposedFilm;
+    f.ctx.items.newExposedFilm = (/** @type {any} */ data) => {
+        handed.push(JSON.parse(JSON.stringify(data)));
+        return newExposedFilm(data);
+    };
     try {
         storeFrames(f, p, "devd0001", 5);
         const cam = loaded("devd0001", 6);
-        p.inv.setItem(0, cameraStack({ ...cam, film: { ...cam.film, dev: [1, 3, 3, -1, 2.5, 99, "x"] } }, true));
+        // 3 before 1, 3 twice, junk, and 8: below cap but not shot yet (n 6) — never a developed frame
+        p.inv.setItem(0, cameraStack({ ...cam, film: { ...cam.film, dev: [3, 1, 3, -1, 2.5, 8, 99, "x"] } }, true));
         assert.equal(film.rewind(p, { camId: "cam00001" }), "done");
         const got = filmIn(p);
         assert.equal(got.film.shot, 6);
         assert.deepEqual(got.film.fr, [0, 2, 4, 5], "every shot frame but the developed 1 and 3");
         assert.equal(got.film.m, "p1".repeat(6), "the codes as they are");
         assert.ok(f.c.chats.some((m) => m.key === "filmcam.msg.film.finished"));
+        // docs/v0.2-PLAN.md: CamFilm.dev is "carried to the Exposed Film at the rewind" (FilmData.dev: its viewers show
+        // those frames as 'Developed') — sorted, each once, only shot frames
+        assert.equal(handed.length, 1);
+        assert.deepEqual(handed[0].dev, [1, 3], "the developed frames go with the film");
+        assert.deepEqual(handed[0].fr, [0, 2, 4, 5]);
+        // a film with nothing developed carries no dev at all: byte-identical to a v0.1 Exposed Film
+        storeFrames(f, p, "devd0002", 2);
+        p.inv.setItem(0, cameraStack(loaded("devd0002", 2), true));
+        assert.equal(film.rewind(p, { camId: "cam00001" }), "done");
+        assert.equal(handed.length, 2);
+        assert.equal("dev" in handed[1], false, "no dev key without developed frames");
+        assert.deepEqual(Object.keys(handed[1]), ["v", "roll", "cap", "shot", "by", "byId", "t0", "t1", "fr", "m"]);
     } finally {
+        f.ctx.items.newExposedFilm = newExposedFilm;
         ENGINE.viewfinder.refreshStatus = orig;
     }
 });
