@@ -917,7 +917,8 @@ test("thermal: markers on the viewer's side of each mob's box (retail P2), only 
 /**
  * A fake dimension.getBlockFromRay over solid cells for the v0.2 occlusion rays: the nearest cell the ray enters
  * (passable cells only with includePassableBlocks), a ray starting inside a cell gets that cell, each call's options
- * recorded; `throws(o, d, opts)` true → it throws like a ray into a non-ticking chunk.
+ * recorded; `throws(o, d, opts)` true → it throws like a ray into a non-ticking chunk. Like the engine (F46),
+ * maxDistance counts CELL STEPS from the origin's cell, inclusive: a cell more steps away is never reached.
  */
 function wallWorld(cells, throws = () => false) {
     const calls = [];
@@ -925,9 +926,11 @@ function wallWorld(cells, throws = () => false) {
         calls.push(opts);
         if (throws(o, d, opts)) throw new Error("not in a chunk currently loaded and ticking");
         const u = normalize(d);
+        const steps = (c) => Math.abs(c.x - Math.floor(o.x)) + Math.abs(c.y - Math.floor(o.y)) + Math.abs(c.z - Math.floor(o.z));
         let best = null;
         for (const c of cells) {
             if (c.passable && !opts?.includePassableBlocks) continue;
+            if (opts?.maxDistance !== undefined && steps(c.cell) > opts.maxDistance) continue;
             const inCell = o.x >= c.cell.x && o.x < c.cell.x + 1 && o.y >= c.cell.y && o.y < c.cell.y + 1 && o.z >= c.cell.z && o.z < c.cell.z + 1;
             const h = inCell ? { t: 0, face: "Up" } : rayBox(o, u, c.cell, { x: c.cell.x + 1, y: c.cell.y + 1, z: c.cell.z + 1 });
             if (h && (!best || h.t < best.h.t)) best = { c, h };
@@ -1073,6 +1076,136 @@ test("thermal v0.2: an occlusion ray that throws (a non-ticking chunk) hides tha
         assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
+    }
+});
+
+test("thermal v0.2: the occlusion ray reaches a wall on a diagonal (F46: maxDistance counts cell steps — castSteps, not blocks) and an oblique face pulls the marker further toward the eye (the struck face's normal comes from the ray's entry into the cell)", () => {
+    // the eye (70.5, -58.38, 10.5); a wall segment x 82, z 17..23, 6 high; a cow 18.5 blocks out at (84.5, 22.5) behind it:
+    // the wall cell on the line is 22–23 cell steps away — more than the 19 blocks of the aim
+    const cells = [];
+    for (let z = 17; z <= 23; z++) for (let y = -61; y <= -56; y++) cells.push({ cell: { x: 82, y, z } });
+    const world = wallWorld(cells);
+    const centre = { x: 84.5, y: -59.35, z: 22.5 };
+    const { p, c, vf, rec } = thermalScene([fakeMob("cow1", "minecraft:cow", centre, { x: 0.45, y: 0.65, z: 0.45 })], world);
+    try {
+        advance(c, 12);
+        const eye = p.getHeadLocation();
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        assert.ok(heat.length >= 3, `${heat.length} markers (${JSON.stringify(vf.thermal.stats)})`);
+        const d = dist3(centre, eye);
+        const u = { x: (centre.x - eye.x) / d, y: (centre.y - eye.y) / d, z: (centre.z - eye.z) / d };
+        const hitT = (82 - eye.x) / u.x; // the wall's West face
+        const ang = Math.max(MIN_ANGLE, (0.5 * 1.3) / d), tan = Math.sqrt(1 - u.x * u.x) / u.x;
+        assert.ok(ang * tan * hitT > 2 * OCC_PULL, "the oblique pull is well beyond the head-on 0.15");
+        for (const h of heat) {
+            assert.deepEqual(h.m.rgb, [OCC_DIM, 0.45 * OCC_DIM, 0.05 * OCC_DIM], "seen through the wall: dimmed (a ray cast for 19 steps would miss the wall and call it clear)");
+            assert.ok(h.loc.x < 82, `in front of the wall's West face: x ${h.loc.x}`);
+            assert.ok(Math.abs(dist3(h.loc, eye) - hitT * (1 - ang * tan)) < 1e-6, `pulled by ang × tan α of the way: ${dist3(h.loc, eye)} of ${hitT}`);
+        }
+        const occ = world.calls.filter((o) => o && o.includePassableBlocks === false);
+        assert.ok(occ.some((o) => o.maxDistance > Math.ceil(d) + 3), `cell steps, not blocks: ${occ.map((o) => o.maxDistance).slice(0, 4)}`);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("thermal v0.2: after the re-cast past a block around the eye (F50) the occluder's distance is still measured from the eye — a wall 4.5 blocks ahead of a head in a cobweb gets its markers just in front of its near face", () => {
+    const cells = [{ cell: { x: 70, y: -59, z: 10 }, typeId: "minecraft:web" }];
+    for (let x = 66; x <= 75; x++) for (let y = -61; y <= -57; y++) cells.push({ cell: { x, y, z: 15 } });
+    const { p, c, rec } = thermalScene([fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 19.5 }, { x: 0.45, y: 0.65, z: 0.45 })], wallWorld(cells));
+    try {
+        advance(c, 12);
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        assert.ok(heat.length >= 4, `${heat.length} markers`);
+        for (const h of heat) {
+            assert.ok(h.loc.z < 15 && h.loc.z >= 15 - OCC_PULL - 0.02, `just in front of the wall's near face z 15: ${h.loc.z}`);
+            assert.equal(h.m.rgb[0], OCC_DIM);
+        }
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("thermal v0.2: each viewer keeps its span cache between emissions (one reverse ray per candidate per 10 ticks, not one per emission) and drops the entries of mobs that left its candidates", () => {
+    // a far cow (one aim per emission) 20 blocks out behind a high 1-block wall: centre and top hidden, x-rayed
+    const cells = [];
+    for (let x = 66; x <= 75; x++) for (let y = -61; y <= -54; y++) cells.push({ cell: { x, y, z: 25 } });
+    const cow = fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 30.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    const { p, c, vf, rec } = thermalScene([cow], wallWorld(cells));
+    try {
+        advance(c, 31);
+        const st = vf.thermal.stats;
+        assert.ok(st.emissions >= 10 && st.occluded === st.emissions, `one dimmed blob per emission: ${JSON.stringify(st)}`);
+        assert.ok(st.backRays >= 2 && st.backRays <= Math.ceil(st.emissions / 3), `the reverse ray is cached for 10 ticks: ${st.backRays} of ${st.emissions} emissions`);
+        assert.equal(st.cachedSpans, st.emissions - st.backRays);
+        assert.ok(p.particles.filter((x) => x.id === PARTICLE_ID).every((h) => h.loc.z < 25 && h.m.rgb[0] === OCC_DIM));
+        assert.deepEqual([...vf.thermal.viewer("p1").spans.keys()], ["cow1"]);
+        c.entities = [];
+        advance(c, 10); // the next candidate refresh
+        assert.equal(vf.thermal.viewer("p1").spans.size, 0, "the cow left: its entry is dropped");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("thermal v0.2 under load: many viewers of a dense scene back off to 9 ticks (the backoff counts each viewer's occlusion rays with its spawns) and one tick never spawns more than 160 markers", () => {
+    const t = setup();
+    const { c, vf, rec } = t;
+    try {
+        const others = Array.from({ length: 44 }, (_, i) => fakePlayer(`q${String(i).padStart(2, "0")}`));
+        c.players.push(...others);
+        advance(c, 10); // their location rings
+        const all = [t.p, ...others];
+        // 16 iron golems 5–8 blocks ahead of everybody (all players stand in one place): 4 points each
+        const golems = Array.from({ length: 16 }, (_, i) => fakeMob(`g${i}`, "minecraft:iron_golem", { x: 67 + (i % 8), y: -58.65, z: 15.5 + 2 * Math.floor(i / 8) }, { x: 0.7, y: 1.35, z: 0.7 }));
+        for (const pl of all) {
+            pl.dimension.getEntities = () => golems;
+            pl.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+            vf.raise(pl, {});
+        }
+        assert.equal(vf.thermal.count(), 45);
+        advance(c, 30);
+        // one viewer: 10 golems fit the ray budget — 40 spawns, 40 rays → a load of 48 + 1.5 × 40 = 108 per emission;
+        // 45 × 108 / 6 = 810 > 160, / 9 = 540 > 160: the last level. Spawns alone (45 × 48 / 9 = 240) say so too, but 12
+        // viewers below tell them apart
+        assert.equal(vf.thermal.level(), 2);
+        assert.equal(Math.max(...all.map((pl) => vf.thermal.viewer(pl.id).rays)), RAY_BUDGET);
+        const from = c.tick;
+        const perTick = new Map();
+        for (const pl of all) pl.particles.length = 0;
+        for (let i = 0; i < 18; i++) {
+            advance(c, 1);
+            let n = 0;
+            for (const pl of all) { n += pl.particles.length; pl.particles.length = 0; }
+            perTick.set(c.tick, n);
+        }
+        assert.ok([...perTick.values()].every((n) => n <= 160), `≤ 160 per tick from ${from}: ${[...perTick.values()]}`);
+        assert.ok([...perTick.values()].some((n) => n === 160), "5 viewers due in one tick want 200: cut to 160");
+        assert.ok(vf.thermal.stats.dropped > 0);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+    // 12 viewers: spawns alone fit 6 ticks (12 × 48 / 6 = 96), with the rays they need 9 (12 × 108 / 6 = 216 > 160)
+    const u = setup();
+    try {
+        const others = Array.from({ length: 11 }, (_, i) => fakePlayer(`q${String(i).padStart(2, "0")}`));
+        u.c.players.push(...others);
+        advance(u.c, 10);
+        const golems = Array.from({ length: 16 }, (_, i) => fakeMob(`g${i}`, "minecraft:iron_golem", { x: 67 + (i % 8), y: -58.65, z: 15.5 + 2 * Math.floor(i / 8) }, { x: 0.7, y: 1.35, z: 0.7 }));
+        for (const pl of [u.p, ...others]) {
+            pl.dimension.getEntities = () => golems;
+            pl.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+            u.vf.raise(pl, {});
+        }
+        advance(u.c, 30);
+        assert.equal(u.vf.thermal.level(), 2, "the rays count in the backoff");
+        assert.deepEqual(u.c.errors, []);
+    } finally {
+        u.rec.restore();
     }
 });
 
