@@ -1210,3 +1210,60 @@ test("the darkroom's actionbar lines fit the iPad's width (≤ 48 characters in 
     }
     assert.equal(renderLine(tr(KEY_NOTHING), "en_US"), "Nothing to develop yet");
 });
+
+// ── review round (v0.2): what the tests above could not catch ──────────────────
+test("a camera's D1 with nothing to develop (back from its frames by [Darkroom Table], or the frames went meanwhile): 'Nothing to develop yet', the damaged count, only [View negatives]", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const damaged = createDamageLog();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 1, damaged });
+    const p = w.player("Cam", { mode: "creative" });
+    // three shot frames: 0 developed, 1 stored but known damaged, 2 still being exposed
+    const { roll, camId } = giveCamera(w, p, { shot: 3, stored: 2, dev: [0] });
+    dark.reopen(p, { slot: 0, roll, camId }, null); // what the viewer's [Darkroom Table] calls
+    await settle();
+    assert.equal(ui.shown.length, 1, "D1 is shown (a tap on the table would not: it says so on the actionbar)");
+    assert.deepEqual(bodyLines(ui.shown[0].body), ["Film in the camera ∙ frames: 2 ∙ Cam", "Process: As shot (Full color — frames: 1)", "Creative mode: developing is free"],
+        "frame 2 has a record: it can be developed");
+    damaged.add(roll, 1);
+    dark.reopen(p, { slot: 0, roll, camId }, null);
+    await settle();
+    assert.deepEqual(bodyLines(ui.shown[1].body), ["Film in the camera ∙ frames: 2 ∙ Cam", "Nothing to develop yet", "Damaged frames: 1"]);
+    assert.deepEqual(btnKeys(ui.shown[1]), [KEYS.btnNegatives], "no develop button, no [Discard the film]: the film is in the camera");
+    // every frame developed: the page says so too, without a damaged line
+    const w2 = fakeWorld(), ui2 = fakeUi();
+    const dark2 = createDarkroom(w2.ctx, ui2, { viewer: () => undefined, nameOf, day: () => 1 });
+    const p2 = w2.player();
+    const c2 = giveCamera(w2, p2, { shot: 2, dev: [0, 1] });
+    dark2.reopen(p2, { slot: 0, roll: c2.roll, camId: c2.camId }, null);
+    await settle();
+    assert.deepEqual(bodyLines(ui2.shown[0].body), ["Film in the camera ∙ frames: 0 ∙ Alex", "Nothing to develop yet"]);
+    assert.deepEqual(btnKeys(ui2.shown[0]), [KEYS.btnNegatives]);
+    assert.deepEqual([...w.errors, ...w2.errors], []);
+});
+
+test("the dev marks are a read-modify-write of the camera AS IT IS at the write (area S's rule for every camera write): fields this build doesn't know, on the camera and on its film, survive it", async () => {
+    const w = fakeWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 1 });
+    const p = w.player("Cam", { mode: "creative" });
+    giveCamera(w, p, { shot: 2 });
+    // ctx.items.updateCam hands the writer the parsed camera; a later build's parser may hand it more
+    const real = w.ctx.items.updateCam;
+    /** @type {any[]} */
+    const wrote = [];
+    w.ctx.items.updateCam = (s, fn) => real(s, (c) => {
+        const next = fn({ ...c, later: 7, film: { ...c.film, extra: "x" } });
+        wrote.push(next);
+        return next;
+    });
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(p, camPress(0));
+    await settle();
+    w.runJob();
+    assert.equal(wrote.length, 1, "one camera write");
+    assert.equal(wrote[0].later, 7, "an unknown camera field is kept");
+    assert.equal(wrote[0].film.extra, "x", "an unknown film field is kept");
+    assert.deepEqual(wrote[0].film.dev, [0, 1]);
+    assert.deepEqual({ n: wrote[0].film.n, m: wrote[0].film.m }, { n: 2, m: "p1p1" }, "n and m untouched");
+    assert.deepEqual(camOf(p).film.dev, [0, 1]);
+    assert.deepEqual(w.errors, []);
+});

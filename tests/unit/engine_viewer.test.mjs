@@ -12,7 +12,7 @@ import { createViewer, frameHeader, NEG_MIN_ROWS, NEG_SLICE_MS, SOUND_PAGE } fro
 import { createDamageLog } from "../../src/behavior_pack/scripts/engine/darkroom_job.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { memoryKV, loadStore, newRollId, commitStoreFrame, FILM_CAP, deleteFrames, rollInfo, frameKey } from "../../src/behavior_pack/scripts/core/film_store.js";
-import { encodeStoreFrame, encodeSnapshot, encodeSnapshotP2, SNAPSHOT_IDS, decodeSnapshot } from "../../src/behavior_pack/scripts/core/codec.js";
+import { encodeStoreFrame, decodeStoreFrame, encodeSnapshot, encodeSnapshotP2, SNAPSHOT_IDS, decodeSnapshot } from "../../src/behavior_pack/scripts/core/codec.js";
 import { develop, TC_GREY } from "../../src/behavior_pack/scripts/core/develop.js";
 import { fineText, tcText, parsePicture } from "../../src/behavior_pack/scripts/core/glyphs.js";
 import { PICTURE_MARKERS } from "../../src/behavior_pack/scripts/core/ui_codes.js";
@@ -816,5 +816,65 @@ test("a damaged v0.2 snapshot (160×120, its P2 picture cut short) keeps its cap
     assert.ok(hasKey(ui.shown[0].body, "filmcam.msg.caption.by") && hasKey(ui.shown[0].body, "filmcam.msg.caption.where"),
         `the card of its 160×120 header: ${JSON.stringify(ui.shown[0].body).slice(0, 200)}`);
     assert.deepEqual(buttonKeys(ui.shown[0]), [KEYS.picture]);
+    assert.deepEqual(w.errors, []);
+});
+
+test("the camera's frames, area S's rule: a frame without a record is 'Being exposed…' only for the capture job of its roll that names its index (data.i); a job naming another index, a develop job of the roll or another roll's capture leave it blank (a lost frame)", async () => {
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+    const p = w.player();
+    // 4 shot frames: 0 and 1 stored, 2 lost (no record, no job), 3 reserved by a capture that still runs
+    const { roll } = giveCamera(w, p, { shot: 4, stored: 2 });
+    w.jobs.push({ kind: "capture", data: { roll, i: 3 } });
+    ui.answers.push(press(KEYS.next), press(KEYS.next), press(KEYS.next));
+    assert.equal(v.openCameraFrames(p), true);
+    await w.tick(120);
+    assert.equal(ui.shown.length, 4);
+    assert.deepEqual(ui.shown[2].body, { translate: KEYS.blank }, "frame 3: no record and no job names it — lost, not being exposed");
+    assert.equal(render(ui.shown[2].title), "Frame 3/12");
+    assert.deepEqual(ui.shown[3].body, { translate: KEYS.exposing }, "frame 4: the job's reserved index");
+    // a develop job of the roll and captures of ANOTHER roll (one naming the same index): nothing of this roll is exposed
+    w.jobs.length = 0;
+    w.jobs.push({ kind: "develop", data: { roll } }, { kind: "capture", data: { roll: "other001" } }, { kind: "capture", data: { roll: "other001", i: 3 } });
+    v.openCameraFramesOf(p, { camId: "cam00001", roll, slot: 0, index: 3 });
+    await w.tick(40);
+    assert.equal(ui.shown.length, 5);
+    assert.deepEqual(ui.shown[4].body, { translate: KEYS.blank }, "frame 4 once its own capture is gone");
+    assert.deepEqual(w.errors, []);
+});
+
+test("the camera's frames: the same camera with another film (rewound and reloaded while its frames were open) ends the view — the new film is never paged over the old roll's records", async () => {
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+    const p = w.player();
+    const old = giveCamera(w, p, { shot: 2 });
+    // the reload: the same camera (its id), a new roll with three reserved frames and no record yet
+    const reloaded = { roll: "r0ll0002", n: 3, cap: FILM_CAP, by: p.name, byId: p.id, m: "p1p1p1" };
+    assert.notEqual(reloaded.roll, old.roll);
+    ui.answers.push((f) => {
+        p.inv[0].dp[CAM_DP] = serializeCam({ v: 1, id: old.camId, mode: "plain", zoom: 1, film: reloaded });
+        return press(KEYS.next)(f);
+    });
+    assert.equal(v.openCameraFrames(p), true);
+    await w.tick(60);
+    assert.equal(ui.shown.length, 1, "no page after the film changed (frame 2 of the old roll is still in the store)");
+    assert.equal(parseCam(p.inv[0].dp[CAM_DP]).film.roll, reloaded.roll);
+    assert.deepEqual(w.errors, []);
+});
+
+test("negatives opened in the text tier, then [Picture] → fine: the frame is developed then — the text tier's header-only cache entry is no picture", async () => {
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+    const p = w.player();
+    const { roll } = giveFilm(w, p, { frames: 1 });
+    w.prefs.set(`${p.id}|tier`, "text");
+    ui.answers.push((f) => {
+        assert.equal(v.stats().renders, 0, "the text tier developed nothing");
+        return press(KEYS.picture)(f);
+    });
+    v.openNegatives(p, press0());
+    await w.tick(60);
+    assert.equal(ui.shown.length, 2);
+    assert.ok(hasKey(ui.shown[0].body, "filmcam.msg.caption.where"), "the caption card first");
+    const rec = decodeStoreFrame(w.store.kv.get(frameKey(roll, 0)));
+    assert.equal(ui.shown[1].body, tcText(develop(rec.words, rec.header, "negative"), W, H), "fine: the frame's negative, developed now");
+    assert.equal(v.stats().renders, 1);
     assert.deepEqual(w.errors, []);
 });
