@@ -6,12 +6,12 @@ import { createCaptureArea, SHUTTER_SOUND, CURSOR_RETRY_TICKS, CLICK_HOLD_TICKS 
 import { createActionbar, postMessage, setProgress, setStatus, render, endAlert } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import {
     createFrameEncoder, headerOf, readSnapshot, dimensionAdapter, knownBlockTypes, entitySnap, shotCode, weatherWord,
-    WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H,
+    WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H, ENCODE_POSITIONS,
 } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import { createFilmArea } from "../../src/behavior_pack/scripts/engine/film_area.js";
 import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
 import {
-    encodeStoreFrame, decodeStoreFrame, fitHeader, STORE_FRAME_MAX, utf8Bytes,
+    encodeStoreFrame, decodeStoreFrame, fitHeader, STORE_FRAME_MAX, utf8Bytes, encodeStoreFrameW1, storeRecordParts,
 } from "../../src/behavior_pack/scripts/core/codec.js";
 import {
     frameKey, rollKey, rollInfo, storedFrames, FILM_STORE_MAX, FILM_SHARE_MAX, ORPHAN_AGE, OP_HINT_TICKS, decodeRollRecord,
@@ -640,25 +640,34 @@ test("readSnapshot: every read of the shutter tick — pose, FOV (zoomFov when t
     assert.equal(shotCode("plain", 8), "p8");
 });
 
-test("the frame encoder builds exactly encodeStoreFrame's record, a few rows per step, for 80×60 and 96×43; headerOf reads the header back", () => {
+test("the frame encoder builds exactly encodeStoreFrame's v0.2 record (R1, parts declared past one property), a few hundred plane bytes per step, at every size; headerOf reads the header back, also from part 0 alone and from a v0.1 record", () => {
     const r = rng(3);
-    for (const [w, h] of [[80, 60], [96, 43]]) {
+    for (const [w, h] of [[80, 60], [96, 43], [120, 90], [160, 120]]) {
         const words = new Uint32Array(w * h).map(() => Math.floor(r() * 2 ** 32));
         const header = fitHeader({ v: 1, w, h, pal: 1, mode: "plain", zoom: 1, by: "Ünïcödé", byId: "1", tick: 77, top: [["tile.stone.name", 3]], mobs: [], who: [] });
         const enc = createFrameEncoder(header, words);
         let steps = 0;
         while (!enc.step()) steps++;
-        assert.equal(enc.record(), encodeStoreFrame(header, words), `${w}×${h}`);
-        assert.ok(steps >= Math.floor(h / 3), `sliced (${steps} steps)`);
-        assert.deepEqual(headerOf(enc.record()), header);
-        assert.ok(utf8Bytes(enc.record()) <= STORE_FRAME_MAX);
+        const rec = enc.record();
+        assert.equal(rec, encodeStoreFrame(header, words), `${w}×${h}`);
+        assert.ok(rec.includes('"px":"R1:'), "R1");
+        assert.ok(steps >= Math.floor((4 * w * h) / ENCODE_POSITIONS) - 1, `sliced (${steps} steps)`);
+        assert.deepEqual(headerOf(rec), header);
+        const parts = storeRecordParts(rec);
+        assert.equal(parts.length > 1, w * h > 4800, "noise needs more than one property past 80×60 (R1's worst case there is 25,806 chars)");
+        assert.deepEqual(headerOf(parts[0]), header, "the header is in part 0");
+        for (const p of parts) assert.ok(utf8Bytes(p) <= STORE_FRAME_MAX);
+        assert.deepEqual(decodeStoreFrame(rec).words, words);
     }
+    const v1 = encodeStoreFrameW1(fitHeader({ v: 1, w: 80, h: 60, pal: 1, mode: "plain", zoom: 1, tick: 5, top: [], mobs: [], who: [] }), new Uint32Array(4800));
+    assert.equal(headerOf(v1)?.tick, 5, "a v0.1 W1 record");
     assert.throws(() => createFrameEncoder({ v: 2, w: 80, h: 60 }, new Uint32Array(4800)), RangeError);
     assert.throws(() => createFrameEncoder({ v: 1, w: 80, h: 60 }, new Uint32Array(10)), RangeError);
-    const bad = createFrameEncoder({ v: 1, w: 80, h: 60 }, [...new Uint32Array(4800)].map((x, i) => (i === 7 ? -1 : x)));
-    assert.throws(() => { while (!bad.step()); }, RangeError, "a word that is no uint32");
+    assert.throws(() => createFrameEncoder({ v: 1, w: 80, h: 60 }, [...new Uint32Array(4800)].map((x, i) => (i === 7 ? -1 : x))), RangeError, "a word that is no uint32");
     assert.equal(headerOf("nonsense"), null);
     assert.equal(headerOf('{"v":1,"h":{bad,"px":"W1:"}'), null);
+    assert.deepEqual(headerOf('{"v":1,"n":2,"h":{"w":1},"px":"R1:AA'), { w: 1 }, "the start of a multi-part record's part 0");
+    assert.equal(headerOf('{"v":1,"n":2,"h":[1],"px":"R1:AA'), null, "a header that is no object");
 });
 
 test("frameHeader: the shutter's fields + the counters + reach and ms; lists trimmed to 1 KB", () => {
