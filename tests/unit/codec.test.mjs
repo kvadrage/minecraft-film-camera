@@ -3,12 +3,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     W1_PREFIX, R1_PREFIX, P1_PREFIX, FRAME_SIZES, HEADER_MAX, STORE_FRAME_MAX, SNAPSHOT_DATA_MAX, PHOTO_FRAME_RECORD_MAX,
-    PROPERTY_MAX, PROCESS_RANGES, SNAPSHOT_IDS,
+    PROPERTY_MAX, PROCESS_RANGES, SNAPSHOT_IDS, STORE_PARTS_MAX, STORE_RECORD_MAX,
     isFrameSize, utf8Bytes, base64urlChars, base64urlEncode, base64urlDecode,
     w1Chars, encodeW1, decodeW1,
     p1MaxBytes, p1MaxChars, encodeP1Tokens, decodeP1Tokens, encodeP1, decodeP1,
     fitHeader, encodeHeader, decodeHeader,
     encodeStoreFrame, decodeStoreFrame, encodeSnapshot, decodeSnapshot, encodePhotoFrameRecord, decodePhotoFrameRecord,
+    encodeStoreFrameW1, createStoreFrameEncoder, storeRecordParts, storeRecordPartCount, storeRecordJson,
+    r1MaxBytes, r1MaxChars, createR1Encoder, encodeR1, decodeR1,
 } from "../../src/behavior_pack/scripts/core/codec.js";
 import {
     packPixel, hazeWord, depthCode, SKY_WORD, KIND_BLOCK, KIND_ENTITY, FACE_UP, FACE_NS, FACE_EW,
@@ -29,6 +31,9 @@ function rng(seed) {
 }
 const B64URL = /^[A-Za-z0-9_-]*$/;
 const SIZES = FRAME_SIZES.map(({ w, h }) => [w, h]);
+/** The sizes v0.1's W1 records and P1 pictures were made in (one property each; v0.2's larger sizes are R1, and P2 —
+ *  area P — for pictures). The picture tests keep to these. */
+const V01_SIZES = [[80, 60], [96, 43]];
 const PROCESSES = Object.keys(PROCESS_RANGES); // color, bw, night, ir, negative
 const SNAP_PROCESSES = Object.keys(SNAPSHOT_IDS); // bw, color, night, ir
 /** Calls a decoder; it must never throw and must answer {ok:true,…} or {ok:false, reason: non-empty string}. */
@@ -173,9 +178,9 @@ function structuredIndices(process, w, h, r) {
     return out;
 }
 
-test("sizes and limits are the spec's numbers", () => {
-    assert.deepEqual(SIZES, [[80, 60], [96, 43]]);
-    assert.ok(isFrameSize(80, 60) && isFrameSize(96, 43));
+test("sizes and limits are the spec's numbers (v0.2: 120×90 and 160×120 frames, records of up to four properties)", () => {
+    assert.deepEqual(SIZES, [[80, 60], [96, 43], [120, 90], [160, 120]]);
+    assert.ok(isFrameSize(80, 60) && isFrameSize(96, 43) && isFrameSize(120, 90) && isFrameSize(160, 120));
     for (const [w, h] of [[60, 80], [96, 54], [80, 61], [0, 0], ["80", 60], [80.0000001, 60]]) assert.ok(!isFrameSize(w, h), `${w}×${h}`);
     assert.equal(w1Chars(80, 60), 25603);
     assert.equal(w1Chars(96, 43), 22019);
@@ -183,7 +188,10 @@ test("sizes and limits are the spec's numbers", () => {
     assert.equal(p1MaxChars(80, 60), 6454);
     assert.equal(p1MaxChars(96, 43), 5551);
     assert.deepEqual([HEADER_MAX, STORE_FRAME_MAX, SNAPSHOT_DATA_MAX, PHOTO_FRAME_RECORD_MAX, PROPERTY_MAX], [1024, 27000, 8000, 8000, 32767]);
-    assert.ok(STORE_FRAME_MAX < PROPERTY_MAX, "a frame record fits one dynamic property (F17)");
+    assert.ok(STORE_FRAME_MAX < PROPERTY_MAX, "a frame record (or one part of it) fits one dynamic property (F17)");
+    assert.deepEqual([STORE_PARTS_MAX, STORE_RECORD_MAX], [4, 108000]);
+    assert.deepEqual([r1MaxBytes(80, 60), r1MaxChars(80, 60), r1MaxBytes(160, 120), r1MaxChars(160, 120)], [19352, 25806, 77400, 103203]);
+    assert.ok(r1MaxChars(160, 120) + HEADER_MAX + 26 <= STORE_RECORD_MAX, "R1's worst case at 160×120 with a full header fits four parts");
     assert.deepEqual(PROCESS_RANGES, { color: [0, 127], bw: [128, 159], night: [160, 191], ir: [192, 223], negative: [224, 255] });
     assert.deepEqual(SNAPSHOT_IDS, { bw: "filmcam:snapshot_bw", color: "filmcam:snapshot_color", night: "filmcam:snapshot_night", ir: "filmcam:snapshot_ir" });
 });
@@ -277,9 +285,9 @@ test("W1 encoder asserts: size, word count, uint32 words", () => {
     }
 });
 
-test("W1 decoder fuzz: prefix, reserved R1, size, length, alphabet, non-strings → a reason, never a throw", () => {
+test("W1 decoder fuzz: prefix, an R1 payload, size, length, alphabet, non-strings → a reason, never a throw", () => {
     const good = encodeW1(sceneWords(80, 60), 80, 60);
-    failsWith(noThrow(() => decodeW1("R1:" + good.slice(3), 80, 60), "R1"), /R1.*reserved/, "R1 is reserved in v0.1");
+    failsWith(noThrow(() => decodeW1("R1:" + good.slice(3), 80, 60), "R1"), /an R1 payload \(decodeR1 reads it\)/, "R1 goes to decodeR1");
     for (const pre of ["W2:", "w1:", "P1:", "W1", ":W1", "\u0000\u0000\u0000"]) {
         failsWith(noThrow(() => decodeW1(pre + good.slice(3), 80, 60), pre), /unknown format/, pre);
     }
@@ -376,11 +384,11 @@ test("fitHeader trims who/mobs/top from the longest list until the JSON fits; a 
     assert.throws(() => encodeHeader(f2), RangeError);
 });
 
-test("store frame record: ≤ 27,000 bytes even with a 1,024-byte header; exact round trip; both sizes", () => {
-    for (const [w, h] of SIZES) {
+test("v0.1 store frame record (W1): ≤ 27,000 bytes even with a 1,024-byte header; exact round trip; both v0.1 sizes; still read", () => {
+    for (const [w, h] of V01_SIZES) {
         const header = headerOfBytes(1024, w, h);
         const words = sceneWords(w, h);
-        const rec = encodeStoreFrame(header, words);
+        const rec = encodeStoreFrameW1(header, words);
         const bytes = utf8Bytes(rec);
         assert.equal(bytes, 11 + 1024 + 7 + w1Chars(w, h) + 2, "{\"v\":1,\"h\":…,\"px\":\"…\"}");
         assert.ok(bytes <= STORE_FRAME_MAX, `${w}×${h}: ${bytes} B`);
@@ -389,19 +397,21 @@ test("store frame record: ≤ 27,000 bytes even with a 1,024-byte header; exact 
         assert.deepEqual(d.header, header);
         assert.deepEqual(d.words, words);
     }
-    assert.equal(utf8Bytes(encodeStoreFrame(headerOfBytes(1024), sceneWords(80, 60))), 26647);
-    assert.throws(() => encodeStoreFrame(headerOfBytes(1025), sceneWords(80, 60)), RangeError);
-    assert.throws(() => encodeStoreFrame(typicalHeader(96, 43), sceneWords(80, 60)), RangeError, "words don't match the header's size");
+    assert.equal(utf8Bytes(encodeStoreFrameW1(headerOfBytes(1024), sceneWords(80, 60))), 26647);
+    assert.throws(() => encodeStoreFrameW1(headerOfBytes(1025), sceneWords(80, 60)), RangeError);
+    assert.throws(() => encodeStoreFrameW1(typicalHeader(96, 43), sceneWords(80, 60)), RangeError, "words don't match the header's size");
+    assert.throws(() => encodeStoreFrameW1(typicalHeader(120, 90), sceneWords(120, 90)), RangeError, "W1 at 120×90 needs more than one property");
+    for (const bad of [headerOfBytes(1025), typicalHeader(96, 43)]) assert.throws(() => encodeStoreFrame(bad, sceneWords(80, 60)), RangeError);
 });
 
-test("store frame decoder: record version, header, payload mismatches, R1, junk → a reason, never a throw", () => {
-    const good = encodeStoreFrame(typicalHeader(), sceneWords(80, 60));
+test("store frame decoder: record version, header, payload mismatches, a W1 payload read as R1, junk → a reason, never a throw", () => {
+    const good = encodeStoreFrameW1(typicalHeader(), sceneWords(80, 60));
     const obj = JSON.parse(good);
     const cases = [
         [JSON.stringify({ ...obj, v: 2 }), /frame: version 2/],
         [JSON.stringify({ ...obj, h: { ...obj.h, v: 2 } }), /header: version 2/],
         [JSON.stringify({ ...obj, h: { ...obj.h, w: 96, h: 43 } }), /W1: length 25603, expected 22019/],
-        [JSON.stringify({ ...obj, px: "R1:" + obj.px.slice(3) }), /R1.*reserved/],
+        [JSON.stringify({ ...obj, px: "R1:" + obj.px.slice(3) }), /^R1: /],
         [JSON.stringify({ ...obj, px: obj.px.slice(0, -1) }), /W1: length/],
         [JSON.stringify({ v: 1, h: obj.h }), /no payload/],
         [JSON.stringify({ v: 1, px: obj.px }), /header: not an object/],
@@ -454,7 +464,7 @@ test("P1 round trips on every process's golden scene; sizes recorded and within 
         "80x60": { color: 5181, bw: 1043, night: 5961, ir: 209, negative: 1043 },
         "96x43": { color: 4210, bw: 1041, night: 5115, ir: 215, negative: 1041 },
     };
-    for (const [w, h] of SIZES) {
+    for (const [w, h] of V01_SIZES) {
         const key = `${w}x${h}`;
         GOLDEN_CHARS[key] = {};
         for (const p of PROCESSES) {
@@ -473,7 +483,7 @@ test("P1 round trips on every process's golden scene; sizes recorded and within 
 });
 
 test("P1 worst case: all literals = 4,838 bytes → exactly 6,454 chars for 80×60 (5,551 for 96×43); never more", () => {
-    for (const [w, h] of SIZES) {
+    for (const [w, h] of V01_SIZES) {
         for (const p of PROCESSES) {
             const img = worstCase(p, w, h);
             const s = encodeP1(img, w, h, p);
@@ -484,7 +494,7 @@ test("P1 worst case: all literals = 4,838 bytes → exactly 6,454 chars for 80×
     }
     const r = rng(77);
     for (let k = 0; k < 60; k++) {
-        const [w, h] = SIZES[k & 1];
+        const [w, h] = V01_SIZES[k & 1];
         const p = PROCESSES[k % PROCESSES.length];
         for (const img of [randomIndices(p, w, h, r), structuredIndices(p, w, h, r)]) {
             const s = encodeP1(img, w, h, p);
@@ -603,7 +613,7 @@ test("P1 decoder fuzz: mutated and random payloads never throw; every success is
         } else fails++;
     };
     for (let k = 0; k < 400; k++) {
-        const [w, h] = SIZES[k & 1];
+        const [w, h] = V01_SIZES[k & 1];
         const p = PROCESSES[k % PROCESSES.length];
         const good = encodeP1(k % 3 ? developScene(p, w, h) : structuredIndices(p, w, h, r), w, h, p);
         const pos = 3 + Math.floor(r() * (good.length - 3));
@@ -631,7 +641,7 @@ function snapOf(p, header, dev = { by: "Steve", byId: "-4294967295", day: 42 }) 
 const LONG_DEV = { by: "LongGamertag1234", byId: "-12345678901234567", day: 1234567 };
 
 test("snapshot data: snap + pic ≤ 8,000 bytes even with a 1,024-byte header and an all-literal picture; round trip", () => {
-    for (const [w, h] of SIZES) {
+    for (const [w, h] of V01_SIZES) {
         for (const p of SNAP_PROCESSES) {
             const snap = snapOf(p, headerOfBytes(1024, w, h), LONG_DEV);
             const img = worstCase(p, w, h);
@@ -744,8 +754,226 @@ test("Photo Frame record: ≤ 8,000 bytes with the worst-case snapshot and long 
     for (const [x, re] of cases) failsWith(noThrow(() => decodePhotoFrameRecord(x), String(x).slice(0, 30)), re, String(x).slice(0, 30));
 });
 
-test("R1 is reserved everywhere a payload is read: no R1 encoder exists, every decoder names it", () => {
+test("R1 is the raw-frame codec of v0.2 (store records only): W1's decoder sends it to decodeR1, the picture decoder still refuses it by name", () => {
     assert.equal(R1_PREFIX, "R1:");
     const r1 = "R1:" + "A".repeat(100);
-    for (const [name, r] of [["W1", decodeW1(r1, 80, 60)], ["P1", decodeP1(r1, 80, 60, "bw")]]) failsWith(r, /R1 format is reserved/, name);
+    failsWith(decodeW1(r1, 80, 60), /an R1 payload/, "W1");
+    failsWith(decodeP1(r1, 80, 60, "bw"), /R1 format is reserved/, "P1");
+});
+
+// ── R1 and the v0.2 store record (docs/v0.2-PLAN.md Q) ─────────────────────────────────────────────────────────────
+
+/** R1 by its definition: P1 tokens (encodeP1Tokens) of the four byte planes, most significant first, concatenated. */
+function r1ByDefinition(words, w, h) {
+    const n = w * h;
+    const all = [];
+    for (let p = 0; p < 4; p++) {
+        const plane = new Uint8Array(n);
+        for (let i = 0; i < n; i++) plane[i] = (words[i] >>> (24 - 8 * p)) & 255;
+        all.push(...encodeP1Tokens(plane, w));
+    }
+    return R1_PREFIX + base64urlEncode(all);
+}
+
+test("R1 is four P1 token planes, most significant byte first; exact round trips at every size; noise is the worst case to the char", () => {
+    const r = rng(5);
+    for (const [w, h] of SIZES) {
+        const n = w * h;
+        const scenes = {
+            landscape: sceneWords(w, h),
+            zeros: new Uint32Array(n),
+            haze: new Uint32Array(n).fill(hazeWord(30)),
+            stripes: Uint32Array.from({ length: n }, (_, i) => (i % w < w / 2 ? 0x80aa1234 : 0x12345678)),
+            plainArray: Array.from(sceneWords(w, h)),
+        };
+        for (const [name, words] of Object.entries(scenes)) {
+            const p = encodeR1(words, w, h);
+            assert.equal(p, r1ByDefinition(words, w, h), `${name} ${w}×${h}`);
+            assert.ok(p.startsWith(R1_PREFIX) && B64URL.test(p.slice(3)) && p.length <= r1MaxChars(w, h), name);
+            const d = decodeR1(p, w, h);
+            assert.equal(d.ok, true, `${name} ${w}×${h}: ${d.reason}`);
+            assert.deepEqual(d.words, Uint32Array.from(words), name);
+        }
+        const noise = Uint32Array.from({ length: n }, () => Math.floor(r() * 2 ** 32));
+        const pn = encodeR1(noise, w, h);
+        assert.equal(pn.length, r1MaxChars(w, h), `noise ${w}×${h} is all literals`);
+        assert.deepEqual(decodeR1(pn, w, h).words, noise);
+        const ratio = encodeR1(sceneWords(w, h), w, h).length / w1Chars(w, h);
+        assert.ok(ratio < 0.6, `the synthetic scene (noisy on purpose) is ${(ratio * 100).toFixed(1)} % of W1 (real captures: 7–15 %)`);
+    }
+});
+
+test("R1 reproduces the stage-2 spike's R1 of every recorded BDS capture (spikes/stage2/capture/logs/frames.jsonl), token for token", async () => {
+    const { readFileSync } = await import("node:fs");
+    const lines = readFileSync(new URL("../../spikes/stage2/capture/logs/frames.jsonl", import.meta.url), "utf8").split("\n").filter(Boolean);
+    assert.ok(lines.length >= 40);
+    for (const line of lines) {
+        const o = JSON.parse(line);
+        const payload = R1_PREFIX + o.r1;
+        const d = decodeR1(payload, o.header.w, o.header.h);
+        assert.equal(d.ok, true, o.key);
+        assert.equal(encodeR1(d.words, o.header.w, o.header.h), payload, o.key);
+        const rec = encodeStoreFrame({ ...o.header, v: 1 }, d.words);
+        assert.equal(storeRecordParts(rec).length, 1, `${o.key}: a real capture is one property (${utf8Bytes(rec)} B)`);
+    }
+});
+
+test("the resumable R1 encoder: any step sizes give the same payload; step() → true once done; a bad budget still moves on", () => {
+    const words = sceneWords(160, 120);
+    const whole = encodeR1(words, 160, 120);
+    for (const per of [1, 7, 66, 129, 480, 19200, 1e9]) {
+        const e = createR1Encoder(words, 160, 120);
+        let steps = 0;
+        while (!e.step(per)) steps++;
+        assert.equal(e.payload(), whole, `per ${per}`);
+        assert.equal(e.done, true);
+        assert.equal(e.step(5), true, "a finished encoder stays finished");
+        assert.ok(per >= 77000 || steps > 0);
+    }
+    const e = createR1Encoder(words, 160, 120);
+    assert.equal(e.step(NaN), false, "NaN = one position, never stuck");
+    assert.equal(e.done, false);
+    assert.equal(e.payload(), undefined);
+    while (!e.step(-3));
+    assert.equal(e.payload(), whole);
+    assert.equal(e.tokenBytes, base64urlDecode(whole.slice(3)).length);
+});
+
+test("R1 encoder asserts: size, word count, uint32 words (a Uint32Array is not re-checked)", () => {
+    assert.throws(() => encodeR1(new Uint32Array(4800), 60, 80), RangeError);
+    assert.throws(() => encodeR1(new Uint32Array(4799), 80, 60), RangeError);
+    for (const bad of [-1, 2 ** 32, 1.5, NaN, "1"]) {
+        const a = Array.from(new Uint32Array(4800));
+        a[17] = bad;
+        assert.throws(() => createR1Encoder(a, 80, 60), RangeError, String(bad));
+    }
+});
+
+test("R1 decoder is strict: prefix, size, alphabet, a stream ending in any plane, bytes after the fourth, a copy on a plane's row 0, overruns, length → a reason, never a throw", () => {
+    const words = sceneWords(80, 60);
+    const good = encodeR1(words, 80, 60);
+    const tk = base64urlDecode(good.slice(3));
+    const enc = (bytes) => R1_PREFIX + base64urlEncode(bytes);
+    failsWith(decodeR1("W1:" + good.slice(3), 80, 60), /unknown format/, "W1");
+    failsWith(decodeR1(good, 96, 43), /R1: /, "the wrong size");
+    failsWith(decodeR1(good, 60, 80), /unsupported size/, "60×80");
+    failsWith(decodeR1(good + "!", 80, 60), /base64url/, "alphabet");
+    failsWith(decodeR1(undefined, 80, 60), /no payload/, "undefined");
+    failsWith(decodeR1(enc([...tk, 0, 7]), 80, 60), /bytes after the fourth plane/, "extra bytes");
+    // a stream cut in each plane: 4,800 zero bytes per plane → repeat tokens of 66 (0xBF) … cut after plane 0, 1, 2
+    const zero = encodeR1(new Uint32Array(4800), 80, 60);
+    const zt = base64urlDecode(zero.slice(3));
+    const per = zt.length / 4;
+    for (const p of [1, 2, 3]) failsWith(decodeR1(enc(zt.slice(0, p * per)), 80, 60), new RegExp(`ends in plane ${p}`), `cut before plane ${p}`);
+    // a copy token at the start of plane 2 (row 0 of that plane)
+    const bad = [...zt.slice(0, 2 * per), 0xc3, ...zt.slice(2 * per)];
+    failsWith(decodeR1(enc(bad), 80, 60), /a copy on row 0 \(plane 2/, "copy on a plane's row 0");
+    // a plane that runs past its pixels: plane 0 = 72 repeats of 66 + 48 more
+    failsWith(decodeR1(enc([...Array(73).fill([0xbf, 0]).flat()]), 80, 60), /plane 0 runs past 4800 pixels/, "overrun");
+    failsWith(decodeR1(R1_PREFIX + "A".repeat(r1MaxChars(80, 60)), 80, 60), /more than/, "longer than the worst case");
+    const r = rng(33);
+    for (let k = 0; k < 300; k++) {
+        const pos = 3 + Math.floor(r() * (good.length - 3));
+        const ch = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[Math.floor(r() * 64)];
+        const s = k % 2 ? good.slice(0, pos) + ch + good.slice(pos + 1) : good.slice(0, pos);
+        const d = noThrow(() => decodeR1(s, 80, 60), "mutated");
+        if (d.ok) assert.equal(d.words.length, 4800);
+    }
+});
+
+test("v0.2 store record: {\"v\":1,\"h\":…,\"px\":\"R1:…\"} for a frame that fits one property; the encoder resumable to the same record", () => {
+    for (const [w, h] of SIZES) {
+        const header = typicalHeader(w, h);
+        const words = sceneWords(w, h);
+        const rec = encodeStoreFrame(header, words);
+        assert.equal(rec, `{"v":1,"h":${JSON.stringify(header)},"px":"${encodeR1(words, w, h)}"}`, `${w}×${h}`);
+        assert.deepEqual(JSON.parse(rec), { v: 1, h: header, px: encodeR1(words, w, h) });
+        assert.ok(utf8Bytes(rec) <= STORE_FRAME_MAX);
+        assert.equal(storeRecordPartCount(rec), 1);
+        const d = decodeStoreFrame(rec);
+        assert.equal(d.ok, true, d.reason);
+        assert.deepEqual(d.header, header);
+        assert.deepEqual(d.words, words);
+        for (const per of [1, 480, Infinity]) {
+            const e = createStoreFrameEncoder(header, words);
+            while (!e.step(per));
+            assert.equal(e.record(), rec, `per ${per}`);
+            assert.ok(e.steps >= 1 && e.done);
+        }
+    }
+    // the v0.1 W1 record still decodes, side by side
+    const w1 = encodeStoreFrameW1(typicalHeader(), sceneWords(80, 60));
+    assert.deepEqual(decodeStoreFrame(w1).words, sceneWords(80, 60));
+    assert.throws(() => createStoreFrameEncoder({ ...typicalHeader(), v: 2 }, sceneWords(80, 60)), RangeError);
+    assert.throws(() => createStoreFrameEncoder(typicalHeader(), new Uint32Array(10)), RangeError);
+});
+
+test("v0.2 store record over one property: it declares its part count n, storeRecordParts cuts it into n parts of ≤ 27,000 B, and only the joined parts decode", () => {
+    const r = rng(8);
+    const header = longHeader(160, 120);
+    const noise = Uint32Array.from({ length: 19200 }, () => Math.floor(r() * 2 ** 32));
+    const rec = encodeStoreFrame(header, noise);
+    assert.ok(rec.startsWith('{"v":1,"n":4,"h":'), rec.slice(0, 30));
+    assert.equal(storeRecordPartCount(rec), 4);
+    const parts = storeRecordParts(rec);
+    assert.equal(parts.length, 4);
+    assert.equal(parts.join(""), rec);
+    for (const p of parts) assert.ok(utf8Bytes(p) <= STORE_FRAME_MAX && utf8Bytes(p) > 0);
+    assert.equal(storeRecordPartCount(parts[0]), 4, "part 0 says how many");
+    assert.equal(storeRecordPartCount(parts[1]), 1, "a later part declares nothing");
+    for (const input of [rec, parts]) {
+        const d = decodeStoreFrame(input);
+        assert.equal(d.ok, true, d.reason);
+        assert.deepEqual(d.words, noise);
+        assert.deepEqual(d.header, header);
+    }
+    failsWith(decodeStoreFrame(parts[0]), /1 of 4 parts \(the parts must be joined: film_store readFrame\)/, "part 0 alone");
+    failsWith(decodeStoreFrame(parts[0] + parts[1] + parts[2]), /3 of 4 parts/, "the last part missing");
+    failsWith(decodeStoreFrame(parts[0] + parts[2] + parts[3]), /4 parts declared, 3 present|R1: /, "a middle part missing");
+    failsWith(decodeStoreFrame([parts[0], parts[1] + parts[2], parts[3]]), /4 parts declared, 3 present/, "parts given wrongly cut");
+    failsWith(decodeStoreFrame([]), /parts must be strings/, "no parts");
+    failsWith(decodeStoreFrame([parts[0], 7]), /parts must be strings/, "a non-string part");
+    // a one-property record claiming more, and a bad n
+    const small = encodeStoreFrame(typicalHeader(), sceneWords(80, 60));
+    failsWith(decodeStoreFrame(small.replace('{"v":1,', '{"v":1,"n":2,')), /2 parts declared, 1 present/, "n 2 on a small record");
+    failsWith(decodeStoreFrame(small.replace('{"v":1,', '{"v":1,"n":5,')), /part count 5/, "n past the maximum");
+    failsWith(decodeStoreFrame(small.replace('{"v":1,', '{"v":1,"n":"2",')), /part count/, "n not a number");
+    // a 120×90 noise frame: 2 or 3 parts, its n matches
+    const mid = encodeStoreFrame(typicalHeader(120, 90), Uint32Array.from({ length: 10800 }, () => Math.floor(r() * 2 ** 32)));
+    assert.equal(storeRecordPartCount(mid), storeRecordParts(mid).length);
+    assert.ok(storeRecordPartCount(mid) >= 2);
+});
+
+test("storeRecordJson: n is the part count of the record that carries it, also right at the 27,000-byte boundary; storeRecordParts never splits a character", () => {
+    const hJson = JSON.stringify(typicalHeader());
+    const base = 20 + utf8Bytes(hJson);
+    // a payload that makes the plain record exactly 27,000 B: one part, no n; one more byte: n = 2
+    const px = (len) => "R1:" + "A".repeat(len - 3);
+    const exact = storeRecordJson(hJson, px(STORE_FRAME_MAX - base));
+    assert.equal(utf8Bytes(exact), STORE_FRAME_MAX);
+    assert.equal(storeRecordPartCount(exact), 1);
+    const over = storeRecordJson(hJson, px(STORE_FRAME_MAX - base + 1));
+    assert.equal(storeRecordPartCount(over), 2);
+    assert.equal(storeRecordParts(over).length, 2);
+    for (const len of [53990, 53991, 80960, 80961, 103203]) {
+        const rec = storeRecordJson(hJson, px(len));
+        assert.equal(storeRecordPartCount(rec), storeRecordParts(rec).length, `payload ${len}`);
+    }
+    assert.throws(() => storeRecordJson(hJson, px(STORE_RECORD_MAX)), RangeError, "more than four parts");
+    // multi-byte characters (a Cyrillic name, an emoji pair) at the cut: every part ≤ 27,000 B, joined back exactly
+    // (with one, two and three ASCII characters before them, so the cut falls at every offset inside a character)
+    for (const filler of ["Ж", "😀", "é€"]) {
+        for (const lead of ["", "a", "ab", "abc"]) {
+            const text = lead + filler.repeat(20000);
+            const parts = storeRecordParts(text);
+            assert.equal(parts.join(""), text);
+            parts.forEach((p, k) => {
+                assert.ok(utf8Bytes(p) <= STORE_FRAME_MAX);
+                assert.ok(!/[\uD800-\uDBFF]$/.test(p), "no part ends inside a surrogate pair");
+                if (k < parts.length - 1) assert.ok(utf8Bytes(p) > STORE_FRAME_MAX - 4, `a part is as full as whole characters allow (${utf8Bytes(p)} B)`);
+            });
+        }
+    }
+    assert.deepEqual(storeRecordParts("abc"), ["abc"]);
+    assert.deepEqual([storeRecordPartCount(undefined), storeRecordPartCount("x"), storeRecordPartCount('{"v":1,"n":3,"h":{}')], [0, 1, 3]);
 });

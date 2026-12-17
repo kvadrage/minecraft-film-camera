@@ -5,17 +5,21 @@
 //  * dimensionAdapter(dim, env)   the CaptureWorld core/capture_plan.js casts its rays through (F21–F24): rays, light,
 //                                 chunk probes, map colours and block names; a ray's excludeTypes keeps only the ids
 //                                 this server knows (an id from a newer vanilla-data must never fail a whole re-cast).
-//  * entitySnap(e)                one entity as the shutter sees it (getAABB, type, name key, colour, chest armour, fire).
+//  * entitySnap(e)                one entity as the shutter sees it (getAABB, type, body yaw, name key, colour, chest
+//                                 armour, fire).
 //  * readSnapshot(ctx, env, p, s) EVERY read of the shutter tick (spec §6 step 2, §4): pose, FOV, clock, weather, biome,
-//                                 underwater eye, build height, entities → { base (header fields), params (createCapture) }.
+//                                 underwater eye, build height, entities → { base (header fields), params (createCapture,
+//                                 with the v0.2 capture rules CAPTURE_RULES) }.
 //  * frameHeader(base, res, x)    the frame header v1 (spec §6), trimmed to 1 KB by core/codec.js fitHeader.
-//  * createFrameEncoder(h, words) the W1 store record {"v":1,"h":…,"px":"W1:…"} built a few rows per step (so the
-//                                 capture job's last steps stay small units of the shared slice, docs/engine-plan.md §8);
-//                                 byte-identical to core/codec.js encodeStoreFrame (unit-tested).
-//  * headerOf(record)             a stored frame's header without parsing its 25 KB payload (the rewind's t0).
+//  * createFrameEncoder(h, words) the v0.2 store record {"v":1,"h":…,"px":"R1:…"} (with "n" past one property) built a
+//                                 few hundred plane bytes per step (so the capture job's last steps stay small units of
+//                                 the shared slice, docs/engine-plan.md §8); byte-identical to core/codec.js
+//                                 encodeStoreFrame (core/codec.js createStoreFrameEncoder, unit-tested).
+//  * headerOf(record)             a stored frame's header without parsing its payload (the rewind's t0): a whole record,
+//                                 the joined parts of one, or its part 0 alone (the header is always in part 0).
 //  * weather: WX_PROPERTY (world DP filmcam:wx, kept by after.weatherChange, F22), weatherWord(), readWeather().
 
-import { W1_PREFIX, STORE_FRAME_MAX, FRAME_SIZES, base64urlEncode, encodeHeader, fitHeader, utf8Bytes } from "../core/codec.js";
+import { FRAME_SIZES, createStoreFrameEncoder, fitHeader } from "../core/codec.js";
 import { REACH_MAX } from "../core/reach.js";
 import { zoomCode, zoomFov } from "../core/zoom.js";
 import { MODES, ZOOMS } from "../core/item_data.js";
@@ -30,8 +34,20 @@ export const ENTITY_MAX = 64;
 export const HEADER_PAL = 1;
 /** World dynamic property with the overworld weather ("clear" | "rain" | "thunder"), kept by after.weatherChange. */
 export const WX_PROPERTY = "filmcam:wx";
-/** Rows encoded per encoder step (3 rows of 80 words = 960 bytes: a multiple of 3, so the chunks join exactly). */
-export const ENCODE_ROWS = 3;
+/** Plane bytes the store-record encoder takes per step (R1: 4·w·h in all; ≈ 0.1–0.2 ms a step on emulated BDS). */
+export const ENCODE_POSITIONS = 480;
+/**
+ * The v0.2 capture rules (docs/v0.2-PLAN.md "Defaults while the owner decides": on; each flag off = the v0.1 result,
+ * bit-exact): plantPass — thin plants (short and tall grass, ferns, flowers, saplings, crops, vines) are see-through
+ * where their texel columns are empty, and never drawn within a block of the lens; mobModels — the ~20 most common mobs
+ * as simple box models (core/mobmodels.js), turned by their body yaw, instead of one box (a mob under 4 picture rows
+ * tall stays a box: core/capture_plan.js MODEL_MIN_ROWS); adaptive — at ADAPTIVE_MIN_W
+ * pixels wide and more, a half-resolution grid first, the pixels between equal grid neighbours copied (entities always
+ * traced in full).
+ */
+export const CAPTURE_RULES = Object.freeze({ plantPass: true, mobModels: true, adaptive: true });
+/** Adaptive sampling only from this picture width on (the spike measured it at 120×90 and 160×120). */
+export const ADAPTIVE_MIN_W = 120;
 /** The per-frame code's mode letter (spec §1 m: mode p|n|t + zoom 1|h|2|4|8). */
 export const MODE_LETTER = Object.freeze(/** @type {Readonly<Record<string, string>>} */ ({ plain: "p", night: "n", thermal: "t" }));
 
@@ -141,8 +157,9 @@ export function dimensionAdapter(dim, env) {
 // ── entities ───────────────────────────────────────────────────────────────────
 
 /**
- * One entity as the capture sees it (spec §6 step 2): its box (getAABB), type, name key, the minecraft:color value
- * (sheep, shulkers …), for players the name and the chest armour, whether it burns. null when it can't be read (it
+ * One entity as the capture sees it (spec §6 step 2): its box (getAABB), type, body yaw (getRotation().y: what a mob's
+ * model is turned by — its head may look up to ~75° away; a player's is the look yaw), name key, the minecraft:color
+ * value (sheep, shulkers …), for players the name and the chest armour, whether it burns. null when it can't be read (it
  * vanished, or has no box).
  * @param {any} e an Entity
  * @returns {EntitySnap | null}
@@ -159,6 +176,10 @@ export function entitySnap(e) {
             extent: { x: Math.abs(box.extent.x), y: Math.abs(box.extent.y), z: Math.abs(box.extent.z) },
             id: String(e.id),
         };
+        try {
+            const yaw = e.getRotation()?.y;
+            if (finite(yaw)) s.yaw = yaw;
+        } catch { /* no yaw: the model stays off for it (one box) */ }
         try {
             const k = e.localizationKey;
             if (typeof k === "string" && k) s.localizationKey = k;
@@ -321,7 +342,10 @@ export function readSnapshot(ctx, env, player, shot) {
         by: String(player.name), byId: String(player.id), at: clock(env.absoluteTime, tick), tick, av: String(ctx.version),
     };
     /** @type {CaptureParams} */
-    const params = { origin, yaw, pitch, w: CAPTURE_W, h: CAPTURE_H, vfov, maxReach: REACH_MAX, uw, entities };
+    const params = {
+        origin, yaw, pitch, w: CAPTURE_W, h: CAPTURE_H, vfov, maxReach: REACH_MAX, uw, entities,
+        plantPass: CAPTURE_RULES.plantPass, mobModels: CAPTURE_RULES.mobModels, adaptive: CAPTURE_RULES.adaptive && CAPTURE_W >= ADAPTIVE_MIN_W,
+    };
     if (heightRange) params.heightRange = heightRange;
     if (waterTint) params.waterTint = waterTint;
     return { base, params, dim, head };
@@ -349,73 +373,47 @@ export function frameHeader(base, counters, extra) {
 }
 
 /**
- * The W1 store record of a frame, built ENCODE_ROWS rows per step(): {"v":1,"h":header,"px":"W1:…"}, exactly what
- * core/codec.js encodeStoreFrame(header, words) returns. The header is validated at once (RangeError: v1, an allowed
- * size, ≤ 1 KB), the words as they are encoded (uint32), the record's size (≤ 27,000 bytes) at the last step.
+ * The store record of a frame, built ENCODE_POSITIONS plane bytes per step() (core/codec.js createStoreFrameEncoder): the
+ * v0.2 R1 record {"v":1,"h":header,"px":"R1:…"} — with "n" when it needs more than one property (film_store writes its
+ * parts) — exactly what core/codec.js encodeStoreFrame(header, words) returns. The header is validated at once
+ * (RangeError: v1, an allowed size, ≤ 1 KB), the words too (RangeError: w·h uint32 words; a Uint32Array isn't re-checked).
  * @param {Record<string, any>} header
  * @param {ArrayLike<number>} words
+ * @param {number} [positionsPerStep]
  * @returns {{ step(): boolean, readonly done: boolean, record(): string | undefined, readonly steps: number }}
  */
-export function createFrameEncoder(header, words, rowsPerStep = ENCODE_ROWS) {
-    const hJson = encodeHeader(header);
-    const w = header.w, h = header.h;
-    if (!words || words.length !== w * h) throw new RangeError(`frame encoder: ${words ? words.length : 0} words, expected ${w * h}`);
-    let rows = Math.max(1, Math.floor(rowsPerStep));
-    while ((rows * w * 4) % 3 !== 0) rows++; // every chunk but the last a multiple of 3 bytes: the base64 parts join
-    const typed = words instanceof Uint32Array;
-    /** @type {string[]} */
-    const parts = [];
-    let row = 0, steps = 0;
-    /** @type {string | undefined} */
-    let record;
+export function createFrameEncoder(header, words, positionsPerStep = ENCODE_POSITIONS) {
+    const enc = createStoreFrameEncoder(header, words);
+    const per = Math.max(1, Math.floor(positionsPerStep) || ENCODE_POSITIONS);
     return {
-        step() {
-            if (record !== undefined) return true;
-            steps++;
-            if (row < h) {
-                const r1 = Math.min(h, row + rows);
-                const from = row * w, to = r1 * w;
-                const bytes = new Uint8Array(4 * (to - from));
-                for (let i = from, o = 0; i < to; i++, o += 4) {
-                    const x = words[i];
-                    if (!typed && (!Number.isInteger(x) || x < 0 || x > 0xffffffff)) throw new RangeError(`frame encoder: word ${i} is not a uint32`);
-                    bytes[o] = x >>> 24;
-                    bytes[o + 1] = (x >>> 16) & 255;
-                    bytes[o + 2] = (x >>> 8) & 255;
-                    bytes[o + 3] = x & 255;
-                }
-                parts.push(base64urlEncode(bytes));
-                row = r1;
-                return false;
-            }
-            const px = W1_PREFIX + parts.join("");
-            // {"v":1,"h":<header>,"px":"<px>"}: 20 bytes of JSON around them; the payload is ASCII (base64url)
-            const bytes = utf8Bytes(hJson) + px.length + 20;
-            if (bytes > STORE_FRAME_MAX) throw new RangeError(`store frame: ${bytes} bytes, more than ${STORE_FRAME_MAX}`);
-            record = JSON.stringify({ v: 1, h: header, px });
-            return true;
-        },
+        step: () => enc.step(per),
         get done() {
-            return record !== undefined;
+            return enc.done;
         },
-        record: () => record,
+        record: () => enc.record(),
         get steps() {
-            return steps;
+            return enc.steps;
         },
     };
 }
 
+/** The start of a store record up to its header: v0.1 / single-part {"v":1,"h":…, a multi-part record {"v":1,"n":N,"h":…. */
+const RECORD_HEAD_RE = /^\{"v":1,(?:"n":[1-9],)?"h":/;
+
 /**
- * A stored frame record's header, read from the JSON text before the payload (no parse of the 25 KB "px"), or null.
+ * A stored frame record's header, read from the JSON text before the payload (no parse of the payload), or null. Works on
+ * a whole record, the joined parts of one, or part 0 alone (the header always lies in part 0).
  * @param {unknown} record
  * @returns {Record<string, any> | null}
  */
 export function headerOf(record) {
-    if (typeof record !== "string" || !record.startsWith('{"v":1,"h":')) return null;
-    const k = record.indexOf(',"px":"');
+    if (typeof record !== "string") return null;
+    const m = RECORD_HEAD_RE.exec(record.slice(0, 20));
+    if (!m) return null;
+    const k = record.indexOf(',"px":"', m[0].length);
     if (k < 0) return null;
     try {
-        const h = JSON.parse(record.slice(11, k));
+        const h = JSON.parse(record.slice(m[0].length, k));
         return h && typeof h === "object" && !Array.isArray(h) ? h : null;
     } catch {
         return null;

@@ -1,16 +1,25 @@
 // Codecs for frames and pictures — pure (no Minecraft imports), FROZEN formats (spec §6, §7, §9).
 // Tests: tests/unit/codec.test.mjs.
 //
-// W1  raw frame payload: "W1:" + base64url(the raw pixel words of core/pixel.js, big-endian, no padding).
-//     Always 25,603 chars for 80×60 (22,019 for 96×43). Lives only in world film-store records (§7).
-// R1  reserved prefix (the planar raw codec of §6, shipped only if S14 asks for it): v0.1 refuses it by name.
+// W1  raw frame payload (v0.1): "W1:" + base64url(the raw pixel words of core/pixel.js, big-endian, no padding).
+//     Always 25,603 chars for 80×60 (22,019 for 96×43). Lives only in world film-store records (§7). Still read forever.
+// R1  raw frame payload (v0.2, the planar raw codec of §6 / stage-1b S14, spikes/stage2/capture): "R1:" + base64url(the
+//     P1 token streams (below) of the four byte planes of the raw words, the most significant byte first: plane p holds
+//     (word >>> (24 − 8p)) & 255 of every pixel row-major, its tokens never reach into the next plane). 7–15 % of W1 on
+//     real captures; worst case (noise, all literals) 4·(n + ceil(n/128)) bytes, W1 + 0.8 %. v0.1 refused it by name.
 // P1  developed picture: "P1:" + base64url(a token stream over the w×h DISPLAY256 index bytes, row-major, one plane):
 //       0x00–0x7F  literal: (t+1) bytes follow                        1…128 bytes
 //       0x80–0xBF  repeat the next byte (t−0x7D) times                3…66
 //       0xC0–0xFF  copy (t−0xBD) bytes from the row above (pos − w)   3…66, never on row 0
 //     Tokens run on across row ends. Worst case (all literals): n + ceil(n/128) bytes = 4,838 B → 6,454 chars (80×60).
-// Records: store frame {"v":1,"h":header,"px":"W1:…"} ≤ 27,000 B (§7); snapshot snap JSON + pic ≤ 8,000 B (§1);
-//          Photo Frame record ≤ 8,000 B (§10); frame header JSON ≤ 1 KB (1,024 B) (§6). Sizes are UTF-8 bytes (F17).
+// Records: store frame {"v":1,"h":header,"px":"W1:…" | "R1:…"} ≤ 27,000 B, one property (§7: v0.1 writes W1, v0.2 R1 —
+//          the "R1:" prefix v0.1 reserved for exactly this, so the envelope stays version 1). A v0.2 record larger than one
+//          property declares its part count — {"v":1,"n":N,"h":header,"px":"R1:…"}, N = 2…STORE_PARTS_MAX — and the
+//          store keeps it as N parts of ≤ 27,000 B cut at character boundaries (storeRecordParts): part 0 under
+//          filmcam:fr|<roll>|<i>, part k under filmcam:fr|<roll>|<i>|<k> (core/film_store.js), written and deleted
+//          together; readers join the parts (film_store readFrame) and decodeStoreFrame checks N against them.
+//          Snapshot snap JSON + pic ≤ 8,000 B (§1); Photo Frame record ≤ 8,000 B (§10); frame header JSON ≤ 1 KB
+//          (1,024 B) (§6). Sizes are UTF-8 bytes (F17).
 // Encoders assert (throw RangeError: a bug, never written). Decoders validate everything and return
 // {ok:false, reason} — they never throw, so damaged data falls back to the text tier ('This snapshot is damaged').
 // Every shipped format needs a reader forever: never change one — a new format gets a new prefix.
@@ -19,11 +28,22 @@ export const W1_PREFIX = "W1:";
 export const R1_PREFIX = "R1:";
 export const P1_PREFIX = "P1:";
 
-/** The capture sizes v0.1 can write and read (§6: 80×60, or 96×43 if R2 shows a horizontal FOV). */
-export const FRAME_SIZES = Object.freeze([Object.freeze({ w: 80, h: 60 }), Object.freeze({ w: 96, h: 43 })]);
+/**
+ * The capture sizes that can be written and read: v0.1's 80×60 (and 96×43 if R2 shows a horizontal FOV), v0.2's 120×90
+ * and 160×120 (docs/v0.2-PLAN.md Q). The first entry stays 80×60 (engine/capture_world.js CAPTURE_W/H reads it until
+ * the capture size is set there).
+ */
+export const FRAME_SIZES = Object.freeze([
+    Object.freeze({ w: 80, h: 60 }), Object.freeze({ w: 96, h: 43 }), Object.freeze({ w: 120, h: 90 }), Object.freeze({ w: 160, h: 120 }),
+]);
 
 export const HEADER_MAX = 1024;
+/** One store property: a single-part record, or one part of a larger one (≤ PROPERTY_MAX, F36). */
 export const STORE_FRAME_MAX = 27000;
+/** A store record spans at most this many properties (R1's worst case at 160×120 is ≈ 104.3 KB: 4 parts). */
+export const STORE_PARTS_MAX = 4;
+/** The largest store record (all parts). */
+export const STORE_RECORD_MAX = STORE_PARTS_MAX * STORE_FRAME_MAX;
 export const SNAPSHOT_DATA_MAX = 8000;
 export const PHOTO_FRAME_RECORD_MAX = 8000;
 /** F17: a dynamic property string holds at most 32,767 UTF-8 bytes. */
@@ -252,6 +272,7 @@ export function encodeW1(words, w, h) {
 export function decodeW1(payload, w, h) {
     return guarded("W1", () => {
         if (typeof payload !== "string") return fail("W1: no payload string");
+        if (payload.slice(0, 3) === R1_PREFIX) return fail("W1: an R1 payload (decodeR1 reads it)");
         const pre = prefixError(payload, W1_PREFIX);
         if (pre) return fail(pre);
         if (typeof w !== "number" || typeof h !== "number" || !isFrameSize(w, h)) return fail(`W1: unsupported size ${show(w)}×${show(h)}`);
@@ -431,6 +452,193 @@ export function decodeP1(payload, w, h, process) {
     });
 }
 
+// ── R1: raw frame payload (v0.2) ───────────────────────────────────────────────────────────────────────────────────
+
+/** Worst-case R1 token bytes (four all-literal planes) for w×h: 19,352 for 80×60, 77,400 for 160×120. */
+export function r1MaxBytes(w, h) {
+    return 4 * p1MaxBytes(w, h);
+}
+
+/** Worst-case R1 payload length (25,806 for 80×60, 103,203 for 160×120). @param {number} w @param {number} h */
+export function r1MaxChars(w, h) {
+    return R1_PREFIX.length + base64urlChars(r1MaxBytes(w, h));
+}
+
+/**
+ * @typedef {{ step(positions?: number): boolean, readonly done: boolean, payload(): string | undefined,
+ *   readonly tokenBytes: number }} R1Encoder
+ */
+
+/**
+ * A resumable R1 encoder (the capture job encodes its frame a few hundred pixels per step): each step(positions) runs the
+ * P1 tokenizer over up to `positions` more plane bytes (≥ 1; the four planes one after the other) and turns the whole
+ * 3-byte groups of tokens made so far into base64url; step() → true once the payload is complete. The tokens are exactly
+ * encodeP1Tokens' over each plane (same greedy choices, tests/unit/codec.test.mjs), so the payload never depends on the
+ * step sizes. Throws RangeError on an unsupported size, a word count that isn't w·h or a word that isn't a uint32 (a
+ * Uint32Array is not re-checked).
+ * @param {ArrayLike<number>} words w·h raw pixel words
+ * @param {number} w
+ * @param {number} h
+ * @returns {R1Encoder}
+ */
+export function createR1Encoder(words, w, h) {
+    if (!isFrameSize(w, h)) throw new RangeError(`R1: unsupported size ${show(w)}×${show(h)}`);
+    const n = w * h;
+    if (!words || words.length !== n) throw new RangeError(`R1: ${words ? words.length : 0} words, expected ${n}`);
+    if (!(words instanceof Uint32Array)) {
+        for (let i = 0; i < n; i++) {
+            const x = words[i];
+            if (!Number.isInteger(x) || x < 0 || x > 0xffffffff) throw new RangeError(`R1: word ${i} = ${show(x)} is not a uint32`);
+        }
+    }
+    let buf = new Uint8Array(Math.max(256, n >> 1));
+    let len = 0, b64 = 0, plane = 0, sh = 24, pos = 0, litStart = 0, litLen = 0;
+    /** @type {string[]} */
+    const chunks = [];
+    /** @type {string | undefined} */
+    let payload;
+    /** @param {number} v */
+    const put = (v) => {
+        if (len === buf.length) {
+            const grown = new Uint8Array(buf.length * 2);
+            grown.set(buf);
+            buf = grown;
+        }
+        buf[len++] = v;
+    };
+    /** @param {number} i */
+    const val = (i) => (words[i] >>> sh) & 255;
+    const flush = () => {
+        if (!litLen) return;
+        put(litLen - 1);
+        for (let k = 0; k < litLen; k++) put(val(litStart + k));
+        litLen = 0;
+    };
+    return {
+        step(positions = Infinity) {
+            if (payload !== undefined) return true;
+            let left = positions > 0 ? positions : 1; // NaN, 0 or less: one position (the job always moves on)
+            while (plane < 4 && left > 0) {
+                const p0 = pos;
+                while (pos < n && pos - p0 < left) {
+                    // encodeP1Tokens' greedy choice at pos, over this plane's bytes
+                    const v = val(pos);
+                    let run = 1;
+                    while (run < RUN_MAX && pos + run < n && val(pos + run) === v) run++;
+                    let copy = 0;
+                    if (pos >= w) while (copy < RUN_MAX && pos + copy < n && val(pos + copy) === val(pos + copy - w)) copy++;
+                    if (copy >= RUN_MIN && copy >= run) {
+                        flush();
+                        put(COPY_BASE + copy);
+                        pos += copy;
+                    } else if (run >= RUN_MIN) {
+                        flush();
+                        put(REPEAT_BASE + run);
+                        put(v);
+                        pos += run;
+                    } else {
+                        if (!litLen) litStart = pos;
+                        litLen++;
+                        pos++;
+                        if (litLen === LIT_MAX) flush();
+                    }
+                }
+                left -= pos - p0;
+                if (pos >= n) {
+                    flush();
+                    plane++;
+                    sh -= 8;
+                    pos = 0;
+                }
+            }
+            const upto = b64 + Math.floor((len - b64) / 3) * 3;
+            if (upto > b64) {
+                chunks.push(base64urlEncode(buf.subarray(b64, upto)));
+                b64 = upto;
+            }
+            if (plane < 4) return false;
+            if (b64 < len) chunks.push(base64urlEncode(buf.subarray(b64, len)));
+            b64 = len;
+            payload = R1_PREFIX + chunks.join("");
+            return true;
+        },
+        get done() {
+            return payload !== undefined;
+        },
+        payload: () => payload,
+        get tokenBytes() {
+            return len;
+        },
+    };
+}
+
+/**
+ * The R1 payload of a frame (createR1Encoder run to the end).
+ * @param {ArrayLike<number>} words
+ * @param {number} w
+ * @param {number} h
+ * @returns {string}
+ */
+export function encodeR1(words, w, h) {
+    const e = createR1Encoder(words, w, h);
+    while (!e.step(Infinity));
+    return /** @type {string} */ (e.payload());
+}
+
+/**
+ * Strict: the "R1:" prefix, an allowed size, canonical base64url, four planes of exactly w·h bytes each (no token runs
+ * past its plane, no copy on a plane's row 0) and nothing after the fourth.
+ * @param {unknown} payload
+ * @param {unknown} w
+ * @param {unknown} h
+ * @returns {{ ok: true, words: Uint32Array } | Failure}
+ */
+export function decodeR1(payload, w, h) {
+    return guarded("R1", () => {
+        if (typeof payload !== "string") return fail("R1: no payload string");
+        const pre = payload.slice(0, 3);
+        if (pre !== R1_PREFIX) return fail(`R1: unknown format ${show(pre)}`);
+        if (typeof w !== "number" || typeof h !== "number" || !isFrameSize(w, h)) return fail(`R1: unsupported size ${show(w)}×${show(h)}`);
+        const max = r1MaxChars(w, h);
+        if (payload.length > max) return fail(`R1: length ${payload.length}, more than ${max}`);
+        const tk = base64urlDecode(payload.slice(R1_PREFIX.length));
+        if (!tk) return fail("R1: not base64url");
+        const n = w * h;
+        const words = new Uint32Array(n);
+        const bytes = new Uint8Array(n);
+        const len = tk.length;
+        let i = 0;
+        for (let p = 0; p < 4; p++) {
+            let pos = 0;
+            while (pos < n) {
+                if (i >= len) return fail(`R1: the stream ends in plane ${p} at pixel ${pos}`);
+                const t = tk[i++];
+                if (t < 0x80) {
+                    const count = t + 1;
+                    if (i + count > len) return fail(`R1: the stream ends inside a literal (plane ${p}, pixel ${pos})`);
+                    if (pos + count > n) return fail(`R1: plane ${p} runs past ${n} pixels`);
+                    for (let k = 0; k < count; k++) bytes[pos++] = tk[i++];
+                } else if (t < 0xc0) {
+                    const count = t - REPEAT_BASE;
+                    if (i >= len) return fail(`R1: the stream ends inside a repeat (plane ${p}, pixel ${pos})`);
+                    if (pos + count > n) return fail(`R1: plane ${p} runs past ${n} pixels`);
+                    bytes.fill(tk[i++], pos, pos + count);
+                    pos += count;
+                } else {
+                    const count = t - COPY_BASE;
+                    if (pos < w) return fail(`R1: a copy on row 0 (plane ${p}, pixel ${pos})`);
+                    if (pos + count > n) return fail(`R1: plane ${p} runs past ${n} pixels`);
+                    for (let k = 0; k < count; k++, pos++) bytes[pos] = bytes[pos - w];
+                }
+            }
+            const sh = 24 - 8 * p;
+            for (let q = 0; q < n; q++) words[q] = words[q] | (bytes[q] << sh);
+        }
+        if (i !== len) return fail(`R1: ${len - i} bytes after the fourth plane`);
+        return { ok: /** @type {const} */ (true), words };
+    });
+}
+
 // ── Frame header (§6) ──────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -500,15 +708,133 @@ export function decodeHeader(x) {
     });
 }
 
-// ── Store frame record filmcam:fr|<roll>|<i> (§6, §7) ─────────────────────────────────────────────────────────────
+// ── Store frame record filmcam:fr|<roll>|<i> (§6, §7; v0.2 parts) ───────────────────────────────────────────────────
+
+/** The record's part count as part 0 declares it: {"v":1,"n":N,… (N 2…9); any other record is one part. */
+const PART_COUNT_RE = /^\{"v":1,"n":([1-9]),/;
 
 /**
- * {"v":1,"h":header,"px":"W1:…"}; throws RangeError on a bad header or words, or a record over 27,000 bytes.
+ * How many properties a store record spans, read from the start of its part 0 (or of the whole record): the declared
+ * "n", 1 for a record without it (every v0.1 record), 0 for a non-string. Never throws.
+ * @param {unknown} part0
+ * @returns {number}
+ */
+export function storeRecordPartCount(part0) {
+    if (typeof part0 !== "string") return 0;
+    const m = PART_COUNT_RE.exec(part0.slice(0, 16));
+    return m ? Number(m[1]) : 1;
+}
+
+/**
+ * The parts a store record is kept in: as many whole characters per part as fit in STORE_FRAME_MAX UTF-8 bytes (a
+ * surrogate pair is one character, so no part ends inside one), in order; one part for a record that fits. Joining them
+ * gives the record back. No limit on the count here (the encoders and the store assert STORE_PARTS_MAX).
+ * @param {string} record
+ * @returns {string[]}
+ */
+export function storeRecordParts(record) {
+    const len = record.length;
+    const bytes = utf8Bytes(record);
+    if (bytes <= STORE_FRAME_MAX) return [record];
+    /** @type {string[]} */
+    const parts = [];
+    if (bytes === len) { // all ASCII (the payloads always are): one byte per character
+        for (let i = 0; i < len; i += STORE_FRAME_MAX) parts.push(record.slice(i, i + STORE_FRAME_MAX));
+        return parts;
+    }
+    let start = 0, used = 0;
+    for (let i = 0; i < len; i++) {
+        const c = record.charCodeAt(i);
+        let size = c < 0x80 ? 1 : c < 0x800 ? 2 : 3, units = 1;
+        if (c >= 0xd800 && c <= 0xdbff && i + 1 < len && (record.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+            size = 4;
+            units = 2;
+        }
+        if (used + size > STORE_FRAME_MAX) {
+            parts.push(record.slice(start, i));
+            start = i;
+            used = 0;
+        }
+        used += size;
+        i += units - 1;
+    }
+    parts.push(record.slice(start));
+    return parts;
+}
+
+/**
+ * The record of a header's JSON and a raw payload, exactly as the encoders write it: {"v":1,"h":…,"px":"…"} when that
+ * fits one property, else {"v":1,"n":N,"h":…,"px":"…"} with N its part count (a one-digit N never changes the length, so
+ * N is the count of the record that carries it). Throws RangeError past STORE_PARTS_MAX parts.
+ * @param {string} hJson encodeHeader(header)
+ * @param {string} px an ASCII payload ("W1:…" or "R1:…")
+ * @returns {string}
+ */
+export function storeRecordJson(hJson, px) {
+    if (utf8Bytes(hJson) + px.length + 20 <= STORE_FRAME_MAX) return `{"v":1,"h":${hJson},"px":"${px}"}`;
+    const n = storeRecordParts(`{"v":1,"n":9,"h":${hJson},"px":"${px}"}`).length;
+    if (n > STORE_PARTS_MAX) throw new RangeError(`store frame: ${n} parts, more than ${STORE_PARTS_MAX}`);
+    return `{"v":1,"n":${n},"h":${hJson},"px":"${px}"}`;
+}
+
+/**
+ * @typedef {{ step(positions?: number): boolean, readonly done: boolean, record(): string | undefined,
+ *   readonly steps: number }} StoreFrameEncoder
+ */
+
+/**
+ * A resumable store-record encoder (v0.2, R1): the header is validated at once (RangeError: v1, an allowed size,
+ * ≤ 1 KB) and so are the words (createR1Encoder), then each step(positions) encodes up to that many more plane bytes;
+ * the step that finishes the payload builds the record (storeRecordJson). The record equals encodeStoreFrame's.
+ * @param {Header} header
+ * @param {ArrayLike<number>} words
+ * @returns {StoreFrameEncoder}
+ */
+export function createStoreFrameEncoder(header, words) {
+    const hJson = encodeHeader(header);
+    const r1 = createR1Encoder(words, header.w, header.h);
+    /** @type {string | undefined} */
+    let record;
+    let steps = 0;
+    return {
+        step(positions = Infinity) {
+            if (record !== undefined) return true;
+            steps++;
+            if (!r1.step(positions)) return false;
+            record = storeRecordJson(hJson, /** @type {string} */ (r1.payload()));
+            return true;
+        },
+        get done() {
+            return record !== undefined;
+        },
+        record: () => record,
+        get steps() {
+            return steps;
+        },
+    };
+}
+
+/**
+ * The v0.2 store record of a frame: {"v":1,"h":header,"px":"R1:…"}, with "n" when it needs more than one property
+ * (storeRecordJson). Throws RangeError on a bad header or words.
  * @param {Header} header
  * @param {ArrayLike<number>} words
  * @returns {string}
  */
 export function encodeStoreFrame(header, words) {
+    const e = createStoreFrameEncoder(header, words);
+    while (!e.step(Infinity));
+    return /** @type {string} */ (e.record());
+}
+
+/**
+ * The v0.1 store record {"v":1,"h":header,"px":"W1:…"} (kept for the tests and tools that make v0.1 data; v0.2 writes
+ * R1). Throws RangeError on a bad header or words, or a record over 27,000 bytes (W1 is one property: 80×60, 96×43).
+ * @param {Header} header
+ * @param {ArrayLike<number>} words
+ * @returns {string}
+ */
+export function encodeStoreFrameW1(header, words) {
     encodeHeader(header);
     const rec = JSON.stringify({ v: 1, h: header, px: encodeW1(words, header.w, header.h) });
     const bytes = utf8Bytes(rec);
@@ -517,18 +843,39 @@ export function encodeStoreFrame(header, words) {
 }
 
 /**
- * @param {unknown} json the property value
+ * A store record → its header and words: v0.1 (W1) and v0.2 (R1) records, one property or the joined parts of a larger
+ * one (film_store readFrame joins them), or the parts as an array in order. The declared part count must match the
+ * record: a record missing a part, or a part 0 alone, is refused with a reason (never thrown).
+ * @param {unknown} input the property value (or the joined parts), or the parts
  * @returns {{ ok: true, header: Header, words: Uint32Array } | Failure}
  */
-export function decodeStoreFrame(json) {
+export function decodeStoreFrame(input) {
     return guarded("frame", () => {
+        let json = input;
+        let given = 0;
+        if (Array.isArray(input)) {
+            if (!input.length || input.some((p) => typeof p !== "string")) return fail("frame: the parts must be strings");
+            given = input.length;
+            json = input.join("");
+        }
         if (typeof json !== "string") return fail("frame: no record string");
-        const rec = JSON.parse(json);
+        let rec;
+        try {
+            rec = JSON.parse(json);
+        } catch (e) {
+            const n = storeRecordPartCount(json);
+            if (n > 1 && storeRecordParts(json).length < n) return fail(`frame: ${storeRecordParts(json).length} of ${n} parts (the parts must be joined: film_store readFrame)`);
+            throw e;
+        }
         if (!isObject(rec)) return fail("frame: not an object");
         if (rec.v !== 1) return fail(`frame: version ${show(rec.v)}, expected 1`);
+        const n = rec.n === undefined ? 1 : rec.n;
+        if (!Number.isInteger(n) || n < 1 || n > STORE_PARTS_MAX) return fail(`frame: part count ${show(rec.n)}`);
+        const have = given || storeRecordParts(json).length;
+        if (have !== n || (given && storeRecordParts(json).length !== n)) return fail(`frame: ${n} part${n === 1 ? "" : "s"} declared, ${have} present`);
         const err = headerError(rec.h);
         if (err) return fail(err);
-        const px = decodeW1(rec.px, rec.h.w, rec.h.h);
+        const px = typeof rec.px === "string" && rec.px.slice(0, 3) === R1_PREFIX ? decodeR1(rec.px, rec.h.w, rec.h.h) : decodeW1(rec.px, rec.h.w, rec.h.h);
         return px.ok === true ? { ok: /** @type {const} */ (true), header: /** @type {Header} */ (rec.h), words: px.words } : px;
     });
 }

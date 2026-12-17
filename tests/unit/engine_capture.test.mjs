@@ -6,12 +6,12 @@ import { createCaptureArea, SHUTTER_SOUND, CURSOR_RETRY_TICKS, CLICK_HOLD_TICKS 
 import { createActionbar, postMessage, setProgress, setStatus, render, endAlert } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import {
     createFrameEncoder, headerOf, readSnapshot, dimensionAdapter, knownBlockTypes, entitySnap, shotCode, weatherWord,
-    WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H,
+    WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H, CAPTURE_RULES, ADAPTIVE_MIN_W, ENCODE_POSITIONS,
 } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import { createFilmArea } from "../../src/behavior_pack/scripts/engine/film_area.js";
 import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
 import {
-    encodeStoreFrame, decodeStoreFrame, fitHeader, STORE_FRAME_MAX, utf8Bytes,
+    encodeStoreFrame, decodeStoreFrame, fitHeader, STORE_FRAME_MAX, utf8Bytes, encodeStoreFrameW1, storeRecordParts,
 } from "../../src/behavior_pack/scripts/core/codec.js";
 import {
     frameKey, rollKey, rollInfo, storedFrames, FILM_STORE_MAX, FILM_SHARE_MAX, ORPHAN_AGE, OP_HINT_TICKS, decodeRollRecord,
@@ -608,7 +608,7 @@ test("readSnapshot: every read of the shutter tick — pose, FOV (zoomFov when t
     const dim = fakeDimension(f.c, stageWorld(), { waterAtEye: true, biome: "minecraft:river" });
     const p = fakePlayer({ dim, rot: { x: 12.345, y: -33.333 } });
     const ent = (o) => ({ isValid: true, getEffect: () => undefined, getGameMode: () => "Survival", ...o });
-    const sheep = ent({ typeId: "minecraft:sheep", id: "7", location: { x: 9, y: -60, z: 12 }, localizationKey: "entity.sheep.name", getAABB: () => ({ center: { x: 9, y: -59.35, z: 12 }, extent: { x: 0.45, y: 0.65, z: 0.45 } }), getComponent: (k) => (k === "minecraft:color" ? { value: 14 } : undefined) });
+    const sheep = ent({ typeId: "minecraft:sheep", id: "7", location: { x: 9, y: -60, z: 12 }, localizationKey: "entity.sheep.name", getAABB: () => ({ center: { x: 9, y: -59.35, z: 12 }, extent: { x: 0.45, y: 0.65, z: 0.45 } }), getComponent: (k) => (k === "minecraft:color" ? { value: 14 } : undefined), getRotation: () => ({ x: 0, y: 123.5 }) });
     const other = ent({ typeId: "minecraft:player", id: "8", name: "Bob", location: { x: 10, y: -60, z: 13 }, getAABB: () => ({ center: { x: 10, y: -59.1, z: 13 }, extent: { x: 0.3, y: 0.9, z: 0.3 } }),
         getComponent: (k) => (k === "minecraft:equippable" ? { getEquipment: () => ({ typeId: "minecraft:iron_chestplate" }) } : k === "minecraft:onfire" ? {} : undefined) });
     const broken = ent({ typeId: "minecraft:cow", id: "9", location: { x: 11, y: -60, z: 14 }, getAABB: () => { throw new Error("gone"); } });
@@ -633,32 +633,49 @@ test("readSnapshot: every read of the shutter tick — pose, FOV (zoomFov when t
     assert.equal(s.params.entities[1].name, "Bob");
     assert.equal(s.params.entities[1].armor, "minecraft:iron_chestplate");
     assert.equal(s.params.entities[1].onFire, true);
+    assert.equal(s.params.entities[0].yaw, 123.5, "the body yaw a model turns by");
+    assert.equal(s.params.entities[1].yaw, undefined, "no getRotation: no yaw (that entity stays one box)");
     assert.equal(s.params.vfov, zoomFov(2));
+    // the v0.2 capture rules (each off = v0.1): see-through plants and mob models on, adaptive only from 120 px wide
+    assert.deepEqual(CAPTURE_RULES, { plantPass: true, mobModels: true, adaptive: true });
+    assert.equal(s.params.plantPass, true);
+    assert.equal(s.params.mobModels, true);
+    assert.equal(s.params.adaptive, CAPTURE_W >= ADAPTIVE_MIN_W);
+    assert.equal(ADAPTIVE_MIN_W, 120);
     assert.deepEqual(s.params.origin, p.getHeadLocation());
     assert.equal(entitySnap({ typeId: "x", getAABB: () => ({ center: { x: 0 }, extent: {} }) }), null);
     assert.equal(shotCode("thermal", 1.5), "th");
     assert.equal(shotCode("plain", 8), "p8");
 });
 
-test("the frame encoder builds exactly encodeStoreFrame's record, a few rows per step, for 80×60 and 96×43; headerOf reads the header back", () => {
+test("the frame encoder builds exactly encodeStoreFrame's v0.2 record (R1, parts declared past one property), a few hundred plane bytes per step, at every size; headerOf reads the header back, also from part 0 alone and from a v0.1 record", () => {
     const r = rng(3);
-    for (const [w, h] of [[80, 60], [96, 43]]) {
+    for (const [w, h] of [[80, 60], [96, 43], [120, 90], [160, 120]]) {
         const words = new Uint32Array(w * h).map(() => Math.floor(r() * 2 ** 32));
         const header = fitHeader({ v: 1, w, h, pal: 1, mode: "plain", zoom: 1, by: "Ünïcödé", byId: "1", tick: 77, top: [["tile.stone.name", 3]], mobs: [], who: [] });
         const enc = createFrameEncoder(header, words);
         let steps = 0;
         while (!enc.step()) steps++;
-        assert.equal(enc.record(), encodeStoreFrame(header, words), `${w}×${h}`);
-        assert.ok(steps >= Math.floor(h / 3), `sliced (${steps} steps)`);
-        assert.deepEqual(headerOf(enc.record()), header);
-        assert.ok(utf8Bytes(enc.record()) <= STORE_FRAME_MAX);
+        const rec = enc.record();
+        assert.equal(rec, encodeStoreFrame(header, words), `${w}×${h}`);
+        assert.ok(rec.includes('"px":"R1:'), "R1");
+        assert.ok(steps >= Math.floor((4 * w * h) / ENCODE_POSITIONS) - 1, `sliced (${steps} steps)`);
+        assert.deepEqual(headerOf(rec), header);
+        const parts = storeRecordParts(rec);
+        assert.equal(parts.length > 1, w * h > 4800, "noise needs more than one property past 80×60 (R1's worst case there is 25,806 chars)");
+        assert.deepEqual(headerOf(parts[0]), header, "the header is in part 0");
+        for (const p of parts) assert.ok(utf8Bytes(p) <= STORE_FRAME_MAX);
+        assert.deepEqual(decodeStoreFrame(rec).words, words);
     }
+    const v1 = encodeStoreFrameW1(fitHeader({ v: 1, w: 80, h: 60, pal: 1, mode: "plain", zoom: 1, tick: 5, top: [], mobs: [], who: [] }), new Uint32Array(4800));
+    assert.equal(headerOf(v1)?.tick, 5, "a v0.1 W1 record");
     assert.throws(() => createFrameEncoder({ v: 2, w: 80, h: 60 }, new Uint32Array(4800)), RangeError);
     assert.throws(() => createFrameEncoder({ v: 1, w: 80, h: 60 }, new Uint32Array(10)), RangeError);
-    const bad = createFrameEncoder({ v: 1, w: 80, h: 60 }, [...new Uint32Array(4800)].map((x, i) => (i === 7 ? -1 : x)));
-    assert.throws(() => { while (!bad.step()); }, RangeError, "a word that is no uint32");
+    assert.throws(() => createFrameEncoder({ v: 1, w: 80, h: 60 }, [...new Uint32Array(4800)].map((x, i) => (i === 7 ? -1 : x))), RangeError, "a word that is no uint32");
     assert.equal(headerOf("nonsense"), null);
     assert.equal(headerOf('{"v":1,"h":{bad,"px":"W1:"}'), null);
+    assert.deepEqual(headerOf('{"v":1,"n":2,"h":{"w":1},"px":"R1:AA'), { w: 1 }, "the start of a multi-part record's part 0");
+    assert.equal(headerOf('{"v":1,"n":2,"h":[1],"px":"R1:AA'), null, "a header that is no object");
 });
 
 test("frameHeader: the shutter's fields + the counters + reach and ms; lists trimmed to 1 KB", () => {
