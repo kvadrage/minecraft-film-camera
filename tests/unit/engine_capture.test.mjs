@@ -28,6 +28,7 @@ import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, parseCam, parseFilmData } f
 import { kindOf, KIND_BLOCK, KIND_ENTITY, hasFlag, FLAG_GLASS } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { zoomFov } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { runCapture } from "../../src/behavior_pack/scripts/core/capture_plan.js";
+import { basisFromRotation, rayCamera, screenDir } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { QUEUE_CAP, PLAYER_CAPTURES_MAX } from "../../src/behavior_pack/scripts/core/queue.js";
 import {
     fakeCtx, fakeEnv, fakeDimension, fakePlayer, cameraStack, parseCamKeep, FakeStack, writes, tick, tickUntil, flush,
@@ -1019,6 +1020,58 @@ test("readSnapshot in a crowd (v0.2): 140 chickens beside and behind the photogr
     const s3 = readSnapshot(f.ctx, env, back, { tick: 1, mode: "plain", zoom: 1, vfov: zoomFov(1), tele: false });
     assert.equal(s3.params.entities.length, 64);
     assert.ok(s3.params.entities.every((e) => e.typeId === "minecraft:chicken" || e.typeId === "minecraft:player"));
+});
+
+test("readSnapshot asks with the picture's own view (v0.2): its pitch (a bat overhead is the picture of a photographer looking up, the cow ahead is not), its 4:3 corners (a mob in the corner 88 blocks out), the telephoto origin when the request has one — and the photographer is never among the own picture's entities", () => {
+    const f = fakeCtx();
+    const env = fakeEnv();
+    const dim = fakeDimension(f.c, createFakeWorld());
+    const head = { x: 8.5, y: -58.38, z: 8.5 };
+    const mob = (typeId, id, x, y, z, w, h) => ({
+        typeId, id, isValid: true, location: { x, y, z }, getEffect: () => undefined, getGameMode: () => "Survival", getRotation: () => ({ x: 0, y: 0 }),
+        getComponent: () => undefined, getAABB: () => ({ center: { x, y: y + h / 2, z }, extent: { x: w / 2, y: h / 2, z: w / 2 } }),
+    });
+    // a photographer as the engine has one: with a box, a game mode and effects (the eye is inside the own box)
+    const person = (rot, id) => {
+        const p = fakePlayer({ dim, rot, id });
+        return Object.assign(p, {
+            getEffect: () => undefined, getGameMode: () => "Survival",
+            getAABB: () => ({ center: { x: head.x, y: head.y - 1.62 + 0.9, z: head.z }, extent: { x: 0.3, y: 0.9, z: 0.3 } }),
+        });
+    };
+    const ids = (p, shot = {}) => readSnapshot(f.ctx, env, p, { tick: 1, mode: "plain", zoom: 1, vfov: zoomFov(1), tele: false, ...shot }).params.entities.map((e) => e.id);
+    const bat = mob("minecraft:bat", "bat", head.x, head.y + 30, head.z + 6, 0.5, 0.9);
+    const cow = mob("minecraft:cow", "cow", head.x, -60, head.z + 30, 0.9, 1.3);
+    // the corner: 96 % of the way to the picture's top left corner, 88 blocks out (42.7° off the axis: inside the 4:3
+    // cone of 43.9°, outside a square picture's 39.2° even with the box's slack)
+    const cam = rayCamera(basisFromRotation(0, 0), CAPTURE_W, CAPTURE_H, zoomFov(1));
+    const c = screenDir(cam, -0.96, 0.96);
+    const corner = mob("minecraft:parrot", "corner", head.x + c.x * 88, head.y + c.y * 88, head.z + c.z * 88, 0.5, 0.9);
+    const level = person({ x: 0, y: 0 }, "-1"), up = person({ x: -70, y: 0 }, "-2"), back = person({ x: 0, y: 180 }, "-3");
+    dim.items.push(bat, cow, corner, level);
+    assert.deepEqual(ids(level), ["cow", "corner"], "level: the cow ahead and the mob in the corner; not the bat overhead, not the photographer");
+    dim.items[3] = up;
+    assert.deepEqual(ids(up), ["bat"], "looking 70° up: the bat overhead alone");
+    dim.items[3] = back;
+    assert.deepEqual(ids(back), [], "turned round: none of them, and never the photographer");
+    assert.equal(CAPTURE_W / CAPTURE_H, 4 / 3, "the picture's aspect is the capture's");
+    // the yaw as getRotation gives it: 90 faces −x (west), −90 faces +x
+    const goat = mob("minecraft:goat", "goat", head.x - 20, -60, head.z, 0.9, 1.3);
+    const west = person({ x: 0, y: 90 }, "-4"), east = person({ x: 0, y: -90 }, "-5");
+    dim.items.length = 0;
+    dim.items.push(goat, cow, west);
+    assert.deepEqual(ids(west), ["goat"], "facing west: the goat 20 blocks west, not the cow to the south");
+    dim.items[2] = east;
+    assert.deepEqual(ids(east), [], "facing east: neither");
+    // a telephoto request: the camera's own location is the origin of the query and of the cone — a mob 100 blocks from
+    // the head (60 from the camera) is in the picture, one between the head and the camera is behind it
+    const origin = { x: head.x, y: head.y, z: head.z + 40 };
+    const far = mob("minecraft:pig", "far", head.x, -60, head.z + 100, 0.9, 0.9), between = mob("minecraft:sheep", "between", head.x, -60, head.z + 25, 0.9, 1.3);
+    dim.items.length = 0;
+    dim.items.push(far, between, level);
+    assert.deepEqual(ids(level), ["between"], "from the eye: the far one is out of the 96 blocks");
+    assert.deepEqual(ids(level, { origin }), ["far"], "from the telephoto camera 40 blocks ahead");
+    assert.deepEqual(readSnapshot(f.ctx, env, level, { tick: 1, mode: "plain", zoom: 1, vfov: zoomFov(1), tele: true, origin }).params.origin, origin);
 });
 
 test("copies, full inventory: a camera whose roll a copy filled loses the frame and is marked full (n = cap, its m kept); the next shutter refuses up front with the hint (no capture runs); a freed slot rewinds it via the pending set", () => {
