@@ -46,9 +46,12 @@ export const VF_FALLBACKS = Object.freeze({ menuZoom: MENU_ZOOM, sneakShoots: SN
 export const TIERS = Object.freeze(/** @type {string[]} */ ([...VIEWER_TIERS]));
 /**
  * v0.2: may a player hovering in Creative flight raise the camera? Asked of the rule itself (core/standing.js
- * supported(), owner wish 2), so the handbook's line goes when the rule does.
+ * supported(), owner wish 2) — about a flyer off the ground, not gliding, in Creative — so the handbook's line goes when
+ * the rule does.
+ * @param {(s: { isOnGround: boolean, isFlying: boolean, isGliding: boolean, creative: boolean }) => unknown} [rule] tests pass other rules
  */
-export const CREATIVE_FLIGHT = supported({ isOnGround: false, isFlying: true, isGliding: false, creative: true }) === true;
+export const creativeFlightOf = (rule = supported) => rule({ isOnGround: false, isFlying: true, isGliding: false, creative: true }) === true;
+export const CREATIVE_FLIGHT = creativeFlightOf();
 
 /**
  * @typedef {import("../core/guide_content.js").GuideRules} GuideRules

@@ -3,13 +3,13 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createSettingsWriter, install as installSettings } from "../../src/behavior_pack/scripts/engine/settings_engine.js";
-import { createBook, guideRules, isChapter, PAGE_TURN, TIERS, VF_FALLBACKS, CREATIVE_FLIGHT } from "../../src/behavior_pack/scripts/engine/book_flow.js";
+import { createBook, guideRules, isChapter, PAGE_TURN, TIERS, VF_FALLBACKS, CREATIVE_FLIGHT, creativeFlightOf } from "../../src/behavior_pack/scripts/engine/book_flow.js";
 import { createGiver, BOOK_FLAG, JOIN_DELAY, RETRY_TICKS } from "../../src/behavior_pack/scripts/engine/book_give.js";
 import { defaults, parseStored, serializeSettings, FEATURES } from "../../src/behavior_pack/scripts/core/settings.js";
-import { MAX_LINES, CHAPTERS, TIER_KEYS } from "../../src/behavior_pack/scripts/core/guide_content.js";
+import { MAX_LINES, CHAPTERS, TIER_KEYS, chapterLines } from "../../src/behavior_pack/scripts/core/guide_content.js";
 import { PLAYER_CAPTURES_MAX } from "../../src/behavior_pack/scripts/core/queue.js";
 import { XRAY_SPAN, XRAY_RANGE, XRAY_PLAYERS } from "../../src/behavior_pack/scripts/core/thermal.js";
-import { canRaise } from "../../src/behavior_pack/scripts/core/standing.js";
+import { canRaise, supported } from "../../src/behavior_pack/scripts/core/standing.js";
 import { TIERS as VIEWER_TIERS } from "../../src/behavior_pack/scripts/engine/viewer_pages.js";
 import { COSTS, AS_SHOT, FRAMES_PER_PORTION } from "../../src/behavior_pack/scripts/core/darkroom.js";
 import { FILM_CAP, FILM_SHARE_MAX, FILM_STORE_MAX } from "../../src/behavior_pack/scripts/core/film_store.js";
@@ -206,6 +206,26 @@ test("v0.2 guideRules: the instant shutter's limit, the thermal view's limits an
     assert.equal(flyer(false).reason, "air", "…and only in Creative");
     assert.equal(r.creativeFlight, CREATIVE_FLIGHT);
     assert.equal(CREATIVE_FLIGHT, true, "v0.2 ships owner wish 2");
+});
+
+test("v0.2 the handbook's flight line follows the raise rule: the rule is asked about a FLYER in Creative (off the ground, not gliding), and a rule without creative flight takes the line out", async () => {
+    assert.equal(creativeFlightOf(), CREATIVE_FLIGHT);
+    assert.equal(creativeFlightOf(supported), true);
+    /** @type {any[]} */
+    const asked = [];
+    creativeFlightOf((s) => { asked.push(s); return true; });
+    assert.deepEqual(asked, [{ isOnGround: false, isFlying: true, isGliding: false, creative: true }], "one question: a hovering creative flyer");
+    // v0.1's rule (on the ground only), and a rule that lets every flyer but a creative one raise: no line
+    assert.equal(creativeFlightOf((s) => !s.isGliding && !s.isFlying && s.isOnGround === true), false, "v0.1: no raise in the air");
+    assert.equal(creativeFlightOf((s) => s.isOnGround === true), false, "a rule for players on the ground says nothing about a flyer");
+    assert.equal(creativeFlightOf((s) => s.isFlying && !s.creative), false);
+    assert.equal(creativeFlightOf(() => "yes"), false, "strictly true");
+    // …and the page: with the rule's answer false the line is gone, 'Stand still …' stays
+    const { ctx } = fakeCtx();
+    const page = (creativeFlight) => chapterLines("camera", { rules: { ...guideRules(ctx), creativeFlight } })[1].map((l) => l.rawtext?.[1]?.translate);
+    assert.ok(page(creativeFlightOf(supported)).includes("filmcam.guide.camera.fly"));
+    const without = page(creativeFlightOf((s) => s.isOnGround === true));
+    assert.ok(!without.includes("filmcam.guide.camera.fly") && without.includes("filmcam.guide.camera.still"), JSON.stringify(without));
 });
 
 test("v0.2 book: the camera chapter's pages carry the code's numbers — 'up to 3' frames at once, the thermal view through walls 3 thick within 28 — and the flight line", async () => {
