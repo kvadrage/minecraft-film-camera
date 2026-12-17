@@ -11,7 +11,7 @@ import {
     encodeStoreFrame, decodeStoreFrame, encodeSnapshot, decodeSnapshot, encodePhotoFrameRecord, decodePhotoFrameRecord,
     P2_PREFIX, PICTURE_SIZES, SNAPSHOT_P2_MAX, PHOTO_FRAME_RECORD_P2_MAX, P2_PALETTE_MAX, P2_LADDER, isPictureSize,
     p2Palette, encodeP2, decodeP2, coarsenCode, reduceCodes, fitP2, pictureFormat, snapshotMax, photoFrameRecordMax,
-    decodePicture, encodeSnapshotP2, decodePictureHeader,
+    decodePicture, encodeSnapshotP2, decodePictureHeader, P1_SIZES, isP1Size,
 } from "../../src/behavior_pack/scripts/core/codec.js";
 import { develop, codeColor, TC_GREY, TC_COUNT } from "../../src/behavior_pack/scripts/core/develop.js";
 import { captures } from "./captures.mjs";
@@ -1069,4 +1069,23 @@ test("decodePictureHeader: a snapshot's header at every picture size (decodeHead
         [undefined, /not an object/],
     ];
     for (const [x, re] of cases) failsWith(noThrow(() => decodePictureHeader(x), String(x).slice(0, 30)), re, String(x).slice(0, 30));
+});
+
+test("P1 is v0.1's picture: 80×60 and 96×43 only, whatever raw sizes the codec stores (FRAME_SIZES gains 120×90 and 160×120 with area Q) — a larger picture is P2", () => {
+    assert.deepEqual(P1_SIZES.map(({ w, h }) => [w, h]), [[80, 60], [96, 43]]);
+    assert.ok(Object.isFrozen(P1_SIZES) && P1_SIZES.every((x) => Object.isFrozen(x)));
+    assert.ok(isP1Size(80, 60) && isP1Size(96, 43) && !isP1Size(120, 90) && !isP1Size(160, 120) && !isP1Size("80", 60));
+    const zeros = (w, h) => P1_PREFIX + base64urlEncode(encodeP1Tokens(new Uint8Array(w * h), w));
+    for (const [w, h] of PSIZES) {
+        if (isP1Size(w, h)) {
+            assert.equal(decodeP1(encodeP1(new Uint8Array(w * h), w, h), w, h).ok, true, `${w}×${h}`);
+            continue;
+        }
+        assert.throws(() => encodeP1(new Uint8Array(w * h), w, h), /P1: unsupported size/, `encodeP1 ${w}×${h}`);
+        failsWith(decodeP1(zeros(w, h), w, h), /P1: unsupported size/, `decodeP1 ${w}×${h}`);
+        assert.throws(() => encodeSnapshot(snapOf("color", typicalHeader(w, h)), new Uint8Array(w * h)), /P1: unsupported size/, `a v0.1 snapshot ${w}×${h}`);
+        failsWith(decodeSnapshot(JSON.stringify(snapOf("color", typicalHeader(w, h))), zeros(w, h)), /P1: unsupported size/, `a P1 picture under a ${w}×${h} header`);
+    }
+    // the rule does not follow the raw sizes: a raw frame size reads as a P1 picture only if it is one of v0.1's
+    for (const { w, h } of FRAME_SIZES) assert.equal(decodeP1(zeros(w, h), w, h).ok, isP1Size(w, h), `${w}×${h}`);
 });

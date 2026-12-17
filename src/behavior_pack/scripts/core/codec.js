@@ -45,6 +45,11 @@ export const FRAME_SIZES = Object.freeze([Object.freeze({ w: 80, h: 60 }), Objec
 export const PICTURE_SIZES = Object.freeze([
     Object.freeze({ w: 80, h: 60 }), Object.freeze({ w: 96, h: 43 }), Object.freeze({ w: 120, h: 90 }), Object.freeze({ w: 160, h: 120 }),
 ]);
+/**
+ * The sizes a P1 picture can have: v0.1's two capture sizes, FROZEN with the format. P1 is v0.1's picture and never
+ * grows with the raw frame sizes (FRAME_SIZES gains 120×90 and 160×120 in v0.2): a larger picture is a P2 picture.
+ */
+export const P1_SIZES = Object.freeze([Object.freeze({ w: 80, h: 60 }), Object.freeze({ w: 96, h: 43 })]);
 
 export const HEADER_MAX = 1024;
 export const STORE_FRAME_MAX = 27000;
@@ -120,6 +125,15 @@ export function isFrameSize(w, h) {
  */
 export function isPictureSize(w, h) {
     return PICTURE_SIZES.some((s) => s.w === w && s.h === h);
+}
+
+/**
+ * @param {unknown} w
+ * @param {unknown} h
+ * @returns {boolean}
+ */
+export function isP1Size(w, h) {
+    return P1_SIZES.some((s) => s.w === w && s.h === h);
 }
 
 /**
@@ -434,7 +448,7 @@ function rangeOf(process) {
  * @returns {string}
  */
 export function encodeP1(indices, w, h, process) {
-    if (!isFrameSize(w, h)) throw new RangeError(`P1: unsupported size ${show(w)}×${show(h)}`);
+    if (!isP1Size(w, h)) throw new RangeError(`P1: unsupported size ${show(w)}×${show(h)}`);
     const range = rangeOf(process);
     if (!range) throw new RangeError(`P1: unknown process ${show(process)}`);
     const n = w * h;
@@ -462,7 +476,7 @@ export function decodeP1(payload, w, h, process) {
         if (typeof payload !== "string") return fail("P1: no payload string");
         const pre = prefixError(payload, P1_PREFIX);
         if (pre) return fail(pre);
-        if (typeof w !== "number" || typeof h !== "number" || !isFrameSize(w, h)) return fail(`P1: unsupported size ${show(w)}×${show(h)}`);
+        if (typeof w !== "number" || typeof h !== "number" || !isP1Size(w, h)) return fail(`P1: unsupported size ${show(w)}×${show(h)}`);
         const range = rangeOf(process);
         if (!range) return fail(`P1: unknown process ${show(process)}`);
         const tokens = base64urlDecode(payload.slice(P1_PREFIX.length));
