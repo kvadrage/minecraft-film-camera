@@ -64,6 +64,8 @@ function fakeCtx(o = {}) {
         tick: o.tick ?? 10_000, ready: o.ready ?? true, admins: new Set(o.admins ?? []), deferred: [], chats: [], msgs: [], logs: [], errors: [],
         values: parseStored(o.stored).values, saves: [], players: o.players ?? [], shown: [], debug: false,
         sessions: new Map(), slot: undefined, free: true,
+        /** THE work queue's jobs (ctx.queue.jobs(): capture jobs carry data.roll and data.i, the frame reserved at the shutter) */
+        jobs: o.jobs ?? [],
     };
     const ctx = {
         get ready() { return c.ready; },
@@ -86,7 +88,7 @@ function fakeCtx(o = {}) {
             get: () => Object.freeze({ ...c.values }),
             save(values) { const json = serializeSettings(values); c.saves.push(json); c.values = parseStored(json).values; },
         },
-        queue: { status: () => o.queue ?? { size: 0, waiting: 0, parked: 0, reserved: 0, active: null, stats: { capture: { jobs: 2, ms: 3000, maxMs: 1800, rays: 11000, errors: 0 }, develop: { jobs: 0, ms: 0, maxMs: 0, rays: 0, errors: 0 } }, lastTickRays: 256, lastTickMs: 4.8 } },
+        queue: { jobs: () => c.jobs, status: () => o.queue ?? { size: 0, waiting: 0, parked: 0, reserved: 0, active: null, stats: { capture: { jobs: 2, ms: 3000, maxMs: 1800, rays: 11000, errors: 0 }, develop: { jobs: 0, ms: 0, maxMs: 0, rays: 0, errors: 0 } }, lastTickRays: 256, lastTickMs: 4.8 } },
         store: loadStore(kv, 0).store,
         frames: loadFrames(memoryKV()).frames,
         kv: { totalBytes: () => 123456 },
@@ -531,6 +533,89 @@ test("/filmcam:inspect: an offline holder reads '%s (offline)' in the reader's l
         roll: { roll: "r", known: true, stored: 1, blank: [], seenAge: 0, holder: "Sam", offline: false } }).at(-1).with.rawtext[1], { text: "Sam" });
     assert.deepEqual(inspectLines({ typeId: "filmcam:exposed_film", amount: 1, props: [{ id: "filmcam:film", bytes: 9 }], kind: "exposed", film: null,
         roll: { roll: "r", known: true, stored: 1, blank: [], seenAge: 0, holder: "", offline: false } }).at(-1).with.rawtext[1], { translate: "filmcam.cmd.inspect.nobody" });
+});
+
+// ── v0.2: /filmcam:inspect names every frame ─────────────────────────────────
+
+const heldSlot = (typeId, dp = {}) => ({ typeId, amount: 1, dp, getDynamicPropertyIds: () => Object.keys(dp), getItem: () => ({ localizationKey: typeId.replace("filmcam:", "") }) });
+const FRAME = '{"v":1,"h":{},"px":"W1:"}';
+const captureJob = (roll, i, playerId = "op") => ({ jobId: `j${roll}${i}`, playerId, kind: "capture", reserve: 1, data: { roll, i } });
+/** The four frame lines of an inspect page as text. */
+const frameLines = (b) => Object.fromEntries(["kept", "dev", "exposing", "blank"].map((k) => [k, arg(b, `filmcam.cmd.inspect.${k}`, 0)]));
+
+test("v0.2 /filmcam:inspect, a camera: frames developed in the camera (CamFilm.dev) read 'Developed', a frame whose capture job is still in the queue 'being exposed', the rest stored or lost — none of them blank by mistake", async () => {
+    const op = player("op");
+    const { c, h, flush, ctx } = fakeCtx({ admins: ["op"], players: [op] });
+    const roll = "abcd1234";
+    // six frames shot: 1 and 2 developed in the camera (their records are gone), 3 and 4 stored, 5 lost, 6 still exposing
+    for (const i of [2, 3]) commitStoreFrame(ctx.store, { roll, itemN: i, frame: FRAME, by: "op", byId: "op", playerId: "op", playerName: "op", now: c.tick - 50 });
+    c.jobs = [captureJob(roll, 5)];
+    const cam = serializeCam({ v: 1, id: "cam00001", mode: "plain", zoom: 1, film: { roll, n: 6, cap: 12, by: "op", byId: "op", m: "p1p1p1p1p1p1", dev: [0, 1] } });
+    c.slot = heldSlot("filmcam:camera", { "filmcam:cam": cam });
+    h.inspect(asPlayer(op));
+    await flush();
+    let b = c.shown.at(-1).body;
+    assert.deepEqual([arg(b, "filmcam.cmd.inspect.film", 0), arg(b, "filmcam.cmd.inspect.film", 1)], ["6", "12"]);
+    assert.equal(arg(b, "filmcam.cmd.inspect.roll", 1), "2", "two records in the store");
+    assert.deepEqual(frameLines(b), { kept: "3, 4", dev: "1, 2", exposing: "6", blank: "5" });
+    // only a CAPTURE job of THIS roll naming THAT index makes a frame 'being exposed' (area S's rule, as the viewers read it)
+    c.jobs = [captureJob("zzzz0000", 4), { ...captureJob(roll, 4), kind: "develop" }, { jobId: "x", playerId: "op", kind: "capture", reserve: 1, data: { roll } }, captureJob(roll, 9)];
+    h.inspect(asPlayer(op));
+    await flush();
+    assert.deepEqual(frameLines(c.shown.at(-1).body), { kept: "3, 4", dev: "1, 2", exposing: "—", blank: "5, 6" }, "another roll's job, a develop job, a job without an index, an index the camera never shot");
+    // a job naming a frame that has its record (a copy took the index: the job's frame goes to the next one) leaves it stored
+    c.jobs = [captureJob(roll, 2), captureJob(roll, 4), captureJob(roll, 5)];
+    h.inspect(asPlayer(op));
+    await flush();
+    assert.deepEqual(frameLines(c.shown.at(-1).body), { kept: "3, 4", dev: "1, 2", exposing: "5, 6", blank: "—" }, "three frames finishing at once (PLAYER_CAPTURES_MAX), one of them over a stored index");
+    // every frame developed: nothing stored, nothing lost — and a dev mark at or past n (a damaged mark) is not shown
+    c.jobs = [];
+    c.slot = heldSlot("filmcam:camera", { "filmcam:cam": serializeCam({ v: 1, id: "cam00001", mode: "plain", zoom: 1, film: { roll: "full0001", n: 2, cap: 12, by: "op", byId: "op", m: "p1p1", dev: [0, 1, 7] } }) });
+    h.inspect(asPlayer(op));
+    await flush();
+    b = c.shown.at(-1).body;
+    assert.deepEqual(frameLines(b), { kept: "—", dev: "1, 2", exposing: "—", blank: "—" });
+    assert.ok(hasKey(b, "filmcam.cmd.inspect.not_stored"), "its roll has no record left");
+    assert.deepEqual(c.errors, []);
+});
+
+test("v0.2 /filmcam:inspect, an Exposed Film: frames developed in the camera before the rewind (FilmData.dev) and at the table read 'Developed'; what is left is stored or lost", async () => {
+    const op = player("op");
+    const { c, h, flush, ctx } = fakeCtx({ admins: ["op"], players: [op] });
+    const roll = "expo0001";
+    for (const i of [1, 3]) commitStoreFrame(ctx.store, { roll, itemN: i, frame: FRAME, by: "Ann", byId: "1", playerId: "op", playerName: "op", now: c.tick - 50 });
+    // five frames shot: 1 developed in the camera (dev), 3 developed at the table (no longer in fr), 2 and 4 stored, 5 lost
+    c.slot = heldSlot("filmcam:exposed_film", { "filmcam:film": serializeFilm({ v: 1, roll, cap: 12, shot: 5, by: "Ann", byId: "1", t0: 0, t1: 0, fr: [1, 3, 4], m: "p1p1p1p1p1", dev: [0] }) });
+    h.inspect(asPlayer(op));
+    await flush();
+    const b = c.shown.at(-1).body;
+    assert.deepEqual([arg(b, "filmcam.cmd.inspect.exposed", 0), arg(b, "filmcam.cmd.inspect.exposed", 1)], ["3", "5"], "3 to develop of 5 shot");
+    assert.deepEqual(frameLines(b), { kept: "2, 4", dev: "1, 3", exposing: "—", blank: "5" });
+    // a v0.1 film (no dev, nothing developed yet): every shot frame is listed, none reads as developed
+    c.slot = heldSlot("filmcam:exposed_film", { "filmcam:film": serializeFilm({ v: 1, roll, cap: 12, shot: 2, by: "Ann", byId: "1", t0: 0, t1: 0, fr: [0, 1], m: "p1p1" }) });
+    h.inspect(asPlayer(op));
+    await flush();
+    assert.deepEqual(frameLines(c.shown.at(-1).body), { kept: "2", dev: "—", exposing: "—", blank: "1" });
+    assert.deepEqual(c.errors, []);
+});
+
+test("v0.2 inspectLines: the roll's frames in four named lines — stored, developed, being exposed, lost — in this order, '—' for none; a queue without jobs() changes nothing", async () => {
+    const roll = { roll: "r", known: true, stored: 2, kept: [0, 3], dev: [1], exposing: [4], blank: [2], seenAge: 0, holder: "Sam", offline: false };
+    const ls = inspectLines({ typeId: "filmcam:camera", amount: 1, props: [{ id: "filmcam:cam", bytes: 9 }], kind: "camera", cam: undefined, roll });
+    const keys = ls.map((l) => l.translate).filter((k) => /inspect\.(roll|kept|dev|exposing|blank|seen)$/.test(k ?? ""));
+    assert.deepEqual(keys, ["filmcam.cmd.inspect.roll", "filmcam.cmd.inspect.kept", "filmcam.cmd.inspect.dev", "filmcam.cmd.inspect.exposing", "filmcam.cmd.inspect.blank", "filmcam.cmd.inspect.seen"]);
+    assert.deepEqual(frameLines(ls), { kept: "1, 4", dev: "2", exposing: "5", blank: "3" }, "frames as people count them");
+    const bare = inspectLines({ typeId: "filmcam:exposed_film", amount: 1, props: [{ id: "filmcam:film", bytes: 9 }], kind: "exposed", film: null, roll: { roll: "r", known: true, stored: 0, blank: [], seenAge: 0, holder: "" } });
+    assert.deepEqual(frameLines(bare), { kept: "—", dev: "—", exposing: "—", blank: "—" });
+    // a ctx whose queue has no jobs() (not installed yet): the page still shows, nothing is 'being exposed'
+    const op = player("op");
+    const { c, h, flush, ctx } = fakeCtx({ admins: ["op"], players: [op] });
+    delete ctx.queue.jobs;
+    c.slot = heldSlot("filmcam:camera", { "filmcam:cam": serializeCam({ v: 1, id: "cam00001", mode: "plain", zoom: 1, film: { roll: "abcd1234", n: 1, cap: 12, by: "op", byId: "op", m: "p1" } }) });
+    h.inspect(asPlayer(op));
+    await flush();
+    assert.deepEqual(frameLines(c.shown.at(-1).body), { kept: "—", dev: "—", exposing: "—", blank: "1" });
+    assert.deepEqual(c.errors, []);
 });
 
 test("/filmcam:status and /filmcam:inspect durations are whole seconds: «0 с назад», never «0.4 с назад» (the server can't know the reader's language)", () => {

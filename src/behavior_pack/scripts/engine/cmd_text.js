@@ -142,11 +142,17 @@ function settingsLine(values, features) {
  *   cam?: import("../core/item_data.js").CamData | null,
  *   film?: import("../core/item_data.js").FilmData | null,
  *   snap?: { ok: boolean, p?: string, roll?: string, fr?: number, devBy?: string, day?: number, w?: number, h?: number } | null,
- *   roll?: { roll: string, known: boolean, stored: number, blank: number[], seenAge: number | null, holder: string, offline?: boolean },
+ *   roll?: { roll: string, known: boolean, stored: number, kept?: number[], dev?: number[], exposing?: number[], blank: number[],
+ *     seenAge: number | null, holder: string, offline?: boolean },
  * } | null} InspectData
  *   null = an empty hand; props: every dynamic property with its UTF-8 bytes and its schema version (a JSON "v");
  *   cam / film / snap null = present but unreadable; roll.holder: the holder's name ("" = nobody, or an offline
  *   holder whose name is unknown — never a player id); roll.offline: the holder is not online.
+ *   roll, frame by frame (v0.2; indices): kept — the item's frames with a record in the film store; dev — developed
+ *   (in the camera: CamFilm.dev / FilmData.dev, or at the table from the Exposed Film); exposing — no record yet, a
+ *   capture job of the roll names the frame (the instant shutter's frame finishing in the background); blank — no
+ *   record and no job: lost (a failed or unfinished capture, pruned, or developed from a copy). roll.stored counts
+ *   every record of the roll (a copy's frames too).
  */
 
 /**
@@ -165,7 +171,8 @@ const indexList = (ix) => (ix.length ? ix.map((i) => String(i + 1)).join(", ") :
 
 /**
  * The inspection page's lines: the item, each property's bytes, its data, and for a camera's or exposed film's roll:
- * frames stored, blank frames, last seen, the holder (spec §11).
+ * frames stored, then each frame by name — stored, developed, being exposed, lost (v0.2: a developed frame or one still
+ * finishing after the instant shutter read as 'blank' before) — last seen, the holder (spec §11).
  * @param {InspectData} d
  * @returns {any[]}
  */
@@ -201,6 +208,9 @@ export function inspectLines(d) {
     if (r) {
         out.push(tr("filmcam.cmd.inspect.roll", r.roll, String(r.stored)));
         if (!r.known) out.push(tr("filmcam.cmd.inspect.not_stored"));
+        out.push(tr("filmcam.cmd.inspect.kept", indexList(r.kept ?? [])));
+        out.push(tr("filmcam.cmd.inspect.dev", indexList(r.dev ?? [])));
+        out.push(tr("filmcam.cmd.inspect.exposing", indexList(r.exposing ?? [])));
         out.push(tr("filmcam.cmd.inspect.blank", indexList(r.blank)));
         if (r.known) out.push(tr("filmcam.cmd.inspect.seen", durationRaw(r.seenAge ?? 0), holderRaw(r)));
     }

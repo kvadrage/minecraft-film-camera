@@ -504,3 +504,18 @@ test("v0.2 Russian handbook lines use the add-on's own words: «Фотоаппа
     // a frame still on the film is «кадр»; «снимок» is the developed Snapshot item
     for (const k of ["filmcam.guide.camera.instant", "filmcam.guide.camera.pending"]) assert.ok(/кадр/i.test(ru.get(k)) && !/снимк|снимок/i.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
 });
+
+test("v0.2 /filmcam:inspect names a roll's frames: stored, developed, being exposed, lost — each 'Label: list' — and the lost ones keep the viewers' word (blank / «пустые»)", () => {
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    const KEYS = ["filmcam.cmd.inspect.kept", "filmcam.cmd.inspect.dev", "filmcam.cmd.inspect.exposing", "filmcam.cmd.inspect.blank"];
+    assert.deepEqual(KEYS.map((k) => en.get(k)), ["Stored frames: %s", "Developed frames: %s", "Frames being exposed: %s", "Lost frames (blank): %s"]);
+    assert.deepEqual(KEYS.map((k) => ru.get(k)), ["Хранятся кадры: %s", "Проявленные кадры: %s", "Кадры ещё готовятся: %s", "Потерянные кадры (пустые): %s"]);
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        for (const k of KEYS) assert.ok(lang.get(k).endsWith(": %s"), `${code} ${k}: "${lang.get(k)}"`);
+        assert.equal(new Set(KEYS.map((k) => lang.get(k))).size, KEYS.length, `${code}: four different labels`);
+    }
+    // the viewer shows such a frame as 'This frame is blank' / «Пустой кадр»: the operator's line names the same word
+    assert.ok(/blank/i.test(en.get("filmcam.cmd.inspect.blank")) && /blank/i.test(en.get("filmcam.msg.viewer.blank")));
+    assert.ok(/пуст/i.test(ru.get("filmcam.cmd.inspect.blank")) && /пуст/i.test(ru.get("filmcam.msg.viewer.blank")));
+});

@@ -421,6 +421,57 @@ test("book: /filmcam:inspect shows the held item's data — a loaded camera's ro
     }
 }, { nocheats: true });
 
+test("book: v0.2 /filmcam:inspect names every frame of the held camera's film — stored, developed in the camera (CamFilm.dev), being exposed (a capture job of the roll in THE work queue), lost — and of an Exposed Film carrying FilmData.dev", async () => {
+    scriptedStart();
+    /** @type {string | undefined} */
+    let jobId;
+    try {
+        const op = spawnSim("filmcam_insp2", Z.x0 + 10, Z.z0 + 26);
+        await sleep(10);
+        makeOperator(op);
+        // a camera whose film has 6 shot frames: 1 developed in the camera, 2–4 stored, 5 lost, 6 still exposing
+        const cam = loadedCamera(op, { shot: 4, slot: 0 });
+        deleteFrames(M.ctx.store, cam.roll, [0]); // the darkroom deleted frame 1's record when it developed it
+        const w = M.ctx.items.updateCam(M.ctx.items.slot(op, 0), (c) => ({ ...c, film: { ...c.film, n: 6, m: `${c.film.m}p1p1`, dev: [0] } }));
+        check("the fixture camera: 6 frames shot, frame 1 marked developed", w?.film?.n === 6 && JSON.stringify(w?.film?.dev) === JSON.stringify([0]), w?.film);
+        // frame 6 is reserved by a capture job, as the shutter leaves it until the commit (engine/capture_area.js: kind
+        // "capture", data.roll, data.i); the job is held (it never steps) and cancelled below
+        const q = M.ctx.queue.enqueue({
+            playerId: "filmcam_e2e_inspect", kind: "capture", reserve: 0, data: { roll: cam.roll, i: 5 },
+            handlers: { wait: () => true, step: () => 0, done: () => false, finish() {} },
+        });
+        jobId = q.ok ? q.job.jobId : undefined;
+        check("a capture job of the roll is in the work queue", q.ok === true && M.ctx.queue.jobs().some((j) => j.kind === "capture" && j.data?.roll === cam.roll && j.data?.i === 5), q);
+        let r = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close]);
+        let b = r.shown[0]?.body;
+        const four = (body) => ["kept", "dev", "exposing", "blank"].map((k) => argOf(body, `filmcam.cmd.inspect.${k}`, 0));
+        check("the camera: film 6/12, 3 records in the store", argOf(b, "filmcam.cmd.inspect.film", 0) === "6" && argOf(b, "filmcam.cmd.inspect.roll", 1) === "3", bodyLines(b));
+        check("…'Stored frames: 2, 3, 4', 'Developed frames: 1', 'Frames being exposed: 6', 'Lost frames (blank): 5' — the developed and the exposing frame no longer read as blank",
+            JSON.stringify(four(b)) === JSON.stringify(["2, 3, 4", "1", "6", "5"]), four(b));
+        const lines = bodyLines(b).map((l) => l.translate).filter((k) => /inspect\.(kept|dev|exposing|blank)$/.test(k ?? ""));
+        check("…four lines, in that order", JSON.stringify(lines) === JSON.stringify(["filmcam.cmd.inspect.kept", "filmcam.cmd.inspect.dev", "filmcam.cmd.inspect.exposing", "filmcam.cmd.inspect.blank"]), lines);
+        if (jobId) M.ctx.queue.cancel(jobId);
+        jobId = undefined;
+        await sleep(2);
+        r = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close]);
+        check("the capture job gone without a record (cancelled: a lost frame): frame 6 reads lost too", JSON.stringify(four(r.shown[0]?.body)) === JSON.stringify(["2, 3, 4", "1", "—", "5, 6"]), four(r.shown[0]?.body));
+        // an Exposed Film as the rewind makes it from such a camera: fr without the developed frame, FilmData.dev carried
+        const f = exposedFilm(op, { frames: 3, slot: 1, select: false });
+        deleteFrames(M.ctx.store, f.roll, [0, 1]); // frame 1 developed in the camera, frame 2 at the table: both records are gone
+        M.ctx.items.slot(op, 1).setItem(M.ctx.items.newExposedFilm({ ...f.film, fr: [2], dev: [0] }));
+        op.selectedSlotIndex = 1;
+        await sleep(2);
+        r = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close]);
+        b = r.shown[0]?.body;
+        check("the Exposed Film: 1 frame to develop of 3 shot; 'Stored frames: 3', 'Developed frames: 1, 2' (in the camera and at the table), nothing exposing or lost",
+            argOf(b, "filmcam.cmd.inspect.exposed", 0) === "1" && argOf(b, "filmcam.cmd.inspect.exposed", 1) === "3" && JSON.stringify(four(b)) === JSON.stringify(["3", "1, 2", "—", "—"]), bodyLines(b));
+        check("every page built without builder errors", r.errors.length === 0, r.errors);
+    } finally {
+        if (jobId) try { M.ctx.queue.cancel(jobId); } catch { /* gone */ }
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
 // ── /filmcam:book ──────────────────────────────────────────────────────────────
 test("book: /filmcam:book [player] gives a Camera Handbook (yourself, a named Member, the console naming one); a full inventory waits and gets it when a slot frees", async () => {
     scriptedStart();

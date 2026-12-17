@@ -31,7 +31,7 @@ import { ENGINE, planStatus } from "./registry.js";
 import { storeStatus, rollStatus, ORPHAN_AGE, PRUNE_MIN_HOURS } from "../core/film_store.js";
 import { frameStatus, frameList, FRAME_MAX } from "../core/frames.js";
 import { matchSetting, matchValue, valueKey, valueWord, settingsText } from "../core/settings.js";
-import { parseCam, parseFilmData, CAM_DP, FILM_DP, SNAP_DP, PIC_DP, ITEM_CAMERA, ITEM_EXPOSED } from "../core/item_data.js";
+import { parseCam, parseFilmData, camUndeveloped, devList, CAM_DP, FILM_DP, SNAP_DP, PIC_DP, ITEM_CAMERA, ITEM_EXPOSED } from "../core/item_data.js";
 import { decodeSnapshot, utf8Bytes } from "../core/codec.js";
 import { tr, lines, durationRaw } from "../text.js";
 import { createSettingsWriter } from "./settings_engine.js";
@@ -225,6 +225,20 @@ export function createCommands(ctx, deps) {
     }
 
     /**
+     * The frame indices of a roll that are still being exposed: what its capture jobs in THE work queue reserved at
+     * the shutter (area S: kind "capture", data.roll, data.i), until each commits or is released.
+     * @param {string} roll
+     * @returns {Set<number>}
+     */
+    function exposingOf(roll) {
+        /** @type {Set<number>} */
+        const out = new Set();
+        const jobs = read("queue jobs", () => (typeof ctx.queue?.jobs === "function" ? ctx.queue.jobs() : []));
+        for (const j of jobs ?? []) if (j && j.kind === "capture" && j.data && j.data.roll === roll && Number.isInteger(j.data.i)) out.add(j.data.i);
+        return out;
+    }
+
+    /**
      * /filmcam:inspect: what the held item carries (reads only).
      * @param {any} player
      * @returns {import("./cmd_text.js").InspectData}
@@ -256,24 +270,45 @@ export function createCommands(ctx, deps) {
         /** @type {NonNullable<import("./cmd_text.js").InspectData>} */
         const d = { typeId, nameKey, amount, props, kind: "other" };
         const now = ctx.now();
-        /** @param {string} roll @param {number[]} listed */
-        const rollOf = (roll, listed) => {
+        /**
+         * The item's roll, frame by frame (v0.2): `listed` — the shot frames the item still answers for — are stored (a
+         * record in the film store), being exposed (no record yet, and a capture job of the roll names the index:
+         * engine/capture_area.js data.roll / data.i, the frame reserved at the shutter until its commit) or lost (no
+         * record and no job: a frame whose capture failed or never finished, or one pruned or developed from a copy —
+         * the viewers' blank frame); `dev` — the frames it marks as developed — are named apart, never as blank.
+         * @param {string} roll @param {number[]} listed @param {number[]} dev
+         */
+        const rollOf = (roll, listed, dev) => {
             const r = read("roll", () => rollStatus(ctx.store, roll, listed, now));
             if (!r) return undefined;
             const online = r.hold ? ctx.playerById(r.hold) : undefined;
             // the holder's name only — an offline holder's stored name ("" unknown), never the raw player id (review R9)
             const holder = r.hold ? (online ? String(online.name) : r.holdName) : "";
-            return { roll, known: r.known, stored: r.stored, blank: r.blank, seenAge: r.seenAge, holder, offline: !!r.hold && !online };
+            const noRecord = new Set(r.blank);
+            const jobs = exposingOf(roll);
+            return {
+                roll, known: r.known, stored: r.stored, kept: listed.filter((i) => !noRecord.has(i)), dev,
+                exposing: r.blank.filter((i) => jobs.has(i)), blank: r.blank.filter((i) => !jobs.has(i)),
+                seenAge: r.seenAge, holder, offline: !!r.hold && !online,
+            };
         };
         if (typeId === ITEM_CAMERA) {
             d.kind = "camera";
             d.cam = parseCam(ctx.items.readDP(slot, CAM_DP));
             const f = d.cam?.film;
-            if (f) d.roll = rollOf(f.roll, [...Array(f.n).keys()]);
+            // a camera's film: frames 0 … n − 1, without those developed in the camera (CamFilm.dev, the darkroom's marks)
+            if (f) d.roll = rollOf(f.roll, camUndeveloped(f), devList(f.dev, f.cap).filter((i) => i < f.n));
         } else if (typeId === ITEM_EXPOSED) {
             d.kind = "exposed";
-            d.film = parseFilmData(ctx.items.readDP(slot, FILM_DP));
-            if (d.film) d.roll = rollOf(d.film.roll, d.film.fr);
+            const film = (d.film = parseFilmData(ctx.items.readDP(slot, FILM_DP)));
+            if (film) {
+                // an Exposed Film lists what is left to develop (fr): every other shot frame is developed — at the table
+                // from this film, or in the camera before the rewind (FilmData.dev)
+                const left = new Set(film.fr);
+                const developed = new Set(devList(film.dev, film.cap));
+                for (let i = 0; i < film.shot && i < film.cap; i++) if (!left.has(i)) developed.add(i);
+                d.roll = rollOf(film.roll, film.fr, [...developed].sort((a, b) => a - b));
+            }
         } else if (SNAPSHOT_TYPES.has(typeId)) {
             d.kind = "snapshot";
             const snapRaw = ctx.items.readDP(slot, SNAP_DP), picRaw = ctx.items.readDP(slot, PIC_DP);
