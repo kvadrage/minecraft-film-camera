@@ -1,29 +1,47 @@
-// Thermal markers (spec §5 "Thermal markers", §11 budgets) — pure (no Minecraft imports), unit-tested in
+// Thermal markers (spec §5 "Thermal markers", §11 budgets; v0.2: owner wish 6, docs/v0.2-PLAN.md "T", the thermal spike
+// spikes/stage2/thermal with its skeptic's corrections) — pure (no Minecraft imports), unit-tested in
 // tests/unit/thermal.test.mjs. The engine queries, reads boxes, casts rays and spawns; this module decides.
 //
-//  * Candidates, refreshed every CANDIDATE_REFRESH_TICKS from the engine's entity query within 40 blocks (vf_thermal.js:
-//    items, projectiles … excluded by type, spectators in JavaScript — F45): not the viewer, not the inanimate family, not
-//    armor_stand, not an invisible PLAYER (fairness; invisible mobs still glow), not a heat class "none" type, and
-//    inside the view cone: half-angle = CONE_FACTOR × the half-diagonal FOV of the viewfinder (vfov + 4:3 aspect).
-//    Nearest first, at most CANDIDATE_MAX.
-//  * Per emission and candidate: a fresh getAABB() {center, extent} → 1–4 points inside the box (by its height,
-//    jittered with an injected rng), each moved toward the viewer's eye onto the box surface + SURFACE_GAP (retail P2,
-//    2026-12-13: depth-tested points INSIDE the box were hidden by the mob's own body; on the side facing the viewer
-//    they glow in front of it) → player.spawnParticle(PARTICLE_ID, p, MolangVariableMap {variable.color = the heat
-//    colour, variable.size = clamp(0.6·width, 0.3, 0.8)}) (F6; spec §5 said clamp(0.25·width, 0.15, 0.6), raised
-//    after the retail probe).
-//  * Colours by heat class (data/entity_colors_v1.js HEAT_MARKER_RGB): warm mob orange, player pale, hot (blaze,
-//    magma_cube, strider; any burning entity) yellow-white, undead and golems dim violet. Unknown types are warm.
+//  * Candidates, refreshed every CANDIDATE_REFRESH_TICKS from the engine's entity query within 64 blocks (the iPad's
+//    ticking range at simulation distance 4; vf_thermal.js: items, projectiles … excluded by type, spectators in
+//    JavaScript — F45): not the viewer, not the inanimate family, not armor_stand, not an invisible PLAYER (never, also
+//    through walls; invisible mobs still glow), not a heat class "none" type, and inside the view cone: half-angle =
+//    CONE_FACTOR × the half-diagonal FOV of the viewfinder (vfov + 4:3 aspect). Nearest first, at most CANDIDATE_MAX 24.
+//    The engine's query knows no cone — its `closest` cut counts every direction — so it asks for the QUERY_MAX nearest
+//    and nearestInCone picks the PREFILTER_MAX nearest IN VIEW from one location read each, before the costly reads
+//    (families, effects, fire): a herd beside or behind the viewer never pushes a far mob ahead out of the list.
+//  * v0.2 projected markers (emitV2): every marker lies ON THE LINE OF SIGHT eye → its aim, its billboard sized by angle
+//    (variable.size = the billboard HALF-size = angle × the marker's own distance), so it shows at the target's screen
+//    position with the target's angular size wherever on the line it sits (the raised photographer cannot move: no
+//    parallax). Aims (targetsV2): a candidate nearer than NEAR_POINTS_D keeps the v0.1 points — 1–4 inside a fresh
+//    getAABB() by its height (jittered with an injected rng), each moved toward the eye onto the box surface +
+//    SURFACE_GAP (retail P2: points inside were hidden by the mob's body) — and the v0.1 size clamp(0.6·width, 0.3,
+//    0.8), at least MIN_ANGLE; a farther one is ONE blob at the box centre of max(MIN_ANGLE, BLOB_K × its larger side /
+//    distance). One occlusion ray per aim (liquids hit, passable blocks skipped; the engine): clear sight → drawn at
+//    min(distance, PROJECT_MAX) (a far blob is drawn nearer, scaled: no ticking-range throw of spawnParticle, no fog);
+//    occluded → a far blob first tries its box top (TOP_AIM: a cow's back over a wall shows bright, the skeptic's
+//    partly-hidden case), else, x-ray: drawn just in front of the first occluding block's near face (markV2: pulled
+//    OCC_PULL, more on an oblique face), at OCC_DIM brightness, only when the box centre is ≤ XRAY_RANGE away and the
+//    occluded span (first → last occluding surface on that line: a reverse ray from the aim toward the eye, cached per
+//    candidate for SPAN_CACHE_TICKS; no surface found = the whole rest of the way) is ≤ XRAY_SPAN — a house wall shows
+//    a mob, a hill or the ground under a cave does not. Players: like mobs, but through blocks only when not sneaking.
+//    A ray that throws (a non-ticking chunk) hides that aim.
+//  * Colours by heat class (data/entity_colors_v1.js HEAT_MARKER_RGB, v0.2 cold override): warm mob orange, player
+//    pale, hot (blaze, magma_cube, strider; any burning entity) yellow-white, undead and golems cyan-white COLD_RGB
+//    (the frozen table's dim violet before v0.2). Unknown types are warm.
 //  * Hot blocks: a 16×12 ray grid over the view, cast over HOT_GRID_TICKS ticks (3 rows per tick), once per second
 //    per viewer; hits whose block has the table's hot flag (data/block_colors_v1.js) are de-duplicated per block and
 //    the nearest HOT_MAX kept; each gets one particle every second emission (every 6 ticks at the base interval), at
 //    the hit point pulled 0.1 toward the eye so the depth-tested particle is not buried in the block.
-//  * Budgets: at most VIEWER_BUDGET spawns per viewer per emission (entities nearest first, then hot blocks) and
-//    TICK_BUDGET per tick server-wide (viewers served in a rotating order, the rest dropped for that tick). Viewers
-//    are staggered by their index (viewer k emits when (tick + k) % interval == 0). The emission interval backs off
-//    3 → 6 → 9 ticks when the total per-emission demand of all viewers divided by the interval exceeds TICK_BUDGET,
-//    and steps back down only with 20 % headroom.
-//  * Particles are depth-tested (no x-ray); the engine swallows unloaded-chunk throws.
+//  * Budgets: at most VIEWER_BUDGET spawns per viewer per emission (entities nearest first, never split, then hot
+//    blocks) and TICK_BUDGET per tick server-wide (viewers served in a rotating order, the rest dropped for that tick);
+//    at most RAY_BUDGET occlusion rays per viewer per emission (line of sight, top and reverse rays together; a
+//    candidate that can't get one ray per aim is skipped before any ray is cast — the skeptic: uncapped rays cost 1.4×
+//    v0.1 in dense scenes). Viewers are staggered by their index (viewer k emits when (tick + k) % interval == 0). The
+//    emission interval backs off 3 → 6 → 9 ticks when the total per-emission demand of all viewers (spawns +
+//    RAY_WEIGHT × rays) divided by the interval exceeds TICK_BUDGET, and steps back down only with 20 % headroom.
+//  * Particles are depth-tested (the x-ray is the placement in front of the occluder); the engine swallows
+//    unloaded-chunk throws.
 
 import { entityColor, DEFAULT_ENTITY_COLOR, HEAT_MARKER_RGB } from "../data/entity_colors_v1.js";
 import { blockColor } from "../data/block_colors_v1.js";
@@ -31,8 +49,12 @@ import { basisFromView, rayCamera, rayDir } from "./raymath.js";
 
 export const PARTICLE_ID = "filmcam:heat";
 export const CANDIDATE_REFRESH_TICKS = 10;
-export const CANDIDATE_RADIUS = 40;
-export const CANDIDATE_MAX = 16;
+export const CANDIDATE_RADIUS = 64;
+export const CANDIDATE_MAX = 24;
+/** The engine query's `closest`: the nearest this many entities around the eye, in every direction (one location read each). */
+export const QUERY_MAX = 256;
+/** Of those, the nearest this many inside the view cone get the full read (filterCandidates then keeps CANDIDATE_MAX living ones). */
+export const PREFILTER_MAX = 2 * CANDIDATE_MAX;
 export const CONE_FACTOR = 1.3;
 /** The viewfinder's aspect (CAPTURE_ASPECT, 4:3). */
 export const VIEW_ASPECT = 4 / 3;
@@ -62,6 +84,41 @@ export const HOT_EVERY_EMISSIONS = 2;
 export const HOT_PULL = 0.1;
 export const HOT_SIZE = 0.4;
 
+// v0.2 projected markers (owner wish 6; spikes/stage2/thermal, the skeptic's corrections; docs/v0.2-PLAN.md "T")
+/** Candidates nearer than this keep the v0.1 points (1–4 by height) and sizes; farther ones are one blob. */
+export const NEAR_POINTS_D = 16;
+/** A clear-sight marker is drawn at min(distance, PROJECT_MAX) on its line of sight. */
+export const PROJECT_MAX = 16;
+/** Occluded targets are shown only when the box centre is at most this far (owner default 2026-12-13: 28 blocks). */
+export const XRAY_RANGE = 28;
+/** ...and only when the occluded span on the line of sight is at most this (owner default: a wall ≤ 3 blocks thick). */
+export const XRAY_SPAN = 3;
+/** An occluded marker sits at least this far in front of the occluder's near face (the spike's occPull). */
+export const OCC_PULL = 0.15;
+/** The colour factor of an occluded marker (additive particle: dimmer; retail: distinguishable at night). */
+export const OCC_DIM = 0.75;
+/** The smallest angular size, as variable.size per block of marker distance (1.5° in radians; retail: 1.0° small, 2.5° oversized). */
+export const MIN_ANGLE = (1.5 * Math.PI) / 180;
+/** A far blob's angular size: max(MIN_ANGLE, BLOB_K × the box's larger side / distance) — its full width = the side's angle. */
+export const BLOB_K = 0.5;
+/** A first occluder closer than this to the aim's own distance counts as no occluder (the aim's own cell). */
+export const LOS_EPS = 0.05;
+/** A marker nearer the eye than this is not drawn (nothing left to show in front of the occluder). */
+export const MIN_MARK_D = 0.05;
+/** Occlusion rays per viewer per emission: line of sight, top and reverse rays together (the skeptic: essential). */
+export const RAY_BUDGET = 40;
+/** A candidate's far occluding surface (the reverse ray) is reused this many ticks. */
+export const SPAN_CACHE_TICKS = 10;
+/** One occlusion ray in the backoff demand, in spawns (per-call cost: a 30-block ray 22 / 8 µs vs a spawn 15 / 5 µs). */
+export const RAY_WEIGHT = 1.5;
+/** A far blob hidden at its centre tries this point: the box centre + TOP_AIM × its half-height. */
+export const TOP_AIM = 0.9;
+/** The cold class (undead, golems) in v0.2: cyan-white (owner default 2026-12-13; the table's dim violet before). */
+export const COLD_RGB = Object.freeze([0.55, 0.85, 1.0]);
+/** @typedef {"always" | "notSneaking" | "never"} XrayPlayers */
+/** Players seen through blocks (owner default 2026-12-13: "notSneaking" — sneaking hides you like a name tag). @type {XrayPlayers} */
+export const XRAY_PLAYERS = "notSneaking";
+
 const DEG = Math.PI / 180;
 
 /** @typedef {import("./raymath.js").Vec3} Vec3 */
@@ -77,7 +134,7 @@ const DEG = Math.PI / 180;
  * @property {string[]} [families] minecraft:type_family
  * @property {boolean} [onFire] minecraft:onfire
  */
-/** @typedef {{id: string, heat: HeatClass, dist: number}} Candidate */
+/** @typedef {{id: string, heat: HeatClass, dist: number, isPlayer: boolean}} Candidate */
 /** @typedef {{x: number, y: number, z: number, rgb: readonly number[], size: number}} Spawn */
 /** @typedef {{key: string, p: Vec3, dist: number}} HotBlock */
 /** @typedef {{block: Vec3, typeId: string, point: Vec3, dir: Vec3, dist: number}} RayHit  one grid ray's hit */
@@ -139,6 +196,30 @@ export function markerColor(heat) {
 }
 
 /**
+ * The engine's pre-filter before its full entity reads (see the header): of the entities the query returned, each with
+ * its location, those inside the view cone, nearest the eye first, at most `max`. The engine's `closest` cut alone
+ * would count the mobs beside and behind the viewer too.
+ * @template T
+ * @param {{ref: T, location: Vec3}[]} located
+ * @param {{eye: Vec3, dir: Vec3, vfov: number, aspect?: number}} viewer
+ * @param {number} [max]
+ * @returns {T[]}
+ */
+export function nearestInCone(located, viewer, max = PREFILTER_MAX) {
+    const half = coneHalfAngle(viewer.vfov, viewer.aspect ?? VIEW_ASPECT);
+    const eye = viewer.eye;
+    /** @type {{ref: T, d: number}[]} */
+    const seen = [];
+    for (const e of located) {
+        const l = e.location;
+        if (!inCone(eye, viewer.dir, l, half)) continue;
+        seen.push({ ref: e.ref, d: Math.hypot(l.x - eye.x, l.y - eye.y, l.z - eye.z) });
+    }
+    seen.sort((a, b) => a.d - b.d);
+    return seen.slice(0, Math.max(0, max)).map((x) => x.ref);
+}
+
+/**
  * Candidate filter (see the header), nearest first, at most CANDIDATE_MAX.
  * @param {EntityInfo[]} entities
  * @param {{id: string, eye: Vec3, dir: Vec3, vfov: number, aspect?: number}} viewer
@@ -156,7 +237,7 @@ export function filterCandidates(entities, viewer) {
         if (markerColor(heat) === null) continue;
         if (!inCone(viewer.eye, viewer.dir, e.location, half)) continue;
         const dist = Math.hypot(e.location.x - viewer.eye.x, e.location.y - viewer.eye.y, e.location.z - viewer.eye.z);
-        out.push({ id: e.id, heat, dist });
+        out.push({ id: e.id, heat, dist, isPlayer: e.isPlayer === true });
     }
     out.sort((a, b) => a.dist - b.dist || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     return out.slice(0, CANDIDATE_MAX);
@@ -226,36 +307,17 @@ export function towardEye(p, box, eye, gap = SURFACE_GAP) {
     return { x: p.x + u.x * t, y: p.y + u.y * t, z: p.z + u.z * t };
 }
 
-/**
- * The spawns of one entity this emission. With the viewer's eye the points sit on the side of the box facing it
- * (towardEye); without one they stay inside the box (the stage-0 placement).
- * @param {HeatClass} heat
- * @param {Aabb} box a fresh getAABB()
- * @param {() => number} rng
- * @param {Vec3} [eye] the viewer's eye (getHeadLocation())
- * @returns {Spawn[]}
- */
-export function entitySpawns(heat, box, rng, eye) {
-    const rgb = markerColor(heat);
-    if (rgb === null) return [];
-    const size = markerSize(box);
-    return pointsInBox(box, rng).map((q) => {
-        const p = eye ? towardEye(q, box, eye) : q;
-        return { x: p.x, y: p.y, z: p.z, rgb, size };
-    });
-}
-
 /** @param {number} level @returns {number} */
 export function intervalFor(level) {
     return EMIT_INTERVALS[clamp(Math.trunc(level) || 0, 0, EMIT_INTERVALS.length - 1)];
 }
 
 /**
- * The backoff level for the next ticks from the total per-emission demand of every thermal viewer (each already
- * capped at VIEWER_BUDGET): the smallest interval whose average load demand / interval fits TICK_BUDGET; stepping down
- * needs BACKOFF_HEADROOM; never beyond the last level.
+ * The backoff level for the next ticks from the total per-emission demand of every thermal viewer (viewerLoad: its
+ * spawns, capped at VIEWER_BUDGET, + RAY_WEIGHT × its occlusion rays): the smallest interval whose average load
+ * demand / interval fits TICK_BUDGET; stepping down needs BACKOFF_HEADROOM; never beyond the last level.
  * @param {number} level the current level (0, 1, 2)
- * @param {number} demand Σ spawns per emission over all viewers
+ * @param {number} demand Σ viewerLoad per emission over all viewers
  * @returns {number}
  */
 export function nextLevel(level, demand) {
@@ -291,47 +353,6 @@ export function dueViewers(count, tick, level) {
  */
 export function hotDue(tick, level) {
     return Math.floor(tick / intervalFor(level)) % HOT_EVERY_EMISSIONS === 0;
-}
-
-/**
- * One viewer's emission: entity markers nearest first, then hot blocks, capped at min(VIEWER_BUDGET, budgetLeft).
- * An entity's points are never split: one that does not fit entirely is skipped (a farther, smaller one may still fit).
- * @param {{heat: HeatClass, box: Aabb}[]} entities this viewer's candidates (nearest first) with fresh boxes
- * @param {HotBlock[]} hot this viewer's hot blocks (nearest first)
- * @param {boolean} includeHot hotDue()
- * @param {() => number} rng
- * @param {number} [budgetLeft] what the tick budget still allows
- * @param {Vec3} [eye] the viewer's eye: entity points go on the side of each box facing it (entitySpawns)
- * @returns {Spawn[]}
- */
-export function viewerSpawns(entities, hot, includeHot, rng, budgetLeft = TICK_BUDGET, eye = undefined) {
-    const cap = Math.max(0, Math.min(VIEWER_BUDGET, budgetLeft));
-    /** @type {Spawn[]} */
-    const out = [];
-    for (const e of entities) {
-        const s = entitySpawns(e.heat, e.box, rng, eye);
-        if (out.length + s.length <= cap) out.push(...s);
-    }
-    if (includeHot) {
-        const rgb = /** @type {readonly number[]} */ (HEAT_MARKER_RGB.hot);
-        for (const h of hot) {
-            if (out.length >= cap) break;
-            out.push({ x: h.p.x, y: h.p.y, z: h.p.z, rgb, size: HOT_SIZE });
-        }
-    }
-    return out;
-}
-
-/**
- * The spawns a viewer would like per emission (for nextLevel): its entities' points + its hot blocks, ≤ VIEWER_BUDGET.
- * @param {{box: Aabb}[]} entities
- * @param {number} hotCount
- * @returns {number}
- */
-export function viewerDemand(entities, hotCount) {
-    let n = 0;
-    for (const e of entities) n += pointCount(e.box);
-    return Math.min(VIEWER_BUDGET, n + hotCount);
 }
 
 // ── Hot-block grid ────────────────────────────────────────────────────────────
@@ -398,4 +419,284 @@ export function collectHot(hits) {
         by.set(key, { key, p, dist: h.dist });
     }
     return [...by.values()].sort((a, b) => a.dist - b.dist || (a.key < b.key ? -1 : 1)).slice(0, HOT_MAX);
+}
+
+// ── v0.2: projected markers on the line of sight (emitV2; see the header) ──────
+
+/**
+ * @typedef {Object} Aim one marker aim of a candidate (targetsV2)
+ * @property {Vec3} q the aim point: near — on the box surface facing the eye; far — the box centre (or its top)
+ * @property {number} d |q − eye|
+ * @property {Vec3} u the unit direction eye → q
+ * @property {number} ang the angular size: variable.size per block of marker distance (radians)
+ * @property {number} dc the box centre's distance (the x-ray range test)
+ * @property {boolean} far one blob for the whole candidate (the top fallback applies)
+ */
+/** @typedef {{x: number, y: number, z: number, size: number, occluded: boolean, m: number}} Mark  m = the marker's distance from the eye */
+/**
+ * @typedef {Object} Los what the occlusion rays found for one aim (markV2)
+ * @property {number} hitT the eye → the first occluding block's entry on the way to the aim (Infinity: none)
+ * @property {number} backT the aim → the first block toward the eye (read only when occluded; Infinity: none found)
+ * @property {number} [cos] |u · the struck face's normal| (1: head-on)
+ */
+/** @typedef {{t: number, cos: number}} OccHit  the first block on an occlusion ray: its entry distance (Infinity: none) and |cos| of the struck face */
+/** @typedef {(from: Vec3, dir: Vec3, dist: number) => OccHit | null} OcclusionRay  the engine's ray up to `dist` blocks; null: it threw (a non-ticking chunk) */
+/** @typedef {{id: string, heat: HeatClass, box: Aabb, isPlayer?: boolean, sneaking?: boolean}} EmitCandidate  a candidate with a fresh box */
+/** @typedef {{tick: number, farD: number}} SpanEntry  a candidate's far occluding surface (its distance from the eye) at a tick */
+/**
+ * @typedef {Object} EmitEnv
+ * @property {Vec3} eye the viewer's eye (getHeadLocation())
+ * @property {() => number} rng values in [0, 1) (the near points' jitter)
+ * @property {number} now the tick (the span cache)
+ * @property {OcclusionRay} ray
+ * @property {Map<string, SpanEntry>} spans this viewer's span cache (candidate id → entry), updated in place
+ * @property {number} [budgetLeft] what the tick budget still allows (default TICK_BUDGET)
+ */
+/** @typedef {{clear: number, occluded: number, top: number, hidden: number, skipped: number, los: number, back: number, cached: number, throws: number}} EmitStats */
+/** @typedef {{spawns: Spawn[], rays: number, stats: EmitStats}} Emission */
+
+/** @param {Vec3} a @param {Vec3} b */
+const dist3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+/**
+ * An aim at q, or null when q is at the eye.
+ * @param {Vec3} q @param {Vec3} eye @param {number} ang @param {number} dc @param {boolean} far
+ * @returns {Aim | null}
+ */
+function aimAt(q, eye, ang, dc, far) {
+    const d = dist3(q, eye);
+    if (!(d > 1e-6)) return null;
+    return { q, d, u: { x: (q.x - eye.x) / d, y: (q.y - eye.y) / d, z: (q.z - eye.z) / d }, ang, dc, far };
+}
+
+/**
+ * The aims of one candidate (see the header): nearer than NEAR_POINTS_D its v0.1 points on the box surface facing the
+ * eye with max(MIN_ANGLE, the v0.1 size / distance); farther one blob at the box centre.
+ * @param {Aabb} box a fresh getAABB()
+ * @param {Vec3} eye
+ * @param {() => number} rng
+ * @returns {Aim[]}
+ */
+export function targetsV2(box, eye, rng) {
+    const c = box.center;
+    const dc = dist3(c, eye);
+    /** @type {Aim[]} */
+    const out = [];
+    if (dc < NEAR_POINTS_D) {
+        const size = markerSize(box);
+        for (const q0 of pointsInBox(box, rng)) {
+            const q = towardEye(q0, box, eye);
+            const d = dist3(q, eye);
+            const a = aimAt(q, eye, Math.max(MIN_ANGLE, size / Math.max(d, 1e-3)), dc, false);
+            if (a) out.push(a);
+        }
+        return out;
+    }
+    const side = 2 * Math.max(Math.abs(box.extent.x), Math.abs(box.extent.y), Math.abs(box.extent.z));
+    const a = aimAt({ x: c.x, y: c.y, z: c.z }, eye, Math.max(MIN_ANGLE, (BLOB_K * side) / dc), dc, true);
+    if (a) out.push(a);
+    return out;
+}
+
+/**
+ * The fallback aim of a far blob hidden at its centre: the box centre + TOP_AIM × its half-height (the same angular
+ * size); null when that point is at the eye.
+ * @param {Aabb} box @param {Vec3} eye @param {number} ang
+ * @returns {Aim | null}
+ */
+export function topAim(box, eye, ang) {
+    const c = box.center;
+    return aimAt({ x: c.x, y: c.y + TOP_AIM * Math.abs(box.extent.y), z: c.z }, eye, ang, dist3(c, eye), true);
+}
+
+/**
+ * The aims a candidate needs rays for (its spawn demand): pointCount near, one blob far.
+ * @param {Aabb} box @param {Vec3} eye
+ * @returns {number}
+ */
+export function aimCount(box, eye) {
+    return dist3(box.center, eye) < NEAR_POINTS_D ? pointCount(box) : 1;
+}
+
+/**
+ * The marker of one aim after its occlusion rays (null: hidden). Clear sight: at min(d, PROJECT_MAX). Occluded: only
+ * x-ray-allowed candidates whose centre is within XRAY_RANGE and whose occluded span is ≤ XRAY_SPAN (backT Infinity:
+ * the reverse ray found no surface — water is hit only from air — so the span is taken as the whole rest of the way),
+ * drawn in front of the occluder's near face: pulled OCC_PULL, and on an oblique face by the share ang × tan α of the
+ * distance that keeps the camera-facing billboard in front of it, at most half the way.
+ * @param {Vec3} eye
+ * @param {Aim} t
+ * @param {Los} los
+ * @param {boolean} xrayOk xrayAllowed() of the candidate
+ * @returns {Mark | null}
+ */
+export function markV2(eye, t, los, xrayOk) {
+    const hitT = los.hitT;
+    /** @param {number} m @param {boolean} occluded @returns {Mark} */
+    const place = (m, occluded) => ({ x: eye.x + t.u.x * m, y: eye.y + t.u.y * m, z: eye.z + t.u.z * m, size: t.ang * m, occluded, m });
+    if (!(hitT < t.d - LOS_EPS)) return place(Math.min(t.d, PROJECT_MAX), false);
+    if (!xrayOk || !(t.dc <= XRAY_RANGE)) return null;
+    const far = Number.isFinite(los.backT) ? t.d - los.backT : t.d;
+    if (!(far - hitT <= XRAY_SPAN)) return null;
+    const cos = clamp(los.cos ?? 1, 0.3, 1);
+    const tan = Math.sqrt(1 - cos * cos) / cos;
+    const m = Math.max(hitT * 0.5, Math.min(hitT - OCC_PULL, hitT * (1 - t.ang * tan)));
+    if (!(m > MIN_MARK_D)) return null;
+    return place(m, true);
+}
+
+/**
+ * May a candidate be shown through blocks? Mobs always; players by the rule (default XRAY_PLAYERS: only when not
+ * sneaking). Invisible players never get here (filterCandidates).
+ * @param {{isPlayer?: boolean, sneaking?: boolean}} c
+ * @param {XrayPlayers} [rule]
+ * @returns {boolean}
+ */
+export function xrayAllowed(c, rule = XRAY_PLAYERS) {
+    if (c.isPlayer !== true) return true;
+    if (rule === "never") return false;
+    return rule === "always" || c.sneaking !== true;
+}
+
+/** The v0.2 marker colour of a heat class (cold → COLD_RGB), null for none. @param {HeatClass} heat */
+export function markerColorV2(heat) {
+    return heat === "cold" ? COLD_RGB : HEAT_MARKER_RGB[heat];
+}
+
+/** An occluded marker's colour: OCC_DIM of it. @param {readonly number[]} rgb @returns {number[]} */
+export function dimmed(rgb) {
+    return [rgb[0] * OCC_DIM, rgb[1] * OCC_DIM, rgb[2] * OCC_DIM];
+}
+
+/**
+ * One viewer's emission: candidates nearest first — their aims (targetsV2), one occlusion ray each through env.ray,
+ * a far blob's top fallback, the x-ray span (the reverse ray or env.spans), markV2 — then the hot blocks, capped at
+ * min(VIEWER_BUDGET, budgetLeft) spawns and RAY_BUDGET rays. A candidate's markers are never split, and a candidate
+ * that can't get all its spawns or one ray per aim is skipped before any of its rays and before its aims are built
+ * (aimCount; a farther, smaller one may still fit); an extra ray (top, reverse) is cast only when the candidate's
+ * remaining line-of-sight rays still fit after it (never past RAY_BUDGET) — without one that aim is hidden.
+ * @param {EmitCandidate[]} cands nearest first, with fresh boxes
+ * @param {HotBlock[]} hot this viewer's hot blocks (nearest first)
+ * @param {boolean} includeHot hotDue()
+ * @param {EmitEnv} env
+ * @returns {Emission}
+ */
+export function emitV2(cands, hot, includeHot, env) {
+    const cap = Math.max(0, Math.min(VIEWER_BUDGET, env.budgetLeft ?? TICK_BUDGET));
+    /** @type {EmitStats} */
+    const stats = { clear: 0, occluded: 0, top: 0, hidden: 0, skipped: 0, los: 0, back: 0, cached: 0, throws: 0 };
+    let rays = 0;
+    /** @param {Vec3} from @param {Vec3} dir @param {number} dist @returns {OccHit | null} */
+    const cast = (from, dir, dist) => {
+        rays++;
+        const h = env.ray(from, dir, dist);
+        if (h === null) stats.throws++;
+        return h;
+    };
+    const eye = env.eye;
+    /**
+     * @param {Aim} t @param {EmitCandidate} c @param {boolean} xray
+     * @param {number} later the line-of-sight rays this candidate still needs after this aim's (reserved: an extra ray
+     *   only fits when rays + later < RAY_BUDGET)
+     * @returns {Mark | null}
+     */
+    const markAim = (t, c, xray, later) => {
+        stats.los++;
+        const h = cast(eye, t.u, t.d);
+        if (h === null) {
+            stats.hidden++; // a non-ticking chunk on the way
+            return null;
+        }
+        if (!(h.t < t.d - LOS_EPS)) {
+            stats.clear++;
+            return markV2(eye, t, { hitT: h.t, backT: Infinity }, xray);
+        }
+        if (t.far && rays + later < RAY_BUDGET) {
+            const top = topAim(c.box, eye, t.ang);
+            if (top) {
+                stats.los++;
+                const ht = cast(eye, top.u, top.d);
+                if (ht !== null && !(ht.t < top.d - LOS_EPS)) {
+                    stats.top++;
+                    return markV2(eye, top, { hitT: ht.t, backT: Infinity }, xray);
+                }
+            }
+        }
+        if (!xray || !(t.dc <= XRAY_RANGE)) {
+            stats.hidden++;
+            return null;
+        }
+        let backT;
+        const e = env.spans.get(c.id);
+        if (e && env.now >= e.tick && env.now - e.tick < SPAN_CACHE_TICKS) {
+            backT = t.d - e.farD;
+            stats.cached++;
+        } else if (rays + later < RAY_BUDGET) {
+            stats.back++;
+            const b = cast(t.q, { x: -t.u.x, y: -t.u.y, z: -t.u.z }, t.d);
+            backT = b === null ? 0 : b.t; // a throw: as if the occluder reached the aim (hidden unless thin)
+            env.spans.set(c.id, { tick: env.now, farD: t.d - backT });
+        } else {
+            stats.hidden++; // no ray left for the span
+            return null;
+        }
+        const m = markV2(eye, t, { hitT: h.t, backT, cos: h.cos }, xray);
+        if (m) stats.occluded++;
+        else stats.hidden++;
+        return m;
+    };
+    /** @type {Spawn[]} */
+    const out = [];
+    for (const c of cands) {
+        if (out.length >= cap) break;
+        const rgb = markerColorV2(c.heat);
+        if (rgb === null) continue;
+        const n = aimCount(c.box, eye);
+        if (out.length + n > cap || rays + n > RAY_BUDGET) {
+            stats.skipped++;
+            continue;
+        }
+        const aims = targetsV2(c.box, eye, env.rng); // n aims (fewer only when one lies at the eye)
+        const xray = xrayAllowed(c);
+        /** @type {Mark[]} */
+        const marks = [];
+        for (let i = 0; i < aims.length; i++) {
+            const m = markAim(aims[i], c, xray, aims.length - 1 - i);
+            if (m) marks.push(m);
+        }
+        for (const m of marks) out.push({ x: m.x, y: m.y, z: m.z, rgb: m.occluded ? dimmed(rgb) : rgb, size: m.size });
+    }
+    if (includeHot) {
+        const rgb = /** @type {readonly number[]} */ (HEAT_MARKER_RGB.hot);
+        for (const h of hot) {
+            if (out.length >= cap) break;
+            out.push({ x: h.p.x, y: h.p.y, z: h.p.z, rgb, size: HOT_SIZE });
+        }
+    }
+    return { spawns: out, rays, stats };
+}
+
+/**
+ * The spawns a viewer would like per emission (its share of nextLevel's demand): its candidates' aims + its hot
+ * blocks, ≤ VIEWER_BUDGET.
+ * @param {{box: Aabb}[]} entities
+ * @param {Vec3} eye
+ * @param {number} hotCount
+ * @returns {number}
+ */
+export function viewerDemand(entities, eye, hotCount) {
+    let n = 0;
+    for (const e of entities) n += aimCount(e.box, eye);
+    return Math.min(VIEWER_BUDGET, n + hotCount);
+}
+
+/**
+ * A viewer's per-emission load for nextLevel: its spawn demand + RAY_WEIGHT × the occlusion rays of its last emission
+ * (≤ RAY_BUDGET) — the skeptic: rays are the new cost, so they count in the 3 → 6 → 9-tick backoff.
+ * @param {number} spawns viewerDemand()
+ * @param {number} rays
+ * @returns {number}
+ */
+export function viewerLoad(spawns, rays) {
+    return spawns + RAY_WEIGHT * clamp(rays || 0, 0, RAY_BUDGET);
 }

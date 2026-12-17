@@ -411,3 +411,5 @@ filmcam.viewer.developed=Проявлен
 filmcam.viewer.exposing=Экспозиция…
 filmcam.dark.cam_film=Плёнка в фотоаппарате ∙ кадров: %s ∙ %s
 filmcam.dark.nothing=Пока нечего проявлять
+## T-viewfinder v0.2
+filmcam.vf.menu_frames=Смотреть кадры

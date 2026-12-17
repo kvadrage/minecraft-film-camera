@@ -4,34 +4,46 @@
 // (tests/unit/engine_viewfinder.test.mjs).
 //
 // One viewer per raised player in the thermal mode (started / stopped by the reducer's `thermal` effect):
-//  * candidates at once, then every CANDIDATE_REFRESH_TICKS: the entities within 40 blocks of the eye (the same rules as
-//    ctx.visibleEntities — no items, orbs, projectiles, clouds, lightning, spectators, not self — but its own query, and
-//    spectators are filtered here in JavaScript: an engine excludeGameModes filter drops EVERY non-player entity, F45);
-//    invisible entities included
-//    (core filterCandidates drops only invisible PLAYERS: an invisible mob still glows in the thermal view);
-//  * per emission (dueViewers: staggered, 3 → 6 → 9 ticks under load) a FRESH getAABB() per candidate → core
-//    viewerSpawns with the viewer's eye: the points sit on the side of each box facing the viewer (retail P2: points
-//    inside the box were hidden by the mob's own body) → player.spawnParticle (only that player sees it, F27);
+//  * candidates at once, then every CANDIDATE_REFRESH_TICKS: the entities within 64 blocks of the eye (v0.2; the same
+//    rules as ctx.visibleEntities — no items, orbs, projectiles, clouds, lightning, spectators, not self — but its own
+//    query, and spectators are filtered here in JavaScript: an engine excludeGameModes filter drops EVERY non-player
+//    entity, F45); invisible entities included (core filterCandidates drops only invisible PLAYERS: an invisible mob
+//    still glows in the thermal view). The query's `closest` cut counts every direction, so it is wide (core QUERY_MAX)
+//    and core nearestInCone keeps the nearest in VIEW from one location read each — only those get the full read
+//    (effects, families, fire): a herd beside or behind the viewer never pushes a far mob ahead out of the list;
+//  * per emission (dueViewers: staggered, 3 → 6 → 9 ticks under load) a FRESH getAABB() per candidate, players' isSneaking
+//    → core emitV2 (v0.2 projected markers, owner wish 6): its occlusion rays are this module's occlusionRay —
+//    getBlockFromRay with liquids, without passable blocks, up to the aim (castSteps: maxDistance counts cell steps,
+//    F46); the struck block's entry point and face come from core rayBox (never faceLocation, F49); a throw (a ray into
+//    a non-ticking chunk, or LocationInUnloadedChunkError from the hit's getters) hides that aim. Each viewer keeps its
+//    span cache (core SPAN_CACHE_TICKS) and the ray count of its last emission (the backoff counts rays,
+//    core viewerLoad) → player.spawnParticle (only that player sees it, F27);
 //  * hot blocks: the 16×12 grid of core hotGridRays over 4 ticks once per second, getBlockFromRay up to 40 blocks; the
 //    hit point is the ray's entry into the hit cell (core rayBox), never block.location + faceLocation (F49);
-//  * budgets: ≤ 48 spawns per viewer per emission, ≤ 160 per tick server-wide (core), the rest dropped that tick.
+//  * budgets: ≤ 48 spawns and ≤ 40 occlusion rays per viewer per emission, ≤ 160 spawns per tick server-wide (core),
+//    the rest dropped that tick.
 // Unloaded-chunk throws (rays, particles) are swallowed and counted; nothing here may throw into the tick loop.
 
 import {
-    PARTICLE_ID, CANDIDATE_RADIUS, CANDIDATE_MAX, HOT_RAY_MAX, TICK_BUDGET, candidatesDue, filterCandidates, viewerSpawns,
-    viewerDemand, nextLevel, dueViewers, hotDue, hotGridRows, hotGridDone, hotGridRays, collectHot,
+    PARTICLE_ID, CANDIDATE_RADIUS, QUERY_MAX, HOT_RAY_MAX, TICK_BUDGET, candidatesDue, nearestInCone, filterCandidates,
+    emitV2, viewerDemand, viewerLoad, nextLevel, dueViewers, hotDue, hotGridRows, hotGridDone, hotGridRays, collectHot,
 } from "../core/thermal.js";
 import { castSteps } from "../core/capture_plan.js";
-import { rayBox, along } from "../core/raymath.js";
+import { rayBox, rayExitCell, along } from "../core/raymath.js";
 
 /**
  * @typedef {import("../core/thermal.js").Aabb} Aabb
  * @typedef {import("../core/thermal.js").HotBlock} HotBlock
  * @typedef {import("../core/thermal.js").RayHit} RayHit
  * @typedef {import("../core/thermal.js").EntityInfo} EntityInfo
- * @typedef {{ id: string, heat: import("../data/entity_colors_v1.js").HeatClass, dist: number, ref: any }} Cand
- * @typedef {{ id: string, start: number, cands: Cand[] | null, hot: HotBlock[], hits: RayHit[], demand: number }} Viewer
- *   cands null: not read yet (the first tick reads them at once, then every CANDIDATE_REFRESH_TICKS)
+ * @typedef {import("../core/thermal.js").OccHit} OccHit
+ * @typedef {import("../core/thermal.js").SpanEntry} SpanEntry
+ * @typedef {import("../core/thermal.js").EmitCandidate} EmitCandidate
+ * @typedef {{ id: string, heat: import("../data/entity_colors_v1.js").HeatClass, dist: number, isPlayer: boolean, ref: any }} Cand
+ * @typedef {{ id: string, start: number, cands: Cand[] | null, hot: HotBlock[], hits: RayHit[], demand: number, rays: number, spans: Map<string, SpanEntry>, last: import("../core/thermal.js").Spawn[] }} Viewer
+ *   cands null: not read yet (the first tick reads them at once, then every CANDIDATE_REFRESH_TICKS); demand: the spawns
+ *   it would like per emission (core viewerDemand); rays: the occlusion rays of its last emission; spans: its span cache;
+ *   last: its last emission's spawns (the E2E reads colours and sizes there: a MolangVariableMap has no getters)
  * @typedef {Object} ThermalPlatform
  * @property {(rgb: readonly number[], size: number) => any} molang a MolangVariableMap with variable.color and variable.size
  * @property {() => number} rng values in [0, 1) (the marker jitter)
@@ -45,6 +57,11 @@ import { rayBox, along } from "../core/raymath.js";
 
 /** Spawns per second are averaged over this many ticks (/filmcam:status). */
 export const RATE_WINDOW = 20;
+
+/** A ray that starts inside a block is cast again from this far past that block's cell (F50). */
+export const EXIT_STEP = 0.01;
+/** Face normals by the engine's Direction names (core/raymath.js Face). */
+const NORMALS = Object.freeze({ Up: [0, 1, 0], Down: [0, -1, 0], North: [0, 0, -1], South: [0, 0, 1], East: [1, 0, 0], West: [-1, 0, 0] });
 
 /** @param {any} e @returns {Aabb | null} a fresh box, or null for a gone entity */
 function aabbOf(e) {
@@ -84,11 +101,15 @@ export function createThermal(ctx, platform, viewOf) {
     let level = 0;
     /** spawns per tick in a RATE_WINDOW ring (index tick % RATE_WINDOW) */
     const rate = new Array(RATE_WINDOW).fill(0);
-    const stats = { spawned: 0, dropped: 0, rayThrows: 0, particleThrows: 0, emissions: 0 };
+    const stats = {
+        spawned: 0, dropped: 0, rayThrows: 0, particleThrows: 0, emissions: 0,
+        // v0.2 occlusion (core emitV2 EmitStats, summed; losThrows: occlusion rays that threw — rayThrows stays the grid's)
+        losRays: 0, backRays: 0, cachedSpans: 0, clear: 0, occluded: 0, top: 0, hidden: 0, skipped: 0, losThrows: 0,
+    };
 
     /** @param {any} player */
     function start(player) {
-        viewers.set(player.id, { id: player.id, start: ctx.now(), cands: null, hot: [], hits: [], demand: 0 });
+        viewers.set(player.id, { id: player.id, start: ctx.now(), cands: null, hot: [], hits: [], demand: 0, rays: 0, spans: new Map(), last: [] });
     }
     /** @param {string} id */
     function stop(id) {
@@ -96,21 +117,30 @@ export function createThermal(ctx, platform, viewOf) {
     }
 
     /**
-     * The entities near the eye a thermal viewer may see: not self, not a spectator, none of the never-visible types.
-     * (Its own copy of the ctx.visibleEntities rules, see the header; never excludeGameModes, F45.)
-     * @param {any} p @param {any} eye @returns {any[]}
+     * The entities in view a thermal viewer may see, nearest first: not self, not a spectator, none of the never-visible
+     * types. (Its own copy of the ctx.visibleEntities rules, see the header; never excludeGameModes, F45.) The query's
+     * `closest` counts every direction, so it asks for core QUERY_MAX and core nearestInCone picks the nearest inside
+     * the view cone from one location read each.
+     * @param {any} p @param {any} eye @param {any} dir @param {number} vfov @returns {any[]}
      */
-    function entitiesNear(p, eye) {
+    function entitiesNear(p, eye, dir, vfov) {
         let found;
         try {
-            found = p.dimension.getEntities({ location: eye, maxDistance: CANDIDATE_RADIUS, excludeTypes: [...(platform.notVisibleTypes ?? [])], closest: 2 * CANDIDATE_MAX });
+            found = p.dimension.getEntities({ location: eye, maxDistance: CANDIDATE_RADIUS, excludeTypes: [...(platform.notVisibleTypes ?? [])], closest: QUERY_MAX });
         } catch (e) {
             ctx.error("thermal entities", e);
             return [];
         }
+        /** @type {{ ref: any, location: any }[]} */
+        const located = [];
+        for (const e of found ?? []) {
+            try {
+                located.push({ ref: e, location: e.location });
+            } catch { /* gone */ }
+        }
         /** @type {any[]} */
         const out = [];
-        for (const e of found ?? []) {
+        for (const e of nearestInCone(located, { eye, dir, vfov })) {
             try {
                 if (!e.isValid || e.id === p.id) continue;
                 if (e.typeId === "minecraft:player" && String(e.getGameMode()) === "Spectator") continue;
@@ -125,7 +155,7 @@ export function createThermal(ctx, platform, viewOf) {
      * @param {Viewer} v @param {any} p @param {any} eye @param {any} dir @param {number} vfov
      */
     function refresh(v, p, eye, dir, vfov) {
-        const ents = entitiesNear(p, eye);
+        const ents = entitiesNear(p, eye, dir, vfov);
         /** @type {EntityInfo[]} */
         const infos = [];
         /** @type {Map<string, any>} */
@@ -143,7 +173,51 @@ export function createThermal(ctx, platform, viewOf) {
             const box = aabbOf(c.ref);
             if (box) boxes.push({ box });
         }
-        v.demand = viewerDemand(boxes, v.hot.length);
+        v.demand = viewerDemand(boxes, eye, v.hot.length);
+        // the span cache keeps only the current candidates (entries also expire by age in core emitV2)
+        const ids = new Set(v.cands.map((c) => c.id));
+        for (const id of [...v.spans.keys()]) if (!ids.has(id)) v.spans.delete(id);
+    }
+
+    /**
+     * core emitV2's occlusion ray on a dimension: the first block (liquids hit, passable blocks skipped — the spike:
+     * grass, flowers, open doors don't hide a mob) up to `d` blocks → its entry distance and |cos| of the struck face,
+     * from core rayBox on the block's cell (never faceLocation, F49); { t: Infinity } for none; null when it throws.
+     * A ray that starts inside a block gets that block back (F50: a head in a cobweb, a mob's centre in one): it is cast
+     * once more from just past that cell, so the block around the eye (or the aim) never hides everything (that second
+     * cast is rare and not counted in core RAY_BUDGET). A partial block in the aim's own cell (a slab or snow under a
+     * mob's lowest point) reads as an occluder at that cell's face: no block shapes here, so that point is drawn just
+     * in front of the cell, dimmed — never inside a block.
+     * @param {any} dim
+     * @returns {(from: any, u: any, d: number) => OccHit | null}
+     */
+    function occlusionRay(dim) {
+        /** @param {any} o @param {any} u @param {number} dist */
+        const first = (o, u, dist) => {
+            const hit = dim.getBlockFromRay(o, u, { maxDistance: Math.max(1, castSteps(o, u, dist)), includeLiquidBlocks: true, includePassableBlocks: false });
+            if (!hit) return null;
+            const b = hit.block.location; // may throw LocationInUnloadedChunkError (F46): inside the caller's try
+            return { b: { x: b.x, y: b.y, z: b.z }, entry: rayBox(o, u, b, { x: b.x + 1, y: b.y + 1, z: b.z + 1 }) };
+        };
+        return (from, u, d) => {
+            try {
+                let h = first(from, u, d);
+                let base = 0;
+                if (h && !h.entry) {
+                    const exit = rayExitCell(from, u, h.b);
+                    if (!exit || exit.t + EXIT_STEP >= d) return { t: Infinity, cos: 1 }; // the aim is in that same cell
+                    base = exit.t + EXIT_STEP;
+                    h = first(along(from, u, base), u, d - base);
+                    if (h && !h.entry) return { t: base, cos: 1 }; // the next cell is a block too: the occluder starts there
+                }
+                if (!h || !h.entry) return { t: Infinity, cos: 1 };
+                const n = NORMALS[h.entry.face];
+                return { t: base + h.entry.t, cos: Math.abs(u.x * n[0] + u.y * n[1] + u.z * n[2]) || 1 };
+            } catch {
+                stats.losThrows++;
+                return null;
+            }
+        };
     }
 
     /**
@@ -204,18 +278,31 @@ export function createThermal(ctx, platform, viewOf) {
             }
         }
         if (!live.length) return;
-        level = nextLevel(level, live.reduce((n, x) => n + x.v.demand, 0));
+        level = nextLevel(level, live.reduce((n, x) => n + viewerLoad(x.v.demand, x.v.rays), 0));
         const includeHot = hotDue(now, level);
         let left = TICK_BUDGET;
         for (const k of dueViewers(live.length, now, level)) {
             const { v, p, eye } = live[k];
-            /** @type {{ heat: any, box: Aabb }[]} */
+            /** @type {EmitCandidate[]} */
             const ents = [];
             for (const c of v.cands ?? []) {
                 const box = aabbOf(c.ref);
-                if (box) ents.push({ heat: c.heat, box });
+                if (!box) continue;
+                let sneaking = false;
+                if (c.isPlayer) {
+                    try {
+                        sneaking = c.ref.isSneaking === true;
+                    } catch { /* gone: not sneaking */ }
+                }
+                ents.push({ id: c.id, heat: c.heat, box, isPlayer: c.isPlayer, sneaking });
             }
-            const spawns = viewerSpawns(ents, v.hot, includeHot, platform.rng, left, eye);
+            const em = emitV2(ents, v.hot, includeHot, { eye, rng: platform.rng, now, ray: occlusionRay(p.dimension), spans: v.spans, budgetLeft: left });
+            const spawns = em.spawns;
+            v.rays = em.rays;
+            v.last = spawns;
+            const es = em.stats;
+            stats.losRays += es.los; stats.backRays += es.back; stats.cachedSpans += es.cached; stats.clear += es.clear;
+            stats.occluded += es.occluded; stats.top += es.top; stats.hidden += es.hidden; stats.skipped += es.skipped;
             left -= spawns.length;
             stats.emissions++;
             for (const sp of spawns) {

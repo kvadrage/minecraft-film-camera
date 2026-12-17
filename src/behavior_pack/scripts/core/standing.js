@@ -8,13 +8,16 @@
 //    current location (same dimension). The ring must cover the window: its oldest sample in the window is at least
 //    8 − 2 = 6 ticks old (a full ring sampled every 2 ticks always is), otherwise the history is too short (a player
 //    who just joined) and the answer is "moving".
-//  * Flags: isOnGround, and none of isSprinting / isFlying / isGliding / isSwimming / isInWater / isClimbing /
-//    isSleeping; no minecraft:riding component; not Spectator; the eye block is not water or lava; Movement, Jump and
-//    Sneak all enabled right now (else another add-on owns the player). canRaise runs in the deferred handler: the
+//  * Flags: isOnGround — or, v0.2 (owner wish 2, 2026-12-13), isFlying in Creative: a hovering creative player raises
+//    too (spikes/stage2/thermal: the locks hold the hover with zero drift, Jump / Sneak lower it and the player keeps
+//    flying, the photo is taken from the head in the air) — and none of isSprinting / isGliding / isSwimming /
+//    isInWater / isClimbing / isSleeping; no minecraft:riding component; not Spectator; the eye block is not water or
+//    lava; Movement, Jump and Sneak all enabled right now (else another add-on owns the player). The standing-still
+//    ring applies to a flyer as to anyone (a flyer who stopped for 8 ticks). canRaise runs in the deferred handler: the
 //    lock getter throws inside world before-events (F28).
 //  * Refusals (one reason, first match in this order): spectator (silent) → ride → locked (sleeping, climbing) →
-//    water (swimming, in water, eye in water or lava) → air (flying, gliding, falling) → locked (a lock owned by
-//    someone else) → still (sprinting, or the ring shows movement).
+//    water (swimming, in water, eye in water or lava) → air (gliding, flying outside Creative, falling) → locked (a
+//    lock owned by someone else) → still (sprinting, or the ring shows movement).
 //  * While raised: drifting from the raise anchor by > 0.35 horizontally or > 0.6 vertically lowers the camera.
 
 /** @typedef {import("./raymath.js").Vec3} Vec3 */
@@ -36,6 +39,7 @@
  * @property {boolean} isSleeping
  * @property {boolean} riding the player has the minecraft:riding component
  * @property {boolean} spectator game mode Spectator
+ * @property {boolean} [creative] game mode Creative (v0.2: a flying creative player may raise; anything but true refuses a flyer)
  * @property {string} [eyeBlockId] typeId of the block at getHeadLocation() (undefined: unknown)
  * @property {boolean} [eyeWaterlogged] that block is waterlogged
  * @property {{movement: boolean, jump: boolean, sneak: boolean}} enabled isPermissionCategoryEnabled(Movement / Jump / Sneak)
@@ -131,8 +135,20 @@ export function eyeInLiquid(id, waterlogged) {
 }
 
 /**
+ * Supported for the raise: on the ground, or flying in Creative (v0.2, owner wish 2) — never gliding (an elytra
+ * flight moves), never a flyer outside Creative, never falling. Fail closed: isOnGround / creative must be exactly true.
+ * @param {Pick<RaiseInput, "isOnGround" | "isFlying" | "isGliding" | "creative">} s
+ * @returns {boolean}
+ */
+export function supported(s) {
+    if (s.isGliding) return false;
+    if (s.isFlying) return s.creative === true;
+    return s.isOnGround === true;
+}
+
+/**
  * canRaise: { ok: true, reason: null } or { ok: false, reason } (see the header for the order).
- * Fail closed: isOnGround and every `enabled` flag must be exactly true.
+ * Fail closed: isOnGround (or creative for a flyer) and every `enabled` flag must be exactly true.
  * @param {RaiseInput} s
  * @returns {{ok: boolean, reason: Refusal | null}}
  */
@@ -143,7 +159,7 @@ export function canRaise(s) {
     if (s.riding) return no("ride");
     if (s.isSleeping || s.isClimbing) return no("locked");
     if (s.isSwimming || s.isInWater || eyeInLiquid(s.eyeBlockId, s.eyeWaterlogged)) return no("water");
-    if (s.isFlying || s.isGliding || s.isOnGround !== true) return no("air");
+    if (!supported(s)) return no("air");
     const e = s.enabled;
     if (!e || e.movement !== true || e.jump !== true || e.sneak !== true) return no("locked");
     if (s.isSprinting || !standingStill(s.ring, s.now, s.location)) return no("still");

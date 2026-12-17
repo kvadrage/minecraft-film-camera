@@ -5,7 +5,8 @@
 // passes fakes), every other call goes through ctx or the Player object itself.
 //
 //  * raise(player, press) — the deferred press handler: the held item is still a camera, canRaise (core/standing.js
-//    over the location ring every online player gets every 2 ticks, the flags and the three locks read now), then the
+//    over the location ring every online player gets every 2 ticks, the flags — v0.2: the game mode too, a creative
+//    player may raise while flying — and the three locks read now), then the
 //    reducer's raise: the write-ahead marker FIRST (core/marker.js), the camera id (first raise), locks, clearVelocity,
 //    HUD hide (never TouchControls), first person, FOV of the zoom, the overlay title code, night vision (nv_policy),
 //    thermal on, sounds, the control hint (then the status line: one actionbar line at a time), the first-raise chat
@@ -24,9 +25,11 @@
 //    drops one of our categories (a dropped one would stay locked after the restore).
 //  * safety nets (core/marker.js restoreIfStale): playerSpawn at +2 (keep) and +40, the world-load scan (also after
 //    /reload), a 20-tick watchdog over online players (it skips players whose spawn passes are still pending).
-//  * the camera menu (Sneak + Aim on the lowered camera, spec §3): [Eject film] → ENGINE.film.eject, [Mode: …],
-//    [Zoom: …] (the R5 fallback, on for the beta), [Picture: …] → ENGINE.viewer.cycleTier, [Help] →
-//    ENGINE.book.openChapter(player, "camera"). Mode and zoom go onto the camera (the next raise uses them).
+//  * the camera menu (Sneak + Aim on the lowered camera, spec §3): v0.2 [View frames] (the loaded film has shot
+//    frames) → ENGINE.viewer.openCameraFrames (the menu again when it shows nothing), [Eject film] → ENGINE.film.eject,
+//    [Mode: …], [Zoom: …] (the R5 fallback, on for the beta), [Picture: …] → ENGINE.viewer.cycleTier, [Help] →
+//    ENGINE.book.openChapter(player, "camera"). Mode and zoom go onto the camera (the next raise uses them); every
+//    camera write spreads the parsed data, so fields of other areas (v0.2 CamFilm.dev) are carried over.
 //  * guards while raised: the photographer's block breaks and attacks are cancelled (before-events: cancel only).
 // Before-event handlers here only read, set ev.cancel and change memory (F28); everything else runs in normal mode.
 
@@ -93,6 +96,16 @@ export const __vf = {
     /** @type {any} the running engine (set by createViewfinder) */
     engine: null,
 };
+
+/**
+ * v0.2: the camera's loaded film has shot frames — the camera menu offers [View frames] (ENGINE.viewer.openCameraFrames).
+ * @param {any} cam core/item_data.js CamData (null: unreadable)
+ * @returns {boolean}
+ */
+export function hasShotFrames(cam) {
+    const n = cam?.film?.n;
+    return typeof n === "number" && n > 0;
+}
 
 /** @param {Effect | RestoreStep} e */
 function traceArg(e) {
@@ -203,7 +216,8 @@ export function createViewfinder(ctx, platform) {
             isOnGround: flag(() => p.isOnGround), isSprinting: flag(() => p.isSprinting), isFlying: flag(() => p.isFlying),
             isGliding: flag(() => p.isGliding), isSwimming: flag(() => p.isSwimming), isInWater: flag(() => p.isInWater),
             isClimbing: flag(() => p.isClimbing), isSleeping: flag(() => p.isSleeping),
-            riding: isRiding(p), spectator: ctx.isSpectator(p), eyeBlockId, eyeWaterlogged,
+            // v0.2 (owner wish 2): a flying player may raise in Creative (core supported(); an unreadable game mode refuses)
+            riding: isRiding(p), spectator: ctx.isSpectator(p), creative: flag(() => ctx.isCreative(p)), eyeBlockId, eyeWaterlogged,
             enabled: { movement: lockEnabled(p, 2), jump: lockEnabled(p, 6), sneak: lockEnabled(p, 5) },
         };
     }
@@ -540,6 +554,8 @@ export function createViewfinder(ctx, platform) {
             ids.push(id);
             buttons.push({ text });
         };
+        // v0.2 (owner wish 5): the negatives of the loaded film so far, also while its last frames are being captured
+        if (hasShotFrames(cam)) add("frames", tr("filmcam.vf.menu_frames"));
         if (cam.film && !job) add("eject", tr("filmcam.msg.menu.btn.eject"));
         add("mode", tr("filmcam.msg.menu.btn.mode", modeName(cam.mode)));
         if (MENU_ZOOM) add("zoom", tr("filmcam.msg.menu.btn.zoom", zoomText(normalizeZoom(cam.zoom, teleAllowed()))));
@@ -568,6 +584,17 @@ export function createViewfinder(ctx, platform) {
         if (!cam || cam.id !== v.cam.id) return false;
         ctx.sound(p, SOUND_MENU);
         switch (id) {
+            case "frames": {
+                // the film the menu showed, still loaded with shot frames; the viewer (area P) reads the held camera itself
+                if (!hasShotFrames(cam) || cam.film?.roll !== v.cam.film?.roll) return false;
+                let shown = false;
+                try {
+                    shown = ENGINE.viewer.openCameraFrames(p) === true;
+                } catch (e) {
+                    ctx.error("viewfinder menu openCameraFrames", e);
+                }
+                return !shown; // the viewer took over, or nothing to show: the menu again
+            }
             case "eject": {
                 let busy = false;
                 try {

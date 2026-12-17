@@ -18,7 +18,7 @@ import { MARKER_KEY, serializeMarker, planMarker } from "./core/marker.js";
 import { VF_CODE, TITLE_CLEAR } from "./core/ui_codes.js";
 import { fovForZoom } from "./core/zoom.js";
 import { NV_SIG } from "./core/nv_policy.js";
-import { PARTICLE_ID, SURFACE_GAP } from "./core/thermal.js";
+import { PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM } from "./core/thermal.js";
 import { parseCam } from "./core/item_data.js";
 
 const Z = ZONES.viewfinder;
@@ -616,6 +616,360 @@ test("viewfinder: thermal hot blocks (F49) — markers on the side the viewer se
     }
 }, { nocheats: true });
 
+test("viewfinder: thermal v0.2 x-ray (owner wish 6) — a cow and a standing player behind a 1-block wall show just in front of its near face, dimmed; a sneaking or invisible player does not; a cow behind a 5-block hill does not; a far cow behind a high wall at 29 blocks does not, over a low wall its back shows bright, in the open it is one blob 16 blocks out", async () => {
+    // the viewer at (80.5, 1.5) looks south; each phase builds its own blocks (removed in finally) and waits for the
+    // candidate refresh (10 ticks) before it reads the markers recorded from Player.spawnParticle
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
+    const recs = [];
+    const origSP = Player.prototype.spawnParticle;
+    const mobs = [];
+    const fills = [];
+    const fill = (x0, y0, z0, x1, y1, z1, block) => {
+        if (block !== "air") fills.push([x0, y0, z0, x1, y1, z1]);
+        cmd(`fill ${x0} ${y0} ${z0} ${x1} ${y1} ${z1} ${block}`);
+    };
+    /**
+     * A mob at a block's centre that does not walk away (slowness 255, as the spike pinned them) — always an ADULT: the
+     * vanilla spawn event makes 5 % of the cows calves (cow.json minecraft:entity_spawned: weight 95 adult / 5 baby,
+     * scale 0.5), and a calf's back does not clear the 1-block wall of phase 3 (its top aim passes 0.27 below the wall's
+     * top: no marker at all — the one failed run in four on 2026-12-13). ageable_grow_up drops the baby group.
+     */
+    const pinned = (type, x, z) => {
+        const e = dim.spawnEntity(type, { x: x + 0.5, y: Y, z: z + 0.5 });
+        try { e.addEffect("slowness", 2400, { amplifier: 255, showParticles: false }); } catch { /* */ }
+        // now, and once more after the entity's own spawn event has surely run (every phase reads ≥ 14 ticks later)
+        const grow = () => { try { if (e.isValid) e.triggerEvent("minecraft:ageable_grow_up"); } catch { /* no such event: not ageable */ } };
+        grow();
+        system.runTimeout(grow, 2);
+        mobs.push(e);
+        return e;
+    };
+    let F;
+    try {
+        const sim = spawnSim("filmcam_vf_xray", X0, Z0, 0);
+        camera(sim, { slot: 0, mode: "thermal" });
+        await sleep(14);
+        Player.prototype.spawnParticle = function (id, loc, vars) {
+            try {
+                if (id === PARTICLE_ID && this.name === sim.name) recs.push({ loc: { x: loc.x, y: loc.y, z: loc.z }, tick: system.currentTick, fbox: F?.isValid ? F.getAABB() : null });
+            } catch { /* */ }
+            return origSP.call(this, id, loc, vars);
+        };
+        const eye = sim.getHeadLocation();
+        const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+        const len = (v) => Math.hypot(v.x, v.y, v.z);
+        const angle = (a, b) => Math.acos(Math.min(1, (a.x * b.x + a.y * b.y + a.z * b.z) / (len(a) * len(b))));
+        /** Markers since `from` on the line of sight toward a box (within its angular radius + a margin). */
+        const toward = (from, box) => recs.slice(from).filter((r) => {
+            const c = sub(box.center, eye);
+            return angle(sub(r.loc, eye), c) <= Math.atan(len(box.extent) / len(c)) + 0.03;
+        });
+        const th = () => __vf.engine?.thermal;
+        const throws0 = th()?.stats?.losThrows ?? 0;
+
+        // ── phase 1: a 1-block stone wall at z 7 (x 74..87, 4 high); a cow and a standing player 4.5 blocks behind it
+        fill(X0 - 6, Y, Z0 + 6, X0 + 7, Y + 3, Z0 + 6, "stone");
+        const cow = pinned("minecraft:cow", X0 - 3, Z0 + 10);
+        const friend = spawnSim("filmcam_vf_xray_b", X0 + 4, Z0 + 10, 180);
+        check("raised in the thermal view", raiseNow(sim) && vfOf(sim)?.mode === "thermal", vfOf(sim));
+        await sleep(20);
+        let from = recs.length;
+        await sleep(15);
+        const wallZ = Z0 + 6;
+        const cowM = toward(from, cow.getAABB()), friendM = toward(from, friend.getAABB());
+        const inFrontOfWall = (r) => r.loc.z < wallZ && r.loc.z >= wallZ - OCC_PULL - 0.1;
+        info("phase 1", { cow: cowM.length, friend: friendM.length, all: recs.length - from, stats: th()?.stats, cands: (th()?.viewer(sim.id)?.cands ?? []).map((c) => [c.id, c.heat, Math.round(c.dist * 10) / 10]) });
+        check("the cow behind the wall: markers just in front of the wall's near face (z 7 − 0.15), on its line of sight", cowM.length >= 3 && cowM.every(inFrontOfWall), cowM.slice(0, 4).map((r) => r.loc));
+        check("a standing player behind the wall: markers on the wall too (players like mobs, through walls when not sneaking)", friendM.length >= 3 && friendM.every(inFrontOfWall), friendM.slice(0, 4).map((r) => r.loc));
+        const last = th()?.viewer(sim.id)?.last ?? [];
+        const dimmedNow = last.filter((sp) => sp.z < wallZ && sp.z > wallZ - 0.5);
+        check("…drawn at 75 % brightness (the viewer's last emission)", dimmedNow.length > 0 && dimmedNow.every((sp) => Math.abs(sp.rgb[0] - OCC_DIM) < 1e-9), dimmedNow.slice(0, 3).map((sp) => sp.rgb));
+        check("occluded aims counted, reverse rays cached, no ray threw", (th()?.stats?.occluded ?? 0) > 0 && (th()?.stats?.cachedSpans ?? 0) > 0 && th()?.stats?.losThrows === throws0, th()?.stats);
+        friend.isSneaking = true;
+        await sleep(12);
+        from = recs.length;
+        await sleep(15);
+        check("the player sneaks: not seen through the wall (the cow still is)", toward(from, friend.getAABB()).length === 0 && toward(from, cow.getAABB()).length > 0,
+            { friend: toward(from, friend.getAABB()).length, sneaking: friend.isSneaking });
+        friend.isSneaking = false;
+        friend.addEffect("invisibility", 600, { showParticles: false });
+        await sleep(14);
+        from = recs.length;
+        await sleep(15);
+        check("an invisible player: never (also not through the wall)", toward(from, friend.getAABB()).length === 0, toward(from, friend.getAABB()).length);
+        try { friend.remove(); } catch { /* */ }
+        try { cow.remove(); } catch { /* */ }
+
+        // ── phase 2: a 5-block stone hill (z 7..11, 4 high) right before a cow: the span is 5 > 3 — hidden
+        fill(X0 - 6, Y, Z0 + 6, X0 + 7, Y + 3, Z0 + 6, "air");
+        fill(X0 - 4, Y, Z0 + 6, X0 + 5, Y + 3, Z0 + 10, "stone");
+        const hidden = pinned("minecraft:cow", X0, Z0 + 13);
+        await sleep(14);
+        from = recs.length;
+        await sleep(15);
+        check("a cow behind a 5-block hill: no marker (the reverse ray measures the span)", toward(from, hidden.getAABB()).length === 0 && hidden.isValid,
+            { n: toward(from, hidden.getAABB()).length, stats: th()?.stats });
+        try { hidden.remove(); } catch { /* */ }
+        fill(X0 - 4, Y, Z0 + 6, X0 + 5, Y + 3, Z0 + 10, "air");
+
+        // ── phase 3: a far cow 29 blocks out (z 30.5): beyond the x-ray range behind a high wall; its back over a low wall;
+        // in the open one blob 16 blocks out — each aimed exactly (the centre and the top differ by ~0.02 rad)
+        F = pinned("minecraft:cow", X0, Z0 + 29);
+        fill(X0 - 2, Y, Z0 + 26, X0 + 3, Y + 3, Z0 + 26, "stone");
+        await sleep(14);
+        from = recs.length;
+        await sleep(15);
+        const farM = (f) => recs.slice(f).filter((r) => r.fbox && Math.abs(len(sub(r.loc, eye)) - PROJECT_MAX) < 0.01);
+        check("the far cow is an adult (extent.y 0.65; a calf's back would not clear the low wall)", F.getAABB().extent.y > 0.6, F.getAABB().extent);
+        // ANY marker on its line of sight: an x-ray marker would sit at the wall's near face (25 blocks out), not 16 out
+        const behindHigh = toward(from, F.getAABB());
+        check("a far cow (29 blocks) behind a high wall: beyond the 28-block x-ray range, hidden — no marker anywhere on its line of sight", behindHigh.length === 0 && recs.length === from && F.isValid,
+            { toward: behindHigh.slice(0, 3).map((r) => r.loc), all: recs.length - from });
+        fill(X0 - 2, Y + 1, Z0 + 26, X0 + 3, Y + 3, Z0 + 26, "air"); // 1 block high now
+        await sleep(14);
+        const st0 = { ...th()?.stats };
+        from = recs.length;
+        await sleep(15);
+        {
+            // the rays as the server answers them (evidence for the fallback): the eye → the box centre and its top
+            const fb = F.getAABB();
+            const probe = (target) => {
+                const v = sub(target, eye), n = len(v), u = { x: v.x / n, y: v.y / n, z: v.z / n };
+                try {
+                    const h = dim.getBlockFromRay(eye, u, { maxDistance: 48, includeLiquidBlocks: true, includePassableBlocks: false });
+                    return { d: Math.round(n * 100) / 100, hit: h ? { block: h.block.typeId, at: h.block.location, face: String(h.face) } : null };
+                } catch (e) {
+                    return String(e);
+                }
+            };
+            const st = th()?.stats ?? {};
+            info("phase 3b: the far cow over a low wall", {
+                box: fb, eye, centre: probe(fb.center), top: probe({ x: fb.center.x, y: fb.center.y + TOP_AIM * fb.extent.y, z: fb.center.z }),
+                wall: [dim.getBlock({ x: X0, y: Y, z: Z0 + 26 })?.typeId, dim.getBlock({ x: X0, y: Y + 1, z: Z0 + 26 })?.typeId],
+                stats: Object.fromEntries(["clear", "occluded", "top", "hidden", "losRays", "losThrows", "emissions"].map((k) => [k, (st[k] ?? 0) - (st0[k] ?? 0)])),
+                cands: (th()?.viewer(sim.id)?.cands ?? []).map((c) => [c.id, c.heat, Math.round(c.dist * 10) / 10]), recs: recs.length - from,
+                last: (th()?.viewer(sim.id)?.last ?? []).map((sp) => ({ d: Math.round(len(sub(sp, eye)) * 100) / 100, rgb: sp.rgb })),
+            });
+        }
+        const aimErr = (r, top) => angle(sub(r.loc, eye), sub({ x: r.fbox.center.x, y: r.fbox.center.y + (top ? TOP_AIM * r.fbox.extent.y : 0), z: r.fbox.center.z }, eye));
+        const overLow = farM(from);
+        check("over a 1-block wall its back shows: one blob per emission 16 blocks out, aimed at the box top", overLow.length >= 3 && overLow.every((r) => aimErr(r, true) < 0.004),
+            overLow.slice(0, 3).map((r) => ({ top: aimErr(r, true), centre: aimErr(r, false) })));
+        const lastLow = (th()?.viewer(sim.id)?.last ?? []).filter((sp) => Math.abs(len(sub(sp, eye)) - PROJECT_MAX) < 0.01);
+        check("…bright (seen, not x-rayed)", lastLow.length === 1 && lastLow[0].rgb[0] === 1, lastLow.map((sp) => sp.rgb));
+        fill(X0 - 2, Y, Z0 + 26, X0 + 3, Y, Z0 + 26, "air");
+        await sleep(14);
+        from = recs.length;
+        await sleep(15);
+        const open = farM(from);
+        check("in the open: one blob per emission 16 blocks out on the line to its centre (no ticking-range throw)", open.length >= 3 && open.every((r) => aimErr(r, false) < 0.004),
+            open.slice(0, 3).map((r) => ({ top: aimErr(r, true), centre: aimErr(r, false) })));
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        Player.prototype.spawnParticle = origSP;
+        for (const e of mobs) try { e.remove(); } catch { /* */ }
+        for (const f of fills) cmd(`fill ${f[0]} ${f[1]} ${f[2]} ${f[3]} ${f[4]} ${f[5]} air`);
+    }
+}, { nocheats: true });
+
+test("viewfinder: thermal v0.2 candidates — 60 chickens beside the viewer (out of the view, nearer than anything else) do not push a cow 24 blocks ahead out of the candidates: it shows as one blob 16 blocks out", async () => {
+    // the entity query's `closest` cut counts every direction: with the 48 nearest (the build before the review fix) the
+    // chickens filled the query and the cow was never a candidate
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
+    const recs = [];
+    const origSP = Player.prototype.spawnParticle;
+    const mobs = [];
+    const still = (e) => { try { e.addEffect("slowness", 2400, { amplifier: 255, showParticles: false }); } catch { /* */ } mobs.push(e); return e; };
+    try {
+        const sim = spawnSim("filmcam_vf_crowd", X0, Z0, 0);
+        camera(sim, { slot: 0, mode: "thermal" });
+        // two rows on each side of the viewer at its own z (87°–100° off the view direction; the cone is 57°), 2–9 blocks away
+        for (const side of [-1, 1]) for (let i = 0; i < 15; i++) for (const dz of [-0.6, 0.1]) still(dim.spawnEntity("minecraft:chicken", { x: X0 + 0.5 + side * (2 + i * 0.5), y: Y, z: Z0 + 0.5 + dz }));
+        const cow = still(dim.spawnEntity("minecraft:cow", { x: X0 + 0.5, y: Y, z: Z0 + 24.5 }));
+        system.runTimeout(() => { try { cow.triggerEvent("minecraft:ageable_grow_up"); } catch { /* */ } }, 2); // never a calf (5 % of spawned cows)
+        await sleep(14);
+        Player.prototype.spawnParticle = function (id, loc, vars) {
+            try {
+                if (id === PARTICLE_ID && this.name === sim.name) recs.push({ x: loc.x, y: loc.y, z: loc.z });
+            } catch { /* */ }
+            return origSP.call(this, id, loc, vars);
+        };
+        check("raised in the thermal view", raiseNow(sim) && vfOf(sim)?.mode === "thermal", vfOf(sim));
+        await sleep(20);
+        const from = recs.length;
+        await sleep(15);
+        const eye = sim.getHeadLocation();
+        const len = (v) => Math.hypot(v.x, v.y, v.z);
+        const to = (p) => ({ x: p.x - eye.x, y: p.y - eye.y, z: p.z - eye.z });
+        const beside = mobs.filter((e) => e.isValid && e.typeId === "minecraft:chicken").map((e) => to(e.location));
+        const v = __vf.engine?.thermal?.viewer(sim.id);
+        const cands = (v?.cands ?? []).map((c) => [c.id === cow.id ? "cow" : c.id, c.heat, Math.round(c.dist * 10) / 10]);
+        info("crowd", { chickens: beside.length, nearest: Math.min(...beside.map(len)), farthest: Math.max(...beside.map(len)), maxZ: Math.max(...beside.map((b) => b.z)), cands, recs: recs.length - from });
+        check("60 chickens beside the viewer: all nearer than the cow, none ahead (out of the view cone)", beside.length === 60 && beside.every((b) => len(b) < 12 && b.z < 1.2),
+            { n: beside.length, maxZ: Math.max(...beside.map((b) => b.z)) });
+        check("the cow 24 blocks ahead is the candidate (the only mob in view)", cands.length === 1 && cands[0][0] === "cow", cands);
+        const c = to(cow.getAABB().center);
+        const blobs = recs.slice(from).filter((r) => Math.abs(len(to(r)) - PROJECT_MAX) < 0.01);
+        const off = (r) => { const a = to(r); return Math.acos(Math.min(1, (a.x * c.x + a.y * c.y + a.z * c.z) / (len(a) * len(c)))); };
+        check("…and it shows: one blob per emission 16 blocks out on the line to its centre, nothing for the chickens", blobs.length >= 3 && blobs.length === recs.length - from && blobs.every((r) => off(r) < 0.004),
+            { blobs: blobs.length, all: recs.length - from, off: blobs.slice(0, 3).map(off) });
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        Player.prototype.spawnParticle = origSP;
+        for (const e of mobs) try { e.remove(); } catch { /* */ }
+    }
+}, { nocheats: true });
+
+test("viewfinder: thermal v0.2 cost — 24 villagers 8–17 blocks away behind a wall: ≤ 40 occlusion rays and ≤ 48 spawns per emission (the skeptic's ray cap), the span cache saves reverse rays; the time per viewer tick is logged", async () => {
+    const X0 = Z.x0 + 16, Z0 = Z.z0;
+    const mobs = [];
+    const th = () => __vf.engine?.thermal;
+    let T, origTick;
+    try {
+        cmd(`fill ${Z.x0} ${Y} ${Z0 + 5} ${Z.x1} ${Y + 3} ${Z0 + 5} stone`);
+        // 6 columns × 4 rows inside the view cone (57° at 1×), each villager 4–15 blocks behind the wall
+        for (const dz of [9, 11, 13, 15]) for (let i = 0; i < 6; i++) {
+            const e = dim.spawnEntity("minecraft:villager_v2", { x: X0 - 9.5 + i * 4, y: Y, z: Z0 + dz + 0.5 });
+            try { e.addEffect("slowness", 2400, { amplifier: 255, showParticles: false }); } catch { /* */ }
+            mobs.push(e);
+        }
+        const sim = spawnSim("filmcam_vf_cost", X0, Z0 + 1, 0);
+        camera(sim, { slot: 0, mode: "thermal" });
+        await sleep(14);
+        check("raised in the thermal view", raiseNow(sim), vfOf(sim));
+        await sleep(20);
+        T = th();
+        origTick = T.tick;
+        let ms = 0, ticks = 0, maxRays = 0, maxSpawns = 0;
+        /** [tick, ms] of every thermal tick (Date.now: 1-ms steps — averages over many ticks only) */
+        const per = [];
+        T.tick = (now) => {
+            const t0 = Date.now();
+            try {
+                origTick(now);
+            } finally {
+                const dt = Date.now() - t0;
+                ms += dt;
+                ticks++;
+                per.push([now, dt]);
+                const v = T.viewer(sim.id);
+                if (v) { maxRays = Math.max(maxRays, v.rays ?? 0); maxSpawns = Math.max(maxSpawns, v.last?.length ?? 0); }
+            }
+        };
+        const s0 = { ...T.stats };
+        await sleep(200);
+        T.tick = origTick;
+        origTick = undefined;
+        const d = (k) => T.stats[k] - s0[k];
+        const v = T.viewer(sim.id);
+        // the parts by tick kind (one viewer, level 0): emissions on tick % 3 == 0, the hot-block grid 4 of every 20
+        // ticks, the candidate refresh every 10 (both from the viewer's start)
+        const kind = (now) => {
+            const k = (((now - v.start) % 20) + 20) % 20;
+            if (k % 10 === 0) return "refresh";
+            if (k < 4) return now % 3 === 0 ? "grid+emit" : "grid";
+            return now % 3 === 0 ? "emit" : "idle";
+        };
+        const parts = {};
+        for (const [now, dt] of per) (parts[kind(now)] ??= []).push(dt);
+        const avgMs = Object.fromEntries(Object.entries(parts).map(([k, xs]) => [k, { n: xs.length, ms: Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 100) / 100 }]));
+        info("thermal v0.2 cost (24 villagers behind a wall, one viewer, emulated BDS)", {
+            msPerTick: Math.round((ms / Math.max(1, ticks)) * 100) / 100, byTickKind: avgMs, ticks, emissions: d("emissions"), level: T.level(),
+            losRaysPerTick: Math.round((d("losRays") / ticks) * 10) / 10, backRaysPerTick: Math.round((d("backRays") / ticks) * 10) / 10,
+            cachedPerTick: Math.round((d("cachedSpans") / ticks) * 10) / 10, spawnsPerTick: Math.round((d("spawned") / ticks) * 10) / 10,
+            skippedPerEmission: Math.round((d("skipped") / Math.max(1, d("emissions"))) * 10) / 10, occluded: d("occluded"), hidden: d("hidden"),
+            maxRays, maxSpawns, cands: v?.cands?.length, losThrows: d("losThrows"),
+        });
+        check("24 candidates (radius 64, at most 24)", v?.cands?.length === 24, v?.cands?.length);
+        check("≤ 40 occlusion rays per emission (line of sight, top and reverse together)", maxRays > 0 && maxRays <= 40, maxRays);
+        check("≤ 48 spawns per emission", maxSpawns > 0 && maxSpawns <= 48, maxSpawns);
+        // one reverse ray per candidate per 10 ticks: per 4 emissions 1 cast + 11 cached aims (3 points a villager) — without
+        // the cache between emissions only the 2 other points of the same emission would reuse it (cached = 2 × cast)
+        check("the span cache saves reverse rays between emissions (cached > 4 × cast)", d("cachedSpans") > 4 * d("backRays") && d("backRays") > 0, { cached: d("cachedSpans"), back: d("backRays") });
+        check("markers through the wall, no ray threw", d("occluded") > 0 && d("losThrows") === 0, { occluded: d("occluded"), throws: d("losThrows") });
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        if (T && origTick) T.tick = origTick;
+        for (const e of mobs) try { e.remove(); } catch { /* */ }
+        cmd(`fill ${Z.x0} ${Y} ${Z0 + 5} ${Z.x1} ${Y + 3} ${Z0 + 5} air`);
+    }
+}, { nocheats: true });
+
+test("viewfinder: creative flight (v0.2 wish 2) — a creative simulated player hovering 6 blocks up (SimulatedPlayer.fly) raises the camera: zero drift for 60 ticks, the shutter fires in the air, Jump and Sneak lower it and it keeps flying; falling in Creative and flying outside Creative are refused 'Land first'", async () => {
+    captureStart();
+    const shot = spy("capture", "shutter");
+    const at = { x: Z.x0 + 8.5, y: Y + 6, z: Z.z0 + 12.5 };
+    try {
+        const sim = spawnSim("filmcam_vf_fly", Z.x0 + 8, Z.z0 + 12, 0, GameMode.Creative);
+        if (!check("SimulatedPlayer has fly() and stopFlying()", typeof sim.fly === "function" && typeof sim.stopFlying === "function")) return;
+        proveCapture(sim);
+        camera(sim, { slot: 0 });
+        await sleep(4);
+        sim.teleport(at, { dimension: dim, rotation: { x: 0, y: 0 } });
+        sim.fly();
+        await sleep(20);
+        const fly0 = { flying: sim.isFlying, ground: sim.isOnGround, y: sim.location.y };
+        check("SimulatedPlayer.fly(): hovering 6 blocks up (isFlying, not on the ground)", fly0.flying === true && fly0.ground === false && Math.abs(fly0.y - at.y) < 0.6, fly0);
+        await sleep(14); // the location ring: 8 ticks of history
+        const t0 = CAPTURE.calls.length;
+        check("raised while flying in Creative (the 0.1.2 build said 'Land first')", raiseNow(sim) && actionbarWith(t0, sim.name, "filmcam.msg.refuse.air").length === 0, state(sim));
+        const s0 = sim.location;
+        let maxH = 0, maxV = 0, lowered = null;
+        for (let k = 0; k < 60; k++) {
+            await sleep(1);
+            const l = sim.location;
+            maxH = Math.max(maxH, Math.hypot(l.x - s0.x, l.z - s0.z));
+            maxV = Math.max(maxV, Math.abs(l.y - s0.y));
+            if (!isUp(sim)) { lowered = k; break; }
+        }
+        check("the locks hold the hover: no drift over 60 ticks, still raised", isUp(sim) && maxH < 0.01 && maxV < 0.01, { maxH, maxV, lowered, flying: sim.isFlying });
+        M.ENGINE.viewfinder.shutter(sim, { tick: system.currentTick });
+        check("a shutter while hovering → capture.shutter (spied), the head in the air", shot.calls.length === 1 && sim.getHeadLocation().y > at.y + 1, { calls: shot.calls.length, head: sim.getHeadLocation() });
+        input.jump(sim);
+        await sleep(3);
+        check("Jump lowers and restores; the player keeps flying", restored(sim) && sim.isFlying === true, { ...state(sim), flying: sim.isFlying });
+        await sleep(20);
+        check("…still flying 20 ticks later, at the same height", sim.isFlying === true && Math.abs(sim.location.y - s0.y) < 0.5, { flying: sim.isFlying, dy: sim.location.y - s0.y });
+        await sleep(14);
+        check("raised again", raiseNow(sim), state(sim));
+        input.sneak(sim);
+        await sleep(3);
+        check("Sneak lowers and restores; the player keeps flying", restored(sim) && sim.isFlying === true, { ...state(sim), flying: sim.isFlying });
+        // falling in Creative: refused with 'Land first'
+        sim.stopFlying();
+        await waitFor(() => !sim.isFlying && !sim.isOnGround, 10, 1);
+        const t1 = CAPTURE.calls.length;
+        M.ENGINE.viewfinder.raise(sim, {});
+        check("a creative player falling → 'Land first' (refuse.air), not raised", !isUp(sim) && actionbarWith(t1, sim.name, "filmcam.msg.refuse.air").length === 1,
+            { raised: isUp(sim), lines: captured(t1, sim.name, "actionbar").map((c) => c.value), flying: sim.isFlying, ground: sim.isOnGround });
+        await waitFor(() => sim.isOnGround, 60, 2);
+        // a flyer outside Creative (if a survival simulated player can fly at all)
+        const sv = spawnSim("filmcam_vf_fly_s", Z.x0 + 12, Z.z0 + 12, 0, GameMode.Survival);
+        proveCapture(sv);
+        camera(sv, { slot: 0 });
+        await sleep(4);
+        sv.teleport({ x: Z.x0 + 12.5, y: Y + 6, z: Z.z0 + 12.5 }, { dimension: dim, rotation: { x: 0, y: 0 } });
+        try { sv.fly(); } catch (e) { info("fly() of a survival simulated player threw", String(e)); }
+        await sleep(20);
+        if (sv.isFlying === true) {
+            await sleep(14);
+            const t2 = CAPTURE.calls.length;
+            M.ENGINE.viewfinder.raise(sv, {});
+            check("a flyer in Survival → 'Land first', not raised", !isUp(sv) && actionbarWith(t2, sv.name, "filmcam.msg.refuse.air").length === 1, { raised: isUp(sv), lines: captured(t2, sv.name, "actionbar").map((c) => c.value) });
+        } else {
+            info("a survival simulated player does not fly after fly(): the rule is covered by the unit tests", { flying: sv.isFlying, ground: sv.isOnGround, y: sv.location.y });
+        }
+    } finally {
+        shot.restore();
+    }
+}, { nocheats: true });
+
 test("viewfinder: night vision — a player's own potion with > 300 left is kept and never removed; a short one is taken over and given back at the lower", async () => {
     const sim = await stander("filmcam_vf_nv", 12, 20);
     camera(sim, { slot: 0, mode: "night" });
@@ -669,12 +1023,13 @@ test("viewfinder: the shutter — a press while raised calls ENGINE.capture.shut
     }
 }, { nocheats: true });
 
-test("viewfinder: the camera menu — Sneak + Aim opens it; [Mode] and [Zoom] go onto the camera (the next raise uses them), [Picture] cycles the viewer tier, [Help] opens the handbook's camera chapter, [Eject film] → film.eject", async () => {
+test("viewfinder: the camera menu — Sneak + Aim opens it; [Mode] and [Zoom] go onto the camera (the next raise uses them), [Picture] cycles the viewer tier, [Help] opens the handbook's camera chapter, v0.2 [View frames] → viewer.openCameraFrames, [Eject film] → film.eject", async () => {
     scriptedStart();
     const cycle = spy("viewer", "cycleTier", { returns: "fine" });
     const tierOf = spy("viewer", "tierOf", { returns: "simple" });
     const help = spy("book", "openChapter");
     const eject = spy("film", "eject");
+    let frames;
     try {
         const sim = await stander("filmcam_vf_menu", 28, 4);
         camera(sim, { slot: 0 });
@@ -710,12 +1065,23 @@ test("viewfinder: the camera menu — Sneak + Aim opens it; [Mode] and [Zoom] go
         loadedCamera(sim, { shot: 2, slot: 0 });
         input.sneaking(sim, true);
         await sleep(14);
+        // v0.2 (owner wish 5): [View frames] → ENGINE.viewer.openCameraFrames (area P's viewer; spied here: a stub until it merges)
+        frames = spy("viewer", "openCameraFrames", { returns: true });
+        const rf = await drive(async () => { sim.useItemInSlot(0); }, [press("filmcam.vf.menu_frames")]);
+        check("a camera with 2 shot frames: [View frames] first, [Eject film] next; pressed → viewer.openCameraFrames(the player), the menu not shown again",
+            rf.shown.length === 1 && hasKey(rf.shown[0].buttons?.[0]?.text, "filmcam.vf.menu_frames") && hasKey(rf.shown[0].buttons?.[1]?.text, "filmcam.msg.menu.btn.eject") &&
+            frames.calls.length === 1 && frames.calls[0].args[0]?.id === sim.id && rf.left === 0 && rf.errors.length === 0,
+            { shown: rf.shown.map((f) => (f.buttons ?? []).map((b) => b.text?.translate)), calls: frames.calls.length, errors: rf.errors });
+        frames.restore();
+        frames = spy("viewer", "openCameraFrames", { returns: false });
+        const rn = await drive(async () => { sim.useItemInSlot(0); }, [press("filmcam.vf.menu_frames"), close]);
+        check("the viewer shows nothing (false): the menu comes back", rn.shown.length === 2 && frames.calls.length === 1 && rn.left === 0, { shown: rn.shown.length, calls: frames.calls.length });
         const r2 = await drive(async () => { sim.useItemInSlot(0); }, [press("filmcam.msg.menu.btn.eject")]);
-        check("a camera with film: the body 'Film: 2/12 ∙ …', [Eject film] first → ENGINE.film.eject", r2.shown.length === 1 &&
-            hasKey(r2.shown[0].body, "filmcam.msg.menu.film") && hasKey(r2.shown[0].buttons?.[0]?.text, "filmcam.msg.menu.btn.eject") && eject.calls.length === 1,
+        check("a camera with film: the body 'Film: 2/12 ∙ …', [Eject film] → ENGINE.film.eject", r2.shown.length === 1 &&
+            hasKey(r2.shown[0].body, "filmcam.msg.menu.film") && hasKey(r2.shown[0].buttons?.[1]?.text, "filmcam.msg.menu.btn.eject") && eject.calls.length === 1,
             { shown: r2.shown.length, eject: eject.calls.length });
     } finally {
-        cycle.restore(); tierOf.restore(); help.restore(); eject.restore();
+        cycle.restore(); tierOf.restore(); help.restore(); eject.restore(); frames?.restore();
     }
 }, { nocheats: true });
 

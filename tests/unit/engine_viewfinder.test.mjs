@@ -12,7 +12,7 @@ import { parseCam, serializeCam } from "../../src/behavior_pack/scripts/core/ite
 import { VF_CODE, TITLE_CLEAR } from "../../src/behavior_pack/scripts/core/ui_codes.js";
 import { BASE_FOV, fovForZoom } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { NV_SIG } from "../../src/behavior_pack/scripts/core/nv_policy.js";
-import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_PULL } from "../../src/behavior_pack/scripts/core/thermal.js";
+import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_PULL, OCC_DIM, OCC_PULL, MIN_ANGLE, PROJECT_MAX, COLD_RGB, RAY_BUDGET, CANDIDATE_MAX, QUERY_MAX } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { createActionbar } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import { checkKeyArgs, checkRaw, checkForm, assertLangArgs } from "./lang_args.mjs";
 import { ACTIONBAR_MAX, lineWidth, renderLine } from "./actionbar_width.mjs";
@@ -113,6 +113,7 @@ function fakeCtx(players = []) {
             sneaking: () => false,
         },
         isSpectator: (p) => p.gameMode === "Spectator",
+        isCreative: (p) => p.gameMode === "Creative",
         items: {
             mainhand: (p) => p.hand,
             selected: (p) => p.slotIndex,
@@ -146,7 +147,7 @@ function fakeCtx(players = []) {
 function recordEngine(returns = {}) {
     const calls = [];
     const saved = [];
-    for (const [area, name] of [["capture", "shutter"], ["film", "rewindRetry"], ["film", "eject"], ["viewer", "tierOf"], ["viewer", "cycleTier"], ["book", "openChapter"]]) {
+    for (const [area, name] of [["capture", "shutter"], ["film", "rewindRetry"], ["film", "eject"], ["viewer", "tierOf"], ["viewer", "cycleTier"], ["viewer", "openCameraFrames"], ["book", "openChapter"]]) {
         saved.push([area, name, ENGINE[area][name]]);
         implement(area, { [name]: (...args) => { calls.push({ fn: `${area}.${name}`, args }); return returns[`${area}.${name}`]; } });
     }
@@ -318,6 +319,50 @@ test("raise refusals: moving, in the air, water, riding, a foreign lock (each wi
         assert.ok(!isRaised(session(c, p).vf) && c.msgs.length === 0, "no camera in the hand any more");
     } finally {
         rec.restore();
+    }
+});
+
+test("v0.2 creative flight (owner wish 2): a creative player hovering in the air raises (the engine reads the game mode); a Survival flyer, a glider and a falling creative player get 'Land first'; Jump lowers, the player still flying", () => {
+    const AIR = { x: 70.5, y: -50, z: 10.5 };
+    const { p, c, vf, rec } = setup({ gameMode: "Creative", isOnGround: false, isFlying: true, location: AIR });
+    try {
+        vf.raise(p, {});
+        assert.ok(isRaised(session(c, p).vf), "hovering in Creative: raised");
+        assert.deepEqual(parseMarker(p.dp.get(MARKER_KEY)).locks, [2, 6, 5], "the same locks hold the hover");
+        advance(c, 40);
+        assert.ok(isRaised(session(c, p).vf), "a still hover is no drift");
+        emit(c, "input.button", p, "jump", c.tick);
+        assert.ok(!isRaised(session(c, p).vf) && p.dp.get(MARKER_KEY) === undefined && p.locks[6] === true, "Jump lowers and restores");
+        assert.equal(p.isFlying, true, "the engine never touches the flight");
+        assert.deepEqual(c.msgs, [], "no refusal");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+    for (const [name, over] of [
+        ["a flyer in Survival (another add-on's flight)", { gameMode: "Survival", isOnGround: false, isFlying: true }],
+        ["an elytra glide in Creative", { gameMode: "Creative", isOnGround: false, isFlying: true, isGliding: true }],
+        ["a creative player falling", { gameMode: "Creative", isOnGround: false, isFlying: false }],
+    ]) {
+        const t = setup({ ...over, location: AIR });
+        try {
+            t.vf.raise(t.p, {});
+            assert.ok(!isRaised(session(t.c, t.p).vf), name);
+            assert.equal(t.c.msgs.at(-1)?.key, "filmcam.msg.refuse.air", name);
+        } finally {
+            t.rec.restore();
+        }
+    }
+    // the game mode unreadable (a leaving player): fail closed, no engine error
+    const u = setup({ gameMode: "Creative", isOnGround: false, isFlying: true, location: AIR });
+    try {
+        u.ctx.isCreative = () => { throw new Error("gone"); };
+        u.vf.raise(u.p, {});
+        assert.ok(!isRaised(session(u.c, u.p).vf));
+        assert.equal(u.c.msgs.at(-1)?.key, "filmcam.msg.refuse.air");
+        assert.deepEqual(u.c.errors, []);
+    } finally {
+        u.rec.restore();
     }
 });
 
@@ -705,17 +750,20 @@ test("the camera menu: body and buttons; [Mode] and [Zoom] store on the camera a
         assert.ok(rec.calls.some((x) => x.fn === "viewer.cycleTier"));
         assert.deepEqual(rec.calls.find((x) => x.fn === "book.openChapter")?.args[1], "camera");
         assert.equal(c.sounds.filter((x) => x.id === "item.book.page_turn").length, 4);
-        // a film loaded: [Eject film] first → ENGINE.film.eject; with a job: hidden, 'Exposing…' for a capture
+        // a film loaded with shot frames: [View frames] first (v0.2), [Eject film] next → ENGINE.film.eject; with a job:
+        // no [Eject film], 'Exposing…' for a capture
         p.hand.dp.set("filmcam:cam", serializeCam({ ...cam, film: { roll: "r0ll0001", n: 3, cap: 12, by: "p1", byId: "p1", m: "p1p1p1" } }));
         platform.answers.push(pressBtn("filmcam.msg.menu.btn.eject"));
         await vf.menu(p, {});
         const f = platform.shown.at(-1);
-        assert.ok(hasKey(f.body, "filmcam.msg.menu.film") && f.buttons[0].text.translate === "filmcam.msg.menu.btn.eject");
+        assert.ok(hasKey(f.body, "filmcam.msg.menu.film"));
+        assert.deepEqual(f.buttons.map((b) => b.text.translate).slice(0, 3), ["filmcam.vf.menu_frames", "filmcam.msg.menu.btn.eject", "filmcam.msg.menu.btn.mode"]);
         assert.ok(rec.calls.some((x) => x.fn === "film.eject"));
         c.jobs.set("p1", { kind: "capture" });
         await vf.menu(p, {});
         const fj = platform.shown.at(-1);
         assert.ok(hasKey(fj.body, "filmcam.msg.menu.exposing") && !fj.buttons.some((b) => b.text.translate === "filmcam.msg.menu.btn.eject"));
+        assert.equal(fj.buttons[0].text.translate, "filmcam.vf.menu_frames", "the frames so far can be viewed while one is being captured");
         // a forged index, and a slot change between showing and answering: nothing happens
         c.jobs.clear();
         const before = p.hand.dp.get("filmcam:cam");
@@ -731,6 +779,102 @@ test("the camera menu: body and buttons; [Mode] and [Zoom] store on the camera a
         const n = platform.shown.length;
         await vf.menu(p, {});
         assert.equal(platform.shown.length, n);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("v0.2 the camera menu's [View frames] (owner wish 5): only with shot frames on the loaded film; it calls ENGINE.viewer.openCameraFrames(player) — the menu closes when the viewer shows, comes back when it shows nothing or fails; a changed film does nothing", async () => {
+    const pressBtn = (key) => (form) => {
+        const i = form.buttons.findIndex((b) => hasKey(b.text, key));
+        return i < 0 ? { canceled: true } : { canceled: false, selection: i };
+    };
+    const { p, c, vf, rec, platform } = setup();
+    const calls = [];
+    let answer = () => true;
+    implement("viewer", { openCameraFrames: (pl) => { calls.push(pl); return answer(); } }); // P's viewer (a stub until it merges)
+    const film = (n, roll = "r0ll0001") => p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "plain", zoom: 1, film: { roll, n, cap: 12, by: "p1", byId: "p1", m: "p1".repeat(n) } }));
+    const ids = () => platform.shown.at(-1).buttons.map((b) => b.text.translate);
+    try {
+        await vf.menu(p, {});
+        assert.ok(!ids().includes("filmcam.vf.menu_frames"), "no film: no [View frames]");
+        film(0);
+        await vf.menu(p, {});
+        assert.ok(!ids().includes("filmcam.vf.menu_frames") && ids()[0] === "filmcam.msg.menu.btn.eject", "a film with nothing shot yet: no [View frames]");
+        film(2);
+        platform.answers.push(pressBtn("filmcam.vf.menu_frames"));
+        let n = platform.shown.length;
+        await vf.menu(p, {});
+        assert.equal(ids()[0], "filmcam.vf.menu_frames", "first, above [Eject film]");
+        assert.equal(calls.length, 1, "pressed: ENGINE.viewer.openCameraFrames");
+        assert.equal(calls[0], p, "with the player (the viewer reads the held camera itself)");
+        assert.equal(platform.shown.length, n + 1, "the viewer showed: the menu is not shown again");
+        assert.ok(c.sounds.some((x) => x.id === "item.book.page_turn"));
+        // the viewer had nothing to show (or is not merged yet: the stub answers false): the menu comes back
+        answer = () => false;
+        platform.answers.push(pressBtn("filmcam.vf.menu_frames"), () => ({ canceled: true }));
+        n = platform.shown.length;
+        await vf.menu(p, {});
+        assert.equal(calls.length, 2);
+        assert.equal(platform.shown.length, n + 2, "the menu again, then closed");
+        // the viewer throws: logged, the menu again
+        answer = () => { throw new Error("viewer broke"); };
+        platform.answers.push(pressBtn("filmcam.vf.menu_frames"), () => ({ canceled: true }));
+        await vf.menu(p, {});
+        assert.equal(calls.length, 3);
+        assert.deepEqual(c.errors.map((e) => e[0]), ["viewfinder menu openCameraFrames"]);
+        c.errors.length = 0;
+        // the film changed between showing and answering (ejected and another loaded): nothing
+        answer = () => true;
+        platform.answers.push((form) => { film(1, "r0ll0002"); return pressBtn("filmcam.vf.menu_frames")(form); });
+        await vf.menu(p, {});
+        assert.equal(calls.length, 3, "another roll: not opened");
+        platform.answers.push((form) => { film(0, "r0ll0002"); return pressBtn("filmcam.vf.menu_frames")(form); });
+        await vf.menu(p, {});
+        assert.equal(calls.length, 3, "no shot frames any more: not opened");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("v0.2 CamFilm.dev (area P's developed-frame list): every camera write of the viewfinder carries the film's other fields over — the first raise's id, the lower's mode / zoom, the menu's [Mode] and [Zoom]", async () => {
+    const pressBtn = (key) => (form) => {
+        const i = form.buttons.findIndex((b) => hasKey(b.text, key));
+        return i < 0 ? { canceled: true } : { canceled: false, selection: i };
+    };
+    const { p, c, ctx, vf, rec } = setup({}, [pressBtn("filmcam.msg.menu.btn.mode"), pressBtn("filmcam.msg.menu.btn.zoom"), () => ({ canceled: true })]);
+    // a camera store that keeps whatever the writers return (the real parseCam knows dev only once P adds it)
+    let stored = { v: 1, id: "", mode: "plain", zoom: 1, film: { roll: "r0ll0001", n: 3, cap: 12, by: "p1", byId: "p1", m: "p1p1p1", dev: [0, 2] } };
+    const sync = () => p.hand.dp.set("filmcam:cam", serializeCam(stored));
+    sync();
+    const writes = [];
+    ctx.items.readCam = (slot) => (slot === p.hand ? structuredClone(stored) : null);
+    ctx.items.updateCam = (slot, fn) => {
+        if (slot !== p.hand) return null;
+        const next = fn(structuredClone(stored));
+        if (!next) return null;
+        writes.push(next);
+        stored = next;
+        sync();
+        return next;
+    };
+    try {
+        vf.raise(p, {});
+        assert.match(stored.id, /^[0-9a-z]{8}$/, "the first raise wrote the camera id");
+        advance(c, 1); // the stick released after the raise arms the detector
+        c.input.set("p1", { x: 0, y: 0.8 }); // the stick forward: 1.5×
+        advance(c, 4);
+        c.input.set("p1", { x: 0, y: 0 });
+        advance(c, 1);
+        assert.equal(session(c, p).vf.zoom, 1.5);
+        emit(c, "input.button", p, "jump", c.tick);
+        assert.equal(stored.zoom, 1.5, "the lower stored the zoom");
+        await vf.menu(p, {});
+        assert.deepEqual([stored.mode, stored.zoom], ["night", 2], "[Mode] and [Zoom] stored");
+        assert.equal(writes.length, 4, "id, the lower, [Mode], [Zoom]");
+        for (const w of writes) assert.deepEqual(w.film.dev, [0, 2], "the developed frames kept by every write");
         assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
@@ -759,7 +903,7 @@ test("thermal: markers on the viewer's side of each mob's box (retail P2), only 
         }
         assert.ok(vf.status().particlesPerSecond > 0);
         assert.equal(c.query.excludeGameModes, undefined, "no excludeGameModes: it drops every non-player entity on BDS");
-        assert.ok(c.query.maxDistance === 40 && c.query.excludeTypes.includes("minecraft:item"), JSON.stringify(c.query));
+        assert.ok(c.query.maxDistance === 64 && c.query.closest === QUERY_MAX && c.query.excludeTypes.includes("minecraft:item"), `v0.2: radius 64 (${JSON.stringify(c.query)})`);
         vf.release(p);
         const n = p.particles.length;
         advance(c, 10);
@@ -767,6 +911,344 @@ test("thermal: markers on the viewer's side of each mob's box (retail P2), only 
         assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
+    }
+});
+
+/**
+ * A fake dimension.getBlockFromRay over solid cells for the v0.2 occlusion rays: the nearest cell the ray enters
+ * (passable cells only with includePassableBlocks), a ray starting inside a cell gets that cell, each call's options
+ * recorded; `throws(o, d, opts)` true → it throws like a ray into a non-ticking chunk. Like the engine (F46),
+ * maxDistance counts CELL STEPS from the origin's cell, inclusive: a cell more steps away is never reached.
+ */
+function wallWorld(cells, throws = () => false) {
+    const calls = [];
+    const fn = (o, d, opts) => {
+        calls.push(opts);
+        if (throws(o, d, opts)) throw new Error("not in a chunk currently loaded and ticking");
+        const u = normalize(d);
+        const steps = (c) => Math.abs(c.x - Math.floor(o.x)) + Math.abs(c.y - Math.floor(o.y)) + Math.abs(c.z - Math.floor(o.z));
+        let best = null;
+        for (const c of cells) {
+            if (c.passable && !opts?.includePassableBlocks) continue;
+            if (opts?.maxDistance !== undefined && steps(c.cell) > opts.maxDistance) continue;
+            const inCell = o.x >= c.cell.x && o.x < c.cell.x + 1 && o.y >= c.cell.y && o.y < c.cell.y + 1 && o.z >= c.cell.z && o.z < c.cell.z + 1;
+            const h = inCell ? { t: 0, face: "Up" } : rayBox(o, u, c.cell, { x: c.cell.x + 1, y: c.cell.y + 1, z: c.cell.z + 1 });
+            if (h && (!best || h.t < best.h.t)) best = { c, h };
+        }
+        if (!best) return undefined;
+        return { block: { location: { ...best.c.cell }, typeId: best.c.typeId ?? "minecraft:stone" }, face: best.h.face, faceLocation: { x: 0, y: 0, z: 0 } };
+    };
+    fn.calls = calls;
+    return fn;
+}
+/** A fake mob (or player) for the thermal query. */
+function fakeMob(id, typeId, center, extent, over = {}) {
+    return {
+        id, typeId, isValid: true, location: { x: center.x, y: center.y - extent.y, z: center.z },
+        getAABB: () => ({ center, extent }), getEffect: () => undefined, getComponent: () => undefined, ...over,
+    };
+}
+/** Raise p in the thermal view among `entities` with the world's getBlockFromRay. */
+function thermalScene(entities, rayFn) {
+    const t = setup();
+    t.c.entities = entities;
+    // like the engine: within maxDistance of the query's location, and with `closest` the nearest that many IN EVERY
+    // DIRECTION (the query knows no view cone)
+    t.p.dimension.getEntities = (o) => {
+        t.c.query = o;
+        const d = (e) => dist3(e.location, o.location);
+        const near = t.c.entities.filter((e) => d(e) <= o.maxDistance);
+        return o.closest === undefined ? near : [...near].sort((a, b) => d(a) - d(b)).slice(0, o.closest);
+    };
+    t.p.dimension.getBlockFromRay = rayFn;
+    t.p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+    t.vf.raise(t.p, {});
+    return t;
+}
+function dist3(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+test("thermal v0.2 x-ray (owner wish 6): a cow behind a wall shows just in front of the wall's near face at 75 % brightness; a standing player behind it shows, a sneaking one does not; the occlusion rays hit liquids and skip passable blocks; the stats count it", () => {
+    // the eye (70.5, -58.38, 10.5) looks south; a stone wall z 15, y -61..-57; a cow and a player 4–5 blocks behind it
+    const cells = [];
+    for (let x = 66; x <= 75; x++) for (let y = -61; y <= -57; y++) cells.push({ cell: { x, y, z: 15 } });
+    const world = wallWorld(cells);
+    const cow = fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 19.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    const friend = fakeMob("p2", "minecraft:player", { x: 72.5, y: -59.1, z: 19.5 }, { x: 0.3, y: 0.9, z: 0.3 }, { isSneaking: false, getGameMode: () => "Survival" });
+    const { p, c, vf, rec } = thermalScene([cow, friend], world);
+    try {
+        advance(c, 12);
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        const cowMarks = heat.filter((h) => Math.abs(h.loc.x - 70.5) < 0.6);
+        const friendMarks = heat.filter((h) => h.loc.x > 71.2);
+        assert.ok(cowMarks.length >= 4, `${cowMarks.length} cow markers`);
+        for (const h of cowMarks) {
+            assert.ok(h.loc.z < 15 && h.loc.z >= 15 - OCC_PULL - 0.02, `just in front of the wall's near face: z ${h.loc.z}`);
+            assert.deepEqual(h.m.rgb, [OCC_DIM, 0.45 * OCC_DIM, 0.05 * OCC_DIM], "dimmed warm");
+        }
+        assert.ok(friendMarks.length >= 3, `a standing player through the wall: ${friendMarks.length}`);
+        for (const h of friendMarks) assert.deepEqual(h.m.rgb, [OCC_DIM, 0.95 * OCC_DIM, 0.8 * OCC_DIM], "dimmed pale");
+        const occ = world.calls.filter((o) => o && o.includePassableBlocks === false);
+        assert.ok(occ.length > 0 && occ.every((o) => o.includeLiquidBlocks === true && o.maxDistance >= 1), "occlusion rays: liquids yes, passable no");
+        const st = vf.thermal.stats;
+        assert.ok(st.occluded >= 5 && st.losRays > 0 && st.backRays > 0 && st.cachedSpans > 0, JSON.stringify(st));
+        assert.ok(vf.thermal.viewer("p1").rays > 0 && vf.thermal.viewer("p1").rays <= RAY_BUDGET, "the last emission's rays (the backoff counts them)");
+        // the player sneaks: hidden behind the wall
+        friend.isSneaking = true;
+        const n = p.particles.length;
+        advance(c, 12);
+        const later = p.particles.slice(n).filter((x) => x.id === PARTICLE_ID);
+        assert.ok(later.some((h) => Math.abs(h.loc.x - 70.5) < 0.6), "the cow still shows");
+        assert.ok(!later.some((h) => h.loc.x > 71.2), "a sneaking player is not seen through the wall");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("thermal v0.2: grass in front of a cow does not hide it (passable blocks skipped); a far cow (≥ 16 blocks) is one blob 16 blocks out on its line of sight; a golem is cyan-white", () => {
+    const grass = [];
+    for (let x = 69; x <= 72; x++) grass.push({ cell: { x, y: -60, z: 14 }, typeId: "minecraft:tall_grass", passable: true });
+    const near = fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 15.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    const far = fakeMob("cow2", "minecraft:cow", { x: 70.5, y: -59.35, z: 40.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    const golem = fakeMob("golem", "minecraft:iron_golem", { x: 74.5, y: -58.65, z: 16.5 }, { x: 0.7, y: 1.35, z: 0.7 });
+    const { p, c, rec } = thermalScene([near, far, golem], wallWorld(grass));
+    try {
+        advance(c, 12);
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        const eye = p.getHeadLocation();
+        const nearMarks = heat.filter((h) => h.loc.z > 14.5 && h.loc.z < 15.2);
+        assert.ok(nearMarks.length >= 2 && nearMarks.every((h) => h.m.rgb[0] === 1 && h.loc.z >= 15.5 - 0.45 - SURFACE_GAP - 1e-9), "bright, on the cow's face (grass skipped)");
+        const blobs = heat.filter((h) => Math.abs(dist3(h.loc, eye) - PROJECT_MAX) < 1e-6);
+        assert.ok(blobs.length >= 3, `the far cow: ${blobs.length} emissions of one blob`);
+        const dir = normalize({ x: 0, y: -59.35 - eye.y, z: 40.5 - eye.z });
+        for (const b of blobs) {
+            const u = normalize({ x: b.loc.x - eye.x, y: b.loc.y - eye.y, z: b.loc.z - eye.z });
+            assert.ok(u.x * dir.x + u.y * dir.y + u.z * dir.z > 1 - 1e-9, "on the line of sight to its centre");
+            assert.ok(Math.abs(b.m.size - MIN_ANGLE * PROJECT_MAX) < 1e-9, "the minimum angular size");
+        }
+        const golemMarks = heat.filter((h) => h.loc.x > 73);
+        assert.ok(golemMarks.length >= 4 && golemMarks.every((h) => JSON.stringify(h.m.rgb) === JSON.stringify(COLD_RGB)), "cyan-white");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("thermal v0.2: a ray that starts inside a block gets that block back (F50: a head in a cobweb) — the occlusion ray looks past that cell once, so the block around the eye never hides everything", () => {
+    const cow = fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 15.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    // the eye (70.5, -58.38, 10.5) in a cobweb cell
+    const web = [{ cell: { x: 70, y: -59, z: 10 }, typeId: "minecraft:web" }];
+    const { p, c, vf, rec } = thermalScene([cow], wallWorld(web));
+    try {
+        advance(c, 12);
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        assert.ok(heat.length >= 4 && heat.every((h) => h.m.rgb[0] === 1 && h.loc.z >= 15.5 - 0.45 - SURFACE_GAP - 1e-9), `the cow in clear sight, bright on its face (${heat.length})`);
+        assert.equal(vf.thermal.stats.occluded, 0);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+    // the cell past the web is stone: the occluder starts at that cell's face — a 1-block wall, so the cow shows through
+    // it (dimmed), between the eye and the stone
+    const t = thermalScene([fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 15.5 }, { x: 0.45, y: 0.65, z: 0.45 })],
+        wallWorld([...web, { cell: { x: 70, y: -59, z: 11 } }]));
+    try {
+        advance(t.c, 12);
+        const heat = t.p.particles.filter((x) => x.id === PARTICLE_ID);
+        assert.ok(heat.length >= 4 && heat.every((h) => h.m.rgb[0] === OCC_DIM && h.loc.z > 10.5 && h.loc.z < 11), heat.slice(0, 2).map((h) => h.loc));
+        assert.deepEqual(t.c.errors, []);
+    } finally {
+        t.rec.restore();
+    }
+});
+
+test("thermal v0.2: an occlusion ray that throws (a non-ticking chunk) hides that mob, counted as losThrows — the hot grid's rayThrows stay its own; nothing reaches the tick loop", () => {
+    const cow = fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 19.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    const world = wallWorld([], (o, d, opts) => opts?.includePassableBlocks === false);
+    const { p, c, vf, rec } = thermalScene([cow], world);
+    try {
+        advance(c, 12);
+        assert.equal(p.particles.filter((x) => x.id === PARTICLE_ID).length, 0, "hidden");
+        assert.ok(vf.thermal.stats.losThrows > 0 && vf.thermal.stats.rayThrows === 0, JSON.stringify(vf.thermal.stats));
+        assert.ok(isRaised(session(c, p).vf), "still raised");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("thermal v0.2: the occlusion ray reaches a wall on a diagonal (F46: maxDistance counts cell steps — castSteps, not blocks) and an oblique face pulls the marker further toward the eye (the struck face's normal comes from the ray's entry into the cell)", () => {
+    // the eye (70.5, -58.38, 10.5); a wall segment x 82, z 17..23, 6 high; a cow 18.5 blocks out at (84.5, 22.5) behind it:
+    // the wall cell on the line is 22–23 cell steps away — more than the 19 blocks of the aim
+    const cells = [];
+    for (let z = 17; z <= 23; z++) for (let y = -61; y <= -56; y++) cells.push({ cell: { x: 82, y, z } });
+    const world = wallWorld(cells);
+    const centre = { x: 84.5, y: -59.35, z: 22.5 };
+    const { p, c, vf, rec } = thermalScene([fakeMob("cow1", "minecraft:cow", centre, { x: 0.45, y: 0.65, z: 0.45 })], world);
+    try {
+        advance(c, 12);
+        const eye = p.getHeadLocation();
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        assert.ok(heat.length >= 3, `${heat.length} markers (${JSON.stringify(vf.thermal.stats)})`);
+        const d = dist3(centre, eye);
+        const u = { x: (centre.x - eye.x) / d, y: (centre.y - eye.y) / d, z: (centre.z - eye.z) / d };
+        const hitT = (82 - eye.x) / u.x; // the wall's West face
+        const ang = Math.max(MIN_ANGLE, (0.5 * 1.3) / d), tan = Math.sqrt(1 - u.x * u.x) / u.x;
+        assert.ok(ang * tan * hitT > 2 * OCC_PULL, "the oblique pull is well beyond the head-on 0.15");
+        for (const h of heat) {
+            assert.deepEqual(h.m.rgb, [OCC_DIM, 0.45 * OCC_DIM, 0.05 * OCC_DIM], "seen through the wall: dimmed (a ray cast for 19 steps would miss the wall and call it clear)");
+            assert.ok(h.loc.x < 82, `in front of the wall's West face: x ${h.loc.x}`);
+            assert.ok(Math.abs(dist3(h.loc, eye) - hitT * (1 - ang * tan)) < 1e-6, `pulled by ang × tan α of the way: ${dist3(h.loc, eye)} of ${hitT}`);
+        }
+        const occ = world.calls.filter((o) => o && o.includePassableBlocks === false);
+        assert.ok(occ.some((o) => o.maxDistance > Math.ceil(d) + 3), `cell steps, not blocks: ${occ.map((o) => o.maxDistance).slice(0, 4)}`);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("thermal v0.2: after the re-cast past a block around the eye (F50) the occluder's distance is still measured from the eye — a wall 4.5 blocks ahead of a head in a cobweb gets its markers just in front of its near face", () => {
+    const cells = [{ cell: { x: 70, y: -59, z: 10 }, typeId: "minecraft:web" }];
+    for (let x = 66; x <= 75; x++) for (let y = -61; y <= -57; y++) cells.push({ cell: { x, y, z: 15 } });
+    const { p, c, rec } = thermalScene([fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 19.5 }, { x: 0.45, y: 0.65, z: 0.45 })], wallWorld(cells));
+    try {
+        advance(c, 12);
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        assert.ok(heat.length >= 4, `${heat.length} markers`);
+        for (const h of heat) {
+            assert.ok(h.loc.z < 15 && h.loc.z >= 15 - OCC_PULL - 0.02, `just in front of the wall's near face z 15: ${h.loc.z}`);
+            assert.equal(h.m.rgb[0], OCC_DIM);
+        }
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("thermal v0.2: each viewer keeps its span cache between emissions (one reverse ray per candidate per 10 ticks, not one per emission) and drops the entries of mobs that left its candidates", () => {
+    // a far cow (one aim per emission) 20 blocks out behind a high 1-block wall: centre and top hidden, x-rayed
+    const cells = [];
+    for (let x = 66; x <= 75; x++) for (let y = -61; y <= -54; y++) cells.push({ cell: { x, y, z: 25 } });
+    const cow = fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 30.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    const { p, c, vf, rec } = thermalScene([cow], wallWorld(cells));
+    try {
+        advance(c, 31);
+        const st = vf.thermal.stats;
+        assert.ok(st.emissions >= 10 && st.occluded === st.emissions, `one dimmed blob per emission: ${JSON.stringify(st)}`);
+        assert.ok(st.backRays >= 2 && st.backRays <= Math.ceil(st.emissions / 3), `the reverse ray is cached for 10 ticks: ${st.backRays} of ${st.emissions} emissions`);
+        assert.equal(st.cachedSpans, st.emissions - st.backRays);
+        assert.ok(p.particles.filter((x) => x.id === PARTICLE_ID).every((h) => h.loc.z < 25 && h.m.rgb[0] === OCC_DIM));
+        assert.deepEqual([...vf.thermal.viewer("p1").spans.keys()], ["cow1"]);
+        c.entities = [];
+        advance(c, 10); // the next candidate refresh
+        assert.equal(vf.thermal.viewer("p1").spans.size, 0, "the cow left: its entry is dropped");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("thermal v0.2 under load: many viewers of a dense scene back off to 9 ticks (the backoff counts each viewer's occlusion rays with its spawns) and one tick never spawns more than 160 markers", () => {
+    const t = setup();
+    const { c, vf, rec } = t;
+    try {
+        const others = Array.from({ length: 44 }, (_, i) => fakePlayer(`q${String(i).padStart(2, "0")}`));
+        c.players.push(...others);
+        advance(c, 10); // their location rings
+        const all = [t.p, ...others];
+        // 16 iron golems 5–8 blocks ahead of everybody (all players stand in one place): 4 points each
+        const golems = Array.from({ length: 16 }, (_, i) => fakeMob(`g${i}`, "minecraft:iron_golem", { x: 67 + (i % 8), y: -58.65, z: 15.5 + 2 * Math.floor(i / 8) }, { x: 0.7, y: 1.35, z: 0.7 }));
+        for (const pl of all) {
+            pl.dimension.getEntities = () => golems;
+            pl.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+            vf.raise(pl, {});
+        }
+        assert.equal(vf.thermal.count(), 45);
+        advance(c, 30);
+        // one viewer: 10 golems fit the ray budget — 40 spawns, 40 rays → a load of 48 + 1.5 × 40 = 108 per emission;
+        // 45 × 108 / 6 = 810 > 160, / 9 = 540 > 160: the last level. Spawns alone (45 × 48 / 9 = 240) say so too, but 12
+        // viewers below tell them apart
+        assert.equal(vf.thermal.level(), 2);
+        assert.equal(Math.max(...all.map((pl) => vf.thermal.viewer(pl.id).rays)), RAY_BUDGET);
+        const from = c.tick;
+        const perTick = new Map();
+        for (const pl of all) pl.particles.length = 0;
+        for (let i = 0; i < 18; i++) {
+            advance(c, 1);
+            let n = 0;
+            for (const pl of all) { n += pl.particles.length; pl.particles.length = 0; }
+            perTick.set(c.tick, n);
+        }
+        assert.ok([...perTick.values()].every((n) => n <= 160), `≤ 160 per tick from ${from}: ${[...perTick.values()]}`);
+        assert.ok([...perTick.values()].some((n) => n === 160), "5 viewers due in one tick want 200: cut to 160");
+        assert.ok(vf.thermal.stats.dropped > 0);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+    // 12 viewers: spawns alone fit 6 ticks (12 × 48 / 6 = 96), with the rays they need 9 (12 × 108 / 6 = 216 > 160)
+    const u = setup();
+    try {
+        const others = Array.from({ length: 11 }, (_, i) => fakePlayer(`q${String(i).padStart(2, "0")}`));
+        u.c.players.push(...others);
+        advance(u.c, 10);
+        const golems = Array.from({ length: 16 }, (_, i) => fakeMob(`g${i}`, "minecraft:iron_golem", { x: 67 + (i % 8), y: -58.65, z: 15.5 + 2 * Math.floor(i / 8) }, { x: 0.7, y: 1.35, z: 0.7 }));
+        for (const pl of [u.p, ...others]) {
+            pl.dimension.getEntities = () => golems;
+            pl.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+            u.vf.raise(pl, {});
+        }
+        advance(u.c, 30);
+        assert.equal(u.vf.thermal.level(), 2, "the rays count in the backoff");
+        assert.deepEqual(u.c.errors, []);
+    } finally {
+        u.rec.restore();
+    }
+});
+
+test("thermal v0.2 candidates are the nearest mobs IN VIEW (plan: radius 64, ≤ 24 nearest first): a crowd beside and behind the viewer does not push a far cow ahead out of the entity query; the mobs out of the view cost one location read each, no component reads", () => {
+    // the viewer (70.5, 10.5) looks south at 1× (cone half-angle 57°); 60 chickens in an arc 3–5 blocks around it, from
+    // 75° to 285° off the view direction — beside and behind, none in view; a cow 30 blocks ahead in clear sight
+    let reads = 0;
+    const chickens = Array.from({ length: 60 }, (_, i) => {
+        const a = ((75 + (i * 210) / 59) * Math.PI) / 180, r = 3 + (i % 3);
+        return fakeMob(`ch${i}`, "minecraft:chicken", { x: 70.5 + r * Math.sin(a), y: -59.65, z: 10.5 + r * Math.cos(a) }, { x: 0.2, y: 0.35, z: 0.2 },
+            { getComponent: () => { reads++; return undefined; }, getEffect: () => { reads++; return undefined; } });
+    });
+    const cow = fakeMob("cow", "minecraft:cow", { x: 70.5, y: -59.35, z: 40.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    const { p, c, vf, rec } = thermalScene([...chickens, cow], wallWorld([]));
+    try {
+        advance(c, 12);
+        const eye = p.getHeadLocation();
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        const blobs = heat.filter((h) => Math.abs(dist3(h.loc, eye) - PROJECT_MAX) < 1e-6);
+        assert.ok(blobs.length >= 3, `the far cow shows (one blob per emission): ${blobs.length} of ${heat.length} markers`);
+        assert.deepEqual(vf.thermal.viewer("p1").cands.map((x) => x.id), ["cow"], "the only mob in view is the candidate");
+        assert.equal(heat.length, blobs.length, "nothing for the chickens out of view");
+        assert.equal(reads, 0, "mobs out of the view cone: no family / effect / fire reads");
+        assert.deepEqual([c.query.maxDistance, c.query.closest], [64, QUERY_MAX], "the query's cut is wide (every direction counts in it)");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+    // a crowd IN view: the nearest 24 are the candidates (the cow behind them waits), and at most 2 × 24 entities get the
+    // full read however many the query returns
+    let full = 0;
+    const herd = Array.from({ length: 80 }, (_, i) => fakeMob(`h${i}`, "minecraft:chicken", { x: 66.5 + (i % 9), y: -59.65, z: 13.5 + Math.floor(i / 9) }, { x: 0.2, y: 0.35, z: 0.2 },
+        { getEffect: () => { full++; return undefined; } }));
+    const t = thermalScene([...herd, fakeMob("cow", "minecraft:cow", { x: 70.5, y: -59.35, z: 40.5 }, { x: 0.45, y: 0.65, z: 0.45 })], wallWorld([]));
+    try {
+        advance(t.c, 2);
+        const cands = t.vf.thermal.viewer("p1").cands;
+        assert.equal(cands.length, CANDIDATE_MAX);
+        assert.ok(cands.every((x) => x.id.startsWith("h")) && cands.every((x, i) => i === 0 || cands[i - 1].dist <= x.dist), "the nearest 24, nearest first");
+        assert.equal(full, 2 * CANDIDATE_MAX, "the full read for the 48 nearest in view only");
+        assert.deepEqual(t.c.errors, []);
+    } finally {
+        t.rec.restore();
     }
 });
 
