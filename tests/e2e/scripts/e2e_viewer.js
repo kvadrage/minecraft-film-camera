@@ -6,7 +6,8 @@
 // on a block) reaches the viewers through the press router; the fine tier is the default (the picture width's marker
 // title with the '§r' reset, the body = exactly the frame's true-colour development and nothing else; v0.2); Next /
 // Previous wrap; Details and Back; a v0.1 P1 snapshot still drawn (page F5); the camera menu's [View frames]
-// (ENGINE.viewer.openCameraFrames: 'Developed', 'Being exposed…');
+// (ENGINE.viewer.openCameraFrames: 'Developed', 'Being exposed…'); the v0.2 picture sizes 160×120 and 120×90 in the
+// engine (developed, P2, drawn under their width's marker; the costs of a 160×120 picture as an info line);
 // the page-turn sound of every button; blank frames; a frame record that does not decode ('This frame is damaged',
 // cached, logged for the darkroom); the [Picture: …] cycle stored in filmcam:pref.tier; the text tier; snapshots
 // (titled 'Snapshot', or by their anvil name, short) and a damaged one; area D's frame viewer with [Take the
@@ -21,12 +22,12 @@ import {
 import { exposedFilm, snapshot } from "./e2e_fixtures.js";
 import { getViewer, damageLog } from "./engine/viewer_engine.js";
 import { SOUND_PAGE } from "./engine/viewer_flow.js";
-import { decodeStoreFrame, decodeSnapshot } from "./core/codec.js";
+import { decodeStoreFrame, decodeSnapshot, encodeSnapshotP2 } from "./core/codec.js";
 import { readFrame, deleteFrames, rollInfo, frameKey } from "./core/film_store.js";
 import { develop } from "./core/develop.js";
 import { fineText, tcText, parsePicture } from "./core/glyphs.js";
 import { FINE_MARKER, PICTURE_MARKERS } from "./core/ui_codes.js";
-import { loadedCamera } from "./e2e_fixtures.js";
+import { loadedCamera, sceneWordsAt, header } from "./e2e_fixtures.js";
 import { defaults } from "./core/settings.js";
 
 const Z = ZONES.viewer;
@@ -273,10 +274,21 @@ test("viewer: the render cache and the rate limit — a revisited frame is not d
         check("five pages shown (1, 2, 1, 2, 3)", r.shown.filter((x) => x.player === sim.name).length === 5, r.shown.length);
         check("three developments for five pages: frames 1 and 2 came from the cache the second time", s1.renders - s0.renders === 3 && s1.hits - s0.hits >= 2, { renders: s1.renders - s0.renders, hits: s1.hits - s0.hits });
         check("new renders at least 10 ticks apart", mine.length === 3 && mine.every((t, k) => k === 0 || t - mine[k - 1] >= 10), mine);
-        check("each 80×60 development was sliced over several ticks", s1.slices - s0.slices > 3, { slices: s1.slices - s0.slices });
         const tps = ticks / Math.max(0.05, secs);
         check("the server kept ≥ 18 TPS while the negatives were developed", tps >= 18, { ticks, secs, tps: Math.round(tps * 10) / 10 });
-        info("viewer stats", { ...s1, renderTicks: undefined });
+        // the slices: 5 ms a tick, 2.5 ms while the world setting captureLoad is light (the same three frames again,
+        // from an empty cache) — an 80×60 frame is 2 slices or so at 5 ms, a 160×120 one about 7
+        const normal = s1.slices - s0.slices;
+        M.ctx.settings.save({ ...defaults(), captureLoad: "light" });
+        v.clearCache();
+        await sleep(12);
+        const r2 = await drive(async () => { sim.useItemInSlot(0); }, [press(K.next), press(K.next)], 60);
+        const s2 = v.stats();
+        const light = s2.slices - s1.slices;
+        check("three more developments at captureLoad light", r2.shown.filter((x) => x.player === sim.name).length === 3 && s2.renders - s1.renders === 3, { shown: r2.shown.length, renders: s2.renders - s1.renders });
+        check("each development is sliced over ticks: at light (2.5 ms a tick) over several, and over more of them than at 5 ms", normal >= 3 && light > 3 && light > normal,
+            { normal, light, sliceMsMax: s2.sliceMsMax });
+        info("viewer stats", { ...s2, renderTicks: undefined });
     } finally {
         scriptedEnd();
     }
@@ -396,6 +408,56 @@ test("viewer: a v0.1 snapshot (a P1 picture) still opens — drawn with page F5 
         const d = decodeSnapshot(s.snap, s.pic);
         check("decodes as P1 and the body is its DISPLAY256 picture on page F5", d.ok === true && d.format === "P1" && page?.body === fineText(d.indices, 80, 60), parsePicture(page?.body)?.page);
         check("the 80-wide marker, Details and Picture", page?.title?.rawtext?.[0]?.text === `${PICTURE_MARKERS[80]}§r` && JSON.stringify(buttonKeys(page)) === JSON.stringify([K.details, K.picture]), page?.title);
+    } finally {
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("viewer: the v0.2 picture sizes in the engine — a 160×120 snapshot (the default capture size) and a 120×90 one: P2 of exactly the development, the page under that width's picture marker (the RP's 0.12 / 0.16 labels), the body = its rows of true-colour glyphs; what a 160×120 picture costs", async () => {
+    const sim = freshSim("fc_size", Z.x0 + 16, Z.z0 + 10);
+    await sleep(10);
+    scriptedStart();
+    try {
+        for (const [w, h] of [[160, 120], [120, 90]]) {
+            const s = snapshot(sim, { process: "color", slot: 0, w, h, fr: 1 });
+            const d = decodeSnapshot(s.snap, s.pic);
+            check(`${w}×${h}: the snapshot decodes as P2 into exactly the developed codes (≤ 12,000 bytes)`, d.ok === true && d.format === "P2" && d.codes.length === w * h &&
+                d.codes.every((v, k) => v === s.codes[k]) && s.snap.length + s.pic.length <= 12000, d.ok ? { chars: s.snap.length + s.pic.length } : d);
+            const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.details)], 30);
+            const shown = r.shown.filter((x) => x.player === sim.name);
+            const pp = parsePicture(typeof shown[0]?.body === "string" ? shown[0].body : "");
+            check(`${w}×${h}: the page is under the ${w}-wide picture marker`, shown[0]?.title?.rawtext?.[0]?.text === `${PICTURE_MARKERS[w]}§r` && r.errors.length === 0, { title: shown[0]?.title, errors: r.errors });
+            check(`${w}×${h}: the body is the picture and nothing else: ${h} lines of ${w} true-colour glyphs`, d.ok === true && shown[0]?.body === tcText(d.codes, w, h) &&
+                pp?.page === "tc" && pp.w === w && pp.lines === h, pp && { page: pp.page, w: pp.w, lines: pp.lines });
+            check(`${w}×${h}: Details shows the caption card`, hasKey(shown[1]?.body, "filmcam.process.color") && !isFine(shown[1]), shown[1]?.body);
+            await sleep(12);
+        }
+        // what a 160×120 picture costs in this engine (three runs each, one run per tick; ms): the develop job and the
+        // negatives viewer slice these over ticks — never a whole frame in one
+        const words = sceneWordsAt(160, 120, 1), hd = header({ w: 160, h: 120, by: sim.name, byId: sim.id });
+        const cost = {};
+        const time = async (name, fn) => {
+            let best = Infinity, sum = 0;
+            for (let k = 0; k < 3; k++) {
+                await sleep(1);
+                const t0 = Date.now();
+                fn();
+                const ms = Date.now() - t0;
+                best = Math.min(best, ms);
+                sum += ms;
+            }
+            cost[name] = { best, mean: Math.round(sum / 3) };
+        };
+        const out = {};
+        for (const p of ["color", "bw", "night", "ir", "negative"]) await time(`develop ${p}`, () => { out[p] = develop(words, hd, p); });
+        const snapObj = { v: 1, p: "color", roll: "e2esize0", fr: 0, dev: { by: sim.name, byId: sim.id, day: 5 }, h: hd };
+        let enc;
+        await time("encode P2", () => { enc = encodeSnapshotP2(snapObj, out.color); });
+        await time("decode P2", () => { decodeSnapshot(enc.snap, enc.pic); });
+        await time("glyph body", () => { tcText(out.negative, 160, 120); });
+        info("a 160×120 picture in this engine (ms: best and mean of 3)", cost);
+        check("a 160×120 development is far below a second, its P2 encode and its glyph body far below 100 ms (a sanity bound, not a budget)",
+            Object.entries(cost).every(([k, v]) => v.best < (k.startsWith("develop") ? 1000 : 100)), cost);
     } finally {
         scriptedEnd();
     }
