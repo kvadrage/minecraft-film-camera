@@ -319,14 +319,11 @@ export function createCommands(ctx, deps) {
         } else if (typeId === ITEM_EXPOSED) {
             d.kind = "exposed";
             const film = (d.film = parseFilmData(ctx.items.readDP(slot, FILM_DP)));
-            if (film) {
-                // an Exposed Film lists what is left to develop (fr): every other shot frame is developed — at the table
-                // from this film, or in the camera before the rewind (FilmData.dev)
-                const left = new Set(film.fr);
-                const developed = new Set(devList(film.dev, film.cap));
-                for (let i = 0; i < film.shot && i < film.cap; i++) if (!left.has(i)) developed.add(i);
-                d.roll = rollOf(film.roll, film.fr, [...developed].sort((a, b) => a - b));
-            }
+            // an Exposed Film lists what is left to develop (fr) and carries the camera's marks (FilmData.dev: developed
+            // before the rewind). A shot frame in neither left the film at the table — developed there, or dropped as
+            // blank by a commit (core/darkroom.js commitTail drops both): the item can't tell which, so it is named in
+            // no line ('To develop: N ∙ shot: M' counts them)
+            if (film) d.roll = rollOf(film.roll, film.fr, devList(film.dev, film.cap));
         } else if (SNAPSHOT_TYPES.has(typeId)) {
             d.kind = "snapshot";
             const snapRaw = ctx.items.readDP(slot, SNAP_DP), picRaw = ctx.items.readDP(slot, PIC_DP);

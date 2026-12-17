@@ -499,14 +499,14 @@ test("book: v0.2 /filmcam:inspect names every frame of the held camera's film �
         check("the capture job gone without a record (cancelled: a lost frame): frame 6 reads lost too", JSON.stringify(four(r.shown[0]?.body)) === JSON.stringify(["2, 3, 4", "1", "—", "5, 6"]), four(r.shown[0]?.body));
         // an Exposed Film as the rewind makes it from such a camera: fr without the developed frame, FilmData.dev carried
         const f = exposedFilm(op, { frames: 3, slot: 1, select: false });
-        deleteFrames(M.ctx.store, f.roll, [0, 1]); // frame 1 developed in the camera, frame 2 at the table: both records are gone
+        deleteFrames(M.ctx.store, f.roll, [0, 1]); // frame 1 developed in the camera, frame 2 gone at the table: both records are gone
         M.ctx.items.slot(op, 1).setItem(M.ctx.items.newExposedFilm({ ...f.film, fr: [2], dev: [0] }));
         op.selectedSlotIndex = 1;
         await sleep(2);
         r = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close]);
         b = r.shown[0]?.body;
-        check("the Exposed Film: 1 frame to develop of 3 shot; 'Stored frames: 3', 'Developed frames: 1, 2' (in the camera and at the table), nothing exposing or lost",
-            argOf(b, "filmcam.cmd.inspect.exposed", 0) === "1" && argOf(b, "filmcam.cmd.inspect.exposed", 1) === "3" && JSON.stringify(four(b)) === JSON.stringify(["3", "1, 2", "—", "—"]), bodyLines(b));
+        check("the Exposed Film: 1 frame to develop of 3 shot; 'Stored frames: 3', 'Developed frames: 1' (the camera's mark; frame 2 left the film at the table — developed there or dropped as blank, the item can't tell: no line claims it), nothing exposing or lost",
+            argOf(b, "filmcam.cmd.inspect.exposed", 0) === "1" && argOf(b, "filmcam.cmd.inspect.exposed", 1) === "3" && JSON.stringify(four(b)) === JSON.stringify(["3", "1", "—", "—"]), bodyLines(b));
         check("every page built without builder errors", r.errors.length === 0, r.errors);
     } finally {
         if (jobId) try { M.ctx.queue.cancel(jobId); } catch { /* gone */ }

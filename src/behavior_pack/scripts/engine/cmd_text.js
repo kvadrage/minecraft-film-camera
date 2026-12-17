@@ -169,10 +169,11 @@ function settingsLine(values, features) {
  *   cam / film / snap null = present but unreadable; roll.holder: the holder's name ("" = nobody, or an offline
  *   holder whose name is unknown — never a player id); roll.offline: the holder is not online.
  *   roll, frame by frame (v0.2; indices): kept — the item's frames with a record in the film store; dev — developed
- *   (in the camera: CamFilm.dev / FilmData.dev, or at the table from the Exposed Film); exposing — no record yet, a
+ *   while the film was in the camera (the item's own marks: CamFilm.dev / FilmData.dev); exposing — no record yet, a
  *   capture job of the roll names the frame (the instant shutter's frame finishing in the background); blank — no
- *   record and no job: lost (a failed or unfinished capture, pruned, or developed from a copy). roll.stored counts
- *   every record of the roll (a copy's frames too).
+ *   record and no job: lost (a failed or unfinished capture, pruned, or developed from a copy). A camera's four lists
+ *   cover its frames 0 … n − 1; an Exposed Film's cover fr and dev — a frame that left fr at the table (developed
+ *   there, or dropped as blank) is in none. roll.stored counts every record of the roll (a copy's frames too).
  */
 
 /**

@@ -662,18 +662,24 @@ test("v0.2 /filmcam:inspect, a camera: frames developed in the camera (CamFilm.d
     assert.deepEqual(c.errors, []);
 });
 
-test("v0.2 /filmcam:inspect, an Exposed Film: frames developed in the camera before the rewind (FilmData.dev) and at the table read 'Developed'; what is left is stored or lost", async () => {
+test("v0.2 /filmcam:inspect, an Exposed Film: frames developed in the camera before the rewind (FilmData.dev) read 'Developed'; what is left is stored or lost; a frame that left the film at the table (developed there, or dropped as blank) is claimed by no line", async () => {
     const op = player("op");
     const { c, h, flush, ctx } = fakeCtx({ admins: ["op"], players: [op] });
     const roll = "expo0001";
     for (const i of [1, 3]) commitStoreFrame(ctx.store, { roll, itemN: i, frame: FRAME, by: "Ann", byId: "1", playerId: "op", playerName: "op", now: c.tick - 50 });
-    // five frames shot: 1 developed in the camera (dev), 3 developed at the table (no longer in fr), 2 and 4 stored, 5 lost
+    // five frames shot: 1 developed in the camera (dev), 3 gone at the table (no longer in fr: core commitTail drops a
+    // developed frame and a blank one alike, so the item can't say which), 2 and 4 stored, 5 lost
     c.slot = heldSlot("filmcam:exposed_film", { "filmcam:film": serializeFilm({ v: 1, roll, cap: 12, shot: 5, by: "Ann", byId: "1", t0: 0, t1: 0, fr: [1, 3, 4], m: "p1p1p1p1p1", dev: [0] }) });
     h.inspect(asPlayer(op));
     await flush();
     const b = c.shown.at(-1).body;
     assert.deepEqual([arg(b, "filmcam.cmd.inspect.exposed", 0), arg(b, "filmcam.cmd.inspect.exposed", 1)], ["3", "5"], "3 to develop of 5 shot");
-    assert.deepEqual(frameLines(b), { kept: "2, 4", dev: "1, 3", exposing: "—", blank: "5" });
+    assert.deepEqual(frameLines(b), { kept: "2, 4", dev: "1", exposing: "—", blank: "5" }, "frame 3 is in no list: never 'developed' on a guess");
+    // a junk mark (not below cap) is not shown
+    c.slot = heldSlot("filmcam:exposed_film", { "filmcam:film": JSON.stringify({ v: 1, roll, cap: 12, shot: 5, by: "Ann", byId: "1", t0: 0, t1: 0, fr: [1, 3, 4], m: "p1p1p1p1p1", dev: [0, 12, "x", 0] }) });
+    h.inspect(asPlayer(op));
+    await flush();
+    assert.deepEqual(frameLines(c.shown.at(-1).body), { kept: "2, 4", dev: "1", exposing: "—", blank: "5" });
     // a v0.1 film (no dev, nothing developed yet): every shot frame is listed, none reads as developed
     c.slot = heldSlot("filmcam:exposed_film", { "filmcam:film": serializeFilm({ v: 1, roll, cap: 12, shot: 2, by: "Ann", byId: "1", t0: 0, t1: 0, fr: [0, 1], m: "p1p1" }) });
     h.inspect(asPlayer(op));
