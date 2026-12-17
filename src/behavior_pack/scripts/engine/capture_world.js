@@ -7,6 +7,9 @@
 //                                 this server knows (an id from a newer vanilla-data must never fail a whole re-cast).
 //  * entitySnap(e)                one entity as the shutter sees it (getAABB, type, body yaw, name key, colour, chest
 //                                 armour, fire).
+//  * cameraEntities(…, view)      the entities of a picture: the nearest ENTITY_MAX IN VIEW (engine/entities.js — the
+//                                 engine's `closest` cut counts every direction, so the query is wide and the picture's
+//                                 cone picks; a crowd beside or behind the photographer never hides a mob in the frame).
 //  * readSnapshot(ctx, env, p, s) EVERY read of the shutter tick (spec §6 step 2, §4): pose, FOV, clock, weather, biome,
 //                                 underwater eye, build height, entities → { base (header fields), params (createCapture,
 //                                 with the v0.2 capture rules CAPTURE_RULES) }.
@@ -21,6 +24,8 @@
 
 import { FRAME_SIZES, createStoreFrameEncoder, fitHeader } from "../core/codec.js";
 import { REACH_MAX } from "../core/reach.js";
+import { forwardFromRotation } from "../core/raymath.js";
+import { visibleEntities, SPECTATOR } from "./entities.js";
 import { zoomCode, zoomFov } from "../core/zoom.js";
 import { MODES, ZOOMS } from "../core/item_data.js";
 
@@ -35,7 +40,7 @@ const SIZES = /** @type {readonly { w: number, h: number }[]} */ (FRAME_SIZES);
 const SIZE = SIZES.find((s) => s.w === CAPTURE_SIZE.w && s.h === CAPTURE_SIZE.h) ?? SIZES[0];
 export const CAPTURE_W = SIZE.w;
 export const CAPTURE_H = SIZE.h;
-/** Entities the capture snapshots: visibleEntities(origin, 96, 64) (spec §6 step 2). */
+/** Entities the capture snapshots: the nearest 64 in the picture's view within 96 blocks (spec §6 step 2; v0.2: in view). */
 export const ENTITY_RADIUS = 96;
 export const ENTITY_MAX = 64;
 /** The albedo palette version written into every header (ALBEDO_V1). */
@@ -215,43 +220,27 @@ export function entitySnap(e) {
     }
 }
 
-/** GameMode.Spectator's value (2.8.0 string enum). */
-export const SPECTATOR = "Spectator";
+export { SPECTATOR };
 
 /**
  * The entities a camera can see near `origin` (spec §6 visibleEntities): no spectators, no item / orb / projectile /
- * cloud / lightning types (`hiddenTypes`), not `self`, not invisible, the nearest n.
- * B's own copy of the ctx.visibleEntities rules (written while the shared query still passed excludeGameModes:
- * [Spectator], which drops EVERY non-player entity — F45; the shared one no longer does). Spectators are filtered here in
- * JavaScript, never by the engine query.
+ * cloud / lightning types (`hiddenTypes`), not `self`, not invisible, the nearest n — with a `view` (the picture: its
+ * direction, FOV and aspect) the nearest n IN VIEW, so a crowd beside or behind the photographer never pushes a mob in
+ * the frame out of the list (v0.2). The query itself is engine/entities.js visibleEntities, the one ctx.visibleEntities
+ * runs too (B had its own copy while the shared query still passed excludeGameModes: [Spectator], which drops EVERY
+ * non-player entity — F45): a wide `closest`, one location read each, the picture's cone, then the full reads;
+ * spectators are filtered in JavaScript, never by the engine query.
  * @param {any} dim
  * @param {Vec3} origin
  * @param {number} radius
  * @param {number} n
  * @param {any} self
  * @param {readonly string[]} hiddenTypes
+ * @param {import("./entities.js").EntityView} [view]
  * @returns {any[]}
  */
-export function cameraEntities(dim, origin, radius, n, self, hiddenTypes) {
-    let found;
-    try {
-        found = dim.getEntities({ location: origin, maxDistance: radius, excludeTypes: [...hiddenTypes], closest: Math.max(1, 2 * n) });
-    } catch {
-        return [];
-    }
-    /** @type {{ e: any, d: number }[]} */
-    const out = [];
-    for (const e of found) {
-        try {
-            if (!e.isValid || (self && e.id === self.id)) continue;
-            if (e.typeId === PLAYER && String(e.getGameMode()) === SPECTATOR) continue;
-            if (e.getEffect("invisibility") !== undefined) continue;
-            const l = e.location;
-            out.push({ e, d: (l.x - origin.x) ** 2 + (l.y - origin.y) ** 2 + (l.z - origin.z) ** 2 });
-        } catch { /* gone */ }
-    }
-    out.sort((a, b) => a.d - b.d);
-    return out.slice(0, n).map((x) => x.e);
+export function cameraEntities(dim, origin, radius, n, self, hiddenTypes, view) {
+    return visibleEntities(dim, origin, radius, n, { self: self ?? undefined, hiddenTypes, view });
 }
 
 // ── the shutter tick ───────────────────────────────────────────────────────────
@@ -288,8 +277,8 @@ function isWaterAt(block) {
 
 /**
  * Every read of the shutter tick (spec §6 step 2; §4: the pose of the shutter tick): the job's start() only runs
- * createCapture on what this returns, however late it starts. Entities: cameraEntities (B's copy of the
- * ctx.visibleEntities rules; spectators filtered in JavaScript, F45).
+ * createCapture on what this returns, however late it starts. Entities: cameraEntities with the picture's view (the
+ * ctx.visibleEntities query; spectators filtered in JavaScript, F45).
  * @param {{ now(): number, version: string, kv: { get(key: string): unknown } }} ctx
  * @param {CaptureEnv} env
  * @param {any} player
@@ -337,7 +326,9 @@ export function readSnapshot(ctx, env, player, shot) {
     } catch { /* no sky rule above the build height */ }
     /** @type {EntitySnap[]} */
     const entities = [];
-    for (const e of cameraEntities(dim, origin, ENTITY_RADIUS, ENTITY_MAX, player, env.hiddenEntityTypes ?? [])) {
+    // the picture's own view (the pose and FOV of this tick, the capture's aspect): its entities are the nearest IN it
+    const view = { dir: forwardFromRotation(yaw, pitch), vfov, aspect: CAPTURE_W / CAPTURE_H };
+    for (const e of cameraEntities(dim, origin, ENTITY_RADIUS, ENTITY_MAX, player, env.hiddenEntityTypes ?? [], view)) {
         const s = entitySnap(e);
         if (s) entities.push(s);
     }

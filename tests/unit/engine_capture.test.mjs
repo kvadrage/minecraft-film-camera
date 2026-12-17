@@ -26,11 +26,13 @@ import {
 import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, parseCam, parseFilmData } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { kindOf, KIND_BLOCK, KIND_ENTITY, hasFlag, FLAG_GLASS } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { zoomFov } from "../../src/behavior_pack/scripts/core/zoom.js";
+import { runCapture } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { QUEUE_CAP, PLAYER_CAPTURES_MAX } from "../../src/behavior_pack/scripts/core/queue.js";
 import {
     fakeCtx, fakeEnv, fakeDimension, fakePlayer, cameraStack, parseCamKeep, FakeStack, writes, tick, tickUntil, flush,
     stageWorld, rng,
 } from "./engine_capture_fakes.mjs";
+import { createFakeWorld } from "./fakeworld.mjs";
 import { assertLangArgs } from "./lang_args.mjs";
 import { lineWidth, ACTIONBAR_MAX } from "./actionbar_width.mjs";
 
@@ -953,6 +955,47 @@ test("cameraEntities (B's visibleEntities): mobs are found; spectators, invisibl
     assert.deepEqual(got, ["minecraft:sheep", "minecraft:cow"], "a mob is found (the engine's excludeGameModes would drop it)");
     assert.deepEqual(cameraEntities(dim, { x: 8.5, y: -58.4, z: 10 }, 96, 1, self, []).map((e) => e.typeId), ["minecraft:sheep"], "the nearest n");
     assert.deepEqual(cameraEntities({ getEntities: () => { throw new Error("x"); } }, { x: 0, y: 0, z: 0 }, 96, 64, null, []), [], "a failing query: none");
+    // with the picture's view (v0.2): only what the picture can show — looking +z from x 8.5, the sheep and the cow at
+    // z 10 are 90° off; looking +x they are ahead
+    const box = (e) => ({ ...e, getAABB: () => ({ center: { x: e.location.x, y: e.location.y + 0.65, z: e.location.z }, extent: { x: 0.45, y: 0.65, z: 0.45 } }) });
+    const dim2 = fakeDimension(f.c, stageWorld());
+    dim2.items.push(box(far), box(cow), box(sheep), self);
+    const eye = { x: 3.5, y: -58.4, z: 10 };
+    assert.deepEqual(cameraEntities(dim2, eye, 96, 64, self, [], { dir: { x: 1, y: 0, z: 0 }, vfov: 60, aspect: 4 / 3 }).map((e) => e.typeId), ["minecraft:sheep", "minecraft:cow"]);
+    assert.deepEqual(cameraEntities(dim2, eye, 96, 64, self, [], { dir: { x: 0, y: 0, z: 1 }, vfov: 60, aspect: 4 / 3 }), [], "looking south: nothing of them is in the picture");
+});
+
+test("readSnapshot in a crowd (v0.2): 140 chickens beside and behind the photographer, all nearer than a cow 30 blocks ahead — the cow is in the snapshot (the closest: 2 × 64 query read 64 chickens and never the cow); zoomed in, a mob outside the narrower picture is left out", () => {
+    const f = fakeCtx();
+    const env = fakeEnv();
+    const meadow = createFakeWorld();
+    meadow.fill(-40, -61, -40, 60, -61, 60, "grass_block");
+    const dim = fakeDimension(f.c, meadow);
+    const p = fakePlayer({ dim, rot: { x: 0, y: 0 } }); // head (8.5, −58.38, 8.5), looking south (+z), level
+    const head = p.getHeadLocation();
+    const mob = (typeId, id, x, z, w, h) => ({
+        typeId, id, isValid: true, location: { x, y: -60, z }, getEffect: () => undefined, getGameMode: () => "Survival", getRotation: () => ({ x: 0, y: 0 }),
+        getComponent: () => undefined, getAABB: () => ({ center: { x, y: -60 + h / 2, z }, extent: { x: w / 2, y: h / 2, z: w / 2 } }),
+    });
+    // the crowd: 90°…270° off the view direction, 2–12 blocks from the eye
+    for (let i = 0; i < 140; i++) {
+        const a = ((90 + (i % 19) * 10) * Math.PI) / 180, d = 2 + (i % 11);
+        dim.items.push(mob("minecraft:chicken", `c${i}`, head.x + Math.sin(a) * d, head.z + Math.cos(a) * d, 0.6, 0.8));
+    }
+    dim.items.push(mob("minecraft:cow", "cow", head.x + 2, head.z + 30, 0.9, 1.3), mob("minecraft:pig", "pig", head.x + 20, head.z + 30, 0.9, 0.9), p);
+    const s1 = readSnapshot(f.ctx, env, p, { tick: 1, mode: "plain", zoom: 1, vfov: zoomFov(1), tele: false });
+    assert.deepEqual(s1.params.entities.map((e) => e.id), ["cow", "pig"], "1× (60°): the cow and the pig 34° off, no chicken (none is in the picture), not the photographer");
+    const s2 = readSnapshot(f.ctx, env, p, { tick: 1, mode: "plain", zoom: 2, vfov: zoomFov(2), tele: false });
+    assert.deepEqual(s2.params.entities.map((e) => e.id), ["cow"], "2× (32.2°): the pig is outside the picture's cone (25.7°)");
+    // the capture core draws what the snapshot holds: the cow is in the result's mob list
+    const res = runCapture({ ...s1.params, w: 80, h: 60, adaptive: false }, dimensionAdapter(dim, env));
+    assert.ok(res.mobs.some(([k]) => k === "entity.cow.name"), JSON.stringify(res.mobs));
+    assert.ok(res.stats.entities > 0);
+    // turned round, the crowd is the picture: the nearest 64 of it
+    const back = fakePlayer({ dim, rot: { x: 0, y: 180 }, id: "-101" });
+    const s3 = readSnapshot(f.ctx, env, back, { tick: 1, mode: "plain", zoom: 1, vfov: zoomFov(1), tele: false });
+    assert.equal(s3.params.entities.length, 64);
+    assert.ok(s3.params.entities.every((e) => e.typeId === "minecraft:chicken" || e.typeId === "minecraft:player"));
 });
 
 test("copies, full inventory: a camera whose roll a copy filled loses the frame and is marked full (n = cap, its m kept); the next shutter refuses up front with the hint (no capture runs); a freed slot rewinds it via the pending set", () => {
