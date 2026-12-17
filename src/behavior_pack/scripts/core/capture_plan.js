@@ -1,5 +1,6 @@
-// The capture core (spec §6 Capture; F21, F23, F24) — pure (no Minecraft imports, no clock, no globals), unit-tested
-// against a voxel fake world in tests/unit/capture_plan.test.mjs.
+// The capture core (spec §6 Capture; F21, F23, F24; v0.2: docs/v0.2-PLAN.md Q) — pure (no Minecraft imports, no clock, no
+// globals), unit-tested against a voxel fake world in tests/unit/capture_plan.test.mjs and, against the v0.1 core
+// (tests/e2e/scripts/e2e_capture_plan_v01.js, kept verbatim), in tests/unit/capture_exact.test.mjs.
 //
 // It turns a shutter snapshot (origin, camera basis, FOV, entity boxes) into W×H raw pixel words v1 (core/pixel.js)
 // plus the header counters, over an INJECTED world adapter whose methods mirror Dimension's (the engine wraps the
@@ -58,6 +59,19 @@
 //    the entity hit point's cell); cached per cell.
 //  * Counters for the header: top TOP_BLOCKS block localizationKeys [[key, px]], mobs [[key, individuals]] (living
 //    non-player entities with ≥ 1 px), who [[name, px]] (players with ≥ PLAYER_MIN_PX px).
+//
+// v0.2 (2026-12-13), the stage-2 capture spike (spikes/stage2/capture, FINDINGS "capture" with the skeptic's notes):
+//  * Six safe optimizations — the words, the header counters and the stats stay bit-identical to v0.1's core (the exact
+//    test runs both on the fake world, incl. the paths the spike never ran: O1 firing, throwing casts and getters):
+//    O1 when every chunk column within maxReach of the origin is loaded (probed once at createCapture), reach() is
+//       maxReach for every ray: no per-ray chunk walk;
+//    O2 numeric cache keys near the origin (chunk columns, light cells, map-colour cells), strings only beyond;
+//    O3 one engine read per hit: hit.block, its typeId and location and the face are read once;
+//    O4 everything the hit rules read from a block type, once per type, and a cell's tint albedo, once per cell;
+//    O5 screen-space culling: an entity box is slab-tested only on the pixels its projected corners cover (+1 px), in
+//       the same order as before (a box reaching behind the camera plane, or a basis that is not orthonormal: all);
+//    O6 no per-pixel allocations on the common path (reused cast options, the word packed inline, layer objects only
+//       where glass or water is met).
 
 import { rayCamera, rayDir, rayBox, rayExitCell, along, basisFromRotation, hitDistance, faceExitT } from "./raymath.js";
 import { reach, chunkCache, chunkOf, CHUNK_SIZE, REACH_MAX } from "./reach.js";
@@ -136,8 +150,9 @@ import {
 /**
  * @typedef {{
  *   min: Vec3, max: Vec3, center: Vec3, albedo: number, heat: number, flags: number, key: string,
- *   player: boolean, mob: boolean, px: number, first: number,
+ *   player: boolean, mob: boolean, px: number, first: number, i0: number, i1: number,
  * }} EntityBox
+ *   i0 / i1: the columns of its screen rectangle (O5; its rows are in the job's boxRows).
  */
 /**
  * @typedef {{
@@ -151,15 +166,29 @@ import {
  *   unknown: block ids outside block_colors_v1, once each (the engine logs them once).
  */
 /**
+ * Everything the hit rules read from a block type (O4), once per type.
+ * @typedef {{ entry: BlockColor | undefined, glassLayer: boolean, invisible: boolean, water: boolean, rgb: RGB | null,
+ *   tint: boolean, biomeTinted: boolean, flags: number, heat: number }} TypeInfo
+ */
+/**
+ * A cell's map_color reading for one block type (O2/O4), with the albedos made from it, each when first needed (−1).
+ * @typedef {{ typeId: string, rgb: RGB | null, tint: number, gen: number, deep: number }} TintEntry
+ */
+/** @typedef {{ key: string, px: number, first: number }} BlockCount  a top-list entry */
+/**
  * @typedef {{
  *   w: number, h: number, total: number, next: number,
  *   origin: Vec3, cam: RayCamera, maxReach: number, topY: number | undefined, uw: boolean, waterRgb: RGB,
- *   world: CaptureWorld, isLoaded: (cx: number, cz: number) => boolean,
- *   boxes: EntityBox[], words: Uint32Array,
- *   light: Map<string, number>, tints: Map<string, RGB | null>, names: Map<string, string>,
- *   blocks: Map<string, { key: string, px: number, first: number }>,
+ *   world: CaptureWorld, isLoaded: (cx: number, cz: number) => boolean, allLoaded: boolean,
+ *   boxes: EntityBox[], boxRows: number[][], words: Uint32Array,
+ *   ox: number, oy: number, oz: number,
+ *   light: Map<number | string, number>, tints: Map<number | string, TintEntry>, typeInfo: Map<string, TypeInfo>,
+ *   blocks: Map<string, BlockCount>,
  *   unknownSeen: Set<string>, stats: CaptureStats,
+ *   optsPlain: CastOptions, optsEx: CastOptions,
  * }} CaptureJob
+ *   allLoaded: O1; boxRows: per picture row, the boxes whose screen rectangle covers it (O5); ox/oy/oz: the origin's
+ *   cell (the numeric cache keys).
  */
 /**
  * @typedef {{ words: Uint32Array, top: [string, number][], mobs: [string, number][], who: [string, number][],
@@ -434,6 +463,8 @@ function entityBox(e, i) {
         mob: !player && col.heat !== "none",
         px: 0,
         first: -1,
+        i0: 0,
+        i1: -1,
     };
 }
 
@@ -467,9 +498,53 @@ function finiteVec(v, name) {
     return { x: finite(o.x, name + ".x"), y: finite(o.y, name + ".y"), z: finite(o.z, name + ".z") };
 }
 
+/** O1 probes the square of columns around the origin only up to this many columns a side (maxReach 96: 13). */
+const ALL_LOADED_MAX_SIDE = 17;
+/** O2: numeric keys for cells within this many blocks of the origin cell (else strings), for columns 2048 chunks. */
+const CELL_SPAN = 512;
+const COL_SPAN = 2048;
+
+/** Whether a camera's basis is orthonormal (O5's projection inverts rayDir only then). @param {RayCamera} cam */
+function orthonormal(cam) {
+    const { f, r, u } = cam;
+    const tol = 1e-9;
+    const d = (/** @type {Vec3} */ a, /** @type {Vec3} */ b) => a.x * b.x + a.y * b.y + a.z * b.z;
+    return Math.abs(d(f, f) - 1) < tol && Math.abs(d(r, r) - 1) < tol && Math.abs(d(u, u) - 1) < tol &&
+        Math.abs(d(f, r)) < tol && Math.abs(d(f, u)) < tol && Math.abs(d(r, u)) < tol;
+}
+
 /**
- * A capture job for one photo: validates the snapshot, prepares the ray camera, the per-job chunk cache, the light
- * and tint caches and the entity boxes (those outside the view cone are dropped). Nothing is cast yet.
+ * O5: the pixel rectangle [i0, i1, j0, j1] (inclusive, clamped, 1 px margin) a box's projection can cover: its 8 corners
+ * projected (the inverse of rayDir); the whole picture when a corner lies on or behind the camera plane; empty (i0 > i1 or
+ * j0 > j1) when it is off the picture.
+ * @param {{ min: Vec3, max: Vec3 }} b @param {Vec3} o @param {RayCamera} cam @param {number} w @param {number} h
+ * @returns {[number, number, number, number]}
+ */
+function boxRect(b, o, cam, w, h) {
+    let i0 = Infinity, i1 = -Infinity, j0 = Infinity, j1 = -Infinity;
+    const xs = [b.min.x, b.max.x], ys = [b.min.y, b.max.y], zs = [b.min.z, b.max.z];
+    for (let a = 0; a < 2; a++) {
+        for (let c = 0; c < 2; c++) {
+            for (let e = 0; e < 2; e++) {
+                const vx = xs[a] - o.x, vy = ys[c] - o.y, vz = zs[e] - o.z;
+                const zc = vx * cam.f.x + vy * cam.f.y + vz * cam.f.z;
+                if (!(zc > 1e-6)) return [0, w - 1, 0, h - 1];
+                const xc = vx * cam.r.x + vy * cam.r.y + vz * cam.r.z, yc = vx * cam.u.x + vy * cam.u.y + vz * cam.u.z;
+                const pi = ((xc / (zc * cam.th) + 1) / 2) * w - 0.5, pj = ((1 - yc / (zc * cam.tv)) / 2) * h - 0.5;
+                if (pi < i0) i0 = pi;
+                if (pi > i1) i1 = pi;
+                if (pj < j0) j0 = pj;
+                if (pj > j1) j1 = pj;
+            }
+        }
+    }
+    return [Math.max(0, Math.floor(i0) - 1), Math.min(w - 1, Math.ceil(i1) + 1), Math.max(0, Math.floor(j0) - 1), Math.min(h - 1, Math.ceil(j1) + 1)];
+}
+
+/**
+ * A capture job for one photo: validates the snapshot, prepares the ray camera, the per-job chunk cache (and O1: every
+ * column within maxReach loaded?), the light and tint caches, the entity boxes (those outside the view cone dropped) and
+ * their screen rectangles (O5). Nothing is cast yet.
  * Throws RangeError on a bad size, FOV or origin.
  * @param {CaptureParams} params
  * @param {CaptureWorld} world
@@ -491,25 +566,71 @@ export function createCapture(params, world) {
     const hr = params.heightRange;
     let probeY = Math.floor(origin.y);
     if (hr) probeY = Math.max(hr.min, Math.min(hr.max - 1, probeY));
-    const isLoaded = chunkCache((cx, cz) => {
-        try {
-            return world.isChunkLoaded({ x: cx * CHUNK_SIZE + 8, y: probeY, z: cz * CHUNK_SIZE + 8 }) === true;
-        } catch {
-            return false;
+    // the chunk probe, cached per column (O2: numeric keys near the origin)
+    const ocx = chunkOf(origin.x), ocz = chunkOf(origin.z);
+    /** @type {Map<number | string, boolean>} */
+    const columns = new Map();
+    /** @param {number} cx @param {number} cz */
+    const isLoaded = (cx, cz) => {
+        const dx = cx - ocx + COL_SPAN, dz = cz - ocz + COL_SPAN;
+        const key = dx >= 0 && dx < 2 * COL_SPAN && dz >= 0 && dz < 2 * COL_SPAN ? dx * 2 * COL_SPAN + dz : cx + "," + cz;
+        let v = columns.get(key);
+        if (v === undefined) {
+            try {
+                v = world.isChunkLoaded({ x: cx * CHUNK_SIZE + 8, y: probeY, z: cz * CHUNK_SIZE + 8 }) === true;
+            } catch {
+                v = false;
+            }
+            columns.set(key, v);
         }
-    });
-    const boxes = (params.entities ?? []).map(entityBox).filter((b) => inViewCone(b, origin, cam));
+        return v;
+    };
+    // O1: every column of the square around the origin loaded → reach() returns maxReach for every ray
+    const cx0 = chunkOf(origin.x - maxReach), cx1 = chunkOf(origin.x + maxReach);
+    const cz0 = chunkOf(origin.z - maxReach), cz1 = chunkOf(origin.z + maxReach);
+    let allLoaded = maxReach > 0 && cx1 - cx0 < ALL_LOADED_MAX_SIDE && cz1 - cz0 < ALL_LOADED_MAX_SIDE;
+    for (let cx = cx0; allLoaded && cx <= cx1; cx++) {
+        for (let cz = cz0; cz <= cz1; cz++) {
+            if (!isLoaded(cx, cz)) {
+                allLoaded = false;
+                break;
+            }
+        }
+    }
+    // the entity boxes in view, with their screen rectangles (O5)
+    /** @type {EntityBox[]} */
+    const boxes = [];
+    const ents = params.entities ?? [];
+    for (let e = 0; e < ents.length; e++) {
+        const b = entityBox(ents[e], e);
+        if (inViewCone(b, origin, cam)) boxes.push(b);
+    }
+    const ortho = orthonormal(cam);
+    /** @type {number[][]} */
+    const boxRows = [];
+    for (let j = 0; j < h; j++) boxRows.push([]);
+    for (let b = 0; b < boxes.length; b++) {
+        const r = ortho ? boxRect(boxes[b], origin, cam, w, h) : /** @type {[number, number, number, number]} */ ([0, w - 1, 0, h - 1]);
+        boxes[b].i0 = r[0];
+        boxes[b].i1 = r[1];
+        for (let j = r[2]; j <= r[3]; j++) boxRows[j].push(b);
+    }
+    /** @type {CaptureStats} */
+    const stats = {
+        pixels: 0, casts: 0, hops: 0, throws: 0, hopLimit: 0, sky: 0, haze: 0, blocks: 0, entities: 0,
+        lightReads: 0, lightHits: 0, lightErrors: 0, reachMin: Infinity, reachMax: 0, unknown: [],
+    };
     return {
         w, h, total: w * h, next: 0,
         origin, cam, maxReach, topY: hr ? hr.max : undefined, uw: Boolean(params.uw),
         waterRgb: rgbOf(params.waterTint) ?? albedoRgb(blockColor("minecraft:water")?.albedo ?? 12),
-        world, isLoaded, boxes,
+        world, isLoaded, allLoaded, boxes, boxRows,
         words: new Uint32Array(w * h),
-        light: new Map(), tints: new Map(), names: new Map(), blocks: new Map(), unknownSeen: new Set(),
-        stats: {
-            pixels: 0, casts: 0, hops: 0, throws: 0, hopLimit: 0, sky: 0, haze: 0, blocks: 0, entities: 0,
-            lightReads: 0, lightHits: 0, lightErrors: 0, reachMin: Infinity, reachMax: 0, unknown: [],
-        },
+        ox: Math.floor(origin.x), oy: Math.floor(origin.y), oz: Math.floor(origin.z),
+        light: new Map(), tints: new Map(), typeInfo: new Map(), blocks: new Map(), unknownSeen: new Set(),
+        stats,
+        optsPlain: { maxDistance: 0, includeLiquidBlocks: true, includePassableBlocks: true },
+        optsEx: { maxDistance: 0, includeLiquidBlocks: true, includePassableBlocks: true, excludeTypes: NO_TYPES },
     };
 }
 
@@ -533,10 +654,10 @@ export const captureDone = (job) => job.next >= job.total;
 export const captureProgress = (job) => (job.total ? job.next / job.total : 1);
 
 /**
- * Advances up to `budget` pixel rays (row-major from the top-left; a pixel's hops always finish in the same call)
- * and returns the getBlockFromRay calls made. Default 1 pixel (core/queue.js runSlice's unit of work); Infinity runs
- * to the end; a budget below 1 or a finished job does nothing (0). A throw from the adapter outside getBlockFromRay
- * propagates with the job still at the failing pixel.
+ * Advances up to `budget` pixels, row-major from the top-left, tracing each (its hops always finish in the same call);
+ * returns the getBlockFromRay calls made. Default 1 pixel (core/queue.js runSlice's unit of work); Infinity runs to the
+ * end; a budget below 1 or a finished job does nothing (0). A throw from the adapter outside getBlockFromRay propagates
+ * with the job still at the failing pixel.
  * @param {CaptureJob} job
  * @param {number} [budget]
  * @returns {number}
@@ -604,28 +725,33 @@ export function runCapture(params, world) {
 
 // ── Per pixel ─────────────────────────────────────────────────────────────────
 
-/** @param {Vec3} v @returns {Vec3} */
-const cellOf = (v) => ({ x: Math.floor(v.x), y: Math.floor(v.y), z: Math.floor(v.z) });
-
+/** @param {unknown} v a light reading → an integer 0..15 */
+function level(v) {
+    return typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(15, Math.round(v))) : 0;
+}
 
 /**
- * Packed light (L << 4 | S) for a cell: read only where its chunk is loaded, else the fallback cell, else what the
- * engine returns there anyway (15/15, F21); cached per cell.
- * @param {CaptureJob} job @param {Vec3} cell @param {Vec3 | null} fallback
+ * Packed light (L << 4 | S) for the cell (x, y, z): read only where its chunk is loaded, else the fallback cell
+ * (fx, fy, fz), else what the engine returns there anyway (15/15, F21); cached per cell (O2: numeric keys near the
+ * origin).
+ * @param {CaptureJob} job @param {number} x @param {number} y @param {number} z @param {number} fx @param {number} fy
+ * @param {number} fz
  */
-function lightAt(job, cell, fallback) {
-    let c = cell;
-    if (!job.isLoaded(chunkOf(c.x), chunkOf(c.z))) {
-        if (!fallback || !job.isLoaded(chunkOf(fallback.x), chunkOf(fallback.z))) return DEFAULT_LIGHT;
-        c = fallback;
+function lightAt(job, x, y, z, fx, fy, fz) {
+    if (!job.isLoaded(chunkOf(x), chunkOf(z))) {
+        if (!job.isLoaded(chunkOf(fx), chunkOf(fz))) return DEFAULT_LIGHT;
+        x = fx; y = fy; z = fz;
     }
-    const key = c.x + "," + c.y + "," + c.z;
+    const dx = x - job.ox + CELL_SPAN, dy = y - job.oy + CELL_SPAN, dz = z - job.oz + CELL_SPAN;
+    const span = 2 * CELL_SPAN;
+    const key = dx >= 0 && dx < span && dy >= 0 && dy < span && dz >= 0 && dz < span ? (dx * span + dy) * span + dz : x + "," + y + "," + z;
     const got = job.light.get(key);
     if (got !== undefined) {
         job.stats.lightHits++;
         return got;
     }
     let v;
+    const c = { x, y, z };
     try {
         v = (level(job.world.getLightLevel(c)) << 4) | level(job.world.getSkyLightLevel(c));
     } catch {
@@ -637,35 +763,78 @@ function lightAt(job, cell, fallback) {
     return v;
 }
 
-/** @param {unknown} v a light reading → an integer 0..15 */
-function level(v) {
-    return typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(15, Math.round(v))) : 0;
+/**
+ * The map_color entry of a hit cell for its block type, read once (O2: numeric cell keys near the origin; a second type
+ * in a cell — the block changed during the capture — and far cells get "typeId|x,y,z").
+ * @param {CaptureJob} job @param {RayHit} hit @param {string} typeId @param {Vec3} l
+ * @returns {TintEntry}
+ */
+function tintEntry(job, hit, typeId, l) {
+    const dx = l.x - job.ox + CELL_SPAN, dy = l.y - job.oy + CELL_SPAN, dz = l.z - job.oz + CELL_SPAN;
+    const span = 2 * CELL_SPAN;
+    if (dx >= 0 && dx < span && dy >= 0 && dy < span && dz >= 0 && dz < span) {
+        const key = (dx * span + dy) * span + dz;
+        const e = job.tints.get(key);
+        if (e === undefined) {
+            const fresh = newTint(job, hit, typeId);
+            job.tints.set(key, fresh);
+            return fresh;
+        }
+        if (e.typeId === typeId) return e;
+    }
+    const key = typeId + "|" + l.x + "," + l.y + "," + l.z;
+    let e = job.tints.get(key);
+    if (e === undefined) {
+        e = newTint(job, hit, typeId);
+        job.tints.set(key, e);
+    }
+    return e;
+}
+
+/** @param {CaptureJob} job @param {RayHit} hit @param {string} typeId @returns {TintEntry} */
+function newTint(job, hit, typeId) {
+    let v;
+    try {
+        v = job.world.mapColor ? rgbOf(job.world.mapColor(hit)) : null;
+    } catch {
+        v = null;
+    }
+    return { typeId, rgb: v, tint: -1, gen: -1, deep: -1 };
+}
+
+/** O4: everything the hit rules read from a block type, once per type. @param {CaptureJob} job @param {string} typeId */
+function typeInfoOf(job, typeId) {
+    let ti = job.typeInfo.get(typeId);
+    if (ti === undefined) {
+        const entry = blockColor(typeId);
+        const kind = entry ? entry.kind : "solid";
+        ti = {
+            entry,
+            glassLayer: kind === "glass" && !isBars(typeId),
+            invisible: kind === "invisible",
+            water: kind === "liquid" && !(/** @type {BlockColor} */ (entry).hot),
+            rgb: entry ? albedoRgb(entry.albedo) : null,
+            tint: entry ? entry.tint === true : false,
+            biomeTinted: entry ? entry.biome === "grass" || entry.biome === "foliage" : false,
+            flags: entry ? (isFoliage(typeId) ? FLAG_FOLIAGE : 0) | (entry.kind === "emissive" || (entry.kind === "liquid" && entry.hot) ? FLAG_EMISSIVE : 0) : 0,
+            heat: blockHeat(typeId, entry),
+        };
+        job.typeInfo.set(typeId, ti);
+    }
+    return ti;
 }
 
 /**
- * The map_color reading of a hit (cached per block cell and type), or null.
- * @param {CaptureJob} job @param {RayHit} hit
+ * Counts a block pixel for the header's top list (by type; the localizationKey read once per type).
+ * @param {CaptureJob} job @param {string} typeId @param {RayHit} hit @param {number} k
  */
-function tintOf(job, hit) {
-    const l = hit.block.location;
-    const key = hit.block.typeId + "|" + l.x + "," + l.y + "," + l.z;
-    let v = job.tints.get(key);
-    if (v === undefined) {
-        try {
-            v = job.world.mapColor ? rgbOf(job.world.mapColor(hit)) : null;
-        } catch {
-            v = null;
-        }
-        job.tints.set(key, v);
-    }
-    return v;
-}
-
-/** Counts a block pixel for the header's top list. @param {CaptureJob} job @param {RayHit} hit @param {number} k */
-function countBlock(job, hit, k) {
-    const typeId = hit.block.typeId;
+function countBlock(job, typeId, hit, k) {
     const b = job.blocks.get(typeId);
-    if (b) { b.px++; return; }
+    if (b) {
+        b.px++;
+        if (k < b.first) b.first = k;
+        return;
+    }
     let key;
     try {
         key = job.world.blockName ? job.world.blockName(hit) : undefined;
@@ -677,7 +846,7 @@ function countBlock(job, hit, k) {
 
 /**
  * @typedef {{ t: number, rgb: RGB, tint: boolean }} GlassLayer
- * @typedef {{ t: number, end: number, rgb: RGB, hit: RayHit }} WaterLayer
+ * @typedef {{ t: number, end: number, rgb: RGB, hit: RayHit, typeId: string, loc: Vec3, face: string, te: TintEntry }} WaterLayer
  */
 
 /**
@@ -702,15 +871,34 @@ function throughLayers(job, albedo, t, glass, water, deep = false) {
     return { albedo: nearestGeneral(c), flags };
 }
 
+/** faceFromDirection without the lookup helper (O6); an unknown name throws like it. @param {string} f */
+function faceCode(f) {
+    switch (f) {
+        case "Up": return 0;
+        case "North": case "South": return 1;
+        case "East": case "West": return 2;
+        case "Down": return 3;
+        default: return faceFromDirection(f);
+    }
+}
+
 /**
- * Traces pixel k (row-major) into job.words[k] and the counters. Returns the getBlockFromRay calls made.
+ * A block or entity word packed inline (O6: packPixel's layout, core/pixel.js; every field is in range by construction).
+ * @param {number} kind @param {number} albedo @param {number} lv packed light L << 4 | S @param {number} heat
+ * @param {number} face @param {number} depth @param {number} flags
+ */
+const packWord = (kind, albedo, lv, heat, face, depth, flags) =>
+    ((kind << 30) | (albedo << 22) | ((lv >> 4) << 18) | ((lv & 15) << 14) | (heat << 11) | (face << 9) | (depth << 4) | flags) >>> 0;
+
+/**
+ * Traces pixel k (row-major index) into job.words[k] and the counters. Returns the getBlockFromRay calls made.
  * @param {CaptureJob} job @param {number} k
  */
 function tracePixel(job, k) {
     const i = k % job.w, j = (k - i) / job.w;
     const st = job.stats, o = job.origin, world = job.world;
     const d = rayDir(job.cam, i, j);
-    const reachD = reach(o, d, job.isLoaded, job.maxReach);
+    const reachD = job.allLoaded ? job.maxReach : reach(o, d, job.isLoaded, job.maxReach);
     if (reachD < st.reachMin) st.reachMin = reachD;
     if (reachD > st.reachMax) st.reachMax = reachD;
 
@@ -720,8 +908,12 @@ function tracePixel(job, k) {
     let glass = null;
     /** @type {WaterLayer | null} */
     let water = null;
-    /** @type {{ hit: RayHit, entry: BlockColor | undefined, t: number } | null} */
-    let final = null;
+    // the final hit, its reads kept apart (O3, O6: no object per pixel)
+    /** @type {RayHit | null} */
+    let hitF = null;
+    let typeF = "", locF = o, faceF = "Up", tF = 0;
+    /** @type {TypeInfo | null} */
+    let infoF = null;
     let missed = false; // a clean miss (undefined): may be sky; anything else unresolved is haze
 
     for (;;) {
@@ -730,8 +922,13 @@ function tracePixel(job, k) {
         const maxD = rest > 0 ? castSteps(from, d, rest) : 0;
         if (maxD < 1) break;
         /** @type {CastOptions} */
-        const opts = { maxDistance: maxD, includeLiquidBlocks: liquids, includePassableBlocks: true };
-        if (exclude.length) opts.excludeTypes = exclude;
+        let opts;
+        if (exclude.length) {
+            opts = job.optsEx;
+            opts.excludeTypes = exclude;
+        } else opts = job.optsPlain;
+        opts.maxDistance = maxD;
+        opts.includeLiquidBlocks = liquids;
         casts++;
         /** @type {RayHit | undefined} */
         let hit;
@@ -743,20 +940,22 @@ function tracePixel(job, k) {
             if (hit) {
                 // a hit in a chunk that is loaded but not ticking comes back with a block whose getters throw
                 // (LocationInUnloadedChunkError, BDS 1.26.66.1): the same unknown country as a cast that throws. Read
-                // once here, the later reads of this hit in this call are safe (the chunk can't start ticking mid-call)
-                loc = hit.block.location;
-                typeId = hit.block.typeId;
+                // once here (O3); the chunk can't start ticking mid-call
+                const blk = hit.block;
+                loc = blk.location;
+                typeId = blk.typeId;
             }
         } catch {
             st.throws++;
             break;
         }
         if (!hit) { missed = true; break; }
+        const face = hit.face;
         // the ray origin's own cell returned at its exit face (an eye inside leaves, F23): go on from the exit point. The
         // hit face tells it — faceLocation can't (F49) — and a partial shape hit from inside is struck on a face it enters
         if (loc.x === Math.floor(from.x) && loc.y === Math.floor(from.y) && loc.z === Math.floor(from.z)) {
             const ex = rayExitCell(from, d, loc);
-            const tf = faceExitT(from, d, loc, hit.face);
+            const tf = faceExitT(from, d, loc, face);
             if (ex && tf !== null && Math.abs(tf - ex.t) <= EXIT_TOL) {
                 const step = ex.t + EXIT_STEP;
                 from = along(from, d, step);
@@ -765,95 +964,113 @@ function tracePixel(job, k) {
             }
         }
         // the distance from the ray and the hit cell, never from the cast's own start backwards (F49)
-        const t = hitDistance(o, d, loc, hit.face, hit.faceLocation, at);
-        const entry = blockColor(typeId);
-        const kind = entry ? entry.kind : "solid";
-        if (kind === "glass" && !isBars(typeId)) {
-            if (!glass) glass = { t, rgb: albedoRgb(/** @type {BlockColor} */ (entry).albedo), tint: /** @type {BlockColor} */ (entry).tint === true };
+        const t = hitDistance(o, d, loc, face, hit.faceLocation, at);
+        const ti = typeInfoOf(job, typeId);
+        if (ti.glassLayer) {
+            if (!glass) glass = { t, rgb: /** @type {RGB} */ (ti.rgb), tint: ti.tint };
             if (!glassOut) {
                 glassOut = true;
                 exclude = exclude.length ? exclude.concat(glassFamily()) : glassFamily();
             }
             continue; // from the same origin
         }
-        if (kind === "invisible") {
+        if (ti.invisible) {
             if (!exclude.includes(typeId)) exclude = exclude.concat([typeId]);
             continue; // from the same origin
         }
-        if (kind === "liquid" && !(/** @type {BlockColor} */ (entry).hot) && liquids) {
+        if (ti.water && liquids) {
             // water: only air → water is ever hit (F23); look for the bottom without liquids, ≤ WATER_DEPTH below
             at = t + EXIT_STEP;
             from = along(o, d, at);
-            water = { t, end: at + WATER_DEPTH, rgb: tintOf(job, hit) ?? albedoRgb(/** @type {BlockColor} */ (entry).albedo), hit };
+            const te = tintEntry(job, hit, typeId, loc);
+            water = { t, end: at + WATER_DEPTH, rgb: te.rgb ?? /** @type {RGB} */ (ti.rgb), hit, typeId, loc, face, te };
             liquids = false;
             continue;
         }
-        final = { hit, entry, t };
+        hitF = hit; typeF = typeId; locF = loc; faceF = face; infoF = ti; tF = t;
         break;
     }
     st.casts += casts;
     if (casts > 1) st.hops += casts - 1;
 
     // how far an entity may be and still win: the block hit, the water's reach, or the ray's reach
-    const tMax = final ? final.t : water ? Math.min(water.end, reachD) : reachD;
-    // entities: the nearer of block and entity wins (a tie goes to the block)
+    const tMax = hitF ? tF : water ? Math.min(water.end, reachD) : reachD;
+    // entities: the nearer of block and entity wins (a tie goes to the block); only the boxes whose screen rectangle
+    // holds this pixel (O5), in their order
     let best = -1, bestT = tMax, bestFace = "Up";
-    for (let b = 0; b < job.boxes.length; b++) {
+    const row = job.boxRows[j];
+    for (let q = 0; q < row.length; q++) {
+        const b = row[q];
         const box = job.boxes[b];
+        if (i < box.i0 || i > box.i1) continue;
         const bh = rayBox(o, d, box.min, box.max, bestT);
         if (bh && bh.t < bestT) { best = b; bestT = bh.t; bestFace = bh.face; }
     }
 
+    const layered = glass !== null || water !== null || job.uw;
     let word;
     if (best >= 0) {
         const box = job.boxes[best];
-        const seen = throughLayers(job, box.albedo, bestT, glass, water);
-        const lv = lightAt(job, cellOf(box.center), cellOf(along(o, d, bestT)));
-        word = packPixel({
-            kind: KIND_ENTITY, albedo: seen.albedo, L: lv >> 4, S: lv & 15, heat: box.heat,
-            face: faceFromDirection(bestFace), depth: depthCode(bestT), flags: box.flags | seen.flags,
-        });
+        let albedo = box.albedo, fl = 0;
+        if (layered) {
+            const seen = throughLayers(job, albedo, bestT, glass, water);
+            albedo = seen.albedo;
+            fl = seen.flags;
+        }
+        const c = box.center;
+        const lv = lightAt(job, Math.floor(c.x), Math.floor(c.y), Math.floor(c.z),
+            Math.floor(o.x + d.x * bestT), Math.floor(o.y + d.y * bestT), Math.floor(o.z + d.z * bestT));
+        word = packWord(KIND_ENTITY, albedo, lv, box.heat, faceCode(bestFace), depthCode(bestT), box.flags | fl);
         box.px++;
-        if (box.first < 0) box.first = k;
+        if (box.first < 0 || k < box.first) box.first = k;
         st.entities++;
-    } else if (final) {
-        const { hit, entry, t } = final;
-        const typeId = hit.block.typeId;
+    } else if (hitF) {
+        const ti = /** @type {TypeInfo} */ (infoF), entry = ti.entry;
         let albedo, flags = 0;
         if (!entry) {
-            if (!job.unknownSeen.has(typeId)) { job.unknownSeen.add(typeId); st.unknown.push(typeId); }
-            const c = tintOf(job, hit);
-            albedo = c ? nearestGeneral(c) : MID_GREY;
+            if (!job.unknownSeen.has(typeF)) { job.unknownSeen.add(typeF); st.unknown.push(typeF); }
+            const te = tintEntry(job, hitF, typeF, locF);
+            if (te.gen < 0) te.gen = te.rgb ? nearestGeneral(te.rgb) : MID_GREY;
+            albedo = te.gen;
         } else {
-            albedo = entry.top !== undefined && hit.face === "Up" ? entry.top : entry.albedo;
-            if (entry.biome === "grass" || entry.biome === "foliage") {
-                const c = tintOf(job, hit);
-                if (c) albedo = nearestAlbedo(c[0], c[1], c[2], ALBEDO_TINT_START, TINT_RAMP_END);
+            albedo = entry.top !== undefined && faceF === "Up" ? entry.top : entry.albedo;
+            if (ti.biomeTinted) {
+                const te = tintEntry(job, hitF, typeF, locF);
+                if (te.rgb) {
+                    if (te.tint < 0) te.tint = nearestAlbedo(te.rgb[0], te.rgb[1], te.rgb[2], ALBEDO_TINT_START, TINT_RAMP_END);
+                    albedo = te.tint;
+                }
             }
-            if (isFoliage(typeId)) flags |= FLAG_FOLIAGE;
-            if (entry.kind === "emissive" || (entry.kind === "liquid" && entry.hot)) flags |= FLAG_EMISSIVE;
+            flags = ti.flags;
         }
-        const seen = throughLayers(job, albedo, t, glass, water);
-        const loc = hit.block.location, n = NORMALS[hit.face] ?? NORMALS.Up;
-        const lv = lightAt(job, { x: loc.x + n.x, y: loc.y + n.y, z: loc.z + n.z }, loc);
-        word = packPixel({
-            kind: KIND_BLOCK, albedo: seen.albedo, L: lv >> 4, S: lv & 15, heat: blockHeat(typeId, entry),
-            face: faceFromDirection(hit.face), depth: depthCode(t), flags: flags | seen.flags,
-        });
+        let fl = 0;
+        if (layered) {
+            const seen = throughLayers(job, albedo, tF, glass, water);
+            albedo = seen.albedo;
+            fl = seen.flags;
+        }
+        const n = NORMALS[faceF] ?? NORMALS.Up;
+        const lv = lightAt(job, locF.x + n.x, locF.y + n.y, locF.z + n.z, locF.x, locF.y, locF.z);
+        word = packWord(KIND_BLOCK, albedo, lv, ti.heat, faceCode(faceF), depthCode(tF), flags | fl);
         st.blocks++;
-        countBlock(job, water && water.t < t ? water.hit : hit, k); // a water-path pixel counts as water
+        // a water-path pixel counts as water
+        if (water && water.t < tF) countBlock(job, water.typeId, water.hit, k);
+        else countBlock(job, typeF, hitF, k);
     } else if (water) {
         // the water itself: no bottom within WATER_DEPTH (or the re-cast threw)
-        const hit = water.hit, loc = hit.block.location, n = NORMALS[hit.face] ?? NORMALS.Up;
-        const deep = nearestAlbedo(water.rgb[0], water.rgb[1], water.rgb[2], ALBEDO_WATER_START, WATER_RAMP_END);
-        const seen = throughLayers(job, deep, water.t, glass, water, true);
-        const lv = lightAt(job, { x: loc.x + n.x, y: loc.y + n.y, z: loc.z + n.z }, loc);
-        word = packPixel({
-            kind: KIND_BLOCK, albedo: seen.albedo, L: lv >> 4, S: lv & 15, heat: HEAT_AMBIENT,
-            face: faceFromDirection(hit.face), depth: depthCode(water.t), flags: seen.flags,
-        });
+        const loc = water.loc, n = NORMALS[water.face] ?? NORMALS.Up, te = water.te;
+        let deepAlbedo;
+        if (te.rgb === null || te.rgb !== water.rgb) {
+            deepAlbedo = nearestAlbedo(water.rgb[0], water.rgb[1], water.rgb[2], ALBEDO_WATER_START, WATER_RAMP_END);
+        } else {
+            if (te.deep < 0) te.deep = nearestAlbedo(water.rgb[0], water.rgb[1], water.rgb[2], ALBEDO_WATER_START, WATER_RAMP_END);
+            deepAlbedo = te.deep;
+        }
+        const seen = throughLayers(job, deepAlbedo, water.t, glass, water, true);
+        const lv = lightAt(job, loc.x + n.x, loc.y + n.y, loc.z + n.z, loc.x, loc.y, loc.z);
+        word = packWord(KIND_BLOCK, seen.albedo, lv, HEAT_AMBIENT, faceCode(water.face), depthCode(water.t), seen.flags);
         st.blocks++;
-        countBlock(job, hit, k);
+        countBlock(job, water.typeId, water.hit, k);
     } else if (missed && d.y > SKY_MIN_DY) {
         word = SKY_WORD;
         st.sky++;
