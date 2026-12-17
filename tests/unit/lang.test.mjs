@@ -341,9 +341,10 @@ test("the tiers line sets its explanation off with ' — ', never another '∙' 
     }
 });
 
-test("the settings page explains capture load: the hint starts with the page's own word for Light", () => {
-    assert.equal(readLang("en_US").get("filmcam.settings.capture_load_hint"), "Light: photos take longer, the game stays smoother");
-    assert.equal(readLang("ru_RU").get("filmcam.settings.capture_load_hint"), "Лёгкая: снимки дольше, игра плавнее");
+test("the settings page explains capture load: the hint starts with the page's own word for Light; v0.2: what gets slower is the frames and snapshots getting ready (the shutter itself is instant), never 'photos take longer'", () => {
+    assert.equal(readLang("en_US").get("filmcam.settings.capture_load_hint"), "Light: frames and snapshots are ready later, the game stays smoother");
+    assert.equal(readLang("ru_RU").get("filmcam.settings.capture_load_hint"), "Лёгкая: кадры и снимки готовятся дольше, игра плавнее");
+    for (const code of LANGS) assert.ok(!/photos take longer|снимки дольше,/i.test(readLang(code).get("filmcam.settings.capture_load_hint")), `${code}: v0.1's wording`);
     for (const code of LANGS) {
         const lang = readLang(code);
         assert.ok(lang.get("filmcam.settings.capture_load_hint").toLowerCase().startsWith(`${lang.get("filmcam.settings.light").toLowerCase()}:`), `${code}: names the value as [Capture load: …] does`);
