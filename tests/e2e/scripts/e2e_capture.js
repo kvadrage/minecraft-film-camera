@@ -1652,6 +1652,245 @@ test(`capture: a crowd beside the photographer (v0.2) — ${CROWD.n} chickens in
     }
 }, { nocheats: true });
 
+// ── odd places, and photographers who go away while their frames expose ──────────
+/** How many pixels of each kind a frame has. */
+function kindCounts(words) {
+    const c = { sky: 0, haze: 0, block: 0, entity: 0 };
+    for (const w of words) {
+        const k = kindOf(w);
+        if (k === KIND_SKY) c.sky++;
+        else if (k === KIND_HAZE) c.haze++;
+        else if (k === KIND_BLOCK) c.block++;
+        else if (k === KIND_ENTITY) c.entity++;
+    }
+    return c;
+}
+const topPx = (header, key) => (header.top ?? []).find(([k]) => k === key)?.[1] ?? 0;
+
+test("capture: above the build limit and below the world (creative flight) — the shutter works where the world's own reads throw: at y 330, just above the limit and under the bedrock every frame is stored with no ray thrown and no engine error; a level picture is sky above the horizon and haze below (nothing within reach); looking down from above the limit shows the blocks at the world's top, looking up from under the world the bedrock's underside; the biome is empty and the eye dry there", async () => {
+    const TOP = Object.freeze({ x0: 8, x1: 24, z0: 36, z1: 52, y: 319 });
+    let roll;
+    try {
+        const hr = dim.heightRange;
+        check("the overworld's build height: −64 … 320 (max exclusive)", hr.min === -64 && hr.max === 320, hr);
+        fill(TOP.x0, TOP.y, TOP.z0, TOP.x1, TOP.y, TOP.z1, "gold_block");
+        const sim = spawnSim("filmcam_high", 16, 40, 0, GameMode.Creative);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 1, 1);
+        await sleep(10);
+        if (!check("SimulatedPlayer.fly() exists", typeof sim.fly === "function")) return;
+        const gold = blockColor("minecraft:gold_block")?.albedo, bedrock = blockColor("minecraft:bedrock")?.albedo;
+        let n = 0;
+        /** Fly to `feet`, look along `look` (a point 20 blocks away), shoot, and read the frame. */
+        const take = async (label, feet, look) => {
+            const e0 = engineErrorCount();
+            sim.teleport(feet, { dimension: dim, rotation: { x: 0, y: 0 } });
+            sim.fly();
+            await sleep(6);
+            const eye0 = sim.getHeadLocation();
+            try { sim.lookAtLocation({ x: eye0.x + look.x * 20, y: eye0.y + look.y * 20, z: eye0.z + look.z * 20 }); } catch (e) { info("lookAtLocation failed", String(e)); }
+            await sleep(6);
+            const at = sim.location, rot = sim.getRotation(), eye = sim.getHeadLocation();
+            const reads = {};
+            for (const [k, f] of [["getBlock", () => String(dim.getBlock(eye)?.typeId)], ["getBiome", () => String(dim.getBiome(eye)?.id)], ["isChunkLoaded", () => dim.isChunkLoaded(eye)]]) {
+                try { reads[k] = f(); } catch (e) { reads[k] = "THROWS " + String(e).split(":")[0]; }
+            }
+            M.ENGINE.capture.shutter(sim, shot());
+            const job = M.ctx.queue.jobOf(sim.id);
+            roll = roll ?? job?.data?.roll;
+            const ok = await settled(sim, 1200);
+            const last = __captureTest.area()?.last;
+            const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, n));
+            n++;
+            const W = dec.ok ? dec.header.w : 1, H = dec.ok ? dec.header.h : 1;
+            const px = (fx, fy) => (dec.ok ? dec.words[Math.min(H - 1, Math.floor(fy * H)) * W + Math.min(W - 1, Math.floor(fx * W))] : 0);
+            const r = {
+                label, ok: !!ok && dec.ok === true && last?.outcome === "stored", flying: sim.isFlying, y: Math.round(at.y * 10) / 10, pitch: Math.round(rot.x), reads,
+                throws: last?.stats?.throws, lightErrors: last?.stats?.lightErrors, kinds: dec.ok ? kindCounts(dec.words) : null, total: W * H,
+                header: dec.ok ? { eye: dec.header.eye, biome: dec.header.biome, uw: dec.header.uw, reach: dec.header.reach, top: dec.header.top, dim: dec.header.dim } : null,
+                top: px(0.5, 0.02), centre: px(0.5, 0.5), bottom: px(0.5, 0.98), errors: engineErrorsSince(e0),
+            };
+            info(`shot ${label}`, { ...r, top: kindOf(r.top), centre: kindOf(r.centre), bottom: kindOf(r.bottom) });
+            return r;
+        };
+        const fine = (r) => r.ok && r.flying === true && r.throws === 0 && r.errors.length === 0;
+        const LEVEL = { x: 0, y: 0, z: 1 }, DOWN60 = { x: 0, y: -Math.sin(Math.PI / 3), z: 0.5 }, UP60 = { x: 0, y: Math.sin(Math.PI / 3), z: 0.5 };
+        // 1: far above the build limit, level
+        const a = await take("at y 330, level", { x: 16.5, y: 330, z: 40.5 }, LEVEL);
+        check("y 330, level: stored, no ray threw, no engine error; the world's reads at the eye throw there (getBlock, getBiome) and are caught: an empty biome, a dry eye",
+            fine(a) && a.y > 329 && Math.abs(a.pitch) <= 1 && String(a.reads.getBlock).startsWith("THROWS") && String(a.reads.getBiome).startsWith("THROWS") && a.header.biome === "" && a.header.uw === 0 && a.header.eye[1] > 330, a);
+        check("…the picture: sky above the horizon, haze below it (the ground is 390 blocks down, out of reach), no block, no entity",
+            kindOf(a.top) === KIND_SKY && kindOf(a.bottom) === KIND_HAZE && a.kinds.block === 0 && a.kinds.entity === 0 && a.kinds.sky > 0.4 * a.total && a.kinds.haze > 0.4 * a.total && a.kinds.sky + a.kinds.haze === a.total, a.kinds);
+        // 2: just above the limit, looking down at the top layer of the world
+        const b = await take("at y 322, looking 60° down at gold blocks at y 319", { x: 16.5, y: 322, z: 40.5 }, DOWN60);
+        check("y 322 looking down: stored, no throw; rays that start above the build limit meet the blocks at the world's top — the centre pixel is the gold, the header's top list counts it",
+            fine(b) && b.pitch >= 58 && b.pitch <= 62 && kindOf(b.centre) === KIND_BLOCK && albedoOf(b.centre) === gold && topPx(b.header, "tile.gold_block.name") > 0.2 * b.total && b.kinds.sky === 0,
+            { ...b.kinds, pitch: b.pitch, gold: topPx(b.header, "tile.gold_block.name"), centre: [kindOf(b.centre), albedoOf(b.centre), gold], lightErrors: b.lightErrors });
+        // 3: far above, looking up
+        const c = await take("at y 330, looking 60° up", { x: 16.5, y: 330, z: 40.5 }, UP60);
+        check("y 330 looking up: every pixel is sky", fine(c) && c.pitch <= -58 && c.kinds.sky === c.total, { ...c.kinds, pitch: c.pitch });
+        // 4: under the world (the flat world's bedrock is its bottom layer, y −64)
+        const d = await take("at y −70, looking 60° up at the bedrock", { x: 16.5, y: -70, z: 40.5 }, UP60);
+        check("y −70 looking up: stored, no throw; the bedrock's underside — the centre pixel is bedrock, the header's top list names it",
+            fine(d) && d.y < -69 && d.pitch <= -58 && kindOf(d.centre) === KIND_BLOCK && albedoOf(d.centre) === bedrock && topPx(d.header, "tile.bedrock.name") > 0.5 * d.total && d.header.biome === "",
+            { ...d.kinds, pitch: d.pitch, bedrock: topPx(d.header, "tile.bedrock.name"), centre: [kindOf(d.centre), albedoOf(d.centre), bedrock], lightErrors: d.lightErrors, y: d.y });
+        const e = await take("at y −70, level", { x: 16.5, y: -70, z: 40.5 }, LEVEL);
+        check("y −70, level: the bedrock above the horizon, haze below it (the void), no throw", fine(e) && kindOf(e.top) === KIND_BLOCK && kindOf(e.bottom) === KIND_HAZE && e.kinds.block > 0.3 * e.total && e.kinds.haze > 0.4 * e.total, e.kinds);
+        const f = await take("at y −200, level", { x: 16.5, y: -200, z: 40.5 }, LEVEL);
+        check("y −200 (the bedrock out of reach), level: stored, no throw, no block — haze below the horizon and, by the clean-miss rule, sky above it", fine(f) && f.kinds.block === 0 && kindOf(f.bottom) === KIND_HAZE && f.kinds.sky + f.kinds.haze === f.total, f.kinds);
+        check("the camera counted the six frames", camAt(sim)?.film?.n === 6, camAt(sim));
+    } finally {
+        fill(TOP.x0, TOP.y, TOP.z0, TOP.x1, TOP.y, TOP.z1, "air");
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
+const AWAY = Object.freeze({ sim: { x: 16, z: 36 }, cowZ: 44.5, wallZ: 56, gold: { x0: 11, x1: 21, z: 50, y1: Y + 5 } });
+test("capture: the photographer goes away while three frames expose (the scene's chunks stay loaded) — teleported 500 blocks away in the shutter tick, then into the Nether: all three frames are stored each time, with the pose, the dimension and the mobs of the shutter tick (the cow stood there then; it is removed before the rays are cast) and with the blocks as they are when their rays are cast (a wall built a tick after the shutter is in the frames); no engine error, nothing is said to the photographer", async () => {
+    let roll, cow;
+    scriptedStart();
+    try {
+        fill(0, Y, AWAY.wallZ, 31, Y + 14, AWAY.wallZ, "stone");
+        const sim = await photographer("filmcam_away", AWAY.sim.x, AWAY.sim.z, 0, GameMode.Survival, 0);
+        check("the harness sees the photographer's chat", proveChat(sim), CHAT);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 1, 1);
+        cow = pinned(grownUp(dim.spawnEntity("minecraft:cow", { x: AWAY.sim.x + 0.5, y: Y, z: AWAY.cowZ })));
+        await sleep(20);
+        const eye = sim.getHeadLocation();
+        const goldKey = "tile.gold_block.name";
+        /** Three shutters in one tick, `away()` in the same tick, `after()` one tick later; then the frames n0 … n0 + 2. */
+        const three = async (label, away, after) => {
+            const e0 = engineErrorCount(), ch0 = chats.length;
+            const n0 = camAt(sim)?.film?.n ?? 0;
+            for (let k = 0; k < 3; k++) M.ENGINE.capture.shutter(sim, shot());
+            const jobs = M.ctx.queue.jobsOf(String(sim.id));
+            roll = roll ?? jobs[0]?.data?.roll;
+            const pending = jobs.length, snapMobs = jobs.map((j) => (j.data?.params?.entities ?? []).map((s) => s.typeId));
+            away();
+            await sleep(1);
+            await after();
+            const done = await waitFor(() => M.ctx.queue.status().size === 0, 2400, 1);
+            await sleep(12);
+            const frames = [];
+            for (let k = 0; k < 3; k++) {
+                const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, n0 + k));
+                frames.push(dec.ok ? { ok: true, ...kindCounts(dec.words), eye: dec.header.eye, dim: dec.header.dim, mobs: dec.header.mobs, gold: topPx(dec.header, goldKey), reach: dec.header.reach, total: dec.words.length } : { ok: false });
+            }
+            const r = { label, pending, snapMobs, done: !!done, frames, cam: camAt(sim)?.film?.n, errors: engineErrorsSince(e0), said: chats.slice(ch0).filter((c) => c.player === sim.name).map((c) => JSON.stringify(c.message).slice(0, 90)), now: { dim: sim.dimension.id, x: Math.round(sim.location.x) } };
+            info(`three frames, ${label}`, r);
+            return r;
+        };
+        const sameEye = (f) => Math.abs(f.eye[0] - eye.x) < 0.02 && Math.abs(f.eye[1] - eye.y) < 0.02 && Math.abs(f.eye[2] - eye.z) < 0.02;
+        const cowIn = (f) => f.ok && f.entity > 0 && (f.mobs ?? []).some(([k, c]) => k === "entity.cow.name" && c === 1);
+        // 1: 500 blocks away in the shutter tick; a tick later the cow is gone and a gold wall stands behind its place
+        const a = await three("teleported 500 blocks away",
+            () => sim.teleport({ x: 516.5, y: Y, z: 36.5 }, { dimension: dim }),
+            async () => { try { cow.remove(); } catch { /* */ } fill(AWAY.gold.x0, Y, AWAY.gold.z, AWAY.gold.x1, AWAY.gold.y1, AWAY.gold.z, "gold_block"); });
+        check("three captures were pending at the shutter, each with the cow in its snapshot; the photographer is 500 blocks away, the cow removed", a.pending === 3 && a.snapMobs.every((m) => m.length === 1 && m[0] === "minecraft:cow") && a.now.x > 500 && !cow.isValid, a);
+        check("all three frames are stored (the film counts 3), no engine error, nothing said to the photographer", a.done && a.frames.every((f) => f.ok) && a.cam === 3 && a.errors.length === 0 && a.said.length === 0, { cam: a.cam, errors: a.errors, said: a.said });
+        check("each frame has the pose and the dimension of the shutter tick, and the cow of the shutter tick (entity pixels, the header's mob list) although it is gone",
+            a.frames.every((f) => f.ok && sameEye(f) && f.dim === "minecraft:overworld" && cowIn(f)), a.frames);
+        check("…and the blocks as they are when their rays are cast: the gold wall built a tick after the shutter is in the second and third frame (and in most of the first)",
+            a.frames[1].gold > 0.01 * a.frames[1].total && a.frames[2].gold === a.frames[1].gold && a.frames[0].gold > 0 && a.frames[0].gold <= a.frames[1].gold, a.frames.map((f) => f.gold));
+        // 2: back, three more, into the Nether in the shutter tick
+        sim.teleport({ x: AWAY.sim.x + 0.5, y: Y, z: AWAY.sim.z + 0.5 }, { dimension: dim, rotation: { x: 0, y: 0 } });
+        await sleep(20);
+        const b = await three("into the Nether", () => sim.teleport({ x: 16.5, y: 128, z: 36.5 }, { dimension: world.getDimension("nether") }), async () => {});
+        check("into the Nether with three frames pending: all stored (the film counts 6), no engine error, nothing said; the photographer is in the Nether",
+            b.pending === 3 && b.done && b.frames.every((f) => f.ok) && b.cam === 6 && b.errors.length === 0 && b.said.length === 0 && b.now.dim === "minecraft:nether", b);
+        check("…each frame is the overworld scene of the shutter tick (its eye, dimension minecraft:overworld, the gold wall, no mob)",
+            b.frames.every((f) => f.ok && sameEye(f) && f.dim === "minecraft:overworld" && f.gold > a.frames[1].gold && f.gold === b.frames[0].gold && f.entity === 0 && (f.mobs ?? []).length === 0), b.frames);
+        sim.teleport({ x: AWAY.sim.x + 0.5, y: Y, z: AWAY.sim.z + 0.5 }, { dimension: dim });
+        await sleep(10);
+    } finally {
+        scriptedEnd();
+        try { cow?.remove(); } catch { /* */ }
+        fill(AWAY.gold.x0, Y, AWAY.gold.z, AWAY.gold.x1, AWAY.gold.y1, AWAY.gold.z, "air");
+        fill(0, Y, AWAY.wallZ, 31, Y + 14, AWAY.wallZ, "air");
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
+/** A ticking area far from every zone, added for one test and removed in it: removing it unloads its chunks a tick later. */
+const FAR = Object.freeze({ x0: 192, z0: 192, x1: 223, z1: 223, name: "e2e_far", sim: { x: 208, z: 196 }, wallZ: 220 });
+test("capture: frames whose scene is gone — shot outside the suite's ticking areas; the photographer is taken away and the chunks unload (a) in the shutter tick: each of the three frames is stored as haze alone (reach 0, not a ray cast); (b) while the first frame exposes: it keeps what it had and the rest is haze, the two behind it are haze alone. Nothing throws, no job hangs, the film counts every frame, and the photographer is told nothing (today's behaviour: a grey frame, not a lost one)", async () => {
+    let roll;
+    const addArea = async () => {
+        cmd(`tickingarea add ${FAR.x0} -64 ${FAR.z0} ${FAR.x1} -40 ${FAR.z1} ${FAR.name} true`);
+        return !!await waitFor(() => { try { return dim.getBlock({ x: 208, y: FLOOR, z: 208 })?.typeId === "minecraft:grass_block" && dim.isChunkLoaded({ x: FAR.x0 + 1, y: Y, z: FAR.z1 - 1 }) && dim.isChunkLoaded({ x: FAR.x1 - 1, y: Y, z: FAR.z0 + 1 }); } catch { return false; } }, 600, 5);
+    };
+    const loaded = () => { try { return dim.isChunkLoaded({ x: FAR.sim.x, y: Y, z: FAR.sim.z }) === true; } catch { return false; } };
+    const home = { x: 16.5, y: Y, z: 40.5 };
+    scriptedStart();
+    try {
+        if (!check("a ticking area far from the zones (x 192…223, z 192…223) loads", await addArea())) return;
+        const sim = spawnSim("filmcam_gone", FAR.sim.x, FAR.sim.z, 0);
+        sim.teleport({ x: FAR.sim.x + 0.5, y: Y, z: FAR.sim.z + 0.5 }, { dimension: dim, rotation: { x: 0, y: 0 } });
+        check("the harness sees the photographer's chat", proveChat(sim), CHAT);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 1, 1);
+        fill(FAR.x0, Y, FAR.wallZ, FAR.x1, Y + 14, FAR.wallZ, "stone");
+        await sleep(30);
+        /** k shutters in one tick; `delay` ticks later the photographer goes home and the area is removed; the frames. */
+        const shoot = async (label, k, leave, delay = 0) => {
+            const e0 = engineErrorCount(), ch0 = chats.length, lost0 = __captureTest.area()?.stats().lost;
+            const n0 = camAt(sim)?.film?.n ?? 0;
+            for (let i = 0; i < k; i++) M.ENGINE.capture.shutter(sim, shot());
+            roll = roll ?? M.ctx.queue.jobsOf(String(sim.id))[0]?.data?.roll;
+            const pending = M.ctx.queue.jobsOf(String(sim.id)).length;
+            if (delay) await sleep(delay);
+            if (leave) {
+                sim.teleport(home, { dimension: dim });
+                cmd(`tickingarea remove ${FAR.name}`);
+            }
+            await sleep(1);
+            const unloaded = !loaded();
+            const done = await waitFor(() => M.ctx.queue.status().size === 0, 2400, 1);
+            await sleep(12);
+            const frames = [];
+            for (let i = 0; i < k; i++) {
+                const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, n0 + i));
+                frames.push(dec.ok ? { ok: true, ...kindCounts(dec.words), reach: dec.header.reach, total: dec.words.length, stone: topPx(dec.header, "tile.stone.stone.name") } : { ok: false });
+            }
+            const r = { label, pending, unloaded, done: !!done, frames, cam: camAt(sim)?.film?.n, lost: (__captureTest.area()?.stats().lost ?? 0) - (lost0 ?? 0), errors: engineErrorsSince(e0),
+                said: chats.slice(ch0).filter((c) => c.player === sim.name).map((c) => JSON.stringify(c.message).slice(0, 90)) };
+            info(`frames, ${label}`, r);
+            return r;
+        };
+        const quiet = (r) => r.done && r.errors.length === 0 && r.said.length === 0 && r.lost === 0 && r.frames.every((f) => f.ok);
+        const hazeOnly = (f) => f.ok && f.haze === f.total && f.reach === 0;
+        // the control: the scene is there, the frame is a picture of it
+        const c = await shoot("the control (nobody leaves)", 1, false);
+        check("the control: with the area loaded the frame shows the wall and the ground (blocks, hardly any haze)", quiet(c) && !c.unloaded && c.frames[0].block > 0.8 * c.frames[0].total && c.frames[0].stone > 0.3 * c.frames[0].total, c);
+        // (a) gone in the shutter tick
+        const a = await shoot("(a) away and unloaded in the shutter tick", 3, true);
+        check("(a) three frames pending, the scene's chunks unloaded a tick after the shutter: no error, no job hangs, nothing said, none counted lost — all three are stored and the film counts them (4)",
+            a.pending === 3 && a.unloaded && quiet(a) && a.cam === 4, { ...a, frames: undefined });
+        check("…and each is haze alone: every pixel haze, reach 0 (a uniform grey frame)", a.frames.every(hazeOnly), a.frames);
+        // (b) gone while the first frame exposes
+        if (!check("the area loads again", await addArea())) return;
+        sim.teleport({ x: FAR.sim.x + 0.5, y: Y, z: FAR.sim.z + 0.5 }, { dimension: dim, rotation: { x: 0, y: 0 } });
+        await sleep(40);
+        const b = await shoot("(b) away and unloaded 6 ticks after the shutter", 3, true, 6);
+        check("(b) unloaded while the first frame exposes: no error, no job hangs, nothing said, all three stored (the film counts 7)", b.pending === 3 && b.unloaded && quiet(b) && b.cam === 7, { ...b, frames: undefined });
+        check("…the first frame keeps the part exposed before (blocks) and the rest is haze or sky (more of both than the control); the two behind it are haze alone",
+            b.frames[0].block > 0.01 * b.frames[0].total && b.frames[0].block < c.frames[0].block && b.frames[0].haze + b.frames[0].sky > c.frames[0].haze + c.frames[0].sky + 0.05 * c.frames[0].total &&
+            hazeOnly(b.frames[1]) && hazeOnly(b.frames[2]), { control: c.frames[0], frames: b.frames });
+    } finally {
+        scriptedEnd();
+        // the wall goes while its chunks are loaded; then the area for good
+        try {
+            await addArea();
+            fill(FAR.x0, Y, FAR.wallZ, FAR.x1, Y + 14, FAR.wallZ, "air");
+            await sleep(5);
+        } finally {
+            cmd(`tickingarea remove ${FAR.name}`);
+        }
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
 // ── weather ─────────────────────────────────────────────────────────────────────
 // What BDS 1.26.66.1 does (probed 2026-12-17 with a raw subscription logging every event of a full run):
 //  * a /weather command (and Dimension.setWeather) fires before- and after.weatherChange INSIDE the command, in its
