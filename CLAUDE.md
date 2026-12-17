@@ -67,6 +67,12 @@ Owner decisions:
   darkroom table — the film STAYS in the camera and shooting goes on (owner's choice); (6) a useful thermal view:
   living mobs and players visible at a distance and through obstacles within a reasonable range. Undeveloped frames
   stay NEGATIVES (inverted colours) in the new quality (owner's choice); the darkroom still makes the positives.
+- 2026-12-17: the owner asked for a research brief for an outside agent (ChatGPT, agent mode): find a way for the
+  camera to take photos identical to real screenshots, or prove there is none. The prompt (Russian, self-contained, no
+  personal data) is `docs/research/chatgpt-screenshot-research-prompt-ru.md`; its leads in priority order: the hidden
+  Education photo pipeline, the game's own screenshot button / gallery, screenshots re-imported as a resource pack,
+  client-side JSON UI renderers, a live replay of the shot's viewpoint (level B), a frozen structure copy, new APIs.
+  When the owner brings the report back, run its proof-of-concept cards on the stand before changing the v0.2 plan.
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
