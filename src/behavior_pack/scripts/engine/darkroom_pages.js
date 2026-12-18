@@ -15,7 +15,7 @@
 //   Blank frames: 2              (only when there are any)
 //   Damaged frames: 1            (only when there are any: records the viewers or a develop job found undecodable)
 //   an all-blank film: 'All frames on this film are blank' and only [Discard the film]; nothing but blank and damaged
-//   frames: their counts, 'They stay on the film: a newer Film Camera may develop them' and only [View negatives] —
+//   frames: their counts, 'They stay on the film: a newer Film Camera version may develop them' and only [View negatives] —
 //   a record that exists is kept, readable or not (core/darkroom.js `kept`; v0.1.2 offered [Discard the film] here)
 //   the player's own develop job still queued or running: 'Developing… wait for the snapshots' and [View negatives]
 //   a camera's film (v0.2): first line 'Film in the camera ∙ frames: 3 ∙ Alex' (its shot frames not developed yet:
@@ -58,7 +58,7 @@ export const KEYS = Object.freeze({
     processFrames: "filmcam.dark.process_frames",   // %s — frames: %s (a process and how many frames it develops)
     camFilm: "filmcam.dark.cam_film",               // Film in the camera ∙ frames: %s ∙ %s (v0.2)
     nothing: "filmcam.dark.nothing",                // Nothing to develop yet (v0.2: a camera's film)
-    kept: "filmcam.dark.kept",                      // They stay on the film: a newer Film Camera may develop them
+    kept: "filmcam.dark.kept",                      // They stay on the film: a newer Film Camera version may develop them
     btnDevelop: "filmcam.msg.dark.btn.develop",     // Develop snapshots: %s
     btnColor: "filmcam.msg.dark.btn.color",         // Develop in Full color
     btnBw: "filmcam.msg.dark.btn.bw",               // Develop in Black & White

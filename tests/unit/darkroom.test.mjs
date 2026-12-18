@@ -690,7 +690,7 @@ test("camCommitTail: the delivered frames marked developed on the camera and the
 /** The lang keys of a page body, line by line, with their arguments. @param {any} body */
 const bodyKeys = (body) => body.rawtext.filter((/** @type {any} */ x) => x.translate).map((/** @type {any} */ x) => [x.translate, ...(x.with?.rawtext ?? []).map((/** @type {any} */ a) => a.text ?? a.translate)]);
 
-test("page D1 of a film with nothing but damaged (and blank) frames: their counts, 'They stay on the film: a newer Film Camera may develop them', and [View negatives] alone — never [Discard the film], never 'All frames … are blank'", () => {
+test("page D1 of a film with nothing but damaged (and blank) frames: their counts, 'They stay on the film: a newer Film Camera version may develop them', and [View negatives] alone — never [Discard the film], never 'All frames … are blank'", () => {
     const f = film([0, 1, 2, 3], "p1p1p1p1");
     const slots = inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 9], 2: [YELLOW, 9], 3: [BLUE, 9] });
     const nameOf = (/** @type {string} */ id) => id;

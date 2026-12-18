@@ -464,7 +464,7 @@ test("viewer: the v0.2 picture sizes in the engine — a 160×120 snapshot (the 
 }, { nocheats: true });
 
 // ── never destroy what this version cannot read (v0.2, 2026-12-17) ────────────────────────────────────────────────
-test("viewer: a snapshot this version cannot read (a later picture format 'P9:…', a later snapshot version \"v\":2, a picture size it does not know) — Look says 'This snapshot is damaged' and 'A newer Film Camera may still show it: keep it', no picture; a Photo Frame takes nothing of it; the item's data stays byte for byte through all of it", async () => {
+test("viewer: a snapshot this version cannot read (a later picture format 'P9:…', a later snapshot version \"v\":2, a picture size it does not know) — Look says 'This snapshot is damaged' and 'A newer Film Camera version may show it: keep it', no picture; a Photo Frame takes nothing of it; the item's data stays byte for byte through all of it", async () => {
     const sim = freshSim("fc_later", Z.x0 + 24, Z.z0 + 10);
     const frame = { x: Z.x0 + 24, y: Y, z: Z.z0 + 12 }, wall = { x: frame.x, y: Y, z: frame.z + 1 };
     const frameKeyOf = `filmcam:pf|minecraft:overworld|${frame.x}|${frame.y}|${frame.z}`;
@@ -492,7 +492,7 @@ test("viewer: a snapshot this version cannot read (a later picture format 'P9:�
             // Look in the air: the viewer, in both tiers
             const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.picture)], 20);
             const shown = r.shown.filter((x) => x.player === sim.name);
-            check(`${label}: the viewer says 'This snapshot is damaged' and 'A newer Film Camera may still show it: keep it' (fine and text tier), no picture, only [Picture: …]`, shown.length === 2 && r.errors.length === 0 &&
+            check(`${label}: the viewer says 'This snapshot is damaged' and 'A newer Film Camera version may show it: keep it' (fine and text tier), no picture, only [Picture: …]`, shown.length === 2 && r.errors.length === 0 &&
                 shown.every((f) => hasKey(f.body, K.damaged) && hasKey(f.body, K.newer) && !isFine(f) && JSON.stringify(buttonKeys(f)) === JSON.stringify([K.picture]) && f.title?.translate === K.snapshot),
                 { shown: shown.length, errors: r.errors, body: shown[0]?.body, buttons: buttonKeys(shown[0]) });
             check(`${label}: viewing changed nothing on the item`, same());

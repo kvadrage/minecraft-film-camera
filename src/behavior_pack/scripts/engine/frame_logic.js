@@ -24,9 +24,9 @@
 //                            keys only through frameList's `unreadable` option, where the list says so) there is no
 //                            snapshot to take: the operator's "n" DELETES that record ("cleared").
 // A record this version cannot read (a later version's after a return to this one) is never changed by play (core/
-// frames.js header): a tap says 'This snapshot needs a newer Film Camera' and nothing is hung over it, its look is not
-// repaired, a break or a lost support leaves the record where it is (the breaker reads 'The snapshot stays here for a
-// newer Film Camera'; the frame item drops as usual).
+// frames.js header): a tap says 'This frame needs a newer Film Camera version' and nothing is hung over it, its look is
+// not repaired, a break or a lost support leaves the record where it is (the breaker reads 'The snapshot stays here for
+// a newer version'; the frame item drops as usual).
 // Events: before.playerBreakBlock (a full frame + no free slot → cancel + 'Make room in your inventory'),
 // after.playerBreakBlock / after.blockExplode (1 tick later: the side neighbours of each removed block — a frame that
 // hung on it pops), after.playerPlaceBlock (a frame placed where a record outlived its block adopts it at once).

@@ -434,10 +434,10 @@ test("upgrade: the next upgrade, seen from this version — a genuine v0.1.2 Exp
         r = await drive(async () => { tapTable(sim, 0, pos); }, [press(K.negatives), press(K.next), close], 8);
         shown = r.shown.filter((x) => x.player === sim.name);
         const d1 = shown[0];
-        check("page D1 now: 'Damaged frames: 3', 'They stay on the film: a newer Film Camera may develop them' — not blank, not 'All frames … are blank'", argsOf(findKey(d1?.body, K.damaged))[0] === "3" &&
+        check("page D1 now: 'Damaged frames: 3', 'They stay on the film: a newer Film Camera version may develop them' — not blank, not 'All frames … are blank'", argsOf(findKey(d1?.body, K.damaged))[0] === "3" &&
             hasKey(d1?.body, K.kept) && !hasKey(d1?.body, K.blank) && !hasKey(d1?.body, K.allBlank), d1?.body);
         check("…and ONE button, [View negatives]: no [Discard the film], no [Develop …]", JSON.stringify(buttonKeys(d1)) === JSON.stringify([K.negatives]), buttonKeys(d1));
-        check("[View negatives]: each of them says 'This frame is damaged' and 'A newer Film Camera may still show it: keep it'", shown.length >= 3 &&
+        check("[View negatives]: each of them says 'This frame is damaged' and 'A newer Film Camera version may show it: keep it'", shown.length >= 3 &&
             [1, 2].every((k) => hasKey(shown[k]?.body, K.frameDamaged) && hasKey(shown[k]?.body, K.newer)) && r.errors.length === 0, { shown: shown.length, errors: r.errors, body: shown[1]?.body });
         check("no form of the whole walk ever offered [Discard the film]", !recordedForms.filter((x) => x.player === sim.name).some((x) => buttonKeys(x).includes(K.discard)));
         await sleep(POLL_EVERY_TICKS);

@@ -952,7 +952,7 @@ function plant(s, raw) {
 }
 const rawAt = (s) => M.ctx.kv.get(s.key);
 
-test("frames: a record this version cannot read (pic 'P9:…', \"v\":2, cut short) — a tap never calls the frame empty: 'This snapshot needs a newer Film Camera', no viewer, nothing hung over it, its look and its bytes untouched (a stick, a snapshot, an Adventure player, the poll)", async () => {
+test("frames: a record this version cannot read (pic 'P9:…', \"v\":2, cut short) — a tap never calls the frame empty: 'This frame needs a newer Film Camera version', no viewer, nothing hung over it, its look and its bytes untouched (a stick, a snapshot, an Adventure player, the poll)", async () => {
     const spots = [spot(2, 9), spot(6, 9), spot(10, 9)];
     const raws = Object.values(laterRecords());
     const view = spy("viewer", "openFrame");
@@ -978,7 +978,7 @@ test("frames: a record this version cannot read (pic 'P9:…', \"v\":2, cut shor
             let from = CAPTURE.calls.length;
             tapFrame(a, s, 0);
             await sleep(4);
-            if (obs) check(`${label}: a tap says 'This snapshot needs a newer Film Camera'`, said(from, a, MSG.unreadable) && !said(from, a, MSG.empty) && !said(from, a, MSG.hold),
+            if (obs) check(`${label}: a tap says 'This frame needs a newer Film Camera version'`, said(from, a, MSG.unreadable) && !said(from, a, MSG.empty) && !said(from, a, MSG.hold),
                 CAPTURE.calls.slice(from).filter((c) => c.kind === "actionbar").map((c) => JSON.stringify(c.value).slice(0, 90)));
             // with a snapshot: v0.1.2 hung it over the record
             const snap = snapshot(a, { process: "color", slot: 1 });
@@ -1038,7 +1038,7 @@ test("frames: a record this version cannot read outlives its frame — a surviva
         let drops = itemsNear(sA.centre, 4);
         check("…the frame item drops as usual, and no snapshot item was made of the record", drops.some((d) => d.typeId === FRAME_BLOCK) && !drops.some((d) => d.typeId?.startsWith("filmcam:snapshot")) &&
             !invItems(a).some((it) => it.typeId?.startsWith("filmcam:snapshot")), drops.map((d) => d.typeId));
-        if (obs) check("…the breaker reads 'The snapshot stays here for a newer Film Camera', not 'Make room…'", said(from, a, MSG.kept) && !said(from, a, MSG.invFull),
+        if (obs) check("…the breaker reads 'The snapshot stays here for a newer version', not 'Make room…'", said(from, a, MSG.kept) && !said(from, a, MSG.invFull),
             CAPTURE.calls.slice(from).filter((c) => c.kind === "actionbar").map((c) => JSON.stringify(c.value).slice(0, 90)));
         killItems();
         // a frame put there again: it adopts nothing, looks empty, and still takes no snapshot over the record
@@ -1052,7 +1052,7 @@ test("frames: a record this version cannot read outlives its frame — a surviva
         await sleep(4);
         check("a new frame over the kept record: a tap with a snapshot hangs nothing — the bytes are the same, the snapshot stays in the hand, the frame stays as placed (pic 0)",
             rawAt(sA) === raws.pic && snapOf(slotOf(a, 0)) === snap.snap && picAt(sA.pos) === 0, { same: rawAt(sA) === raws.pic, pic: picAt(sA.pos) });
-        if (obs) check("…with 'This snapshot needs a newer Film Camera'", said(from2, a, MSG.unreadable));
+        if (obs) check("…with 'This frame needs a newer Film Camera version'", said(from2, a, MSG.unreadable));
         // B: a player breaks the wall behind the frame — the support check pops it one tick later
         const c = spawnSim("fr_unb_c", sB.pos.x - Z.x0, sB.pos.z - Z.z0 - 3, 0, GameMode.Creative);
         await sleep(10);
@@ -1182,7 +1182,7 @@ persist("frames: a record this version cannot read survives a restart untouched 
         const from = CAPTURE.calls.length;
         tapFrame(p, s, 0);
         await sleep(4);
-        if (obs) check("a tap with a snapshot after the restart: 'This snapshot needs a newer Film Camera'", said(from, p, MSG.unreadable));
+        if (obs) check("a tap with a snapshot after the restart: 'This frame needs a newer Film Camera version'", said(from, p, MSG.unreadable));
         check("…and the record is still the same bytes, the snapshot still in the hand", rawAt(s) === raw && !!snapOf(slotOf(p, 0)) && picAt(s.pos) === 4);
         captureEnd();
         M.ctx.kv.set(UNREADABLE_NOTE, undefined);

@@ -487,7 +487,7 @@ test("negatives: a record that does not decode ({v:9,…}) — 'This frame is da
     const bad = ui.shown[1];
     assert.equal(render(bad.title), "Frame 2/12 ∙ 1.5×", "the title from the film's per-frame code, no fine marker");
     assert.ok(hasKey(bad.body, KEYS.frameDamaged) && !hasKey(bad.body, KEYS.damaged), JSON.stringify(bad.body));
-    assert.equal(render(bad.body), "⟦filmcam.viewer.frame_damaged⟧§r\n⟦filmcam.viewer.newer⟧", "the damaged line, 'a newer Film Camera may still show it', nothing else: no header is readable");
+    assert.equal(render(bad.body), "⟦filmcam.viewer.frame_damaged⟧§r\n⟦filmcam.viewer.newer⟧", "the damaged line, 'a newer Film Camera version may show it', nothing else: no header is readable");
     assert.deepEqual(buttonKeys(bad), [KEYS.next, KEYS.prev, KEYS.picture], "no Details on a damaged page");
     assert.deepEqual(ui.shown[3].title, bad.title);
     assert.deepEqual(ui.shown[3].body, bad.body, "still damaged on the next visit");
@@ -926,7 +926,7 @@ test("negatives opened in the text tier, then [Picture] → fine: the frame is d
 
 // ── never destroy what this version cannot read (v0.2, 2026-12-17) ────────────────────────────────────────────────
 
-test("a snapshot ITEM this version cannot read (a later picture format 'P9:…', snap \"v\":2, a header size it does not know, broken JSON): 'This snapshot is damaged' + 'A newer Film Camera may still show it: keep it', no picture, no Details — and the item's two properties stay byte for byte", async () => {
+test("a snapshot ITEM this version cannot read (a later picture format 'P9:…', snap \"v\":2, a header size it does not know, broken JSON): 'This snapshot is damaged' + 'A newer Film Camera version may show it: keep it', no picture, no Details — and the item's two properties stay byte for byte", async () => {
     const mk = () => {
         const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
         const p = w.player();

@@ -840,7 +840,7 @@ function unreadableRecords() {
     ]);
 }
 
-test("tap on a frame over a record this version cannot read: 'This snapshot needs a newer Film Camera', no viewer, nothing hung — the record's bytes, the frame's look and the held snapshot stay", () => {
+test("tap on a frame over a record this version cannot read: 'This frame needs a newer Film Camera version', no viewer, nothing hung — the record's bytes, the frame's look and the held snapshot stay", () => {
     for (const [label, raw] of unreadableRecords()) {
         const r = rig({ record: raw, pic: 3 });
         const s = snapshot("color", 5);
@@ -866,7 +866,7 @@ test("tap on a frame over a record this version cannot read: 'This snapshot need
     }
 });
 
-test("a player breaks a frame whose record this version cannot read: the record STAYS (not given, not dropped, not deleted), the breaker reads 'The snapshot stays here for a newer Film Camera'; a full inventory does not stop the break", () => {
+test("a player breaks a frame whose record this version cannot read: the record STAYS (not given, not dropped, not deleted), the breaker reads 'The snapshot stays here for a newer version'; a full inventory does not stop the break", () => {
     for (const [label, raw] of unreadableRecords()) {
         const r = rig({ record: raw, pic: 2 });
         install(/** @type {any} */ (r.ctx), r.mc, { renderer: NullWallRenderer });

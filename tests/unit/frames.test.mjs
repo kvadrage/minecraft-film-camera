@@ -855,7 +855,7 @@ const untouched = (/** @type {ReturnType<typeof world>} */ w, /** @type {string}
     assert.deepEqual(w.log.filter((l) => l[0] !== "log"), [], `${why}: no write, no drop, no sound`);
 };
 
-test("a Photo Frame over a record this version cannot read is not empty: a tap (empty-handed, with a snapshot, by a visitor) says 'This snapshot needs a newer Film Camera', hangs nothing over it and leaves the bytes and the look alone", () => {
+test("a Photo Frame over a record this version cannot read is not empty: a tap (empty-handed, with a snapshot, by a visitor) says 'This frame needs a newer Film Camera version', hangs nothing over it and leaves the bytes and the look alone", () => {
     assert.ok(unreadableRecords().every(([, raw]) => readRecord(raw) === null), "the fixtures are unreadable to this version");
     for (const [label, raw] of unreadableRecords()) {
         for (const pic of [3, 0]) { // the look the other version left, or none (a frame placed over the orphan record)

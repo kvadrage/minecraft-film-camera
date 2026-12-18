@@ -12,7 +12,7 @@
 // every record under it — is offered and allowed only for a film none of whose frames has a record (v0.2, 2026-12-17:
 // v0.1.2 offered it as the only button for a film of v0.2 frames, and one tap destroyed photos the newer version would
 // have developed). A film with nothing but damaged (and blank) frames keeps them: its page counts them, says that a
-// newer Film Camera may develop them, and offers [View negatives] alone.
+// newer Film Camera version may develop them, and offers [View negatives] alone.
 // Costs: per process, ceil(frames / 4) portions (decision 9): B/W = an ink sac or a black dye (ink sac first), colour
 // = red + yellow + blue dye (lapis lazuli counts as blue), night = a Night Developer, IR = an Infrared Developer;
 // free in creative.

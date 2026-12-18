@@ -515,7 +515,7 @@ test("darkroom: a frame record that does not decode ({v:9,…}) — the job deve
         // v0.1.2 offered [Discard the film] as the only button here — one tap deleted a newer version's frames with the roll
         const r2 = await drive(async () => { tapTable(sim, 0, pos); }, [press(K.discard)], 5); // no such button: the press closes the form
         const d1 = r2.shown.filter((x) => x.player === sim.name)[0];
-        check("D1: 'Damaged frames: 1', 'They stay on the film: a newer Film Camera may develop them', and only [View negatives]", argsOf(findKey(d1?.body, K.damaged))[0] === "1" &&
+        check("D1: 'Damaged frames: 1', 'They stay on the film: a newer Film Camera version may develop them', and only [View negatives]", argsOf(findKey(d1?.body, K.damaged))[0] === "1" &&
             hasKey(d1?.body, "filmcam.dark.kept") && JSON.stringify(buttonKeys(d1)) === JSON.stringify([K.negatives]), { body: d1?.body, buttons: buttonKeys(d1) });
         await sleep(3);
         check("nothing was discarded: the film item with its frame, the roll and the record byte for byte, no 'The film was discarded'", counts(sim)["filmcam:exposed_film"] === 1 &&

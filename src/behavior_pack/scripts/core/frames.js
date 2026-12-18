@@ -24,8 +24,8 @@
 // read 'empty', its look was repaired to empty, a tap with a snapshot hung it OVER the record and a break deleted it —
 // pictures gone for good that the newer version would have shown again. So here: such a record is not indexed (not in
 // the caps, not polled, not listed) but remembered in Frames.unreadable; a tap, a hang and a take answer "unreadable"
-// ('This snapshot needs a newer Film Camera') and change nothing — not the record, not the block's look; a break, a pop
-// and the poll's removal leave the record where it is (the frame item drops as usual), so the version that wrote it
+// ('This frame needs a newer Film Camera version') and change nothing — not the record, not the block's look; a break,
+// a pop and the poll's removal leave the record where it is (the frame item drops as usual), so the version that wrote it
 // finds it again — its own poll drops the snapshot there, or a frame placed there adopts it. The only way to delete one
 // is an operator's own choice: commitFrame "clear" (/filmcam:frames lists them with frameList's `unreadable` option).
 
@@ -55,8 +55,8 @@ export const MSG = Object.freeze({
     limit: "filmcam.msg.frame.limit",               // Photo Frame limit reached: %s
     invFull: "filmcam.msg.inv.full",                // Make room in your inventory
     damaged: "filmcam.msg.viewer.damaged",          // This snapshot is damaged
-    unreadable: "filmcam.msg.frame.unreadable",     // This snapshot needs a newer Film Camera (a record this version can't read)
-    kept: "filmcam.msg.frame.kept",                 // The snapshot stays here for a newer Film Camera (its frame was broken)
+    unreadable: "filmcam.msg.frame.unreadable",     // This frame needs a newer Film Camera version (a record this version can't read)
+    kept: "filmcam.msg.frame.kept",                 // The snapshot stays here for a newer version (its frame was broken)
     vframeRefused: "filmcam.msg.vframe.refused",    // Item frames don't take exposed film or a camera with frames
     vframeSnapshot: "filmcam.msg.vframe.snapshot",  // Hang it in a Photo Frame to see the picture
 });
@@ -570,7 +570,7 @@ function doPop(env, pos, soft = false) {
  * - tap: lost support → pop; a record → the viewer (canTake unless view-only); an empty frame + a snapshot → hang
  *   (view-only: 'You can only look here'); an empty frame showing a picture (pic without a record, e.g. /clone) →
  *   repaired + 'This frame is empty'; otherwise 'Hold a Snapshot to hang it here'. Every tap repairs pic — except
- *   over a record this version cannot read: "unreadable" ('This snapshot needs a newer Film Camera'), whatever is
+ *   over a record this version cannot read: "unreadable" ('This frame needs a newer Film Camera version'), whatever is
  *   held, and neither the record nor the block's look is touched (hang and take answer the same).
  * - hang: re-reads the block, support, rights, record (must be absent), the slot captured at the tap (typeId and
  *   snapshot identity unchanged) and the caps; then encodes the record (the full picture decode: a damaged snapshot is
@@ -582,7 +582,7 @@ function doPop(env, pos, soft = false) {
  *   snapshot goes to the breaker (entitySource), or drops at the frame (no player, or a leftover: decision 19), then
  *   the record is deleted — unless nothing could be spawned: "kept", the record stays and the poll retries the drop.
  *   A record this version cannot read STAYS where it is ("unreadable", ok: the frame is gone, with 'The snapshot stays
- *   here for a newer Film Camera' for a breaker): no snapshot can be made of it, and deleting it would lose the picture.
+ *   here for a newer version' for a breaker): no snapshot can be made of it, and deleting it would lose the picture.
  * - pop (decision 22, the support check): our frame whose support is air or liquid → setAir (onBreak then drops the
  *   snapshot) + the frame item + block.itemframe.break; a refused setAir → unknown.
  * - poll: unloaded → unknown; not our frame → the no-player removal after two wrong readings ≥ 3 ticks apart (a

@@ -11,7 +11,7 @@
 //                snapshot, a developed negative) on pages E2–F2, a v0.1 P1 snapshot on page F5), or text (the caption
 //                card); a blank frame says 'This frame is blank', a damaged picture 'This snapshot is damaged' (a
 //                negative whose store record does not decode: 'This frame is damaged') and under it 'A newer Film
-//                Camera may still show it: keep it' (data this version cannot read is most likely a later version's —
+//                Camera version may show it: keep it' (data this version cannot read is most likely a later version's —
 //                the line keeps a child from throwing the item away), with whatever caption is
 //                readable; a frame developed while the film was in the camera (CamFilm.dev, carried to the Exposed
 //                Film) 'Developed'; a camera frame whose capture is still running 'Being exposed…' with [Look again]
@@ -68,7 +68,7 @@ export const KEYS = Object.freeze({
     blank: "filmcam.msg.viewer.blank",             // This frame is blank
     damaged: "filmcam.msg.viewer.damaged",         // This snapshot is damaged
     frameDamaged: "filmcam.viewer.frame_damaged",  // This frame is damaged (a negative)
-    newer: "filmcam.viewer.newer",                 // A newer Film Camera may still show it: keep it (under both 'damaged' lines)
+    newer: "filmcam.viewer.newer",                 // A newer Film Camera version may show it: keep it (under both 'damaged' lines)
     developed: "filmcam.viewer.developed",         // Developed (a frame developed while the film was in the camera)
     exposing: "filmcam.viewer.exposing",           // Being exposed… (a camera frame whose capture still runs)
     allBlank: "filmcam.msg.dark.all_blank",        // All frames on this film are blank
