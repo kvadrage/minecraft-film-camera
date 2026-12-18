@@ -650,6 +650,19 @@ test("biomeTints: a ground with no grass tint (sand, dirt), a read that throws o
     const none = plantWorld("large_fern", { groundTint: SWAMP_TINT });
     delete none.tintAt;
     assert.ok(shootPlant(none, true).px.every((p) => p.albedo === plains), "no tintAt: the default");
+    // BDS 1.26.70.3 gives EVERY probed block a map_color (its map colour, tint method None): a sand or dirt ground then
+    // reports one too — only a grass-tinted block of the table (grass, short grass, fern) lends its tint
+    const SAND_MAP = { red: 0.969, green: 0.914, blue: 0.639 }, DIRT_MAP = { red: 0.592, green: 0.427, blue: 0.302 };
+    for (const [ground, tint] of [["sand", SAND_MAP], ["dirt", DIRT_MAP]]) {
+        const w = plantWorld("reeds", { ground, tints: { [`minecraft:${ground}`]: tint } });
+        assert.ok(shootPlant(w, true).px.every((p) => p.albedo === plains), `${ground} with a map_color of its own: still the plains grass`);
+    }
+    // the first block under the plant that is not the plant decides: a grass block below a dirt one lends nothing
+    const layered = plantWorld("bush", { groundTint: SWAMP_TINT });
+    layered.fill(-8, 62, -8, 24, 62, 30, "grass_block");
+    layered.set(8, 63, 12, "dirt");
+    assert.ok(shootPlant(layered, true).px.every((p) => p.albedo === plains), "a bush on dirt over grass: the plains default");
+    assert.deepEqual(layered.tintCalls, [{ x: 8, y: 63, z: 12 }], "one read: the dirt ends the walk");
     // BDS 1.26.70.3: tall grass, large ferns, bushes and sugar cane report map_color (0, 0.486, 0), tint method None
     const PLANT_MAP = { red: 0, green: 0.486, blue: 0 };
     for (const id of GROUND_TINTED) {
