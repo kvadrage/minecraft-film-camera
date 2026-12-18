@@ -144,28 +144,33 @@ function color(word, header = HEADERS.noon) {
  * stone wall (11, both side faces) and planks (13) take the game's texture colours, the wall's east/west half the game's
  * shade): every picture moved in colour, B/W, negative and night (luma); IR kept its own. The 0.2.0 checksums stay below
  * as GOLDEN_V020: DEVELOP_V020 must still give them (re-record both when core/sky.js changes the skies).
+ * Re-recorded 2026-12-18 (integrate/v0.2.1: the merge of the sky re-fit and the blocks' calibration — each branch
+ * recorded its goldens over the other's 0.2.0 half): GOLDEN = the blocks' texture colours and shades under the re-fitted
+ * sky, every Overworld picture moved in colour, B/W, night and negative, the Nether kept the blocks' calibration's own
+ * and IR its own; GOLDEN_V020 = 0.2.0's block colours under today's sky — exactly fix/v0.2-sky's GOLDEN (core/sky.js has
+ * no 0.2.0 sky; DEVELOP_V020 develops the blocks as 0.2.0 did, byte for byte).
  */
 const GOLDEN = {
     noon: {
-        color: "4fb74f3e9eda9d9898d028d2e0e11211f3280a9b86e9225b7ac5f3200a50623d",
-        bw: "6839b52c3d10f318ca587aa1477445f3de77e1fbfb6df8e35d3a194af967c872",
-        night: "ffac0f811fcfb5b6cf8a8b6ca7d83fe139cae045fcb7f1a6865de529e0c54711",
+        color: "d1631ad32ca49d0604c79991051d227bde4e005ebfd9a0aa73816ea5409a285e",
+        bw: "d5cf7484255fd7361e831b983a3745a10704d168a1469f215e6565b099f2b5d6",
+        night: "083cf3039b7476d3f35dde46a08e3d8fdad76330ff1b057747e53b19a0d7c089",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "016e364490d5056c2195b44cb2c0ed940172f6939c4d8d1455780dc18019b8cd",
+        negative: "208931c37b99b3699e2595a8d96e97551e269ffe4fbc941588ea8e99c7ba1aaa",
     },
     sunset: {
-        color: "1e7a3fbae246b2a02baa4b0c7affa922320d9e16a38f4fe9dac3631b4fc41d04",
-        bw: "383279c7ff86900ab265716606b35e3b83fd72a04a6775381233ae8a49c0a220",
-        night: "ffac0f811fcfb5b6cf8a8b6ca7d83fe139cae045fcb7f1a6865de529e0c54711",
+        color: "3df9ee1de1be619d9cd239bb4ab19f8c8c7f76784a2ae3c5a311e1e9968fd688",
+        bw: "def1e4b7800b1875379ac8182897c093e163b0292b29e5619398d62a819d344a",
+        night: "083cf3039b7476d3f35dde46a08e3d8fdad76330ff1b057747e53b19a0d7c089",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "6af96b2792f61e5317b84e1614fd483a1a5101a5b078991ba8e6e1e8a928b200",
+        negative: "13ecb8e0807b6ad83f473db5e5b149bdd2ee0b7d9b2704110c8f8b49b233ad93",
     },
     rainNight: {
-        color: "35f583b66fc74807eb1776dcb780f355e8304216774db57407f57955d03fd890",
-        bw: "369c8b75b4495f4320aed124c77a90ea87223e4828481c74bbd581705414ac7d",
-        night: "4460a335ef14595abeca446df49323470b7b78eb76b812d8527fe10b94b5495e",
+        color: "5b23ca5afe79317733ef29293e0bdc389602ba59503268c0c4938b251ec18d23",
+        bw: "fdaae6b94bcf60940af97d90d5bf0ad48a32cebf50ba5d796744e75e7889ca1f",
+        night: "e83190bd570cce8da82d95110f674e2340ad49f441b6c8d4f3bd2e617dcf8116",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "403f9c762061f9b583736a7dd7bf1798c438b19a443b38b6320e89bd6c192ffd",
+        negative: "e049787396d82b3653efef00107816fbc6f6e64a293066f93d837abd570b0fe4",
     },
     nether: {
         color: "68861104df969686f9511d27c359c244e7e6a4fcd13b563118d98d6a9d356c9c",
@@ -175,35 +180,35 @@ const GOLDEN = {
         negative: "1b06524f843858e9152339beedb551e7c61a6d36371ce474028b18c00bd3d1c4",
     },
     underwater: {
-        color: "ffac2e15305e10d6578937d6bc777bb58e3b58d7e7d188856d5c4ff16adf2ca3",
-        bw: "ba0b91a13d64b4b91bab4146221418fa79a9fd7fe242b456467a0f68732b7a6d",
-        night: "82a5349b5b16485864b3485a20873fc4cf28669bd6dfbcf056f08f8bedfeb491",
+        color: "71a449f4f59f39b66cee3af36262564a1acf48c20fbeee2bed84412dae70c2d6",
+        bw: "bd04eebb9efe58e15799dab159e27fcae63e18d3b90c0f4b62c180a10521d4c0",
+        night: "5b58d79f906b120470f583de99ae3fac0a51dd5c6529e4531ecb2d338f95dae9",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "a11174f91c4f7607f3a4f37c32a9b7ffaaebfd3f0de6e9a546ae23f8451cfcd3",
+        negative: "676c7c17121f5f8ed4a110022f1cbf2b1a19496a6589e14b36bf3aee27cbcc4f",
     },
 };
-/** The 0.2.0 development of the scene (the checksums before the blocks' calibration): DEVELOP_V020 gives them. */
+/** 0.2.0's block colours under today's sky (the checksums before the blocks' calibration): DEVELOP_V020 gives them. */
 const GOLDEN_V020 = {
     noon: {
-        color: "bb7a5bce9a73c04b4aec58c22b11b2b12739826cfc9dff28f125429c0f4bf566",
-        bw: "0e8cbb1b58202b5a05ba0f93f2518fae337023cbb27ab2227c83987c01c68ea8",
-        night: "0ea72594aa20f26b3e045bb2e03c26a8438ff68dcd745838311601485113745c",
+        color: "ca12e4515db6b9c5b64e629196901486e6f391168f9ba85f8c8b02d343a352f4",
+        bw: "2e76befb4ccefe9790958f25ad81975e6de34e12b7cb9fefbec63be6b05aaa89",
+        night: "ce54d3e5b4b056897eb62b2cb34357a9d1ddc363f43414b9f42f97d102c6fa80",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "a17d2b9ab4ee005a4d8cb6da5eae8ae0fd8eaa74d866950a105382ad6932249d",
+        negative: "c4bb6443c03ac51d4ea080a55deb98501c66eceaadf512ec403b6844a3eedae6",
     },
     sunset: {
-        color: "e400ff2dcec00ba729020a12d39b5b3d22ecbca93d4e3da0871a9a737db45fb6",
-        bw: "0cef834931f7025685894faf02b3814a9074282f03b097614ae4a55cbb01fcd1",
-        night: "0ea72594aa20f26b3e045bb2e03c26a8438ff68dcd745838311601485113745c",
+        color: "74d36b3a2b5b36ce8d95c08f67db17d3ec625badfd0a86caeb4ed5d94d558200",
+        bw: "ea39c2658f7dccea8d06af09b34ba510c0b9ca9ae649ea09c5120b04afeae67b",
+        night: "ce54d3e5b4b056897eb62b2cb34357a9d1ddc363f43414b9f42f97d102c6fa80",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "b5411c04c669816a5bca6f148e57f941b190700fb61f4fc2171f2a22fad89a41",
+        negative: "38c0093bd569f8d5114b8c946f4cf04926c62e1976c30a00fe8866ddadba7dee",
     },
     rainNight: {
-        color: "229d32ee99482cc50088825401e8a49b497b0bda2c78686db66a659fc3e4f858",
-        bw: "e49b85e474ba63d61a1f122eb37f1d906083acbb823da03db5ffb2e7b18e255c",
-        night: "d9e460b56f8288bac1cdb845c5ae1d96d7b084f6ad134a99951d17e5c45578de",
+        color: "98e051d3b18709252ee39f3d567fd0c29e0a2bab50187144dad0f8bb04790e0c",
+        bw: "08ce26d42f712b2eb3c5af27e765867c96f312cd58a8ae95a243c61f89155693",
+        night: "c959058f3bd8b60bd48f6b34a2e1f42717fc6d05c3eb956c8897159b3a324e8d",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "ad0302e23bef00923419b65acb5a71098434f7857335729c0f3b09ccf06c1352",
+        negative: "8afb91285bbd7cc16b54be9270bdf2a2a8d09b43eb726d5031ddb84edd50c90f",
     },
     nether: {
         color: "7964903165250e9a433e2ff2687871e1bd56459ec3f9f82dc4a77a37f9004026",
@@ -213,15 +218,15 @@ const GOLDEN_V020 = {
         negative: "d1783678221cb519844a7d7ebdeb49f8ee056b539c90114c1857c977d58e2db1",
     },
     underwater: {
-        color: "4ca9d6b1f9e4aa6ee8a97652fbf0e1a3981f2d3f264e61df0641f333bed715ce",
-        bw: "bca27b643e56988406661dca9312255bdd4642ad80de748ba69745e7ff8fa66b",
-        night: "aa95fa61aebfc2ea8883792db1eb05da6da25f787a2887565a57b170de542410",
+        color: "6721ba15c14669f47e44a65b96a1fcc928511e489876fa80e7ce8061a22ff8d6",
+        bw: "4628f757a9f946ee9853e09eea6efee35a6fceb166d74a455fc932e2ff3f5714",
+        night: "69d565665284f6780ee7c8703e48f778a3f916ad56288df5a3db6b4ee93fa65f",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "2a5b2cc9b4cb9b8e0982108c3f0d8b5d09134cd25597b401b482c0d72e33e88e",
+        negative: "29555dabf587ee127a6124e265cc8139620493799f56b71ef3616fce87981d13",
     },
 };
 
-test("golden checksums per process on the synthetic scene (five skies) — and DEVELOP_V020 develops it exactly as 0.2.0 did", () => {
+test("golden checksums per process on the synthetic scene (five skies) — and DEVELOP_V020 develops it with 0.2.0's block colours under today's sky", () => {
     const words = scene();
     /** @type {Record<string, Record<string, string>>} */
     const got = {}, v020 = {};
@@ -235,7 +240,7 @@ test("golden checksums per process on the synthetic scene (five skies) — and D
     }
     if (process.env.GOLDEN) console.log(JSON.stringify({ GOLDEN: got, GOLDEN_V020: v020 }, null, 4));
     assert.deepEqual(got, GOLDEN);
-    assert.deepEqual(v020, GOLDEN_V020, "DEVELOP_V020 = the development of 0.2.0");
+    assert.deepEqual(v020, GOLDEN_V020, "DEVELOP_V020 = 0.2.0's block colours under today's sky");
 });
 
 test("the golden scene's processes differ from each other and from sky to sky", () => {

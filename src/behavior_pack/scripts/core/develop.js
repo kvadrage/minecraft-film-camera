@@ -431,11 +431,13 @@ export function rampColor(keys, t, out) {
  * @typedef {{ tintTexture?: number, faceShade?: readonly number[], mapTexture?: Readonly<Record<number, readonly number[]>> | null }} DevelopOptions
  *   tintTexture: TINT_TEXTURE unless given — 1 develops a biome-tinted block in its tint itself, as before the retail
  *   calibration (tests compare old frames with v0.1.2's own development that way); faceShade: FACE_SHADE unless given (4
- *   numbers); mapTexture: MAP_TEXTURE unless given, null for none. DEVELOP_V020 = the development of 0.2.0.
+ *   numbers); mapTexture: MAP_TEXTURE unless given, null for none. DEVELOP_V020 = 0.2.0's block colours (no option
+ *   reaches the sky: it is core/sky.js's, re-fitted in 0.2.1).
  */
 /**
- * The options that develop as 0.2.0 did (the block face shades with E/W 0.65, no MAP_TEXTURE; TINT_TEXTURE as since the
- * calibration of 2026-12-17) — with { tintTexture: 1 } added, as v0.1.2 did.
+ * The options that develop the blocks as 0.2.0 did (the block face shades with E/W 0.65, no MAP_TEXTURE; TINT_TEXTURE as
+ * since the calibration of 2026-12-17) — with { tintTexture: 1 } added, as v0.1.2 did; the sky and the haze are today's
+ * (core/sky.js has no 0.2.0 sky).
  * @type {Readonly<DevelopOptions>}
  */
 export const DEVELOP_V020 = Object.freeze({ faceShade: FACE_SHADE_V020, mapTexture: null });
