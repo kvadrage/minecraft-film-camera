@@ -346,7 +346,8 @@ src/behavior_pack/
       the water probe over getBlock)
     B capture + film: capture_engine.js / film_engine.js (installs), capture_env.js (the only B module with the game
       API), capture_area.js (the instant shutter, sounds, job, commit, the weather handler), capture_world.js (the
-      CaptureWorld adapter, CAPTURE_SIZE, CAPTURE_OWN_BLOCKS, CAPTURE_BIOME_TINTS + tintAt, CAPTURE_MATERIALS,
+      CaptureWorld adapter, CAPTURE_SIZE, CAPTURE_OWN_BLOCKS, CAPTURE_BIOME_TINTS + tintAt, CAPTURE_MATERIALS +
+      scheduleWarmup,
       readSnapshot: pose + entities + the weather from the sky, F61),
       film_area.js (load, rewind — waits for pending captures and a development —, eject, sweep incl. cursor / ender
       chest / bundles, prune)
@@ -489,8 +490,10 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   path's frames are 0.2.0's, no shutter is raised in water, F116). No extra ray, and per traced pixel the same light
   lookups as without it — but with adaptive sampling (on in production) the rule's other words can change which pixels
   are copied (a rich 160×120 scene: 8,875 against 8,873 casts), and a word under a water surface takes the surface's light
-  cell, not its own (the same number of light calls, a few other cells read). engine/capture_engine.js builds the rule's
-  candidate tables (warmMaterials) 20 ticks after its install, so no capture builds one inside a pixel's step.
+  cell, not its own (the same number of light calls, a few other cells read). engine/capture_engine.js's install builds the
+  rule's candidate tables (warmMaterials) 20 ticks later (engine/capture_world.js scheduleWarmup, WARM_DELAY_TICKS), so
+  no capture builds one inside a pixel's step (engine_capture.test.mjs: the call, its delay and every table it builds —
+  core/capture_plan.js __materials, tests only).
   `queue` (job queue ≤ 16, up to 3 captures AND 1 development per player (perKind), runSlice with the ms budget, the
   pacer 20 → 10 → 5 ms; **captures before developments**: a free slot goes to the oldest waiting capture, a running
   development is set aside at a tick boundary for a waiting capture and resumed when none waits (its start() runs
@@ -1494,8 +1497,8 @@ the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured 
   applied: the lead's call.
 
 ## Testing
-- `npm test` (unit: 1360 tests on the merged 0.2.1 tree with the azaleas' picks (F120), integrate/v0.2.1, 2026-12-18 — 2
-  of them skip without the classic tests/e2e/.data-1.26.70.3 —; 1359 at the merge: the polish's text rules, pack
+- `npm test` (unit: 1361 tests on integrate/v0.2.1 with the review's warm-up test, 2026-12-18 — 2 of them skip without
+  the classic tests/e2e/.data-1.26.70.3 —; 1360 with the azaleas' picks (F120); 1359 at the merge: the polish's text rules, pack
   descriptions and bump tool, run-locked.sh's 7 (tests/unit/run_locked.test.mjs: a temp lock dir and a stub run.sh), the
   sky re-fit and the materials calibration with their review fixes; on their branches the polish 1330 (1337 with
   run-locked.sh), fix/v0.2-sky 1323 (1322 before its review fixes), fix/v0.2-materials 1345 (1336 before them); 1323 on

@@ -4,6 +4,7 @@
 // a voxel fake world as the Dimension.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
     createCaptureArea, dropCode, SHUTTER_SOUND, WINDER_SOUND, SHUTTER_VOLUME, SHUTTER_NEAR_VOLUME, SHUTTER_HEAR_RADIUS,
     SHUTTER_PITCH, WINDER_DELAY_TICKS, WINDER_VOLUME, CLICK_HOLD_TICKS,
@@ -14,7 +15,7 @@ import {
     weatherOfEvent, readWeather, skyWeather, openSkyLight, shutterWeather, SKY_WX,
     WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H, CAPTURE_SIZE, CAPTURE_RULES, ADAPTIVE_MIN_W,
     CAPTURE_OWN_BLOCKS, CAPTURE_BIOME_TINTS, CAPTURE_MATERIALS,
-    ENCODE_POSITIONS,
+    ENCODE_POSITIONS, WARM_DELAY_TICKS, scheduleWarmup,
 } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import { createFilmArea } from "../../src/behavior_pack/scripts/engine/film_area.js";
 import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
@@ -26,9 +27,9 @@ import {
     frameKey, rollKey, rollInfo, storedFrames, FILM_STORE_MAX, FILM_SHARE_MAX, ORPHAN_AGE, OP_HINT_TICKS, decodeRollRecord,
 } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, parseCam, parseFilmData } from "../../src/behavior_pack/scripts/core/item_data.js";
-import { kindOf, KIND_BLOCK, KIND_ENTITY, hasFlag, FLAG_GLASS } from "../../src/behavior_pack/scripts/core/pixel.js";
+import { kindOf, KIND_BLOCK, KIND_ENTITY, hasFlag, FLAG_GLASS, FLAG_FOLIAGE, FLAG_EMISSIVE } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { zoomFov } from "../../src/behavior_pack/scripts/core/zoom.js";
-import { runCapture } from "../../src/behavior_pack/scripts/core/capture_plan.js";
+import { runCapture, __materials, FULL_LIGHT } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { basisFromRotation, rayCamera, screenDir } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { QUEUE_CAP, PLAYER_CAPTURES_MAX, PLAYER_DEVELOPS_MAX } from "../../src/behavior_pack/scripts/core/queue.js";
 import {
@@ -1544,4 +1545,30 @@ test("a shot into chunks that are loaded but not ticking (rays come back with bl
     } finally {
         s.restore();
     }
+});
+
+// The materials rule's candidate tables are built once, out of any capture's pixel step: engine/capture_engine.js's
+// install calls scheduleWarmup (it cannot run under node: it imports the game through capture_env.js), which asks for
+// them WARM_DELAY_TICKS later. Without it the first capture of a session builds them inside one pixel's step (the same
+// words, one longer step: the review of 2026-12-18 found nothing tested this).
+test("the materials rule's tables are built WARM_DELAY_TICKS after the capture area's install, not inside a capture: scheduleWarmup asks ctx.later for one call ≥ 1 tick away that builds every candidate set (block words plain, foliage, emissive, both; entity words plain and emissive) and the foliage's green flags at full light; engine/capture_engine.js's install calls it", () => {
+    assert.equal(CAPTURE_MATERIALS, true, "the rule is on in every shutter");
+    assert.ok(Number.isInteger(WARM_DELAY_TICKS) && WARM_DELAY_TICKS >= 1, "out of the install's own tick");
+    __materials.reset();
+    assert.deepEqual(__materials.tables(), [], "no table before the warm-up");
+    /** @type {{ ticks: number, fn: () => void }[]} */
+    const later = [];
+    scheduleWarmup({ later: (ticks, fn) => { later.push({ ticks, fn }); } });
+    assert.equal(later.length, 1, "one deferred call");
+    assert.equal(later[0].ticks, WARM_DELAY_TICKS);
+    assert.deepEqual(__materials.tables(), [], "scheduling builds nothing yet");
+    later[0].fn();
+    const built = new Map(__materials.tables().map((t) => [t.key, t.green]));
+    for (const flags of [0, FLAG_FOLIAGE, FLAG_EMISSIVE, FLAG_FOLIAGE | FLAG_EMISSIVE]) assert.ok(built.has(flags), `block words, flags ${flags}`);
+    for (const flags of [0, FLAG_EMISSIVE]) assert.ok(built.has(~flags), `entity words, flags ${flags}`);
+    assert.ok((built.get(FLAG_FOLIAGE) ?? []).some((k) => String(k) === String(FULL_LIGHT) || String(k).startsWith(`${FULL_LIGHT}|`)), "the foliage's green flags at full light");
+    // the install (a game import keeps it out of node): it schedules the warm-up, nothing else builds the tables
+    const src = readFileSync(new URL("../../src/behavior_pack/scripts/engine/capture_engine.js", import.meta.url), "utf8");
+    const body = src.slice(src.indexOf("export function install"), src.indexOf("\n}\n", src.indexOf("export function install")));
+    assert.match(body, /\bscheduleWarmup\(ctx\);/, "install(ctx) calls scheduleWarmup(ctx)");
 });

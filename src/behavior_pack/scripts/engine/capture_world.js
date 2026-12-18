@@ -26,6 +26,7 @@
 //    weatherChange when a night's sleep ends the rain.
 
 import { FRAME_SIZES, createStoreFrameEncoder, fitHeader } from "../core/codec.js";
+import { warmMaterials } from "../core/capture_plan.js";
 import { REACH_MAX } from "../core/reach.js";
 import { forwardFromRotation } from "../core/raymath.js";
 import { visibleEntities, SPECTATOR } from "./entities.js";
@@ -98,6 +99,17 @@ export const CAPTURE_BIOME_TINTS = true;
  * leaves and sugar cane follow the tints that rule reads).
  */
 export const CAPTURE_MATERIALS = true;
+/** Ticks after the capture area's install before the materials rule's tables are built (out of the load's busy ticks). */
+export const WARM_DELAY_TICKS = 20;
+/**
+ * Schedules the materials rule's candidate tables (core/capture_plan.js warmMaterials) WARM_DELAY_TICKS after the capture
+ * area's install (engine/capture_engine.js), when the rule is on: so no capture builds one inside a pixel's step (a slice
+ * cannot split a pixel; 1–2 ms each in node). A capture before it gives the same words — it builds what it needs then.
+ * @param {{ later(ticks: number, fn: () => void, tag?: string): unknown }} ctx
+ */
+export function scheduleWarmup(ctx) {
+    if (CAPTURE_MATERIALS) ctx.later(WARM_DELAY_TICKS, () => warmMaterials(), "B warm");
+}
 /** Adaptive sampling only from this picture width on (the spike measured it at 120×90 and 160×120). */
 export const ADAPTIVE_MIN_W = 120;
 /** The per-frame code's mode letter (spec §1 m: mode p|n|t + zoom 1|h|2|4|8). */

@@ -1483,6 +1483,15 @@ export function warmMaterials() {
     nearestMaterial([0, 0, 0], FLAG_FOLIAGE, FULL_LIGHT);
 }
 /**
+ * Tests only (tests/unit/engine_capture.test.mjs, the warm-up): the materials rule's tables built so far — per candidate
+ * set its key (a block word's flags, ~flags for an entity word's) and the keys of the green flags built for it — and a
+ * reset that forgets them all (the next pick builds what it needs again; the picks themselves do not change).
+ */
+export const __materials = Object.freeze({
+    tables: () => [...candidateSets].map(([key, set]) => ({ key, green: [...set.green.keys()] })),
+    reset: () => candidateSets.clear(),
+});
+/**
  * materials: the game's water colour of a map_color water tint (WATER_HSV: hue, saturation and value moved as the plains
  * water's are). @param {ReadonlyArray<number>} rgb 0..255 @returns {RGB}
  */
