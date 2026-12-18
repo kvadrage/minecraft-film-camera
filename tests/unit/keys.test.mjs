@@ -64,6 +64,8 @@ const CONTRACT = Object.freeze({
     [`${M}item.camera`]: 1, [`${M}item.exposed`]: 1, [`${M}item.snapshot`]: 1, [`${M}item.handbook`]: 1,
     [`${M}vframe.snapshot`]: 0, [`${M}vframe.refused`]: 0,
     [`${M}frame.empty`]: 0, [`${M}frame.hold`]: 0, [`${M}frame.view_only`]: 0, [`${M}frame.limit`]: 1,
+    // v0.2: a Photo Frame over a record this version cannot read (a later version's) — a tap's line and a breaker's
+    [`${M}frame.unreadable`]: 0, [`${M}frame.kept`]: 0,
     [`${M}dark.film`]: 2, [`${M}dark.process`]: 1, [`${M}dark.costs`]: 1, [`${M}dark.ok`]: 0, [`${M}dark.missing`]: 1, [`${M}dark.room`]: 1,
     [`${M}dark.btn.develop`]: 1, [`${M}dark.btn.bw`]: 0, [`${M}dark.btn.change`]: 0, [`${M}dark.btn.negatives`]: 0,
     [`${M}dark.or`]: 2, [`${M}dark.done`]: 1,

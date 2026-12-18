@@ -428,3 +428,6 @@ filmcam.status.exposing=Кадров готовится: %s
 filmcam.status.capture_ms=время съёмки за тик: %s
 ## flow v0.2
 filmcam.viewer.again=Посмотреть ещё раз
+## frames v0.2
+filmcam.msg.frame.unreadable=Этому снимку нужна новая версия Film Camera
+filmcam.msg.frame.kept=Снимок остался здесь: ждёт новую версию

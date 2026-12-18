@@ -13,7 +13,7 @@ import {
     captureStart, captureEnd, proveCapture, actionbarWith, captured, CAPTURE,
 } from "./e2e_harness.js";
 import { snapshot, exposedFilm, loadedCamera, camera, give, fillInventory, header } from "./e2e_fixtures.js";
-import { FRAME_BLOCK, SOUND, MSG, POLL_EVERY_TICKS, frameKey, readRecord, identityOf, frameList, frameCount } from "./core/frames.js";
+import { FRAME_BLOCK, SOUND, MSG, POLL_EVERY_TICKS, frameKey, readRecord, identityOf, frameList, frameCount, unreadableCount } from "./core/frames.js";
 import { SNAPSHOT_IDS, PROCESS_RANGES, encodeSnapshot, encodePhotoFrameRecord, decodePhotoFrameRecord, utf8Bytes } from "./core/codec.js";
 import { snapshotSnap } from "./core/darkroom.js";
 import { frameInternals, RECHECK_TICKS } from "./engine/frame_logic.js";
@@ -929,6 +929,197 @@ test("frames: dup over loss — a snapshot that can't be dropped keeps its recor
     }
 }, { nocheats: true });
 
+// ── never destroy what this version cannot read (v0.2, 2026-12-17) ────────────────────────────────────────────────
+// A Photo Frame whose world record EXISTS but is no record this version reads — what a later version's frames are after
+// a return to this one. The upgrade experiment ran it the other way round on a real world: v0.1.2 read a frame with a
+// v0.2 snapshot as empty, set its look to empty, hung another snapshot OVER the record and deleted it with the frame.
+// Here the records are planted (a real record, stamped the way a later version would stamp its own) and everything a
+// player or the world can do to the frame is done for real: taps, a survival break, a broken wall, a command.
+
+/** A real record of this version, stamped as a later version's: pic 'P9:…', "v":2 with a field we don't know, cut short. */
+function laterRecords(by = { id: "-99", name: "Later" }) {
+    const good = JSON.parse(smallRecord("night", by.id, by.name));
+    return {
+        pic: JSON.stringify({ ...good, pic: "P9:" + good.pic.slice(3) }),
+        v2: JSON.stringify({ ...good, v: 2, wall: { w: 2, h: 2 } }),
+        cut: JSON.stringify(good).slice(0, 220),
+    };
+}
+/** Plant a raw value under a frame's key and rebuild the index from the world, as a world load would. */
+function plant(s, raw) {
+    M.ctx.kv.set(s.key, raw);
+    M.inject.reloadWorldStore();
+}
+const rawAt = (s) => M.ctx.kv.get(s.key);
+
+test("frames: a record this version cannot read (pic 'P9:…', \"v\":2, cut short) — a tap never calls the frame empty: 'This snapshot needs a newer Film Camera', no viewer, nothing hung over it, its look and its bytes untouched (a stick, a snapshot, an Adventure player, the poll)", async () => {
+    const spots = [spot(2, 9), spot(6, 9), spot(10, 9)];
+    const raws = Object.values(laterRecords());
+    const view = spy("viewer", "openFrame");
+    const sounds = spySounds();
+    try {
+        spots.forEach((s, k) => { build(s, { pic: 3 }); plant(s, raws[k]); });
+        check("the fixtures are unreadable to this version, each for its own reason", raws.every((r) => readRecord(r) === null));
+        check("at load: none is indexed (no cap counts them), all three are known as unreadable, nothing was rewritten",
+            frameCount(M.ctx.frames) === 0 && unreadableCount(M.ctx.frames) === 3 && spots.every((s, k) => rawAt(s) === raws[k]) &&
+            frameList(M.ctx.frames).length === 0 && frameList(M.ctx.frames, { unreadable: true }).filter((e) => e.unreadable === true).length === 3,
+            { frames: frameCount(M.ctx.frames), unreadable: unreadableCount(M.ctx.frames) });
+        const a = spawnSim("fr_unr_a", spots[1].pos.x - Z.x0, spots[1].pos.z - Z.z0 - 3, 0);
+        const adv = spawnSim("fr_unr_v", spots[1].pos.x - Z.x0 + 1, spots[1].pos.z - Z.z0 - 3, 0, GameMode.Adventure);
+        await sleep(10);
+        const obs = observe(a);
+        for (let k = 0; k < spots.length; k++) {
+            const s = spots[k], label = Object.keys(laterRecords())[k];
+            a.teleport({ x: s.pos.x + 0.5, y: Y, z: s.pos.z - 1.5 });
+            // with anything else in the hand (a stick: a simulated player's empty hand fires no event)
+            give(a, "minecraft:stick", 1, 0);
+            a.selectedSlotIndex = 0;
+            await sleep(12);
+            let from = CAPTURE.calls.length;
+            tapFrame(a, s, 0);
+            await sleep(4);
+            if (obs) check(`${label}: a tap says 'This snapshot needs a newer Film Camera'`, said(from, a, MSG.unreadable) && !said(from, a, MSG.empty) && !said(from, a, MSG.hold),
+                CAPTURE.calls.slice(from).filter((c) => c.kind === "actionbar").map((c) => JSON.stringify(c.value).slice(0, 90)));
+            // with a snapshot: v0.1.2 hung it over the record
+            const snap = snapshot(a, { process: "color", slot: 1 });
+            a.selectedSlotIndex = 1;
+            await sleep(12);
+            from = CAPTURE.calls.length;
+            tapFrame(a, s, 1);
+            await sleep(4);
+            if (obs) check(`${label}: a tap with a snapshot says the same`, said(from, a, MSG.unreadable));
+            check(`${label}: nothing was hung over it — the record's bytes are the same, the snapshot is still in the hand`, rawAt(s) === raws[k] &&
+                snapOf(slotOf(a, 1)) === snap.snap && picOfItem(slotOf(a, 1)) === snap.pic && !M.ctx.frames.index.has(s.key), { same: rawAt(s) === raws[k], slot: slotOf(a, 1)?.typeId });
+            check(`${label}: the frame's look is not repaired to empty (pic stays 3)`, picAt(s.pos) === 3, picAt(s.pos));
+            a.getComponent("minecraft:inventory").container.clearAll();
+        }
+        // an Adventure player (they only look): the same line, not 'You can only look here' over an "empty" frame
+        give(adv, "minecraft:stick", 1, 0);
+        adv.teleport({ x: spots[0].pos.x + 0.5, y: Y, z: spots[0].pos.z - 1.5 });
+        await sleep(12);
+        const obsV = observe(adv);
+        const fromV = CAPTURE.calls.length;
+        tapFrame(adv, spots[0], 0);
+        await sleep(4);
+        if (obsV) check("an Adventure player's tap: the same line", said(fromV, adv, MSG.unreadable));
+        check("no viewer opened, no frame sound played, in all seven taps", view.calls.length === 0 && sounds.calls.length === 0, { viewer: view.calls.length, sounds: sounds.calls.map((c) => c.id) });
+        // the poll (every 40 ticks) has nothing to do with such a record
+        await sleep(POLL_WAIT);
+        check("after two poll periods: the three records byte for byte, the looks as they were, still in no cap",
+            spots.every((s, k) => rawAt(s) === raws[k] && picAt(s.pos) === 3) && frameCount(M.ctx.frames) === 0 && unreadableCount(M.ctx.frames) === 3,
+            spots.map((s, k) => [rawAt(s) === raws[k], picAt(s.pos)]));
+        check("the engine counted the refusals", (frameInternals.engine?.stats.unreadable ?? 0) >= 7, frameInternals.engine?.stats.unreadable);
+    } finally {
+        view.restore(); sounds.restore(); captureEnd();
+        await clear(...spots);
+    }
+}, { nocheats: true });
+
+test("frames: a record this version cannot read outlives its frame — a survival break (the frame item drops, the breaker reads 'The snapshot stays here…', a full inventory does not stop it), a wall broken behind it (the frame pops), /setblock air: the bytes stay, no snapshot is made, and a frame placed there again takes nothing", async () => {
+    const sA = spot(14, 9), sB = spot(18, 9), sC = spot(22, 9);
+    const raws = laterRecords();
+    const sounds = spySounds();
+    const breaks = spyBreaks();
+    try {
+        build(sA, { pic: 4 }); build(sB, { pic: 2 }); build(sC, { pic: 1 });
+        plant(sA, raws.pic); plant(sB, raws.v2); plant(sC, raws.cut);
+        // A: a survival player with a FULL inventory breaks the frame (a readable full frame would refuse: 'Make room…')
+        const a = spawnSim("fr_unb_a", sA.pos.x - Z.x0, sA.pos.z - Z.z0 - 3, 0);
+        await sleep(10);
+        const obs = observe(a);
+        fillInventory(a);
+        const from = CAPTURE.calls.length;
+        await breakAt(a, sA.pos);
+        await waitFor(() => typeAt(sA.pos) === AIR, 80, 2);
+        try { a.stopBreakingBlock(); } catch { /* done */ }
+        await sleep(5);
+        check("a survival break: the frame is gone (not cancelled by the full inventory), onBreak ran once", typeAt(sA.pos) === AIR && breaks.at(sA.pos).length === 1, { type: typeAt(sA.pos), onBreak: breaks.at(sA.pos).length });
+        check("…the record is KEPT byte for byte (v0.1.2 deleted it with the frame)", rawAt(sA) === raws.pic && M.ctx.frames.unreadable?.has(sA.key) === true && !M.ctx.frames.index.has(sA.key), rawAt(sA) === raws.pic);
+        let drops = itemsNear(sA.centre, 4);
+        check("…the frame item drops as usual, and no snapshot item was made of the record", drops.some((d) => d.typeId === FRAME_BLOCK) && !drops.some((d) => d.typeId?.startsWith("filmcam:snapshot")) &&
+            !invItems(a).some((it) => it.typeId?.startsWith("filmcam:snapshot")), drops.map((d) => d.typeId));
+        if (obs) check("…the breaker reads 'The snapshot stays here for a newer Film Camera', not 'Make room…'", said(from, a, MSG.kept) && !said(from, a, MSG.invFull),
+            CAPTURE.calls.slice(from).filter((c) => c.kind === "actionbar").map((c) => JSON.stringify(c.value).slice(0, 90)));
+        killItems();
+        // a frame put there again: it adopts nothing, looks empty, and still takes no snapshot over the record
+        a.getComponent("minecraft:inventory").container.clearAll();
+        build(sA);
+        const snap = snapshot(a, { process: "bw", slot: 0 });
+        a.teleport({ x: sA.pos.x + 0.5, y: Y, z: sA.pos.z - 1.5 });
+        await sleep(12);
+        const from2 = CAPTURE.calls.length;
+        tapFrame(a, sA, 0);
+        await sleep(4);
+        check("a new frame over the kept record: a tap with a snapshot hangs nothing — the bytes are the same, the snapshot stays in the hand, the frame stays as placed (pic 0)",
+            rawAt(sA) === raws.pic && snapOf(slotOf(a, 0)) === snap.snap && picAt(sA.pos) === 0, { same: rawAt(sA) === raws.pic, pic: picAt(sA.pos) });
+        if (obs) check("…with 'This snapshot needs a newer Film Camera'", said(from2, a, MSG.unreadable));
+        // B: a player breaks the wall behind the frame — the support check pops it one tick later
+        const c = spawnSim("fr_unb_c", sB.pos.x - Z.x0, sB.pos.z - Z.z0 - 3, 0, GameMode.Creative);
+        await sleep(10);
+        c.teleport({ x: sB.wall.x + 2.5, y: Y, z: sB.wall.z + 0.5 });
+        await sleep(3);
+        const soundsFrom = sounds.calls.length;
+        c.breakBlock(sB.wall, Direction.East);
+        await waitFor(() => typeAt(sB.pos) === AIR, 20, 1);
+        await sleep(3);
+        drops = itemsNear(sB.centre, 2.5);
+        check("the wall broken behind it: the frame pops like any frame (air, the frame item, block.itemframe.break)", typeAt(sB.wall) === AIR && typeAt(sB.pos) === AIR &&
+            drops.filter((d) => d.typeId === FRAME_BLOCK).length === 1 && sounds.calls.slice(soundsFrom).some((x) => x.id === SOUND.pop && near(x.loc, sB.centre)),
+            { wall: typeAt(sB.wall), frame: typeAt(sB.pos), drops: drops.map((d) => d.typeId) });
+        check("…and the record stays where it is, byte for byte; no snapshot dropped", rawAt(sB) === raws.v2 && !drops.some((d) => d.typeId?.startsWith("filmcam:snapshot")), rawAt(sB) === raws.v2);
+        killItems();
+        // C: a command removes the frame (no player)
+        cmd(`setblock ${sC.pos.x} ${sC.pos.y} ${sC.pos.z} air`);
+        await sleep(4);
+        check("/setblock air over the frame: onBreak ran, the record stays byte for byte, nothing dropped", typeAt(sC.pos) === AIR && breaks.at(sC.pos).length === 1 && rawAt(sC) === raws.cut &&
+            itemsNear(sC.centre, 2.5).length === 0, { onBreak: breaks.at(sC.pos).length, same: rawAt(sC) === raws.cut, drops: itemsNear(sC.centre, 2.5).map((d) => d.typeId) });
+        // the poll never comes for them, frame or no frame
+        await sleep(POLL_WAIT);
+        check("two poll periods later all three records are still there, byte for byte, and in no cap", rawAt(sA) === raws.pic && rawAt(sB) === raws.v2 && rawAt(sC) === raws.cut &&
+            frameCount(M.ctx.frames) === 0 && unreadableCount(M.ctx.frames) === 3, { frames: frameCount(M.ctx.frames), unreadable: unreadableCount(M.ctx.frames) });
+    } finally {
+        sounds.restore(); breaks.restore(); captureEnd();
+        await clear(sA, sB, sC);
+    }
+}, { nocheats: true });
+
+test("frames: an operator can still clear a record this version cannot read — adminTake on a key frameList marks unreadable deletes it (a Member's call changes nothing), the frame there is an ordinary empty frame again; a readable record is still taken, not cleared", async () => {
+    const s = spot(26, 9), s2 = spot(29, 9);
+    const raws = laterRecords();
+    try {
+        build(s, { pic: 3 });
+        plant(s, raws.v2);
+        plant(s2, raws.pic); // no frame block at all: the record of a frame that was broken
+        const member = spawnSim("fr_unc_m", s.pos.x - Z.x0, s.pos.z - Z.z0 - 3, 0);
+        const op = spawnSim("fr_unc_op", s.pos.x - Z.x0 + 1, s.pos.z - Z.z0 - 3, 0);
+        makeOperator(op);
+        fillInventory(op); // a clear gives nothing: no room is needed
+        await sleep(10);
+        const listed = frameList(M.ctx.frames, { unreadable: true });
+        check("frameList with `unreadable`: both listed after the readable ones, marked, with their size and no hanger; the plain list (the command's today) has neither",
+            listed.length === 2 && listed.every((e) => e.unreadable === true && e.by === "" && e.byId === "" && e.bytes === utf8Bytes(String(M.ctx.kv.get(e.key)))) &&
+            frameList(M.ctx.frames).length === 0, listed.map((e) => [e.n, e.key, e.bytes, e.unreadable]));
+        let r = M.ENGINE.frames.adminTake(member, s.key);
+        check("a Member's call: 'rights', the bytes stay", r.ok === false && r.outcome === "rights" && rawAt(s) === raws.v2, r);
+        r = M.ENGINE.frames.adminTake(op, s.key);
+        await sleep(2);
+        check("the operator's call: 'cleared' — the record is deleted, nothing was given, the frame shows empty (pic 0)", r.ok === true && r.outcome === "cleared" && rawAt(s) === undefined &&
+            picAt(s.pos) === 0 && !invItems(op).some((it) => it.typeId?.startsWith("filmcam:snapshot")), { r, pic: picAt(s.pos) });
+        r = M.ENGINE.frames.adminTake(op, s2.key);
+        check("…also where no frame stands any more", r.outcome === "cleared" && rawAt(s2) === undefined && unreadableCount(M.ctx.frames) === 0, r);
+        // the place is an ordinary frame again
+        const snap = await hang(member, s, "color");
+        check("a snapshot hangs there now", readRecord(rawAt(s))?.pic === snap.pic && picAt(s.pos) === 2 && M.ctx.frames.index.has(s.key), picAt(s.pos));
+        // and a readable record goes the old way
+        op.getComponent("minecraft:inventory").container.clearAll();
+        r = M.ENGINE.frames.adminTake(op, s.key);
+        await sleep(2);
+        check("a readable record is TAKEN by the same call (the snapshot in the operator's inventory), never cleared", r.outcome === "taken" && invItems(op).some((it) => snapOf(it) === snap.snap), r.outcome);
+    } finally {
+        await clear(s, s2);
+    }
+}, { nocheats: true });
+
 // ── persistence ────────────────────────────────────────────────────────────────
 
 const PERSIST_KEY = "filmcam_test:frames";
@@ -964,3 +1155,37 @@ persist("frames: a hung snapshot and its frame survive a restart (the record, th
 
 
 
+
+const UNREADABLE_NOTE = "filmcam_test:frames_unreadable";
+persist("frames: a record this version cannot read survives a restart untouched (not indexed, its frame's look kept), and the frame still says so on a tap", {
+    async a() {
+        const s = spot(26, 28);
+        build(s, { pic: 4 });
+        const raw = laterRecords().v2;
+        plant(s, raw);
+        check("phase A: planted, known as unreadable", rawAt(s) === raw && M.ctx.frames.unreadable?.has(s.key) === true && picAt(s.pos) === 4);
+        M.ctx.kv.set(UNREADABLE_NOTE, raw);
+    },
+    async b() {
+        const s = spot(26, 28);
+        const raw = M.ctx.kv.get(UNREADABLE_NOTE);
+        check("phase B: the test's note survived", typeof raw === "string" && raw.length > 100);
+        check("the world load rewrote nothing: the record is the same bytes, in no cap, known as unreadable", rawAt(s) === raw && !M.ctx.frames.index.has(s.key) &&
+            M.ctx.frames.unreadable?.get(s.key) === utf8Bytes(String(raw)), { same: rawAt(s) === raw, unreadable: unreadableCount(M.ctx.frames) });
+        await waitFor(() => typeAt(s.pos) === FRAME_BLOCK, 100, 5);
+        check("the frame still shows the look the other version left (pic 4)", picAt(s.pos) === 4, picAt(s.pos));
+        const p = spawnSim("fr_unr_pb", s.pos.x - Z.x0, s.pos.z - Z.z0 - 2, 0);
+        await sleep(10);
+        const obs = observe(p);
+        snapshot(p, { process: "ir", slot: 0 });
+        await sleep(12);
+        const from = CAPTURE.calls.length;
+        tapFrame(p, s, 0);
+        await sleep(4);
+        if (obs) check("a tap with a snapshot after the restart: 'This snapshot needs a newer Film Camera'", said(from, p, MSG.unreadable));
+        check("…and the record is still the same bytes, the snapshot still in the hand", rawAt(s) === raw && !!snapOf(slotOf(p, 0)) && picAt(s.pos) === 4);
+        captureEnd();
+        M.ctx.kv.set(UNREADABLE_NOTE, undefined);
+        await clear(s);
+    },
+});

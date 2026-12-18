@@ -429,3 +429,6 @@ filmcam.status.exposing=Frames being exposed: %s
 filmcam.status.capture_ms=capture time per tick: %s
 ## flow v0.2
 filmcam.viewer.again=Look again
+## frames v0.2
+filmcam.msg.frame.unreadable=This snapshot needs a newer Film Camera
+filmcam.msg.frame.kept=The snapshot stays here for a newer Film Camera

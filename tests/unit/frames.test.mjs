@@ -6,7 +6,7 @@ import {
     WRONG_READING_GAP, VANILLA_FRAMES, SOUND, MSG, FACE_NORMALS,
     frameKey, parseFrameKey, clampPic, expectedPic, isSnapshotType, readRecord, identityOf, sameIdentity, isViewOnly, supportOf,
     neighbourFrames, vanillaFrameRule, snapshotItem, loadFrames, frameCount, hangerCount, capCheck, nextPollKeys, frameList,
-    frameStatus, breakGuard, commitFrame, encodeHangRecord,
+    frameStatus, breakGuard, commitFrame, encodeHangRecord, unreadableCount,
 } from "../../src/behavior_pack/scripts/core/frames.js";
 import { memoryKV } from "../../src/behavior_pack/scripts/core/film_store.js";
 import {
@@ -55,7 +55,7 @@ function world(o = {}) {
     /** @type {[string, string][]} */
     const deferred = [];
     const kv0 = memoryKV();
-    if (o.record) kv0.map.set(KEY, o.record);
+    if (o.record !== undefined) kv0.map.set(KEY, o.record);
     const kv = { ...kv0, set: (/** @type {string} */ k, /** @type {string | undefined} */ v) => (log.push(["kv", v === undefined ? "delete" : "set", k]), kv0.set(k, v)) };
     /** @type {Map<string, { typeId: string, pic: number, face: string }>} */
     const blocks = new Map([[pk(POS), { typeId: o.typeId ?? FRAME_BLOCK, pic: o.pic ?? 0, face: o.face ?? "north" }]]);
@@ -241,6 +241,7 @@ test("loadFrames: the index from the property ids; unreadable records are report
     kv.map.set(frameKey({ dim: DIM, x: 7, y: 8, z: 9 }), "{broken");
     kv.map.set("filmcam:fr|aaaaaaaa|0", "x");
     kv.map.set("filmcam:pf|nonsense", "x");
+    const before = new Map(kv.map);
     const { frames, damaged } = loadFrames(kv);
     assert.equal(frameCount(frames), 2);
     assert.deepEqual(damaged, [frameKey({ dim: DIM, x: 7, y: 8, z: 9 })]);
@@ -249,7 +250,13 @@ test("loadFrames: the index from the property ids; unreadable records are report
     assert.deepEqual(list.map((e) => [e.n, e.x, e.byId]), [[1, 1, "P1"], [2, 4, "P2"]]);
     assert.equal(list[0].bytes, recordJson("bw", "P1").length);
     assert.deepEqual(Object.keys(list[0]).sort(), ["by", "byId", "bytes", "dim", "key", "n", "x", "y", "z"], "the list's fields (E's /filmcam:frames)");
-    assert.deepEqual(frameStatus(frames), { frames: 2, max: 128, perHanger: 32, bytes: list[0].bytes + list[1].bytes });
+    // the unreadable record: in no cap and not in the plain list, but remembered — and listed when asked for, after the others
+    assert.deepEqual([...(frames.unreadable ?? [])], [[frameKey({ dim: DIM, x: 7, y: 8, z: 9 }), 7]]);
+    assert.equal(unreadableCount(frames), 1);
+    assert.deepEqual(frameList(frames, { unreadable: true }).map((e) => [e.n, e.x, e.byId, e.bytes, e.unreadable]),
+        [[1, 1, "P1", list[0].bytes, undefined], [2, 4, "P2", list[1].bytes, undefined], [3, 7, "", 7, true]]);
+    assert.deepEqual(frameStatus(frames), { frames: 2, max: 128, perHanger: 32, bytes: list[0].bytes + list[1].bytes, unreadable: 1, unreadableBytes: 7 });
+    assert.deepEqual([...kv.map], [...before], "loading writes nothing");
     // the index keeps the pic each record asks for (the poll checks the block against it without parsing the record)
     assert.deepEqual([...frames.index.values()].map((e) => e.pic), [1, 2]);
 });
@@ -653,9 +660,6 @@ test("onBreak when the frame was replaced by itself: the record stays and pic is
     const empty = world();
     assert.equal(commitFrame(empty.fs, { type: "break", pos: POS, newTypeId: "minecraft:air" }, empty.env, 0).outcome, "empty");
     assert.deepEqual(empty.log, []);
-    const broken = world({ record: "{broken" });
-    commitFrame(broken.fs, { type: "break", pos: POS, newTypeId: "minecraft:air" }, broken.env, 0);
-    assert.equal(broken.kv.map.has(KEY), false, "an unreadable record dies with its frame");
 });
 
 test("breakGuard: a full frame and a breaker without a free slot → cancel with 'Make room in your inventory'", () => {
@@ -823,4 +827,213 @@ test("encodeHangRecord with a P2 picture: the cap is 12,288 B — any P2 snapsho
     const small = p2Snapshot("color");
     const base = { id: small.typeId, snap: JSON.parse(small.snap), pic: small.pic, by: "Alex", byId: "P1" };
     assert.deepEqual(encodeHangRecord({ ...base, name: "Н".repeat(255) }), { json: encodePhotoFrameRecord({ ...base, name: "Н".repeat(255) }), name: "Н".repeat(255) }, "a typical P2 picture keeps a 255-character name");
+});
+
+// ── never destroy what this version cannot read (v0.2, 2026-12-17) ────────────────────────────────────────────────
+// A later version's record after a return to this one — measured the other way round on a real world: v0.1.2 read a
+// Photo Frame with a v0.2 (P2) snapshot as empty, repaired its look to empty, hung another snapshot OVER the record and
+// deleted it with the frame. Every record below exists but is no record readRecord accepts.
+
+/** Records this version cannot read: [label, the stored string]. */
+function unreadableRecords() {
+    const good = JSON.parse(recordJson("night", "P7", 2, "Holiday"));
+    return /** @type {[string, string][]} */ ([
+        ["a picture format of a later version (pic 'P9:…')", JSON.stringify({ ...good, pic: "P9:" + good.pic.slice(3) })],
+        ["a record version of a later version (\"v\":2)", JSON.stringify({ ...good, v: 2, wall: { w: 2, h: 2 } })],
+        ["a snapshot version of a later version (snap.v 2)", JSON.stringify({ ...good, snap: { ...good.snap, v: 2 } })],
+        ["a process this version does not know", JSON.stringify({ ...good, id: "filmcam:snapshot_sepia", snap: { ...good.snap, p: "sepia" } })],
+        ["broken JSON", good.pic.slice(0, 40) + "{"],
+        ["a truncated record", JSON.stringify(good).slice(0, 200)],
+        ["an empty string", ""],
+    ]);
+}
+
+/** Everything a commit may have changed: the stored bytes, the block's look, every env call. */
+const untouched = (/** @type {ReturnType<typeof world>} */ w, /** @type {string} */ raw, /** @type {number} */ pic, /** @type {string} */ why) => {
+    assert.equal(w.kv.map.get(KEY), raw, `${why}: the stored bytes`);
+    assert.equal(w.block()?.pic, pic, `${why}: the block's look`);
+    assert.deepEqual(w.log.filter((l) => l[0] !== "log"), [], `${why}: no write, no drop, no sound`);
+};
+
+test("a Photo Frame over a record this version cannot read is not empty: a tap (empty-handed, with a snapshot, by a visitor) says 'This snapshot needs a newer Film Camera', hangs nothing over it and leaves the bytes and the look alone", () => {
+    assert.ok(unreadableRecords().every(([, raw]) => readRecord(raw) === null), "the fixtures are unreadable to this version");
+    for (const [label, raw] of unreadableRecords()) {
+        for (const pic of [3, 0]) { // the look the other version left, or none (a frame placed over the orphan record)
+            const s = snapshot("color", 9);
+            const w = world({ record: raw, pic });
+            assert.equal(frameCount(w.fs), 0, `${label}: not indexed — in no cap`);
+            assert.equal(unreadableCount(w.fs), 1, label);
+            const pl = w.addPlayer("P1", { slots: [s] });
+            w.addPlayer("V", { gameMode: "Adventure", slots: [s] });
+            const want = { ok: false, outcome: "unreadable", msg: { key: MSG.unreadable } };
+            assert.deepEqual(commitFrame(w.fs, { type: "tap", pos: POS, playerId: "P1" }, w.env, 0), want, `${label}: an empty-handed tap`);
+            untouched(w, raw, pic, `${label}: an empty-handed tap`);
+            assert.deepEqual(commitFrame(w.fs, { type: "tap", pos: POS, playerId: "P1", held: heldOf(s) }, w.env, 0), want, `${label}: a tap with a snapshot`);
+            untouched(w, raw, pic, `${label}: a tap with a snapshot`);
+            assert.equal(pl.slots[0], s, `${label}: the held snapshot stays in the hand`);
+            assert.deepEqual(commitFrame(w.fs, { type: "tap", pos: POS, playerId: "V", held: heldOf(s) }, w.env, 0), want, `${label}: an Adventure player's tap`);
+            assert.deepEqual(commitFrame(w.fs, { type: "hang", pos: POS, playerId: "P1", held: heldOf(s) }, w.env, 0), want, `${label}: a hang`);
+            untouched(w, raw, pic, `${label}: a hang`);
+            assert.deepEqual(commitFrame(w.fs, { type: "take", pos: POS, playerId: "P1", ident: s.ident }, w.env, 0), want, `${label}: a take`);
+            assert.deepEqual(commitFrame(w.fs, { type: "take", pos: POS, playerId: "P1", admin: true }, w.env, 0), want, `${label}: an operator's take`);
+            untouched(w, raw, pic, `${label}: a take`);
+            assert.deepEqual(pl.items, [], `${label}: nothing was given`);
+            assert.equal(frameCount(w.fs), 0, label);
+            assert.deepEqual(frameList(w.fs), [], `${label}: not in the plain list`);
+            assert.equal(capCheck(w.fs, "P1").ok, true, label);
+        }
+    }
+    // the same frame without any record is the empty frame it always was (the rule is 'exists', not 'looks odd')
+    const e = world({ pic: 3 });
+    e.addPlayer("P1", {});
+    assert.deepEqual(commitFrame(e.fs, { type: "tap", pos: POS, playerId: "P1" }, e.env, 0).msg, { key: MSG.empty });
+    assert.deepEqual(e.log, [["setPic", 0]]);
+});
+
+test("a property under a frame key that is no string at all (a number, a boolean) is kept the same way", () => {
+    for (const raw of [42, true]) {
+        const w = world({ pic: 2 });
+        w.kv.map.set(KEY, /** @type {any} */ (raw));
+        w.fs = loadFrames(w.kv).frames;
+        w.addPlayer("P1", { slots: [snapshot()] });
+        assert.deepEqual([...(w.fs.unreadable ?? [])], [[KEY, 0]]);
+        assert.equal(commitFrame(w.fs, { type: "tap", pos: POS, playerId: "P1", held: heldOf(snapshot()) }, w.env, 0).outcome, "unreadable");
+        assert.equal(commitFrame(w.fs, { type: "break", pos: POS, newTypeId: "minecraft:air", breakerId: "P1" }, w.env, 0).outcome, "unreadable");
+        assert.equal(w.kv.map.get(KEY), raw);
+    }
+});
+
+test("breaking a Photo Frame whose record this version cannot read KEEPS the record: by a player (told 'The snapshot stays here…'), with no player, replaced by itself — nothing is given, dropped or deleted", () => {
+    for (const [label, raw] of unreadableRecords()) {
+        let w = world({ record: raw, pic: 3 });
+        const pl = w.addPlayer("P1", {});
+        assert.deepEqual(breakGuard(w.fs, POS, false), { cancel: false }, `${label}: no snapshot will come out, so a full inventory does not stop the break`);
+        let r = commitFrame(w.fs, { type: "break", pos: POS, newTypeId: "minecraft:air", breakerId: "P1" }, w.env, 0);
+        assert.deepEqual(r, { ok: true, outcome: "unreadable", msg: { key: MSG.kept } }, `${label}: a player's break`);
+        assert.equal(w.kv.map.get(KEY), raw, `${label}: the stored bytes after a player's break`);
+        assert.deepEqual(w.log.filter((l) => l[0] !== "log"), [], `${label}: no give, no drop, no delete`);
+        assert.deepEqual(pl.items, []);
+        assert.ok(w.log.some((l) => l[0] === "log" && /can't be read by this version and stays/.test(l[1])), `${label}: the log says the record stays`);
+        assert.deepEqual([frameCount(w.fs), unreadableCount(w.fs)], [0, 1], `${label}: still remembered, still in no cap`);
+
+        w = world({ record: raw, pic: 3 });
+        r = commitFrame(w.fs, { type: "break", pos: POS, newTypeId: "minecraft:air" }, w.env, 0);
+        assert.deepEqual(r, { ok: true, outcome: "unreadable" }, `${label}: removed with no player (/setblock, the pop's own break)`);
+        assert.equal(w.kv.map.get(KEY), raw, `${label}: the stored bytes after a break with no player`);
+        assert.deepEqual(w.log.filter((l) => l[0] !== "log"), []);
+
+        w = world({ record: raw, pic: 0 });
+        r = commitFrame(w.fs, { type: "break", pos: POS, newTypeId: FRAME_BLOCK, breakerId: "P1" }, w.env, 0);
+        assert.deepEqual(r, { ok: true, outcome: "replaced" }, `${label}: replaced by itself`);
+        untouched(w, raw, 0, `${label}: replaced by itself — the new frame's look is not set to empty either`);
+    }
+    // a readable record replaced by itself is repaired as before; an empty frame breaks to nothing
+    const json = recordJson("night");
+    const ok = world({ record: json, pic: 0 });
+    assert.equal(commitFrame(ok.fs, { type: "break", pos: POS, newTypeId: FRAME_BLOCK }, ok.env, 0).outcome, "replaced");
+    assert.deepEqual(ok.log, [["setPic", 3]]);
+});
+
+test("a Photo Frame over an unreadable record that loses its support pops like any frame (setAir, the frame item, the sound) — and the break that follows keeps the record", () => {
+    for (const [label, raw] of unreadableRecords().slice(0, 3)) {
+        for (const type of /** @type {const} */ (["pop", "tap"])) {
+            const w = world({ record: raw, pic: 3, support: "air" });
+            w.addPlayer("P1", {});
+            const r = commitFrame(w.fs, type === "pop" ? { type, pos: POS } : { type, pos: POS, playerId: "P1" }, w.env, 0);
+            assert.equal(r.outcome, "popped", `${label}: ${type}`);
+            assert.deepEqual(w.log, [["setAir"], ["dropFrameItem"], ["sound", SOUND.pop]], `${label}: ${type}`);
+            // the engine then runs onBreak for the removed block, with no player
+            assert.equal(commitFrame(w.fs, { type: "break", pos: POS, newTypeId: "minecraft:air" }, w.env, 0).outcome, "unreadable", label);
+            assert.equal(w.kv.map.get(KEY), raw, `${label}: the stored bytes after the pop`);
+            assert.ok(!w.log.some((l) => l[0] === "drop" || l[0] === "kv"), `${label}: no snapshot drop, no KV write`);
+        }
+    }
+});
+
+test("the poll never visits an unreadable record; an INDEXED record that stops reading leaves the index and stays — its look is not repaired, a missing frame does not delete it", () => {
+    const [, raw] = unreadableRecords()[0];
+    // not indexed: the poll has nothing to do there, whatever the block is
+    const w = world({ record: raw, pic: 3 });
+    assert.deepEqual(nextPollKeys(w.fs), []);
+    assert.equal(commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 0).outcome, "no_record");
+    w.blocks.set(pk(POS), { typeId: "minecraft:stone", pic: 0, face: "" });
+    for (const t of [0, 10, 20]) assert.equal(commitFrame(w.fs, { type: "poll", pos: POS }, w.env, t).outcome, "no_record");
+    assert.equal(w.kv.map.get(KEY), raw);
+    assert.deepEqual(w.log, []);
+    // indexed while it read, unreadable now (it cannot happen in play; the poll is the last line of defence): the pic check
+    const a = world({ record: recordJson("night"), pic: 1 });
+    a.kv.map.set(KEY, raw);
+    assert.deepEqual(commitFrame(a.fs, { type: "poll", pos: POS }, a.env, 0), { ok: false, outcome: "unreadable" });
+    assert.equal(a.block()?.pic, 1, "the look is not repaired to empty");
+    assert.deepEqual([frameCount(a.fs), unreadableCount(a.fs), a.kv.map.get(KEY)], [0, 1, raw]);
+    assert.deepEqual(a.log, []);
+    // …and the removal after two wrong readings
+    const b = world({ record: recordJson("night"), pic: 3 });
+    b.kv.map.set(KEY, raw);
+    b.blocks.set(pk(POS), { typeId: "minecraft:air", pic: 0, face: "" });
+    assert.equal(commitFrame(b.fs, { type: "poll", pos: POS }, b.env, 100).outcome, "wrong_once");
+    assert.deepEqual(commitFrame(b.fs, { type: "poll", pos: POS }, b.env, 105), { ok: false, outcome: "unreadable" });
+    assert.deepEqual([frameCount(b.fs), unreadableCount(b.fs), b.kv.map.get(KEY)], [0, 1, raw]);
+    assert.deepEqual(b.log.filter((l) => l[0] !== "log"), [], "nothing dropped, nothing deleted");
+    // an indexed record that is simply GONE leaves the index (it would count in the caps for ever) and the frame is empty
+    const c = world({ record: recordJson("night"), pic: 3 });
+    c.kv.map.delete(KEY);
+    c.fs.index.get(KEY).pic = 1; // the poll must look: the index and the block disagree
+    assert.equal(commitFrame(c.fs, { type: "poll", pos: POS }, c.env, 0).outcome, "repaired");
+    assert.deepEqual([frameCount(c.fs), unreadableCount(c.fs), c.block()?.pic], [0, 0, 0]);
+});
+
+test("an operator can still clear an unreadable record: commitFrame 'clear' deletes it (and only such a one) and empties a frame still standing there; frameList lists it only when asked", () => {
+    const [, raw] = unreadableRecords()[1];
+    const w = world({ record: raw, pic: 2 });
+    const entry = frameList(w.fs, { unreadable: true });
+    assert.deepEqual(entry, [{ n: 1, key: KEY, ...POS, by: "", byId: "", bytes: utf8Bytes(raw), unreadable: true }]);
+    assert.deepEqual(commitFrame(w.fs, { type: "clear", pos: POS }, w.env, 0), { ok: true, outcome: "cleared" });
+    assert.equal(w.kv.map.has(KEY), false);
+    assert.deepEqual(w.log.filter((l) => l[0] !== "log"), [["kv", "delete", KEY], ["setPic", 0]]);
+    assert.deepEqual([unreadableCount(w.fs), frameList(w.fs, { unreadable: true })], [0, []]);
+    // the place is an ordinary empty frame again
+    const s = snapshot();
+    w.addPlayer("P1", { slots: [s] });
+    assert.equal(commitFrame(w.fs, { type: "tap", pos: POS, playerId: "P1", held: heldOf(s) }, w.env, 0).outcome, "hung");
+    // never a record that reads, never twice
+    const json = recordJson("bw");
+    const ok = world({ record: json, pic: 1 });
+    assert.deepEqual(commitFrame(ok.fs, { type: "clear", pos: POS }, ok.env, 0), { ok: false, outcome: "readable" });
+    assert.equal(ok.kv.map.get(KEY), json);
+    assert.deepEqual(ok.log, []);
+    assert.deepEqual(commitFrame(w.fs, { type: "clear", pos: { ...POS, x: 9 } }, w.env, 0), { ok: false, outcome: "gone" });
+    // no frame block there any more (it was broken, the record stayed): still cleared, no block write
+    const gone = world({ record: raw, typeId: "minecraft:air" });
+    assert.equal(commitFrame(gone.fs, { type: "clear", pos: POS }, gone.env, 0).outcome, "cleared");
+    assert.deepEqual(gone.log.filter((l) => l[0] !== "log"), [["kv", "delete", KEY]]);
+    // a block write the engine refuses (no player nearby) does not undo the clear: the next tap repairs the look
+    const far = world({ record: raw, pic: 4 });
+    far.fail.setPic = true;
+    assert.equal(commitFrame(far.fs, { type: "clear", pos: POS }, far.env, 0).outcome, "cleared");
+    assert.equal(far.kv.map.has(KEY), false);
+    assert.equal(far.deferred.length, 1);
+});
+
+test("a snapshot ITEM whose picture this version cannot read is never hung, cleared from the hand or changed: 'This snapshot is damaged', the slot kept", () => {
+    const s = snapshot("color", 4);
+    const snapObj = JSON.parse(s.snap);
+    const items = /** @type {[string, any][]} */ ([
+        ["a picture format of a later version (pic 'P9:…')", { ...s, pic: "P9:" + s.pic.slice(3) }],
+        ["a snapshot version of a later version (snap.v 2)", { ...s, snap: JSON.stringify({ ...snapObj, v: 2 }) }],
+        ["a header size this version does not know (320×240)", { ...s, snap: JSON.stringify({ ...snapObj, h: { ...snapObj.h, w: 320, h: 240 } }) }],
+        ["a header version of a later version (h.v 2)", { ...s, snap: JSON.stringify({ ...snapObj, h: { ...snapObj.h, v: 2 } }) }],
+        ["broken JSON in the snap", { ...s, snap: s.snap.slice(0, 30) }],
+    ]);
+    for (const [label, item] of items) {
+        for (const type of /** @type {const} */ (["tap", "hang"])) {
+            const w = world();
+            const pl = w.addPlayer("P1", { slots: [item] });
+            const r = commitFrame(w.fs, { type, pos: POS, playerId: "P1", held: heldOf(s) }, w.env, 0);
+            assert.deepEqual([r.ok, r.outcome, r.msg?.key], [false, "damaged", MSG.damaged], `${label}: ${type}`);
+            assert.deepEqual(w.log, [], `${label}: ${type} — nothing written, nothing cleared`);
+            assert.equal(pl.slots[0], item, `${label}: the item stays in the hand, the same object`);
+            assert.equal(w.kv.map.has(KEY), false, label);
+        }
+    }
 });

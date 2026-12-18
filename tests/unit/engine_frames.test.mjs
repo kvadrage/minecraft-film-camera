@@ -10,7 +10,7 @@ import {
 import { NullWallRenderer, setWallRenderer, wallRenderer } from "../../src/behavior_pack/scripts/engine/frame_wall.js";
 import { ENGINE, isStub } from "../../src/behavior_pack/scripts/engine/registry.js";
 import {
-    FRAME_BLOCK, MSG, SOUND, POLL_EVERY_TICKS, frameKey, loadFrames, frameCount, identityOf, readRecord,
+    FRAME_BLOCK, MSG, SOUND, POLL_EVERY_TICKS, frameKey, loadFrames, frameCount, identityOf, readRecord, frameList, unreadableCount,
 } from "../../src/behavior_pack/scripts/core/frames.js";
 import { memoryKV } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { SNAPSHOT_IDS, PROCESS_RANGES, encodeSnapshot, encodePhotoFrameRecord } from "../../src/behavior_pack/scripts/core/codec.js";
@@ -823,4 +823,148 @@ test("posOfBlock floors the location and takes the dimension id (an object or a 
     assert.deepEqual(posOfBlock({ location: { x: 1, y: 2, z: 3 } }, "minecraft:nether"), { dim: "minecraft:nether", x: 1, y: 2, z: 3 });
     assert.equal(posOfBlock(undefined, { id: DIM }), undefined);
     assert.equal(posOfBlock({ location: { x: 0, y: 0, z: 0 } }, { id: "" }), undefined);
+});
+
+// ── never destroy what this version cannot read (v0.2, 2026-12-17) ────────────────────────────────────────────────
+// A Photo Frame whose record exists but is no record this version reads (a later version's after a return to this one).
+// v0.1.2 did to v0.2's records what these tests forbid: 'empty', the look repaired to empty, a hang OVER the record, the
+// record deleted with the frame (the upgrade experiment, CLAUDE.md F65).
+
+/** Records this version cannot read: [label, the stored string]. */
+function unreadableRecords() {
+    const good = JSON.parse(recordJson("night", "P7", "Holiday"));
+    return /** @type {[string, string][]} */ ([
+        ["pic 'P9:…'", JSON.stringify({ ...good, pic: "P9:" + good.pic.slice(3) })],
+        ["\"v\":2", JSON.stringify({ ...good, v: 2, wall: { w: 2, h: 2 } })],
+        ["broken JSON", JSON.stringify(good).slice(0, 180)],
+    ]);
+}
+
+test("tap on a frame over a record this version cannot read: 'This snapshot needs a newer Film Camera', no viewer, nothing hung — the record's bytes, the frame's look and the held snapshot stay", () => {
+    for (const [label, raw] of unreadableRecords()) {
+        const r = rig({ record: raw, pic: 3 });
+        const s = snapshot("color", 5);
+        const pl = r.addPlayer("P1", { slots: [item(s)] });
+        const adv = r.addPlayer("A1", { gameMode: "Adventure" });
+        withViewer((calls) => {
+            r.eng.tap(pl, pressOn());            // empty-handed
+            r.eng.tap(pl, snapPress(s));         // with a snapshot: v0.1.2 hung it OVER the record
+            r.eng.tap(adv, pressOn());
+            assert.deepEqual(calls, [], `${label}: no viewer opens`);
+        });
+        assert.deepEqual(r.msgs.map((m) => [m.p, m.key]), [["P1", MSG.unreadable], ["P1", MSG.unreadable], ["A1", MSG.unreadable]], label);
+        assert.equal(r.kv.get(KEY), raw, `${label}: the stored bytes`);
+        assert.equal(r.frame()?.states[PIC_STATE], 3, `${label}: the look is not repaired to empty`);
+        assert.equal(pl.inv[0]?.snap, s.snap, `${label}: the snapshot stays in the hand`);
+        assert.deepEqual([frameCount(r.ctx.frames), unreadableCount(r.ctx.frames)], [0, 1], `${label}: in no cap`);
+        assert.deepEqual([r.sounds, r.spawned, r.shown, r.hidden, r.errors], [[], [], [], [], []], label);
+        assert.equal(r.eng.stats.unreadable, 3);
+        assert.equal(r.eng.stats.hung, 0);
+        // the frame viewer's own [Take the snapshot] can't reach it either
+        assert.equal(r.eng.take(pl, KEY, s.ident), false, label);
+        assert.equal(r.kv.get(KEY), raw);
+    }
+});
+
+test("a player breaks a frame whose record this version cannot read: the record STAYS (not given, not dropped, not deleted), the breaker reads 'The snapshot stays here for a newer Film Camera'; a full inventory does not stop the break", () => {
+    for (const [label, raw] of unreadableRecords()) {
+        const r = rig({ record: raw, pic: 2 });
+        install(/** @type {any} */ (r.ctx), r.mc, { renderer: NullWallRenderer });
+        const eng = /** @type {NonNullable<typeof frameInternals.engine>} */ (frameInternals.engine);
+        const full = r.addPlayer("F1", { slots: new Array(36).fill({ typeId: "minecraft:dirt" }) });
+        // before.playerBreakBlock: no snapshot will come out of this frame, so there is nothing to make room for
+        const guard = r.handlers.get("before.playerBreakBlock")?.[0];
+        const ev = { block: r.dimension.getBlock(POS), dimension: r.dimension, player: full, cancel: false };
+        guard?.fn(ev);
+        assert.equal(ev.cancel, false, `${label}: the break is not cancelled`);
+        r.blocks.delete(pk(POS));
+        eng.onBreak({ block: r.dimension.getBlock(POS), dimension: r.dimension, entitySource: { typeId: "minecraft:player", id: "F1" } });
+        r.flush();
+        assert.equal(r.kv.get(KEY), raw, `${label}: the stored bytes`);
+        assert.deepEqual(r.spawned, [], `${label}: nothing dropped`);
+        assert.ok(full.inv.every((x) => x.typeId === "minecraft:dirt"), `${label}: nothing given`);
+        assert.deepEqual(r.msgs.map((m) => [m.p, m.key]), [["F1", MSG.kept]], label);
+        assert.ok(r.logs.some((l) => l.includes(KEY) && l.includes("can't be read by this version and stays")), r.logs.join("\n"));
+        assert.ok(!r.logs.some((l) => /error/i.test(l)), "run.sh greps the word");
+        assert.deepEqual(r.errors, []);
+        assert.deepEqual([frameCount(r.ctx.frames), unreadableCount(r.ctx.frames)], [0, 1]);
+        // a frame placed there again is not empty either: it adopts nothing, shows nothing, takes nothing — and loses nothing
+        r.blocks.set(pk(POS), { typeId: FRAME_BLOCK, states: { [PIC_STATE]: 0, [FACE_STATE]: "north" } });
+        r.handlers.get("after.playerPlaceBlock")?.[0].fn({ block: r.dimension.getBlock(POS), dimension: r.dimension });
+        const s = snapshot("bw", 1);
+        const pl = r.addPlayer("P1", { slots: [item(s)] });
+        eng.tap(pl, snapPress(s));
+        assert.deepEqual(r.msgs.at(-1) && [r.msgs.at(-1)?.p, r.msgs.at(-1)?.key], ["P1", MSG.unreadable], label);
+        assert.equal(r.kv.get(KEY), raw, `${label}: still the same bytes under the new frame`);
+        assert.equal(r.frame()?.states[PIC_STATE], 0);
+        assert.ok(pl.inv[0], "the snapshot stays in the hand");
+    }
+});
+
+test("removed with no player (/setblock, a script) or popped when its wall goes: the frame item drops as usual, the unreadable record stays where it is — no snapshot item is made of it", () => {
+    for (const [label, raw] of unreadableRecords()) {
+        // a command removes the frame
+        let r = rig({ record: raw, pic: 4 });
+        r.dimension.setBlockType(POS, AIR);
+        r.flush();
+        assert.equal(r.kv.get(KEY), raw, `${label}: /setblock air`);
+        assert.deepEqual([r.spawned, r.msgs, r.errors], [[], [], []], label);
+        // the wall is broken by a player: the support check pops the frame one tick later
+        r = rig({ record: raw, pic: 4 });
+        install(/** @type {any} */ (r.ctx), r.mc, { renderer: NullWallRenderer });
+        r.blocks.delete(pk(WALL));
+        r.handlers.get("after.playerBreakBlock")?.[0].fn({ block: r.dimension.getBlock(WALL), dimension: r.dimension, player: {} });
+        r.advance(1);
+        assert.equal(r.frame(), undefined, `${label}: popped`);
+        assert.deepEqual(r.spawned.map((x) => x.stack.typeId), [FRAME_BLOCK], `${label}: the frame item, and no snapshot`);
+        assert.deepEqual(r.sounds.map((x) => x.id), [SOUND.pop]);
+        assert.equal(r.kv.get(KEY), raw, `${label}: the stored bytes after the pop`);
+        assert.deepEqual(r.errors, []);
+        // a tap on a frame whose wall is already gone pops it the same way
+        r = rig({ record: raw, pic: 4 });
+        r.blocks.delete(pk(WALL));
+        r.eng.tap(r.addPlayer("P1"), pressOn());
+        r.flush();
+        assert.equal(r.frame(), undefined);
+        assert.equal(r.kv.get(KEY), raw, `${label}: the stored bytes after a tap's pop`);
+        assert.deepEqual(r.spawned.map((x) => x.stack.typeId), [FRAME_BLOCK]);
+        // the poll: such a record is in no round, whatever stands at its place, for as long as it likes
+        r = rig({ record: raw, pic: 4 });
+        install(/** @type {any} */ (r.ctx), r.mc, { renderer: NullWallRenderer });
+        r.blocks.set(pk(POS), { typeId: "minecraft:stone", states: {} });
+        r.advance(4 * POLL_EVERY_TICKS);
+        assert.equal(r.kv.get(KEY), raw, `${label}: the poll`);
+        assert.deepEqual([r.spawned, r.errors], [[], []]);
+    }
+});
+
+test("an operator clears an unreadable record with /filmcam:frames n (adminTake on a key the list marks unreadable): isAdmin re-checked, the record deleted, a frame still there emptied, logged; a readable record is still TAKEN", () => {
+    const [, raw] = unreadableRecords()[0];
+    const r = rig({ record: raw, pic: 3 });
+    assert.deepEqual(frameList(r.ctx.frames), [], "the plain list (what the command shows today) never offers it");
+    const listed = frameList(r.ctx.frames, { unreadable: true });
+    assert.deepEqual(listed.map((e) => [e.n, e.key, e.unreadable, e.bytes]), [[1, KEY, true, Buffer.byteLength(raw)]]);
+    const member = r.addPlayer("M1");
+    assert.deepEqual(r.eng.adminTake(member, KEY), { ok: false, outcome: "rights" });
+    assert.equal(r.kv.get(KEY), raw, "a caller that is no operator changes nothing");
+    const op = r.addPlayer("OP", { admin: true, slots: new Array(36).fill({ typeId: "minecraft:dirt" }) });
+    const res = r.eng.adminTake(op, KEY);
+    assert.deepEqual(res, { ok: true, outcome: "cleared" }, "no free slot is needed: nothing is given");
+    assert.equal(r.kv.get(KEY), undefined);
+    assert.equal(r.frame()?.states[PIC_STATE], 0, "the frame is an empty frame now");
+    assert.deepEqual([unreadableCount(r.ctx.frames), r.eng.stats.cleared, r.hidden], [0, 1, [KEY]]);
+    assert.ok(r.logs.some((l) => l.includes("name-OP deleted its unreadable record")), r.logs.join("\n"));
+    assert.deepEqual([r.msgs, r.errors, r.spawned], [[], [], []], "E answers, not D");
+    // in an unloaded chunk too (no block write there)
+    const far = rig({ record: raw, pic: 3 });
+    far.unloaded.add(col(POS));
+    assert.equal(far.eng.adminTake(far.addPlayer("OP", { admin: true }), KEY).outcome, "cleared");
+    assert.equal(far.kv.get(KEY), undefined);
+    far.unloaded.clear();
+    assert.equal(far.frame()?.states[PIC_STATE], 3, "the look is repaired by the next tap");
+    // a readable record goes the old way: taken, never cleared
+    const ok = rig({ record: recordJson("bw"), pic: 1 });
+    const op2 = ok.addPlayer("OP", { admin: true });
+    assert.equal(ok.eng.adminTake(op2, KEY).outcome, "taken");
+    assert.equal(op2.inv[0]?.typeId, SNAPSHOT_IDS.bw);
 });
