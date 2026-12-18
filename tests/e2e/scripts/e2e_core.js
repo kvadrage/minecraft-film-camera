@@ -543,7 +543,7 @@ test("core: viewer pictures — a true-colour and a v0.1 picture form are logged
     }
 }, { nocheats: true });
 
-test("core: the work queue — a develop job's slice stays near the budget; a parked job's commit waits while the next job runs", async () => {
+test("core: the work queue — a develop job's slice stays near the budget; a parked capture's commit waits while the next capture runs, and a development enqueued after it waits for that commit", async () => {
     // develop: 1–2 ms rows that cast no ray; the old 32-"ray" floor ran ≥ 32 rows (≥ 32 ms) in one tick
     const busy = (ms) => { const t = Date.now(); while (Date.now() - t < ms) { /* a development row */ } };
     const perTick = new Map();
@@ -560,8 +560,10 @@ test("core: the work queue — a develop job's slice stays near the budget; a pa
     await waitFor(() => log.includes("dev:done"), 200, 1);
     const most = Math.max(...perTick.values());
     check("at most a budget's worth of 1–2 ms rows per tick (5 ms → ≤ 8 rows), never the old 32", log.includes("dev:done") && most <= 8, { perTick: [...perTick.values()], most });
-    // parking: A's commit waits (a camera on the cursor) for 30 ticks; B's job runs and finishes meanwhile
-    let aTries = 0, bDone = -1, aDone = -1;
+    // parking: A's commit waits (v0.1: a camera on the cursor) for 30 ticks; B's capture runs and finishes meanwhile; the
+    // development D, enqueued after A, starts only when A's frame is committed (captures enqueued before a development
+    // are always finished first: the darkroom plans their frames)
+    let aTries = 0, bDone = -1, aDone = -1, dStart = -1;
     const t0 = system.currentTick;
     M.ctx.queue.enqueue({
         playerId: "e2e-a", kind: "capture", reserve: 1, data: { roll: "e2epark1" }, handlers: {
@@ -570,11 +572,76 @@ test("core: the work queue — a develop job's slice stays near the budget; a pa
             finish: () => { aTries += 1; if (system.currentTick - t0 < 30) return false; aDone = system.currentTick; return true; },
         },
     });
-    M.ctx.queue.enqueue({ playerId: "e2e-b", kind: "develop", data: {}, handlers: { step: () => 0, done: () => true, finish: () => { bDone = system.currentTick; } } });
+    M.ctx.queue.enqueue({ playerId: "e2e-b", kind: "capture", data: {}, handlers: { step: () => 1, done: () => true, finish: () => { bDone = system.currentTick; } } });
+    M.ctx.queue.enqueue({ playerId: "e2e-d", kind: "develop", data: {}, handlers: { start: () => { dStart = system.currentTick; }, step: () => 0, done: () => true } });
     await waitFor(() => M.ctx.queue.status().parked === 1, 20, 1);
     const st = M.ctx.queue.status();
     check("A is parked, keeps its store frame reserved and its shutter locked", st.parked === 1 && M.ctx.queue.reserved() === 1 && M.ctx.queue.isBusy("e2e-a") && M.ctx.queue.queuedRolls().has("e2epark1"), st);
-    await waitFor(() => aDone >= 0, 120, 1);
+    await waitFor(() => aDone >= 0 && M.ctx.queue.status().size === 0, 120, 1);
     check("B finished while A waited, then A's commit went through", bDone >= 0 && aDone >= 0 && bDone < aDone && aTries >= 2, { bDone, aDone, aTries });
+    check("the development enqueued after the parked capture started only once that commit had gone through (in that very tick: the parked commits are retried before the slot is given)", dStart >= aDone && aDone >= 0, { dStart, aDone });
     check("the queue is empty again", M.ctx.queue.status().size === 0 && M.ctx.queue.reserved() === 0, M.ctx.queue.status());
+}, { nocheats: true });
+
+test("core: the work queue — captures before developments: a capture enqueued while a development runs gets the slot at the next tick and is released first; the development stands aside (status().aside, still its player's job), is resumed without a second start() and finishes every step once; a second capture meanwhile runs before it too; its progress line is posted while it stands aside", async () => {
+    const log = [];
+    let dSteps = 0, dStarts = 0;
+    const devTicks = new Set();
+    const busy = (ms) => { const t = Date.now(); while (Date.now() - t < ms) { /* work */ } };
+    const posts = [];
+    const sim = spawnSim("filmcam_queue", Z.x0 + 16, Z.z0 + 20, 0);
+    captureStart();
+    try {
+        await sleep(5);
+        const observed = proveCapture(sim);
+        const from = CAPTURE.calls.length;
+        // a development of 60 steps of 2 ms (5 ms a tick: two or three steps a tick, about 25 ticks alone)
+        const d = M.ctx.queue.enqueue({
+            playerId: sim.id, kind: "develop", perKind: 1, data: { roll: "e2eorder" }, handlers: {
+                start: () => { dStarts += 1; log.push(`d:start@${system.currentTick}`); },
+                step: () => { busy(2); dSteps += 1; devTicks.add(system.currentTick); return 0; },
+                done: () => dSteps >= 60,
+                progress: () => { posts.push([system.currentTick, dSteps]); return { text: `e2e develop ${dSteps}/60` }; },
+                released: (_j, reason) => log.push(`d:${reason}@${system.currentTick}`),
+            },
+        });
+        check("the development is accepted", d.ok, d);
+        await waitFor(() => dSteps >= 10, 40, 1);
+        const shutter = system.currentTick;
+        /** A capture of `steps` steps of 2 ms and 16 rays (20 ms a tick: ten steps a tick). */
+        const cap = (tag, steps) => {
+            let n = 0;
+            return M.ctx.queue.enqueue({
+                playerId: `e2e-${tag}`, kind: "capture", perKind: 3, reserve: 1, data: { roll: `e2e${tag}` }, handlers: {
+                    start: () => log.push(`${tag}:start@${system.currentTick}`),
+                    step: () => { busy(2); n += 1; return 16; },
+                    done: () => n >= steps,
+                    finish: () => { log.push(`${tag}:finish@${system.currentTick}`); }, // the tick it leaves the queue (released() comes a tick later)
+                    released: (_j, reason) => log.push(`${tag}:${reason}@${system.currentTick}`),
+                },
+            });
+        };
+        const k1 = cap("c1", 40), k2 = cap("c2", 30);
+        check("two captures are accepted while the development runs", k1.ok && k2.ok, [k1, k2]);
+        await sleep(2);
+        const st = M.ctx.queue.status();
+        check("the next ticks: the first capture holds the slot, the development stands aside (status().aside) and is still its player's job in jobs()", st.active?.kind === "capture" && st.active.playerId === "e2e-c1" &&
+            st.aside?.kind === "develop" && st.aside.playerId === sim.id && st.waiting === 2 && st.size === 3 && M.ctx.queue.jobOf(sim.id)?.kind === "develop" && M.ctx.queue.isBusy(sim.id) &&
+            M.ctx.queue.queuedRolls().has("e2eorder"), st);
+        await waitFor(() => log.some((x) => x.startsWith("d:done")), 300, 1);
+        const at = (tag) => Number((log.find((x) => x.startsWith(tag)) ?? "@-1").split("@")[1]);
+        check("the captures were released first, in their order, then the development: started ONCE, every step once", at("c1:done") > 0 && at("c1:done") < at("c2:done") && at("c2:done") < at("d:done") && dStarts === 1 && dSteps === 60 &&
+            log.filter((x) => x.startsWith("d:")).length === 2, log);
+        const c2Left = at("c2:finish");
+        check("the first capture got the slot by the tick after it was enqueued, the second in the tick after the first left; the development took no step until the second had left, and went on in the next tick", at("c1:start") <= shutter + 1 &&
+            at("c2:start") === at("c1:finish") + 1 && c2Left > 0 && [...devTicks].every((t) => t <= shutter || t > c2Left) && devTicks.has(c2Left + 1),
+            { shutter, c1: [at("c1:start"), at("c1:finish")], c2: [at("c2:start"), c2Left], devTicksAfter: [...devTicks].filter((t) => t > shutter).slice(0, 3) });
+        const aside = posts.filter(([t]) => t > shutter && t <= c2Left);
+        check("its progress line was posted every tick it stood aside, the number standing still", aside.length >= c2Left - shutter - 1 && new Set(aside.map(([, n]) => n)).size === 1, { posts: aside.length, ticks: c2Left - shutter, numbers: [...new Set(aside.map(([, n]) => n))] });
+        if (observed) check("…and reached the player's actionbar", captured(from, sim.name, "actionbar").some((c) => String(c.value?.text ?? "").startsWith("e2e develop")), captured(from, sim.name, "actionbar").length);
+        check("the queue is empty again", M.ctx.queue.status().size === 0 && M.ctx.queue.status().aside === null && M.ctx.queue.reserved() === 0, M.ctx.queue.status());
+    } finally {
+        captureEnd();
+        for (const id of [sim.id, "e2e-c1", "e2e-c2"]) try { M.ctx.queue.releasePlayer(id, "cancel"); } catch { /* gone */ }
+    }
 }, { nocheats: true });
