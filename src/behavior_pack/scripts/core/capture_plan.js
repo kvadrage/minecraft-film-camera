@@ -157,8 +157,9 @@
 //       the game's water colour (waterColor: the map_color tint moved by WATER_HSV) by surfaceMix (WATER_SURFACE_MIX 0.8 at
 //       the surface → 1 at WATER_DEPTH), the word then the surface's face code and light; the water itself the nearest
 //       mixable entry to waterColor; behind a tinting glass alone the [entry, code] that develop draws nearest texture ×
-//       glass for that kind of word (an entity: its own colour, 0.2.0's shades — never a block's MAP_TEXTURE or shades);
-//       an eye under water mixes as 0.2.0 did (no shutter is raised in water: core/standing.js canRaise).
+//       glass for that kind of word (an entity: its own colour, 0.2.0's shades — never a block's MAP_TEXTURE or shades).
+//    The rule is off for an eye under water (the probe path's frames are 0.2.0's: no shutter is raised in water,
+//    core/standing.js canRaise, F116, and nothing under water was calibrated).
 
 import { rayCamera, rayDir, rayBox, rayExitCell, along, basisFromRotation, hitDistance, faceExitT } from "./raymath.js";
 import { reach, chunkCache, chunkOf, CHUNK_SIZE, REACH_MAX } from "./reach.js";
@@ -1113,7 +1114,10 @@ export function createCapture(params, world) {
         optsPlain: { maxDistance: 0, includeLiquidBlocks: true, includePassableBlocks: true },
         optsEx: { maxDistance: 0, includeLiquidBlocks: true, includePassableBlocks: true, excludeTypes: NO_TYPES },
         plantPass: params.plantPass === true, alongZ: Math.abs(cam.f.z) >= Math.abs(cam.f.x), order, src,
-        ownBlocks: params.ownBlocks === true, biomeTints: params.biomeTints === true, materials: params.materials === true,
+        // materials: off for an eye under water — no shutter is raised in water (core/standing.js canRaise, F116), and its
+        // colours were not calibrated: the probe path's frames are 0.2.0's
+        ownBlocks: params.ownBlocks === true, biomeTints: params.biomeTints === true,
+        materials: params.materials === true && !params.uw,
         picks: new Map(), upper: new Map(),
     };
 }
@@ -1580,8 +1584,8 @@ function throughLayers(job, albedo, t, glass, water, deep = false, texture = fal
 }
 
 /**
- * materials: what is seen behind the layers met before it (a dry eye; an eye under water mixes as 0.2.0 did — no shutter
- * is raised in water, canRaise). Through a WATER SURFACE: the colour develop would give it in the open (its texture as develop draws its kind, its face
+ * materials: what is seen behind the layers met before it (the rule is off for an eye under water: createCapture).
+ * Through a WATER SURFACE: the colour develop would give it in the open (its texture as develop draws its kind, its face
  * shade) mixed with the game's water colour (waterColor) by WATER_SURFACE_MIX … 1 over WATER_DEPTH blocks of water along
  * the ray (tinting glass above or below the water multiplies in its place), stored as the nearest mixable entry with the
  * water flag (develop leaves it as mixed) — the word then takes the SURFACE's face code and light (surface: true): the
@@ -1595,11 +1599,6 @@ function throughLayers(job, albedo, t, glass, water, deep = false, texture = fal
  * @returns {{ albedo: number, flags: number, fc: number, surface: boolean }}
  */
 function throughLayersMat(job, albedo, flags, fc, t, glass, water, entity) {
-    if (job.uw) {
-        const texture = job.biomeTints && (flags & FLAG_FOLIAGE) !== 0 && albedo >= ALBEDO_TINT_START && albedo <= TINT_RAMP_END;
-        const seen = throughLayers(job, albedo, t, glass, water, false, texture);
-        return { albedo: seen.albedo, flags: seen.flags, fc, surface: false };
-    }
     const g = glass && glass.t < t ? glass : null;
     const tinted = g !== null && g.tint;
     const k = (flags & FLAG_EMISSIVE) !== 0 ? 1 : (entity ? FACE_SHADE_V020 : FACE_SHADE)[fc];
@@ -2003,7 +2002,7 @@ function tracePixel(job, k) {
         // the water itself: no bottom within WATER_DEPTH (or the re-cast threw)
         const loc = water.loc, n = NORMALS[water.face] ?? NORMALS.Up, te = water.te;
         let deepAlbedo, seen;
-        if (job.materials && !job.uw) {
+        if (job.materials) {
             // materials: the game's water colour (waterColor), stored as the nearest mixable entry; a tinting glass above
             // the water multiplies it
             let c = waterColor(water.rgb);

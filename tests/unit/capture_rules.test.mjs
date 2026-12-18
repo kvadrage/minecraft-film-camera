@@ -1746,3 +1746,22 @@ test("materials: an entity seen through a tinting glass or under a water surface
     }
     assert.ok(wool >= 20 && woolSheep >= 20, `wool ${wool}, sheep ${woolSheep} pixels`);
 });
+
+test("materials: the rule is OFF for an eye under water (the probe path: no shutter is raised in water, F116) — every word of that frame is 0.2.0's: blocks the rule names (wool, bricks, sand), a flower, tinted and untinted leaves, a dyed sheep, the water; a dry eye over the same pool sees the rule's colours", () => {
+    const world = createFakeWorld({ tints: { "minecraft:water": PLAINS_WATER_TINT, "minecraft:oak_leaves": OAK_TINT, "minecraft:grass_block": GRASS_TINT } });
+    world.fill(-4, 57, -4, 20, 57, 24, "sand").fill(-4, 58, -4, 20, 65, 24, "water");
+    world.fill(4, 58, 12, 4, 60, 12, "white_wool").fill(6, 58, 12, 6, 60, 12, "brick_block").set(8, 58, 10, "poppy")
+        .fill(10, 58, 12, 11, 59, 12, "oak_leaves").fill(12, 58, 12, 12, 59, 12, "cherry_leaves").fill(3, 58, 16, 13, 62, 16, "stone");
+    const sheep = { typeId: "minecraft:sheep", color: 4, center: v(9.5, 58.65, 13.5), extent: v(0.45, 0.65, 0.45) };
+    const under = { origin: v(8.37, 61.1, 4.4), yaw: 0, pitch: 18, w: 48, h: 36, vfov: 60, uw: true, waterTint: PLAINS_WATER_TINT, entities: [sheep] };
+    const on = runCapture({ ...under, ...MAT_ON }, world), off = runCapture({ ...under, ...MAT_OFF }, world);
+    assert.deepEqual([...on.words], [...off.words], "under water: 0.2.0's words");
+    const shown = new Set([...on.words].map((x) => unpackPixel(x).kind));
+    assert.ok(shown.has(KIND_ENTITY) && shown.has(KIND_BLOCK), "the sheep and the blocks are in the picture");
+    // the same pool from the air: the rule's colours
+    const dry = { origin: v(8.37, 68.6, 4.4), yaw: 0, pitch: 38, w: 48, h: 36, vfov: 60, entities: [sheep] };
+    const a = runCapture({ ...dry, ...MAT_ON }, world).words, b = runCapture({ ...dry, ...MAT_OFF }, world).words;
+    let differ = 0;
+    for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) differ++;
+    assert.ok(differ > 300, `from the air ${differ} pixels differ`);
+});

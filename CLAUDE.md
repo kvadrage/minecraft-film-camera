@@ -189,12 +189,13 @@ Added by the second fix round (2026-12-17/18; the same terms):
   copper with orange wool, bricks with red wool, quartz with diorite …): the capture's materials rule takes those blocks
   apart for new frames.
 - **Blocks, flowers, leaves and water in the game's colours in new frames** (0.2.1; `core/capture_plan.js` materials,
-  engine/capture_world.js CAPTURE_MATERIALS — F112–F117): only frames shot from now on (a frame stores its entries; the
-  son's 0.1.2 frames and 0.2.0's get develop's part alone). In the calibration's own scenes: blocks ΔE76 12.1 → 5.1,
-  flowers and plants 40.6 → 8.4 (petals over stems: red poppies and tulips, yellow dandelions, blue orchids …), tinted
-  leaves 7–17 → 2–6 per face, water from above 24.6 → 5.4 (the floor shows through a block or two, then the game's
-  cyan-grey). Not measured, so as 0.2.0: other biomes' leaves and water (the same rules on their tints), mobs, light
-  below 15, Simple graphics (opaque leaves), the iPad's Metal renderer.
+  engine/capture_world.js CAPTURE_MATERIALS — F112–F117, F119): only frames shot from now on (a frame stores its
+  entries; the son's 0.1.2 frames and 0.2.0's get develop's part alone). In the calibration's own scenes: blocks ΔE76
+  12.1 → 5.1, flowers and plants 40.6 → 8.4 (petals over stems: red poppies and tulips, yellow dandelions, blue orchids
+  …), tinted leaves 7–17 → 2–6 per face, water from above 24.6 → 5.4 (the floor shows through a block or two, then the
+  game's cyan-grey). Not measured, so as 0.2.0: other biomes' leaves and water (the same rules on their tints), mobs,
+  light below 15, Simple graphics (opaque leaves), the iPad's Metal renderer; the rule is off for an eye under water
+  (the probe path only — no shutter is raised in water, F116 — whose frames stay 0.2.0's).
 - **Leaves green on every face** (the owner's decision 2026-12-17; `core/capture_plan.js`): a tinted leaf takes the
   tint-ramp entry nearest its OWN tintedColor (plains oak and spruce 104, birch 100) and its east/west faces carry the
   north/south face code (LEAF_FACES [0,1,1,3], under biomeTints only; the game's crown sides are at 0.84 of the top
@@ -408,9 +409,9 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   (WATER_SURFACE_MIX 0.8 → 1 at WATER_DEPTH), stored as the nearest mixable entry with the water flag and the SURFACE's
   face code and light; the water itself the nearest mixable entry to waterColor; behind a tinting glass alone the
   [entry, code] develop draws nearest texture × glass for that kind of word (cached per job by kind, word and face code:
-  an ENTITY's own colour × FACE_SHADE_V020 among entity-drawn candidates — never a block's MAP_TEXTURE or shades); an
-  eye under water mixes as 0.2.0 (no shutter is raised in water: canRaise). The same rays, header counters and light
-  reads as without it.
+  an ENTITY's own colour × FACE_SHADE_V020 among entity-drawn candidates — never a block's MAP_TEXTURE or shades); the
+  rule is off for an eye under water (createCapture: the probe path's frames are 0.2.0's, no shutter is raised in
+  water, F116). The same rays, header counters and light reads as without it.
   `queue` (job queue ≤ 16, up to 3 captures AND 1 development per player (perKind), runSlice with the ms budget, the
   pacer 20 → 10 → 5 ms; **captures before developments**: a free slot goes to the oldest waiting capture, a running
   development is set aside at a tick boundary for a waiting capture and resumed when none waits (its start() runs
@@ -1213,7 +1214,7 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   'off' (0.2.0 exactly), never again the default. From the rule's review (2026-12-18): one leaf pick for every light,
   green at 15, 12 and 9 only (`GREEN_LIGHTS`, `greenOnLevels`: the night and the shade grey-olive, F119 — greenAt at
   the word's own light now); entities behind a tinting glass picked among block-drawn candidates (the yellow sheep
-  turned lemon).
+  turned lemon); the materials picks for an eye under water (the rule is off there).
 - v0.2 retired the 128-colour pictures: the **Simple tier** (glyph page F6, `simpleTier`, the 16-colour palettes
   `pal16Pairs` / `nearestPal16` / `PAL16_SUBSETS`, the lang key `filmcam.tier.simple`) and the **dither and grain** of
   `core/develop.js` (`BAYER4`, `DITHER_AMP`, `NIGHT_GRAIN`, `hash32`) — the grain the owner disliked came from them
