@@ -123,28 +123,33 @@ function color(word, header = HEADERS.noon) {
  * changes every new snapshot's picture, so re-record these only on purpose (print them with GOLDEN=1).
  * Re-recorded 2026-12-13 (v0.2): true colour on the perceptual levels, no dither, 256 greys, the night grain gone,
  * negatives inverted in true colour.
+ * Re-recorded 2026-12-17 (the retail calibration of core/sky.js: the day sky's keyframes and gradient, the sun on the
+ * celestial curve as a square with the game's halo, the rain's zenith and horizon): every Overworld sky moved — noon,
+ * sunset, rainNight and underwater in colour, B/W and negative, rainNight's night too; IR (no sky) and the Nether (a
+ * uniform sky) kept theirs, and so did the night pictures of the two day skies (the night curve saturates them).
+ * TINT_TEXTURE moves none: the scene's grass is the GRASS map colour, no tint-ramp entry.
  */
 const GOLDEN = {
     noon: {
-        color: "4e57e5d897e2b334885f739a1067041483c94a62d41f7509b39c27f4d030b488",
-        bw: "2ac62ccfab0938b416865d01b9f257d1119cc09d5f355fcf8c8167667a45d1e5",
+        color: "bb7a5bce9a73c04b4aec58c22b11b2b12739826cfc9dff28f125429c0f4bf566",
+        bw: "0e8cbb1b58202b5a05ba0f93f2518fae337023cbb27ab2227c83987c01c68ea8",
         night: "0ea72594aa20f26b3e045bb2e03c26a8438ff68dcd745838311601485113745c",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "961c39ff9e131c3fdab1e829fa0e7917c02ffd0fdc55a8637521bcaca0c7a6aa",
+        negative: "a17d2b9ab4ee005a4d8cb6da5eae8ae0fd8eaa74d866950a105382ad6932249d",
     },
     sunset: {
-        color: "a2c5f6a3ec134167416fe94582d930adce246db952a816f03c7709100d280555",
-        bw: "33f67f5ec7a22438bef765f476f5072dd4206a5f080571d0107704a54ef3d226",
+        color: "e400ff2dcec00ba729020a12d39b5b3d22ecbca93d4e3da0871a9a737db45fb6",
+        bw: "0cef834931f7025685894faf02b3814a9074282f03b097614ae4a55cbb01fcd1",
         night: "0ea72594aa20f26b3e045bb2e03c26a8438ff68dcd745838311601485113745c",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "2770b1628116e753c896b34201312eea95d4fc5b44614a4177ab9c2ff133d724",
+        negative: "b5411c04c669816a5bca6f148e57f941b190700fb61f4fc2171f2a22fad89a41",
     },
     rainNight: {
-        color: "b3037993456b50d0c6e8703b076381044305d5a3a67e5c6f24960b6634164a6d",
-        bw: "0296233763d39491c2a29fb43a5e685f5707a8205cc85ec97cd8e958aed68dcf",
-        night: "856b54f69d07707318b212d6a40c04dfdb094d5fe74bcf312b394c8f5ffa5250",
+        color: "229d32ee99482cc50088825401e8a49b497b0bda2c78686db66a659fc3e4f858",
+        bw: "e49b85e474ba63d61a1f122eb37f1d906083acbb823da03db5ffb2e7b18e255c",
+        night: "d9e460b56f8288bac1cdb845c5ae1d96d7b084f6ad134a99951d17e5c45578de",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "17de4a9bd1e622401db18a03de15263d66c6602ffc067a1bd7e7441c116866ec",
+        negative: "ad0302e23bef00923419b65acb5a71098434f7857335729c0f3b09ccf06c1352",
     },
     nether: {
         color: "7964903165250e9a433e2ff2687871e1bd56459ec3f9f82dc4a77a37f9004026",
@@ -154,11 +159,11 @@ const GOLDEN = {
         negative: "d1783678221cb519844a7d7ebdeb49f8ee056b539c90114c1857c977d58e2db1",
     },
     underwater: {
-        color: "48fea8d7370211dafd3febf80abca65d50fac5fd2c44b79c5216343f04729222",
-        bw: "4f83aa37250a80ff8fcf18fe01e427b166d677f6591ebd076d2a07a7dbfdbd17",
+        color: "4ca9d6b1f9e4aa6ee8a97652fbf0e1a3981f2d3f264e61df0641f333bed715ce",
+        bw: "bca27b643e56988406661dca9312255bdd4642ad80de748ba69745e7ff8fa66b",
         night: "aa95fa61aebfc2ea8883792db1eb05da6da25f787a2887565a57b170de542410",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "28cfdb3e183d229b534705a6380215c1b253ccd91ff1d275f00ffc7170cc3c4c",
+        negative: "2a5b2cc9b4cb9b8e0982108c3f0d8b5d09134cd25597b401b482c0d72e33e88e",
     },
 };
 
