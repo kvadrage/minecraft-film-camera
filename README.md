@@ -4,11 +4,12 @@ A Minecraft Bedrock Edition add-on: a hand-held analog photo camera. Stand still
 flight), raise the camera and look through its viewfinder — zoom in, switch to night vision or a thermal view — then
 press the shutter. The pictures go onto a film roll you craft from paper. Develop the film at a Darkroom Table with dyes
 (black & white, full colour, night enhancement, infrared) and get snapshots: real pixel pictures of what was in the
-frame, 160×120 in true colour, with grass, leaves and the sky close to the game's own colours. (The game gives add-ons
-no screenshots: the camera works the picture out itself, block by block, from what the lens saw.) Give them away, keep
-them in chests, or hang them on a wall in a Photo Frame — anyone can tap it to see the snapshot (in this version the
-frame shows a picture of the process, not the photo itself). Without film the camera still works as binoculars, a
-night-vision device or a thermal viewer.
+frame, 160×120 in true colour, in colours close to the game's own — the sky at every time of day and in rain and
+thunder, its light and fog, blocks, leaves, flowers and water, measured beside the game on Android. (The game gives
+add-ons no screenshots: the camera works the picture out itself, block by block, from what the lens saw.) Give them
+away, keep them in chests, or hang them on a wall in a Photo Frame — anyone can tap it to see the snapshot (in this
+version the frame shows a picture of the process, not the photo itself). Without film the camera still works as
+binoculars, a night-vision device or a thermal viewer.
 
 > **NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**
 > Free add-on. Contact: kvadrage@gmail.com · [Issues](https://github.com/kvadrage/minecraft-film-camera/issues)
@@ -61,13 +62,14 @@ Requires Bedrock **1.26.30** or newer. No experiments, no cheats.
 - **Updating a world that already has photos** (the steps as Android 26.70 shows them): copy the world first and
   import the new version. Then, before you press Play, in that world's settings: *Behavior packs → Active → Film
   Camera → Remove* (*Just continue*: the copy exists); *Resource packs → Active → Film Camera Resources → Remove* (the
-  game refuses this while the old behavior pack is on); *Behavior packs → Available* → activate the Film Camera whose
-  description names the new version — it asks *Update world?* → *Add the pack anyway*. Exactly one *Film Camera
-  Resources* must be active (two draw stripes on every picture). Don't open the world in between; in the world,
-  `/filmcam:status` shows the version. Never open such a world without the add-on: cameras, films and snapshots in
-  inventories and nearby chests disappear for good (snapshots hanging in Photo Frames stay). Everything made with an
-  older version keeps working in a newer one; going back to an older version is not supported — it cannot read newer
-  photos.
+  game refuses this while the old behavior pack is on); *Behavior packs → Available* shows two identical Film Camera
+  entries: activate the new one — it asks *Update world?* → *Add the pack anyway* (one that switches on without asking
+  is the old version: remove it and take the other; the new one's description should name the version). Exactly one
+  *Film Camera Resources* must be active (two draw stripes on every picture: remove the upper one — the old one was on
+  top on the test device). Don't open the world in between; in the world, `/filmcam:status` shows the version. Never
+  open such a world without the add-on: cameras, films and snapshots in inventories and nearby chests disappear for
+  good (snapshots hanging in Photo Frames stay). Everything made with an older version keeps working in a newer one;
+  going back to an older version is not supported — it cannot read newer photos.
 - **Xbox, PlayStation, Switch:** join a world hosted on a PC, phone or tablet that has the add-on — the game downloads
   the packs when you join. Both devices need the same game version.
 
