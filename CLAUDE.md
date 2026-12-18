@@ -191,7 +191,7 @@ Added by the second fix round (2026-12-17/18; the same terms):
 - **Blocks, flowers, leaves and water in the game's colours in new frames** (0.2.1; `core/capture_plan.js` materials,
   engine/capture_world.js CAPTURE_MATERIALS — F112–F117): only frames shot from now on (a frame stores its entries; the
   son's 0.1.2 frames and 0.2.0's get develop's part alone). In the calibration's own scenes: blocks ΔE76 12.1 → 5.1,
-  flowers and plants 40.7 → 8.5 (petals over stems: red poppies and tulips, yellow dandelions, blue orchids …), tinted
+  flowers and plants 40.6 → 8.4 (petals over stems: red poppies and tulips, yellow dandelions, blue orchids …), tinted
   leaves 7–17 → 2–6 per face, water from above 24.6 → 5.4 (the floor shows through a block or two, then the game's
   cyan-grey). Not measured, so as 0.2.0: other biomes' leaves and water (the same rules on their tints), mobs, light
   below 15, Simple graphics (opaque leaves), the iPad's Metal renderer.
@@ -209,7 +209,8 @@ Added by the second fix round (2026-12-17/18; the same terms):
   face (tint × LEAF_TEXTURE × LEAF_SHADE) — the game's yellow-green, ΔE76 2–5 per face where it was 7–17 (the crown's
   faces each in their own entry: the hues stay close, since each is the game's), green in daylight, rain and at dusk;
   cherry leaves in the game's pink (LEAF_COLORS, still pink on the levels), pale oak in its grey-green; azalea as it is
-  (the lead's call for 0.2.1: its game colour (80,102,39) is ΔE76 34 off the plant green it keeps).
+  (the lead's call for 0.2.1: the game's azalea, (80,102,39) on top, is ΔE76 28–34 by face off the plant green it
+  keeps, the flowering one 35–43).
 - **Texts**: a development set aside says 'Developing… 40% ∙ paused while frames finish' / «Проявка… 40% ∙ пауза, пока
   кадры готовятся» (the owner: «пауза» or «ждёт»?).
 - **Roll records this version cannot read are kept** (`core/film_store.js` opaque rolls): never written, deleted or
@@ -1104,10 +1105,20 @@ feet + 1.62 against the capture's 1.52; no skeptic has re-measured them):
   (tests/unit/fakeworld.mjs with the layout's cells, the plains tints, water light 15 − its depth ≤ 2) reproduces the
   real frames' words — 99.7 % on the block walls — so a capture rule's effect is measured on the same rays: blocks ΔE76
   12.1 (0.2.0) → 8.0 (develop's MAP_TEXTURE and FACE_SHADE, the same on the real raw frames re-developed) → 5.1 (with
-  MATERIAL_BLOCKS, 379 face regions); tinted leaves 7–17 → 2–6 per face (all leaves 16.4 → 9.6 with azalea kept at 28–43);
-  plants 40.7 → 8.5 (28 kinds); water from above 24.6 → 5.4 (13 compartments; level views by distance 50.5 → 7.3 in the
-  fitting model). The unit tests recompute every constant from tests/unit/retail_calib.mjs.
-
+  MATERIAL_BLOCKS, 379 face regions); tinted leaves 7–17 → 2–6 per face (all leaves 16.4 → 9.6 with azalea kept at
+  28–43); plants 40.6 → 8.4 (28 kinds; 40.7 → 8.6 with adaptive sampling off); water from above 24.6 → 5.4 (13
+  compartments), seen level 60 → 8.3 over the distance bands of two poses (50.5 → 7.3 in the fitting model). The
+  fake world's plant shapes are not the game's: a poppy there shows too little head (ΔE76 23–28 left, against 4.5 on
+  BDS, F118). The unit tests recompute every constant from tests/unit/retail_calib.mjs.
+- F118 (E2E 'capture: materials on this engine', BDS 1.26.66.1 and 1.26.70.3) The rule's picks hold on the engine:
+  every MATERIAL_BLOCKS block by the face struck, the grass block's sides 34, a poppy's pixels 48 head (174) over 39
+  stem (105) — the game's petals are 51 % of a poppy's pixels; its mean ΔE76 4.5 where 0.2.0's PLANT colour was 76 —,
+  an allium 58 / 18 (ΔE76 16), a lilac 58 / 42 (ΔE76 22: its pink-purple heads have no near entry), sugar cane the pick
+  of its ground's tint, oak and birch leaves the green pick of the engine's own tint per face, cherry and pale oak
+  LEAF_COLORS, azalea untouched, a pond's floor with the water flag, the surface's code and light. A real shutter's
+  frame equals the capture of its params with the rule. The colour rules cast no extra ray and cost no measurable
+  script time: a 160×120 capture of the Q scene 829 ms with materials, 826 with biomeTints alone, 837 with neither
+  (medians of three, 20-ms slices, 1.26.66.1).
 ## Testing
 - `npm test` (unit: 1336 tests with 0.2.1's materials calibration, 2026-12-18; 1323 on the 0.2.0 tree with the green leaves; 1320 after the second fix round; 1271 after the first;
   1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
@@ -1128,9 +1139,9 @@ feet + 1.62 against the capture's 1.52; no skeptic has re-measured them):
   after the first fix round (the merged e941a91: 1460/1460 on 1.26.66.1 and 1.26.70.3, `--nocheats` 1296/1296), on the
   second round's branches 1500 (thermal), 1481 (picture) and 1467 (texts); the 0.2.0 build (2026-12-18, src 8e855d5):
   1546/1546 on 1.26.66.1, 1.26.70.3 and 1.26.30.5, `--nocheats` 1375/1375, `--bots` 45/45 (docs/v0.2.0-RN.md
-  "Tests run"); the 0.2.1 materials branch (fix/v0.2-materials, 2026-12-18): 1577/1577 on 1.26.66.1; on 1.26.70.3 the
-  full suite 1576/1577 before its one failure was fixed (the stage scene's wool pixel now carries the materials rule's
-  entry), then `E2E_FILTER="capture:"` 356/356; v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
+  "Tests run"); the 0.2.1 materials branch (fix/v0.2-materials, 2026-12-18): 1577/1577 on 1.26.66.1 and on 1.26.70.3 (one
+  check fixed between: the stage scene's wool pixel now carries the materials rule's entry); v0.1 had ~800
+  (docs/v0.1.2-RN.md). Test names start with
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
   `.data-<v>-sN`, build `.build-sN`, bot port 19170+N, lock `/tmp/bedrock-locks/filmcam-e2e-sN`; at most three BDS at
