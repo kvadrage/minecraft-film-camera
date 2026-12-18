@@ -491,8 +491,8 @@ export function readSnapshot(ctx, env, player, shot) {
     };
     if (heightRange) params.heightRange = heightRange;
     if (waterTint) params.waterTint = waterTint;
-    // the header's fields develop's light reads: the materials rule keeps its leaf picks green in that light
-    params.sky = { dim: base.dim, tod: base.tod, wx: base.wx, uw: base.uw, yaw: base.yaw, pitch: base.pitch };
+    // the header's fields develop's light and haze read: the materials rule keeps its leaf picks green in them
+    params.sky = { dim: base.dim, biome: base.biome, tod: base.tod, wx: base.wx, uw: base.uw, yaw: base.yaw, pitch: base.pitch };
     return { base, params, dim, head };
 }
 

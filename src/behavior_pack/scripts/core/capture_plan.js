@@ -165,8 +165,9 @@
 
 import { rayCamera, rayDir, rayBox, rayExitCell, along, basisFromRotation, hitDistance, faceExitT } from "./raymath.js";
 import { reach, chunkCache, chunkOf, CHUNK_SIZE, REACH_MAX } from "./reach.js";
+import { skyEnv, fogFraction } from "./sky.js";
 import {
-    packPixel, hazeWord, depthCode, faceFromDirection, SKY_WORD, KIND_BLOCK, KIND_ENTITY,
+    packPixel, hazeWord, depthCode, depthDistance, faceFromDirection, SKY_WORD, KIND_BLOCK, KIND_ENTITY,
     HEAT_COLD, HEAT_AMBIENT, HEAT_ORGANIC, HEAT_LIGHT, HEAT_HOT, FLAG_WATER, FLAG_GLASS, FLAG_EMISSIVE, FLAG_FOLIAGE,
 } from "./pixel.js";
 import { blockColor, blockIdsV1 } from "../data/block_colors_v1.js";
@@ -250,7 +251,7 @@ import {
  *   ownBlocks?: boolean,
  *   biomeTints?: boolean,
  *   materials?: boolean,
- *   sky?: { dim?: string, tod?: number, wx?: string, uw?: number | boolean, yaw?: number, pitch?: number },
+ *   sky?: { dim?: string, biome?: string, tod?: number, wx?: string, uw?: number | boolean, yaw?: number, pitch?: number },
  * }} CaptureParams
  *   origin: the eye or the telephoto location; basis (core/raymath.js), else yaw/pitch from getRotation();
  *   vfov: the FOV actually set (degrees); aspect: tan(h/2)/tan(v/2), default w/h; maxReach: 96;
@@ -258,8 +259,9 @@ import {
  *   uw: the eye block is water; waterTint: the eye block's map_color (default: the water map colour);
  *   plantPass / mobModels / adaptive / ownBlocks / biomeTints / materials: the v0.2 capture rules (header), each off
  *   (absent) = v0.1 (materials off = 0.2.0); sky: the frame header's fields develop's light reads (engine/capture_world.js
- *   readSnapshot: dim, tod, wx …) — the materials rule keeps its leaf picks green in THAT light (core/develop.js
- *   dayLight); absent: full daylight.
+ *   readSnapshot: dim, tod, wx, the view …) — the materials rule keeps its leaf picks green in THAT light (core/develop.js
+ *   dayLight) and under the haze of their own depth (core/sky.js: the fog colour and range develop gives that frame);
+ *   absent: full daylight, no haze.
  */
 /**
  * @typedef {{
@@ -331,8 +333,8 @@ import {
  *   states: per cell "x,y,z" the albedo of an own block whose colour follows a state (read once per cell); picks: the
  *   materials rule's [entry, face code, light] per tinted leaf kind, face, tint and light, and [entry, face code] per word
  *   behind a tinting glass (once per job); upper: per double plant's cell "x,y,z" whether it is the upper half (read once
- *   per cell); pickLight: the frame's light the materials rule's leaf picks stay green in (params.sky; null: full
- *   daylight).
+ *   per cell); pickLight: the frame's light and haze the materials rule's leaf picks stay green in (params.sky; null:
+ *   full daylight, no haze).
  */
 /**
  * @typedef {{ words: Uint32Array, top: [string, number][], mobs: [string, number][], who: [string, number][],
@@ -1155,15 +1157,14 @@ export function createCapture(params, world) {
 }
 
 /**
- * The frame's light the materials rule's leaf picks stay green in (develop.js dayLight of params.sky), or null — full
- * daylight: no sky given, or a frame in full clear daylight (the module's own green flags serve it then).
+ * The frame's light and haze the materials rule's leaf picks stay green in (develop.js dayLight and core/sky.js skyEnv of
+ * params.sky — what develop gives that header), or null without params.sky: full daylight, no haze.
  * @param {CaptureParams} params
  * @returns {PickLight | null}
  */
 function pickLight(params) {
     if (params.materials !== true || !params.sky || typeof params.sky !== "object") return null;
-    const day = dayLight(params.sky);
-    return day === FULL_DAY ? null : { day, cache: new Map() };
+    return { day: dayLight(params.sky), env: skyEnv(params.sky), cache: new Map() };
 }
 
 /**
@@ -1412,13 +1413,16 @@ const LIGHT = [0, 0, 0];
  * "Green" on the 16 levels at one light — the owner's decision for the trees (2026-12-17): a colour at full light, its
  * face shade in it, developed as core/develop.js draws a lit block word with that light in the frame's light — ×
  * brightness(L), × the warm tint by (L − S)/15 where block light is above the sky's; with the frame's light factors
- * (develop.js dayLight, lightFactors: the game's dusk, sunset, night, rain and thunder) — has its green level at least one
- * above the red and the blue. The Overworld's brightness (the Nether's and the End's floor differs only at L ≤ 1); no haze
- * (that is the distance's).
+ * (develop.js dayLight, lightFactors: the game's dusk, sunset, night, rain and thunder) — and then hazed as develop hazes
+ * it at the word's depth (`fog` × `f`: the frame's fog colour and its share there; none by default), has its green level
+ * at least one above the red and the blue. The Overworld's brightness (the Nether's and the End's floor differs only at
+ * L ≤ 1).
  * @param {ReadonlyArray<number>} c 0..255 @param {number} lv the packed light L << 4 | S the word stores
  * @param {readonly number[]} [day] the frame's light factors (develop.js dayLight); FULL_DAY: full daylight
+ * @param {ReadonlyArray<number> | null} [fog] the frame's haze colour 0..255 (core/sky.js skyEnv(...).fog)
+ * @param {number} [f] the haze's share at the word's depth (core/sky.js fogFraction), 0 … 1
  */
-export function greenAt(c, lv, day = FULL_DAY) {
+export function greenAt(c, lv, day = FULL_DAY, fog = null, f = 0) {
     const L = (lv >> 4) & 15, S = lv & 15;
     let r, g, b;
     if (day === FULL_DAY) {
@@ -1434,6 +1438,11 @@ export function greenAt(c, lv, day = FULL_DAY) {
         lightFactors(L, S, false, day, LIGHT);
         r = (c[0] / 255) * LIGHT[0]; g = (c[1] / 255) * LIGHT[1]; b = (c[2] / 255) * LIGHT[2];
     }
+    if (fog !== null && f > 0) {
+        r += (fog[0] / 255 - r) * f;
+        g += (fog[1] / 255 - g) * f;
+        b += (fog[2] / 255 - b) * f;
+    }
     const gi = levelIndex(g);
     return gi >= levelIndex(r) + 1 && gi >= levelIndex(b) + 1;
 }
@@ -1442,9 +1451,9 @@ export function greenAt(c, lv, day = FULL_DAY) {
  *   one [entry, face code] as develop draws it at full light: its colour, the CIELAB of it and of it on the levels
  * @typedef {{ list: Candidate[], green: Map<number, Uint8Array> }} CandidateSet
  *   green: per packed light, 1 for each candidate green at that light in full daylight (greenAt), built when first asked
- * @typedef {{ day: readonly number[], cache: Map<string, Uint8Array> }} PickLight
- *   a frame's light (develop.js dayLight, not FULL_DAY) and the green flags one job built for it, by the word's kind,
- *   flags and packed light (a frame's own: they are not kept past its job)
+ * @typedef {{ day: readonly number[], env: import("./sky.js").SkyEnv, cache: Map<string, Uint8Array> }} PickLight
+ *   a frame's light (develop.js dayLight) and sky (core/sky.js skyEnv: its haze colour and range), and the green flags one
+ *   job built for them, by the word's kind, flags, packed light and depth code (a frame's own: not kept past its job)
  */
 /** Entries 1 … this − 1 are colours a block may take (ALBEDO_V1: map colours, the ramps, the dye and mob colours). */
 const ALBEDO_ENTITY_END = 224;
@@ -1485,29 +1494,27 @@ function candidatesFor(flags, entity) {
  * at full light) is nearest `rgb`: the least CIELAB ΔE76 on the 16 levels + a quarter of the ΔE76 before them; ties to the
  * first (lower entry, then lower code). Never a reserved entry (62–63). `green` (a packed light L << 4 | S; −1: none):
  * only the candidates green on the levels at that light (greenAt; an emissive word's at full light: it is drawn unlit) —
- * in the frame's light when `light` is given (its green flags kept in light.cache), else in full daylight.
+ * in the frame's light and under its haze at the depth code `dc` when `light` is given (its green flags kept in
+ * light.cache), else in full daylight with no haze. Where the haze leaves no candidate green (its share near 1: the far
+ * end of the rain's fog), the candidates green at that light without it — the pick then hazes like the game's leaf.
  * @param {ReadonlyArray<number>} rgb 0..255 @param {number} flags the word's flags @param {number} [green]
  * @param {boolean} [entity] an entity word (develop draws it otherwise: candidatesFor)
- * @param {PickLight | null} [light] the frame's light (null: full daylight)
+ * @param {PickLight | null} [light] the frame's light and haze (null: full daylight, no haze)
+ * @param {number} [dc] the word's depth code (its haze; with `light` only)
  * @returns {[number, number]}
  */
-export function nearestMaterial(rgb, flags, green = -1, entity = false, light = null) {
+export function nearestMaterial(rgb, flags, green = -1, entity = false, light = null, dc = 0) {
     const t = cielab(rgb);
     const set = candidatesFor(flags, entity), list = set.list;
     /** @type {Uint8Array | null} */
     let ok = null;
     if (Number.isInteger(green) && green >= 0 && green <= FULL_LIGHT) {
         const emissive = (flags & FLAG_EMISSIVE) !== 0, lv = emissive ? FULL_LIGHT : green;
-        // an emissive word is drawn unlit: the frame's light changes nothing for it
+        // an emissive word is drawn unlit: the frame's light changes nothing for it (its haze does)
         const day = light === null || emissive ? FULL_DAY : light.day;
-        const cache = day === FULL_DAY ? set.green : /** @type {PickLight} */ (light).cache;
-        const key = day === FULL_DAY ? lv : (entity ? "e" : "b") + flags + "|" + lv;
-        ok = /** @type {Map<any, Uint8Array>} */ (cache).get(key) ?? null;
-        if (ok === null) {
-            ok = new Uint8Array(list.length);
-            for (let i = 0; i < list.length; i++) ok[i] = greenAt(list[i].c, lv, day) ? 1 : 0;
-            /** @type {Map<any, Uint8Array>} */ (cache).set(key, ok);
-        }
+        const f = light === null ? 0 : fogFraction(light.env, depthDistance(dc));
+        ok = greenFlags(set, flags, entity, lv, day, light, f, dc);
+        if (f > 0 && ok.indexOf(1) < 0) ok = greenFlags(set, flags, entity, lv, day, light, 0, 0);
     }
     let best = null, bestS = Infinity;
     for (let i = 0; i < list.length; i++) {
@@ -1520,6 +1527,26 @@ export function nearestMaterial(rgb, flags, green = -1, entity = false, light = 
         }
     }
     return best ? [best.albedo, best.code] : [ALBEDO_PLANT, 0];
+}
+/**
+ * The green flags of a candidate set at a light, in a light and under a haze: full daylight with no haze from the set's
+ * own table (kept for every job), else from the job's (PickLight.cache).
+ * @param {CandidateSet} set @param {number} flags @param {boolean} entity @param {number} lv
+ * @param {readonly number[]} day @param {PickLight | null} light @param {number} f the haze's share @param {number} dc
+ * @returns {Uint8Array}
+ */
+function greenFlags(set, flags, entity, lv, day, light, f, dc) {
+    const own = day === FULL_DAY && f === 0;
+    const cache = own ? set.green : /** @type {PickLight} */ (light).cache;
+    const key = own ? lv : (entity ? "e" : "b") + flags + "|" + lv + "|" + (f > 0 ? dc : "-");
+    let ok = /** @type {Map<any, Uint8Array>} */ (cache).get(key);
+    if (ok === undefined) {
+        const list = set.list, fog = f > 0 ? /** @type {PickLight} */ (light).env.fog : null;
+        ok = new Uint8Array(list.length);
+        for (let i = 0; i < list.length; i++) ok[i] = greenAt(list[i].c, lv, day, fog, f) ? 1 : 0;
+        /** @type {Map<any, Uint8Array>} */ (cache).set(key, ok);
+    }
+    return ok;
 }
 /**
  * materials: builds the candidate tables the rule picks from — block words plain, foliage, emissive and both; entity
@@ -1769,44 +1796,56 @@ function plantPick(job, ti, typeId, loc, face, y) {
 }
 
 /**
- * materials: a tinted leaf's [entry, face code, light] — the game's leaf of that tint, texture and face (tint ×
- * LEAF_TEXTURE × LEAF_SHADE), nearest among the choices green at the light `lv` (greenAt: the light the word stores, so
- * the trees read green on every face in daylight, rain, at dusk, at night and in the shade — the owner's decision); once
- * per job for a tint, kind, face and light.
+ * materials: the depth code a leaf pick keys on: the word's own where the frame's haze reaches it, else −1 (one pick for
+ * every haze-free depth). @param {CaptureJob} job @param {number} dc
+ */
+function hazeKey(job, dc) {
+    const light = job.pickLight;
+    return light !== null && fogFraction(light.env, depthDistance(dc)) > 0 ? dc : -1;
+}
+/**
+ * materials: a tinted leaf's [entry, face code, light, haze key] — the game's leaf of that tint, texture and face (tint ×
+ * LEAF_TEXTURE × LEAF_SHADE), nearest among the choices green at the light `lv` in the frame's light and under its haze
+ * at the depth code `dc` (greenAt: the light the word stores, so the trees read green on every face in daylight, rain, at
+ * dusk, at night and in the shade, and in the rain's fog — the owner's decision); once per job for a tint, kind, face,
+ * light and hazed depth.
  * @param {CaptureJob} job @param {RGB} tint 0..255 @param {readonly number[]} texture LEAF_TEXTURE of the kind
  * @param {number} fc the code of the face struck @param {number} lv the packed light the pick must be green at
+ * @param {number} hz the haze key (hazeKey: the depth code, or −1 where no haze reaches)
  * @returns {readonly number[]}
  */
-function leafPick(job, tint, texture, fc, lv) {
-    const key = tint[0] + "," + tint[1] + "," + tint[2] + "|" + texture[0] + "," + texture[1] + "," + texture[2] + "|" + fc + "|" + lv;
+function leafPick(job, tint, texture, fc, lv, hz) {
+    const key = tint[0] + "," + tint[1] + "," + tint[2] + "|" + texture[0] + "," + texture[1] + "," + texture[2] + "|" + fc + "|" + lv + "|" + hz;
     let pick = job.picks.get(key);
     if (pick === undefined) {
         const k = LEAF_SHADE[fc];
-        // green at its light in the frame's light — or, under a water surface or behind a tinting glass (DAYLIGHT_PICK),
-        // the daylight pick (it is mixed or tinted into another entry, which develop draws)
+        // green at its light in the frame's light and haze — or, under a water surface or behind a tinting glass
+        // (DAYLIGHT_PICK), the daylight pick (it is mixed or tinted into another entry, which develop draws)
         const day = lv === DAYLIGHT_PICK;
         const [a, code] = nearestMaterial([tint[0] * texture[0] * k, tint[1] * texture[1] * k, tint[2] * texture[2] * k], FLAG_FOLIAGE,
-            day ? FULL_LIGHT : lv, false, day ? null : job.pickLight);
-        pick = [a, code, lv];
+            day ? FULL_LIGHT : lv, false, day ? null : job.pickLight, hz < 0 ? 0 : hz);
+        pick = [a, code, lv, hz];
         job.picks.set(key, pick);
     }
     return pick;
 }
 
 /**
- * materials: an azalea leaf's [entry, face code, light] — the game's face (GREEN_LEAVES), nearest among the choices green at
- * the light `lv` (greenAt, as a tinted leaf's: the owner's decision); once per job for a kind, face and light.
+ * materials: an azalea leaf's [entry, face code, light, haze key] — the game's face (GREEN_LEAVES), nearest among the
+ * choices green at the light `lv` in the frame's light and haze (greenAt, as a tinted leaf's: the owner's decision); once
+ * per job for a kind, face, light and hazed depth.
  * @param {CaptureJob} job @param {string} typeId @param {readonly number[]} target the game's face, 0..255
  * @param {number} fc the code of the face struck @param {number} lv the packed light the pick must be green at
+ * @param {number} hz the haze key (hazeKey)
  * @returns {readonly number[]}
  */
-function greenLeafPick(job, typeId, target, fc, lv) {
-    const key = "g|" + typeId + "|" + fc + "|" + lv;
+function greenLeafPick(job, typeId, target, fc, lv, hz) {
+    const key = "g|" + typeId + "|" + fc + "|" + lv + "|" + hz;
     let pick = job.picks.get(key);
     if (pick === undefined) {
         const day = lv === DAYLIGHT_PICK;
-        const [a, code] = nearestMaterial(target, FLAG_FOLIAGE, day ? FULL_LIGHT : lv, false, day ? null : job.pickLight);
-        pick = [a, code, lv];
+        const [a, code] = nearestMaterial(target, FLAG_FOLIAGE, day ? FULL_LIGHT : lv, false, day ? null : job.pickLight, hz < 0 ? 0 : hz);
+        pick = [a, code, lv, hz];
         job.picks.set(key, pick);
     }
     return pick;
@@ -2060,10 +2099,10 @@ function tracePixel(job, k) {
                 // its daylight pick under a water surface or behind a tinting glass; per type by the code of the face struck
                 const mixed = (water !== null && water.t < tF) || (glass !== null && glass.tint && glass.t < tF);
                 if (!mixed) own = lightAt(job, locF.x + n.x, locF.y + n.y, locF.z + n.z, locF.x, locF.y, locF.z);
-                const lit = mixed ? DAYLIGHT_PICK : own;
+                const lit = mixed ? DAYLIGHT_PICK : own, hz = mixed ? -1 : hazeKey(job, depthCode(tF));
                 const f = faceCode(faceF), cache = (ti.greenPicks ??= [null, null, null, null]);
                 let pick = cache[f];
-                if (pick === null || pick[2] !== lit) pick = cache[f] = greenLeafPick(job, typeF, ti.greenLeaf[f], f, lit);
+                if (pick === null || pick[2] !== lit || pick[3] !== hz) pick = cache[f] = greenLeafPick(job, typeF, ti.greenLeaf[f], f, lit, hz);
                 albedo = pick[0];
                 code = pick[1];
             } else if (ti.biomeTinted) {
@@ -2075,11 +2114,11 @@ function tracePixel(job, k) {
                         // another entry — its daylight pick goes in (DAYLIGHT_PICK)
                         const mixed = (water !== null && water.t < tF) || (glass !== null && glass.tint && glass.t < tF);
                         if (!mixed) own = lightAt(job, locF.x + n.x, locF.y + n.y, locF.z + n.z, locF.x, locF.y, locF.z);
-                        const lit = mixed ? DAYLIGHT_PICK : own;
+                        const lit = mixed ? DAYLIGHT_PICK : own, hz = mixed ? -1 : hazeKey(job, depthCode(tF));
                         // per cell by the code of the face struck (the job's map is keyed by tint, kind, face and light)
                         const f = faceCode(faceF), cell = (te.leaf ??= [null, null, null, null]);
                         let pick = cell[f];
-                        if (pick === null || pick[2] !== lit) pick = cell[f] = leafPick(job, te.rgb, ti.leafTexture, f, lit);
+                        if (pick === null || pick[2] !== lit || pick[3] !== hz) pick = cell[f] = leafPick(job, te.rgb, ti.leafTexture, f, lit, hz);
                         albedo = pick[0];
                         code = pick[1];
                     } else {

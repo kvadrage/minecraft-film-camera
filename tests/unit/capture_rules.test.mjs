@@ -18,7 +18,7 @@ import {
 import { ALBEDO_V1, ALBEDO_ENTITY_START, nearestAlbedo, ALBEDO_TINT_START } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
 import { CAPTURE_OWN_BLOCKS, CAPTURE_RULES, CAPTURE_BIOME_TINTS, CAPTURE_MATERIALS, dimensionAdapter } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import {
-    unpackPixel, packPixel, depthCode, KIND_ENTITY, KIND_BLOCK, FLAG_FOLIAGE, FLAG_WATER, FLAG_GLASS, FLAG_EMISSIVE, FACE_UP, FACE_NS, FACE_EW, FACE_DOWN,
+    unpackPixel, packPixel, depthCode, depthDistance, KIND_ENTITY, KIND_BLOCK, FLAG_FOLIAGE, FLAG_WATER, FLAG_GLASS, FLAG_EMISSIVE, FACE_UP, FACE_NS, FACE_EW, FACE_DOWN,
 } from "../../src/behavior_pack/scripts/core/pixel.js";
 import {
     codeColor, rgbCode, TINT_TEXTURE_V020, develop, isTintedFoliage, DEVELOP_V020, FACE_SHADE, FACE_SHADE_V020, textureColor, brightness,
@@ -32,8 +32,11 @@ import { blockColor, blockIdsV1 } from "../../src/behavior_pack/scripts/data/blo
 import { modelOf } from "../../src/behavior_pack/scripts/core/mobmodels.js";
 import { rayCamera, rayDir, basisFromRotation, rayBox } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { createFakeWorld } from "./fakeworld.mjs";
+import { skyEnv, fogFraction } from "../../src/behavior_pack/scripts/core/sky.js";
 
 const v = (x, y, z) => ({ x, y, z });
+/** The PickLight a capture builds from its params.sky (core/capture_plan.js): the frame's light and haze, a fresh cache. */
+const pickLightOf = (/** @type {any} */ sky) => ({ day: dayLight(sky), env: skyEnv(sky), cache: new Map() });
 const cover = (id) => plantCover(`minecraft:${id}`, blockColor(`minecraft:${id}`));
 
 // ── plantPass ──────────────────────────────────────────────────────────────────
@@ -1459,7 +1462,7 @@ test("materials: the leaf picks stay green in the FRAME's light (develop.js dayL
         assert.notEqual(day, FULL_DAY, `${name}: not full daylight`);
         const open = openSkyLevel(sky.tod, sky.wx);
         for (const L of [open, Math.max(0, open - 3)]) {
-            const lv = (L << 4) | L, light = { day, cache: new Map() };
+            const lv = (L << 4) | L, light = pickLightOf(sky);
             /** @type {[string, any, (fc: number) => number[]][]} */
             const kinds = [
                 ...Object.entries(MAT_LEAF_TINTS).map(([kind, tint]) => /** @type {[string, any, (fc: number) => number[]]} */ ([`minecraft:${kind}_leaves`, { [`minecraft:${kind}_leaves`]: tint }, (fc) => leafTarget(kind, fc)])),
@@ -1483,6 +1486,55 @@ test("materials: the leaf picks stay green in the FRAME's light (develop.js dayL
     }
     assert.deepEqual(bad, [], "a leaf face not green in its frame's light");
     assert.ok(n === FRAME_LIGHTS.length * 2 * 9 * 4 && dayBad.length >= 10, `${n} faces; full daylight's picks not green in the frame's light: ${dayBad.length}`);
+});
+
+/**
+ * One face of a lone leaf block at (8, 68, 12) seen from `dist` blocks out along its normal (a 4×3 picture, every pixel on
+ * that face), lit L everywhere, with the frame's sky (params.sky) or without it.
+ */
+function shootFar(/** @type {string} */ id, /** @type {any} */ tints, /** @type {string} */ faceName, /** @type {number} */ L, /** @type {number} */ dist, /** @type {any} */ sky) {
+    const world = /** @type {any} */ (createFakeWorld({ tints, lightFn: () => ({ L, S: L }) }));
+    world.set(8, 68, 12, id);
+    const [, , c, nrm] = /** @type {any} */ (FACE_AIMS.find((f) => f[0] === faceName));
+    const target = v(8 + c[0], 68 + c[1], 12 + c[2]);
+    const eye = v(target.x + nrm[0] * dist + 0.013, target.y + nrm[1] * dist + 0.011, target.z + nrm[2] * dist + 0.007);
+    const p = { origin: eye, ...aimAt(eye, target), w: 4, h: 3, vfov: 0.3, ...MAT_ON, ...(sky ? { sky } : {}) };
+    return [...runCapture(p, world).words].map((w) => w >>> 0);
+}
+
+// The review of integrate/v0.2.1 (2026-12-18) and the re-walk on the emulator: the leaf picks were green at the light their
+// word stores, mostly by one level, and the sky's rain fog from 26 blocks greyed them — at 28–54 blocks 5–16 of the 28
+// tinted kind-faces and 1–6 of the 8 azalea ones grey-olive by day in rain, 11–23 at night in rain (3/9, 8/11, 6/13 kind
+// faces on the device's Z row at 34 / 42 / 50 blocks). The owner's decision (the trees green on every face) holds there now.
+test("materials: the leaves stay green under the haze of their own depth — the rain's and thunder's fog from 26 blocks (core/sky.js FOG_RANGES.weather) and the clear sky's from 76: every tinted kind and both azaleas on their top, bottom, north and west faces at depth codes 22–28 (28.6–73.7 blocks) in rain, thunder and rain at night (and clear by day and at night), captured with the frame's sky (params.sky: the pick green under the fog develop gives that depth) and developed under that header; without the frame's sky the merged tree's picks were grey-olive there", () => {
+    const kinds = [
+        ...Object.entries(MAT_LEAF_TINTS).map(([kind, tint]) => [`minecraft:${kind}_leaves`, { [`minecraft:${kind}_leaves`]: tint }]),
+        ...Object.keys(GREEN_LEAVES).map((id) => [`minecraft:${id}`, {}]),
+    ];
+    const conds = [
+        ["rain", { tod: 6000, wx: "rain" }, 12], ["thunder", { tod: 6000, wx: "thunder" }, 10], ["rain at night", { tod: 18000, wx: "rain" }, 4],
+        ["clear", { tod: 6000, wx: "clear" }, 15], ["clear night", { tod: 18000, wx: "clear" }, 4],
+    ];
+    const bad = [], seam = [];
+    for (const [name, h, L] of conds) {
+        const sky = { dim: "minecraft:overworld", yaw: 0, pitch: 0, ...h };
+        for (let dc = 22; dc <= 28; dc++) {
+            const dist = depthDistance(dc), f = fogFraction(skyEnv(sky), dist);
+            for (const [id, tints] of kinds) for (const face of ["Up", "Down", "North", "West"]) {
+                const words = shootFar(/** @type {string} */ (id), tints, face, /** @type {number} */ (L), dist, sky);
+                assert.ok(words.every((w) => unpackPixel(w).depth === dc), `${name} ${id} ${face}: depth code ${dc}`);
+                const c = developOne(words[0], sky);
+                if (!isGreenLevels(levelsOf(c))) bad.push(`${name} dc ${dc} ${id} ${face} (${codeColor(c)})`);
+                // the merged tree: picks green at the word's light only (no frame sky: no haze, full daylight's light)
+                if (name !== "clear" && f > 0) {
+                    const merged = shootFar(/** @type {string} */ (id), tints, face, /** @type {number} */ (L), dist, null);
+                    if (!isGreenLevels(levelsOf(developOne(merged[0], sky)))) seam.push(`${name} dc ${dc} ${id} ${face}`);
+                }
+            }
+        }
+    }
+    assert.deepEqual(bad, [], "a leaf face grey under the haze of its depth");
+    for (const name of ["rain", "thunder", "rain at night"]) assert.ok(seam.filter((x) => x.startsWith(`${name} `)).length >= 20, `${name}: the merged tree's picks greyed (${seam.filter((x) => x.startsWith(`${name} `)).length})`);
 });
 
 test("materials: one leaf block's faces in one picture each take their own face's pick — the picks are kept per cell and per job by the code of the face struck (a cache that forgot the face gave a second face the first one's colour); the job's leaf picks are deterministic", () => {
@@ -1517,7 +1569,7 @@ test("materials: a leaf face seen through a tinting glass takes its DAYLIGHT pic
     const eye = v(7.6, 68.5, 9.2);
     const p = { origin: eye, ...aimAt(eye, v(8.5, 68.5, 12)), w: 16, h: 6, vfov: 22, ...MAT_ON, sky: NIGHT };
     const { res, face } = struckFaces(world, p, id);
-    const nightLight = { day: dayLight(NIGHT), cache: new Map() };
+    const nightLight = pickLightOf(NIGHT);
     const night = nearestMaterial(leafTarget("spruce", FACE_NS), FLAG_FOLIAGE, (4 << 4) | 4, false, nightLight), day = nearestMaterial(leafTarget("spruce", FACE_NS), FLAG_FOLIAGE, FULL_LIGHT);
     const red = [.../** @type {any} */ (ALBEDO_V1[/** @type {any} */ (blockColor("minecraft:red_stained_glass")).albedo])];
     const glassPick = (/** @type {number[]} */ pk) => nearestMaterial(glassTint(developedAt(pk[0], pk[1], FLAG_FOLIAGE), red), FLAG_FOLIAGE);
@@ -1584,7 +1636,7 @@ test("materials: an azalea leaf as a tinted one — one block's faces in one pic
         const q = { origin: eyeN, ...aimAt(eyeN, v(8.5, 68.5, 12)), w: 16, h: 6, vfov: 22, ...MAT_ON, sky: NIGHT };
         const shot = struckFaces(nightWorld, q, id);
         const nightLight = dayLight(NIGHT);
-        const night = nearestMaterial(faces[FACE_NS], FLAG_FOLIAGE, (4 << 4) | 4, false, { day: nightLight, cache: new Map() }), day = nearestMaterial(faces[FACE_NS], FLAG_FOLIAGE, FULL_LIGHT);
+        const night = nearestMaterial(faces[FACE_NS], FLAG_FOLIAGE, (4 << 4) | 4, false, pickLightOf(NIGHT)), day = nearestMaterial(faces[FACE_NS], FLAG_FOLIAGE, FULL_LIGHT);
         const red = [.../** @type {any} */ (ALBEDO_V1[/** @type {any} */ (blockColor("minecraft:red_stained_glass")).albedo])];
         const behind = nearestMaterial(glassTint(developedAt(day[0], day[1], FLAG_FOLIAGE), red), FLAG_FOLIAGE);
         assert.ok(!greenAt(developedAt(day[0], day[1], FLAG_FOLIAGE), (4 << 4) | 4, nightLight) || JSON.stringify(night) === JSON.stringify(day), `${id}: the night's pick is the day's only if the day's is green at night`);

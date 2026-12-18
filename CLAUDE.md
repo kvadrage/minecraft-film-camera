@@ -277,15 +277,20 @@ Added by 0.2.1's colour round — the sky and the materials calibrations (2026-1
   through a block or two, then the game's cyan-grey). Not measured, so as 0.2.0: other biomes' leaves and water (the
   same rules on their tints), mobs, light below 15, Simple graphics (opaque leaves), the iPad's Metal renderer; the rule
   is off for an eye under water (the probe path only — no shutter is raised in water, F116 — whose frames stay 0.2.0's).
-- **Open since the merge — the leaves in rain at a distance** (integrate/v0.2.1's seam check, 2026-12-18; node,
-  develop's own colours, plains tints at noon): the materials' leaf picks are green at the light their word stores,
-  mostly by one level (greenAt counts no haze), and the sky's rain and thunder fog starts at 26 blocks — at 28–54 blocks
-  5–16 of the 28 tinted kind-faces develop grey-olive ((49,49,23), (35,35,12) …) where 0.2.0 kept all 28 green to 54
-  blocks (its haze from 48) and the game's own leaves, fogged as the sky now fogs them, stay green on the levels to
-  about 46–54 blocks; either branch alone lost less (the sky with 0.2.0's picks from 39 blocks in rain, 29 in thunder;
-  the materials with 0.2.0's haze from 54). Clear weather and night keep them green farther than 0.2.0 (to 74 blocks).
-  Not changed by the merge: a fix is the lead's call (e.g. a pick that stays green under the fog of its own depth — the
-  frame's weather is known at the shutter).
+- **The leaves in rain at a distance — the merge's seam, fixed in the fix round** (integrate/v0.2.1's seam check, the
+  review and the re-walk, 2026-12-18): the materials' leaf picks were green at the light their word stores, mostly by
+  one level (greenAt counted no haze), and the sky's rain and thunder fog starts at 26 blocks — at 28–54 blocks 5–16 of
+  the 28 tinted kind-faces developed grey-olive ((49,49,23), (35,35,12) …) by day in rain and thunder, 11–23 at night in
+  rain, and 1–6 of the 8 azalea kind-faces (the azaleas' picks, F120), where 0.2.0 kept them green to 54 blocks (its
+  haze from 48); on the device's Z row 3/9, 8/11, 6/13 tinted kind-faces at 34 / 42 / 50 blocks (re-walk; 0.2.0's
+  develop 1/9, 2/11, 0/13). Clear days and clear nights kept them green to 74 blocks. The fix (the owner's decision,
+  2026-12-17: the trees green on every face): the shutter passes the header's sky (params.sky) and each pick is the
+  choice green in the frame's light AND under the haze develop gives its depth code in that frame (greenAt with the fog,
+  per job and depth: core/capture_plan.js hazeKey) — every tinted kind and both azaleas green on every face at 24–74
+  blocks in rain, thunder, rain at night and clear weather (capture_rules.test.mjs). Where no candidate stays green (the
+  fog's share near 1, past ~75 blocks in rain) the pick is the one green at its light alone and greys like the game's.
+  The price: under the rain's fog the leaves are a cleaner green than the game's greying leaves (the game's own leaves,
+  fogged, are not green on the levels at 42–50 blocks, re-walk skeptic); a frame shot before 0.2.1 has no pick to move.
 Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its re-walk on the emulator; the same terms):
 - **The game's light by the time of day and the weather** (`core/develop.js` dayLight, DAY_LIGHT, WEATHER_LIGHT,
   openSkyLevel; F122): a lit word develops at develop's brightness of its light × the frame's light factors per channel —
@@ -489,9 +494,11 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   half counts from 1 — the block under it is the same plant, read once per cell through tintAt) takes the head, a lower
   one the stem; one colour for the rest; sugar cane its ground's tint × REEDS_TEXTURE; a tinted leaf the pick nearest
   tint × LEAF_TEXTURE (its kind) × LEAF_SHADE (up 1, N/S 0.8, E/W 0.68, down 0.7) among those green at the light its
-  word stores (`greenAt`: develop's brightness and warm tint on the levels, in the frame's light — params.sky, the
-  header's fields, through develop.js dayLight/lightFactors; its green flags kept per job then, PickLight — the word's own
-  light read first and reused; kept per job by tint, kind, face and light, per cell by the face code; under a water
+  word stores (`greenAt`: develop's brightness and warm tint on the levels, in the frame's light and under the haze of the
+  word's depth code — params.sky, the header's fields, through develop.js dayLight/lightFactors and core/sky.js
+  skyEnv/fogFraction; its green flags kept per job then, PickLight, by light and hazed depth code; none green under the
+  haze (its share near 1): green at the light alone — the word's own light read first and reused; kept per job by tint,
+  kind, face, light and hazed depth code (hazeKey), per cell by the face code; under a water
   surface or behind a tinting glass its daylight pick, DAYLIGHT_PICK (green at FULL_LIGHT in full daylight), goes into the
   mix); cherry (kept pink) and pale oak LEAF_COLORS; the
   azaleas the same way from their own faces (GREEN_LEAVES: the game's top, N/S and E/W, the bottom 0.70 of the top —
@@ -1491,6 +1498,9 @@ the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured 
   and east/west faces of all 11 leaf kinds, captured lit 15 and developed: ΔE76 10.0 → 4.2 on average. Green on every
   face at every light a word can store (sky 0–15 and torch light over it): at dusk (L 9) azalea (49,65,23) / (35,65,23) /
   (35,49,12), at night (L 4) (23,35,12) / (23,35,12) / (12,23,4) where 0.2.0's plant green was (0,81,0) … (0,23,0).
+  ("Green at every light" was at the word's light and in full daylight's light: under the rain and thunder fog from 26
+  blocks 1–6 of the 8 azalea kind-faces went grey-olive at 28–54 blocks, and the game's dusk and night light differ — both
+  fixed in the 0.2.1 fix round: the picks are green in the frame's light and haze, F122, the seam above.)
   Only frames shot from now on (capture-time); the path without the rule and an eye under water keep the plant green.
   The same rays and light reads (a 160×120 azalea wall at 16 lights in node: 86 → 88 ms). On the engine (E2E 'capture:
   materials on this engine' and 'capture: every leaf kind …', BDS 1.26.66.1): per face struck the pick at its word's
@@ -1543,8 +1553,9 @@ data unless marked — calib-sky's poses, the re-walk's raw frames; no new devic
   emulator's software GLES at brightness 50 %, not the iPad.
 
 ## Testing
-- `npm test` (unit: 1365 tests on integrate/v0.2.1 with TINT_TEXTURE per channel, 2026-12-18 — 2 of them skip without
-  the classic tests/e2e/.data-1.26.70.3 —; 1364 with the frame's light (F122); 1361 with the review's warm-up test; 1360 with the azaleas' picks (F120); 1359
+- `npm test` (unit: 1366 tests on integrate/v0.2.1 with the leaves green under the haze of their depth, 2026-12-18 — 2 of
+  them skip without the classic tests/e2e/.data-1.26.70.3 —; 1365 with TINT_TEXTURE per channel; 1364 with the frame's
+  light (F122); 1361 with the review's warm-up test; 1360 with the azaleas' picks (F120); 1359
   at the merge: the polish's text rules, pack
   descriptions and bump tool, run-locked.sh's 7 (tests/unit/run_locked.test.mjs: a temp lock dir and a stub run.sh), the
   sky re-fit and the materials calibration with their review fixes; on their branches the polish 1330 (1337 with
