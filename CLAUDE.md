@@ -100,17 +100,44 @@ Owner decisions:
 - Other agents (Codex …): `AGENTS.md` + `docs/agents/PROTOCOL.md`.
 
 ## Current version
-**v0.1.2** (the beta build for the owner's iPad + PS5, 2026-12-13; unreleased) — scaffold (2026-12-12,
-`bedrock-addon-pipeline` skill) on API 2.8.0 / game 1.26.30+; stage 0 (research + spikes) done; v0.1 spec
-`docs/v0.1-SPEC.md`; stage-1 spikes S1–S16 done; **P1 done** (pure modules + generated data + lang files, notes
-`docs/p1-notes.md`); **P2 done** 2026-12-13 (all content and art generated; `docs/p2-notes.md`, `docs/p2/looks.png`);
-the engine foundation (`docs/engine-plan.md`: ENGINE registry, ctx services, press router, work queue, KV adapters);
-**P3–P5 done 2026-12-13** as five parallel areas in worktrees, each built, reviewed adversarially and fixed, then merged
-into `feat/v0.1` (A viewfinder, B capture + film, C viewers + darkroom, D Photo Frames, E handbook + settings +
-commands) with the integration fixes below; then the integration check (retail walk, review, E2E battery), the beta fix
-round (five areas, each reviewed), a final battery, a retail re-walk and the pre-release review — the beta for the
-owner's iPad (host) + PS5 (guest) is 0.1.2 (`docs/v0.1.2-RN.md`, `docs/BETA-TEST-ru.md`). Nothing released yet. The pack icon is drawn by tools/make-assets.py.
-Integration choices for the beta (2026-12-13, the lead's — reversible, listed for the owner in the morning summary):
+**v0.2.0 in the making** on `feat/v0.2` — LOCAL only: nothing is pushed since the public beta, and the manifests say
+0.1.2 until the release bump (`docs/v0.2.0-RN.md` when it exists). The public build is the beta **v0.1.2**
+(pre-release `v0.1.2-beta`, 2026-12-13, on the owner's iPad + PS5; `docs/v0.1.2-RN.md`, `docs/BETA-TEST-ru.md`).
+- v0.1 (2026-12-12 … 13): scaffold on API 2.8.0 / game 1.26.30+; stage 0 (research + spikes); spec
+  `docs/v0.1-SPEC.md`; stage-1 spikes S1–S16; P1 pure modules + generated data + lang (`docs/p1-notes.md`); P2 content
+  and art (`docs/p2-notes.md`, `docs/p2/looks.png`); the engine foundation (`docs/engine-plan.md`); P3–P5 as five
+  parallel areas in worktrees (A viewfinder, B capture + film, C viewers + darkroom, D Photo Frames, E handbook +
+  settings + commands), each built, reviewed adversarially and fixed, then merged; integration check, the beta fix
+  round, a final battery, a retail re-walk and the pre-release review → 0.1.2.
+- v0.2 (2026-12-13 … 17; the owner's six wishes above): four stage-2 spikes, each re-checked by a skeptic
+  (`spikes/stage2/FINDINGS.md`: capture, render, thermal, sound) → the plan `docs/v0.2-PLAN.md` → four areas in
+  worktrees — **Q** capture core + raw store, **S** instant shutter + sounds, **P** true-colour picture + partial
+  films, **T** thermal v2 + Creative flight + [View frames] — each built, reviewed adversarially and merged → the
+  integration round (four seams: handbook and commands, entity queries, the whole path through the real shutter, the
+  v0.1.2 world upgrade), each reviewed with mutation checks and merged → the fix round and the first retail walk of
+  v0.2 → the battery, the beta-flow rehearsal with the real file (incl. the upgrade of a 0.1.2 world), the
+  pre-release review. The pre-release `v0.2.0-beta` and any push need the owner's yes.
+v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.0-RN.md`):
+- **Picture size 160×120** (`engine/capture_world.js` CAPTURE_SIZE, one line; the owner asked for samples first — the
+  retail walk's pictures go to him with the question); `core/codec.js` FRAME_SIZES also has 120×90, 96×43 and v0.1's
+  80×60 — every reader takes the size from the frame's own header.
+- **See-through thin plants and box models of 20 common mobs are on, adaptive sampling is on** (`core/capture_plan.js`
+  rules plantPass, mobModels, adaptive — each off = v0.1 exactly).
+- **Shutter sound A "classic" + the lever winder** (`spikes/stage2/sound`: three variants; mono WAV, never heard on a
+  device yet).
+- **Players show in the thermal view through walls unless they sneak** (`core/thermal.js` XRAY_PLAYERS notSneaking;
+  the handbook's line follows the constant).
+- **Negatives are the plain inversion of each channel** (night negatives look flat).
+- **The shot gap: 12 ticks** (`core/press.js` SHOT_GAP_TICKS — a routed shutter press within 0.6 s of the player's last
+  accepted shot takes no frame and shows nothing: a double tap is one frame).
+- **At the table nothing is 'busy'**: a development queues behind the player's own captures, frames still being
+  exposed are planned and charged, one lost on the way is dropped with its cost.
+- **Texts**: a frame still being finished reads 'This frame is still being exposed…' / «Кадр ещё готовится…» (v0.1's
+  «Экспозиция…» is gone with the wait); the Simple picture tier is retired (fine and text; a stored 'simple' reads fine).
+- **Kept as they are, each an owner question**: a frame whose scene unloaded before its rays were cast is stored as a
+  plain haze frame without a message; frames reserved when the world closes within seconds stay blank and counted; the
+  v0.1 own-cell bug (F56); the ender dragon is drawn as one box; at most 64 mobs per picture (the nearest in view).
+Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
 - Area A ships the **R5 fallback on** (`vf_engine.js` MENU_ZOOM: the camera menu has [Zoom: …], a raise keeps the
@@ -126,8 +153,8 @@ Integration choices for the beta (2026-12-13, the lead's — reversible, listed 
 - **Hidden stores refused** (`core/press.js`, extends decision 16): decorated pots, shelves (`*_shelf`) and armor
   stands refuse an exposed film or a camera with shot frames (hint `filmcam.msg.store.refused`) — the sweep can't
   see inside them (F41/F42), so such a film would look orphaned and could be pruned at the cap.
-- Shutter sound `random.click` (public) until the retail walk hears `camera.take_picture` (spec §6); the default
-  picture tier is **fine** (R3 passed; C's engine-plan note suggested simple); FINE_SCALE stays 0.24.
+- (v0.1 only) Shutter sound `random.click`; the default picture tier is **fine** (R3 passed); FINE_SCALE 0.24 — v0.2
+  has its own sounds and one scale per picture width (PICTURE_SCALES).
 
 ## Tech stack
 - `@minecraft/server` **2.8.0** + `@minecraft/server-ui` **2.0.0** (stable), `min_engine_version` **1.26.30**
@@ -150,17 +177,21 @@ src/behavior_pack/
   scripts/forms.js         ← server-ui layer: title+body+buttons, UserBusy retry, swappable classes for tests
   scripts/engine/          ← the engine glue (docs/engine-plan.md; most modules have no @minecraft/server import and are
                              unit-tested with fakes, tests/unit/engine_*.test.mjs):
-    foundation: registry.js (ENGINE: the 24 cross-area functions, stubs until implement()), ctx.js (shared services:
+    foundation: registry.js (ENGINE: the 25 cross-area functions, stubs until implement()), ctx.js (shared services:
       ctx.on dispatcher, sessions, items, KV, store, frames, settings, actionbar, prefs, rights, visibleEntities),
-      dispatch.js, kv.js, press_engine.js (every press over core/press.js), queue_engine.js (THE work queue),
-      blocks.js (registerBlockComponents, called FIRST in startup in its own try/catch, F16)
+      dispatch.js, kv.js, press_engine.js (every press over core/press.js, the shot gap), queue_engine.js (THE work
+      queue), entities.js (THE camera's entity query: the nearest in view, F59; no game import), blocks.js
+      (registerBlockComponents, called FIRST in startup in its own try/catch, F16)
     A viewfinder: viewfinder_engine.js (install) → vf_engine.js (reducer effects, exits, safety nets, menu; MENU_ZOOM,
       SNEAK_SHOOTS), vf_thermal.js (thermal markers, own entity query, hot-block grid)
     B capture + film: capture_engine.js / film_engine.js (installs), capture_env.js (the only B module with the game
-      API), capture_area.js (shutter, job, commit), capture_world.js (the CaptureWorld adapter, cameraEntities),
-      film_area.js (load, rewind, eject, sweep incl. cursor / ender chest / bundles, prune)
-    C viewers + darkroom: viewer_engine.js, viewer_flow.js, viewer_pages.js (negatives, snapshot and frame viewers,
-      tiers, render cache, damage log), darkroom_engine.js, darkroom_flow.js, darkroom_job.js, darkroom_pages.js
+      API), capture_area.js (the instant shutter, sounds, job, commit, the weather handler), capture_world.js (the
+      CaptureWorld adapter, CAPTURE_SIZE, readSnapshot: pose + entities + the weather from the sky, F61),
+      film_area.js (load, rewind — waits for pending captures and a development —, eject, sweep incl. cursor / ender
+      chest / bundles, prune)
+    C viewers + darkroom: viewer_engine.js, viewer_flow.js, viewer_pages.js (negatives — also of the film in the
+      camera —, snapshot and frame viewers, tiers, render cache, damage log), darkroom_engine.js, darkroom_flow.js
+      (also with the camera in hand), darkroom_job.js, darkroom_pages.js
     D Photo Frames: frame_engine.js (install), frame_logic.js (hang, take, break, pop, poll, support checks),
       frame_wall.js (the WallRenderer hook for the R6 TextPrimitive renderer)
     E handbook + settings + commands: book.js (install), book_flow.js (forms), book_give.js (auto-give to the first
@@ -168,8 +199,9 @@ src/behavior_pack/
   items/, blocks/, recipes/ ← GENERATED by tools/gen-content.mjs (never edit by hand): 12 items (1.21.120), the
                              Darkroom Table and the Photo Frame (1.21.100, 20 permutations), 7 recipes (1.20.10)
   scripts/text.js          ← pure: RawMessage helpers, lines() "§r\n", pixel-font glyphs, durations with U+00A0
-  scripts/core/            ← P1 pure modules (no Minecraft imports; engine state comes in through adapters), one
-                             tests/unit/<name>.test.mjs each — see Architecture
+  scripts/core/            ← the pure modules (no Minecraft imports; engine state comes in through adapters), one
+                             tests/unit/<name>.test.mjs each — see Architecture (v0.2 added mobmodels.js and
+                             entity_view.js)
   scripts/data/            ← GENERATED, FROZEN tables (`node tools/gen-data.mjs`, byte-identical on rerun; never edit):
                              block_colors_v1 (1466 ids → albedo/kind/hot/biome), interactive_v1 (223 ids), albedo_v1
                              (ALBEDO_V1 ×256), palettes_v1 (DISPLAY256, PAL16), entity_colors_v1 (+ engine-only ids)
@@ -179,17 +211,28 @@ src/resource_pack/
   ru_RU}.lang (same keys in the same order; areas append '## <area>' blocks — `*.lang merge=union` in .gitattributes;
   Russian frame texts say «Фоторамка» — vanilla «Рамка» = Item Frame)
   textures/{items,blocks,particle,ui}/filmcam/*, textures/item_texture.json + terrain_texture.json (keys filmcam_*),
-  font/glyph_F5.png + glyph_F6.png, ui/hud_screen.json + server_form.json (modifications only), particles/
-  filmcam_heat.json ← GENERATED by tools/make-assets.py; the add-on's own textures only under namespaced folders
+  font/glyph_E2…F1.png (true colour: 16 pages × 256 codes), glyph_F2.png (256 greys), glyph_F5.png (v0.1 P1
+  pictures), ui/hud_screen.json + server_form.json (modifications only; four two-label picture controls), particles/
+  filmcam_heat.json (the disc) ← GENERATED by tools/make-assets.py; the add-on's own textures only under namespaced
+  folders; the pack is ~480 KB (v0.1: ~50 KB)
+  sounds/sound_definitions.json + sounds/filmcam/{shutter,winder}_1..3.wav ← mono 16-bit 48 kHz PCM takes synthesized
+  by the sound spike (spikes/stage2/sound; tests/unit/rp_sounds.test.mjs checks format, length, peak)
   models/blocks/filmcam/photo_frame.geo.json, blocks.json (sounds) ← GENERATED by tools/gen-content.mjs
 tests/unit/                ← node:test (npm test): one file per core module, fakeworld.mjs (voxel world + Dimension
                              adapter for capture_plan), data.test (tables vs blocks.json, frozen hashes), lang.test +
                              keys.test (every key used in code exists in all three langs, %s counts, vanilla-name
-                             collisions, pixel glyphs, no colour codes on buttons), text helpers, RP assets
+                             collisions, pixel glyphs, no colour codes on buttons, no dead contract keys), text
+                             helpers, RP assets; fixtures/ — captures_v02.jsonl (recorded captures), world_v012.json
+                             and world_v012_developed.json (GENUINE v0.1.2 strings and v0.1.2's own development of
+                             them: never regenerated with newer code; upgrade.test.mjs)
 tests/e2e/                 ← headless BDS 1.26.66.1 by default (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
                              render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs)
-tests/e2e/scripts/         ← the in-server suite: e2e_harness.js, e2e_tests.js, one e2e_<area>.js per area (viewfinder,
-                             capture, viewer, darkroom, frames, book), e2e_core / e2e_picture / e2e_fixtures
+tests/e2e/scripts/         ← the in-server suite: e2e_entry.js (the test pack's entry: one import per file;
+                             e2e_tests.js is only a shim for old spike builds), e2e_harness.js, one e2e_<area>.js per
+                             area (viewfinder, capture, viewer, darkroom, frames, book), e2e_flow.js (whole paths at
+                             160×120 through the real shutter), e2e_upgrade.js (genuine v0.1.2 data, generated from the
+                             fixture — never edit its V012 line), e2e_core / e2e_picture / e2e_fixtures,
+                             e2e_capture_plan_v01.js (the v0.1 capture core, FROZEN: the bit-exactness reference)
 tests/e2e/bot/             ← real-client bots (bedrock-protocol): setup.sh, lib.mjs, items.mjs, run_bots.mjs, bots_book.mjs
 tools/gen-data.mjs         ← generates scripts/data/* and tools/data/palettes_v1.json from tools/blockcolors/blocks.json,
                              @minecraft/vanilla-data (transitive dependency of @minecraft/server) and
@@ -199,7 +242,8 @@ tools/blockcolors/         ← the block colour source table (all 1466 ids; READ
 tools/gen-content.mjs      ← generates the BP items/blocks/recipes, the frame geometry and RP blocks.json from its tables
                              (`--check`: fails if a committed file differs)
 tools/make-assets.py       ← the single art generator (pure Python, no Pillow, byte-stable, `--check`): pack icons, and via
-                             tools/assets/ — png.py (PNG writer/reader), sheets.py (F5/F6 from tools/data/palettes_v1.json),
+                             tools/assets/ — png.py (PNG writer/reader), sheets.py (the glyph pages: E2–F1 on the
+                             perceptual levels, F2 greys, F5 from tools/data/palettes_v1.json),
                              overlay.py (4:3 viewfinder windows per mode + mask), particle.py, ui.py (the JSON UI files,
                              codes mirrored from core/ui_codes.js), icons.py (item icons, block textures, atlases, the
                              contact sheet docs/p2/looks.png)
@@ -291,6 +335,24 @@ Exposed Film in the inventory is used, else 'Nothing to develop yet'. Pictures: 
 TWO labels bound to the form text — the second in a zero-height holder shifted by half a glyph advance, which closes
 the 1-texel gaps — one hidden control per picture width (`filmcam_pic_80/96/120/160` at scale 0.24 / 0.2 / 0.16 /
 0.12, markers FINE_MARKER + §0…§3). Thermal markers use the disc texture.
+**v0.2 integration rules (2026-12-17):** a picture's entities are the nearest 64 IN VIEW (the picture's cone at the
+zoom used, 4:3; `engine/entities.js`, F59) — the thermal view keeps its own engine loop over the same pure helper
+(`core/entity_view.js`). The header's weather: by day what the open sky's light shows, else the word the weather
+handler stored in `filmcam:wx` (F60, F61). **The shot gap**: `core/press.js` SHOT_GAP_TICKS 12 — a ROUTED shutter press
+within 12 ticks of the player's last ACCEPTED shot (`session.shotAt`, stamped by capture_area only after the enqueue;
+'No film' and 'Camera busy' start no gap) is dropped silently, still cancelled; direct ENGINE.capture.shutter calls
+are not gated. **The table never says 'Camera busy' for the player's own frames**: the develop job is enqueued with
+perPlayer PLAYER_CAPTURES_MAX + 1 behind the player's captures, `planDarkroom` plans and charges frames still being
+exposed (`isPending`), the commit drops one lost on the way with its cost; a camera's film lists 'Blank frames: N' for
+frames with neither a record nor a capture; the rewind also waits for a development of the roll in the camera
+(`film_area.js` cameraDevelops; the pending set retries every 40 ticks). A 'still being exposed' page has [Look again].
+The Camera Handbook (camera 4 pages, film 2, darkroom 3, snapshots 3) tells v0.2 and types NO number: every figure
+comes from a code constant through GuideRules (captures, thermal span / range / players, creativeFlight — the flight
+line shows only while `core/standing.js` supported() allows a Creative flyer); a lang test refuses a typed digit.
+`/filmcam:inspect` names a roll's frames in four lines (stored, developed, being exposed, lost); `/filmcam:status`
+shows the byte budget as counted (frames from earlier sessions count 26,650 B each until measured: 'frames sized by
+estimate: N') and 'Frames being exposed: N', with the capture time per tick only while N > 0; ctx logs the orphan
+frame parts deleted at load.
 Beta fix round rules (2026-12-13): the "lowered by Sneak" mark (core/viewfinder.js sneakAt) lasts until the player's
 next Sneak press (the touch Sneak button is a toggle a script can't clear), and the camera menu opens on Sneak + Aim
 only without a live mark or with the Sneak button physically held (controller ○, keyboard Shift: inputInfo); while
@@ -654,7 +716,7 @@ checks; BDS 1.26.66.1 in Docker under emulation on this Mac unless marked, never
   such a client is not persisted; with three BDS running the pure-JS RakNet bot stalls after 2–5 minutes.
 
 ## Testing
-- `npm test` (unit: 966 tests, 2026-12-13 beta; incl. content/recipes/rp_ui/icons: the generated files equal their
+- `npm test` (unit: 1209 tests on the integrated v0.2, 2026-12-17; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
   `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose; `tests/unit/lang_args.mjs` checks the
   %s count of every {translate} the engine tests build against the lang files), `npm run typecheck` (tsc against the
@@ -665,13 +727,15 @@ checks; BDS 1.26.66.1 in Docker under emulation on this Mac unless marked, never
   `BDS_VERSION=1.26.30.5 tests/e2e/run.sh` (the minimum game — full suite, it has world-level simulated players);
   `BDS_VERSION=1.26.70.3 tests/e2e/run.sh` (the newest, = the retail client); `--nocheats` (the tests tagged
   `{ nocheats: true }` on a cheats-off server); `--bots` (real clients, cheats off; bedrock-protocol 3.61.0 → BDS
-  1.26.66.1 only). The merged v0.1 (2026-12-13): ~800 checks per full run (1.26.66.1 782/784 → 784/784 after the sky
-  test fix; 1.26.70.3 784/784; 1.26.30.5 782/784 → fixed; `--nocheats` 714/716 → fixed; `--bots` 45/45), the beta fix
-  round's runs are in docs/v0.1.2-RN.md. `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
+  1.26.66.1 only). The integrated v0.2 (2026-12-17): 1316 checks per full run on 1.26.66.1 (1316/1316; about 20
+  minutes), the release's runs are in docs/v0.2.0-RN.md; v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
+  their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
+  through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
   `.data-<v>-sN`, build `.build-sN`, bot port 19170+N, lock `/tmp/bedrock-locks/filmcam-e2e-sN`; at most three BDS at
-  once via the run tokens `/tmp/bedrock-locks/filmcam-run-1..3`); `E2E_FILTER="area:"` runs only those tests. B's
-  weather check can time out when three BDS run at once (passes alone). `.data-1.26.13.1` / `.data-1.21.100.7` are no
-  longer used. `tests/e2e/run-filter.sh
+  once via the run tokens `/tmp/bedrock-locks/filmcam-run-1..3`); `E2E_FILTER="area:"` runs only those tests. The
+  weather tests wait 120 ticks after every weather change (F60: a second change within ~100 ticks fires no event —
+  that, not the load, made the old check flaky), and one of them sleeps a night: the world's day counter moves on.
+  `.data-1.26.13.1` / `.data-1.21.100.7` are no longer used. `tests/e2e/run-filter.sh
   "name,…"` hot-reloads a running server (not for new files or changed command parameters).
 - Shared resources on this Mac (also used by Prank Chest): take the E2E lock `/tmp/bedrock-locks/filmcam-e2e` before
   `run.sh` (see `docs/agents/PROTOCOL.md`); this project's containers are `filmcam-bds` (bots on UDP
@@ -681,7 +745,11 @@ checks; BDS 1.26.66.1 in Docker under emulation on this Mac unless marked, never
 - Never edit `tests/e2e/run.sh` / `tools/playtest/start.sh` while they run (bash reads them as it goes).
 - Run order before telling the owner something works: unit + typecheck → full E2E on 1.26.66.1 and 1.26.70.3 →
   the minimum 1.26.30.5 → `--nocheats` → `--bots` → the rendering client walk (both languages) → the beta tester.
-- Still manual (`QUESTIONS.md`): sounds and their loudness, fun/feel, the iPad/Windows layouts.
+- Review method that paid off in v0.2: after a builder, a fresh reviewer runs a MUTATION list against the new tests
+  in a scratch copy (never the worktree) — every round found tests that could not fail — and probes what the builder
+  did not; each agent has its own worktree, branch, E2E slot and scratch folder, and stops only its own processes.
+- Still manual (`QUESTIONS.md`): sounds and their loudness (the emulator's audio is silent, F58), fun/feel, the
+  iPad/PS5 layouts, a real double tap on a touch screen (F68).
 
 ## Release (skill §18, §21)
 1. Bump the version everywhere at once (BP header + modules, RP header + module, BP→RP dependency, main.js `VERSION`,
@@ -697,4 +765,15 @@ checks; BDS 1.26.66.1 in Docker under emulation on this Mac unless marked, never
 equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN IP, port 19132.
 
 ## Deleted (do not re-add)
-- (Nothing yet.)
+- v0.2 retired the 128-colour pictures: the **Simple tier** (glyph page F6, `simpleTier`, the 16-colour palettes
+  `pal16Pairs` / `nearestPal16` / `PAL16_SUBSETS`, the lang key `filmcam.tier.simple`) and the **dither and grain** of
+  `core/develop.js` (`BAYER4`, `DITHER_AMP`, `NIGHT_GRAIN`, `hash32`) — the grain the owner disliked came from them
+  (F52). The P1 format and page F5 stay for v0.1 snapshots.
+- The wait at the shutter: the lines 'Exposing… N%' (`filmcam.msg.shot.exposing`), 'Click!' as a held line
+  (`filmcam.msg.shot.click`) and 'the camera left your inventory' (`filmcam.msg.shot.lost_camera`); `random.click` as
+  the shutter sound; the one-job-per-player rule for captures and developments (`SHUTTER_RELOCK_TICKS` is read only by
+  the menu's eject now).
+- Thermal v1: the soft heat dot texture, markers inside the mob's box (`entitySpawns` / `viewerSpawns`), the
+  `closest: n` entity queries without a view test (F54, F59).
+- The dual-mono OGG sounds of the sound spike (F58).
+- The status page's 'about … KB' store estimate (the byte budget is shown as counted).
