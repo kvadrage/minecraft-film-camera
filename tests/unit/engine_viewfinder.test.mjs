@@ -944,12 +944,12 @@ test("v0.2 the camera menu tells the truth about the film in every combination: 
         assert.deepEqual(bodyLines(both, "en_US"), [
             "Film: 3/12 ∙ Plain view",
             "The last frames are still being exposed: the film can be ejected in a moment",
-            "Snapshots are still being developed: the film can be ejected in a moment",
+            "Snapshots are still being developed at the Darkroom Table: the film can be ejected in a moment",
         ]);
         assert.deepEqual(bodyLines(both, "ru_RU"), [
             "Плёнка: 3/12 ∙ Обычный вид",
             "Последние кадры ещё готовятся: плёнку можно будет вынуть чуть позже",
-            "Снимки ещё проявляются: плёнку можно будет вынуть чуть позже",
+            "Снимки ещё проявляются на проявочном столе: плёнку можно будет вынуть чуть позже",
         ]);
         // a film with nothing shot yet: the same rules (no [View frames])
         film(0);

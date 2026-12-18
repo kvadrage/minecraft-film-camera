@@ -584,10 +584,10 @@ test("v0.2 texts, edited: a camera frame's viewer pages are whole sentences like
 });
 
 // ── v0.2 menu round (2026-12-17): the camera menu's body and the raised camera's lines ──
-test("v0.2 the camera menu's second reason a film can't be ejected yet — snapshots still being developed — reads like the first (frames still being exposed): what is going on, then the same promise that the film can be ejected in a moment, in the [Eject film] button's own verb; nothing asks to wait", () => {
+test("v0.2 the camera menu's second reason a film can't be ejected yet — snapshots still being developed at the Darkroom Table — reads like the first (frames still being exposed): what is going on and where, then the same promise that the film can be ejected in a moment, in the [Eject film] button's own verb; nothing asks to wait", () => {
     const en = readLang("en_US"), ru = readLang("ru_RU");
-    assert.equal(en.get("filmcam.vf.menu_developing"), "Snapshots are still being developed: the film can be ejected in a moment");
-    assert.equal(ru.get("filmcam.vf.menu_developing"), "Снимки ещё проявляются: плёнку можно будет вынуть чуть позже");
+    assert.equal(en.get("filmcam.vf.menu_developing"), "Snapshots are still being developed at the Darkroom Table: the film can be ejected in a moment");
+    assert.equal(ru.get("filmcam.vf.menu_developing"), "Снимки ещё проявляются на проявочном столе: плёнку можно будет вынуть чуть позже");
     for (const code of LANGS) {
         const lang = readLang(code);
         const promise = (k) => lang.get(k).slice(lang.get(k).indexOf(":") + 1);
@@ -606,7 +606,13 @@ test("v0.2 the camera menu's second reason a film can't be ejected yet — snaps
     assert.ok(/\beject/i.test(en.get("filmcam.msg.menu.btn.eject")) && /\bejected\b/.test(en.get("filmcam.vf.menu_developing")));
     assert.ok(/^Вынуть плёнку$/.test(ru.get("filmcam.msg.menu.btn.eject")) && /плёнку можно будет вынуть/.test(ru.get("filmcam.vf.menu_developing")));
     // Russian for a child: the things being developed are «снимки» (the darkroom's button «Проявить снимки: N»), the word «проявляются»
-    assert.ok(/^Снимки ещё проявляются:/.test(ru.get("filmcam.vf.menu_developing")) && /Проявить снимки/.test(ru.get("filmcam.msg.dark.btn.develop")));
+    assert.ok(/^Снимки ещё проявляются /.test(ru.get("filmcam.vf.menu_developing")) && /Проявить снимки/.test(ru.get("filmcam.msg.dark.btn.develop")));
+    // where: the table by its item name (en: 'Darkroom Table'; ru: «Проявочный стол», declined like «на проявочном столе» in
+    // 'Film finished: develop it at a Darkroom Table') — every develop job runs there: this film with the camera in hand,
+    // the player's Exposed Film, or this roll in a camera another player held at the table
+    assert.ok(en.get("filmcam.vf.menu_developing").includes(`at the ${en.get("DarkroomTable")}:`), en.get("DarkroomTable"));
+    assert.equal(ru.get("DarkroomTable"), "Проявочный стол");
+    assert.ok(ru.get("filmcam.vf.menu_developing").includes(" на проявочном столе:") && ru.get("filmcam.msg.film.finished").includes("на проявочном столе"));
 });
 
 test("v0.2 the raised camera's refusals: a hovering Creative player may raise, so the 'moving' line no longer says 'Stand' — 'Hold still to aim' (Russian «Остановитесь» fits both); 'Land first' stays for the others in the air; 'Switch to first person' (a line no code shows) is gone", () => {

@@ -428,4 +428,4 @@ filmcam.status.capture_ms=время съёмки за тик: %s
 ## flow v0.2
 filmcam.viewer.again=Посмотреть ещё раз
 ## menu v0.2
-filmcam.vf.menu_developing=Снимки ещё проявляются: плёнку можно будет вынуть чуть позже
+filmcam.vf.menu_developing=Снимки ещё проявляются на проявочном столе: плёнку можно будет вынуть чуть позже
