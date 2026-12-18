@@ -1563,6 +1563,15 @@ test("thermal v0.2: an ender dragon 24 blocks out beside the view axis — its c
 });
 
 /**
+ * Is q a small hot block's marker for `cell` (core hotPoint): on a line of sight from the eye into the cell, HOT_LIFT
+ * before the ray enters it?
+ */
+function onLineBefore(eye, q, cell) {
+    const u = normalize({ x: q.x - eye.x, y: q.y - eye.y, z: q.z - eye.z });
+    const e = rayBox(eye, u, cell, { x: cell.x + 1, y: cell.y + 1, z: cell.z + 1 });
+    return !!e && Math.abs(e.t - Math.hypot(q.x - eye.x, q.y - eye.y, q.z - eye.z) - HOT_LIFT) < 1e-9;
+}
+/**
  * A fake getBlockFromRay over a few cells that answers like BDS 1.26.70.3 (F49, integration walk): faceLocation is the
  * FRACTIONAL part of the hit point for solid blocks — so on East, Up and South faces the coordinate along the normal
  * reads 0 instead of 1 — and (0,0,0) for liquids.
@@ -1647,7 +1656,7 @@ test("thermal hot blocks (F49; the v0.2 walk: discs half sunk): the marker sits 
     }
 });
 
-test("thermal v0.2 fire (the walk: fire never glowed — no ray strikes it): the hot grid reads the cell in front of each struck face, and fire burning there gets a marker at its cell's centre; nothing for an empty cell", () => {
+test("thermal v0.2 fire (the walk: fire never glowed — no ray strikes it): the hot grid reads the cell in front of each struck face, and fire burning there gets a marker on the grid ray's line of sight, HOT_LIFT in front of the fire's cell (the review: a small hot block); nothing for an empty cell", () => {
     for (const fire of ["minecraft:fire", "minecraft:soul_fire", null]) {
         const { p, c, vf, rec } = setup();
         try {
@@ -1667,9 +1676,9 @@ test("thermal v0.2 fire (the walk: fire never glowed — no ray strikes it): the
             vf.raise(p, {});
             advance(c, 100); // five grid cycles
             const hot = p.particles.filter((x) => x.id === PARTICLE_ID && x.m.size === HOT_SIZE).map((x) => x.loc);
-            const atFlame = hot.filter((q) => Math.hypot(q.x - 70.5, q.y + 59.5, q.z - 14.5) < 1e-9);
+            const atFlame = hot.filter((q) => onLineBefore(p.getHeadLocation(), q, flame));
             if (fire) {
-                assert.ok(atFlame.length >= 2, `${fire}: markers at the fire cell's centre (${hot.length} hot markers: ${JSON.stringify(hot.slice(0, 3))})`);
+                assert.ok(atFlame.length >= 2 && atFlame.length === hot.length, `${fire}: markers on a line of sight to the fire cell, HOT_LIFT in front of it (${hot.length} hot markers: ${JSON.stringify(hot.slice(0, 3))})`);
                 assert.ok(vf.thermal.stats.fire > 0);
                 const v = vf.thermal.viewer("p1");
                 assert.ok(v.hot.some((h) => h.key === "70,-60,14" && h.typeId === fire), JSON.stringify(v.hot));
@@ -1717,6 +1726,29 @@ test("thermal v0.2 a wall exactly 3 thick at an angle (the review): the occlusio
         } finally {
             rec.restore();
         }
+    }
+});
+
+test("thermal v0.2 fire beside a wall (the review): fire burning in front of a log wall's side — the grid ray passes the fire and strikes the wall's North face; the cell in front of THAT face is the fire's", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        // the eye (70.5, -58.38, 10.5) looks south; a log wall z 16 (x 64 … 77, y -61 … -56) over a grass floor y -61;
+        // fire at (70, -59, 15), in the air in front of the wall (fire burns beside a flammable block)
+        const flame = { x: 70, y: -59, z: 15 };
+        const cells = [];
+        for (let x = 60; x <= 82; x++) for (let z = 8; z <= 15; z++) cells.push({ cell: { x, y: -61, z }, typeId: "minecraft:grass_block" });
+        for (let x = 64; x <= 77; x++) for (let y = -61; y <= -56; y++) cells.push({ cell: { x, y, z: 16 }, typeId: "minecraft:oak_log" });
+        p.dimension.getBlockFromRay = f49World(cells);
+        p.dimension.getBlock = (l) => ({ typeId: l.x === flame.x && l.y === flame.y && l.z === flame.z ? "minecraft:fire" : "minecraft:air", isWaterlogged: false });
+        p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+        vf.raise(p, {});
+        advance(c, 100); // five grid cycles: the jittered grid strikes the wall behind the fire
+        const hot = p.particles.filter((x) => x.id === PARTICLE_ID && x.m.size === HOT_SIZE).map((x) => x.loc);
+        assert.ok(hot.length >= 2 && hot.every((q) => onLineBefore(p.getHeadLocation(), q, flame)), `markers in front of the fire (${hot.length}: ${JSON.stringify(hot.slice(0, 3))}; ${JSON.stringify(vf.thermal.stats)})`);
+        assert.ok(vf.thermal.viewer("p1").hot.some((h) => h.key === "70,-59,15"));
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
     }
 });
 

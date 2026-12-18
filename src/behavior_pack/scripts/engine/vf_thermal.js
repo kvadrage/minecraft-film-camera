@@ -32,7 +32,8 @@
 //  * hot blocks: the 16×12 grid of core hotGridRays over 4 ticks once per second, each second shifted by core hotJitter
 //    (small pools far out are struck within four seconds), getBlockFromRay up to 40 blocks; the hit point and face are
 //    the ray's entry into the hit cell (core rayBox), never block.location + faceLocation (F49); the cell in front of
-//    the struck face is read too (getBlock): fire and soul fire, which no ray strikes, burn there; at the cycle's end
+//    the struck face is read too (getBlock): fire and soul fire, which no ray strikes, burn there (their hit: the ray's
+//    entry into that cell; a fire cell the eye is in has none); at the cycle's end
 //    core collectHot merges the hits with the hot blocks of the last cycles that are still that block (getBlock) and in
 //    the picture;
 //  * budgets: ≤ 48 spawns, ≤ 40 occlusion rays and ≤ 240 water-walk block reads (a getBlock each, core
@@ -306,13 +307,17 @@ export function createThermal(ctx, platform, viewOf) {
                 const entry = rayBox(eye, r.dir, cell, { x: cell.x + 1, y: cell.y + 1, z: cell.z + 1 });
                 if (!entry) continue; // the eye is inside that cell: no face of it to mark
                 v.hits.push({ block: cell, typeId: hit.block.typeId, point: along(eye, r.dir, entry.t), dir: r.dir, dist: entry.t, face: entry.face });
-                // the cell the ray crossed just before (in front of the struck face): fire burns there unseen by rays
+                // the cell the ray crossed just before (in front of the struck face): fire burns there unseen by rays —
+                // its hit is the ray's entry into that cell (core hotPoint marks fire on the line of sight, in front of it)
                 const n = NORMALS[entry.face];
                 const front = { x: cell.x + n[0], y: cell.y + n[1], z: cell.z + n[2] };
                 const fb = p.dimension.getBlock(front);
                 if (fb && isFire(fb.typeId)) {
-                    stats.fire++;
-                    v.hits.push({ block: front, typeId: fb.typeId, point: along(eye, r.dir, entry.t), dir: r.dir, dist: entry.t, face: null });
+                    const fe = rayBox(eye, r.dir, front, { x: front.x + 1, y: front.y + 1, z: front.z + 1 });
+                    if (fe) {
+                        stats.fire++;
+                        v.hits.push({ block: front, typeId: fb.typeId, point: along(eye, r.dir, fe.t), dir: r.dir, dist: fe.t, face: fe.face });
+                    }
                 }
             } catch {
                 stats.rayThrows++; // a ray into a chunk that is not ticking (F23)

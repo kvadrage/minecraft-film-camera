@@ -72,9 +72,11 @@
 //    found them (while the engine still reads that block there and it is in the picture) and the nearest HOT_MAX
 //    shown; each gets one particle every second emission (every 6 ticks at the base interval). Fire and soul fire are
 //    never struck by a ray (the walk: fire never glowed): the engine reads the cell in front of each hit (the one the
-//    ray crossed just before), so fire burning on a block the grid hits is found. A hot block's marker sits over the
-//    centre of the struck face, lifted HOT_LIFT (> its disc radius HOT_SIZE) along the face's normal, so the
-//    depth-tested disc shows whole (the walk: discs half sunk into lava and magma); fire's at its cell's centre.
+//    ray crossed just before), so fire burning on a block the grid hits is found. A full hot block's marker sits over
+//    the centre of the struck face, lifted HOT_LIFT (> its disc radius HOT_SIZE) along the face's normal, so the
+//    depth-tested disc shows whole (the walk: discs half sunk into lava and magma); a small one's (SMALL_HOT_TYPES: a
+//    torch, a lantern, fire …) on the ray's line of sight HOT_LIFT in front of its cell — over the part the ray struck,
+//    not a block off it beside a face of the empty cell around it.
 //  * Budgets: at most VIEWER_BUDGET spawns per viewer per emission (one per candidate first, then the near candidates'
 //    other points, then hot blocks) and TICK_BUDGET per tick server-wide (viewers served in a rotating order, the rest
 //    dropped for that tick); at most RAY_BUDGET occlusion rays per viewer per emission (line of sight, top and reverse
@@ -147,6 +149,22 @@ export const HOT_JITTER = Object.freeze([
 export const HOT_KEEP_CYCLES = HOT_JITTER.length;
 /** Hot blocks no ray ever strikes (fire has no ray shape — the v0.2 walk): the engine reads the cell in front of a hit for them. */
 export const FIRE_TYPES = Object.freeze(["minecraft:fire", "minecraft:soul_fire"]);
+/**
+ * Hot blocks that fill only a little of their cell (a torch, a lantern, a campfire's logs …) and fire: no face of the
+ * cell is theirs, so their marker sits on the grid ray's own line of sight, HOT_LIFT in front of the cell (hotPoint) —
+ * on screen over the part the ray struck, in front of it in depth. A full block's (lava, magma, glowstone …) sits over
+ * its struck face. Every id is a hot block of data/block_colors_v1.js (unit-tested).
+ */
+export const SMALL_HOT_TYPES = Object.freeze([
+    ...FIRE_TYPES,
+    "minecraft:torch", "minecraft:soul_torch", "minecraft:redstone_torch", "minecraft:copper_torch", "minecraft:underwater_torch",
+    "minecraft:colored_torch_blue", "minecraft:colored_torch_green", "minecraft:colored_torch_purple", "minecraft:colored_torch_red",
+    "minecraft:lantern", "minecraft:soul_lantern", "minecraft:copper_lantern", "minecraft:exposed_copper_lantern",
+    "minecraft:weathered_copper_lantern", "minecraft:oxidized_copper_lantern", "minecraft:waxed_copper_lantern",
+    "minecraft:waxed_exposed_copper_lantern", "minecraft:waxed_weathered_copper_lantern", "minecraft:waxed_oxidized_copper_lantern",
+    "minecraft:end_rod", "minecraft:campfire", "minecraft:soul_campfire", "minecraft:conduit", "minecraft:glow_lichen",
+    "minecraft:cave_vines_body_with_berries", "minecraft:cave_vines_head_with_berries", "minecraft:portal",
+]);
 
 // v0.2 projected markers (owner wish 6; spikes/stage2/thermal, the skeptic's corrections; docs/v0.2-PLAN.md "T")
 /** Candidates nearer than this keep the v0.1 points (1–4 by height) and sizes; farther ones are one blob. */
@@ -239,7 +257,7 @@ export const XRAY_PLAYERS = "notSneaking";
  * @typedef {Object} RayHit one grid ray's hit
  * @property {Vec3} block the struck cell (for fire: the cell in front of the struck face)
  * @property {string} typeId
- * @property {Vec3} point the ray's entry into the struck cell
+ * @property {Vec3} point the ray's entry into that cell
  * @property {Vec3} dir the ray's direction
  * @property {number} dist the entry's distance
  * @property {Face | null} [face] the struck face (core rayBox); fire: none
@@ -586,6 +604,11 @@ export function isFire(typeId) {
     return FIRE_TYPES.includes(typeId);
 }
 
+/** Is a hot block id a small one, marked on the line of sight (SMALL_HOT_TYPES, fire included)? @param {string} typeId */
+export function isSmallHot(typeId) {
+    return SMALL_HOT_TYPES.includes(typeId);
+}
+
 /** Outward face normals (core/raymath.js Face names). @type {Readonly<Record<Face, Vec3>>} */
 export const FACE_NORMAL = Object.freeze({
     Up: Object.freeze({ x: 0, y: 1, z: 0 }), Down: Object.freeze({ x: 0, y: -1, z: 0 }),
@@ -597,17 +620,18 @@ export const FACE_NORMAL = Object.freeze({
 const normalOf = (f) => (typeof f === "string" && Object.prototype.hasOwnProperty.call(FACE_NORMAL, f) ? FACE_NORMAL[/** @type {Face} */ (f)] : undefined);
 
 /**
- * Where a hot block's marker sits: over the centre of the struck face, HOT_LIFT along its outward normal (the disc of
- * radius ≤ HOT_SIZE then lies wholly outside the face's plane, however the camera-facing billboard turns); fire at its
- * cell's centre (the flame fills the cell; the disc stays inside it). A hit without a known face: its point pulled
- * HOT_LIFT back along the ray (toward the eye).
+ * Where a hot block's marker sits: a full block's over the centre of the struck face, HOT_LIFT along its outward normal
+ * (the disc of radius ≤ HOT_SIZE then lies wholly outside the face's plane, however the camera-facing billboard turns);
+ * a small one's (SMALL_HOT_TYPES, fire too: h.point is where the ray entered its cell) and a hit without a known face:
+ * the point pulled HOT_LIFT back along the ray, toward the eye — on the line of sight to what the ray struck (the face
+ * rule put a torch's disc up to a block off it, beside the face of its mostly empty cell), the camera-facing disc in
+ * front of the cell's contents (they lie at least as far as the cell's entry).
  * @param {RayHit} h
  * @returns {Vec3}
  */
 export function hotPoint(h) {
     const c = { x: Math.floor(h.block.x), y: Math.floor(h.block.y), z: Math.floor(h.block.z) };
-    if (isFire(h.typeId)) return { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 };
-    const n = normalOf(h.face);
+    const n = isSmallHot(h.typeId) ? undefined : normalOf(h.face);
     if (!n) return { x: h.point.x - h.dir.x * HOT_LIFT, y: h.point.y - h.dir.y * HOT_LIFT, z: h.point.z - h.dir.z * HOT_LIFT };
     const k = 0.5 + HOT_LIFT;
     return { x: c.x + 0.5 + n.x * k, y: c.y + 0.5 + n.y * k, z: c.z + 0.5 + n.z * k };

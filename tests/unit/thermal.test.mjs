@@ -12,7 +12,7 @@ import {
     targetsV2, topAim, aimCount, markV2, xrayAllowed, markerColorV2, dimmed, emitV2, QUERY_MAX, PREFILTER_MAX, nearestInCone,
     WIDE_EXTENT, isWide, focusOf, pictureHalfAngle, leadAim, occluderThickness, waterWalk, XRAY_COS_MIN, SPAN_EPS,
     WATER_WALK_MAX, HOT_JITTER, HOT_KEEP_CYCLES, FIRE_TYPES, hotCycle, hotJitter, hotPoint, isFire, FACE_NORMAL,
-    WATER_READ_BUDGET, farOn,
+    SMALL_HOT_TYPES, isSmallHot, WATER_READ_BUDGET, farOn,
 } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { rayBox } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { LARGE_TYPES, BOX_REACH } from "../../src/behavior_pack/scripts/engine/entities.js";
@@ -945,16 +945,46 @@ test("v0.2 hot markers sit whole outside the block (the walk: discs half sunk in
     assert.ok((hitP.y - u.y * 0.1) - surf < 0.02, "the old point: on the surface (its disc half under it)");
     const q = hotPoint({ block: { x: 0, y: 63, z: Math.floor(hitP.z) }, typeId: "minecraft:lava", point: hitP, dir: u, dist: 9.2, face: "Up" });
     assert.ok(q.y - surf - HOT_SIZE * Math.cos(10 * DEG) > 0, "the camera-facing disc's lowest point clears the surface");
-    // fire (struck by no ray: found in the cell in front of a hit) at its cell's centre — the disc stays in that cell
+    // fire (struck by no ray: found in the cell in front of a hit; its hit point is the ray's entry into the fire cell)
+    // is a small hot block: on the line of sight, HOT_LIFT in front of the cell — whatever face the ray entered by
     assert.deepEqual(FIRE_TYPES, ["minecraft:fire", "minecraft:soul_fire"]);
     assert.ok(isFire("minecraft:fire") && isFire("minecraft:soul_fire") && !isFire("minecraft:lava") && !isFire("minecraft:campfire"));
-    assert.deepEqual(hotPoint({ block: { x: 2, y: 64, z: 7 }, typeId: "minecraft:fire", point: { x: 2.3, y: 64, z: 7.9 }, dir: SOUTH, dist: 7, face: null }), { x: 2.5, y: 64.5, z: 7.5 });
-    assert.ok(0.5 - HOT_SIZE > 0, "a disc at the centre of a fire cell never reaches its neighbours");
+    assert.deepEqual(hotPoint({ block: { x: 2, y: 64, z: 7 }, typeId: "minecraft:fire", point: { x: 2.3, y: 64.4, z: 7 }, dir: SOUTH, dist: 7, face: "North" }), { x: 2.3, y: 64.4, z: 7 - HOT_LIFT });
     // a hit without a face (no known face): its point HOT_LIFT back toward the eye
     assert.deepEqual(hotPoint({ block: { x: 0, y: 64, z: 6 }, typeId: "minecraft:magma", point: { x: 0.5, y: 64.5, z: 6 }, dir: SOUTH, dist: 6 }), { x: 0.5, y: 64.5, z: 6 - HOT_LIFT });
     // collectHot uses it: fire found in front of a hit is one more hot block
-    const got = collectHot([{ block: { x: 2, y: 64, z: 7 }, typeId: "minecraft:fire", point: { x: 2.4, y: 64, z: 7.5 }, dir: SOUTH, dist: 7.4, face: null }]);
-    assert.deepEqual(got.map((h) => [h.key, h.p]), [["2,64,7", { x: 2.5, y: 64.5, z: 7.5 }]]);
+    const got = collectHot([{ block: { x: 2, y: 64, z: 7 }, typeId: "minecraft:fire", point: { x: 2.4, y: 64.2, z: 7 }, dir: SOUTH, dist: 7.4, face: "North" }]);
+    assert.deepEqual(got.map((h) => [h.key, h.p]), [["2,64,7", { x: 2.4, y: 64.2, z: 7 - HOT_LIFT }]]);
+});
+
+test("v0.2 small hot blocks (a torch, a lantern, fire …) are marked on the grid ray's line of sight, HOT_LIFT in front of their cell — the face rule for full blocks put a torch's disc ~1 block off it, beside a face of its mostly empty cell (0.95 from the torch, off its line of sight); full hot blocks keep the face rule", () => {
+    // every small id is a hot block of the frozen table (no typo), fire included; the full hot blocks are not small
+    for (const id of SMALL_HOT_TYPES) assert.ok(isHotBlock(id), `${id} is hot in block_colors_v1`);
+    for (const id of FIRE_TYPES) assert.ok(isSmallHot(id), id);
+    for (const id of ["minecraft:torch", "minecraft:soul_torch", "minecraft:redstone_torch", "minecraft:lantern", "minecraft:soul_lantern", "minecraft:end_rod", "minecraft:campfire", "minecraft:glow_lichen"]) assert.ok(isSmallHot(id), id);
+    for (const id of ["minecraft:lava", "minecraft:flowing_lava", "minecraft:magma", "minecraft:glowstone", "minecraft:sea_lantern", "minecraft:shroomlight", "minecraft:lit_pumpkin", "minecraft:lit_furnace", "minecraft:crying_obsidian"]) assert.ok(!isSmallHot(id), id);
+    // a torch standing at cell (3, 64, 5) seen from the eye 1.62 above the floor, 35° to the side: the grid ray enters
+    // the torch's cell through its North face and strikes the stick at the cell's middle
+    const cell = { x: 3, y: 64, z: 5 };
+    const target = { x: 3.5, y: 64.4, z: 5.5 };
+    const u = (() => { const d = { x: target.x - EYE.x, y: target.y - EYE.y, z: target.z - EYE.z }; const n = Math.hypot(d.x, d.y, d.z); return { x: d.x / n, y: d.y / n, z: d.z / n }; })();
+    const entry = rayBox(EYE, u, cell, { x: 4, y: 65, z: 6 });
+    const point = { x: EYE.x + u.x * entry.t, y: EYE.y + u.y * entry.t, z: EYE.z + u.z * entry.t };
+    const q = hotPoint({ block: cell, typeId: "minecraft:torch", point, dir: u, dist: entry.t, face: entry.face });
+    const back = { x: point.x - q.x, y: point.y - q.y, z: point.z - q.z };
+    assert.ok(Math.abs(Math.hypot(back.x, back.y, back.z) - HOT_LIFT) < 1e-12, "HOT_LIFT before the cell's entry");
+    assert.ok(Math.abs(back.x * u.x + back.y * u.y + back.z * u.z - HOT_LIFT) < 1e-12, "…on the line of sight (toward the eye)");
+    // the camera-facing disc lies wholly in front of everything in the cell: its plane (normal u) is HOT_LIFT before the
+    // nearest point of the cell on the line, and the torch stands at the cell's middle
+    assert.ok((target.x - q.x) * u.x + (target.y - q.y) * u.y + (target.z - q.z) * u.z > HOT_LIFT + 0.4, "the stick is behind the disc");
+    // the face rule (a full block) would have put it 0.95 north of the cell's middle — 0.45 off the face and 0.5 off the
+    // line of sight: on screen 5° beside the torch, more than the disc's own radius (3.9° at that distance)
+    const face = hotPoint({ block: cell, typeId: "minecraft:magma", point, dir: u, dist: entry.t, face: entry.face });
+    const off = (p) => { const w = { x: p.x - EYE.x, y: p.y - EYE.y, z: p.z - EYE.z }; const k = w.x * u.x + w.y * u.y + w.z * u.z; return Math.hypot(w.x - u.x * k, w.y - u.y * k, w.z - u.z * k); };
+    assert.ok(off(q) < 1e-9 && off(face) > 0.45, `the torch's marker on its line of sight (${off(q)}), the face rule's off it (${off(face)})`);
+    // collectHot keeps the small rule for a torch found by the grid
+    const got = collectHot([{ block: cell, typeId: "minecraft:torch", point, dir: u, dist: entry.t, face: entry.face }]);
+    assert.deepEqual(got.map((h) => h.p), [q]);
 });
 
 test("v0.2 the hot grid's sub-cell jitter (the walk: 2×2 pools 8–9 blocks out under a shallow look got no marker; 5–6 out they did): the 16×12 grid shifts by a quarter of a cell each second (a 4-rooks pattern), and a hot block found stays for the jitter's four cycles — the old fixed grid never strikes such a pool, the jittered one within four seconds, with the same rays", () => {

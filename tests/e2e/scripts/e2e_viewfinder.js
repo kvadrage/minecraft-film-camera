@@ -108,6 +108,22 @@ const inFrontOf = (eye, q, cell) => {
 /** Markers that belong to a hot cell: within HOT_LIFT of it (and a little more). */
 const nearCell = (q, cell) => boxDist(q, cellBox(cell)) <= HOT_LIFT + 0.05;
 /**
+ * A small hot block's marker (core hotPoint: fire, a torch, a lantern …): on a line of sight from the eye into the cell,
+ * HOT_LIFT before the ray enters it.
+ */
+const onLineBefore = (eye, q, cell) => {
+    const d = { x: q.x - eye.x, y: q.y - eye.y, z: q.z - eye.z }, n = Math.hypot(d.x, d.y, d.z);
+    const u = { x: d.x / n, y: d.y / n, z: d.z / n };
+    let t0 = 0, t1 = Infinity;
+    for (const k of ["x", "y", "z"]) {
+        if (Math.abs(u[k]) < 1e-12) { if (eye[k] < cell[k] || eye[k] > cell[k] + 1) return false; continue; }
+        let ta = (cell[k] - eye[k]) / u[k], tb = (cell[k] + 1 - eye[k]) / u[k];
+        if (ta > tb) [ta, tb] = [tb, ta];
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+    }
+    return t0 <= t1 && Math.abs(t0 - n - HOT_LIFT) < 1e-4;
+};
+/**
  * A mob that does not walk away (slowness 255, as the thermal spike pinned them) and is an ADULT (F55: 5 % of spawned
  * cows are calves; ageable_grow_up now and once more after the entity's own spawn event). Pushed onto `list`.
  * @param {any[]} list @param {string} type @param {{x: number, y: number, z: number}} at the feet
@@ -1108,7 +1124,7 @@ test("viewfinder: thermal v0.2 the herd (the walk's skeptic: 24 adult cows 6–1
     }
 }, { nocheats: true });
 
-test("viewfinder: thermal v0.2 hot blocks the walk missed — fire on netherrack 7 blocks out (no ray strikes fire: the cell in front of the struck netherrack is read), a 2×2 lava pool and a 2×2 magma floor 8.5–10.5 blocks out under a level look (the grid's jitter): each gets a marker within 5 s, HOT_LIFT over its face (fire: at its cell's centre); the rays' answer at the fire is logged", async () => {
+test("viewfinder: thermal v0.2 hot blocks the walk missed — fire on netherrack 7 blocks out (no ray strikes fire: the cell in front of the struck netherrack is read), a 2×2 lava pool and a 2×2 magma floor 8.5–10.5 blocks out under a level look (the grid's jitter), a torch and a lantern (the review: small hot blocks): each gets a marker within 5 s — a full block's HOT_LIFT over its face, fire's, the torch's and the lantern's on the grid ray's line of sight HOT_LIFT in front of their cell; the rays' answer at the fire is logged", async () => {
     const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
     const recs = [];
     const origSP = Player.prototype.spawnParticle;
@@ -1120,11 +1136,17 @@ test("viewfinder: thermal v0.2 hot blocks the walk missed — fire on netherrack
         const lava = [[X0 - 3, Z0 + 9], [X0 - 2, Z0 + 9], [X0 - 3, Z0 + 10], [X0 - 2, Z0 + 10]].map(([x, z]) => ({ x, y: F, z }));
         const magma = [[X0 + 3, Z0 + 9], [X0 + 4, Z0 + 9], [X0 + 3, Z0 + 10], [X0 + 4, Z0 + 10]].map(([x, z]) => ({ x, y: F, z }));
         const rack = { x: X0, y: F, z: Z0 + 7 }, flame = { x: X0, y: Y, z: Z0 + 7 };
-        for (const c of [...lava, ...magma, rack, flame]) cells.push({ c, was: dim.getBlock(c)?.typeId ?? "minecraft:air" });
+        // a torch 2 blocks ahead on the left and a lantern 3 ahead on the right — off every line to the fire, the pools and
+        // each other, where the jittered 16×12 grid strikes their small shapes in every cycle (computed offline with core
+        // hotGridRays for an eye 1.42–1.62 up)
+        const torch = { x: X0 - 1, y: Y, z: Z0 + 2 }, lantern = { x: X0 + 2, y: Y, z: Z0 + 3 };
+        for (const c of [...lava, ...magma, rack, flame, torch, lantern]) cells.push({ c, was: dim.getBlock(c)?.typeId ?? "minecraft:air" });
         for (const c of lava) dim.setBlockType(c, "minecraft:lava");
         for (const c of magma) dim.setBlockType(c, "minecraft:magma");
         dim.setBlockType(rack, "minecraft:netherrack");
         dim.setBlockType(flame, "minecraft:fire");
+        dim.setBlockType(torch, "minecraft:torch");
+        dim.setBlockType(lantern, "minecraft:lantern");
         const sim = spawnSim("filmcam_vf_hot2", X0, Z0, 0);
         camera(sim, { slot: 0, mode: "thermal" });
         await sleep(14);
@@ -1150,20 +1172,28 @@ test("viewfinder: thermal v0.2 hot blocks the walk missed — fire on netherrack
         const fire0 = T?.stats?.fire ?? 0;
         check("raised in the thermal view", raiseNow(sim) && vfOf(sim)?.mode === "thermal", vfOf(sim));
         const t0 = system.currentTick;
-        const seen = { lava: -1, magma: -1, fire: -1 };
-        for (let k = 0; k < 110 && (seen.lava < 0 || seen.magma < 0 || seen.fire < 0); k++) {
+        const seen = { lava: -1, magma: -1, fire: -1, torch: -1, lantern: -1 };
+        for (let k = 0; k < 110 && Object.values(seen).some((v) => v < 0); k++) {
             await sleep(1);
             for (const r of recs) {
                 if (seen.lava < 0 && lava.some((c) => nearCell(r.loc, c))) seen.lava = r.tick - t0;
                 if (seen.magma < 0 && magma.some((c) => nearCell(r.loc, c))) seen.magma = r.tick - t0;
-                if (seen.fire < 0 && Math.hypot(r.loc.x - (flame.x + 0.5), r.loc.y - (flame.y + 0.5), r.loc.z - (flame.z + 0.5)) < 0.01) seen.fire = r.tick - t0;
+                if (seen.fire < 0 && onLineBefore(r.eye, r.loc, flame)) seen.fire = r.tick - t0;
+                if (seen.torch < 0 && nearCell(r.loc, torch)) seen.torch = r.tick - t0;
+                if (seen.lantern < 0 && nearCell(r.loc, lantern)) seen.lantern = r.tick - t0;
             }
         }
         await sleep(25); // a little longer: the markers that follow are checked too
         info("hot blocks found (ticks after the raise; the grid shifts every 20 ticks)", { seen, hot: T?.viewer(sim.id)?.hot?.map((h) => [h.key, h.typeId, h.seen]), fire: (T?.stats?.fire ?? 0) - fire0, jitter: HOT_JITTER, period: HOT_GRID_PERIOD });
         check("the lava pool 8.5–10.5 blocks out: a marker within 5 s", seen.lava >= 0 && seen.lava <= 100, seen);
         check("the magma floor 8.5–10.5 blocks out: a marker within 5 s", seen.magma >= 0 && seen.magma <= 100, seen);
-        check("the fire: a marker at its cell's centre within 5 s (found in front of the netherrack's top face)", seen.fire >= 0 && seen.fire <= 100 && (T?.stats?.fire ?? 0) > fire0, seen);
+        check("the fire: a marker on the grid ray's line of sight, HOT_LIFT in front of the fire's cell, within 5 s (found in front of the netherrack's top face)", seen.fire >= 0 && seen.fire <= 100 && (T?.stats?.fire ?? 0) > fire0, seen);
+        for (const [name, c] of [["the torch", torch], ["the lantern", lantern]]) {
+            const ms = recs.filter((r) => nearCell(r.loc, c));
+            const bad = ms.filter((r) => !onLineBefore(r.eye, r.loc, c) || !inAir(r.loc));
+            check(`${name}: markers within 5 s, each on the line of sight to its cell, HOT_LIFT in front of it, in the air (not a block off it beside a face)`,
+                seen[name.slice(4)] >= 0 && seen[name.slice(4)] <= 100 && ms.length >= 1 && bad.length === 0, { seen: seen[name.slice(4)], n: ms.length, bad: bad.slice(0, 3) });
+        }
         const pools = recs.filter((r) => [...lava, ...magma].some((c) => nearCell(r.loc, c)));
         const badPool = pools.filter((r) => !(Math.abs(r.loc.y - (F + 1 + HOT_LIFT)) < 1e-6 && inAir(r.loc) && [...lava, ...magma].some((c) => inFrontOf(r.eye, r.loc, c))));
         check(`pool markers ${HOT_LIFT} over the top face (the disc's radius ${HOT_SIZE}: none of it under the surface), in the air, the line of sight clear`, pools.length >= 2 && badPool.length === 0,
