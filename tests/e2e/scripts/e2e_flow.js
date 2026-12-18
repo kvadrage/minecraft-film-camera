@@ -1421,7 +1421,7 @@ const QUIT_KEY = "filmcam_test:flow_quit";
 const BURIED = Object.freeze({ x: Z.x0 + 4, y: FLOOR - 1, z: Z.z0 + 2 });
 /** The stage's wall alone (phase A must not clear the zone: the other persist test's chest stands in it). */
 const wall = (id) => fill(Z.x0 + 2, Y, S.wallZ, Z.x1 - 1, Y + 3, S.wallZ, id);
-persist("flow: the world closes while two frames still expose (a child shoots three frames and quits; the work queue is memory) — after the restart the camera still counts three frames, the first is in the store, the other two are blank: [View frames] says 'This frame is blank' (no 'Being exposed…' for ever), the table develops the stored one and counts 'Blank frames: 2', the next shot is frame 4; ejected, the Exposed Film's darkroom develops it, drops the blank frames, and the roll leaves the store", {
+persist("flow: the world closes while two frames still expose (a child shoots three frames and quits; the work queue is memory: phase A drops the two jobs as the restart would) — after the restart the camera still counts three frames, the first is in the store, the other two are blank: [View frames] says 'This frame is blank' (no 'Being exposed…' for ever), the table develops the stored one and counts 'Blank frames: 2', the next shot is frame 4; ejected, the Exposed Film's darkroom develops it, drops the blank frames, and the roll leaves the store", {
     async a() {
         let saved = false;
         try {
@@ -1446,6 +1446,14 @@ persist("flow: the world closes while two frames still expose (a child shoots th
             dim.getBlock(BURIED).getComponent("minecraft:inventory").container.setItem(0, stack);
             M.ctx.kv.set(QUIT_KEY, JSON.stringify({ roll, by: cam?.film?.by, raw: stack.getDynamicProperty(CAM_DP) }));
             saved = true;
+            // what the closing world does to the two jobs (the work queue is memory): gone, their frames never stored.
+            // Dropped here, a moment before the restart does it, so that a persist test whose phase A runs after this
+            // one never finds the queue's one active slot held; nothing of it is persisted (the photographer is gone:
+            // no camera to give an index back to).
+            for (const j of capturesOf(roll)) M.ctx.queue.cancel(j.jobId);
+            await sleep(2);
+            check("phase A: the queue is empty for whatever runs next; still only the first frame is stored", M.ctx.queue.status().size === 0 && !stored(roll, 1) && !stored(roll, 2) &&
+                rollInfo(M.ctx.store, roll)?.next === 1, { queue: M.ctx.queue.status().size, next: rollInfo(M.ctx.store, roll)?.next });
         } finally {
             wall("air");
             if (!saved) try { dim.setBlockType(BURIED, "minecraft:dirt"); } catch { /* */ }
