@@ -43,7 +43,7 @@ filmcam.msg.refuse.locked=Сейчас камеру не навести
 filmcam.msg.lowered.hurt=Камера опущена: вы получили урон
 filmcam.msg.lowered.moved=Камера опущена: вы сдвинулись
 ## Film and shutter
-filmcam.msg.film.loaded=Плёнка заправлена ∙ кадров: %s
+filmcam.msg.film.loaded=Щёлк! Плёнка заправлена ∙ осталось кадров: %s
 filmcam.msg.film.none=Нет плёнки: положите фотоплёнку в инвентарь
 filmcam.msg.shot.done=Щёлк! Осталось кадров: %s
 filmcam.msg.shot.busy=Камера занята, попробуйте ещё раз

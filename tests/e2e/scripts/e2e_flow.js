@@ -343,7 +343,9 @@ test("flow: the main story at 160×120 through the real shutter — three quick 
         check("three presses, 13 ticks apart, are three frames: every one accepted, none refused", JSON.stringify(shot.taken) === "[0,1,2]" && shot.busy === 0, shot);
         check("the camera counted them at the shutter: n 3, codes p1p1p1, a camera id drawn", cam3?.film?.n === 3 && cam3.film.m === "p1p1p1" && !!cam3.id, cam3);
         const clicks = actionbarWith(from, sim.name, K.done).map((c) => argsOf(findKey(c.value, K.done))[0]);
-        check("'Film loaded ∙ frames: 12' for the first, 'Click! Frames left: 10' and 9 for the others", actionbarWith(from, sim.name, K.loaded).length >= 1 && clicks.includes("10") && clicks.includes("9") && !clicks.includes("11"), clicks);
+        const loadedLeft = actionbarWith(from, sim.name, K.loaded).map((c) => argsOf(findKey(c.value, K.loaded))[0]);
+        check("'Click! Film loaded ∙ frames left: 11' for the first (v0.2 texts round: that press took frame 1 — it says 'Click!' too), 'Click! Frames left: 10' and 9 for the others",
+            loadedLeft.length >= 1 && loadedLeft.every((n) => n === "11") && clicks.includes("10") && clicks.includes("9") && !clicks.includes("11"), { loadedLeft, clicks });
         const snd = captured(from, sim.name, "sound");
         check("three shutter sounds and three winders (the roll is not full)", snd.filter((c) => c.value === SHUTTER_SOUND).length === 3, snd.map((c) => c.value));
         await sleep(12);

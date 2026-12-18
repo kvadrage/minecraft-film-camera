@@ -36,7 +36,7 @@ import {
 } from "./engine_capture_fakes.mjs";
 import { createFakeWorld } from "./fakeworld.mjs";
 import { assertLangArgs } from "./lang_args.mjs";
-import { lineWidth, ACTIONBAR_MAX } from "./actionbar_width.mjs";
+import { lineWidth, renderLine, ACTIONBAR_MAX } from "./actionbar_width.mjs";
 
 afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
@@ -83,7 +83,7 @@ function arbiter(s) {
     return { sent, see, at: (t) => sent.filter(([x]) => x === t).map(([, c]) => c) };
 }
 
-test("the first shot is taken at once: it loads a Film Roll (a new roll id) and reserves frame 0 on it in one write (n 1, code p1), 'Film loaded ∙ frames: 12', the shutter sound for the photographer; the job commits store frame → roll record and never writes the camera, with no message", () => {
+test("the first shot is taken at once: it loads a Film Roll (a new roll id) and reserves frame 0 on it in one write (n 1, code p1), 'Click! Film loaded ∙ frames left: 11', the shutter sound for the photographer; the job commits store frame → roll record and never writes the camera, with no message", () => {
     const s = setup();
     try {
         writes.length = 0;
@@ -94,8 +94,13 @@ test("the first shot is taken at once: it loads a Film Roll (a new roll id) and 
         assert.equal(cam.film.m, "p1", "with its code (plain, 1×)");
         assert.equal(writes.filter((w) => w === `item:${CAM_DP}`).length, 1, "the load and the reservation in ONE item write");
         assert.equal(s.p.inv.items[1].amount, 2, "one Film Roll taken");
-        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.film.loaded"], "'Film loaded ∙ frames: 12' (no 'Click!' over it)");
-        assert.deepEqual(s.c.msgs[0].args, ["12"]);
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.film.loaded"], "'Click! Film loaded ∙ frames left: 11' — one line, in place of 'Click! Frames left: 11'");
+        // v0.2 texts round: the press took frame 1, so the line counts the frames LEFT (was 'Film loaded ∙ frames: 12':
+        // a child saw no 'Click!' for the roll's first shot)
+        assert.deepEqual(s.c.msgs[0].args, ["11"]);
+        assert.equal(renderLine({ translate: "filmcam.msg.film.loaded", with: s.c.msgs[0].args }, "en_US"), "Click! Film loaded ∙ frames left: 11");
+        assert.equal(renderLine({ translate: "filmcam.msg.film.loaded", with: s.c.msgs[0].args }, "ru_RU"), "Щёлк! Плёнка заправлена ∙ осталось кадров: 11");
+        for (const code of /** @type {const} */ (["en_US", "ru_RU"])) assert.ok(lineWidth({ translate: "filmcam.msg.film.loaded", with: s.c.msgs[0].args }, code) <= ACTIONBAR_MAX, code);
         assert.equal(s.c.msgs[0].opts.sound, "crossbow.loading.end");
         assert.equal(s.c.msgs[0].opts.hold, CLICK_HOLD_TICKS);
         assert.equal(SHUTTER_SOUND, ["filmcam", "camera", "shutter"].join("."), "the RP's shutter event (sounds/sound_definitions.json)");
@@ -944,7 +949,7 @@ test("the shot is seen at once through the real arbiter: 'Click! Frames left: k'
     }
 });
 
-test("a roll's first shot: 'Film loaded ∙ frames: 12' holds CLICK_HOLD_TICKS, like the 'Click!' it replaces, then the status line — through the real arbiter; nothing at the commit", () => {
+test("a roll's first shot: 'Click! Film loaded ∙ frames left: 11' holds CLICK_HOLD_TICKS, like the 'Click!' it replaces, then the status line — through the real arbiter; nothing at the commit", () => {
     const s = setup({ dim: { msPerRay: 0.07 } });
     try {
         const { sent, see, at } = arbiter(s);

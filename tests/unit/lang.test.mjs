@@ -749,6 +749,21 @@ test("v0.2 an inline '∙' never starts a wrapped line: a no-break space (U+00A0
     // the code's own separators (engine/cmd_text.js, core/guide_content.js, core/caption.js) follow it: engine_book_cmd.test.mjs
 });
 
+test("v0.2 the roll's first shot says 'Click!' like every shot — 'Click! Film loaded ∙ frames left: 11': it took frame 1 (the retail walk: 'Film loaded ∙ frames: 12' hid the shot from a child); ≤ 48 characters", () => {
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.msg.film.loaded"), "Click! Film loaded ∙ frames left: %s");
+    assert.equal(ru.get("filmcam.msg.film.loaded"), "Щёлк! Плёнка заправлена ∙ осталось кадров: %s");
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        const click = lang.get("filmcam.msg.shot.done").split(" ")[0]; // 'Click!' / «Щёлк!»
+        assert.ok(/!$/.test(click) && lang.get("filmcam.msg.film.loaded").startsWith(`${click} `), `${code}: "${lang.get("filmcam.msg.film.loaded")}" opens with "${click}"`);
+        // the count is the frames LEFT, in the shot line's own words
+        const left = lang.get("filmcam.msg.shot.done").slice(click.length + 1).toLowerCase(); // 'frames left: %s' / «осталось кадров: %s»
+        assert.ok(lang.get("filmcam.msg.film.loaded").endsWith(left), `${code}: ends like the shot line, "${left}"`);
+        assert.ok([...lang.get("filmcam.msg.film.loaded").replace("%s", "11")].length <= 48, `${code}: fits the iPad's actionbar`);
+    }
+});
+
 test("v0.2 the darkroom's process counts keep 'frames: N' together (U+00A0): the retail walk saw '3)' / «кадров: 12)» alone on a line", () => {
     const en = readLang("en_US"), ru = readLang("ru_RU");
     assert.equal(en.get("filmcam.dark.process_frames"), "%s — frames:\u00a0%s");

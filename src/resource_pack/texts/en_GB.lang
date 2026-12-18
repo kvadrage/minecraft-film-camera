@@ -41,7 +41,7 @@ filmcam.msg.refuse.locked=Can't raise the camera now
 filmcam.msg.lowered.hurt=Camera lowered: you were hurt
 filmcam.msg.lowered.moved=Camera lowered: you moved
 ## Film and shutter
-filmcam.msg.film.loaded=Film loaded ∙ frames: %s
+filmcam.msg.film.loaded=Click! Film loaded ∙ frames left: %s
 filmcam.msg.film.none=No film: put a Film Roll in your inventory
 filmcam.msg.shot.done=Click! Frames left: %s
 filmcam.msg.shot.busy=Camera busy, try again
