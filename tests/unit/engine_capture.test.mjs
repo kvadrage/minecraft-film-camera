@@ -29,7 +29,7 @@ import { kindOf, KIND_BLOCK, KIND_ENTITY, hasFlag, FLAG_GLASS } from "../../src/
 import { zoomFov } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { runCapture } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { basisFromRotation, rayCamera, screenDir } from "../../src/behavior_pack/scripts/core/raymath.js";
-import { QUEUE_CAP, PLAYER_CAPTURES_MAX } from "../../src/behavior_pack/scripts/core/queue.js";
+import { QUEUE_CAP, PLAYER_CAPTURES_MAX, PLAYER_DEVELOPS_MAX } from "../../src/behavior_pack/scripts/core/queue.js";
 import {
     fakeCtx, fakeEnv, fakeDimension, fakePlayer, cameraStack, parseCamKeep, FakeStack, writes, tick, tickUntil, flush,
     stageWorld, rng,
@@ -386,6 +386,51 @@ test("busy only past the limit: three jobs of the player or a full queue (16) re
     }
 });
 
+test("v0.2 shots while a film develops (captures before developments, the REAL queue): with the photographer's OWN development running, three presses are three frames (the first v0.2 limit counted the development: 'Camera busy' on the third) and the fourth is 'Camera busy'; each frame is stored before the development takes another step — the first within its own capture's ticks of the shutter, not after the development; then the development goes on from where it stood", () => {
+    const s = setup();
+    try {
+        // how long one capture of this scene takes alone
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        const alone = tickUntil(s.c, () => s.ctx.queue.status().size === 0, 3000);
+        assert.ok(alone > 1 && alone < 200, `a capture alone: ${alone} ticks`);
+        // the darkroom's job as engine/darkroom_flow.js enqueues it (perKind 1), 400 ticks of work left
+        let steps = 0;
+        const d = s.ctx.queue.enqueue({
+            playerId: s.p.id, kind: "develop", perKind: PLAYER_DEVELOPS_MAX, data: { roll: "0therr0l", frames: [] },
+            handlers: { step: () => { steps += 1; s.c.ms += 5; return 0; }, done: () => steps >= 400 }, // 5 ms a step: one step a tick
+        });
+        assert.equal(d.ok, true);
+        tick(s.c, 10);
+        assert.equal(steps, 10, "the development runs");
+        const shotTick = s.c.tick;
+        s.c.msgs.length = 0;
+        for (let k = 0; k < 3; k++) s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.shot.done", "filmcam.msg.shot.done", "filmcam.msg.shot.done"], "three frames taken while the photographer's own film develops");
+        assert.equal(camOf(s.p).film.n, 4);
+        assert.deepEqual(s.ctx.queue.jobsOf(s.p.id).map((j) => j.kind), ["develop", "capture", "capture", "capture"], "the development and three captures: four jobs");
+        s.c.msgs.length = 0;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(s.c.msgs.map((m) => [m.key, m.opts.alert]), [["filmcam.msg.shot.busy", true]], "the fourth: three frames of theirs are exposing");
+        assert.equal(camOf(s.p).film.n, 4, "nothing taken");
+        const roll = camOf(s.p).film.roll;
+        // the first frame: stored one capture after its shutter, the development standing aside from the next tick
+        const first = tickUntil(s.c, () => typeof s.kv.get(frameKey(roll, 1)) === "string", 3000);
+        assert.ok(first >= 0 && first <= alone + 1, `frame 2 was stored ${first} ticks after its shutter (a capture alone: ${alone}; the old queue: after the development's 390 ticks)`);
+        assert.ok(steps <= 11, `the development stood aside (${steps} steps)`);
+        assert.equal(s.ctx.queue.status().aside?.kind, "develop");
+        tickUntil(s.c, () => s.ctx.queue.jobsOf(s.p.id).length === 1, 3000);
+        assert.ok([1, 2, 3].every((i) => typeof s.kv.get(frameKey(roll, i)) === "string"), "all three frames are stored");
+        assert.ok(steps <= 11, "…before the development took another step");
+        assert.ok(s.c.tick - shotTick <= 3 * alone + 3, `three frames in ${s.c.tick - shotTick} ticks`);
+        const t = tickUntil(s.c, () => s.ctx.queue.status().size === 0, 1000);
+        assert.deepEqual([steps, t], [400, 390], "the development went on: its 390 remaining steps, none twice");
+        assert.equal(s.cap.stats().lost, 0);
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
 test("the commit needs no camera: the frame goes into the store under its roll at the reserved index even after the camera's film changed (that roll keeps the frame, the other roll is untouched)", () => {
     const s = setup();
     try {
@@ -531,7 +576,7 @@ test("v0.2 a full roll whose frames the Darkroom Table is developing in the came
         // [Develop] at the table at once: the darkroom's job (data.roll + data.camId) queues behind the capture
         let developed = false;
         const q = s.ctx.queue.enqueue({
-            playerId: s.p.id, kind: "develop", perPlayer: PLAYER_CAPTURES_MAX + 1, data: { roll: "tabl0001", camId: "cam00001", frames: [] },
+            playerId: s.p.id, kind: "develop", perKind: PLAYER_DEVELOPS_MAX, data: { roll: "tabl0001", camId: "cam00001", frames: [] },
             handlers: { step: () => { s.c.ms += 1; return 0; }, done: () => developed }, // a step costs time: the slice ends
         });
         assert.equal(q.ok, true);
@@ -546,6 +591,44 @@ test("v0.2 a full roll whose frames the Darkroom Table is developing in the came
         s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
         assert.deepEqual(s.c.msgs.map((m) => [m.key, m.opts.alert]), [["filmcam.msg.shot.busy", true]], "a press on the full roll meanwhile: 'Camera busy, try again' (the old code said nothing)");
         assert.equal(s.ctx.session(s.p).shotAt, shotTick, "…and no shot: the shot gap's stamp stays at the roll's last frame");
+        developed = true;
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0, 100);
+        s.film.pendingTick();
+        assert.equal(camOf(s.p).film, null, "rewound once the development left the queue");
+        assert.ok(s.p.inv.find((x) => x.typeId === ITEM_EXPOSED) >= 0);
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("v0.2 the roll's last frame shot WHILE the camera's development runs (captures first: the development stands aside for it): the frame is stored first, its release does NOT rewind under the development set aside, a press answers 'Camera busy'; once the development has left, the pending retry gives the Exposed Film", () => {
+    const s = setup({ film: { roll: "tabl0002", n: 11, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(11) } });
+    try {
+        // [Develop] at the table first: the darkroom's job (data.roll + data.camId) is running
+        let developed = false, steps = 0;
+        const q = s.ctx.queue.enqueue({
+            playerId: s.p.id, kind: "develop", perKind: PLAYER_DEVELOPS_MAX, data: { roll: "tabl0002", camId: "cam00001", frames: [] },
+            handlers: { step: () => { s.c.ms += 1; steps += 1; return 0; }, done: () => developed },
+        });
+        assert.equal(q.ok, true);
+        tick(s.c, 3);
+        assert.equal(s.ctx.queue.status().active?.kind, "develop", "the development runs");
+        const stepsBefore = steps;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick }); // the roll's last frame
+        assert.equal(camOf(s.p).film.n, 12);
+        tickUntil(s.c, () => s.cap.last?.i === 11, 3000);
+        assert.equal(steps, stepsBefore, "the development took no step while the frame was being exposed");
+        tick(s.c, 3); // the capture's release ran
+        assert.equal(typeof s.kv.get(frameKey("tabl0002", 11)), "string", "the last frame is stored");
+        assert.ok(s.ctx.queue.jobs().some((j) => j.kind === "develop" && j.data?.roll === "tabl0002"), "the development is still in the queue (set aside, then resumed)");
+        assert.equal(camOf(s.p).film?.roll, "tabl0002", "…and the film is still in the camera: the development's commit will find it");
+        assert.equal(s.p.inv.find((x) => x.typeId === ITEM_EXPOSED), -1);
+        assert.ok(s.film.pending.has(s.p.id), "the photographer is pending: the retry rewinds after the development");
+        s.c.msgs.length = 0;
+        s.c.tick += 20;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(s.c.msgs.map((m) => [m.key, m.opts.alert]), [["filmcam.msg.shot.busy", true]], "a press on the full roll meanwhile: 'Camera busy, try again'");
         developed = true;
         tickUntil(s.c, () => s.ctx.queue.status().size === 0, 100);
         s.film.pendingTick();

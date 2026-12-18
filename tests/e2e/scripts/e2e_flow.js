@@ -20,11 +20,15 @@
 // on in v0.2, a restart with a partly developed film); the shot gap; and the numbers of the notes (info lines: capture,
 // R1 decode, develop job, negatives page, a shot under another player's thermal view) — measured on an emulated BDS,
 // never on the iPad.
-// The review round added what the first pass did not probe: shots while a development runs (one active job world-wide:
-// the frames wait behind it — how long, an info line — and none is lost; the commit marks the camera as it is then); a
-// v0.1 camera developed IN the camera and shot on; a worst-case frame (160×120 noise: a four-part store record, a P2
+// The review round added what the first pass did not probe: shots while a development runs (none is lost; the commit
+// marks the camera as it is then); a v0.1 camera developed IN the camera and shot on; a worst-case frame (160×120 noise: a four-part store record, a P2
 // picture reduced by the palette ladder) through the viewer, the darkroom and a Photo Frame, with the cost of its big
 // single steps; and the world closing while frames still expose (a restart: the reserved frames are blank ones).
+// The queue fix (captures before developments, core/queue.js): the frames shot while a development runs are finished
+// at once — the development stands aside for each and goes on afterwards (the order checks of 'shots while a
+// development runs', with the ticks from shutter to stored against the FIFO queue's 147–245); and during a 12-frame
+// development the developer's own three quick shots and the other player's unhurried ones are all taken, none reads
+// 'Camera busy' ('a 12-frame development and the cameras').
 // Not simulated: a double tap closer than 10 ticks (a simulated player's block tap 4 ticks after its itemUse fires no
 // before-event, probed 2026-12-17 on BDS 1.26.66.1) — the shot gap inside 10 ticks rests on the unit tests
 // (tests/unit/press.test.mjs, engine_press.test.mjs) and wants a real device.
@@ -49,8 +53,8 @@ import { PICTURE_MARKERS } from "./core/ui_codes.js";
 import { FRAME_BLOCK, frameKey as photoFrameKey, readRecord } from "./core/frames.js";
 import { CAM_DP, ITEM_CAMERA, ITEM_EXPOSED, ITEM_FILM } from "./core/item_data.js";
 import { kindOf, KIND_BLOCK, KIND_ENTITY, KIND_SKY } from "./core/pixel.js";
-import { SHOT_GAP_TICKS, DEBOUNCE_TICKS } from "./core/press.js";
-import { JOB_WATCHDOG_TICKS, JOB_MAX_TICKS, PLAYER_CAPTURES_MAX } from "./core/queue.js";
+import { SHOT_GAP_TICKS, DEBOUNCE_TICKS, newPress, debounceInit } from "./core/press.js";
+import { JOB_WATCHDOG_TICKS, JOB_MAX_TICKS, PLAYER_CAPTURES_MAX, DEVELOP_TURN_TICKS } from "./core/queue.js";
 import { defaults } from "./core/settings.js";
 
 const Z = ZONES.darkroom;
@@ -267,7 +271,7 @@ function startSampler() {
         if (l && (l.endTick !== lastEnd || l.roll !== lastRoll || l.i !== lastI)) {
             lastEnd = l.endTick; lastRoll = l.roll; lastI = l.i;
             captures.push({
-                roll: l.roll, i: l.i, outcome: l.outcome, jobTicks: l.ticks, shutterToStored: l.endTick - l.shutterTick, wallMs: l.ms,
+                roll: l.roll, i: l.i, outcome: l.outcome, jobTicks: l.ticks, shutterToStored: l.endTick - l.shutterTick, endTick: l.endTick, wallMs: l.ms,
                 scriptMs: r1(st.stats.capture.ms - prevMs), rays: l.stats?.casts, copied: l.stats?.copied, throws: l.stats?.throws,
             });
             prevMs = st.stats.capture.ms;
@@ -536,15 +540,37 @@ const dyes = (sim, n, slot = 2) => {
 };
 
 // ── the shot gap ───────────────────────────────────────────────────────────────
-test("flow: the shot gap (v0.2) — a double tap on a block within reach takes ONE frame (the second tap, 10 ticks later, is a first event: v0.1.x took a second frame), the Shoot button 10 ticks after a shot takes none (v0.1.x: a second frame) — silently: no sound, no message, nothing consumed; past the gap the next press shoots; three deliberate shots in two seconds are three frames", async () => {
+test("flow: the shot gap (v0.2) — a double tap on a block within reach takes ONE frame (the second tap, 10 ticks later, passes the press debounce — a first event, or 10 quiet ticks: v0.1.x took a second frame — and the shot gap drops it; were it dropped by the debounce on some build: an info line), the Shoot button 10 ticks after a shot passes the debounce and takes none (v0.1.x: a second frame) — the gap's proof on every build — silently: no sound, no message, nothing consumed; past the gap the next press shoots; three deliberate shots in two seconds are three frames", async () => {
     const name = "ff_gap";
-    const taps = [];
-    // the block before-event as its LAST subscriber sees it: after the press router set ev.cancel
+    // every raw press event of the photographer the press router sees (engine/press_engine.js): the block before-event
+    // as its LAST subscriber sees it (after the router set ev.cancel) and the Shoot button's after.itemUse
+    const raw = [];
     const onTap = world.beforeEvents.playerInteractWithBlock.subscribe((ev) => {
         try {
-            if (ev.player.name === name) taps.push({ tick: system.currentTick, first: ev.isFirstEvent, cancel: ev.cancel });
+            if (ev.player.name === name) raw.push({ tick: system.currentTick, src: "block", first: ev.isFirstEvent, cancel: ev.cancel });
         } catch { /* a read failed: the checks see no entry */ }
     });
+    const onUse = world.afterEvents.itemUse.subscribe((ev) => {
+        try {
+            if (ev.source.name === name) raw.push({ tick: system.currentTick, src: "use" });
+        } catch { /* a read failed: the checks see no entry */ }
+    });
+    const taps = { filter: (/** @type {(t: any) => boolean} */ f) => raw.filter((t) => t.src === "block" && f(t)) };
+    /**
+     * Does this raw event pass the press debounce — the router's own rule (core/press.js newPress) over every raw event
+     * of the photographer before it, in order: a first event, or DEBOUNCE_TICKS quiet ticks? Only a press that passes
+     * reaches the shot gap; one that does not is dropped by the debounce, whatever the gap says.
+     */
+    const passes = (/** @type {any} */ e) => {
+        let deb = debounceInit();
+        for (const x of raw) {
+            const d = newPress(deb, x.tick, x.src === "block" ? x.first === true : undefined);
+            deb = d.state;
+            if (x === e) return d.counts;
+        }
+        return false;
+    };
+    const seenSince = (/** @type {number} */ t0) => raw.filter((t) => t.tick >= t0 - DEBOUNCE_TICKS).map((t) => [t.tick - t0, t.src, t.src === "block" ? t.first : "-"]);
     captureStart();
     let roll;
     try {
@@ -562,8 +588,12 @@ test("flow: the shot gap (v0.2) — a double tap on a block within reach takes O
         const said = (from) => captured(from, sim.name, "actionbar").filter((c) => hasKey(c.value, K.busy) || hasKey(c.value, K.done) || hasKey(c.value, K.loaded)).map((c) => (hasKey(c.value, K.busy) ? "busy" : "shot"));
 
         // (a) a double tap on a block within reach: +0 and +10. A simulated player's block taps reach the server at most
-        // once per 10 ticks (a burst at +0, +2 … +10 fired the before-event at +0 and +10 only, BDS 1.26.66.1), and the
-        // one at +10 is a FIRST event: the debounce counts it (v0.1.x: a second frame), the shot gap drops it
+        // once per 10 ticks (a burst at +0, +2 … +10 fired the before-event at +0 and +10 only, BDS 1.26.66.1). On
+        // 1.26.66.1 the one at +10 is a FIRST event; BDS 1.26.30.5 reports both taps with isFirstEvent false, but the one
+        // at +10 comes after 10 quiet ticks (no other raw event between them: measured 2026-12-17) — either way the
+        // router's debounce counts it (v0.1.x: a second frame) and the shot gap drops it. The premise is checked with the
+        // router's own rule over the raw events seen (passes): a build whose debounce dropped the tap itself would make
+        // this part prove nothing about the gap — an info line then, and part (b) proves the gap
         let from = CAPTURE.calls.length;
         const tA = system.currentTick;
         tap();
@@ -574,8 +604,17 @@ test("flow: the shot gap (v0.2) — a double tap on a block within reach takes O
         const camA = camAt(sim);
         roll = camA?.film?.roll;
         check("both taps reached the block before-event and were cancelled (raised: the grass is never used)", pair.length === 2 && pair.every((t) => t.cancel === true), pair.map((t) => [t.tick - tA, t.first, t.cancel]));
-        check("…the second one, 10 ticks after the shot, as a first event: a press the debounce counts (what took a second frame)", pair[1]?.first === true && pair[1].tick - tA < SHOT_GAP_TICKS, pair.map((t) => [t.tick - tA, t.first]));
-        check("ONE frame was taken: the camera counts n 1, one capture job, one shutter sound", camA?.film?.n === 1 && jobsOf(sim).length + (stored(roll, 0) ? 1 : 0) === 1 && shutters(from) === 1,
+        const gapSawIt = pair.length === 2 && passes(pair[1]);
+        if (gapSawIt) {
+            check("…the second one, 10 ticks after the shot, passed the press debounce (what took a second frame in v0.1.x): it is the shot gap that must drop it", pair[1].tick - tA < SHOT_GAP_TICKS,
+                { taps: pair.map((t) => [t.tick - tA, t.first]), rawEvents: seenSince(tA) });
+            if (pair[1].first !== true) {
+                info("THE SHOT GAP'S DOUBLE TAP ON THIS BUILD: the taps come with isFirstEvent false — the second passed the press debounce by its 10 quiet ticks, so the shot gap is what dropped it (part (b), the Shoot button, proves the gap as well)", { taps: pair.map((t) => [t.tick - tA, t.first]), rawEvents: seenSince(tA) });
+            }
+        } else {
+            info("THE SHOT GAP'S DOUBLE TAP ON THIS BUILD: the second tap came with isFirstEvent false and fewer than 10 quiet ticks — the press debounce dropped it before the shot gap could (one frame either way); part (b), the Shoot button, proves the gap", { taps: pair.map((t) => [t.tick - tA, t.first]), rawEvents: seenSince(tA) });
+        }
+        check(`ONE frame was taken: the camera counts n 1, one capture job, one shutter sound (${gapSawIt ? "the shot gap" : "the press debounce"} dropped the second tap)`, camA?.film?.n === 1 && jobsOf(sim).length + (stored(roll, 0) ? 1 : 0) === 1 && shutters(from) === 1,
             { n: camA?.film?.n, jobs: jobsOf(sim).length, shutters: shutters(from) });
         check("the dropped tap was silent: no 'Camera busy', no second 'Click!', no Film Roll used", !said(from).includes("busy") && counts(sim)[ITEM_FILM] === 1, { said: [...new Set(said(from))], rolls: counts(sim)[ITEM_FILM] });
         await sleep(8); // 20 ticks after the shot, 10 after the dropped tap
@@ -586,12 +625,19 @@ test("flow: the shot gap (v0.2) — a double tap on a block within reach takes O
         check("the winder of each accepted shot played, none for the dropped tap", captured(from, sim.name, "sound").filter((c) => c.value === WINDER_SOUND).length === 2);
         await queueEmpty();
 
-        // (b) the Shoot button: 10 quiet ticks re-arm it (the press debounce) — within the gap it takes no frame
+        // (b) the Shoot button: 10 quiet ticks re-arm it (the press debounce) — within the gap it takes no frame. This is
+        // the gap's proof on every build: the press passes the debounce (checked with the router's own rule over the raw
+        // events seen), so nothing but the shot gap can drop it
         await sleep(PRESS_GAP);
         from = CAPTURE.calls.length;
+        const tB = system.currentTick;
         check("the Shoot button takes frame 3", (await shoot(sim)) === 2, camAt(sim)?.film);
         await sleep(DEBOUNCE_TICKS - 2); // the button again exactly 10 ticks after the shot
+        const tAgain = system.currentTick;
         const again = await shoot(sim);
+        const useAgain = raw.find((t) => t.src === "use" && t.tick >= tAgain);
+        check("the button 10 ticks after the shot passed the press debounce (10 quiet ticks: the router's rule over every raw event seen) — so only the shot gap can drop it", !!useAgain && passes(useAgain) && useAgain.tick - tB < SHOT_GAP_TICKS,
+            { rawEvents: seenSince(tB) });
         check("the button 10 ticks after the shot: no frame (v0.1.x took one), no sound, no message", again === -1 && camAt(sim)?.film?.n === 3 && shutters(from) === 1 && !said(from).includes("busy"),
             { again, n: camAt(sim)?.film?.n, shutters: shutters(from), said: [...new Set(said(from))] });
         await sleep(DEBOUNCE_TICKS); // 10 quiet ticks since that press (22 since the shot)
@@ -611,6 +657,7 @@ test("flow: the shot gap (v0.2) — a double tap on a block within reach takes O
             { next: rollInfo(M.ctx.store, roll)?.next, n: camAt(sim)?.film?.n });
     } finally {
         world.beforeEvents.playerInteractWithBlock.unsubscribe(onTap);
+        world.afterEvents.itemUse.unsubscribe(onUse);
         captureEnd();
         clearStage();
         try { if (roll) deleteRoll(M.ctx.store, roll); } catch { /* gone */ }
@@ -1040,9 +1087,38 @@ test("flow: two photographers (the iPad and the PS5) shoot three frames each in 
     }
 }, { nocheats: true });
 
-test("flow: shots while a development runs (one active job world-wide) — the developer's own two frames and another player's three wait behind the development of the camera's nine frames and are stored after it, each roll in the order of its presses, none lost; the commit marks the nine frames on the camera as it is THEN (n 11, the new frames' codes kept); the two new frames are the next development's; how long a frame waits behind a development: an info line (emulated BDS, not the iPad)", async () => {
+/** The numbers of 'Developing… N%' a player's actionbar showed since `from`, in order. */
+const developingPercents = (from, name) => actionbarWith(from, name, K.developing).map((c) => parseInt(String(argsOf(findKey(c.value, K.developing))[0]), 10));
+const rising = (list) => list.every((v, k) => Number.isFinite(v) && (k === 0 || v >= list[k - 1]));
+/**
+ * For each finished capture of the sampler, in the order they ran: the ticks from the moment it could have started —
+ * its shutter, or the end of the capture before it — to its job's start. Captures first: 1 (the next tick boundary),
+ * or up to a turn of the development more; the FIFO queue: the rest of the development.
+ */
+const startDelays = (list) => list.map((c, k) => (c.endTick - c.jobTicks) - Math.max(c.endTick - c.shutterToStored, k > 0 ? list[k - 1].endTick : 0));
+/** Watch the queue every tick while a development is in it: is it set aside while a capture holds the slot? */
+function watchDevelopment(dev) {
+    const seen = { ticks: 0, aside: 0, asideWhileACaptureRuns: 0, activeWhileACaptureWaits: 0 };
+    const id = system.runInterval(() => {
+        const st = M.ctx.queue.status();
+        const jobs = M.ctx.queue.jobs();
+        if (!jobs.includes(dev)) return;
+        seen.ticks++;
+        if (st.aside?.jobId === dev.jobId) {
+            seen.aside++;
+            if (st.active?.kind === "capture") seen.asideWhileACaptureRuns++;
+        }
+        // read between two slices: a capture enqueued in this tick may still wait while the development holds the slot,
+        // but never one that was already waiting a tick ago
+        if (st.active?.jobId === dev.jobId && jobs.some((j) => j.kind === "capture" && j.startedTick === undefined && j.enqueuedTick < system.currentTick - 1) &&
+            !(dev.turnUntil !== undefined && system.currentTick < dev.turnUntil)) seen.activeWhileACaptureWaits++;
+    }, 1);
+    return { seen, stop: () => system.clearRun(id) };
+}
+
+test("flow: shots while a development runs (captures before developments) — the developer's own two frames and another player's three are each finished while the development of the camera's nine frames stands aside: every press is taken at once, the frames are stored in the order of the presses and BEFORE the development ends (the FIFO queue: after it), the first within its own capture's ticks of its shutter, none lost; the development is resumed, never started again (its progress line never goes back) and its commit marks the nine frames on the camera as it is THEN (n 11, the new frames' codes kept); the two new frames are the next development's; ticks from shutter to stored, the development's own and elapsed ticks, TPS and the longest tick against the FIFO queue's figures: an info line (emulated BDS, not the iPad)", async () => {
     const tablePos = { x: S.ax, y: Y, z: S.z + 2 };
-    let rollA, rollB;
+    let rollA, rollB, watch;
     scriptedStart();
     captureStart();
     try {
@@ -1065,59 +1141,76 @@ test("flow: shots while a development runs (one active job world-wide) — the d
         dim.setBlockType(tablePos, TABLE);
         await sleep(PRESS_GAP);
         // the development runs at captureLoad light (2.5 ms a tick, read when the job starts): long enough for the presses
-        // below whatever the host's speed; the captures start after it, at the normal budget
+        // below whatever the host's speed; the captures run at the normal budget
         M.ctx.settings.save({ ...defaults(), captureLoad: "light" });
         const chat0 = chats.length, bar0 = CAPTURE.calls.length;
         await drive(async () => { tapTable(a, 0, tablePos); }, [press(K.develop)], 1);
         const dev = await waitFor(() => { const j = jobsOf(a).find((x) => x.kind === "develop"); return j && j.startedTick !== undefined ? j : undefined; }, 20, 1);
         M.ctx.settings.save(defaults());
         if (!check("the development of the camera's nine frames is running (the active job)", !!dev && dev.data.frames.length === 9 && M.ctx.queue.status().active?.jobId === dev.jobId, dev && { frames: dev.data.frames.length })) return;
+        const devStarted = dev.startedTick;
         const sampler = startSampler();
+        watch = watchDevelopment(dev);
         await sleep(DEBOUNCE_TICKS); // past the press debounce of the table tap
         check("the developer raises the camera while the development runs", await raise(a));
+        // three rounds 13 ticks apart: the developer shoots in the first two (frames 10 and 11 — a third would fill the
+        // roll), the other player in all three
         const pressTick = { a: [], b: [] };
         for (let k = 0; k < 3; k++) {
-            pressTick.a.push(system.currentTick);
+            if (k < 2) {
+                pressTick.a.push(system.currentTick);
+                a.useItemInSlot(0);
+            }
             pressTick.b.push(system.currentTick);
-            a.useItemInSlot(0);
             b.useItemInSlot(0);
             await sleep(PRESS_GAP);
         }
         rollB = camAt(b)?.film?.roll;
         const who = (j) => `${j.kind}:${j.playerId === a.id ? "A" : j.playerId === b.id ? "B" : "?"}`;
         const queued = M.ctx.queue.jobs().map(who);
-        check("every press was taken at once (the instant shutter): the developer's camera counts n 11, the other player's n 3 — while the development is still the active job and no frame has been captured yet",
-            camAt(a)?.film?.n === 11 && camAt(b)?.film?.n === 3 && queued[0] === "develop:A" && capturesOf(rollA).length === 2 && capturesOf(rollB).length === 3 && !stored(rollA, 9) && !stored(rollB, 0),
-            { a: camAt(a)?.film?.n, b: camAt(b)?.film?.n, queued });
-        check("the captures wait in the order of the presses: A10 B1 A11 B2 B3 (the developer's third press found three jobs of theirs: 'Camera busy', nothing taken)",
-            JSON.stringify(queued.slice(1)) === JSON.stringify(["capture:A", "capture:B", "capture:A", "capture:B", "capture:B"]) && actionbarWith(bar0, a.name, K.busy).length >= 1 &&
-            actionbarWith(bar0, b.name, K.busy).length === 0, { queued, busyA: actionbarWith(bar0, a.name, K.busy).length, busyB: actionbarWith(bar0, b.name, K.busy).length });
+        check("every press was taken at once (the instant shutter): the developer's camera counts n 11, the other player's n 3, nobody read 'Camera busy' — and the development is still in the queue (the premise of the checks below)",
+            camAt(a)?.film?.n === 11 && camAt(b)?.film?.n === 3 && queued.includes("develop:A") && actionbarWith(bar0, a.name, K.busy).length === 0 && actionbarWith(bar0, b.name, K.busy).length === 0,
+            { a: camAt(a)?.film?.n, b: camAt(b)?.film?.n, queued, busyA: actionbarWith(bar0, a.name, K.busy).length, busyB: actionbarWith(bar0, b.name, K.busy).length });
         const tDevEnd = await waitFor(() => (jobsOf(a).some((j) => j.kind === "develop") ? undefined : system.currentTick), JOB_MAX_TICKS, 1);
         await queueEmpty(2400);
         const tAll = system.currentTick;
         await sleep(12);
+        watch.stop();
         const st = sampler.stop();
+        const order = sampler.captures.map((c) => `${c.roll === rollA ? "A" : c.roll === rollB ? "B" : "?"}${c.i + 1}`);
+        check("the captures ran in the order of the presses: A10 B1 A11 B2 B3", JSON.stringify(order) === '["A10","B1","A11","B2","B3"]' && sampler.captures.every((c) => c.outcome === "stored"), order);
+        check("…and every one of them was stored BEFORE the development ended (the FIFO queue stored them after it)", tDevEnd !== undefined && sampler.captures.length === 5 && sampler.captures.every((c) => c.endTick < tDevEnd),
+            { developmentEnded: tDevEnd, stored: sampler.captures.map((c) => c.endTick) });
+        const delays = startDelays(sampler.captures);
+        check(`no frame waited for the development: the first capture started within two ticks of its shutter (the development stood aside at the next tick boundary), every other within two ticks of the capture ahead of it or one turn of the development (${DEVELOP_TURN_TICKS} ticks) later`,
+            delays.length === 5 && delays[0] <= 2 && delays.every((d) => d <= DEVELOP_TURN_TICKS + 2), { startDelays: delays, perCapture: sampler.captures.map((c) => [c.shutterToStored, c.jobTicks]) });
+        check("the development stood aside while captures held the slot — never the active job while an older capture waited", watch.seen.asideWhileACaptureRuns > 0 && watch.seen.activeWhileACaptureWaits === 0 && dev.asideTicks > 0, watch.seen);
+        const pct = developingPercents(bar0, a.name);
+        check("…and was resumed, never started again: one start tick, 'Developing… N%' on the developer's actionbar never went back", dev.startedTick === devStarted && pct.length >= 3 && rising(pct) && pct[pct.length - 1] > pct[0],
+            { startedTick: [devStarted, dev.startedTick], percents: pct.filter((v, k) => k === 0 || v !== pct[k - 1]) });
         const snaps = snapshotsOf(a);
         const res = snaps.map((s) => snapshotCheck(s, want));
-        check("the development committed first: nine P2 160×120 snapshots = develop() of the nine frames, 'Snapshots developed: 9', never 'Something changed'", snaps.length === 9 && res.every((x) => x.ok) &&
+        check("the development committed: nine P2 160×120 snapshots = develop() of the nine frames, 'Snapshots developed: 9', never 'Something changed'", snaps.length === 9 && res.every((x) => x.ok) &&
             (!CHAT.ok || chatWith(chat0, a.name, K.darkDone).length === 1) && actionbarWith(bar0, a.name, K.changed).length === 0, res.filter((x) => !x.ok).map((x) => x.detail));
         const camA = camAt(a);
         check("…and marked them on the camera as it was then: dev 0 … 8, n still 11 with the two new frames' codes — nothing of the shots was overwritten", camA?.film?.roll === rollA && camA.film.n === 11 &&
             JSON.stringify(camA.film.dev) === JSON.stringify([...Array(9).keys()]) && camA.film.m === "p1".repeat(11), camA?.film);
         const fa = [9, 10].map((i) => stored(rollA, i)), fb = [0, 1, 2].map((i) => stored(rollB, i));
-        check("no frame was lost behind the development: the developer's frames 10 and 11 and the other player's three are stored (R1, 160×120), each roll in the order of its presses", fa.every((f) => isV2Frame(f, a.name)) &&
+        check("no frame was lost while the development ran: the developer's frames 10 and 11 and the other player's three are stored (R1, 160×120), each roll in the order of its presses", fa.every((f) => isV2Frame(f, a.name)) &&
             fb.every((f) => isV2Frame(f, b.name)) && fa[0].header.tick < fa[1].header.tick && fb[0].header.tick < fb[1].header.tick && fb[1].header.tick < fb[2].header.tick &&
             JSON.stringify([...(rollInfo(M.ctx.store, rollA)?.frames ?? [])].sort((x, y) => x - y)) === "[9,10]" && rollInfo(M.ctx.store, rollB)?.next === 3 &&
             chatWith(chat0, a.name, "filmcam.capture.lost").length === 0 && chatWith(chat0, b.name, "filmcam.capture.lost").length === 0,
             { a: fa.map((f) => f?.header?.tick), b: fb.map((f) => f?.header?.tick), framesA: [...(rollInfo(M.ctx.store, rollA)?.frames ?? [])] });
-        check("each frame carries the pose of its own press (the shutter tick in its header), however long it waited", fa[0]?.header?.tick >= pressTick.a[0] && fa[0].header.tick <= pressTick.a[0] + 2 &&
+        check("each frame carries the pose of its own press (the shutter tick in its header)", fa[0]?.header?.tick >= pressTick.a[0] && fa[0].header.tick <= pressTick.a[0] + 2 &&
             fb[2]?.header?.tick >= pressTick.b[2] && fb[2].header.tick <= pressTick.b[2] + 2, { header: [fa[0]?.header?.tick, fb[2]?.header?.tick], presses: pressTick });
-        const order = sampler.captures.map((c) => `${c.roll === rollA ? "A" : c.roll === rollB ? "B" : "?"}${c.i + 1}`);
-        check("the captures ran after the development, in the order of the presses", JSON.stringify(order) === '["A10","B1","A11","B2","B3"]' && sampler.captures.every((c) => c.outcome === "stored"), order);
-        info("SHOTS BEHIND A DEVELOPMENT (nine 160×120 frames in the camera, the job at captureLoad light = 2.5 ms a tick; the captures at the normal budget; emulated BDS)", {
-            developJobTicks: tDevEnd !== undefined && dev.startedTick !== undefined ? tDevEnd - dev.startedTick : null, ticksFromTheDevelopPressToTheLastFrameStored: tAll - dev.enqueuedTick, tps: st.tps, maxTickMs: st.maxTickMs,
-            perCapture: sampler.captures.map((c, k) => ({ frame: order[k], waitedTicksFromShutterToStored: c.shutterToStored, jobTicks: c.jobTicks, scriptMs: c.scriptMs })),
+        const elapsed = tDevEnd !== undefined ? tDevEnd - devStarted : null;
+        info("SHOTS DURING A DEVELOPMENT, captures first (nine 160×120 frames in the camera, the job at captureLoad light = 2.5 ms a tick; five captures at the normal budget; emulated BDS)", {
+            perCapture: sampler.captures.map((c, k) => ({ frame: order[k], ticksFromShutterToStored: c.shutterToStored, jobTicks: c.jobTicks, scriptMs: c.scriptMs })),
+            development: { ownTicks: elapsed === null ? null : elapsed - dev.asideTicks, ticksSetAside: dev.asideTicks, elapsedTicks: elapsed, ticksFromThePressToItsCommit: tDevEnd !== undefined ? tDevEnd - dev.enqueuedTick : null },
+            ticksFromTheDevelopPressToTheLastFrameStored: Math.max(...sampler.captures.map((c) => c.endTick)) - dev.enqueuedTick, ticksUntilTheQueueWasEmpty: tAll - dev.enqueuedTick, tps: st.tps, maxTickMs: st.maxTickMs, maxSliceMs: st.maxSliceMs, queueWatch: watch.seen,
+            fifoQueueBefore: "v0.2.0 as first merged, five runs of this scene: 147–245 ticks from shutter to stored, behind a development of 145–194 job ticks",
         });
+        check("the server kept ≥ 15 TPS meanwhile (a sanity bound on a shared test machine, not a budget)", st.tps >= 15, st);
         // the two frames shot meanwhile are the next development's
         await lower(a);
         a.selectedSlotIndex = 0;
@@ -1127,12 +1220,121 @@ test("flow: shots while a development runs (one active job world-wide) — the d
         check("the table again: 'Film in the camera ∙ frames: 2', [Develop snapshots: 2] — the frames shot during the development", JSON.stringify(argsOf(d2?.body?.rawtext?.[0])) === JSON.stringify(["2", a.name]) &&
             argsOf(d2?.buttons?.[0]?.text)[0] === "2" && buttonKeys(d2)[0] === K.develop, { first: d2?.body?.rawtext?.[0], buttons: buttonKeys(d2) });
     } finally {
+        watch?.stop();
         captureEnd();
         scriptedEnd();
         try { M.ctx.settings.save(defaults()); } catch { /* the harness resets them too */ }
         removeBlock(tablePos);
         clearStage();
         for (const r of [rollA, rollB]) try { if (r) deleteRoll(M.ctx.store, r); } catch { /* gone */ }
+    }
+});
+
+test("flow: a 12-frame development and the cameras (captures before developments) — while a film of twelve frames develops, the developer's own three quick shots with their camera are three frames (the FIFO queue counted the development among a player's three jobs: 'Camera busy' on the third) and the other player's five unhurried shots, one every two seconds, are all taken: nobody reads 'Camera busy' (FIFO: the other player after three, until the development ended); every frame is stored before the development ends, none waits for it longer than one turn; the development ends with the twelve snapshots develop() gives, started once; the numbers as an info line (emulated BDS, not the iPad)", async () => {
+    const tablePos = { x: S.ax, y: Y, z: S.z + 2 };
+    const rolls = [];
+    let watch;
+    scriptedStart();
+    captureStart();
+    try {
+        buildStage();
+        const b = spawnSim("ff_twelve_b", S.bx, S.z, 0); // first: both have stood still long enough when A has
+        const a = await photographer("ff_twelve_a", S.ax);
+        check("the harness observes both players' actionbar and chat", proveCapture(a) && proveCapture(b) && proveChat(a) && proveChat(b));
+        camera(a, { slot: 0, select: false });
+        filmRolls(a, 1, 1);
+        dyes(a, 3); // three portions: twelve frames in colour
+        const film = exposedFilm(a, { frames: 12, modes: ["plain"], zooms: [1], w: 160, h: 120, slot: 5, select: true });
+        rolls.push(film.roll);
+        camera(b, { slot: 0 });
+        filmRolls(b, 1, 1);
+        const want = new Map();
+        for (let i = 0; i < 12; i++) { // one development a tick
+            want.set(i, developed(film.roll, i, "color"));
+            await sleep(1);
+        }
+        b.useItemInSlot(0);
+        await waitFor(() => isUp(b), 12, 1);
+        check("the other player's camera is raised", isUp(b));
+        dim.setBlockType(tablePos, TABLE);
+        await sleep(PRESS_GAP);
+        // the development at captureLoad light (2.5 ms a tick, read when the job starts): it lasts through every press
+        // below whatever the host's speed; the captures run at the normal budget
+        M.ctx.settings.save({ ...defaults(), captureLoad: "light" });
+        const chat0 = chats.length, bar0 = CAPTURE.calls.length;
+        await drive(async () => { tapTable(a, 5, tablePos); }, [press(K.develop)], 1);
+        const dev = await waitFor(() => { const j = jobsOf(a).find((x) => x.kind === "develop"); return j && j.startedTick !== undefined ? j : undefined; }, 20, 1);
+        M.ctx.settings.save(defaults());
+        if (!check("the development of the film's twelve frames is running (the active job)", !!dev && dev.data.frames.length === 12 && M.ctx.queue.status().active?.jobId === dev.jobId, dev && { frames: dev.data.frames.length })) return;
+        const devStarted = dev.startedTick;
+        const sampler = startSampler();
+        watch = watchDevelopment(dev);
+        const developing = () => jobsOf(a).some((j) => j.kind === "develop");
+        // the developer picks up their camera and shoots three frames in a row
+        a.selectedSlotIndex = 0;
+        await sleep(DEBOUNCE_TICKS);
+        check("the developer raises their camera while the film develops", await raise(a));
+        const own = [];
+        for (let k = 0; k < 3; k++) {
+            own.push({ i: await shoot(a), developing: developing(), jobs: jobsOf(a).map((j) => j.kind).sort().join("+") });
+            await sleep(PRESS_GAP - 2);
+        }
+        const rollA = camAt(a)?.film?.roll;
+        rolls.push(rollA);
+        check("the developer's three quick shots are three frames (n 3), no 'Camera busy' — their development was in the queue at every press (the FIFO queue's limit of three jobs refused the third)",
+            JSON.stringify(own.map((x) => x.i)) === "[0,1,2]" && own.every((x) => x.developing) && camAt(a)?.film?.n === 3 && actionbarWith(bar0, a.name, K.busy).length === 0,
+            { own, n: camAt(a)?.film?.n, busy: actionbarWith(bar0, a.name, K.busy).length });
+        await waitFor(() => capturesOf(rollA).length === 0, 900, 1);
+        check("…and all three are stored while the development is still unfinished", [0, 1, 2].every((i) => isV2Frame(stored(rollA, i), a.name)) && developing(), { stored: [0, 1, 2].map((i) => !!stored(rollA, i)), developing: developing() });
+        // the other player, unhurried: a frame every two seconds
+        const guest = [];
+        for (let k = 0; k < 5; k++) {
+            const t = system.currentTick;
+            const i = await shoot(b);
+            guest.push({ i, tick: t, developing: developing(), pending: jobsOf(b).length });
+            await sleep(38);
+        }
+        const rollB = camAt(b)?.film?.roll;
+        rolls.push(rollB);
+        check("the other player's five unhurried shots were all taken (n 5) and none read 'Camera busy' — the development was in the queue at every one of them (the FIFO queue: 'Camera busy' from the fourth, until the development ended)",
+            JSON.stringify(guest.map((x) => x.i)) === "[0,1,2,3,4]" && guest.every((x) => x.developing) && camAt(b)?.film?.n === 5 && actionbarWith(bar0, b.name, K.busy).length === 0 &&
+            Math.max(...guest.map((x) => x.pending)) < PLAYER_CAPTURES_MAX, { guest, n: camAt(b)?.film?.n, busy: actionbarWith(bar0, b.name, K.busy).length });
+        const tDevEnd = await waitFor(() => (developing() ? undefined : system.currentTick), JOB_MAX_TICKS, 1);
+        await queueEmpty(2400);
+        await sleep(12);
+        watch.stop();
+        const st = sampler.stop();
+        const mine = sampler.captures.filter((c) => c.roll === rollA), theirs = sampler.captures.filter((c) => c.roll === rollB);
+        check("all eight frames are stored (R1, 160×120, each roll in order), every one before the development ended", mine.length === 3 && theirs.length === 5 && sampler.captures.every((c) => c.outcome === "stored") &&
+            [0, 1, 2, 3, 4].every((i) => isV2Frame(stored(rollB, i), b.name)) && tDevEnd !== undefined && sampler.captures.every((c) => c.endTick < tDevEnd) &&
+            chatWith(chat0, a.name, "filmcam.capture.lost").length === 0 && chatWith(chat0, b.name, "filmcam.capture.lost").length === 0,
+            { developmentEnded: tDevEnd, stored: sampler.captures.map((c) => c.endTick), outcomes: sampler.captures.map((c) => c.outcome) });
+        const delays = startDelays(sampler.captures);
+        check(`no frame waited for the development: the developer's first capture started within two ticks of its shutter, every other within two ticks of its shutter or of the capture ahead of it, or one turn of the development (${DEVELOP_TURN_TICKS} ticks) later`,
+            delays.length === 8 && delays[0] <= 2 && delays.every((d) => d <= DEVELOP_TURN_TICKS + 2), { startDelays: delays, perCapture: sampler.captures.map((c) => [c.shutterToStored, c.jobTicks]) });
+        check("the development stood aside while captures held the slot — never the active job while an older capture waited (but in its turn)", watch.seen.asideWhileACaptureRuns > 0 && watch.seen.activeWhileACaptureWaits === 0 && dev.asideTicks > 0, watch.seen);
+        const pct = developingPercents(bar0, a.name);
+        const snaps = snapshotsOf(a);
+        const res = snaps.map((s) => snapshotCheck(s, want));
+        check("the development was resumed, never started again (one start tick, 'Developing… N%' never went back) and committed: twelve P2 160×120 snapshots = develop() of the twelve frames, 'Snapshots developed: 12', never 'Something changed', the film and its roll gone",
+            dev.startedTick === devStarted && pct.length >= 3 && rising(pct) && snaps.length === 12 && res.every((x) => x.ok) && (!CHAT.ok || chatWith(chat0, a.name, K.darkDone).length === 1) &&
+            actionbarWith(bar0, a.name, K.changed).length === 0 && slotOf(a, ITEM_EXPOSED) < 0 && !rollInfo(M.ctx.store, film.roll),
+            { startedTick: [devStarted, dev.startedTick], percents: pct.filter((v, k) => k === 0 || v !== pct[k - 1]), snaps: snaps.length, bad: res.filter((x) => !x.ok).map((x) => x.detail) });
+        const elapsed = tDevEnd !== undefined ? tDevEnd - devStarted : null;
+        info("A 12-FRAME DEVELOPMENT AND THE CAMERAS, captures first (twelve 160×120 frames, the job at captureLoad light = 2.5 ms a tick; the developer's three quick shots, then the other player's five, one every 40 ticks; emulated BDS)", {
+            developersShots: mine.map((c) => ({ frame: c.i + 1, ticksFromShutterToStored: c.shutterToStored, jobTicks: c.jobTicks, scriptMs: c.scriptMs })),
+            otherPlayersShots: theirs.map((c) => ({ frame: c.i + 1, ticksFromShutterToStored: c.shutterToStored, jobTicks: c.jobTicks, scriptMs: c.scriptMs })),
+            development: { ownTicks: elapsed === null ? null : elapsed - dev.asideTicks, ticksSetAside: dev.asideTicks, elapsedTicks: elapsed }, tps: st.tps, maxTickMs: st.maxTickMs, maxSliceMs: st.maxSliceMs, queueWatch: watch.seen,
+        });
+        check("the server kept ≥ 15 TPS meanwhile (a sanity bound on a shared test machine, not a budget)", st.tps >= 15, st);
+    } finally {
+        watch?.stop();
+        captureEnd();
+        scriptedEnd();
+        try { M.ctx.settings.save(defaults()); } catch { /* the harness resets them too */ }
+        removeBlock(tablePos);
+        clearStage();
+        for (const r of rolls) try { if (r) deleteRoll(M.ctx.store, r); } catch { /* gone */ }
     }
 });
 
