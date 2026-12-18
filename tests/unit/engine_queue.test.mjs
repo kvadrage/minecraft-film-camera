@@ -519,6 +519,31 @@ test("v0.2 captures before developments: a frame shot while a development runs i
     assert.deepEqual(c.errors, []);
 });
 
+test("v0.2 a development that has NOT started posts no progress line while captures go first (the darkroom's own 'Developing… wait for the snapshots' stays on its player's actionbar) — only once it has started, and then also while it stands aside", () => {
+    const { c, ctx } = fakeCtx();
+    const q = createQueueEngine(ctx);
+    const log = [];
+    assert.ok(q.enqueue({ playerId: "guest", kind: "capture", reserve: 1, perKind: PLAYER_CAPTURES_MAX, handlers: captureJob(c, 10, log) }).ok);
+    step(c);
+    assert.ok(q.enqueue({ playerId: "kid", kind: "develop", perKind: PLAYER_DEVELOPS_MAX, handlers: developJob(c, 10, log) }).ok);
+    assert.ok(q.enqueue({ playerId: "guest", kind: "capture", reserve: 1, perKind: PLAYER_CAPTURES_MAX, handlers: captureJob(c, 10, log) }).ok);
+    const kid = () => c.progress.filter((x) => x[0] === "kid");
+    while (count(log, "released", "j3") === 0) {
+        assert.equal(count(log, "start", "j2"), 0, "the development waits for the captures");
+        step(c);
+        assert.deepEqual(kid(), [], `tick ${c.tick}: no line for a development that has not started — not even 'Developing… 0%'`);
+    }
+    step(c);
+    assert.equal(count(log, "start", "j2"), 1, "now it starts");
+    assert.deepEqual(kid().at(-1), ["kid", { text: "2/20" }], "…and posts its line");
+    assert.ok(q.enqueue({ playerId: "guest", kind: "capture", reserve: 1, perKind: PLAYER_CAPTURES_MAX, handlers: captureJob(c, 10, log) }).ok);
+    const n = kid().length;
+    step(c);
+    assert.equal(q.status().aside?.jobId, "j2");
+    assert.deepEqual(kid().slice(n), [["kid", { text: "2/20" }]], "set aside, it keeps its line");
+    assert.deepEqual(c.errors, []);
+});
+
 test("v0.2 the developer's own shots: three captures fit beside their development (perKind — the first v0.2 rule gave 'Camera busy' after two) and are finished before it goes on; the fourth is refused; a second development too", () => {
     const { c, ctx } = fakeCtx();
     const q = createQueueEngine(ctx);
