@@ -740,11 +740,13 @@ test("v0.2 an inline '∙' never starts a wrapped line: a no-break space (U+00A0
         assert.ok(glued >= 40, `${code}: the rule bites (${glued} glued separators)`);
         // the one-line texts: still there, still with a separator, and really short
         for (const k of ONE_LINE) assert.ok(lang.has(k) && lang.get(k).includes(" ∙ "), `${code} ${k}: listed as a one-line text`);
-        for (const [k, args] of [["filmcam.msg.menu.film", ["12", "12", lang.get("filmcam.mode.thermal")]], ["filmcam.msg.menu.nofilm", [lang.get("filmcam.mode.thermal")]],
-            ["filmcam.vf.menu_ready", [lang.get("filmcam.mode.thermal")]]]) {
-            let i = 0;
-            const line = lang.get(k).replace(/%s/g, () => args[i++]);
-            assert.ok([...line].length <= 30, `${code} ${k}: "${line}" (${[...line].length}) must stay one short line`);
+        // every mode's name (the longest differs by language: «Обычный вид», 'Thermal view')
+        for (const mode of ["plain", "night", "thermal"].map((m) => lang.get(`filmcam.mode.${m}`))) {
+            for (const [k, args] of [["filmcam.msg.menu.film", ["12", "12", mode]], ["filmcam.msg.menu.nofilm", [mode]], ["filmcam.vf.menu_ready", [mode]]]) {
+                let i = 0;
+                const line = lang.get(k).replace(/%s/g, () => args[i++]);
+                assert.ok([...line].length <= 30, `${code} ${k}: "${line}" (${[...line].length}) must stay one short line`);
+            }
         }
         // the handbook's thermal line: the thermal round (fix/v0.2-thermal) dropped its inline '∙' for a comma — taken over
         // word for word, so the two rounds change the line alike (the union merge of the lang files would keep both)
