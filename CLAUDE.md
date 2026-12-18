@@ -138,9 +138,10 @@ v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owne
 - **The shot gap: 12 ticks** (`core/press.js` SHOT_GAP_TICKS — a routed shutter press within 0.6 s of the player's last
   accepted shot takes no frame and shows nothing: a double tap is one frame).
 - **Captures before developments** (`core/queue.js`): a development stands aside for every waiting capture, so a frame
-  is ready about a second after the shot even while a full film develops; 'Developing… N%' stands still meanwhile, and
-  under nonstop shooting a 12-frame development gets a 20-tick turn after every 120 ticks aside (about 40 s instead of
-  about 6 — a node model, not measured in the game).
+  is ready about a second after the shot even while a full film develops; its N% stands still meanwhile
+  ('Developing… N% ∙ paused while frames finish' since the second fix round), and under nonstop shooting a 12-frame
+  development gets a 20-tick turn after every 120 ticks aside (about 40 s instead of about 6 — a node model, not
+  measured in the game).
 - **At the table nothing is 'busy'** for the player's own frames: frames still being exposed are planned and charged,
   one lost on the way is dropped with its cost.
 - **Data this version cannot read is kept** (a newer version's Photo Frame record, film frame or camera): a break
@@ -223,10 +224,12 @@ src/behavior_pack/
       queue), entities.js (THE camera's entity query: the nearest in view, F59; no game import), blocks.js
       (registerBlockComponents, called FIRST in startup in its own try/catch, F16)
     A viewfinder: viewfinder_engine.js (install) → vf_engine.js (reducer effects, exits, safety nets, menu; MENU_ZOOM,
-      SNEAK_SHOOTS), vf_thermal.js (thermal markers, own entity query + the large types of entities.js, hot-block grid)
+      SNEAK_SHOOTS), vf_thermal.js (thermal markers, own entity query + the large types of entities.js, hot-block grid,
+      the water probe over getBlock)
     B capture + film: capture_engine.js / film_engine.js (installs), capture_env.js (the only B module with the game
       API), capture_area.js (the instant shutter, sounds, job, commit, the weather handler), capture_world.js (the
-      CaptureWorld adapter, CAPTURE_SIZE, CAPTURE_OWN_BLOCKS, readSnapshot: pose + entities + the weather from the sky, F61),
+      CaptureWorld adapter, CAPTURE_SIZE, CAPTURE_OWN_BLOCKS, CAPTURE_BIOME_TINTS + tintAt, readSnapshot: pose +
+      entities + the weather from the sky, F61),
       film_area.js (load, rewind — waits for pending captures and a development —, eject, sweep incl. cursor / ender
       chest / bundles, prune)
     C viewers + darkroom: viewer_engine.js, viewer_flow.js, viewer_pages.js (negatives — also of the film in the
@@ -353,10 +356,11 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   zenith; midnight (10,13,23) throughout; sunrise and sunset v0.1's colours scaled like the day key, dusk and dawn as
   v0.1; the sun and moon on Minecraft's celestial curve (celestialAngle) as SQUARES — the sun SUN_HALF_DEG 4.3, white,
   with the game's halo (SUN_HALO_ADD +64/+64/+26 at its edge, gone at SUN_HALO_END_DEG 15.5°), the moon MOON_HALF_DEG
-  3; rain dims and greys the zenith (desat 0.96, dim 0.89) more than the horizon (0.54, 0.78), thunder in v0.1's
-  proportion to rain; the 16 levels leave a few contour bands, on purpose), `glyphs` (a picture = glyphs U+E200 + code
-  on pages E2–F1, greys on F2; PICTURE_SCALES by width — every picture is 192 GUI px wide; tiers **fine and text**, a
-  stored 'simple' reads as fine), `caption` (caption lines, lore, biome keys).
+  3; rain greys the zenith more than the horizon (desat 0.96 against 0.54) and dims it less (brightness × 0.89 against
+  the horizon's × 0.78), thunder in v0.1's proportion to rain; the 16 levels leave a few contour bands, on purpose),
+  `glyphs` (a picture = glyphs U+E200 + code on pages E2–F1, greys on F2; PICTURE_SCALES by width — every picture is
+  192 GUI px wide; tiers **fine and text**, a stored 'simple' reads as fine), `caption` (caption lines, lore, biome
+  keys).
 - Viewfinder: `viewfinder` (reducer: raise/lower/zoom/mode, dueChecks), `marker` (write-ahead player marker,
   restoreIfStale plan), `press` (press router for every item kind, debounce), `standing` (canRaise refusals, drift;
   v0.2: a Creative flyer may raise — never gliding or falling),
@@ -435,10 +439,12 @@ within 12 ticks of the player's last ACCEPTED shot (`session.shotAt`, stamped by
 are not gated. **The table never says 'Camera busy' for the player's own frames**: the develop job is enqueued with
 perKind PLAYER_DEVELOPS_MAX (1) beside the player's captures (captures enqueued before it are stored first, any later
 one sets it aside; a developer may shoot 3 frames during their development; a development that has not started posts
-no progress line, one set aside posts its N% standing still and the table's D1 says 'Developing… wait for the
-snapshots'), `planDarkroom` plans and charges frames still being exposed (`isPending`), the commit drops one lost on the way with its cost; a camera's film lists 'Blank frames: N' for
-frames with neither a record nor a capture; the rewind also waits for a development of the roll in the camera
-(`film_area.js` cameraDevelops; the pending set retries every 40 ticks). A 'still being exposed' page has [Look again].
+no progress line, one set aside posts its N% standing still — with '∙ paused while frames finish' since the second fix
+round — and the table's D1 says 'Developing… wait for the snapshots'), `planDarkroom` plans and charges frames still
+being exposed (`isPending`), the commit drops one lost on the way with its cost; a camera's film lists
+'Blank frames: N' for frames with neither a record nor a capture; the rewind also waits for a development of the roll
+in the camera (`film_area.js` cameraDevelops; the pending set retries every 40 ticks). A 'still being exposed' page
+has [Look again].
 The Camera Handbook (camera 4 pages, film 2, darkroom 3, snapshots 3) tells v0.2 and types NO number: every figure
 comes from a code constant through GuideRules (captures, thermal span / range / players, creativeFlight — the flight
 line shows only while `core/standing.js` supported() allows a Creative flyer); a lang test refuses a typed digit.
@@ -453,7 +459,7 @@ roll is being developed in a camera (`vf_engine.js` menuJobs reads every job of 
 set-aside development); [Eject film] is hidden exactly then (except the eject's own 10-tick relock after a job's
 release: the button may show and the eject answer 'Camera busy, try again' within 0.5 s); a job arriving while the menu
 is open shows the menu again. `/filmcam:status` names a development set aside ('Paused while frames are being exposed:
-development ∙ Ann ∙ 2 s'); status().captureRayMs is the budget of a capture that starts now (idle: 20, or 5 at
+development ∙ Ann ∙ 2 s'); status().captureRayMs is the budget of a capture that starts now (idle: 20, or 5 at
 captureLoad light). **Never destroy what this version cannot read**: a Photo Frame record that exists but does not
 decode is not indexed, in no cap, not polled, remembered in Frames.unreadable; a tap says 'This frame needs a newer
 Film Camera version'; a break, pop or /setblock keeps the record ('The snapshot stays here for a newer version'); only
@@ -472,7 +478,7 @@ keeps ' ∙ ': a tooltip never wraps, and today's writer still derives v0.1.2's 
 and says so: 'Click! Film loaded ∙ frames left: 11' (was 'Film loaded ∙ frames: 12'). A development set aside for
 captures posts 'Developing… N% ∙ paused while frames finish' (darkroom_job.js developProgress over core/queue.js
 isAside), the plain 'Developing… N%' again once it resumes. The darkroom's D1 names the choice on a line of its own,
-then one line per process: 'Process: As shot', then '∙ Full color — frames: 3' (engine/darkroom_pages.js
+then one line per process: 'Process: As shot', then '∙ Full color — frames: 3' (engine/darkroom_pages.js
 processLines; 'frames:' and the count joined by U+00A0 — the one-line list left '3)' alone on a line).
 `/filmcam:inspect` names its four frame lists as numbers ('Stored frame numbers: 4', 'Developed frame numbers: …',
 'Numbers of frames being exposed: …', 'Lost frame numbers (blank): …' — 'Stored frames: 4' read like a count) and puts
