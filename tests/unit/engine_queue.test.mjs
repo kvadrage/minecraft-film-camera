@@ -615,7 +615,7 @@ test("v0.2 a development set aside is released exactly once on every path — ca
     }
 });
 
-test("v0.2 no starving at the engine: with frames shot without a pause a development still gets its turns (20 ticks after standing aside 60) and ends 'done', started once; meanwhile no frame waits more than the capture ahead of it and one turn", () => {
+test("v0.2 no starving at the engine: with frames shot without a pause a development still gets its turns (20 ticks after standing aside 120) and ends 'done', started once; meanwhile no frame waits more than the capture ahead of it and one turn", () => {
     const { c, ctx } = fakeCtx();
     const q = createQueueEngine(ctx);
     const dlog = [], clog = [];
@@ -645,7 +645,7 @@ test("v0.2 no starving at the engine: with frames shot without a pause a develop
     assert.deepEqual(dlog.at(-1), ["released", "j1", "done", undefined], "the development ended although the shots never stopped");
     assert.equal(count(dlog, "start", "j1"), 1);
     assert.deepEqual(stepsOf(dlog, "j1"), Array.from({ length: 200 }, (_, i) => i + 1));
-    // 100 ticks of work in turns of 20 after every 60 + (the rest of the running capture): about 100 / 20 × 90 ticks
+    // 100 ticks of work in turns of 20 after every 120 + (the rest of the running capture): about 100 / 20 × 150 ticks
     assert.ok(ticks > 100 && ticks <= 5 * (DEVELOP_PATIENCE_TICKS + DEVELOP_TURN_TICKS + 10) + 20, `it took ${ticks} ticks`);
     const waits = [...doneAt].map(([id, t]) => t - shotAt.get(id));
     assert.ok(waits.length >= 20, `${waits.length} frames meanwhile`);

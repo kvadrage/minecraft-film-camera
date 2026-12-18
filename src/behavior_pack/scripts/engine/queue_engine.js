@@ -14,8 +14,8 @@
 // number standing still), ctx.queue lists it among the waiting jobs (jobs / jobsOf / jobOf, isBusy, reserved,
 // queuedRolls; status().aside names it), the watchdog does not age it, and cancel / leave / releasePlayer release it
 // like any waiting job. A development never starts or continues while a capture enqueued before it is unreleased (the
-// darkroom counts on those frames being stored first). A development that stood aside 60 ticks in all gets a turn of
-// 20 ticks before the next capture, so an endless stream of shots slows it down but never stops it.
+// darkroom counts on those frames being stored first). A development that stood aside 120 ticks in all gets a turn
+// of 20 ticks before the next capture, so an endless stream of shots slows it down but never stops it.
 //
 // The budget per tick: a develop job's RAY_MS (5 ms, 2.5 ms with captureLoad = light) is read when it starts; a capture
 // job's is set every tick by the pacer (core/queue.js): 20 ms, backing off to 10 / 5 after a slow tick (> 60 ms between

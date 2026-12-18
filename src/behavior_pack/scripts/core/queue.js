@@ -61,13 +61,18 @@ export const PLAYER_CAPTURES_MAX = 3;
 /** Develop jobs one player may have queued (the darkroom hides its [Develop] button while one is there). */
 export const PLAYER_DEVELOPS_MAX = 1;
 /**
- * A development that stood aside for captures this many ticks in all (3 s) since its last stretch of DEVELOP_TURN_TICKS
- * of work is starving: it takes the slot for a turn before the next capture enqueued after it.
+ * A development that stood aside for captures this many ticks in all (6 s) since its last stretch of DEVELOP_TURN_TICKS
+ * of work is starving: it takes the slot for a turn before the next capture enqueued after it. Six seconds: two
+ * players' bursts of three frames each (about 120 ticks of captures at 20 TPS) pass without a turn in their middle —
+ * with 60 a turn fell between the third and the fourth frame of five shot at once, and the last two were stored 89
+ * and 95 ticks after their shutters instead of 69 and 75 (E2E 'flow: shots while a development runs', emulated BDS).
  */
-export const DEVELOP_PATIENCE_TICKS = 60;
+export const DEVELOP_PATIENCE_TICKS = 120;
 /**
  * The turn of a starving development (1 s): this long no waiting capture sets it aside — a frame shot then is finished
- * about a second later than usual. Under an endless stream of captures a development so gets a quarter of the ticks.
+ * about a second later than usual. Under an endless stream of captures a development so gets about a seventh of the
+ * ticks: twelve frames (107–123 ticks of work, 193–234 at captureLoad light) end after about 45 s (85 s at light) of
+ * shooting without a pause, in a node model of the real engine — not measured in the game.
  */
 export const DEVELOP_TURN_TICKS = 20;
 /** An active or parked job that did no work for this long is released by the watchdog and its frame reported lost (20 s). */

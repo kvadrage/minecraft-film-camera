@@ -15,11 +15,11 @@ function ok(r) {
     return r.job;
 }
 
-test("the numbers: cap 16 (v0.2: 3 captures and one development per player), a starving development's patience 60 ticks and its turn 20, watchdog 400 ticks without work (20 s) and 2400 of holding the slot (2 min), relock 10, floor 32 rays, clock every 16 rays, develop 5 / 2.5 ms, captures 20 → 10 → 5 ms (light 5) after ticks over 60 ms, 20 fast ticks to step back", () => {
+test("the numbers: cap 16 (v0.2: 3 captures and one development per player), a starving development's patience 120 ticks and its turn 20, watchdog 400 ticks without work (20 s) and 2400 of holding the slot (2 min), relock 10, floor 32 rays, clock every 16 rays, develop 5 / 2.5 ms, captures 20 → 10 → 5 ms (light 5) after ticks over 60 ms, 20 fast ticks to step back", () => {
     assert.equal(QUEUE_CAP, 16);
     assert.equal(PLAYER_CAPTURES_MAX, 3);
     assert.equal(PLAYER_DEVELOPS_MAX, 1);
-    assert.equal(DEVELOP_PATIENCE_TICKS, 60);
+    assert.equal(DEVELOP_PATIENCE_TICKS, 120);
     assert.equal(DEVELOP_TURN_TICKS, 20);
     assert.deepEqual([...CAPTURE_RAY_MS], [20, 10, 5]);
     assert.equal(CAPTURE_RAY_MS_LIGHT, 5);
@@ -182,7 +182,7 @@ test("v0.2 THE INVARIANT: a development never starts or continues while a captur
     assert.equal(startNext(q, 584), c6);
 });
 
-test("v0.2 no starving: a development that stood aside for captures 60 ticks in all gets the slot for a turn of 20 ticks before the next capture (enqueued after it), then the captures go first again — an endless stream of shots slows it down but never stops it, and a frame waits at most one turn longer", () => {
+test("v0.2 no starving: a development that stood aside for captures 120 ticks in all gets the slot for a turn of 20 ticks before the next capture (enqueued after it), then the captures go first again — an endless stream of shots slows it down but never stops it, and a frame waits at most one turn longer; two bursts of three frames pass without a turn", () => {
     const q = createQueue();
     const d = ok(enqueue(q, { playerId: "A", kind: "develop", perKind: 1 }, 0));
     assert.equal(startNext(q, 1), d);
@@ -218,13 +218,13 @@ test("v0.2 no starving: a development that stood aside for captures 60 ticks in 
         if (last && last.end === k - 1) last.end = k;
         else runs.push({ start: k, end: k });
     }
-    assert.ok(runs.length >= 8, `turn after turn (${runs.length})`);
+    assert.ok(runs.length >= 5, `turn after turn (${runs.length})`);
     for (const r of runs) assert.equal(r.end - r.start + 1, DEVELOP_TURN_TICKS, `a turn is ${DEVELOP_TURN_TICKS} ticks (${JSON.stringify(r)})`);
     for (let k = 1; k < runs.length; k++) {
         const gap = runs[k].start - runs[k - 1].end - 1;
         assert.ok(gap >= DEVELOP_PATIENCE_TICKS && gap < DEVELOP_PATIENCE_TICKS + 10, `between two turns it waits its patience, then for the active capture to end (${gap})`);
     }
-    assert.ok(devTicks.length / 1000 > 0.2, `about a quarter of the ticks (${devTicks.length} of 1000)`);
+    assert.ok(devTicks.length / 1000 > 0.1 && devTicks.length / 1000 < 0.2, `about a seventh of the ticks (${devTicks.length} of 1000)`);
     assert.ok(Math.max(...lateBy) <= 10 + DEVELOP_TURN_TICKS, `no capture waits more than the one ahead of it and one turn (${Math.max(...lateBy)})`);
     assert.equal(d.startedTick, 1, "one start");
     // a development that gets stretches of its own between the shots needs no turn: 20 ticks of work clear its account
@@ -239,19 +239,21 @@ test("v0.2 no starving: a development that stood aside for captures 60 ticks in 
         assert.equal(startNext(q2, base + 22), e); // … then 29 ticks of its own
         assert.equal(e.turnUntil, undefined, `stretch ${k}: no turn needed`);
     }
-    // short stretches do not clear it: aside 20, work 5, aside 20, work 5, aside 20 → 60 waited → a turn
+    // short stretches do not clear it: aside 20, work 5, aside 20, work 5 … → 120 waited at the sixth resumption → a turn
     const q3 = createQueue();
     const f = ok(enqueue(q3, { playerId: "A", kind: "develop", perKind: 1 }, 0));
     startNext(q3, 1);
     let at = 10;
-    for (let k = 0; k < 3; k++) {
+    const cycles = DEVELOP_PATIENCE_TICKS / 20;
+    for (let k = 0; k < cycles; k++) {
         const c = ok(enqueue(q3, { playerId: "B", kind: "capture", perKind: 3 }, at));
         assert.equal(startNext(q3, at + 1), c);
         release(q3, c.jobId, at + 20);
         assert.equal(startNext(q3, at + 21), f);
+        assert.equal(f.turnUntil !== undefined, k === cycles - 1, `resumption ${k + 1}: ${20 * (k + 1)} ticks waited`);
         at += 25;
     }
-    assert.equal(f.turnUntil, at - 4 + DEVELOP_TURN_TICKS, "the third resumption comes with a turn");
+    assert.equal(f.turnUntil, at - 4 + DEVELOP_TURN_TICKS, "the sixth resumption comes with a turn");
     const late = ok(enqueue(q3, { playerId: "B", kind: "capture", perKind: 3 }, at));
     assert.equal(startNext(q3, at + 1), f, "its turn: the waiting capture does not set it aside");
     assert.equal(startNext(q3, f.turnUntil - 1), f);
@@ -261,11 +263,24 @@ test("v0.2 no starving: a development that stood aside for captures 60 ticks in 
     const g1 = ok(enqueue(q4, { playerId: "A", kind: "develop", perKind: 1 }, 0));
     const g2 = ok(enqueue(q4, { playerId: "B", kind: "develop", perKind: 1 }, 0));
     startNext(q4, 1);
-    release(q4, g1.jobId, 100);
-    const cap = ok(enqueue(q4, { playerId: "C", kind: "capture", perKind: 3 }, 100));
-    assert.equal(startNext(q4, 101), g2);
-    assert.equal(g2.turnUntil, 101 + DEVELOP_TURN_TICKS);
-    assert.equal(startNext(q4, 121), cap);
+    release(q4, g1.jobId, 200);
+    const cap = ok(enqueue(q4, { playerId: "C", kind: "capture", perKind: 3 }, 200));
+    assert.equal(startNext(q4, 201), g2);
+    assert.equal(g2.turnUntil, 201 + DEVELOP_TURN_TICKS);
+    assert.equal(startNext(q4, 221), cap);
+    // two players' bursts of three frames each (six captures of 19 ticks, all waiting at once): no turn in their middle
+    const q5 = createQueue();
+    const h = ok(enqueue(q5, { playerId: "A", kind: "develop", perKind: 1 }, 0));
+    startNext(q5, 1);
+    const burst = [];
+    for (let k = 0; k < 6; k++) burst.push(ok(enqueue(q5, { playerId: k % 2 ? "B" : "C", kind: "capture", perKind: 3 }, 10)));
+    let t5 = 11;
+    for (const c of burst) {
+        assert.equal(startNext(q5, t5), c, "the six frames one after the other");
+        release(q5, c.jobId, t5 + 18);
+        t5 += 19;
+    }
+    assert.equal(startNext(q5, t5), h, "then the development goes on");
 });
 
 test("job ids are unique and data is carried untouched", () => {

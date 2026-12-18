@@ -23,6 +23,7 @@ import {
 import { zoomCode } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { checkKeyArgs, checkForm, assertLangArgs } from "./lang_args.mjs";
 import { createQueueEngine } from "../../src/behavior_pack/scripts/engine/queue_engine.js";
+import { DEVELOP_PATIENCE_TICKS } from "../../src/behavior_pack/scripts/core/queue.js";
 import { createActionbar, postMessage, setProgress, render as renderActionbar, MESSAGE_HOLD_TICKS } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import { tr } from "../../src/behavior_pack/scripts/text.js";
 import { ACTIONBAR_MAX, lineWidth, renderLine } from "./actionbar_width.mjs";
@@ -1477,15 +1478,15 @@ test("v0.2 the invariant at the table (the REAL work queue): [Develop] while thr
     w.watch = p.id;
     const { roll } = giveCamera(w, p, { shot: 5, stored: 2, slot: 0 });
     p.inv.splice(1, 3, ...COLOR_SET());
-    // three captures of the player's frames 2–4 are in the queue; each stores its frame when it is done (30 ticks each:
-    // 90 ticks, longer than a development's patience)
+    // three captures of the player's frames 2–4 are in the queue; each stores its frame when it is done (50 ticks each:
+    // 150 ticks, longer than a development's patience)
     const clog = [];
     const mine = [2, 3, 4].map((i) => {
         let done = 0;
         return w.q.enqueue({
             playerId: p.id, kind: "capture", reserve: 1, perKind: 3, data: { roll, i },
             handlers: {
-                step: () => { done += 1; return 16; }, done: () => done >= 80 * 30,
+                step: () => { done += 1; return 16; }, done: () => done >= 80 * 50,
                 finish() { assert.ok(commitStoreFrame(w.store, { roll, itemN: i, frame: encodeStoreFrame(header({ by: p.name, byId: p.id }), sceneWords(i)), by: p.name, byId: p.id, playerId: p.id, playerName: p.name, now: w.t.tick }).ok); },
                 released: (j, reason) => clog.push([w.t.tick, `mine${i}`, reason]),
             },
@@ -1504,7 +1505,7 @@ test("v0.2 the invariant at the table (the REAL work queue): [Develop] while thr
     const glog = [];
     const t0 = w.t.tick;
     for (let k = 0; k < 400 && w.q.running(); k++) {
-        if (k % 40 === 5 && k < 170) {
+        if (k % 60 === 5 && k < 200) {
             assert.ok(w.capture(other, 4, glog).ok, `the guest's shot at tick ${k} is accepted`);
             shots += 1;
         }
@@ -1517,7 +1518,7 @@ test("v0.2 the invariant at the table (the REAL work queue): [Develop] while thr
         }
     }
     assert.ok(firstStep !== undefined && firstStep > clog[2][0], "it started after them");
-    assert.ok(firstStep - t0 > 60, `it had waited ${firstStep - t0} ticks: past its patience, and still not before those three`);
+    assert.ok(firstStep - t0 > DEVELOP_PATIENCE_TICKS, `it had waited ${firstStep - t0} ticks: past its patience, and still not before those three`);
     assert.ok(shots >= 3 && glog.length === shots && glog.every((x) => x[2] === "done"), `the guest's ${shots} frames were all finished (${glog.map((x) => x[2])})`);
     assert.equal(w.q.running(), false);
     assert.equal(snapsOf(p).length, 5, "five snapshots: the three frames it waited for among them");
