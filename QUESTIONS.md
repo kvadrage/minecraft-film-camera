@@ -5,45 +5,74 @@
 The beta checklist for v0.2.0 is `docs/BETA-TEST-ru.md` (Russian: the iPad hosts a local world, a PS5 joins). What the
 automated layers already prove is listed in `docs/v0.2.0-RN.md` ("Tests run"); only what a person must see or hear is
 in the checklist: the update of the 0.1.2 world on the iPad (is Film Camera still active after the import, before the
-first Play?), the pictures on both screens, the shutter and winder sounds and their loudness (the emulator's audio is
-silent), a real double tap on a touch screen, the host's smoothness while two players shoot and develop (the PS5's
-shots are all taken while the iPad develops a full film — no 'Camera busy', each frame ready about a second after the
-shot, the iPad's 'Developing… N%' standing still meanwhile), how the camera menu's two new lines wrap on the iPad's
-4:3 form (the Russian development line is 81 characters), the photo tones of the Darkroom Table and of Photo Frames,
-and how it feels to a child.
+first Play?), the pictures on both screens and their colours against the game (grass, leaves, sky, sun — calibrated
+on the Android emulator only), the shutter and winder sounds and their loudness (the emulator's audio is silent), a
+real double tap on a touch screen, the host's smoothness while two players shoot and develop (the PS5's shots are all
+taken while the iPad develops a full film — no 'Camera busy', each frame ready about a second after the shot — and the
+iPad's line reads «Проявка… 40% ∙ пауза, пока кадры готовятся», then «Проявка… 41%» again), the thermal view on a
+real screen (a cow behind a 3-block wall square-on and at about 45° shows dimmed; fish near the surface dimmed and
+deep ones hidden, without blinking; fire and a torch glowing on the object; a big herd all marked), how the camera
+menu's two lines and the darkroom's process lines wrap on the iPad's 4:3 forms, the photo tones of the Darkroom Table
+and of Photo Frames, and how it feels to a child.
+
+The next retail walk (EN + RU) adds what the beta does not reach: no wrapped line starts with '∙' (the handbook's
+camera 2/4 and 4/4, film 2/2, the /filmcam:inspect page, the darkroom's page) and no count stands alone on a line (the
+darkroom's page with a 12-frame film in Russian); lava and magma discs whole above the surface; a 2×2 lava pool 8–10
+blocks out found within ~4 s; a lantern's disc on the lantern; a school of 40 squids steady; the far ender dragon's
+single marker. Nothing of the second fix round has been on a rendering client yet.
 
 ## Design questions — answered (the owner's decisions, with dates)
 
 - See CLAUDE.md "Owner decisions" (2026-12-12/13/17, decisions 1–26 and the v0.2 wishes) and docs/DESIGN.md.
 
-## Open questions for the owner (v0.2 defaults are built; each is one constant or a small change)
+## Open questions for the owner (oldest first; the built default in each; each is one constant or a small change)
 
-- **Picture size**: 160×120 (built) — or 120×90 / 80×60. The owner asked to see samples first: the retail walk's
-  pictures go with the beta.
-- See-through thin plants and box models of 20 common mobs (on); the ender dragon is one box.
+- R8 (from v0.1): the held camera's first-person model covers the viewfinder window's lower right — mask that corner?
+  (Built: not masked.)
+- BASE_FOV 60 vs 66: raising at 1× zooms in ~12 % on the retail Android client (built: 60) — waiting for the iPad.
+- **Picture size**: 160×120 (built) — or 120×90 / 80×60. The owner asked to see samples first.
+- See-through thin plants and box models of 20 common mobs (built: on); the ender dragon is one box in pictures.
 - Shutter sound: variant A "classic" with the lever winder (built), or B "crisp" / C "heavy"; winder lever / motor /
   none. Never heard on a device yet.
-- Thermal view: other players show through walls unless they sneak (built); water counts as a wall; the handbook
-  advertises the sneaking rule.
-- The shot gap: 0.6 s (a double tap is one frame) — shorter or longer after the iPad?
-- Night negatives look flat (a plain inversion).
-- Frames whose scene unloaded before they were finished (an instant teleport, a portal) are stored as plain haze with no
-  message; frames reserved when the world closes within seconds stay blank and counted — keep, or give them back with
-  'The frame did not come out'?
+- Thermal view: other players show through walls unless they sneak (built; the handbook advertises the rule).
+- Night negatives look flat (built: a plain inversion).
+- The shot gap: 0.6 s (built; a double tap is one frame) — shorter or longer after the iPad?
+- Frames whose scene unloaded before they were finished (an instant teleport, a portal) are plain haze with no message;
+  frames reserved when the world closes within seconds stay blank and counted (built) — or give them back with 'The
+  frame did not come out'?
 - An operator command that hands out an Exposed Film for a roll whose item was lost (the raw frames survive in the
-  world store)?
-- At most 64 mobs per picture (the nearest in view) — enough for a big farm?
-- The v0.1 "own-cell" bug: from inside a cobweb or powder snow the rays see through the next solid blocks (F56); the
-  fix changes v0.1 pictures.
-- R8 (from v0.1): the held camera's first-person model covers the viewfinder window's lower right — mask that corner?
-- Captures before developments: while someone shoots without a pause, a 12-frame development takes about 40 s
-  instead of about 6 (a model, not measured in the game); a camera whose full film is being developed says 'Camera
-  busy' until it ends. Give the development more time?
-- The camera menu: both reasons end in the same promise ('… the film can be ejected in a moment') — keep it in the last
-  line only? The first-raise chat line now reads 'Camera menu (frames, film, mode): …' — fine for a child?
-- Data a newer version wrote is kept (a broken Photo Frame keeps a newer snapshot's record; that spot then takes no
-  snapshot until an operator clears it with /filmcam:frames). A Photo Frame refuses a newer version's snapshot ITEM
-  with 'This snapshot is damaged' (the viewer adds 'keep it') — say 'needs a newer version' there too?
-- The far ender dragon in the thermal view is one small marker on the part of its body in view — visible enough?
-- BASE_FOV 60 vs 66 (raising at 1× zooms in ~12 % on the retail Android client) — waiting for the iPad.
+  world store)? (Built: none.)
+- At most 64 mobs per picture, the nearest in view (built) — enough for a big farm?
+- The v0.1 "own-cell" bug: from inside a cobweb or powder snow the rays see through the next solid blocks (F56; built:
+  kept) — the fix changes v0.1 pictures.
+- Captures before developments: under nonstop shooting a 12-frame development takes about 40 s instead of about 6 (a
+  model, not measured in the game); a camera whose full film is being developed says 'Camera busy' until it ends
+  (built) — give the development more time?
+- The camera menu: both reasons end in the same promise ('… the film can be ejected in a moment'; built: both) — keep
+  it in the last line only? The first-raise chat line 'Camera menu (frames, film, mode): …' — fine for a child?
+- Data a newer version wrote is kept (built): a broken Photo Frame keeps a newer snapshot's record and that spot takes
+  no snapshot until an operator clears it with /filmcam:frames; a film of such frames has no [Discard the film]. A
+  Photo Frame refuses a newer version's snapshot ITEM with 'This snapshot is damaged' (the viewer adds 'keep it') —
+  say 'needs a newer version' there too?
+- The far ender dragon in the thermal view is one small marker on the part of its body in view (built) — visible
+  enough?
+- Colours calibrated to the retail game (built; side-by-side pictures game | before | now were made for the owner) —
+  closer to the game? Frames shot with 0.1.2 and not developed yet develop with the new colours (built; developed
+  snapshots never change) — or the old way?
+- Leaves: the entry closest to the game on average (built: a crown's east/west faces grey-olive) — or green sides with
+  the top one level too bright?
+- Colours still off the game (built: as they are): water bluer, flowers dark green, wool and concrete 1.2–1.3× bright,
+  grass-block sides green, far grass hazy from 48 blocks; the sky's contour bands and 2–3 rings in the sun's halo (16
+  levels, no dither) — a next round? (Flowers need retail samples.)
+- Thermal walls: a 3-block wall shows the mob for lines within 60° of square-on, a more grazing line hides it (built) —
+  fine?
+- Thermal: at most 40 mobs marked at once (built; was 24) — enough?
+- Thermal water: water in front of a mob on land (a waterfall, an aquarium wall) is not seen, and a window or leaves
+  before water count the air between as wall (built) — fix either, at the cost of more rays per check?
+- Thermal water reads: 240 per viewer per check (built) — in a school of 40 squids each is checked every other time;
+  raise it if the spots blink on the iPad (more load)?
+- Thermal hot blocks: a small far pool may glow 1–4 s late and a covered one up to 4 s longer (built) — fine?
+- «Проявка… 40% ∙ пауза, пока кадры готовятся» (built) — «пауза» or «ждёт»?
+- Roll records a newer version wrote are kept and never pruned (built): their frames take room in the film store until
+  the world is opened with that version again — keep?
 - After the beta passes: merge to `main` and switch the GitHub default branch back to `main`.
