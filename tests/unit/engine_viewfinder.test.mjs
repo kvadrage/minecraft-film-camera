@@ -1441,6 +1441,41 @@ test("the control hints fit the iPad's actionbar (re-walk, a 4:3 screen: ≤ 48 
     }
 });
 
+test("every actionbar line the viewfinder itself shows fits the iPad's 48 characters in Russian and English: the status at its widest in each mode (a full film, 'Film: ready', 'No film'), the refusals, the 'Camera lowered' lines", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        /** @type {[string, any][]} */
+        const shown = [];
+        // the status as the engine builds it: every mode at 1.5× (the longest zoom text) with a full film, a roll to load, no film
+        for (const mode of ["plain", "night", "thermal"]) {
+            for (const [what, film, inv] of [["12/12", { roll: "r0ll0001", n: 12, cap: 12, by: "p1", byId: "p1", m: "" }, []], ["ready", null, ["filmcam:film"]], ["no film", null, []]]) {
+                p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode, zoom: 1.5, film }));
+                p.inv = inv;
+                vf.raise(p, {});
+                const s = session(c, p);
+                assert.ok(isRaised(s.vf) && s.vf.mode === mode && s.vf.zoom === 1.5, `${mode} ${what}: raised with the stored mode and zoom`);
+                shown.push([`status ${mode} ${what}`, vf.statusContent(p, s)]);
+                vf.release(p);
+                advance(c, 12);
+            }
+        }
+        assert.ok(hasKey(shown[0][1], "filmcam.msg.vf.status") && hasKey(shown[1][1], "filmcam.vf.status_ready") && hasKey(shown[2][1], "filmcam.msg.vf.status_nofilm"));
+        for (const r of ["still", "air", "water", "ride", "locked"]) shown.push([`refusal ${r}`, { translate: `filmcam.msg.refuse.${r}` }]);
+        for (const k of ["filmcam.msg.lowered.hurt", "filmcam.msg.lowered.moved"]) shown.push([k, { translate: k }]);
+        for (const [what, line] of shown) {
+            for (const code of ["ru_RU", "en_US"]) {
+                assert.ok(lineWidth(line, code) > 5 && lineWidth(line, code) <= ACTIONBAR_MAX, `${what} ${code}: "${renderLine(line, code)}" is ${lineWidth(line, code)} characters`);
+            }
+        }
+        assert.equal(renderLine(shown[0][1], "ru_RU"), "Обычный вид ∙ 1.5× ∙ Плёнка: 12/12");
+        assert.equal(renderLine(shown[7][1], "en_US"), "Thermal view ∙ 1.5× ∙ Film: ready");
+        assert.equal(renderLine(shown[8][1], "ru_RU"), "Тепловизор ∙ 1.5× ∙ Без плёнки", "the thermal viewer without film");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
 test("leave: memory only (the marker stays for the next spawn); a session whose player is gone is dropped", () => {
     const { p, c, vf, rec } = setup();
     try {

@@ -35,12 +35,11 @@ filmcam.msg.hint.touch=Joystick: zoom, mode ∙ %s: lower
 filmcam.msg.hint.keyboard=W/S: zoom ∙ A/D: mode ∙ Shift: lower
 filmcam.msg.hint.controller=Left stick: zoom, mode ∙ %s: lower
 filmcam.msg.hint.first=Camera menu: %s + Aim / Shoot ∙ the Camera Handbook explains the rest
-filmcam.msg.refuse.still=Stand still to aim
+filmcam.msg.refuse.still=Hold still to aim
 filmcam.msg.refuse.air=Land first
 filmcam.msg.refuse.water=Get out of the water first
 filmcam.msg.refuse.ride=Dismount first
 filmcam.msg.refuse.locked=Can't raise the camera now
-filmcam.msg.refuse.perspective=Switch to first person to aim
 filmcam.msg.lowered.hurt=Camera lowered: you were hurt
 filmcam.msg.lowered.moved=Camera lowered: you moved
 ## Film and shutter

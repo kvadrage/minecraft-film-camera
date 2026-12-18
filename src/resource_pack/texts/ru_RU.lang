@@ -39,7 +39,6 @@ filmcam.msg.refuse.air=Сначала приземлитесь
 filmcam.msg.refuse.water=Сначала выберитесь из воды
 filmcam.msg.refuse.ride=Сначала спешьтесь
 filmcam.msg.refuse.locked=Сейчас камеру не навести
-filmcam.msg.refuse.perspective=Переключитесь на вид от первого лица
 filmcam.msg.lowered.hurt=Камера опущена: вы получили урон
 filmcam.msg.lowered.moved=Камера опущена: вы сдвинулись
 ## Film and shutter

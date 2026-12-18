@@ -582,3 +582,19 @@ test("v0.2 texts, edited: a camera frame's viewer pages are whole sentences like
         assert.ok(!/экспозиц|экспонир/i.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
     }
 });
+
+// ── v0.2 menu round (2026-12-17): the camera menu's body and the raised camera's lines ──
+test("v0.2 the raised camera's refusals: a hovering Creative player may raise, so the 'moving' line no longer says 'Stand' — 'Hold still to aim' (Russian «Остановитесь» fits both); 'Land first' stays for the others in the air; 'Switch to first person' (a line no code shows) is gone", () => {
+    const en = readLang("en_US"), gb = readLang("en_GB"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.msg.refuse.still"), "Hold still to aim");
+    assert.equal(gb.get("filmcam.msg.refuse.still"), "Hold still to aim");
+    assert.equal(ru.get("filmcam.msg.refuse.still"), "Остановитесь, чтобы навести");
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        assert.ok(!/\bstand\b|встаньте|стойте/i.test(lang.get("filmcam.msg.refuse.still")), `${code}: "${lang.get("filmcam.msg.refuse.still")}" — a flyer cannot stand`);
+        assert.ok(!lang.has("filmcam.msg.refuse.perspective"), `${code}: the first-person refusal`);
+        assert.deepEqual([...lang.keys()].filter((k) => k.startsWith("filmcam.msg.refuse.")).map((k) => k.split(".").pop()), ["still", "air", "water", "ride", "locked"], code);
+    }
+    assert.equal(en.get("filmcam.msg.refuse.air"), "Land first");
+    assert.equal(ru.get("filmcam.msg.refuse.air"), "Сначала приземлитесь");
+});
