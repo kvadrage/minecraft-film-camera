@@ -737,7 +737,7 @@ function onBreak(fs, key, op, env) {
     }
     if (!rec) {
         if (!kept) return { ok: true, outcome: "empty" };
-        env.log?.(`photo frame ${key} removed ${op.breakerId ? "by a player" : "with no player"}: its record can't be read by this version and stays (${fs.unreadable?.get(key) ?? 0} bytes) — a newer Film Camera may read it; /filmcam:frames lists it`);
+        env.log?.(`photo frame ${key} removed ${op.breakerId ? "by a player" : "with no player"}: its record can't be read by this version and stays (${fs.unreadable?.get(key) ?? 0} bytes) — a newer Film Camera version may read it`);
         return op.breakerId ? { ok: true, outcome: "unreadable", msg: msg(MSG.kept) } : { ok: true, outcome: "unreadable" };
     }
     const item = snapshotItem(rec);
