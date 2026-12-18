@@ -3,7 +3,7 @@
 // functions of the other areas are replaced by recorders and restored after each test.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { createViewfinder, MENU_ZOOM, HINT_TICKS, SNEAK_KEY, JUMP_KEY, __vf } from "../../src/behavior_pack/scripts/engine/vf_engine.js";
+import { createViewfinder, menuJobs, MENU_ZOOM, HINT_TICKS, SNEAK_KEY, JUMP_KEY, __vf } from "../../src/behavior_pack/scripts/engine/vf_engine.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { initialState, isRaised, sneakLowerTick } from "../../src/behavior_pack/scripts/core/viewfinder.js";
 import { route, debounceInit } from "../../src/behavior_pack/scripts/core/press.js";
@@ -12,7 +12,8 @@ import { parseCam, serializeCam } from "../../src/behavior_pack/scripts/core/ite
 import { VF_CODE, TITLE_CLEAR } from "../../src/behavior_pack/scripts/core/ui_codes.js";
 import { BASE_FOV, fovForZoom } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { NV_SIG } from "../../src/behavior_pack/scripts/core/nv_policy.js";
-import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_PULL, OCC_DIM, OCC_PULL, MIN_ANGLE, PROJECT_MAX, COLD_RGB, RAY_BUDGET, CANDIDATE_MAX, QUERY_MAX } from "../../src/behavior_pack/scripts/core/thermal.js";
+import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_PULL, OCC_DIM, OCC_PULL, MIN_ANGLE, PROJECT_MAX, COLD_RGB, RAY_BUDGET, CANDIDATE_MAX, QUERY_MAX, VIEWER_BUDGET, SIZE_MAX, coneHalfAngle } from "../../src/behavior_pack/scripts/core/thermal.js";
+import { LARGE_TYPES } from "../../src/behavior_pack/scripts/engine/entities.js";
 import { createActionbar } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import { checkKeyArgs, checkRaw, checkForm, assertLangArgs } from "./lang_args.mjs";
 import { ACTIONBAR_MAX, lineWidth, renderLine } from "./actionbar_width.mjs";
@@ -87,7 +88,9 @@ function fakePlayer(id = "p1", over = {}) {
 function fakeCtx(players = []) {
     const c = {
         tick: T0, handlers: new Map(), tasks: [], loads: [], timers: [], msgs: [], chats: [], sounds: [], status: [], errors: [],
-        sessions: new Map(), players, input: new Map(), mode: new Map(), prefs: new Map(), entities: [], jobs: new Map(),
+        sessions: new Map(), players, input: new Map(), mode: new Map(), prefs: new Map(), entities: [],
+        // the work queue's jobs (core/queue.js Job: playerId, kind, data) in the order ctx.queue.jobs() gives them
+        queue: [],
     };
     const ctx = {
         on: (name, fn) => { (c.handlers.get(name) ?? c.handlers.set(name, []).get(name)).push(fn); return () => {}; },
@@ -138,7 +141,12 @@ function fakeCtx(players = []) {
         chat: (p, key, args = []) => { checkKeyArgs(key, args, "vf chat"); c.chats.push({ player: p.id, key, args }); },
         sound: (p, id, o = {}) => c.sounds.push({ player: p.id, id, ...o }),
         prefs: { get: (p, n) => c.prefs.get(`${p.id}.${n}`), set: (p, n, v) => c.prefs.set(`${p.id}.${n}`, v) },
-        queue: { jobOf: (id) => c.jobs.get(id) },
+        // the real queue's three readers (engine/queue_engine.js): every job, a player's jobs, a player's first job
+        queue: {
+            jobs: () => [...c.queue],
+            jobsOf: (id) => c.queue.filter((j) => j.playerId === id),
+            jobOf: (id) => c.queue.find((j) => j.playerId === id),
+        },
     };
     return { c, ctx };
 }
@@ -193,10 +201,10 @@ const emit = (c, name, ...args) => { for (const fn of c.handlers.get(name) ?? []
 const hasKey = (m, key) => JSON.stringify(m).includes(`"translate":"${key}"`);
 
 /** A fresh engine with one standing player (the ring filled). */
-function setup(over = {}, answers = []) {
+function setup(over = {}, answers = [], platformOver = {}) {
     const p = fakePlayer("p1", over);
     const { c, ctx } = fakeCtx([p]);
-    const platform = fakePlatform(answers);
+    const platform = { ...fakePlatform(answers), ...platformOver };
     const rec = recordEngine({ "viewer.tierOf": "simple", "viewer.cycleTier": "fine" });
     const vf = createViewfinder(ctx, platform);
     vf.install();
@@ -763,8 +771,8 @@ test("the camera menu: body and buttons; [Mode] and [Zoom] store on the camera a
         assert.ok(rec.calls.some((x) => x.fn === "viewer.cycleTier"));
         assert.deepEqual(rec.calls.find((x) => x.fn === "book.openChapter")?.args[1], "camera");
         assert.equal(c.sounds.filter((x) => x.id === "item.book.page_turn").length, 4);
-        // a film loaded with shot frames: [View frames] first (v0.2), [Eject film] next → ENGINE.film.eject; with a job:
-        // no [Eject film], 'Exposing…' for a capture
+        // a film loaded with shot frames: [View frames] first (v0.2), [Eject film] next → ENGINE.film.eject; with a capture
+        // of the roll in the queue: no [Eject film], the 'still being exposed' line UNDER the film line
         p.hand.dp.set("filmcam:cam", serializeCam({ ...cam, film: { roll: "r0ll0001", n: 3, cap: 12, by: "p1", byId: "p1", m: "p1p1p1" } }));
         platform.answers.push(pressBtn("filmcam.msg.menu.btn.eject"));
         await vf.menu(p, {});
@@ -772,13 +780,14 @@ test("the camera menu: body and buttons; [Mode] and [Zoom] store on the camera a
         assert.ok(hasKey(f.body, "filmcam.msg.menu.film"));
         assert.deepEqual(f.buttons.map((b) => b.text.translate).slice(0, 3), ["filmcam.vf.menu_frames", "filmcam.msg.menu.btn.eject", "filmcam.msg.menu.btn.mode"]);
         assert.ok(rec.calls.some((x) => x.fn === "film.eject"));
-        c.jobs.set("p1", { kind: "capture" });
+        c.queue.push({ jobId: "j1", playerId: "p1", kind: "capture", data: { roll: "r0ll0001", i: 2 } });
         await vf.menu(p, {});
         const fj = platform.shown.at(-1);
         assert.ok(hasKey(fj.body, "filmcam.msg.menu.exposing") && !fj.buttons.some((b) => b.text.translate === "filmcam.msg.menu.btn.eject"));
+        assert.ok(hasKey(fj.body, "filmcam.msg.menu.film"), "…and still 'Film: 3/12 ∙ <mode>' (the line used to take its place)");
         assert.equal(fj.buttons[0].text.translate, "filmcam.vf.menu_frames", "the frames so far can be viewed while one is being captured");
         // a forged index, and a slot change between showing and answering: nothing happens
-        c.jobs.clear();
+        c.queue.length = 0;
         const before = p.hand.dp.get("filmcam:cam");
         platform.answers.push(() => ({ canceled: false, selection: 99 }));
         await vf.menu(p, {});
@@ -852,6 +861,156 @@ test("v0.2 the camera menu's [View frames] (owner wish 5): only with shot frames
     }
 });
 
+// ── v0.2: the camera menu while the work queue holds the film ───────────────────
+const ROLL = "r0ll0001";
+/** Jobs as the work queue holds them (core/queue.js Job): the menu's player is p1, its camera abcd1234 holds ROLL. */
+const JOB = Object.freeze({
+    capMine: { playerId: "p1", kind: "capture", data: { roll: ROLL, i: 2 } },
+    capMine2: { playerId: "p1", kind: "capture", data: { roll: ROLL, i: 1 } },
+    capMine3: { playerId: "p1", kind: "capture", data: { roll: ROLL, i: 0 } },
+    capMineOtherRoll: { playerId: "p1", kind: "capture", data: { roll: "r0ll0002", i: 0 } }, // shot with their other camera
+    capTheirsThisRoll: { playerId: "p2", kind: "capture", data: { roll: ROLL, i: 2 } }, // the camera was handed over
+    capTheirs: { playerId: "p2", kind: "capture", data: { roll: "r0ll0009", i: 0 } },
+    devMineCam: { playerId: "p1", kind: "develop", data: { roll: ROLL, camId: "abcd1234" } }, // the table with this camera in hand
+    devMineFilm: { playerId: "p1", kind: "develop", data: { roll: "r0ll0003" } }, // an Exposed Film of theirs
+    devTheirsCamThisRoll: { playerId: "p2", kind: "develop", data: { roll: ROLL, camId: "abcd1234" } },
+    devTheirsFilmThisRoll: { playerId: "p2", kind: "develop", data: { roll: ROLL } }, // a copy as an Exposed Film: the rewind does not wait for it
+    devTheirs: { playerId: "p2", kind: "develop", data: { roll: "r0ll0009", camId: "zzzz9999" } },
+});
+const MENU_FILM = "filmcam.msg.menu.film", MENU_EXPOSING = "filmcam.msg.menu.exposing", MENU_DEVELOPING = "filmcam.vf.menu_developing";
+/** The body's lines: lines() joins them with "§r\n". */
+const bodyLines = (body, code) => renderLine(body, code).split("§r\n");
+const bodyKeys = (body) => [MENU_FILM, MENU_EXPOSING, MENU_DEVELOPING, "filmcam.vf.menu_ready", "filmcam.msg.menu.nofilm"].filter((k) => hasKey(body, k));
+
+test("v0.2 menuJobs: what in the work queue keeps a film in its camera — the roll's captures (anyone's) and the player's own, the player's development and anyone's of this roll in a camera; every job is read, whatever its place", () => {
+    const J = JOB;
+    assert.deepEqual(menuJobs([], "p1", ROLL), { exposing: 0, developing: 0, held: false });
+    assert.deepEqual(menuJobs(undefined, "p1", ROLL), { exposing: 0, developing: 0, held: false });
+    assert.deepEqual(menuJobs([J.capMine], "p1", ROLL), { exposing: 1, developing: 0, held: true });
+    assert.deepEqual(menuJobs([J.capMine3, J.capMine2, J.capMine], "p1", ROLL), { exposing: 3, developing: 0, held: true });
+    assert.deepEqual(menuJobs([J.devMineCam], "p1", ROLL), { exposing: 0, developing: 1, held: true });
+    // the player's first job alone tells half of it (what the menu read before): the same answer in every order, among other players' jobs
+    for (const q of [[J.capMine, J.devMineCam], [J.devMineCam, J.capMine], [J.capTheirs, J.devMineCam, J.devTheirs, J.capMine], [J.capMine, J.capTheirs, J.devTheirs, J.devMineCam]]) {
+        assert.deepEqual(menuJobs(q, "p1", ROLL), { exposing: 1, developing: 1, held: true }, q.map((j) => `${j.playerId}:${j.kind}`).join(" "));
+    }
+    assert.deepEqual(menuJobs([J.capTheirsThisRoll], "p1", ROLL), { exposing: 1, developing: 0, held: true }, "the roll's frames, whoever shot them");
+    assert.deepEqual(menuJobs([J.devTheirsCamThisRoll], "p1", ROLL), { exposing: 0, developing: 1, held: true }, "this roll developed in a camera: the rewind waits for it");
+    assert.deepEqual(menuJobs([J.capMineOtherRoll], "p1", ROLL), { exposing: 1, developing: 0, held: true }, "the player's own captures of another roll: the eject is refused all the same");
+    assert.deepEqual(menuJobs([J.devMineFilm], "p1", ROLL), { exposing: 0, developing: 1, held: true });
+    assert.deepEqual(menuJobs([J.capTheirs, J.devTheirs, J.devTheirsFilmThisRoll], "p1", ROLL), { exposing: 0, developing: 0, held: false }, "other players' work on other films holds nothing here");
+    // no film loaded: only the player's own jobs count (nothing is 'of the roll'); junk entries are skipped
+    assert.deepEqual(menuJobs([J.capTheirsThisRoll, J.devTheirsCamThisRoll], "p1", undefined), { exposing: 0, developing: 0, held: false });
+    assert.deepEqual(menuJobs([null, {}, { playerId: "p2" }, { kind: "capture" }, { playerId: "p2", kind: "capture", data: null }], "p1", ROLL), { exposing: 0, developing: 0, held: false });
+    assert.deepEqual(menuJobs([{ playerId: "p1", kind: "repair" }], "p1", ROLL), { exposing: 0, developing: 0, held: true }, "a job of the player of a kind the menu has no line for still holds the film");
+});
+
+test("v0.2 the camera menu tells the truth about the film in every combination: 'Film: 3/12 ∙ <mode>' always, plus one line while frames are still being exposed, plus one while snapshots are being developed — and [Eject film] is offered exactly when neither is there", async () => {
+    const J = JOB;
+    const { p, c, vf, rec, platform } = setup();
+    const film = (n = 3) => p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "plain", zoom: 1, film: { roll: ROLL, n, cap: 12, by: "p1", byId: "p1", m: "p1".repeat(n) } }));
+    const page = async (queue) => {
+        c.queue = [...queue];
+        await vf.menu(p, {});
+        const f = platform.shown.at(-1);
+        return { f, keys: bodyKeys(f.body), buttons: f.buttons.map((b) => b.text.translate) };
+    };
+    const EJECT = "filmcam.msg.menu.btn.eject";
+    /** [the queue, the body's lines in order, is [Eject film] offered, what the case is] */
+    const CASES = [
+        [[], [MENU_FILM], true, "nothing in the queue"],
+        [[J.capMine], [MENU_FILM, MENU_EXPOSING], false, "(a) a capture of the loaded roll: the film line stays, the line is added"],
+        [[J.capMine3, J.capMine2, J.capMine], [MENU_FILM, MENU_EXPOSING], false, "three captures: one line"],
+        [[J.devMineCam], [MENU_FILM, MENU_DEVELOPING], false, "(c) the film is being developed with the camera in hand: said, not just a missing button"],
+        [[J.devMineFilm], [MENU_FILM, MENU_DEVELOPING], false, "the player's Exposed Film is being developed: the eject is refused, said"],
+        [[J.capMine, J.devMineCam], [MENU_FILM, MENU_EXPOSING, MENU_DEVELOPING], false, "(b) a capture ahead of the development: both lines"],
+        [[J.devMineCam, J.capMine], [MENU_FILM, MENU_EXPOSING, MENU_DEVELOPING], false, "(b) the development ahead of the capture: both lines"],
+        [[J.capTheirs, J.devMineCam, J.devTheirs, J.capMine2, J.capMine], [MENU_FILM, MENU_EXPOSING, MENU_DEVELOPING], false, "the player's jobs anywhere among other players'"],
+        [[J.capTheirsThisRoll], [MENU_FILM, MENU_EXPOSING], false, "the roll's frames shot by the camera's last holder"],
+        [[J.devTheirsCamThisRoll], [MENU_FILM, MENU_DEVELOPING], false, "this roll developed in a camera by another player"],
+        [[J.capMineOtherRoll], [MENU_FILM, MENU_EXPOSING], false, "the player's frames on another film still expose"],
+        [[J.capTheirs, J.devTheirs, J.devTheirsFilmThisRoll], [MENU_FILM], true, "other players' work on other films: nothing to say, the eject works"],
+    ];
+    try {
+        film();
+        for (const [queue, want, eject, what] of CASES) {
+            const r = await page(queue);
+            assert.deepEqual(r.keys, want, what);
+            assert.equal(bodyLines(r.f.body, "en_US").length, want.length, `${what}: one line each (${JSON.stringify(bodyLines(r.f.body, "en_US"))})`);
+            assert.equal(r.buttons.includes(EJECT), eject, `${what}: [Eject film]`);
+            assert.equal(r.buttons[0], "filmcam.vf.menu_frames", `${what}: [View frames] first`);
+        }
+        // the lines as a player reads them, in both languages
+        const both = (await page([J.devMineCam, J.capMine])).f.body;
+        assert.deepEqual(bodyLines(both, "en_US"), [
+            "Film: 3/12 ∙ Plain view",
+            "The last frames are still being exposed: the film can be ejected in a moment",
+            "Snapshots are still being developed at the Darkroom Table: the film can be ejected in a moment",
+        ]);
+        assert.deepEqual(bodyLines(both, "ru_RU"), [
+            "Плёнка: 3/12 ∙ Обычный вид",
+            "Последние кадры ещё готовятся: плёнку можно будет вынуть чуть позже",
+            "Снимки ещё проявляются на проявочном столе: плёнку можно будет вынуть чуть позже",
+        ]);
+        // a film with nothing shot yet: the same rules (no [View frames])
+        film(0);
+        const r0 = await page([J.devMineFilm]);
+        assert.deepEqual([r0.keys, r0.buttons.includes(EJECT), r0.buttons.includes("filmcam.vf.menu_frames")], [[MENU_FILM, MENU_DEVELOPING], false, false]);
+        // no film loaded: nothing to eject, so nothing about the queue — 'Film: ready' / 'No film' alone
+        p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "plain", zoom: 1, film: null }));
+        p.inv = ["filmcam:film"];
+        assert.deepEqual((await page([J.capMineOtherRoll, J.devMineFilm])).keys, ["filmcam.vf.menu_ready"]);
+        p.inv = [];
+        const none = await page([J.capMineOtherRoll, J.devMineFilm]);
+        assert.deepEqual([none.keys, none.buttons.includes(EJECT)], [["filmcam.msg.menu.nofilm"], false]);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("v0.2 the camera menu's [Eject film]: pressed with nothing in the queue → ENGINE.film.eject; a job that came in while the menu was open → no eject, the menu again with its line; a queue that can't be read hides nothing (the eject asks it itself)", async () => {
+    const pressBtn = (key) => (form) => {
+        const i = form.buttons.findIndex((b) => hasKey(b.text, key));
+        return i < 0 ? { canceled: true } : { canceled: false, selection: i };
+    };
+    const EJECT = "filmcam.msg.menu.btn.eject";
+    const { p, c, ctx, vf, rec, platform } = setup();
+    const ejects = () => rec.calls.filter((x) => x.fn === "film.eject").length;
+    try {
+        p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "plain", zoom: 1, film: { roll: ROLL, n: 3, cap: 12, by: "p1", byId: "p1", m: "p1p1p1" } }));
+        platform.answers.push(pressBtn(EJECT));
+        await vf.menu(p, {});
+        assert.equal(ejects(), 1, "nothing in the queue: the eject");
+        // the development starts between the page and the press (another player's, of this roll in a camera)
+        const n = platform.shown.length;
+        platform.answers.push((form) => { c.queue.push(JOB.devTheirsCamThisRoll); return pressBtn(EJECT)(form); }, () => ({ canceled: true }));
+        await vf.menu(p, {});
+        assert.equal(ejects(), 1, "held now: ENGINE.film.eject is not called (it would answer 'Camera busy')");
+        assert.equal(platform.shown.length, n + 2, "the menu again");
+        const again = platform.shown.at(-1);
+        assert.deepEqual(bodyKeys(again.body), [MENU_FILM, MENU_DEVELOPING], "…and it says why");
+        assert.ok(!again.buttons.some((b) => b.text.translate === EJECT));
+        // the film changed meanwhile (another roll loaded): nothing, the menu closes
+        c.queue.length = 0;
+        const n2 = platform.shown.length;
+        platform.answers.push((form) => {
+            p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "plain", zoom: 1, film: { roll: "r0ll0002", n: 1, cap: 12, by: "p1", byId: "p1", m: "p1" } }));
+            return pressBtn(EJECT)(form);
+        });
+        await vf.menu(p, {});
+        assert.deepEqual([ejects(), platform.shown.length], [1, n2 + 1]);
+        // a queue whose jobs can't be read: the button stays (ENGINE.film.eject checks the queue itself), no engine error
+        ctx.queue.jobs = () => { throw new Error("queue broke"); };
+        platform.answers.push(pressBtn(EJECT));
+        await vf.menu(p, {});
+        assert.ok(platform.shown.at(-1).buttons.some((b) => b.text.translate === EJECT));
+        assert.equal(ejects(), 2);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
 test("v0.2 CamFilm.dev (area P's developed-frame list): every camera write of the viewfinder carries the film's other fields over — the first raise's id, the lower's mode / zoom, the menu's [Mode] and [Zoom]", async () => {
     const pressBtn = (key) => (form) => {
         const i = form.buttons.findIndex((b) => hasKey(b.text, key));
@@ -901,7 +1060,7 @@ test("thermal: markers on the viewer's side of each mob's box (retail P2), only 
             getAABB: () => ({ center: { x: 70.5, y: -59.35, z: 15.5 }, extent: { x: 0.45, y: 0.65, z: 0.45 } }),
             getEffect: () => undefined, getComponent: () => undefined };
         c.entities = [cow];
-        p.dimension.getEntities = (o) => { c.query = o; return c.entities; };
+        p.dimension.getEntities = (o) => { if (o.closest !== undefined) c.query = o; return queryEntities(c.entities, o); };
         p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
         vf.raise(p, {});
         advance(c, 1);
@@ -961,17 +1120,29 @@ function fakeMob(id, typeId, center, extent, over = {}) {
         getAABB: () => ({ center, extent }), getEffect: () => undefined, getComponent: () => undefined, ...over,
     };
 }
-/** Raise p in the thermal view among `entities` with the world's getBlockFromRay. */
-function thermalScene(entities, rayFn) {
-    const t = setup();
+/**
+ * Dimension.getEntities as the engine answers it: with `type` only that type, none of `excludeTypes`, within
+ * maxDistance of the query's location, and with `closest` the nearest that many IN EVERY DIRECTION (the query knows no
+ * view cone).
+ */
+function queryEntities(entities, o) {
+    const d = (e) => dist3(e.location, o.location);
+    let list = entities.filter((e) => (o.type === undefined || e.typeId === o.type) && !(o.excludeTypes ?? []).includes(e.typeId));
+    if (o.maxDistance !== undefined) list = list.filter((e) => d(e) <= o.maxDistance);
+    return o.closest === undefined ? list : [...list].sort((a, b) => d(a) - d(b)).slice(0, o.closest);
+}
+/**
+ * Raise p in the thermal view among `entities` with the world's getBlockFromRay. c.queries: every entity query of the
+ * viewer; c.query: its last WIDE one (the one with `closest`).
+ */
+function thermalScene(entities, rayFn, platformOver = {}) {
+    const t = setup({}, [], platformOver);
     t.c.entities = entities;
-    // like the engine: within maxDistance of the query's location, and with `closest` the nearest that many IN EVERY
-    // DIRECTION (the query knows no view cone)
+    t.c.queries = [];
     t.p.dimension.getEntities = (o) => {
-        t.c.query = o;
-        const d = (e) => dist3(e.location, o.location);
-        const near = t.c.entities.filter((e) => d(e) <= o.maxDistance);
-        return o.closest === undefined ? near : [...near].sort((a, b) => d(a) - d(b)).slice(0, o.closest);
+        t.c.queries.push(o);
+        if (o.closest !== undefined) t.c.query = o;
+        return queryEntities(t.c.entities, o);
     };
     t.p.dimension.getBlockFromRay = rayFn;
     t.p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
@@ -1175,7 +1346,7 @@ test("thermal v0.2 under load: many viewers of a dense scene back off to 9 ticks
         // 16 iron golems 5–8 blocks ahead of everybody (all players stand in one place): 4 points each
         const golems = Array.from({ length: 16 }, (_, i) => fakeMob(`g${i}`, "minecraft:iron_golem", { x: 67 + (i % 8), y: -58.65, z: 15.5 + 2 * Math.floor(i / 8) }, { x: 0.7, y: 1.35, z: 0.7 }));
         for (const pl of all) {
-            pl.dimension.getEntities = () => golems;
+            pl.dimension.getEntities = (o) => queryEntities(golems, o);
             pl.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
             vf.raise(pl, {});
         }
@@ -1210,7 +1381,7 @@ test("thermal v0.2 under load: many viewers of a dense scene back off to 9 ticks
         advance(u.c, 10);
         const golems = Array.from({ length: 16 }, (_, i) => fakeMob(`g${i}`, "minecraft:iron_golem", { x: 67 + (i % 8), y: -58.65, z: 15.5 + 2 * Math.floor(i / 8) }, { x: 0.7, y: 1.35, z: 0.7 }));
         for (const pl of [u.p, ...others]) {
-            pl.dimension.getEntities = () => golems;
+            pl.dimension.getEntities = (o) => queryEntities(golems, o);
             pl.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
             u.vf.raise(pl, {});
         }
@@ -1260,6 +1431,132 @@ test("thermal v0.2 candidates are the nearest mobs IN VIEW (plan: radius 64, ≤
         assert.ok(cands.every((x) => x.id.startsWith("h")) && cands.every((x, i) => i === 0 || cands[i - 1].dist <= x.dist), "the nearest 24, nearest first");
         assert.equal(full, 2 * CANDIDATE_MAX, "the full read for the 48 nearest in view only");
         assert.deepEqual(t.c.errors, []);
+    } finally {
+        t.rec.restore();
+    }
+});
+
+test("thermal v0.2: an ender dragon beside the viewer — its feet 68° off the view axis (the cone is 57°), a third of the picture its 13 × 4 × 13 box — is a candidate and is marked IN the picture: the large types (engine/entities.js LARGE_TYPES, the camera's table) are asked for by type and carry their reach through both cone tests; once; never a type the camera does not see; the caps hold", () => {
+    const DRAGON = "minecraft:ender_dragon";
+    // the viewer's eye (70.5, -58.38, 10.5) looks south; the dragon's feet 10 east and 4 south of it: its box x 74…87, z 8…21
+    const dragon = () => fakeMob("dragon", DRAGON, { x: 80.5, y: -58, z: 14.5 }, { x: 6.5, y: 2, z: 6.5 });
+    // a cow standing at the dragon's feet: as far out of the cone, and its box reaches nowhere
+    const cow = fakeMob("cow", "minecraft:cow", { x: 80.5, y: -59.35, z: 14.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    const t = thermalScene([dragon(), cow], wallWorld([]));
+    const { p, c, vf } = t;
+    const eye = p.getHeadLocation();
+    const inPicture = (q) => q.z - eye.z > 0 && Math.abs(q.x - eye.x) <= (4 / 3) * Math.tan(Math.PI / 6) * (q.z - eye.z) && Math.abs(q.y - eye.y) <= Math.tan(Math.PI / 6) * (q.z - eye.z);
+    try {
+        const feet = { x: 10, y: -1.62, z: 4 };
+        const off = Math.acos(feet.z / Math.hypot(feet.x, feet.y, feet.z));
+        assert.ok(off > coneHalfAngle(60) + 0.15, `the scene: the feet ${Math.round((off * 180) / Math.PI)}° off the axis, the cone ${Math.round((coneHalfAngle(60) * 180) / Math.PI)}°`);
+        advance(c, 12);
+        const v = vf.thermal.viewer("p1");
+        assert.deepEqual(v.cands.map((x) => [x.id, x.heat]), [["dragon", "warm"]], "the dragon is the candidate — once; the cow at its feet is not");
+        // the queries of one refresh: the wide one without the large type, then that type alone (no `closest`: it has no crowd)
+        const [wide, byType] = c.queries;
+        assert.deepEqual([wide.maxDistance, wide.closest, wide.type], [64, QUERY_MAX, undefined]);
+        assert.ok(wide.excludeTypes.includes(DRAGON) && wide.excludeTypes.includes("minecraft:item"), `${wide.excludeTypes}`);
+        assert.deepEqual([byType.type, byType.maxDistance, byType.closest, byType.location], [DRAGON, 64, undefined, eye]);
+        assert.equal(c.queries.length % (1 + LARGE_TYPES.length), 0, "per refresh: the wide query and one per large type");
+        assert.ok(c.queries.every((q) => q.excludeGameModes === undefined), "never excludeGameModes (F45)");
+        // the markers: four per emission (its height), on the west face of its box, in the picture, the v0.1 size of a wide box
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        assert.ok(heat.length >= 12 && heat.length % 4 === 0, `${heat.length} markers`);
+        for (const h of heat) {
+            assert.ok(inPicture(h.loc), `in the picture: ${JSON.stringify(h.loc)}`);
+            assert.ok(h.loc.x < 74 && h.loc.x > 74 - 2 * SURFACE_GAP && h.loc.y > -60 && h.loc.y < -56 && h.loc.z > 8 && h.loc.z < 21, `on the box's side facing the viewer: ${JSON.stringify(h.loc)}`);
+            assert.deepEqual(h.m.rgb, [1, 0.45, 0.05]);
+            assert.ok(Math.abs(h.m.size - SIZE_MAX) < 1e-9);
+        }
+        assert.equal(vf.thermal.stats.clear, heat.length);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        t.rec.restore();
+    }
+    // a type the camera never sees is not asked for (platform.notVisibleTypes: ctx.js NOT_VISIBLE_TYPES)
+    const hid = thermalScene([dragon()], wallWorld([]), { notVisibleTypes: ["minecraft:item", DRAGON] });
+    try {
+        advance(hid.c, 12);
+        assert.deepEqual(hid.vf.thermal.viewer("p1").cands, []);
+        assert.ok(hid.c.queries.length >= 1 && hid.c.queries.every((q) => q.type === undefined && q.excludeTypes.includes(DRAGON)), "no query by type");
+        assert.equal(hid.p.particles.filter((x) => x.id === PARTICLE_ID).length, 0);
+    } finally {
+        hid.rec.restore();
+    }
+    // a type query that throws (a server that does not know the type): the other mobs are read all the same
+    const odd = thermalScene([fakeMob("cow2", "minecraft:cow", { x: 70.5, y: -59.35, z: 15.5 }, { x: 0.45, y: 0.65, z: 0.45 })], wallWorld([]));
+    try {
+        const wideQuery = odd.p.dimension.getEntities;
+        odd.p.dimension.getEntities = (o) => { if (o.type !== undefined) throw new Error("unknown type"); return wideQuery(o); };
+        advance(odd.c, 12);
+        assert.deepEqual(odd.vf.thermal.viewer("p1").cands.map((x) => x.id), ["cow2"]);
+        assert.deepEqual(odd.c.errors, []);
+    } finally {
+        odd.rec.restore();
+    }
+    // a dragon right behind the viewer (its feet 8 blocks north: inside its own reach, so the generous candidate test
+    // keeps it): no point of its box is in the view cone — no ray is cast for it and nothing is spawned
+    const back = thermalScene([fakeMob("dragon", DRAGON, { x: 70.5, y: -58, z: 2.5 }, { x: 6.5, y: 2, z: 6.5 })], wallWorld([]));
+    try {
+        advance(back.c, 12);
+        const v = back.vf.thermal.viewer("p1");
+        assert.deepEqual(v.cands.map((x) => x.id), ["dragon"]);
+        assert.deepEqual([back.p.particles.filter((x) => x.id === PARTICLE_ID).length, v.rays, back.p.dimension.getBlockFromRay.calls.filter((o) => !o?.includePassableBlocks).length], [0, 0, 0]);
+        assert.ok(back.vf.thermal.stats.unseen >= 3 && back.vf.thermal.stats.unseen === back.vf.thermal.stats.emissions, JSON.stringify(back.vf.thermal.stats));
+        assert.deepEqual(back.c.errors, []);
+    } finally {
+        back.rec.restore();
+    }
+    // the caps hold with a dragon in the list: 40 chickens in view behind it — 24 candidates nearest first (the dragon, by
+    // its feet, the nearest), ≤ 48 spawns and ≤ 40 rays in every emission
+    const herd = Array.from({ length: 40 }, (_, i) => fakeMob(`h${i}`, "minecraft:chicken", { x: 66.5 + (i % 8), y: -59.65, z: 24.5 + Math.floor(i / 8) }, { x: 0.2, y: 0.35, z: 0.2 }));
+    const crowd = thermalScene([...herd, dragon()], wallWorld([]));
+    try {
+        let maxSpawns = 0, maxRays = 0;
+        for (let k = 0; k < 12; k++) {
+            const n = crowd.p.particles.length;
+            advance(crowd.c, 1);
+            maxSpawns = Math.max(maxSpawns, crowd.p.particles.length - n);
+            maxRays = Math.max(maxRays, crowd.vf.thermal.viewer("p1").rays);
+        }
+        const cands = crowd.vf.thermal.viewer("p1").cands;
+        assert.equal(cands.length, CANDIDATE_MAX);
+        assert.equal(cands[0].id, "dragon");
+        assert.equal(cands.filter((x) => x.id === "dragon").length, 1);
+        assert.ok(maxSpawns > 4 && maxSpawns <= VIEWER_BUDGET && maxRays > 4 && maxRays <= RAY_BUDGET, `${maxSpawns} spawns, ${maxRays} rays`);
+        assert.deepEqual(crowd.c.errors, []);
+    } finally {
+        crowd.rec.restore();
+    }
+});
+
+test("thermal v0.2: an ender dragon 24 blocks out beside the view axis — its centre off the picture (inside the candidates' wider cone), a part of its body in it — is marked IN the picture at the part nearest the axis (before: one blob at its centre, wholly off the picture); the engine passes the picture's own cone to the emission", () => {
+    const DRAGON = "minecraft:ender_dragon";
+    // the eye (70.5, -58.38, 10.5) looks south; the dragon's feet 20 east and 14 south: its box x 84…97, z 18…31, its
+    // centre 24 blocks out (one aim, not the four near points), 55° off the axis — inside the candidates' cone (57°),
+    // outside the picture's own (44° to its corners); its nearest corner (84, ·, 31) 33°
+    const t = thermalScene([fakeMob("dragon", DRAGON, { x: 90.5, y: -58, z: 24.5 }, { x: 6.5, y: 2, z: 6.5 })], wallWorld([]));
+    const { p, c, vf } = t;
+    const eye = p.getHeadLocation();
+    const tv = Math.tan(Math.PI / 6);
+    const inPicture = (q) => q.z - eye.z > 0 && Math.abs(q.x - eye.x) <= (4 / 3) * tv * (q.z - eye.z) && Math.abs(q.y - eye.y) <= tv * (q.z - eye.z);
+    try {
+        assert.ok(Math.hypot(20, 0.38, 14) > 16 && !inPicture({ x: 90.5, y: -58, z: 24.5 }) && inPicture({ x: 84.01, y: eye.y, z: 30.99 }), "the scene");
+        assert.ok(Math.atan2(20, 14) < coneHalfAngle(60) && Math.atan2(20, 14) > Math.atan(Math.hypot(1, 4 / 3) * tv), "between the two cones");
+        advance(c, 12);
+        assert.deepEqual(vf.thermal.viewer("p1").cands.map((x) => x.id), ["dragon"]);
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        assert.ok(heat.length >= 3, `${heat.length} markers`);
+        for (const h of heat) {
+            assert.ok(inPicture(h.loc), `in the picture: ${JSON.stringify(h.loc)}`);
+            // drawn at PROJECT_MAX on the line of sight of the box's corner nearest the axis (84, eye height, 31)
+            const d = Math.hypot(h.loc.x - eye.x, h.loc.y - eye.y, h.loc.z - eye.z);
+            assert.ok(Math.abs(d - PROJECT_MAX) < 1e-6 && Math.abs(Math.atan2(h.loc.x - eye.x, h.loc.z - eye.z) - Math.atan2(84 - eye.x, 31 - eye.z)) < 0.01, JSON.stringify(h.loc));
+            assert.ok(Math.abs(h.m.size - Math.max(MIN_ANGLE, SIZE_MAX / Math.hypot(84 - eye.x, 0, 31 - eye.z)) * PROJECT_MAX) < 0.01, `a near point's size: ${h.m.size}`);
+        }
+        assert.equal(vf.thermal.stats.clear, heat.length);
+        assert.deepEqual(c.errors, []);
     } finally {
         t.rec.restore();
     }
@@ -1436,6 +1733,41 @@ test("the control hints fit the iPad's actionbar (re-walk, a 4:3 screen: ≤ 48 
         c.mode.set("p1", "Touch");
         assert.equal(renderLine(vf.hintFor(p), "ru_RU"), "Джойстик: зум, режим ∙ Прыжок: опустить");
         assert.equal(renderLine(vf.hintFor(p), "en_US"), "Joystick: zoom, mode ∙ Jump: lower");
+    } finally {
+        rec.restore();
+    }
+});
+
+test("every actionbar line the viewfinder itself shows fits the iPad's 48 characters in Russian and English: the status at its widest in each mode (a full film, 'Film: ready', 'No film'), the refusals, the 'Camera lowered' lines", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        /** @type {[string, any][]} */
+        const shown = [];
+        // the status as the engine builds it: every mode at 1.5× (the longest zoom text) with a full film, a roll to load, no film
+        for (const mode of ["plain", "night", "thermal"]) {
+            for (const [what, film, inv] of [["12/12", { roll: "r0ll0001", n: 12, cap: 12, by: "p1", byId: "p1", m: "" }, []], ["ready", null, ["filmcam:film"]], ["no film", null, []]]) {
+                p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode, zoom: 1.5, film }));
+                p.inv = inv;
+                vf.raise(p, {});
+                const s = session(c, p);
+                assert.ok(isRaised(s.vf) && s.vf.mode === mode && s.vf.zoom === 1.5, `${mode} ${what}: raised with the stored mode and zoom`);
+                shown.push([`status ${mode} ${what}`, vf.statusContent(p, s)]);
+                vf.release(p);
+                advance(c, 12);
+            }
+        }
+        assert.ok(hasKey(shown[0][1], "filmcam.msg.vf.status") && hasKey(shown[1][1], "filmcam.vf.status_ready") && hasKey(shown[2][1], "filmcam.msg.vf.status_nofilm"));
+        for (const r of ["still", "air", "water", "ride", "locked"]) shown.push([`refusal ${r}`, { translate: `filmcam.msg.refuse.${r}` }]);
+        for (const k of ["filmcam.msg.lowered.hurt", "filmcam.msg.lowered.moved"]) shown.push([k, { translate: k }]);
+        for (const [what, line] of shown) {
+            for (const code of ["ru_RU", "en_US"]) {
+                assert.ok(lineWidth(line, code) > 5 && lineWidth(line, code) <= ACTIONBAR_MAX, `${what} ${code}: "${renderLine(line, code)}" is ${lineWidth(line, code)} characters`);
+            }
+        }
+        assert.equal(renderLine(shown[0][1], "ru_RU"), "Обычный вид ∙ 1.5× ∙ Плёнка: 12/12");
+        assert.equal(renderLine(shown[7][1], "en_US"), "Thermal view ∙ 1.5× ∙ Film: ready");
+        assert.equal(renderLine(shown[8][1], "ru_RU"), "Тепловизор ∙ 1.5× ∙ Без плёнки", "the thermal viewer without film");
+        assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
     }

@@ -10,9 +10,16 @@
 //    entity, F45); invisible entities included (core filterCandidates drops only invisible PLAYERS: an invisible mob
 //    still glows in the thermal view). The query's `closest` cut counts every direction, so it is wide (core QUERY_MAX)
 //    and core nearestInCone keeps the nearest in VIEW from one location read each — only those get the full read
-//    (effects, families, fire): a herd beside or behind the viewer never pushes a far mob ahead out of the list;
+//    (effects, families, fire): a herd beside or behind the viewer never pushes a far mob ahead out of the list.
+//    A location is the FEET: a type whose box reaches far from them (engine/entities.js LARGE_TYPES, the camera's own
+//    table: the ender dragon, 13 × 4 × 13) is asked for by type — one more small query, the wide one leaves the type
+//    out — and goes through both cone tests with its reach as margin (a dragon beside the viewer, its feet out of the
+//    cone and its body in view, had no marker);
 //  * per emission (dueViewers: staggered, 3 → 6 → 9 ticks under load) a FRESH getAABB() per candidate, players' isSneaking
-//    → core emitV2 (v0.2 projected markers, owner wish 6): its occlusion rays are this module's occlusionRay —
+//    → core emitV2 (v0.2 projected markers, owner wish 6; the view direction, the cone and the picture's own cone go in
+//    too: a wide box's points gather where the viewer looks, one with no point in the cone costs no ray, and a far one
+//    whose centre is off the picture is marked at its focus): its occlusion rays are
+//    this module's occlusionRay —
 //    getBlockFromRay with liquids, without passable blocks, up to the aim (castSteps: maxDistance counts cell steps,
 //    F46); the struck block's entry point and face come from core rayBox (never faceLocation, F49); a throw (a ray into
 //    a non-ticking chunk, or LocationInUnloadedChunkError from the hit's getters) hides that aim. Each viewer keeps its
@@ -27,9 +34,11 @@
 import {
     PARTICLE_ID, CANDIDATE_RADIUS, QUERY_MAX, HOT_RAY_MAX, TICK_BUDGET, candidatesDue, nearestInCone, filterCandidates,
     emitV2, viewerDemand, viewerLoad, nextLevel, dueViewers, hotDue, hotGridRows, hotGridDone, hotGridRays, collectHot,
+    coneHalfAngle, pictureHalfAngle,
 } from "../core/thermal.js";
 import { castSteps } from "../core/capture_plan.js";
 import { rayBox, rayExitCell, along } from "../core/raymath.js";
+import { LARGE_TYPES } from "./entities.js";
 
 /**
  * @typedef {import("../core/thermal.js").Aabb} Aabb
@@ -60,6 +69,8 @@ export const RATE_WINDOW = 20;
 
 /** A ray that starts inside a block is cast again from this far past that block's cell (F50). */
 export const EXIT_STEP = 0.01;
+/** The reach (blocks from the feet) of each large type, engine/entities.js LARGE_TYPES: typeId → reach. @type {Map<string, number>} */
+const LARGE_REACH = new Map(LARGE_TYPES.map((t) => [t.type, t.reach]));
 /** Face normals by the engine's Direction names (core/raymath.js Face). */
 const NORMALS = Object.freeze({ Up: [0, 1, 0], Down: [0, -1, 0], North: [0, 0, -1], South: [0, 0, 1], East: [1, 0, 0], West: [-1, 0, 0] });
 
@@ -80,6 +91,8 @@ function entityInfo(e) {
         const l = e.location;
         /** @type {EntityInfo} */
         const info = { id: e.id, typeId: e.typeId, location: { x: l.x, y: l.y, z: l.z }, isPlayer: e.typeId === "minecraft:player" };
+        const reach = LARGE_REACH.get(info.typeId);
+        if (reach !== undefined) info.margin = reach; // its box reaches that far from these feet (core filterCandidates)
         try { info.invisible = e.getEffect("invisibility") !== undefined; } catch { /* unreadable: visible */ }
         try { info.families = e.getComponent("minecraft:type_family")?.getTypeFamilies(); } catch { /* none */ }
         try { info.onFire = e.getComponent("minecraft:onfire") !== undefined; } catch { /* not burning */ }
@@ -103,8 +116,9 @@ export function createThermal(ctx, platform, viewOf) {
     const rate = new Array(RATE_WINDOW).fill(0);
     const stats = {
         spawned: 0, dropped: 0, rayThrows: 0, particleThrows: 0, emissions: 0,
-        // v0.2 occlusion (core emitV2 EmitStats, summed; losThrows: occlusion rays that threw — rayThrows stays the grid's)
-        losRays: 0, backRays: 0, cachedSpans: 0, clear: 0, occluded: 0, top: 0, hidden: 0, skipped: 0, losThrows: 0,
+        // v0.2 occlusion (core emitV2 EmitStats, summed; losThrows: occlusion rays that threw — rayThrows stays the grid's;
+        // unseen: wide boxes left out of an emission, no point of them in the view cone)
+        losRays: 0, backRays: 0, cachedSpans: 0, clear: 0, occluded: 0, top: 0, hidden: 0, skipped: 0, unseen: 0, losThrows: 0,
     };
 
     /** @param {any} player */
@@ -120,23 +134,36 @@ export function createThermal(ctx, platform, viewOf) {
      * The entities in view a thermal viewer may see, nearest first: not self, not a spectator, none of the never-visible
      * types. (Its own copy of the ctx.visibleEntities rules, see the header; never excludeGameModes, F45.) The query's
      * `closest` counts every direction, so it asks for core QUERY_MAX and core nearestInCone picks the nearest inside
-     * the view cone from one location read each.
+     * the view cone from one location read each. The large types (LARGE_TYPES, unless the camera never sees them) are
+     * left out of that query and asked for by type, each entry with its reach as the cone's margin — the pattern of the
+     * camera's own query (engine/entities.js): none is read twice, and the wide query's cut is not spent on them.
      * @param {any} p @param {any} eye @param {any} dir @param {number} vfov @returns {any[]}
      */
     function entitiesNear(p, eye, dir, vfov) {
+        const hidden = [...(platform.notVisibleTypes ?? [])];
+        const large = LARGE_TYPES.filter((t) => !hidden.includes(t.type));
         let found;
         try {
-            found = p.dimension.getEntities({ location: eye, maxDistance: CANDIDATE_RADIUS, excludeTypes: [...(platform.notVisibleTypes ?? [])], closest: QUERY_MAX });
+            found = p.dimension.getEntities({ location: eye, maxDistance: CANDIDATE_RADIUS, excludeTypes: [...hidden, ...large.map((t) => t.type)], closest: QUERY_MAX });
         } catch (e) {
             ctx.error("thermal entities", e);
             return [];
         }
-        /** @type {{ ref: any, location: any }[]} */
+        /** @type {{ ref: any, location: any, margin?: number }[]} */
         const located = [];
         for (const e of found ?? []) {
             try {
                 located.push({ ref: e, location: e.location });
             } catch { /* gone */ }
+        }
+        for (const t of large) {
+            try {
+                for (const e of p.dimension.getEntities({ type: t.type, location: eye, maxDistance: CANDIDATE_RADIUS }) ?? []) {
+                    try {
+                        located.push({ ref: e, location: e.location, margin: t.reach });
+                    } catch { /* gone */ }
+                }
+            } catch { /* a type this server does not know: none of it is here */ }
         }
         /** @type {any[]} */
         const out = [];
@@ -257,7 +284,7 @@ export function createThermal(ctx, platform, viewOf) {
     function tick(now) {
         rate[now % RATE_WINDOW] = 0;
         if (!viewers.size) return;
-        /** @type {{ v: Viewer, p: any, eye: any }[]} */
+        /** @type {{ v: Viewer, p: any, eye: any, dir: any, half: number, pic: number }[]} */
         const live = [];
         for (const v of [...viewers.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
             const s = ctx.sessionOf(v.id);
@@ -272,7 +299,7 @@ export function createThermal(ctx, platform, viewOf) {
                 const dir = p.getViewDirection();
                 if (v.cands === null || candidatesDue(now, v.start)) refresh(v, p, eye, dir, view.vfov);
                 hotGrid(v, p, eye, dir, p.getRotation().y, view.vfov, now);
-                live.push({ v, p, eye });
+                live.push({ v, p, eye, dir, half: coneHalfAngle(view.vfov), pic: pictureHalfAngle(view.vfov) });
             } catch (e) {
                 ctx.error("thermal viewer", e);
             }
@@ -282,7 +309,7 @@ export function createThermal(ctx, platform, viewOf) {
         const includeHot = hotDue(now, level);
         let left = TICK_BUDGET;
         for (const k of dueViewers(live.length, now, level)) {
-            const { v, p, eye } = live[k];
+            const { v, p, eye, dir, half, pic } = live[k];
             /** @type {EmitCandidate[]} */
             const ents = [];
             for (const c of v.cands ?? []) {
@@ -296,13 +323,14 @@ export function createThermal(ctx, platform, viewOf) {
                 }
                 ents.push({ id: c.id, heat: c.heat, box, isPlayer: c.isPlayer, sneaking });
             }
-            const em = emitV2(ents, v.hot, includeHot, { eye, rng: platform.rng, now, ray: occlusionRay(p.dimension), spans: v.spans, budgetLeft: left });
+            const em = emitV2(ents, v.hot, includeHot, { eye, dir, half, pic, rng: platform.rng, now, ray: occlusionRay(p.dimension), spans: v.spans, budgetLeft: left });
             const spawns = em.spawns;
             v.rays = em.rays;
             v.last = spawns;
             const es = em.stats;
             stats.losRays += es.los; stats.backRays += es.back; stats.cachedSpans += es.cached; stats.clear += es.clear;
             stats.occluded += es.occluded; stats.top += es.top; stats.hidden += es.hidden; stats.skipped += es.skipped;
+            stats.unseen += es.unseen;
             left -= spawns.length;
             stats.emissions++;
             for (const sp of spawns) {

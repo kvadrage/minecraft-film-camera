@@ -9,17 +9,19 @@
 // (the harness's capture), particles (a spawnParticle recorder below).
 import { world, system, Player, GameMode, ItemStack, Direction, HudVisibility, BlockPermutation } from "@minecraft/server";
 import {
-    M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, input, spy, captureStart, proveCapture, captured,
-    actionbarWith, CAPTURE, scriptedStart, scriptedEnd, proveChat, chatWith, chats, drive, press, close, hasKey, cmd,
+    M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, input, spy, captureStart, captureEnd, proveCapture, captured,
+    actionbarWith, CAPTURE, scriptedStart, scriptedEnd, proveChat, chatWith, chats, drive, press, close, hasKey, findKey, cmd,
 } from "./e2e_harness.js";
-import { camera, loadedCamera, filmRolls } from "./e2e_fixtures.js";
+import { camera, loadedCamera, filmRolls, give } from "./e2e_fixtures.js";
 import { __vf } from "./engine/vf_engine.js";
+import { LARGE_TYPES } from "./engine/entities.js";
 import { MARKER_KEY, serializeMarker, planMarker } from "./core/marker.js";
 import { VF_CODE, TITLE_CLEAR } from "./core/ui_codes.js";
 import { fovForZoom } from "./core/zoom.js";
 import { NV_SIG } from "./core/nv_policy.js";
-import { PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM } from "./core/thermal.js";
+import { PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM, SIZE_MAX, MIN_ANGLE, NEAR_POINTS_D, coneHalfAngle, targetsV2 } from "./core/thermal.js";
 import { parseCam } from "./core/item_data.js";
+import { deleteRoll } from "./core/film_store.js";
 
 const Z = ZONES.viewfinder;
 const MOVEMENT = 2, SNEAK = 5, JUMP = 6, CAMERA_LOCK = 1;
@@ -830,6 +832,179 @@ test("viewfinder: thermal v0.2 candidates — 60 chickens beside the viewer (out
     }
 }, { nocheats: true });
 
+// The ender dragon's box (13 × 4 × 13) reaches 10 blocks from its feet. The thermal view tested the FEET against its cone:
+// a dragon beside the viewer — feet out of the cone, a third of the picture its box — was no candidate and had no marker
+// (and its points, around the box centre, would all have been out of the picture). A dragon farther out (its centre
+// 16+ blocks away: one aim, not four points) whose centre is off the picture got one blob AT that centre — its whole
+// disc off the picture too; it is marked at the part of its body nearest the view axis now. Like 'capture: an ender
+// dragon beside the photographer' each dragon lives for ONE tick: spawned, read by a thermal tick of this very tick,
+// removed — it never flies, breaks a block or attacks anything, also when a check throws.
+test("viewfinder: thermal v0.2 an ender dragon beside the viewer — its feet are far outside the thermal cone, a part of its 13 × 4 × 13 box is in the picture: it is a candidate (asked for by type, once, with its own reach) and its markers are spawned on the side of its box facing the viewer, IN the picture; a dragon 19 blocks out, its centre off the picture, gets one marker at its corner in the picture; each dragon lives for one tick", async () => {
+    const DRAGON = "minecraft:ender_dragon";
+    const recs = [];
+    const queries = [];
+    const origSP = Player.prototype.spawnParticle;
+    const DimProto = Object.getPrototypeOf(dim);
+    const origGE = DimProto.getEntities;
+    let dragon, r, wrapped = false;
+    const dragonsLeft = () => dim.getEntities({ type: DRAGON }).length;
+    try {
+        const sim = await stander("filmcam_vf_dragon", 6, 6);
+        camera(sim, { slot: 0, mode: "thermal" });
+        await sleep(2);
+        check("raised in the thermal view", raiseNow(sim) && vfOf(sim)?.mode === "thermal", vfOf(sim));
+        await sleep(12);
+        const T = __vf.engine?.thermal;
+        const eye = sim.getHeadLocation(), dir = sim.getViewDirection();
+        // a tick on which this viewer emits: one viewer, the base interval (core dueViewers: tick % 3 === 0)
+        const due = await waitFor(() => T.count() === 1 && T.level() === 0 && system.currentTick % 3 === 0, 40, 1);
+        if (!check("one thermal viewer at the base interval, on a tick it emits", !!due && !!T.viewer(sim.id), { count: T?.count(), level: T?.level(), tick: system.currentTick })) return;
+        Player.prototype.spawnParticle = function (id, loc, vars) {
+            try {
+                if (id === PARTICLE_ID && this.name === sim.name) recs.push({ x: loc.x, y: loc.y, z: loc.z, tick: system.currentTick });
+            } catch { /* */ }
+            return origSP.call(this, id, loc, vars);
+        };
+        try {
+            DimProto.getEntities = function (o) {
+                try { queries.push({ type: o?.type, closest: o?.closest, maxDistance: o?.maxDistance, excludes: (o?.excludeTypes ?? []).includes(DRAGON), tick: system.currentTick }); } catch { /* */ }
+                return origGE.call(this, o);
+            };
+            wrapped = true;
+        } catch (e) {
+            info("Dimension.getEntities could not be observed", String(e));
+        }
+        // ── ONE tick: the dragon, a thermal tick of this tick (the candidates read afresh), the readings, gone ──
+        const now = system.currentTick;
+        try {
+            dragon = dim.spawnEntity(DRAGON, { x: eye.x + 10, y: Y, z: eye.z + 4 });
+            const b = dragon.getAABB(), loc = dragon.location, id = dragon.id;
+            const box = { center: { x: b.center.x, y: b.center.y, z: b.center.z }, extent: { x: b.extent.x, y: b.extent.y, z: b.extent.z } };
+            const v = T.viewer(sim.id);
+            const q0 = queries.length, n0 = recs.length;
+            v.cands = null; // "not read yet": the thermal tick reads the candidates at once
+            T.tick(now);
+            r = {
+                box, loc: { x: loc.x, y: loc.y, z: loc.z }, id, now,
+                cands: (v.cands ?? []).map((c) => ({ id: c.id, heat: c.heat, dist: Math.round(c.dist * 100) / 100 })),
+                last: v.last.map((sp) => ({ x: sp.x, y: sp.y, z: sp.z, size: sp.size, rgb: sp.rgb })), rays: v.rays,
+                recs: recs.slice(n0), queries: queries.slice(q0),
+                // the pattern before (around the box centre), on this very box: where its points would have been
+                old: targetsV2(box, eye, Math.random).map((a) => a.q),
+            };
+        } catch (e) {
+            r = { error: String(e) };
+        } finally {
+            try { dragon?.remove(); } catch { /* */ }
+        }
+        const gone = dragon?.isValid === false && system.currentTick === now;
+        if (wrapped) DimProto.getEntities = origGE; // a hot call of every area: observed for this one tick only
+        wrapped = false;
+        info("the dragon beside the thermal viewer", { ...r, eye, dir });
+        if (!check("an ender dragon can be spawned, read by a thermal tick and removed in one tick", !r.error && !!r.box && gone && dragonsLeft() === 0, r.error ?? { gone, left: dragonsLeft() })) return;
+
+        const deg = (a) => Math.round((a * 1800) / Math.PI) / 10;
+        const to = { x: r.loc.x - eye.x, y: r.loc.y - eye.y, z: r.loc.z - eye.z };
+        const d = Math.hypot(to.x, to.y, to.z);
+        const off = Math.acos((to.x * dir.x + to.y * dir.y + to.z * dir.z) / d);
+        const half = coneHalfAngle(fovForZoom(1));
+        const reach = LARGE_TYPES.find((t) => t.type === DRAGON)?.reach ?? 0;
+        check("the dragon's box as the engine gives it: 13 × 4 × 13, its centre 2 above its feet", Math.abs(r.box.extent.x - 6.5) < 0.01 && Math.abs(r.box.extent.y - 2) < 0.01 && Math.abs(r.box.extent.z - 6.5) < 0.01 &&
+            Math.abs(r.box.center.y - r.loc.y - 2) < 0.01, { box: r.box, loc: r.loc });
+        check(`the scene: its feet are ${deg(off)}° off the view axis — outside the thermal cone (${deg(half)}°), inside it with the dragon's reach (${reach} blocks at ${Math.round(d * 10) / 10}: +${deg(Math.asin(Math.min(1, reach / d)))}°)`,
+            off > half + 0.1 && (reach >= d || off < half + Math.asin(reach / d)), { off: deg(off), half: deg(half), d });
+        // the picture: 4:3 at the FOV of 1×, around the view direction (the simulated player looks level)
+        const tv = Math.tan((fovForZoom(1) * Math.PI) / 360);
+        const rightV = { x: dir.z, y: 0, z: -dir.x }, rl = Math.hypot(rightV.x, rightV.z) || 1;
+        const inPicture = (q) => {
+            const w = { x: q.x - eye.x, y: q.y - eye.y, z: q.z - eye.z };
+            const f = w.x * dir.x + w.y * dir.y + w.z * dir.z;
+            const side = (w.x * rightV.x + w.z * rightV.z) / rl;
+            const up = Math.sqrt(Math.max(0, w.x * w.x + w.y * w.y + w.z * w.z - f * f - side * side));
+            return f > 0 && Math.abs(side) <= (4 / 3) * tv * f && up <= tv * f;
+        };
+        check("the level view of the simulated player (the picture's frame is computed around it)", Math.abs(dir.y) < 0.05, dir);
+        check("…a part of the box is in the picture, and the points of the pattern before (around the box centre) are all outside it — the bug's scene",
+            inPicture({ x: r.box.center.x - 6.4, y: eye.y, z: r.box.center.z + 6.4 }) && r.old.length === 4 && r.old.every((q) => !inPicture(q)), { old: r.old });
+        const mine = r.cands.filter((c) => c.id === r.id);
+        check("the dragon is a thermal candidate — once, a warm one, by the distance of its feet (and the only mob in view: the markers below are its own)", mine.length === 1 && r.cands.length === 1 &&
+            mine[0].heat === "warm" && Math.abs(mine[0].dist - d) < 0.02, r.cands);
+        if (r.queries.length) {
+            const wide = r.queries.filter((q) => q.closest !== undefined), byType = r.queries.filter((q) => q.type === DRAGON);
+            check("its query: the wide one (closest 256, radius 64) leaves the type out, one more asks for the type alone within the same radius", wide.length === 1 && wide[0].closest === 256 && wide[0].maxDistance === 64 &&
+                wide[0].excludes === true && wide[0].type === undefined && byType.length === 1 && byType[0].maxDistance === 64 && byType[0].closest === undefined && r.queries.length === 1 + LARGE_TYPES.length, r.queries);
+        }
+        check("four markers in that emission (its height: one per band), each a real player.spawnParticle of filmcam:heat for the viewer, ≤ 40 rays", r.last.length === 4 && r.recs.length === 4 && r.rays === 4 &&
+            r.recs.every((p, i) => Math.abs(p.x - r.last[i].x) < 1e-6 && Math.abs(p.z - r.last[i].z) < 1e-6 && p.tick === r.now), { last: r.last, recs: r.recs, rays: r.rays });
+        const bad = r.last.filter((q) => boxDist(q, r.box) === 0 || boxDist(q, r.box) > SURFACE_GAP + 0.01 || segmentHitsBox(eye, q, r.box));
+        check("every marker sits just outside the dragon's box on the side facing the viewer (clear sight: bright warm, the v0.1 size of a wide box)", bad.length === 0 &&
+            r.last.every((q) => Math.abs(q.size - SIZE_MAX) < 1e-6 && q.rgb[0] === 1 && q.rgb[1] > 0.4 && q.rgb[1] < 0.5), { bad, last: r.last });
+        // the points are jittered (the engine's Math.random): over 400,000 jitters of this scene through the same core
+        // code in node, fewer than 3 of the 4 were in the picture in 0.26 % of emissions, fewer than 2 in 0.0035 %
+        const shown = r.last.filter(inPicture).length;
+        check("…and IN the picture: at least 2 of the 4 (the points gather on the part of the box nearest the view axis; the pattern before had none)", shown >= 2, { shown, last: r.last });
+        // the next refresh (≤ 10 ticks) drops the dragon that is gone; nothing more is spawned for it
+        const n1 = recs.length;
+        await sleep(12);
+        check("after it: no candidate, no marker, no dragon in the world", (T.viewer(sim.id)?.cands ?? []).length === 0 && recs.length === n1 && dragonsLeft() === 0,
+            { cands: T.viewer(sim.id)?.cands?.length, left: dragonsLeft() });
+
+        // ── a dragon farther out: its feet 17 east and 9 south (62° off the axis), its centre 19 blocks out and off the
+        // picture, the corner of its box nearest the axis (west, south) about 34° off: in the picture ──
+        const due2 = await waitFor(() => T.count() === 1 && T.level() === 0 && system.currentTick % 3 === 0, 40, 1);
+        if (!check("…a tick on which the viewer emits again", !!due2 && !!T.viewer(sim.id), { count: T?.count(), level: T?.level() })) return;
+        const now2 = system.currentTick;
+        let r2;
+        try {
+            dragon = dim.spawnEntity(DRAGON, { x: eye.x + 17, y: Y, z: eye.z + 9 });
+            const b = dragon.getAABB(), loc = dragon.location, id = dragon.id;
+            const box = { center: { x: b.center.x, y: b.center.y, z: b.center.z }, extent: { x: b.extent.x, y: b.extent.y, z: b.extent.z } };
+            const v = T.viewer(sim.id);
+            const n0 = recs.length;
+            v.cands = null;
+            T.tick(now2);
+            r2 = {
+                box, loc: { x: loc.x, y: loc.y, z: loc.z }, id,
+                cands: (v.cands ?? []).map((c) => c.id),
+                last: v.last.map((sp) => ({ x: sp.x, y: sp.y, z: sp.z, size: sp.size, rgb: sp.rgb })), rays: v.rays, recs: recs.slice(n0),
+                old: targetsV2(box, eye, Math.random, dir).map((a) => ({ q: a.q, ang: a.ang, far: a.far })), // the aim before (no picture cone)
+            };
+        } catch (e) {
+            r2 = { error: String(e) };
+        } finally {
+            try { dragon?.remove(); } catch { /* */ }
+        }
+        const gone2 = dragon?.isValid === false && system.currentTick === now2;
+        info("the far dragon beside the thermal viewer", { ...r2, eye, dir });
+        if (!check("a second dragon, farther out, spawned, read by a thermal tick and removed in one tick", !r2.error && !!r2.box && gone2 && dragonsLeft() === 0, r2.error ?? { gone: gone2, left: dragonsLeft() })) return;
+        const c2 = r2.box.center;
+        const corner = { x: c2.x - r2.box.extent.x + 0.01, y: eye.y, z: c2.z + r2.box.extent.z - 0.01 };
+        const dc2 = Math.hypot(c2.x - eye.x, c2.y - eye.y, c2.z - eye.z);
+        const hx = Math.atan((4 / 3) * tv);
+        const offH = (q) => Math.atan2(Math.abs(((q.x - eye.x) * rightV.x + (q.z - eye.z) * rightV.z) / rl), (q.x - eye.x) * dir.x + (q.z - eye.z) * dir.z);
+        check("the scene: its centre is farther than the near points' range (one aim) and off the picture, the corner of its box nearest the axis is in it — and the aim before was one blob at the centre whose whole disc lies off the picture",
+            dc2 >= NEAR_POINTS_D && !inPicture(c2) && inPicture(corner) && r2.old.length === 1 && r2.old[0].far === true &&
+            offH(r2.old[0].q) - Math.atan(r2.old[0].ang) > hx, { dc: dc2, centre: deg(offH(c2)), corner: deg(offH(corner)), picture: deg(hx), old: r2.old });
+        check("it is a thermal candidate, the only one", JSON.stringify(r2.cands) === JSON.stringify([r2.id]), r2.cands);
+        const sp2 = r2.last[0];
+        const dq = Math.hypot(corner.x - eye.x, corner.y - eye.y, corner.z - eye.z);
+        check("ONE marker for it (one ray), a real player.spawnParticle, IN the picture, on the line of sight of that corner, the size of a near point (bright warm)",
+            r2.last.length === 1 && r2.recs.length === 1 && r2.rays === 1 && inPicture(sp2) && Math.abs(offH(sp2) - offH(corner)) < 0.02 &&
+            Math.abs(sp2.size - Math.max(MIN_ANGLE, SIZE_MAX / dq) * Math.min(dq, PROJECT_MAX)) < 0.02 && sp2.rgb[0] === 1 && sp2.rgb[1] > 0.4 && sp2.rgb[1] < 0.5,
+            { last: r2.last, recs: r2.recs, rays: r2.rays, corner: deg(offH(corner)) });
+        await sleep(12);
+        check("after it: no candidate, no dragon in the world", (T.viewer(sim.id)?.cands ?? []).length === 0 && dragonsLeft() === 0, { cands: T.viewer(sim.id)?.cands?.length, left: dragonsLeft() });
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        Player.prototype.spawnParticle = origSP;
+        if (wrapped) try { DimProto.getEntities = origGE; } catch { /* */ }
+        try { if (dragon?.isValid) dragon.remove(); } catch { /* */ }
+        try { for (const e of dim.getEntities({ type: DRAGON })) e.remove(); } catch { /* none */ }
+    }
+}, { nocheats: true });
+
 test("viewfinder: thermal v0.2 cost — 24 villagers 8–17 blocks away behind a wall: ≤ 40 occlusion rays and ≤ 48 spawns per emission (the skeptic's ray cap), the span cache saves reverse rays; the time per viewer tick is logged", async () => {
     const X0 = Z.x0 + 16, Z0 = Z.z0;
     const mobs = [];
@@ -1093,6 +1268,146 @@ test("viewfinder: the camera menu — Sneak + Aim opens it; [Mode] and [Zoom] go
             { shown: r2.shown.length, eject: eject.calls.length });
     } finally {
         cycle.restore(); tierOf.restore(); help.restore(); eject.restore(); frames?.restore();
+    }
+}, { nocheats: true });
+
+// ── v0.2 menu round: the camera menu while the work queue holds the film ─────────
+// A real shutter and a real Darkroom Table: the capture jobs are held with the E2E seam of engine/capture_area.js
+// (data.holdUntil, as tests/e2e/scripts/e2e_flow.js holds them — nothing in play holds a capture), the develop job is a
+// real one that waits behind ANOTHER photographer's held frame: a held capture keeps the queue's active slot, whatever
+// order the queue gives captures and developments. A hold has no end of its own (a loaded server may need hundreds of
+// ticks for a frame): the test releases each one, and all of them in its finally. The queue's watchdog releases an
+// ACTIVE job that did no work for 400 ticks — the photographer's first frame is held about 110 ticks, the other's
+// about 30 once it is the active one (every wait between is a fixed number of ticks).
+test("viewfinder: the camera menu while the work queue holds the film (v0.2) — two frames of a real shutter held in the queue: 'Film: 2/12 ∙ …' AND 'still being exposed', no [Eject film]; [Develop] at a Darkroom Table with the camera in hand on top of them: both lines; the frames stored and the development still waiting: the film line and 'snapshots are still being developed', no [Eject film] — ENGINE.film.eject would answer 'Camera busy'; the queue empty: the film line alone and [Eject film]", async () => {
+    const TABLE = "filmcam:darkroom_table";
+    const K = {
+        film: "filmcam.msg.menu.film", exposing: "filmcam.msg.menu.exposing", developing: "filmcam.vf.menu_developing", frames: "filmcam.vf.menu_frames",
+        eject: "filmcam.msg.menu.btn.eject", busy: "filmcam.msg.shot.busy", develop: "filmcam.msg.dark.btn.develop",
+    };
+    const GAP = 13; // between two presses of one player: past the press debounce (10) and the shot gap (12)
+    const jobsOf = (sim) => M.ctx.queue.jobsOf(sim.id);
+    const kinds = (sim) => jobsOf(sim).map((j) => j.kind).sort();
+    const buttons = (f) => (f?.buttons ?? []).map((b) => b.text?.translate);
+    /** The lang keys of the body's lines, in order (lines() joins them with "§r\n" text nodes). */
+    const lineKeys = (body) => (Array.isArray(body?.rawtext) ? body.rawtext : [body]).map((x) => x?.translate).filter(Boolean);
+    const filmArgs = (body) => (findKey(body, K.film)?.with?.rawtext ?? []).map((x) => x.text ?? x.translate);
+    const realRaise = async (sim) => {
+        sim.useItemInSlot(0);
+        const up = !!(await waitFor(() => isUp(sim), 12, 1));
+        if (up) await sleep(12); // past the shutter guard (10 ticks after a raise) and the debounce
+        return up;
+    };
+    /** The Shoot button with the raised camera; every capture job of the player is held where it is. */
+    const shootHeld = async (sim) => {
+        const n0 = handCam(sim)?.film?.n ?? 0;
+        sim.useItemInSlot(0);
+        await sleep(2);
+        for (const j of jobsOf(sim)) if (j.kind === "capture") j.data.holdUntil = Number.POSITIVE_INFINITY;
+        return (handCam(sim)?.film?.n ?? 0) - n0;
+    };
+    const releaseOf = (sim) => { for (const j of jobsOf(sim)) if (j.data && j.data.holdUntil) j.data.holdUntil = 0; };
+    /** Sneak + Aim on the lowered camera: the menu, closed again. */
+    const menuOf = async (sim) => {
+        const r = await drive(async () => { sim.useItemInSlot(0); }, [close], 6);
+        const f = r.shown.filter((x) => x.player === sim.name)[0];
+        return { f, lines: lineKeys(f?.body), buttons: buttons(f), errors: r.errors };
+    };
+    let tablePos, rollA, rollB;
+    scriptedStart();
+    captureStart();
+    try {
+        const a = await stander("filmcam_vf_mq_a", 6, 4);
+        const b = spawnSim("filmcam_vf_mq_b", Z.x0 + 12, Z.z0 + 4, 0);
+        check("the harness observes the photographer's actionbar", proveCapture(a), CAPTURE.calls.slice(-2));
+        camera(a, { slot: 0 });
+        filmRolls(a, 1, 1);
+        give(a, "minecraft:red_dye", 2, 2);
+        give(a, "minecraft:yellow_dye", 2, 3);
+        give(a, "minecraft:blue_dye", 2, 4);
+        camera(b, { slot: 0 });
+        filmRolls(b, 1, 1);
+        await sleep(14);
+        const e0 = M.ctx.health.errorCount;
+
+        // ── 1. two frames of a real shutter, both still in the queue ──
+        check("a real press raises the camera", await realRaise(a), vfOf(a));
+        const shot1 = await shootHeld(a);
+        await sleep(GAP - 2);
+        const shot2 = await shootHeld(a);
+        rollA = handCam(a)?.film?.roll;
+        check("two real shutter presses: the camera counts two frames, two capture jobs of that roll are in the queue (held)", shot1 === 1 && shot2 === 1 && handCam(a)?.film?.n === 2 &&
+            JSON.stringify(kinds(a)) === '["capture","capture"]' && jobsOf(a).every((j) => j.data?.roll === rollA), { shot1, shot2, film: handCam(a)?.film, jobs: kinds(a) });
+        input.jump(a);
+        await sleep(2);
+        check("Jump lowers the camera", restored(a), state(a));
+        input.sneaking(a, true);
+        await sleep(GAP);
+        const m1 = await menuOf(a);
+        check("(a) the menu while the roll's frames are still being exposed: 'Film: 2/12 ∙ <mode>' FIRST and the 'still being exposed' line under it (that line used to stand in the film line's place)",
+            JSON.stringify(m1.lines) === JSON.stringify([K.film, K.exposing]) && JSON.stringify(filmArgs(m1.f?.body)) === JSON.stringify(["2", "12", "filmcam.mode.plain"]), { lines: m1.lines, body: m1.f?.body });
+        check("…[View frames] first, no [Eject film]", m1.buttons[0] === K.frames && !m1.buttons.includes(K.eject) && m1.errors.length === 0, m1.buttons);
+
+        // ── 2. another photographer's frame, held: the queue's active slot stays taken after A's frames ──
+        check("the other photographer raises with a real press", await realRaise(b), vfOf(b));
+        const shotB = await shootHeld(b);
+        rollB = handCam(b)?.film?.roll;
+        input.jump(b);
+        check("the other photographer's frame is in the queue too (held)", shotB === 1 && JSON.stringify(kinds(b)) === '["capture"]' && !!rollB && rollB !== rollA, { shotB, jobs: kinds(b) });
+
+        // ── 3. [Develop] at the table with the camera in hand, the frames still exposing ──
+        input.sneaking(a, false);
+        const at = a.location;
+        tablePos = { x: Math.floor(at.x), y: Y, z: Math.floor(at.z) + 2 };
+        dim.setBlockType(tablePos, TABLE);
+        await sleep(GAP);
+        const rt = await drive(async () => { a.useItemInSlotOnBlock(0, tablePos, Direction.North, { x: 0.5, y: 0.5, z: 0 }); }, [press(K.develop)], 3);
+        check("a tap on the Darkroom Table with the camera in hand, [Develop snapshots: 2]: a real develop job joins the two captures", rt.left === 0 && rt.errors.length === 0 &&
+            JSON.stringify(kinds(a)) === '["capture","capture","develop"]', { jobs: kinds(a), shown: rt.shown.map((f) => buttons(f)), left: rt.left });
+        input.sneaking(a, true);
+        await sleep(GAP);
+        const m2 = await menuOf(a);
+        check("(b) frames still being exposed AND the development queued: the film line, then both lines — one per reason the film can't be ejected yet",
+            JSON.stringify(m2.lines) === JSON.stringify([K.film, K.exposing, K.developing]) && JSON.stringify(filmArgs(m2.f?.body)) === JSON.stringify(["2", "12", "filmcam.mode.plain"]), { lines: m2.lines, jobs: kinds(a) });
+        check("…no [Eject film]", m2.buttons[0] === K.frames && !m2.buttons.includes(K.eject), m2.buttons);
+
+        // ── 4. the frames are stored; the development waits (the queue's slot is the other photographer's held frame) ──
+        releaseOf(a);
+        await waitFor(() => !jobsOf(a).some((j) => j.kind === "capture"), 600, 1);
+        await sleep(GAP);
+        const premise = { a: kinds(a), b: kinds(b), stored: M.ctx.kv.ids().filter((k) => k.startsWith(`filmcam:fr|${rollA}|`)).length };
+        if (check("the scene for (c): both frames are stored, the player's only job is the development, still in the queue behind the other photographer's held frame",
+            JSON.stringify(premise.a) === '["develop"]' && JSON.stringify(premise.b) === '["capture"]' && premise.stored >= 2, premise)) {
+            const m3 = await menuOf(a);
+            check("(c) the film is being developed and nothing exposes: the film line and 'Snapshots are still being developed …' (before: the film line alone, [Eject film] gone without a word)",
+                JSON.stringify(m3.lines) === JSON.stringify([K.film, K.developing]), { lines: m3.lines, body: m3.f?.body });
+            check("…no [Eject film], [View frames] first", m3.buttons[0] === K.frames && !m3.buttons.includes(K.eject), m3.buttons);
+            const bar0 = CAPTURE.calls.length;
+            const rj = await drive(async () => { M.ENGINE.film.eject(a); }, [], 3);
+            check("the line tells the truth: ENGINE.film.eject now answers 'Camera busy, try again' — no confirmation, the film stays", actionbarWith(bar0, a.name, K.busy).length >= 1 &&
+                rj.shown.length === 0 && handCam(a)?.film?.n === 2 && JSON.stringify(kinds(a)) === '["develop"]', { shown: rj.shown.length, film: handCam(a)?.film, jobs: kinds(a) });
+        }
+
+        // ── 5. the queue empties: 'in a moment' has come ──
+        releaseOf(b);
+        await waitFor(() => M.ctx.queue.status().size === 0, 1500, 1);
+        await sleep(GAP);
+        const cam = handCam(a);
+        const c = a.getComponent("minecraft:inventory").container;
+        let snaps = 0;
+        for (let i = 0; i < c.size; i++) if (c.getItem(i)?.typeId.startsWith("filmcam:snapshot_")) snaps++;
+        check("the development is done: two snapshots, the film still in the camera (n 2, both frames marked developed)", snaps === 2 && cam?.film?.roll === rollA && cam.film.n === 2 &&
+            JSON.stringify(cam.film.dev) === "[0,1]", { snaps, film: cam?.film });
+        const m4 = await menuOf(a);
+        check("the menu now: the film line alone, and [Eject film] is back (after [View frames])", JSON.stringify(m4.lines) === JSON.stringify([K.film]) && m4.buttons[0] === K.frames && m4.buttons[1] === K.eject, { lines: m4.lines, buttons: m4.buttons });
+        check("no engine error on the way", M.ctx.health.errorCount === e0, M.ctx.health.errorCount - e0);
+    } finally {
+        try { for (const j of M.ctx.queue.jobs()) if (j.data && j.data.holdUntil) j.data.holdUntil = 0; } catch { /* */ }
+        captureEnd();
+        scriptedEnd();
+        try { if (tablePos) dim.setBlockType(tablePos, "minecraft:air"); } catch { /* */ }
+        await waitFor(() => M.ctx.queue.status().size === 0, 600, 2);
+        for (const r of [rollA, rollB]) try { if (r) deleteRoll(M.ctx.store, r); } catch { /* gone */ }
     }
 }, { nocheats: true });
 

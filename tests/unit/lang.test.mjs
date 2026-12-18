@@ -582,3 +582,79 @@ test("v0.2 texts, edited: a camera frame's viewer pages are whole sentences like
         assert.ok(!/экспозиц|экспонир/i.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
     }
 });
+
+// ── v0.2 menu round (2026-12-17): the camera menu's body and the raised camera's lines ──
+test("v0.2 the camera menu's second reason a film can't be ejected yet — snapshots still being developed at the Darkroom Table — reads like the first (frames still being exposed): what is going on and where, then the same promise that the film can be ejected in a moment, in the [Eject film] button's own verb; nothing asks to wait", () => {
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.vf.menu_developing"), "Snapshots are still being developed at the Darkroom Table: the film can be ejected in a moment");
+    assert.equal(ru.get("filmcam.vf.menu_developing"), "Снимки ещё проявляются на проявочном столе: плёнку можно будет вынуть чуть позже");
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        const promise = (k) => lang.get(k).slice(lang.get(k).indexOf(":") + 1);
+        assert.ok(lang.get("filmcam.vf.menu_developing").includes(": "), `${code}: reason, then the promise`);
+        assert.equal(promise("filmcam.vf.menu_developing"), promise("filmcam.msg.menu.exposing"), `${code}: both lines end in the same promise`);
+        assert.ok(promise("filmcam.vf.menu_developing").length > 15, `${code}: "${lang.get("filmcam.vf.menu_developing")}"`);
+        for (const k of ["filmcam.vf.menu_developing", "filmcam.msg.menu.exposing"]) assert.ok(!/\bwait|дождитесь|подожд/i.test(lang.get(k)), `${code} ${k}: "${lang.get(k)}"`);
+        // body lines, not buttons: whole sentences without a full stop, like the film line above them
+        assert.ok(!/[.!]$/.test(lang.get("filmcam.vf.menu_developing")), `${code}: no full stop`);
+        // the block: appended under a '## menu v0.2' comment — the three builders of the round each append keys there, and
+        // the union merge (*.lang merge=union) may put another builder's keys between the comment and this one: the
+        // nearest comment above the key is what counts, not the line right above it
+        const raw = readFileSync(join(TEXTS, `${code}.lang`), "utf8").split("\n");
+        const at = raw.findIndex((l) => l.startsWith("filmcam.vf.menu_developing="));
+        const block = raw.slice(0, at).filter((l) => l.startsWith("## ")).at(-1);
+        assert.ok(at > 0 && block === "## menu v0.2", `${code}: the key's place (under '${block}')`);
+    }
+    // the promise names the button: [Eject film] / «Вынуть плёнку»
+    assert.ok(/\beject/i.test(en.get("filmcam.msg.menu.btn.eject")) && /\bejected\b/.test(en.get("filmcam.vf.menu_developing")));
+    assert.ok(/^Вынуть плёнку$/.test(ru.get("filmcam.msg.menu.btn.eject")) && /плёнку можно будет вынуть/.test(ru.get("filmcam.vf.menu_developing")));
+    // Russian for a child: the things being developed are «снимки» (the darkroom's button «Проявить снимки: N»), the word «проявляются»
+    assert.ok(/^Снимки ещё проявляются /.test(ru.get("filmcam.vf.menu_developing")) && /Проявить снимки/.test(ru.get("filmcam.msg.dark.btn.develop")));
+    // where: the table by its item name (en: 'Darkroom Table'; ru: «Проявочный стол», declined like «на проявочном столе» in
+    // 'Film finished: develop it at a Darkroom Table') — every develop job runs there: this film with the camera in hand,
+    // the player's Exposed Film, or this roll in a camera another player held at the table
+    assert.ok(en.get("filmcam.vf.menu_developing").includes(`at the ${en.get("DarkroomTable")}:`), en.get("DarkroomTable"));
+    assert.equal(ru.get("DarkroomTable"), "Проявочный стол");
+    assert.ok(ru.get("filmcam.vf.menu_developing").includes(" на проявочном столе:") && ru.get("filmcam.msg.film.finished").includes("на проявочном столе"));
+});
+
+test("v0.2 the raised camera's refusals: a hovering Creative player may raise, so the 'moving' line no longer says 'Stand' — 'Hold still to aim' (Russian «Остановитесь» fits both); 'Land first' stays for the others in the air; 'Switch to first person' (a line no code shows) is gone", () => {
+    const en = readLang("en_US"), gb = readLang("en_GB"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.msg.refuse.still"), "Hold still to aim");
+    assert.equal(gb.get("filmcam.msg.refuse.still"), "Hold still to aim");
+    assert.equal(ru.get("filmcam.msg.refuse.still"), "Остановитесь, чтобы навести");
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        assert.ok(!/\bstand\b|встаньте|стойте/i.test(lang.get("filmcam.msg.refuse.still")), `${code}: "${lang.get("filmcam.msg.refuse.still")}" — a flyer cannot stand`);
+        assert.ok(!lang.has("filmcam.msg.refuse.perspective"), `${code}: the first-person refusal`);
+        assert.deepEqual([...lang.keys()].filter((k) => k.startsWith("filmcam.msg.refuse.")).map((k) => k.split(".").pop()), ["still", "air", "water", "ride", "locked"], code);
+    }
+    assert.equal(en.get("filmcam.msg.refuse.air"), "Land first");
+    assert.equal(ru.get("filmcam.msg.refuse.air"), "Сначала приземлитесь");
+});
+
+test("v0.2 the first-raise chat lines say what the camera menu holds — the frames on the film still in the camera ([View frames], owner wish 5), the film ([Eject film]) and the mode — before its keys; the keys and the handbook pointer stay", () => {
+    const WANT = {
+        en_US: {
+            "filmcam.msg.hint.first": "Camera menu (frames, film, mode): %s + Aim / Shoot ∙ the Camera Handbook explains the rest",
+            "filmcam.vf.hint.first_controller": "Camera menu (frames, film, mode): %s + Use ∙ the Camera Handbook explains the rest",
+            "filmcam.vf.hint.first_keyboard": "Camera menu (frames, film, mode): Shift + right click ∙ the Camera Handbook explains the rest",
+        },
+        ru_RU: {
+            "filmcam.msg.hint.first": "Меню камеры (кадры, плёнка, режим): %s + «Навести / Снять» ∙ остальное — в Справочнике фотографа",
+            "filmcam.vf.hint.first_controller": "Меню камеры (кадры, плёнка, режим): %s + «Использовать» ∙ остальное — в Справочнике фотографа",
+            "filmcam.vf.hint.first_keyboard": "Меню камеры (кадры, плёнка, режим): Shift + ПКМ ∙ остальное — в Справочнике фотографа",
+        },
+    };
+    WANT.en_GB = WANT.en_US;
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        for (const [k, v] of Object.entries(WANT[code])) assert.equal(lang.get(k), v, `${code} ${k}`);
+    }
+    // the words in the brackets are the menu's own: [View frames], [Eject film], [Mode: …]
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.ok(/frames/.test(en.get("filmcam.vf.menu_frames")) && /film/.test(en.get("filmcam.msg.menu.btn.eject")) && /^Mode:/.test(en.get("filmcam.msg.menu.btn.mode")));
+    assert.ok(/кадры/.test(ru.get("filmcam.vf.menu_frames")) && /плёнку/.test(ru.get("filmcam.msg.menu.btn.eject")) && /^Режим:/.test(ru.get("filmcam.msg.menu.btn.mode")));
+    // the Aim / Shoot button is named as the item's button calls it
+    assert.ok(WANT.en_US["filmcam.msg.hint.first"].includes(en.get("filmcam.action.camera")) && WANT.ru_RU["filmcam.msg.hint.first"].includes(`«${ru.get("filmcam.action.camera")}»`));
+});

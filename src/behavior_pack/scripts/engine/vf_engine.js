@@ -29,7 +29,11 @@
 //    frames) → ENGINE.viewer.openCameraFrames (the menu again when it shows nothing), [Eject film] → ENGINE.film.eject,
 //    [Mode: …], [Zoom: …] (the R5 fallback, on for the beta), [Picture: …] → ENGINE.viewer.cycleTier, [Help] →
 //    ENGINE.book.openChapter(player, "camera"). Mode and zoom go onto the camera (the next raise uses them); every
-//    camera write spreads the parsed data, so fields of other areas (v0.2 CamFilm.dev) are carried over.
+//    camera write spreads the parsed data, so fields of other areas (v0.2 CamFilm.dev) are carried over. The body
+//    is the film line ('Film: 3/12 ∙ <mode>') — always, when a film is loaded — plus one line while frames are still
+//    being exposed and one while snapshots are being developed (menuJobs reads EVERY job of the work queue, in any
+//    order): exactly then ENGINE.film.eject would answer 'Camera busy', so [Eject film] is left out and the line
+//    says that the film can be ejected in a moment.
 //  * guards while raised: the photographer's block breaks and attacks are cancelled (before-events: cancel only).
 // Before-event handlers here only read, set ev.cancel and change memory (F28); everything else runs in normal mode.
 
@@ -46,7 +50,7 @@ import { VF_TITLE_OPTIONS, TITLE_CLEAR, TITLE_CLEAR_OPTIONS } from "../core/ui_c
 import { modeName, zoomText } from "../core/caption.js";
 import { parseCam, ITEM_FILM } from "../core/item_data.js";
 import { shotGapOpen } from "../core/press.js";
-import { tr } from "../text.js";
+import { tr, lines } from "../text.js";
 import { createThermal } from "./vf_thermal.js";
 
 /** R5 fallback (spec §3), ON for the beta (the PS5 stick and the keyboard under the Movement lock are unverified): the
@@ -112,6 +116,38 @@ export const __vf = {
 export function hasShotFrames(cam) {
     const n = cam?.film?.n;
     return typeof n === "number" && n > 0;
+}
+
+/**
+ * v0.2 (the instant shutter; the Darkroom Table with the camera in hand): what the work queue holds that keeps a
+ * loaded film in its camera. While any of it is there ENGINE.film.eject answers 'Camera busy' (engine/film_area.js:
+ * the player has a job, or the roll's rewind waits for its captures and for its development in the camera) — so the
+ * camera menu leaves [Eject film] out and says why, one line per kind:
+ *  - exposing: the capture jobs of the loaded roll, whoever pressed the shutter (a camera handed over still has its
+ *    frames in the queue), and the player's own captures of another roll (their other camera);
+ *  - developing: the player's own develop job (the table runs one per player: this film's frames with the camera in
+ *    hand, or an Exposed Film of theirs) and anyone's development of this roll IN a camera (job.data.camId).
+ * EVERY job is read and none is looked for at a place: which job is active, which waits and which was set aside for
+ * another says nothing here (the menu used to read the player's first job alone — with a development ahead of a
+ * capture, or behind one, it told half of it or nothing).
+ * @param {readonly any[] | null | undefined} jobs ctx.queue.jobs(): core/queue.js Jobs in any order
+ * @param {string} playerId the player the menu is for
+ * @param {string | undefined} roll the loaded film's roll (undefined: no film)
+ * @returns {{ exposing: number, developing: number, held: boolean }} held: [Eject film] would be refused now
+ */
+export function menuJobs(jobs, playerId, roll) {
+    let exposing = 0, developing = 0, other = 0;
+    for (const j of jobs ?? []) {
+        if (!j) continue;
+        const mine = String(j.playerId) === String(playerId);
+        const ofRoll = roll !== undefined && j.data?.roll === roll;
+        if (j.kind === "capture") {
+            if (mine || ofRoll) exposing++;
+        } else if (j.kind === "develop") {
+            if (mine || (ofRoll && !!j.data?.camId)) developing++;
+        } else if (mine) other++;
+    }
+    return { exposing, developing, held: exposing + developing + other > 0 };
 }
 
 /** @param {Effect | RestoreStep} e */
@@ -527,6 +563,20 @@ export function createViewfinder(ctx, platform) {
         const i = ladder.indexOf(normalizeZoom(z, teleAllowed()));
         return ladder[(i + 1) % ladder.length];
     }
+    /**
+     * The work queue's hold on the film of a camera (menuJobs), read now: every job, the player's and the roll's. A
+     * queue that can't be read holds nothing (ENGINE.film.eject asks it again itself).
+     * @param {any} p @param {any} cam
+     */
+    function queueHold(p, cam) {
+        let jobs;
+        try {
+            jobs = ctx.queue.jobs();
+        } catch {
+            jobs = [];
+        }
+        return menuJobs(jobs, p.id, cam.film?.roll);
+    }
     /** What the menu shows, read now (null: no camera in the hand). @param {any} p */
     function menuState(p) {
         const slotIndex = ctx.items.selected(p);
@@ -534,25 +584,28 @@ export function createViewfinder(ctx, platform) {
         if (ctx.items.typeOf(slot) !== CAMERA_ID) return null;
         const cam = ctx.items.readCam(slot);
         if (!cam) return null;
-        let job;
-        try {
-            job = ctx.queue.jobOf(p.id);
-        } catch {
-            job = undefined;
-        }
-        return { slotIndex, cam, job };
+        return { slotIndex, cam, hold: queueHold(p, cam) };
     }
     /**
-     * The menu page. With no film loaded the body reads 'Film: ready ∙ <mode>' when a Film Roll is in the inventory, like
-     * the status line (hasRoll; the re-walk: 'No film' while a roll was there read as if it were missing), else 'No film'.
-     * @param {any} p @param {{ cam: any, job: any }} v
+     * The menu page. With a film loaded the body starts with 'Film: 3/12 ∙ <mode>' — always: the 'still being exposed'
+     * line used to take its place — then one line while frames are still being exposed and one while snapshots are being
+     * developed (menuJobs), each saying that the film can be ejected in a moment: [Eject film] is left out exactly then.
+     * With no film loaded the body reads 'Film: ready ∙ <mode>' when a Film Roll is in the inventory, like the status
+     * line (hasRoll; the re-walk: 'No film' while a roll was there read as if it were missing), else 'No film' — and
+     * nothing about the queue: there is no film to eject.
+     * @param {any} p @param {{ cam: any, hold: { exposing: number, developing: number, held: boolean } }} v
      */
     function menuForm(p, v) {
-        const { cam, job } = v;
-        const body = job && job.kind === "capture"
-            ? tr("filmcam.msg.menu.exposing")
-            : cam.film ? tr("filmcam.msg.menu.film", String(cam.film.n), String(cam.film.cap), modeName(cam.mode))
-                : tr(hasRoll(p) ? "filmcam.vf.menu_ready" : "filmcam.msg.menu.nofilm", modeName(cam.mode));
+        const { cam, hold } = v;
+        /** @type {any} */
+        let body;
+        if (cam.film) {
+            const film = tr("filmcam.msg.menu.film", String(cam.film.n), String(cam.film.cap), modeName(cam.mode));
+            const notes = [];
+            if (hold.exposing > 0) notes.push(tr("filmcam.msg.menu.exposing"));
+            if (hold.developing > 0) notes.push(tr("filmcam.vf.menu_developing"));
+            body = notes.length ? lines(film, ...notes) : film;
+        } else body = tr(hasRoll(p) ? "filmcam.vf.menu_ready" : "filmcam.msg.menu.nofilm", modeName(cam.mode));
         /** @type {string[]} */
         const ids = [];
         /** @type {{ text: any }[]} */
@@ -563,7 +616,7 @@ export function createViewfinder(ctx, platform) {
         };
         // v0.2 (owner wish 5): the negatives of the loaded film so far, also while its last frames are being captured
         if (hasShotFrames(cam)) add("frames", tr("filmcam.vf.menu_frames"));
-        if (cam.film && !job) add("eject", tr("filmcam.msg.menu.btn.eject"));
+        if (cam.film && !hold.held) add("eject", tr("filmcam.msg.menu.btn.eject"));
         add("mode", tr("filmcam.msg.menu.btn.mode", modeName(cam.mode)));
         if (MENU_ZOOM) add("zoom", tr("filmcam.msg.menu.btn.zoom", zoomText(normalizeZoom(cam.zoom, teleAllowed()))));
         let tier = "text";
@@ -604,11 +657,10 @@ export function createViewfinder(ctx, platform) {
                 return !shown; // the viewer took over, or nothing to show: the menu again
             }
             case "eject": {
-                let busy = false;
-                try {
-                    busy = ctx.queue.jobOf(p.id) !== undefined;
-                } catch { /* no queue: not busy */ }
-                if (cam.film && !busy && cam.film.roll === v.cam.film?.roll) ENGINE.film.eject(p);
+                if (!cam.film || cam.film.roll !== v.cam.film?.roll) return false;
+                // a job that came into the queue while the menu was open: the menu again — its body says why
+                if (queueHold(p, cam).held) return true;
+                ENGINE.film.eject(p);
                 return false;
             }
             case "mode":

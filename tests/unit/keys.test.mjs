@@ -49,8 +49,9 @@ const CONTRACT = Object.freeze({
     // the message table
     [`${M}vf.status`]: 4, [`${M}vf.status_nofilm`]: 2,
     [`${M}hint.touch`]: 1, [`${M}hint.keyboard`]: 0, [`${M}hint.controller`]: 1, [`${M}hint.first`]: 1,
+    // (refuse.perspective, §13's 'Switch to first person to aim', is gone: 'only if R8 fails' — R8 passed, the raise sets
+    // first person itself and no code ever showed the line)
     [`${M}refuse.still`]: 0, [`${M}refuse.air`]: 0, [`${M}refuse.water`]: 0, [`${M}refuse.ride`]: 0, [`${M}refuse.locked`]: 0,
-    [`${M}refuse.perspective`]: 0,
     [`${M}lowered.hurt`]: 0, [`${M}lowered.moved`]: 0,
     [`${M}film.loaded`]: 1, [`${M}film.none`]: 0,
     // v0.2 (the instant shutter): shot.click, shot.exposing ('Exposing… %s') and shot.lost_camera are retired — 'Click!
@@ -203,6 +204,20 @@ test("no dead contract keys: every filmcam.* key the contract lists is still wri
     }
     // the check bites: a contract key that IS shown passes, a made-up one would not
     assert.ok(used(`${M}shot.done`) && used("filmcam.tier.fine") && !used("filmcam.msg.shot.made_up"));
+});
+
+test("the refusal lines are exactly the reasons canRaise gives (core/standing.js): the prefix 'filmcam.msg.refuse.' alone would keep any line under it alive — 'Switch to first person to aim' was one no code could show", () => {
+    const REASONS = ["still", "air", "water", "ride", "locked"];
+    const want = REASONS.map((r) => refusalKey(/** @type {any} */ (r))).sort();
+    assert.deepEqual(want, REASONS.map((r) => `${M}refuse.${r}`).sort());
+    // every reason canRaise's source can return has its line (the Refusal type, read from the module itself)
+    const src = readFileSync(join(CORE, "standing.js"), "utf8");
+    const returned = [...new Set([...src.matchAll(/\bno\("([a-z]+)"\)/g)].map((m) => m[1]))].filter((r) => r !== "spectator").sort();
+    assert.deepEqual(returned, [...REASONS].sort(), "canRaise's reasons");
+    for (const code of LANGS) {
+        assert.deepEqual([...LANG[code].keys()].filter((k) => k.startsWith(`${M}refuse.`)).sort(), want, `${code}: the refusal lines`);
+    }
+    assert.ok(!Object.prototype.hasOwnProperty.call(CONTRACT, `${M}refuse.perspective`));
 });
 
 test("no orphan keys: every lang key is in the contract, in a core key table, or written in the scripts", () => {

@@ -10,8 +10,10 @@ import {
     pointsInBox, towardEye, intervalFor, nextLevel, dueViewers, hotDue, viewerDemand, viewerLoad,
     hotGridRows, hotGridDone, hotGridRays, isHotBlock, collectHot,
     targetsV2, topAim, aimCount, markV2, xrayAllowed, markerColorV2, dimmed, emitV2, QUERY_MAX, PREFILTER_MAX, nearestInCone,
+    WIDE_EXTENT, isWide, focusOf, pictureHalfAngle,
 } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { rayBox } from "../../src/behavior_pack/scripts/core/raymath.js";
+import { LARGE_TYPES, BOX_REACH } from "../../src/behavior_pack/scripts/engine/entities.js";
 
 const DEG = Math.PI / 180;
 const EYE = { x: 0, y: 65.62, z: 0 };
@@ -632,4 +634,249 @@ test("collectHot: hot blocks only, one per block (nearest hit), nearest 24, pull
     assert.equal(kept.length, HOT_MAX);
     assert.equal(kept[0].dist, 1);
     assert.equal(kept.at(-1).dist, 24);
+});
+
+// ── v0.2 menu round: a box that reaches far from its feet (the ender dragon) ──────
+/** The ender dragon's box as BDS 1.26.66.1 gives it (getAABB: extent 6.5, 2, 6.5, the centre 2 above the feet). */
+const dragonBox = (feet) => box(feet.x, feet.y + 2, feet.z, 6.5, 2, 6.5);
+const DRAGON_REACH = LARGE_TYPES.find((t) => t.type === "minecraft:ender_dragon").reach;
+/** The viewer of these tests: the eye 1.62 above y 64, looking south at 1× (vfov 60: the picture's half-angles 37.6° × 30°). */
+const V60 = { id: "me", eye: EYE, dir: SOUTH, vfov: 60 };
+const offAxis = (pt, eye = EYE, dir = SOUTH) => {
+    const v = { x: pt.x - eye.x, y: pt.y - eye.y, z: pt.z - eye.z };
+    return Math.acos(Math.min(1, (v.x * dir.x + v.y * dir.y + v.z * dir.z) / Math.hypot(v.x, v.y, v.z)));
+};
+/** Is the point inside the 4:3 picture of a viewer looking south with the vertical FOV vfov (degrees)? */
+const inPicture = (pt, vfov = 60, eye = EYE) => {
+    const z = pt.z - eye.z, tv = Math.tan((vfov * DEG) / 2);
+    return z > 0 && Math.abs(pt.x - eye.x) <= (4 / 3) * tv * z && Math.abs(pt.y - eye.y) <= tv * z;
+};
+
+test("v0.2 a dragon beside the viewer is a candidate: its feet are outside the view cone, a sphere of its reach around them is not — filterCandidates and the pre-filter keep an entry with a margin (the engine's LARGE_TYPES), and only that one", () => {
+    // the feet 10 east and 4 south of the viewer: 68° off the view axis, the cone is 57° — and a third of the picture is its box
+    const feet = { x: 10, y: 64, z: 4 };
+    const half = coneHalfAngle(60);
+    assert.ok(offAxis(feet) > half + 10 * DEG && offAxis(feet) < 75 * DEG, `the feet ${Math.round(offAxis(feet) / DEG)}° off the axis, the cone ${Math.round(half / DEG)}°`);
+    assert.ok(inPicture({ x: 4, y: 65.62, z: 10 }) && inside({ x: 4, y: 65.62, z: 10 }, dragonBox(feet)), "a part of the box is in the picture");
+    const dragon = { id: "dragon", typeId: "minecraft:ender_dragon", location: feet };
+    assert.deepEqual(filterCandidates([dragon], V60), [], "no margin (the code before): no candidate — its feet are out of the cone");
+    const got = filterCandidates([{ ...dragon, margin: DRAGON_REACH }], V60);
+    assert.deepEqual(got.map((c) => [c.id, c.heat, c.isPlayer]), [["dragon", "warm", false]]);
+    assert.ok(Math.abs(got[0].dist - Math.hypot(10, 1.62, 4)) < 1e-9, "its distance is still the feet's");
+    // the margin is that entity's alone: a cow at the same place stays out, with a zero or junk margin too
+    const cow = { id: "cow", typeId: "minecraft:cow", location: feet };
+    assert.deepEqual(filterCandidates([cow, { ...cow, id: "c0", margin: 0 }, { ...cow, id: "c1", margin: -3 }, { ...cow, id: "c2", margin: NaN }, { ...dragon, margin: DRAGON_REACH }], V60).map((c) => c.id), ["dragon"]);
+    // …and it is no licence to see behind: a dragon whose whole reach is behind the viewer is out
+    assert.deepEqual(filterCandidates([{ ...dragon, location: { x: 0, y: 64, z: -30 }, margin: DRAGON_REACH }], V60), []);
+    // a margin reaches only as far as it is long: 65 blocks out at the same angle the sphere no longer touches the cone
+    const far = { x: 60, y: 64, z: 24 };
+    assert.ok(offAxis(far) - Math.asin(DRAGON_REACH / Math.hypot(60, 1.62, 24)) > half && offAxis({ x: 30, y: 64, z: 12 }) - Math.asin(DRAGON_REACH / Math.hypot(30, 1.62, 12)) < half);
+    assert.equal(filterCandidates([{ ...dragon, location: { x: 30, y: 64, z: 12 }, margin: DRAGON_REACH }], V60).length, 1, "32 blocks out it still does");
+    assert.deepEqual(filterCandidates([{ ...dragon, location: far, margin: DRAGON_REACH }], V60), []);
+    // the engine's pre-filter (one location read each) passes the margin on: the same answer before the costly reads
+    const located = [{ ref: "cow", location: feet }, { ref: "dragon", location: feet, margin: DRAGON_REACH }, { ref: "ahead", location: { x: 0, y: 64, z: 30 } }];
+    assert.deepEqual(nearestInCone(located, V60), ["dragon", "ahead"]);
+    assert.deepEqual(nearestInCone(located.map((e) => ({ ref: e.ref, location: e.location })), V60), ["ahead"], "without the margin: dropped");
+    // the table: the dragon's reach covers its box's far top corner and is wider than the margin the camera gives every mob
+    assert.ok(DRAGON_REACH >= Math.hypot(6.5, 4, 6.5) && DRAGON_REACH > BOX_REACH);
+});
+
+test("v0.2 focusOf: the point of a box nearest the view axis by angle — on the axis where it passes through the box, else on the box's outline; never a point merely near the axis line while it lies beside the viewer", () => {
+    const b = dragonBox({ x: 10, y: 64, z: 4 }); // x 3.5…16.5, y 64…68, z −2.5…10.5: the axis (x 0) misses it
+    const f = focusOf(b, EYE, SOUTH);
+    // the west face's far vertical edge at eye height: (3.5, 65.62, 10.5), 18.4° off the axis
+    assert.ok(Math.abs(f.x - 3.5) < 1e-9 && Math.abs(f.z - 10.5) < 1e-9 && Math.abs(f.y - 65.62) < 1e-6, JSON.stringify(f));
+    assert.ok(Math.abs(offAxis(f) - Math.atan(3.5 / 10.5)) < 1e-9 && inPicture(f));
+    // the point nearest the axis in blocks is no answer: every point of that face is 3.5 from the line, the near ones far out of view
+    assert.ok(!inPicture({ x: 3.5, y: 65.62, z: 4 }), "the same face beside the viewer: 41° off, outside the picture");
+    // no point of the box is nearer the axis by angle (a dense sample of the whole box)
+    let best = Infinity;
+    for (let i = 0; i <= 26; i++) for (let j = 0; j <= 8; j++) for (let k = 0; k <= 26; k++) best = Math.min(best, offAxis({ x: 3.5 + i * 0.5, y: 64 + j * 0.5, z: -2.5 + k * 0.5 }));
+    assert.ok(offAxis(f) <= best + 1e-9, `${offAxis(f)} vs the sample's ${best}`);
+    // the same for other views and boxes: the focus is in the box and no sampled point beats it
+    const rnd = lcg(7);
+    for (let n = 0; n < 200; n++) {
+        const bx = box((rnd() - 0.5) * 40, 60 + rnd() * 12, (rnd() - 0.5) * 40, 0.5 + rnd() * 7, 0.5 + rnd() * 3, 0.5 + rnd() * 7);
+        const yaw = rnd() * 2 * Math.PI, pitch = (rnd() - 0.5) * 2;
+        const dir = { x: Math.cos(pitch) * Math.sin(yaw), y: Math.sin(pitch), z: Math.cos(pitch) * Math.cos(yaw) };
+        const g = focusOf(bx, EYE, dir);
+        assert.ok(Math.abs(g.x - bx.center.x) <= bx.extent.x + 1e-9 && Math.abs(g.y - bx.center.y) <= bx.extent.y + 1e-9 && Math.abs(g.z - bx.center.z) <= bx.extent.z + 1e-9, `case ${n}: in the box`);
+        let sample = Infinity;
+        for (let i = 0; i <= 12; i++) for (let j = 0; j <= 12; j++) for (let k = 0; k <= 12; k++) {
+            sample = Math.min(sample, offAxis({ x: bx.center.x + (i / 6 - 1) * bx.extent.x, y: bx.center.y + (j / 6 - 1) * bx.extent.y, z: bx.center.z + (k / 6 - 1) * bx.extent.z }, EYE, dir));
+        }
+        assert.ok(offAxis(g, EYE, dir) <= sample + 1e-6, `case ${n}: ${offAxis(g, EYE, dir)} vs ${sample}`);
+    }
+    // the axis through the box: the middle of its way through it; the eye inside the box: of its way out
+    const ahead = dragonBox({ x: 2, y: 64, z: 14 }); // z 7.5…20.5 on the axis
+    const m = focusOf(ahead, EYE, SOUTH);
+    assert.ok(Math.abs(m.x) < 1e-9 && Math.abs(m.y - EYE.y) < 1e-9 && Math.abs(m.z - 14) < 1e-9, JSON.stringify(m));
+    const around = dragonBox({ x: 1, y: 64, z: 2 }); // the eye inside: z −4.5…8.5
+    const o = focusOf(around, EYE, SOUTH);
+    assert.ok(Math.abs(o.x) < 1e-9 && Math.abs(o.z - 4.25) < 1e-9, JSON.stringify(o));
+});
+
+test("v0.2 the near points of a wide box gather where the viewer looks: a dragon beside the viewer gets its points on the part of its box that is in the picture (before: around its centre, every one out of view); other boxes keep their points bit for bit", () => {
+    const b = dragonBox({ x: 10, y: 64, z: 4 });
+    assert.ok(isWide(b) && !isWide(GOLEM) && !isWide(COW) && !isWide(box(0, 66, 20, 2.01, 2, 2.01)), "wide: the dragon, not a ghast (4 × 4 × 4)");
+    assert.ok(WIDE_EXTENT > 2.01 && WIDE_EXTENT < 6.5 && WIDE_EXTENT === BOX_REACH / 2);
+    assert.ok(Math.hypot(10, 0.38, 4) < NEAR_POINTS_D, "near: its v0.1 points, not one blob");
+    // without a view direction (the code before): the points around the centre — none in the picture
+    for (const seed of [1, 2, 3, 4, 5]) {
+        const old = targetsV2(b, EYE, lcg(seed));
+        assert.equal(old.length, 4);
+        assert.ok(old.every((a) => !inPicture(a.q)), `seed ${seed}: every point of the old pattern is out of the picture`);
+    }
+    // with it: around the focus. Over many jitters almost every point is in the picture, and each lies on the box's
+    // side facing the eye (the west face, x 3.5), just outside it, on the line of sight of a point inside the box
+    let all = 0, shown = 0;
+    for (let seed = 1; seed <= 200; seed++) {
+        const aims = targetsV2(b, EYE, lcg(seed), SOUTH);
+        assert.equal(aims.length, 4, "one point per band of its height, as for every mob");
+        for (const a of aims) {
+            all++;
+            if (inPicture(a.q)) shown++;
+            assert.ok(Math.abs(a.q.x - (3.5 - SURFACE_GAP * a.u.x)) < 1e-6 && a.q.z > 0 && a.q.z < 10.5 && a.q.y > 64 && a.q.y < 68, JSON.stringify(a.q));
+            assert.ok(Math.abs(a.d - Math.hypot(a.q.x, a.q.y - EYE.y, a.q.z)) < 1e-9 && a.far === false);
+            assert.equal(a.ang, Math.max(MIN_ANGLE, SIZE_MAX / a.d), "the v0.1 size of a wide box (0.8) by angle");
+        }
+        assert.ok(aims.some((a) => inPicture(a.q)), `seed ${seed}: a point in the picture in every emission`);
+    }
+    assert.ok(shown / all > 0.9, `${shown} of ${all} points in the picture`);
+    // no jitter (rng 0.5): the four points stand in the focus's column
+    const col = targetsV2(b, EYE, () => 0.5, SOUTH);
+    assert.ok(col.every((a) => Math.abs(Math.atan2(a.q.x, a.q.z) - Math.atan(3.5 / 10.5)) < 1e-6), "all on the line of sight of the focus's column");
+    // one per band of the 4-block height (0.5, 1.5, 2.5, 3.5 above the feet; SURFACE_GAP toward the eye moves them by less than 0.02)
+    col.forEach((a, k) => assert.ok(Math.abs(a.q.y - (64.5 + k)) < 0.02, `band ${k}: y ${a.q.y}`));
+    // a wide box the viewer looks straight at: the points around the axis, on its near face
+    const ahead = dragonBox({ x: 2, y: 64, z: 14 });
+    for (const a of targetsV2(ahead, EYE, () => 0.5, SOUTH)) assert.ok(Math.abs(a.q.x) < 1e-9 && Math.abs(a.q.z - (7.5 - SURFACE_GAP * a.u.z)) < 1e-6, JSON.stringify(a.q));
+    // every other box: the same aims with and without the direction, bit for bit; a far wide box stays one blob at its centre
+    for (const bx of [COW, GOLEM, box(3, 66, 9, 2.01, 2, 2.01), box(-8, 64.9, 6, 1, 0.9, 1)]) {
+        assert.deepEqual(targetsV2(bx, EYE, lcg(11), SOUTH), targetsV2(bx, EYE, lcg(11)));
+        assert.deepEqual(targetsV2(bx, EYE, lcg(11), { x: 1, y: 0, z: 0 }), targetsV2(bx, EYE, lcg(11)));
+    }
+    const farDragon = dragonBox({ x: 20, y: 64, z: 30 });
+    const blob = targetsV2(farDragon, EYE, lcg(1), SOUTH);
+    assert.deepEqual([blob.length, blob[0].far, blob[0].q], [1, true, farDragon.center]);
+    // pointsInBox with a focus: always inside the box (a point may lie on a side face), one per band
+    for (const seed of [1, 9, 77]) {
+        const pts = pointsInBox(b, lcg(seed), { x: 3.5, y: 65.62, z: 10.5 });
+        assert.equal(pts.length, 4);
+        for (const q of pts) assert.ok(q.x >= 3.5 && q.x <= 3.5 + 3.25 + 1e-9 && q.z <= 10.5 && q.z >= 10.5 - 3.25 - 1e-9 && q.y > 64 && q.y < 68, JSON.stringify(q));
+    }
+});
+
+test("v0.2 emitV2 with the view direction: the dragon beside the viewer is drawn in the picture — four markers on its box, clear sight, within the caps; without the direction (a caller that passes none) nothing changes", () => {
+    const b = dragonBox({ x: 10, y: 64, z: 4 });
+    const cand = [{ id: "dragon", heat: "warm", box: b }];
+    const env = (dir) => ({ eye: EYE, dir, rng: lcg(3), now: 100, ray: counted(clearRay), spans: new Map() });
+    const withDir = emitV2(cand, [], false, env(SOUTH));
+    assert.equal(withDir.spawns.length, 4);
+    assert.ok(withDir.rays === 4 && withDir.rays <= RAY_BUDGET && withDir.spawns.length <= VIEWER_BUDGET);
+    assert.ok(withDir.spawns.filter((sp) => inPicture(sp)).length >= 3, JSON.stringify(withDir.spawns));
+    for (const sp of withDir.spawns) {
+        assert.deepEqual(sp.rgb, markerColorV2("warm"));
+        assert.ok(sp.x < 3.5 && sp.x > 3.4 && sp.size > 0.79 && sp.size <= SIZE_MAX + 1e-9, `on the box's near face with the v0.1 size: ${JSON.stringify(sp)}`);
+    }
+    const without = emitV2(cand, [], false, env(undefined));
+    assert.equal(without.spawns.length, 4);
+    assert.ok(without.spawns.every((sp) => !inPicture(sp)), "the old pattern: around the centre, out of the picture");
+});
+
+test("v0.2 the margin is generous, the box decides: with the view cone known a wide box that has no point inside it costs no ray and no marker (a dragon right behind the viewer, one too far to the side) — one with a corner inside is drawn; narrow boxes and callers without the cone are not touched", () => {
+    const half = coneHalfAngle(60);
+    const emit = (b, o = {}) => {
+        const ray = counted(clearRay);
+        const e = emitV2([{ id: "dragon", heat: "warm", box: b }], [], false, { eye: EYE, dir: SOUTH, half, rng: lcg(5), now: 100, ray, spans: new Map(), ...o });
+        return { n: e.spawns.length, rays: e.rays, calls: ray.calls.length, unseen: e.stats.unseen, spawns: e.spawns };
+    };
+    // right behind: the feet 8 blocks north — inside the reach (so a candidate), every point of the box behind the eye
+    const behind = dragonBox({ x: 0, y: 64, z: -8 });
+    assert.equal(filterCandidates([{ id: "dragon", typeId: "minecraft:ender_dragon", location: { x: 0, y: 64, z: -8 }, margin: DRAGON_REACH }], V60).length, 1, "the candidate filter keeps it: the eye is inside its reach");
+    assert.deepEqual(emit(behind), { n: 0, rays: 0, calls: 0, unseen: 1, spawns: [] });
+    // to the side: the nearest point of the box 62° off the axis, the cone is 57°
+    const side = dragonBox({ x: 12, y: 64, z: -3.5 }); // x 5.5…18.5, z −10…3: its nearest corner (5.5, ·, 3)
+    assert.ok(offAxis(focusOf(side, EYE, SOUTH)) > half && offAxis(focusOf(side, EYE, SOUTH)) < half + 6 * DEG);
+    assert.deepEqual([emit(side).n, emit(side).rays, emit(side).unseen], [0, 0, 1]);
+    // a little further south and a corner is inside the cone: drawn
+    const edge = dragonBox({ x: 12, y: 64, z: -2 }); // nearest corner (5.5, ·, 4.5): 51°
+    assert.ok(offAxis(focusOf(edge, EYE, SOUTH)) < half);
+    assert.deepEqual([emit(edge).n, emit(edge).unseen], [4, 0]);
+    // the scene of the fix, and the eye inside the box: drawn
+    assert.equal(emit(dragonBox({ x: 10, y: 64, z: 4 })).n, 4);
+    assert.equal(emit(dragonBox({ x: 1, y: 64, z: 2 })).n, 4);
+    // a far wide box (one blob) is left out by the same rule; in view it is one blob as before
+    assert.deepEqual([emit(dragonBox({ x: 30, y: 64, z: -30 })).n, emit(dragonBox({ x: 30, y: 64, z: -30 })).unseen], [0, 1]);
+    assert.equal(emit(dragonBox({ x: 5, y: 64, z: 30 })).n, 1);
+    // without the cone, or without the direction: every candidate is drawn as before (the engine passes both)
+    assert.equal(emit(behind, { half: undefined }).n, 4);
+    assert.equal(emit(behind, { dir: undefined }).n, 4);
+    // a narrow box is never left out here: the candidate filter's own cone test is its whole test
+    const cowBehind = box(0, 64.65, -5, 0.45, 0.65, 0.45);
+    const e = emitV2([{ id: "cow", heat: "warm", box: cowBehind }], [], false, { eye: EYE, dir: SOUTH, half, rng: lcg(5), now: 100, ray: counted(clearRay), spans: new Map() });
+    assert.deepEqual([e.spawns.length, e.stats.unseen], [2, 0]);
+});
+
+// ── v0.2 menu round, review: a FAR wide box partly in the picture ─────────────────
+test("v0.2 a far wide box whose centre is off the picture is marked at its focus: a dragon 16–40 blocks out beside the view axis, a part of its body in the picture, got one blob at its centre — off the picture, so nothing showed (at 1× and at 2×); a far box whose centre is in the picture stays one big blob; every other box is untouched", () => {
+    const drawn = (b, vfov, o = {}) => emitV2([{ id: "dragon", heat: "warm", box: b }], [], false,
+        { eye: EYE, dir: SOUTH, half: coneHalfAngle(vfov), pic: pictureHalfAngle(vfov), rng: lcg(5), now: 100, ray: counted(clearRay), spans: new Map(), ...o });
+    assert.ok(Math.abs(pictureHalfAngle(60) * CONE_FACTOR - coneHalfAngle(60)) < 1e-12, "the picture's cone: the candidates' cone without CONE_FACTOR");
+    // [the dragon's feet, the vfov]: its centre 16+ blocks out and off the picture, its nearest point in it
+    const SCENES = [[{ x: 16, y: 64, z: 10 }, 60], [{ x: 17, y: 64, z: 9 }, 60], [{ x: 20, y: 64, z: 14 }, 60], [{ x: 18, y: 64, z: 26 }, 32.2], [{ x: 20, y: 64, z: 30 }, 32.2]];
+    for (const [feet, vfov] of SCENES) {
+        const b = dragonBox(feet);
+        const what = `feet ${JSON.stringify(feet)} at ${vfov}°`;
+        assert.ok(Math.hypot(b.center.x, b.center.y - EYE.y, b.center.z) >= NEAR_POINTS_D, `${what}: far (one aim)`);
+        assert.ok(!inPicture(b.center, vfov) && !inCone(EYE, SOUTH, b.center, pictureHalfAngle(vfov)) && inPicture(focusOf(b, EYE, SOUTH), vfov), `${what}: the scene`);
+        // (feet 20 / 14: the centre 55° off the axis — inside the candidates' wider cone, outside the picture's own)
+        if (feet.z === 14) assert.ok(inCone(EYE, SOUTH, b.center, coneHalfAngle(vfov)), `${what}: the candidates' cone is not the picture's`);
+        // before (no picture cone): the blob at the centre, its whole disc off the picture's side
+        const old = drawn(b, vfov, { pic: undefined });
+        assert.equal(old.spawns.length, 1);
+        const sp0 = old.spawns[0], m0 = Math.hypot(sp0.x - EYE.x, sp0.y - EYE.y, sp0.z - EYE.z);
+        const hx = Math.atan((4 / 3) * Math.tan((vfov * DEG) / 2));
+        assert.ok(Math.atan2(sp0.x, sp0.z) - Math.atan(sp0.size / m0) > hx, `${what}: the old blob reaches no part of the picture`);
+        // now: one marker at the focus, in the picture, a near point's size, one ray
+        const em = drawn(b, vfov);
+        assert.deepEqual([em.spawns.length, em.rays, em.stats.clear, em.stats.unseen], [1, 1, 1, 0], what);
+        const sp = em.spawns[0];
+        assert.ok(inPicture(sp, vfov), `${what}: ${JSON.stringify(sp)}`);
+        const [t] = targetsV2(b, EYE, lcg(1), SOUTH, pictureHalfAngle(vfov));
+        assert.equal(t.far, false, "no far blob: no top fallback at the centre's column");
+        assert.ok(Math.abs(t.ang - Math.max(MIN_ANGLE, SIZE_MAX / t.d)) < 1e-12, `${what}: the v0.1 size of a wide box by angle`);
+        const f = focusOf(b, EYE, SOUTH);
+        assert.ok(Math.abs(Math.hypot(t.q.x - f.x, t.q.y - f.y, t.q.z - f.z) - SURFACE_GAP) < 1e-9 && !inside(t.q, b), `${what}: at the focus, SURFACE_GAP toward the eye (never on or in the body)`);
+        assert.ok(Math.abs(t.dc - Math.hypot(b.center.x, b.center.y - EYE.y, b.center.z)) < 1e-9, "dc: the centre's distance (the x-ray range)");
+    }
+    // a far wide box whose centre is in the picture: one blob at the centre with the whole box's size, as before
+    for (const feet of [{ x: 5, y: 64, z: 30 }, { x: 20, y: 64, z: 30 }]) {
+        const b = dragonBox(feet);
+        const [t] = targetsV2(b, EYE, lcg(1), SOUTH, pictureHalfAngle(60));
+        assert.deepEqual([t.far, t.q], [true, b.center]);
+        assert.deepEqual(targetsV2(b, EYE, lcg(1), SOUTH, pictureHalfAngle(60)), targetsV2(b, EYE, lcg(1), SOUTH));
+    }
+    // near wide boxes keep their four points around the focus; narrow boxes (far or near) are the same with or without it
+    const near = dragonBox({ x: 10, y: 64, z: 4 });
+    assert.deepEqual(targetsV2(near, EYE, lcg(3), SOUTH, pictureHalfAngle(60)), targetsV2(near, EYE, lcg(3), SOUTH));
+    for (const bx of [COW, GOLEM, box(30, 64.65, 20, 0.45, 0.65, 0.45), box(-25, 66, 20, 2, 2, 2)]) {
+        assert.deepEqual(targetsV2(bx, EYE, lcg(11), SOUTH, pictureHalfAngle(60)), targetsV2(bx, EYE, lcg(11)));
+    }
+    // occluded by a thin wall within the x-ray range: drawn dimmed in front of it (an x-ray like every aim), never the
+    // top fallback; beyond XRAY_RANGE hidden
+    const b = dragonBox({ x: 16, y: 64, z: 10 });
+    const f = focusOf(b, EYE, SOUTH);
+    const u = { x: f.x / Math.hypot(f.x, f.y - EYE.y, f.z), z: f.z / Math.hypot(f.x, f.y - EYE.y, f.z) };
+    const wall = [];
+    for (let y = 64; y <= 67; y++) wall.push({ x: Math.floor(u.x * 8), y, z: Math.floor(u.z * 8) });
+    const occ = drawn(b, 60, { ray: voxelRay(wall) });
+    assert.deepEqual([occ.spawns.length, occ.stats.occluded, occ.stats.top], [1, 1, 0], JSON.stringify(occ.stats));
+    assert.deepEqual(occ.spawns[0].rgb, dimmed(markerColorV2("warm")));
+    const far = dragonBox({ x: 20, y: 64, z: 30 });
+    assert.ok(Math.hypot(far.center.x, far.center.y - EYE.y, far.center.z) > XRAY_RANGE);
+    const fu = focusOf(far, EYE, SOUTH), fl = Math.hypot(fu.x, fu.y - EYE.y, fu.z);
+    const wall2 = [];
+    for (let y = 64; y <= 67; y++) wall2.push({ x: Math.floor((fu.x / fl) * 8), y, z: Math.floor((fu.z / fl) * 8) });
+    assert.equal(drawn(far, 32.2, { ray: voxelRay(wall2) }).spawns.length, 0);
 });
