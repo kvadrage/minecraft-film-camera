@@ -291,11 +291,12 @@ test("v0.2 /filmcam:status: 'Frames being exposed: N' counts the capture jobs in
     }
 });
 
-test("v0.2 /filmcam:status with nothing being exposed says 'Frames being exposed: 0' and no time per tick: the queue's pacer still holds the LAST busy period's level then (the next capture starts at 20 ms again), so an idle page would show a budget no capture gets", async () => {
+test("v0.2 /filmcam:status with nothing being exposed says 'Frames being exposed: 0' and no time per tick: with no capture in the queue there is no live budget to show — the idle queue reports what the NEXT capture will get (20 ms), not the last busy period's backed-off level", async () => {
     const op = player("op");
     const rec = engine({ "viewfinder.status": { raised: 0, names: [], particlesPerSecond: 0 } });
     try {
-        // the real queue engine after a slow busy period: its status keeps the backed-off level while it is idle…
+        // the real queue engine after a slow busy period: busy, its status is the pacer's backed-off level; idle, it is
+        // what the next capture gets again…
         let now = 100, clock = 0;
         const intervals = new Map();
         const qctx = {
@@ -317,14 +318,14 @@ test("v0.2 /filmcam:status with nothing being exposed says 'Frames being exposed
         assert.match(h.status(CONSOLE).message ?? "", /; frames being exposed 1 at 5 ms per tick;/);
         finished = true;
         tick(50);
-        assert.deepEqual([queue.status().size, queue.running(), queue.status().captureRayMs], [0, false, 5], "idle now, and the queue still reports the old level");
+        assert.deepEqual([queue.status().size, queue.running(), queue.status().captureRayMs], [0, false, CAPTURE_RAY_MS[0]], "idle now: the queue reports what the next capture gets, not the old level");
         l = await exposingLine();
         assert.deepEqual(l, { translate: "filmcam.status.exposing", with: { rawtext: [{ text: "0" }] } }, "the page: the count alone");
         assert.ok(!hasKey(c.shown.at(-1).body, "filmcam.status.capture_ms"));
         const line = h.status(CONSOLE).message ?? "";
         assert.match(line, /; frames being exposed 0; captures /);
         assert.ok(!/ms per tick/.test(line), line);
-        // …and the next capture does start at the full budget
+        // …and the next capture does start at that budget
         finished = false;
         capture();
         l = await exposingLine();
@@ -753,6 +754,58 @@ test("v0.2 inspectLines: the roll's frames in four named lines — stored, devel
     await flush();
     assert.deepEqual(frameLines(c.shown.at(-1).body), { kept: "—", dev: "—", exposing: "—", blank: "1" });
     assert.deepEqual(c.errors, []);
+});
+
+test("v0.2 /filmcam:status names a development set aside for captures (the work queue runs captures first): 'Paused while frames are being exposed: development ∙ Ann ∙ 2 s' right under the active job's line, and on the console line; nothing of it when no development stands aside — through the real queue engine too", async () => {
+    const base = {
+        version: "0.2.0", uptime: 250, vf: { raised: 0, names: [], particlesPerSecond: 0 },
+        store: { frames: 0, max: 192, rolls: 0, unseen: 0, bytes: 0 }, unseenAge: ORPHAN_AGE,
+        frames: { frames: 0, max: 128, bytes: 0 }, worldBytes: 0, settings: defaults(), features: FEATURES, debug: false, failures: 0, stubs: [],
+    };
+    const queue = { size: 2, waiting: 1, parked: 0, active: { jobId: "j2", playerId: "b", kind: "capture", age: 8 }, aside: { jobId: "j1", playerId: "a", kind: "develop", age: 60, waited: 44 }, stats: undefined, lastTickRays: 0, lastTickMs: 0 };
+    const ls = statusLines({ ...base, queue, activeName: "Bob", asideName: "Ann" });
+    const line = findKey(ls, "filmcam.status.aside");
+    assert.deepEqual(line?.with?.rawtext?.[0], { translate: "filmcam.status.kind.develop" }, "the kind's word");
+    assert.deepEqual(line?.with?.rawtext?.[1], { text: "Ann" }, "its player");
+    assert.deepEqual(texts(line?.with?.rawtext?.[2]), ["2\u00a0"], "how long it has stood aside: 44 ticks = 2 s");
+    const flat = ls.map((l) => l.translate ?? "");
+    assert.equal(flat.indexOf("filmcam.status.aside"), flat.indexOf("filmcam.status.active") + 1, "right under 'Active job: …'");
+    assert.match(statusLine({ ...base, queue, activeName: "Bob", asideName: "Ann" }), /queue 2 \(waiting 1, parked 0\), active capture of Bob for 0 s, develop of Ann set aside for captures for 2 s;/);
+    // a player who left: the id instead of the name; no development set aside: no line, the console line as before
+    assert.deepEqual(findKey(statusLines({ ...base, queue }), "filmcam.status.aside")?.with?.rawtext?.[1], { text: "a" });
+    const plain = { ...base, queue: { ...queue, aside: null }, activeName: "Bob" };
+    assert.ok(!hasKey(statusLines(plain), "filmcam.status.aside"));
+    assert.match(statusLine(plain), /active capture of Bob for 0 s; frames being exposed/);
+    // the real queue engine: a development runs, a capture is enqueued — the next tick the page names both
+    const ann = player("ann"), bob = player("bob");
+    const rec = engine({ "viewfinder.status": { raised: 0, names: [], particlesPerSecond: 0 } });
+    try {
+        let now = 100, clock = 0;
+        const intervals = new Map();
+        const qctx = {
+            now: () => now, clock: () => clock, runInterval: (fn) => { const id = intervals.size + 1 + now; intervals.set(id, fn); return id; }, clearRun: (id) => intervals.delete(id),
+            run: (fn) => fn(), error: (w, e) => { throw e; }, settings: { get: () => ({ captureLoad: "normal" }) }, actionbar: { progress() {} }, playerById: () => undefined, on: () => () => {},
+        };
+        const queueEngine = createQueueEngine(/** @type {any} */ (qctx));
+        const tick = () => { now += 1; for (const fn of [...intervals.values()]) fn(); };
+        queueEngine.enqueue({ playerId: "ann", kind: "develop", perKind: 1, data: { roll: "abcd1234" }, handlers: { step: () => { clock += 5; return 0; }, done: () => false, finish() {} } });
+        tick();
+        queueEngine.enqueue({ playerId: "bob", kind: "capture", perKind: 3, data: { roll: "efgh5678", i: 0 }, handlers: { step: () => { clock += 10; return 16; }, done: () => false, finish() {} } });
+        for (let k = 0; k < 41; k++) tick();
+        const { c, h, flush, ctx } = fakeCtx({ admins: ["ann"], players: [ann, bob] });
+        ctx.queue = queueEngine;
+        h.status(asPlayer(ann));
+        await flush();
+        const body = c.shown.at(-1).body.rawtext.filter((x) => x.text !== "§r\n");
+        const k = body.findIndex((x) => hasKey(x, "filmcam.status.aside"));
+        assert.ok(k > 0 && hasKey(body[k - 1], "filmcam.status.active") && hasKey(body[k - 1], "filmcam.status.kind.capture"), "under the active capture's line");
+        assert.deepEqual([body[k].with.rawtext[0], body[k].with.rawtext[1], texts(body[k].with.rawtext[2])], [{ translate: "filmcam.status.kind.develop" }, { text: "ann" }, ["2\u00a0"]]);
+        assert.deepEqual([arg(body, "filmcam.status.queue", 0), arg(body, "filmcam.status.queue", 1), arg(body, "filmcam.status.queue", 2)], ["2", "1", "0"], "'Work queue: 2 ∙ waiting: 1 ∙ parked: 0': the development set aside is the one waiting");
+        assert.match(h.status(CONSOLE).message ?? "", /active capture of bob for 2 s, develop of ann set aside for captures for 2 s;/);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
 });
 
 test("/filmcam:status and /filmcam:inspect durations are whole seconds: «0 с назад», never «0.4 с назад» (the server can't know the reader's language)", () => {

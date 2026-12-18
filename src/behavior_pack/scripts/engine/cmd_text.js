@@ -14,6 +14,7 @@ import { dimensionName, modeName, processName, zoomText } from "../core/caption.
  * @typedef {{
  *   size: number, waiting: number, parked: number, reserved?: number,
  *   active: { jobId: string, playerId: string, kind: string, age: number } | null,
+ *   aside?: { jobId: string, playerId: string, kind: string, age: number, waited: number } | null,
  *   stats?: Record<string, KindStats>, lastTickRays?: number, lastTickMs?: number, captureRayMs?: number,
  * }} QueueStatusLike
  * @typedef {{
@@ -22,6 +23,7 @@ import { dimensionName, modeName, processName, zoomText } from "../core/caption.
  *   vf?: { raised: number, names: string[], particlesPerSecond: number },
  *   queue?: QueueStatusLike,
  *   activeName?: string,
+ *   asideName?: string,
  *   exposing?: number,
  *   captureMs?: number,
  *   store?: { frames: number, max: number, rolls: number, unseen: number, bytes?: number, budgetBytes?: number, bytesMax?: number, estimated?: number },
@@ -35,10 +37,14 @@ import { dimensionName, modeName, processName, zoomText } from "../core/caption.
  *   stubs: string[],
  * }} StatusData
  *   Every reading may be missing (it threw): the page shows "?" for it, never fails. unseenAge: ORPHAN_AGE in ticks.
+ *   queue (engine/queue_engine.js status()): the work queue runs captures before developments, so a development that
+ *   has started may be SET ASIDE for captures — queue.aside (it is counted in queue.waiting; waited: the ticks it has
+ *   stood aside this time), with its player's name in asideName: the page names it on a line of its own under the
+ *   active job's, 'Paused while frames are being exposed: development ∙ Ann ∙ 2 s'.
  *   exposing: capture jobs in the work queue — frames still finishing after the instant shutter (v0.2); captureMs: the
- *   time per tick a capture job gets now (the pacer's 20 / 10 / 5 ms, 5 with captureLoad light) — shown only while
- *   exposing > 0: with no capture in the queue the pacer's level is the LAST busy period's (the next one starts at 20
- *   again, engine/queue_engine.js), so an idle page would show a budget no capture gets.
+ *   time per tick a capture job that starts now gets (the pacer's 20 / 10 / 5 ms, 5 with captureLoad light) — shown
+ *   only while exposing > 0: with no capture in the queue it is no live number (idle, the queue reports what the next
+ *   capture will get: 20 ms, 5 at light — engine/queue_engine.js status()).
  *   store (core storeStatus; v0.2): budgetBytes of bytesMax is the film store's BYTE BUDGET beside the frame caps — what
  *   the shutter's room check counts (F36 bytes of the frame records: exact for frames committed or measured in this
  *   session, the rest by estimate) against FILM_STORE_BYTES_MAX; estimated: how many stored frames still count by
@@ -69,7 +75,7 @@ export const onOffRaw = (on) => tr(on ? "filmcam.settings.on" : "filmcam.setting
 const exposingNow = (d) => typeof d.exposing === "number" && d.exposing > 0;
 /**
  * 'Frames being exposed: 2 ∙ capture time per tick: 20 ms'; with none in the queue 'Frames being exposed: 0' alone
- * (the pacer's level is stale then: see StatusData).
+ * (no live number then: see StatusData).
  * @param {StatusData} d
  */
 export function exposingRaw(d) {
@@ -111,6 +117,7 @@ export function statusLines(d) {
     if (q && q.active) {
         out.push(tr("filmcam.status.active", kindRaw(q.active.kind), d.activeName ?? q.active.playerId, durationRaw(q.active.age)));
     } else out.push(tr("filmcam.status.active_none"));
+    if (q && q.aside) out.push(tr("filmcam.status.aside", kindRaw(q.aside.kind), d.asideName ?? q.aside.playerId, durationRaw(q.aside.waited)));
     out.push(exposingRaw(d));
     const cap = kindNumbers(q?.stats?.capture), dev = kindNumbers(q?.stats?.develop);
     out.push(tr("filmcam.status.captures", num(cap.jobs), msRaw(cap.avg), msRaw(cap.max)));
@@ -138,11 +145,12 @@ export function statusLine(d) {
     const q = d.queue;
     const cap = kindNumbers(q?.stats?.capture), dev = kindNumbers(q?.stats?.develop);
     const active = q && q.active ? `${q.active.kind} of ${d.activeName ?? q.active.playerId} for ${durationText(q.active.age)}` : "none";
+    const aside = q && q.aside ? `, ${q.aside.kind} of ${d.asideName ?? q.aside.playerId} set aside for captures for ${durationText(q.aside.waited)}` : "";
     const parts = [
         `Film Camera v${d.version}`,
         `running ${durationText(d.uptime)}`,
         `raised ${d.vf ? num(d.vf.raised) : "?"}${d.vf && d.vf.names.length ? ` (${d.vf.names.join(", ")})` : ""}`,
-        `queue ${q ? num(q.size) : "?"} (waiting ${q ? num(q.waiting) : "?"}, parked ${q ? num(q.parked) : "?"}), active ${active}`,
+        `queue ${q ? num(q.size) : "?"} (waiting ${q ? num(q.waiting) : "?"}, parked ${q ? num(q.parked) : "?"}), active ${active}${aside}`,
         `frames being exposed ${num(d.exposing)}${exposingNow(d) ? ` at ${num(d.captureMs)} ms per tick` : ""}`,
         `captures ${num(cap.jobs)} avg ${num(Math.round(cap.avg))} ms max ${num(Math.round(cap.max))} ms`,
         `developments ${num(dev.jobs)} avg ${num(Math.round(dev.avg))} ms max ${num(Math.round(dev.max))} ms`,

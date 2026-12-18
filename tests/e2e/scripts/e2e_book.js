@@ -176,8 +176,9 @@ test("book: player V1: an operator's /filmcam:status shows the full status page 
             dataOf(b) === `${kb(st.budgetBytes)}/${kb(FILM_STORE_BYTES_MAX)}` && st.bytesMax === FILM_STORE_BYTES_MAX && st.budgetBytes > 0 && st.budgetBytes < 3 * FRAME_BYTES_EST &&
             !hasKey(b, "filmcam.status.store_est"), { shown: dataOf(b), budgetBytes: st.budgetBytes, bytesMax: st.bytesMax });
         info("v0.2 store bytes", { frames: st.frames, budgetBytes: st.budgetBytes, v01Estimate: st.bytes, note: "3 fixture frames (80×60, R1 records) on emulated BDS; v0.1 printed the estimate" });
-        check("v0.2 'Frames being exposed: 0' — no capture job in the queue, so no time per tick beside it (idle, the queue's pacer holds the last busy period's level; the next capture starts at 20 ms again)",
-            argOf(b, "filmcam.status.exposing", 0) === "0" && !hasKey(b, "filmcam.status.capture_ms") && CAPTURE_RAY_MS.includes(M.ctx.queue.status().captureRayMs),
+        check("v0.2 'Frames being exposed: 0' — no capture job in the queue, so no time per tick beside it (idle, the queue reports what the next capture will get: 20 ms, 5 at captureLoad light)",
+            argOf(b, "filmcam.status.exposing", 0) === "0" && !hasKey(b, "filmcam.status.capture_ms") &&
+            M.ctx.queue.status().captureRayMs === (M.ctx.settings.get().captureLoad === "light" ? CAPTURE_RAY_MS_LIGHT : CAPTURE_RAY_MS[0]),
             { line: findKey(b, "filmcam.status.exposing"), queue: M.ctx.queue.status().captureRayMs });
         // as after a world load: the index knows the frames' keys, not their sizes — the budget counts them by estimate
         M.inject.reloadWorldStore();

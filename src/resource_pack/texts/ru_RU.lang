@@ -428,3 +428,5 @@ filmcam.status.exposing=Кадров готовится: %s
 filmcam.status.capture_ms=время съёмки за тик: %s
 ## flow v0.2
 filmcam.viewer.again=Посмотреть ещё раз
+## queue v0.2
+filmcam.status.aside=На паузе, пока готовятся кадры: %s ∙ %s ∙ %s

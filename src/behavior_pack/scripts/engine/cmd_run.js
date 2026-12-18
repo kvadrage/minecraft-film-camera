@@ -208,6 +208,7 @@ export function createCommands(ctx, deps) {
         const now = ctx.now();
         const queue = read("queue", () => ctx.queue.status());
         const active = queue?.active;
+        const aside = queue?.aside; // a development set aside for captures (the queue runs captures first)
         const settings = ctx.settings.get();
         return {
             version: ctx.version,
@@ -215,9 +216,11 @@ export function createCommands(ctx, deps) {
             vf: read("viewfinder", () => ENGINE.viewfinder.status()),
             queue,
             activeName: active ? read("player", () => ctx.playerById(active.playerId)?.name) : undefined,
+            asideName: aside ? read("player", () => ctx.playerById(aside.playerId)?.name) : undefined,
             // v0.2, the instant shutter: the frames still being exposed (capture jobs in the queue) and the time per tick
-            // a capture job gets now — the pacer's 20 / 10 / 5 ms, or 5 with the world setting captureLoad light (the
-            // page shows it only while frames are being exposed: idle, the queue reports the last busy period's level)
+            // a capture job that starts now gets — the pacer's 20 / 10 / 5 ms, or 5 with the world setting captureLoad
+            // light (queue.captureRayMs says so too; the page shows it only while frames are being exposed: idle it is no
+            // live number)
             exposing: read("queue jobs", () => (typeof ctx.queue?.jobs === "function" ? ctx.queue.jobs().filter((/** @type {any} */ j) => j && j.kind === "capture").length : undefined)),
             captureMs: queue ? (settings.captureLoad === "light" ? CAPTURE_RAY_MS_LIGHT : queue.captureRayMs) : undefined,
             store: read("store", () => storeData(now)),

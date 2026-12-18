@@ -427,3 +427,5 @@ filmcam.status.exposing=Frames being exposed: %s
 filmcam.status.capture_ms=capture time per tick: %s
 ## flow v0.2
 filmcam.viewer.again=Look again
+## queue v0.2
+filmcam.status.aside=Paused while frames are being exposed: %s ∙ %s ∙ %s
