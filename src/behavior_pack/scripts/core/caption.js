@@ -62,6 +62,12 @@ export const DIMENSION_KEYS = Object.freeze({
 /** At most this many entries in 'In the picture' (players, then mobs, then blocks). */
 export const IN_MAX = 8;
 export const SEP = " ∙ ";
+/**
+ * The caption card's inline separator (Details, the text tier: a form body that wraps): U+00A0 before "∙", so a wrapped
+ * line never starts with it (the lang files' rule; the retail walk read such a line as a new bullet). The lore keeps
+ * SEP: a tooltip line never wraps, and v0.1.2's lore stays exactly what today's writer derives (upgrade.test.mjs).
+ */
+export const CARD_SEP = `${NBSP}∙ `;
 export const LIST_SEP = ", ";
 
 /**
@@ -270,11 +276,12 @@ export function inPicture(header, max = IN_MAX) {
  * '<process> ∙ <mode> ∙ <zoom>' (lore line 1; the process is left out when unknown or not given).
  * @param {Record<string, any>} header
  * @param {string} [process]
+ * @param {string} [sep] SEP (the lore), CARD_SEP (the caption card)
  * @returns {Raw}
  */
-export function shortCaption(header, process) {
+export function shortCaption(header, process, sep = SEP) {
     const p = processName(process);
-    return p ? cat(p, SEP, modeName(header.mode), SEP, zoomText(header.zoom)) : cat(modeName(header.mode), SEP, zoomText(header.zoom));
+    return p ? cat(p, sep, modeName(header.mode), sep, zoomText(header.zoom)) : cat(modeName(header.mode), sep, zoomText(header.zoom));
 }
 
 /**
@@ -316,7 +323,7 @@ export function captionLines(header, opts = {}) {
         const c = coordsText(h.eye);
         if (c) out.push(tr(CAPTION_KEYS.coords, c));
     }
-    out.push(shortCaption(h, opts.process));
+    out.push(shortCaption(h, opts.process, CARD_SEP));
     const parts = inPicture(h);
     if (parts.length) {
         /** @type {Array<Raw | string>} */

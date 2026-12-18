@@ -96,7 +96,7 @@ test("caption card with coordinates off (the default): who, when, where (dimensi
         "Photographer: Steve",
         "Day: 42 ∙ evening",
         "Where: Overworld ∙ Birch Forest",
-        "Full color ∙ Night view ∙ 2×",
+        `Full color${NBSP}∙ Night view${NBSP}∙ 2×`,
         `In the picture: Alex, Sheep${NBSP}×3, Cow, Stone, Grass Block`,
     ]);
     assert.ok(!out.join("\n").includes("123"), "no coordinates anywhere");
@@ -128,15 +128,16 @@ test("the card as one RawMessage: lines joined with §r\\n (colours never carry 
 });
 
 test("missing data drops its line; an empty or broken header still gives where + mode ∙ zoom, never a throw", () => {
-    assert.deepEqual(captionLines({}).map(render), ["Where: Overworld ∙ —", "Plain view ∙ 1×"]);
-    assert.deepEqual(captionLines(/** @type {any} */ (null)).map(render), ["Where: Overworld ∙ —", "Plain view ∙ 1×"]);
+    // the card's process ∙ mode ∙ zoom line: U+00A0 before "∙" (a wrap never starts a line with it); the lore keeps " ∙ "
+    assert.deepEqual(captionLines({}).map(render), ["Where: Overworld ∙ —", `Plain view${NBSP}∙ 1×`]);
+    assert.deepEqual(captionLines(/** @type {any} */ (null)).map(render), ["Where: Overworld ∙ —", `Plain view${NBSP}∙ 1×`]);
     const noTod = captionLines(header({ tod: undefined, top: [], mobs: [], who: [] }), { process: "bw" }).map(render);
-    assert.deepEqual(noTod, ["Photographer: Steve", "Where: Overworld ∙ Birch Forest", "Black & White ∙ Night view ∙ 2×"]);
+    assert.deepEqual(noTod, ["Photographer: Steve", "Where: Overworld ∙ Birch Forest", `Black & White${NBSP}∙ Night view${NBSP}∙ 2×`]);
     assert.equal(dayLine({ day: 3 }), undefined);
     assert.equal(dayLine({ tod: 3 }), undefined);
     const junk = header({ by: 7, mode: "xray", zoom: -3, top: "stone", mobs: [null, 5, ["entity.cow.name", "x"]], who: [{}] });
     assert.deepEqual(captionLines(junk, { process: "sepia" }).map(render), [
-        "Day: 42 ∙ evening", "Where: Overworld ∙ Birch Forest", "Plain view ∙ 1×", "In the picture: Cow",
+        "Day: 42 ∙ evening", "Where: Overworld ∙ Birch Forest", `Plain view${NBSP}∙ 1×`, "In the picture: Cow",
     ]);
 });
 
@@ -251,7 +252,7 @@ test("only lang keys and language-neutral, pixel-font text: every literal is a n
         captionCard(header(), { process: "bw" }),
     ];
     const { texts, keys } = walk({ rawtext: all });
-    const allowed = new Set([" ∙ ", ", ", "§r\n", "Steve", "Alex", "—"]);
+    const allowed = new Set([" ∙ ", `${NBSP}∙ `, ", ", "§r\n", "Steve", "Alex", "—"]);
     for (const t of texts) {
         assert.deepEqual([...t].filter((ch) => !isPixelGlyph(ch) && ch !== "\n"), [], JSON.stringify(t));
         assert.ok(allowed.has(t) || /^[\d.]+×$/.test(t) || /^-?\d+ -?\d+ -?\d+$/.test(t) || /^\d+$/.test(t) || /^ ×\d+$/.test(t), `literal ${JSON.stringify(t)}`);

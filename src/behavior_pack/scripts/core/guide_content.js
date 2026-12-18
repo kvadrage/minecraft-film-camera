@@ -391,7 +391,8 @@ export const CHAPTERS = Object.freeze([
 
 // ── Small builders ─────────────────────────────────────────────────────────────
 
-const SEP = " ∙ ";
+/** The inline separator: U+00A0 before "∙", so a wrapped line never starts with it (it reads as a bullet; the retail walk). */
+const SEP = `${NBSP}∙ `;
 
 /** @param {readonly any[]} parts @param {string} [sep] */
 function joinRaw(parts, sep = SEP) {

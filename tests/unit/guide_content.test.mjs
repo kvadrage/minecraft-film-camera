@@ -264,14 +264,14 @@ test("[Other controls] cycles touch → keyboard → controller on the controls 
 
 test("zoom line comes from the ladder the game offers (telephoto steps only when passed in)", () => {
     const zoomLine = (rules) => chapterLines("camera", { rules, nameOf }).flat().map(flat).find((l) => l.includes("filmcam.guide.camera.zoom"));
-    assert.equal(zoomLine(RULES), "∙ <filmcam.guide.camera.zoom|1× ∙ 1.5× ∙ 2×>");
-    assert.equal(zoomLine({ ...RULES, zoomSteps: [1, 1.5, 2, 4, 8] }), "∙ <filmcam.guide.camera.zoom|1× ∙ 1.5× ∙ 2× ∙ 4× ∙ 8×>");
+    assert.equal(zoomLine(RULES), "∙ <filmcam.guide.camera.zoom|1×\u00a0∙ 1.5×\u00a0∙ 2×>");
+    assert.equal(zoomLine({ ...RULES, zoomSteps: [1, 1.5, 2, 4, 8] }), "∙ <filmcam.guide.camera.zoom|1×\u00a0∙ 1.5×\u00a0∙ 2×\u00a0∙ 4×\u00a0∙ 8×>");
     assert.equal(zoomLine({ ...RULES, zoomSteps: [] }), undefined, "no ladder, no line (never a made-up one)");
     assert.equal(zoomText(1.5), "1.5×");
     assert.equal(zoomText(2), "2×");
     assert.equal(zoomText(1.4999999), "1.5×");
     const modes = chapterLines("camera", ctx()).flat().map(flat).find((l) => l.includes("filmcam.guide.camera.modes"));
-    assert.equal(modes, "∙ <filmcam.guide.camera.modes|<filmcam.mode.plain> ∙ <filmcam.mode.night> ∙ <filmcam.mode.thermal>>");
+    assert.equal(modes, "∙ <filmcam.guide.camera.modes|<filmcam.mode.plain>\u00a0∙ <filmcam.mode.night>\u00a0∙ <filmcam.mode.thermal>>");
 });
 
 test("darkroom costs are generated from the cost table: 'Name ×N', alternatives with the darkroom's 'or'", () => {
@@ -339,7 +339,7 @@ test("film chapter: frames per roll and each photographer's room in rolls (FILM_
 
 test("snapshots chapter: the picture tiers come from the rules; the vanilla item frame rules are there", () => {
     const text = chapterLines("snapshots", ctx()).flat().map(flat);
-    assert.ok(text.includes("∙ <filmcam.guide.snap.tiers|<filmcam.tier.fine> ∙ <filmcam.tier.text>>"), JSON.stringify(text));
+    assert.ok(text.includes("∙ <filmcam.guide.snap.tiers|<filmcam.tier.fine>\u00a0∙ <filmcam.tier.text>>"), JSON.stringify(text));
     // v0.2: the Simple tier is retired (the viewers cycle Fine and Text): no key table of the handbook names it
     assert.deepEqual(TIER_KEYS, { fine: "filmcam.tier.fine", text: "filmcam.tier.text" });
     assert.ok(!Object.keys(KEY_ARGS).includes("filmcam.tier.simple") && !langKeys().has("filmcam.tier.simple"));
@@ -462,8 +462,8 @@ test("v0.2 camera chapter: controls, then raising it (standing still — or flyi
             "∙ <filmcam.guide.camera.still>",
             "∙ <filmcam.guide.camera.fly>",
             "∙ <filmcam.guide.camera.lowered>",
-            "∙ <filmcam.guide.camera.zoom|1× ∙ 1.5× ∙ 2×>",
-            "∙ <filmcam.guide.camera.modes|<filmcam.mode.plain> ∙ <filmcam.mode.night> ∙ <filmcam.mode.thermal>>",
+            "∙ <filmcam.guide.camera.zoom|1×\u00a0∙ 1.5×\u00a0∙ 2×>",
+            "∙ <filmcam.guide.camera.modes|<filmcam.mode.plain>\u00a0∙ <filmcam.mode.night>\u00a0∙ <filmcam.mode.thermal>>",
         ], kind);
         assert.deepEqual(pages[2], [
             "∙ <filmcam.guide.camera.instant>",
