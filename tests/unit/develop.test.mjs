@@ -223,7 +223,9 @@ test("TINT_TEXTURE reaches only biome tints: no foliage flag, an albedo outside 
         [nearBlock({ ...base, albedo: 128, flags: FLAG_FOLIAGE | FLAG_WATER }), false, "the water ramp, just above it"],
         [packPixel({ kind: KIND_ENTITY, ...base, albedo: 86, flags: FLAG_FOLIAGE }), false, "an entity"],
         [nearBlock({ ...base, albedo: 64, flags: FLAG_FOLIAGE }), true, "the ramp's first entry"],
-        [nearBlock({ ...base, albedo: 127, flags: FLAG_FOLIAGE | FLAG_WATER | FLAG_GLASS }), true, "its last, seen through water and glass"],
+        [nearBlock({ ...base, albedo: 127, flags: FLAG_FOLIAGE | FLAG_GLASS }), true, "its last, seen through glass (a glass multiplies: the factor is still right)"],
+        [nearBlock({ ...base, albedo: 100, flags: FLAG_FOLIAGE | FLAG_WATER }), false, "seen through water: a mix of the block and the water, no tint"],
+        [nearBlock({ ...base, albedo: 127, flags: FLAG_FOLIAGE | FLAG_WATER | FLAG_GLASS }), false, "seen through water and glass"],
     ];
     for (const [w, tinted, what] of cases) {
         assert.equal(isTintedFoliage(w), tinted, what);
@@ -254,6 +256,21 @@ test("TINT_TEXTURE reaches only biome tints: no foliage flag, an albedo outside 
     // the factor is per context: a bad option reads the default
     assert.equal(prepareDevelop(HEADERS.noon, "color", { tintTexture: Number.NaN }).tint, TINT_TEXTURE);
     assert.equal(prepareDevelop(HEADERS.noon, "color").tint, TINT_TEXTURE);
+});
+
+test("TINT_TEXTURE leaves a word seen through water as the capture mixed it: every tint-ramp albedo with the water flag develops as with tintTexture 1 in every process — so grass under swamp water no longer drops to 0.55 only where the mix lands in the tint ramp (and jumps back at the depth where it leaves it), and a pond's grass under blue water is not left as the one undarkened tint", () => {
+    for (let a = 64; a < 128; a++) {
+        for (const flags of [FLAG_FOLIAGE | FLAG_WATER, FLAG_FOLIAGE | FLAG_WATER | FLAG_GLASS]) {
+            const w = nearBlock({ albedo: a, heat: 3, flags });
+            assert.equal(isTintedFoliage(w), false, `albedo ${a} flags ${flags}`);
+            for (const p of ["color", "bw", "negative", "night"]) {
+                const plain = developPixel(prepareDevelop(HEADERS.noon, p, { tintTexture: 1 }), w, 0, 0, [0, 0, 0]);
+                assert.equal(one(w, HEADERS.noon, p), plain, `albedo ${a} flags ${flags}: ${p} as the capture mixed it`);
+            }
+        }
+        // the same albedo out of the water is darkened: the flag alone decides
+        assert.ok(isTintedFoliage(nearBlock({ albedo: a, heat: 3, flags: FLAG_FOLIAGE })));
+    }
 });
 
 // ── true-colour codes ────────────────────────────────────────────────────────────────────────────────────────────────

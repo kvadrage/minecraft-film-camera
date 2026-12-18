@@ -39,7 +39,11 @@
 //        (82, 105, 51) where the tint ramp's entry gives (158, 186, 102): × 0.55 lands on the game's levels. Every frame
 //        develops so, the beta's v0.1 frames too (their grass came from the same map_color); words of other kinds,
 //        other albedos or without the foliage flag are untouched (the add-on's own blocks use tint-ramp entries as plain
-//        colours, without the flag).
+//        colours, without the flag), and so are words seen through WATER (the water flag): their albedo is the capture's
+//        mix of the block and the water, no tint — darkening it would darken the water's share too, and only where the
+//        mix happened to land in the tint ramp (swamp water; the blue of most biomes never does, so a pond's grass kept
+//        its bright tint beside the darkened bank). The capture's biomeTints rule darkens the tint before the mix
+//        (core/capture_plan.js); a v0.1 frame's grass under water develops as v0.1.2 developed it.
 // Then each channel is quantized to the nearest of LEVELS — no dither (v0.2, the owner's wish 1: "true colour
 // without grain"; v0.1's COLOR128 + 4×4 Bayer dither made the grain, the lavender sky and the olive grass).
 // Processes:
@@ -60,7 +64,7 @@
 // in the test must then be re-recorded on purpose.
 
 import {
-    KIND_SKY, KIND_HAZE, KIND_BLOCK, FLAG_EMISSIVE, FLAG_FOLIAGE,
+    KIND_SKY, KIND_HAZE, KIND_BLOCK, FLAG_EMISSIVE, FLAG_FOLIAGE, FLAG_WATER,
     kindOf, albedoOf, lightOf, skyLightOf, heatOf, faceOf, depthOf, flagsOf, depthDistance,
 } from "./pixel.js";
 import { basisFromRotation, rayCamera, rayDir } from "./raymath.js";
@@ -222,12 +226,12 @@ export const TINT_TEXTURE = 0.55;
 
 /**
  * Whether a word is a biome-tinted block the way the capture stores one: a block word with the foliage flag whose albedo
- * lies in ALBEDO_V1's tint ramp (64–127).
+ * lies in ALBEDO_V1's tint ramp (64–127), not seen through water (the water flag: the albedo is a mix, see the header).
  * @param {number} w
  * @returns {boolean}
  */
 export function isTintedFoliage(w) {
-    if (kindOf(w) !== KIND_BLOCK || !(flagsOf(w) & FLAG_FOLIAGE)) return false;
+    if (kindOf(w) !== KIND_BLOCK || (flagsOf(w) & (FLAG_FOLIAGE | FLAG_WATER)) !== FLAG_FOLIAGE) return false;
     const a = albedoOf(w);
     return a >= ALBEDO_TINT_START && a < ALBEDO_TINT_START + ALBEDO_TINT_COUNT;
 }

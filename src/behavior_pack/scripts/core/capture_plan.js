@@ -125,7 +125,13 @@
 //       what develop makes of it — for oak (90, 115, 40) instead of (53, 115, 40): the game's yellow-green;
 //    GRASS_SPRITES (short grass, fern and the four above: the game draws them as crossed sprites, lit like the ground —
 //       retail: the tall grass (77, 99, 50) beside the grass top (82, 105, 51)) carry the face code Up, so develop
-//       shades them like the ground, not by the box face a ray happened to enter.
+//       shades them like the ground, not by the box face a ray happened to enter;
+//    a biome tint seen through WATER (a pond's grass, the photographer under water) is darkened by develop's
+//       TINT_TEXTURE BEFORE the water is mixed in — the game's texture × tint under the water. develop darkens only
+//       words without the water flag (a mixed colour is no tint: darkening it would darken the water's share too, and
+//       only where the mix happened to land in the tint ramp — swamp water, never the blue of most biomes). Through a
+//       tinting glass alone nothing changes here: the glass multiplies, so develop's factor on a tint-ramp result is
+//       already right.
 
 import { rayCamera, rayDir, rayBox, rayExitCell, along, basisFromRotation, hitDistance, faceExitT } from "./raymath.js";
 import { reach, chunkCache, chunkOf, CHUNK_SIZE, REACH_MAX } from "./reach.js";
@@ -135,6 +141,8 @@ import {
 } from "./pixel.js";
 import { blockColor, blockIdsV1 } from "../data/block_colors_v1.js";
 import { modelOf, placeModel, rayModel } from "./mobmodels.js";
+// the biomeTints rule darkens a biome tint seen through water as develop darkens one in the open (one constant)
+import { TINT_TEXTURE } from "./develop.js";
 import {
     ALBEDO_V1, nearestAlbedo, ALBEDO_MAP_COUNT, ALBEDO_TINT_START, ALBEDO_TINT_COUNT, ALBEDO_WATER_START,
     ALBEDO_WATER_COUNT,
@@ -1192,9 +1200,12 @@ function countBlock(job, typeId, hit, k) {
  * @param {CaptureJob} job @param {number} albedo @param {number} t
  * @param {GlassLayer | null} glass @param {WaterLayer | null} water
  * @param {boolean} [deep] the water itself (no bottom): the albedo is already in the water ramp
+ * @param {boolean} [texture] biomeTints: the albedo is a biome tint (a foliage word of the tint ramp) — mixed with water,
+ *   the tint takes core/develop.js TINT_TEXTURE first (the game's texture × tint under the water), since develop leaves
+ *   a word seen through water as the capture mixed it
  * @returns {{ albedo: number, flags: number }}
  */
-function throughLayers(job, albedo, t, glass, water, deep = false) {
+function throughLayers(job, albedo, t, glass, water, deep = false, texture = false) {
     const g = glass && glass.t < t ? glass : null;
     /** @type {{ at: number, dw: number, rgb: RGB } | null} */
     const wl = deep ? null : water && water.t < t ? { at: water.t, dw: t - water.t, rgb: water.rgb } : job.uw ? { at: 0, dw: t, rgb: job.waterRgb } : null;
@@ -1202,6 +1213,7 @@ function throughLayers(job, albedo, t, glass, water, deep = false) {
     const tinted = g !== null && g.tint;
     if (!wl && !tinted) return { albedo, flags };
     let c = albedoRgb(albedo);
+    if (texture && wl) c = [c[0] * TINT_TEXTURE, c[1] * TINT_TEXTURE, c[2] * TINT_TEXTURE];
     const glassFirst = tinted && wl !== null && /** @type {GlassLayer} */ (g).t > wl.at; // the glass lies under the water
     if (tinted && glassFirst) c = glassTint(c, /** @type {GlassLayer} */ (g).rgb);
     if (wl) c = mix(c, wl.rgb, waterMix(wl.dw));
@@ -1451,7 +1463,8 @@ function tracePixel(job, k) {
         }
         let fl = 0;
         if (layered) {
-            const seen = throughLayers(job, albedo, tF, glass, water);
+            const texture = job.biomeTints && (flags & FLAG_FOLIAGE) !== 0 && albedo >= ALBEDO_TINT_START && albedo <= TINT_RAMP_END;
+            const seen = throughLayers(job, albedo, tF, glass, water, false, texture);
             albedo = seen.albedo;
             fl = seen.flags;
         }

@@ -11,12 +11,12 @@ import { fileURLToPath } from "node:url";
 import {
     runCapture, createCapture, stepCapture, captureDone, captureResult, plantCover, plantHash, MAX_HOPS, NOT_THIN, PLANT_NEAR,
     isFoliage, MODEL_MIN_ROWS, OWN_BLOCK_COLORS, nearestGeneral, GROUND_TINTED, GRASS_SPRITES, TINTED_LEAVES, PLAINS_GRASS_TINT,
-    LEAF_TEXTURE,
+    LEAF_TEXTURE, waterMix,
 } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { ALBEDO_V1, ALBEDO_ENTITY_START, nearestAlbedo, ALBEDO_TINT_START } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
 import { CAPTURE_OWN_BLOCKS, CAPTURE_RULES, CAPTURE_BIOME_TINTS, dimensionAdapter } from "../../src/behavior_pack/scripts/engine/capture_world.js";
-import { unpackPixel, KIND_ENTITY, KIND_BLOCK, FLAG_FOLIAGE, FACE_UP, FACE_NS } from "../../src/behavior_pack/scripts/core/pixel.js";
-import { codeColor, rgbCode, TINT_TEXTURE } from "../../src/behavior_pack/scripts/core/develop.js";
+import { unpackPixel, KIND_ENTITY, KIND_BLOCK, FLAG_FOLIAGE, FLAG_WATER, FLAG_GLASS, FACE_UP, FACE_NS } from "../../src/behavior_pack/scripts/core/pixel.js";
+import { codeColor, rgbCode, TINT_TEXTURE, develop, isTintedFoliage } from "../../src/behavior_pack/scripts/core/develop.js";
 import { blockColor } from "../../src/behavior_pack/scripts/data/block_colors_v1.js";
 import { modelOf } from "../../src/behavior_pack/scripts/core/mobmodels.js";
 import { rayCamera, rayDir, basisFromRotation } from "../../src/behavior_pack/scripts/core/raymath.js";
@@ -722,6 +722,62 @@ test("biomeTints: in a whole meadow only the tinted plants' and leaves' pixels c
         assert.ok(a.kind === KIND_BLOCK && (a.flags & FLAG_FOLIAGE) && (a.albedo === 7 || a.albedo >= ALBEDO_TINT_START), `only tinted plants and leaves change: ${JSON.stringify(a)}`);
     }
     assert.ok(changed > 100, `${changed} pixels changed`);
+});
+
+test("biomeTints: a biome tint seen through WATER — a pond's grass floor, the grass seen by a photographer under water — takes TINT_TEXTURE before the water is mixed in (the game's texture × tint under the water), and develop leaves that word as it is; off, v0.1's mix of the tint itself; a glass alone changes nothing; water-less pixels and non-tints are untouched", () => {
+    const PLAINS_WATER = { red: 0.118, green: 0.355, blue: 0.961 }, SWAMP_WATER = { red: 0.3, green: 0.4, blue: 0.35 };
+    const grass = tintEntryOf(rgb255(GRASS_TINT));
+    const hdr = { v: 1, w: 1, h: 1, dim: "minecraft:overworld", tod: 6000, wx: "clear", yaw: 0, pitch: 89, vfov: 3 };
+    const luma = (/** @type {ArrayLike<number>} */ c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    const mixed = (/** @type {number[]} */ c, /** @type {number[]} */ wrgb, /** @type {number} */ m) => nearestGeneral(c.map((x, k) => x + (wrgb[k] - x) * m));
+    for (const [what, water] of [["plains water", PLAINS_WATER], ["swamp water", SWAMP_WATER]]) {
+        const wrgb = rgb255(water);
+        // a pond: the grass floor at y 60 (its top at 61), water y 61–63, the eye above looking (almost) straight down
+        const pond = createFakeWorld({ tints: { "minecraft:grass_block": GRASS_TINT, "minecraft:water": water } });
+        pond.fill(-4, 60, -4, 20, 60, 20, "grass_block");
+        pond.fill(-4, 61, -4, 20, 63, 20, "water");
+        const p = { origin: v(8.37, 66.5, 8.43), yaw: 0, pitch: 89, w: 1, h: 1, vfov: 3 };
+        const off = unpackPixel(runCapture(p, pond).words[0]), onRes = runCapture({ ...p, biomeTints: true }, pond), on = unpackPixel(onRes.words[0]);
+        const m = waterMix(3 / Math.sin((89 * Math.PI) / 180));
+        assert.equal(off.albedo, mixed([...ALBEDO_V1[grass]], wrgb, m), `${what} off: v0.1's mix of the tint`);
+        assert.equal(on.albedo, mixed(ALBEDO_V1[grass].map((c) => c * TINT_TEXTURE), wrgb, m), `${what} on: the darkened tint mixed`);
+        assert.ok(on.flags === (FLAG_FOLIAGE | FLAG_WATER) && off.flags === on.flags, `${what}: foliage seen through water`);
+        assert.ok(luma(ALBEDO_V1[on.albedo]) < luma(ALBEDO_V1[off.albedo]), `${what}: darker than v0.1's mix`);
+        // develop keeps it: the darkening happened once, here
+        const word = onRes.words[0];
+        assert.equal(isTintedFoliage(word), false);
+        assert.deepEqual([...develop([word], hdr, "color")], [...develop([word], hdr, "color", { tintTexture: 1 })], `${what}: develop does not darken it again`);
+        // the photographer under water looking at the grass: the same, with the eye block's water
+        const under = createFakeWorld({ tints: { "minecraft:grass_block": GRASS_TINT, "minecraft:water": water } });
+        under.fill(-4, 60, -4, 20, 60, 20, "grass_block");
+        under.fill(-4, 61, -4, 20, 66, 20, "water");
+        const q = { origin: v(8.37, 63.5, 8.43), yaw: 0, pitch: 89, w: 1, h: 1, vfov: 3, uw: true, waterTint: water };
+        const uOff = unpackPixel(runCapture(q, under).words[0]), uOn = unpackPixel(runCapture({ ...q, biomeTints: true }, under).words[0]);
+        const mu = waterMix(2.5 / Math.sin((89 * Math.PI) / 180));
+        assert.equal(uOff.albedo, mixed([...ALBEDO_V1[grass]], wrgb, mu), `${what}, under water, off`);
+        assert.equal(uOn.albedo, mixed(ALBEDO_V1[grass].map((c) => c * TINT_TEXTURE), wrgb, mu), `${what}, under water, on`);
+    }
+    // through a glass alone (clear or tinting) and in the open nothing changes here: develop's factor does it
+    for (const glass of ["glass", "red_stained_glass"]) {
+        const w = createFakeWorld({ tints: { "minecraft:grass_block": GRASS_TINT } });
+        w.fill(-4, 60, -4, 20, 60, 20, "grass_block");
+        w.fill(-4, 63, -4, 20, 63, 20, glass);
+        const p = { origin: v(8.37, 66.5, 8.43), yaw: 0, pitch: 89, w: 1, h: 1, vfov: 3 };
+        const a = runCapture(p, w).words[0], b = runCapture({ ...p, biomeTints: true }, w).words[0];
+        assert.equal(b, a, `${glass}: the same word`);
+        assert.ok(unpackPixel(b).flags & FLAG_GLASS);
+    }
+    // a non-tint under water — stone, and foliage in a map colour of its own (moss, azalea and cherry leaves: the foliage
+    // flag, no biome tint) — is the same word with the rule on
+    for (const id of ["stone", "moss_block", "azalea_leaves", "cherry_leaves"]) {
+        const w = createFakeWorld({ tints: { "minecraft:water": PLAINS_WATER } });
+        w.fill(-4, 60, -4, 20, 60, 20, id);
+        w.fill(-4, 61, -4, 20, 63, 20, "water");
+        const sp = { origin: v(8.37, 66.5, 8.43), yaw: 0, pitch: 89, w: 1, h: 1, vfov: 3 };
+        const word = runCapture(sp, w).words[0];
+        assert.equal(runCapture({ ...sp, biomeTints: true }, w).words[0], word, `${id} under water: untouched`);
+        assert.equal(!!(unpackPixel(word).flags & FLAG_FOLIAGE), id !== "stone", `${id}: foliage or not`);
+    }
 });
 
 test("dimensionAdapter.tintAt: the block at a cell and its map_color tintedColor (undefined without the component); no block → undefined; a throwing getBlock throws (the core catches it)", () => {
