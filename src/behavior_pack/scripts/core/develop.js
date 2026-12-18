@@ -670,15 +670,19 @@ export function bindFrame(ctx, words) {
 function groundRefs(ctx, words) {
     const { w, h } = ctx, g = new Int32Array(w * h).fill(-1);
     for (let x = 0; x < w; x++) {
-        let cand = -1;
+        let cand = -1, near = 0; // near: the candidate's distance
         for (let y = h - 1; y >= 0; y--) {
             const k = y * w + x, word = words[k] >>> 0, kind = kindOf(word);
-            if (kind === KIND_BLOCK && faceOf(word) === FACE_UP) cand = k;
-            else if (kind === KIND_HAZE && cand >= 0 && depthDistance(depthOf(words[cand] >>> 0)) >= GROUND_REF_SHARE * depthDistance(depthOf(word))) g[k] = cand;
+            if (kind === KIND_BLOCK && faceOf(word) === FACE_UP) {
+                cand = k;
+                near = DEPTH_DIST[depthOf(word)];
+            } else if (kind === KIND_HAZE && cand >= 0 && near >= GROUND_REF_SHARE * DEPTH_DIST[depthOf(word)]) g[k] = cand;
         }
     }
     return g;
 }
+/** depthDistance of every depth code, once (groundRefs, groundOf). */
+const DEPTH_DIST = Float64Array.from({ length: 32 }, (_, dc) => depthDistance(dc));
 /**
  * A reference top face counts for a haze word only from this share of the haze's reach on: the last ground the capture
  * resolved before its reach ran out, not a near roof or slab under a column of other things.
@@ -702,9 +706,9 @@ export function groundOf(ctx, word, x, y) {
     if (!(d.y < 0)) return null;
     const rw = words[ref] >>> 0, rx = ref % ctx.w, dr = rayDir(ctx.cam, rx, (ref - rx) / ctx.w);
     if (!(dr.y < 0)) return null;
-    const below = dr.y * depthDistance(depthOf(rw)); // the reference's height under the eye (negative)
+    const below = dr.y * DEPTH_DIST[depthOf(rw)]; // the reference's height under the eye (negative)
     GROUND.word = rw;
-    GROUND.t = Math.max(below / d.y, depthDistance(depthOf(word)));
+    GROUND.t = Math.max(below / d.y, DEPTH_DIST[depthOf(word)]);
     return GROUND;
 }
 /** groundOf's result (one pixel at a time). */
