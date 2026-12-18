@@ -1130,11 +1130,14 @@ the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured 
   every MATERIAL_BLOCKS block by the face struck, the grass block's sides 34, a poppy's pixels 48 head (174) over 39
   stem (105) — the game's petals are 51 % of a poppy's pixels; its mean ΔE76 4.5 where 0.2.0's PLANT colour was 76 —,
   an allium 58 / 18 (ΔE76 16), a lilac 58 / 42 (ΔE76 22: its pink-purple heads have no near entry), sugar cane the pick
-  of its ground's tint, oak and birch leaves the green pick of the engine's own tint per face, cherry and pale oak
+  of its ground's tint, oak and birch leaves per face the pick green at the word's light of the engine's own tint (by
+  day: oak east 94/3, north 89/1; birch east 101/2, north 89/2 — the same on both builds), cherry and pale oak
   LEAF_COLORS, azalea untouched, a pond's floor with the water flag, the surface's code and light. A real shutter's
   frame equals the capture of its params with the rule. The colour rules cast no extra ray and cost no measurable
   script time: a 160×120 capture of the Q scene 829 ms with materials, 826 with biomeTints alone, 837 with neither
-  (medians of three, 20-ms slices, 1.26.66.1).
+  (medians of three, 20-ms slices, 1.26.66.1); after the review's fixes 838 / 837 / 833 ms on 1.26.66.1 and 530 / 533 /
+  529 on 1.26.70.3, and a 160×120 photo alone at captureLoad light had its longest slice at 9 ms on both builds (the
+  review saw 17 on 1.26.70.3 before the candidate tables were built at the load).
 - F119 (the rule's review, 2026-12-18; node, develop's own colours) One leaf pick for every light — the choice nearest
   the game's leaf among those green at sky light 15, 12 and 9 (the rule's first build) — is not green at the other
   lights a word stores: at night (sky light 4 in every weather, F61) 8 of the 28 tinted kind-faces developed (23,23,12)
@@ -1144,7 +1147,9 @@ the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured 
   night's brightness lands on (23,23,…)): a face green at low light needs another entry than in daylight, so the pick is
   made per light (greenAt, the word's own light), every one green; at full light the picks develop to the same levels
   as the first build's (ΔE76 3.61 mean, 5.22 max against the retail faces). Requiring one pick green at every light
-  2–15 instead would cost the daylight ΔE76 6.90 mean, 10.37 max.
+  2–15 instead would cost the daylight ΔE76 6.90 mean, 10.37 max. On the engine (E2E 'capture: every leaf kind …',
+  BDS 1.26.66.1 and 1.26.70.3: the capture's light reads set to 15, 12, 9, 10, 11 and 4) every tinted kind's top, north
+  and west faces are green at their own light — at night (12,23,4) to (23,35,12), in the shade (23,35,4) to (49,65,23).
 ## Testing
 - `npm test` (unit: 1345 tests with 0.2.1's materials calibration and its review fixes, 2026-12-18 (1336 before them);
   1323 on the 0.2.0 tree with the green leaves; 1320 after the second fix round; 1271 after the first; 1209 at the
@@ -1167,7 +1172,8 @@ the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured 
   second round's branches 1500 (thermal), 1481 (picture) and 1467 (texts); the 0.2.0 build (2026-12-18, src 8e855d5):
   1546/1546 on 1.26.66.1, 1.26.70.3 and 1.26.30.5, `--nocheats` 1375/1375, `--bots` 45/45 (docs/v0.2.0-RN.md
   "Tests run"); the 0.2.1 materials branch (fix/v0.2-materials, 2026-12-18): 1577/1577 on 1.26.66.1 and on 1.26.70.3 (one
-  check fixed between: the stage scene's wool pixel now carries the materials rule's entry); v0.1 had ~800
+  check fixed between: the stage scene's wool pixel now carries the materials rule's entry), again 1577/1577 on both
+  after the review's fixes (src 5a703ac); v0.1 had ~800
   (docs/v0.1.2-RN.md). Test names start with
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
