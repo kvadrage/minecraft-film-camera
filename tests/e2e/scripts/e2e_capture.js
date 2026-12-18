@@ -20,7 +20,7 @@ import { CAMERA_QUERY_MAX, BOX_REACH, LARGE_TYPES } from "./engine/entities.js";
 import { MC_ENV } from "./engine/capture_env.js";
 import { decodeStoreFrame, encodeStoreFrame, encodeStoreFrameW1, storeRecordParts, utf8Bytes } from "./core/codec.js";
 import { castSteps, runCapture, createCapture, stepCapture, captureDone, captureResult, OWN_BLOCK_COLORS, MID_GREY, nearestGeneral, GROUND_TINTED, TINTED_LEAVES, LEAF_TEXTURE, PLAINS_GRASS_TINT } from "./core/capture_plan.js";
-import { nearestAlbedo, ALBEDO_TINT_START, ALBEDO_TINT_COUNT } from "./data/albedo_v1.js";
+import { ALBEDO_V1, nearestAlbedo, ALBEDO_TINT_START, ALBEDO_TINT_COUNT } from "./data/albedo_v1.js";
 import * as V01 from "./e2e_capture_plan_v01.js";
 import {
     rollInfo, frameKey, rollKey, storedFrames, readFrame, deleteRoll, commitStoreFrame, newRollId, FILM_STORE_MAX,
@@ -715,8 +715,16 @@ test("capture: map_color probe — the tinted blocks and plants (grass, short an
 test("capture: biomeTints on this engine — tall grass, a large fern, a bush and sugar cane take the grass block's map_color tint, birch and oak leaves their leaf entries, the grass sprites face Up; the rule off is v0.1 (PLANT, unread); the same rays; a real shutter's frame has it", async () => {
     const X = 4, Z = 44;
     const row = ["tall_grass", "large_fern", "bush", "reeds", "short_grass", "fern", "birch_leaves", "oak_leaves", "poppy"];
+    // a small pond in front of the row: water in the floor over a grass block (the walk's pond had grass under its water)
+    const pond = [];
+    for (let x = X + 7; x <= X + 9; x++) for (let z = Z - 5; z <= Z - 4; z++) pond.push({ x, z });
+    const under = [];
     let roll;
     try {
+        // the real shutter's frame is cast over ticks and compared with captures made after it: the weather may not change
+        // meanwhile (a natural thunderstorm moves every outdoor pixel's light, see settledClearSky)
+        const sky = await settledClearSky({ x: X + 8, y: Y, z: Z });
+        check("a settled clear sky first: `weather clear`, the open sky's light still for 80 ticks", sky.ok === true, sky);
         fill(0, Y, 40, 31, Y + 4, 52, "air");
         fill(0, FLOOR, 40, 31, FLOOR, 52, "grass");
         row.forEach((id, k) => {
@@ -727,6 +735,11 @@ test("capture: biomeTints on this engine — tall grass, a large fern, a bush an
             } else if (id.endsWith("_leaves")) cmd(`setblock ${x} ${Y} ${Z} ${id} ["persistent_bit"=true]`);
             else cmd(`setblock ${x} ${Y} ${Z} ${id}`);
         });
+        for (const c of pond) {
+            under.push([c, dim.getBlock({ x: c.x, y: FLOOR - 1, z: c.z })?.typeId ?? "minecraft:dirt"]);
+            cmd(`setblock ${c.x} ${FLOOR - 1} ${c.z} grass`);
+            cmd(`setblock ${c.x} ${FLOOR} ${c.z} water`);
+        }
         await sleep(20);
         const tintOf = (pos) => { const c = dim.getBlock(pos)?.getComponent("minecraft:map_color")?.tintedColor; return c ? [c.red * 255, c.green * 255, c.blue * 255] : null; };
         const ground = tintOf({ x: X, y: FLOOR, z: Z });
@@ -766,6 +779,19 @@ test("capture: biomeTints on this engine — tall grass, a large fern, a bush an
         check("birch leaves: off PLANT (unread), on the entry of LEAF_TEXTURE × their own map_color tint", !!birch && mainly(byId.birch_leaves?.off ?? {}, 7) && mainly(byId.birch_leaves?.on ?? {}, tintEntry(birch, LEAF_TEXTURE)), { birch, e: byId.birch_leaves });
         check("oak leaves: off their tint's entry (v0.1), on the leaf entry", !!oak && mainly(byId.oak_leaves?.off ?? {}, tintEntry(oak)) && mainly(byId.oak_leaves?.on ?? {}, tintEntry(oak, LEAF_TEXTURE)), { oak, e: byId.oak_leaves });
         check("the poppy is untouched", !!byId.poppy && JSON.stringify(byId.poppy.off) === JSON.stringify(byId.poppy.on), byId.poppy);
+        // the pond's grass seen through its water: the tint darkened (TINT_TEXTURE) before the water is mixed in — develop
+        // leaves a word with the water flag as it is — so darker than v0.1's mix of the tint itself
+        const luma = (a) => 0.299 * ALBEDO_V1[a][0] + 0.587 * ALBEDO_V1[a][1] + 0.114 * ALBEDO_V1[a][2];
+        let wet = 0, darker = 0, lighter = 0;
+        for (let k = 0; k < on.words.length; k++) {
+            const w = off.words[k];
+            if (kindOf(w) !== KIND_BLOCK || !hasFlag(w, FLAG_WATER) || !hasFlag(w, FLAG_FOLIAGE)) continue;
+            wet++;
+            const a = luma(albedoOf(on.words[k])), b = luma(albedoOf(w));
+            if (a < b) darker++;
+            else if (a > b) lighter++;
+        }
+        check("the pond's grass under its water: darker with the rule (the tint × TINT_TEXTURE, then the water) — never lighter, darker on most pixels (the nearest colour of the deepest views may be the same)", wet > 30 && lighter === 0 && darker >= 0.8 * wet, { wet, darker, lighter });
         let other = 0;
         for (let k = 0; k < on.words.length; k++) if (on.words[k] !== off.words[k] && !(kindOf(off.words[k]) === KIND_BLOCK && hasFlag(off.words[k], FLAG_FOLIAGE))) other++;
         check("the same rays and header counters; only foliage pixels change", on.stats.casts === off.stats.casts && JSON.stringify(on.top) === JSON.stringify(off.top) && other === 0, { casts: [on.stats.casts, off.stats.casts], other });
@@ -787,9 +813,12 @@ test("capture: biomeTints on this engine — tall grass, a large fern, a bush an
         const differ = (a, b) => { let n = 0; for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) n++; return n; };
         const vsRule = dec.ok === true ? differ(dec.words, withRule.words) : -1, vsNone = dec.ok === true ? differ(dec.words, without.words) : -1;
         check("a real shutter's frame is, pixel for pixel, the capture of its own params with biomeTints — not the one without it (the plants' pixels apart)", vsRule === 0 && vsNone > 50, { vsRule, vsNone, ok: dec.ok });
+        const lightAtEnd = openSkyLight(dim, { x: X + 8, y: Y, z: Z }, dim.heightRange);
+        check("…and the sky's light was the same from the first capture to the last", lightAtEnd === sky.light, { light: sky.light, lightAtEnd });
     } finally {
         fill(0, Y, 40, 31, Y + 4, 52, "air");
         fill(0, FLOOR, 40, 31, FLOOR, 52, "grass");
+        for (const [c, id] of under) cmd(`setblock ${c.x} ${FLOOR - 1} ${c.z} ${id.replace("minecraft:", "")}`);
         dropRolls(roll);
     }
 }, { nocheats: true });
