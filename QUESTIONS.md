@@ -1,21 +1,37 @@
-# QUESTIONS — status for v0.1.2 (the beta)
+# QUESTIONS — status for v0.2.0 (the second beta)
 
 ## In-game checklist (only what needs a screen)
 
-The beta checklist for v0.1.2 is `docs/BETA-TEST-ru.md` (Russian: the iPad hosts a local world, a PS5 joins). What the
-automated layers already prove is listed in `docs/v0.1.2-RN.md` ("Tests run"); only what a person must see or hear is in
-the checklist: the iPad's touch layout while the camera is raised, the PS5's stick under the movement lock, pictures on
-both screens, sounds and their loudness, the host's smoothness during a photo or a develop, and how it feels to a child.
+The beta checklist for v0.2.0 is `docs/BETA-TEST-ru.md` (Russian: the iPad hosts a local world, a PS5 joins). What the
+automated layers already prove is listed in `docs/v0.2.0-RN.md` ("Tests run"); only what a person must see or hear is
+in the checklist: the update of the 0.1.2 world on the iPad (is Film Camera still active after the import, before the
+first Play?), the pictures on both screens, the shutter and winder sounds and their loudness (the emulator's audio is
+silent), a real double tap on a touch screen, the host's smoothness while two players shoot and develop, and how it
+feels to a child.
 
 ## Design questions — answered (the owner's decisions, with dates)
 
-- See CLAUDE.md "Owner decisions" (2026-12-12/13, decisions 1–26) and docs/DESIGN.md.
+- See CLAUDE.md "Owner decisions" (2026-12-12/13/17, decisions 1–26 and the v0.2 wishes) and docs/DESIGN.md.
 
-## Open questions (for the owner after the beta)
+## Open questions for the owner (v0.2 defaults are built; each is one constant or a small change)
 
-- Fine-picture colours: the 128-colour palette has no light sky blue (the sky looks lavender, grass olive); a palette v2
-  would fix it for new snapshots ([Picture: Simple] already shows the right colours).
-- R8: the held camera's first-person model covers the viewfinder window's lower right — mask that corner?
-- A photographer standing inside tall grass gets the blades in about a third of a level photo — skip plants within
-  ~1 block of the lens?
-- The GitHub repository and a pre-release `v0.1.2-beta` (needs the owner's yes).
+- **Picture size**: 160×120 (built) — or 120×90 / 80×60. The owner asked to see samples first: the retail walk's
+  pictures go with the beta.
+- See-through thin plants and box models of 20 common mobs (on); the ender dragon is one box.
+- Shutter sound: variant A "classic" with the lever winder (built), or B "crisp" / C "heavy"; winder lever / motor /
+  none. Never heard on a device yet.
+- Thermal view: other players show through walls unless they sneak (built); water counts as a wall; the handbook
+  advertises the sneaking rule.
+- The shot gap: 0.6 s (a double tap is one frame) — shorter or longer after the iPad?
+- Night negatives look flat (a plain inversion).
+- Frames whose scene unloaded before they were finished (an instant teleport, a portal) are stored as plain haze with no
+  message; frames reserved when the world closes within seconds stay blank and counted — keep, or give them back with
+  'The frame did not come out'?
+- An operator command that hands out an Exposed Film for a roll whose item was lost (the raw frames survive in the
+  world store)?
+- At most 64 mobs per picture (the nearest in view) — enough for a big farm?
+- The v0.1 "own-cell" bug: from inside a cobweb or powder snow the rays see through the next solid blocks (F56); the
+  fix changes v0.1 pictures.
+- R8 (from v0.1): the held camera's first-person model covers the viewfinder window's lower right — mask that corner?
+- BASE_FOV 60 vs 66 (raising at 1× zooms in ~12 % on the retail Android client) — waiting for the iPad.
+- After the beta passes: merge to `main` and switch the GitHub default branch back to `main`.
