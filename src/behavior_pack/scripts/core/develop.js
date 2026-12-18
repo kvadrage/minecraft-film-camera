@@ -29,7 +29,17 @@
 //      brightness b = max(L/15, floor)^0.8 — L is total light = max(block light, sky light) with time of day and
 //        weather inside (F21), so there is NO daylight factor; floor 0.06, or 0.12 where S is always 0 (Nether, End);
 //      S only tells sky-lit from block-lit: L > S → a slight warm tint (strength (L − S)/15);
-//      face shade up 1.0, N/S 0.8, E/W 0.65, down 0.5; emissive → brightness 1, no shade, no tint.
+//      face shade of a BLOCK up 1.0, N/S 0.8, E/W 0.6, down 0.5 (FACE_SHADE: the retail game's, 2026-12-18; 0.2.0 had
+//        E/W 0.65, which entities keep: FACE_SHADE_V020 — no retail sample of a mob's faces); emissive → brightness 1, no
+//        shade, no tint.
+//      a block in a map colour of MAP_TEXTURE (2026-12-18): the capture stores a block's map colour (ALBEDO_V1 0–61),
+//        while the game draws its texture — darker or brighter and of another hue (retail Android 26.70 against BDS
+//        1.26.70.3, 73 block tops: CIELAB ΔE76 13.4 on average, wool, concrete, lapis and the like the worst). A block
+//        word of such an entry, not emissive and not seen through water, develops at MAP_TEXTURE[entry] × its albedo per
+//        channel: the mean texture colour of the blocks measured in that entry ÷ the map colour (an entry only where
+//        those blocks are its main ones and agree; the others keep their map colour). Every frame develops so, v0.1's and
+//        0.2.0's too; a block a shared entry still misses needs another entry, which only a new frame's capture can
+//        store: the capture's materials rule (core/capture_plan.js MATERIAL_BLOCKS, 0.2.1).
 //      a biome-tinted block (TINT_TEXTURE, 2026-12-17): the capture stores what minecraft:map_color reports — the
 //        biome TINT (grass, short grass and ferns: the tint itself; leaves and vines: the tint × their map colour) as
 //        the nearest entry of ALBEDO_V1's tint ramp — while the game draws the block's TEXTURE × the tint, and the
@@ -69,7 +79,7 @@ import {
 } from "./pixel.js";
 import { basisFromRotation, rayCamera, rayDir } from "./raymath.js";
 import { skyEnv, skyColorAt, fogFraction, isSkyless } from "./sky.js";
-import { ALBEDO_V1, ALBEDO_TINT_START, ALBEDO_TINT_COUNT } from "../data/albedo_v1.js";
+import { ALBEDO_V1, ALBEDO_TINT_START, ALBEDO_TINT_COUNT, ALBEDO_MAP_COUNT } from "../data/albedo_v1.js";
 import { COLOR128_START, GREY32_START, NIGHT32_START, IRONBOW32_START, AMBER32_START } from "../data/palettes_v1.js";
 
 /** @typedef {"color" | "bw" | "night" | "ir" | "negative"} Process */
@@ -178,8 +188,73 @@ export function isTcCode(c) {
 export const FLOOR = 0.06;
 export const FLOOR_SKYLESS = 0.12;
 export const GAMMA = 0.8;
-/** Face shade by the word's face code (0 up, 1 N/S, 2 E/W, 3 down). */
-export const FACE_SHADE = Object.freeze([1.0, 0.8, 0.65, 0.5]);
+/**
+ * Face shade of a BLOCK word by its face code (0 up, 1 N/S, 2 E/W, 3 down): the retail game's (Android 26.70 against BDS
+ * 1.26.70.3, plains, tod 6000, clear, sky light 15, smooth lighting; calib-mat 2026-12-18): on 60 uniform opaque blocks
+ * the north and south faces are 0.801 ± 0.003 of the top and the east and west faces 0.601 ± 0.002 (luma; N = S and E = W
+ * within ΔE76 0.7); sand and red sand are shaded less (0.88 / 0.75: core/capture_plan.js SAND_FACES). Bottoms not
+ * measured.
+ */
+export const FACE_SHADE = Object.freeze([1.0, 0.8, 0.6, 0.5]);
+/**
+ * The face shade 0.2.0 developed blocks with (E/W 0.65: 8 % bright) — and the one entity words keep: no retail sample of a
+ * mob's faces was taken, and the game lights mobs its own way. DEVELOP_V020 develops blocks with it again.
+ */
+export const FACE_SHADE_V020 = Object.freeze([1.0, 0.8, 0.65, 0.5]);
+/**
+ * The game's texture colour of a map-colour entry (ALBEDO_V1 1–61) as a factor per channel on the entry's colour: a block
+ * word of a listed entry, not emissive and not seen through water, develops at MAP_TEXTURE[entry] × its albedo (see the
+ * header). Each factor = the mean texture colour (a top as measured, a north/south face ÷ 0.8, an east/west one ÷ 0.6) of
+ * the blocks measured in the entry ÷ its map colour — retail Android 26.70 against BDS 1.26.70.3, plains, tod 6000, L 15,
+ * calib-mat 2026-12-18; tests/unit/develop.test.mjs RETAIL_BLOCKS recomputes every factor. An entry is listed only where
+ * the measured blocks are its main ones and agree; left out on purpose: 8 (snow (245,250,250) is nearly its map colour,
+ * wool and concrete are not), 10 (dirt is darker than the map colour, dirt paths, jungle planks and packed mud lighter),
+ * 15 (red sand, copper, acacia and terracotta share it with orange wool and concrete), 28 (bricks with red wool), 4, 6, 14,
+ * 35 and 45 (one block measured, unlike the rest: the redstone block beside lava, the iron block beside anvils and pale oak
+ * leaves, diorite beside quartz, netherrack beside nether bricks, mud beside cyan terracotta), 20 (pink wool gets no
+ * nearer); the terracotta entries need none. Blocks measured in a listed entry but unlike its others are left out of
+ * its factor (in brackets below) — the capture's materials rule gives them other entries (core/capture_plan.js
+ * MATERIAL_BLOCKS), as it does the blocks of the entries left out.
+ *   2 sand top (216,204,160), sandstone (220,211,168) top / (213,201,154) sides (birch planks; sand's sides, shaded less)
+ *   5 packed ice (139,176,246)
+ *   11 stone (124,124,124), cobblestone (125,125,125), stone bricks (120,120,120), andesite (134,134,135), gravel
+ *     (130,126,125) (smooth stone)
+ *   13 oak planks (161,130,78), the oak log's top (152,122,73), the bookshelf's top (159,129,77) (the crafting table, the
+ *     bookshelf's sides)
+ *   16–25, 27 wool and concrete of the dye: magenta (186,67,177) / (166,48,156), light blue (57,172,214) / (35,135,196),
+ *     yellow (245,195,39) / (237,173,21) (hay), lime (110,182,25) / (93,166,24), gray (62,67,70) / (54,57,61),
+ *     light gray (140,140,132) / (123,123,113), cyan (21,135,143) / (21,117,134), purple (120,41,169) / (99,31,154), blue
+ *     (52,56,155) / (44,46,141), green (83,107,27) / (72,90,36) and the moss block (88,108,45)
+ *   26 dark oak planks (66,43,20), brown wool (112,70,40), brown concrete (95,58,31)
+ *   31 diamond block (103,236,226)   32 lapis block (30,66,138)   33 emerald block (41,201,86) (red stays 0)
+ *   34 spruce planks (113,84,48), the oak log's bark (108,84,50)   59 deepslate (86,86,88) top / (79,79,81) sides
+ * Over every face of the blocks measured in these entries the developed colour on the 16 levels comes from ΔE76 12.1 to
+ * 5.2 on average (develop.test.mjs); over all 74 measured blocks' faces in the calibration's own frames re-developed,
+ * 12.1 → 8.0 (and with the capture's MATERIAL_BLOCKS, in node captures of the calibration's site, 5.1).
+ * @type {Readonly<Record<number, readonly number[]>>}
+ */
+export const MAP_TEXTURE = Object.freeze({
+    2: Object.freeze([0.87, 0.871, 0.965]),
+    5: Object.freeze([0.868, 1.102, 0.963]),
+    11: Object.freeze([1.131, 1.122, 1.122]),
+    13: Object.freeze([1.112, 1.079, 1.07]),
+    16: Object.freeze([0.99, 0.757, 0.771]),
+    17: Object.freeze([0.451, 1.003, 0.948]),
+    18: Object.freeze([1.052, 0.802, 0.587]),
+    19: Object.freeze([0.799, 0.853, 0.991]),
+    21: Object.freeze([0.758, 0.815, 0.863]),
+    22: Object.freeze([0.858, 0.859, 0.803]),
+    23: Object.freeze([0.276, 0.995, 0.906]),
+    24: Object.freeze([0.861, 0.573, 0.909]),
+    25: Object.freeze([0.941, 0.67, 0.831]),
+    26: Object.freeze([0.892, 0.752, 0.593]),
+    27: Object.freeze([0.796, 0.802, 0.703]),
+    31: Object.freeze([1.115, 1.079, 1.062]),
+    32: Object.freeze([0.41, 0.514, 0.541]),
+    33: Object.freeze([1, 0.924, 1.486]),
+    34: Object.freeze([0.86, 0.976, 0.996]),
+    59: Object.freeze([0.801, 0.801, 0.825]),
+});
 /** Block-lit warm tint at full strength ((L − S)/15 = 1): channel factors. */
 export const WARM_TINT = Object.freeze([1.0, 0.92, 0.78]);
 export const NIGHT_EXP = 0.45;
@@ -234,6 +309,48 @@ export function isTintedFoliage(w) {
     if (kindOf(w) !== KIND_BLOCK || (flagsOf(w) & (FLAG_FOLIAGE | FLAG_WATER)) !== FLAG_FOLIAGE) return false;
     const a = albedoOf(w);
     return a >= ALBEDO_TINT_START && a < ALBEDO_TINT_START + ALBEDO_TINT_COUNT;
+}
+
+/**
+ * The MAP_TEXTURE-style factor a block's albedo takes, or undefined: a map-colour entry (1–61) listed in `table`, the word
+ * neither emissive (an emissive block shows its texture lit by itself: the factors were fitted on lit blocks — lava, fire
+ * and glowstone share entries with them) nor seen through water (its albedo is the capture's mix, see the header).
+ * @param {Readonly<Record<number, readonly number[]>> | null} table
+ * @param {number} albedo @param {number} flags
+ * @returns {readonly number[] | undefined}
+ */
+function mapFactor(table, albedo, flags) {
+    if (!table || albedo < 1 || albedo >= ALBEDO_MAP_COUNT || (flags & (FLAG_EMISSIVE | FLAG_WATER)) !== 0) return undefined;
+    return table[albedo];
+}
+
+/**
+ * Whether a word takes a MAP_TEXTURE factor: a block word of a listed map-colour entry, not emissive, not seen through
+ * water.
+ * @param {number} w
+ * @returns {boolean}
+ */
+export function isMapTextured(w) {
+    return kindOf(w) === KIND_BLOCK && mapFactor(MAP_TEXTURE, albedoOf(w), flagsOf(w)) !== undefined;
+}
+
+/**
+ * The colour (0..255 per channel) develop gives a BLOCK of this albedo and these word flags before the light, the face
+ * shade and the haze — its texture as far as develop knows it: the albedo × TINT_TEXTURE for a biome tint (the foliage
+ * flag, a tint-ramp entry, no water flag), × MAP_TEXTURE for a listed map colour (not emissive, no water flag), else the
+ * albedo itself — the capture's materials rule chooses entries by it and mixes it with water (core/capture_plan.js
+ * nearestMaterial, throughLayersMat).
+ * @param {number} albedo 0–255
+ * @param {number} flags the word's flags (FLAG_*)
+ * @returns {[number, number, number]}
+ */
+export function textureColor(albedo, flags) {
+    const a = ALBEDO_V1[albedo];
+    if ((flags & (FLAG_FOLIAGE | FLAG_WATER)) === FLAG_FOLIAGE && albedo >= ALBEDO_TINT_START && albedo < ALBEDO_TINT_START + ALBEDO_TINT_COUNT) {
+        return [a[0] * TINT_TEXTURE, a[1] * TINT_TEXTURE, a[2] * TINT_TEXTURE];
+    }
+    const f = mapFactor(MAP_TEXTURE, albedo, flags);
+    return f ? [a[0] * f[0], a[1] * f[1], a[2] * f[2]] : [a[0], a[1], a[2]];
 }
 
 /** Header defaults for missing fields (a damaged or test header still develops). */
@@ -302,17 +419,26 @@ export function rampColor(keys, t, out) {
  * @typedef {{
  *   w: number, h: number, process: Process, skyless: boolean, env: SkyEnv, cam: RayCamera,
  *   fogY: number, fogNight: number, memo: Map<number, number>, skyFlat: boolean, computed: number, tint: number,
+ *   faceShade: readonly number[], mapTexture: Readonly<Record<number, readonly number[]>> | null,
  * }} DevelopContext
  *   memo: the code of every word developRows() has met whose code depends on the word alone (every non-sky word;
  *   sky words too when skyFlat); skyFlat: a sky pixel's code doesn't depend on its ray (the IR process, a uniform
  *   sky); computed: how many pixels developRows() really developed (the others came from the memo) — diagnostics and
- *   tests; tint: the share of a biome tint the game's textures show (TINT_TEXTURE; DevelopOptions).
+ *   tests; tint: the share of a biome tint the game's textures show (TINT_TEXTURE; DevelopOptions); faceShade: a block
+ *   word's face shades (FACE_SHADE); mapTexture: the map colours' texture factors (MAP_TEXTURE), null for none.
  */
 /**
- * @typedef {{ tintTexture?: number }} DevelopOptions
+ * @typedef {{ tintTexture?: number, faceShade?: readonly number[], mapTexture?: Readonly<Record<number, readonly number[]>> | null }} DevelopOptions
  *   tintTexture: TINT_TEXTURE unless given — 1 develops a biome-tinted block in its tint itself, as before the retail
- *   calibration (tests compare old frames with v0.1.2's own development that way).
+ *   calibration (tests compare old frames with v0.1.2's own development that way); faceShade: FACE_SHADE unless given (4
+ *   numbers); mapTexture: MAP_TEXTURE unless given, null for none. DEVELOP_V020 = the development of 0.2.0.
  */
+/**
+ * The options that develop as 0.2.0 did (the block face shades with E/W 0.65, no MAP_TEXTURE; TINT_TEXTURE as since the
+ * calibration of 2026-12-17) — with { tintTexture: 1 } added, as v0.1.2 did.
+ * @type {Readonly<DevelopOptions>}
+ */
+export const DEVELOP_V020 = Object.freeze({ faceShade: FACE_SHADE_V020, mapTexture: null });
 
 /**
  * Everything develop() derives from the header once. Missing header fields use defaults (Overworld, noon, clear,
@@ -335,8 +461,32 @@ export function prepareDevelop(header, process, opts) {
         w, h, process, skyless: isSkyless(header.dim), env, cam, fogY, fogNight: nightCurve(fogY),
         memo: new Map(), skyFlat: process === "ir" || !!env.uniform, computed: 0,
         tint: opts && typeof opts.tintTexture === "number" && Number.isFinite(opts.tintTexture) ? opts.tintTexture : TINT_TEXTURE,
+        faceShade: opts && Array.isArray(opts.faceShade) && opts.faceShade.length === 4 && opts.faceShade.every((v) => typeof v === "number" && Number.isFinite(v)) ? opts.faceShade : FACE_SHADE,
+        mapTexture: opts && opts.mapTexture !== undefined ? (opts.mapTexture && typeof opts.mapTexture === "object" ? opts.mapTexture : null) : MAP_TEXTURE,
     };
 }
+
+/**
+ * A block or entity word's albedo as develop draws it before the light (0..1 per channel, into `out`): × the biome tint's
+ * share for a biome-tinted block (isTintedFoliage), × the context's map texture for a listed map colour (blocks only).
+ * @param {DevelopContext} ctx @param {number} word @param {number[]} out length 3
+ */
+function albedoColor(ctx, word, out) {
+    const albedo = albedoOf(word);
+    const a = ALBEDO_V1[albedo];
+    out[0] = a[0] / 255; out[1] = a[1] / 255; out[2] = a[2] / 255;
+    if (isTintedFoliage(word)) {
+        out[0] *= ctx.tint; out[1] *= ctx.tint; out[2] *= ctx.tint;
+    } else if (kindOf(word) === KIND_BLOCK) {
+        const f = mapFactor(ctx.mapTexture, albedo, flagsOf(word));
+        if (f) {
+            out[0] *= f[0]; out[1] *= f[1]; out[2] *= f[2];
+        }
+    }
+}
+
+/** The face shade of a word: a block's by the context's shades, an entity's by 0.2.0's (FACE_SHADE_V020). @param {DevelopContext} ctx @param {number} word */
+const shadeOf = (ctx, word) => (kindOf(word) === KIND_BLOCK ? ctx.faceShade : FACE_SHADE_V020)[faceOf(word)];
 
 /**
  * The developed colour of a pixel, 0..1 per channel, written into `out` (the colour, B/W and negative processes).
@@ -357,14 +507,11 @@ export function pixelColor(ctx, word, x, y, out) {
         out[0] = fog[0] / 255; out[1] = fog[1] / 255; out[2] = fog[2] / 255;
         return;
     }
-    const a = ALBEDO_V1[albedoOf(word)];
-    let r = a[0] / 255, g = a[1] / 255, b = a[2] / 255;
-    if (isTintedFoliage(word)) {
-        r *= ctx.tint; g *= ctx.tint; b *= ctx.tint;
-    }
+    albedoColor(ctx, word, out);
+    let r = out[0], g = out[1], b = out[2];
     if (!(flagsOf(word) & FLAG_EMISSIVE)) {
         const L = lightOf(word), S = skyLightOf(word);
-        const k = brightness(L, ctx.skyless) * FACE_SHADE[faceOf(word)];
+        const k = brightness(L, ctx.skyless) * shadeOf(ctx, word);
         r *= k; g *= k; b *= k;
         if (L > S) {
             const t = (L - S) / 15;
@@ -396,10 +543,9 @@ export function nightLevel(ctx, word, x, y, tmp) {
         return nightCurve(luma01(tmp[0], tmp[1], tmp[2]));
     }
     if (kind === KIND_HAZE) return ctx.fogNight;
-    const a = ALBEDO_V1[albedoOf(word)];
-    let v = luma01(a[0] / 255, a[1] / 255, a[2] / 255);
-    if (isTintedFoliage(word)) v *= ctx.tint;
-    if (!(flagsOf(word) & FLAG_EMISSIVE)) v *= nightBrightness(lightOf(word), ctx.skyless) * FACE_SHADE[faceOf(word)];
+    albedoColor(ctx, word, tmp);
+    let v = luma01(tmp[0], tmp[1], tmp[2]);
+    if (!(flagsOf(word) & FLAG_EMISSIVE)) v *= nightBrightness(lightOf(word), ctx.skyless) * shadeOf(ctx, word);
     const f = fogFraction(ctx.env, depthDistance(depthOf(word)));
     return v + (ctx.fogNight - v) * f;
 }

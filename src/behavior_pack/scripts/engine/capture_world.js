@@ -87,6 +87,17 @@ export const CAPTURE_OWN_BLOCKS = true;
  * of the colours, no owner question: no CAPTURE_RULES entry; off = the v0.1 result, bit-exact, like those.
  */
 export const CAPTURE_BIOME_TINTS = true;
+/**
+ * The blocks, leaves, plants and water in the retail game's colours (core/capture_plan.js `materials`, 2026-12-18: the
+ * calib-mat calibration) — the entries the game's textures come nearest as core/develop.js draws them: blocks a shared
+ * map colour misses (MATERIAL_BLOCKS: terracotta, bricks, hay, the grass block's dirt-like sides …), sand's flatter sides,
+ * flowers with their petals over their stems (PLANT_COLORS), every tinted leaf kind per face in the game's yellow-green
+ * and green on every face (LEAF_TEXTURE, LEAF_SHADE), cherry and pale oak leaves, sugar cane, and water in the game's
+ * own colour with the floor showing through a block or two (WATER_HSV, WATER_SURFACE_MIX). A fix of the colours, no owner
+ * question: no CAPTURE_RULES entry; off = the 0.2.0 result, bit-exact, like those. It builds on biomeTints (the tinted
+ * leaves and sugar cane follow the tints that rule reads).
+ */
+export const CAPTURE_MATERIALS = true;
 /** Adaptive sampling only from this picture width on (the spike measured it at 120×90 and 160×120). */
 export const ADAPTIVE_MIN_W = 120;
 /** The per-frame code's mode letter (spec §1 m: mode p|n|t + zoom 1|h|2|4|8). */
@@ -464,7 +475,7 @@ export function readSnapshot(ctx, env, player, shot) {
     const params = {
         origin, yaw, pitch, w: CAPTURE_W, h: CAPTURE_H, vfov, maxReach: REACH_MAX, uw, entities,
         plantPass: CAPTURE_RULES.plantPass, mobModels: CAPTURE_RULES.mobModels, adaptive: CAPTURE_RULES.adaptive && CAPTURE_W >= ADAPTIVE_MIN_W,
-        ownBlocks: CAPTURE_OWN_BLOCKS, biomeTints: CAPTURE_BIOME_TINTS,
+        ownBlocks: CAPTURE_OWN_BLOCKS, biomeTints: CAPTURE_BIOME_TINTS, materials: CAPTURE_MATERIALS,
     };
     if (heightRange) params.heightRange = heightRange;
     if (waterTint) params.waterTint = waterTint;

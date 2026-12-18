@@ -127,7 +127,10 @@ identical «Film Camera» entries apart — not yet seen on a client) and `tools
 beside it `tests/e2e/run-locked.sh`, `fix/v0.2-e2e-locks`); a colour round — the retail game measured on the emulator
 beside the add-on's pictures, then the sky re-fitted to its 310 poses (`fix/v0.2-sky`: Minecraft's own sky by time of
 day, the view offset facing the sun, the sky plane, the sun's square and halo, the moon added to the sky, the haze from
-the game's fog — clear 76 → 112 blocks, rain and thunder 26 → 80; F100–F109) and the materials (pending). The public
+the game's fog — clear 76 → 112 blocks, rain and thunder 26 → 80; F100–F109) and the materials (`fix/v0.2-materials`:
+at develop time the blocks' east/west faces at 0.6 and 20 map colours in their textures, MAP_TEXTURE, for every frame
+developed from now on; the capture rule `materials` for new frames — the blocks a shared map colour misses, grass-block
+sides, flowers, sugar cane, leaves in the game's yellow-green and green at every light, water; F110–F119). The public
 build is the beta **v0.1.2** (pre-release `v0.1.2-beta`, 2026-12-13, on the owner's iPad + PS5;
 `docs/v0.1.2-RN.md`; its checklist is `feat/v0.1:docs/BETA-TEST-ru.md` — the tag's copy predates the rehearsal's
 fixes, and this branch's is 0.2.1's).
@@ -190,7 +193,11 @@ Added by the second fix round (2026-12-17/18; the same terms):
   full block's disc whole over its struck face); small hot blocks (torches, lanterns, fire …) on the line of sight.
 - **Biome tints darkened at develop time** (`core/develop.js` TINT_TEXTURE 0.55): every frame developed from now on
   gets the game's greens — the beta's undeveloped 0.1.2 frames too (their grass came from the same map_color); developed
-  snapshots never change (decision 21); a 0.1.2 frame's grass under water develops as 0.1.2 developed it.
+  snapshots never change (decision 21); a 0.1.2 frame's grass under water develops as 0.1.2 developed it. Since 0.2.1
+  the grass and the grass sprites keep this, while the materials rule stores the tinted leaves and sugar cane of NEW
+  frames as the entries whose developed colour (TINT_TEXTURE included where they land in the tint ramp) is the game's
+  leaf and cane colour of that tint (F113, F114): their 0.55 × the tint was the grass's texture, not theirs — the leaves'
+  map_color already holds the leaf texture, sugar cane is greener than the grass.
 - **Leaves green on every face** (the owner's decision 2026-12-17; `core/capture_plan.js`): a tinted leaf takes the
   tint-ramp entry nearest its OWN tintedColor (plains oak and spruce 104, birch 100) and its east/west faces carry the
   north/south face code (LEAF_FACES [0,1,1,3], under biomeTints only; the game's crown sides are at 0.84 of the top
@@ -201,7 +208,15 @@ Added by the second fix round (2026-12-17/18; the same terms):
   spruce grey. The price: a cleaner, slightly bluer green than the game's yellow-green (one level less red; on the
   client about two levels less red and one less green, F98). A per-face
   rule could reach RMS 9.0 / ΔE 2.9 but mixes two hues in one crown (not built). Azalea keeps the plant green, cherry
-  stays pink (the capture does not tint them).
+  stays pink (the capture does not tint them). Since 0.2.1 (the materials rule, F113) this is only the path without
+  it: every tinted kind takes, per face struck, the choice nearest the game's own leaf of that tint, texture and face
+  (tint × LEAF_TEXTURE × LEAF_SHADE) among those GREEN at the light its word stores (greenAt: develop's brightness and
+  warm tint on the levels) — the game's yellow-green in daylight, ΔE76 2–5 per face where it was 7–17 (the crown's faces
+  each in their own entry: the hues stay close, since each is the game's), and green at every light, 0–15 and a torch
+  beside it (one pick green at 15, 12 and 9 only, the rule's first build, left the night's faces (23,23,12) and the
+  shade's (49,49,23): F119); cherry leaves in the game's pink (LEAF_COLORS, pink on the levels from light 3 up), pale oak
+  in its grey-green; azalea as it is (the lead's call for 0.2.1: the game's azalea, (80,102,39) on top, is ΔE76 28–34 by
+  face off the plant green it keeps, the flowering one 35–43).
 - **Texts**: a development set aside says 'Developing… 40% ∙ paused while frames finish' / «Проявка… 40% ∙ пауза, пока
   кадры готовятся» (the owner: «пауза» or «ждёт»?).
 - **Roll records this version cannot read are kept** (`core/film_store.js` opaque rolls): never written, deleted or
@@ -212,12 +227,19 @@ Added by the second fix round (2026-12-17/18; the same terms):
   From the second fix round: water in front of a mob on land (a waterfall, an aquarium wall) is not seen, and a block
   before the water (a window, leaves) counts the air between as wall — each fix costs rays; the water reads are not in
   the 3 → 6 → 9 backoff; colours still off the game (F80: water bluer, flowers dark green, wool and concrete 1.2–1.3×
-  bright, grass-block sides tinted); 16 levels and no dither keep the sky's contour bands and 2–3 rings in the sun's
-  halo (the owner disliked grain) — since v0.2.1 the sky's model follows the game where it was measured (F100–F108:
-  the sky in clear weather, rain and thunder at 1× and 2× zoom, the sun and its halo, the full moon from dusk to dawn,
-  the haze ranges; not the telephoto, other biomes or moon phases) and there those 16 levels are its remaining error,
-  CIELAB ΔE76 4–7 by clear day (F107; finer sky codes would be a new picture format).
-Added by the sky calibration (v0.2.1, 2026-12-18; the same terms):
+  bright, grass-block sides tinted, the haze from 48 blocks — the haze brought to the game's fog by 0.2.1's sky
+  calibration (core/sky.js, F106), the rest by its materials calibration, F110–F117; still off: azalea leaves (kept),
+  the blue, purple and pastel flower heads (cornflower, allium, lilac, peony, the pink tulip: no entry near them, ΔE76
+  15–23 on the head), the redstone block (ΔE76 11), orange concrete (11), clear glass's slight tint; at develop time the
+  east/west faces of map colour 14 — quartz, diorite, birch bark, pale oak planks — a level yellow, (160,160,139) where
+  0.2.0 drew grey, and of three measured blocks 2–5 worse on frames shot before 0.2.1: diorite, light blue concrete,
+  brown wool, each given an entry of its own in new frames, develop.test); 16 levels and no dither keep the sky's
+  contour bands and 2–3 rings in the sun's halo (the owner disliked grain) — since v0.2.1 the sky's model follows the
+  game where it was measured (F100–F108: the sky in clear weather, rain and thunder at 1× and 2× zoom, the sun and its
+  halo, the full moon from dusk to dawn, the haze ranges; not the telephoto, other biomes or moon phases) and there
+  those 16 levels are its remaining error, CIELAB ΔE76 4–7 by clear day (F107; finer sky codes would be a new picture
+  format).
+Added by 0.2.1's colour round — the sky and the materials calibrations (2026-12-18; the same terms):
 - **The sky re-fitted to the retail game** (`core/sky.js`, calib-sky's 310 poses, F100–F108): every frame developed
   from now on gets it — the beta's undeveloped 0.1.2 and 0.2.0 frames too; developed snapshots never change (decision
   21). The model is the emulator's software renderer's (Android 26.70); the iPad's Metal is not measured.
@@ -233,6 +255,24 @@ Added by the sky calibration (v0.2.1, 2026-12-18; the same terms):
 - **The underwater haze dims with the weather's light** (`WATER_DAY_LIGHT`: its day level = the sky brightness × 15, 12
   or 10 of 15 for clear, rain and thunder, F61): not measured on a client (by the zenith's grey, thunder's 51, it came
   out a third darker than 0.2.0's; noon in thunder now (29,59,119), 0.2.0 (28,57,114)).
+- **Blocks in the game's texture colours at develop time** (0.2.1, the materials calibration of 2026-12-18 — F110,
+  F111; `core/develop.js` FACE_SHADE, MAP_TEXTURE): a block's east/west faces at 0.6 of its top (was 0.65) and the 20
+  map-colour entries whose measured blocks agree (stone, oak, sand and sandstone, spruce, deepslate, the dyes of wool and
+  concrete but white, orange, pink and red, lapis, emerald, diamond, packed ice) in those blocks' texture colours — every
+  frame developed from now on, the beta's 0.1.2 frames and 0.2.0's too: over the 41 faces' worth of blocks measured in
+  those entries CIELAB ΔE76 12.1 → 5.2 (stone 4.5 → 1.6, yellow concrete 28.9 → 7.9, lapis 33.7 → 4.8; oak planks, the
+  oak log's and the bookshelf's tops and brown wool lose up to 2 on the 16 levels). Entities keep the 0.2.0 shade; the
+  entries left out share their map colour with unlike blocks (snow with white wool, dirt with dirt paths, red sand and
+  copper with orange wool, bricks with red wool, quartz with diorite …): the capture's materials rule takes those blocks
+  apart for new frames.
+- **Blocks, flowers, leaves and water in the game's colours in new frames** (0.2.1; `core/capture_plan.js` materials,
+  engine/capture_world.js CAPTURE_MATERIALS — F112–F117, F119): only frames shot from now on (a frame stores its
+  entries; the beta's 0.1.2 frames and 0.2.0's get develop's part alone). In the calibration's own scenes: blocks ΔE76
+  12.1 → 5.1, flowers and plants 40.6 → 8.4 (petals over stems: red poppies and tulips, yellow dandelions, blue orchids
+  …), tinted leaves 7–17 → 2–6 per face, water from above 24.6 → 5.4 (the floor shows through a block or two, then the
+  game's cyan-grey). Not measured, so as 0.2.0: other biomes' leaves and water (the same rules on their tints), mobs,
+  light below 15, Simple graphics (opaque leaves), the iPad's Metal renderer; the rule is off for an eye under water
+  (the probe path only — no shutter is raised in water, F116 — whose frames stay 0.2.0's).
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
@@ -293,8 +333,8 @@ src/behavior_pack/
       the water probe over getBlock)
     B capture + film: capture_engine.js / film_engine.js (installs), capture_env.js (the only B module with the game
       API), capture_area.js (the instant shutter, sounds, job, commit, the weather handler), capture_world.js (the
-      CaptureWorld adapter, CAPTURE_SIZE, CAPTURE_OWN_BLOCKS, CAPTURE_BIOME_TINTS + tintAt, readSnapshot: pose +
-      entities + the weather from the sky, F61),
+      CaptureWorld adapter, CAPTURE_SIZE, CAPTURE_OWN_BLOCKS, CAPTURE_BIOME_TINTS + tintAt, CAPTURE_MATERIALS,
+      readSnapshot: pose + entities + the weather from the sky, F61),
       film_area.js (load, rewind — waits for pending captures and a development —, eject, sweep incl. cursor / ender
       chest / bundles, prune)
     C viewers + darkroom: viewer_engine.js, viewer_flow.js, viewer_pages.js (negatives — also of the film in the
@@ -333,7 +373,8 @@ tests/unit/                ← node:test (npm test): one file per core module, f
                              collisions, pixel glyphs, no colour codes on buttons, no dead contract keys), text
                              helpers, RP assets; fixtures/ — captures_v02.jsonl (recorded captures), world_v012.json
                              and world_v012_developed.json (GENUINE v0.1.2 strings and v0.1.2's own development of
-                             them: never regenerated with newer code; upgrade.test.mjs)
+                             them: never regenerated with newer code; upgrade.test.mjs); retail_calib.mjs — the
+                             retail colours of the materials calibration (blocks, leaves, plants, water, the basin)
 tests/e2e/                 ← headless BDS 1.26.66.1 by default (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
                              render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs),
                              run-locked.sh (run.sh under the slot lock and a run token, both released at the end)
@@ -408,7 +449,31 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   (none on 1.26.66.1, the untinted plant colour on 1.26.70.3, F79), else PLAINS_GRASS_TINT; birch and spruce leaves
   read their map_color tint (TINTED_LEAVES); every tinted leaf takes the tint-ramp entry nearest its
   tintedColor and carries LEAF_FACES (east/west struck faces stored with the north/south code); the grass sprites (short grass, fern and those four) are shaded like the ground (face Up); a biome tint
-  seen through water is darkened by develop's TINT_TEXTURE BEFORE the water is mixed in (F80)),
+  seen through water is darkened by develop's TINT_TEXTURE BEFORE the water is mixed in (F80)); a sixth, `materials`, by
+  CAPTURE_MATERIALS (0.2.1, the materials calibration F110–F117; off = 0.2.0 bit-exact; builds on biomeTints): each thing
+  stored as the [ALBEDO_V1 entry, face code] whose colour as develop draws it (`textureColor`: MAP_TEXTURE, TINT_TEXTURE;
+  FACE_SHADE) comes nearest the game's — `nearestMaterial`: the least CIELAB ΔE76 on the 16 levels + a quarter of it
+  before them, any entry 1–223 but 62–63 (dye and mob colours too); the face code only shades. MATERIAL_BLOCKS: the 22
+  measured blocks a shared map colour still misses (terracotta 10, bricks 10, hay 77, diorite 3, iron 178, the redstone
+  block 174, white / orange / blue / brown / red wool and white, orange and light blue concrete, dirt and coarse dirt
+  200, mud, netherrack, smooth stone, the bookshelf's sides, the crafting table, the grass block's dirt-like sides 34 and
+  dirt bottom; with their slabs, stairs, walls and carpets), [top, side, bottom] by the face struck; SAND_FACES (sand's
+  sides shaded flatter, F110); PLANT_COLORS: a flower's hit `from` blocks or more above its foot (a double plant's upper
+  half counts from 1 — the block under it is the same plant, read once per cell through tintAt) takes the head, a lower
+  one the stem; one colour for the rest; sugar cane its ground's tint × REEDS_TEXTURE; a tinted leaf the pick nearest
+  tint × LEAF_TEXTURE (its kind) × LEAF_SHADE (up 1, N/S 0.8, E/W 0.68, down 0.7) among those green at the light its
+  word stores (`greenAt`: develop's brightness and warm tint on the levels — the word's own light read first and
+  reused; kept per job by tint, kind, face and light, per cell by the face code; under a water surface or behind a
+  tinting glass its daylight pick, FULL_LIGHT, goes into the mix); cherry (kept pink) and pale oak LEAF_COLORS; azalea
+  as it is; under a water surface (a dry eye; throughLayersMat) the colour develop would give in the open, shaded as
+  struck, mixed with the game's water colour (waterColor: WATER_HSV on the map_color tint) by surfaceMix
+  (WATER_SURFACE_MIX 0.8 → 1 at WATER_DEPTH), stored as the nearest mixable entry with the water flag and the SURFACE's
+  face code and light; the water itself the nearest mixable entry to waterColor; behind a tinting glass alone the
+  [entry, code] develop draws nearest texture × glass for that kind of word (cached per job by kind, word and face code:
+  an ENTITY's own colour × FACE_SHADE_V020 among entity-drawn candidates — never a block's MAP_TEXTURE or shades); the
+  rule is off for an eye under water (createCapture: the probe path's frames are 0.2.0's, no shutter is raised in
+  water, F116). The same rays, header counters and light reads as without it. engine/capture_engine.js builds the rule's
+  candidate tables (warmMaterials) 20 ticks after its install, so no capture builds one inside a pixel's step.
   `queue` (job queue ≤ 16, up to 3 captures AND 1 development per player (perKind), runSlice with the ms budget, the
   pacer 20 → 10 → 5 ms; **captures before developments**: a free slot goes to the oldest waiting capture, a running
   development is set aside at a tick boundary for a waiting capture and resumed when none waits (its start() runs
@@ -422,7 +487,16 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   albedo in ALBEDO_V1's tint ramp (64–127) and NO water flag is developed at TINT_TEXTURE 0.55 × its albedo — the game
   draws texture × tint, the capture stores the tint: retail grass (82,105,51) where the ramp entry gives (158,186,102),
   F80 — so every frame developed now, the beta's v0.1 frames too, gets the game's greens; a word seen through water
-  holds the capture's mix and develops as captured; `{tintTexture: 1}` = before the calibration), `sky` (sky/haze
+  holds the capture's mix and develops as captured; `{tintTexture: 1}` = before the calibration; since 0.2.1 (the
+  materials calibration, F110–F111) a BLOCK word's faces are shaded FACE_SHADE up 1 / N/S 0.8 / E/W 0.6 / down 0.5 — the
+  game's — while entity words keep 0.2.0's FACE_SHADE_V020 (E/W 0.65; no mob measured), and a block word of one of the 20
+  map-colour entries of MAP_TEXTURE (stone 11, oak 13, sand 2, the wool/concrete dyes 16–19, 21–27, …), not emissive and
+  not seen through water, develops at MAP_TEXTURE[entry] × its albedo per channel: the measured texture colour of that
+  entry's blocks ÷ its map colour (tests/unit/develop.test.mjs recomputes each from tests/unit/retail_calib.mjs);
+  `textureColor(albedo, flags)` is that colour before light and shade, the capture's materials rule chooses entries by
+  it; `DEVELOP_V020` = { faceShade: FACE_SHADE_V020, mapTexture: null } develops the blocks as 0.2.0 did (with
+  tintTexture 1 as v0.1.2 did) under today's sky — core/sky.js keeps no 0.2.0 sky —: the goldens under it are
+  GOLDEN_V020), `sky` (sky/haze
   colours by time, weather, dimension, and since v0.2.1 by the VIEW — re-fitted to 310 retail poses, F100–F108, the
   model within ~0.3 ΔE76 of the game's sky; skyEnv(header) computes everything once per frame, the view from the
   header's yaw and pitch exactly as develop.js casts the rays, so develop.js knows nothing of it: Minecraft's sky
@@ -922,8 +996,10 @@ checks; BDS 1.26.66.1 in Docker under emulation on this Mac unless marked, never
   old frames develop into P2 pictures at their own 80×60 — the picture v0.1.2 made of them, in true colour (block
   means within 5.9 of 255; fixture `tests/unit/fixtures/world_v012_developed.json` = v0.1.2's own development, NEVER
   regenerated; since the second fix round that is the development with `{tintTexture: 1}`, still within 5.9 with
-  0.2's sky — today's darkens the biome-tinted grass and leaves by TINT_TEXTURE, 4,420 of the fixture's 14,400 pixels
-  and no other, block means 15–24 off in colour, B/W and night: upgrade.test.mjs); old P1 snapshots open on page F5; a
+  0.2's sky — today's darkens the biome-tinted grass and leaves by TINT_TEXTURE, 4,420 of the fixture's 14,400 pixels,
+  block means 15–24 off in colour, B/W and night, and since 0.2.1 it also draws the blocks of the MAP_TEXTURE entries in
+  their textures and every block's east/west faces at 0.6: 7,464 of the 8,992 block pixels those reach move — no other
+  pixel: upgrade.test.mjs); old P1 snapshots open on page F5; a
   full v0.1 roll the camera could not rewind is rewound at the next press with room; a stored tier 'simple' reads fine.
   The 'upgrade:' E2E passes on 1.26.66.1, 1.26.70.3 and 1.26.30.5. Downgrade (0.2 → 0.1.2, measured): BDS loads the
   lower pack without a warning; 0.1 data keeps working, 0.2 frames and snapshots read 'damaged', a Photo Frame with a
@@ -1283,19 +1359,99 @@ tests/unit/sky.test.mjs RETAIL holds the game's colours with their poses):
   → 3.6–8.4 (floor 4.1–5.6). Kit facts: `adb shell input mouse scroll X Y --axis VSCROLL,-10` scrolls the game's menus
   with no touch; a teleport to the same place with a new rotation keeps the camera raised; after a join a copied scene
   world can still be fading its weather for about 30 s.
+The materials calibration, 2026-12-18 (calib-mat: retail Android 26.70 in the emulator — software GLES, NOT the iPad —
+against a BDS 1.26.70.3 scene serving 0.2.0, plains, tod 6000, clear, sky light 15, Fancy graphics, smooth lighting,
+render distance 7; 83 real 160×120 frames paired with screenshots of the same pose, each face's inner quad at 15–25
+blocks; the samples are tests/unit/retail_calib.mjs; the mapping: the 4:3 window a pinhole of f 935.3 px at (1200,540),
+the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured them):
+- F110 Face shading: on 60 uniform opaque blocks the north and south faces are 0.801 ± 0.003 of the top and the east and
+  west faces 0.601 ± 0.002 (luma; N = S and E = W within ΔE76 0.7); sand and red sand 0.88 / 0.75. 0.2.0's E/W 0.65 was
+  8 % bright (core/develop.js FACE_SHADE).
+- F111 The map colours (ALBEDO_V1 0–61) differ from the game's textures in hue, not only brightness: over 73 block tops
+  ΔE76 13.4 on average (max 40.6: hay, lapis, redstone, terracotta, yellow concrete, bricks, diorite, birch planks, the
+  crafting table, iron, smooth stone); one factor on all (0.894) reaches 12.5, a factor per family 12.4, one colour per
+  map-colour entry 7.8 (34.8 where unlike blocks share an entry), per block 4.4 (the 16 levels' floor). Wool is 0.91 ×
+  the picture's luma, concrete 0.79 × (medians). Hence develop's MAP_TEXTURE for the entries whose measured blocks agree
+  and the capture's MATERIAL_BLOCKS for the blocks a shared entry misses.
+- F112 Grass-block sides are the dirt-like side texture, (120,95,62) × the face shade: (96,76,50) north/south, (72,57,37)
+  east/west — 0.2.0 drew them in the green tint (ΔE76 17–18); the top (83,107,52) matches (4.5). The bottom is dirt
+  (not measured; the game's texture). The grass top at tod 6000 is 1–3 % brighter than the gate's at tod 1300 (both
+  L 15).
+- F113 Leaves (Fancy: see-through, the holes show inner leaves and at a crown's edge the sky). The plains tinted tops =
+  the map_color tintedColor (F79) × per kind (R, G, B): oak (0.88, 0.87, 0.91), jungle (0.98, 0.95, 0.90), acacia (0.90,
+  0.89, 0.96), dark oak (0.93, 0.93, 0.96), mangrove (0.86, 0.85, 0.85), spruce (0.78, 0.77, 0.74), birch (0.77, 0.77,
+  0.77); north/south faces 0.81, east/west 0.69 of the top (0.77–0.85 / 0.65–0.75 by kind and channel), the floating
+  oak's bottom 0.71; against the sky the same faces read about 6 levels brighter and bluer. Untinted: cherry
+  (209,157,177) top, azalea (80,102,39), flowering azalea (89,100,54), pale oak (104,109,102) — ΔE76 16–43 off their map
+  colours. 0.2.0 gave oak, spruce and the other oak-family leaves (23,65,23) on top and (23,49,23) on every side (ΔE76
+  6–17).
+- F114 Plants: every flower's own pixels in the game average its petals and stem (poppy (125,64,37) = (202,41,38) × 0.51
+  + (45,87,35) × 0.49; the two means and shares of 15 flowers in tests/unit/retail_calib.mjs); 0.2.0 drew them all
+  (0,~95,0): ΔE76 19–92. Short grass, fern, tall grass, large fern and bush are within ΔE76 2–7 of the ground tint 0.2.0
+  gives them (the difference mask drops plant pixels within 6 levels of the ground: a small bias away from it). Sugar
+  cane (83,138,35) beside the plains grass (82,106,51): ΔE76 31 off the ground tint; the dead bush (101,79,38).
+- F115 Plains water seen from above at 45–70° is (47–94, 89–136, 115–152): the floor shows only through the first 1–2
+  blocks (sand at a depth of 1 the lightest), deeper floors of sand, dirt or stone converge to about (50–62, 91–106,
+  117–137); seen level from 10–40 blocks (50–73, 98–117, 127–146) — a cyaner, greyer, darker blue than the map_color tint
+  (30,91,245) 0.2.0 mixed toward (ΔE76 6–39 from above, 16–88 level). Under water (eye 1.3 below the surface) a sand
+  floor stays bright — (174,187,169) at 3–5 blocks, (118,165,182) at 9–10 — and fogs toward (63,161,225) from ~20 blocks;
+  walls (64–71, 97–116, 118–146), the surface from below (56,145,204). A water compartment's mean moves ≤ ΔE76 0.45
+  over four screenshots (the water's animation); a wall shot twice is pixel-identical.
+- F116 The viewfinder refuses to raise in water (canRaise 'water'), so no real shutter takes a frame from under water;
+  ENGINE.capture.shutter, called by a probe while a creative flyer hovers under water (its feet still over 2 s), does
+  (header uw 1). setFov({fov: 60}) there gives the same vfov-60 pinhole as the raised view (no underwater FOV change).
+- F117 The before/after method of 0.2.1's colours: a node capture of the calibration's site rebuilt in the fake world
+  (tests/unit/fakeworld.mjs with the layout's cells, the plains tints, water light 15 − its depth ≤ 2) reproduces the
+  real frames' words — 99.7 % on the block walls — so a capture rule's effect is measured on the same rays: blocks ΔE76
+  12.1 (0.2.0) → 8.0 (develop's MAP_TEXTURE and FACE_SHADE, the same on the real raw frames re-developed) → 5.1 (with
+  MATERIAL_BLOCKS, 379 face regions); tinted leaves 7–17 → 2–6 per face (all leaves 16.4 → 9.6 with azalea kept at
+  28–43); plants 40.6 → 8.4 (28 kinds; 40.7 → 8.6 with adaptive sampling off); water from above 24.6 → 5.4 (13
+  compartments), seen level 60 → 8.3 over the distance bands of two poses (50.5 → 7.3 in the fitting model). The
+  fake world's plant shapes are not the game's: a poppy there shows too little head (ΔE76 23–28 left, against 4.5 on
+  BDS, F118). The unit tests recompute every constant from tests/unit/retail_calib.mjs.
+- F118 (E2E 'capture: materials on this engine', BDS 1.26.66.1 and 1.26.70.3) The rule's picks hold on the engine:
+  every MATERIAL_BLOCKS block by the face struck, the grass block's sides 34, a poppy's pixels 48 head (174) over 39
+  stem (105) — the game's petals are 51 % of a poppy's pixels; its mean ΔE76 4.5 where 0.2.0's PLANT colour was 76 —,
+  an allium 58 / 18 (ΔE76 16), a lilac 58 / 42 (ΔE76 22: its pink-purple heads have no near entry), sugar cane the pick
+  of its ground's tint, oak and birch leaves per face the pick green at the word's light of the engine's own tint (by
+  day: oak east 94/3, north 89/1; birch east 101/2, north 89/2 — the same on both builds), cherry and pale oak
+  LEAF_COLORS, azalea untouched, a pond's floor with the water flag, the surface's code and light. A real shutter's
+  frame equals the capture of its params with the rule. The colour rules cast no extra ray and cost no measurable
+  script time: a 160×120 capture of the Q scene 829 ms with materials, 826 with biomeTints alone, 837 with neither
+  (medians of three, 20-ms slices, 1.26.66.1); after the review's fixes 838 / 837 / 833 ms on 1.26.66.1 and 530 / 533 /
+  529 on 1.26.70.3, and a 160×120 photo alone at captureLoad light had its longest slice at 9 ms on both builds (the
+  review saw 17 on 1.26.70.3 before the candidate tables were built at the load).
+- F119 (the rule's review, 2026-12-18; node, develop's own colours) One leaf pick for every light — the choice nearest
+  the game's leaf among those green at sky light 15, 12 and 9 (the rule's first build) — is not green at the other
+  lights a word stores: at night (sky light 4 in every weather, F61) 8 of the 28 tinted kind-faces developed (23,23,12)
+  or (23,23,4), at L 10–14 (the shade inside a crown, a thunderstorm, the dusk fade) 10 of 112 (49,49,23), (35,35,12)
+  or (35,35,35); a node capture of seven 3×3×3 crowns at 160×120 had 35 % of its leaf pixels grey-olive at night and
+  34 % at L 11, the 0.2.0 path none. The game's own leaf colour is not green on the levels at night (the oak's top × the
+  night's brightness lands on (23,23,…)): a face green at low light needs another entry than in daylight, so the pick is
+  made per light (greenAt, the word's own light), every one green; at full light the picks develop to the same levels
+  as the first build's (ΔE76 3.61 mean, 5.22 max against the retail faces). Requiring one pick green at every light
+  2–15 instead would cost the daylight ΔE76 6.90 mean, 10.37 max. On the engine (E2E 'capture: every leaf kind …',
+  BDS 1.26.66.1 and 1.26.70.3: the capture's light reads set to 15, 12, 9, 10, 11 and 4) every tinted kind's top, north
+  and west faces are green at their own light — at night (12,23,4) to (23,35,12), in the shade (23,35,4) to (49,65,23).
 
 ## Testing
-- `npm test` (unit: 1337 tests with the 0.2.1 polish — text rules, pack descriptions, the bump tool —, run-locked.sh's
-  7 (tests/unit/run_locked.test.mjs: a temp lock dir and a stub run.sh) and the sky re-fit, 2026-12-18 (on their
-  branches: the polish 1330, fix/v0.2-sky 1323 after its review fixes, 1322 before); 1323 on the 0.2.0 tree with the
-  green leaves; 1320 after the second fix round; 1271 after the first; 1209 at the integration; 979 at the 0.1.2 beta;
-  incl. content/recipes/rp_ui/icons: the generated files equal their
+- `npm test` (unit: 1359 tests on the merged 0.2.1 tree, integrate/v0.2.1, 2026-12-18 — 2 of them skip without the
+  classic tests/e2e/.data-1.26.70.3 —: the polish's text rules, pack descriptions and bump tool, run-locked.sh's 7
+  (tests/unit/run_locked.test.mjs: a temp lock dir and a stub run.sh), the sky re-fit and the materials calibration with
+  their review fixes; on their branches the polish 1330 (1337 with run-locked.sh), fix/v0.2-sky 1323 (1322 before its
+  review fixes), fix/v0.2-materials 1345 (1336 before them); 1323 on the 0.2.0 tree with the green leaves; 1320 after
+  the second fix round; 1271 after the first; 1209 at the integration; 979 at the 0.1.2 beta; incl.
+  content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
   `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose; `tests/unit/lang_args.mjs` checks the
   %s count of every {translate} the engine tests build against the lang files), `npm run typecheck` (tsc against the
   pinned typings; tsconfig.json includes `src/behavior_pack/scripts/**/*.js`), `tools/build-mcaddon.sh`. Golden
   development checksums:
-  `GOLDEN=1 node --test tests/unit/develop.test.mjs` prints them (re-record only on purpose).
+  `GOLDEN=1 node --test tests/unit/develop.test.mjs` prints them (re-record only on purpose) — GOLDEN and GOLDEN_V020
+  (DEVELOP_V020: 0.2.0's block colours under today's sky; re-record both when core/sky.js changes the skies — the merge
+  of the sky re-fit and the materials calibration did, integrate/v0.2.1). `tests/unit/retail_calib.mjs`
+  holds the retail colours of the materials calibration (blocks, leaves, plants, water) that develop.test.mjs and
+  capture_rules.test.mjs recompute the constants from.
 - `tests/e2e/run.sh` — full suite on BDS 1.26.66.1 (the iPad's build; + restart persistence);
   `BDS_VERSION=1.26.30.5 tests/e2e/run.sh` (the minimum game — full suite, it has world-level simulated players);
   `BDS_VERSION=1.26.70.3 tests/e2e/run.sh` (the newest, = the retail client); `--nocheats` (the tests tagged
@@ -1306,7 +1462,10 @@ tests/unit/sky.test.mjs RETAIL holds the game's colours with their poses):
   1546/1546 on 1.26.66.1, 1.26.70.3 and 1.26.30.5, `--nocheats` 1375/1375, `--bots` 45/45 (docs/v0.2.1-RN.md
   "Tests run"); the 0.2.1 polish branch (texts, pack descriptions; src a1ad604): 1546/1546 on 1.26.66.1 (slot 5, its
   forms-*.md carry the joined labels); fix/v0.2-sky (the sky re-fit, 2026-12-18): 1546/1546 on 1.26.66.1, and again
-  after its review fixes (src b020153); v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
+  after its review fixes (src b020153); the 0.2.1 materials branch (fix/v0.2-materials, 2026-12-18): 1577/1577 on
+  1.26.66.1 and on 1.26.70.3 (one check fixed between: the stage scene's wool pixel now carries the materials rule's
+  entry), again 1577/1577 on both after the review's fixes (src 5a703ac); v0.1 had ~800 (docs/v0.1.2-RN.md). Test
+  names start with
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
   `.data-<v>-sN`, build `.build-sN`, bot port 19170+N, lock `/tmp/bedrock-locks/filmcam-e2e-sN`; at most three BDS at
@@ -1407,3 +1566,12 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   the moon's texels REPLACING the sky (a lerp by the phase — 78–86 levels off at dusk: they are added, F108), one haze
   range for every weather (rain and thunder: FOG_RANGES.weather 26 … 80, F106) and the underwater haze's day level from
   the zenith's grey (WATER_DAY_LIGHT).
+- 0.2.1 (the materials calibration) as the defaults: blocks' east/west faces at 0.65 (FACE_SHADE_V020 is the entities'
+  and DEVELOP_V020's only), the map colour itself for the MAP_TEXTURE entries, the grass block's sides in its tint,
+  every flower in the PLANT colour, the tinted leaves' tint-ramp entry with LEAF_FACES as THE leaf colour, and water
+  mixed from 0.3 toward the map_color tint with the floor's face code and light — each stays only as its rule's or
+  develop's 'off' (0.2.0's — develop's under today's sky), never again the default. From the rule's review
+  (2026-12-18): one leaf pick for every light, green at 15, 12 and 9 only (`GREEN_LIGHTS`, `greenOnLevels`: the night
+  and the shade grey-olive, F119 — greenAt at the word's own light now); entities behind a tinting glass picked among
+  block-drawn candidates (the yellow sheep turned lemon); the materials picks for an eye under water (the rule is off
+  there).
