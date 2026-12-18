@@ -314,6 +314,13 @@ test("viewer: Look aimed at blocks — on grass an exposed film opens the negati
     const viewerForms = (from) => recordedForms.slice(from).filter((x) => x.player === sim.name);
     scriptedStart();
     try {
+        // the slot's world persists between runs: the floor cell this test taps is set to grass here (a run on
+        // 2026-12-17 found it turned to dirt by an earlier run, and the tap was seen on 'minecraft:dirt')
+        const above = { x: grass.x, y: Y, z: grass.z };
+        const was = { grass: dim.getBlock(grass)?.typeId, above: dim.getBlock(above)?.typeId };
+        if (was.grass !== "minecraft:grass_block" || was.above !== "minecraft:air") info("the tapped floor cell as the world left it (set back to grass, air above)", was);
+        dim.setBlockType(above, "minecraft:air");
+        dim.setBlockType(grass, "minecraft:grass_block");
         dim.setBlockType(wall, "minecraft:stone");
         dim.getBlock(frame)?.setPermutation(BlockPermutation.resolve("filmcam:photo_frame", { "minecraft:block_face": "north", "filmcam:pic": 0 }));
         // a whole door: the lower half, then the upper (a lone lower half ignores a tap: the old test's door never opened)
