@@ -862,6 +862,39 @@ function clearQScene() {
     fill(Q.x0, Y, 36, Q.x1, Y + 14, Q.wallZ, "air");
     fill(Q.x0, FLOOR, 36, Q.x1, FLOOR, Q.wallZ, "grass");
 }
+/**
+ * A clear sky that stays so for the tests that compare pictures captured in different ticks. The suite keeps the world's
+ * own weather cycle (F60; the weather tests need it), and in one full run a thunderstorm began during 'capture: v0.2
+ * rules on this engine': the open sky's light — and so the light of every outdoor pixel — fell while the five
+ * configurations were cast (one picture's light byte 221 → 170), so mob models changed 2 pixels that were no mob's and
+ * adaptive 17,330. `weather clear` gives 6,000–18,000 clear ticks before the cycle may change the weather again (F60) —
+ * the tests take seconds — and the open sky's light at the world's top is then waited for until it holds still for
+ * 80 ticks (after a change it moves by 1 about every 30 ticks, F61: from a thunderstorm ~150 ticks), at whatever time
+ * of day the suite stands. A second `weather clear` if the first came within ~100 ticks of a change the engine still
+ * fades (F60). Returns what it saw.
+ * @param {{ x: number, y: number, z: number }} at
+ */
+async function settledClearSky(at) {
+    const t0 = system.currentTick;
+    const light = () => openSkyLight(dim, at, dim.heightRange);
+    const steady = async () => {
+        let last = light(), same = 0;
+        for (let k = 0; k < 12 && same < 2; k++) {
+            await sleep(40);
+            const now = light();
+            same = now === last ? same + 1 : 0;
+            last = now;
+        }
+        return same >= 2;
+    };
+    cmd("weather clear");
+    let ok = await steady();
+    if (!ok) {
+        cmd("weather clear");
+        ok = await steady();
+    }
+    return { ok, light: light(), ticks: system.currentTick - t0 };
+}
 /** Synthetic entities (deterministic: the capture only sees snapshots) — vanilla boxes, turned. */
 const Q_MOBS = [
     ["minecraft:cow", 7.5, 43.5, 0.45, 0.7, 30], ["minecraft:pig", 10.5, 41.5, 0.45, 0.45, -60], ["minecraft:sheep", 13.5, 44.5, 0.45, 0.65, 100],
@@ -933,6 +966,10 @@ test("capture: v0.2 core — bit-exact with the v0.1 core on this engine (every 
 
 test("capture: v0.2 rules on this engine — mob models change only entity pixels (same rays), see-through plants open the meadow, adaptive halves the rays (entities traced); the script cost of each rule on its own at 160×120", async () => {
     try {
+        // the weather may not change while the configurations are cast (they read the world in different ticks)
+        const sky = await settledClearSky(Q_POSES[1].origin);
+        check("a settled clear sky first: `weather clear`, the open sky's light still for 80 ticks", sky.ok === true, sky);
+        const lightAtStart = sky.light;
         buildQScene();
         await sleep(20); // the light of the new blocks settles
         const adapter = dimensionAdapter(dim, MC_ENV);
@@ -995,6 +1032,8 @@ test("capture: v0.2 rules on this engine — mob models change only entity pixel
         check("adaptive: ≤ 70 % of the rays, ≤ 1 % of the pixels differ, no entity pixel differs, every copy counted", ad.stats.casts <= 0.7 * off.stats.casts && adDiff <= 0.01 * off.words.length && adEnt === 0 &&
             ad.stats.sky + ad.stats.haze + ad.stats.blocks + ad.stats.entities === off.words.length, { casts: [ad.stats.casts, off.stats.casts], adDiff, adEnt, copied: ad.stats.copied });
         check("all three: consistent counters", all.stats.sky + all.stats.haze + all.stats.blocks + all.stats.entities === all.words.length && all.stats.pixels === all.words.length, all.stats);
+        const lightAtEnd = openSkyLight(dim, Q_POSES[1].origin, dim.heightRange);
+        check("…and the sky's light was the same from the first configuration to the last (the comparisons above compared like with like)", lightAtEnd === lightAtStart, { lightAtStart, lightAtEnd });
         // the photographer standing IN tall grass (F50: the engine hits its shape from inside): with the rule the plant at
         // the lens is never drawn, whatever its texel columns say
         const T = { x: 27, y: Y, z: 56 };
