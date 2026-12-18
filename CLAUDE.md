@@ -225,8 +225,8 @@ Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, 
   `isValid` is a property, `GameMode.Creative`, the module runs in *early execution* (world reads throw until loaded).
 - Behavior pack + resource pack. BP uuid ebb0b9c0-142f-4a82-b69e-227e701bd01e — never change it (world data is tied to it).
   RP uuid f4e9991c-0edd-4194-9a69-e5c9ba2044fd. Pack icon: the same `pack_icon.png` in BP and RP, no watermark.
-  Both header descriptions name the version (0.2.1 polish): 'Film Camera 0.2.0 — Minecraft Bedrock add-on', 'Film
-  Camera Resources 0.2.0 — texts and textures for Film Camera' — after importing a newer version a world's pack list
+  Both header descriptions name the version (0.2.1 polish): 'Film Camera <x.y.z> — Minecraft Bedrock add-on', 'Film
+  Camera Resources <x.y.z> — texts and textures for Film Camera' — after importing a newer version a world's pack list
   shows the world's old pack and the new one as two identical «Film Camera» entries (name, icon, no version anywhere:
   the 0.2.0 gate's beta-flow rehearsal, retail Android 26.70), and the description in their drop-downs is the one place
   that tells them apart; the build refuses a description that does not name the header version.
@@ -235,8 +235,8 @@ Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, 
 ## File structure
 ```
 src/behavior_pack/
-  manifest.json            ← v0.2.0, its description too ('Film Camera 0.2.0 — …'); metadata (authors, license, url) —
-                             store pages read it
+  manifest.json            ← v0.2.0 (its description names it too); metadata (authors, license, url) — store pages
+                             read it
   scripts/main.js          ← events, persistence, isAdmin, wiring; fail-closed init on worldLoad
   scripts/commands.js      ← /filmcam:… custom commands (GameDirectors, cheatsRequired:false, own isAdmin guard)
   scripts/forms.js         ← server-ui layer: title+body+buttons, UserBusy retry, swappable classes for tests
@@ -1047,7 +1047,8 @@ in the emulator against BDS 1.26.70.3):
   after the first fix round (the merged e941a91: 1460/1460 on 1.26.66.1 and 1.26.70.3, `--nocheats` 1296/1296), on the
   second round's branches 1500 (thermal), 1481 (picture) and 1467 (texts); the 0.2.0 build (2026-12-18, src 8e855d5):
   1546/1546 on 1.26.66.1, 1.26.70.3 and 1.26.30.5, `--nocheats` 1375/1375, `--bots` 45/45 (docs/v0.2.0-RN.md
-  "Tests run"); v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
+  "Tests run"); the 0.2.1 polish branch (texts, pack descriptions; src a1ad604): 1546/1546 on 1.26.66.1 (slot 5, its
+  forms-*.md carry the joined labels); v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
   `.data-<v>-sN`, build `.build-sN`, bot port 19170+N, lock `/tmp/bedrock-locks/filmcam-e2e-sN`; at most three BDS at
