@@ -781,7 +781,7 @@ test("viewfinder: thermal v0.2 x-ray (owner wish 6) — a cow and a standing pla
 test("viewfinder: thermal v0.2 candidates — 60 chickens beside the viewer (out of the view, nearer than anything else) do not push a cow 24 blocks ahead out of the candidates: it shows as one blob 16 blocks out", async () => {
     // the entity query's `closest` cut counts every direction: with the 48 nearest (the build before the review fix) the
     // chickens filled the query and the cow was never a candidate
-    const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 4;
     const recs = [];
     const origSP = Player.prototype.spawnParticle;
     const mobs = [];
@@ -789,8 +789,10 @@ test("viewfinder: thermal v0.2 candidates — 60 chickens beside the viewer (out
     try {
         const sim = spawnSim("filmcam_vf_crowd", X0, Z0, 0);
         camera(sim, { slot: 0, mode: "thermal" });
-        // two rows on each side of the viewer at its own z (87°–100° off the view direction; the cone is 57°), 2–9 blocks away
-        for (const side of [-1, 1]) for (let i = 0; i < 15; i++) for (const dz of [-0.6, 0.1]) still(dim.spawnEntity("minecraft:chicken", { x: X0 + 0.5 + side * (2 + i * 0.5), y: Y, z: Z0 + 0.5 + dz }));
+        // two rows on each side of the viewer, 2–9 blocks away and a little BEHIND it (102°–142° off the view direction;
+        // the cone is 57°): slowed chickens packed half a block apart still push each other (F57) — on BDS 1.26.30.5 one
+        // of a crowd standing at the viewer's own z was pushed 1.5 blocks ahead, into the cone
+        for (const side of [-1, 1]) for (let i = 0; i < 15; i++) for (const dz of [-2.6, -1.9]) still(dim.spawnEntity("minecraft:chicken", { x: X0 + 0.5 + side * (2 + i * 0.5), y: Y, z: Z0 + 0.5 + dz }));
         const cow = still(dim.spawnEntity("minecraft:cow", { x: X0 + 0.5, y: Y, z: Z0 + 24.5 }));
         system.runTimeout(() => { try { cow.triggerEvent("minecraft:ageable_grow_up"); } catch { /* */ } }, 2); // never a calf (5 % of spawned cows)
         await sleep(14);
