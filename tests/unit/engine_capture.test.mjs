@@ -11,7 +11,7 @@ import {
 import { createActionbar, postMessage, setProgress, setStatus, render, endAlert } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import {
     createFrameEncoder, headerOf, readSnapshot, dimensionAdapter, knownBlockTypes, entitySnap, shotCode, weatherWord,
-    weatherOfEvent, readWeather,
+    weatherOfEvent, readWeather, skyWeather, openSkyLight, shutterWeather, SKY_WX,
     WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H, CAPTURE_SIZE, CAPTURE_RULES, ADAPTIVE_MIN_W,
     ENCODE_POSITIONS,
 } from "../../src/behavior_pack/scripts/engine/capture_world.js";
@@ -831,8 +831,141 @@ test("weather: after.weatherChange stores the overworld's weather word; other di
         assert.equal(s.kv.get(WX_PROPERTY), "thunder");
         assert.equal(weatherWord("Rain"), "rain");
         assert.equal(weatherWord(undefined), "clear");
+        // at night the sky's light tells nothing (4 in every weather): the header takes the stored word
+        s.env.timeOfDay = () => 18000;
+        s.dim.getSkyLightLevel = () => 4;
         const snap = readSnapshot(s.ctx, s.env, s.p, SHOT);
         assert.equal(snap.base.wx, "thunder");
+        assert.equal(snap.base.tod, 18000);
+        // by day the sky of a thunderstorm (10) says the same
+        s.env.timeOfDay = () => 6000;
+        s.dim.getSkyLightLevel = () => 10;
+        assert.equal(readSnapshot(s.ctx, s.env, s.p, SHOT).base.wx, "thunder");
+        assert.equal(s.kv.get(WX_PROPERTY), "thunder");
+    } finally {
+        s.restore();
+    }
+});
+
+test("skyWeather: by day (time 0 … 12000) the open sky's light is the weather — 15 clear, 12 rain, 10 thunder (9 at the day's ends) on BDS 1.26.66.1, the values between belong to the weather they fade from or to; at dusk, at night and at dawn, without a reading or below every weather's light: null", () => {
+    assert.deepEqual(SKY_WX, { from: 0, to: 12000, clear: 14, rain: 11, thunder: 8 });
+    // the measured table (BDS 1.26.66.1, settled weather): [time of day, clear, rain, thunder]
+    for (const [tod, c, r, t] of [[0, 15, 12, 9], [50, 15, 12, 9], [100, 15, 12, 10], [500, 15, 12, 10], [6000, 15, 12, 10], [11400, 15, 12, 10], [11950, 15, 12, 9], [12000, 15, 12, 9]]) {
+        assert.equal(skyWeather(tod, c), "clear", `clear at ${tod}`);
+        assert.equal(skyWeather(tod, r), "rain", `rain at ${tod}`);
+        assert.equal(skyWeather(tod, t), "thunder", `thunder at ${tod}`);
+    }
+    // outside the day the same lights mean other things (clear: 14 at 12050, 12 at 12500, 9 at 13000; night 4; dawn 12 at 23500)
+    for (const [tod, light] of [[12050, 14], [12500, 12], [13000, 9], [13500, 6], [18000, 4], [22500, 6], [23500, 12], [23950, 14], [24000, 15], [-1, 15]]) {
+        assert.equal(skyWeather(tod, light), null, `no weather from the sky at ${tod}`);
+    }
+    // a fade: clear → rain reads 15, 14, 13, 12; rain → thunder 12, 11, 10; thunder → clear 10 … 15
+    assert.deepEqual([15, 14, 13, 12, 11, 10, 9, 8].map((v) => skyWeather(6000, v)), ["clear", "clear", "rain", "rain", "rain", "thunder", "thunder", "thunder"]);
+    // no open sky was read (inside a block: 0), or nothing at all
+    for (const light of [7, 4, 0, -1, Number.NaN, undefined, null, "15"]) assert.equal(skyWeather(6000, light), null, String(light));
+    for (const tod of [Number.NaN, undefined, null, "6000"]) assert.equal(skyWeather(tod, 15), null, String(tod));
+    assert.equal(skyWeather(6000, 16), "clear");
+});
+
+test("openSkyLight: the brightest of the world's top layer and the layer above it, in the overworld only; a place with no reading is skipped", () => {
+    const reads = [];
+    const dim = (id, f) => ({ id, getSkyLightLevel: (l) => { reads.push([l.x, l.y, l.z]); return f(l); } });
+    const range = { min: -64, max: 320 }, at = { x: 8.5, y: -58.4, z: 3.5 };
+    assert.equal(openSkyLight(dim("minecraft:overworld", () => 12), at, range), 12);
+    assert.deepEqual(reads, [[8.5, 319, 3.5], [8.5, 320, 3.5]], "over the photographer, not at the eye (a roof, a cave)");
+    assert.equal(openSkyLight(dim("minecraft:overworld", (l) => (l.y === 319 ? 0 : 15)), at, range), 15, "a block at the very top reads 0 inside it: the layer above is the sky");
+    assert.equal(openSkyLight(dim("minecraft:overworld", (l) => { if (l.y === 320) throw new Error("out of the world"); return 10; }), at, range), 10, "a build that refuses the read above the world");
+    assert.equal(openSkyLight(dim("minecraft:overworld", () => { throw new Error("x"); }), at, range), null);
+    assert.equal(openSkyLight(dim("minecraft:overworld", () => undefined), at, range), null);
+    assert.equal(openSkyLight(dim("Overworld", () => 15), at, range), 15);
+    reads.length = 0;
+    assert.equal(openSkyLight(dim("minecraft:nether", () => 0), at, { min: 0, max: 128 }), null, "no sky, no weather");
+    assert.equal(openSkyLight(dim("minecraft:the_end", () => 0), at, { min: 0, max: 256 }), null);
+    assert.equal(openSkyLight(dim("minecraft:overworld", () => 15), at, undefined), null, "no build height known");
+    assert.equal(openSkyLight({ get id() { throw new Error("gone"); }, getSkyLightLevel: () => 15 }, at, range), null);
+    assert.deepEqual(reads, [], "no read where there is no sky");
+});
+
+test("shutterWeather: the sky's own weather by day, else the stored word; a clear sky by day also puts 'clear' back into filmcam:wx — a night's sleep ends the rain without a weatherChange event — and rain or thunder seen in the sky never overwrite the word", () => {
+    const kvOf = (word) => {
+        const m = new Map(word === undefined ? [] : [[WX_PROPERTY, word]]), writes = [];
+        return { m, writes, kv: { get: (k) => m.get(k), set: (k, v) => { writes.push([k, v]); m.set(k, v); } } };
+    };
+    // the morning after a slept-through rain: the word says rain, the sky is clear
+    const a = kvOf("rain");
+    assert.equal(shutterWeather({ kv: a.kv }, 100, 15), "clear");
+    assert.deepEqual(a.writes, [[WX_PROPERTY, "clear"]]);
+    assert.equal(shutterWeather({ kv: a.kv }, 6000, 15), "clear");
+    assert.equal(a.writes.length, 1, "written once: the word is right now");
+    const b = kvOf("thunder");
+    assert.equal(shutterWeather({ kv: b.kv }, 3000, 15), "clear");
+    assert.equal(b.m.get(WX_PROPERTY), "clear");
+    // an event the engine never fired, or a rain that began by itself before the handler read its event: the sky says so
+    const c = kvOf("clear");
+    assert.equal(shutterWeather({ kv: c.kv }, 6000, 12), "rain");
+    assert.equal(shutterWeather({ kv: c.kv }, 6000, 10), "thunder");
+    assert.equal(shutterWeather({ kv: kvOf(undefined).kv }, 6000, 12), "rain");
+    const d = kvOf("thunder");
+    assert.equal(shutterWeather({ kv: d.kv }, 6000, 12), "rain", "the thunder is over, the rain goes on");
+    assert.deepEqual([...c.writes, ...d.writes], [], "rain or thunder from the sky: the header only (the sky is still dark for seconds after a rain's end)");
+    // no word from the sky: the stored one, untouched
+    for (const [tod, light] of [[18000, 4], [12500, 12], [6000, null], [Number.NaN, 15], [6000, 0]]) {
+        const e = kvOf("rain");
+        assert.equal(shutterWeather({ kv: e.kv }, tod, light), "rain", `${tod}, ${light}`);
+        assert.deepEqual(e.writes, []);
+    }
+    assert.equal(shutterWeather({ kv: kvOf(undefined).kv }, 18000, 4), "clear", "nothing stored: clear");
+    // a store that cannot be written or read: the header is right all the same
+    assert.equal(shutterWeather({ kv: { get: () => "rain" } }, 6000, 15), "clear");
+    assert.equal(shutterWeather({ kv: { get: () => "rain", set: () => { throw new Error("x"); } } }, 6000, 15), "clear");
+    assert.equal(shutterWeather({ kv: { get: () => { throw new Error("x"); } } }, 6000, 12), "rain");
+    assert.equal(shutterWeather({}, 6000, 12), "rain");
+    assert.equal(shutterWeather({}, 18000, 4), "clear");
+});
+
+test("readSnapshot's weather: the sky over the photographer by day (read at the world's top, not at the eye), the stored word at night, in the Nether and when the time cannot be read; the morning after a slept-through rain the header says clear and filmcam:wx is clear again", () => {
+    const s = setup();
+    try {
+        const wx = () => readSnapshot(s.ctx, s.env, s.p, SHOT).base.wx;
+        const sky = (v) => { s.dim.getSkyLightLevel = (l) => (l.y >= 319 ? v : 3); }; // 3 at the eye: under a roof
+        // the handler heard the rain begin; the players slept; the engine cleared the sky and fired nothing
+        s.cap.onWeather({ dimension: "overworld", newWeather: "Rain", previousWeather: "Clear" });
+        assert.equal(s.kv.get(WX_PROPERTY), "rain");
+        s.env.timeOfDay = () => 40;
+        sky(15);
+        assert.equal(wx(), "clear", "the morning's picture has a clear sky");
+        assert.equal(s.kv.get(WX_PROPERTY), "clear", "and the word is right for the night to come");
+        s.env.timeOfDay = () => 18000;
+        sky(4);
+        assert.equal(wx(), "clear");
+        // a rain the stored word knows nothing of (no event: two changes within 100 ticks; a world loaded in the rain)
+        s.env.timeOfDay = () => 6000;
+        sky(12);
+        assert.equal(wx(), "rain");
+        sky(10);
+        assert.equal(wx(), "thunder");
+        assert.equal(s.kv.get(WX_PROPERTY), "clear", "not written: the night still reads the event's word");
+        s.env.timeOfDay = () => 18000;
+        sky(4);
+        assert.equal(wx(), "clear");
+        // the Nether has no sky: the overworld's stored word (core/sky.js ignores it there)
+        s.kv.set(WX_PROPERTY, "thunder");
+        s.env.timeOfDay = () => 6000;
+        sky(15);
+        s.dim.id = "minecraft:nether";
+        assert.equal(wx(), "thunder");
+        assert.equal(s.kv.get(WX_PROPERTY), "thunder");
+        s.dim.id = "minecraft:overworld";
+        // the clock cannot be read: no weather from the sky, the header's time says noon as before
+        s.env.timeOfDay = () => { throw new Error("x"); };
+        const snap = readSnapshot(s.ctx, s.env, s.p, SHOT);
+        assert.equal(snap.base.wx, "thunder");
+        assert.equal(snap.base.tod, 6000);
+        assert.equal(s.kv.get(WX_PROPERTY), "thunder");
+        // the sky cannot be read: the stored word
+        s.env.timeOfDay = () => 6000;
+        s.dim.getSkyLightLevel = () => { throw new Error("x"); };
+        assert.equal(wx(), "thunder");
     } finally {
         s.restore();
     }

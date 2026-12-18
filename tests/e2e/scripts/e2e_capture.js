@@ -15,7 +15,7 @@ import { camera, loadedCamera, filmRolls, exposedFilm, fillInventory, give } fro
 import { __captureTest } from "./engine/capture_engine.js";
 import { __filmTest } from "./engine/film_engine.js";
 import { SHUTTER_SOUND, WINDER_SOUND, WINDER_DELAY_TICKS, SHUTTER_NEAR_VOLUME, CLICK_HOLD_TICKS } from "./engine/capture_area.js";
-import { WX_PROPERTY, headerOf, dimensionAdapter, cameraEntities, entitySnap, readSnapshot, weatherOfEvent, CAPTURE_W, CAPTURE_H, ENTITY_MAX, ENTITY_RADIUS } from "./engine/capture_world.js";
+import { WX_PROPERTY, headerOf, dimensionAdapter, cameraEntities, entitySnap, readSnapshot, weatherOfEvent, openSkyLight, skyWeather, CAPTURE_W, CAPTURE_H, ENTITY_MAX, ENTITY_RADIUS } from "./engine/capture_world.js";
 import { CAMERA_QUERY_MAX, BOX_REACH, LARGE_TYPES } from "./engine/entities.js";
 import { MC_ENV } from "./engine/capture_env.js";
 import { decodeStoreFrame, encodeStoreFrame, encodeStoreFrameW1, storeRecordParts, utf8Bytes } from "./core/codec.js";
@@ -1979,6 +1979,119 @@ test("capture: frames whose scene is gone — shot outside the suite's ticking a
         } finally {
             cmd(`tickingarea remove ${FAR.name}`);
         }
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
+// ── the weather from the sky ─────────────────────────────────────────────────────
+// after.weatherChange is all the engine tells a script about the weather, and it does not always tell: when the players
+// sleep through the rain the night is skipped and the sky is clear, with NO event (BDS 1.26.66.1, probed 2026-12-17:
+// rain and thunder, daylight cycle on and off) — the stored word would say "rain" on every sunny day until the weather
+// changes again. By day the open sky's own light tells the weather (15 clear, 12 rain, 10 thunder at the world's top),
+// so the shutter reads it there and believes it before the stored word (engine/capture_world.js shutterWeather).
+const SKY = Object.freeze({ sim: { x: 16, z: 40 }, bed: { x: 16, z: 42 }, settle: 125 });
+test("capture: the weather of a picture comes from the sky by day (v0.2) — settled, the open sky's light at the world's top is 15 when clear, 12 in rain and 10 in a thunderstorm at noon, 4 at midnight; a shutter believes it before the stored word: a stale 'rain' gives a 'clear' header and filmcam:wx is 'clear' again, a rain and a thunderstorm the stored word knows nothing of give 'rain' and 'thunder' headers and are not written; at night the stored word stands; and a real night's sleep through the rain: the morning's picture is 'clear' and so is the word", async () => {
+    const seen = [];
+    const onWx = (ev) => { try { seen.push({ tick: system.currentTick, dim: String(ev.dimension), prev: String(ev.previousWeather), next: String(ev.newWeather) }); } catch { /* */ } };
+    const tod0 = world.getTimeOfDay();
+    let cycle0 = false, subscribed = false, roll;
+    try { cycle0 = world.gameRules.doDayLightCycle === true; } catch { /* the suite runs with it off */ }
+    const word = () => M.ctx.kv.get(WX_PROPERTY);
+    const setWord = (w) => M.ctx.kv.set(WX_PROPERTY, w);
+    try {
+        world.afterEvents.weatherChange.subscribe(onWx);
+        subscribed = true;
+        const sim = await photographer("filmcam_sky", SKY.sim.x, SKY.sim.z, 0, GameMode.Survival, 20);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 1, 1);
+        const light = () => openSkyLight(dim, sim.getHeadLocation(), dim.heightRange);
+        const snapWx = () => readSnapshot(M.ctx, MC_ENV, sim, shot()).base.wx;
+        /** A real shutter; the stored frame's header weather. */
+        let frames = 0;
+        const shootWx = async () => {
+            M.ENGINE.capture.shutter(sim, shot());
+            roll = roll ?? M.ctx.queue.jobOf(sim.id)?.data?.roll;
+            const after = word();
+            await settled(sim);
+            const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, frames++));
+            return { wx: dec.ok === true ? dec.header.wx : `not stored: ${JSON.stringify(dec).slice(0, 80)}`, wordAfterTheShutter: after };
+        };
+        // noon, a settled clear sky
+        cmd("time set 6000");
+        cmd("weather clear");
+        await sleep(SKY.settle);
+        const clear = { light: light(), tod: world.getTimeOfDay() };
+        check("a settled clear sky at noon: the open sky's light at the world's top is 15 — skyWeather: clear", clear.light === 15 && clear.tod === 6000 && skyWeather(clear.tod, clear.light) === "clear", clear);
+        // the word a slept-through rain leaves behind: the header is clear, and the word again
+        setWord("rain");
+        const stale = await shootWx();
+        check("the stored word says 'rain' under a clear sky (what a night's sleep through the rain leaves): the picture's header says 'clear', and filmcam:wx is 'clear' from the shutter tick on",
+            stale.wx === "clear" && stale.wordAfterTheShutter === "clear" && word() === "clear", { ...stale, word: word() });
+        // rain: the sky shows it, whatever the word says
+        cmd("weather rain");
+        await sleep(SKY.settle);
+        const rain = { light: light(), word: word() };
+        check("settled rain at noon: the sky's light is 12 — skyWeather: rain (and the event put 'rain' into filmcam:wx)", rain.light === 12 && skyWeather(6000, rain.light) === "rain" && rain.word === "rain", rain);
+        setWord("clear");
+        const hidden = await shootWx();
+        check("a rain the stored word knows nothing of (an event the engine never fired): the picture's header says 'rain'; the word is left as it is",
+            hidden.wx === "rain" && hidden.wordAfterTheShutter === "clear" && word() === "clear", { ...hidden, word: word() });
+        cmd("weather thunder");
+        await sleep(SKY.settle);
+        const thunder = { light: light(), word: word() };
+        check("a settled thunderstorm at noon: the sky's light is 10 — skyWeather: thunder", thunder.light === 10 && skyWeather(6000, thunder.light) === "thunder" && thunder.word === "thunder", thunder);
+        setWord("clear");
+        check("…and the shutter's snapshot says 'thunder' whatever the word", snapWx() === "thunder" && word() === "clear", { wx: snapWx(), word: word() });
+        // midnight: the sky's light is the same in every weather, the stored word stands
+        cmd("time set 18000");
+        await sleep(3);
+        const night = { light: light(), tod: world.getTimeOfDay(), clearWord: snapWx() };
+        setWord("thunder");
+        night.thunderWord = snapWx();
+        check("midnight in the thunderstorm: the sky's light is 4 (skyWeather: no word), so the snapshot takes the stored word — 'clear' while it says clear, 'thunder' once it says thunder",
+            night.light === 4 && night.tod === 18000 && skyWeather(night.tod, night.light) === null && night.clearWord === "clear" && night.thunderWord === "thunder", night);
+        // a real night: the photographer sleeps through the rain
+        cmd("weather clear");
+        cmd("gamerule dodaylightcycle true");
+        await sleep(SKY.settle);
+        cmd("time set 13000");
+        cmd("weather rain");
+        await sleep(SKY.settle);
+        const before = { word: word(), light: light(), tod: world.getTimeOfDay() };
+        sim.getComponent("minecraft:inventory").container.setItem(2, new ItemStack("minecraft:bed", 1));
+        sim.selectedSlotIndex = 2;
+        await sleep(4);
+        let placed, used;
+        try { placed = sim.useItemInSlotOnBlock(2, { x: SKY.bed.x, y: FLOOR, z: SKY.bed.z }, Direction.Up); } catch (e) { placed = String(e); }
+        await sleep(8);
+        const bedZ = [SKY.bed.z, SKY.bed.z + 1].find((z) => { try { return dim.getBlock({ x: SKY.bed.x, y: Y, z })?.typeId === "minecraft:bed"; } catch { return false; } });
+        const n0 = seen.length;
+        try { used = bedZ === undefined ? "no bed" : sim.interactWithBlock({ x: SKY.bed.x, y: Y, z: bedZ }); } catch (e) { used = String(e); }
+        await sleep(10);
+        const asleep = sim.isSleeping === true;
+        const morning = await waitFor(() => world.getTimeOfDay() < 1000 && sim.isSleeping !== true, 200, 2);
+        await sleep(20);
+        const events = seen.slice(n0);
+        const woke = { placed, used, asleep, tod: world.getTimeOfDay(), light: light(), word: word(), events };
+        info("the night's sleep through the rain (BDS 1.26.66.1: no weatherChange event at all, so the word still says 'rain' in the morning)", { before, ...woke });
+        check("the photographer slept through the rainy night: in bed at 13000 with 'rain' stored, the morning comes (time of day under 1000) and the sky is clear — its light is 15",
+            before.word === "rain" && before.tod >= 13000 && asleep && !!morning && woke.tod < 1000 && woke.light === 15, { before, ...woke });
+        sim.teleport({ x: SKY.sim.x + 0.5, y: Y, z: SKY.sim.z + 0.5 }, { dimension: dim, rotation: { x: 20, y: 0 } });
+        sim.selectedSlotIndex = 0;
+        await sleep(10);
+        const dawn = await shootWx();
+        check("the morning's picture: its header says 'clear', and filmcam:wx is 'clear' from that shutter on — whether or not the engine fired an event for the night",
+            dawn.wx === "clear" && dawn.wordAfterTheShutter === "clear" && word() === "clear", { ...dawn, word: word(), eventsInTheNight: events.length });
+    } finally {
+        if (subscribed) try { world.afterEvents.weatherChange.unsubscribe(onWx); } catch { /* */ }
+        for (const z of [SKY.bed.z - 1, SKY.bed.z, SKY.bed.z + 1, SKY.bed.z + 2]) try { if (dim.getBlock({ x: SKY.bed.x, y: Y, z })?.typeId === "minecraft:bed") dim.setBlockType({ x: SKY.bed.x, y: Y, z }, "minecraft:air"); } catch { /* */ }
+        await sleep(2);
+        for (const e of dim.getEntities({ location: { x: SKY.bed.x, y: Y, z: SKY.bed.z }, maxDistance: 8, type: "minecraft:item" })) try { e.remove(); } catch { /* the bed's drop */ }
+        cmd(`gamerule dodaylightcycle ${cycle0 ? "true" : "false"}`);
+        cmd(`time set ${tod0}`);
+        cmd("weather clear");
+        await sleep(2);
+        try { setWord("clear"); } catch { /* */ }
         dropRolls(roll);
     }
 }, { nocheats: true });
