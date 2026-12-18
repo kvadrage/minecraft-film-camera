@@ -1460,6 +1460,9 @@ the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured 
   face at every light a word can store (sky 0–15 and torch light over it): at dusk (L 9) azalea (49,65,23) / (35,65,23) /
   (35,49,12), at night (L 4) (23,35,12) / (23,35,12) / (12,23,4) where 0.2.0's plant green was (0,81,0) … (0,23,0).
   Only frames shot from now on (capture-time); the path without the rule and an eye under water keep the plant green.
+  The same rays and light reads (a 160×120 azalea wall at 16 lights in node: 86 → 88 ms). On the engine (E2E 'capture:
+  materials on this engine' and 'capture: every leaf kind …', BDS 1.26.66.1): per face struck the pick at its word's
+  light, green by day, in rain, at dusk, in thunder, in the shade and at night.
 - F121 (the grass by light, 2026-12-18; calib-sky's 196 poses with the ground in view — under 26 blocks, channel medians
   —, node, develop's own colours) The game's plains ground: (82,105–106,51) in full daylight (tods 750–11250), dimmer at
   the sunrise's and sunset's sky light 15 ((65,82,42) at tods 0 and 12000); at dusk (60,73,38) at sky light 13,
@@ -1518,6 +1521,8 @@ the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured 
   entry), again 1577/1577 on both after the review's fixes (src 5a703ac); the merged 0.2.1 tree (integrate/v0.2.1,
   2026-12-18): `E2E_FILTER="capture:,viewer:,darkroom:,upgrade:,flow:"` 792/792 on 1.26.66.1 (slot 3 through
   run-locked.sh, the persistence phases included; render_forms 127 pages per language, 0 missing keys; src = 19eef9b's);
+  with the azaleas' picks (F120; src = 7ecc5d9's): the full suite 1577/1577 on 1.26.66.1 (slot 3 through run-locked.sh,
+  20 minutes; render_forms 181 pages per language, 0 missing keys);
   v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
