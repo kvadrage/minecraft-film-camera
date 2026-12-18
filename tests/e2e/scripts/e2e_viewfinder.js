@@ -1225,7 +1225,10 @@ test("viewfinder: the camera menu — Sneak + Aim opens it; [Mode] and [Zoom] go
 // A real shutter and a real Darkroom Table: the capture jobs are held with the E2E seam of engine/capture_area.js
 // (data.holdUntil, as tests/e2e/scripts/e2e_flow.js holds them — nothing in play holds a capture), the develop job is a
 // real one that waits behind ANOTHER photographer's held frame: a held capture keeps the queue's active slot, whatever
-// order the queue gives captures and developments. Held jobs are released within 400 ticks (the queue's watchdog).
+// order the queue gives captures and developments. A hold has no end of its own (a loaded server may need hundreds of
+// ticks for a frame): the test releases each one, and all of them in its finally. The queue's watchdog releases an
+// ACTIVE job that did no work for 400 ticks — the photographer's first frame is held about 110 ticks, the other's
+// about 30 once it is the active one (every wait between is a fixed number of ticks).
 test("viewfinder: the camera menu while the work queue holds the film (v0.2) — two frames of a real shutter held in the queue: 'Film: 2/12 ∙ …' AND 'still being exposed', no [Eject film]; [Develop] at a Darkroom Table with the camera in hand on top of them: both lines; the frames stored and the development still waiting: the film line and 'snapshots are still being developed', no [Eject film] — ENGINE.film.eject would answer 'Camera busy'; the queue empty: the film line alone and [Eject film]", async () => {
     const TABLE = "filmcam:darkroom_table";
     const K = {
@@ -1250,7 +1253,7 @@ test("viewfinder: the camera menu while the work queue holds the film (v0.2) —
         const n0 = handCam(sim)?.film?.n ?? 0;
         sim.useItemInSlot(0);
         await sleep(2);
-        for (const j of jobsOf(sim)) if (j.kind === "capture") j.data.holdUntil = system.currentTick + 380;
+        for (const j of jobsOf(sim)) if (j.kind === "capture") j.data.holdUntil = Number.POSITIVE_INFINITY;
         return (handCam(sim)?.film?.n ?? 0) - n0;
     };
     const releaseOf = (sim) => { for (const j of jobsOf(sim)) if (j.data && j.data.holdUntil) j.data.holdUntil = 0; };
