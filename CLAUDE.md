@@ -130,7 +130,11 @@ day, the view offset facing the sun, the sky plane, the sun's square and halo, t
 the game's fog — clear 76 → 112 blocks, rain and thunder 26 → 80; F100–F109) and the materials (`fix/v0.2-materials`:
 at develop time the blocks' east/west faces at 0.6 and 20 map colours in their textures, MAP_TEXTURE, for every frame
 developed from now on; the capture rule `materials` for new frames — the blocks a shared map colour misses, grass-block
-sides, flowers, sugar cane, leaves in the game's yellow-green and green at every light, water; F110–F119). The public
+sides, flowers, sugar cane, leaves in the game's yellow-green and green at every light, water; F110–F119), the
+azaleas' picks (F120); then the merged tree's review, a re-walk on the emulator's client and its skeptic, and their
+fix round on `integrate/v0.2.1` (F122–F124: the game's light by the time of day and the weather, TINT_TEXTURE per
+channel, the leaf picks green in the frame's light and under the haze of their depth, a low sun or moon over the haze
+band, the land past the camera's reach continued into the fog; the beta-facing docs brought to the colour round). The public
 build is the beta **v0.1.2** (pre-release `v0.1.2-beta`, 2026-12-13, on the owner's iPad + PS5;
 `docs/v0.1.2-RN.md`; its checklist is `feat/v0.1:docs/BETA-TEST-ru.md` — the tag's copy predates the rehearsal's
 fixes, and this branch's is 0.2.1's).

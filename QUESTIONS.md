@@ -7,7 +7,8 @@ automated layers and the beta gate of the 0.2.0 candidate already prove is liste
 run"); only what a person must see or hear is in the checklist: the update of the 0.1.2 world on the iPad (the import
 keeps 0.1.2 and the world on it, CLAUDE.md F90 — is the world switched by hand as written, does `/filmcam:status` say
 «Версия: 0.2.1» afterwards, is everything still there?), the pictures on both screens and their colours against the
-game (grass, leaves on every side — also through a window and under water —, sky, sun, the Darkroom Table and Photo
+game (grass, leaves on every side — also through a window, under water, at dusk, at night and far away in the rain —,
+blocks, flowers, water from above, sky, sun, a low moon, the far land from a height, the Darkroom Table and Photo
 Frames; calibrated on the Android emulator only), the 1× zoom-in of ~12 % and the held camera in the window's lower
 right (R8), the shutter and winder sounds and their loudness (the emulator's audio is silent), a real double tap on a
 touch screen, the host's smoothness while two players shoot and develop (the PS5's shots are all taken while the iPad
@@ -27,11 +28,15 @@ Still manual after the gate (only the owner's devices can show them):
   (F92)? A guess, never observed.
 - The sounds (the emulator is silent, F58).
 
-The next retail walk (EN + RU) adds what neither the gate nor the beta reaches: 0.2.1's own texts on a client (a
-value stays with its label: the darkroom's page with the camera in hand in Russian, the handbook's film 2/2,
-`/filmcam:inspect`, `/filmcam:status`), both pack descriptions with the version in the drop-down, the colours of
-0.2.1 beside the game's screen, magma discs, a school of 40 squids steady, the far ender dragon's single marker, a
-sneaking and an invisible player in the thermal view.
+The 0.2.1 re-walk (2026-12-18, the emulator's client, the merged tree through the real shutter) measured 0.2.1's
+colours beside the game's screen (F73 held: 41 / 41 in-game developments equal node's); what it found — the dusk and
+night light, the rain grass's olive band, the leaves grey in the far rain, the band of sky colour past the camera's
+reach, the dusk moon cut by the haze — the fix round fixed in develop and the capture (F122–F124), re-measured in node
+on the re-walk's own raw frames, not yet through the shutter on a client. The next retail walk (EN + RU) adds that,
+and what neither the gate nor the beta reaches: 0.2.1's own texts on a client (a value stays with its label: the
+darkroom's page with the camera in hand in Russian, the handbook's film 2/2, `/filmcam:inspect`, `/filmcam:status`),
+both pack descriptions with the version in the drop-down, magma discs, a school of 40 squids steady, the far ender
+dragon's single marker, a sneaking and an invisible player in the thermal view.
 
 ## Design questions — answered (the owner's decisions, with dates)
 
@@ -72,13 +77,31 @@ sneaking and an invisible player in the thermal view.
 - Colours calibrated to the retail game (built; side-by-side pictures game | before | now were made for the owner) —
   closer to the game? Frames shot with 0.1.2 and not developed yet develop with the new sky and the darker grass and
   leaves (built; their tall grass keeps its colour; developed snapshots never change) — or the old way?
-- Leaves — ANSWERED 2026-12-17: green on every face (built in fix/v0.2-leaves). The gate's real snapshots show them
-  green on every face but a darker, bluer green than the game's yellow-green (F98); the checklist asks how they look
-  on the iPad, also through a window and under water (item 3).
-- Colours still off the game in 0.2.0 (F80, F97, F98): the sky away from the sun darker and bluer (ΔE 10–17 — the
-  first v0.2 builds were closer there), the rain sky bluer at the horizon, water bluer, flowers dark green, wool and
-  concrete 1.2–1.35× bright, grass-block sides green, far grass hazy from 48 blocks; the sky's contour bands and 2–3
-  rings in the sun's halo (16 levels, no dither). A colour round for 0.2.1 is under way; its results come here.
+- Leaves — ANSWERED 2026-12-17: green on every face (built in fix/v0.2-leaves). Since 0.2.1 each face is the game's
+  yellow-green (ΔE 14 → 4.5 by day on the client), green at every light and in the rain's haze (F119, F120, F122, the
+  seam); the checklist asks how they look on the iPad, also through a window, under water, at dusk, at night and far
+  away in the rain (item 3). Two consequences for the owner: (1) far away in the rain the picture's leaves are a
+  cleaner green than the game's, which grey in the fog (the rule wins over the game; keep?); (2) frames shot before
+  0.2.1 have no per-face pick — in the game's dusk light (F122) their leaves may read grey-olive, as the game's own dusk
+  leaves do (a develop rule that kept them green would green the grass too; keep?).
+- The 0.2.1 colour round (built; CLAUDE.md F100–F124; docs/v0.2.1-RN.md): the sky re-fitted to 310 retail views (sky ΔE
+  4–7 by clear day, on the 16 levels' floor), the haze as the game's fog, blocks, flowers, leaves and water in the
+  game's colours (blocks ΔE 13.7 → 5.9 on the client, plants 40.6 → 8.3, water from above 23.8 → 6.7), and in its fix
+  round the game's light by time and weather (the dusk ground ΔE 14 → 3), the rain grass on the game's levels, the
+  land past the camera's reach continued into the fog, a low sun or moon over the haze band. Open after it:
+  - finer sky codes (the 16 levels are the sky's remaining error: contour steps, 2–3 halo rings) would need a new
+    picture format — worth planning?
+  - FLAT_SKY_AT_LEVEL_VIEW (built: on) copies the emulator: a view at a pitch of exactly 0 draws a flat sky — keep?
+  - the pale purple and pink flower heads (allium, lilac, peony, pink tulip) have no near colour in the frozen table
+    (ΔE 15–22): plan a v2 colour table?
+  - map colour 14 (quartz, birch bark, pale oak planks …): its east/west faces a shade yellow since 0.2.1 — measure
+    birch bark and quartz on the emulator for a factor of their own?
+  - light blue concrete's top (ΔE 19 with one entry for all its faces; its own top entry would reach 14, brown wool's
+    top 9.8 → 4.5) — fit MATERIAL_BLOCKS per face?
+  - mob faces were never measured (entities keep the 0.65 east/west shade); other biomes, moon phases other than full,
+    the telephoto, the iPad's Metal renderer and its brightness setting are not measured;
+  - `materials` is a constant like ownBlocks and biomeTints, not an owner switch (built) — keep?
+  - the land past the camera's reach is a guess (flat, of the last ground seen; built) — fine, or the plain fog?
 - Thermal walls: a 3-block wall shows the mob for lines within 60° of square-on, a more grazing line hides it (built;
   the client showed it at 41°, F99) — fine?
 - Thermal: at most 40 mobs marked at once (built; was 24) — enough?
