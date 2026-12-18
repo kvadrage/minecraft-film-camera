@@ -521,6 +521,7 @@ test("v0.2 a full roll with ONE frame still exposing (fewer than the three jobs 
 test("v0.2 a full roll whose frames the Darkroom Table is developing in the camera (the develop job queued behind the last captures): once they are stored the release does NOT rewind under the job, a shutter press answers 'Camera busy' (not silence); after the job the pending retry gives the Exposed Film", () => {
     const s = setup({ film: { roll: "tabl0001", n: 11, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(11) } });
     try {
+        const shotTick = s.c.tick;
         s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick }); // the roll's last frame
         assert.equal(camOf(s.p).film.n, 12);
         // [Develop] at the table at once: the darkroom's job (data.roll + data.camId) queues behind the capture
@@ -540,6 +541,7 @@ test("v0.2 a full roll whose frames the Darkroom Table is developing in the came
         s.c.tick += 20;
         s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
         assert.deepEqual(s.c.msgs.map((m) => [m.key, m.opts.alert]), [["filmcam.msg.shot.busy", true]], "a press on the full roll meanwhile: 'Camera busy, try again' (the old code said nothing)");
+        assert.equal(s.ctx.session(s.p).shotAt, shotTick, "…and no shot: the shot gap's stamp stays at the roll's last frame");
         developed = true;
         tickUntil(s.c, () => s.ctx.queue.status().size === 0, 100);
         s.film.pendingTick();
