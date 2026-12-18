@@ -87,8 +87,9 @@ import {
  * @property {Record<JobKind, KindStats>} stats since the script started
  * @property {number} lastTickRays rays cast in the last slice
  * @property {number} lastTickMs ms of the last slice
- * @property {number} captureRayMs a capture job's budget per tick now (the pacer: 20 / 10 / 5 ms; captureLoad light
- *   jobs run at 5 whatever it says)
+ * @property {number} captureRayMs the budget per tick (ms) of a capture job that starts now: the pacer's 20 / 10 / 5
+ *   while the queue is busy, 20 while it is idle (a new busy period starts the pacer over), 5 with the world setting
+ *   captureLoad light
  * @typedef {{ playerId: string, kind: JobKind, reserve?: number, data?: any, perKind?: number, perPlayer?: number,
  *   keepOnLeave?: boolean, handlers: JobHandlers }} EnqueueSpec
  *   perKind: jobs of this kind the player may have, this one included (captures 3, the development 1; no relock);
@@ -433,7 +434,9 @@ export function createQueueEngine(ctx) {
         },
         status() {
             const s = queueStatus(q, ctx.now());
-            return { ...s, stats: JSON.parse(JSON.stringify(stats)), lastTickRays, lastTickMs, captureRayMs: captureBudgetMs(undefined, pacer.level) };
+            // idle, the pacer still holds the last busy period's level, but the next enqueue starts it over (ensureInterval)
+            const level = interval === undefined ? 0 : pacer.level;
+            return { ...s, stats: JSON.parse(JSON.stringify(stats)), lastTickRays, lastTickMs, captureRayMs: captureBudgetMs(safeLoad(), level) };
         },
         tick,
         running: () => interval !== undefined,

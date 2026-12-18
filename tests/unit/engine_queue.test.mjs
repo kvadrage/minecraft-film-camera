@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createQueueEngine, install, SLICE_BY_KIND } from "../../src/behavior_pack/scripts/engine/queue_engine.js";
 import {
     QUEUE_CAP, JOB_WATCHDOG_TICKS, JOB_MAX_TICKS, SHUTTER_RELOCK_TICKS, PLAYER_CAPTURES_MAX, PLAYER_DEVELOPS_MAX, RECOVER_TICKS, DEVELOP_PATIENCE_TICKS,
-    DEVELOP_TURN_TICKS,
+    DEVELOP_TURN_TICKS, CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT,
 } from "../../src/behavior_pack/scripts/core/queue.js";
 import { checkRaw, assertLangArgs } from "./lang_args.mjs";
 
@@ -121,7 +121,7 @@ test("the time budget, read when the job starts: a capture runs 20 ms per tick (
     assert.equal(perTick("light", "develop"), 5, "develop, light: 2.5 ms");
 });
 
-test("v0.2 the capture pacer: a slow tick (> 60 ms between two slices) backs the capture off to 10, then 5 ms; fast ticks bring 20 back; status() shows it; a new busy period starts at 20", () => {
+test("v0.2 the capture pacer: a slow tick (> 60 ms between two slices) backs the capture off to 10, then 5 ms; fast ticks bring 20 back; status() shows it; a new busy period starts at 20 — and the idle status says so (it kept the last busy period's level)", () => {
     const { c, ctx } = fakeCtx();
     const q = createQueueEngine(ctx);
     const log = [];
@@ -162,13 +162,26 @@ test("v0.2 the capture pacer: a slow tick (> 60 ms between two slices) backs the
     e.c.ms += 100;
     step(e.c); // the job ends in this (slow) tick: the queue empties, the interval stops
     assert.equal(eq.running(), false);
-    assert.equal(eq.status().captureRayMs, 10, "the slow tick was counted");
+    assert.equal(eq.status().captureRayMs, CAPTURE_RAY_MS[0], "idle: what the next capture gets — 20 ms, although the last busy period ended backed off to 10");
+    e.c.captureLoad = "light";
+    assert.equal(eq.status().captureRayMs, CAPTURE_RAY_MS_LIGHT, "idle with captureLoad light: the next capture gets 5 ms");
+    e.c.captureLoad = "normal";
     eq.enqueue({ playerId: "q", kind: "capture", handlers: job(e.c, { units: 1000, rays: 16, ms: 0.5, log: elog }) });
     const before = elog.filter((x) => x[0] === "step").length;
     e.c.ms += 500; // a long pause between the two busy periods is no tick
     step(e.c);
     assert.equal(elog.filter((x) => x[0] === "step").length - before, 40, "20 ms again");
     assert.equal(eq.status().captureRayMs, 20);
+    // busy and backed off, the status is the pacer's level; back to idle it is 20 again
+    e.c.ms += 100;
+    step(e.c);
+    assert.deepEqual([eq.running(), eq.status().captureRayMs], [true, 10], "busy after a slow tick: 10 ms");
+    e.c.captureLoad = "light";
+    assert.equal(eq.status().captureRayMs, CAPTURE_RAY_MS_LIGHT, "the setting switched to light: a capture starting now gets 5 ms");
+    e.c.captureLoad = "normal";
+    eq.releasePlayer("q");
+    flush(e.c);
+    assert.deepEqual([eq.running(), eq.status().captureRayMs], [false, 20]);
     assert.deepEqual(c.errors, []);
 });
 
