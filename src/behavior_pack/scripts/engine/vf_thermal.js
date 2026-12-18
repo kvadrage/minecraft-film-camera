@@ -15,8 +15,9 @@
 //    table: the ender dragon, 13 × 4 × 13) is asked for by type — one more small query, the wide one leaves the type
 //    out — and goes through both cone tests with its reach as margin (a dragon beside the viewer, its feet out of the
 //    cone and its body in view, had no marker);
-//  * per emission (dueViewers: staggered, 3 → 6 → 9 ticks under load) a FRESH getAABB() per candidate, players'
-//    isSneaking, every candidate's isInWater
+//  * per emission (dueViewers: staggered, 3 → 6 → 9 ticks under load) a FRESH getAABB() per candidate — so a walking
+//    mob's markers follow it: the box is read in the emission's own tick (the candidate list is refreshed every 10
+//    ticks, the span cache keeps only an occluder's far distance) —, players' isSneaking, every candidate's isInWater
 //    → core emitV2 (v0.2 projected markers, owner wish 6; the view direction, the cone and the picture's own cone go in
 //    too: a wide box's points gather where the viewer looks, one with no point in the cone costs no ray, and a far one
 //    whose centre is off the picture is marked at its focus; the viewer's `served` map: who got no ray last time goes

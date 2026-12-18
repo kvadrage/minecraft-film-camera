@@ -533,11 +533,13 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
         check("…with our night vision (613, amplifier 0, no particles)", nv && nv.a === 0 && nv.d > NV_SIG - 10 && nv.d <= NV_SIG, nv);
 
         const eye0 = sim.getHeadLocation();
-        cow = dim.spawnEntity("minecraft:cow", { x: eye0.x, y: Y, z: eye0.z + 4 });
-        // an adult (5 % of spawned cows are calves, half the box: fewer marker points per emission) — now, and again
-        // after the entity's own spawn event; the markers are read ≥ 30 ticks later
-        for (const t of [0, 2]) system.runTimeout(() => { try { if (cow?.isValid) cow.triggerEvent("minecraft:ageable_grow_up"); } catch { /* */ } }, t);
-        magma = { x: Math.floor(eye0.x) + 1, y: Y + 1, z: Math.floor(eye0.z) + 3 }; // a hot block at eye height, right of the cow
+        // an adult that does not walk (pinnedMob: slowness 255, grown up): in a full run of 2026-12-17 the cow walked 0.4
+        // east, its lines of sight went through the magma block and 3 of 22 markers were x-rayed in front of the magma's
+        // West face (pulled toward the eye on that oblique face) — the product right, the scene not still
+        cow = pinnedMob([], "minecraft:cow", { x: eye0.x, y: Y, z: eye0.z + 4 });
+        // a hot block at eye height beside the cow's lines of sight: cell x 69, z 22 — every line to the pinned cow's box
+        // (x ≤ 68.95 at z 24.05) passes x ≤ 68.82 there
+        magma = { x: Math.floor(eye0.x) + 1, y: Y + 1, z: Math.floor(eye0.z) + 2 };
         dim.setBlockType(magma, "minecraft:magma");
         Player.prototype.spawnParticle = function (id, loc, vars) {
             try {
@@ -560,8 +562,11 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
         check("heat markers spawned for the viewer (player.spawnParticle filmcam:heat)", mine.length >= 4, mine.length);
         check("the cow is an adult (extent.y 0.65; a calf's half-size box gets fewer marker points an emission)", cow.isValid && cow.getAABB().extent.y > 0.6, cow.isValid ? cow.getAABB().extent : "gone");
         const bad = mine.filter((r) => boxDist(r.loc, r.box) === 0 || boxDist(r.loc, r.box) > SURFACE_GAP + 0.01 || segmentHitsBox(r.eye, r.loc, r.box));
-        check("every marker sits just outside the cow's box on the side facing the viewer (retail P2: inside points were hidden)", mine.length > 0 && bad.length === 0,
+        check("every marker sits just outside the cow's box (read in the marker's own tick) on the side facing the viewer (retail P2: inside points were hidden)", mine.length > 0 && bad.length === 0,
             { bad: bad.slice(0, 3), n: mine.length });
+        const cb = cow.getAABB();
+        check("the pinned cow stayed put (its box centre within 0.1 of where it was spawned: no line of sight crosses the magma block)",
+            Math.abs(cb.center.x - eye0.x) < 0.1 && Math.abs(cb.center.z - (eye0.z + 4)) < 0.1, cb.center);
         check("the status line follows the mode and zoom ('Thermal view ∙ 1.5× ∙ Film: 2/12')", actionbarWith(t1, sim.name, "filmcam.mode.thermal").some((c) => hasKey(c.value, "filmcam.msg.vf.status")));
 
         // B's frame commit while raised: the camera's data rewritten (fires playerInventoryItemChange, F32) + refreshStatus

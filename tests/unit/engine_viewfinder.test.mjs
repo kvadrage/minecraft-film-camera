@@ -1798,6 +1798,30 @@ test("thermal v0.2 the herd (the walk's skeptic: 24 cows 6–14 blocks ahead use
     }
 });
 
+test("thermal v0.2 a walking mob's markers follow it (the E2E flake was markers in front of a magma block the cow walked behind, not a lag): every emission reads a fresh box — each marker sits on the side of the box at its own tick", () => {
+    const { p, c, rec } = thermalScene([], wallWorld([]));
+    try {
+        const t0 = c.tick;
+        const cow = fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -59.35, z: 15.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+        const at = () => ({ center: { x: 70.5 + 0.05 * (c.tick - t0), y: -59.35, z: 15.5 + 0.12 * (c.tick - t0) }, extent: { x: 0.45, y: 0.65, z: 0.45 } });
+        cow.getAABB = at;
+        Object.defineProperty(cow, "location", { get: () => ({ x: at().center.x, y: -60, z: at().center.z }) });
+        c.entities = [cow];
+        const marks = [];
+        const orig = p.spawnParticle;
+        p.spawnParticle = (pid, loc, m) => { marks.push({ loc, box: at(), tick: c.tick }); return orig(pid, loc, m); };
+        advance(c, 40); // the cow walks 4.8 blocks south and 2 east
+        assert.ok(marks.length >= 20, `${marks.length}`);
+        const boxDist = (q, b) => Math.hypot(Math.max(0, Math.abs(q.x - b.center.x) - b.extent.x), Math.max(0, Math.abs(q.y - b.center.y) - b.extent.y), Math.max(0, Math.abs(q.z - b.center.z) - b.extent.z));
+        const bad = marks.filter((r) => !(boxDist(r.loc, r.box) > 0 && boxDist(r.loc, r.box) <= SURFACE_GAP + 1e-9));
+        assert.deepEqual(bad, [], "on the box of the emission's tick");
+        assert.ok(new Set(marks.map((r) => r.tick)).size >= 10, "over many emissions");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
 test("the exception net: a throw in one raised player's tick lowers that camera and is logged; the other player goes on", () => {
     const p1 = fakePlayer("p1"), p2 = fakePlayer("p2");
     const { c, ctx } = fakeCtx([p1, p2]);
