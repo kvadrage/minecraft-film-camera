@@ -223,30 +223,74 @@ QUESTIONS.md               ← the in-game checklist (only what needs a screen) 
 
 ## Architecture
 Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minecraft call and passes state in:
-- Formats (FROZEN; a change = a new version): `pixel` (32-bit raw pixel word v1), `codec` (W1 raw frames, P1 developed
-  pictures, headers ≤ 1,024 B, store frame ≤ 27,000 B, snapshot / Photo Frame record ≤ 8,000 B — all UTF-8 bytes),
-  the `data/*_v1` tables.
+- Formats (FROZEN; a change = a new prefix or version, the old readers stay forever): `pixel` (32-bit raw pixel word
+  v1), `codec` — raw frames W1 (v0.1) and **R1** (v0.2: the P1 token streams of the four byte planes, 7–15 % of W1),
+  FRAME_SIZES 80×60, 96×43, 120×90, 160×120; store records `{"v":1,["n":N,]"h":header,"px":…}` in 1–4 world
+  properties of ≤ 27,000 B (`filmcam:fr|<roll>|<i>` + `|1`…`|3`, written and deleted together — read a frame ONLY with
+  film_store `readFrame` + `decodeStoreFrame`); developed pictures P1 (v0.1: DISPLAY256 indices, P1_SIZES 80×60 / 96×43
+  only, still read and drawn on glyph page F5) and **P2** (v0.2: a per-picture palette of ≤ 256 true-colour codes + P1
+  tokens; PICTURE_SIZES up to 160×120; `fitP2` reduces the rare picture over its cap); headers ≤ 1,024 B
+  (`decodeHeader` for raw frames, `decodePictureHeader` for snapshots); snapshot ≤ 8,000 B with P1, ≤ 12,000 B with P2;
+  Photo Frame record ≤ 8,000 / 12,288 B — all UTF-8 bytes; the `data/*_v1` tables.
 - Capture: `raymath` (vectors, rayBox, cell exits), `reach` (ray length before an unloaded chunk), `capture_plan`
   (createCapture/stepCapture over a Dimension-shaped adapter: F23 hop rules, glass/water layers, entity boxes, light,
-  header counters), `queue` (job queue ≤ 8, runSlice with the ms budget, watchdog).
-- Develop: `develop` (B/W, colour with Bayer dither, night, IR, negative → DISPLAY256 indices; fine/simple tiers),
-  `sky` (sky/haze colours by time, weather, dimension), `glyphs` (glyph-page rows for the viewers), `caption`
-  (caption lines, lore, biome keys).
+  header counters; v0.2: the optimizations O1–O6, bit-exact with the v0.1 core kept frozen in
+  tests/e2e/scripts/e2e_capture_plan_v01.js, and three rules that are each off = v0.1 exactly — `plantPass` (thin
+  plants see-through by a hash per texel column against cover 0.3 / 0.4 / 0.55; NOT_THIN keeps bushy and flat plants
+  opaque; PLANT_NEAR 1 block is always passed), `mobModels` (`mobmodels`: box models of 20 common mobs + aliases,
+  turned by body yaw, scaled to the AABB; only for a mob ≥ MODEL_MIN_ROWS 4 picture rows tall, smaller ones stay one
+  box), `adaptive` (grid first, equal neighbours copied; entity rectangles always traced; from ADAPTIVE_MIN_W 120)),
+  `queue` (job queue ≤ 16, up to 3 jobs per player, runSlice with the ms budget, the pacer 20 → 10 → 5 ms, the
+  watchdog: 400 ticks WITHOUT work or 2400 after activation).
+- Develop: `develop` (B/W, colour, night, IR, negative → **true-colour codes**: 0–4095 = rgb444 on 16 perceptual
+  levels round(255·(k/15)^1.5), 4096–4351 = 256 greys for B/W; no dither, no grain; a negative inverts each channel
+  before quantizing; the word memo develops each distinct pixel word once), `sky` (sky/haze colours by time, weather,
+  dimension), `glyphs` (a picture = glyphs U+E200 + code on pages E2–F1, greys on F2; PICTURE_SCALES by width — every
+  picture is 192 GUI px wide; tiers **fine and text**, a stored 'simple' reads as fine), `caption` (caption lines,
+  lore, biome keys).
 - Viewfinder: `viewfinder` (reducer: raise/lower/zoom/mode, dueChecks), `marker` (write-ahead player marker,
-  restoreIfStale plan), `press` (press router for every item kind, debounce), `standing` (canRaise refusals, drift),
+  restoreIfStale plan), `press` (press router for every item kind, debounce), `standing` (canRaise refusals, drift;
+  v0.2: a Creative flyer may raise — never gliding or falling),
   `inputmap` (joystick edges), `zoom` (ladder, FOV, telephoto k/N), `nv_policy` (613-tick signature, theirs/ours),
-  `thermal` (marker points, per-viewer and per-tick budgets), `actionbar` (arbiter), `ui_codes` (title codes).
-- World: `film_store` (world film store over a KV adapter {get, set(k, undefined)=delete, ids}: index, caps 192/96,
-  reservations, sightings, prune), `darkroom` (plans, costs, develop-then-commit), `frames` (Photo Frame records,
+  `thermal` (v0.2: every marker on the eye→target line with its size by angle; clear sight → at min(distance, 16);
+  hidden → on the occluder's near face, only ≤ 28 blocks away through ≤ 3 blocks, at 75 % brightness; far mobs one
+  blob; players like mobs but not through walls while sneaking, invisible never; candidates = the nearest IN VIEW
+  (`nearestInCone`), ≤ 24; ≤ 40 rays and 48 spawns per viewer per emission, 160 per tick, a 10-tick occluder cache),
+  `actionbar` (arbiter), `ui_codes` (title codes, picture markers per width).
+- World: `film_store` (world film store over a KV adapter {get, set(k, undefined)=delete, ids}: index, caps 192/96
+  frames and — v0.2 — a byte budget of 5,116,800 B world-wide / half per photographer, records in parts,
+  reservations, sightings, prune), `item_data` (camera / film / snapshot item data; v0.2 `CamFilm.dev` / `FilmData.dev`
+  = the frames already developed, absent when none; every camera write spreads the parsed data), `darkroom` (plans,
+  costs, develop-then-commit), `frames` (Photo Frame records,
   commitFrame incl. pop, caps 128/32, vanilla-frame rule), `settings` (registry `filmcam:settings` v1),
   `guide_content` (Camera Handbook pages from the code tables).
 Engine (P3–P5, 2026-12-13; contract `docs/engine-plan.md`): main.js installs the foundation, then the areas in a
 fixed order; each area fills its ENGINE functions with implement() and talks to the others only through ENGINE and
 ctx. One press router (press_engine) turns itemUse / before.playerInteractWithBlock / Entity into raise, shutter,
-menu, negatives, viewer, book, table and frame actions; one work queue runs capture (B) and develop (C) jobs in
-5 ms slices (2.5 ms at captureLoad light) with a 400-tick watchdog; world data goes through the KV adapters into the
-film store (`filmcam:fr|<roll>|<i>`) and the frame records. Measured on emulated BDS: a photo 0.35–0.66 s of script
-time over 62–94 ticks at 20 TPS; a 12-frame develop ≈ 340 ms over ~74 ticks; a negative page ≈ 20 ms over ~7 ticks.
+menu, negatives, viewer, book, table and frame actions; one work queue (≤ 16 jobs, ≤ 3 per player) runs capture
+jobs at 20 ms per tick — backing off to 10 / 5 after a tick over 60 ms and back up after 20 fast ticks, 5 at
+captureLoad light — and develop jobs at 5 / 2.5 ms; its watchdog releases a job after 400 ticks WITHOUT work or 2400
+ticks after activation; world data goes through the KV adapters into the film store (`filmcam:fr|<roll>|<i>[|<k>]`)
+and the frame records. Measured on emulated BDS 1.26.66.1 in v0.2 (160×120): a photo of the stage scene 0.40–0.46 s
+of script time over 19–22 ticks at 20 TPS (v0.1, 80×60 at 5 ms: 0.35–0.66 s over 62–94 ticks); developing one
+160×120 picture 28–56 ms by process (IR 2), P2 encode 8–11 ms, decode 2–3, glyph body 4–6; negatives are developed
+outside the queue at 5 ms a tick per viewer (2.5 at light).
+**v0.2 rules (2026-12-17; the plan `docs/v0.2-PLAN.md`, measurements `spikes/stage2/FINDINGS.md`):** the shutter is
+instant — the frame is RESERVED on the film in the shutter tick (the camera counts it, 'Click!' and
+`filmcam.camera.shutter` at once: the photographer by player.playSound, others within 16 blocks at the
+photographer's head at volume 0.6, never dimension.playSound; the lever winder 9 ticks later for the photographer,
+not after the roll's last frame), pose / FOV / entities (type, box, body yaw) are snapshotted in that tick and the
+blocks are read by the queued job; up to 3 captures per player wait, 'Camera busy' only past that or with a full
+queue; no 'Exposing…' line. A frame reserved but never stored (world closed within seconds, an error) is a blank,
+counted frame. The rewind (Exposed Film) waits for its roll's pending captures and carries the developed marks.
+The camera menu starts with [View frames] (`ENGINE.viewer.openCameraFrames`): the loaded roll's negatives so far,
+'Developed' for frames in `dev`, 'Being exposed…' for the frame a queued capture job names, else blank. The Darkroom
+Table with the CAMERA in hand develops its shot frames: snapshots are added, the frames are marked in `dev`, their
+store records deleted, the roll and the film stay in the camera and shooting goes on; with nothing to develop an
+Exposed Film in the inventory is used, else 'Nothing to develop yet'. Pictures: every viewer draws the picture with
+TWO labels bound to the form text — the second in a zero-height holder shifted by half a glyph advance, which closes
+the 1-texel gaps — one hidden control per picture width (`filmcam_pic_80/96/120/160` at scale 0.24 / 0.2 / 0.16 /
+0.12, markers FINE_MARKER + §0…§3). Thermal markers use the disc texture.
 Beta fix round rules (2026-12-13): the "lowered by Sneak" mark (core/viewfinder.js sneakAt) lasts until the player's
 next Sneak press (the touch Sneak button is a toggle a script can't clear), and the camera menu opens on Sneak + Aim
 only without a live mark or with the Sneak button physically held (controller ○, keyboard Shift: inputInfo); while
@@ -495,6 +539,119 @@ committed E2E or unit test of its area):
   useItemInSlotOnBlock is not always true (keep one sim's taps ≥ 10 ticks apart: the press debounce); Adventure sims
   fire the block before-event; which chunks are dead depends on the world's history (a removed sim or ticking area
   unloads its chunks at once).
+Stage 2 and the v0.2 areas, 2026-12-13 … 17 (`spikes/stage2/FINDINGS.md` — four spikes, each re-checked by a skeptic
+whose corrections win; the area E2E tests on BDS 1.26.66.1 unless marked; "retail" = Android 1.26.70.3, emulator):
+- F51 (render, retail) **True-colour glyph pictures are pixel-exact:** 16 font pages E2–F1 (U+E200 + a 12-bit code,
+  solid 9×10 ink) drew every pixel of 80×60, 120×90 and 160×120 pictures with zero colour error in an ActionForm body
+  (19,200 / 19,200; 240×180 works too, 320×240 wraps); no gamma, no tint, no first-join glyph bug in 4 fresh joins.
+  The 1-texel gap after every glyph (F10's dark columns: 43 % of a row at scale 0.24) closes with a SECOND label bound
+  to the same text, shifted right by half an advance (5 × scale GUI px) inside a zero-height holder ([100%, 0],
+  top-left) — a second label in the backing itself doubles the height. No alpha trick closes the gap. The client ships
+  font pages 00–D7, E0, E1, F9–FF: E2–F8 are free. A 160×120 picture adds ≤ ~0.3 s to a form's opening (98–533 ms on
+  the software GPU); building its body costs ~3–5 ms on the server. The spike drew LINEAR levels (17·v); the shipped
+  perceptual levels and the grey page F2 are generated the same way and were first seen in the v0.2 retail walk.
+- F52 (capture) The v0.1 grain and lavender sky came from the 128-colour palette + Bayer dither, not from the capture.
+  Linear 12-bit levels shift hues in dark scenes (46 % of a night capture's dark pixels; 3.7 % with the perceptual
+  levels). A capture in ONE tick freezes the server 0.13–0.73 s — always slice. The same frame costs 1.5–2.1× more
+  script time in 5-ms slices than in 20-ms slices (S: 264–266 ms over 12 ticks against 396–570 ms over 72–94).
+- F53 (thermal) `player.spawnParticle` THROWS beyond the ticking range; hostile mobs despawn beyond ~44–48 blocks from
+  every player (E2E scenes); uncapped occlusion rays cost 1.4× v0.1 in dense scenes (hence the ray cap and the
+  10-tick occluder cache); under the viewfinder's locks a Creative flyer hovers with drift 0 (retail).
+- F54 (T review) **`getEntities({ closest: n })` counts EVERY direction:** 60 chickens beside the viewer filled a
+  `closest: 48` query and a cow 24 blocks ahead was never returned. Ask wide, read one location each, keep the nearest
+  inside the view cone (core `nearestInCone`), then do the full reads.
+- F55 (T review; cow.json identical in the 1.26.30.5 / 1.26.66.1 / 1.26.70.3 data) `spawnEntity('minecraft:cow')` gives
+  a calf 5 % of the time (scale 0.5): `triggerEvent('minecraft:ageable_grow_up')` makes an adult,
+  `'minecraft:entity_born'` a calf. E2E checks that depend on a mob's size must grow it up.
+- F56 (Q, probe) A ray that starts 0.01 inside ANY full block (stone, a log, grass, glass, our table) returns that
+  block at the face it leaves through (extends F50) — a re-cast must never start inside the next cell. KNOWN v0.1
+  BUG kept for bit-exactness: from inside a full-cell block that rays hit (cobweb, powder snow) the own-cell rule also
+  skips the next solid blocks (up to 3, then haze); the fix (own-cell rule for a pixel's first cast only) changes v0.1
+  results and waits for a decision.
+- F57 (Q) E2E kit: a plant placed by /setblock on water or beside lava does not stay put — photographed scenes must be
+  static or compared in lockstep; slowed mobs packed 0.5 block apart still push each other (keep crowds out of the
+  line a check depends on).
+- F58 (sound) This Mac's ffmpeg has only the experimental native Vorbis encoder, which writes two channels only; the
+  shipped sounds are the synthesized mono WAV takes (the game documents .wav, .ogg and .fsb; a two-channel file is not
+  placed in the world). The emulator's audio path is silent (−85 dBFS in recordings): sounds are heard first on a
+  real device.
+Integration round, 2026-12-17 (four seams between the merged v0.2 areas — handbook and commands, entity queries, the
+whole path through the real shutter, the v0.1.2 world upgrade — each built, then reviewed adversarially with mutation
+checks; BDS 1.26.66.1 in Docker under emulation on this Mac unless marked, never the iPad; each in a committed test):
+- F59 (entities) F54 hit the camera too: the v0.1 picture query asked `closest: 2 × 64`, so with 128 or more entities
+  nearer in ANY direction (a pen behind the photographer) the cow in front of the lens was never read (64 chickens and
+  no cow at 200 and at 500 chickens). `engine/entities.js` is now THE camera's query: a wide `closest` 1024, one
+  location read each, the nearest inside the picture's cone (core/entity_view.js `nearestInCone`, BOX_REACH 5 around
+  the feet), then getAABB against the same cone, then game mode and invisibility (F45 kept: never excludeGameModes).
+  A capture with the query's entities equals a capture with EVERY entity around (0 differing pixels in 96 + 5 × 24
+  poses). The ender dragon is the only vanilla entity whose box reaches more than 5 blocks from its feet (getAABB
+  extent 6.5, 2, 6.5, centre 2 above the feet; next: ghast 4.91) → LARGE_TYPES asks for it by type.
+  `spawnEntity('minecraft:ender_dragon')` works in a peaceful world (a spider is refused). Cost of all entity reads of
+  one shutter tick: 0.7 ms with 150 mobs behind the photographer, 2.1–2.3 ms with 500, 3.7–4.0 ms with 626 of which
+  165 stand within 5 blocks (the v0.1 query 1.0–1.2 ms in all three); per entity a location read ≈ 1.4 µs, getAABB
+  2.7 µs, getEffect 0.7 µs; getEntities returning 500 entities ≈ 0.3 ms.
+- F60 (weather events; corrects F22) `weatherChange` names the dimension "overworld" for a /weather command and for
+  Dimension.setWeather but **"Overworld" (capital O) for a change the weather cycle makes itself** — compare without
+  case (v0.1.2 dropped every natural change: in a survival world a frame's weather never followed the sky). The
+  events fire in the command's own tick. Two changes within about 100 ticks: the second fires NO event (the engine
+  compares with the weather its fading rain / lightning levels still imply). When the clear time of `weather clear
+  [ticks]` is up the cycle starts a thunderstorm by itself (a plain `weather clear` sets 6,000–18,000 ticks); the
+  /weather duration is in ticks. `dimension.getWeather` is undefined at runtime with the 2.8.0 manifest.
+  **A night's sleep that ends rain or thunder fires NO weatherChange** (8 of 8 sleeps).
+- F61 (the sky's light tells the weather by day; corrects F21's noon values, which were mid-fade) `getSkyLightLevel`
+  at the world's top (y 319; it does not throw above the build height either) for time of day 0…12000 reads 15 clear,
+  12 rain, 10 thunder when settled (the level moves by 1 about every 30 ticks after a change); night 14000…22000: 4
+  in every weather; dusk and dawn fade between. So a picture's weather is: by day what the open sky's light shows
+  (engine/capture_world.js `shutterWeather`, SKY_WX), else the word `after.weatherChange` stored in `filmcam:wx`; a
+  settled clear sky by day writes 'clear' back. Left over, at night only: after a slept-through rain with no daytime
+  picture the next night still says rain. The four settled values are asserted by the E2E on every run.
+- F62 (reads outside the build height; a Creative flyer) at y 330 / 322 and y −70 / −200 `getBlock` and `getBiome`
+  throw LocationOutOfWorldBoundariesError and `isChunkLoaded` is false, but light reads and `getBlockFromRay` work (gold
+  at y 319 hit from y 322, the bedrock underside from y −70): a level picture there is sky above the horizon and haze
+  below, the caption has no biome, nothing throws.
+- F63 (pending captures) `tickingarea remove` leaves `isChunkLoaded` true in the same tick and false one tick later. A
+  capture whose chunks unload before its rays are cast is stored as a haze frame (reach 0) with no message (pinned by
+  an E2E; an owner question). A photographer who teleports 500 blocks away, changes dimension or leaves the game with
+  three frames pending gets all three: pose, FOV, dimension and mobs are the shutter tick's, blocks are read when
+  their rays are cast (a wall built one tick after the shutter is in the frame, a mob removed after it too). A world
+  closed while frames expose leaves them blank and counted (persist E2E 'flow: the world closes…').
+- F64 (worst case) a 160×120 frame of noise is a 103,682-B store record in FOUR world properties; its R1 decode takes
+  34–41 ms and its P2 encode with the size ladder 221–234 ms, each in ONE develop step (snapshot 11.5 KB, Photo Frame
+  record 11,587 B of 12,288). A bound, not a typical cost: 36 recorded real 160×120 captures give P2 pictures of
+  2.2–6.7 KB with 53–93 colours (computed in node), R1 records 2.6–12.5 KB.
+- F65 (upgrade from 0.1.2, proven on a genuine v0.1.2 world: real shutter, table and taps, a real-client bot; then
+  v0.2 on a copy) the world loads with no content-log error and NO world property rewritten (47 of 47 byte-identical,
+  items, chest, frames and preferences too); a half-shot roll goes on (frames 0–4 W1 80×60, the next R1 160×120);
+  old frames develop into P2 pictures at their own 80×60 — the picture v0.1.2 made of them, in true colour (block
+  means within 5.9 of 255; fixture `tests/unit/fixtures/world_v012_developed.json` = v0.1.2's own development, NEVER
+  regenerated); old P1 snapshots open on page F5; a full v0.1 roll the camera could not rewind is rewound at the next
+  press with room; a stored tier 'simple' reads fine. The 'upgrade:' E2E passes on 1.26.66.1, 1.26.70.3 and 1.26.30.5.
+  Downgrade (0.2 → 0.1.2, measured): BDS loads the lower pack without a warning; 0.1 data keeps working, 0.2 frames
+  and snapshots read 'damaged', a Photo Frame with a P2 snapshot reads empty and a tap hangs another snapshot OVER it;
+  a shot under 0.1.2 drops the film's `dev` list. Untouched 0.2 data reads again under 0.2.
+- F66 (a session WITHOUT the add-on destroys its items; one run, a bot as the real client) a world still naming pack
+  0.1.2 with only 0.2.0 installed starts WITHOUT the add-on on BDS ('Configured pack … was not found and was ignored',
+  'Pack Stack - None'; the other way round the lower pack loads silently — a BDS host must rewrite
+  world_behavior_packs.json). In that session the joining player's inventory lost all 10 add-on items and a chest in a
+  loaded chunk all 8 snapshots (vanilla items stayed); the 5 Photo Frame BLOCKS kept type, states and records; all 47
+  world properties and the player's properties survived — the 37 raw frames stayed in the store with no item naming
+  them. Whether an iPad world follows an imported higher pack version by itself is checked in the beta-flow rehearsal.
+- F67 BDS does not keep a player's input-permission locks or hidden HUD elements across a server restart (a bot left
+  with Movement / Jump / Sneak locked and 12 HUD elements hidden and spawned with all enabled), while its night-vision
+  effect and dynamic properties stay — after a restart the marker's unlock and HUD reset are no-ops.
+- F68 (simulated-player and E2E kit) a sim's block taps reach the server at most once per 10 ticks, and a block tap 4
+  ticks after the same sim's itemUse fires nothing — a double tap under 10 ticks cannot be tested in E2E; a scripted
+  answer may be an async function (the form stays open until it resolves); after `sim.remove()` a sim of the same name
+  can be spawned again (new id); a sim places a bed with `useItemInSlotOnBlock(slot, floor, Direction.Up)` and sleeps
+  with `interactWithBlock(bed)` (isSleeping for 100 ticks); the harness runs with doDayLightCycle off; `console.warn`
+  can be wrapped when a test module loads, which lets a persistence test read load-time log lines; the baby rule (F55)
+  holds for sheep, cow, pig, chicken and villager_v2 on all three builds (24 spawned villagers: a child in 71 % of
+  runs); a hot reload from a checkout under /private/tmp once read a rewritten file at its old size (compare
+  checksums before /reload); the book persist test saves captureLoad light, so later persist phases run at light.
+- F69 (bot kit) BDS keys an offline-mode client's player data by the SelfSignedId in its client data and
+  bedrock-protocol draws a new one per connection — with `skinData: { SelfSignedId, DeviceId }` fixed per bot name the
+  inventory and properties persist across joins and restarts (not yet in tests/e2e/bot/lib.mjs); the console's `op` of
+  such a client is not persisted; with three BDS running the pure-JS RakNet bot stalls after 2–5 minutes.
 
 ## Testing
 - `npm test` (unit: 966 tests, 2026-12-13 beta; incl. content/recipes/rp_ui/icons: the generated files equal their
