@@ -14,6 +14,7 @@
 //   getLightLevel(location), getSkyLightLevel(location) → 0..15 (they don't throw in unloaded chunks, F21)
 //   mapColor?(hit) → {red, green, blue} 0..1 (minecraft:map_color tintedColor), blockName?(hit) → localizationKey,
 //   blockState?(hit, name) → the hit block's state value (only asked for the add-on's own blocks, the ownBlocks rule)
+//   tintAt?(location) → { typeId, tinted } the block at a cell and its map_color tintedColor (the biomeTints rule)
 //
 // Row-sliceable: createCapture() builds a plain job object (next pixel, caches, counters; no generator), and
 // stepCapture(job, n) advances n pixel rays row-major from the top-left and returns the getBlockFromRay calls it made,
@@ -105,6 +106,25 @@
 //    #7A2A2A of its JSON, entry 50, the frame in #8B6A3E, entry 13 — never mid-grey there; and a ray hits the Photo
 //    Frame by its real shape, the 14 × 14 × 1 plate on the wall: its front at 15/16 of the cell, its edges at 1/16, and
 //    not at all in the cell's corners or with includePassableBlocks off).
+//  * A fifth rule (2026-12-17, the first retail walk of v0.2), off = v0.1 bit-exact like the others: biomeTints — the
+//    biome-tinted plants and leaves as the game shows them (core/develop.js TINT_TEXTURE darkens every biome tint to the
+//    game's texture × tint; this rule gets the tint itself right first). What the engine reports (BDS 1.26.66.1, E2E
+//    'capture: map_color probe', plains): grass, short grass and ferns have map_color tintedColor = the grass tint
+//    (0.573, 0.737, 0.345); tall grass (both halves), large ferns, bushes and sugar cane have NO map_color — v0.1 drew
+//    them in the PLANT map colour (0, 124, 0), the retail game in the grass tint; leaves have tintedColor = their map
+//    colour (0.541) × the foliage tint (oak (0.25, 0.361, 0.098)), birch and spruce leaves too (BirchFoliage,
+//    EvergreenFoliage), which the frozen table holds for untinted. So, with the rule:
+//    GROUND_TINTED plants (tall grass, large fern, bush, sugar cane) take the grass tint of the ground they stand on
+//       (the map_color of the grass-tinted block under them, read once per cell through the adapter's tintAt; their own
+//       map_color first, should an engine report one; else PLAINS_GRASS_TINT);
+//    TINTED_LEAVES (birch, spruce) read their map_color like the other leaves;
+//    leaves take the tint-ramp entry nearest LEAF_TEXTURE × their tintedColor: the leaf texture is lighter against
+//       the leaves' map colour than the grass's texture against white (retail, oak leaves on a north face: (39, 56, 16),
+//       i.e. 0.76 of the tintedColor where develop's 0.55 is right for the grass), so the entry is picked for what
+//       develop makes of it — for oak (90, 115, 40) instead of (53, 115, 40), the game's yellow-green;
+//    GRASS_SPRITES (short grass, fern and the four above: the game draws them as crossed sprites, lit like the ground —
+//       retail: the tall grass (77, 99, 50) beside the grass top (82, 105, 51)) carry the face code Up, so develop
+//       shades them like the ground, not by the box face a ray happened to enter.
 
 import { rayCamera, rayDir, rayBox, rayExitCell, along, basisFromRotation, hitDistance, faceExitT } from "./raymath.js";
 import { reach, chunkCache, chunkOf, CHUNK_SIZE, REACH_MAX } from "./reach.js";
@@ -143,7 +163,10 @@ import {
  *   mapColor?: (hit: RayHit) => RGB01 | undefined,
  *   blockName?: (hit: RayHit) => string | undefined,
  *   blockState?: (hit: RayHit, name: string) => unknown,
+ *   tintAt?: (location: Vec3) => { typeId: string, tinted?: RGB01 } | undefined,
  * }} CaptureWorld
+ *   tintAt: the block at a cell and its map_color tintedColor (the biomeTints rule asks it for the ground under a
+ *   GROUND_TINTED plant, once per plant cell).
  */
 /**
  * An entity as snapshotted at the shutter (§6 step 2). center/extent = Entity.getAABB().
@@ -182,12 +205,13 @@ import {
  *   mobModels?: boolean,
  *   adaptive?: boolean,
  *   ownBlocks?: boolean,
+ *   biomeTints?: boolean,
  * }} CaptureParams
  *   origin: the eye or the telephoto location; basis (core/raymath.js), else yaw/pitch from getRotation();
  *   vfov: the FOV actually set (degrees); aspect: tan(h/2)/tan(v/2), default w/h; maxReach: 96;
  *   heightRange: the dimension's build height (max exclusive) for the sky rule and the chunk probe's y;
  *   uw: the eye block is water; waterTint: the eye block's map_color (default: the water map colour);
- *   plantPass / mobModels / adaptive / ownBlocks: the v0.2 capture rules (header), each off (absent) = v0.1.
+ *   plantPass / mobModels / adaptive / ownBlocks / biomeTints: the v0.2 capture rules (header), each off (absent) = v0.1.
  */
 /**
  * @typedef {{
@@ -215,13 +239,16 @@ import {
  * Everything the hit rules read from a block type (O4), once per type.
  * @typedef {{ entry: BlockColor | undefined, glassLayer: boolean, invisible: boolean, water: boolean, rgb: RGB | null,
  *   tint: boolean, biomeTinted: boolean, flags: number, heat: number, cover: number,
- *   stateName: string | null, byState: ReadonlyArray<number> | null }} TypeInfo
+ *   stateName: string | null, byState: ReadonlyArray<number> | null,
+ *   groundTinted: boolean, sprite: boolean, leaf: boolean }} TypeInfo
  *   cover: the share of its cell a thin plant covers (plantPass), 1 for every other type; stateName / byState: an own
- *   block whose colour follows one of its states (OWN_BLOCK_COLORS), else null.
+ *   block whose colour follows one of its states (OWN_BLOCK_COLORS), else null; groundTinted / sprite / leaf: the
+ *   biomeTints rule's GROUND_TINTED plants, GRASS_SPRITES and leaves (all false with the rule off).
  */
 /**
  * A cell's map_color reading for one block type (O2/O4), with the albedos made from it, each when first needed (−1).
  * @typedef {{ typeId: string, rgb: RGB | null, tint: number, gen: number, deep: number }} TintEntry
+ *   tint: the tint-ramp albedo of a biome-tinted hit (with biomeTints: of a GROUND_TINTED plant and of leaves too).
  */
 /** @typedef {{ key: string, px: number, first: number, sid: number }} BlockCount  a top-list entry; sid: its index in counts */
 /**
@@ -236,6 +263,7 @@ import {
  *   unknownSeen: Set<string>, stats: CaptureStats, states: Map<string, number>,
  *   optsPlain: CastOptions, optsEx: CastOptions,
  *   plantPass: boolean, alongZ: boolean, order: Int32Array | null, src: Int32Array | null, ownBlocks: boolean,
+ *   biomeTints: boolean,
  * }} CaptureJob
  *   allLoaded: O1; boxRows: per picture row, the boxes whose screen rectangle covers it (O5); ox/oy/oz: the origin's
  *   cell (the numeric cache keys); counts: the top-list entries by sid; alongZ: the camera heads more along z than along x
@@ -356,6 +384,27 @@ export const OWN_BLOCK_COLORS = Object.freeze({
     "filmcam:darkroom_table": Object.freeze({ albedo: 26, kind: "solid", hot: false, top: 65 }),
     "filmcam:photo_frame": Object.freeze({ albedo: 64, kind: "solid", hot: false, state: "filmcam:pic", byState: Object.freeze([21, 64, 80, 84, 46]) }),
 });
+
+/**
+ * biomeTints: the grass-tinted plants the engine reports no map_color for (BDS 1.26.66.1, E2E 'capture: map_color
+ * probe': both halves of tall grass and large ferns, bushes, sugar cane) — they take the grass tint of their ground.
+ * Ids without "minecraft:".
+ */
+export const GROUND_TINTED = Object.freeze(["tall_grass", "large_fern", "bush", "reeds"]);
+/** biomeTints: the grass-tinted crossed sprites, lit like the ground (face code Up). Ids without "minecraft:". */
+export const GRASS_SPRITES = Object.freeze(["short_grass", "fern", "tall_grass", "large_fern", "bush", "reeds"]);
+/** biomeTints: leaves with a map_color tint in this game that block_colors_v1 holds for untinted (BirchFoliage, EvergreenFoliage). */
+export const TINTED_LEAVES = Object.freeze(["birch_leaves", "spruce_leaves"]);
+/** biomeTints: the grass tint when a GROUND_TINTED plant's ground has none — the plains reading of the probe (0.573, 0.737, 0.345). */
+export const PLAINS_GRASS_TINT = /** @type {RGB} */ (Object.freeze([146, 188, 88]));
+/**
+ * biomeTints: leaves take the tint-ramp entry nearest this × their tintedColor (retail: the leaves show 0.76 of it on a
+ * north face, the grass 0.55 of its tint, and develop applies core/develop.js TINT_TEXTURE 0.55 to both: 0.76 / 0.55).
+ */
+export const LEAF_TEXTURE = 1.4;
+
+/** The id without its namespace. @param {string} typeId */
+const bareId = (typeId) => typeId.slice(typeId.indexOf(":") + 1);
 
 /**
  * What a tinting glass makes of the colour behind it: each channel × (1 − GLASS_DARKEN·(1 − glass/255)), so white
@@ -842,7 +891,7 @@ export function createCapture(params, world) {
         optsPlain: { maxDistance: 0, includeLiquidBlocks: true, includePassableBlocks: true },
         optsEx: { maxDistance: 0, includeLiquidBlocks: true, includePassableBlocks: true, excludeTypes: NO_TYPES },
         plantPass: params.plantPass === true, alongZ: Math.abs(cam.f.z) >= Math.abs(cam.f.x), order, src,
-        ownBlocks: params.ownBlocks === true,
+        ownBlocks: params.ownBlocks === true, biomeTints: params.biomeTints === true,
     };
 }
 
@@ -1018,6 +1067,37 @@ function newTint(job, hit, typeId) {
     return { typeId, rgb: v, tint: -1, gen: -1, deep: -1 };
 }
 
+/**
+ * biomeTints: the grass tint under a GROUND_TINTED plant at `loc`: down through the plant itself (the lower half of a
+ * double plant, the cane below), the map_color tintedColor of the first other block when it is a grass-tinted one of the
+ * table (grass, short grass, fern); else PLAINS_GRASS_TINT. A read that throws or an adapter without tintAt: the default.
+ * @param {CaptureJob} job @param {Vec3} loc @param {string} typeId
+ * @returns {RGB}
+ */
+function groundTint(job, loc, typeId) {
+    const at = job.world.tintAt;
+    if (at) {
+        for (let dy = 1; dy <= 3; dy++) {
+            let r;
+            try {
+                r = at({ x: loc.x, y: loc.y - dy, z: loc.z });
+            } catch {
+                break;
+            }
+            if (!r || typeof r.typeId !== "string") break;
+            if (r.typeId === typeId) continue;
+            const e = blockColor(r.typeId);
+            const rgb = e && e.biome === "grass" && isFoliage(r.typeId) ? rgbOf(r.tinted) : null;
+            if (rgb) return rgb;
+            break;
+        }
+    }
+    return [PLAINS_GRASS_TINT[0], PLAINS_GRASS_TINT[1], PLAINS_GRASS_TINT[2]];
+}
+
+/** The tint-ramp entry nearest a colour. @param {RGB | ReadonlyArray<number>} rgb */
+const nearestTint = (rgb) => nearestAlbedo(rgb[0], rgb[1], rgb[2], ALBEDO_TINT_START, TINT_RAMP_END);
+
 /** O4: everything the hit rules read from a block type, once per type. @param {CaptureJob} job @param {string} typeId */
 function typeInfoOf(job, typeId) {
     let ti = job.typeInfo.get(typeId);
@@ -1027,6 +1107,7 @@ function typeInfoOf(job, typeId) {
         const own = !vanilla && job.ownBlocks && Object.prototype.hasOwnProperty.call(OWN_BLOCK_COLORS, typeId) ? OWN_BLOCK_COLORS[typeId] : undefined;
         const entry = vanilla ?? own;
         const kind = entry ? entry.kind : "solid";
+        const bare = bareId(typeId), rule = job.biomeTints && vanilla !== undefined;
         ti = {
             entry,
             glassLayer: kind === "glass" && !isBars(typeId),
@@ -1034,12 +1115,15 @@ function typeInfoOf(job, typeId) {
             water: kind === "liquid" && !(/** @type {BlockColor} */ (entry).hot),
             rgb: entry ? albedoRgb(entry.albedo) : null,
             tint: entry ? entry.tint === true : false,
-            biomeTinted: entry ? entry.biome === "grass" || entry.biome === "foliage" : false,
+            biomeTinted: entry ? entry.biome === "grass" || entry.biome === "foliage" || (rule && TINTED_LEAVES.includes(bare)) : false,
             flags: entry ? (isFoliage(typeId) ? FLAG_FOLIAGE : 0) | (entry.kind === "emissive" || (entry.kind === "liquid" && entry.hot) ? FLAG_EMISSIVE : 0) : 0,
             heat: blockHeat(typeId, entry),
             cover: plantCover(typeId, entry),
             stateName: own && own.state !== undefined && own.byState ? own.state : null,
             byState: own && own.state !== undefined && own.byState ? own.byState : null,
+            groundTinted: rule && GROUND_TINTED.includes(bare),
+            sprite: rule && GRASS_SPRITES.includes(bare),
+            leaf: rule && bare.endsWith("_leaves"),
         };
         job.typeInfo.set(typeId, ti);
     }
@@ -1345,9 +1429,18 @@ function tracePixel(job, k) {
             else if (ti.biomeTinted) {
                 const te = tintEntry(job, hitF, typeF, locF);
                 if (te.rgb) {
-                    if (te.tint < 0) te.tint = nearestAlbedo(te.rgb[0], te.rgb[1], te.rgb[2], ALBEDO_TINT_START, TINT_RAMP_END);
+                    if (te.tint < 0) {
+                        const c = te.rgb;
+                        te.tint = ti.leaf ? nearestTint([Math.min(255, c[0] * LEAF_TEXTURE), Math.min(255, c[1] * LEAF_TEXTURE), Math.min(255, c[2] * LEAF_TEXTURE)])
+                            : nearestAlbedo(c[0], c[1], c[2], ALBEDO_TINT_START, TINT_RAMP_END);
+                    }
                     albedo = te.tint;
                 }
+            } else if (ti.groundTinted) {
+                // its own map_color first (no engine reports one today), else the ground's grass tint
+                const te = tintEntry(job, hitF, typeF, locF);
+                if (te.tint < 0) te.tint = nearestTint(te.rgb ?? groundTint(job, locF, typeF));
+                albedo = te.tint;
             }
             flags = ti.flags;
         }
@@ -1359,7 +1452,7 @@ function tracePixel(job, k) {
         }
         const n = NORMALS[faceF] ?? NORMALS.Up;
         const lv = lightAt(job, locF.x + n.x, locF.y + n.y, locF.z + n.z, locF.x, locF.y, locF.z);
-        word = packWord(KIND_BLOCK, albedo, lv, ti.heat, faceCode(faceF), depthCode(tF), flags | fl);
+        word = packWord(KIND_BLOCK, albedo, lv, ti.heat, ti.sprite ? 0 : faceCode(faceF), depthCode(tF), flags | fl);
         st.blocks++;
         // a water-path pixel counts as water
         const counted = water && water.t < tF ? countBlock(job, water.typeId, water.hit, k) : countBlock(job, typeF, hitF, k);
