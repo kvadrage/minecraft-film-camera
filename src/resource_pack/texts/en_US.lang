@@ -34,7 +34,7 @@ filmcam.msg.vf.status_nofilm=%s ∙ %s ∙ No film
 filmcam.msg.hint.touch=Joystick: zoom, mode ∙ %s: lower
 filmcam.msg.hint.keyboard=W/S: zoom ∙ A/D: mode ∙ Shift: lower
 filmcam.msg.hint.controller=Left stick: zoom, mode ∙ %s: lower
-filmcam.msg.hint.first=Camera menu: %s + Aim / Shoot ∙ the Camera Handbook explains the rest
+filmcam.msg.hint.first=Camera menu (frames, film, mode): %s + Aim / Shoot ∙ the Camera Handbook explains the rest
 filmcam.msg.refuse.still=Hold still to aim
 filmcam.msg.refuse.air=Land first
 filmcam.msg.refuse.water=Get out of the water first
@@ -383,8 +383,8 @@ filmcam.cmd.frames.list_first=List the Photo Frames first: /filmcam:frames
 filmcam.cmd.frames.changed=Photo Frame %s changed since the list: list them again
 ## A-viewfinder beta fixes
 filmcam.vf.status_ready=%s ∙ %s ∙ Film: ready
-filmcam.vf.hint.first_controller=Camera menu: %s + Use ∙ the Camera Handbook explains the rest
-filmcam.vf.hint.first_keyboard=Camera menu: Shift + right click ∙ the Camera Handbook explains the rest
+filmcam.vf.hint.first_controller=Camera menu (frames, film, mode): %s + Use ∙ the Camera Handbook explains the rest
+filmcam.vf.hint.first_keyboard=Camera menu (frames, film, mode): Shift + right click ∙ the Camera Handbook explains the rest
 ## B-capture beta fixes
 filmcam.film.ejected_shot=Film ejected: develop it at a Darkroom Table
 ## C-viewer beta fixes

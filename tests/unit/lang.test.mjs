@@ -629,3 +629,29 @@ test("v0.2 the raised camera's refusals: a hovering Creative player may raise, s
     assert.equal(en.get("filmcam.msg.refuse.air"), "Land first");
     assert.equal(ru.get("filmcam.msg.refuse.air"), "Сначала приземлитесь");
 });
+
+test("v0.2 the first-raise chat lines say what the camera menu holds — the frames on the film still in the camera ([View frames], owner wish 5), the film ([Eject film]) and the mode — before its keys; the keys and the handbook pointer stay", () => {
+    const WANT = {
+        en_US: {
+            "filmcam.msg.hint.first": "Camera menu (frames, film, mode): %s + Aim / Shoot ∙ the Camera Handbook explains the rest",
+            "filmcam.vf.hint.first_controller": "Camera menu (frames, film, mode): %s + Use ∙ the Camera Handbook explains the rest",
+            "filmcam.vf.hint.first_keyboard": "Camera menu (frames, film, mode): Shift + right click ∙ the Camera Handbook explains the rest",
+        },
+        ru_RU: {
+            "filmcam.msg.hint.first": "Меню камеры (кадры, плёнка, режим): %s + «Навести / Снять» ∙ остальное — в Справочнике фотографа",
+            "filmcam.vf.hint.first_controller": "Меню камеры (кадры, плёнка, режим): %s + «Использовать» ∙ остальное — в Справочнике фотографа",
+            "filmcam.vf.hint.first_keyboard": "Меню камеры (кадры, плёнка, режим): Shift + ПКМ ∙ остальное — в Справочнике фотографа",
+        },
+    };
+    WANT.en_GB = WANT.en_US;
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        for (const [k, v] of Object.entries(WANT[code])) assert.equal(lang.get(k), v, `${code} ${k}`);
+    }
+    // the words in the brackets are the menu's own: [View frames], [Eject film], [Mode: …]
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.ok(/frames/.test(en.get("filmcam.vf.menu_frames")) && /film/.test(en.get("filmcam.msg.menu.btn.eject")) && /^Mode:/.test(en.get("filmcam.msg.menu.btn.mode")));
+    assert.ok(/кадры/.test(ru.get("filmcam.vf.menu_frames")) && /плёнку/.test(ru.get("filmcam.msg.menu.btn.eject")) && /^Режим:/.test(ru.get("filmcam.msg.menu.btn.mode")));
+    // the Aim / Shoot button is named as the item's button calls it
+    assert.ok(WANT.en_US["filmcam.msg.hint.first"].includes(en.get("filmcam.action.camera")) && WANT.ru_RU["filmcam.msg.hint.first"].includes(`«${ru.get("filmcam.action.camera")}»`));
+});

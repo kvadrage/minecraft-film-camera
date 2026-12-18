@@ -33,7 +33,7 @@ filmcam.msg.vf.status_nofilm=%s ∙ %s ∙ Без плёнки
 filmcam.msg.hint.touch=Джойстик: зум, режим ∙ %s: опустить
 filmcam.msg.hint.keyboard=W/S: зум ∙ A/D: режим ∙ Shift: опустить
 filmcam.msg.hint.controller=Левый стик: зум, режим ∙ %s: опустить
-filmcam.msg.hint.first=Меню камеры: %s + «Навести / Снять» ∙ остальное — в Справочнике фотографа
+filmcam.msg.hint.first=Меню камеры (кадры, плёнка, режим): %s + «Навести / Снять» ∙ остальное — в Справочнике фотографа
 filmcam.msg.refuse.still=Остановитесь, чтобы навести
 filmcam.msg.refuse.air=Сначала приземлитесь
 filmcam.msg.refuse.water=Сначала выберитесь из воды
@@ -382,8 +382,8 @@ filmcam.cmd.frames.list_first=Сначала откройте список: /fil
 filmcam.cmd.frames.changed=Фоторамка %s изменилась: откройте список заново
 ## A-viewfinder beta fixes
 filmcam.vf.status_ready=%s ∙ %s ∙ Плёнка: готова
-filmcam.vf.hint.first_controller=Меню камеры: %s + «Использовать» ∙ остальное — в Справочнике фотографа
-filmcam.vf.hint.first_keyboard=Меню камеры: Shift + ПКМ ∙ остальное — в Справочнике фотографа
+filmcam.vf.hint.first_controller=Меню камеры (кадры, плёнка, режим): %s + «Использовать» ∙ остальное — в Справочнике фотографа
+filmcam.vf.hint.first_keyboard=Меню камеры (кадры, плёнка, режим): Shift + ПКМ ∙ остальное — в Справочнике фотографа
 ## B-capture beta fixes
 filmcam.film.ejected_shot=Плёнка вынута: проявите её на проявочном столе
 ## C-viewer beta fixes
