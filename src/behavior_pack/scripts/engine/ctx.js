@@ -19,7 +19,8 @@
 //    (core/frames.js), loaded at world load from getDynamicPropertyIds();
 //  * settings: read access to the world settings (core/settings.js); E writes through ctx.settings.save();
 //  * the actionbar arbiter per player (core/actionbar.js), rendered every tick; msg / chat / sound helpers;
-//  * player preferences (filmcam:pref.tier, filmcam:pref.seen); visibleEntities (shared by capture and thermal).
+//  * player preferences (filmcam:pref.tier, filmcam:pref.seen); visibleEntities (engine/entities.js: the camera's
+//    entity query, also behind the capture's cameraEntities).
 // Before-event handlers run in restricted mode: use only the reads (session, input, rights, items.read*), never the
 // writes (items.write*, give, prefs.set, settings.save, actionbar, sounds) — defer them with ctx.run.
 
@@ -92,6 +93,8 @@ export const HEALTH_MAX = 50;
  * @property {ActionbarState} ab ctx: the actionbar arbiter (use ctx.actionbar / ctx.msg, never directly)
  * @property {Record<string, number>} itemHintAt press engine: item kind → tick of the last selection hint
  * @property {Set<string>} once press engine: one-time hints already shown this session
+ * @property {number} [shotAt] capture area: the tick of the player's last ACCEPTED shot (engine/capture_area.js); the
+ *   press engine reads it for the shot gap (core/press.js SHOT_GAP_TICKS)
  * @property {Record<string, any>} a A's private per-player state
  * @property {Record<string, any>} b B's private per-player state
  * @property {Record<string, any>} c C's private per-player state

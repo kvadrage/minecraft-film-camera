@@ -45,6 +45,7 @@ import { NV_EFFECT } from "../core/nv_policy.js";
 import { VF_TITLE_OPTIONS, TITLE_CLEAR, TITLE_CLEAR_OPTIONS } from "../core/ui_codes.js";
 import { modeName, zoomText } from "../core/caption.js";
 import { parseCam, ITEM_FILM } from "../core/item_data.js";
+import { shotGapOpen } from "../core/press.js";
 import { tr } from "../text.js";
 import { createThermal } from "./vf_thermal.js";
 
@@ -793,7 +794,8 @@ export function createViewfinder(ctx, platform) {
                 if (idle && !vfRaised(idle.vf) && sneakLowerTick(idle.vf) !== null) stepVf(p, idle, { type: "button", tick, button });
                 return;
             }
-            if (SNEAK_SHOOTS && button === "sneak") stepVf(p, s, { type: "shutter", tick });
+            // SNEAK_SHOOTS (off): this path goes around the press router, so it keeps the shot gap itself
+            if (SNEAK_SHOOTS && button === "sneak" && shotGapOpen(s.shotAt, tick)) stepVf(p, s, { type: "shutter", tick });
             stepVf(p, s, { type: "button", tick, button, nv: nvReading(p) });
         }, "A");
         ctx.on("after.playerSpawn", (/** @type {any} */ ev) => {

@@ -59,7 +59,7 @@ import { newCamId } from "../core/viewfinder.js";
 const cameraSound = (name) => ["filmcam", "camera", name].join(".");
 /**
  * The shutter (v0.2 wish 4; spikes/stage2/sound: variant A "classic", three takes) and the film winder (the lever,
- * three takes): files sounds/filmcam/shutter_1..3.ogg and winder_1..3.ogg.
+ * three takes): files sounds/filmcam/shutter_1..3.wav and winder_1..3.wav (mono).
  */
 export const SHUTTER_SOUND = cameraSound("shutter");
 export const WINDER_SOUND = cameraSound("winder");

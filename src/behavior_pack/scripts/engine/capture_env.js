@@ -8,8 +8,9 @@
 //  * new item stacks of a plain type (the Film Roll an eject of an unshot roll gives back, spec §7);
 //  * whether a block type exists on this server (a ray's excludeTypes may name only known ids);
 //  * the forms layer (scripts/forms.js: the eject confirmation, swappable by the E2E's scripted player);
-//  * the entity types a camera never sees (ctx.js NOT_VISIBLE_TYPES) for capture_world.js cameraEntities, B's copy of
-//    the ctx.visibleEntities rules (spectators filtered in JavaScript: excludeGameModes drops every mob, F45).
+//  * the entity types a camera never sees (ctx.js NOT_VISIBLE_TYPES) for capture_world.js cameraEntities (the query of
+//    engine/entities.js, shared with ctx.visibleEntities; spectators filtered in JavaScript: excludeGameModes drops
+//    every mob, F45).
 
 import { world, ItemStack, BlockTypes } from "@minecraft/server";
 import { show, messageForm } from "../forms.js";
