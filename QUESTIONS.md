@@ -1,25 +1,37 @@
-# QUESTIONS — status for v0.2.0 (the second beta)
+# QUESTIONS — status for v0.2.1 (the second beta)
 
 ## In-game checklist (only what needs a screen)
 
-The beta checklist for v0.2.0 is `docs/BETA-TEST-ru.md` (Russian: the iPad hosts a local world, a PS5 joins). What the
-automated layers already prove is listed in `docs/v0.2.0-RN.md` ("Tests run"); only what a person must see or hear is
-in the checklist: the update of the 0.1.2 world on the iPad (is Film Camera still active after the import, before the
-first Play?), the pictures on both screens and their colours against the game (grass, leaves, sky, sun — calibrated
-on the Android emulator only), the shutter and winder sounds and their loudness (the emulator's audio is silent), a
-real double tap on a touch screen, the host's smoothness while two players shoot and develop (the PS5's shots are all
-taken while the iPad develops a full film — no 'Camera busy, try again', each frame ready about a second after the
-shot — and the iPad's line reads «Проявка… 40% ∙ пауза, пока кадры готовятся», then «Проявка… 41%» again), the
-thermal view on a real screen (a cow behind a 3-block wall square-on and at about 45° shows dimmed; fish near the
-surface dimmed and deep ones hidden, without blinking; fire and a torch glowing on the object; a big herd all marked),
-how the camera menu's two lines and the darkroom's process lines wrap on the iPad's 4:3 forms, the photo tones of the
-Darkroom Table and of Photo Frames, and how it feels to a child.
+The beta checklist for v0.2.1 is `docs/BETA-TEST-ru.md` (Russian: the iPad hosts a local world, a PS5 joins). What the
+automated layers and the beta gate of the 0.2.0 candidate already prove is listed in `docs/v0.2.1-RN.md` ("Tests
+run"); only what a person must see or hear is in the checklist: the update of the 0.1.2 world on the iPad (the import
+keeps 0.1.2 and the world on it, CLAUDE.md F90 — is the world switched by hand as written, does `/filmcam:status` say
+«Версия: 0.2.1» afterwards, is everything still there?), the pictures on both screens and their colours against the
+game (grass, leaves on every side — also through a window and under water —, sky, sun, the Darkroom Table and Photo
+Frames; calibrated on the Android emulator only), the 1× zoom-in of ~12 % and the held camera in the window's lower
+right (R8), the shutter and winder sounds and their loudness (the emulator's audio is silent), a real double tap on a
+touch screen, the host's smoothness while two players shoot and develop (the PS5's shots are all taken while the iPad
+develops a full film — no 'Camera busy, try again', each frame ready about a second after the shot — and the iPad's
+line may read «Проявка… 40% ∙ пауза, пока кадры готовятся» for a second), the thermal view on a real screen (a cow
+behind a 3-block wall square-on and at about 45° shows dimmed; fish near the surface dimmed and deep ones unmarked,
+without blinking; fire and a torch glowing on the object; a big herd all marked), how the camera menu's long line
+and the darkroom's lines wrap on the iPad's 4:3 forms, [Next]'s two places in [View frames], and how it feels to a
+child.
 
-The next retail walk (EN + RU) adds what the beta does not reach: no wrapped line starts with '∙' (the handbook's
-camera 2/4 and 4/4, film 2/2, the /filmcam:inspect page, the darkroom's page) and no count stands alone on a line (the
-darkroom's page with a 12-frame film in Russian); lava and magma discs whole above the surface; a 2×2 lava pool 8–10
-blocks out found within ~4 s; a lantern's disc on the lantern; a school of 40 squids steady; the far ender dragon's
-single marker. Nothing of the second fix round has been on a rendering client yet.
+Still manual after the gate (only the owner's devices can show them):
+- The update steps on the iPad's 26.66: its labels (the steps quote Android 26.70's «Дублировать мир», «Подождите!»;
+  the BDS lang of both versions has «Копировать мир», «Стой!», and «Отключить» / «Активировать» for the buttons
+  «Удалить» / «Включить» — the checklist gives both), the order of the two «Film Camera» entries, and whether it also
+  refuses to remove the resource pack before the behavior pack (F91).
+- The PS5 joining a world that still holds two Film Camera resource packs: does it download both and draw the stripes
+  (F92)? A guess, never observed.
+- The sounds (the emulator is silent, F58).
+
+The next retail walk (EN + RU) adds what neither the gate nor the beta reaches: 0.2.1's own texts on a client (a
+value stays with its label: the darkroom's page with the camera in hand in Russian, the handbook's film 2/2,
+`/filmcam:inspect`, `/filmcam:status`), both pack descriptions with the version in the drop-down, the colours of
+0.2.1 beside the game's screen, magma discs, a school of 40 squids steady, the far ender dragon's single marker, a
+sneaking and an invisible player in the thermal view.
 
 ## Design questions — answered (the owner's decisions, with dates)
 
@@ -28,8 +40,9 @@ single marker. Nothing of the second fix round has been on a rendering client ye
 ## Open questions for the owner (oldest first; the built default in each; each is one constant or a small change)
 
 - R8 (from v0.1): the held camera's first-person model covers the viewfinder window's lower right — mask that corner?
-  (Built: not masked.)
-- BASE_FOV 60 vs 66: raising at 1× zooms in ~12 % on the retail Android client (built: 60) — waiting for the iPad.
+  (Built: not masked.) The checklist asks (item 2).
+- BASE_FOV 60 vs 66: raising at 1× zooms in ~12 % on the retail Android client (built: 60) — the checklist asks the
+  iPad (item 2).
 - **Picture size**: 160×120 (built) — or 120×90 / 80×60. The owner asked to see samples first.
 - See-through thin plants and box models of 20 common mobs (built: on); the ender dragon is one box in pictures.
 - Shutter sound: variant A "classic" with the lever winder (built), or B "crisp" / C "heavy"; winder lever / motor /
@@ -59,20 +72,35 @@ single marker. Nothing of the second fix round has been on a rendering client ye
 - Colours calibrated to the retail game (built; side-by-side pictures game | before | now were made for the owner) —
   closer to the game? Frames shot with 0.1.2 and not developed yet develop with the new sky and the darker grass and
   leaves (built; their tall grass keeps its colour; developed snapshots never change) — or the old way?
-- Leaves — ANSWERED 2026-12-17: green on every face (built in fix/v0.2-leaves). Check on the iPad's screen that trees
-  read green on every side, also behind a window and in a pond.
-- Colours still off the game (built: as they are): water bluer, flowers dark green, wool and concrete 1.2–1.3× bright,
-  grass-block sides green, far grass hazy from 48 blocks; the sky's contour bands and 2–3 rings in the sun's halo (16
-  levels, no dither) — a next round? (Flowers need retail samples.)
-- Thermal walls: a 3-block wall shows the mob for lines within 60° of square-on, a more grazing line hides it (built) —
-  fine?
+- Leaves — ANSWERED 2026-12-17: green on every face (built in fix/v0.2-leaves). The gate's real snapshots show them
+  green on every face but a darker, bluer green than the game's yellow-green (F98); the checklist asks how they look
+  on the iPad, also through a window and under water (item 3).
+- Colours still off the game in 0.2.0 (F80, F97, F98): the sky away from the sun darker and bluer (ΔE 10–17 — the
+  first v0.2 builds were closer there), the rain sky bluer at the horizon, water bluer, flowers dark green, wool and
+  concrete 1.2–1.35× bright, grass-block sides green, far grass hazy from 48 blocks; the sky's contour bands and 2–3
+  rings in the sun's halo (16 levels, no dither). A colour round for 0.2.1 is under way; its results come here.
+- Thermal walls: a 3-block wall shows the mob for lines within 60° of square-on, a more grazing line hides it (built;
+  the client showed it at 41°, F99) — fine?
 - Thermal: at most 40 mobs marked at once (built; was 24) — enough?
 - Thermal water: water in front of a mob on land (a waterfall, an aquarium wall) is not seen, and a window or leaves
   before water count the air between as wall (built) — fix either, at the cost of more rays per check?
 - Thermal water reads: 240 per viewer per check (built) — in a school of 40 squids each is checked every other time;
   raise it if the spots blink on the iPad (more load)?
-- Thermal hot blocks: a small far pool may glow 1–4 s late and a covered one up to 4 s longer (built) — fine?
+- Thermal hot blocks: a small far pool may glow 1–4 s late and a covered one up to 4 s longer (built; the client found
+  a 2×2 pool 9–10.5 blocks out within ~2 s, but in one of two runs every hot disc blinked out for a moment in the first
+  seconds and fire took ~5 s, F99) — fine?
 - «Проявка… 40% ∙ пауза, пока кадры готовятся» (built) — «пауза» or «ждёт»?
 - Roll records a newer version wrote are kept and never pruned (built): their frames take room in the film store until
   the world is opened with that version again — keep?
+- The viewer's [Next] (the gate, 2026-12-18): in [View frames] it is under the picture at the bottom of a negative's
+  page but near the top of a «Кадр уже проявлен» page (one line of text, the buttons right under it), so tapping the
+  same place pages on one and presses another button on the other — keep [Next] in one place on every page (pad the
+  short pages to the picture's height, or put [Next] after the other buttons), or leave it? (Built: as is.)
+- The version in the pack NAME too (the gate): after the import a world lists two identical «Film Camera» entries;
+  0.2.1 names its version in both pack descriptions, which show only in the drop-down. 'Film Camera 0.2.1' as the
+  pack name would tell them apart at a glance, but the name shows everywhere the pack is listed and changes with
+  every build. (Built: the descriptions only.)
+- Which branch carries the beta on GitHub (the pre-release review): the front page shows the default branch's README,
+  `feat/v0.1` during the 0.1 beta (0.1.2's: no 0.2 features, no update steps). Push `feat/v0.2` and make it the
+  default for the 0.2.1 beta, or keep the front page on 0.1.2 until the release? (Nothing is pushed yet.)
 - After the beta passes: merge to `main` and switch the GitHub default branch back to `main`.
