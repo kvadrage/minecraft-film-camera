@@ -597,10 +597,13 @@ test("v0.2 the camera menu's second reason a film can't be ejected yet — snaps
         for (const k of ["filmcam.vf.menu_developing", "filmcam.msg.menu.exposing"]) assert.ok(!/\bwait|дождитесь|подожд/i.test(lang.get(k)), `${code} ${k}: "${lang.get(k)}"`);
         // body lines, not buttons: whole sentences without a full stop, like the film line above them
         assert.ok(!/[.!]$/.test(lang.get("filmcam.vf.menu_developing")), `${code}: no full stop`);
-        // the block: appended under its own '## menu v0.2' comment (the three builders of the round each append one)
+        // the block: appended under a '## menu v0.2' comment — the three builders of the round each append keys there, and
+        // the union merge (*.lang merge=union) may put another builder's keys between the comment and this one: the
+        // nearest comment above the key is what counts, not the line right above it
         const raw = readFileSync(join(TEXTS, `${code}.lang`), "utf8").split("\n");
         const at = raw.findIndex((l) => l.startsWith("filmcam.vf.menu_developing="));
-        assert.equal(raw[at - 1], "## menu v0.2", `${code}: the key's place`);
+        const block = raw.slice(0, at).filter((l) => l.startsWith("## ")).at(-1);
+        assert.ok(at > 0 && block === "## menu v0.2", `${code}: the key's place (under '${block}')`);
     }
     // the promise names the button: [Eject film] / «Вынуть плёнку»
     assert.ok(/\beject/i.test(en.get("filmcam.msg.menu.btn.eject")) && /\bejected\b/.test(en.get("filmcam.vf.menu_developing")));
