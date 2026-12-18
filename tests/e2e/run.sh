@@ -152,10 +152,12 @@ elif [[ $BOTS == 1 ]]; then
   grep -aE 'FILMCAM_E2E \{"done"' "$LOG_OUT" | tail -1 || true
 elif [[ $NOCHEATS == 1 ]]; then
   echo "== cheats off: the players' commands"
-  run_event "filmcam_test:run #nocheats${FILTER:+ $FILTER}" 'FILMCAM_E2E \{"done"' 600
+  # v0.2: ~1,200 checks tagged nocheats (whole flows, the upgrade); 600 s timed out on a loaded Mac (2026-12-17)
+  run_event "filmcam_test:run #nocheats${FILTER:+ $FILTER}" 'FILMCAM_E2E \{"done"' 2400
 else
 echo "== running suite"
-run_event "filmcam_test:run${FILTER:+ $FILTER}" 'FILMCAM_E2E \{"done"' 1500
+# v0.2: the full suite takes ~18 min alone on emulated BDS, longer with other servers and the emulator running
+run_event "filmcam_test:run${FILTER:+ $FILTER}" 'FILMCAM_E2E \{"done"' 3000
 echo "== persistence: phase A"
 run_event filmcam_test:persist_a '"phase":"A"' 300
 echo "== restarting server"
