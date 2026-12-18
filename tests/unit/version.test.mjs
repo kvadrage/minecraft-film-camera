@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, rmSync, existsSync, symlinkSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -184,6 +184,26 @@ test("tools/bump-version.mjs sets the version in every place at once — headers
         const fix = bump("9.8.7", "--root", dir);
         assert.ok(fix.status === 0 && fix.out.includes(`${FILES.main}: VERSION`) && !fix.out.includes(FILES.bp), fix.out);
         assert.deepEqual(snapshot(dir), after);
+        // a bump by hand that set every number but left both descriptions at the old version (the build refuses that
+        // tree): the descriptions are set, whatever version they still name — and only they
+        writeFileSync(join(dir, FILES.bp), after[FILES.bp].replace("Film Camera 9.8.7 \\u2014", `Film Camera ${from} \\u2014`));
+        writeFileSync(join(dir, FILES.rp), after[FILES.rp].replace("Film Camera Resources 9.8.7 \\u2014", `Film Camera Resources ${from} \\u2014`));
+        assert.notDeepEqual(snapshot(dir), after, "both descriptions left behind");
+        const refusedBuild = build(dir);
+        assert.ok(refusedBuild.status !== 0 && refusedBuild.out.includes("BP description does not name 9.8.7"), refusedBuild.out);
+        const descs = bump("9.8.7", "--root", dir);
+        assert.ok(descs.status === 0 && descs.out.includes(`${FILES.bp}: description`) && descs.out.includes(`${FILES.rp}: description`), descs.out);
+        assert.ok(!descs.out.includes(FILES.main) && !descs.out.includes(FILES.pkg), descs.out);
+        assert.deepEqual(snapshot(dir), after);
+        // an EMPTY version string left in main.js and package.json is a place left behind like any: set — and the
+        // descriptions keep their text (an empty value once put the version between every character of them)
+        writeFileSync(join(dir, FILES.main), after[FILES.main].replace('VERSION = "9.8.7"', 'VERSION = ""'));
+        writeFileSync(join(dir, FILES.pkg), after[FILES.pkg].replace('"version": "9.8.7"', '"version": ""'));
+        const empty = bump("9.8.7", "--root", dir);
+        assert.ok(empty.status === 0 && empty.out.includes(`${FILES.main}: VERSION`) && empty.out.includes(`${FILES.pkg}: version`), empty.out);
+        assert.ok(!empty.out.includes(FILES.bp) && !empty.out.includes(FILES.rp), empty.out);
+        assert.deepEqual(snapshot(dir), after);
+        assert.equal(build(dir).status, 0, "the guard agrees again");
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
@@ -218,6 +238,10 @@ test("tools/bump-version.mjs refuses a malformed version, a lower one and a tree
         const BROKEN = [
             [FILES.bp, (t) => t.replace(/"Film Camera 9\.8\.7 /, '"Film Camera '), /the BP description names no version/],
             [FILES.rp, (t) => t.replace(/"Film Camera Resources 9\.8\.7 /, '"Film Camera Resources '), /the RP description names no version/],
+            // the version is the number right after the pack's name, a whole x.y.z: a game version is never taken for it
+            [FILES.bp, (t) => t.replace(/"Film Camera 9\.8\.7 /, '"Film Camera 1.26.66.1 '), /the BP description names no version after the pack's name/],
+            [FILES.rp, (t) => t.replace(/"Film Camera Resources 9\.8\.7 \\u2014 texts/, '"Film Camera Resources \\u2014 for Minecraft 1.26.30, texts'), /the RP description names no version after the pack's name/],
+            [FILES.bp, (t) => t.replace(/"Film Camera 9\.8\.7 \\u2014 Minecraft Bedrock add-on"/, '"Minecraft Bedrock add-on \\u2014 Film Camera 9.8.7"'), /write it as 'Film Camera 9\.8\.7 — …' first/],
             [FILES.main, (t) => t.replace(/export const VERSION = "9\.8\.7";/, ""), /expected one line 'export const VERSION/],
             [FILES.bp, (t) => t.replace(/"f4e9991c-0edd-4194-9a69-e5c9ba2044fd"/, '"00000000-0000-0000-0000-000000000000"'), /no dependency on the resource pack/],
             [FILES.lock, (t) => `${t.slice(0, -2)}`, /package-lock\.json is not valid JSON/],
@@ -237,4 +261,29 @@ test("tools/bump-version.mjs refuses a malformed version, a lower one and a tree
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test("tools/bump-version.mjs works when started through a symlinked path (macOS: /tmp → /private/tmp): Node gives the module its real path while argv[1] keeps the link — it once did nothing there and exited 0, leaving every place at the old version", () => {
+    const links = mkdtempSync(join(tmpdir(), "filmcam-link-"));
+    const dir = sandbox();
+    try {
+        const tool = join(links, "bump-version.mjs");
+        symlinkSync(BUMP, tool); // a link to the file itself: removing the temp dir removes the link, never the tool
+        assert.notEqual(tool, realpathSync(tool));
+        const run = (/** @type {string[]} */ ...args) => {
+            const r = spawnSync(process.execPath, [tool, ...args], { encoding: "utf8", timeout: 60000 });
+            return { status: r.status, out: `${r.stdout}${r.stderr}` };
+        };
+        const help = run("--help");
+        assert.ok(help.status === 0 && help.out.startsWith("usage: node tools/bump-version.mjs"), help.out);
+        const r = run("9.8.7", "--root", dir);
+        assert.ok(r.status === 0 && r.out.includes("→ 9.8.7"), r.out);
+        for (const [where, got] of Object.entries(versions(dir))) assert.equal(got, "9.8.7", where);
+        const low = run("0.0.1", "--root", dir);
+        assert.ok(low.status === 1 && low.out.includes("lower than the current 9.8.7"), low.out);
+    } finally {
+        rmSync(links, { recursive: true, force: true });
+        rmSync(dir, { recursive: true, force: true });
+    }
+    assert.ok(existsSync(BUMP), "the tool itself is still there");
 });

@@ -1030,7 +1030,7 @@ in the emulator against BDS 1.26.70.3):
   motion, water animation).
 
 ## Testing
-- `npm test` (unit: 1329 tests with the 0.2.1 polish — text rules, pack descriptions, the bump tool —, 2026-12-18;
+- `npm test` (unit: 1330 tests with the 0.2.1 polish — text rules, pack descriptions, the bump tool —, 2026-12-18;
   1323 on the 0.2.0 tree with the green leaves; 1320 after the second fix round; 1271 after the first;
   1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
@@ -1087,9 +1087,11 @@ in the emulator against BDS 1.26.70.3):
    header + module, the BP→RP dependency, both pack descriptions, main.js `VERSION`, and package.json and
    package-lock.json's own version fields (the build refuses a mismatch). It refuses a malformed version (three whole
    numbers, no leading zeros) and one lower than the BP header's, and a tree it cannot read as expected (a description
-   that names no version, no VERSION line, no BP→RP dependency) — writing nothing then; the same version again only
-   sets the places left behind; `--root <dir>` works on another tree (tests/unit/version.test.mjs bumps temp copies,
-   never the repository). Then `docs/vX.Y.Z-RN.md` (what changed, tests run, what is unverified).
+   without a whole x.y.z right after the pack's name — the one number it sets there, whatever it says —, no VERSION
+   line, no BP→RP dependency) — writing nothing then; the same version again only sets the places left behind (an
+   empty value, the descriptions a bump by hand missed); `--root <dir>` works on another tree, and the tool runs through
+   a symlinked path too (tests/unit/version.test.mjs bumps temp copies, never the repository). Then
+   `docs/vX.Y.Z-RN.md` (what changed, tests run, what is unverified).
 2. All test layers above; `tests/e2e/.build/forms-*.md` reviewed; the rendering client walk with screenshots looked at.
 3. Build; GitHub pre-release `vX.Y.Z-beta` (owner's OK) → `docs/BETA-TEST-ru.md` → fixes (a NEW version for every
    fixed build — devices keep the old pack otherwise) → release (Latest) → merge to `main` (`--no-ff --signoff`).
