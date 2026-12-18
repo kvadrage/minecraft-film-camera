@@ -173,7 +173,11 @@ Added by the second fix round (2026-12-17/18; the same terms):
   full block's disc whole over its struck face); small hot blocks (torches, lanterns, fire …) on the line of sight.
 - **Biome tints darkened at develop time** (`core/develop.js` TINT_TEXTURE 0.55): every frame developed from now on
   gets the game's greens — the beta's undeveloped 0.1.2 frames too (their grass came from the same map_color); developed
-  snapshots never change (decision 21); a 0.1.2 frame's grass under water develops as 0.1.2 developed it.
+  snapshots never change (decision 21); a 0.1.2 frame's grass under water develops as 0.1.2 developed it. Since 0.2.1
+  the grass and the grass sprites keep this, while the materials rule stores the tinted leaves and sugar cane of NEW
+  frames as the entries whose developed colour (TINT_TEXTURE included where they land in the tint ramp) is the game's
+  leaf and cane colour of that tint (F113, F114): their 0.55 × the tint was the grass's texture, not theirs — the leaves'
+  map_color already holds the leaf texture, sugar cane is greener than the grass.
 - **Blocks in the game's texture colours at develop time** (0.2.1, the materials calibration of 2026-12-18 — F110,
   F111; `core/develop.js` FACE_SHADE, MAP_TEXTURE): a block's east/west faces at 0.6 of its top (was 0.65) and the 20
   map-colour entries whose measured blocks agree (stone, oak, sand and sandstone, spruce, deepslate, the dyes of wool and
@@ -1124,7 +1128,9 @@ feet + 1.62 against the capture's 1.52; no skeptic has re-measured them):
   after the first fix round (the merged e941a91: 1460/1460 on 1.26.66.1 and 1.26.70.3, `--nocheats` 1296/1296), on the
   second round's branches 1500 (thermal), 1481 (picture) and 1467 (texts); the 0.2.0 build (2026-12-18, src 8e855d5):
   1546/1546 on 1.26.66.1, 1.26.70.3 and 1.26.30.5, `--nocheats` 1375/1375, `--bots` 45/45 (docs/v0.2.0-RN.md
-  "Tests run"); v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
+  "Tests run"); the 0.2.1 materials branch (fix/v0.2-materials, 2026-12-18): 1577/1577 on 1.26.66.1; on 1.26.70.3 the
+  full suite 1576/1577 before its one failure was fixed (the stage scene's wool pixel now carries the materials rule's
+  entry), then `E2E_FILTER="capture:"` 356/356; v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
   `.data-<v>-sN`, build `.build-sN`, bot port 19170+N, lock `/tmp/bedrock-locks/filmcam-e2e-sN`; at most three BDS at
