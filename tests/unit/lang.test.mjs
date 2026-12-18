@@ -530,15 +530,21 @@ test("v0.2 Russian handbook lines use the add-on's own words: «Фотоаппа
     for (const k of ["filmcam.guide.camera.instant", "filmcam.guide.camera.pending"]) assert.ok(/кадр/i.test(ru.get(k)) && !/снимк|снимок/i.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
 });
 
-test("v0.2 /filmcam:inspect names a roll's frames: stored, developed, being exposed, lost — each 'Label: list' — and the lost ones keep the viewers' word (blank / «пустые»)", () => {
+test("v0.2 /filmcam:inspect names a roll's frames: stored, developed, being exposed, lost — each 'Label: list' of frame NUMBERS (the retail walk read 'Stored frames: 4' next to 'frames in the store: 1' as a count) — and the lost ones keep the viewers' word (blank / «пустые»)", () => {
     const en = readLang("en_US"), ru = readLang("ru_RU");
     const KEYS = ["filmcam.cmd.inspect.kept", "filmcam.cmd.inspect.dev", "filmcam.cmd.inspect.exposing", "filmcam.cmd.inspect.blank"];
-    assert.deepEqual(KEYS.map((k) => en.get(k)), ["Stored frames: %s", "Developed frames: %s", "Frames being exposed: %s", "Lost frames (blank): %s"]);
-    assert.deepEqual(KEYS.map((k) => ru.get(k)), ["Хранятся кадры: %s", "Проявленные кадры: %s", "Кадры ещё готовятся: %s", "Потерянные кадры (пустые): %s"]);
+    assert.deepEqual(KEYS.map((k) => en.get(k)), ["Stored frame numbers: %s", "Developed frame numbers: %s", "Numbers of frames being exposed: %s", "Lost frame numbers (blank): %s"]);
+    assert.deepEqual(KEYS.map((k) => ru.get(k)), ["Номера кадров в хранилище: %s", "Номера проявленных кадров: %s", "Номера кадров, которые ещё готовятся: %s", "Номера потерянных (пустых) кадров: %s"]);
     for (const code of LANGS) {
         const lang = readLang(code);
-        for (const k of KEYS) assert.ok(lang.get(k).endsWith(": %s"), `${code} ${k}: "${lang.get(k)}"`);
+        for (const k of KEYS) {
+            assert.ok(lang.get(k).endsWith(": %s"), `${code} ${k}: "${lang.get(k)}"`);
+            // a list of numbers says so (engine/cmd_text.js indexList: '1, 2, 3' or '—'), never reads as a count
+            assert.ok(/numbers|Номера/i.test(lang.get(k)), `${code} ${k}: "${lang.get(k)}" names frame numbers`);
+        }
         assert.equal(new Set(KEYS.map((k) => lang.get(k))).size, KEYS.length, `${code}: four different labels`);
+        // the roll line's count stays a count, in other words than the lists
+        assert.ok(!/numbers|Номера/i.test(lang.get("filmcam.cmd.inspect.roll")), `${code}: "${lang.get("filmcam.cmd.inspect.roll")}"`);
     }
     // the viewer shows such a frame as 'This frame is blank' / «Пустой кадр»: the operator's line names the same word
     assert.ok(/blank/i.test(en.get("filmcam.cmd.inspect.blank")) && /blank/i.test(en.get("filmcam.msg.viewer.blank")));
@@ -741,4 +747,9 @@ test("v0.2 an inline '∙' never starts a wrapped line: a no-break space (U+00A0
         }
     }
     // the code's own separators (engine/cmd_text.js, core/guide_content.js, core/caption.js) follow it: engine_book_cmd.test.mjs
+});
+
+test("v0.2 /filmcam:inspect: each item property on a labelled line 'Data: <id> v1 — 155 B' (a bare '∙ filmcam:cam v1: 155 B' under the item line read as its wrapped end)", () => {
+    assert.equal(readLang("en_US").get("filmcam.cmd.inspect.data"), "Data: %s — %s");
+    assert.equal(readLang("ru_RU").get("filmcam.cmd.inspect.data"), "Данные: %s — %s");
 });

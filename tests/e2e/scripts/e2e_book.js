@@ -420,7 +420,10 @@ test("book: /filmcam:inspect shows the held item's data — a loaded camera's ro
         check("…its film 3/12 and roll: 2 frames stored, frame 2 blank, held by the operator", argOf(b, "filmcam.cmd.inspect.film", 0) === "3" && argOf(b, "filmcam.cmd.inspect.film", 1) === "12" &&
             argOf(b, "filmcam.cmd.inspect.roll", 0) === cam.roll && argOf(b, "filmcam.cmd.inspect.roll", 1) === "2" && argOf(b, "filmcam.cmd.inspect.blank", 0) === "2" &&
             argOf(b, "filmcam.cmd.inspect.seen", 1) === op.name, bodyLines(b));
-        check("…and its property with its schema version and bytes", JSON.stringify(b).includes("filmcam:cam v1: ") && hasKey(b, "filmcam.status.bytes"));
+        const dataLines = (/** @type {any} */ body) => (Array.isArray(body?.rawtext) ? body.rawtext : []).filter((x) => x?.translate === "filmcam.cmd.inspect.data").map((x) => argOf(x, "filmcam.cmd.inspect.data", 0));
+        check("…and its property with its schema version and bytes on a labelled line, 'Data: filmcam:cam v1 — 155 B' (v0.2 texts round: never a bare '∙ …' line under the item line)",
+            JSON.stringify(dataLines(b)) === JSON.stringify(["filmcam:cam v1"]) && findKey(b, "filmcam.cmd.inspect.data")?.with?.rawtext?.[1]?.translate === "filmcam.status.bytes" &&
+            !(b?.rawtext ?? []).some((x) => typeof x?.text === "string" && x.text.startsWith("∙")) && !(b?.rawtext ?? []).some((x) => x?.rawtext?.[0]?.text?.startsWith?.("∙")), bodyLines(b));
         // an offline holder (review R9): '%s (offline)' in the reader's language, '—' without a stored name, never the
         // raw player id. The holder is set in memory right before the command; a sweep pass (every 40 ticks) landing in
         // between re-stamps the operator, so that attempt is repeated.
@@ -452,7 +455,7 @@ test("book: /filmcam:inspect shows the held item's data — a loaded camera's ro
         r = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close]);
         b = r.shown[0]?.body;
         check("a snapshot: Night enhancement, an 80×60 picture that decodes, both properties with their bytes", hasKey(b, "filmcam.process.night") && argOf(b, "filmcam.cmd.inspect.picture", 0) === "80" &&
-            argOf(b, "filmcam.cmd.inspect.picture", 1) === "60" && hasKey(b, "filmcam.cmd.inspect.readable") && JSON.stringify(b).includes("filmcam:pic: ") && JSON.stringify(b).includes("filmcam:snap v1: "), bodyLines(b));
+            argOf(b, "filmcam.cmd.inspect.picture", 1) === "60" && hasKey(b, "filmcam.cmd.inspect.readable") && JSON.stringify(dataLines(b).sort()) === JSON.stringify(["filmcam:pic", "filmcam:snap v1"]), { lines: bodyLines(b), data: dataLines(b) });
         op.selectedSlotIndex = 8;
         await sleep(2);
         r = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close]);
