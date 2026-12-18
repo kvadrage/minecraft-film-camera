@@ -103,8 +103,8 @@ Owner decisions:
 - Other agents (Codex …): `AGENTS.md` + `docs/agents/PROTOCOL.md`.
 
 ## Current version
-**v0.2.0 in the making** on `feat/v0.2` — LOCAL only: nothing is pushed since the public beta, and the manifests say
-0.1.2 until the release bump (`docs/v0.2.0-RN.md` when it exists). The public build is the beta **v0.1.2**
+**v0.2.0 in the making** on `feat/v0.2` — LOCAL only: nothing is pushed since the public beta; the manifests say
+0.2.0 since the release bump (2026-12-17; `docs/v0.2.0-RN.md`). The public build is the beta **v0.1.2**
 (pre-release `v0.1.2-beta`, 2026-12-13, on the owner's iPad + PS5; `docs/v0.1.2-RN.md`, `docs/BETA-TEST-ru.md`).
 - v0.1 (2026-12-12 … 13): scaffold on API 2.8.0 / game 1.26.30+; stage 0 (research + spikes); spec
   `docs/v0.1-SPEC.md`; stage-1 spikes S1–S16; P1 pure modules + generated data + lang (`docs/p1-notes.md`); P2 content
@@ -181,7 +181,7 @@ Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, 
 ## File structure
 ```
 src/behavior_pack/
-  manifest.json            ← v0.1.2; metadata (authors, license, url) — store pages read it
+  manifest.json            ← v0.2.0; metadata (authors, license, url) — store pages read it
   scripts/main.js          ← events, persistence, isAdmin, wiring; fail-closed init on worldLoad
   scripts/commands.js      ← /filmcam:… custom commands (GameDirectors, cheatsRequired:false, own isAdmin guard)
   scripts/forms.js         ← server-ui layer: title+body+buttons, UserBusy retry, swappable classes for tests
