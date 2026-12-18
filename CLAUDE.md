@@ -194,8 +194,16 @@ Added by the second fix round (2026-12-17/18; the same terms):
   From the second fix round: water in front of a mob on land (a waterfall, an aquarium wall) is not seen, and a block
   before the water (a window, leaves) counts the air between as wall — each fix costs rays; the water reads are not in
   the 3 → 6 → 9 backoff; colours still off the game (F80: water bluer, flowers dark green, wool and concrete 1.2–1.3×
-  bright, grass-block sides tinted, the haze from 48 blocks); 16 levels and no dither keep the sky's contour bands and
-  2–3 rings in the sun's halo (the owner disliked grain).
+  bright, grass-block sides tinted, the haze from 48 blocks); 16 levels and no dither keep the sky's contour bands and 2–3 rings in the sun's
+  halo (the owner disliked grain) — since v0.2.1 the sky's model follows the game at every measured pose (F100–F108)
+  and those 16 levels are its whole remaining error, CIELAB ΔE76 4–7 by clear day (F107; finer sky codes would be a new
+  picture format).
+Added by the sky calibration (v0.2.1, 2026-12-18; the same terms):
+- **The sky re-fitted to the retail game** (`core/sky.js`, calib-sky's 310 poses, F100–F108): every frame developed
+  from now on gets it — the beta's undeveloped 0.1.2 and 0.2.0 frames too; developed snapshots never change (decision
+  21). The model is the emulator's software renderer's (Android 26.70); the iPad's Metal is not measured.
+- **A level view's sky is flat** (`FLAT_SKY_AT_LEVEL_VIEW`, F102): at a header pitch of exactly 0 the picture draws the
+  game's flat sky (seen on the emulator at pitch 0.000; false = the gradient at every pitch).
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
@@ -369,13 +377,25 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   draws texture × tint, the capture stores the tint: retail grass (82,105,51) where the ramp entry gives (158,186,102),
   F80 — so every frame developed now, the beta's v0.1 frames too, gets the game's greens; a word seen through water
   holds the capture's mix and develops as captured; `{tintTexture: 1}` = before the calibration), `sky` (sky/haze
-  colours by time, weather, dimension; calibrated to the retail game, F80: the day key's zenith (101,146,226) over a
-  horizon (142,181,226) held up to HORIZON_BAND_DEG 8° of elevation, then 1 − e^−(e − 8°)/GRADIENT_DEG 8° toward the
-  zenith; midnight (10,13,23) throughout; sunrise and sunset v0.1's colours scaled like the day key, dusk and dawn as
-  v0.1; the sun and moon on Minecraft's celestial curve (celestialAngle) as SQUARES — the sun SUN_HALF_DEG 4.3, white,
-  with the game's halo (SUN_HALO_ADD +64/+64/+26 at its edge, gone at SUN_HALO_END_DEG 15.5°), the moon MOON_HALF_DEG
-  3; rain greys the zenith more than the horizon (desat 0.96 against 0.54) and dims it less (brightness × 0.89 against
-  the horizon's × 0.78), thunder in v0.1's proportion to rain; the 16 levels leave a few contour bands, on purpose),
+  colours by time, weather, dimension, and since v0.2.1 by the VIEW — re-fitted to 310 retail poses, F100–F108, the
+  model within ~0.3 ΔE76 of the game's sky; skyEnv(header) computes everything once per frame, the view from the
+  header's yaw and pitch exactly as develop.js casts the rays, so develop.js knows nothing of it: Minecraft's sky
+  brightness b = clamp(2·sunY + 0.5, 0, 1) scales SKY_COLOURS (clear: zenith (120.8,167.3,255), horizon (170,209,254);
+  rain greys 127.2 over 102, thunder 51 over 102), the horizon keeping HORIZON_FLOOR (0.06, 0.06, 0.09) at night; the
+  gradient is a sky plane: the horizon colour to SKY_PLANE_DEG 7.65°, then the zenith's share 1 − tan 7.65°/tan e
+  (FLAT_SKY_AT_LEVEL_VIEW: none at a header pitch of exactly 0, as the game); clear weather only: the horizon takes
+  Minecraft's sunrise colour by its alpha × cos⁴(θ/2) and the whole sky AND the haze lose the view offset
+  VIEW_OFFSET_SCALE 255 × max(0, cos θ − VIEW_OFFSET_COS 0.8) (51 facing the sun, none from 36.9°, faded with the sun
+  between VIEW_OFFSET_SUN_DEG −0.9° and +0.3°), θ = the angle between the picture's centre ray and the sun (vfov,
+  telephoto and where the sun lies in the frame do not matter); the sun a white SQUARE (SUN_HALF_DEG 4.83 = 9.66°
+  across) on the celestial curve with the halo table SUN_HALO (per 1° of ψ from its centre: red and green add
+  cRG + mRG·offset, blue cB + mB·offset, out to SUN_HALO_END_DEG 21.5°: the offset taken back near the sun and a glow
+  added, at every time of day); the full moon a 4.9° square (MOON_HALF_DEG 2.45) of the game's 8×8 texels (MOON_FACE,
+  MOON_TEXELS; other phases mixed into the sky by moonIllumination) with MOON_HALO_ADD (16,23,40) fading to
+  MOON_HALO_END_DEG 9°; no stars; the haze (env.fog) = the frame's horizon colour less the offset (under water the
+  blue water fog), from FOG_RANGES
+  (Overworld 48 → 104 blocks); the 16 levels leave a few contour bands, on purpose — and are the sky's whole
+  remaining error, F107),
   `glyphs` (a picture = glyphs U+E200 + code on pages E2–F1, greys on F2; PICTURE_SCALES by width — every picture is
   192 GUI px wide; tiers **fine and text**, a stored 'simple' reads as fine), `caption` (caption lines, lore, biome
   keys).
@@ -936,7 +956,8 @@ marked, never the iPad; each in a committed test, re-checked by its round's revi
   where the tint-ramp entry gives (158,186,102); tall grass (77,99,50); oak leaves: tops (38–48,54–68,15–19),
   north/south faces (33–45,47–65,13–18), east/west (32–40,47–55,13–16). Clear sky by elevation: 2–8° (142,181,226),
   10° (133,173,226), 14.3° (120,162,226), 20° (111,155,226), 31° (103,148,226); rain: horizon (123,138,154), 31°
-  (124,127,131); midnight (10,13,23) throughout (a walker's shot assumed at time 18000). The sun: a white square
+  (124,127,131); midnight (10,13,23) throughout (a walker's shot assumed at time 18000) — one framing (facing the sun
+  24° off: the view offset −29, F100) and a rain still fading (F105). The sun: a white square
   centred 32.3° up (the celestial curve gives 32.0°, the old linear angle 19.5°), 8.5° across; its halo adds
   +64/+64/+26 at its edge and is gone by 15.5°. In rain blocks show 0.85 of their clear colour (the L 12 brightness,
   0.837, already gives it). Off and not calibrated: a pond's dirt bottom under water, game (59,100,124) vs picture
@@ -1005,9 +1026,72 @@ in the emulator against BDS 1.26.70.3):
   ('Placing the camera outside a loaded and ticking chunk is not supported'), a ticking area of radius 2 at the pose
   fixed it (scene ≤ 1.5 s, the horizon by 4–8 s). Noise floor between two frames of the same view: 32.8 dB (mobs' idle
   motion, water animation).
+Sky calibration (v0.2.1), 2026-12-18 (the retail game: Android 26.70 in the emulator — software GLES, NOT the iPad's
+Metal — against BDS 1.26.70.3; open plains, the raised view; video settings read, none changed: FOV 60, Fancy,
+Brightness 50 %, Beautiful Skies on, render distance 7 chunks; 310 poses, each a screenshot measured on the picture's
+pinhole (f = 540/tan(vfov/2) px, centre (1200,540)), and 8 real snapshots whose raw frames were developed in node;
+tests/unit/sky.test.mjs RETAIL holds the game's colours with their poses):
+- F100 **The view offset.** In clear weather the game takes one amount from R, G and B of the WHOLE sky —
+  255·max(0, cos θ − 0.8), θ = the angle between the view direction and the sun: −51 at 0°, −45 at 12°, −29 at 24°,
+  −12 at 32°, −2 at 36°, 0 from 37° on (rms 0.26 levels over 55 poses, uniform within ±1 over every band 0–88° and every
+  column). It follows θ only: the same with the sun inside or outside the 4:3 window, behind the side masks or off the
+  screen, at 1× and 2×, above, below, left or right of the centre, at sun heights 0.6–90° (tods 1300 … 11000 and
+  12000–12750). About half with the sun 0.24° under the horizon, none from 1° under; none in rain or thunder, none
+  toward the moon. The haze carries it: the far terrain fades into the offset colour ((125,164,209) at θ 12 where the
+  sun-free sky gives (170,209,254)). Terrain never changes (grass (82,105,51) in every view).
+- F101 **The sky by time of day is Minecraft's.** b = clamp(2·sunY + 0.5, 0, 1) (sunY on the celestial curve); zenith =
+  (120.8,167.3,255)·b; horizon = (170·(0.94b + 0.06), 209·(0.94b + 0.06), 254·(0.91b + 0.09)) — within ±1 level at all
+  24 measured tods (22000 … 14000) facing away from the sun; the clear day one sky from tod 250 to 11750; the night
+  (10,12,22) at 0–8°, (4,4,8) at 20°, (1,1,2) from 60° (F80's '(10,13,23) throughout' holds for the horizon only);
+  morning tod t and evening (36000 − t) mod 24000 identical.
+- F102 **The gradient is a sky plane:** the horizon colour up to 7.65° of elevation, then the zenith's share
+  s = 1 − tan 7.65°/tan e (rms 0.29 levels; the 8° band + exponential fitted only to 1.75). At a pitch of exactly 0.000
+  the game draws no gradient (the whole sky its horizon colour, (170,209,254) facing north, (159,198,243) facing the sun
+  32° off); at ±0.5° the gradient is normal.
+- F103 **Sunrise and sunset:** the horizon colour is mixed toward Minecraft's sunrise colour 255·(0.3g + 0.7,
+  0.7g² + 0.2, 0.2), g = sunY/0.4·0.5 + 0.5, with its alpha (1 − (1 − sin πg)·0.99)² × cos⁴(θ/2) — once per frame (every
+  column of a frame alike), fading out with the sun 0 … 3.7° under the horizon (alpha × clamp(1 + sunY/0.065, 0, 1)).
+  12000 facing the sun shows (143,127,104) at 0–8° = mix(the horizon, (237,157,51), 0.445) − 51. Along the horizon
+  45–60° off the sun the game's tint is up to 0.055·alpha above cos⁴(θ/2) (5 levels of blue at sunset); facing up or
+  down from the sun it fits within 0.01.
+- F104 **The sun** is a white (255,255,255) square 9.66° across with hard edges — 158 px at 1×, 316 at 2× — centred on
+  the celestial curve at every tod, sunset included (0.2.0 drew 8.6°; the 0.2.0 gate's 8.55° was a square cut by the
+  HUD). **Its halo is additive over the offset sky**, by ψ = the angle from its centre: add = c(ψ) + m(ψ)·offset per
+  channel (red = green; blue about 0.4 of it), e.g. at θ 0 +79/+79/+31 at ψ 5, +50 at 9, +12 at 15, faint to 20°;
+  near the sun red and green read about (160,205) whatever θ (the offset is taken back there); the same add at noon, at
+  sunset (on the orange horizon) and with the sun 3.5° under it (the glow above the horizon) — least squares over 45,000
+  grid samples, rms 2.2–3.4 levels on red and green (the game's halo is a blocky texture), 0.7–1.8 on blue.
+- F105 **Rain and thunder** are neutral greys by the same brightness: horizon 102 in both, zenith 127.2 (rain) and 51
+  (thunder), night (6,6,9) → 0 — no offset, tint, halo, sun or moon. After `/weather` the sky light settles in about
+  5 s and the sky colour about 30 s later: the 0.2.0 re-walk's rain horizon (105–108,110–112,116–117) and F80's
+  (123,138,154) were mid-fade.
+- F106 **The fog of distant terrain is radial:** unchanged up to about 72–76 blocks, then linear to the horizon colour
+  (less the offset) at about 112 blocks = the client's render distance of 7 chunks (8-block bins 80–88: 0.22 of the way,
+  88–96: 0.44, 96–104: 0.67, 104–112: 0.93; north, east and west alike; seen from 31.6 blocks up). 0.2.0's haze started
+  at 48 blocks; the game's grass stays (80–82,103–105,50–51) out to 64+ blocks.
+- F107 **The 16 levels are the floor:** the game's own sky colours, quantized to develop.js's levels, are CIELAB ΔE76
+  4.3–6.9 (max 8.9) from themselves by clear day, 4.4–5.4 facing the sun, 5.8–6.7 (max 14) at sunset, 1.4–2.2 in rain
+  and thunder, 1.0–1.4 at night. v0.2.1's picture sky sits on that floor at every pose (median excess 0.00; the
+  unquantized model ΔE76 0.2–0.4 by group); where the game's own value is near the midpoint of two levels a band of
+  the picture can fall on either side (the 0.2.0 gate's A5 frame, 8–12°: G 171 between 160 and 182).
+- F108 **The moon** (full, tod 18000): a square 4.9° across (80 px at 1×) of 8×8 texels (217,228,255), (175,184,204),
+  (144,151,165), (116,125,147), (95,103,122), (80,86,102) — light toward the north-west at the zenith, dark at the lower
+  right; its halo adds (16,23,40) at its edge, (10,15,27) at 4.5°, nothing by 9°. Stars are sparse points from dusk to
+  dawn (not drawn). No cloud in any frame although Render Clouds was on. Other phases were not measured.
+- F109 **Real snapshots** (8 raw 160×120 frames, developed in node with 0.2.0's and v0.2.1's develop.js, each mapped
+  onto its screenshot by the pinhole; sky ΔE76 per pixel, 0.2.0 → v0.2.1, the floor of F107 in brackets): facing the sun
+  θ 0 9.05 → 4.14 (4.14), θ 12 8.06 → 5.39 (5.41), θ 24 3.96 → 4.10 (4.05), θ 42 10.56 → 4.12 (4.10), north 13.09 →
+  4.07 (4.08), noon north 13.09 → 4.07, rain 12.68 → 1.33 by band medians (rain streaks spoil the per-pixel number),
+  sunset 13.29 → 6.59 (6.76); the halo (5–21° from the sun) 5.1–15.6 → 4.6–6.2; the haze words 1.9–19.4 → 1.2–3.6.
+  The 0.2.0 gate's own frames (the re-walk's dumps against its screenshots): A5 facing the sun 24° off, sky 4.59 → 4.67
+  (floor 4.25: the 8–12° band of F107) and halo 5.12 → 4.55, both together 4.86 → 4.61; A5 in rain 12.18 → 4.54 (band
+  medians 10.47 → 2.34); oak SE 10.69 → 2.90 (2.89); far grass at 40–76 blocks (99,119,81) → (81,99,49) against the
+  game's (82,105,51), ΔE76 11.4 → 3.6; the haze words 8.6–14.4 → 3.1–6.1. Kit facts: `adb shell input mouse scroll
+  X Y --axis VSCROLL,-10` scrolls the game's menus with no touch; a teleport to the same place with a new rotation keeps
+  the camera raised; after a join a copied scene world can still be fading its weather for about 30 s.
 
 ## Testing
-- `npm test` (unit: 1323 tests on the 0.2.0 tree with the green leaves, 2026-12-18; 1320 after the second fix round; 1271 after the first;
+- `npm test` (unit: 1321 tests on fix/v0.2-sky, 2026-12-18 (2 skipped); 1323 on the 0.2.0 tree with the green leaves; 1320 after the second fix round; 1271 after the first;
   1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
   `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose; `tests/unit/lang_args.mjs` checks the
@@ -1097,3 +1181,9 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   'Film loaded ∙ frames: 12' at a roll's first shot (now 'Click! Film loaded ∙ frames left: 11'); 'Stored frames' as
   a /filmcam:inspect label ('Stored frame numbers'); the one-line process list
   'Process: As shot (Full color — frames: 3)' (one line per process now).
+- The sky calibration (v0.2.1): the keyframe sky `OVERWORLD_KEYS` / `skyKeyframe` (Minecraft's brightness formula over
+  SKY_COLOURS), the weather factors `WEATHER` / `applyWeather` (rain and thunder greys), the sunset `glow` / `glowA` /
+  `GLOW` drawn on the side of the sun (the sunrise tint by the view), the horizon band and exponential gradient
+  `HORIZON_BAND_DEG` / `GRADIENT_DEG` / `zenithShare` (the sky plane: SKY_PLANE_DEG, planeShare), the linear additive
+  halo `SUN_HALO_ADD` / `haloWeight` (the SUN_HALO table), the flat moon `MOON_RGB` and v0.1's moon halo `MOON_HALO_A`
+  (MOON_TEXELS / MOON_FACE, MOON_HALO_ADD).
