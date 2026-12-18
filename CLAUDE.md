@@ -1057,7 +1057,7 @@ tests/unit/sky.test.mjs RETAIL holds the game's colours with their poses):
   12000 facing the sun shows (143,127,104) at 0–8° = mix(the horizon, (237,157,51), 0.445) − 51. Along the horizon
   45–60° off the sun the game's tint is up to 0.055·alpha above cos⁴(θ/2) (5 levels of blue at sunset); facing up or
   down from the sun it fits within 0.01.
-- - F104 **The sun** is a white (255,255,255) square with hard edges, centred on the celestial curve at every tod,
+- F104 **The sun** is a white (255,255,255) square with hard edges, centred on the celestial curve at every tod,
   sunset included: 9.66° across facing the view (158 px at 1×, 316 at 2×), smaller the farther it is from the view's
   centre — half its side in its own plane 4.83 × cos^1.28 θ (4.70 at θ 12, 4.54 at 18, 4.32 at 24, 3.80 at 33.7, 3.68 at
   35.8; the same at 1× and 2×, above, below, beside or diagonal to the centre) — so the 0.2.0 gate's 8.55° at θ 24 and
@@ -1077,25 +1077,28 @@ tests/unit/sky.test.mjs RETAIL holds the game's colours with their poses):
   at 48 blocks; the game's grass stays (80–82,103–105,50–51) out to 64+ blocks.
 - F107 **The 16 levels are the floor:** the game's own sky colours, quantized to develop.js's levels, are CIELAB ΔE76
   4.3–6.9 (max 8.9) from themselves by clear day, 4.4–5.4 facing the sun, 5.8–6.7 (max 14) at sunset, 1.4–2.2 in rain
-  and thunder, 1.0–1.4 at night. v0.2.1's picture sky sits on that floor at every pose (median excess 0.00; the
-  unquantized model ΔE76 0.2–0.4 by group); where the game's own value is near the midpoint of two levels a band of
-  the picture can fall on either side (the 0.2.0 gate's A5 frame, 8–12°: G 171 between 160 and 182).
-- - F108 **The moon** (full, tod 18000): a square 4.9° across (80 px at 1×; 4.8° 10° off the view's centre) of 8×8
+  and thunder, 1.0–1.4 at night. v0.2.1's picture sky sits on that floor (excess median 0.00 over 308 poses, ≤ 1.4 but
+  one pose whose blue lies 1 level under a midpoint, 5.1; the unquantized model ΔE76 median 0.29, max 2.15); where the
+  game's own value is near the midpoint of two levels a band of the picture can fall on either side (the 0.2.0 gate's A5
+  frame, 8–12°: G 171 between 160 and 182).
+- F108 **The moon** (full, tod 18000): a square 4.9° across (80 px at 1×; 4.8° 10° off the view's centre) of 8×8
   texels (217,228,255), (175,184,204), (144,151,165), (116,125,147), (95,103,122), (80,86,102) — light toward the
   north-west at the zenith, dark at the lower right; its halo adds (16,23,40) at its edge, (10,15,27) at 4.5°, nothing
   by 9°. Stars are sparse points from dusk to dawn (not drawn). No cloud in any frame although Render Clouds was on.
   Other phases were not measured.
 - F109 **Real snapshots** (8 raw 160×120 frames, developed in node with 0.2.0's and v0.2.1's develop.js, each mapped
   onto its screenshot by the pinhole; sky ΔE76 per pixel, 0.2.0 → v0.2.1, the floor of F107 in brackets): facing the sun
-  θ 0 9.05 → 4.14 (4.14), θ 12 8.06 → 5.39 (5.41), θ 24 3.96 → 4.10 (4.05), θ 42 10.56 → 4.12 (4.10), north 13.09 →
-  4.07 (4.08), noon north 13.09 → 4.07, rain 12.68 → 1.33 by band medians (rain streaks spoil the per-pixel number),
-  sunset 13.29 → 6.59 (6.76); the halo (5–21° from the sun) 5.1–15.6 → 4.6–6.2; the haze words 1.9–19.4 → 1.2–3.6.
-  The 0.2.0 gate's own frames (the re-walk's dumps against its screenshots): A5 facing the sun 24° off, sky 4.59 → 4.67
-  (floor 4.25: the 8–12° band of F107) and halo 5.12 → 4.55, both together 4.86 → 4.61; A5 in rain 12.18 → 4.54 (band
-  medians 10.47 → 2.34); oak SE 10.69 → 2.90 (2.89); far grass at 40–76 blocks (99,119,81) → (81,99,49) against the
-  game's (82,105,51), ΔE76 11.4 → 3.6; the haze words 8.6–14.4 → 3.1–6.1. Kit facts: `adb shell input mouse scroll
-  X Y --axis VSCROLL,-10` scrolls the game's menus with no touch; a teleport to the same place with a new rotation keeps
-  the camera raised; after a join a copied scene world can still be fading its weather for about 30 s.
+  θ 0 9.05 → 4.14 (4.14), θ 12 8.06 → 5.39 (5.41), θ 24 3.96 → 4.10 (4.05), θ 42 10.56 → 4.12 (4.10), north 13.09 → 4.07
+  (4.08), noon north 13.09 → 4.07, rain 12.68 → 1.33 by band medians (rain streaks spoil the per-pixel number), sunset
+  13.29 → 6.59 (6.76); the halo (5–21° from the sun) 5.1–15.6 → 4.6–6.2; the haze words 1.9–19.4 → 1.2–3.6. The 0.2.0
+  gate's own frames (the re-walk's dumps against its screenshots): A5 facing the sun 24° off, sky 4.59 → 4.67 (floor
+  4.25: the 8–12° band of F107) and halo 5.12 → 4.55, both together 4.86 → 4.61; A5 in rain 12.18 → 4.54 (band medians
+  10.47 → 2.34); oak SE 10.69 → 2.90 (2.89); far grass at 40–76 blocks (99,119,81) → (81,99,49) against the game's
+  (82,105,51), ΔE76 11.4 → 3.6; the haze words 1.9–14.4 → 1.9–6.1. The sun's square in the pictures against the game's
+  (intersection over union of their pixels): 1.0 facing it, at θ 12 and at sunset where 0.2.0's was 0.62–0.79; A5 0.986
+  → 0.977 (two edge pixels). Kit facts: `adb shell input mouse scroll X Y --axis VSCROLL,-10` scrolls the game's menus
+  with no touch; a teleport to the same place with a new rotation keeps the camera raised; after a join a copied scene
+  world can still be fading its weather for about 30 s.
 
 ## Testing
 - `npm test` (unit: 1322 tests on fix/v0.2-sky, 2026-12-18 (2 skipped); 1323 on the 0.2.0 tree with the green leaves; 1320 after the second fix round; 1271 after the first;
