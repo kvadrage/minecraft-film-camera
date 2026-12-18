@@ -253,6 +253,9 @@ Added by 0.2.1's colour round — the sky and the materials calibrations (2026-1
   a dry eye; under water the clear range in any weather). The price in the rain: by day the grass at 26–40 blocks can
   show one level more red than the game's (the picture's rain grass is already 5 units redder, 73 against 68, on the
   65/81 midpoint — the first few % of fog push it over; F109).
+  A tint factor per channel (red and green from the game's daylight grass) puts the rain grass on the game's levels at
+  every depth, but turns the clear dusk's grass a level greener where the game's is a dark grey-olive (F121) — not
+  applied: the lead's call (2026-12-18).
 - **The underwater haze dims with the weather's light** (`WATER_DAY_LIGHT`: its day level = the sky brightness × 15, 12
   or 10 of 15 for clear, rain and thunder, F61): not measured on a client (by the zenith's grey, thunder's 51, it came
   out a third darker than 0.2.0's; noon in thunder now (29,59,119), 0.2.0 (28,57,114)).
@@ -1457,6 +1460,30 @@ the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured 
   face at every light a word can store (sky 0–15 and torch light over it): at dusk (L 9) azalea (49,65,23) / (35,65,23) /
   (35,49,12), at night (L 4) (23,35,12) / (23,35,12) / (12,23,4) where 0.2.0's plant green was (0,81,0) … (0,23,0).
   Only frames shot from now on (capture-time); the path without the rule and an eye under water keep the plant green.
+- F121 (the grass by light, 2026-12-18; calib-sky's 196 poses with the ground in view — under 26 blocks, channel medians
+  —, node, develop's own colours) The game's plains ground: (82,105–106,51) in full daylight (tods 750–11250), dimmer at
+  the sunrise's and sunset's sky light 15 ((65,82,42) at tods 0 and 12000); at dusk (60,73,38) at sky light 13,
+  (55,63,35) at 12, (45–48,48–52,30–31) at 10, (40–43,41–45,27–29) at 9, (31,34,25) at 6; at night (26–27,34,25) (sky
+  light 4); in rain (68,88,45) by day, (56,71,38) at sunset, (26,33,25) at night; in thunder (57,73,41), (49,60,35),
+  (26,33,25). So the game's dusk is darker than develop's integer light (at L 9 about 0.39–0.53 of the day per channel
+  against develop's 0.66) and dims green most, and its rain, thunder and night are bluer than develop's brightness (blue
+  45, 41, 25 where the grass's 51 × the brightness gives 43, 37, 18). With TINT_TEXTURE 0.55 the grass is the game's on
+  the 16 levels in daylight (81,99,49) and in rain near the photographer (65,81,49), but its red sits on the 65/81
+  midpoint (72.7), so the rain fog flips it a level early: by day at 26–80 blocks ΔE76 6.63 by depth code against the
+  game's (the floor 4.23; 12 red flips at 28–34 blocks); the night's grass is olive (35,35,23) where the game's is
+  (23,35,23). Red and green from the daylight grass, blue kept (TINT_TEXTURE (82/158, 105.5/186, 0.55) = (0.519, 0.567,
+  0.55); a blue of 0.5, the grass's own, loses in thunder and at night): rain by day 6.63 → 4.23 (every depth code on
+  the game's levels, no red flip), at sunset 8.41 → 8.21; the night's grass on the game's levels (ΔE76 4.3–4.8 →
+  2.9–3.8); thunder at sunset 7.0 → 4.1; daylight, the grass sprites (on the ground's levels) and sugar cane unchanged;
+  old frames' leaves as green or greener (the same levels by day); new frames' leaf picks in daylight ΔE76 3.61 → 3.50
+  mean (5.22 → 4.87 max), the seam of the leaves in rain at 28–54 blocks 54 → 30 grey-olive kind-faces of 140; the
+  genuine v0.1.2 frames (shot by day) not a code changed. But at clear dusk a level less red where the game shows a dark
+  grey-olive: sky light 9 (65,65,35) → (49,65,35) against the game's (40–43,41–45,27–29), ΔE76 12.2–14.3 → 13.0–15.1;
+  sky light 13 (81,99,49) → (65,99,49), 13.0 → 14.9 (the red on the midpoint); and the haze at 86–100 blocks at sunrise,
+  sunset and by night a level off on a few depth codes. Every red factor that fixes the rain (from about 0.535 down)
+  puts the dusk's red under 57 at L 9 (from 0.543 down): the dusk is develop's light's error (no dusk light), not the
+  texture's. Three plant picks would move with it (rose bush and peony stems, the wither rose; ΔE76 within 0.7). Not
+  applied: the lead's call.
 
 ## Testing
 - `npm test` (unit: 1360 tests on the merged 0.2.1 tree with the azaleas' picks (F120), integrate/v0.2.1, 2026-12-18 — 2
