@@ -107,17 +107,26 @@ Owner decisions:
   Downloads from official sources only; ask before new large downloads (> ~1 GB) or system-level installs.
 - Translations: check every name against the vanilla lang for collisions (Prank Chest: «сундук-ловушка» is the
   vanilla Trapped Chest — it caused a false "doesn't work" playtest). Russian UI names for instructions: «Наборы
-  параметров» (behavior packs), «Наборы ресурсов», «Настройки мира», «Активировать»; a duplicate import says
-  «Обнаружен дубликат набора» (= already installed, not a failure).
+  параметров» (behavior packs), «Наборы ресурсов», «Настройки мира», «Активировать» — but quote the client's own
+  screen where it differs from the BDS lang (F94: «Начать», «Дублировать мир», «Подождите!», the pack button
+  «Включить»); a duplicate import says «Обнаружен дубликат набора» (= already installed, not a failure).
 - Sharing a build: Gmail refuses `.mcaddon` attachments — send the GitHub release link. iOS import: Safari download →
   Files → Share → Minecraft (tapping the file only previews it).
 - Other agents (Codex …): `AGENTS.md` + `docs/agents/PROTOCOL.md`.
 
 ## Current version
-**v0.2.0 in the making** on `feat/v0.2` — LOCAL only: nothing is pushed since the public beta; the manifests say
-0.2.0 since the release bump (2026-12-17; `docs/v0.2.1-RN.md`). The public build is the beta **v0.1.2**
-(pre-release `v0.1.2-beta`, 2026-12-13, on the owner's iPad + PS5; `docs/v0.1.2-RN.md`; its checklist is
-`feat/v0.1:docs/BETA-TEST-ru.md` — the tag's copy predates the rehearsal's fixes, and this branch's is the new beta's).
+**v0.2.1 in the making** on `feat/v0.2` — LOCAL only: nothing is pushed since the public beta. **0.2.0 is the
+internal candidate** (`dist/FilmCamera-v0.2.0.mcaddon`, sha1 cda6fad8…, src = 4d4a2b0's; the manifests say 0.2.0 since
+the bump d3663aa): the beta gate (2026-12-18, F90–F99) imported it on the test emulator, so it is never handed out (a
+device keeps a pack by uuid + version); the lead bumps to 0.2.1 at the very end (`docs/v0.2.1-RN.md`). 0.2.1 = the
+candidate + the gate's fixes, merged by the lead from parallel branches: the world switched by hand in the checklist,
+the release notes and the README (F90–F92; `docs/v0.2-gate`); U+00A0 between every label's ':' and its value in all
+three langs, the version in both pack descriptions ('Film Camera 0.2.1 — …': a world's two identical «Film Camera»
+entries can be told apart) and `tools/bump-version.mjs` (`fix/v0.2-polish`); a colour round — the calibration on the
+emulator, then the sky away from the sun, rain, haze, leaves, flowers, water, materials (its facts from F100; results
+pending). The public build is the beta **v0.1.2** (pre-release `v0.1.2-beta`, 2026-12-13, on the owner's iPad + PS5;
+`docs/v0.1.2-RN.md`; its checklist is `feat/v0.1:docs/BETA-TEST-ru.md` — the tag's copy predates the rehearsal's
+fixes, and this branch's is 0.2.1's).
 - v0.1 (2026-12-12 … 13): scaffold on API 2.8.0 / game 1.26.30+; stage 0 (research + spikes); spec
   `docs/v0.1-SPEC.md`; stage-1 spikes S1–S16; P1 pure modules + generated data + lang (`docs/p1-notes.md`); P2 content
   and art (`docs/p2-notes.md`, `docs/p2/looks.png`); the engine foundation (`docs/engine-plan.md`); P3–P5 as five
@@ -135,8 +144,10 @@ Owner decisions:
   fix round from the walk (the thermal view: 3-thick walls, water, herds, fire and small pools; the picture's colours
   calibrated to the retail game; the texts), each built, reviewed adversarially and merged, then the version bump
   (d3663aa) → the green-leaves round (bcf5990, the owner's decision; src changed after the bump) → the battery of that
-  final tree (src 8e855d5 = 4d4a2b0's), the beta-flow rehearsal with the real file (incl. the upgrade of a 0.1.2
-  world), the pre-release review. The pre-release `v0.2.0-beta` and any push need the owner's yes.
+  final tree (src 8e855d5 = 4d4a2b0's) and the pre-release review (17 findings, all docs-level) → the beta gate of
+  that build, the 0.2.0 candidate (2026-12-18: the beta-flow rehearsal with the real file in a 0.1.2 LOCAL world, a
+  re-walk of colours, thermal and texts on a scene, a skeptic whose corrections win; F90–F99) → 0.2.1 (above). The
+  pre-release `v0.2.1-beta` and any push need the owner's yes.
 v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.1-RN.md`):
 - **Picture size 160×120** (`engine/capture_world.js` CAPTURE_SIZE, one line; the owner asked for samples first — the
   retail walk's pictures go to him with the question); `core/codec.js` FRAME_SIZES also has 120×90, 96×43 and v0.1's
@@ -183,7 +194,8 @@ Added by the second fix round (2026-12-17/18; the same terms):
   at dusk (9) and at night: every tinted kind on every face, also behind glass, under water and from under water. Of
   the green choices tried it is the least error by RMS (11.6) and CIELAB ΔE76 (9.4); sides shaded (1, 1, 0.8) are 0.04
   nearer in OKLab (3.21) but 11.8 RMS; ×1.4 (RMS 8.7, the old choice) made E/W grey-olive (35,35,12), ×1.6 turned
-  spruce grey. The price: a cleaner, slightly bluer green than the game's yellow-green (one level less red). A per-face
+  spruce grey. The price: a cleaner, slightly bluer green than the game's yellow-green (one level less red; on the
+  client about two levels less red and one less green, F98). A per-face
   rule could reach RMS 9.0 / ΔE 2.9 but mixes two hues in one crown (not built). Azalea keeps the plant green, cherry
   stays pink (the capture does not tint them).
 - **Texts**: a development set aside says 'Developing… 40% ∙ paused while frames finish' / «Проявка… 40% ∙ пауза, пока
@@ -541,7 +553,10 @@ the E2E build only.
 - Custom command parser: a `String` parameter can't take `30` (a number) or `1:30` (split at `:`) → Float + unit enum;
   parameters can't change on `/reload` → restart. `/reload` can't load a newly added script file → restart.
 - `form.show()` resolves `canceled` / `UserBusy` while the chat is open (always right after a slash command on touch).
-- **Minecraft replaces an imported pack only if its version is HIGHER**, and **a client keeps a server's (or an
+- **An import never replaced an installed pack on retail Android 26.70** (CORRECTED 2026-12-18 by F90 — inherited as
+  'Minecraft replaces an imported pack only if its version is HIGHER'): a higher version is added beside the old one
+  and a world keeps the version it names until it is switched by hand (F91); the same version is refused («Обнаружен
+  дубликат набора»); a BDS host rewrites world_behavior_packs.json (F66). And **a client keeps a server's (or an
   imported) resource pack by uuid + version** — a changed lang under the same version shows the OLD texts. Bump the
   version for every build that leaves this Mac.
 - **Item/block names:** BDS prints the `display_name` value as is in vanilla command feedback (`/give` receipt) →
@@ -854,7 +869,8 @@ checks; BDS 1.26.66.1 in Docker under emulation on this Mac unless marked, never
   world_behavior_packs.json). In that session the joining player's inventory lost all 10 add-on items and a chest in a
   loaded chunk all 8 snapshots (vanilla items stayed); the 5 Photo Frame BLOCKS kept type, states and records; all 47
   world properties and the player's properties survived — the 37 raw frames stayed in the store with no item naming
-  them. Whether an iPad world follows an imported higher pack version by itself is checked in the beta-flow rehearsal.
+  them. A local world does not follow an imported higher pack version by itself (retail Android 26.70, F90; the iPad
+  unverified).
 - F67 BDS does not keep a player's input-permission locks or hidden HUD elements across a server restart (a bot left
   with Movement / Jump / Sneak locked and 12 HUD elements hidden and spawned with all enabled), while its night-vision
   effect and dynamic properties stay — after a restart the marker's unlock and HUD reset are no-ops.
@@ -1008,6 +1024,111 @@ in the emulator against BDS 1.26.70.3):
   ('Placing the camera outside a loaded and ticking chunk is not supported'), a ticking area of radius 2 at the pose
   fixed it (scene ≤ 1.5 s, the horizon by 4–8 s). Noise floor between two frames of the same view: 32.8 dB (mobs' idle
   motion, water animation).
+Beta gate of 0.2.0, 2026-12-18 (the 0.2.0 candidate, `dist/FilmCamera-v0.2.0.mcaddon` sha1 cda6fad8…, src = 4d4a2b0's;
+retail Android 26.70 in the emulator; three lanes — the beta-flow rehearsal with the real file in a LOCAL world the
+client hosts itself (cheats off; a world made and played with the real 0.1.2 file; the Russian checklist as written),
+a re-walk against a BDS 1.26.70.3 scene (EN + RU), and a skeptic who re-read every screenshot, re-measured the numbers
+and settled the switch order on the device: its corrections win; the screenshots stay outside the repo — several show
+a gamertag):
+- F90 (the import; CORRECTS the inherited 'replaces an imported pack only if its version is HIGHER' for retail Android
+  26.70) Importing FilmCamera-v0.2.0.mcaddon over an installed 0.1.2 (Files → 'Open with Minecraft' → 'Just once';
+  toasts «Импорт запущен...», «Успешный импорт: «Film Camera»», «Успешный импорт: «Film Camera Resources»») keeps BOTH
+  installed: Settings → «Глобальные ресурсы» → «Мои наборы» (the global store only — one entry per add-on before,
+  although several worlds embed the packs) lists two «Film Camera Resources», 0,30 МБ and 0,10 МБ (the RPs' 317,941 B
+  and 101,835 B). A LOCAL world made with 0.1.2 keeps the version it names: «Наборы параметров» → «Активные» shows
+  «Film Camera» (the old one), «Доступные» a second «Film Camera»; the original and a duplicate, opened as they are,
+  run 0.1.2 (`/filmcam:status` «Версия: 0.1.2») with no dialog, the add-on active and every item and record intact —
+  F66's loss does not happen in that flow, and the world never moves to the new version by itself. No pack screen
+  shows a version (name, icon, description only); 26.70's Settings → Storage opens no pack list, so a version cannot
+  be deleted there (going back is unverified on a client).
+- F91 (the switch; the skeptic's run on a duplicate of the genuine 0.1.2 world, the game in English) The resource pack
+  an active behavior pack depends on cannot be removed: 'Required dependency — This pack is required by another pack
+  that is applied, so it can't be removed.' [Go back] (the Russian text not seen). The order that works: the BP →
+  Remove → 'Hold on!' («Подождите!»; 'Copy and continue' / 'Just continue' = «Копировать и продолжить» / «Продолжить
+  без копирования») → 'Just continue'; then the RP → Remove with no dialog ('Film Camera Resources deactivated'); then
+  Available lists two identical «Film Camera» entries — the global 0.2.0 (there the last entry) asks 'Update world?' →
+  'Add the pack anyway', the world's own old copy (the first) switches on silently; then exactly ONE «Film Camera
+  Resources» is active. Result: 'Version: 0.2.0', 17/192 frames ∙ 2 rolls, Photo Frames 1/128 ∙ 7 KB, [View frames]
+  first in the camera menu, a clean 80×60 old negative. The rehearsal's switched copy kept every 0.1 thing: the
+  camera's half roll (frames 1–5 as 80×60 negatives, frame 6 then 160×120), the 12-frame Exposed Film, snapshots in the
+  inventory and a chest, the Photo Frame's record (its snapshot dot for dot as in 0.1.2, without the gap columns), the
+  handbook, «Сбоев с запуска: 0». The steps for people: `docs/BETA-TEST-ru.md` §1, README, `docs/v0.2.1-RN.md`.
+- F92 (two resource packs) Activating the new BP while the old RP is still active (the rehearsal's order) leaves two
+  «Film Camera Resources» in «Наборы ресурсов» → «Активные», the old one #1 above the new #2 (the higher-ranked pack's
+  changes apply): the OLD pack's UI files win, so every picture — old P1 snapshots and v0.2 negatives alike — draws
+  with 0.1.2's 1-texel gap columns plus a repeated strip of the picture's top rows under it; removing #1 fixes it.
+  Which of the two another device lists first was not seen (F91's order never makes two); whether a joining PS5 then
+  downloads both is a guess.
+- F93 (what the pack screens tell) «Технические данные» opens «Информация о наборе» (manifestvalidation.title) with ONE
+  stale record — version 0.1.2 and a path inside one world's folder (…/behavior_packs/FilmCamera) — for every Film
+  Camera entry of two different worlds, before and after the switch, and for both RPs: it tells neither the version
+  nor the world (that a world keeps its own pack copy is inferred from the extra «Доступные» entry that switches on
+  without a question — likely, unproven). «Обновить мир?» / 'Update world?' (green «Не добавлять набор» / grey «Все
+  равно добавить») is resourcePack.warning.add.*, the game's generic warning for any pack newly added to a world that
+  was played — not a version check; a world's own old copy re-activates without it.
+- F94 (the client's own labels ≠ BDS's vanilla lang: quote the SCREEN) Russian 26.70 on screen: main menu «Начать»
+  (menu.play=Начать in the 1.26.66.1 and 1.26.70.3 langs; «Играть» is menu.playNow — no main-menu button), the worlds
+  screen «ИГРА»; the world editor «ИЗМЕНИТЬ МИР» with «НАЧАТЬ» and «Общие / Дополнительно / Игра по сети / Читы / Наборы
+  ресурсов / Наборы параметров / Эксперименты»; the copy is «Общие» → scroll down → «Управление файлами» → «Дублировать
+  мир» (the lang's gui.copyWorld: «Копировать мир») beside a red «Удалить мир», toast «Скопировано: "<name>"», the copy
+  «<name> (1)» listed FIRST (later the order follows the last save or edit-screen visit); the removal warning
+  «Подождите!» / 'Hold on!' (the lang: «Стой!» / 'Wait!'); 'Required dependency' and «Технические данные» in neither
+  lang; pack lists «Активные» / «Доступные», buttons «Удалить» / «Включить»; in-world «Сохранить и выйти». On the
+  emulator's forms no '∙' started a line (EN + RU). The iPad's 26.66 screens were not seen: a checklist gives both
+  words where the langs differ.
+- F95 (the local host's timings: the game hosting its own world on the emulator's software GPU, 0.2.0) tap → «Щёлк!»
+  on screen 0.24–0.65 s — read from an `adb screenrecord` that delivered frames in pairs about every 0.2 s (5 Hz), so
+  ±0.2 s: 'slower than BDS's 0.2–0.3 s' is NOT shown; 160×120 captures 331 ms of script on average (26, max 456); the
+  camera menu reopened ~1.5 s after a shot already without the pending line; developing 7 frames ≈ 1.5 s, 12 ≈ 1.4–1.7 s
+  (4 developments, 129 ms of script on average, max 223), also at captureLoad light; the world loads in ~7 s; 0.1.2 on
+  the same host: 'Click! Frames left: 11' ~2.6 s after the tap (80×60, 224 ms on average). So 'Camera busy', 'This frame
+  is still being exposed…' and the paused development line never showed there (8 taps ~0.75 s apart = 8 frames; the
+  viewer opens at frame 1 and the newest frame was ready before it got there). On the BDS scene the paused line held
+  ~0.75 s (EN) and ~1.3 s (RU) around 3 shots; a 12-frame development took 1,388 ms of script, ~10 s of wall time with
+  ~3.5 s aside (Mac load ~15).
+- F96 (the projection; the re-walk, verified on the A5 wool wall's edges; refines F80's screen mapping) The raised 4:3
+  window is a pinhole camera: vfov 60°, f = 935.3 px (= 540 / tan 30°), centred at (1200,540) on 2400×1080 — predicted
+  edges 440.6 / 575.2 / 892.7 / 1029.3 / 1165.9 px, measured 441 / 575 / 892 / 1029 / 1166. A 160×120 picture maps onto
+  the 1440×1080 window at 9.0 px per pixel, plus 93.5/d px downward for a point d blocks away: the capture's eye is 0.10
+  below the game's (feet + 1.52 against 1.62, F81, F89). F80's fit (x = 1203 + (i − 80)·9.1, y = 549 + (j − 60)·8.93)
+  folds a 14-block wall's parallax into its scale. Five real 160×120 snapshots drew 19,200 / 19,200 cells exact and
+  equal their raw frames developed outside the game (F73 again).
+- F97 (the game's sky; the re-walk, corrected by the skeptic; clear, time 1300, plains, the sun due east, one azimuth)
+  The game subtracts ONE equal amount from R, G and B over the whole sky dome, growing as the sun nears the view centre:
+  about −45 with the sun 12° from the centre (pitch −20), −28 at 24° (pitch −8 — F80's calibration pose), −12 at 32°
+  (pitch 0; the halo lifts the upper bands into a flat (159,198,243)), 0 from about 42° (the sun out of the frame: N, S
+  and W at pitch −20, E at pitch +10, all identical). Not an in-frame switch: at pitch −8 and −20 the whole sun is in
+  the frame. Terrain is unchanged (grass (80–81,104–105,50–51) in all seven views). The sun-free gradient by elevation:
+  (170,209,254) 0–8°, (156,197,255) 8–12°, (147,190,255) 12–16°, (137,181,255) 20–24°, (132,177,255) 28–32°,
+  (127,173,255) 44–48°; F80's clear key = this gradient − 28. 0.2.0's sky is the same in every direction ((139,182,230)
+  at 0–8°, (119,160,230) 12–20°, (99,139,230) 28–32°): CIELAB ΔE76 2.8–8.7 with the sun in view (f714cb2: 11–13),
+  10.2–16.6 facing NW with the sun behind, where f714cb2's sky re-developed from the same raw frame ((182,206,255) at
+  the horizon, (139,182,255) 20–28°, (119,182,255) 28–32°) was 0.7–5.8 — a regression in the common framing. The sun at
+  time 1300: a white square 8.55° wide, centre 31.98°, due east (the picture's 18 × 19 px = 9.04° × 8.72°, centre
+  31.96°). Not sampled: the sun off-centre horizontally, other times of day, rain, thunder, the iPad's Metal renderer.
+- F98 (other colours on the client against 0.2.0's picture, ΔE76) grass (80,102,50) vs (81,99,49) 2.7 (f714cb2: 32.9);
+  tall grass and its kin (80,103,55) vs the ground's (81,99,49) 2.8 (the 318 pixels f714cb2 drew (0,81,0)); the oak
+  crown — top (54.6,77.9,21.9) (the skeptic's own box (50.5,71.1,21.9)), W+N sides (45.8,65.6,18.4), E+S sides
+  (44.0,63.1,17.4), W side from below (48.1,69.1,19.1) — vs the picture's top (23,65,23), every side (23,49,23), bottom
+  (12,35,12), in rain (23,35,12): 11.8 / 14.1 / 13.0 (f714cb2: 17–23), green on every face but about two levels less
+  red and one less green on the 16 levels (a darker, bluer green); settled rain (sky light 12, ~10 s after 'weather
+  rain', facing east at pitch −8): the game's sky 0–8° (105–108,110–112,116–117), 20–36° (120–122,121–123,124–127),
+  grass (67.4,86.6,45.8) = 0.84 × clear, oak leaves (41.1,59.1,25.3) vs the picture's horizon (119,139,160) 14.3,
+  zenith (119,119,139) lavender 8.8–9.8, grass (65,81,49) 5.6 — F80's rain horizon (123,138,154) was not settled rain;
+  from the air the game keeps grass (80–82,103–105,50–51) to 64+ blocks where the picture hazes it from 48
+  ((99,119,81) and (99,119,99), then (119,139,139)); smooth lighting darkens grass at a wall's foot to ~(57,61,34)
+  (pictures have no ambient occlusion); flowers red, yellow and blue in the game, dark green in the picture; a pond from
+  above (52.5,92.9,118.8) vs (81,99,160); wool and concrete 1.2–1.35× bright in the picture; a black sheep drawn black.
+- F99 (the thermal view on a rendering client, 0.2.0; seen in the frames unless marked 'log') A 3-thick stone wall
+  shows the pinned cow behind it dimmed on its near face square-on and at 40.9° (4 of 4 frames each), a 4-thick one
+  hides it (4 of 4); cows 1, 3 and 6 blocks under water: marked bright, dimmed, and seen through the water but never
+  marked (7 frames); a herd of 24 at 5.5–14.6 blocks with 4 cows ~25 blocks out on a platform: the 4 far ones marked in
+  10 of 10 frames (28 of 29 candidates marked in one probe read, 20.01 TPS, max tick 58 ms, 265 particles/s — log);
+  fire on netherrack, a torch and a lantern: discs centred on the objects; a 2×2 lava pool 9–10.5 blocks out found at
+  +2.0–2.2 s, two whole discs above the surface. The gaps: in one of two runs (pitch 25) every hot disc was missing in
+  two frames of the first ~3.5 s while a mob's marker stayed (a gap in the hot emissions longer than the 0.3-s particle
+  life — likely, unproven), and the fire was first marked at +5.15 s there (+0.68 s at pitch 8); these times rest on
+  the re-walk's burst log (a frame every ~0.45 s).
 
 ## Testing
 - `npm test` (unit: 1323 tests on the 0.2.0 tree with the green leaves, 2026-12-18; 1320 after the second fix round; 1271 after the first;
@@ -1055,18 +1176,23 @@ in the emulator against BDS 1.26.70.3):
 - Still manual (`QUESTIONS.md`): sounds and their loudness (the emulator's audio is silent, F58), fun/feel, the
   iPad/PS5 layouts, a real double tap on the iPad (on the retail emulator's touch screen it is one frame, F72; sims
   cannot tap twice within 10 ticks, F68). Since the second fix round also: the colours on the iPad's screen (calibrated
-  on the emulator's software renderer, F80), every thermal change on a rendering client (a 3-thick wall at a slant,
-  water — markers steady over a school of fish —, fire, torches and lanterns, lava and magma discs whole, a far pool
-  within ~4 s, a herd), and whether U+00A0 keeps '∙' off a line start in the iPad's form bodies (a Prank Chest fact from
-  the chat, not checked on a form body).
+  on the emulator's software renderer, F80; does its renderer lower the sky near the sun too, F97?), the thermal
+  changes on the iPad's screen (the emulator's client saw them all in the beta gate, F99; not yet on any client: a
+  school of fish, magma, a sneaking or invisible player), and the no-break spaces in the iPad's form bodies (on the
+  emulator's forms no '∙' started a line in the gate, EN + RU). Since the gate: the update steps on the iPad's 26.66 (its
+  labels, the order of the two «Film Camera» entries, the dependency refusal: F91, F94) and the PS5 joining a world
+  that still holds two Film Camera RPs (F92).
 
 ## Release (skill §18, §21)
 1. Bump the version everywhere at once (BP header + modules, RP header + module, BP→RP dependency, main.js `VERSION`,
    package.json — the build refuses a mismatch); `docs/vX.Y.Z-RN.md` (what changed, tests run, what is unverified).
 2. All test layers above; `tests/e2e/.build/forms-*.md` reviewed; the rendering client walk with screenshots looked at.
-3. Build; GitHub pre-release `vX.Y.Z-beta` (owner's OK) → `docs/BETA-TEST-ru.md` → fixes (a NEW version for every
+3. Build; the beta-flow rehearsal of the built file, including the update of a world made with the previous public
+   build (F90–F92); GitHub pre-release `vX.Y.Z-beta` (owner's OK; ask too which branch the beta goes on — GitHub's front
+   page shows the default branch's README, `QUESTIONS.md`) → `docs/BETA-TEST-ru.md` → fixes (a NEW version for every
    fixed build — devices keep the old pack otherwise) → release (Latest) → merge to `main` (`--no-ff --signoff`).
-4. Store kit + changelog (`store/curseforge/`); tell users that a higher version replaces the old one.
+4. Store kit + changelog (`store/curseforge/`); tell users how to switch a world to the new version: the import adds
+   it beside the old one (F90–F92).
 
 ## Playtest from another device
 `tools/playtest/start.sh` (BDS with BP+RP mounted live from `src/`, creative flat world, cheats, everyone operator;
