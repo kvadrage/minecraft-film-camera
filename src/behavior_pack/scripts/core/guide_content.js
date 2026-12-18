@@ -6,9 +6,16 @@
 // buttons only) and follows each button's `go`.
 //
 // Nothing the code decides is written into a lang text: the zoom ladder, the modes, the frames per roll, each
-// photographer's room in the film store, the darkroom's costs and 'As shot' mapping and the picture tiers come in
-// through GuideRules from the tables the code itself uses (book.js passes zoomLadder(), the darkroom cost table, …),
-// and the control lines come from CONTROLS, so the handbook can't drift from the game.
+// photographer's room in the film store, the darkroom's costs and 'As shot' mapping, the picture tiers and — v0.2 —
+// how many frames may be finishing at once, the thermal view's range through walls and whether a creative flyer may
+// raise the camera come in through GuideRules from the tables and rules the code itself uses (engine/book_flow.js
+// passes zoomLadder(), the darkroom cost table, core/queue.js PLAYER_CAPTURES_MAX, core/thermal.js XRAY_*, …), and
+// the control lines come from CONTROLS, so the handbook can't drift from the game.
+//
+// v0.2 (owner wishes 2026-12-13; docs/v0.2-PLAN.md): the camera chapter tells the instant shutter (the frame finishes in
+// the background), the raise while flying in Creative, the camera menu's [View frames] and the thermal view through
+// walls; the film chapter the negatives of a film still in the camera; the darkroom chapter the table with the camera
+// in hand (the film stays in the camera); the Simple picture tier is retired (Fine and Text).
 //
 // Lang keys are written out in full below (lower case, so tests/unit/lang.test.mjs finds every one);
 // KEY_ARGS gives the number of %s each takes. English drafts are in the comments, for the lang files.
@@ -75,14 +82,23 @@ export const KEY_ARGS = Object.freeze({
     // the camera
     "filmcam.guide.camera.craft": 0,    // Craft it from iron ingots, redstone and a glass pane
     "filmcam.guide.camera.still": 0,    // Stand still to raise it: moving lowers it again
+    "filmcam.guide.camera.fly": 0,      // Creative mode: you can raise it while flying too ∙ stop in the air first
     "filmcam.guide.camera.zoom": 1,     // Zoom: %s
     "filmcam.guide.camera.modes": 1,    // Modes: %s
     "filmcam.guide.camera.nofilm": 0,   // Without film it is binoculars, night vision and a thermal viewer
     "filmcam.guide.camera.lowered": 0,  // Getting hurt or switching items lowers it too
-    "filmcam.guide.camera.menu": 0,     // The camera menu: eject the film, the mode, the picture, help
-    "filmcam.guide.camera.shutter": 0,  // Players nearby hear the shutter
+    "filmcam.guide.camera.menu": 0,     // The camera menu: view frames, eject the film, the mode, the picture, help
+    "filmcam.guide.camera.instant": 0,  // The shutter is instant: the frame finishes by itself while you keep shooting
+    "filmcam.guide.camera.pending": 1,  // Frames finishing at a time: up to %s ∙ with more the camera is busy for a moment
+    "filmcam.guide.camera.shutter": 0,  // After a click the film winds on ∙ players nearby hear the shutter
+    // the thermal view (GuideRules.thermal: core/thermal.js XRAY_SPAN, XRAY_RANGE, XRAY_PLAYERS)
+    "filmcam.guide.camera.thermal": 0,  // Thermal view: mobs and players glow ∙ far ones as one spot
+    "filmcam.guide.camera.xray": 2,     // It sees them through walls: thickness up to %s, distance up to %s (in blocks)
+    "filmcam.guide.camera.xray_sneak": 0, // While sneaking you do not show through walls
+    "filmcam.guide.camera.xray_never": 0, // Players do not show through walls
+    "filmcam.guide.camera.water": 0,    // Water counts as a wall: deep water hides them   (the same limits: a mob under a little water still shows)
     // the camera's build fallbacks (GuideRules.menuZoom = the R5 menu zoom, GuideRules.sneakShoots = the R1 Sneak shutter)
-    "filmcam.book.menu_zoom": 0,        // The camera menu: eject the film, the mode, the zoom, the picture, help
+    "filmcam.book.menu_zoom": 0,        // The camera menu: view frames, eject the film, the mode, the zoom, the picture, help
     "filmcam.book.menu_keeps": 0,       // The mode and zoom chosen in the menu are used at the next raise
     "filmcam.book.ctl.or_menu": 1,      // %s, or the camera menu   (the mode line always; the zoom line with menuZoom)
     "filmcam.book.ctl.touch.shoot_sneak": 1,      // the Aim / Shoot button raises, %s takes the picture and lowers
@@ -97,12 +113,14 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.film.full": 0,       // Inventory full: the camera keeps the roll until there is room
     "filmcam.guide.film.creative": 0,   // Creative mode: film is never used up
     "filmcam.guide.film.negatives": 1,  // Negatives: %s while holding the Exposed Film
+    "filmcam.guide.film.cam_frames": 1, // Film still in the camera: %s in the camera menu   (the menu's own button label)
     "filmcam.guide.film.anyone": 0,     // Anyone holding the film can view and develop it
     "filmcam.guide.film.store": 1,      // Undeveloped film is kept in the world ∙ room for rolls per player: %s
     "filmcam.guide.film.free": 0,       // When it is full, develop film to free room for new shots
     "filmcam.guide.film.blank": 0,      // A blank frame has no picture any more (lost or already developed): it costs nothing
     // darkroom
     "filmcam.guide.dark.table": 0,      // Tap a Darkroom Table while you carry an Exposed Film
+    "filmcam.guide.dark.camera": 0,     // Or with the camera in hand: its frames are developed, the film stays in it — keep shooting
     "filmcam.guide.dark.as_shot": 0,    // As shot: every frame gets the process of its mode
     "filmcam.guide.dark.change": 0,     // Change process or frames: another process, or skip frames
     "filmcam.guide.dark.portion": 1,    // Frames per portion: %s ∙ one portion costs:   (the cost lines follow it)
@@ -129,7 +147,7 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.snap.store_refused": 0,  // Decorated pots, shelves, armor stands and allays don't take them either
     // settings page (option labels and value words: settings.js)
     "filmcam.settings.only_ops": 0,     // Only operators can change these.
-    "filmcam.settings.capture_load_hint": 0, // Light: photos take longer, the game stays smoother   (after the value)
+    "filmcam.settings.capture_load_hint": 0, // Light: frames and snapshots are ready later, the game stays smoother   (after the value)
     "filmcam.settings.reset": 0,        // Reset to defaults
     "filmcam.settings.reset_body": 0,   // Reset every Film Camera setting of this world?
     "filmcam.settings.reset_done": 0,   // Film Camera settings reset to defaults
@@ -142,14 +160,20 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.process.night": 0,         // Night enhancement
     "filmcam.process.ir": 0,            // Infrared
     "filmcam.tier.fine": 0,             // Fine
-    "filmcam.tier.simple": 0,           // Simple
     "filmcam.tier.text": 0,             // Text
+    "filmcam.vf.menu_frames": 0,        // View frames (the camera menu's button, area T: named in the film chapter)
     CameraHandbook: 0,                  // Camera Handbook (the item name)
 });
 
 export const MODE_KEYS = Object.freeze({ plain: "filmcam.mode.plain", night: "filmcam.mode.night", thermal: "filmcam.mode.thermal" });
 export const PROCESS_KEYS = Object.freeze({ bw: "filmcam.process.bw", color: "filmcam.process.color", night: "filmcam.process.night", ir: "filmcam.process.ir" });
-export const TIER_KEYS = Object.freeze({ fine: "filmcam.tier.fine", simple: "filmcam.tier.simple", text: "filmcam.tier.text" });
+/**
+ * The picture tiers the viewers offer (engine/viewer_pages.js TIERS). v0.2: v0.1's Simple tier is retired — a stored
+ * 'simple' preference reads as Fine — so the handbook never lists it (its lang line stays for the spec's contract).
+ */
+export const TIER_KEYS = Object.freeze({ fine: "filmcam.tier.fine", text: "filmcam.tier.text" });
+/** The camera menu's [View frames] button (engine/vf_engine.js): the film chapter names it by its own label. */
+export const MENU_FRAMES_KEY = "filmcam.vf.menu_frames";
 
 /**
  * Button icons. Vanilla paths are the ones Prank Chest verified on retail; the filmcam ones must match the
@@ -310,6 +334,9 @@ export const CAMERA_PAGE_ACTIONS = Object.freeze(/** @type {Action[]} */ (["shoo
  *   controls?: readonly Control[],
  *   menuZoom?: boolean,
  *   sneakShoots?: boolean,
+ *   captures?: number,
+ *   creativeFlight?: boolean,
+ *   thermal?: ThermalRules,
  * }} GuideRules
  *   zoomSteps: the ladder the running game offers (core/zoom.js zoomLadder(telephoto on and shipped));
  *   modes: the live modes in order; filmFrames: frames per roll (12); shareFrames: FILM_SHARE_MAX (96), the
@@ -320,7 +347,14 @@ export const CAMERA_PAGE_ACTIONS = Object.freeze(/** @type {Action[]} */ (["shoo
  *   menuZoom: the camera menu has [Zoom: …] and a raise keeps the zoom stored on the camera (the R5 fallback: area A's
  *   build constant MENU_ZOOM) — the zoom control line adds 'or the camera menu' (as the mode line always does: the
  *   menu's [Mode: …] is in every build) and the menu line names the zoom;
- *   sneakShoots: Sneak takes the picture and lowers, Jump lowers (the R1 fallback: area A's SNEAK_SHOOTS).
+ *   sneakShoots: Sneak takes the picture and lowers, Jump lowers (the R1 fallback: area A's SNEAK_SHOOTS);
+ *   captures (v0.2): how many frames of one player may be finishing in the background at once (core/queue.js
+ *   PLAYER_CAPTURES_MAX; the next shutter answers 'Camera busy'); creativeFlight (v0.2): a player flying in Creative
+ *   may raise the camera (what core/standing.js supported() answers for one); thermal (v0.2): the thermal view's rules.
+ * @typedef {{ span: number, range: number, players?: "always" | "notSneaking" | "never" }} ThermalRules
+ *   core/thermal.js: span = XRAY_SPAN (an obstacle at most this many blocks thick is seen through), range = XRAY_RANGE
+ *   (only targets at most this far), players = XRAY_PLAYERS (players through walls: always, only when not sneaking,
+ *   never; mobs always).
  * @typedef {import("./settings.js").Features} Features
  * @typedef {{
  *   rules: GuideRules,
@@ -459,6 +493,26 @@ function chunk(ls) {
 
 // ── Chapters ───────────────────────────────────────────────────────────────────
 
+/** A count a line may show: a finite number above zero (anything else leaves the line out). @param {unknown} n @returns {n is number} */
+const positive = (n) => typeof n === "number" && Number.isFinite(n) && n > 0;
+
+/**
+ * The thermal view's lines (v0.2, owner wish 6): what glows, how far it shows through walls (both numbers from the
+ * code), the players' rule, water — to core/thermal.js an obstacle like any block (the line of sight is cast with
+ * liquids): a mob under at most XRAY_SPAN blocks of water still shows, a deeper one is hidden. Without the rules only
+ * the two lines that carry no number or rule.
+ * @param {ThermalRules | undefined} t
+ * @returns {any[]}
+ */
+export function thermalLines(t) {
+    const out = [item(tr("filmcam.guide.camera.thermal"))];
+    if (t && positive(t.span) && positive(t.range)) out.push(item(tr("filmcam.guide.camera.xray", String(t.span), String(t.range))));
+    if (t && t.players === "notSneaking") out.push(item(tr("filmcam.guide.camera.xray_sneak")));
+    else if (t && t.players === "never") out.push(item(tr("filmcam.guide.camera.xray_never")));
+    out.push(item(tr("filmcam.guide.camera.water")));
+    return out;
+}
+
 /** @param {GuideContext} ctx @returns {InputKind} */
 const kindOf = (ctx) => (ctx.kind && INPUT_KINDS.includes(ctx.kind) ? ctx.kind : "touch");
 /** @param {GuideContext} ctx */
@@ -484,19 +538,28 @@ export function chapterLines(chapter, ctx) {
             tr("filmcam.guide.ctl.header", tr(KIND_KEYS[kind])),
             ...CAMERA_PAGE_ACTIONS.map((a) => controlLine(a, kind, controls, { menuZoom })).filter(Boolean).map(item),
         ]);
+        // raising it: standing still, or (v0.2, only while the code's own rule allows it) hovering in Creative flight
         sections.push([
             item(tr("filmcam.guide.camera.craft")),
             item(tr("filmcam.guide.camera.still")),
+            r.creativeFlight === true ? item(tr("filmcam.guide.camera.fly")) : undefined,
+            item(tr("filmcam.guide.camera.lowered")),
             r.zoomSteps?.length ? item(tr("filmcam.guide.camera.zoom", joinRaw(r.zoomSteps.map(zoomText)))) : undefined,
             r.modes?.length ? item(tr("filmcam.guide.camera.modes", joinRaw(r.modes.map(modeLabel)))) : undefined,
-            item(tr("filmcam.guide.camera.nofilm")),
-            item(tr("filmcam.guide.camera.lowered")),
         ]);
-        // the camera menu as the build has it: [Zoom: …] only with the R5 fallback (area A's MENU_ZOOM)
+        // the shot (v0.2: instant — the frame finishes in the background, up to r.captures of them at once) and the
+        // camera menu as the build has it: [Zoom: …] only with the R5 fallback (area A's MENU_ZOOM)
         sections.push([
+            item(tr("filmcam.guide.camera.instant")),
+            positive(r.captures) ? item(tr("filmcam.guide.camera.pending", String(r.captures))) : undefined,
+            item(tr("filmcam.guide.camera.shutter")),
             item(tr(menuZoom ? "filmcam.book.menu_zoom" : "filmcam.guide.camera.menu")),
             menuZoom ? item(tr("filmcam.book.menu_keeps")) : undefined,
-            item(tr("filmcam.guide.camera.shutter")),
+        ]);
+        // without film, and the thermal view (v0.2): only while the camera has that mode
+        sections.push([
+            item(tr("filmcam.guide.camera.nofilm")),
+            ...((r.modes ?? []).includes("thermal") ? thermalLines(r.thermal) : []),
         ]);
     } else if (chapter === "film") {
         sections.push([
@@ -511,6 +574,7 @@ export function chapterLines(chapter, ctx) {
         const rolls = r.filmFrames > 0 && r.shareFrames > 0 ? Math.floor(r.shareFrames / r.filmFrames) : 0;
         sections.push([
             look ? item(tr("filmcam.guide.film.negatives", look)) : undefined,
+            item(tr("filmcam.guide.film.cam_frames", tr(MENU_FRAMES_KEY))), // v0.2: the camera menu's [View frames]
             item(tr("filmcam.guide.film.anyone")),
             rolls > 0 ? item(tr("filmcam.guide.film.store", String(rolls))) : undefined,
             item(tr("filmcam.guide.film.free")),
@@ -518,12 +582,13 @@ export function chapterLines(chapter, ctx) {
         ]);
     } else if (chapter === "darkroom") {
         const asShot = r.asShot ?? {};
+        // the table takes an Exposed Film or (v0.2) the camera in hand, whose film stays in it
         sections.push([
             item(tr("filmcam.guide.dark.table")),
+            item(tr("filmcam.guide.dark.camera")),
             item(tr("filmcam.guide.dark.as_shot")),
             ...(r.modes ?? []).filter((m) => Object.prototype.hasOwnProperty.call(asShot, m))
                 .map((m) => item(cat(modeLabel(m), ` ${ARROW} `, processLabel(asShot[m])))),
-            item(tr("filmcam.guide.dark.change")),
         ]);
         // costs: the header ('Frames per portion: 4 ∙ one portion costs:', only above cost lines) and the creative
         // line stay with the first and last cost page
@@ -537,6 +602,7 @@ export function chapterLines(chapter, ctx) {
         sections.push([
             item(tr("filmcam.guide.dark.night_dev")),
             item(tr("filmcam.guide.dark.ir_dev")),
+            item(tr("filmcam.guide.dark.change")),
             item(tr("filmcam.guide.dark.room")),
             item(tr("filmcam.guide.dark.rest")),
             item(tr("filmcam.guide.dark.blank")),
@@ -623,10 +689,10 @@ export function chapterPage(chapter, index, ctx) {
 
 /**
  * The settings page: everyone sees the current values, what Light means in parentheses after the capture load value
- * ('Capture load: Normal (Light: photos take longer, the game stays smoother)': on a line of its own under the bulleted
- * values it read like another setting, re-walk 2026-12-13); operators also get a button per listed option (toggle /
- * cycle; the bare 'Capture load: Normal'), [Reset to defaults] and [Back]; everyone else reads 'Only operators can
- * change these.' and gets [Back]. book.js re-checks isAdmin before every write.
+ * ('Capture load: Normal (Light: frames and snapshots are ready later, the game stays smoother)': on a line of its own
+ * under the bulleted values it read like another setting, re-walk 2026-12-13); operators also get a button per listed
+ * option (toggle / cycle; the bare 'Capture load: Normal'), [Reset to defaults] and [Back]; everyone else reads 'Only
+ * operators can change these.' and gets [Back]. book.js re-checks isAdmin before every write.
  * @param {GuideContext} ctx
  * @returns {Page}
  */

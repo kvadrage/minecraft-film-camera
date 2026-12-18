@@ -7,6 +7,8 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPixelGlyph, NBSP } from "../../src/behavior_pack/scripts/text.js";
+import { KEY_ARGS as HANDBOOK_KEYS } from "../../src/behavior_pack/scripts/core/guide_content.js";
+import { markV2, XRAY_SPAN } from "../../src/behavior_pack/scripts/core/thermal.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BP = join(ROOT, "src/behavior_pack");
@@ -340,9 +342,10 @@ test("the tiers line sets its explanation off with ' — ', never another '∙' 
     }
 });
 
-test("the settings page explains capture load: the hint starts with the page's own word for Light", () => {
-    assert.equal(readLang("en_US").get("filmcam.settings.capture_load_hint"), "Light: photos take longer, the game stays smoother");
-    assert.equal(readLang("ru_RU").get("filmcam.settings.capture_load_hint"), "Лёгкая: снимки дольше, игра плавнее");
+test("the settings page explains capture load: the hint starts with the page's own word for Light; v0.2: what gets slower is the frames and snapshots getting ready (the shutter itself is instant), never 'photos take longer'", () => {
+    assert.equal(readLang("en_US").get("filmcam.settings.capture_load_hint"), "Light: frames and snapshots are ready later, the game stays smoother");
+    assert.equal(readLang("ru_RU").get("filmcam.settings.capture_load_hint"), "Лёгкая: кадры и снимки готовятся дольше, игра плавнее");
+    for (const code of LANGS) assert.ok(!/photos take longer|снимки дольше,/i.test(readLang(code).get("filmcam.settings.capture_load_hint")), `${code}: v0.1's wording`);
     for (const code of LANGS) {
         const lang = readLang(code);
         assert.ok(lang.get("filmcam.settings.capture_load_hint").toLowerCase().startsWith(`${lang.get("filmcam.settings.light").toLowerCase()}:`), `${code}: names the value as [Capture load: …] does`);
@@ -432,4 +435,150 @@ test("captions: the part of the day never repeats the day label ('Day: 5 ∙ day
     }
     assert.equal(readLang("ru_RU").get("filmcam.msg.caption.by"), "Фотограф: %s", "not the masculine «Снимал»");
     assert.equal(readLang("en_US").get("filmcam.msg.caption.by"), "Photographer: %s");
+});
+
+// ── v0.2 (owner wishes 2026-12-13): the handbook's and the commands' texts ───────
+
+/** The lang lines the Camera Handbook's pages are made of (core/guide_content.js KEY_ARGS), plus the first-raise chat lines. */
+const HANDBOOK_LINES = [...Object.keys(HANDBOOK_KEYS), "filmcam.msg.hint.first", "filmcam.vf.hint.first_controller", "filmcam.vf.hint.first_keyboard"];
+
+test("v0.2 the instant shutter: no handbook or first-raise line tells the reader to wait for a frame or says 'Exposing…'", () => {
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        for (const k of HANDBOOK_LINES) {
+            assert.ok(lang.has(k), `${code}: ${k}`);
+            // ('Exposed Film' is the item's name: only the progress words count)
+            assert.ok(!/exposing|being exposed|\bwait|экспозиц|дождитесь|подожд/i.test(lang.get(k)), `${code} ${k}: "${lang.get(k)}"`);
+        }
+    }
+    // the check bites: v0.1's progress line ('Exposing… %s', gone from the lang files with the wait) and its menu line would fail it
+    const waits = (/** @type {string} */ t) => /exposing|being exposed|\bwait|экспозиц|дождитесь|подожд/i.test(t);
+    assert.ok(waits("Exposing… %s") && waits("Экспозиция… %s") && waits("Exposing… wait for the frame") && waits("Экспозиция… дождитесь кадра"));
+    for (const code of LANGS) assert.ok(!readLang(code).has("filmcam.msg.shot.exposing"), `${code}: the 'Exposing… N%' line is gone`);
+    assert.equal(readLang("en_US").get("filmcam.guide.camera.instant"), "The shutter is instant: the frame finishes by itself while you keep shooting");
+    assert.equal(readLang("ru_RU").get("filmcam.guide.camera.instant"), "Затвор срабатывает сразу: кадр готовится сам, а вы снимаете дальше");
+});
+
+test("v0.2 the handbook types no number: a digit in a handbook line is a recipe's own count (checked against the generated recipes); everything else comes in as %s from the code", () => {
+    const recipe = (name) => JSON.parse(readFileSync(join(BP, "recipes", `${name}.json`), "utf8"));
+    const cam = recipe("camera")["minecraft:recipe_shaped"];
+    const iron = Object.entries(cam.key).find(([, v]) => v.item === "minecraft:iron_ingot")?.[0];
+    const RECIPE_NUMBERS = {
+        "filmcam.guide.camera.craft": [cam.pattern.join("").split(iron).length - 1],
+        "filmcam.guide.dark.night_dev": [recipe("night_developer")["minecraft:recipe_shapeless"].result.count],
+        "filmcam.guide.dark.ir_dev": [recipe("ir_developer")["minecraft:recipe_shapeless"].result.count],
+    };
+    assert.deepEqual(RECIPE_NUMBERS, { "filmcam.guide.camera.craft": [4], "filmcam.guide.dark.night_dev": [3], "filmcam.guide.dark.ir_dev": [3] });
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        for (const k of Object.keys(HANDBOOK_KEYS).filter((x) => /^filmcam\.(guide|book)\./.test(x))) {
+            const digits = (lang.get(k).match(/\d+/g) ?? []).map(Number);
+            assert.deepEqual(digits, RECIPE_NUMBERS[k] ?? [], `${code} ${k}: "${lang.get(k)}"`);
+        }
+    }
+    // the lines that show the code's numbers take them as arguments
+    assert.deepEqual([HANDBOOK_KEYS["filmcam.guide.camera.pending"], HANDBOOK_KEYS["filmcam.guide.camera.xray"]], [1, 2]);
+});
+
+test("v0.2 the camera menu's lines list [View frames] first, in the menu button's own words; the film chapter's line takes the button's label as its %s; the thermal lines open with the mode's name", () => {
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        const button = lang.get("filmcam.vf.menu_frames").toLowerCase();
+        for (const k of ["filmcam.guide.camera.menu", "filmcam.book.menu_zoom"]) {
+            const list = lang.get(k).slice(lang.get(k).indexOf(":") + 1).trim().toLowerCase();
+            assert.ok(list.startsWith(`${button},`), `${code} ${k}: "${lang.get(k)}" must start its list with "${button}"`);
+        }
+        assert.ok(lang.get("filmcam.guide.film.cam_frames").includes("%s"), `${code}: the button's label comes in`);
+        assert.ok(lang.get("filmcam.guide.camera.thermal").startsWith(`${lang.get("filmcam.mode.thermal")}:`), `${code}: "${lang.get("filmcam.guide.camera.thermal")}" opens with the mode's name`);
+    }
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.book.menu_zoom"), "The camera menu: view frames, eject the film, the mode, the zoom, the picture, help");
+    assert.equal(ru.get("filmcam.book.menu_zoom"), "Меню: смотреть кадры, вынуть плёнку, режим, зум, картинка, справка");
+    assert.equal(en.get("filmcam.guide.camera.xray"), "It sees them through walls: thickness up to %s, distance up to %s (in blocks)");
+    assert.equal(ru.get("filmcam.guide.camera.xray"), "Он видит их и сквозь стены: толщина до %s, расстояние до %s (в блоках)");
+});
+
+test("v0.2 the thermal page's water line states the rule — water counts as a wall, so deep water hides and a little water does not (core/thermal.js: the wall limits apply to the water on the line of sight) — never a bare 'water hides them'", () => {
+    // the rule the line tells, from the core itself: the eye in the air, the water's surface 6 blocks along the line of
+    // sight; the ray back from a target under water finds no surface (F23: water is hit only from the air), so the
+    // obstacle is the whole way under water
+    const eye = { x: 0, y: 0, z: 0 }, SURFACE = 6;
+    const underWater = (/** @type {number} */ blocks) => {
+        const d = SURFACE + blocks;
+        return markV2(eye, { q: { x: 0, y: 0, z: d }, d, u: { x: 0, y: 0, z: 1 }, ang: 0.03, dc: d, far: false }, { hitT: SURFACE, backT: Infinity, cos: 1 }, true);
+    };
+    assert.equal(underWater(XRAY_SPAN - 1)?.occluded, true, "under a little water: shown, like behind a thin wall");
+    assert.equal(underWater(XRAY_SPAN)?.occluded, true);
+    assert.equal(underWater(XRAY_SPAN + 0.5), null, "deeper than a wall may be thick: hidden");
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.guide.camera.water"), "Water counts as a wall: deep water hides them");
+    assert.equal(ru.get("filmcam.guide.camera.water"), "Вода считается стеной: в глубокой воде их не видно");
+    for (const code of LANGS) {
+        const line = readLang(code).get("filmcam.guide.camera.water");
+        assert.ok(/deep water|глубокой воде/.test(line), `${code}: "${line}" names what hides`);
+        assert.ok(!/^(Water hides them|Вода скрывает их)/.test(line), `${code}: "${line}" — shallow water does not hide`);
+    }
+});
+
+test("v0.2 Russian handbook lines use the add-on's own words: «Фотоаппарат» at the table (never «камера» for the item there), «Тепловизор», «Творческий режим», «кадр» for a frame on film", () => {
+    const ru = readLang("ru_RU");
+    assert.equal(ru.get("filmcam.guide.dark.camera"), "Или с фотоаппаратом в руке: кадры проявятся, плёнка останется в нём — снимайте дальше");
+    assert.ok(!/камер/i.test(ru.get("filmcam.guide.dark.camera")));
+    assert.ok(ru.get("filmcam.guide.camera.fly").startsWith(ru.get("filmcam.guide.film.creative").split(":")[0]), "the same «Творческий режим» as the film chapter");
+    assert.equal(ru.get("filmcam.guide.film.cam_frames"), "Плёнка ещё в фотоаппарате: «%s» в меню камеры");
+    // a frame still on the film is «кадр»; «снимок» is the developed Snapshot item
+    for (const k of ["filmcam.guide.camera.instant", "filmcam.guide.camera.pending"]) assert.ok(/кадр/i.test(ru.get(k)) && !/снимк|снимок/i.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
+});
+
+test("v0.2 /filmcam:inspect names a roll's frames: stored, developed, being exposed, lost — each 'Label: list' — and the lost ones keep the viewers' word (blank / «пустые»)", () => {
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    const KEYS = ["filmcam.cmd.inspect.kept", "filmcam.cmd.inspect.dev", "filmcam.cmd.inspect.exposing", "filmcam.cmd.inspect.blank"];
+    assert.deepEqual(KEYS.map((k) => en.get(k)), ["Stored frames: %s", "Developed frames: %s", "Frames being exposed: %s", "Lost frames (blank): %s"]);
+    assert.deepEqual(KEYS.map((k) => ru.get(k)), ["Хранятся кадры: %s", "Проявленные кадры: %s", "Кадры ещё готовятся: %s", "Потерянные кадры (пустые): %s"]);
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        for (const k of KEYS) assert.ok(lang.get(k).endsWith(": %s"), `${code} ${k}: "${lang.get(k)}"`);
+        assert.equal(new Set(KEYS.map((k) => lang.get(k))).size, KEYS.length, `${code}: four different labels`);
+    }
+    // the viewer shows such a frame as 'This frame is blank' / «Пустой кадр»: the operator's line names the same word
+    assert.ok(/blank/i.test(en.get("filmcam.cmd.inspect.blank")) && /blank/i.test(en.get("filmcam.msg.viewer.blank")));
+    assert.ok(/пуст/i.test(ru.get("filmcam.cmd.inspect.blank")) && /пуст/i.test(ru.get("filmcam.msg.viewer.blank")));
+});
+
+test("v0.2 /filmcam:status: the store line shows the byte budget itself (no 'about' / «около»: an estimated part is named by its own note); the frames being exposed have their line", () => {
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.status.store_old"), "Rolls unseen for %s: %s ∙ store data: %s");
+    assert.equal(ru.get("filmcam.status.store_old"), "Плёнок не видно дольше %s: %s ∙ данные хранилища: %s");
+    for (const code of LANGS) assert.ok(!/about|около/i.test(readLang(code).get("filmcam.status.store_old")), `${code}: v0.1's estimate wording`);
+    assert.equal(en.get("filmcam.status.store_est"), "frames sized by estimate: %s");
+    assert.equal(ru.get("filmcam.status.store_est"), "кадров по оценке: %s");
+    // the count and — only while frames are being exposed (engine/cmd_text.js exposingRaw) — a capture's time per tick, joined by ' ∙ '
+    assert.equal(en.get("filmcam.status.exposing"), "Frames being exposed: %s");
+    assert.equal(ru.get("filmcam.status.exposing"), "Кадров готовится: %s");
+    assert.equal(en.get("filmcam.status.capture_ms"), "capture time per tick: %s");
+    assert.equal(ru.get("filmcam.status.capture_ms"), "время съёмки за тик: %s");
+    for (const code of LANGS) assert.ok(/^\p{Ll}/u.test(readLang(code).get("filmcam.status.capture_ms")), `${code}: a part after ' ∙ ' starts in lower case, like 'frames sized by estimate'`);
+});
+
+test("v0.2 texts, edited: a camera frame's viewer pages are whole sentences like their neighbours ('This frame is blank'); Russian says «кадр готовится», never «Экспозиция», wherever v0.2 still shows a frame finishing; the camera menu's line no longer asks to wait for the frame", () => {
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.viewer.developed"), "This frame is developed already");
+    assert.equal(ru.get("filmcam.viewer.developed"), "Кадр уже проявлен");
+    assert.equal(en.get("filmcam.viewer.exposing"), "This frame is still being exposed…");
+    assert.equal(ru.get("filmcam.viewer.exposing"), "Кадр ещё готовится…");
+    // the same shape as the other frame pages of the viewers
+    for (const k of ["filmcam.msg.viewer.blank", "filmcam.viewer.frame_damaged", "filmcam.viewer.developed", "filmcam.viewer.exposing"]) {
+        assert.ok(en.get(k).startsWith("This frame is "), `en_US ${k}: "${en.get(k)}"`);
+        assert.ok(/кадр/i.test(ru.get(k)), `ru_RU ${k}: "${ru.get(k)}"`);
+    }
+    // the camera menu while the last frames finish (its [Eject film] is hidden then): what happens, not an order to wait
+    assert.equal(en.get("filmcam.msg.menu.exposing"), "The last frames are still being exposed: the film can be ejected in a moment");
+    assert.equal(ru.get("filmcam.msg.menu.exposing"), "Последние кадры ещё готовятся: плёнку можно будет вынуть чуть позже");
+    for (const code of LANGS) assert.ok(!/\bwait|дождитесь/i.test(readLang(code).get("filmcam.msg.menu.exposing")), `${code}: v0.1's 'wait for the frame'`);
+    // every line v0.2 shows for a frame still finishing uses one plain Russian word, «готовится» (a child reads it)
+    const SHOWN = ["filmcam.msg.menu.exposing", "filmcam.viewer.exposing", "filmcam.cmd.inspect.exposing", "filmcam.status.exposing", "filmcam.guide.camera.instant", "filmcam.guide.camera.pending"];
+    for (const k of SHOWN) {
+        assert.ok(/готов[ия]тся/i.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
+        assert.ok(!/экспозиц|экспонир/i.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
+    }
 });

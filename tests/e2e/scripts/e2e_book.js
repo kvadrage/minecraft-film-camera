@@ -14,7 +14,8 @@ import { REGISTERED as COMMAND_DEFS } from "./commands.js";
 import { __book } from "./engine/book.js";
 import { BOOK_FLAG, JOIN_DELAY, RETRY_TICKS } from "./engine/book_give.js";
 import { FIX_GAP, FIX_KEYS } from "./engine/cmd_run.js";
-import { PAGE_TURN, VF_FALLBACKS } from "./engine/book_flow.js";
+import { PAGE_TURN, VF_FALLBACKS, TIERS } from "./engine/book_flow.js";
+import { TIERS as VIEWER_TIERS } from "./engine/viewer_pages.js";
 import { createSettingsWriter } from "./engine/settings_engine.js";
 import { planStatus } from "./engine/registry.js";
 import { defaults, SETTINGS_PROPERTY } from "./core/settings.js";
@@ -22,8 +23,9 @@ import { MAX_LINES, pageCount, CHAPTERS } from "./core/guide_content.js";
 import { captionLines } from "./core/caption.js";
 import { encodePhotoFrameRecord } from "./core/codec.js";
 import { frameKey, frameCount, FRAME_MAX } from "./core/frames.js";
-import { storedFrames, deleteFrames, FILM_STORE_MAX } from "./core/film_store.js";
-import { rayBudgetMs } from "./core/queue.js";
+import { storedFrames, deleteFrames, storeStatus, partKey, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, FRAME_BYTES_EST } from "./core/film_store.js";
+import { rayBudgetMs, PLAYER_CAPTURES_MAX, CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT } from "./core/queue.js";
+import { XRAY_SPAN, XRAY_RANGE, XRAY_PLAYERS } from "./core/thermal.js";
 import {
     M, test, check, info, sleep, waitFor, cmd, ZONES, nocheats, spawnSim, removeSims, makeOperator, runAs, input, persist,
     scriptedStart, scriptedEnd, proveChat, chatWith, chats, forms, drive, press, confirmYes, confirmNo, close, busy, hasKey, findKey, CHAT,
@@ -33,6 +35,20 @@ import { loadedCamera, exposedFilm, snapshot, fillInventory, header } from "./e2
 
 const Z = ZONES.book;
 const HANDBOOK = "filmcam:handbook";
+
+// engine/ctx.js logs what the film store repaired at world load — once, before any test can run. This module is loaded
+// before the world exists (e2e_entry.js), so the lines are collected from here on (the persistence test reads them).
+const LOAD_LOG = { ok: false, lines: /** @type {string[]} */ ([]) };
+try {
+    const warn = console.warn;
+    console.warn = (...args) => {
+        try {
+            if (typeof args[0] === "string" && args[0].includes("film store at load")) LOAD_LOG.lines.push(args[0]);
+        } catch { /* never break a log line */ }
+        return warn(...args);
+    };
+    LOAD_LOG.ok = true;
+} catch { /* console.warn can't be wrapped here: the persistence test says so */ }
 const STORY = ["camera", "film", "darkroom", "snapshots"];
 
 // ── helpers ────────────────────────────────────────────────────────────────────
@@ -152,6 +168,35 @@ test("book: player V1: an operator's /filmcam:status shows the full status page 
             ["filmcam.status.queue", "filmcam.status.captures", "filmcam.status.developments", "filmcam.status.rays", "filmcam.status.store_old", "filmcam.status.world",
                 "filmcam.settings.caption_coords", "filmcam.settings.capture_load", "filmcam.status.debug", "filmcam.status.failures"].every((k) => hasKey(b, k)) &&
             (hasKey(b, "filmcam.status.active") || hasKey(b, "filmcam.status.active_none")), bodyLines(b).map((l) => l.translate ?? l.rawtext?.[1]?.translate));
+        // v0.2: the byte budget beside the frame caps (core storeStatus budgetBytes / bytesMax), and the frames still exposing
+        const kb = (bytes) => String(Math.round(bytes / 102.4) / 10);
+        const dataOf = (body) => argOf(findKey(body, "filmcam.status.store_old")?.with?.rawtext?.[2], "filmcam.status.kb", 0);
+        const st = storeStatus(M.ctx.store, system.currentTick);
+        check("v0.2 the film store's data is the byte budget 'used/allowed KB' (core storeStatus budgetBytes of FILM_STORE_BYTES_MAX): the fixture's 3 frames were committed in this session, so their real bytes — no estimate note, never 'about'",
+            dataOf(b) === `${kb(st.budgetBytes)}/${kb(FILM_STORE_BYTES_MAX)}` && st.bytesMax === FILM_STORE_BYTES_MAX && st.budgetBytes > 0 && st.budgetBytes < 3 * FRAME_BYTES_EST &&
+            !hasKey(b, "filmcam.status.store_est"), { shown: dataOf(b), budgetBytes: st.budgetBytes, bytesMax: st.bytesMax });
+        info("v0.2 store bytes", { frames: st.frames, budgetBytes: st.budgetBytes, v01Estimate: st.bytes, note: "3 fixture frames (80×60, R1 records) on emulated BDS; v0.1 printed the estimate" });
+        check("v0.2 'Frames being exposed: 0' — no capture job in the queue, so no time per tick beside it (idle, the queue's pacer holds the last busy period's level; the next capture starts at 20 ms again)",
+            argOf(b, "filmcam.status.exposing", 0) === "0" && !hasKey(b, "filmcam.status.capture_ms") && CAPTURE_RAY_MS.includes(M.ctx.queue.status().captureRayMs),
+            { line: findKey(b, "filmcam.status.exposing"), queue: M.ctx.queue.status().captureRayMs });
+        // as after a world load: the index knows the frames' keys, not their sizes — the budget counts them by estimate
+        M.inject.reloadWorldStore();
+        const held = M.ctx.queue.enqueue({ playerId: "filmcam_e2e_status", kind: "capture", reserve: 0, data: { roll: "zzzz0000", i: 0 }, handlers: { wait: () => true, step: () => 0, done: () => false, finish() {} } });
+        try {
+            await as(host, "filmcam:set captureLoad light");
+            const r2 = await drive(async () => { runAs(host, "filmcam:status"); }, [press("gui.ok")]);
+            const b2 = r2.shown[0]?.body;
+            check("v0.2 after a reload of the store (as at world load) the 3 frames count by estimate: '78.1/4996.9 KB ∙ frames sized by estimate: 3' (3 × FRAME_BYTES_EST)",
+                dataOf(b2) === `${kb(3 * FRAME_BYTES_EST)}/${kb(FILM_STORE_BYTES_MAX)}` && argOf(b2, "filmcam.status.store_est", 0) === "3", findKey(b2, "filmcam.status.store_old"));
+            check("v0.2 a capture job in the queue: 'Frames being exposed: 1 ∙ capture time per tick: 5 ms' — with captureLoad light a capture gets 5 ms per tick",
+                held.ok === true && argOf(b2, "filmcam.status.exposing", 0) === "1" && argOf(findKey(b2, "filmcam.status.capture_ms"), "filmcam.status.ms", 0) === String(CAPTURE_RAY_MS_LIGHT),
+                bodyLines(b2).find((l) => hasKey(l, "filmcam.status.exposing")));
+            const line = cmd("filmcam:status");
+            check("v0.2 the console's line still answers", (line?.successCount ?? 0) > 0);
+        } finally {
+            if (held.ok) M.ctx.queue.cancel(held.job.jobId);
+            resetSettings();
+        }
         const stubs = planStatus().filter((x) => !x.implemented).map((x) => x.path);
         check("'Not ready yet' lists exactly the ENGINE functions still on their stubs (none after the merge)", hasKey(b, "filmcam.status.not_ready") === stubs.length > 0 &&
             (!stubs.length || argOf(b, "filmcam.status.not_ready", 0) === stubs.join(", ")), stubs);
@@ -415,6 +460,57 @@ test("book: /filmcam:inspect shows the held item's data — a loaded camera's ro
         const c = cmd("filmcam:inspect");
         check("the console has no hand: refused", (c?.successCount ?? 0) === 0);
     } finally {
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("book: v0.2 /filmcam:inspect names every frame of the held camera's film — stored, developed in the camera (CamFilm.dev), being exposed (a capture job of the roll in THE work queue), lost — and of an Exposed Film carrying FilmData.dev", async () => {
+    scriptedStart();
+    /** @type {string | undefined} */
+    let jobId;
+    try {
+        const op = spawnSim("filmcam_insp2", Z.x0 + 10, Z.z0 + 26);
+        await sleep(10);
+        makeOperator(op);
+        // a camera whose film has 6 shot frames: 1 developed in the camera, 2–4 stored, 5 lost, 6 still exposing
+        const cam = loadedCamera(op, { shot: 4, slot: 0 });
+        deleteFrames(M.ctx.store, cam.roll, [0]); // the darkroom deleted frame 1's record when it developed it
+        const w = M.ctx.items.updateCam(M.ctx.items.slot(op, 0), (c) => ({ ...c, film: { ...c.film, n: 6, m: `${c.film.m}p1p1`, dev: [0] } }));
+        check("the fixture camera: 6 frames shot, frame 1 marked developed", w?.film?.n === 6 && JSON.stringify(w?.film?.dev) === JSON.stringify([0]), w?.film);
+        // frame 6 is reserved by a capture job, as the shutter leaves it until the commit (engine/capture_area.js: kind
+        // "capture", data.roll, data.i); the job is held (it never steps) and cancelled below
+        const q = M.ctx.queue.enqueue({
+            playerId: "filmcam_e2e_inspect", kind: "capture", reserve: 0, data: { roll: cam.roll, i: 5 },
+            handlers: { wait: () => true, step: () => 0, done: () => false, finish() {} },
+        });
+        jobId = q.ok ? q.job.jobId : undefined;
+        check("a capture job of the roll is in the work queue", q.ok === true && M.ctx.queue.jobs().some((j) => j.kind === "capture" && j.data?.roll === cam.roll && j.data?.i === 5), q);
+        let r = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close]);
+        let b = r.shown[0]?.body;
+        const four = (body) => ["kept", "dev", "exposing", "blank"].map((k) => argOf(body, `filmcam.cmd.inspect.${k}`, 0));
+        check("the camera: film 6/12, 3 records in the store", argOf(b, "filmcam.cmd.inspect.film", 0) === "6" && argOf(b, "filmcam.cmd.inspect.roll", 1) === "3", bodyLines(b));
+        check("…'Stored frames: 2, 3, 4', 'Developed frames: 1', 'Frames being exposed: 6', 'Lost frames (blank): 5' — the developed and the exposing frame no longer read as blank",
+            JSON.stringify(four(b)) === JSON.stringify(["2, 3, 4", "1", "6", "5"]), four(b));
+        const lines = bodyLines(b).map((l) => l.translate).filter((k) => /inspect\.(kept|dev|exposing|blank)$/.test(k ?? ""));
+        check("…four lines, in that order", JSON.stringify(lines) === JSON.stringify(["filmcam.cmd.inspect.kept", "filmcam.cmd.inspect.dev", "filmcam.cmd.inspect.exposing", "filmcam.cmd.inspect.blank"]), lines);
+        if (jobId) M.ctx.queue.cancel(jobId);
+        jobId = undefined;
+        await sleep(2);
+        r = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close]);
+        check("the capture job gone without a record (cancelled: a lost frame): frame 6 reads lost too", JSON.stringify(four(r.shown[0]?.body)) === JSON.stringify(["2, 3, 4", "1", "—", "5, 6"]), four(r.shown[0]?.body));
+        // an Exposed Film as the rewind makes it from such a camera: fr without the developed frame, FilmData.dev carried
+        const f = exposedFilm(op, { frames: 3, slot: 1, select: false });
+        deleteFrames(M.ctx.store, f.roll, [0, 1]); // frame 1 developed in the camera, frame 2 gone at the table: both records are gone
+        M.ctx.items.slot(op, 1).setItem(M.ctx.items.newExposedFilm({ ...f.film, fr: [2], dev: [0] }));
+        op.selectedSlotIndex = 1;
+        await sleep(2);
+        r = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close]);
+        b = r.shown[0]?.body;
+        check("the Exposed Film: 1 frame to develop of 3 shot; 'Stored frames: 3', 'Developed frames: 1' (the camera's mark; frame 2 left the film at the table — developed there or dropped as blank, the item can't tell: no line claims it), nothing exposing or lost",
+            argOf(b, "filmcam.cmd.inspect.exposed", 0) === "1" && argOf(b, "filmcam.cmd.inspect.exposed", 1) === "3" && JSON.stringify(four(b)) === JSON.stringify(["3", "1", "—", "—"]), bodyLines(b));
+        check("every page built without builder errors", r.errors.length === 0, r.errors);
+    } finally {
+        if (jobId) try { M.ctx.queue.cancel(jobId); } catch { /* gone */ }
         scriptedEnd();
     }
 }, { nocheats: true });
@@ -722,6 +818,46 @@ test("book: ENGINE.book.openChapter opens one chapter without the item (A's [Hel
     }
 }, { nocheats: true });
 
+test("book: v0.2 — the handbook tells the game as it is: the instant shutter (frames finishing at once = the queue's limit), raising in Creative flight, [View frames], the table with the camera in hand, the thermal view's limits, Fine and Text only", async () => {
+    scriptedStart();
+    try {
+        const reader = spawnSim("filmcam_v02", Z.x0 + 14, Z.z0 + 12);
+        await sleep(10);
+        const nextAll = [press("filmcam.book.next"), press("filmcam.book.next"), press("filmcam.book.next"), close];
+        /** the numbers (text arguments) of the body line carrying key */
+        const argsOf = (ls, key) => (findKey(ls.find((l) => hasKey(l, key)), key)?.with?.rawtext ?? []).map((a) => a.text ?? a.translate);
+        let r = await drive(async () => { M.ENGINE.book.openChapter(reader, "camera"); }, nextAll);
+        const cam = r.shown.filter((f) => hasKey(f.title, "filmcam.book.camera")).map((f) => bodyLines(f.body));
+        check("the camera chapter has four pages (controls, raising it, the shot and the menu, the thermal view), each 1–6 lines", cam.length === 4 && cam.every((p) => p.length >= 1 && p.length <= MAX_LINES) && r.errors.length === 0,
+            { pages: cam.map((p) => p.length), errors: r.errors });
+        check("page 2: 'Stand still …' and, right under it, the Creative flight line (core/standing.js supported() allows a creative flyer)",
+            hasKey(cam[1]?.[1], "filmcam.guide.camera.still") && hasKey(cam[1]?.[2], "filmcam.guide.camera.fly"), cam[1]);
+        check(`page 3: the instant shutter, 'Frames finishing at a time: up to ${PLAYER_CAPTURES_MAX}' (core/queue.js PLAYER_CAPTURES_MAX), then the camera menu`,
+            hasKey(cam[2]?.[0], "filmcam.guide.camera.instant") && JSON.stringify(argsOf(cam[2] ?? [], "filmcam.guide.camera.pending")) === JSON.stringify([String(PLAYER_CAPTURES_MAX)]) &&
+            (hasKey(cam[2], "filmcam.book.menu_zoom") || hasKey(cam[2], "filmcam.guide.camera.menu")), cam[2]);
+        check(`page 4: the thermal view through walls 'thickness up to ${XRAY_SPAN}, distance up to ${XRAY_RANGE}' (core/thermal.js XRAY_SPAN / XRAY_RANGE), the players' rule (${XRAY_PLAYERS}), water`,
+            hasKey(cam[3], "filmcam.guide.camera.thermal") && JSON.stringify(argsOf(cam[3] ?? [], "filmcam.guide.camera.xray")) === JSON.stringify([String(XRAY_SPAN), String(XRAY_RANGE)]) &&
+            hasKey(cam[3], "filmcam.guide.camera.xray_sneak") === (XRAY_PLAYERS === "notSneaking") && hasKey(cam[3], "filmcam.guide.camera.xray_never") === (XRAY_PLAYERS === "never") &&
+            hasKey(cam[3], "filmcam.guide.camera.water"), cam[3]);
+        const all = cam.flat();
+        check("no page of the chapter says 'Exposing…' or 'wait'", !all.some((l) => /exposing|wait/.test(JSON.stringify(l))), all.length);
+        r = await drive(async () => { M.ENGINE.book.openChapter(reader, "film"); }, [press("filmcam.book.next"), close]);
+        const film = bodyLines(r.shown[1]?.body);
+        check("the film chapter: under the Exposed Film's negatives, the film still in the camera — the camera menu's [View frames] by its own label",
+            hasKey(film[0], "filmcam.guide.film.negatives") && hasKey(film[1], "filmcam.guide.film.cam_frames") && hasKey(film[1], "filmcam.vf.menu_frames") && film.length <= MAX_LINES, film);
+        r = await drive(async () => { M.ENGINE.book.openChapter(reader, "darkroom"); }, [close]);
+        const dark = bodyLines(r.shown[0]?.body);
+        check("the darkroom chapter: an Exposed Film — or the camera in hand, whose film stays in it", hasKey(dark[0], "filmcam.guide.dark.table") && hasKey(dark[1], "filmcam.guide.dark.camera") && dark.length <= MAX_LINES, dark);
+        r = await drive(async () => { M.ENGINE.book.openChapter(reader, "snapshots"); }, [close]);
+        const tiers = bodyLines(r.shown[0]?.body).find((l) => hasKey(l, "filmcam.guide.snap.tiers"));
+        check("the snapshot chapter lists the viewers' tiers — Fine and Text; the Simple tier is retired",
+            JSON.stringify(TIERS) === JSON.stringify([...VIEWER_TIERS]) && JSON.stringify(TIERS) === JSON.stringify(["fine", "text"]) &&
+            hasKey(tiers, "filmcam.tier.fine") && hasKey(tiers, "filmcam.tier.text") && !hasKey(tiers, "filmcam.tier.simple"), { TIERS, tiers });
+    } finally {
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
 test("book: settings page — a Member sees every value and 'Only operators can change these.', no setting buttons (telephoto hidden)", async () => {
     scriptedStart();
     try {
@@ -941,6 +1077,23 @@ persist("book: the world settings and the first operator's book flag survive a r
         createSettingsWriter(M.ctx).reset(undefined);
         world.setDynamicProperty("filmcam_test:book", undefined);
         check("reset to the defaults and the earlier flag afterwards", JSON.stringify(M.ctx.settings.get()) === JSON.stringify(defaults()) && (M.ctx.kv.get(BOOK_FLAG) ?? null) === (saved?.flag ?? null));
+    },
+});
+
+// ── the film store's load findings (engine/ctx.js, v0.2: orphan parts of multi-part frame records) ─────────────────
+/** Part 1 of a frame whose part 0 never made it (a frame's parts k ≥ 1 are written first, part 0 last: core/film_store.js). */
+const ORPHAN_PART = partKey("orph0001", 4, 1);
+persist("book: v0.2 — a frame part left without its frame (a crash between the writes of one multi-part record) is deleted at the next world load, and the load says so once in the log", {
+    async a() {
+        M.ctx.kv.set(ORPHAN_PART, "x");
+        check("the orphan part is in the world before the restart", M.ctx.kv.get(ORPHAN_PART) === "x" && ORPHAN_PART === "filmcam:fr|orph0001|4|1", ORPHAN_PART);
+    },
+    async b() {
+        check("the log is observed from before the world load (console.warn wrapped when this module loaded)", LOAD_LOG.ok);
+        check("the part is gone after the restart (core loadStore deleted it)", M.ctx.kv.get(ORPHAN_PART) === undefined, M.ctx.kv.get(ORPHAN_PART));
+        const lines = LOAD_LOG.lines.filter((l) => l.includes(ORPHAN_PART));
+        check("ctx logged it once at load: 'film store at load: frame parts without their frame deleted: filmcam:fr|orph0001|4|1'",
+            lines.length === 1 && lines[0].includes("film store at load: frame parts without their frame deleted: ") && !/Error/.test(lines[0]), LOAD_LOG.lines);
     },
 });
 

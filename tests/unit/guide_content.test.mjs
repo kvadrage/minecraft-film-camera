@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import {
     MAX_LINES, VANILLA_KEYS, HANDBOOK_NAME_KEY, KEY_ARGS, ICON, INPUT_KINDS, CONTROLS, SNEAK_SHOOT_CONTROLS, CAMERA_PAGE_ACTIONS, CHAPTERS, ACTION_KEYS,
     KIND_KEYS, inputKindOf, nextInputKind, zoomText, slotRaw, costLine, controlCell, controlLine, chapterLines, pageCount,
-    mainPage, chapterPage, settingsPage, resetConfirm, pageBody, langKeys, modeLabel, processLabel, tierLabel,
+    mainPage, chapterPage, settingsPage, resetConfirm, pageBody, langKeys, modeLabel, processLabel, tierLabel, thermalLines,
+    TIER_KEYS, MENU_FRAMES_KEY,
 } from "../../src/behavior_pack/scripts/core/guide_content.js";
 import { OPTIONS, VALUE_KEYS, defaults } from "../../src/behavior_pack/scripts/core/settings.js";
 import { isPixelGlyph, NBSP } from "../../src/behavior_pack/scripts/text.js";
@@ -29,7 +30,11 @@ const RULES = Object.freeze({
         { process: "ir", slots: [{ ids: ["filmcam:ir_developer"], count: 1 }] },
     ],
     asShot: { plain: "color", night: "night", thermal: "ir" },
-    tiers: ["fine", "simple", "text"],
+    tiers: ["fine", "text"],
+    // v0.2: core/queue.js PLAYER_CAPTURES_MAX, core/standing.js supported(a creative flyer), core/thermal.js XRAY_*
+    captures: 3,
+    creativeFlight: true,
+    thermal: { span: 3, range: 28, players: "notSneaking" },
 });
 const nameOf = (id) => ({ text: `[${id}]` });
 const TELE = { telephoto: true }, NO_TELE = { telephoto: false };
@@ -45,6 +50,11 @@ function allPages(rules = RULES) {
     for (const fb of FALLBACKS) for (const kind of INPUT_KINDS) for (const ch of STORY) {
         const c = { rules: { ...rules, ...fb }, nameOf, kind };
         for (let i = 0; i < pageCount(ch, c); i++) out.push(chapterPage(ch, i, c));
+    }
+    // the thermal view's other player rules (core/thermal.js XRAY_PLAYERS is one constant the owner may flip)
+    for (const players of ["always", "never"]) {
+        const c = { rules: { ...rules, thermal: { ...rules.thermal, players } }, nameOf };
+        for (let i = 0; i < pageCount("camera", c); i++) out.push(chapterPage("camera", i, c));
     }
     const changed = { captionCoords: true, telephoto: false, captureLoad: "light" };
     for (const values of [defaults(), changed]) for (const isAdmin of [false, true]) for (const features of [TELE, NO_TELE]) {
@@ -300,7 +310,7 @@ test("the portion line is a header ('… ∙ one portion costs:'): a cost line a
 
 test("'As shot' lines come from the darkroom's mode → process table", () => {
     const first = chapterLines("darkroom", ctx())[0].map(flat);
-    assert.deepEqual(first.slice(2, 5), [
+    assert.deepEqual(first.slice(3, 6), [
         "∙ <filmcam.mode.plain> » <filmcam.process.color>",
         "∙ <filmcam.mode.night> » <filmcam.process.night>",
         "∙ <filmcam.mode.thermal> » <filmcam.process.ir>",
@@ -329,7 +339,11 @@ test("film chapter: frames per roll and each photographer's room in rolls (FILM_
 
 test("snapshots chapter: the picture tiers come from the rules; the vanilla item frame rules are there", () => {
     const text = chapterLines("snapshots", ctx()).flat().map(flat);
-    assert.ok(text.includes("∙ <filmcam.guide.snap.tiers|<filmcam.tier.fine> ∙ <filmcam.tier.simple> ∙ <filmcam.tier.text>>"));
+    assert.ok(text.includes("∙ <filmcam.guide.snap.tiers|<filmcam.tier.fine> ∙ <filmcam.tier.text>>"), JSON.stringify(text));
+    // v0.2: the Simple tier is retired (the viewers cycle Fine and Text): no key table of the handbook names it
+    assert.deepEqual(TIER_KEYS, { fine: "filmcam.tier.fine", text: "filmcam.tier.text" });
+    assert.ok(!Object.keys(KEY_ARGS).includes("filmcam.tier.simple") && !langKeys().has("filmcam.tier.simple"));
+    assert.ok(!allPages().some((p) => p.lines.map(flat).join("\n").includes("tier.simple")), "no page lists Simple");
     assert.ok(text.includes("∙ <filmcam.guide.snap.vframe_icon>"));
     assert.ok(text.includes("∙ <filmcam.guide.snap.vframe_refused>"));
     assert.ok(text.includes("∙ <filmcam.guide.snap.adventure>"));
@@ -354,7 +368,8 @@ test("missing rule data never throws and never invents a value: the line is left
         const pages = chapterLines(/** @type {any} */ (ch), bare);
         for (const p of pages) assert.ok(p.length >= 1 && p.length <= MAX_LINES);
         const text = pages.flat().map(flat).join("\n");
-        for (const k of ["filmcam.guide.camera.zoom", "filmcam.guide.film.frames", "filmcam.guide.film.store", "filmcam.guide.dark.portion", "filmcam.guide.dark.cost", "filmcam.guide.snap.tiers"]) {
+        for (const k of ["filmcam.guide.camera.zoom", "filmcam.guide.film.frames", "filmcam.guide.film.store", "filmcam.guide.dark.portion", "filmcam.guide.dark.cost", "filmcam.guide.snap.tiers",
+            "filmcam.guide.camera.pending", "filmcam.guide.camera.xray", "filmcam.guide.camera.fly", "filmcam.guide.camera.thermal"]) {
             assert.ok(!text.includes(k), `${ch}: ${k}`);
         }
     }
@@ -381,13 +396,16 @@ test("R5 fallback (menuZoom, the beta build): the zoom line adds 'or the camera 
         assert.equal(off[0][2], `∙ <filmcam.guide.act.zoom|${zoomCell}>`, kind);
         assert.deepEqual(on[0].filter((_, i) => i !== 2), off[0].filter((_, i) => i !== 2), "only the zoom line changes on the controls page");
         assert.equal(on.length, off.length, "same pages");
-        assert.deepEqual(on.at(-1), ["∙ <filmcam.book.menu_zoom>", "∙ <filmcam.book.menu_keeps>", "∙ <filmcam.guide.camera.shutter>"]);
-        assert.deepEqual(off.at(-1), ["∙ <filmcam.guide.camera.menu>", "∙ <filmcam.guide.camera.shutter>"]);
+        // the shot-and-menu page (v0.2: the instant shutter's lines come first, the thermal view has the next page)
+        assert.deepEqual(on[2].slice(-2), ["∙ <filmcam.book.menu_zoom>", "∙ <filmcam.book.menu_keeps>"]);
+        assert.equal(off[2].at(-1), "∙ <filmcam.guide.camera.menu>");
+        assert.deepEqual(on[2].slice(0, -2), off[2].slice(0, -1), "the lines above the menu are the same");
+        assert.ok(!on.flat().includes("∙ <filmcam.guide.camera.menu>") && !off.flat().some((l) => l.includes("filmcam.book.menu_")), "one menu line per build");
     }
     assert.equal(flat(controlLine("zoom", "controller", CONTROLS, { menuZoom: true })),
         "<filmcam.guide.act.zoom|<filmcam.book.ctl.or_menu|<filmcam.guide.ctl.controller.zoom>>>");
     assert.equal(flat(controlLine("zoom", "controller", CONTROLS, { menuZoom: false })), "<filmcam.guide.act.zoom|<filmcam.guide.ctl.controller.zoom>>", "the zoom only with menuZoom");
-    assert.equal(chapterLines("camera", ctx({ rules: { ...RULES, menuZoom: /** @type {any} */ ("yes") } })).at(-1).map(flat)[0], "∙ <filmcam.guide.camera.menu>", "strictly true");
+    assert.equal(chapterLines("camera", ctx({ rules: { ...RULES, menuZoom: /** @type {any} */ ("yes") } }))[2].map(flat).at(-1), "∙ <filmcam.guide.camera.menu>", "strictly true");
 });
 
 test("the mode line always adds 'or the camera menu' (the menu's [Mode: …] sets the mode the next raise uses, in every build)", () => {
@@ -431,6 +449,119 @@ test("R1 fallback (sneakShoots): Sneak takes the picture and lowers, Jump lowers
     // langKeys(rules) never lists a vanilla word as ours
     assert.ok(!langKeys({ ...RULES, controls: SNEAK_SHOOT_CONTROLS }).has(VANILLA_KEYS.jump));
     assert.ok(langKeys({ ...RULES, controls: SNEAK_SHOOT_CONTROLS }).has("filmcam.book.ctl.keyboard.space"));
+});
+
+// ── v0.2 (owner wishes 2026-12-13): the handbook tells the game as it is now ─────
+
+test("v0.2 camera chapter: controls, then raising it (standing still — or flying in Creative), the instant shutter with the camera menu, and the thermal view — four pages, each a theme", () => {
+    for (const kind of INPUT_KINDS) {
+        const pages = chapterLines("camera", ctx({ kind, rules: { ...RULES, menuZoom: true } })).map((p) => p.map(flat));
+        assert.equal(pages.length, 4, kind);
+        assert.deepEqual(pages[1], [
+            "∙ <filmcam.guide.camera.craft>",
+            "∙ <filmcam.guide.camera.still>",
+            "∙ <filmcam.guide.camera.fly>",
+            "∙ <filmcam.guide.camera.lowered>",
+            "∙ <filmcam.guide.camera.zoom|1× ∙ 1.5× ∙ 2×>",
+            "∙ <filmcam.guide.camera.modes|<filmcam.mode.plain> ∙ <filmcam.mode.night> ∙ <filmcam.mode.thermal>>",
+        ], kind);
+        assert.deepEqual(pages[2], [
+            "∙ <filmcam.guide.camera.instant>",
+            "∙ <filmcam.guide.camera.pending|3>",
+            "∙ <filmcam.guide.camera.shutter>",
+            "∙ <filmcam.book.menu_zoom>",
+            "∙ <filmcam.book.menu_keeps>",
+        ], kind);
+        assert.deepEqual(pages[3], [
+            "∙ <filmcam.guide.camera.nofilm>",
+            "∙ <filmcam.guide.camera.thermal>",
+            "∙ <filmcam.guide.camera.xray|3|28>",
+            "∙ <filmcam.guide.camera.xray_sneak>",
+            "∙ <filmcam.guide.camera.water>",
+        ], kind);
+    }
+    assert.deepEqual([KEY_ARGS["filmcam.guide.camera.pending"], KEY_ARGS["filmcam.guide.camera.xray"], KEY_ARGS["filmcam.guide.camera.fly"]], [1, 2, 0]);
+});
+
+test("v0.2 the instant shutter: how many frames may be finishing at once is the queue's number (PLAYER_CAPTURES_MAX), never typed in; without it the line is left out", () => {
+    const shot = (rules) => chapterLines("camera", { rules, nameOf })[2].map(flat);
+    assert.equal(shot(RULES)[1], "∙ <filmcam.guide.camera.pending|3>");
+    assert.equal(shot({ ...RULES, captures: 5 })[1], "∙ <filmcam.guide.camera.pending|5>", "another limit shows at once");
+    for (const captures of [undefined, 0, -1, NaN, Infinity, /** @type {any} */ ("3")]) {
+        const ls = shot({ ...RULES, captures });
+        assert.ok(!ls.some((l) => l.includes("camera.pending")), `${String(captures)}: no number, no line`);
+        assert.equal(ls[0], "∙ <filmcam.guide.camera.instant>", "the instant shutter itself is told in every build");
+    }
+    // no page of the handbook asks the reader to wait for a frame any more
+    assert.ok(!Object.keys(KEY_ARGS).some((k) => /exposing|wait/.test(k)), "no 'Exposing…' / 'wait' key in the handbook");
+});
+
+test("v0.2 raising while flying in Creative is told only while the code's own rule allows it (GuideRules.creativeFlight, strictly true)", () => {
+    const page = (rules) => chapterLines("camera", { rules, nameOf })[1].map(flat);
+    assert.equal(page(RULES)[2], "∙ <filmcam.guide.camera.fly>", "right under 'Stand still …'");
+    assert.equal(page(RULES)[1], "∙ <filmcam.guide.camera.still>");
+    for (const creativeFlight of [false, undefined, /** @type {any} */ ("yes"), /** @type {any} */ (1)]) {
+        const ls = page({ ...RULES, creativeFlight });
+        assert.ok(!ls.includes("∙ <filmcam.guide.camera.fly>"), String(creativeFlight));
+        assert.deepEqual(ls.slice(0, 3), ["∙ <filmcam.guide.camera.craft>", "∙ <filmcam.guide.camera.still>", "∙ <filmcam.guide.camera.lowered>"]);
+    }
+});
+
+test("v0.2 the thermal view: the wall thickness and the distance come from the rules (core/thermal.js XRAY_SPAN / XRAY_RANGE); the players' line follows XRAY_PLAYERS; water hides", () => {
+    const th = (thermal, modes = RULES.modes) => chapterLines("camera", { rules: { ...RULES, thermal, modes }, nameOf }).flat().map(flat).filter((l) => /camera\.(thermal|xray|water)/.test(l));
+    assert.deepEqual(th({ span: 3, range: 28, players: "notSneaking" }), [
+        "∙ <filmcam.guide.camera.thermal>", "∙ <filmcam.guide.camera.xray|3|28>", "∙ <filmcam.guide.camera.xray_sneak>", "∙ <filmcam.guide.camera.water>",
+    ]);
+    assert.deepEqual(th({ span: 2, range: 40, players: "notSneaking" })[1], "∙ <filmcam.guide.camera.xray|2|40>", "other limits show at once");
+    assert.deepEqual(th({ span: 3, range: 28, players: "never" })[2], "∙ <filmcam.guide.camera.xray_never>", "players never through walls");
+    assert.deepEqual(th({ span: 3, range: 28, players: "always" }), [
+        "∙ <filmcam.guide.camera.thermal>", "∙ <filmcam.guide.camera.xray|3|28>", "∙ <filmcam.guide.camera.water>",
+    ], "players like mobs: no line of their own");
+    // no numbers, no made-up numbers; an unknown players rule says nothing about players
+    assert.deepEqual(th(undefined), ["∙ <filmcam.guide.camera.thermal>", "∙ <filmcam.guide.camera.water>"]);
+    assert.deepEqual(th({ span: 0, range: 28, players: /** @type {any} */ ("sometimes") }), ["∙ <filmcam.guide.camera.thermal>", "∙ <filmcam.guide.camera.water>"]);
+    assert.deepEqual(th({ span: 3, range: NaN }), ["∙ <filmcam.guide.camera.thermal>", "∙ <filmcam.guide.camera.water>"]);
+    // a camera without the thermal mode has no thermal lines at all
+    assert.deepEqual(th({ span: 3, range: 28, players: "notSneaking" }, ["plain", "night"]), []);
+    assert.deepEqual(thermalLines({ span: 3, range: 28 }).map(flat), ["∙ <filmcam.guide.camera.thermal>", "∙ <filmcam.guide.camera.xray|3|28>", "∙ <filmcam.guide.camera.water>"]);
+});
+
+test("v0.2 the camera menu starts with [View frames]: the film chapter names the button by the camera menu's own label, right under the Exposed Film's negatives", () => {
+    assert.equal(MENU_FRAMES_KEY, "filmcam.vf.menu_frames");
+    for (const kind of INPUT_KINDS) {
+        const page = chapterLines("film", ctx({ kind }))[1].map(flat);
+        assert.equal(page[0], `∙ <filmcam.guide.film.negatives|${flat(controlCell("look", kind))}>`, kind);
+        assert.equal(page[1], "∙ <filmcam.guide.film.cam_frames|<filmcam.vf.menu_frames>>", kind);
+        assert.ok(page.length <= MAX_LINES);
+    }
+    assert.equal(KEY_ARGS["filmcam.guide.film.cam_frames"], 1);
+    assert.equal(KEY_ARGS[MENU_FRAMES_KEY], 0, "the button's label is one of the keys the handbook shows");
+});
+
+test("v0.2 darkroom chapter: the table takes an Exposed Film or the camera in hand (second line); 'Change process or frames' moved to the last page, nothing lost", () => {
+    const pages = chapterLines("darkroom", ctx()).map((p) => p.map(flat));
+    assert.deepEqual(pages[0], [
+        "∙ <filmcam.guide.dark.table>",
+        "∙ <filmcam.guide.dark.camera>",
+        "∙ <filmcam.guide.dark.as_shot>",
+        "∙ <filmcam.mode.plain> » <filmcam.process.color>",
+        "∙ <filmcam.mode.night> » <filmcam.process.night>",
+        "∙ <filmcam.mode.thermal> » <filmcam.process.ir>",
+    ]);
+    assert.deepEqual(pages.at(-1), [
+        "∙ <filmcam.guide.dark.night_dev>", "∙ <filmcam.guide.dark.ir_dev>", "∙ <filmcam.guide.dark.change>",
+        "∙ <filmcam.guide.dark.room>", "∙ <filmcam.guide.dark.rest>", "∙ <filmcam.guide.dark.blank>",
+    ]);
+    assert.equal(pages.length, 3, "still three pages");
+    assert.equal(pages.flat().filter((l) => l.includes("dark.change")).length, 1);
+});
+
+test("v0.2 every chapter stays short: camera 4 pages, film 2, darkroom 3, snapshots 3 — each page at most 6 lines, on every input kind and fallback", () => {
+    for (const fb of FALLBACKS) for (const kind of INPUT_KINDS) {
+        const c = ctx({ kind, rules: { ...RULES, ...fb } });
+        assert.deepEqual(STORY.map((ch) => pageCount(/** @type {any} */ (ch), c)), [4, 2, 3, 3], `${kind} ${JSON.stringify(fb)}`);
+        for (const ch of STORY) for (const p of chapterLines(/** @type {any} */ (ch), c)) assert.ok(p.length >= 1 && p.length <= MAX_LINES, `${ch}: ${p.length}`);
+    }
 });
 
 test("chapter navigation: titled 'chapter ∙ i/n', Next until the last page, Back to the previous page or the main page", () => {

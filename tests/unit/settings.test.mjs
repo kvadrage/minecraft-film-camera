@@ -8,6 +8,9 @@ import {
     telephotoEnabled, settingsText, setOption, valueWord, listedChanged,
 } from "../../src/behavior_pack/scripts/core/settings.js";
 
+import { readFileSync } from "node:fs";
+import { rayBudgetMs, captureBudgetMs, CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT, RAY_MS_BY_LOAD } from "../../src/behavior_pack/scripts/core/queue.js";
+
 const TELE = Object.freeze({ telephoto: true });
 const NO_TELE = Object.freeze({ telephoto: false });
 const opt = (id) => /** @type {any} */ (optionById(id));
@@ -276,4 +279,25 @@ test("valueWord and listedChanged: console words, and whether a save changed any
     assert.equal(listedChanged(defaults(), { ...defaults(), telephoto: false }, NO_TELE), false, "an unlisted option doesn't count");
     assert.equal(listedChanged(defaults(), { ...defaults(), telephoto: false }, TELE), true);
     assert.equal(listedChanged(defaults(), { captionCoords: "junk" }, NO_TELE), false, "junk reads as the default");
+});
+
+test("v0.2 captureLoad: its words are the loads the work queue knows — normal: captures 20 → 10 → 5 ms per tick (the pacer), developments 5; light: captures 5, developments 2.5 — and the option's comment says exactly these numbers", () => {
+    const c = opt("captureLoad");
+    assert.deepEqual(Object.keys(RAY_MS_BY_LOAD).sort(), [...c.values].sort(), "a development budget for every word of the option");
+    assert.deepEqual(CAPTURE_RAY_MS.map((_, level) => captureBudgetMs("normal", level)), [20, 10, 5], "normal: the pacer's levels");
+    assert.deepEqual(CAPTURE_RAY_MS.map((_, level) => captureBudgetMs("light", level)), [5, 5, 5], "light: 5 ms whatever the pacer says");
+    assert.equal(CAPTURE_RAY_MS_LIGHT, 5);
+    assert.deepEqual([rayBudgetMs("normal"), rayBudgetMs("light")], [5, 2.5]);
+    // 'Light: … the game stays smoother': light never gives the background work more time per tick than normal
+    for (let level = 0; level < CAPTURE_RAY_MS.length; level++) assert.ok(captureBudgetMs("light", level) <= captureBudgetMs("normal", level), `level ${level}`);
+    assert.ok(rayBudgetMs("light") < rayBudgetMs("normal"));
+    // the comment over the option (it said '5 ms (normal) or 2.5 ms (light)' for both job kinds until v0.2) names the queue's numbers
+    const src = readFileSync(new URL("../../src/behavior_pack/scripts/core/settings.js", import.meta.url), "utf8").split("\n");
+    const at = src.findIndex((l) => l.includes('id: "captureLoad"'));
+    let from = at;
+    while (from > 0 && src[from - 1].trim().startsWith("//")) from--;
+    const comment = src.slice(from, at).join(" ");
+    assert.ok(at > 0 && from < at, "the option has a comment");
+    assert.match(comment, new RegExp(`capture job.*${CAPTURE_RAY_MS[0]} ms.*${CAPTURE_RAY_MS[1]}.*${CAPTURE_RAY_MS[2]} ms`), comment);
+    assert.match(comment, new RegExp(`development at ${RAY_MS_BY_LOAD.normal} ms.*light.*captures at ${CAPTURE_RAY_MS_LIGHT} ms.*developments at ${RAY_MS_BY_LOAD.light} ms`), comment);
 });

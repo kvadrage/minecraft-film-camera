@@ -368,7 +368,7 @@ const items = {
     writeDP,
     /** The camera data of a slot / stack (core/item_data.js parseCam: defaults without data, null when unreadable). @param {ItemSource | undefined} src */
     readCam: (src) => parseCam(readDP(src, CAM_DP)),
-    /** Write the camera data and its lore (serializeCam asserts ≤ 300 B). @param {ItemSource} target @param {CamData} cam */
+    /** Write the camera data and its lore (serializeCam asserts ≤ CAM_DATA_MAX = 340 B: v0.1's 300 B + the v0.2 dev marks). @param {ItemSource} target @param {CamData} cam */
     writeCam(target, cam) {
         writeDP(target, CAM_DP, serializeCam(cam));
         target.setLore(camLore(cam));
@@ -431,8 +431,9 @@ const items = {
     },
     /**
      * A new snapshot item from its two properties (the darkroom's result, a frame record's frames.snapshotItem()):
-     * the id must match snap.p, snap + pic ≤ 8,000 bytes (item_data.checkSnapshotItem, RangeError), lore from the
-     * snap, the name tag if any. The picture itself is not decoded here.
+     * the id must match snap.p, snap + pic ≤ 12,000 bytes with a v0.2 P2 picture and ≤ 8,000 with v0.1's P1
+     * (item_data.checkSnapshotItem → codec.snapshotMax, RangeError), lore from the snap, the name tag if any. The
+     * picture itself is not decoded here.
      * @param {SnapshotItem} item
      */
     newSnapshot(item) {
@@ -560,6 +561,8 @@ export const ctx = {
             for (const [what, list] of /** @type {[string, string[]][]} */ ([["created", s.created], ["deleted", s.deleted], ["raised", s.raised], ["damaged", s.damaged]])) {
                 if (list.length) log(`film store at load: roll records ${what}: ${list.join(", ")}`);
             }
+            // v0.2: parts of a multi-part frame record whose part 0 is gone (a crash between the writes or deletes of one frame)
+            if (s.orphanParts.length) log(`film store at load: frame parts without their frame deleted: ${s.orphanParts.join(", ")}`);
             if (fs.damaged.length) log(`photo frame records unreadable at load: ${fs.damaged.join(", ")}`);
         } catch (e) {
             error("init", e);
@@ -965,7 +968,7 @@ export const ctx = {
 
     // player preferences
     prefs: {
-        /** filmcam:pref.<name> (tier: unset | fine | simple | text; seen: the first-raise hint was shown). @param {Player} player @param {string} name */
+        /** filmcam:pref.<name> (tier: unset | fine | text — a stored 'simple', v0.1's retired tier, reads as fine; seen: the first-raise hint was shown). @param {Player} player @param {string} name */
         get(player, name) {
             if (!PREFS.includes(name)) throw new Error(`unknown preference ${name}`);
             try {
