@@ -204,9 +204,13 @@ Added by the sky calibration (v0.2.1, 2026-12-18; the same terms):
   21). The model is the emulator's software renderer's (Android 26.70); the iPad's Metal is not measured.
 - **A level view's sky is flat** (`FLAT_SKY_AT_LEVEL_VIEW`, F102): at a header pitch of exactly 0 the picture draws the
   game's flat sky (seen on the emulator at pitch 0.000; false = the gradient at every pitch).
-- **The Overworld's haze from 76 to 112 blocks** (`FOG_RANGES.overworld`, the game's own fog at render distance 7,
-  F106; was 48 … 104): the terrain a host at simulation distance 4 lets the capture resolve (64–80 blocks) stays clear;
-  past 76 blocks (only a host with more ticking chunks resolves it) it hazes as at render distance 7.
+- **The Overworld's haze is the game's fog** (`FOG_RANGES`, render distance 7, radial, F106; 0.2.0: 48 … 104 blocks in
+  every weather): in clear weather from 76 to 112 blocks (`overworld`) — the terrain a host at simulation distance 4
+  lets the capture resolve (64–80 blocks) stays clear, past 76 blocks (only a host with more ticking chunks resolves it)
+  it hazes as at render distance 7; in rain and thunder from 26 to 80 blocks toward the grey rain horizon (`weather`,
+  a dry eye; under water the clear range in any weather). The price in the rain: by day the grass at 26–40 blocks can
+  show one level more red than the game's (the picture's rain grass is already 5 units redder, 73 against 68, on the
+  65/81 midpoint — the first few % of fog push it over; F109).
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
@@ -396,9 +400,10 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   out to SUN_HALO_END_DEG 21.5°: the offset taken back near the sun and a glow added, at every time of day); the full
   moon a 4.9° square (MOON_HALF_DEG 2.45, shrinking alike) of the game's 8×8 texels (MOON_FACE, MOON_TEXELS; other
   phases mixed into the sky by moonIllumination) with MOON_HALO_ADD (16,23,40) fading to MOON_HALO_END_DEG 9°; no stars;
-  the haze (env.fog) = the frame's horizon colour less the offset (under water the blue water fog), from FOG_RANGES
-  (Overworld 76 → 112 blocks, F106); the 16 levels leave a few contour bands, on purpose — and are the sky's whole
-  remaining error, F107),
+  the haze (env.fog) = the frame's horizon colour less the offset (in rain and thunder the grey rain horizon; under
+  water the blue water fog), from FOG_RANGES — the game's own fog, radial: the Overworld in clear weather 76 → 112
+  blocks, in rain and thunder 26 → 80 with a dry eye (under water the clear range), F106; the 16 levels leave a few
+  contour bands, on purpose — and are the sky's whole remaining error, F107),
   `glyphs` (a picture = glyphs U+E200 + code on pages E2–F1, greys on F2; PICTURE_SCALES by width — every picture is
   192 GUI px wide; tiers **fine and text**, a stored 'simple' reads as fine), `caption` (caption lines, lore, biome
   keys).
@@ -1070,11 +1075,16 @@ tests/unit/sky.test.mjs RETAIL holds the game's colours with their poses):
 - F105 **Rain and thunder** are neutral greys by the same brightness: horizon 102 in both, zenith 127.2 (rain) and 51
   (thunder), night (6,6,9) → 0 — no offset, tint, halo, sun or moon. After `/weather` the sky light settles in about
   5 s and the sky colour about 30 s later: the 0.2.0 re-walk's rain horizon (105–108,110–112,116–117) and F80's
-  (123,138,154) were mid-fade.
-- F106 **The fog of distant terrain is radial:** unchanged up to about 72–76 blocks, then linear to the horizon colour
-  (less the offset) at about 112 blocks = the client's render distance of 7 chunks (8-block bins 80–88: 0.22 of the way,
-  88–96: 0.44, 96–104: 0.67, 104–112: 0.93; north, east and west alike; seen from 31.6 blocks up). 0.2.0's haze started
-  at 48 blocks; the game's grass stays (80–82,103–105,50–51) out to 64+ blocks.
+  (123,138,154) were mid-fade. With a dry eye they bring the terrain's fog much nearer (F106).
+- F106 **The fog of distant terrain is radial** (the same distance gives the same colour at the picture's centre and its
+  sides): in clear weather unchanged up to about 72–76 blocks, then linear to the horizon colour (less the offset) at
+  about 112 blocks = the client's render distance of 7 chunks (8-block bins 80–88: 0.22 of the way, 88–96: 0.44, 96–104:
+  0.67, 104–112: 0.93; north, east and west alike; seen from 31.6 blocks up); the game's grass stays
+  (80–82,103–105,50–51) out to 64+ blocks. In settled rain and thunder it starts at 26 blocks and is whole at 80, toward
+  the grey rain horizon (102 by day, 95 at sunset, (6,6,9) at night): 8-block bins 32–40: 0.17, 40–48: 0.32, 48–56:
+  0.47, 56–64: 0.63, 64–72: 0.78, 72–80: 0.92 (least squares over 2-block bins: start 25.5–26.75, end 79.25–80.75, rms
+  0.005–0.013 of the way, 6 poses — rain and thunder alike, tods 1300, 6000, 12000, 18000); the near ground there (68,88,46)
+  in rain, (57,73,41) in thunder (the light, F61). 0.2.0's haze started at 48 blocks in every weather.
 - F107 **The 16 levels are the floor:** the game's own sky colours, quantized to develop.js's levels, are CIELAB ΔE76
   4.3–6.9 (max 8.9) from themselves by clear day, 4.4–5.4 facing the sun, 5.8–6.7 (max 14) at sunset, 1.4–2.2 in rain
   and thunder, 1.0–1.4 at night. v0.2.1's picture sky sits on that floor (excess median 0.00 over 308 poses, ≤ 1.4 but
@@ -1096,7 +1106,11 @@ tests/unit/sky.test.mjs RETAIL holds the game's colours with their poses):
   10.47 → 2.34); oak SE 10.69 → 2.90 (2.89); far grass at 40–76 blocks (99,119,81) → (81,99,49) against the game's
   (82,105,51), ΔE76 11.4 → 3.6; the haze words 1.9–14.4 → 1.9–6.1. The sun's square in the pictures against the game's
   (intersection over union of their pixels): 1.0 facing it, at θ 12 and at sunset where 0.2.0's was 0.62–0.79; A5 0.986
-  → 0.977 (two edge pixels). Kit facts: `adb shell input mouse scroll X Y --axis VSCROLL,-10` scrolls the game's menus
+  → 0.977 (two edge pixels). The terrain in the rain (calib-sky's settled rain frame, per pixel): at 40–76 blocks 0.2.0
+  10.2, v0.2.1 with the clear range 14.6, with the rain range 8.4 (floor 5.9); at 26–40 blocks 6.2, 6.2, 11.3 (floor
+  5.1) — the picture's rain grass is (73,86,47) where the game's is (68,88,46), so the fog's first few % take its red
+  over the 65/81 midpoint; by depth code against calib-sky's rain and thunder poses the grass at 26–80 blocks 9.1–17.2
+  → 3.6–8.4 (floor 4.1–5.6). Kit facts: `adb shell input mouse scroll X Y --axis VSCROLL,-10` scrolls the game's menus
   with no touch; a teleport to the same place with a new rotation keeps the camera raised; after a join a copied scene
   world can still be fading its weather for about 30 s.
 
@@ -1196,4 +1210,5 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   `GLOW` drawn on the side of the sun (the sunrise tint by the view), the horizon band and exponential gradient
   `HORIZON_BAND_DEG` / `GRADIENT_DEG` / `zenithShare` (the sky plane: SKY_PLANE_DEG, planeShare), the linear additive
   halo `SUN_HALO_ADD` / `haloWeight` (the SUN_HALO table), the flat moon `MOON_RGB` and v0.1's moon halo `MOON_HALO_A`
-  (MOON_TEXELS / MOON_FACE, MOON_HALO_ADD); the Overworld haze from 48 blocks (FOG_RANGES 76 … 112).
+  (MOON_TEXELS / MOON_FACE, MOON_HALO_ADD); the Overworld haze from 48 blocks (FOG_RANGES 76 … 112); after the review:
+  one haze range for every weather (rain and thunder: FOG_RANGES.weather 26 … 80, F106).

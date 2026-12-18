@@ -133,6 +133,9 @@ function color(word, header = HEADERS.noon) {
  * plane, the view offset, the sunrise tint by the view, rain and thunder greys, the 9.66° sun with its halo table, the
  * textured moon — and FOG_RANGES.overworld 76…112 instead of 48…104): every Overworld picture moved in colour, B/W and
  * negative; the night pictures too (the far hills of the scene left the haze); IR and the Nether kept theirs.
+ * Re-recorded 2026-12-18 (the sky's fix pass: rain and thunder haze from 26 to 80 blocks, the game's rain fog, F106):
+ * rainNight's colour, B/W, night and negative (its field at 26–80 blocks greys toward the rain horizon); the clear and
+ * underwater pictures kept theirs (the additive moon and the underwater haze by the weather's light change none of them).
  */
 const GOLDEN = {
     noon: {
@@ -150,11 +153,11 @@ const GOLDEN = {
         negative: "38c0093bd569f8d5114b8c946f4cf04926c62e1976c30a00fe8866ddadba7dee",
     },
     rainNight: {
-        color: "15527c1d5ff88d71015f3467d524e4e017b981c7a7e658b05862f069760cf391",
-        bw: "706fe202516078cb4d7d54f4bac19c1f27d421cf9828b4e32ff94161041aeef0",
-        night: "fa723b448bf4fdb85e11fd790596938568d2b7750057363ab0c65203a6884309",
+        color: "98e051d3b18709252ee39f3d567fd0c29e0a2bab50187144dad0f8bb04790e0c",
+        bw: "08ce26d42f712b2eb3c5af27e765867c96f312cd58a8ae95a243c61f89155693",
+        night: "c959058f3bd8b60bd48f6b34a2e1f42717fc6d05c3eb956c8897159b3a324e8d",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "c24f9d77a833793a49d2c6f92c651302544900715eace179e9e0d2d59ba1b675",
+        negative: "8afb91285bbd7cc16b54be9270bdf2a2a8d09b43eb726d5031ddb84edd50c90f",
     },
     nether: {
         color: "7964903165250e9a433e2ff2687871e1bd56459ec3f9f82dc4a77a37f9004026",
@@ -495,17 +498,41 @@ test("haze: the colour moves toward the fog colour with depth, reaching it past 
     assert.equal(one(hazeWord(31), HEADERS.noon, "color"), rgbCode(fog[0], fog[1], fog[2]));
 });
 
-test("weather never moves the haze: a lit block short of the Overworld haze range develops the same in rain and thunder", () => {
-    const start = skyEnv(HEADERS.noon).fogStart;
-    const codes = [];
-    for (let dc = 0; dc <= 31; dc++) if (depthDistance(dc) <= start) codes.push(dc);
-    assert.ok(codes.some((dc) => depthDistance(dc) > 29), "covers the distances rain fog used to reach (> 29 blocks)");
-    for (const dc of codes) {
+test("rain and thunder bring the haze nearer, as the game's rain fog (F106): a lit block short of 26 blocks develops the same in clear weather, rain and thunder (L holds the light); from 26 blocks it moves toward the grey rain horizon, linearly, all of it from 80; at 26–76 blocks clear weather leaves it alone; under water the clear range in any weather", () => {
+    const rain = { ...HEADERS.noon, wx: "rain" }, thunder = { ...HEADERS.noon, wx: "thunder" };
+    const env = skyEnv(rain);
+    assert.deepEqual([env.fogStart, env.fogEnd, skyEnv(thunder).fogStart, skyEnv(thunder).fogEnd], [26, 80, 26, 80]);
+    const before = [], within = [];
+    for (let dc = 0; dc <= 31; dc++) (depthDistance(dc) <= env.fogStart ? before : within).push(dc);
+    assert.ok(before.some((dc) => depthDistance(dc) > 24) && within.length >= 7, "covers both sides of 26 blocks");
+    for (const dc of before) {
         const w = nearBlock({ albedo: 1, L: 15, S: 15, depth: dc, flags: FLAG_FOLIAGE });
         for (const p of PROCESSES) {
             const ref = one(w, HEADERS.noon, p);
-            assert.equal(one(w, { ...HEADERS.noon, wx: "rain" }, p), ref, `${p} dc ${dc} rain`);
-            assert.equal(one(w, { ...HEADERS.noon, wx: "thunder" }, p), ref, `${p} dc ${dc} thunder`);
+            assert.equal(one(w, rain, p), ref, `${p} dc ${dc} rain`);
+            assert.equal(one(w, thunder, p), ref, `${p} dc ${dc} thunder`);
+        }
+    }
+    // farther: the near colour moved toward the rain's haze colour (its grey horizon) by the fog fraction
+    const fog = env.fog.map((c) => c / 255), base = color(nearBlock({ albedo: 29, L: 12, S: 12, depth: 0 }), rain);
+    assert.ok(fog[0] === fog[1] && fog[1] === fog[2] && Math.abs(fog[0] * 255 - 102) < 1e-9, `the rain's grey: ${env.fog}`);
+    let prev = 0;
+    for (const dc of within) {
+        const f = fogFraction(env, depthDistance(dc)), got = color(nearBlock({ albedo: 29, L: 12, S: 12, depth: dc }), rain);
+        assert.ok(got.every((v, k) => Math.abs(v - (base[k] + (fog[k] - base[k]) * f)) < 1e-12), `dc ${dc}: ${got}`);
+        assert.ok(f > prev || f === 1, `dc ${dc}: hazier with the distance`);
+        prev = f;
+        if (depthDistance(dc) >= 80) assert.deepEqual(got, fog, `dc ${dc}: all grey from 80 blocks`);
+        // clear weather leaves it alone out to 76 blocks (the game's clear fog)
+        if (depthDistance(dc) <= 76) assert.equal(one(nearBlock({ albedo: 29, L: 15, S: 15, depth: dc }), HEADERS.noon, "color"), one(nearBlock({ albedo: 29, L: 15, S: 15, depth: 0 }), HEADERS.noon, "color"), `clear dc ${dc}`);
+    }
+    assert.ok(Math.abs(fogFraction(env, depthDistance(25)) - (depthDistance(25) - 26) / 54) < 1e-12, "46 blocks: 37 % of the way");
+    // under water (the capture mixed the water in, §6): the clear range in rain and thunder too — 28–74 blocks unhazed
+    for (const wx of ["rain", "thunder"]) {
+        for (const dc of [22, 25, 28]) {
+            const w = packPixel({ kind: KIND_BLOCK, albedo: 2, L: 12, S: 12, heat: 2, face: FACE_UP, depth: dc, flags: FLAG_WATER });
+            for (const p of PROCESSES) assert.equal(one(w, { ...HEADERS.noon, uw: 1, wx }, p), one(w, HEADERS.noon, p), `${wx} under water dc ${dc} ${p}`);
+            assert.notEqual(one(w, { ...HEADERS.noon, wx }, "color"), one(w, HEADERS.noon, "color"), `${wx} with a dry eye dc ${dc}: hazed`);
         }
     }
 });

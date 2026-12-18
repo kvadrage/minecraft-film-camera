@@ -29,11 +29,13 @@
 //    Stars (sparse points) are not drawn.
 //  * Nether: one uniform colour per biome = its fog colour (no sky); End: #0B080C.
 //  * Haze (fog): the frame's horizon colour less the view offset (the far terrain on the game's screen fades into exactly
-//    that colour, F100), with a start/end distance per dimension (FOG_RANGES; the Overworld's from the game's own fog,
-//    F106). Underwater (uw) the haze colour is a blue water fog (what haze words show), but the range stays the
-//    dimension's: the capture already mixed the water into every block and entity albedo by its distance (§6,
-//    capture_plan.js waterMix), so a second, short water fog here would tint them twice. Light is NOT here: L already
-//    holds time and weather (F21) — this is only the sky's own colour and the haze it blends toward.
+//    that colour, F100; in rain and thunder the grey rain horizon), with a start/end distance per dimension and, in the
+//    Overworld, per weather (FOG_RANGES: the game's own fog, radial from the eye — clear 76 … 112 blocks, rain and
+//    thunder 26 … 80, F106). Underwater (uw) the haze colour is a blue water fog (what haze words show), but the range
+//    stays the dimension's clear one in any weather: the capture already mixed the water into every block and entity
+//    albedo by its distance (§6, capture_plan.js waterMix), so a second, short water fog here would tint them twice.
+//    Light is NOT here: L already holds time and weather (F21) — this is only the sky's own colour and the haze it
+//    blends toward.
 // The picture shows each channel on 16 levels (develop.js LEVELS): the game's own sky colours already quantize to
 // CIELAB ΔE76 4–7 by clear day (F107) — no model can come closer within today's codes.
 // Colours are [r, g, b] in 0..255 (floats allowed); directions are unit vectors (raymath.js conventions: +X east,
@@ -168,16 +170,22 @@ export const MOON_HALO_END_DEG = 9;
 
 /** @typedef {{ readonly start: number, readonly end: number }} FogRange */
 /**
- * Fog ranges in blocks: no haze before start, full fog colour at end (haze blend, §9). The same in any weather and
- * under water (see the header). The Overworld's is the retail game's own fog (F106): terrain unchanged out to 76 blocks,
- * then linear to the horizon colour at 112 = the client's render distance of 7 chunks. A host at simulation distance 4
- * (the iPad) lets the capture resolve terrain out to 64–80 blocks (the ticking chunks, F46; depth code 28 = 73.7
- * blocks): it stays clear, as on the game's screen (v0.2.0 hazed it from 48 blocks); the far pixels the capture cannot
- * resolve (haze words) keep the haze colour.
- * @type {Readonly<Record<"overworld" | "nether" | "end", FogRange>>}
+ * Fog ranges in blocks: no haze before start, full fog colour at end (haze blend, §9), by the distance from the eye. The
+ * Overworld's are the retail game's own fog at the client's render distance of 7 chunks (F106), radial (the same at the
+ * picture's centre and its sides):
+ *  * `overworld`, clear weather: terrain unchanged out to 76 blocks, then linear to the horizon colour (less the view
+ *    offset) at 112. A host at simulation distance 4 (the iPad) lets the capture resolve terrain out to 64–80 blocks (the
+ *    ticking chunks, F46; depth code 28 = 73.7 blocks): it stays clear, as on the game's screen (v0.2.0 hazed it from 48
+ *    blocks).
+ *  * `weather`, rain and thunder with a dry eye: linear from 26 blocks to the grey rain horizon at 80 — 102 by day, 95 at
+ *    sunset, (6, 6, 9) at night; rain and thunder alike (6 retail poses, rms 0.5–1.3 % of the way).
+ * The far pixels the capture cannot resolve (haze words) are the haze colour. Under water the dimension's clear range
+ * holds in any weather (see the header).
+ * @type {Readonly<Record<"overworld" | "weather" | "nether" | "end", FogRange>>}
  */
 export const FOG_RANGES = Object.freeze({
     overworld: Object.freeze({ start: 76, end: 112 }),
+    weather: Object.freeze({ start: 26, end: 80 }),
     nether: Object.freeze({ start: 12, end: 64 }),
     end: Object.freeze({ start: 64, end: 160 }),
 });
@@ -416,6 +424,8 @@ export function skyEnv(h) {
             const w = rise.alpha * ((1 + cosView) / 2) ** 2; // cos⁴(θ/2)
             if (w > 0) horizon = mixRgb(horizon, rise.rgb, w);
             offset = viewOffset(cosView, sun.y);
+        } else if (!uw) {
+            range = FOG_RANGES.weather; // the game's rain fog (F106); an eye under water keeps the clear range
         }
     }
     /** @type {RGB} */

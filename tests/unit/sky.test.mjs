@@ -1,7 +1,8 @@
 // src/behavior_pack/scripts/core/sky.js — run: node --test tests/unit/sky.test.mjs
 // Spec §9: the sky by dimension, time and weather; sun and moon from tod; Nether biome fog colours; End #0B080C; haze
-// blends toward the frame's horizon colour by distance. Weather only colours the sky (§6 step 2): never the haze range.
-// Under water the capture already mixed the water in (§6): only the haze colour changes.
+// blends toward the frame's horizon colour by distance. Rain and thunder grey the sky and, with a dry eye, bring the haze
+// nearer — the game's own rain fog (F106; v0.1's spec §6 step 2 had weather colour the sky only). Under water the
+// capture already mixed the water in (§6): only the haze colour changes, the range is the clear one.
 // v0.2.1 (2026-12-18): the sky against the retail game at 310 poses (RETAIL below; CLAUDE.md F100–F109).
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -199,6 +200,14 @@ const RETAIL = Object.freeze({
         ["Dt23750-E-p10", 23750, -90, -9.998, 60, 1.48, 12.5, 19.88, 85.13, 116, 116, 123], ["Dt23750-E-p10", 23750, -90, -9.998, 60, 1.48, 13.5, 18.28, 80.63, 112, 111, 118], ["Dt23750-E-p10", 23750, -90, -9.998, 60, 1.48, 15.5, 18.11, 77.67, 103, 103, 115],
         ["D13000-W-p10", 13000, 90, -9.998, 60, 13.47, 7.5, 3.89, 271.22, 102, 110, 116], ["D13000-W-p10", 13000, 90, -9.998, 60, 13.47, 13.5, 6.74, 278.56, 80, 89, 107], ["D13000-W-p10", 13000, 90, -9.998, 60, 13.47, 15.5, 6.67, 258.1, 80, 88, 107],
         ["D13000-W-p10", 13000, 90, -9.998, 60, 13.47, 17.5, 6.59, 255.3, 79, 87, 107],
+    ],
+    // the terrain fog in settled rain and thunder, radial from the eye (1.62 above the flat grass): the share of the way
+    // from the near ground's colour to the far one, by 8-block bins (the bin's mean distance): [id, weather, tod, [[d, f]…]]
+    rainFog: [
+        ["E1300R-N-p20", "rain", 1300, [[27.6, 0.02], [35.5, 0.17], [43.8, 0.32], [51.8, 0.47], [59.8, 0.63], [67.9, 0.78], [75.9, 0.92], [83.9, 1]]],
+        ["E1300T-N-p20", "thunder", 1300, [[27.6, 0.02], [35.5, 0.17], [43.8, 0.33], [51.8, 0.48], [59.8, 0.63], [67.9, 0.77], [75.9, 0.91], [83.9, 1]]],
+        ["E12000R-W-p10", "rain", 12000, [[27.6, 0.05], [35.7, 0.2], [43.7, 0.35], [51.8, 0.5], [59.8, 0.64], [67.9, 0.79], [75.8, 0.93], [83.7, 1]]],
+        ["E18000R-E-p10", "rain", 18000, [[27.6, 0.02], [35.7, 0.16], [43.7, 0.31], [51.8, 0.45], [59.8, 0.63], [67.9, 0.77], [75.8, 0.89], [83.7, 1]]],
     ],
     // the full moon at the zenith (tod 18000): its halo by 1° rings: [id, tod, yaw, pitch, vfov, ψ, el, az, r, g, b]
     moonHalo: [
@@ -454,23 +463,44 @@ test("RETAIL: the level view — at a pitch of exactly 0 the game draws no gradi
     assert.equal(skyEnv({ tod: 1300, pitch: -0.01 }).flat, false);
 });
 
-test("FOG_RANGES: the Overworld's haze from the game's own fog — none to 76 blocks, linear to the horizon colour at 112 (retail, radial: 80–88 0.22, 88–96 0.44, 96–104 0.67, 104–112 0.93); weather never moves it; Nether and End as before", () => {
+test("FOG_RANGES: the Overworld's haze from the game's own fog, radial — clear: none to 76 blocks, linear to the horizon colour at 112 (80–88 0.22, 88–96 0.44, 96–104 0.67, 104–112 0.93); rain and thunder with a dry eye: from 26 blocks to the grey rain horizon at 80 (the RETAIL bins by day, at sunset and at night within 0.04); under water the clear range in any weather; Nether and End as before", () => {
     assert.deepEqual({ ...FOG_RANGES.overworld }, { start: 76, end: 112 });
     const env = skyEnv({ tod: 1300 });
     for (const [d, f] of [[72, 0], [84, 0.22], [92, 0.44], [100, 0.67], [108, 0.93], [120, 1]]) {
         assert.ok(Math.abs(fogFraction(env, d) - f) <= 0.06, `${d} blocks: ${fogFraction(env, d)} vs ${f}`);
     }
     // the terrain a host at simulation distance 4 lets the capture resolve (its ticking chunks: 64–80 blocks, F46) is not
-    // hazed: every depth code up to 79 blocks (code 28 = 73.7) stands for a distance before the haze
+    // hazed in clear weather: every depth code up to 79 blocks (code 28 = 73.7) stands for a distance before the haze
     assert.equal(depthCode(79), 28);
     for (let dc = 0; dc <= 28; dc++) assert.equal(fogFraction(env, depthDistance(dc)), 0, `depth code ${dc}`);
     assert.ok(fogFraction(env, depthDistance(29)) > 0, "code 29 (86 blocks) is a little hazed, as at render distance 7");
-    for (const wx of ["rain", "thunder"]) {
-        const e = skyEnv({ tod: 6000, wx });
-        assert.deepEqual([e.fogStart, e.fogEnd], [76, 112], `${wx}: the same range`);
+    // rain and thunder: the game's rain fog (the same in both, by day, at sunset and at night), toward the frame's haze
+    // colour = the grey rain horizon (102 by day, 95 at sunset, (6, 6, 9) at night: the far ground on the screen)
+    assert.deepEqual({ ...FOG_RANGES.weather }, { start: 26, end: 80 });
+    for (const [id, wx, tod, bins] of RETAIL.rainFog) {
+        const e = skyEnv({ tod, wx, yaw: 0, pitch: -20 });
+        assert.deepEqual([e.fogStart, e.fogEnd], [26, 80], `${id}: the rain range`);
+        for (const [d, f] of bins) assert.ok(Math.abs(fogFraction(e, d) - f) <= 0.04, `${id} ${d} blocks: ${fogFraction(e, d).toFixed(3)} vs the screen's ${f}`);
+    }
+    for (const [tod, want] of [[1300, [102, 102, 102]], [12000, [95, 95, 95]], [18000, [6, 6, 9]]]) {
+        assert.ok(maxDiff(skyEnv({ tod, wx: "rain" }).fog, want) <= 0.6, `the rain haze at ${tod}: ${skyEnv({ tod, wx: "rain" }).fog}`);
+    }
+    // the depth codes the capture stores at 26–80 blocks (22: 28.6 … 28: 73.7) are each hazed in the rain, more the farther
+    let prev = 0;
+    for (let dc = 22; dc <= 28; dc++) {
+        const f = fogFraction(skyEnv({ tod: 6000, wx: "rain" }), depthDistance(dc));
+        assert.ok(f > prev && f < 1, `depth code ${dc}: ${f}`);
+        prev = f;
+    }
+    assert.equal(fogFraction(skyEnv({ tod: 6000, wx: "thunder" }), depthDistance(21)), 0, "code 21 (24.4 blocks) is clear");
+    // under water the capture mixed the water in (§6): the clear range, rain or not
+    for (const wx of ["clear", "rain", "thunder"]) {
+        const e = skyEnv({ tod: 6000, wx, uw: 1 });
+        assert.deepEqual([e.fogStart, e.fogEnd], [76, 112], `${wx} under water: the clear range`);
     }
     assert.deepEqual([skyEnv({ dim: "nether" }).fogStart, skyEnv({ dim: "nether" }).fogEnd], [12, 64]);
     assert.deepEqual([skyEnv({ dim: "the_end" }).fogStart, skyEnv({ dim: "the_end" }).fogEnd], [64, 160]);
+    assert.deepEqual([skyEnv({ dim: "nether", wx: "rain" }).fogStart, skyEnv({ dim: "the_end", wx: "thunder" }).fogEnd], [12, 160], "no weather there");
 });
 
 test("fog: none before fogStart, all fog colour from fogEnd, linear between; underwater a blue haze colour, same range", () => {
@@ -501,7 +531,7 @@ test("fog: none before fogStart, all fog colour from fogEnd, linear between; und
 
 test("tables are frozen; the weather word, time of day and dimension fold as before", () => {
     assert.equal(TICKS_PER_DAY, 24000);
-    for (const t of [SKY_COLOURS, SKY_COLOURS.clear, SKY_COLOURS.clear.zenith, FOG_RANGES, NETHER_FOG, SUN_HALO, SUN_HALO[0], MOON_TEXELS, MOON_FACE, MOON_FACE[0], HORIZON_FLOOR]) assert.ok(Object.isFrozen(t));
+    for (const t of [SKY_COLOURS, SKY_COLOURS.clear, SKY_COLOURS.clear.zenith, FOG_RANGES, FOG_RANGES.weather, NETHER_FOG, SUN_HALO, SUN_HALO[0], MOON_TEXELS, MOON_FACE, MOON_FACE[0], HORIZON_FLOOR]) assert.ok(Object.isFrozen(t));
     assert.equal(normTod(0), 0);
     assert.equal(normTod(24000), 0);
     assert.equal(normTod(30000), 6000);
