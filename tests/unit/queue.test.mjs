@@ -57,6 +57,9 @@ test("one active job world-wide; captures and developments share the slot; each 
     const d2 = ok(enqueue(q, { playerId: "B", kind: "develop" }, 41));
     assert.equal(startNext(q, 42), d1);
     assert.equal(startNext(q, 43), d1, "a waiting development does not set an active one aside");
+    // …not even for a moment (set aside and resumed in one call would make it look freshly resumed every tick: the
+    // watchdog would never see it idle, and its turn's account would never be cleared)
+    assert.deepEqual([isAside(d1), d1.asideTicks, d1.resumedTick], [false, 0, undefined], "never set aside: only a waiting capture does that");
     release(q, d1.jobId, 50);
     assert.equal(startNext(q, 51), d2);
 });
@@ -131,6 +134,7 @@ test("v0.2 rule (b): an ACTIVE development is set aside at the next tick boundar
     assert.equal(startNext(q, 61), d, "the development that had started goes on before the next one starts");
     assert.equal(d.startedTick, 1);
     assert.equal(d2.startedTick, undefined);
+    assert.deepEqual([d.asideTicks, d.resumedTick, jobAge(d, 61)], [35 + 9, 61, 10 + 6], "the second stretch aside (52 → 61) adds to the first: its age is still the ticks it held the slot");
     release(q, d.jobId, 70);
     assert.equal(startNext(q, 71), d2);
 });
@@ -378,6 +382,20 @@ test("cap 16 counts the active job; a full queue refuses without side effects", 
     assert.equal(reservedFrames(q), QUEUE_CAP);
     release(q, /** @type {any} */ (q.active).jobId, 12);
     ok(enqueue(q, { playerId: "late", kind: "capture" }, 13));
+});
+
+test("v0.2 cap 16 holds for per-kind jobs too: five players' three captures and a development fill the queue — a sixth player's capture and development are refused 'full' (the only world-wide bound: perKind counts a player's own jobs)", () => {
+    const q = createQueue();
+    for (let p = 0; p < 5; p++) for (let i = 0; i < PLAYER_CAPTURES_MAX; i++) ok(enqueue(q, { playerId: `P${p}`, kind: "capture", reserve: 1, perKind: PLAYER_CAPTURES_MAX }, p));
+    ok(enqueue(q, { playerId: "P0", kind: "develop", perKind: PLAYER_DEVELOPS_MAX }, 6));
+    assert.equal(size(q), QUEUE_CAP);
+    const before = JSON.stringify(jobs(q));
+    assert.deepEqual(enqueue(q, { playerId: "late", kind: "capture", reserve: 1, perKind: PLAYER_CAPTURES_MAX }, 7), { ok: false, reason: "full" });
+    assert.deepEqual(enqueue(q, { playerId: "late", kind: "develop", perKind: PLAYER_DEVELOPS_MAX }, 7), { ok: false, reason: "full" });
+    assert.deepEqual(enqueue(q, { playerId: "P1", kind: "develop", perKind: PLAYER_DEVELOPS_MAX }, 7), { ok: false, reason: "full" }, "a player with room for a development of theirs: the queue is full all the same");
+    assert.equal(JSON.stringify(jobs(q)), before, "nothing changed");
+    release(q, jobsOf(q, "P4")[0].jobId, 8);
+    ok(enqueue(q, { playerId: "late", kind: "capture", reserve: 1, perKind: PLAYER_CAPTURES_MAX }, 9));
 });
 
 test("release exactly once; a released id never releases again or touches other jobs", () => {
@@ -659,6 +677,42 @@ test("v0.2 watchdog and a development set aside: it is not aged while it stands 
     assert.equal(jobAge(h.d, last), JOB_MAX_TICKS);
     markWork(h.d, last + 1);
     assert.equal(watchdog(h.q, last + 1)[0].job, h.d, "its two minutes of the slot are over, whatever it does");
+});
+
+test("v0.2 watchdog and a development set aside AGAIN AND AGAIN (frame after frame while a film develops): every stretch aside adds to asideTicks, so 3000 ticks aside over thirty stretches never count towards JOB_MAX_TICKS — it is aged by the few hundred ticks it held the slot, and goes on", () => {
+    const q = createQueue();
+    const d = ok(enqueue(q, { playerId: "A", kind: "develop", perKind: 1 }, 0));
+    let t = 1;
+    assert.equal(startNext(q, t), d);
+    markWork(d, t);
+    let held = 0, aside = 0; // held: the ticks it held the slot after its first (jobAge counts from startedTick)
+    /** One tick: the watchdog, the tick boundary, a slice of whoever holds the slot. */
+    const tick = () => {
+        t += 1;
+        assert.deepEqual(watchdog(q, t), [], `tick ${t}: nothing is released (the development held the slot ${jobAge(d, t)} ticks, stood aside ${d.asideTicks})`);
+        const a = /** @type {any} */ (startNext(q, t));
+        markWork(a, t);
+        return a;
+    };
+    for (let round = 0; round < 30; round++) {
+        // a frame is shot: it takes the slot at the next tick boundary (after the development's turn, if it has one)
+        const c = ok(enqueue(q, { playerId: "B", kind: "capture", reserve: 1, perKind: 3 }, t));
+        while (tick() !== c) held += 1;
+        for (let k = 1; k < 100; k++) assert.equal(tick(), c);
+        aside += 100;
+        release(q, c.jobId, t);
+        // no frame waits: the development goes on for ten ticks
+        for (let k = 0; k < 10; k++) {
+            assert.equal(tick(), d);
+            held += 1;
+        }
+    }
+    assert.equal(d.asideTicks, aside, "every stretch aside is counted, not only the last");
+    assert.ok(d.asideTicks > JOB_MAX_TICKS, `more ticks aside (${d.asideTicks}) than a job may hold the slot`);
+    assert.equal(jobAge(d, t), held, "its age: the ticks it held the slot");
+    assert.ok(jobAge(d, t) < JOB_MAX_TICKS / 4);
+    assert.equal(d.startedTick, 1, "started once");
+    assert.deepEqual(jobs(q), [d], "still in the queue, working");
 });
 
 test("v0.2 a development set aside leaves the queue like any job, exactly once: cancel, its player leaving; the interval stops only when the queue is empty", () => {
