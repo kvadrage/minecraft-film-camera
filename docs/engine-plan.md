@@ -269,12 +269,23 @@ Memory only: anything that must survive a rejoin or a restart lives in a player 
 
 | Item / property | Fields and writers |
 |---|---|
-| camera `filmcam:cam` (≤ 300 B) | `{v:1, id, mode, zoom, film}` — A writes `id` (first raise, `cameraInit`) and `mode`/`zoom` (at lower, `cameraWrite`; the R5 fallback menu); B writes `film` (load, commit `n`/`m`, rewind → null). **Always `ctx.items.updateCam(slot, c => ({...c, <your fields>}))`**: it re-reads, keeps the other area's fields, refuses an unreadable value, rewrites the lore. |
-| exposed film `filmcam:film` (≤ 400 B) | `{v:1, roll, cap, shot, by, byId, t0, t1, fr, m}` — B creates it (`ctx.items.newExposedFilm`) at a rewind; C updates `fr`/`m` after a partial develop (`ctx.items.writeFilm`, keep `t0`/`t1`) and removes it when emptied. |
+| camera `filmcam:cam` (≤ 300 B) | `{v:1, id, mode, zoom, film}` (v0.2: `film.dev` = the frame indexes already developed in the camera, absent when none) — A writes `id` (first raise, `cameraInit`) and `mode`/`zoom` (at lower, `cameraWrite`; the R5 fallback menu); B writes `film` (load, commit `n`/`m`, rewind → null). **Always `ctx.items.updateCam(slot, c => ({...c, <your fields>}))`**: it re-reads, keeps the other area's fields, refuses an unreadable value, rewrites the lore. |
+| exposed film `filmcam:film` (≤ 400 B) | `{v:1, roll, cap, shot, by, byId, t0, t1, fr, m}` (v0.2: `dev` carried over from the camera at the rewind) — B creates it (`ctx.items.newExposedFilm`) at a rewind; C updates `fr`/`m` after a partial develop (`ctx.items.writeFilm`, keep `t0`/`t1`) and removes it when emptied. |
 | snapshot `filmcam:snap` + `filmcam:pic` (≤ 8,000 B) | C creates them at the darkroom commit, D re-creates them from a frame record (`frames.snapshotItem(rec)`): both through `ctx.items.newSnapshot({typeId, snap, pic, name?})`. Final: never rewritten. |
 | lore | derived by item_data, written with the data: camera 'Film: 3/12 ∙ Night view' / 'No film ∙ Plain view'; film 'Frames: 9 ∙ Alex' (`filmcam.lore.film`); snapshot `caption.snapshotLore`. |
 
 ## 8. The work queue (`ctx.queue`, `engine/queue_engine.js`)
+
+**v0.2 (2026-12-17/18) — this section is the v0.1 contract; the queue changed since.** ≤ 16 jobs; per player up to 3
+captures and 1 development (`perKind`); several capture jobs of different players may wait, ONE job is active at a
+time; captures before developments (a free slot goes to the oldest waiting capture; a running development is set aside
+at a tick boundary for a waiting capture and resumed when none waits; no development starts or continues while a
+capture enqueued before it is unreleased; 120 ticks aside earn a development a 20-tick turn, only before later
+captures); capture slices 20 ms with the pacer 20 → 10 → 5 (5 at captureLoad light), develop slices 5 / 2.5 ms; the
+watchdog: 400 ticks without work or 2400 of holding the slot. `jobs()` lists the active job, then parked, then waiting
+in enqueue order (a set-aside development among the waiting with `asideTick`); `status().aside` names it. Code and
+tests: `core/queue.js`, `engine/queue_engine.js`, `tests/unit/queue.test.mjs`, `engine_queue.test.mjs`; the rules in
+CLAUDE.md (Architecture).
 
 B's capture jobs and C's develop jobs share ONE queue: FIFO, ≤ 8 jobs, one per player, **one active job world-wide**,
 one `runInterval` slice per tick that exists only while jobs exist, the time budget `rayBudgetMs(captureLoad)` (5 ms /

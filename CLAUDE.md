@@ -130,8 +130,15 @@ v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owne
 - **Negatives are the plain inversion of each channel** (night negatives look flat).
 - **The shot gap: 12 ticks** (`core/press.js` SHOT_GAP_TICKS — a routed shutter press within 0.6 s of the player's last
   accepted shot takes no frame and shows nothing: a double tap is one frame).
-- **At the table nothing is 'busy'**: a development queues behind the player's own captures, frames still being
-  exposed are planned and charged, one lost on the way is dropped with its cost.
+- **Captures before developments** (`core/queue.js`): a development stands aside for every waiting capture, so a frame
+  is ready about a second after the shot even while a full film develops; 'Developing… N%' stands still meanwhile, and
+  under nonstop shooting a 12-frame development gets a 20-tick turn after every 120 ticks aside (about 40 s instead of
+  about 6 — a node model, not measured in the game).
+- **At the table nothing is 'busy'** for the player's own frames: frames still being exposed are planned and charged,
+  one lost on the way is dropped with its cost.
+- **Data this version cannot read is kept** (a newer version's Photo Frame record, film frame or camera): a break
+  keeps the frame's record, the spot then refuses a new snapshot until an operator clears it with `/filmcam:frames`;
+  an all-damaged film has no [Discard the film].
 - **Texts**: a frame still being finished reads 'This frame is still being exposed…' / «Кадр ещё готовится…» (v0.1's
   «Экспозиция…» is gone with the wait); the Simple picture tier is retired (fine and text; a stored 'simple' reads fine).
 - **Kept as they are, each an owner question**: a frame whose scene unloaded before its rays were cast is stored as a
@@ -183,10 +190,10 @@ src/behavior_pack/
       queue), entities.js (THE camera's entity query: the nearest in view, F59; no game import), blocks.js
       (registerBlockComponents, called FIRST in startup in its own try/catch, F16)
     A viewfinder: viewfinder_engine.js (install) → vf_engine.js (reducer effects, exits, safety nets, menu; MENU_ZOOM,
-      SNEAK_SHOOTS), vf_thermal.js (thermal markers, own entity query, hot-block grid)
+      SNEAK_SHOOTS), vf_thermal.js (thermal markers, own entity query + the large types of entities.js, hot-block grid)
     B capture + film: capture_engine.js / film_engine.js (installs), capture_env.js (the only B module with the game
       API), capture_area.js (the instant shutter, sounds, job, commit, the weather handler), capture_world.js (the
-      CaptureWorld adapter, CAPTURE_SIZE, readSnapshot: pose + entities + the weather from the sky, F61),
+      CaptureWorld adapter, CAPTURE_SIZE, CAPTURE_OWN_BLOCKS, readSnapshot: pose + entities + the weather from the sky, F61),
       film_area.js (load, rewind — waits for pending captures and a development —, eject, sweep incl. cursor / ender
       chest / bundles, prune)
     C viewers + darkroom: viewer_engine.js, viewer_flow.js, viewer_pages.js (negatives — also of the film in the
@@ -283,9 +290,17 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   plants see-through by a hash per texel column against cover 0.3 / 0.4 / 0.55; NOT_THIN keeps bushy and flat plants
   opaque; PLANT_NEAR 1 block is always passed), `mobModels` (`mobmodels`: box models of 20 common mobs + aliases,
   turned by body yaw, scaled to the AABB; only for a mob ≥ MODEL_MIN_ROWS 4 picture rows tall, smaller ones stay one
-  box), `adaptive` (grid first, equal neighbours copied; entity rectangles always traced; from ADAPTIVE_MIN_W 120)),
-  `queue` (job queue ≤ 16, up to 3 jobs per player, runSlice with the ms budget, the pacer 20 → 10 → 5 ms, the
-  watchdog: 400 ticks WITHOUT work or 2400 after activation).
+  box), `adaptive` (grid first, equal neighbours copied; entity rectangles always traced; from ADAPTIVE_MIN_W 120);
+  a fourth, `ownBlocks`, is switched on by engine/capture_world.js CAPTURE_OWN_BLOCKS (off = v0.1): the Darkroom Table
+  and the Photo Frame in ALBEDO entries nearest their textures (OWN_BLOCK_COLORS: table sides 26, top 65; the frame by
+  its `filmcam:pic` state 21 / 64 / 80 / 84 / 46, else 64 — recomputed from the PNGs by capture_rules.test)),
+  `queue` (job queue ≤ 16, up to 3 captures AND 1 development per player (perKind), runSlice with the ms budget, the
+  pacer 20 → 10 → 5 ms; **captures before developments**: a free slot goes to the oldest waiting capture, a running
+  development is set aside at a tick boundary for a waiting capture and resumed when none waits (its start() runs
+  once, job.data keeps its work); the invariant: no development starts or continues while a capture enqueued BEFORE it
+  is unreleased (waiting, active or parked); the starving bound: 120 ticks aside since its last ≥ 20-tick stretch earn
+  a development a 20-tick turn, only before LATER captures; the watchdog: 400 ticks WITHOUT work or 2400 of holding the
+  slot — a set-aside development is not aged and its stretches aside are left out of its age).
 - Develop: `develop` (B/W, colour, night, IR, negative → **true-colour codes**: 0–4095 = rgb444 on 16 perceptual
   levels round(255·(k/15)^1.5), 4096–4351 = 256 greys for B/W; no dither, no grain; a negative inverts each channel
   before quantizing; the word memo develops each distinct pixel word once), `sky` (sky/haze colours by time, weather,
@@ -299,7 +314,11 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   `thermal` (v0.2: every marker on the eye→target line with its size by angle; clear sight → at min(distance, 16);
   hidden → on the occluder's near face, only ≤ 28 blocks away through ≤ 3 blocks, at 75 % brightness; far mobs one
   blob; players like mobs but not through walls while sneaking, invisible never; candidates = the nearest IN VIEW
-  (`nearestInCone`), ≤ 24; ≤ 40 rays and 48 spawns per viewer per emission, 160 per tick, a 10-tick occluder cache),
+  (`nearestInCone`), ≤ 24; ≤ 40 rays and 48 spawns per viewer per emission, 160 per tick, a 10-tick occluder cache;
+  the large types of engine/entities.js LARGE_TYPES — the ender dragon — are asked for by type and keep their reach
+  as the cone margin; a wide box (half-side over WIDE_EXTENT 2.5) puts its near points around the box point nearest
+  the view axis (focusOf), a far one whose centre is outside the picture's own cone (pictureHalfAngle) gets one marker
+  there, and a wide box with no point in the cone costs no ray),
   `actionbar` (arbiter), `ui_codes` (title codes, picture markers per width).
 - World: `film_store` (world film store over a KV adapter {get, set(k, undefined)=delete, ids}: index, caps 192/96
   frames and — v0.2 — a byte budget of 5,116,800 B world-wide / half per photographer, records in parts,
@@ -311,8 +330,8 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
 Engine (P3–P5, 2026-12-13; contract `docs/engine-plan.md`): main.js installs the foundation, then the areas in a
 fixed order; each area fills its ENGINE functions with implement() and talks to the others only through ENGINE and
 ctx. One press router (press_engine) turns itemUse / before.playerInteractWithBlock / Entity into raise, shutter,
-menu, negatives, viewer, book, table and frame actions; one work queue (≤ 16 jobs, ≤ 3 per player) runs capture
-jobs at 20 ms per tick — backing off to 10 / 5 after a tick over 60 ms and back up after 20 fast ticks, 5 at
+menu, negatives, viewer, book, table and frame actions; one work queue (≤ 16 jobs, ≤ 3 captures + 1 development per
+player, captures first: a running development is set aside for them) runs capture jobs at 20 ms per tick — backing off to 10 / 5 after a tick over 60 ms and back up after 20 fast ticks, 5 at
 captureLoad light — and develop jobs at 5 / 2.5 ms; its watchdog releases a job after 400 ticks WITHOUT work or 2400
 ticks after activation; world data goes through the KV adapters into the film store (`filmcam:fr|<roll>|<i>[|<k>]`)
 and the frame records. Measured on emulated BDS 1.26.66.1 in v0.2 (160×120): a photo of the stage scene 0.40–0.46 s
@@ -342,8 +361,10 @@ handler stored in `filmcam:wx` (F60, F61). **The shot gap**: `core/press.js` SHO
 within 12 ticks of the player's last ACCEPTED shot (`session.shotAt`, stamped by capture_area only after the enqueue;
 'No film' and 'Camera busy' start no gap) is dropped silently, still cancelled; direct ENGINE.capture.shutter calls
 are not gated. **The table never says 'Camera busy' for the player's own frames**: the develop job is enqueued with
-perPlayer PLAYER_CAPTURES_MAX + 1 behind the player's captures, `planDarkroom` plans and charges frames still being
-exposed (`isPending`), the commit drops one lost on the way with its cost; a camera's film lists 'Blank frames: N' for
+perKind PLAYER_DEVELOPS_MAX (1) beside the player's captures (captures enqueued before it are stored first, any later
+one sets it aside; a developer may shoot 3 frames during their development; a development that has not started posts
+no progress line, one set aside posts its N% standing still and the table's D1 says 'Developing… wait for the
+snapshots'), `planDarkroom` plans and charges frames still being exposed (`isPending`), the commit drops one lost on the way with its cost; a camera's film lists 'Blank frames: N' for
 frames with neither a record nor a capture; the rewind also waits for a development of the roll in the camera
 (`film_area.js` cameraDevelops; the pending set retries every 40 ticks). A 'still being exposed' page has [Look again].
 The Camera Handbook (camera 4 pages, film 2, darkroom 3, snapshots 3) tells v0.2 and types NO number: every figure
@@ -353,13 +374,31 @@ line shows only while `core/standing.js` supported() allows a Creative flyer); a
 shows the byte budget as counted (frames from earlier sessions count 26,650 B each until measured: 'frames sized by
 estimate: N') and 'Frames being exposed: N', with the capture time per tick only while N > 0; ctx logs the orphan
 frame parts deleted at load.
+**v0.2 fix round rules (2026-12-17/18):** the camera menu's body is 'Film: n/cap ∙ mode' whenever a film is loaded;
+under it 'The last frames are still being exposed: …' while captures of the roll (anyone's) or of the player are
+queued, and 'Snapshots are still being developed at the Darkroom Table: …' while the player has a develop job or this
+roll is being developed in a camera (`vf_engine.js` menuJobs reads every job of ctx.queue.jobs(), which lists a
+set-aside development); [Eject film] is hidden exactly then (except the eject's own 10-tick relock after a job's
+release: the button may show and the eject answer 'Camera busy, try again' within 0.5 s); a job arriving while the menu
+is open shows the menu again. `/filmcam:status` names a development set aside ('Paused while frames are being exposed:
+development ∙ Ann ∙ 2 s'); status().captureRayMs is the budget of a capture that starts now (idle: 20, or 5 at
+captureLoad light). **Never destroy what this version cannot read**: a Photo Frame record that exists but does not
+decode is not indexed, in no cap, not polled, remembered in Frames.unreadable; a tap says 'This frame needs a newer
+Film Camera version'; a break, pop or /setblock keeps the record ('The snapshot stays here for a newer version'); only
+an operator's `/filmcam:frames <n>` (commitFrame 'clear', listed after the readable records) deletes one. A film frame
+with a store record is never blank; [Discard the film] only for a film with no record at all — an all-damaged film says
+'They stay on the film: a newer Film Camera version may develop them' with [View negatives]; damaged viewer pages add
+'A newer Film Camera version may show it: keep it'. A camera whose `filmcam:cam` does not parse counts as holding
+frames (press.js keeps it out of vanilla frames and hidden stores) and the sweep sights its roll through the store's
+loose `sightedRoll`, so the auto-prune never takes its frames.
 Beta fix round rules (2026-12-13): the "lowered by Sneak" mark (core/viewfinder.js sneakAt) lasts until the player's
 next Sneak press (the touch Sneak button is a toggle a script can't clear), and the camera menu opens on Sneak + Aim
 only without a live mark or with the Sneak button physically held (controller ○, keyboard Shift: inputInfo); while
 raised the actionbar shows ONE line (the control hint for 200 ticks after a raise or an input-mode change, else the
 status; "Film: ready" when no film is loaded and a Film Roll is in the inventory); the first-raise chat line names the
 menu keys of the player's input; core/actionbar.js has endAlert (a held alert such as 'Camera busy' ends early when a
-press passes, so its 'Click!' shows at once); 'Click!' holds ~20 ticks, then 'Exposing… N%'; background deliveries
+press passes, so its 'Click!' shows at once); (v0.1 only: 'Click!' held ~20 ticks, then 'Exposing… N%' — v0.2 has no
+wait); background deliveries
 (rewinds, the handbook) count a cursor item as taking a slot; selection hints come 60 ticks after a slot change (the
 vanilla item-name popup fades by ~2.8 s) and only if nothing else holds the actionbar; hit points come from the ray's entry into the hit cell (F49), never from
 faceLocation; the darkroom offers [Develop in Full color] / [Develop in Black & White] with their costs when As shot
@@ -714,9 +753,39 @@ checks; BDS 1.26.66.1 in Docker under emulation on this Mac unless marked, never
   bedrock-protocol draws a new one per connection — with `skinData: { SelfSignedId, DeviceId }` fixed per bot name the
   inventory and properties persist across joins and restarts (not yet in tests/e2e/bot/lib.mjs); the console's `op` of
   such a client is not persisted; with three BDS running the pure-JS RakNet bot stalls after 2–5 minutes.
+Fix round and the first retail walk of v0.2, 2026-12-17/18 (BDS 1.26.66.1 E2E unless marked; the walk = retail
+Android 26.70 in the emulator, touch, against BDS 1.26.70.3; each walk claim re-checked by a skeptic):
+- F70 (E2E probe 'capture: the add-on's own blocks in a photo'; corrects the 'mid-grey' log of v0.2's first builds)
+  The engine DOES report a custom block's `minecraft:map_color`: color = tintedColor = the JSON value, tintMethod None
+  (table #7A2A2A, frame #8B6A3E; localizationKey 'DarkroomTable' / 'PhotoFrame') — before the ownBlocks rule both were
+  drawn in those map colours, though logged as 'block ids without a colour'. getBlockFromRay hits the Photo Frame by its
+  real 14×14×1 plate (front at z + 15/16; a ray through the cell's corner reaches the wall behind; with
+  includePassableBlocks false it passes through — no collision box); the Darkroom Table is a full block.
+- F71 (sim kit; refines F28 and F68) BDS 1.26.30.5 reports a simulated player's useItemInSlotOnBlock taps with
+  isFirstEvent FALSE, 1.26.66.1 and 1.26.70.3 with true; a tap after 10 quiet ticks passes the press debounce on every
+  build, so the shot gap is what drops a second tap at +10 ('flow: the shot gap' checks its premise with
+  core/press.js newPress over the raw events it records).
+- F72 (retail, touch; the skeptic's runs) A double tap is one frame: 11 of 11 (6 on the Aim / Shoot button, 5 on a block
+  within reach). On the button a second press 0.20 s after the first or back to back never reaches the server (one
+  itemUse); at 0.25–0.45 s it arrives 5–10 ticks later and the shot gap drops it; a block's second tap arrives 4–8
+  ticks later and is dropped. Tapping steadily every 12–13 ticks: 5 shots, then 'Camera busy' alternating with shots
+  (3 pending captures). The shutter's actionbar line and fade show 0.2–0.3 s after touch-down.
+- F73 (retail, end to end) A raw 160×120 store frame dumped before developing, developed in node with the shipped
+  core/develop.js, equals the in-game snapshot made from it at the Darkroom Table 19,200 / 19,200; every viewer draws
+  every width pixel-exact (also P1 v0.1 snapshots on page F5). The COLOURS are exact to the design but not to the game:
+  at the same pose the picture's grass ground was ~1.8–2× brighter (game (81,100,56) vs (160,182,99)), the sky lighter
+  and lavender near the horizon, the sun ~14° low at time 1300 (a linear angle instead of the celestial curve) and round
+  16° instead of the game's ~10° square; tall grass, large fern, bush and sugar cane untinted (0,81,0).
+- F74 (retail, the thermal view at f714cb2) a 3-block wall hid the mob (the span is measured along the slanted line);
+  getBlockFromRay({includeLiquidBlocks: true, includePassableBlocks: false}) passes through 6 blocks of water to the
+  ground (BDS 1.26.70.3; with includePassableBlocks true it stops at the surface), so deep water hid nothing; with 24
+  cows 6–14 blocks ahead 4 cows ~25 blocks away in clear sight got no marker in 3.5 s (the 40-ray budget, nearest
+  first); fire never got a hot marker, 2×2 lava pools 8–9 blocks away under a shallow look none either; lava markers
+  sat half under the surface. Custom command descriptions (plain strings in commands.js) show in English in a Russian
+  client's chat autocomplete; the eject confirmation (MessageFormData) body draws in the smooth font (v0.1 too).
 
 ## Testing
-- `npm test` (unit: 1209 tests on the integrated v0.2, 2026-12-17; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
+- `npm test` (unit: 1271 tests after the v0.2 fix round, 2026-12-18; 1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
   `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose; `tests/unit/lang_args.mjs` checks the
   %s count of every {translate} the engine tests build against the lang files), `npm run typecheck` (tsc against the
@@ -748,8 +817,13 @@ checks; BDS 1.26.66.1 in Docker under emulation on this Mac unless marked, never
 - Review method that paid off in v0.2: after a builder, a fresh reviewer runs a MUTATION list against the new tests
   in a scratch copy (never the worktree) — every round found tests that could not fail — and probes what the builder
   did not; each agent has its own worktree, branch, E2E slot and scratch folder, and stops only its own processes.
+  A check on random positions (jittered thermal markers) needs its false-failure rate COMPUTED before its threshold is
+  chosen (one was a 1-in-385 flake). The slot worlds persist between runs: a test that relies on a block sets it.
+  Pixel-comparing capture tests pin the weather themselves (a natural thunderstorm in the E2E world once moved a whole
+  picture's light), never by switching the weather cycle off (the weather tests need it, F60).
 - Still manual (`QUESTIONS.md`): sounds and their loudness (the emulator's audio is silent, F58), fun/feel, the
-  iPad/PS5 layouts, a real double tap on a touch screen (F68).
+  iPad/PS5 layouts, a real double tap on the iPad (on the retail emulator's touch screen it is one frame, F72; sims
+  cannot tap twice within 10 ticks, F68).
 
 ## Release (skill §18, §21)
 1. Bump the version everywhere at once (BP header + modules, RP header + module, BP→RP dependency, main.js `VERSION`,
@@ -777,3 +851,9 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   `closest: n` entity queries without a view test (F54, F59).
 - The dual-mono OGG sounds of the sound spike (F58).
 - The status page's 'about … KB' store estimate (the byte budget is shown as counted).
+- The FIFO order of the work queue (a frame waited for a whole development) and `DEVELOP_PER_PLAYER` =
+  PLAYER_CAPTURES_MAX + 1 (now perKind: 3 captures + 1 development).
+- `filmcam.msg.refuse.perspective` ('Switch to first person to aim'): no code showed it (R8 passed; the raise sets first
+  person itself). 'Stand still to aim' became 'Hold still to aim' (a hovering flyer cannot stand).
+- [Discard the film] for a film whose frames this version cannot read (they stay for a newer version), and the
+  deletion of an unreadable Photo Frame record on a break, a pop or a new hang.
