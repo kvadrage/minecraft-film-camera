@@ -12,7 +12,8 @@
 //                                                   both read inside the cast's try: a throw either way)
 //   isChunkLoaded(location) → boolean
 //   getLightLevel(location), getSkyLightLevel(location) → 0..15 (they don't throw in unloaded chunks, F21)
-//   mapColor?(hit) → {red, green, blue} 0..1 (minecraft:map_color tintedColor), blockName?(hit) → localizationKey
+//   mapColor?(hit) → {red, green, blue} 0..1 (minecraft:map_color tintedColor), blockName?(hit) → localizationKey,
+//   blockState?(hit, name) → the hit block's state value (only asked for the add-on's own blocks, the ownBlocks rule)
 //
 // Row-sliceable: createCapture() builds a plain job object (next pixel, caches, counters; no generator), and
 // stepCapture(job, n) advances n pixel rays row-major from the top-left and returns the getBlockFromRay calls it made,
@@ -96,6 +97,14 @@
 //       rectangle (O5's) is always traced, so mobs and players are never thinned. A copied pixel counts like the pixel it
 //       copies in every header counter (sky / haze / blocks / entities, the top list, stats.copied) — the spike's trial
 //       left them out; it casts nothing, so the stats' rays, light reads and reach skip it.
+//  * A fourth rule (2026-12-17), off = v0.1 bit-exact like the others: ownBlocks — the add-on's own blocks take their
+//    colours from OWN_BLOCK_COLORS, an override BESIDE the frozen table (data/block_colors_v1.js holds the vanilla ids
+//    only and is never edited). Without it filmcam:darkroom_table and filmcam:photo_frame are "unknown ids": their
+//    map_color when the engine gives one, else mid-grey, and a log line for every server start that photographs one
+//    (BDS 1.26.66.1, E2E probe 2026-12-17: the engine DOES give a custom block's map_color — the table was drawn in the
+//    #7A2A2A of its JSON, entry 50, the frame in #8B6A3E, entry 13 — never mid-grey there; and a ray hits the Photo
+//    Frame by its real shape, the 14 × 14 × 1 plate on the wall: its front at 15/16 of the cell, its edges at 1/16, and
+//    not at all in the cell's corners or with includePassableBlocks off).
 
 import { rayCamera, rayDir, rayBox, rayExitCell, along, basisFromRotation, hitDistance, faceExitT } from "./raymath.js";
 import { reach, chunkCache, chunkOf, CHUNK_SIZE, REACH_MAX } from "./reach.js";
@@ -133,6 +142,7 @@ import {
  *   getSkyLightLevel: (location: Vec3) => number,
  *   mapColor?: (hit: RayHit) => RGB01 | undefined,
  *   blockName?: (hit: RayHit) => string | undefined,
+ *   blockState?: (hit: RayHit, name: string) => unknown,
  * }} CaptureWorld
  */
 /**
@@ -171,12 +181,13 @@ import {
  *   plantPass?: boolean,
  *   mobModels?: boolean,
  *   adaptive?: boolean,
+ *   ownBlocks?: boolean,
  * }} CaptureParams
  *   origin: the eye or the telephoto location; basis (core/raymath.js), else yaw/pitch from getRotation();
  *   vfov: the FOV actually set (degrees); aspect: tan(h/2)/tan(v/2), default w/h; maxReach: 96;
  *   heightRange: the dimension's build height (max exclusive) for the sky rule and the chunk probe's y;
  *   uw: the eye block is water; waterTint: the eye block's map_color (default: the water map colour);
- *   plantPass / mobModels / adaptive: the v0.2 capture rules (header), each off (absent) = v0.1.
+ *   plantPass / mobModels / adaptive / ownBlocks: the v0.2 capture rules (header), each off (absent) = v0.1.
  */
 /**
  * @typedef {{
@@ -203,8 +214,10 @@ import {
 /**
  * Everything the hit rules read from a block type (O4), once per type.
  * @typedef {{ entry: BlockColor | undefined, glassLayer: boolean, invisible: boolean, water: boolean, rgb: RGB | null,
- *   tint: boolean, biomeTinted: boolean, flags: number, heat: number, cover: number }} TypeInfo
- *   cover: the share of its cell a thin plant covers (plantPass), 1 for every other type.
+ *   tint: boolean, biomeTinted: boolean, flags: number, heat: number, cover: number,
+ *   stateName: string | null, byState: ReadonlyArray<number> | null }} TypeInfo
+ *   cover: the share of its cell a thin plant covers (plantPass), 1 for every other type; stateName / byState: an own
+ *   block whose colour follows one of its states (OWN_BLOCK_COLORS), else null.
  */
 /**
  * A cell's map_color reading for one block type (O2/O4), with the albedos made from it, each when first needed (−1).
@@ -220,14 +233,15 @@ import {
  *   ox: number, oy: number, oz: number,
  *   light: Map<number | string, number>, tints: Map<number | string, TintEntry>, typeInfo: Map<string, TypeInfo>,
  *   blocks: Map<string, BlockCount>, counts: BlockCount[],
- *   unknownSeen: Set<string>, stats: CaptureStats,
+ *   unknownSeen: Set<string>, stats: CaptureStats, states: Map<string, number>,
  *   optsPlain: CastOptions, optsEx: CastOptions,
- *   plantPass: boolean, alongZ: boolean, order: Int32Array | null, src: Int32Array | null,
+ *   plantPass: boolean, alongZ: boolean, order: Int32Array | null, src: Int32Array | null, ownBlocks: boolean,
  * }} CaptureJob
  *   allLoaded: O1; boxRows: per picture row, the boxes whose screen rectangle covers it (O5); ox/oy/oz: the origin's
  *   cell (the numeric cache keys); counts: the top-list entries by sid; alongZ: the camera heads more along z than along x
  *   (plantPass: which columns a plant's top takes); order: the adaptive pixel order (null: row-major);
- *   src: per pixel what it was counted for (adaptive: 0 sky or haze, sid + 1 a block type, −(box + 1) an entity).
+ *   src: per pixel what it was counted for (adaptive: 0 sky or haze, sid + 1 a block type, −(box + 1) an entity);
+ *   states: per cell "x,y,z" the albedo of an own block whose colour follows a state (read once per cell).
  */
 /**
  * @typedef {{ words: Uint32Array, top: [string, number][], mobs: [string, number][], who: [string, number][],
@@ -314,6 +328,34 @@ export function nearestGeneral(rgb) {
 
 /** Unknown block ids without a map colour (§6: "else mid-grey"): the STONE map colour (112, 112, 112). */
 export const MID_GREY = 11;
+
+/**
+ * A block colour of the add-on's own: a table entry, and for a block that shows another texture per state the state's
+ * name and the albedo per state value (0, 1, 2 …); `albedo` then stands for a value outside the list or a world
+ * adapter that reads no states.
+ * @typedef {BlockColor & { readonly state?: string, readonly byState?: ReadonlyArray<number> }} OwnBlockColor
+ */
+/**
+ * The add-on's own blocks (the ownBlocks rule): their colours beside the frozen table, which has the vanilla ids only.
+ * Each albedo is the ALBEDO_V1 index nearestGeneral() gives for the mean colour of the block's own texture, as
+ * tools/assets/icons.py draws it (tests/unit/capture_rules.test.mjs recomputes every one from the PNGs in the resource
+ * pack, so a redrawn texture fails there until this table follows):
+ *   Darkroom Table — sides: darkroom_table_side.png, mean (115, 63, 38) → 26 (102, 76, 51), the bottom's planks
+ *     (98, 66, 36) give 26 too; top: darkroom_table_top.png, the trays on the bench, mean (150, 136, 113) → 65
+ *     (153, 147, 115).
+ *   Photo Frame — its front shows another texture per filmcam:pic state (photo_frame_<look>.png, pixels 1..14: what
+ *     the model shows — the walnut ring and the 10 × 10 inside): empty (78, 66, 62) → 21 (76, 76, 76); B/W
+ *     (118, 104, 93) → 64 (115, 110, 86); colour (109, 117, 91) → 80 (105, 115, 86); night (99, 111, 74) → 84
+ *     (98, 115, 63); IR (129, 92, 80) → 46 (122, 73, 88). So a frame in a photo has the tone of what hangs in it, as
+ *     the block has in the game — one colour for the whole plate: the ring and the generic little picture are not
+ *     drawn apart, and the real snapshot is not looked up. `albedo` = the mean of the five (106, 98, 80) → 64.
+ * Kind solid: opaque, no glass or plant rule, ambient heat (the table's light level 3 is no light source to speak of).
+ * @type {Readonly<Record<string, OwnBlockColor>>}
+ */
+export const OWN_BLOCK_COLORS = Object.freeze({
+    "filmcam:darkroom_table": Object.freeze({ albedo: 26, kind: "solid", hot: false, top: 65 }),
+    "filmcam:photo_frame": Object.freeze({ albedo: 64, kind: "solid", hot: false, state: "filmcam:pic", byState: Object.freeze([21, 64, 80, 84, 46]) }),
+});
 
 /**
  * What a tinting glass makes of the colour behind it: each channel × (1 − GLASS_DARKEN·(1 − glass/255)), so white
@@ -796,10 +838,11 @@ export function createCapture(params, world) {
         words: new Uint32Array(w * h),
         ox: Math.floor(origin.x), oy: Math.floor(origin.y), oz: Math.floor(origin.z),
         light: new Map(), tints: new Map(), typeInfo: new Map(), blocks: new Map(), counts: [], unknownSeen: new Set(),
-        stats,
+        stats, states: new Map(),
         optsPlain: { maxDistance: 0, includeLiquidBlocks: true, includePassableBlocks: true },
         optsEx: { maxDistance: 0, includeLiquidBlocks: true, includePassableBlocks: true, excludeTypes: NO_TYPES },
         plantPass: params.plantPass === true, alongZ: Math.abs(cam.f.z) >= Math.abs(cam.f.x), order, src,
+        ownBlocks: params.ownBlocks === true,
     };
 }
 
@@ -979,7 +1022,10 @@ function newTint(job, hit, typeId) {
 function typeInfoOf(job, typeId) {
     let ti = job.typeInfo.get(typeId);
     if (ti === undefined) {
-        const entry = blockColor(typeId);
+        // the frozen table first (vanilla ids); the add-on's own blocks beside it, only with the rule on
+        const vanilla = blockColor(typeId);
+        const own = !vanilla && job.ownBlocks && Object.prototype.hasOwnProperty.call(OWN_BLOCK_COLORS, typeId) ? OWN_BLOCK_COLORS[typeId] : undefined;
+        const entry = vanilla ?? own;
         const kind = entry ? entry.kind : "solid";
         ti = {
             entry,
@@ -992,10 +1038,35 @@ function typeInfoOf(job, typeId) {
             flags: entry ? (isFoliage(typeId) ? FLAG_FOLIAGE : 0) | (entry.kind === "emissive" || (entry.kind === "liquid" && entry.hot) ? FLAG_EMISSIVE : 0) : 0,
             heat: blockHeat(typeId, entry),
             cover: plantCover(typeId, entry),
+            stateName: own && own.state !== undefined && own.byState ? own.state : null,
+            byState: own && own.state !== undefined && own.byState ? own.byState : null,
         };
         job.typeInfo.set(typeId, ti);
     }
     return ti;
+}
+
+/**
+ * The albedo of an own block whose colour follows one of its states (the Photo Frame's filmcam:pic): the state read
+ * once per cell through the adapter's blockState; a value outside the list, a read that throws or an adapter without
+ * blockState gives the entry's own albedo.
+ * @param {CaptureJob} job @param {RayHit} hit @param {Vec3} l @param {TypeInfo} ti
+ */
+function stateAlbedo(job, hit, l, ti) {
+    const key = l.x + "," + l.y + "," + l.z;
+    let a = job.states.get(key);
+    if (a === undefined) {
+        let v;
+        try {
+            v = job.world.blockState ? job.world.blockState(hit, /** @type {string} */ (ti.stateName)) : undefined;
+        } catch {
+            v = undefined;
+        }
+        const list = /** @type {ReadonlyArray<number>} */ (ti.byState);
+        a = typeof v === "number" && Number.isInteger(v) && v >= 0 && v < list.length ? list[v] : /** @type {BlockColor} */ (ti.entry).albedo;
+        job.states.set(key, a);
+    }
+    return a;
 }
 
 /**
@@ -1270,7 +1341,8 @@ function tracePixel(job, k) {
             albedo = te.gen;
         } else {
             albedo = entry.top !== undefined && faceF === "Up" ? entry.top : entry.albedo;
-            if (ti.biomeTinted) {
+            if (ti.byState) albedo = stateAlbedo(job, hitF, locF, ti);
+            else if (ti.biomeTinted) {
                 const te = tintEntry(job, hitF, typeF, locF);
                 if (te.rgb) {
                     if (te.tint < 0) te.tint = nearestAlbedo(te.rgb[0], te.rgb[1], te.rgb[2], ALBEDO_TINT_START, TINT_RAMP_END);

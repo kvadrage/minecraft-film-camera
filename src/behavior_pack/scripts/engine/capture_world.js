@@ -72,6 +72,13 @@ export const ENCODE_POSITIONS = 480;
  * traced in full).
  */
 export const CAPTURE_RULES = Object.freeze({ plantPass: true, mobModels: true, adaptive: true });
+/**
+ * The add-on's own blocks in their own colours (core/capture_plan.js `ownBlocks`: the Darkroom Table — sides and top —
+ * and the Photo Frame — by what hangs in it — from OWN_BLOCK_COLORS, an override beside the frozen vanilla table)
+ * instead of an unknown id's map colour or mid-grey — and no 'block ids without a colour' log line for them. No owner
+ * question hangs on it, so it is no CAPTURE_RULES entry; off = the v0.1 result, bit-exact, like those.
+ */
+export const CAPTURE_OWN_BLOCKS = true;
 /** Adaptive sampling only from this picture width on (the spike measured it at 120×90 and 160×120). */
 export const ADAPTIVE_MIN_W = 120;
 /** The per-frame code's mode letter (spec §1 m: mode p|n|t + zoom 1|h|2|4|8). */
@@ -243,7 +250,8 @@ export function knownBlockTypes(list, env) {
 /**
  * The CaptureWorld over a Dimension (F21–F24): getBlockFromRay (may throw for a hit in a not-ticking chunk: the core
  * catches it and counts a haze pixel), isChunkLoaded, the two light levels, the hit block's map_color (tinted blocks
- * only) and its localizationKey (the header's top list).
+ * only), its localizationKey (the header's top list) and one of its states (the Photo Frame's filmcam:pic: the core
+ * asks only for the add-on's own blocks, once per cell).
  * @param {any} dim a Dimension
  * @param {CaptureEnv} [env]
  * @returns {CaptureWorld}
@@ -259,6 +267,7 @@ export function dimensionAdapter(dim, env) {
         getSkyLightLevel: (location) => dim.getSkyLightLevel(location),
         mapColor: (hit) => /** @type {any} */ (hit.block).getComponent("minecraft:map_color")?.tintedColor,
         blockName: (hit) => /** @type {any} */ (hit.block).localizationKey,
+        blockState: (hit, name) => /** @type {any} */ (hit.block).permutation.getState(name),
     };
 }
 
@@ -442,6 +451,7 @@ export function readSnapshot(ctx, env, player, shot) {
     const params = {
         origin, yaw, pitch, w: CAPTURE_W, h: CAPTURE_H, vfov, maxReach: REACH_MAX, uw, entities,
         plantPass: CAPTURE_RULES.plantPass, mobModels: CAPTURE_RULES.mobModels, adaptive: CAPTURE_RULES.adaptive && CAPTURE_W >= ADAPTIVE_MIN_W,
+        ownBlocks: CAPTURE_OWN_BLOCKS,
     };
     if (heightRange) params.heightRange = heightRange;
     if (waterTint) params.waterTint = waterTint;
