@@ -11,6 +11,7 @@ import {
     LEVELS, LEVEL_GAMMA, TC_GREY, TC_COUNT, TC_GLYPH_BASE, NIGHT_RAMP, IR_RAMP,
     develop, prepareDevelop, developRows, developPixel, pixelColor, brightness, nightBrightness, irLevel, isProcess,
     levelIndex, rgbCode, greyCode, codeColor, isTcCode, rampColor, nightLevel, TINT_TEXTURE, isTintedFoliage,
+    FACE_SHADE_V020, MAP_TEXTURE, DEVELOP_V020, isMapTextured, textureColor,
 } from "../../src/behavior_pack/scripts/core/develop.js";
 import { ALBEDO_V1 } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
 import {
@@ -21,6 +22,7 @@ import { PROCESS_RANGES } from "../../src/behavior_pack/scripts/core/codec.js";
 import { skyEnv, fogFraction } from "../../src/behavior_pack/scripts/core/sky.js";
 import { kindOf } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { captures } from "./captures.mjs";
+import { RETAIL_BLOCKS, dE76, mean } from "./retail_calib.mjs";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -129,8 +131,50 @@ function color(word, header = HEADERS.noon) {
  * sunset, rainNight and underwater in colour, B/W and negative, rainNight's night too; IR (no sky) and the Nether (a
  * uniform sky) kept theirs, and so did the night pictures of the two day skies (the night curve saturates them).
  * TINT_TEXTURE moves none: the scene's grass is the GRASS map colour, no tint-ramp entry.
+ * Re-recorded 2026-12-18 (v0.2.1, the retail calibration of the blocks: FACE_SHADE E/W 0.6 and MAP_TEXTURE — the scene's
+ * stone wall (11, both side faces) and planks (13) take the game's texture colours, the wall's east/west half the game's
+ * shade): every picture moved in colour, B/W, negative and night (luma); IR kept its own. The 0.2.0 checksums stay below
+ * as GOLDEN_V020: DEVELOP_V020 must still give them (re-record both when core/sky.js changes the skies).
  */
 const GOLDEN = {
+    noon: {
+        color: "4fb74f3e9eda9d9898d028d2e0e11211f3280a9b86e9225b7ac5f3200a50623d",
+        bw: "6839b52c3d10f318ca587aa1477445f3de77e1fbfb6df8e35d3a194af967c872",
+        night: "ffac0f811fcfb5b6cf8a8b6ca7d83fe139cae045fcb7f1a6865de529e0c54711",
+        ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
+        negative: "016e364490d5056c2195b44cb2c0ed940172f6939c4d8d1455780dc18019b8cd",
+    },
+    sunset: {
+        color: "1e7a3fbae246b2a02baa4b0c7affa922320d9e16a38f4fe9dac3631b4fc41d04",
+        bw: "383279c7ff86900ab265716606b35e3b83fd72a04a6775381233ae8a49c0a220",
+        night: "ffac0f811fcfb5b6cf8a8b6ca7d83fe139cae045fcb7f1a6865de529e0c54711",
+        ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
+        negative: "6af96b2792f61e5317b84e1614fd483a1a5101a5b078991ba8e6e1e8a928b200",
+    },
+    rainNight: {
+        color: "35f583b66fc74807eb1776dcb780f355e8304216774db57407f57955d03fd890",
+        bw: "369c8b75b4495f4320aed124c77a90ea87223e4828481c74bbd581705414ac7d",
+        night: "4460a335ef14595abeca446df49323470b7b78eb76b812d8527fe10b94b5495e",
+        ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
+        negative: "403f9c762061f9b583736a7dd7bf1798c438b19a443b38b6320e89bd6c192ffd",
+    },
+    nether: {
+        color: "68861104df969686f9511d27c359c244e7e6a4fcd13b563118d98d6a9d356c9c",
+        bw: "1a11154ae0c1a98bcd4b085a60e7eda978464f4b2bf9099e3985372f0000ee5c",
+        night: "8a05b02b37c79361c01b94b1968e77942c9a3762520a28b5bcbad6cdde1b0c3e",
+        ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
+        negative: "1b06524f843858e9152339beedb551e7c61a6d36371ce474028b18c00bd3d1c4",
+    },
+    underwater: {
+        color: "ffac2e15305e10d6578937d6bc777bb58e3b58d7e7d188856d5c4ff16adf2ca3",
+        bw: "ba0b91a13d64b4b91bab4146221418fa79a9fd7fe242b456467a0f68732b7a6d",
+        night: "82a5349b5b16485864b3485a20873fc4cf28669bd6dfbcf056f08f8bedfeb491",
+        ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
+        negative: "a11174f91c4f7607f3a4f37c32a9b7ffaaebfd3f0de6e9a546ae23f8451cfcd3",
+    },
+};
+/** The 0.2.0 development of the scene (the checksums before the blocks' calibration): DEVELOP_V020 gives them. */
+const GOLDEN_V020 = {
     noon: {
         color: "bb7a5bce9a73c04b4aec58c22b11b2b12739826cfc9dff28f125429c0f4bf566",
         bw: "0e8cbb1b58202b5a05ba0f93f2518fae337023cbb27ab2227c83987c01c68ea8",
@@ -168,16 +212,21 @@ const GOLDEN = {
     },
 };
 
-test("golden checksums per process on the synthetic scene (five skies)", () => {
+test("golden checksums per process on the synthetic scene (five skies) — and DEVELOP_V020 develops it exactly as 0.2.0 did", () => {
     const words = scene();
     /** @type {Record<string, Record<string, string>>} */
-    const got = {};
+    const got = {}, v020 = {};
     for (const [name, hd] of Object.entries(HEADERS)) {
         got[name] = {};
-        for (const p of PROCESSES) got[name][p] = sha(develop(words, hd, p));
+        v020[name] = {};
+        for (const p of PROCESSES) {
+            got[name][p] = sha(develop(words, hd, p));
+            v020[name][p] = sha(develop(words, hd, p, DEVELOP_V020));
+        }
     }
-    if (process.env.GOLDEN) console.log(JSON.stringify(got, null, 4));
+    if (process.env.GOLDEN) console.log(JSON.stringify({ GOLDEN: got, GOLDEN_V020: v020 }, null, 4));
     assert.deepEqual(got, GOLDEN);
+    assert.deepEqual(v020, GOLDEN_V020, "DEVELOP_V020 = the development of 0.2.0");
 });
 
 test("the golden scene's processes differ from each other and from sky to sky", () => {
@@ -273,6 +322,151 @@ test("TINT_TEXTURE leaves a word seen through water as the capture mixed it: eve
         }
         // the same albedo out of the water is darkened: the flag alone decides
         assert.ok(isTintedFoliage(nearBlock({ albedo: a, heat: 3, flags: FLAG_FOLIAGE })));
+    }
+});
+
+// ── the blocks' texture colours (retail calibration, 2026-12-18) ─────────────────────────────────────────────────────
+
+/**
+ * The blocks each MAP_TEXTURE factor is the mean texture colour of (RETAIL_BLOCKS: "id" every face, "id:top" its top,
+ * "id:side" its sides — a top as measured, a north/south face ÷ 0.8, an east/west one ÷ 0.6, each side face counted
+ * twice, as measured: north and south, east and west).
+ */
+const MAP_TEXTURE_MEMBERS = Object.freeze({
+    2: ["sand:top", "sandstone"], 5: ["packed_ice"], 11: ["stone", "cobblestone", "stone_bricks", "andesite", "gravel"],
+    13: ["oak_planks", "oak_log:top", "bookshelf:top"], 16: ["magenta_wool", "magenta_concrete"],
+    17: ["light_blue_wool", "light_blue_concrete"], 18: ["yellow_wool", "yellow_concrete"], 19: ["lime_wool", "lime_concrete"],
+    21: ["gray_wool", "gray_concrete"], 22: ["light_gray_wool", "light_gray_concrete"], 23: ["cyan_wool", "cyan_concrete"],
+    24: ["purple_wool", "purple_concrete"], 25: ["blue_wool", "blue_concrete"], 26: ["dark_oak_planks", "brown_wool", "brown_concrete"],
+    27: ["green_wool", "green_concrete", "moss_block"], 31: ["diamond_block"], 32: ["lapis_block"], 33: ["emerald_block"],
+    34: ["spruce_planks", "oak_log:side"], 59: ["deepslate"],
+});
+/** The texture samples of a member: [colour ÷ its shade, …]. @param {string} m */
+function textureSamples(m) {
+    const [id, part] = m.split(":");
+    const b = RETAIL_BLOCKS[id];
+    assert.ok(b, `${id} is a retail sample`);
+    const out = [];
+    if (part !== "side") out.push(b.top);
+    if (part !== "top") {
+        for (let i = 0; i < 2; i++) out.push(b.ns.map((v) => v / FACE_SHADE[FACE_NS]), b.ew.map((v) => v / FACE_SHADE[FACE_EW]));
+    }
+    return out;
+}
+
+test("MAP_TEXTURE: every factor is the mean texture colour of the retail blocks measured in its entry ÷ the entry's map colour (recomputed from RETAIL_BLOCKS); only these 20 map entries, three channels each", () => {
+    assert.deepEqual(Object.keys(MAP_TEXTURE).map(Number).sort((a, b) => a - b), Object.keys(MAP_TEXTURE_MEMBERS).map(Number));
+    assert.ok(Object.isFrozen(MAP_TEXTURE) && Object.values(MAP_TEXTURE).every(Object.isFrozen));
+    for (const [e, members] of Object.entries(MAP_TEXTURE_MEMBERS)) {
+        const entry = Number(e);
+        assert.ok(entry >= 1 && entry < 62, `${e}: a map colour`);
+        const samples = members.flatMap(textureSamples);
+        const t = [0, 1, 2].map((k) => mean(samples.map((x) => x[k])));
+        const want = ALBEDO_V1[entry].map((a, k) => (a > 0 ? t[k] / a : 1));
+        const got = MAP_TEXTURE[entry];
+        assert.equal(got.length, 3);
+        for (let k = 0; k < 3; k++) assert.ok(Math.abs(got[k] - want[k]) < 0.003, `entry ${e} channel ${k}: ${got[k]} for ${want[k].toFixed(4)} (${members})`);
+        for (const m of members) {
+            const id = m.split(":")[0], part = m.split(":")[1];
+            const stored = RETAIL_BLOCKS[id].e;
+            const where = Array.isArray(stored) ? (part === "top" ? stored[0] : stored[1]) : stored;
+            assert.equal(where, entry, `${m}: the 0.2.0 capture stores it as ${e}`);
+        }
+    }
+});
+
+test("MAP_TEXTURE + FACE_SHADE bring the retail blocks' colours nearer: over every face of every block measured in a listed entry, CIELAB ΔE76 on the 16 levels falls from 0.2.0's 12.1 to 5.2 on average (stone 4.5 → 1.6, lapis 33.7 → 4.8); none more than 2 worse — oak planks, the oak log's top and the bookshelf's (entry 13 brighter, the game's own colour, but on the 16 levels a shade off: 4.5 / 5.4 / 6.6 → 5.1 / 7.4 / 8.4) and brown wool (its entry shared with dark oak and brown concrete: 9.7 → 10.4) — and DEVELOP_V020 gives 0.2.0's colours", () => {
+    const L15 = (/** @type {number} */ albedo, /** @type {number} */ face, /** @type {any} */ opts) => {
+        const ctx = prepareDevelop(HEADERS.noon, "color", opts);
+        return codeColor(developPixel(ctx, nearBlock({ albedo, face }), 0, 0, [0, 0, 0]));
+    };
+    const before = [], after = [];
+    /** @type {Record<string, number[]>} */
+    const perBlock = {};
+    for (const [e, members] of Object.entries(MAP_TEXTURE_MEMBERS)) {
+        for (const m of members) {
+            const [id, part] = m.split(":");
+            const b = RETAIL_BLOCKS[id];
+            const faces = /** @type {[number, number[]][]} */ (part === "top" ? [[FACE_UP, b.top]] : part === "side" ? [[FACE_NS, b.ns], [FACE_EW, b.ew]] : [[FACE_UP, b.top], [FACE_NS, b.ns], [FACE_EW, b.ew]]);
+            for (const [face, game] of faces) {
+                const d0 = dE76(game, L15(Number(e), face, DEVELOP_V020)), d1 = dE76(game, L15(Number(e), face));
+                before.push(d0);
+                after.push(d1);
+                (perBlock[m] ??= [0, 0, 0])[0] += d0;
+                perBlock[m][1] += d1;
+                perBlock[m][2]++;
+            }
+            // DEVELOP_V020: the map colour itself, the 0.2.0 face shades
+            assert.deepEqual(L15(Number(e), FACE_EW, DEVELOP_V020), [...ALBEDO_V1[Number(e)]].map((v) => codeColor(rgbCode((v * 0.65) / 255, (v * 0.65) / 255, (v * 0.65) / 255))[0]));
+        }
+    }
+    const m0 = mean(before), m1 = mean(after);
+    assert.ok(Math.abs(m0 - 12.12) < 0.01 && Math.abs(m1 - 5.2) < 0.01, `ΔE76 ${m0.toFixed(2)} → ${m1.toFixed(2)}`);
+    const worse = [];
+    for (const [m, [a, b, n]] of Object.entries(perBlock)) {
+        assert.ok(b / n <= a / n + 2, `${m}: ${(a / n).toFixed(1)} → ${(b / n).toFixed(1)}`);
+        if (b > a) worse.push(m);
+    }
+    assert.deepEqual(worse.sort(), ["bookshelf:top", "brown_wool", "oak_log:top", "oak_planks"], "the only ones that lose on the levels");
+    const at = (/** @type {string} */ m) => perBlock[m].slice(0, 2).map((v) => Math.round((v / perBlock[m][2]) * 10) / 10);
+    assert.deepEqual([at("stone"), at("lapis_block")], [[4.5, 1.6], [33.7, 4.8]]);
+});
+
+test("MAP_TEXTURE reaches block words of a listed map colour only: not emissive (lava, glowstone and torches share entries with lit blocks), not seen through water (a mix), not entities, not the ramps, not the unlisted map colours; behind glass yes (the block's own entry); light, shade, the warm tint and the haze still on top; B/W, negative and night follow, IR does not; textureColor is the colour develop draws at full light", () => {
+    const base = { L: 15, S: 15, heat: 2, face: FACE_UP, depth: 0 };
+    const cases = [
+        [nearBlock({ ...base, albedo: 11 }), true, "stone"],
+        [nearBlock({ ...base, albedo: 11, flags: FLAG_GLASS }), true, "stone behind a window"],
+        [nearBlock({ ...base, albedo: 27, flags: FLAG_FOLIAGE }), true, "moss (foliage in a map colour)"],
+        [nearBlock({ ...base, albedo: 2, flags: FLAG_EMISSIVE }), false, "glowstone (emissive, entry 2)"],
+        [nearBlock({ ...base, albedo: 11, flags: FLAG_WATER }), false, "stone under water (the capture's mix)"],
+        [packPixel({ kind: KIND_ENTITY, ...base, albedo: 11 }), false, "an entity of that colour"],
+        [nearBlock({ ...base, albedo: 8 }), false, "white (snow: unlisted)"],
+        [nearBlock({ ...base, albedo: 15 }), false, "orange (unlisted)"],
+        [nearBlock({ ...base, albedo: 86, flags: FLAG_FOLIAGE }), false, "a biome tint (TINT_TEXTURE's)"],
+        [nearBlock({ ...base, albedo: 150 }), false, "the water ramp"],
+        [nearBlock({ ...base, albedo: 192 }), false, "a dye or mob colour"],
+    ];
+    for (const [w, textured, what] of cases) {
+        assert.equal(isMapTextured(w), textured, what);
+        // before the levels: the colour (colour, B/W and negative develop from it) and the night level
+        const c0 = [0, 0, 0], c1 = [0, 0, 0];
+        pixelColor(prepareDevelop(HEADERS.noon, "color", { mapTexture: null }), w, 0, 0, c0);
+        pixelColor(prepareDevelop(HEADERS.noon, "color"), w, 0, 0, c1);
+        const n0 = nightLevel(prepareDevelop(HEADERS.noon, "night", { mapTexture: null }), w, 0, 0, [0, 0, 0]);
+        const n1 = nightLevel(prepareDevelop(HEADERS.noon, "night"), w, 0, 0, [0, 0, 0]);
+        if (textured) assert.ok(c1.some((v, k) => Math.abs(v - c0[k]) > 1e-3) && Math.abs(n1 - n0) > 1e-4, `${what}: textured`);
+        else assert.ok(c1.every((v, k) => v === c0[k]) && n1 === n0, `${what}: as without MAP_TEXTURE`);
+        for (const p of ["color", "bw", "negative", "night", "ir"]) {
+            const plain = developPixel(prepareDevelop(HEADERS.noon, p, { mapTexture: null }), w, 0, 0, [0, 0, 0]);
+            if (!textured || p === "ir") assert.equal(one(w, HEADERS.noon, p), plain, `${what}: ${p} as without MAP_TEXTURE`);
+        }
+    }
+    // on top of the factor: brightness, face shade, the warm tint, the haze
+    const k = (/** @type {any} */ p) => color(nearBlock({ albedo: 11, ...p }));
+    const ref = k({});
+    assert.ok(ref.every((v, c) => Math.abs(v - (112 * MAP_TEXTURE[11][c]) / 255) < 1e-12), "stone × its factor");
+    const dim = k({ L: 6, S: 6 }), side = k({ face: FACE_EW }), warm = k({ L: 15, S: 5 });
+    for (let c = 0; c < 3; c++) {
+        assert.ok(Math.abs(dim[c] - ref[c] * brightness(6, false)) < 1e-12);
+        assert.ok(Math.abs(side[c] - ref[c] * FACE_SHADE[FACE_EW]) < 1e-12);
+    }
+    assert.ok(warm[2] < ref[2] && warm[0] === ref[0]);
+    // night: the luma of the textured colour
+    const nctx = prepareDevelop(HEADERS.noon, "night"), nctx0 = prepareDevelop(HEADERS.noon, "night", { mapTexture: null });
+    const lumaOf = (/** @type {readonly number[]} */ c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    const ratio = lumaOf(ALBEDO_V1[11].map((v, c) => v * MAP_TEXTURE[11][c])) / lumaOf(ALBEDO_V1[11]);
+    assert.ok(Math.abs(nightLevel(nctx, nearBlock({ albedo: 11 }), 0, 0, [0, 0, 0]) - ratio * nightLevel(nctx0, nearBlock({ albedo: 11 }), 0, 0, [0, 0, 0])) < 1e-12);
+    // a bad option: none at all is null; an object is a table
+    assert.equal(prepareDevelop(HEADERS.noon, "color", { mapTexture: null }).mapTexture, null);
+    assert.equal(prepareDevelop(HEADERS.noon, "color").mapTexture, MAP_TEXTURE);
+    assert.equal(prepareDevelop(HEADERS.noon, "color", { faceShade: [1, 2] }).faceShade, FACE_SHADE, "a malformed faceShade reads the default");
+    // textureColor = the colour of a block word lit 15 on an up face, before the levels, for every albedo and flags
+    for (let a = 0; a < 256; a++) {
+        for (const flags of [0, FLAG_FOLIAGE, FLAG_EMISSIVE, FLAG_WATER, FLAG_GLASS, FLAG_FOLIAGE | FLAG_WATER, FLAG_FOLIAGE | FLAG_GLASS]) {
+            const t = textureColor(a, flags), c = color(nearBlock({ albedo: a, flags }));
+            for (let ch = 0; ch < 3; ch++) assert.ok(Math.abs(Math.min(255, t[ch]) / 255 - c[ch]) < 1e-9, `albedo ${a} flags ${flags} channel ${ch}`);
+        }
     }
 });
 
@@ -458,13 +652,37 @@ test("S only tells sky-lit from block-lit: a warm tint only where L > S, growing
     assert.ok(lum(one(nearBlock({ L: 12, S: 0 }), HEADERS.noon, "night")) >= lum(one(nearBlock({ L: 4, S: 4 }), HEADERS.noon, "night")));
 });
 
-test("face shade up 1.0, N/S 0.8, E/W 0.65, down 0.5; emissive = 1 whatever the light and face", () => {
-    assert.deepEqual([...FACE_SHADE], [1, 0.8, 0.65, 0.5]);
+test("face shade of a BLOCK up 1.0, N/S 0.8, E/W 0.6, down 0.5 — the retail game's; entity words keep 0.2.0's E/W 0.65 (no mob was measured), and DEVELOP_V020 gives blocks 0.65 again; emissive = 1 whatever the light and face", () => {
+    assert.deepEqual([...FACE_SHADE], [1, 0.8, 0.6, 0.5]);
+    assert.deepEqual([...FACE_SHADE_V020], [1, 0.8, 0.65, 0.5]);
+    // the retail ratios: the uniform opaque blocks' sides against their tops (luma; sand and red sand are shaded less:
+    // core/capture_plan.js SAND_FACES) — the median north/south 0.80 and east/west 0.60
+    const luma = (/** @type {number[]} */ c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    const ns = [], ew = [];
+    for (const [id, b] of Object.entries(RETAIL_BLOCKS)) {
+        if (b.mt || id === "sand" || id === "red_sand" || id === "packed_ice" || luma(b.top) < 30) continue;
+        ns.push(luma(b.ns) / luma(b.top));
+        ew.push(luma(b.ew) / luma(b.top));
+    }
+    const median = (/** @type {number[]} */ xs) => { const t = [...xs].sort((x, y) => x - y); return t[Math.floor(t.length / 2)]; };
+    assert.ok(ns.length >= 55, `${ns.length} blocks`);
+    assert.ok(Math.abs(median(ns) - FACE_SHADE[FACE_NS]) < 0.01 && Math.abs(median(ew) - FACE_SHADE[FACE_EW]) < 0.01, `retail N/S ${median(ns).toFixed(3)}, E/W ${median(ew).toFixed(3)}`);
+    assert.ok(ew.every((r) => r > 0.57 && r < 0.63), "every one of them near 0.6 (0.65 is outside every one)");
     const up = color(nearBlock({ face: FACE_UP }))[1];
     assert.equal(up, 1);
-    for (const [face, k] of [[FACE_NS, 0.8], [FACE_EW, 0.65], [FACE_DOWN, 0.5]]) {
+    for (const [face, k] of [[FACE_NS, 0.8], [FACE_EW, 0.6], [FACE_DOWN, 0.5]]) {
         assert.ok(Math.abs(color(nearBlock({ face }))[1] - k) < 1e-12, `face ${face}`);
     }
+    // entities: the 0.2.0 shades, whatever the options
+    const mob = (/** @type {number} */ face) => packPixel({ kind: KIND_ENTITY, albedo: 192, L: 15, S: 15, heat: 4, face, depth: 0 });
+    for (const [face, k] of [[FACE_UP, 1], [FACE_NS, 0.8], [FACE_EW, 0.65], [FACE_DOWN, 0.5]]) {
+        const c = color(mob(face));
+        assert.ok(Math.abs(c[1] - (235 / 255) * k) < 1e-12, `entity face ${face}`);
+    }
+    // DEVELOP_V020: a block's east/west face at 0.65 again
+    const ctx = prepareDevelop(HEADERS.noon, "color", DEVELOP_V020), out = [0, 0, 0];
+    pixelColor(ctx, nearBlock({ face: FACE_EW }), 0, 0, out);
+    assert.ok(Math.abs(out[1] - 0.65) < 1e-12);
     const lava = (p) => color(nearBlock({ albedo: 4, flags: FLAG_EMISSIVE, ...p }));
     const ref = lava({ L: 15, S: 15, face: FACE_UP });
     assert.deepEqual(ref, [1, 0, 0]);

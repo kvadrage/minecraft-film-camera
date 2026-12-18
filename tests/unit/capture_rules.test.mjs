@@ -18,7 +18,7 @@ import { CAPTURE_OWN_BLOCKS, CAPTURE_RULES, CAPTURE_BIOME_TINTS, dimensionAdapte
 import {
     unpackPixel, packPixel, depthCode, KIND_ENTITY, KIND_BLOCK, FLAG_FOLIAGE, FLAG_WATER, FLAG_GLASS, FACE_UP, FACE_NS, FACE_EW, FACE_DOWN,
 } from "../../src/behavior_pack/scripts/core/pixel.js";
-import { codeColor, rgbCode, TINT_TEXTURE, develop, isTintedFoliage } from "../../src/behavior_pack/scripts/core/develop.js";
+import { codeColor, rgbCode, TINT_TEXTURE, develop, isTintedFoliage, DEVELOP_V020 } from "../../src/behavior_pack/scripts/core/develop.js";
 import { blockColor, blockIdsV1 } from "../../src/behavior_pack/scripts/data/block_colors_v1.js";
 import { modelOf } from "../../src/behavior_pack/scripts/core/mobmodels.js";
 import { rayCamera, rayDir, basisFromRotation } from "../../src/behavior_pack/scripts/core/raymath.js";
@@ -602,8 +602,8 @@ const levelsOf = (code) => [code >> 8, (code >> 4) & 15, code & 15];
  * a red level equal to the green one is the grey-olive the owner refused ((35, 35, 12)). @param {number[]} lv
  */
 const isGreenLevels = (lv) => lv[1] >= lv[0] + 1 && lv[1] >= lv[2] + 1;
-/** The colour code a word develops to (colour process) under a condition's header. */
-const developOne = (/** @type {number} */ word, /** @type {any} */ h) => develop([word], { w: 1, h: 1, dim: "minecraft:overworld", yaw: 0, pitch: 0, vfov: 60, ...h }, "color")[0];
+/** The colour code a word develops to (colour process) under a condition's header (`opts`: develop's options). */
+const developOne = (/** @type {number} */ word, /** @type {any} */ h, /** @type {any} */ opts = undefined) => develop([word], { w: 1, h: 1, dim: "minecraft:overworld", yaw: 0, pitch: 0, vfov: 60, ...h }, "color", opts)[0];
 const lin = (/** @type {number} */ c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
 /** OKLab of an sRGB colour (0..255). @param {ArrayLike<number>} c @returns {number[]} */
 function oklab(c) {
@@ -819,14 +819,14 @@ test("biomeTints: every leaf kind the rule tints reads GREEN on every face — t
     }
 });
 
-test("biomeTints: LEAF_FACES on the tint's own entry is, of the leaf choices that keep every tinted kind green, the nearest to the retail game's oak leaves (RETAIL_LEAVES: RMS 11.6 per channel on the levels, OKLab ΔE×100 3.25) — every factor 1.00…2.00 on the tintedColor tried, with the block's own face shades and with LEAF_FACES: no factor from 1.03 to 1.95 keeps every kind green; × 1.4 (the first calibration, RMS 8.7) leaves the oak's east/west faces grey-olive, × 1.6 the spruce's grey; the tint's entry with the block's shades is farther (12.5 / 4.72)", () => {
+test("biomeTints (0.2.0's development, DEVELOP_V020: the analysis behind the rule): LEAF_FACES on the tint's own entry is, of the leaf choices that keep every tinted kind green, the nearest to the retail game's oak leaves (RETAIL_LEAVES: RMS 11.6 per channel on the levels, OKLab ΔE×100 3.25) — every factor 1.00…2.00 on the tintedColor tried, with the block's own face shades and with LEAF_FACES: no factor from 1.03 to 1.95 keeps every kind green; × 1.4 (the first calibration, RMS 8.7) leaves the oak's east/west faces grey-olive, × 1.6 the spruce's grey; the tint's entry with the block's shades is farther (12.5 / 4.72)", () => {
     // the capture's own leaves: the plains oak struck on its top, a north face and an east face at full light
     /** @type {Record<number, number[]>} */
     const got = {};
     for (const [name, struck] of [["Up", FACE_UP], ["North", FACE_NS], ["East", FACE_EW]]) {
         const { words } = shootFace("minecraft:oak_leaves", { "minecraft:oak_leaves": OAK_TINT }, /** @type {string} */ (name), true);
         assert.equal(new Set(words).size, 1, `${name}: one word`);
-        got[/** @type {number} */ (struck)] = codeColor(developOne(words[0], LEAF_LIGHTS[0][2]));
+        got[/** @type {number} */ (struck)] = codeColor(developOne(words[0], LEAF_LIGHTS[0][2], DEVELOP_V020));
     }
     assert.deepEqual([got[FACE_UP], got[FACE_NS], got[FACE_EW]], [[23, 65, 23], [23, 49, 23], [23, 49, 23]], "top, north/south, east/west on the levels");
     const chosen = leafError((f) => got[f]);
@@ -840,7 +840,7 @@ test("biomeTints: LEAF_FACES on the tint's own entry is, of the leaf choices tha
         const key = `${albedo}|${face}|${L}`;
         let c = memo.get(key);
         if (c === undefined) {
-            c = developOne(packPixel({ kind: KIND_BLOCK, albedo, L, S: L, heat: 3, face, depth: depthCode(3), flags: FLAG_FOLIAGE }), h);
+            c = developOne(packPixel({ kind: KIND_BLOCK, albedo, L, S: L, heat: 3, face, depth: depthCode(3), flags: FLAG_FOLIAGE }), h, DEVELOP_V020);
             memo.set(key, c);
         }
         return c;

@@ -174,6 +174,16 @@ Added by the second fix round (2026-12-17/18; the same terms):
 - **Biome tints darkened at develop time** (`core/develop.js` TINT_TEXTURE 0.55): every frame developed from now on
   gets the game's greens — the beta's undeveloped 0.1.2 frames too (their grass came from the same map_color); developed
   snapshots never change (decision 21); a 0.1.2 frame's grass under water develops as 0.1.2 developed it.
+- **Blocks in the game's texture colours at develop time** (0.2.1, the materials calibration of 2026-12-18 — F110,
+  F111; `core/develop.js` FACE_SHADE, MAP_TEXTURE): a block's east/west faces at 0.6 of its top (was 0.65) and the 20
+  map-colour entries whose measured blocks agree (stone, oak, sand and sandstone, spruce, deepslate, the dyes of wool and
+  concrete but white, orange, pink and red, lapis, emerald, diamond, packed ice) in those blocks' texture colours — every
+  frame developed from now on, the beta's 0.1.2 frames and 0.2.0's too: over the 41 faces' worth of blocks measured in
+  those entries CIELAB ΔE76 12.1 → 5.2 (stone 4.5 → 1.6, yellow concrete 28.9 → 7.9, lapis 33.7 → 4.8; oak planks, the
+  oak log's and the bookshelf's tops and brown wool lose up to 2 on the 16 levels). Entities keep the 0.2.0 shade; the
+  entries left out share their map colour with unlike blocks (snow with white wool, dirt with dirt paths, red sand and
+  copper with orange wool, bricks with red wool, quartz with diorite …): the capture's materials rule takes those blocks
+  apart for new frames.
 - **Leaves green on every face** (the owner's decision 2026-12-17; `core/capture_plan.js`): a tinted leaf takes the
   tint-ramp entry nearest its OWN tintedColor (plains oak and spruce 104, birch 100) and its east/west faces carry the
   north/south face code (LEAF_FACES [0,1,1,3], under biomeTints only; the game's crown sides are at 0.84 of the top
@@ -368,7 +378,15 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   albedo in ALBEDO_V1's tint ramp (64–127) and NO water flag is developed at TINT_TEXTURE 0.55 × its albedo — the game
   draws texture × tint, the capture stores the tint: retail grass (82,105,51) where the ramp entry gives (158,186,102),
   F80 — so every frame developed now, the beta's v0.1 frames too, gets the game's greens; a word seen through water
-  holds the capture's mix and develops as captured; `{tintTexture: 1}` = before the calibration), `sky` (sky/haze
+  holds the capture's mix and develops as captured; `{tintTexture: 1}` = before the calibration; since 0.2.1 (the
+  materials calibration, F110–F111) a BLOCK word's faces are shaded FACE_SHADE up 1 / N/S 0.8 / E/W 0.6 / down 0.5 — the
+  game's — while entity words keep 0.2.0's FACE_SHADE_V020 (E/W 0.65; no mob measured), and a block word of one of the 20
+  map-colour entries of MAP_TEXTURE (stone 11, oak 13, sand 2, the wool/concrete dyes 16–19, 21–27, …), not emissive and
+  not seen through water, develops at MAP_TEXTURE[entry] × its albedo per channel: the measured texture colour of that
+  entry's blocks ÷ its map colour (tests/unit/develop.test.mjs recomputes each from tests/unit/retail_calib.mjs);
+  `textureColor(albedo, flags)` is that colour before light and shade, the capture's materials rule chooses entries by
+  it; `DEVELOP_V020` = { faceShade: FACE_SHADE_V020, mapTexture: null } develops exactly as 0.2.0 did — the goldens
+  under it are GOLDEN_V020, and with tintTexture 1 as v0.1.2 did), `sky` (sky/haze
   colours by time, weather, dimension; calibrated to the retail game, F80: the day key's zenith (101,146,226) over a
   horizon (142,181,226) held up to HORIZON_BAND_DEG 8° of elevation, then 1 − e^−(e − 8°)/GRADIENT_DEG 8° toward the
   zenith; midnight (10,13,23) throughout; sunrise and sunset v0.1's colours scaled like the day key, dusk and dawn as
@@ -1005,6 +1023,20 @@ in the emulator against BDS 1.26.70.3):
   ('Placing the camera outside a loaded and ticking chunk is not supported'), a ticking area of radius 2 at the pose
   fixed it (scene ≤ 1.5 s, the horizon by 4–8 s). Noise floor between two frames of the same view: 32.8 dB (mobs' idle
   motion, water animation).
+The materials calibration, 2026-12-18 (calib-mat: retail Android 26.70 in the emulator — software GLES, NOT the iPad —
+against a BDS 1.26.70.3 scene serving 0.2.0, plains, tod 6000, clear, sky light 15, Fancy graphics, smooth lighting, render
+distance 7; 83 real 160×120 frames paired with screenshots of the same pose, each face's inner quad at 15–25 blocks; the
+samples are tests/unit/retail_calib.mjs; the mapping: the 4:3 window a pinhole of f 935.3 px at (1200,540), the game eye
+feet + 1.62 against the capture's 1.52; no skeptic has re-measured them):
+- F110 Face shading: on 60 uniform opaque blocks the north and south faces are 0.801 ± 0.003 of the top and the east and
+  west faces 0.601 ± 0.002 (luma; N = S and E = W within ΔE76 0.7); sand and red sand 0.88 / 0.75. 0.2.0's E/W 0.65 was 8 %
+  bright (core/develop.js FACE_SHADE).
+- F111 The map colours (ALBEDO_V1 0–61) differ from the game's textures in hue, not only brightness: over 73 block tops
+  ΔE76 13.4 on average (max 40.6: hay, lapis, redstone, terracotta, yellow concrete, bricks, diorite, birch planks, the
+  crafting table, iron, smooth stone); one factor on all (0.894) reaches 12.5, a factor per family 12.4, one colour per
+  map-colour entry 7.8 (34.8 where unlike blocks share an entry), per block 4.4 (the 16 levels' floor). Wool is 0.91 ×
+  the picture's luma, concrete 0.79 × (medians). Hence develop's MAP_TEXTURE for the entries whose measured blocks agree
+  and the capture's MATERIAL_BLOCKS for the blocks a shared entry misses.
 
 ## Testing
 - `npm test` (unit: 1323 tests on the 0.2.0 tree with the green leaves, 2026-12-18; 1320 after the second fix round; 1271 after the first;
@@ -1014,7 +1046,10 @@ in the emulator against BDS 1.26.70.3):
   %s count of every {translate} the engine tests build against the lang files), `npm run typecheck` (tsc against the
   pinned typings; tsconfig.json includes `src/behavior_pack/scripts/**/*.js`), `tools/build-mcaddon.sh`. Golden
   development checksums:
-  `GOLDEN=1 node --test tests/unit/develop.test.mjs` prints them (re-record only on purpose).
+  `GOLDEN=1 node --test tests/unit/develop.test.mjs` prints them (re-record only on purpose) — GOLDEN and GOLDEN_V020
+  (0.2.0's development, DEVELOP_V020: re-record both when core/sky.js changes the skies). `tests/unit/retail_calib.mjs`
+  holds the retail colours of the materials calibration (blocks, leaves, plants, water) that develop.test.mjs and
+  capture_rules.test.mjs recompute the constants from.
 - `tests/e2e/run.sh` — full suite on BDS 1.26.66.1 (the iPad's build; + restart persistence);
   `BDS_VERSION=1.26.30.5 tests/e2e/run.sh` (the minimum game — full suite, it has world-level simulated players);
   `BDS_VERSION=1.26.70.3 tests/e2e/run.sh` (the newest, = the retail client); `--nocheats` (the tests tagged
