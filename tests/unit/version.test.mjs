@@ -112,12 +112,18 @@ test("tools/build-mcaddon.sh refuses a build whose BP or RP description does not
             assert.ok(!existsSync(join(dir, "dist")), "refused before anything is built");
             writeFileSync(join(dir, rel), before);
         }
-        // the lock's own version fields are checked too (tools/bump-version.mjs sets them with the rest)
+        // the lock's own version fields are checked too, each by itself (tools/bump-version.mjs sets them with the rest)
         const lockBefore = readFileSync(join(dir, FILES.lock));
-        editJson(dir, FILES.lock, (o) => { o.packages[""].version = "9.9.9"; });
-        const lock = build(dir);
-        assert.ok(lock.status !== 0 && lock.out.includes('package-lock.json packages[""]: 9.9.9'), lock.out);
-        writeFileSync(join(dir, FILES.lock), lockBefore);
+        for (const [edit, named] of /** @type {[(o: any) => void, string][]} */ ([
+            [(o) => { o.packages[""].version = "9.9.9"; }, 'package-lock.json packages[""]: 9.9.9'],
+            [(o) => { o.version = "9.9.9"; }, "package-lock.json: 9.9.9"], // its top-level "version"
+        ])) {
+            editJson(dir, FILES.lock, edit);
+            const lock = build(dir);
+            assert.ok(lock.status !== 0 && lock.out.includes(named), `${named}: ${lock.out}`);
+            assert.equal(lock.out.split("\n").filter((l) => l.includes("package-lock.json")).length, 1, `only the edited field: ${lock.out}`);
+            writeFileSync(join(dir, FILES.lock), lockBefore);
+        }
         assert.equal(build(dir).status, 0, "every file back as it was: the build passes again");
     } finally {
         rmSync(dir, { recursive: true, force: true });
