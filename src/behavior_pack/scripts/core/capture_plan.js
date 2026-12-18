@@ -174,8 +174,8 @@ import { modelOf, placeModel, rayModel } from "./mobmodels.js";
 // the biomeTints rule darkens a biome tint seen through water as develop darkens one in the open (one constant); the
 // materials rule chooses entries by the colours develop gives them (textureColor, FACE_SHADE, the levels)
 import {
-    TINT_TEXTURE, FACE_SHADE, FACE_SHADE_V020, WARM_TINT, textureColor, levelIndex, LEVELS, brightness, dayLight, lightFactors,
-    FULL_DAY,
+    TINT_TEXTURE_V020, FACE_SHADE, FACE_SHADE_V020, WARM_TINT, textureColor, levelIndex, LEVELS, brightness, dayLight,
+    lightFactors, FULL_DAY,
 } from "./develop.js";
 import {
     ALBEDO_V1, nearestAlbedo, ALBEDO_MAP_COUNT, ALBEDO_TINT_START, ALBEDO_TINT_COUNT, ALBEDO_WATER_START,
@@ -544,8 +544,8 @@ export const SAND_FACE_IDS = Object.freeze(["sand", "suspicious_sand"]);
  * for a small flower, 2 for a double plant) × (1 − the petals' share of the plant's own pixels), so the share comes out as
  * the game's (tall: a double plant). The rest have one colour, the mean of their own pixels. The colours (the far views at 10–12 blocks; head
  * and stem the two means of the game's pixels with the petals' share), and the developed colour on the levels:
- *   poppy (202,41,38) × 0.51 + (45,87,35) → (182,49,35) / (35,81,35)   dandelion (243,209,66) × 0.51 + (50,136,22) →
- *   (255,206,65) / (0,119,0)   cornflower (83,110,220) × 0.50 + (75,132,65) → (119,119,206) / (65,119,49)   allium
+ *   poppy (202,41,38) × 0.51 + (45,87,35) → (182,49,35) / (35,81,23)   dandelion (243,209,66) × 0.51 + (50,136,22) →
+ *   (255,206,65) / (35,119,12)   cornflower (83,110,220) × 0.50 + (75,132,65) → (119,119,206) / (65,119,49)   allium
  *   (182,130,225) × 0.78 + (73,149,38) → (119,119,206) / (81,139,23)   azure bluet (235,235,191) × 0.60 + (81,159,43) →
  *   (206,206,160) / (81,160,65)   red tulip (210,44,41) × 0.17 + (59,144,29) → (182,49,35) / (81,139,23)   orange tulip
  *   (214,132,38) × 0.23 → (230,139,49)   white tulip (206,221,221) × 0.21 → (206,206,206)   pink tulip (232,194,247) ×
@@ -553,8 +553,10 @@ export const SAND_FACE_IDS = Object.freeze(["sand", "suspicious_sand"]);
  *   its stem (82,151,44) → (81,139,23)   torchflower (226,151,65) × 0.26 + (56,80,83) → (230,139,49) / (49,81,81)
  *   sunflower (242,194,53) × 0.21 + (54,132,28) → (230,182,35) / (35,119,23) — and seen from the east, its face, the
  *   upper half's east face is all head (0.62 of its pixels there)   lilac (189,116,185) × 0.69 + (56,138,26) →
- *   (182,99,139) / (81,139,23)   rose bush (187,41,34) × 0.46 + (47,104,39) → (182,49,35) / (49,99,35)   peony
- *   (226,175,243) × 0.43 + (32,75,35) → (160,160,206) / (35,81,35)
+ *   (182,99,139) / (35,119,12)   rose bush (187,41,34) × 0.46 + (47,104,39) → (182,49,35) / (35,99,35)   peony
+ *   (226,175,243) × 0.43 + (32,75,35) → (160,160,206) / (23,65,23) (the stems of the poppy, dandelion, lilac, rose bush
+ *   and peony are tint-ramp entries: TINT_TEXTURE per channel since the 0.2.1 fix round moved them, ΔE76 within 0.2 but
+ *   the peony's, 9.7 → 4.6)
  *   one colour: blue orchid (40,171,230) → (49,160,206)   oxeye daisy (224,220,181) → (206,206,160)   wither rose
  *   (42,46,25) → (49,49,23)   pink petals (160,134,134) → (160,139,119)   sweet berry bush (69,76,50) → (65,81,49)
  *   dead bush (101,79,38) → (99,81,35)
@@ -562,8 +564,8 @@ export const SAND_FACE_IDS = Object.freeze(["sand", "suspicious_sand"]);
  * @type {Readonly<Record<string, Readonly<{ head?: readonly number[], stem?: readonly number[], from?: number, all?: readonly number[], tall?: boolean, east?: boolean }>>>}
  */
 export const PLANT_COLORS = Object.freeze({
-    poppy: Object.freeze({ head: Object.freeze([174, 0]), stem: Object.freeze([105, 0]), from: 0.31 }),
-    dandelion: Object.freeze({ head: Object.freeze([164, 0]), stem: Object.freeze([7, 0]), from: 0.31 }),
+    poppy: Object.freeze({ head: Object.freeze([174, 0]), stem: Object.freeze([106, 1]), from: 0.31 }),
+    dandelion: Object.freeze({ head: Object.freeze([164, 0]), stem: Object.freeze([111, 0]), from: 0.31 }),
     cornflower: Object.freeze({ head: Object.freeze([154, 0]), stem: Object.freeze([211, 2]), from: 0.31 }),
     allium: Object.freeze({ head: Object.freeze([154, 0]), stem: Object.freeze([19, 1]), from: 0.14 }),
     azure_bluet: Object.freeze({ head: Object.freeze([2, 0]), stem: Object.freeze([209, 0]), from: 0.25 }),
@@ -574,9 +576,9 @@ export const PLANT_COLORS = Object.freeze({
     lily_of_the_valley: Object.freeze({ head: Object.freeze([192, 0]), stem: Object.freeze([19, 1]), from: 0.44 }),
     torchflower: Object.freeze({ head: Object.freeze([206, 0]), stem: Object.freeze([137, 3]), from: 0.46 }),
     sunflower: Object.freeze({ head: Object.freeze([18, 0]), stem: Object.freeze([111, 0]), from: 1.58, east: true, tall: true }),
-    lilac: Object.freeze({ head: Object.freeze([20, 1]), stem: Object.freeze([19, 1]), from: 0.62, tall: true }),
-    rose_bush: Object.freeze({ head: Object.freeze([174, 0]), stem: Object.freeze([106, 0]), from: 1.08, tall: true }),
-    peony: Object.freeze({ head: Object.freeze([219, 0]), stem: Object.freeze([105, 0]), from: 1.14, tall: true }),
+    lilac: Object.freeze({ head: Object.freeze([20, 1]), stem: Object.freeze([111, 0]), from: 0.62, tall: true }),
+    rose_bush: Object.freeze({ head: Object.freeze([174, 0]), stem: Object.freeze([107, 1]), from: 1.08, tall: true }),
+    peony: Object.freeze({ head: Object.freeze([219, 0]), stem: Object.freeze([105, 1]), from: 1.14, tall: true }),
     blue_orchid: Object.freeze({ all: Object.freeze([17, 0]) }),
     oxeye_daisy: Object.freeze({ all: Object.freeze([2, 0]) }),
     wither_rose: Object.freeze({ all: Object.freeze([49, 2]) }),
@@ -1654,8 +1656,9 @@ function countBlock(job, typeId, hit, k) {
  * @param {GlassLayer | null} glass @param {WaterLayer | null} water
  * @param {boolean} [deep] the water itself (no bottom): the albedo is already in the water ramp
  * @param {boolean} [texture] biomeTints: the albedo is a biome tint (a foliage word of the tint ramp) — mixed with water,
- *   the tint takes core/develop.js TINT_TEXTURE first (the game's texture × tint under the water), since develop leaves
- *   a word seen through water as the capture mixed it
+ *   the tint takes 0.2.0's core/develop.js factor first (TINT_TEXTURE_V020: the game's texture × tint under the water;
+ *   this path is the rule without materials, 0.2.0's words — the materials rule mixes textureColor), since develop
+ *   leaves a word seen through water as the capture mixed it
  * @returns {{ albedo: number, flags: number }}
  */
 function throughLayers(job, albedo, t, glass, water, deep = false, texture = false) {
@@ -1666,7 +1669,7 @@ function throughLayers(job, albedo, t, glass, water, deep = false, texture = fal
     const tinted = g !== null && g.tint;
     if (!wl && !tinted) return { albedo, flags };
     let c = albedoRgb(albedo);
-    if (texture && wl) c = [c[0] * TINT_TEXTURE, c[1] * TINT_TEXTURE, c[2] * TINT_TEXTURE];
+    if (texture && wl) c = [c[0] * TINT_TEXTURE_V020, c[1] * TINT_TEXTURE_V020, c[2] * TINT_TEXTURE_V020];
     const glassFirst = tinted && wl !== null && /** @type {GlassLayer} */ (g).t > wl.at; // the glass lies under the water
     if (tinted && glassFirst) c = glassTint(c, /** @type {GlassLayer} */ (g).rgb);
     if (wl) c = mix(c, wl.rgb, waterMix(wl.dw));

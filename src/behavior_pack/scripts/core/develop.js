@@ -51,9 +51,12 @@
 //        biome TINT (grass, short grass and ferns: the tint itself; leaves and vines: the tint × their map colour) as
 //        the nearest entry of ALBEDO_V1's tint ramp — while the game draws the block's TEXTURE × the tint, and the
 //        textures are much darker than white. So a foliage word whose albedo lies in the tint ramp (64–127) takes
-//        TINT_TEXTURE of it, before the light: the retail game's grass (Android 26.70 against BDS 1.26.70.3, the same
-//        pose on screen and in a picture, 1,525 + 4,238 matched cells, plains, tod 1300, L 15, top face) is
-//        (82, 105, 51) where the tint ramp's entry gives (158, 186, 102): × 0.55 lands on the game's levels. Every frame
+//        TINT_TEXTURE of it per channel, before the light: the retail game's grass (Android 26.70 against BDS 1.26.70.3,
+//        the same pose on screen and in a picture, 1,525 + 4,238 matched cells, plains, tod 1300, L 15, top face) is
+//        (82, 105, 51) where the tint ramp's entry gives (158, 186, 102): × 0.55 landed on the game's levels in daylight
+//        (0.2.0, TINT_TEXTURE_V020); since 0.2.1's fix round each channel is the game's own grass over the entry (0.519,
+//        0.567, 0.5), so with the frame's light (below) the grass is the game's in rain, thunder, at dusk and at night too
+//        (CLAUDE.md F121, F122: 0.55's red sat on the 65/81 midpoint in rain — the fog flipped it olive). Every frame
 //        develops so, the beta's v0.1 frames too (their grass came from the same map_color); words of other kinds,
 //        other albedos or without the foliage flag are untouched (the add-on's own blocks use tint-ramp entries as plain
 //        colours, without the flag), and so are words seen through WATER (the water flag): their albedo is the capture's
@@ -299,12 +302,21 @@ export const IR_RAMP = Object.freeze([
     rampKey(0.65, 240, 90, 30), rampKey(0.8, 255, 160, 0), rampKey(0.92, 255, 220, 70), rampKey(1, 255, 255, 235),
 ]);
 /**
- * The share of a biome tint the game's textures show (see the header): a foliage block word whose albedo lies in the tint
- * ramp is developed at TINT_TEXTURE × its albedo (retail calibration 2026-12-17: the grass top's tint-ramp entry
- * (158, 186, 102) → the game's (82, 105, 51); 0.55 puts all three channels on the game's levels, and matches the game's
- * brightness of the grass block (Rec. 601 luma 91.9 → 92.4)).
+ * The share of a biome tint the game's textures show, per channel (see the header): a foliage block word whose albedo lies
+ * in the tint ramp is developed at TINT_TEXTURE × its albedo, channel by channel — the game's daylight grass over the
+ * plains grass top's tint-ramp entry (158, 186, 102): 82 / 158, 105.5 / 186, 51 / 102 (retail Android 26.70 against BDS
+ * 1.26.70.3, sky light 15: (82, 105–106, 51) in every calib-sky pose from tod 750 to 11250, F80's (82, 105, 51) over 5,763
+ * cells). With the frame's light (dayLight, fitted on the same grass) the grass develops to the game's own at every time
+ * and weather measured (F121, F122). 0.2.0's one factor (TINT_TEXTURE_V020, 0.55) gave the same levels in full daylight,
+ * but its red was 5 units high: in rain (L 12) it sat on the 65/81 midpoint and the first few % of the rain fog turned the
+ * grass a level redder — an olive band at 24–40 blocks (F109, the 0.2.1 re-walk).
  */
-export const TINT_TEXTURE = 0.55;
+export const TINT_TEXTURE = Object.freeze([0.519, 0.567, 0.5]);
+/**
+ * 0.2.0's TINT_TEXTURE (2026-12-17): one factor on all three channels — DEVELOP_V020 develops with it, and the capture's
+ * biomeTints rule without the materials rule (0.2.0's words) darkens a tint seen through water by it.
+ */
+export const TINT_TEXTURE_V020 = 0.55;
 
 /**
  * Whether a word is a biome-tinted block the way the capture stores one: a block word with the foliage flag whose albedo
@@ -354,7 +366,7 @@ export function isMapTextured(w) {
 export function textureColor(albedo, flags) {
     const a = ALBEDO_V1[albedo];
     if ((flags & (FLAG_FOLIAGE | FLAG_WATER)) === FLAG_FOLIAGE && albedo >= ALBEDO_TINT_START && albedo < ALBEDO_TINT_START + ALBEDO_TINT_COUNT) {
-        return [a[0] * TINT_TEXTURE, a[1] * TINT_TEXTURE, a[2] * TINT_TEXTURE];
+        return [a[0] * TINT_TEXTURE[0], a[1] * TINT_TEXTURE[1], a[2] * TINT_TEXTURE[2]];
     }
     const f = mapFactor(MAP_TEXTURE, albedo, flags);
     return f ? [a[0] * f[0], a[1] * f[1], a[2] * f[2]] : [a[0], a[1], a[2]];
@@ -539,31 +551,48 @@ export function rampColor(keys, t, out) {
  * The frame-wide state of one development: the sky, the ray camera for sky pixels, and the word memo.
  * @typedef {{
  *   w: number, h: number, process: Process, skyless: boolean, env: SkyEnv, cam: RayCamera,
- *   fogY: number, fogNight: number, memo: Map<number, number>, skyFlat: boolean, computed: number, tint: number,
- *   faceShade: readonly number[], mapTexture: Readonly<Record<number, readonly number[]>> | null, day: readonly number[],
+ *   fogY: number, fogNight: number, memo: Map<number, number>, skyFlat: boolean, computed: number,
+ *   tint: readonly number[], faceShade: readonly number[], mapTexture: Readonly<Record<number, readonly number[]>> | null,
+ *   day: readonly number[],
  * }} DevelopContext
  *   memo: the code of every word developRows() has met whose code depends on the word alone (every non-sky word;
  *   sky words too when skyFlat); skyFlat: a sky pixel's code doesn't depend on its ray (the IR process, a uniform
  *   sky); computed: how many pixels developRows() really developed (the others came from the memo) — diagnostics and
- *   tests; tint: the share of a biome tint the game's textures show (TINT_TEXTURE; DevelopOptions); faceShade: a block
+ *   tests; tint: the share of a biome tint the game's textures show, per channel (TINT_TEXTURE; DevelopOptions); faceShade: a block
  *   word's face shades (FACE_SHADE); mapTexture: the map colours' texture factors (MAP_TEXTURE), null for none; day: the
  *   frame's light factors (dayLight; FULL_DAY in full daylight and with the option dayLight false).
  */
 /**
- * @typedef {{ tintTexture?: number, faceShade?: readonly number[], mapTexture?: Readonly<Record<number, readonly number[]>> | null, dayLight?: boolean }} DevelopOptions
- *   tintTexture: TINT_TEXTURE unless given — 1 develops a biome-tinted block in its tint itself, as before the retail
- *   calibration (tests compare old frames with v0.1.2's own development that way); faceShade: FACE_SHADE unless given (4
+ * @typedef {{ tintTexture?: number | readonly number[], faceShade?: readonly number[], mapTexture?: Readonly<Record<number, readonly number[]>> | null, dayLight?: boolean }} DevelopOptions
+ *   tintTexture: TINT_TEXTURE unless given — one number for all three channels (1 develops a biome-tinted block in its
+ *   tint itself, as before the retail calibration: tests compare old frames with v0.1.2's own development that way;
+ *   TINT_TEXTURE_V020, 0.55, as 0.2.0) or three; faceShade: FACE_SHADE unless given (4
  *   numbers); mapTexture: MAP_TEXTURE unless given, null for none; dayLight: false develops every frame in full daylight's
  *   light (FULL_DAY: 0.2.0's b(L) and warm tint), as 0.2.0 did. DEVELOP_V020 = 0.2.0's block colours and light (no option
  *   reaches the sky: it is core/sky.js's, re-fitted in 0.2.1).
  */
 /**
  * The options that develop the blocks as 0.2.0 did (the block face shades with E/W 0.65, no MAP_TEXTURE, the light of
- * develop's integer light alone; TINT_TEXTURE as since the calibration of 2026-12-17) — with { tintTexture: 1 } added, as
- * v0.1.2 did; the sky and the haze are today's (core/sky.js has no 0.2.0 sky).
+ * develop's integer light alone, one tint factor TINT_TEXTURE_V020 as since the calibration of 2026-12-17) — with
+ * { tintTexture: 1 } instead, as v0.1.2 did; the sky and the haze are today's (core/sky.js has no 0.2.0 sky).
  * @type {Readonly<DevelopOptions>}
  */
-export const DEVELOP_V020 = Object.freeze({ faceShade: FACE_SHADE_V020, mapTexture: null, dayLight: false });
+export const DEVELOP_V020 = Object.freeze({ tintTexture: TINT_TEXTURE_V020, faceShade: FACE_SHADE_V020, mapTexture: null, dayLight: false });
+
+/** @param {unknown} v @returns {v is number} */
+const finite = (v) => typeof v === "number" && Number.isFinite(v);
+
+/**
+ * The tint factors an option asks for, per channel: one number for all three, or three numbers; else TINT_TEXTURE.
+ * @param {DevelopOptions | undefined} opts
+ * @returns {readonly number[]}
+ */
+function tintOption(opts) {
+    const t = opts ? opts.tintTexture : undefined;
+    if (finite(t)) return Object.freeze([t, t, t]);
+    if (Array.isArray(t) && t.length === 3 && t.every(finite)) return t;
+    return TINT_TEXTURE;
+}
 
 /**
  * Everything develop() derives from the header once. Missing header fields use defaults (Overworld, noon, clear,
@@ -585,7 +614,7 @@ export function prepareDevelop(header, process, opts) {
     return {
         w, h, process, skyless: isSkyless(header.dim), env, cam, fogY, fogNight: nightCurve(fogY),
         memo: new Map(), skyFlat: process === "ir" || !!env.uniform, computed: 0,
-        tint: opts && typeof opts.tintTexture === "number" && Number.isFinite(opts.tintTexture) ? opts.tintTexture : TINT_TEXTURE,
+        tint: tintOption(opts),
         faceShade: opts && Array.isArray(opts.faceShade) && opts.faceShade.length === 4 && opts.faceShade.every((v) => typeof v === "number" && Number.isFinite(v)) ? opts.faceShade : FACE_SHADE,
         mapTexture: opts && opts.mapTexture !== undefined ? (opts.mapTexture && typeof opts.mapTexture === "object" ? opts.mapTexture : null) : MAP_TEXTURE,
         day: opts && opts.dayLight === false ? FULL_DAY : dayLight(header),
@@ -594,7 +623,8 @@ export function prepareDevelop(header, process, opts) {
 
 /**
  * A block or entity word's albedo as develop draws it before the light (0..1 per channel, into `out`): × the biome tint's
- * share for a biome-tinted block (isTintedFoliage), × the context's map texture for a listed map colour (blocks only).
+ * share per channel for a biome-tinted block (isTintedFoliage), × the context's map texture for a listed map colour
+ * (blocks only).
  * @param {DevelopContext} ctx @param {number} word @param {number[]} out length 3
  */
 function albedoColor(ctx, word, out) {
@@ -602,7 +632,8 @@ function albedoColor(ctx, word, out) {
     const a = ALBEDO_V1[albedo];
     out[0] = a[0] / 255; out[1] = a[1] / 255; out[2] = a[2] / 255;
     if (isTintedFoliage(word)) {
-        out[0] *= ctx.tint; out[1] *= ctx.tint; out[2] *= ctx.tint;
+        const t = ctx.tint;
+        out[0] *= t[0]; out[1] *= t[1]; out[2] *= t[2];
     } else if (kindOf(word) === KIND_BLOCK) {
         const f = mapFactor(ctx.mapTexture, albedo, flagsOf(word));
         if (f) {

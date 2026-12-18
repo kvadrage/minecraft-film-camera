@@ -21,7 +21,7 @@ import {
     unpackPixel, packPixel, depthCode, KIND_ENTITY, KIND_BLOCK, FLAG_FOLIAGE, FLAG_WATER, FLAG_GLASS, FLAG_EMISSIVE, FACE_UP, FACE_NS, FACE_EW, FACE_DOWN,
 } from "../../src/behavior_pack/scripts/core/pixel.js";
 import {
-    codeColor, rgbCode, TINT_TEXTURE, develop, isTintedFoliage, DEVELOP_V020, FACE_SHADE, FACE_SHADE_V020, textureColor, brightness,
+    codeColor, rgbCode, TINT_TEXTURE_V020, develop, isTintedFoliage, DEVELOP_V020, FACE_SHADE, FACE_SHADE_V020, textureColor, brightness,
     dayLight, openSkyLevel, FULL_DAY,
 } from "../../src/behavior_pack/scripts/core/develop.js";
 import {
@@ -912,7 +912,7 @@ test("biomeTints: in a whole meadow only the tinted plants' and leaves' pixels c
     assert.ok(changed > 100, `${changed} pixels changed`);
 });
 
-test("biomeTints: a biome tint seen through WATER — a pond's grass floor, the grass seen by a photographer under water — takes TINT_TEXTURE before the water is mixed in (the game's texture × tint under the water), and develop leaves that word as it is; off, v0.1's mix of the tint itself; a glass alone changes nothing; water-less pixels and non-tints are untouched", () => {
+test("biomeTints: a biome tint seen through WATER — a pond's grass floor, the grass seen by a photographer under water — takes 0.2.0's TINT_TEXTURE (TINT_TEXTURE_V020: this path is 0.2.0's words; the materials rule mixes develop's textureColor) before the water is mixed in (the game's texture × tint under the water), and develop leaves that word as it is; off, v0.1's mix of the tint itself; a glass alone changes nothing; water-less pixels and non-tints are untouched", () => {
     const PLAINS_WATER = { red: 0.118, green: 0.355, blue: 0.961 }, SWAMP_WATER = { red: 0.3, green: 0.4, blue: 0.35 };
     const grass = tintEntryOf(rgb255(GRASS_TINT));
     const hdr = { v: 1, w: 1, h: 1, dim: "minecraft:overworld", tod: 6000, wx: "clear", yaw: 0, pitch: 89, vfov: 3 };
@@ -928,7 +928,7 @@ test("biomeTints: a biome tint seen through WATER — a pond's grass floor, the 
         const off = unpackPixel(runCapture(p, pond).words[0]), onRes = runCapture({ ...p, biomeTints: true }, pond), on = unpackPixel(onRes.words[0]);
         const m = waterMix(3 / Math.sin((89 * Math.PI) / 180));
         assert.equal(off.albedo, mixed([...ALBEDO_V1[grass]], wrgb, m), `${what} off: v0.1's mix of the tint`);
-        assert.equal(on.albedo, mixed(ALBEDO_V1[grass].map((c) => c * TINT_TEXTURE), wrgb, m), `${what} on: the darkened tint mixed`);
+        assert.equal(on.albedo, mixed(ALBEDO_V1[grass].map((c) => c * TINT_TEXTURE_V020), wrgb, m), `${what} on: the darkened tint mixed`);
         assert.ok(on.flags === (FLAG_FOLIAGE | FLAG_WATER) && off.flags === on.flags, `${what}: foliage seen through water`);
         assert.ok(luma(ALBEDO_V1[on.albedo]) < luma(ALBEDO_V1[off.albedo]), `${what}: darker than v0.1's mix`);
         // develop keeps it: the darkening happened once, here
@@ -943,7 +943,7 @@ test("biomeTints: a biome tint seen through WATER — a pond's grass floor, the 
         const uOff = unpackPixel(runCapture(q, under).words[0]), uOn = unpackPixel(runCapture({ ...q, biomeTints: true }, under).words[0]);
         const mu = waterMix(2.5 / Math.sin((89 * Math.PI) / 180));
         assert.equal(uOff.albedo, mixed([...ALBEDO_V1[grass]], wrgb, mu), `${what}, under water, off`);
-        assert.equal(uOn.albedo, mixed(ALBEDO_V1[grass].map((c) => c * TINT_TEXTURE), wrgb, mu), `${what}, under water, on`);
+        assert.equal(uOn.albedo, mixed(ALBEDO_V1[grass].map((c) => c * TINT_TEXTURE_V020), wrgb, mu), `${what}, under water, on`);
     }
     // through a glass alone (clear or tinting) and in the open nothing changes here: develop's factor does it
     for (const glass of ["glass", "red_stained_glass"]) {
@@ -1433,9 +1433,11 @@ test("materials: every tinted leaf kind reads GREEN on every face at every light
     }
     assert.deepEqual(bad, [], "a face that is not green at its own light");
     // why a pick per light: the daylight pick is not green at night or in the shade for every face (the branch's one pick
-    // for all lights, green at 15, 12 and 9 only, made the oak's north face (23, 23, 12) at night)
-    const day = nearestMaterial(leafTarget("oak", FACE_NS), FLAG_FOLIAGE, FULL_LIGHT);
-    assert.ok(!greenAt(developedAt(day[0], day[1], FLAG_FOLIAGE), (4 << 4) | 4), `the oak's north face daylight pick ${day} at night`);
+    // for all lights, green at 15, 12 and 9 only, made the oak's north face (23, 23, 12) at night; with TINT_TEXTURE per
+    // channel it is the oak's top that its daylight pick leaves grey at night — and in the night's own light, F122)
+    const day = nearestMaterial(leafTarget("oak", FACE_UP), FLAG_FOLIAGE, FULL_LIGHT);
+    assert.ok(!greenAt(developedAt(day[0], day[1], FLAG_FOLIAGE), (4 << 4) | 4), `the oak's top daylight pick ${day} at night`);
+    assert.ok(!greenAt(developedAt(day[0], day[1], FLAG_FOLIAGE), (4 << 4) | 4, dayLight(NIGHT)), `the oak's top daylight pick ${day} in the night's light`);
     assert.ok([...byFace.values()].every((set) => set.size >= 2), "every kind and face takes more than one pick over the lights");
 });
 
@@ -1506,15 +1508,17 @@ test("materials: one leaf block's faces in one picture each take their own face'
     assert.deepEqual([...runCapture(p, world).words], [...res.words]);
 });
 
-test("materials: a leaf face seen through a tinting glass takes its DAYLIGHT pick into the glass (tinted, then the nearest [entry, code]); the same face seen directly beside it in the same picture keeps the pick green at its own light (night, 4) — the per-cell pick follows the light asked for; under a water surface the daylight pick is mixed, with no extra light read", () => {
-    const id = "minecraft:oak_leaves";
-    const world = createFakeWorld({ tints: { [id]: OAK_TINT }, lightFn: () => ({ L: 4, S: 4 }) });
-    // the leaf's north face; a red glass cell in front of its west part only
+test("materials: a leaf face seen through a tinting glass takes its DAYLIGHT pick into the glass (tinted, then the nearest [entry, code]); the same face seen directly beside it in the same picture keeps the pick green at its own light (night, 4, in the night's own light: params.sky) — the per-cell pick follows the light asked for; under a water surface the daylight pick is mixed, with no extra light read", () => {
+    const id = "minecraft:spruce_leaves";
+    const world = createFakeWorld({ tints: { [id]: SPRUCE_TINT }, lightFn: () => ({ L: 4, S: 4 }) });
+    // the leaf's north face; a red glass cell in front of its west part only (a spruce: its daylight pick is not green in
+    // the night's light)
     world.set(8, 68, 12, id).set(7, 68, 11, "red_stained_glass");
     const eye = v(7.6, 68.5, 9.2);
-    const p = { origin: eye, ...aimAt(eye, v(8.5, 68.5, 12)), w: 16, h: 6, vfov: 22, ...MAT_ON };
+    const p = { origin: eye, ...aimAt(eye, v(8.5, 68.5, 12)), w: 16, h: 6, vfov: 22, ...MAT_ON, sky: NIGHT };
     const { res, face } = struckFaces(world, p, id);
-    const night = nearestMaterial(leafTarget("oak", FACE_NS), FLAG_FOLIAGE, (4 << 4) | 4), day = nearestMaterial(leafTarget("oak", FACE_NS), FLAG_FOLIAGE, FULL_LIGHT);
+    const nightLight = { day: dayLight(NIGHT), cache: new Map() };
+    const night = nearestMaterial(leafTarget("spruce", FACE_NS), FLAG_FOLIAGE, (4 << 4) | 4, false, nightLight), day = nearestMaterial(leafTarget("spruce", FACE_NS), FLAG_FOLIAGE, FULL_LIGHT);
     const red = [.../** @type {any} */ (ALBEDO_V1[/** @type {any} */ (blockColor("minecraft:red_stained_glass")).albedo])];
     const glassPick = (/** @type {number[]} */ pk) => nearestMaterial(glassTint(developedAt(pk[0], pk[1], FLAG_FOLIAGE), red), FLAG_FOLIAGE);
     const behind = glassPick(day);
@@ -1531,19 +1535,20 @@ test("materials: a leaf face seen through a tinting glass takes its DAYLIGHT pic
         } else {
             direct++;
             assert.deepEqual([px.albedo, px.face], night, `pixel ${k} seen directly: the pick green at night`);
-            assert.ok(isGreenLevels(levelsOf(developOne(res.words[k], { tod: 18000, wx: "clear" }))), `pixel ${k}: green at night`);
+            assert.ok(isGreenLevels(levelsOf(developOne(res.words[k], NIGHT))), `pixel ${k}: green at night`);
         }
     }
     assert.ok(direct >= 8 && glassed >= 8, `seen directly ${direct}, through the glass ${glassed}`);
     // the leaf's top under a block of water at night: its daylight pick mixed with the water (the word then the surface's
     // code and light); one light read per pixel, as with the rule off
-    const pool = createFakeWorld({ tints: { [id]: OAK_TINT, "minecraft:water": PLAINS_WATER_TINT }, lightFn: () => ({ L: 4, S: 4 }) });
-    pool.fill(-4, 60, -4, 20, 60, 20, "stone").fill(-4, 61, -4, 20, 61, 20, "water").set(8, 60, 8, id);
-    const q = { origin: v(8.37, 66.5, 8.43), yaw: 0, pitch: 89, w: 1, h: 1, vfov: 3 };
+    const oak = "minecraft:oak_leaves";
+    const pool = createFakeWorld({ tints: { [oak]: OAK_TINT, "minecraft:water": PLAINS_WATER_TINT }, lightFn: () => ({ L: 4, S: 4 }) });
+    pool.fill(-4, 60, -4, 20, 60, 20, "stone").fill(-4, 61, -4, 20, 61, 20, "water").set(8, 60, 8, oak);
+    const q = { origin: v(8.37, 66.5, 8.43), yaw: 0, pitch: 89, w: 1, h: 1, vfov: 3, sky: NIGHT };
     const on = runCapture({ ...q, ...MAT_ON }, pool), off = runCapture({ ...q, ...MAT_OFF }, pool);
     const W = waterColor(rgb255(PLAINS_WATER_TINT)), dw = 1 / Math.sin((89 * Math.PI) / 180);
     const top = (/** @type {number[]} */ pk) => nearestGeneral(developedAt(pk[0], pk[1], FLAG_FOLIAGE).map((c, k) => c + (W[k] - c) * surfaceMix(dw)));
-    const dayTop = nearestMaterial(leafTarget("oak", FACE_UP), FLAG_FOLIAGE, FULL_LIGHT), nightTop = nearestMaterial(leafTarget("oak", FACE_UP), FLAG_FOLIAGE, (4 << 4) | 4);
+    const dayTop = nearestMaterial(leafTarget("oak", FACE_UP), FLAG_FOLIAGE, FULL_LIGHT), nightTop = nearestMaterial(leafTarget("oak", FACE_UP), FLAG_FOLIAGE, (4 << 4) | 4, false, nightLight);
     assert.notEqual(top(dayTop), top(nightTop), "the night's pick would mix to another entry");
     const u = unpackPixel(on.words[0]);
     assert.deepEqual([u.albedo, u.face, u.L, u.flags], [top(dayTop), FACE_UP, 4, FLAG_FOLIAGE | FLAG_WATER], "under the surface: the daylight pick mixed");
@@ -1680,7 +1685,7 @@ test("materials: water — the plains tint's game colour (waterColor: WATER_HSV)
         const want = nearestGeneral(tex.map((c, k) => c + (W[k] - c) * surfaceMix(dw)));
         assert.deepEqual([on.albedo, on.flags, on.face, on.L, on.S], [want, flags | FLAG_WATER, FACE_UP, 15, 15], `${floor} under water: ${JSON.stringify(on)}`);
         assert.equal(off.L, 13, `${floor} off: the floor's light (0.2.0)`);
-        assert.equal(off.albedo, nearestGeneral((floor === "grass_block" ? ALBEDO_V1[stored].map((c) => c * TINT_TEXTURE) : ALBEDO_V1[stored]).map((c, k) => c + (rgb255(PLAINS_WATER_TINT)[k] - c) * waterMix(dw))), `${floor} off: 0.2.0's mix`);
+        assert.equal(off.albedo, nearestGeneral((floor === "grass_block" ? ALBEDO_V1[stored].map((c) => c * TINT_TEXTURE_V020) : ALBEDO_V1[stored]).map((c, k) => c + (rgb255(PLAINS_WATER_TINT)[k] - c) * waterMix(dw))), `${floor} off: 0.2.0's mix`);
     }
     // a wall under water seen from the side: its shade goes into its colour, the word takes the surface's code (Up)
     const wall = createFakeWorld({ tints: { "minecraft:water": PLAINS_WATER_TINT }, lightFn });

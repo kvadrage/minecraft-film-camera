@@ -187,6 +187,30 @@ export const RETAIL_BASIN_VIEWS = Object.freeze([
 /** The plains water's map_color tintedColor (E2E 'capture: map_color probe', F79). */
 export const PLAINS_WATER_TINT = Object.freeze({ red: 0.118, green: 0.355, blue: 0.961 });
 
+/**
+ * The plains ground the game shows near the photographer (calib-sky, 2026-12-18: retail Android 26.70 against BDS
+ * 1.26.70.3, the raised view; the screenshot's pixels whose ground-plane hit lies under 26 blocks away, channel medians over
+ * every pose of the condition; CLAUDE.md F121, F122): [weather, tod, the sky light the capture stores, the game's ground].
+ * The grass top in full daylight from tod 750 to 11250; the sunset's L 15 is dimmer (the game's light fades before the
+ * integer level does).
+ */
+export const RETAIL_GROUND = Object.freeze([
+    ["clear", 1300, 15, [82, 105, 51]], ["clear", 6000, 15, [82, 106, 51]], ["clear", 12000, 15, [65, 82, 42]],
+    ["clear", 12250, 13, [60, 73, 38]], ["clear", 12500, 12, [55, 63, 35]], ["clear", 12750, 10, [48, 52, 31]],
+    ["clear", 13000, 9, [40, 41, 27]], ["clear", 13500, 6, [31, 34, 25]], ["clear", 18000, 4, [26, 34, 25]],
+    ["rain", 1300, 12, [68, 88, 45]], ["rain", 12000, 12, [56, 71, 38]], ["rain", 18000, 4, [26, 33, 25]],
+    ["thunder", 1300, 10, [57, 73, 41]], ["thunder", 12000, 9, [49, 60, 35]], ["thunder", 18000, 4, [26, 33, 25]],
+].map((r) => Object.freeze(r)));
+/**
+ * The plains ground in settled rain by day (calib-sky's rain poses at tods 1300 and 6000, sky light 12) by the capture's
+ * depth code (its distance: core/pixel.js depthDistance) — the rain fog from 26 blocks (F106): [depth code, the game's
+ * ground].
+ */
+export const RETAIL_RAIN_GROUND = Object.freeze([
+    [18, [68, 88, 46]], [19, [68, 88, 46]], [20, [68, 88, 45]], [21, [68, 88, 45]], [22, [70, 88, 48]], [23, [73, 90, 53]],
+    [24, [76, 91, 59]], [25, [81, 93, 67]], [26, [86, 95, 75]], [27, [91, 98, 84]], [28, [98, 100, 96]],
+].map((r) => Object.freeze(r)));
+
 /** sRGB 0..255 → CIELAB (D65). @param {ArrayLike<number>} c @returns {number[]} */
 export function lab(c) {
     const lin = (/** @type {number} */ v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; };

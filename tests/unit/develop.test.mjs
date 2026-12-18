@@ -11,7 +11,7 @@ import {
     PROCESSES, PROCESS_SECTION, FACE_SHADE, FLOOR, FLOOR_SKYLESS, GAMMA, IR_HEAT, IR_FOLIAGE, IR_EMISSIVE,
     LEVELS, LEVEL_GAMMA, TC_GREY, TC_COUNT, TC_GLYPH_BASE, NIGHT_RAMP, IR_RAMP,
     develop, prepareDevelop, developRows, developPixel, pixelColor, brightness, nightBrightness, irLevel, isProcess,
-    levelIndex, rgbCode, greyCode, codeColor, isTcCode, rampColor, nightLevel, TINT_TEXTURE, isTintedFoliage,
+    levelIndex, rgbCode, greyCode, codeColor, isTcCode, rampColor, nightLevel, TINT_TEXTURE, TINT_TEXTURE_V020, isTintedFoliage,
     FACE_SHADE_V020, MAP_TEXTURE, DEVELOP_V020, isMapTextured, textureColor, DAY_LIGHT, DAYLIGHT_GRASS, WEATHER_LIGHT,
     dayLight, openSkyLevel, lightFactors, FULL_DAY, WARM_TINT,
 } from "../../src/behavior_pack/scripts/core/develop.js";
@@ -25,7 +25,7 @@ import { skyEnv, fogFraction, sunDirection } from "../../src/behavior_pack/scrip
 import { kindOf } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { rayDir } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { captures } from "./captures.mjs";
-import { RETAIL_BLOCKS, dE76, mean } from "./retail_calib.mjs";
+import { RETAIL_BLOCKS, RETAIL_GROUND, RETAIL_RAIN_GROUND, dE76, mean } from "./retail_calib.mjs";
 import { MATERIAL_BLOCKS } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -262,8 +262,12 @@ test("the golden scene's processes differ from each other and from sky to sky", 
 
 // ── biome tints as the game draws them (retail calibration, 2026-12-17) ─────────────────────────────────────────────
 
-test("TINT_TEXTURE: a biome-tinted block (foliage flag, an albedo of the tint ramp) develops at 0.55 of its albedo — the grass's tint-ramp entry lands on the retail game's grass (82, 105, 51) to the level", () => {
-    assert.equal(TINT_TEXTURE, 0.55);
+test("TINT_TEXTURE: a biome-tinted block (foliage flag, an albedo of the tint ramp) develops at TINT_TEXTURE × its albedo per channel — the game's daylight grass over the grass's tint-ramp entry (0.519, 0.567, 0.5); 0.2.0's one factor TINT_TEXTURE_V020 0.55 (DEVELOP_V020) — and lands on the retail game's grass (82, 105, 51) to the level", () => {
+    // the game's grass top in full daylight (RETAIL_GROUND, tods 1300 and 6000) over entry 86 (158, 186, 102)
+    const day = RETAIL_GROUND.filter((r) => r[0] === "clear" && r[2] === 15 && (r[1] === 1300 || r[1] === 6000)).map((r) => /** @type {number[]} */ (r[3]));
+    for (let k = 0; k < 3; k++) assert.ok(Math.abs(TINT_TEXTURE[k] - mean(day.map((c) => c[k])) / ALBEDO_V1[86][k]) < 0.002, `channel ${k}: ${TINT_TEXTURE} for the daylight grass ${JSON.stringify(day)}`);
+    assert.equal(TINT_TEXTURE_V020, 0.55);
+    assert.ok(Object.isFrozen(TINT_TEXTURE) && TINT_TEXTURE.length === 3);
     // the grass block of the walk's scene: map_color tintedColor (146, 188, 88) → tint-ramp entry 86 (158, 186, 102)
     const grass = nearBlock({ albedo: 86, heat: 3, flags: FLAG_FOLIAGE });
     assert.deepEqual([...ALBEDO_V1[86]], [158, 186, 102]);
@@ -273,7 +277,11 @@ test("TINT_TEXTURE: a biome-tinted block (foliage flag, an albedo of the tint ra
         "the game's grass on the 16 levels");
     assert.deepEqual(codeColor(one(grass, HEADERS.noon, "color")), [81, 99, 49]);
     const c = color(grass);
-    assert.ok(c.every((v, k) => Math.abs(v * 255 - ALBEDO_V1[86][k] * 0.55) < 1e-9), "× 0.55 before the quantization");
+    assert.ok(c.every((v, k) => Math.abs(v * 255 - ALBEDO_V1[86][k] * TINT_TEXTURE[k]) < 1e-9), "× TINT_TEXTURE per channel before the quantization");
+    // 0.2.0's one factor (DEVELOP_V020): the same levels in full daylight, its red 5 units over the game's
+    const v020 = prepareDevelop({ ...HEADERS.noon }, "color", DEVELOP_V020);
+    assert.deepEqual(codeColor(developPixel(v020, grass, 0, 0, [0, 0, 0])), [81, 99, 49]);
+    assert.deepEqual([...v020.tint], [0.55, 0.55, 0.55]);
     // v0.2 before the calibration (tintTexture 1): the tint itself, the pale khaki the walk saw (160, 182, 99)
     const ctx1 = prepareDevelop({ ...HEADERS.noon }, "color", { tintTexture: 1 });
     assert.deepEqual(codeColor(developPixel(ctx1, grass, 0, 0, [0, 0, 0])), [160, 182, 99]);
@@ -282,7 +290,7 @@ test("TINT_TEXTURE: a biome-tinted block (foliage flag, an albedo of the tint ra
     // below it (the trees green on every face, tests/unit/capture_rules.test.mjs)
     const oak = nearBlock({ albedo: 104, heat: 3, face: FACE_NS, flags: FLAG_FOLIAGE });
     assert.deepEqual([...ALBEDO_V1[104]], [53, 115, 40]);
-    assert.deepEqual(codeColor(one(oak, HEADERS.noon, "color")), [23, 49, 23]);
+    assert.deepEqual(codeColor(one(oak, HEADERS.noon, "color")), [23, 49, 12]);
     assert.equal(codeColor(one(oak, HEADERS.noon, "color"))[1], codeColor(rgbCode(39 / 255, 56 / 255, 16 / 255))[1], "the game's green level");
 });
 
@@ -322,12 +330,42 @@ test("TINT_TEXTURE reaches only biome tints: no foliage flag, an albedo outside 
     assert.ok(warm[2] < ref[2] && warm[0] === ref[0], "the warm tint where L > S");
     const env = skyEnv(HEADERS.noon), far = k({ depth: depthCode((env.fogStart + env.fogEnd) / 2) });
     assert.ok(Math.abs(far[0] - (ref[0] + (env.fog[0] / 255 - ref[0]) * fogFraction(env, depthDistance(depthCode((env.fogStart + env.fogEnd) / 2))))) < 1e-9, "haze over the darkened colour");
-    // night: the luma × the factor
+    // night: the luma of the albedo × the factor per channel
     const nctx = prepareDevelop(HEADERS.noon, "night"), nctx1 = prepareDevelop(HEADERS.noon, "night", { tintTexture: 1 });
-    assert.ok(Math.abs(nightLevel(nctx, tinted({}), 0, 0, [0, 0, 0]) - TINT_TEXTURE * nightLevel(nctx1, tinted({}), 0, 0, [0, 0, 0])) < 1e-9);
-    // the factor is per context: a bad option reads the default
+    const lumaOf = (/** @type {readonly number[]} */ c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    const ratio = lumaOf(ALBEDO_V1[100].map((v, ch) => v * TINT_TEXTURE[ch])) / lumaOf(ALBEDO_V1[100]);
+    assert.ok(Math.abs(nightLevel(nctx, tinted({}), 0, 0, [0, 0, 0]) - ratio * nightLevel(nctx1, tinted({}), 0, 0, [0, 0, 0])) < 1e-9);
+    // the factor is per context: one number for all three channels, three numbers, else the default
     assert.equal(prepareDevelop(HEADERS.noon, "color", { tintTexture: Number.NaN }).tint, TINT_TEXTURE);
+    assert.equal(prepareDevelop(HEADERS.noon, "color", { tintTexture: [0.5, 0.5] }).tint, TINT_TEXTURE);
+    assert.equal(prepareDevelop(HEADERS.noon, "color", { tintTexture: [0.5, Number.NaN, 0.5] }).tint, TINT_TEXTURE);
     assert.equal(prepareDevelop(HEADERS.noon, "color").tint, TINT_TEXTURE);
+    assert.deepEqual([...prepareDevelop(HEADERS.noon, "color", { tintTexture: 1 }).tint], [1, 1, 1]);
+    assert.deepEqual([...prepareDevelop(HEADERS.noon, "color", { tintTexture: [0.5, 0.6, 0.7] }).tint], [0.5, 0.6, 0.7]);
+});
+
+test("TINT_TEXTURE per channel with the frame's light against the game's ground (RETAIL_GROUND, RETAIL_RAIN_GROUND; F121, F122): near the photographer the plains grass develops on the game's own levels in every condition measured — full daylight, sunset, dusk, night, rain and thunder — where 0.2.0's development (one factor, develop's light alone) was off by up to ΔE76 15 at dusk; in settled rain by day it fogs through the game's levels by depth code (0.2.0's red flipped a level early at 26–40 blocks: its red on the 65/81 midpoint)", () => {
+    const grassAt = (/** @type {any} */ h, /** @type {number} */ L, /** @type {number} */ depth, /** @type {any} */ opts) =>
+        codeColor(developPixel(prepareDevelop({ ...HEADERS.noon, ...h, w: 1, h: 1 }, "color", opts), packPixel({ kind: KIND_BLOCK, albedo: 86, L, S: L, heat: 3, face: FACE_UP, depth, flags: FLAG_FOLIAGE }), 0, 0, [0, 0, 0]));
+    const onLevels = (/** @type {number[]} */ c) => codeColor(rgbCode(c[0] / 255, c[1] / 255, c[2] / 255));
+    let worst020 = 0;
+    for (const [wx, tod, L, game] of RETAIL_GROUND) {
+        const now = grassAt({ wx, tod }, /** @type {number} */ (L), depthCode(5)), old = grassAt({ wx, tod }, /** @type {number} */ (L), depthCode(5), DEVELOP_V020);
+        assert.deepEqual(now, onLevels(/** @type {number[]} */ (game)), `${wx} ${tod} L ${L}: the game's ${game} on the levels`);
+        worst020 = Math.max(worst020, dE76(/** @type {number[]} */ (game), old));
+    }
+    assert.ok(worst020 > 12, `0.2.0's development was off by up to ${worst020.toFixed(1)} (the dusk)`);
+    // the rain by day, by depth code: on the game's levels or within one level of it on one channel, red never above it
+    let now = 0, old = 0, floor = 0, flips = 0;
+    for (const [dc, game] of RETAIL_RAIN_GROUND) {
+        const h = { wx: "rain", tod: 1300, yaw: -90, pitch: -8 };
+        const a = grassAt(h, 12, /** @type {number} */ (dc)), b = grassAt(h, 12, /** @type {number} */ (dc), DEVELOP_V020), g = onLevels(/** @type {number[]} */ (game));
+        now += dE76(/** @type {number[]} */ (game), a); old += dE76(/** @type {number[]} */ (game), b); floor += dE76(/** @type {number[]} */ (game), g);
+        if (b[0] > g[0]) flips++;
+        assert.ok(a[0] <= g[0], `depth code ${dc}: today's red ${a} on or under the game's level ${g}`);
+    }
+    const n = RETAIL_RAIN_GROUND.length;
+    assert.ok(now / n < floor / n + 0.5 && old / n > now / n + 1.5 && flips >= 2, `the rain by depth: ΔE76 ${(old / n).toFixed(2)} → ${(now / n).toFixed(2)} (floor ${(floor / n).toFixed(2)}), 0.2.0's red flips ${flips}`);
 });
 
 test("TINT_TEXTURE leaves a word seen through water as the capture mixed it: every tint-ramp albedo with the water flag develops as with tintTexture 1 in every process — so grass under swamp water no longer drops to 0.55 only where the mix lands in the tint ramp (and jumps back at the depth where it leaves it), and a pond's grass under blue water is not left as the one undarkened tint", () => {
@@ -432,7 +470,7 @@ test("MAP_TEXTURE + FACE_SHADE bring the retail blocks' colours nearer: over eve
     assert.deepEqual([at("stone"), at("lapis_block")], [[4.5, 1.6], [33.7, 4.8]]);
 });
 
-test("FACE_SHADE + MAP_TEXTURE per face, on frames shot before 0.2.1 and developed now: of every measured block's top, north/south and east/west faces none loses more than 2 ΔE76 on the levels against 0.2.0's development but three east/west faces — diorite (entry 14 at 0.6 lands a level yellow, (160,160,139)), light blue concrete (17: the wool and concrete mean) and brown wool (26) — and the capture's materials rule gives each of them an entry of its own in new frames (≤ 5.6); on the east/west shade only two map colours change between grey and tinted on the levels: 14 (quartz, diorite, birch bark, pale oak …: grey → the yellow cast) and 45 (a cyan cast → grey). Known and accepted (the release notes); a new loss fails here", () => {
+test("FACE_SHADE + MAP_TEXTURE (and TINT_TEXTURE per channel) per face, on frames shot before 0.2.1 and developed now: of every measured block's top, north/south and east/west faces none loses more than 2 ΔE76 on the levels against 0.2.0's development but three east/west faces — diorite (entry 14 at 0.6 lands a level yellow, (160,160,139)), light blue concrete (17: the wool and concrete mean) and brown wool (26) — and the grass block's north/south side (stored in the green tint where the game shows dirt: TINT_TEXTURE per channel greens it a level) — and the capture's materials rule gives each of them an entry of its own in new frames (≤ 6.1); on the east/west shade only two map colours change between grey and tinted on the levels: 14 (quartz, diorite, birch bark, pale oak …: grey → the yellow cast) and 45 (a cyan cast → grey). Known and accepted (the release notes); a new loss fails here", () => {
     const L15 = (/** @type {number} */ albedo, /** @type {number} */ face, /** @type {number} */ flags, /** @type {any} */ opts) => {
         const ctx = prepareDevelop(HEADERS.noon, "color", opts);
         return codeColor(developPixel(ctx, nearBlock({ albedo, face, flags }), 0, 0, [0, 0, 0]));
@@ -445,11 +483,13 @@ test("FACE_SHADE + MAP_TEXTURE per face, on frames shot before 0.2.1 and develop
             if (d1 > d0 + 2) losses.push(`${id} ${name}: ${d0.toFixed(1)} → ${d1.toFixed(1)}`);
         }
     }
-    assert.deepEqual(losses.map((x) => x.split(":")[0]).sort(), ["brown_wool E/W", "diorite E/W", "light_blue_concrete E/W"], losses.join("; "));
+    assert.deepEqual(losses.map((x) => x.split(":")[0]).sort(), ["brown_wool E/W", "diorite E/W", "grass_block N/S", "light_blue_concrete E/W"], losses.join("; "));
     for (const id of ["brown_wool", "diorite", "light_blue_concrete"]) {
         const fresh = dE76(RETAIL_BLOCKS[id].ew, L15(/** @type {number} */ (MATERIAL_BLOCKS[id][1]), FACE_EW, 0, undefined));
         assert.ok(fresh <= 5.6, `${id} E/W in a new frame: ${fresh.toFixed(1)}`);
     }
+    const side = dE76(RETAIL_BLOCKS.grass_block.ns, L15(/** @type {number} */ (MATERIAL_BLOCKS.grass_block[1]), FACE_NS, 0, undefined));
+    assert.ok(side <= 6.1, `the grass block's N/S side in a new frame (its dirt-like entry): ${side.toFixed(1)}`);
     const flips = [];
     for (let a = 1; a < 62; a++) {
         const n = L15(a, FACE_EW, 0, undefined), o = L15(a, FACE_EW, 0, DEVELOP_V020);

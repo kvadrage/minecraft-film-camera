@@ -191,7 +191,8 @@ Added by the second fix round (2026-12-17/18; the same terms):
 - **Thermal hot blocks**: HOT_KEEP_CYCLES 4 (a small far pool may glow 1–4 s late; one covered stays up to 4 s while
   its block is there and in the picture — the depth test should hide it, not checked on a client); HOT_LIFT 0.45 (a
   full block's disc whole over its struck face); small hot blocks (torches, lanterns, fire …) on the line of sight.
-- **Biome tints darkened at develop time** (`core/develop.js` TINT_TEXTURE 0.55): every frame developed from now on
+- **Biome tints darkened at develop time** (`core/develop.js` TINT_TEXTURE: 0.55; since 0.2.1's fix round (0.519, 0.567,
+  0.5) per channel, the game's own daylight grass over its tint-ramp entry, F121, F122): every frame developed from now on
   gets the game's greens — the beta's undeveloped 0.1.2 frames too (their grass came from the same map_color); developed
   snapshots never change (decision 21); a 0.1.2 frame's grass under water develops as 0.1.2 developed it. Since 0.2.1
   the grass and the grass sprites keep this, while the materials rule stores the tinted leaves and sugar cane of NEW
@@ -252,10 +253,9 @@ Added by 0.2.1's colour round — the sky and the materials calibrations (2026-1
   it hazes as at render distance 7; in rain and thunder from 26 to 80 blocks toward the grey rain horizon (`weather`,
   a dry eye; under water the clear range in any weather). The price in the rain: by day the grass at 26–40 blocks can
   show one level more red than the game's (the picture's rain grass is already 5 units redder, 73 against 68, on the
-  65/81 midpoint — the first few % of fog push it over; F109).
-  A tint factor per channel (red and green from the game's daylight grass) puts the rain grass on the game's levels at
-  every depth, but turns the clear dusk's grass a level greener where the game's is a dark grey-olive (F121) — not
-  applied: the lead's call (2026-12-18).
+  65/81 midpoint — the first few % of fog push it over; F109). Fixed in 0.2.1's fix round: TINT_TEXTURE per channel
+  with the frame's light (below; F121, F122) puts the rain grass on the game's levels at every depth, and the dusk's
+  grass with it (the dusk's price F121 saw came from develop's light, which no longer lights the dusk as the day).
 - **The underwater haze dims with the weather's light** (`WATER_DAY_LIGHT`: its day level = the sky brightness × 15, 12
   or 10 of 15 for clear, rain and thunder, F61): not measured on a client (by the zenith's grey, thunder's 51, it came
   out a third darker than 0.2.0's; noon in thunder now (29,59,119), 0.2.0 (28,57,114)).
@@ -401,6 +401,7 @@ tests/unit/                ← node:test (npm test): one file per core module, f
                              and world_v012_developed.json (GENUINE v0.1.2 strings and v0.1.2's own development of
                              them: never regenerated with newer code; upgrade.test.mjs); retail_calib.mjs — the
                              retail colours of the materials calibration (blocks, leaves, plants, water, the basin)
+                             and calib-sky's ground by light and in rain by depth (RETAIL_GROUND, RETAIL_RAIN_GROUND)
 tests/e2e/                 ← headless BDS 1.26.66.1 by default (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
                              render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs),
                              run-locked.sh (run.sh under the slot lock and a run token, both released at the end)
@@ -518,9 +519,11 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
 - Develop: `develop` (B/W, colour, night, IR, negative → **true-colour codes**: 0–4095 = rgb444 on 16 perceptual
   levels round(255·(k/15)^1.5), 4096–4351 = 256 greys for B/W; no dither, no grain; a negative inverts each channel
   before quantizing; the word memo develops each distinct pixel word once; a block word with the foliage flag, an
-  albedo in ALBEDO_V1's tint ramp (64–127) and NO water flag is developed at TINT_TEXTURE 0.55 × its albedo — the game
-  draws texture × tint, the capture stores the tint: retail grass (82,105,51) where the ramp entry gives (158,186,102),
-  F80 — so every frame developed now, the beta's v0.1 frames too, gets the game's greens; a word seen through water
+  albedo in ALBEDO_V1's tint ramp (64–127) and NO water flag is developed at TINT_TEXTURE × its albedo per channel
+  ((0.519, 0.567, 0.5) since 0.2.1's fix round — the game's daylight grass over the entry; 0.2.0's one factor 0.55 is
+  TINT_TEXTURE_V020, DEVELOP_V020's and the capture's biomeTints path's under water) — the game draws texture × tint,
+  the capture stores the tint: retail grass (82,105,51) where the ramp entry gives (158,186,102), F80 — so every frame
+  developed now, the beta's v0.1 frames too, gets the game's greens; a word seen through water
   holds the capture's mix and develops as captured; `{tintTexture: 1}` = before the calibration; since 0.2.1 (the
   materials calibration, F110–F111) a BLOCK word's faces are shaded FACE_SHADE up 1 / N/S 0.8 / E/W 0.6 / down 0.5 — the
   game's — while entity words keep 0.2.0's FACE_SHADE_V020 (E/W 0.65; no mob measured), and a block word of one of the 20
@@ -1038,7 +1041,9 @@ checks; BDS 1.26.66.1 in Docker under emulation on this Mac unless marked, never
   0.2's sky — today's darkens the biome-tinted grass and leaves by TINT_TEXTURE, 4,420 of the fixture's 14,400 pixels
   (block means 15–24 off in colour, B/W and night with 0.2.0's development), and since 0.2.1 it also draws the blocks of
   the MAP_TEXTURE entries in their textures and every block's east/west faces at 0.6: 7,464 of the 8,992 block pixels
-  those reach move — no other pixel (block means 17–26.5 off: upgrade.test.mjs); old P1 snapshots open on page F5; a
+  those reach move, and TINT_TEXTURE per channel drops 191 of the tinted pixels a blue level — no other pixel (block
+  means 17–26.5 off: upgrade.test.mjs; the frames were shot at noon, so the frame's light moves none); old P1 snapshots
+  open on page F5; a
   full v0.1 roll the camera could not rewind is rewound at the next press with room; a stored tier 'simple' reads fine.
   The 'upgrade:' E2E passes on 1.26.66.1, 1.26.70.3 and 1.26.30.5. Downgrade (0.2 → 0.1.2, measured): BDS loads the
   lower pack without a warning; 0.1 data keeps working, 0.2 frames and snapshots read 'damaged', a Photo Frame with a
@@ -1513,7 +1518,12 @@ the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured 
   sunset and by night a level off on a few depth codes. Every red factor that fixes the rain (from about 0.535 down)
   puts the dusk's red under 57 at L 9 (from 0.543 down): the dusk is develop's light's error (no dusk light), not the
   texture's. Three plant picks would move with it (rose bush and peony stems, the wither rose; ΔE76 within 0.7). Not
-  applied: the lead's call.
+  applied then (the lead's call); applied in 0.2.1's fix round as (0.519, 0.567, 0.5) — the grass's own blue, which
+  with the frame's light (F122) is right in thunder and at night too — after the dusk's light was fixed: the near ground
+  is on the game's levels in all 15 measured conditions, in rain by depth on or under the game's red level at every
+  code (develop.test.mjs); five tint-ramp plant stems moved (poppy, dandelion, lilac, rose bush, peony: ΔE76 within 0.2
+  but the peony's 9.7 → 4.6); on frames shot before 0.2.1 the grass block's north/south side (stored in the tint, the
+  game's is dirt) is a level greener, ΔE76 17.9 → 20.6 (new frames store its dirt-like side).
 The 0.2.1 fix round, 2026-12-18 (the merged tree's review, the re-walk on the emulator and its skeptic; node on their
 data unless marked — calib-sky's poses, the re-walk's raw frames; no new device run):
 - F122 (the game's light by time and weather; calib-sky's grass of F121, 45 conditions) The light an open sky reads is
@@ -1533,8 +1543,8 @@ data unless marked — calib-sky's poses, the re-walk's raw frames; no new devic
   emulator's software GLES at brightness 50 %, not the iPad.
 
 ## Testing
-- `npm test` (unit: 1364 tests on integrate/v0.2.1 with the frame's light (F122), 2026-12-18 — 2 of them skip without
-  the classic tests/e2e/.data-1.26.70.3 —; 1361 with the review's warm-up test; 1360 with the azaleas' picks (F120); 1359
+- `npm test` (unit: 1365 tests on integrate/v0.2.1 with TINT_TEXTURE per channel, 2026-12-18 — 2 of them skip without
+  the classic tests/e2e/.data-1.26.70.3 —; 1364 with the frame's light (F122); 1361 with the review's warm-up test; 1360 with the azaleas' picks (F120); 1359
   at the merge: the polish's text rules, pack
   descriptions and bump tool, run-locked.sh's 7 (tests/unit/run_locked.test.mjs: a temp lock dir and a stub run.sh), the
   sky re-fit and the materials calibration with their review fixes; on their branches the polish 1330 (1337 with
@@ -1682,4 +1692,5 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
 - The 0.2.1 fix round: develop's "no daylight factor" (spec §9, F21: the light level alone holds time and weather — the
   game's dusk, sunrise, sunset, night and storms are lit otherwise, F122; `{ dayLight: false }` keeps it for
   DEVELOP_V020); the leaf picks green in full daylight's light only (greenAt without the frame's light: picks made for it
-  were grey at dusk and blue-shifted at night).
+  were grey at dusk and blue-shifted at night); TINT_TEXTURE as one factor 0.55 (its red on the 65/81 midpoint in rain:
+  TINT_TEXTURE_V020 keeps it for DEVELOP_V020 and the capture's biomeTints path under water).
