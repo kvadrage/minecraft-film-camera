@@ -11,7 +11,7 @@ import {
     hotGridRows, hotGridDone, hotGridRays, isHotBlock, collectHot,
     targetsV2, topAim, aimCount, markV2, xrayAllowed, markerColorV2, dimmed, emitV2, QUERY_MAX, PREFILTER_MAX, nearestInCone,
     WIDE_EXTENT, isWide, focusOf, pictureHalfAngle, leadAim, occluderThickness, waterWalk, XRAY_COS_MIN, SPAN_EPS,
-    WATER_WALK_MAX,
+    WATER_WALK_MAX, HOT_JITTER, HOT_KEEP_CYCLES, FIRE_TYPES, hotCycle, hotJitter, hotPoint, isFire,
 } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { rayBox } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { LARGE_TYPES, BOX_REACH } from "../../src/behavior_pack/scripts/engine/entities.js";
@@ -779,6 +779,8 @@ test("collectHot: hot blocks only, one per block (nearest hit), nearest 24, pull
     assert.equal(isHotBlock("minecraft:lava"), true);
     assert.equal(isHotBlock("minecraft:magma"), true);
     assert.equal(isHotBlock("minecraft:lit_furnace"), true);
+    assert.equal(isHotBlock("minecraft:fire"), true, "the table's hot flag: fire is hot — no ray ever struck it (the walk)");
+    assert.equal(isHotBlock("minecraft:soul_fire"), true);
     assert.equal(isHotBlock("minecraft:furnace"), false);
     assert.equal(isHotBlock("minecraft:stone"), false);
     assert.equal(isHotBlock("othermod:reactor"), false);
@@ -792,11 +794,80 @@ test("collectHot: hot blocks only, one per block (nearest hit), nearest 24, pull
     assert.deepEqual(hot.map((h) => h.key), ["1,64,6", "2,64,7"]);
     assert.equal(hot[0].dist, 6.0);
     assert.ok(Math.abs(hot[0].p.z - (6 - HOT_PULL)) < 1e-12, "pulled toward the eye");
+    // fire (struck by no ray: found in the cell in front of a hit) at its cell's centre
+    assert.deepEqual(FIRE_TYPES, ["minecraft:fire", "minecraft:soul_fire"]);
+    assert.ok(isFire("minecraft:fire") && isFire("minecraft:soul_fire") && !isFire("minecraft:lava") && !isFire("minecraft:campfire"));
+    const fire = collectHot([{ block: { x: 2, y: 64, z: 7 }, typeId: "minecraft:fire", point: { x: 2.4, y: 64, z: 7.5 }, dir: SOUTH, dist: 7.4 }]);
+    assert.deepEqual(fire.map((h) => [h.key, h.p, h.typeId]), [["2,64,7", { x: 2.5, y: 64.5, z: 7.5 }, "minecraft:fire"]]);
+    assert.deepEqual(hotPoint({ block: { x: 2, y: 64, z: 7 }, typeId: "minecraft:soul_fire", point: { x: 2.3, y: 64, z: 7.9 }, dir: SOUTH, dist: 7 }), { x: 2.5, y: 64.5, z: 7.5 });
     const many = Array.from({ length: 40 }, (_, i) => hit(i, 40 - i, "minecraft:magma", 40 - i));
     const kept = collectHot(many);
     assert.equal(kept.length, HOT_MAX);
     assert.equal(kept[0].dist, 1);
     assert.equal(kept.at(-1).dist, 24);
+});
+
+test("v0.2 the hot grid's sub-cell jitter (the walk: 2×2 pools 8–9 blocks out under a shallow look got no marker; 5–6 out they did): the 16×12 grid shifts by a quarter of a cell each second (a 4-rooks pattern), and a hot block found stays for the jitter's four cycles — the old fixed grid never strikes such a pool, the jittered one within four seconds, with the same rays", () => {
+    // the pattern: four offsets, each row and each column offset once, all inside the cell
+    assert.equal(HOT_JITTER.length, 4);
+    assert.equal(HOT_KEEP_CYCLES, HOT_JITTER.length);
+    assert.deepEqual(new Set(HOT_JITTER.map((j) => j[0])).size, 4, "four places across");
+    assert.deepEqual(new Set(HOT_JITTER.map((j) => j[1])).size, 4, "four heights");
+    assert.ok(HOT_JITTER.flat().every((v) => Math.abs(v) < 0.5));
+    // the cycle of a tick: a new offset each HOT_GRID_PERIOD, from the view's start
+    assert.deepEqual([hotCycle(500, 500), hotCycle(519, 500), hotCycle(520, 500), hotCycle(559, 500), hotCycle(560, 500)], [0, 0, 1, 2, 3]);
+    assert.deepEqual([0, 20, 40, 60, 80].map((dt) => hotJitter(500 + dt, 500)), [HOT_JITTER[0], HOT_JITTER[1], HOT_JITTER[2], HOT_JITTER[3], HOT_JITTER[0]]);
+    // the rays stay inside their cells and there are as many
+    const cam = hotGridRays(SOUTH, 0, 60, [0, 5, 11]);
+    const jit = hotGridRays(SOUTH, 0, 60, [0, 5, 11], undefined, HOT_JITTER[1]);
+    assert.equal(jit.length, cam.length);
+    const tv = Math.tan(30 * DEG), th = (4 / 3) * tv;
+    for (const r of jit) {
+        const nx = r.dir.x / r.dir.z / th, ny = r.dir.y / r.dir.z / tv; // screen coordinates −1 … 1 (x mirrored: west is right)
+        const ci = (1 - nx) / 2 * 16, cj = (1 - ny) / 2 * 12; // the ray's place in grid units (column from the left, row from the top)
+        assert.ok(Math.abs(cj - (r.j + 0.5 + HOT_JITTER[1][1])) < 1e-9, `row ${r.j}: ${cj}`);
+        assert.ok(ci > r.i - 1e-9 && ci < r.i + 1 + 1e-9 || ci > 15 - r.i - 1e-9 && ci < 16 - r.i + 1e-9, `column ${r.i}: ${ci}`);
+    }
+    // the walk's scene: the eye 1.62 above a flat floor (its top at y 64), looking level south at 1× (vfov 60); a 2×2
+    // lava pool in the floor 8–10 blocks out — every grid ray traced to the floor
+    const pool = new Set(["-1,8", "0,8", "-1,9", "0,9"]);
+    /** One grid cycle's hits on the floor (y 63 cells, their Up face at 64). @param {readonly number[]} jitter */
+    const cycleHits = (jitter) => {
+        const hits = [];
+        for (const r of hotGridRays(SOUTH, 0, 60, Array.from({ length: 12 }, (_, j) => j), undefined, jitter)) {
+            if (!(r.dir.y < 0)) continue;
+            const t = (64 - EYE.y) / r.dir.y;
+            const p = { x: EYE.x + r.dir.x * t, y: 64, z: EYE.z + r.dir.z * t };
+            if (t > 40) continue;
+            const c = { x: Math.floor(p.x), y: 63, z: Math.floor(p.z) };
+            hits.push({ block: c, typeId: pool.has(`${c.x},${c.z}`) ? "minecraft:lava" : "minecraft:grass_block", point: p, dir: r.dir, dist: t, face: "Up" });
+        }
+        return hits;
+    };
+    let prev = [];
+    const fixed = [];
+    for (let k = 0; k < 8; k++) { prev = collectHot(cycleHits([0, 0]), prev, k); fixed.push(prev.length); }
+    assert.deepEqual(fixed, [0, 0, 0, 0, 0, 0, 0, 0], "the fixed grid: its rows strike the floor 6.7 and 11.2 blocks out — never the pool");
+    prev = [];
+    const shown = [];
+    let first = -1;
+    for (let k = 0; k < 8; k++) {
+        prev = collectHot(cycleHits(HOT_JITTER[k % HOT_JITTER.length]), prev, k);
+        shown.push(prev.length);
+        if (first < 0 && prev.length) first = k;
+    }
+    assert.ok(first >= 0 && first < HOT_JITTER.length, `found within four cycles (cycle ${first}): ${shown}`);
+    assert.ok(shown.slice(first).every((n) => n >= 1), `then shown every cycle (kept between the cycles that strike it): ${shown}`);
+    // a block not struck again is dropped HOT_KEEP_CYCLES cycles after the last cycle that found it
+    const once = collectHot([{ block: { x: 0, y: 63, z: 9 }, typeId: "minecraft:lava", point: { x: 0.5, y: 64, z: 9.5 }, dir: SOUTH, dist: 9.6, face: "Up" }], [], 10);
+    let h = once;
+    const life = [];
+    for (let k = 11; k <= 15; k++) { h = collectHot([], h, k); life.push(h.length); }
+    assert.deepEqual(life, [1, 1, 1, 0, 0], "found at cycle 10: shown through cycle 13, gone at 14");
+    // a block struck again takes the new hit (seen anew); a stale entry from a later cycle (a restart) is not kept
+    const again = collectHot([{ block: { x: 0, y: 63, z: 9 }, typeId: "minecraft:lava", point: { x: 0.5, y: 64, z: 9.2 }, dir: SOUTH, dist: 9.3, face: "Up" }], once, 12);
+    assert.deepEqual([again.length, again[0].seen, again[0].dist], [1, 12, 9.3]);
+    assert.deepEqual(collectHot([], once, 9), [], "an entry 'seen' after this cycle is dropped");
 });
 
 // ── v0.2 menu round: a box that reaches far from its feet (the ender dragon) ──────

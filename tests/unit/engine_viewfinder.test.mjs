@@ -1647,6 +1647,82 @@ test("thermal hot blocks (F49): the marker sits just outside the block on the si
     }
 });
 
+test("thermal v0.2 fire (the walk: fire never glowed — no ray strikes it): the hot grid reads the cell in front of each struck face, and fire burning there gets a marker at its cell's centre; nothing for an empty cell", () => {
+    for (const fire of ["minecraft:fire", "minecraft:soul_fire", null]) {
+        const { p, c, vf, rec } = setup();
+        try {
+            // the eye (70.5, -58.38, 10.5) looks south and down at a grass floor (y -61); netherrack at (70, -61, 14) with fire on it
+            const rack = { x: 70, y: -61, z: 14 }, flame = { x: 70, y: -60, z: 14 };
+            const cells = [];
+            for (let x = 60; x <= 82; x++) for (let z = 8; z <= 40; z++) cells.push({ cell: { x, y: -61, z }, typeId: x === rack.x && z === rack.z ? "minecraft:netherrack" : "minecraft:grass_block" });
+            p.dimension.getBlockFromRay = f49World(cells); // like BDS: the ray goes through the fire to the block under it
+            const reads = [];
+            p.dimension.getBlock = (l) => {
+                reads.push(l);
+                return { typeId: fire && l.x === flame.x && l.y === flame.y && l.z === flame.z ? fire : "minecraft:air", isWaterlogged: false };
+            };
+            p.viewDir = normalize({ x: 0, y: -1.62, z: 3 });
+            p.rotation = { x: 28.4, y: 0 };
+            p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+            vf.raise(p, {});
+            advance(c, 100); // five grid cycles
+            const hot = p.particles.filter((x) => x.id === PARTICLE_ID && x.m.size === HOT_SIZE).map((x) => x.loc);
+            const atFlame = hot.filter((q) => Math.hypot(q.x - 70.5, q.y + 59.5, q.z - 14.5) < 1e-9);
+            if (fire) {
+                assert.ok(atFlame.length >= 2, `${fire}: markers at the fire cell's centre (${hot.length} hot markers: ${JSON.stringify(hot.slice(0, 3))})`);
+                assert.ok(vf.thermal.stats.fire > 0);
+                const v = vf.thermal.viewer("p1");
+                assert.ok(v.hot.some((h) => h.key === "70,-60,14" && h.typeId === fire), JSON.stringify(v.hot));
+            } else {
+                assert.equal(hot.length, 0, "no fire, no hot block: nothing");
+                assert.equal(vf.thermal.stats.fire, 0);
+            }
+            assert.ok(reads.length > 0, "the cells in front of the struck faces are read");
+            assert.deepEqual(c.errors, []);
+        } finally {
+            rec.restore();
+        }
+    }
+});
+
+test("thermal v0.2 hot-grid jitter (the walk: 2×2 lava 8–9 blocks out under a shallow look never glowed): a level look over a flat floor — the fixed 16×12 grid strikes the floor 6.7 and 11.2 blocks out, never the pool 8.5–10.5 out; the jittered grid finds it within four seconds and keeps it shown while the cycles in between miss it; a pool that is gone drops at the next cycle", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        const pool = new Set(["70,19", "71,19", "70,20", "71,20"]);
+        const cells = [];
+        for (let x = 50; x <= 92; x++) for (let z = 11; z <= 60; z++) cells.push({ cell: { x, y: -61, z }, typeId: pool.has(`${x},${z}`) ? "minecraft:lava" : "minecraft:grass_block", liquid: pool.has(`${x},${z}`) });
+        let lava = true;
+        const world = f49World(cells);
+        p.dimension.getBlockFromRay = (o, d, opts) => {
+            const h = world(o, d, opts);
+            if (h && !lava && h.block.typeId === "minecraft:lava") return { ...h, block: { ...h.block, typeId: "minecraft:grass_block" } };
+            return h;
+        };
+        p.dimension.getBlock = (l) => ({ typeId: lava && l.y === -61 && pool.has(`${l.x},${l.z}`) ? "minecraft:lava" : l.y === -61 ? "minecraft:grass_block" : "minecraft:air", isWaterlogged: false });
+        p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+        vf.raise(p, {});
+        const v = vf.thermal.viewer("p1");
+        const shownAt = [];
+        for (let k = 0; k < 6; k++) {
+            advance(c, 20);
+            shownAt.push(v.hot.filter((h) => pool.has(h.key.split(",").filter((_, i) => i !== 1).join(","))).length);
+        }
+        const first = shownAt.findIndex((n) => n > 0);
+        assert.ok(first >= 0 && first < 4, `found within four cycles: ${shownAt}`);
+        assert.ok(shownAt.slice(first).every((n) => n > 0), `kept shown: ${shownAt}`);
+        const markers = p.particles.filter((x) => x.id === PARTICLE_ID && x.m.size === HOT_SIZE).map((x) => x.loc);
+        assert.ok(markers.length > 0, "markers for the pool");
+        // the lava is gone: the next cycle's check (the block read again) drops it
+        lava = false;
+        advance(c, 20);
+        assert.equal(v.hot.length, 0, JSON.stringify(v.hot));
+        assert.equal(vf.thermal.stats.rayThrows, 0);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
 test("thermal v0.2 water (the walk: the line of sight passes through water on BDS 1.26.70.3 — a cow under 4.6 blocks of water glowed): a mob in water (isInWater) is seen through a little water, dimmed at the surface, and hidden by deep water; the water is read with getBlock (a liquid or a waterlogged block), the line-of-sight ray is unchanged", () => {
     // the viewer on a tower: its eye (70.5, -48.38, 10.5) looks south; a tank of water x 64…77, z 14…22, y -61…-56 (its
     // surface at y -55); three cows 8 blocks out with their backs 1, 2.5 and 4.5 blocks under the surface

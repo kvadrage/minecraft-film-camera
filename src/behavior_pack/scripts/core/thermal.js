@@ -63,9 +63,15 @@
 //    pale, hot (blaze, magma_cube, strider; any burning entity) yellow-white, undead and golems cyan-white COLD_RGB
 //    (the frozen table's dim violet before v0.2). Unknown types are warm.
 //  * Hot blocks: a 16×12 ray grid over the view, cast over HOT_GRID_TICKS ticks (3 rows per tick), once per second
-//    per viewer; hits whose block has the table's hot flag (data/block_colors_v1.js) are de-duplicated per block and
-//    the nearest HOT_MAX kept; each gets one particle every second emission (every 6 ticks at the base interval), at
-//    the hit point pulled 0.1 toward the eye so the depth-tested particle is not buried in the block.
+//    per viewer, each second shifted by a sub-cell offset (HOT_JITTER, four places: the v0.2 walk missed 2×2 pools 8–9
+//    blocks out under a shallow look, thinner than a row); hits whose block has the table's hot flag
+//    (data/block_colors_v1.js) are de-duplicated per block, kept for HOT_KEEP_CYCLES cycles after the last one that
+//    found them (while the engine still reads that block there and it is in the picture) and the nearest HOT_MAX
+//    shown; each gets one particle every second emission (every 6 ticks at the base interval). Fire and soul fire are
+//    never struck by a ray (the walk: fire never glowed): the engine reads the cell in front of each hit (the one the
+//    ray crossed just before), so fire burning on a block the grid hits is found. A hot block's marker sits at the hit
+//    point pulled HOT_PULL toward the eye so the depth-tested particle is not buried in the block; fire's at its cell's
+//    centre.
 //  * Budgets: at most VIEWER_BUDGET spawns per viewer per emission (one per candidate first, then the near candidates'
 //    other points, then hot blocks) and TICK_BUDGET per tick server-wide (viewers served in a rotating order, the rest
 //    dropped for that tick); at most RAY_BUDGET occlusion rays per viewer per emission (line of sight, top and reverse
@@ -79,7 +85,7 @@
 
 import { entityColor, DEFAULT_ENTITY_COLOR, HEAT_MARKER_RGB } from "../data/entity_colors_v1.js";
 import { blockColor } from "../data/block_colors_v1.js";
-import { basisFromView, rayCamera, rayDir, rayExitCell } from "./raymath.js";
+import { basisFromView, rayCamera, screenDir, rayExitCell } from "./raymath.js";
 import { QUERY_MAX, viewHalfAngle, inCone, sphereInCone, nearestInCone as nearestIn } from "./entity_view.js";
 
 export const PARTICLE_ID = "filmcam:heat";
@@ -122,6 +128,19 @@ export const HOT_MAX = 24;
 export const HOT_EVERY_EMISSIONS = 2;
 export const HOT_PULL = 0.1;
 export const HOT_SIZE = 0.4;
+/**
+ * The hot grid's sub-cell offsets, one per grid cycle (fractions of a cell: across, down; the cycle's index mod 4): a
+ * 4-rooks pattern — over four cycles every row is cast at four heights a quarter of a row apart, every column at four
+ * places, so a pool thinner than a row (2 × 2 blocks 8–9 out under a shallow look: ~2.5° of a 5° row) is struck within
+ * four seconds, with the same 192 rays a second.
+ */
+export const HOT_JITTER = Object.freeze([
+    Object.freeze([-0.375, -0.125]), Object.freeze([-0.125, 0.375]), Object.freeze([0.125, -0.375]), Object.freeze([0.375, 0.125]),
+]);
+/** A hot block found by a grid cycle stays shown this many cycles (the whole jitter sequence), while it is still there. */
+export const HOT_KEEP_CYCLES = HOT_JITTER.length;
+/** Hot blocks no ray ever strikes (fire has no ray shape — the v0.2 walk): the engine reads the cell in front of a hit for them. */
+export const FIRE_TYPES = Object.freeze(["minecraft:fire", "minecraft:soul_fire"]);
 
 // v0.2 projected markers (owner wish 6; spikes/stage2/thermal, the skeptic's corrections; docs/v0.2-PLAN.md "T")
 /** Candidates nearer than this keep the v0.1 points (1–4 by height) and sizes; farther ones are one blob. */
@@ -191,8 +210,24 @@ export const XRAY_PLAYERS = "notSneaking";
 /** @typedef {{id: string, heat: HeatClass, dist: number, isPlayer: boolean}} Candidate */
 /** @typedef {{x: number, y: number, z: number, rgb: readonly number[], size: number, id?: string}} Spawn  id: the candidate it marks (none for a hot block) */
 /** @typedef {import("./raymath.js").Face} Face */
-/** @typedef {{key: string, p: Vec3, dist: number}} HotBlock */
-/** @typedef {{block: Vec3, typeId: string, point: Vec3, dir: Vec3, dist: number}} RayHit  one grid ray's hit */
+/**
+ * @typedef {Object} HotBlock one hot block of a viewer (collectHot)
+ * @property {string} key "x,y,z" of its cell
+ * @property {Vec3} p where its marker sits (hotPoint)
+ * @property {number} dist the grid ray's distance to it (the order: nearest first)
+ * @property {Vec3} [block] its cell
+ * @property {string} [typeId] its block id when found (the engine checks it is still there)
+ * @property {number} [seen] the grid cycle that last found it
+ */
+/**
+ * @typedef {Object} RayHit one grid ray's hit
+ * @property {Vec3} block the struck cell (for fire: the cell in front of the struck face)
+ * @property {string} typeId
+ * @property {Vec3} point the ray's entry into the struck cell
+ * @property {Vec3} dir the ray's direction
+ * @property {number} dist the entry's distance
+ * @property {Face | null} [face] the struck face (core rayBox); fire: none
+ */
 
 /** @param {number} v @param {number} lo @param {number} hi */
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -490,26 +525,49 @@ export function hotGridDone(tick, start) {
     return (((tick - start) % HOT_GRID_PERIOD) + HOT_GRID_PERIOD) % HOT_GRID_PERIOD === HOT_GRID_TICKS - 1;
 }
 
+/** The index of the grid cycle a tick belongs to (0 for the thermal view's first second). @param {number} tick @param {number} start */
+export function hotCycle(tick, start) {
+    return Math.floor((tick - start) / HOT_GRID_PERIOD);
+}
+
+/** The sub-cell offset of the grid cycle a tick belongs to (HOT_JITTER). @param {number} tick @param {number} start @returns {readonly number[]} */
+export function hotJitter(tick, start) {
+    const n = HOT_JITTER.length;
+    return HOT_JITTER[((hotCycle(tick, start) % n) + n) % n];
+}
+
 /**
- * The rays of some grid rows over the viewfinder (the §6 pixel-ray convention on a 16×12 grid).
+ * The rays of some grid rows over the viewfinder (the §6 pixel-ray convention on a 16×12 grid), each through its cell
+ * shifted by `jitter` (fractions of a cell across and down: hotJitter; [0, 0] = the cell's centre).
  * @param {Vec3} dir the view direction
  * @param {number} yaw getRotation().y (for a vertical view)
  * @param {number} vfov
  * @param {number[]} rows
  * @param {number} [aspect]
+ * @param {readonly number[]} [jitter]
  * @returns {{i: number, j: number, dir: Vec3}[]}
  */
-export function hotGridRays(dir, yaw, vfov, rows, aspect = VIEW_ASPECT) {
+export function hotGridRays(dir, yaw, vfov, rows, aspect = VIEW_ASPECT, jitter = [0, 0]) {
     const cam = rayCamera(basisFromView(dir, yaw), HOT_GRID_W, HOT_GRID_H, vfov, aspect);
+    const jx = clamp(jitter[0] || 0, -0.5, 0.5), jy = clamp(jitter[1] || 0, -0.5, 0.5);
     /** @type {{i: number, j: number, dir: Vec3}[]} */
     const out = [];
-    for (const j of rows) for (let i = 0; i < HOT_GRID_W; i++) out.push({ i, j, dir: rayDir(cam, i, j) });
+    for (const j of rows) {
+        for (let i = 0; i < HOT_GRID_W; i++) {
+            out.push({ i, j, dir: screenDir(cam, ((i + 0.5 + jx) / HOT_GRID_W) * 2 - 1, 1 - ((j + 0.5 + jy) / HOT_GRID_H) * 2) });
+        }
+    }
     return out;
 }
 
 /** Is a block id hot (the table's hot flag)? @param {string} typeId */
 export function isHotBlock(typeId) {
     return blockColor(typeId)?.hot === true;
+}
+
+/** Is a block id one no ray strikes, found in front of a struck face (FIRE_TYPES)? @param {string} typeId */
+export function isFire(typeId) {
+    return FIRE_TYPES.includes(typeId);
 }
 
 /** Outward face normals (core/raymath.js Face names). @type {Readonly<Record<Face, Vec3>>} */
@@ -520,22 +578,41 @@ export const FACE_NORMAL = Object.freeze({
 });
 
 /**
- * One grid cycle's hits → the hot blocks: hot ids only, one per block (the nearest hit), nearest first, at most
- * HOT_MAX; each at its hit point pulled HOT_PULL toward the eye.
+ * Where a hot block's marker sits: its hit point pulled HOT_PULL toward the eye, so the depth-tested particle is not
+ * buried in the block; fire at its cell's centre (the flame fills the cell; no ray strikes it).
+ * @param {RayHit} h
+ * @returns {Vec3}
+ */
+export function hotPoint(h) {
+    if (isFire(h.typeId)) return { x: Math.floor(h.block.x) + 0.5, y: Math.floor(h.block.y) + 0.5, z: Math.floor(h.block.z) + 0.5 };
+    return { x: h.point.x - h.dir.x * HOT_PULL, y: h.point.y - h.dir.y * HOT_PULL, z: h.point.z - h.dir.z * HOT_PULL };
+}
+
+/**
+ * One grid cycle's hits → the viewer's hot blocks: hot ids only, one per block (the nearest hit of the cycle; its
+ * marker at hotPoint), merged with the blocks of earlier cycles (`prev`, the engine has checked they are still there
+ * and in the picture) seen fewer than HOT_KEEP_CYCLES cycles ago — the jittered grid strikes a small pool only in some
+ * cycles; nearest first, at most HOT_MAX.
  * @param {RayHit[]} hits
+ * @param {HotBlock[]} [prev] the viewer's hot blocks so far
+ * @param {number} [cycle] this cycle's index (hotCycle)
  * @returns {HotBlock[]}
  */
-export function collectHot(hits) {
+export function collectHot(hits, prev = [], cycle = 0) {
     /** @type {Map<string, HotBlock>} */
-    const by = new Map();
+    const fresh = new Map();
     for (const h of hits) {
         if (!isHotBlock(h.typeId)) continue;
-        const key = `${Math.floor(h.block.x)},${Math.floor(h.block.y)},${Math.floor(h.block.z)}`;
-        const old = by.get(key);
+        const block = { x: Math.floor(h.block.x), y: Math.floor(h.block.y), z: Math.floor(h.block.z) };
+        const key = `${block.x},${block.y},${block.z}`;
+        const old = fresh.get(key);
         if (old && old.dist <= h.dist) continue;
-        const p = { x: h.point.x - h.dir.x * HOT_PULL, y: h.point.y - h.dir.y * HOT_PULL, z: h.point.z - h.dir.z * HOT_PULL };
-        by.set(key, { key, p, dist: h.dist });
+        fresh.set(key, { key, p: hotPoint(h), dist: h.dist, block, typeId: h.typeId, seen: cycle });
     }
+    /** @type {Map<string, HotBlock>} */
+    const by = new Map();
+    for (const h of prev) if (!fresh.has(h.key) && typeof h.seen === "number" && cycle - h.seen >= 0 && cycle - h.seen < HOT_KEEP_CYCLES) by.set(h.key, h);
+    for (const [k, h] of fresh) by.set(k, h);
     return [...by.values()].sort((a, b) => a.dist - b.dist || (a.key < b.key ? -1 : 1)).slice(0, HOT_MAX);
 }
 

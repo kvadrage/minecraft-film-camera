@@ -28,8 +28,12 @@
 //    a non-ticking chunk, or LocationInUnloadedChunkError from the hit's getters) hides that aim. Each viewer keeps its
 //    span cache (core SPAN_CACHE_TICKS) and the ray count of its last emission (the backoff counts rays,
 //    core viewerLoad) → player.spawnParticle (only that player sees it, F27);
-//  * hot blocks: the 16×12 grid of core hotGridRays over 4 ticks once per second, getBlockFromRay up to 40 blocks; the
-//    hit point is the ray's entry into the hit cell (core rayBox), never block.location + faceLocation (F49);
+//  * hot blocks: the 16×12 grid of core hotGridRays over 4 ticks once per second, each second shifted by core hotJitter
+//    (small pools far out are struck within four seconds), getBlockFromRay up to 40 blocks; the hit point and face are
+//    the ray's entry into the hit cell (core rayBox), never block.location + faceLocation (F49); the cell in front of
+//    the struck face is read too (getBlock): fire and soul fire, which no ray strikes, burn there; at the cycle's end
+//    core collectHot merges the hits with the hot blocks of the last cycles that are still that block (getBlock) and in
+//    the picture;
 //  * budgets: ≤ 48 spawns and ≤ 40 occlusion rays per viewer per emission, ≤ 160 spawns per tick server-wide (core),
 //    the rest dropped that tick.
 // Unloaded-chunk throws (rays, particles) are swallowed and counted; nothing here may throw into the tick loop.
@@ -37,7 +41,7 @@
 import {
     PARTICLE_ID, CANDIDATE_RADIUS, QUERY_MAX, HOT_RAY_MAX, TICK_BUDGET, candidatesDue, nearestInCone, filterCandidates,
     emitV2, viewerDemand, viewerLoad, nextLevel, dueViewers, hotDue, hotGridRows, hotGridDone, hotGridRays, collectHot,
-    coneHalfAngle, pictureHalfAngle, waterWalk,
+    coneHalfAngle, pictureHalfAngle, hotCycle, hotJitter, isFire, waterWalk, inCone,
 } from "../core/thermal.js";
 import { castSteps } from "../core/capture_plan.js";
 import { rayBox, rayExitCell, along } from "../core/raymath.js";
@@ -124,8 +128,8 @@ export function createThermal(ctx, platform, viewOf) {
         // unseen: wide boxes left out of an emission, no point of them in the view cone)
         losRays: 0, backRays: 0, cachedSpans: 0, clear: 0, occluded: 0, top: 0, hidden: 0, skipped: 0, unseen: 0, losThrows: 0,
         // water: aims inside water (core waterWalk); waterThrows: water probes that threw; extra: the near candidates'
-        // other points drawn after every candidate had one
-        water: 0, waterThrows: 0, extra: 0,
+        // other points drawn after every candidate had one; fire: fire cells found in front of a grid hit
+        water: 0, waterThrows: 0, extra: 0, fire: 0,
     };
 
     /** @param {any} player */
@@ -280,13 +284,14 @@ export function createThermal(ctx, platform, viewOf) {
     }
 
     /**
-     * Cast this tick's rows of the hot-block grid; collect the hot blocks on the cycle's last tick.
+     * Cast this tick's rows of the hot-block grid (shifted by the cycle's sub-cell offset, core hotJitter); collect the
+     * hot blocks on the cycle's last tick, merged with the last cycles' ones that are still there and in the picture.
      * @param {Viewer} v @param {any} p @param {any} eye @param {any} dir @param {number} yaw @param {number} vfov @param {number} now
      */
     function hotGrid(v, p, eye, dir, yaw, vfov, now) {
         const rows = hotGridRows(now, v.start);
         if (!rows.length) return;
-        for (const r of hotGridRays(dir, yaw, vfov, rows)) {
+        for (const r of hotGridRays(dir, yaw, vfov, rows, undefined, hotJitter(now, v.start))) {
             try {
                 // maxDistance counts cell steps, not blocks (area B, BDS 1.26.66.1 / 1.26.70.3): castSteps reaches HOT_RAY_MAX blocks
                 const hit = p.dimension.getBlockFromRay(eye, r.dir, { maxDistance: castSteps(eye, r.dir, HOT_RAY_MAX), includeLiquidBlocks: true, includePassableBlocks: true });
@@ -298,13 +303,30 @@ export function createThermal(ctx, platform, viewOf) {
                 // liquids (F49, BDS 1.26.70.3) — that point lay inside the block and its marker was buried (lava, magma)
                 const entry = rayBox(eye, r.dir, cell, { x: cell.x + 1, y: cell.y + 1, z: cell.z + 1 });
                 if (!entry) continue; // the eye is inside that cell: no face of it to mark
-                v.hits.push({ block: cell, typeId: hit.block.typeId, point: along(eye, r.dir, entry.t), dir: r.dir, dist: entry.t });
+                v.hits.push({ block: cell, typeId: hit.block.typeId, point: along(eye, r.dir, entry.t), dir: r.dir, dist: entry.t, face: entry.face });
+                // the cell the ray crossed just before (in front of the struck face): fire burns there unseen by rays
+                const n = NORMALS[entry.face];
+                const front = { x: cell.x + n[0], y: cell.y + n[1], z: cell.z + n[2] };
+                const fb = p.dimension.getBlock(front);
+                if (fb && isFire(fb.typeId)) {
+                    stats.fire++;
+                    v.hits.push({ block: front, typeId: fb.typeId, point: along(eye, r.dir, entry.t), dir: r.dir, dist: entry.t, face: null });
+                }
             } catch {
                 stats.rayThrows++; // a ray into a chunk that is not ticking (F23)
             }
         }
         if (hotGridDone(now, v.start)) {
-            v.hot = collectHot(v.hits);
+            const half = pictureHalfAngle(vfov);
+            /** the hot blocks found before that are still that block, with their markers in the picture */
+            const keep = v.hot.filter((h) => {
+                try {
+                    return !!h.block && p.dimension.getBlock(h.block)?.typeId === h.typeId && inCone(eye, dir, h.p, half);
+                } catch {
+                    return false;
+                }
+            });
+            v.hot = collectHot(v.hits, keep, hotCycle(now, v.start));
             v.hits = [];
         }
     }

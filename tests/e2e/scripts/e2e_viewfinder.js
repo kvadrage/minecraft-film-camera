@@ -21,7 +21,7 @@ import { fovForZoom } from "./core/zoom.js";
 import { NV_SIG } from "./core/nv_policy.js";
 import {
     PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM, SIZE_MAX, MIN_ANGLE, NEAR_POINTS_D, coneHalfAngle, targetsV2,
-    RAY_BUDGET, VIEWER_BUDGET, CANDIDATE_MAX,
+    RAY_BUDGET, VIEWER_BUDGET, CANDIDATE_MAX, HOT_JITTER, HOT_GRID_PERIOD,
 } from "./core/thermal.js";
 import { parseCam } from "./core/item_data.js";
 import { deleteRoll } from "./core/film_store.js";
@@ -103,6 +103,8 @@ const inFrontOf = (eye, q, cell) => {
     const d = boxDist(q, cellBox(cell));
     return d > 0 && d <= 0.15 && inAir(q) && !segmentHitsBox(eye, q, cellBox(cell));
 };
+/** Markers that belong to a hot cell: within 0.25 of it. */
+const nearCell = (q, cell) => boxDist(q, cellBox(cell)) <= 0.25;
 /**
  * A mob that does not walk away (slowness 255, as the thermal spike pinned them) and is an ADULT (F55: 5 % of spawned
  * cows are calves; ageable_grow_up now and once more after the entity's own spawn event). Pushed onto `list`.
@@ -1006,6 +1008,72 @@ test("viewfinder: thermal v0.2 the herd (the walk's skeptic: 24 adult cows 6–1
         W?.stop();
         for (const e of mobs) try { e.remove(); } catch { /* */ }
         for (const f of fills) cmd(`fill ${f[0]} ${f[1]} ${f[2]} ${f[3]} ${f[4]} ${f[5]} air`);
+    }
+}, { nocheats: true });
+
+test("viewfinder: thermal v0.2 hot blocks the walk missed — fire on netherrack 7 blocks out (no ray strikes fire: the cell in front of the struck netherrack is read), a 2×2 lava pool and a 2×2 magma floor 8.5–10.5 blocks out under a level look (the grid's jitter): each gets a marker within 5 s, (fire: at its cell's centre); the rays' answer at the fire is logged", async () => {
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
+    const recs = [];
+    const origSP = Player.prototype.spawnParticle;
+    const cells = [];
+    let fireTick;
+    try {
+        try { fireTick = world.gameRules.doFireTick; world.gameRules.doFireTick = false; } catch { /* the fire on netherrack burns on anyway */ }
+        const F = Y - 1; // the floor's own layer
+        const lava = [[X0 - 3, Z0 + 9], [X0 - 2, Z0 + 9], [X0 - 3, Z0 + 10], [X0 - 2, Z0 + 10]].map(([x, z]) => ({ x, y: F, z }));
+        const magma = [[X0 + 3, Z0 + 9], [X0 + 4, Z0 + 9], [X0 + 3, Z0 + 10], [X0 + 4, Z0 + 10]].map(([x, z]) => ({ x, y: F, z }));
+        const rack = { x: X0, y: F, z: Z0 + 7 }, flame = { x: X0, y: Y, z: Z0 + 7 };
+        for (const c of [...lava, ...magma, rack, flame]) cells.push({ c, was: dim.getBlock(c)?.typeId ?? "minecraft:air" });
+        for (const c of lava) dim.setBlockType(c, "minecraft:lava");
+        for (const c of magma) dim.setBlockType(c, "minecraft:magma");
+        dim.setBlockType(rack, "minecraft:netherrack");
+        dim.setBlockType(flame, "minecraft:fire");
+        const sim = spawnSim("filmcam_vf_hot2", X0, Z0, 0);
+        camera(sim, { slot: 0, mode: "thermal" });
+        await sleep(14);
+        const eye = sim.getHeadLocation();
+        const probe = (to, passable) => {
+            const d = { x: to.x - eye.x, y: to.y - eye.y, z: to.z - eye.z }, n = Math.hypot(d.x, d.y, d.z);
+            try {
+                const h = dim.getBlockFromRay(eye, { x: d.x / n, y: d.y / n, z: d.z / n }, { maxDistance: 30, includeLiquidBlocks: true, includePassableBlocks: passable });
+                return h ? { block: h.block.typeId, at: h.block.location, face: String(h.face) } : null;
+            } catch (e) { return String(e); }
+        };
+        const fireMid = { x: flame.x + 0.5, y: flame.y + 0.4, z: flame.z + 0.5 };
+        const fireRays = { passable: probe(fireMid, true), noPassable: probe(fireMid, false), block: dim.getBlock(flame)?.typeId };
+        info("a ray at the fire (where it lands)", fireRays);
+        check("the scene: fire on netherrack, the pools in the floor, a level look", fireRays.block === "minecraft:fire" && Math.abs(sim.getViewDirection().y) < 0.05, { fireRays, view: sim.getViewDirection() });
+        Player.prototype.spawnParticle = function (id, loc, vars) {
+            try {
+                if (id === PARTICLE_ID && this.name === sim.name) recs.push({ loc: { x: loc.x, y: loc.y, z: loc.z }, eye: this.getHeadLocation(), tick: system.currentTick });
+            } catch { /* */ }
+            return origSP.call(this, id, loc, vars);
+        };
+        const T = __vf.engine?.thermal;
+        const fire0 = T?.stats?.fire ?? 0;
+        check("raised in the thermal view", raiseNow(sim) && vfOf(sim)?.mode === "thermal", vfOf(sim));
+        const t0 = system.currentTick;
+        const seen = { lava: -1, magma: -1, fire: -1 };
+        for (let k = 0; k < 110 && (seen.lava < 0 || seen.magma < 0 || seen.fire < 0); k++) {
+            await sleep(1);
+            for (const r of recs) {
+                if (seen.lava < 0 && lava.some((c) => nearCell(r.loc, c))) seen.lava = r.tick - t0;
+                if (seen.magma < 0 && magma.some((c) => nearCell(r.loc, c))) seen.magma = r.tick - t0;
+                if (seen.fire < 0 && Math.hypot(r.loc.x - (flame.x + 0.5), r.loc.y - (flame.y + 0.5), r.loc.z - (flame.z + 0.5)) < 0.01) seen.fire = r.tick - t0;
+            }
+        }
+        await sleep(25); // a little longer: the markers that follow are checked too
+        info("hot blocks found (ticks after the raise; the grid shifts every 20 ticks)", { seen, hot: T?.viewer(sim.id)?.hot?.map((h) => [h.key, h.typeId, h.seen]), fire: (T?.stats?.fire ?? 0) - fire0, jitter: HOT_JITTER, period: HOT_GRID_PERIOD });
+        check("the lava pool 8.5–10.5 blocks out: a marker within 5 s", seen.lava >= 0 && seen.lava <= 100, seen);
+        check("the magma floor 8.5–10.5 blocks out: a marker within 5 s", seen.magma >= 0 && seen.magma <= 100, seen);
+        check("the fire: a marker at its cell's centre within 5 s (found in front of the netherrack's top face)", seen.fire >= 0 && seen.fire <= 100 && (T?.stats?.fire ?? 0) > fire0, seen);
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        Player.prototype.spawnParticle = origSP;
+        for (const { c, was } of [...cells].reverse()) try { dim.setBlockType(c, was); } catch { /* */ }
+        try { if (fireTick !== undefined) world.gameRules.doFireTick = fireTick; } catch { /* */ }
     }
 }, { nocheats: true });
 
