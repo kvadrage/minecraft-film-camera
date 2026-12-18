@@ -3,7 +3,7 @@
 // operators' store-full pointer. Driven by fakes (the real film store and work queue).
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { createFilmArea, DEATH_RADIUS, ITEM_SWEEP_RADIUS } from "../../src/behavior_pack/scripts/engine/film_area.js";
+import { createFilmArea, cameraDevelops, DEATH_RADIUS, ITEM_SWEEP_RADIUS } from "../../src/behavior_pack/scripts/engine/film_area.js";
 import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { encodeStoreFrame } from "../../src/behavior_pack/scripts/core/codec.js";
 import {
@@ -564,6 +564,42 @@ test("v0.2 the rewind waits while frames of the roll still expose (their capture
         assert.equal(camAt(s.p).film, null, "rewound");
         assert.deepEqual(filmIn(s.p)?.film.fr, [...Array(12).keys()]);
         assert.ok(!s.film.pending.has(s.p.id));
+    } finally {
+        s.restore();
+    }
+});
+
+test("v0.2 the rewind waits while the Darkroom Table develops frames of the roll IN THE CAMERA (a develop job with data.camId — its commit marks them on the camera): 'pending', the film stays; the pending set rewinds after the job; a development of an Exposed Film (no camId) or of another roll holds nothing back", () => {
+    const s = setup();
+    try {
+        storeFrames(s, s.p, "devl0001", 12);
+        s.p.inv.setItem(0, cameraStack(loaded("devl0001", 12)));
+        const handlers = { step: () => 0, done: () => false };
+        // an Exposed Film of the same roll (a copy) and a camera's film of another roll being developed: not this camera's
+        s.ctx.queue.enqueue({ playerId: "-300", kind: "develop", data: { roll: "devl0001", frames: [] }, handlers });
+        s.ctx.queue.enqueue({ playerId: "-301", kind: "develop", data: { roll: "othr0001", camId: "cam00009", frames: [] }, handlers });
+        assert.equal(cameraDevelops(s.ctx, "devl0001"), 0);
+        // the photographer's own development of this film in the camera (queued at the table right after the last shot)
+        const q = s.ctx.queue.enqueue({ playerId: s.p.id, kind: "develop", data: { roll: "devl0001", camId: "cam00001", frames: [] }, handlers });
+        assert.equal(q.ok, true);
+        assert.equal(cameraDevelops(s.ctx, "devl0001"), 1);
+        assert.equal(s.film.rewind(s.p, { camId: "cam00001" }), "pending", "the old rewind took the film out from under the job: its commit found no camera with the roll ('Something changed: nothing was developed')");
+        assert.equal(camAt(s.p).film.n, 12, "the camera keeps the roll");
+        assert.equal(filmIn(s.p), null, "no Exposed Film yet");
+        assert.equal(s.film.retryFull(s.p), "pending");
+        assert.ok(s.film.pending.has(s.p.id), "pending: the 40-tick retry rewinds after the development");
+        s.film.rewindRetry(s.p);
+        assert.equal(camAt(s.p).film?.roll, "devl0001", "a press or a lower meanwhile does nothing");
+        // the job commits (frames 0–3 developed: marked on the camera, their records are the darkroom's to delete) and leaves
+        s.ctx.items.updateCam(s.ctx.items.slot(s.p, 0), (c) => ({ ...c, film: { ...c.film, dev: [0, 1, 2, 3] } }));
+        if (q.ok) s.ctx.queue.cancel(q.job.jobId);
+        s.film.pendingTick();
+        assert.equal(camAt(s.p).film, null, "rewound by the pending retry");
+        const got = filmIn(s.p)?.film;
+        assert.deepEqual(got?.fr, [4, 5, 6, 7, 8, 9, 10, 11], "the Exposed Film lists the frames still to develop…");
+        assert.deepEqual(got?.dev, [0, 1, 2, 3], "…and carries the marks of the ones developed in the camera");
+        assert.ok(!s.film.pending.has(s.p.id));
+        assert.deepEqual(s.c.errors, []);
     } finally {
         s.restore();
     }

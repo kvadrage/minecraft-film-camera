@@ -6,6 +6,9 @@
 //   loadedCamera(sim, o)  a camera whose film holds `shot` frames written to the world film store → { roll, camId }
 //   filmRolls(sim, n)     Film Rolls (stackable, no data)
 //   exposedFilm(sim, o)   an Exposed Film whose frames are written to the store → { roll, slot, film }
+//                         Both take the frames' form (v0.2 flow tests): o.w, o.h — another frame size (the store
+//                         fixtures are 80×60; a v0.2 capture is 160×120); o.w1 — v0.1 records (the W1 codec: what a
+//                         v0.1.2 beta world holds); o.records — these raw store records as they are (real captures).
 //   snapshot(sim, o)      a developed snapshot (v0.2: the P2 picture of core/develop.js's true colour, as the darkroom
 //                         makes it; o.p1: a v0.1 P1 snapshot; o.w, o.h: another picture size — 120×90, 160×120)
 //                         → { slot, typeId, snap, pic, codes | indices }
@@ -14,7 +17,7 @@
 import { ItemStack, system } from "@minecraft/server";
 import { __internals as M } from "./main.js";
 import { packPixel, hazeWord, depthCode, SKY_WORD, KIND_BLOCK, KIND_ENTITY, HEAT_AMBIENT, HEAT_ORGANIC, HEAT_BODY, FACE_UP, FACE_NS, FACE_EW, FLAG_FOLIAGE } from "./core/pixel.js";
-import { encodeStoreFrame, encodeSnapshot, encodeSnapshotP2, SNAPSHOT_IDS, PROCESS_RANGES } from "./core/codec.js";
+import { encodeStoreFrame, encodeStoreFrameW1, encodeSnapshot, encodeSnapshotP2, SNAPSHOT_IDS, PROCESS_RANGES } from "./core/codec.js";
 import { newRollId, commitStoreFrame, deleteRoll, FILM_CAP } from "./core/film_store.js";
 import { develop } from "./core/develop.js";
 import { snapshotSnap } from "./core/darkroom.js";
@@ -119,15 +122,19 @@ export function camera(sim, o = {}) {
 /**
  * Write `n` frames under a new roll into the world film store (as if shot by `sim`) → { roll, m }.
  * @param {any} sim @param {number} n @param {string[]} modes @param {number[]} zooms
+ * @param {{ w?: number, h?: number, w1?: boolean, records?: string[] }} [f] the frames' form: another size; v0.1's W1
+ *   records; or these raw store records as they are (n = records.length; modes / zooms only name the codes)
  */
-function writeFrames(sim, n, modes, zooms) {
+function writeFrames(sim, n, modes, zooms, f = {}) {
     const store = M.ctx.store;
     const roll = newRollId(store, Math.random);
     const now = system.currentTick;
+    const w = f.w ?? W, h = f.h ?? H;
     let m = "";
     for (let i = 0; i < n; i++) {
         const mode = modes[i % modes.length], zoom = zooms[i % zooms.length];
-        const frame = encodeStoreFrame(header({ mode, zoom, by: sim.name, byId: sim.id, tick: now }), sceneWords(i));
+        const hd = header({ mode, zoom, by: sim.name, byId: sim.id, tick: now, w, h });
+        const frame = f.records ? f.records[i] : f.w1 ? encodeStoreFrameW1(hd, sceneWordsAt(w, h, i)) : encodeStoreFrame(hd, sceneWordsAt(w, h, i));
         const r = commitStoreFrame(store, { roll, itemN: i, frame, by: sim.name, byId: sim.id, playerId: sim.id, playerName: sim.name, now });
         if (!r.ok) throw new Error(`fixture: the store refused frame ${i}: ${r.reason}`);
         m += MODE_LETTER[mode] + zoomCode(zoom);
@@ -139,11 +146,12 @@ function writeFrames(sim, n, modes, zooms) {
 /**
  * A camera whose film holds `shot` frames already in the store.
  * @param {any} sim
- * @param {{ shot?: number, slot?: number, select?: boolean, modes?: string[], zooms?: number[], mode?: "plain" | "night" | "thermal" }} [o]
+ * @param {{ shot?: number, slot?: number, select?: boolean, modes?: string[], zooms?: number[], mode?: "plain" | "night" | "thermal",
+ *   w?: number, h?: number, w1?: boolean, records?: string[] }} [o] w, h, w1, records: the frames' form (writeFrames)
  */
 export function loadedCamera(sim, o = {}) {
-    const shot = o.shot ?? 2;
-    const { roll, m } = writeFrames(sim, shot, o.modes ?? ["plain"], o.zooms ?? [1]);
+    const shot = o.records ? o.records.length : o.shot ?? 2;
+    const { roll, m } = writeFrames(sim, shot, o.modes ?? ["plain"], o.zooms ?? [1], o);
     const film = { roll, n: shot, cap: FILM_CAP, by: sim.name, byId: sim.id, m };
     const { slot, camId } = camera(sim, { slot: o.slot, select: o.select, mode: o.mode, film });
     return { roll, camId, slot };
@@ -158,11 +166,12 @@ export function filmRolls(sim, n = 1, slot = 1) {
 /**
  * An Exposed Film whose `frames` frames are in the store (modes / zooms cycle through the lists).
  * @param {any} sim
- * @param {{ frames?: number, modes?: string[], zooms?: number[], slot?: number, select?: boolean }} [o]
+ * @param {{ frames?: number, modes?: string[], zooms?: number[], slot?: number, select?: boolean,
+ *   w?: number, h?: number, w1?: boolean, records?: string[] }} [o] w, h, w1, records: the frames' form (writeFrames)
  */
 export function exposedFilm(sim, o = {}) {
-    const n = o.frames ?? 3;
-    const { roll, m, now } = writeFrames(sim, n, o.modes ?? ["plain", "night", "thermal"], o.zooms ?? [1, 1.5, 2]);
+    const n = o.records ? o.records.length : o.frames ?? 3;
+    const { roll, m, now } = writeFrames(sim, n, o.modes ?? ["plain", "night", "thermal"], o.zooms ?? [1, 1.5, 2], o);
     const film = { v: 1, roll, cap: FILM_CAP, shot: n, by: sim.name, byId: sim.id, t0: now, t1: now, fr: [...Array(n).keys()], m };
     const slot = o.slot ?? 0;
     put(sim, M.ctx.items.newExposedFilm(film), slot, o.select !== false);

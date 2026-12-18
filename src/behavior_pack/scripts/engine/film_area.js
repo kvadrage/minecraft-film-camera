@@ -9,7 +9,9 @@
 //                           free for an item on the inventory cursor (it comes back when the screen closes; with no
 //                           slot vanilla drops it): the pending retry, the 12th-frame release and the eject run while
 //                           the inventory may be open. v0.2: it waits while frames of the roll are still exposing
-//                           (their capture jobs: "pending"); frames already developed in the camera (CamFilm.dev, area
+//                           (their capture jobs: "pending"), and while the Darkroom Table develops frames of the roll
+//                           in this camera (a develop job with data.camId: its commit marks them on the camera, so
+//                           the film must not leave it first); frames already developed in the camera (CamFilm.dev, area
 //                           P) stay out of the Exposed Film's fr and go with it as FilmData.dev (its viewers show them
 //                           as 'Developed'); a roll with every shot frame developed gives no Exposed Film (an empty
 //                           one disappears): the camera just lets the film go.
@@ -110,6 +112,23 @@ export function pendingCaptures(ctx, roll) {
 }
 
 /**
+ * Develop jobs of a roll's frames IN A CAMERA still in the queue (the Darkroom Table with the camera in hand, area P:
+ * job.data.roll and job.data.camId). Their commit finds the camera by its id and roll and marks the frames on it
+ * (CamFilm.dev): a rewind before it would leave 'Something changed: nothing was developed' — with the instant shutter
+ * a child shoots the roll's last frames, taps [Develop] at once, and the last capture's release would rewind under the
+ * job. So the rewind waits for them like for the captures. 0 when the queue can't be read.
+ * @param {any} ctx
+ * @param {string} roll
+ */
+export function cameraDevelops(ctx, roll) {
+    let n = 0;
+    try {
+        for (const j of ctx.queue.jobs()) if (j.kind === "develop" && j.data?.roll === roll && j.data?.camId) n++;
+    } catch { /* no queue: nothing pending */ }
+    return n;
+}
+
+/**
  * The frames of a camera's film already developed in the camera (CamFilm.dev, area P: a sorted list of frame indices;
  * absent = none), as a set of valid indices below n. Unknown film fields are read, never required.
  * @param {any} f a CamFilm
@@ -153,7 +172,8 @@ export const FILM_SOUND = Object.freeze({
  * @typedef {"done" | "noroom" | "gone" | "empty" | "pending"} RewindResult
  *   done: the exposed film is in the inventory and the camera is empty (or, every shot frame developed, just empty);
  *   noroom: no free slot (nothing moved); gone: no camera with that roll; empty: the roll has no shot frame (nothing
- *   to rewind); pending: frames of the roll are still exposing (nothing moved: their last release rewinds)
+ *   to rewind); pending: frames of the roll are still exposing (nothing moved: their last release rewinds), or being
+ *   developed in this camera at the table (the pending set retries every PENDING_TICKS, every press and lower)
  * @typedef {{ camId?: string, index?: number, roll?: string }} CameraRef
  *   how to find the camera: by its id (selected slot first, then the 36), else the slot index; roll re-checked
  */
@@ -437,6 +457,7 @@ export function createFilmArea(ctx, env) {
         const f = /** @type {import("../core/item_data.js").CamFilm} */ (at.cam.film);
         if (f.n < 1) return "empty";
         if (pendingCaptures(ctx, f.roll) > 0) return "pending"; // v0.2: the frames still exposing come first
+        if (cameraDevelops(ctx, f.roll) > 0) return "pending"; // …and a development of this film in the camera
         const now = ctx.now();
         // the frames to develop: every shot frame but those developed in the camera already (CamFilm.dev, area P)
         const dev = developedOf(f);
@@ -490,7 +511,8 @@ export function createFilmArea(ctx, env) {
     /**
      * Retry the rewind of a full roll (the held camera first, then any in the 36 slots). Silent when there is still no
      * room (the shutter says 'Film finished: make room …'; the status line shows Film: 12/12) or while frames of the
-     * roll still expose (their last release rewinds; the pending set retries too).
+     * roll still expose or are being developed in the camera (the last capture's release rewinds; the pending set
+     * retries too — it is what rewinds after a development).
      * @param {any} player
      * @returns {RewindResult | "none"}
      */
@@ -568,7 +590,7 @@ export function createFilmArea(ctx, env) {
         }
         const r = rewind(player, o, FILM_MSG.ejectedShot); // 'Film ejected: develop it at a Darkroom Table'
         if (r === "noroom") ctx.msg(player, FILM_MSG.invFull, [], FILM_SOUND.refuse);
-        else if (r === "pending") ctx.msg(player, FILM_MSG.busy, [], { ...FILM_SOUND.busy, alert: true }); // a copy's frames still expose
+        else if (r === "pending") ctx.msg(player, FILM_MSG.busy, [], { ...FILM_SOUND.busy, alert: true }); // a copy's frames still expose, or another player develops this film
     }
 
     /**

@@ -562,25 +562,39 @@ test("parseFilm (v0.2): dev = the frames developed in the camera — sorted, eac
     assert.deepEqual(page.planned.map((x) => x.i), [1, 3]);
 });
 
-test("a camera's film (camera: true): never empties, frames without a record are not blank, no [Discard the film]; nothing to develop → nothing + [View negatives]", () => {
-    // frames 0–3 shot, 0 developed (not in fr), 3 still being exposed (no record)
+test("a camera's film (camera: true): never empties, no [Discard the film]; a frame still being exposed (isPending) is planned and charged like a stored one, one with neither a record nor a capture is blank (counted, never planned); nothing to develop → nothing + [View negatives]", () => {
+    // frames 0–3 shot, 0 developed (not in fr), 3 without a record
     const camFilm = film([1, 2, 3], "p1p1p1n2");
     const slots = inv({ 4: [RED, 1], 5: [YELLOW, 1], 6: [BLUE, 1], 7: [NIGHT, 1] });
-    const page = planDarkroom({ film: camFilm, filmSlot: 0, hasFrame: stored([1, 2]), slots, camera: true });
+    // …because its capture is still in the work queue (v0.2: the engine says so): planned with the others
+    const page = planDarkroom({ film: camFilm, filmSlot: 0, hasFrame: stored([1, 2]), slots, camera: true, isPending: (i) => i === 3 });
     assert.equal(page.camera, true);
     assert.equal(page.nothing, false);
     assert.deepEqual(page.blank, [], "no 'Blank frames' for a frame being exposed");
-    assert.deepEqual(page.live, [1, 2]);
+    assert.deepEqual(page.live, [1, 2, 3], "the frame being exposed is planned: it is stored before a develop job queued now starts (FIFO)");
+    assert.deepEqual(page.develop.map((f) => [f.i, f.process]), [[1, "color"], [2, "color"], [3, "night"]]);
+    assert.deepEqual(page.needs.map((n) => [n.ids[0], n.count]), [[RED, 1], [YELLOW, 1], [BLUE, 1], [NIGHT, 1]], "…and charged: the Night Developer of the frame still exposing");
     assert.equal(page.filmEmpties, false, "the camera keeps its film");
     assert.equal(page.allBlank, false);
     assert.deepEqual(page.buttons, ["develop", "change", "negatives"]);
+    // …or because it was lost (no capture either): blank, counted on the page, not planned
+    const lost = planDarkroom({ film: camFilm, filmSlot: 0, hasFrame: stored([1, 2]), slots, camera: true });
+    assert.deepEqual(lost.blank, [3], "the old page counted this frame in 'frames: 3' and said nothing about it");
+    assert.deepEqual(lost.live, [1, 2]);
+    assert.equal(lost.frames, 3);
+    assert.equal(lost.filmEmpties, false);
+    assert.deepEqual(lost.buttons, ["develop", "change", "negatives"]);
     // the same frames as an Exposed Film: frame 3 is blank and the film would empty into the last snapshot
     const exposed = planDarkroom({ film: camFilm, filmSlot: 0, hasFrame: stored([1, 2]), slots });
     assert.deepEqual(exposed.blank, [3]);
     assert.equal(exposed.filmEmpties, true);
+    // an Exposed Film whose roll a copy of the camera still shoots on: a frame being exposed is planned there too
+    const exposedPending = planDarkroom({ film: camFilm, filmSlot: 0, hasFrame: stored([1, 2]), slots, isPending: (i) => i === 3 });
+    assert.deepEqual([exposedPending.blank, exposedPending.live], [[], [1, 2, 3]]);
     // nothing with a record: 'nothing', only [View negatives] (never [Discard the film] for a film in a camera)
     const none = planDarkroom({ film: film([3], "p1p1p1n2"), filmSlot: 0, hasFrame: stored([]), slots, camera: true });
     assert.equal(none.nothing, true);
+    assert.deepEqual(none.blank, [3]);
     assert.deepEqual(none.buttons, ["negatives"]);
     const damagedOnly = planDarkroom({ film: film([2], "p1p1p1"), filmSlot: 0, hasFrame: stored([2]), isDamaged: (i) => i === 2, slots, camera: true });
     assert.equal(damagedOnly.nothing, true);

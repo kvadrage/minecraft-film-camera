@@ -23,9 +23,14 @@
 // A film in a camera (v0.2, owner 2026-12-13: a partly shot film is developed at the table and STAYS in the camera,
 // shooting goes on): the engine passes the camera's film as a FilmData whose fr is its shot frames not developed yet
 // (core/item_data.js camUndeveloped) and `camera: true` — the film never empties (no slot of its own, no snapshot in
-// its place, no [Discard the film]); a frame without a store record is not counted as blank (its capture may still
-// be running, or it was developed from a copy); camCommitTail() marks the developed frames on the camera (CamFilm.dev)
-// and deletes their records, never the roll (the camera keeps shooting onto it, from its next frame number).
+// its place, no [Discard the film]); camCommitTail() marks the developed frames on the camera (CamFilm.dev) and
+// deletes their records, never the roll (the camera keeps shooting onto it, from its next frame number).
+// Frames still being exposed (v0.2, the instant shutter: reserved on the film at the shutter, their capture job still
+// in the work queue — the engine's isPending()): planned and charged like stored ones. The queue is FIFO, so a develop
+// job queued now starts after those captures have stored their frames; one that was lost meanwhile is blank at the
+// commit and dropped there, its cost with it (planCommit reads the store alone). A frame with neither a record nor a
+// capture is blank — on a camera's film too (lost, or developed from a copy): counted on the page, never planned,
+// and left on the camera (the rewind carries it to the Exposed Film, whose darkroom drops it).
 
 import { SNAPSHOT_IDS } from "./codec.js";
 import { FILM_CAP, SKIPPED_CODE, isRollId, setCode } from "./film_store.js";
@@ -320,24 +325,28 @@ export function fitPlan(planned, ctx) {
  * [Discard the film]; a Visitor only [View negatives]; so does a player whose own develop job is still in the queue
  * (`developing`: one job per player, a [Develop] would only be refused — the page says 'Developing… wait for the
  * snapshots' instead). Creative pays nothing, so 'As shot' is always affordable there and no fallback shows.
- * A camera's film (`camera`): the film never empties, frames without a record are not blank (not counted, never
- * dropped), no [Discard the film]; with nothing to develop now the page says so (`nothing`) and offers [View negatives]
- * (the camera's frames).
+ * A camera's film (`camera`): the film never empties, no [Discard the film], its blank frames are counted but never
+ * dropped; with nothing to develop now the page says so (`nothing`) and offers [View negatives] (the camera's frames).
+ * Frames still being exposed (`isPending`) are planned like stored ones (see the header).
  * @param {{
  *   film: FilmData, filmSlot: number, hasFrame: (i: number) => boolean, slots: readonly InvSlot[],
  *   creative?: boolean, visitor?: boolean, choice?: { process?: Choice, frames?: readonly number[] | null },
- *   isDamaged?: (i: number) => boolean, developing?: boolean, camera?: boolean,
- * }} o isDamaged: a stored frame whose record is known not to decode (never planned, never charged, kept)
+ *   isDamaged?: (i: number) => boolean, developing?: boolean, camera?: boolean, isPending?: (i: number) => boolean,
+ * }} o isDamaged: a stored frame whose record is known not to decode (never planned, never charged, kept); isPending:
+ *   a frame without a record yet whose capture is still in the work queue
  * @returns {DarkroomPage}
  */
 export function planDarkroom(o) {
     const film = o.film;
     const camera = o.camera === true;
     const isDamaged = typeof o.isDamaged === "function" ? o.isDamaged : () => false;
-    const stored = film.fr.filter((i) => o.hasFrame(i));
+    const isPending = typeof o.isPending === "function" ? o.isPending : () => false;
+    /** A record, or a capture that will store one before a develop job queued now starts. @param {number} i */
+    const has = (i) => o.hasFrame(i) || isPending(i);
+    const stored = film.fr.filter(has);
     const damaged = stored.filter((i) => isDamaged(i));
     const live = stored.filter((i) => !isDamaged(i));
-    const blank = camera ? [] : film.fr.filter((i) => !o.hasFrame(i));
+    const blank = film.fr.filter((i) => !has(i));
     const process = o.choice?.process !== undefined && CHOICES.includes(o.choice.process) ? o.choice.process : "as_shot";
     const sel = o.choice?.frames ? new Set(o.choice.frames) : null;
     const planned = live.filter((i) => !sel || sel.has(i)).map((i) => plannedFrame(film, i, process));

@@ -7,8 +7,9 @@
 // (normal mode). v0.2: the shot is taken AT ONCE ('Click!' and the shutter sound in the press tick, no 'Exposing…'
 // wait); the frame is reserved on the film in that tick and exposes in the background:
 //   0  the player already has PLAYER_CAPTURES_MAX (3) jobs, or the queue is full (QUEUE_CAP 16) → 'Camera busy, try
-//      again' (an alert). A full roll (n = cap): while frames of it are still exposing its rewind waits → 'Camera busy';
-//      else the rewind now; no room → 'Film finished: make room for the Exposed Film'.
+//      again' (an alert). A full roll (n = cap): while frames of it are still exposing — or being developed in the
+//      camera at the Darkroom Table — its rewind waits → 'Camera busy'; else the rewind now; no room → 'Film
+//      finished: make room for the Exposed Film'.
 //   0b room in the world film store for one more frame (stored + reserved + 1 ≤ 192, the photographer's share ≤ 96),
 //      else the automatic prune (core ensureRoom, after a fresh scan); still full → the store hints (+ the operators'
 //      pointer once per 12,000 ticks). Nothing is consumed.
@@ -24,7 +25,9 @@
 //      'Film loaded' shows.
 //   4  ctx.queue.enqueue a "capture" job: reserve 1 store frame, data.roll + data.i (the reserved index: the prune
 //      never touches the roll, area P's viewer shows the frame as being exposed), perPlayer 3, keepOnLeave (the job
-//      needs nothing of the player after this tick).
+//      needs nothing of the player after this tick). The shot is ACCEPTED now: its tick goes onto the player's
+//      session (session.shotAt) — the press router ignores every shutter press of the next SHOT_GAP_TICKS (core/
+//      press.js: a double tap takes one frame, not two).
 //   'Camera busy, try again' is an actionbar alert; the next press the camera takes ends it (ctx.actionbar.endAlert),
 //   so that press's 'Click!' shows at once.
 // The job, in the shared slice (docs/engine-plan.md §8; the queue's capture budget is 20 ms per tick, backing off to
@@ -174,6 +177,18 @@ export function createCaptureArea(ctx, env, film) {
     }
     /** The player is online (a capture outlives its photographer's leave). @param {any} p */
     const online = (p) => !!p && ctx.valid(p);
+    /**
+     * An accepted shot: its tick onto the player's session. The press router (engine/press_engine.js) reads it for the
+     * shot gap — no other shutter press of this player counts for SHOT_GAP_TICKS (core/press.js).
+     * @param {any} player @param {number} now
+     */
+    function markShot(player, now) {
+        try {
+            ctx.session(player).shotAt = now;
+        } catch (e) {
+            ctx.error("B shot mark", e);
+        }
+    }
 
     /**
      * A lost frame gives its reserved index back when it is still the camera's last one (n = i + 1: no counter moved,
@@ -225,7 +240,7 @@ export function createCaptureArea(ctx, env, film) {
             d.startMs = ctx.clock();
             d.startTick = ctx.now();
         },
-        /** One pixel (its rays); after the last pixel, the record ENCODE_ROWS rows per step (0 rays). @param {Job} job */
+        /** One pixel (its rays); after the last pixel, the record ENCODE_POSITIONS plane bytes per step (0 rays). @param {Job} job */
         step(job) {
             const d = /** @type {CaptureData} */ (job.data);
             if (d.cj && !captureDone(d.cj)) {
@@ -404,6 +419,8 @@ export function createCaptureArea(ctx, env, film) {
                 return;
             }
             const r = rewindFull(player, { camId: cam.id, index, roll: cam.film.roll });
+            // "pending" here: the table is developing this film in the camera (the rewind waits for that job too)
+            if (r === "pending") busy(player);
             if (r !== "done") return;
             slot = ctx.items.slot(player, index);
             cam = ctx.items.readCam(slot);
@@ -500,6 +517,7 @@ export function createCaptureArea(ctx, env, film) {
             busy(player);
             return;
         }
+        markShot(player, now);
         refresh(player);
     }
 

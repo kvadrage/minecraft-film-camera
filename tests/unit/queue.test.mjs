@@ -94,6 +94,36 @@ test("v0.2: perPlayer lets a player queue up to that many jobs (captures: 3), in
     assert.deepEqual(enqueue(q2, { playerId: "C", kind: "capture", perPlayer: 3 }, 3), { ok: false, reason: "player" });
 });
 
+test("v0.2 flow: the darkroom's development (perPlayer = PLAYER_CAPTURES_MAX + 1) queues behind the player's own three captures as a fourth job, runs after them (FIFO), is never relocked after a capture's release — and a fifth job of the player is refused", () => {
+    const q = createQueue();
+    const cap = (/** @type {number} */ t) => enqueue(q, { playerId: "A", kind: "capture", reserve: 1, perPlayer: PLAYER_CAPTURES_MAX }, t);
+    const dev = (/** @type {number} */ t) => enqueue(q, { playerId: "A", kind: "develop", perPlayer: PLAYER_CAPTURES_MAX + 1 }, t);
+    const c1 = ok(cap(0)), c2 = ok(cap(1)), c3 = ok(cap(2));
+    const d = ok(dev(3));
+    assert.deepEqual(jobsOf(q, "A").map((j) => j.kind), ["capture", "capture", "capture", "develop"]);
+    assert.deepEqual(dev(4), { ok: false, reason: "player" }, "a fifth job (a second development) is refused by the queue too");
+    assert.deepEqual(cap(4), { ok: false, reason: "player" }, "no fourth capture");
+    // FIFO: the three captures become active before the development
+    const order = [];
+    for (let t = 5; jobs(q).length; t += 5) {
+        const a = /** @type {any} */ (startNext(q, t));
+        order.push(a.jobId);
+        release(q, a.jobId, t + 1);
+    }
+    assert.deepEqual(order, [c1.jobId, c2.jobId, c3.jobId, d.jobId], "the captures store their frames before the development starts");
+    // right after a capture's release (the relock of one-job kinds): the development is still accepted
+    const q2 = createQueue();
+    const k = ok(enqueue(q2, { playerId: "B", kind: "capture", reserve: 1, perPlayer: PLAYER_CAPTURES_MAX }, 0));
+    startNext(q2, 1);
+    release(q2, k.jobId, 20);
+    assert.deepEqual(enqueue(q2, { playerId: "B", kind: "develop" }, 21), { ok: false, reason: "relock" }, "a one-job kind is locked for 10 ticks (v0.1.x: 'Camera busy' at the table right after a shot)");
+    ok(enqueue(q2, { playerId: "B", kind: "develop", perPlayer: PLAYER_CAPTURES_MAX + 1 }, 21));
+    // with the development queued, two captures still fit (three jobs: the capture limit counts every job of the player)
+    ok(enqueue(q2, { playerId: "B", kind: "capture", perPlayer: PLAYER_CAPTURES_MAX }, 22));
+    ok(enqueue(q2, { playerId: "B", kind: "capture", perPlayer: PLAYER_CAPTURES_MAX }, 23));
+    assert.deepEqual(enqueue(q2, { playerId: "B", kind: "capture", perPlayer: PLAYER_CAPTURES_MAX }, 24), { ok: false, reason: "player" });
+});
+
 test("cap 16 counts the active job; a full queue refuses without side effects", () => {
     const q = createQueue();
     for (let i = 0; i < QUEUE_CAP; i++) ok(enqueue(q, { playerId: `P${i}`, kind: "capture", reserve: 1 }, i));

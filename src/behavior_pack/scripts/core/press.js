@@ -18,6 +18,12 @@
 //    entity tap, whatever the input (integration 2026-12-13, beta: the PS5's L2 and an iPad tap on something within
 //    reach arrive as block / entity events, and dropping them on Touch made close-range shots impossible there —
 //    while raised a tap has no other meaning). The debounce still allows one shutter per press.
+//  * The shot gap (v0.2, the instant shutter): a shutter press less than SHOT_GAP_TICKS after the same player's last
+//    ACCEPTED shot (RawPress.lastShot: the capture area stamps it when a frame is taken) is ignored silently — no
+//    action, no hint; a block or entity tap is still cancelled. One rule for every shutter press: the block-tap path
+//    counts every first-event tap and the Shoot button needs only 10 quiet ticks, so a child double-tapping an iPad took
+//    two or three near-identical frames of a 12-frame roll. The winder of the shot just taken (9 ticks after it) is the
+//    feedback. A refused press ('Camera busy', 'No film') starts no gap.
 //  * IDLE, entity taps are never presses: no cancel, no action (trading, riding, leashing stay vanilla) — except an
 //    armor stand or an allay (HIDDEN_STORE_ENTITIES) with an exposed film or a camera with shot frames: cancel +
 //    HINT_STORE_REFUSED.
@@ -45,6 +51,11 @@
 import { isInteractiveV1 } from "../data/interactive_v1.js";
 
 export const DEBOUNCE_TICKS = 10;
+/**
+ * The shot gap (v0.2): after an accepted shot the shutter takes no other press of that player for this many ticks
+ * (0.6 s: past the winder, WINDER_DELAY_TICKS 9; three deliberate shots still fit into two seconds).
+ */
+export const SHOT_GAP_TICKS = 12;
 
 export const ITEM_CAMERA = "filmcam:camera";
 export const ITEM_EXPOSED = "filmcam:exposed_film";
@@ -85,6 +96,7 @@ export const HINT_VFRAME_SNAPSHOT = "filmcam.msg.vframe.snapshot";
  * @property {{typeId: string, hasInventory?: boolean}} [block] the tapped block (block events)
  * @property {{typeId: string}} [entity] the tapped entity (entity events)
  * @property {number} [filmShot] the held camera's film.n (0 or undefined: no shot frame)
+ * @property {number | null} [lastShot] the tick of this player's last accepted shot (the shot gap), else null / undefined
  */
 /**
  * @typedef {Object} Route
@@ -126,6 +138,17 @@ export function newPress(state, tick, isFirstEvent) {
     const quiet = last === null || tick - last >= DEBOUNCE_TICKS;
     const counts = last !== tick && (isFirstEvent === true || quiet);
     return { state: { last: tick }, counts };
+}
+
+/**
+ * The shot gap: may a shutter press at `tick` take a frame? Not within SHOT_GAP_TICKS of the player's last accepted
+ * shot (no shot yet, or a clock that went back: yes).
+ * @param {number | null | undefined} lastShot the tick of the last accepted shot
+ * @param {number} tick
+ * @returns {boolean}
+ */
+export function shotGapOpen(lastShot, tick) {
+    return typeof lastShot !== "number" || !Number.isFinite(lastShot) || tick < lastShot || tick - lastShot >= SHOT_GAP_TICKS;
 }
 
 /**
@@ -204,7 +227,8 @@ export function route(deb, ev) {
     if (ev.cancelled === true) return out(false, null);
 
     if (ev.raised) {
-        const shutter = kind === "camera" ? "shutter" : null;
+        // the shot gap: a press right after an accepted shot takes no second frame (still cancelled, still debounced)
+        const shutter = kind === "camera" && shotGapOpen(ev.lastShot, ev.tick) ? "shutter" : null;
         if (ev.source === "use") return out(false, shutter);
         return out(true, shutter);
     }

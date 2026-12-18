@@ -19,6 +19,7 @@
 //    shot frames 0 … n − 1 (and a pending capture's reserved index beyond n, when its job says data.i): developed ones
 //    'Developed' (CamFilm.dev), stored ones their negative, and one without a record 'Being exposed…' while a capture
 //    of the roll is in the work queue (its data.i when the job has one; any capture of the roll otherwise), else blank.
+//    A 'Being exposed…' page has [Look again]: the page is built anew from the store and the queue as they are then.
 //  * snapshots: the item's filmcam:snap + filmcam:pic, decoded by its format (codec.decodeSnapshot: P2 true colour, or
 //    v0.1's P1; never throws; damaged → the text tier with 'This snapshot is damaged').
 //  * a Photo Frame (area D's FrameView): the record read in the tap's tick; [Take the snapshot] first when the player
@@ -27,7 +28,7 @@
 // (viewer_pages.js snapshotKey / negativeKey), CACHE_SIZE entries, LRU. At most one new render (a decode or a
 // development) per RENDER_GAP_TICKS per player: a faster [Next] waits out the gap before its page is shown.
 // One flow per player: a newer viewer (or the darkroom, which shares the token) ends the older one at its next step.
-// Every button pressed ([Next] [Previous] [Details] [Take the snapshot] [Picture: …] [Back] [Darkroom Table]) plays the
+// Every button pressed ([Next] [Previous] [Details] [Take the snapshot] [Picture: …] [Back] [Look again] [Darkroom Table]) plays the
 // page-turn sound for that player only (spec §13, like the handbook's buttons; player.playSound, F27).
 // Every flow runs in its own promise with an error net: a throw is ctx.error("viewer …"), never an unhandled
 // rejection, and never another player's problem.
@@ -75,8 +76,9 @@ const SNAPSHOT_TYPES = Object.freeze(Object.values(SNAPSHOT_IDS));
  * @typedef {{ kind: "camera", camId: string, roll: string, slot: number, index: number, table?: () => void }} CameraView
  * @typedef {{ kind: "snapshot" | "frame", snapJson: string, pic: string, name?: string, key?: string, canTake?: boolean, ident?: any }} SnapshotView
  * @typedef {NegativeView | CameraView | SnapshotView} View
- * @typedef {{ renders: number, hits: number, waits: number, slices: number, sliceMsMax: number, flows: number, renderTicks: { player: string, tick: number }[] }} ViewerStats
- *   sliceMsMax: the longest development slice so far, in ms (one tick's share of a negative)
+ * @typedef {{ renders: number, hits: number, waits: number, slices: number, sliceMs: number, sliceMsMax: number, flows: number, renderTicks: { player: string, tick: number }[] }} ViewerStats
+ *   sliceMs: the development slices' time so far, summed, in ms; sliceMsMax: the longest one (one tick's share of a
+ *   negative)
  */
 
 /**
@@ -138,7 +140,7 @@ export function createViewer(ctx, ui, o = {}) {
     const cache = createLru(o.cacheSize ?? CACHE_SIZE);
     const damaged = o.damaged ?? createDamageLog();
     /** @type {ViewerStats} */
-    const stats = { renders: 0, hits: 0, waits: 0, slices: 0, sliceMsMax: 0, flows: 0, renderTicks: [] };
+    const stats = { renders: 0, hits: 0, waits: 0, slices: 0, sliceMs: 0, sliceMsMax: 0, flows: 0, renderTicks: [] };
     const sleep = (/** @type {number} */ ticks) => new Promise((res) => ctx.later(ticks, () => res(undefined), "viewer wait"));
     const bag = (/** @type {any} */ player) => ctx.session(player).c;
     const log = (/** @type {string} */ m) => ctx.dbg(`viewer: ${m}`);
@@ -225,8 +227,10 @@ export function createViewer(ctx, ui, o = {}) {
                 row = developRows(dctx, words, out, row, row + 1);
                 n += 1;
             }
+            const dt = ctx.clock() - t0;
             stats.slices += 1;
-            stats.sliceMsMax = Math.max(stats.sliceMsMax, ctx.clock() - t0);
+            stats.sliceMs += dt;
+            stats.sliceMsMax = Math.max(stats.sliceMsMax, dt);
             if (row >= dctx.h) return out;
             await sleep(1);
             if (!still()) return undefined;
@@ -442,6 +446,7 @@ export function createViewer(ctx, ui, o = {}) {
             case "details":
                 return "details";
             case "back":
+            case "again": // a frame still being exposed: the same page from fresh reads (its negative once stored)
                 return "main";
             case "picture":
                 cycleTier(player);

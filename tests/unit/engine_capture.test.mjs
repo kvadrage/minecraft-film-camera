@@ -185,6 +185,73 @@ test("v0.2 instant shutter: three shots in a row are taken at once — 'Film loa
     }
 });
 
+test("v0.2 the shot gap's stamp: an ACCEPTED shot puts its tick on the player's session (session.shotAt — the press router drops the shutter presses of the next 12 ticks); a refused press ('No film', 'Camera busy' past three pending) stamps nothing", () => {
+    const s = setup({ rolls: 0 });
+    try {
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.film.none"]);
+        assert.equal(s.ctx.session(s.p).shotAt, undefined, "'No film': not a shot, no gap");
+        s.p.inv.setItem(1, new FakeStack("filmcam:film", 2));
+        s.c.tick += 5;
+        const t1 = s.c.tick;
+        s.cap.shutter(s.p, { ...SHOT, tick: t1 });
+        assert.equal(camOf(s.p).film.n, 1);
+        assert.equal(s.ctx.session(s.p).shotAt, t1, "the first frame: accepted in its press tick");
+        s.c.tick += 13;
+        const t2 = s.c.tick;
+        s.cap.shutter(s.p, { ...SHOT, tick: t2 });
+        assert.equal(s.ctx.session(s.p).shotAt, t2, "every accepted shot moves the stamp");
+        s.c.tick += 13;
+        const t3 = s.c.tick;
+        s.cap.shutter(s.p, { ...SHOT, tick: t3 });
+        assert.equal(s.ctx.queue.jobsOf(s.p.id).length, PLAYER_CAPTURES_MAX);
+        s.c.tick += 13;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick }); // a fourth while three expose
+        assert.equal(keys(s.c.msgs).at(-1), "filmcam.msg.shot.busy");
+        assert.equal(s.ctx.session(s.p).shotAt, t3, "'Camera busy' is no shot: the stamp stays at the last accepted one");
+        assert.equal(camOf(s.p).film.n, 3);
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("v0.2 the shot gap's stamp is moved by NO refusal: a full film store, the photographer's share, and a full roll whose last frame still exposes ('Camera busy') leave session.shotAt where the last accepted shot put it — a press 12 ticks after a refusal is never dropped for a shot that was not taken", () => {
+    // the world cap, then the photographer's share: the store hints, nothing stamped
+    const s = setup();
+    try {
+        s.store.rolls.set("held0001", { by: "X", byId: "x", next: 192, seen: s.c.tick, hold: "offline1", holdName: "X", frames: new Set([...Array(FILM_STORE_MAX).keys()]), wroteSeen: s.c.tick });
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.store.full"]);
+        assert.equal(s.ctx.session(s.p).shotAt, undefined, "'The film store is full': not a shot, no gap");
+        s.store.rolls.delete("held0001");
+        s.store.rolls.set("mine0001", { by: "Alex", byId: s.p.id, next: 96, seen: s.c.tick, hold: s.p.id, holdName: "Alex", frames: new Set([...Array(FILM_SHARE_MAX).keys()]), wroteSeen: s.c.tick });
+        s.c.tick += 3;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.store.full", "filmcam.msg.store.share"]);
+        assert.equal(s.ctx.session(s.p).shotAt, undefined, "the photographer's share: no gap either");
+        assert.equal(camOf(s.p).film, null, "nothing was loaded or reserved");
+    } finally {
+        s.restore();
+    }
+    // a full roll whose last frame still exposes: the press is refused two ticks after the accepted shot
+    const f = setup({ film: { roll: "gapf0001", n: 11, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(11) } });
+    try {
+        const t0 = f.c.tick;
+        f.cap.shutter(f.p, { ...SHOT, tick: t0 }); // the roll's last frame
+        assert.equal(f.ctx.session(f.p).shotAt, t0);
+        tick(f.c, 2);
+        assert.equal(f.ctx.queue.jobsOf(f.p.id).length, 1, "the frame is still exposing");
+        f.c.msgs.length = 0;
+        f.cap.shutter(f.p, { ...SHOT, tick: f.c.tick });
+        assert.deepEqual(keys(f.c.msgs), ["filmcam.msg.shot.busy"]);
+        assert.equal(f.ctx.session(f.p).shotAt, t0, "'Camera busy' on the full roll: the stamp stays at the shot that was taken");
+        assert.deepEqual(f.c.errors, []);
+    } finally {
+        f.restore();
+    }
+});
+
 test("v0.2 the sound: the photographer hears the shutter (volume 1, pitch 0.97–1.03); another player in the same dimension within 16 blocks hears it at the photographer's head (volume 0.6, the same pitch); one farther away or in another dimension hears nothing; the winder 9 ticks later for the photographer only (0.7); none after the roll's last frame", () => {
     const s = setup({ film: { roll: "snd00001", n: 10, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(10) } });
     try {
@@ -449,6 +516,41 @@ test("v0.2 a full roll with ONE frame still exposing (fewer than the three jobs 
         s.c.msgs.length = 0;
         s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
         assert.deepEqual(keys(s.c.msgs), ["filmcam.msg.film.loaded"]);
+        assert.deepEqual(s.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
+test("v0.2 a full roll whose frames the Darkroom Table is developing in the camera (the develop job queued behind the last captures): once they are stored the release does NOT rewind under the job, a shutter press answers 'Camera busy' (not silence); after the job the pending retry gives the Exposed Film", () => {
+    const s = setup({ film: { roll: "tabl0001", n: 11, cap: 12, by: "Alex", byId: "-100", m: "p1".repeat(11) } });
+    try {
+        const shotTick = s.c.tick;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick }); // the roll's last frame
+        assert.equal(camOf(s.p).film.n, 12);
+        // [Develop] at the table at once: the darkroom's job (data.roll + data.camId) queues behind the capture
+        let developed = false;
+        const q = s.ctx.queue.enqueue({
+            playerId: s.p.id, kind: "develop", perPlayer: PLAYER_CAPTURES_MAX + 1, data: { roll: "tabl0001", camId: "cam00001", frames: [] },
+            handlers: { step: () => { s.c.ms += 1; return 0; }, done: () => developed }, // a step costs time: the slice ends
+        });
+        assert.equal(q.ok, true);
+        tickUntil(s.c, () => s.cap.last?.i === 11, 3000);
+        tick(s.c, 3); // the capture's release ran
+        assert.equal(typeof s.kv.get(frameKey("tabl0001", 11)), "string", "the last frame is stored");
+        assert.equal(camOf(s.p).film?.roll, "tabl0001", "…and the film is still in the camera: the development's commit will find it");
+        assert.equal(s.p.inv.find((x) => x.typeId === ITEM_EXPOSED), -1);
+        assert.ok(s.film.pending.has(s.p.id), "the photographer is pending: the retry rewinds after the development");
+        s.c.msgs.length = 0;
+        s.c.tick += 20;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.deepEqual(s.c.msgs.map((m) => [m.key, m.opts.alert]), [["filmcam.msg.shot.busy", true]], "a press on the full roll meanwhile: 'Camera busy, try again' (the old code said nothing)");
+        assert.equal(s.ctx.session(s.p).shotAt, shotTick, "…and no shot: the shot gap's stamp stays at the roll's last frame");
+        developed = true;
+        tickUntil(s.c, () => s.ctx.queue.status().size === 0, 100);
+        s.film.pendingTick();
+        assert.equal(camOf(s.p).film, null, "rewound once the development left the queue");
+        assert.ok(s.p.inv.find((x) => x.typeId === ITEM_EXPOSED) >= 0);
         assert.deepEqual(s.c.errors, []);
     } finally {
         s.restore();

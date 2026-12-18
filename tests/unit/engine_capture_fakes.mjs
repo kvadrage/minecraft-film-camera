@@ -314,6 +314,7 @@ export function fakeCtx(o = {}) {
         /** @type {(() => void)[]} */ deferred: [], /** @type {{ at: number, fn: () => void }[]} */ timers: [],
         /** @type {any[]} */ players: [], /** @type {Set<string>} */ creative: new Set(), /** @type {Set<string>} */ admins: new Set(),
         /** @type {any[]} */ entities: [],
+        /** @type {Map<string, any>} */ sessions: new Map(),
     };
     const base = memoryKV();
     const kv = {
@@ -410,6 +411,12 @@ export function fakeCtx(o = {}) {
             endAlert: (/** @type {any} */ p) => c.alertsEnded.push({ p: p.name, tick: c.tick }),
         },
         on: () => () => {},
+        /** Per-player memory (engine/ctx.js session): the capture area stamps an accepted shot's tick on it. */
+        session: (/** @type {any} */ p) => {
+            let s = c.sessions.get(p.id);
+            if (!s) c.sessions.set(p.id, (s = { id: p.id, b: {} }));
+            return s;
+        },
         visibleEntities: (/** @type {any} */ _d, /** @type {any} */ _o, /** @type {number} */ _r, /** @type {number} */ n, /** @type {any} */ opt = {}) =>
             c.entities.filter((e) => e !== opt.self).slice(0, n),
         /** @type {any} */

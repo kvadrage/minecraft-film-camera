@@ -10,6 +10,9 @@
 // inside the event: the debounce (session.deb), cancel (set here, before-events only), the action and the hint. It
 // reads the viewfinder through the session: isRaised(session.vf) and sneakLowerTick(session.vf) — area A keeps
 // session.vf (core/viewfinder.js VfState) current after every reducer step; that is the whole interface.
+// The shot gap (v0.2, core/press.js SHOT_GAP_TICKS): session.shotAt is the tick of the player's last ACCEPTED shot —
+// the capture area (engine/capture_area.js) stamps it when it takes a frame — and a shutter press within the gap is
+// dropped here: no rewind retry, no reducer step, nothing shown; a block or entity tap is still cancelled.
 // Our Darkroom Table and Photo Frame are also tapped empty-handed or with any other item (F28: real clients fire the
 // before-event either way; §8 and §10 act on such taps): those go through ourBlockTap() below, with their own
 // debounce (session.blockDeb is NOT core's, so a dye tap never swallows the camera's next press).
@@ -221,7 +224,10 @@ export function install(ctx) {
                 if (ev.target) raw.entity = { typeId: ev.target.typeId };
             } catch { /* gone */ }
         }
-        if (kind === "camera") raw.filmShot = camFilmShot(readDP(stack, CAM_DP));
+        if (kind === "camera") {
+            raw.filmShot = camFilmShot(readDP(stack, CAM_DP));
+            raw.lastShot = typeof s.shotAt === "number" ? s.shotAt : null; // the shot gap (the capture area's stamp)
+        }
         const r = route(s.deb, raw);
         s.deb = r.state;
         if (r.cancel && source !== "use") ev.cancel = true;

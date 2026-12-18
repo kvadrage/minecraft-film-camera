@@ -2,12 +2,16 @@
 // in tests/unit/queue.test.mjs. Spec §6 (Work queue, Slice), §8 (develop jobs share it), §11 (budgets); v0.2: the
 // instant shutter (docs/v0.2-PLAN.md S).
 //
-// Queue: FIFO, at most QUEUE_CAP jobs world-wide (the active one included), one active job world-wide. A job asks how
-// many jobs its player may have (perPlayer): one by default (a darkroom development: one job per player, and after a
-// release the player stays locked for SHUTTER_RELOCK_TICKS); a capture asks for PLAYER_CAPTURES_MAX (v0.2: up to 3
-// frames of one player expose in the background, no relock — the press debounce guards the shutter). release(jobId)
-// is the only way out — on completion, on any error, on a cancel, when the player leaves, and from the watchdog — and
-// it releases exactly once. The engine owns the system.runInterval: enqueue() says when to start it (the queue was
+// Queue: FIFO, at most QUEUE_CAP jobs world-wide (the active one included), one active job world-wide — a capture
+// queued behind a development waits for it (measured, emulated BDS: a frame shot during a 148-tick development was
+// stored 147–200 ticks after its shutter). A job asks how many jobs its player may have (perPlayer): one by default,
+// and then the player also stays locked for SHUTTER_RELOCK_TICKS after a release (no job of the game asks for that any
+// more); a capture asks for PLAYER_CAPTURES_MAX (v0.2: up to 3 frames of one player expose in the background, no
+// relock — the press router's debounce and shot gap guard the shutter); a darkroom development asks for
+// PLAYER_CAPTURES_MAX + 1 (it queues behind the player's own captures; the darkroom itself keeps it to one develop job
+// per player, engine/darkroom_flow.js). So a player has at most 4 jobs, and with a develop job of theirs in the queue
+// at most 2 captures. release(jobId) is the only way out — on completion, on any error, on a cancel, when the player
+// leaves, and from the watchdog — and it releases exactly once. The engine owns the system.runInterval: enqueue() says when to start it (the queue was
 // empty), release() says when to clear it (the queue is empty now). A capture job reserves one film-store frame until
 // it is released (§6 step 4, §7).
 // Parked jobs: a job whose work is done but whose commit must wait is park()ed: it keeps its reservation, its player's
@@ -39,7 +43,10 @@ export const JOB_WATCHDOG_TICKS = 400;
  * active slot for ever. Far above any real job: a 160×120 capture at the 32-ray floor needs about 700 ticks.
  */
 export const JOB_MAX_TICKS = 2400;
-/** The shutter stays locked until the player's job is released + this. */
+/**
+ * A one-job-per-player job (perPlayer 1) is refused until the player's last job was released + this; isPlayerBusy
+ * (ctx.queue.isBusy: the camera menu's eject) reads the same lock. Captures and developments are never relocked.
+ */
 export const SHUTTER_RELOCK_TICKS = 10;
 export const MIN_RAYS_PER_TICK = 32;
 /** The clock is read once per this many rays. */
@@ -154,7 +161,8 @@ export function perPlayerLimit(perPlayer) {
  * @param {WorkQueue} q
  * @param {{ playerId: string, kind: JobKind, reserve?: number, data?: any, perPlayer?: number }} spec
  *   perPlayer: how many jobs the player may have, this one included (default 1: one job per player, and the
- *   SHUTTER_RELOCK_TICKS lock after a release; v0.2 captures pass PLAYER_CAPTURES_MAX and are never relocked).
+ *   SHUTTER_RELOCK_TICKS lock after a release; v0.2 captures pass PLAYER_CAPTURES_MAX, the darkroom's development
+ *   PLAYER_CAPTURES_MAX + 1 — neither is relocked).
  * @param {number} now
  * @returns {{ ok: true, job: Job, startInterval: boolean } | { ok: false, reason: "player" | "relock" | "full" }}
  *   player: this player already has perPlayer jobs ('Camera busy, try again'); relock: a one-job-per-player job

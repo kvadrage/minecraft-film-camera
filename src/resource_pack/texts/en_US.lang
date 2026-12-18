@@ -428,3 +428,5 @@ filmcam.cmd.inspect.exposing=Frames being exposed: %s
 filmcam.status.store_est=frames sized by estimate: %s
 filmcam.status.exposing=Frames being exposed: %s
 filmcam.status.capture_ms=capture time per tick: %s
+## flow v0.2
+filmcam.viewer.again=Look again
