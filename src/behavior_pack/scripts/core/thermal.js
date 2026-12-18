@@ -189,10 +189,11 @@ export const WATER_WALK_MAX = XRAY_SPAN / XRAY_COS_MIN;
  * Block reads of the water walks per viewer per emission (a walk reads at most 1 + 3 × (WATER_WALK_MAX + 2) cells): a
  * walk starts only while fewer have been spent — an in-water candidate whose walk does not fit waits for the next
  * emission, first in line, like one whose rays did not. Without it the walks were outside every budget: up to 40
- * candidates × 4 aims × 25 cells = 4,000 reads an emission by the bound. Measured on emulated BDS 1.26.70.3 (E2E
- * 'viewfinder: thermal v0.2 the water walks' cost'): a getBlock read 2.7 µs, about 5.7 µs a cell in a walk, an
- * occlusion ray 10 µs; 40 squids in an 8-deep sea needed 527 reads an emission — 240 take ~1.4 ms, and each squid is
- * walked every other emission (its marker, 0.3 s, stays on between).
+ * candidates × 4 aims × 25 cells = 4,000 reads an emission by the bound. Measured on emulated BDS (E2E 'viewfinder:
+ * thermal v0.2 the water walks' cost'): a getBlock read 2.7 µs on 1.26.70.3, 10.7 µs on 1.26.66.1 (the iPad's build),
+ * an occlusion ray 10 / 20 µs; 40 squids in an 8-deep sea needed 527–530 reads an emission (all walked: 3 / 8 ms) —
+ * with 240, each squid is walked every other emission (its marker, 0.3 s, stays on between) and the whole emission
+ * tick took 5.8 / 7.4 ms on average against 5.1 / 3.7 ms for the 28-cow herd in the same runs.
  */
 export const WATER_READ_BUDGET = 240;
 /** An occluded marker sits at least this far in front of the occluder's near face (the spike's occPull). */
