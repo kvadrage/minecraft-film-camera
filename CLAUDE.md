@@ -73,6 +73,8 @@ Owner decisions:
   Education photo pipeline, the game's own screenshot button / gallery, screenshots re-imported as a resource pack,
   client-side JSON UI renderers, a live replay of the shot's viewpoint (level B), a frozen structure copy, new APIs.
   When the owner brings the report back, run its proof-of-concept cards on the stand before changing the v0.2 plan.
+  The owner sent it to Codex (2026-12-17) with an addendum: research only (no branches, commits or PRs, nothing run
+  against the stand), the public repo is v0.1.2, the v0.2 numbers and look as of the fix round.
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
