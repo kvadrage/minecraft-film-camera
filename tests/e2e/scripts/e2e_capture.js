@@ -19,7 +19,8 @@ import { WX_PROPERTY, headerOf, dimensionAdapter, cameraEntities, entitySnap, re
 import { CAMERA_QUERY_MAX, BOX_REACH, LARGE_TYPES } from "./engine/entities.js";
 import { MC_ENV } from "./engine/capture_env.js";
 import { decodeStoreFrame, encodeStoreFrame, encodeStoreFrameW1, storeRecordParts, utf8Bytes } from "./core/codec.js";
-import { castSteps, runCapture, createCapture, stepCapture, captureDone, captureResult, OWN_BLOCK_COLORS, MID_GREY, nearestGeneral, GROUND_TINTED, TINTED_LEAVES, LEAF_TEXTURE, PLAINS_GRASS_TINT } from "./core/capture_plan.js";
+import { castSteps, runCapture, createCapture, stepCapture, captureDone, captureResult, OWN_BLOCK_COLORS, MID_GREY, nearestGeneral, GROUND_TINTED, TINTED_LEAVES, LEAF_FACES, PLAINS_GRASS_TINT } from "./core/capture_plan.js";
+import { develop, codeColor } from "./core/develop.js";
 import { ALBEDO_V1, nearestAlbedo, ALBEDO_TINT_START, ALBEDO_TINT_COUNT } from "./data/albedo_v1.js";
 import * as V01 from "./e2e_capture_plan_v01.js";
 import {
@@ -27,7 +28,7 @@ import {
     FILM_SHARE_MAX, ORPHAN_AGE, storeStatus,
 } from "./core/film_store.js";
 import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, ITEM_FILM, parseCam, parseFilmData } from "./core/item_data.js";
-import { kindOf, albedoOf, heatOf, depthOf, faceOf, hasFlag, depthCode, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, KIND_SKY, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, FLAG_FOLIAGE, HEAT_HOT, FACE_UP } from "./core/pixel.js";
+import { kindOf, albedoOf, heatOf, depthOf, faceOf, hasFlag, depthCode, packPixel, unpackPixel, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, KIND_SKY, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, FLAG_FOLIAGE, HEAT_HOT, FACE_UP, FACE_NS, FACE_EW } from "./core/pixel.js";
 import { blockColor } from "./data/block_colors_v1.js";
 import { zoomFov } from "./core/zoom.js";
 import { viewHalfAngle } from "./core/entity_view.js";
@@ -713,9 +714,10 @@ test("capture: map_color probe — the tinted blocks and plants (grass, short an
 }, { nocheats: true });
 
 // The biomeTints rule on this engine (2026-12-17): the plants without a map_color in the grass tint of their ground, birch
-// and spruce leaves in theirs, every kind of leaves on its leaf entry, the grass sprites lit like the ground — the same
-// rays, only those pixels; and the real shutter's frame carries it (engine/capture_world.js CAPTURE_BIOME_TINTS).
-test("capture: biomeTints on this engine — tall grass, a large fern, a bush and sugar cane take the grass block's map_color tint, birch and oak leaves their leaf entries, the grass sprites face Up; the rule off is v0.1 (PLANT, unread); the same rays; a real shutter's frame has it", async () => {
+// and spruce leaves in theirs, a tinted leaf's east/west faces shaded like north/south, the grass sprites lit like the
+// ground — the same rays, only those pixels; and the real shutter's frame carries it (engine/capture_world.js
+// CAPTURE_BIOME_TINTS).
+test("capture: biomeTints on this engine — tall grass, a large fern, a bush and sugar cane take the grass block's map_color tint, birch leaves their own map_color tint, the oak's and the birch's west faces the north/south face code, the grass sprites face Up; the rule off is v0.1 (PLANT, unread); the same rays; a real shutter's frame has it", async () => {
     const X = 4, Z = 44;
     const row = ["tall_grass", "large_fern", "bush", "reeds", "short_grass", "fern", "birch_leaves", "oak_leaves", "poppy"];
     // a small pond in front of the row: water in the floor over a grass block (the walk's pond had grass under its water)
@@ -757,15 +759,25 @@ test("capture: biomeTints on this engine — tall grass, a large fern, a bush an
         const byId = {};
         for (let k = 0; k < on.words.length; k++) {
             const d = rayDir(cam, k % p.w, Math.floor(k / p.w));
-            let id;
-            try { id = dim.getBlockFromRay(p.origin, d, { maxDistance: 30, includeLiquidBlocks: true, includePassableBlocks: true })?.block.typeId; } catch { id = undefined; }
+            let id, face;
+            try {
+                const hit = dim.getBlockFromRay(p.origin, d, { maxDistance: 30, includeLiquidBlocks: true, includePassableBlocks: true });
+                id = hit?.block.typeId;
+                face = hit?.face;
+            } catch { id = undefined; }
             const bare = id?.slice(10);
             if (!bare || !row.includes(bare) || kindOf(on.words[k]) !== KIND_BLOCK) continue;
-            const e = (byId[bare] ??= { px: 0, off: {}, on: {}, faceUp: 0 });
+            const e = (byId[bare] ??= { px: 0, off: {}, on: {}, faceUp: 0, ew: 0, ewOff: {}, ewOn: {} });
             e.px++;
             e.off[albedoOf(off.words[k])] = (e.off[albedoOf(off.words[k])] ?? 0) + 1;
             e.on[albedoOf(on.words[k])] = (e.on[albedoOf(on.words[k])] ?? 0) + 1;
             if (faceOf(on.words[k]) === FACE_UP) e.faceUp++;
+            // the face codes of the pixels the engine says strike an east or west face (the leaves' west faces here)
+            if (face === "East" || face === "West") {
+                e.ew++;
+                e.ewOff[faceOf(off.words[k])] = (e.ewOff[faceOf(off.words[k])] ?? 0) + 1;
+                e.ewOn[faceOf(on.words[k])] = (e.ewOn[faceOf(on.words[k])] ?? 0) + 1;
+            }
         }
         info("biomeTints on BDS: per block, its pixels' albedos with the rule off and on (the ground's tint, the leaves' readings)", { ground: ground?.map(Math.round), byId, keyOf });
         const want = tintEntry(ground ?? PLAINS_GRASS_TINT);
@@ -779,8 +791,14 @@ test("capture: biomeTints on this engine — tall grass, a large fern, a bush an
             check(`${id}: its own tint entry either way, face Up with the rule`, !!e && mainly(e.off, want) && mainly(e.on, want) && e.faceUp >= 0.9 * e.px, e);
         }
         const birch = tintOf({ x: X + 12, y: Y, z: Z }), oak = tintOf({ x: X + 14, y: Y, z: Z });
-        check("birch leaves: off PLANT (unread), on the entry of LEAF_TEXTURE × their own map_color tint", !!birch && mainly(byId.birch_leaves?.off ?? {}, 7) && mainly(byId.birch_leaves?.on ?? {}, tintEntry(birch, LEAF_TEXTURE)), { birch, e: byId.birch_leaves });
-        check("oak leaves: off their tint's entry (v0.1), on the leaf entry", !!oak && mainly(byId.oak_leaves?.off ?? {}, tintEntry(oak)) && mainly(byId.oak_leaves?.on ?? {}, tintEntry(oak, LEAF_TEXTURE)), { oak, e: byId.oak_leaves });
+        check("birch leaves: off PLANT (unread), on the entry of their own map_color tint", !!birch && mainly(byId.birch_leaves?.off ?? {}, 7) && mainly(byId.birch_leaves?.on ?? {}, tintEntry(birch)), { birch, e: byId.birch_leaves });
+        check("oak leaves: their tint's entry either way (v0.1's)", !!oak && mainly(byId.oak_leaves?.off ?? {}, tintEntry(oak)) && mainly(byId.oak_leaves?.on ?? {}, tintEntry(oak)), { oak, e: byId.oak_leaves });
+        // the trees green on every face (the owner, 2026-12-17): a tinted leaf's east/west faces shaded like north/south
+        for (const id of ["birch_leaves", "oak_leaves"]) {
+            const e = byId[id];
+            check(`${id} struck on a west face (the engine's hit face): with the rule the north/south face code (LEAF_FACES), off the east/west one`,
+                !!e && e.ew >= 10 && mainly(e.ewOn, LEAF_FACES[FACE_EW]) && LEAF_FACES[FACE_EW] === FACE_NS && mainly(e.ewOff, FACE_EW), e && { ew: e.ew, on: e.ewOn, off: e.ewOff });
+        }
         check("the poppy is untouched", !!byId.poppy && JSON.stringify(byId.poppy.off) === JSON.stringify(byId.poppy.on), byId.poppy);
         // the pond's grass seen through its water: the tint darkened (TINT_TEXTURE) before the water is mixed in — develop
         // leaves a word with the water flag as it is — so darker than v0.1's mix of the tint itself
@@ -823,6 +841,86 @@ test("capture: biomeTints on this engine — tall grass, a large fern, a bush an
         fill(0, FLOOR, 40, 31, FLOOR, 52, "grass");
         for (const [c, id] of under) cmd(`setblock ${c.x} ${FLOOR - 1} ${c.z} ${id.replace("minecraft:", "")}`);
         dropRolls(roll);
+    }
+}, { nocheats: true });
+
+// The owner's decision (2026-12-17): the trees read GREEN on every face. Every leaf kind the biomeTints rule tints, with
+// THIS engine's map_color (the unit tests take the probe's plains readings), struck on its top, its north face and its
+// west face, developed with the light the capture stores set to full daylight, settled rain and dusk (sky light 15, 12,
+// 9; tests/unit/capture_rules.test.mjs LEAF_LIGHTS): on the 16 levels the green level at least one above the red and the
+// blue. Each leaf floats alone (persistent) and is shot from the north-west above, so no other block is in its picture.
+test("capture: every leaf kind the biomeTints rule tints reads green on this engine — oak, jungle, acacia, dark oak, mangrove, birch and spruce leaves with this engine's map_color, struck on the top, north and west faces, developed at full light, in rain and at dusk (the light the capture stores set to 15, 12, 9): the green level at least one above the red and the blue on the 16 levels; the west faces carry the north/south face code; azalea and cherry leaves (no tint) are the same words with the rule", async () => {
+    const X0 = 3, ZL = 46;
+    const kinds = ["oak_leaves", "jungle_leaves", "acacia_leaves", "dark_oak_leaves", "mangrove_leaves", "birch_leaves", "spruce_leaves", "azalea_leaves", "cherry_leaves"];
+    const TINTED = new Set(kinds.slice(0, 7));
+    const LIGHTS = [["day", 15, { tod: 1300, wx: "clear" }], ["rain", 12, { tod: 1300, wx: "rain" }], ["dusk", 9, { tod: 13000, wx: "clear" }]];
+    const at = (k) => ({ x: X0 + 3 * k, y: Y + 1, z: ZL });
+    const lvl = (c) => [c >> 8, (c >> 4) & 15, c & 15];
+    const green = (c) => lvl(c)[1] >= lvl(c)[0] + 1 && lvl(c)[1] >= lvl(c)[2] + 1;
+    const developed = (w, L, h) => develop([packPixel({ ...unpackPixel(w), L, S: L })], { w: 1, h: 1, dim: "minecraft:overworld", yaw: 0, pitch: 0, vfov: 60, ...h }, "color")[0];
+    try {
+        fill(0, Y, 40, 31, Y + 4, 52, "air");
+        fill(0, FLOOR, 40, 31, FLOOR, 52, "grass");
+        kinds.forEach((id, k) => { const b = at(k); cmd(`setblock ${b.x} ${b.y} ${b.z} ${id} ["persistent_bit"=true]`); });
+        await sleep(10);
+        const adapter = dimensionAdapter(dim, MC_ENV);
+        const seen = {};
+        for (const [k, id] of kinds.entries()) {
+            const b = at(k);
+            const origin = { x: b.x - 2.1, y: b.y + 2.9, z: b.z - 2.3 };
+            const d = { x: b.x + 0.5 - origin.x, y: b.y + 0.5 - origin.y, z: b.z + 0.5 - origin.z };
+            const yaw = (Math.atan2(-d.x, d.z) * 180) / Math.PI, pitch = (-Math.atan2(d.y, Math.hypot(d.x, d.z)) * 180) / Math.PI;
+            const p = { origin, yaw, pitch, w: 32, h: 24, vfov: 30, maxReach: 16, heightRange: { min: -64, max: 320 } };
+            const on = runCapture({ ...p, biomeTints: true }, adapter), off = runCapture(p, adapter);
+            const cam = rayCamera(basisFromRotation(yaw, pitch), p.w, p.h, p.vfov);
+            const e = { tint: null, px: 0, same: 0, faces: {} };
+            try { const c = dim.getBlock(b)?.getComponent("minecraft:map_color")?.tintedColor; e.tint = c ? [c.red, c.green, c.blue].map((v) => Math.round(v * 1000) / 1000) : null; } catch { /* none */ }
+            for (let q = 0; q < on.words.length; q++) {
+                let hit;
+                try { hit = dim.getBlockFromRay(origin, rayDir(cam, q % p.w, Math.floor(q / p.w)), { maxDistance: 12, includeLiquidBlocks: false, includePassableBlocks: true }); } catch { hit = undefined; }
+                if (hit?.block.typeId !== `minecraft:${id}` || kindOf(on.words[q]) !== KIND_BLOCK) continue;
+                e.px++;
+                if (on.words[q] === off.words[q]) e.same++;
+                const cls = hit.face === "Up" ? "up" : hit.face === "North" || hit.face === "South" ? "N/S" : hit.face === "East" || hit.face === "West" ? "E/W" : "down";
+                const f = (e.faces[cls] ??= { px: 0, words: new Set(), on: {}, off: {} });
+                f.px++;
+                f.words.add(on.words[q]);
+                f.on[faceOf(on.words[q])] = (f.on[faceOf(on.words[q])] ?? 0) + 1;
+                f.off[faceOf(off.words[q])] = (f.off[faceOf(off.words[q])] ?? 0) + 1;
+            }
+            seen[id] = e;
+        }
+        const mainly = (o, a) => (o[a] ?? 0) >= 0.9 * Object.values(o).reduce((x, y) => x + y, 0);
+        const colours = {};
+        for (const id of kinds) {
+            const e = seen[id];
+            colours[id] = { tint: e.tint };
+            for (const [cls, f] of Object.entries(e.faces)) {
+                const albedos = [...new Set([...f.words].map(albedoOf))];
+                colours[id][cls] = { px: f.px, albedos, faces: f.on, ...Object.fromEntries(LIGHTS.map(([c, L, h]) => [c, [...new Set([...f.words].map((w) => codeColor(developed(w, L, h)).join(",")))]])) };
+            }
+        }
+        info("leaves on this engine: per kind its map_color tint, and per face struck its pixels, albedos, face codes and developed colours (day / rain / dusk)", colours);
+        for (const id of kinds) {
+            const e = seen[id];
+            const faces = ["up", "N/S", "E/W"].map((c) => e.faces[c]);
+            if (!TINTED.has(id)) {
+                check(`${id} (no tint): the same words with the rule — its own colour, the face struck`, e.px > 60 && e.same === e.px, { px: e.px, same: e.same });
+                continue;
+            }
+            check(`${id}: its top, north and west faces in the picture (${faces.map((f) => f?.px ?? 0).join(" / ")} px), a tint read from this engine; struck on the west face it carries the north/south face code with the rule (LEAF_FACES), the east/west one without; top and north as struck`,
+                !!e.tint && faces.every((f) => f && f.px >= 12) && mainly(e.faces["E/W"].on, FACE_NS) && mainly(e.faces["E/W"].off, FACE_EW) && mainly(e.faces["N/S"].on, FACE_NS) && mainly(e.faces.up.on, FACE_UP),
+                { tint: e.tint, faces: Object.fromEntries(Object.entries(e.faces).map(([c, f]) => [c, { px: f.px, on: f.on, off: f.off }])) });
+            const bad = [];
+            for (const [cls, f] of Object.entries(e.faces)) for (const [c, L, h] of LIGHTS) for (const w of f.words) {
+                const code = developed(w, L, h);
+                if (!green(code)) bad.push(`${cls} ${c} (${codeColor(code)})`);
+            }
+            check(`${id}: green on every face struck at full light, in rain and at dusk (the green level at least one above the red and the blue)`, bad.length === 0, { bad, colours: colours[id] });
+        }
+    } finally {
+        fill(0, Y, 40, 31, Y + 4, 52, "air");
+        fill(0, FLOOR, 40, 31, FLOOR, 52, "grass");
     }
 }, { nocheats: true });
 

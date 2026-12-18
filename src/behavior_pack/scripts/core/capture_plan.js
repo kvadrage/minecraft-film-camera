@@ -118,11 +118,12 @@
 //    GROUND_TINTED plants (tall grass, large fern, bush, sugar cane) take the grass tint of the ground they stand on
 //       (the map_color of the grass-tinted block under them, read once per cell through the adapter's tintAt — never
 //       their own, untinted where an engine gives one; else PLAINS_GRASS_TINT);
-//    TINTED_LEAVES (birch, spruce) read their map_color like the other leaves;
-//    leaves take the tint-ramp entry nearest LEAF_TEXTURE × their tintedColor: the leaf texture is lighter against
-//       the leaves' map colour than the grass's texture against white (retail oak leaves, eight samples on two
-//       screens: about 0.76 of the tintedColor where develop's 0.55 is right for the grass), so the entry is picked for
-//       what develop makes of it — for oak (90, 115, 40) instead of (53, 115, 40): the game's yellow-green;
+//    TINTED_LEAVES (birch, spruce) read their map_color like the other leaves, and every tinted leaf takes the tint-ramp
+//       entry nearest its own tintedColor, like any biome tint (the plains oak: (53, 115, 40), v0.1's entry);
+//    a tinted leaf's east and west faces carry the north/south face code (LEAF_FACES): the game shades a crown's sides
+//       flatter than a solid block's (retail oak leaves, eight samples on two screens: east/west at 0.84 of the top,
+//       where develop's face shades give 0.65), and so the trees read GREEN on every face on the 16 levels, by day, in
+//       rain and at dusk (the owner's decision, 2026-12-17) — of the choices tried that do, the nearest to the game;
 //    GRASS_SPRITES (short grass, fern and the four above: the game draws them as crossed sprites, lit like the ground —
 //       retail: the tall grass (77, 99, 50) beside the grass top (82, 105, 51)) carry the face code Up, so develop
 //       shades them like the ground, not by the box face a ray happened to enter;
@@ -249,15 +250,16 @@ import {
  * @typedef {{ entry: BlockColor | undefined, glassLayer: boolean, invisible: boolean, water: boolean, rgb: RGB | null,
  *   tint: boolean, biomeTinted: boolean, flags: number, heat: number, cover: number,
  *   stateName: string | null, byState: ReadonlyArray<number> | null,
- *   groundTinted: boolean, sprite: boolean, leaf: boolean }} TypeInfo
+ *   groundTinted: boolean, sprite: boolean, tintedLeaf: boolean }} TypeInfo
  *   cover: the share of its cell a thin plant covers (plantPass), 1 for every other type; stateName / byState: an own
- *   block whose colour follows one of its states (OWN_BLOCK_COLORS), else null; groundTinted / sprite / leaf: the
- *   biomeTints rule's GROUND_TINTED plants, GRASS_SPRITES and leaves (all false with the rule off).
+ *   block whose colour follows one of its states (OWN_BLOCK_COLORS), else null; groundTinted / sprite / tintedLeaf: the
+ *   biomeTints rule's GROUND_TINTED plants, GRASS_SPRITES and biome-tinted leaves (LEAF_FACES) — all false with the
+ *   rule off.
  */
 /**
  * A cell's map_color reading for one block type (O2/O4), with the albedos made from it, each when first needed (−1).
  * @typedef {{ typeId: string, rgb: RGB | null, tint: number, gen: number, deep: number }} TintEntry
- *   tint: the tint-ramp albedo of a biome-tinted hit (with biomeTints: of a GROUND_TINTED plant and of leaves too).
+ *   tint: the tint-ramp albedo of a biome-tinted hit (with biomeTints: of a GROUND_TINTED plant too).
  */
 /** @typedef {{ key: string, px: number, first: number, sid: number }} BlockCount  a top-list entry; sid: its index in counts */
 /**
@@ -407,14 +409,22 @@ export const TINTED_LEAVES = Object.freeze(["birch_leaves", "spruce_leaves"]);
 /** biomeTints: the grass tint when a GROUND_TINTED plant's ground has none — the plains reading of the probe (0.573, 0.737, 0.345). */
 export const PLAINS_GRASS_TINT = /** @type {RGB} */ (Object.freeze([146, 188, 88]));
 /**
- * biomeTints: leaves take the tint-ramp entry nearest this × their tintedColor (retail: the leaves show about 0.76 of it,
- * the grass 0.55 of its tint, and develop applies core/develop.js TINT_TEXTURE 0.55 to both: 0.76 / 0.55). Checked against
- * the retail game's oak leaves (plains, tod 1300; tests/unit/capture_rules.test.mjs RETAIL_LEAVES: two tops, three
- * north-south and three east-west faces): the plains oak's entry (90, 115, 40) develops within 6.6 of them (RMS per
- * channel); × 1.6 would take (110, 153, 23), 11.4 — greener on the east-west faces on the 16 levels ((35, 49, 4) against
- * (35, 35, 12); the game (35, 49, 12)) but a level too bright on the tops and the north-south faces.
+ * biomeTints: the face code a tinted leaf's pixel carries (develop shades it by that code), indexed by the code of the face
+ * struck — up, north/south, east/west, down: the east and west faces are shaded like the north and south ones.
+ * The owner's decision (2026-12-17): the trees read GREEN on every face — on the 16 levels the green level at least one
+ * above the red and the blue (where every retail leaf sample quantizes: green one level over red), on the top, the
+ * north/south and the east/west faces, at full light, in rain and at dusk (sky light 15, 12, 9), for every tinted kind
+ * (tests/unit/capture_rules.test.mjs). A tinted leaf takes the tint-ramp entry nearest its tintedColor like any biome tint
+ * (the plains oak: (53, 115, 40)); the game shades a crown's sides flatter than a solid block's (RETAIL_LEAVES, the retail
+ * oak leaves: east/west at 0.84 of the top and 0.91 of north/south, where FACE_SHADE gives 0.65 and 0.81). Of the choices
+ * tried that keep every kind green — the entry nearest a factor 1.00–2.00 × the tintedColor, with the block's own face
+ * shades or with these — this one is the nearest to the eight retail samples: RMS 11.6 per channel on the levels, OKLab
+ * ΔE×100 3.25; the same entry with the block's own shades: 12.5 / 4.72 (the east/west faces a level darker than the
+ * game's). No factor between 1.03 and 1.95 keeps every kind green with either shading: × 1.4 (entry 88, the first
+ * calibration: RMS 8.7, ΔE 4.09) leaves the oak's east/west faces grey-olive (35, 35, 12), × 1.6 (entry 93, RMS 11.5,
+ * ΔE 3.93) the spruce's grey (35, 35, 35).
  */
-export const LEAF_TEXTURE = 1.4;
+export const LEAF_FACES = Object.freeze([0, 1, 1, 3]);
 
 /** The id without its namespace. @param {string} typeId */
 const bareId = (typeId) => typeId.slice(typeId.indexOf(":") + 1);
@@ -1121,6 +1131,7 @@ function typeInfoOf(job, typeId) {
         const entry = vanilla ?? own;
         const kind = entry ? entry.kind : "solid";
         const bare = bareId(typeId), rule = job.biomeTints && vanilla !== undefined;
+        const biomeTinted = entry ? entry.biome === "grass" || entry.biome === "foliage" || (rule && TINTED_LEAVES.includes(bare)) : false;
         ti = {
             entry,
             glassLayer: kind === "glass" && !isBars(typeId),
@@ -1128,7 +1139,7 @@ function typeInfoOf(job, typeId) {
             water: kind === "liquid" && !(/** @type {BlockColor} */ (entry).hot),
             rgb: entry ? albedoRgb(entry.albedo) : null,
             tint: entry ? entry.tint === true : false,
-            biomeTinted: entry ? entry.biome === "grass" || entry.biome === "foliage" || (rule && TINTED_LEAVES.includes(bare)) : false,
+            biomeTinted,
             flags: entry ? (isFoliage(typeId) ? FLAG_FOLIAGE : 0) | (entry.kind === "emissive" || (entry.kind === "liquid" && entry.hot) ? FLAG_EMISSIVE : 0) : 0,
             heat: blockHeat(typeId, entry),
             cover: plantCover(typeId, entry),
@@ -1136,7 +1147,7 @@ function typeInfoOf(job, typeId) {
             byState: own && own.state !== undefined && own.byState ? own.byState : null,
             groundTinted: rule && GROUND_TINTED.includes(bare),
             sprite: rule && GRASS_SPRITES.includes(bare),
-            leaf: rule && bare.endsWith("_leaves"),
+            tintedLeaf: rule && biomeTinted && bare.endsWith("_leaves"),
         };
         job.typeInfo.set(typeId, ti);
     }
@@ -1446,11 +1457,7 @@ function tracePixel(job, k) {
             else if (ti.biomeTinted) {
                 const te = tintEntry(job, hitF, typeF, locF);
                 if (te.rgb) {
-                    if (te.tint < 0) {
-                        const c = te.rgb;
-                        te.tint = ti.leaf ? nearestTint([Math.min(255, c[0] * LEAF_TEXTURE), Math.min(255, c[1] * LEAF_TEXTURE), Math.min(255, c[2] * LEAF_TEXTURE)])
-                            : nearestAlbedo(c[0], c[1], c[2], ALBEDO_TINT_START, TINT_RAMP_END);
-                    }
+                    if (te.tint < 0) te.tint = nearestTint(te.rgb);
                     albedo = te.tint;
                 }
             } else if (ti.groundTinted) {
@@ -1470,7 +1477,9 @@ function tracePixel(job, k) {
         }
         const n = NORMALS[faceF] ?? NORMALS.Up;
         const lv = lightAt(job, locF.x + n.x, locF.y + n.y, locF.z + n.z, locF.x, locF.y, locF.z);
-        word = packWord(KIND_BLOCK, albedo, lv, ti.heat, ti.sprite ? 0 : faceCode(faceF), depthCode(tF), flags | fl);
+        // biomeTints: the grass sprites lit like the ground, a tinted leaf's east/west faces like its north/south ones
+        const fc = ti.sprite ? 0 : ti.tintedLeaf ? LEAF_FACES[faceCode(faceF)] : faceCode(faceF);
+        word = packWord(KIND_BLOCK, albedo, lv, ti.heat, fc, depthCode(tF), flags | fl);
         st.blocks++;
         // a water-path pixel counts as water
         const counted = water && water.t < tF ? countBlock(job, water.typeId, water.hit, k) : countBlock(job, typeF, hitF, k);

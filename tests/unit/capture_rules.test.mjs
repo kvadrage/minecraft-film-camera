@@ -11,13 +11,15 @@ import { fileURLToPath } from "node:url";
 import {
     runCapture, createCapture, stepCapture, captureDone, captureResult, plantCover, plantHash, MAX_HOPS, NOT_THIN, PLANT_NEAR,
     isFoliage, MODEL_MIN_ROWS, OWN_BLOCK_COLORS, nearestGeneral, GROUND_TINTED, GRASS_SPRITES, TINTED_LEAVES, PLAINS_GRASS_TINT,
-    LEAF_TEXTURE, waterMix,
+    LEAF_FACES, waterMix,
 } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { ALBEDO_V1, ALBEDO_ENTITY_START, nearestAlbedo, ALBEDO_TINT_START } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
 import { CAPTURE_OWN_BLOCKS, CAPTURE_RULES, CAPTURE_BIOME_TINTS, dimensionAdapter } from "../../src/behavior_pack/scripts/engine/capture_world.js";
-import { unpackPixel, KIND_ENTITY, KIND_BLOCK, FLAG_FOLIAGE, FLAG_WATER, FLAG_GLASS, FACE_UP, FACE_NS } from "../../src/behavior_pack/scripts/core/pixel.js";
+import {
+    unpackPixel, packPixel, depthCode, KIND_ENTITY, KIND_BLOCK, FLAG_FOLIAGE, FLAG_WATER, FLAG_GLASS, FACE_UP, FACE_NS, FACE_EW, FACE_DOWN,
+} from "../../src/behavior_pack/scripts/core/pixel.js";
 import { codeColor, rgbCode, TINT_TEXTURE, develop, isTintedFoliage } from "../../src/behavior_pack/scripts/core/develop.js";
-import { blockColor } from "../../src/behavior_pack/scripts/data/block_colors_v1.js";
+import { blockColor, blockIdsV1 } from "../../src/behavior_pack/scripts/data/block_colors_v1.js";
 import { modelOf } from "../../src/behavior_pack/scripts/core/mobmodels.js";
 import { rayCamera, rayDir, basisFromRotation } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { createFakeWorld } from "./fakeworld.mjs";
@@ -568,14 +570,87 @@ const tintEntryOf = (/** @type {number[]} */ c) => nearestAlbedo(c[0], c[1], c[2
 const TINT_EYE = v(8.37, 64.41, 8.43);
 /**
  * The retail game's oak leaves (Android 26.70 against BDS 1.26.70.3, plains, tod 1300, full light; screen medians at cells
- * mapped from the same pose's picture): [face shade, samples]. Tops and west faces seen from the air (CAP 091), north
- * faces at the A5 pose (sk-020, two crowns) and from the air.
+ * mapped from the same pose's picture): [the face struck, samples]. Tops and west faces seen from the air (CAP 091), north
+ * faces at the A5 pose (sk-020, two crowns) and from the air. On the 16 levels every sample is (35, 49, 12) or
+ * (49, 65, 23): green one level over red. The first calibration picked the ramp entry nearest them on average (× 1.4 the
+ * tintedColor, RMS 8.7 on the levels), whose east/west faces came out grey-olive (35, 35, 12); the owner's decision
+ * (2026-12-17): the trees read GREEN on every face — the leaf choice is the nearest to these samples among those that do.
  */
 const RETAIL_LEAVES = Object.freeze([
-    [1, [[38, 54, 15], [48, 68, 19]]],
-    [0.8, [[40, 56, 16], [33, 47, 13], [45, 65, 18]]],
-    [0.65, [[32, 47, 13], [40, 55, 16], [36, 51, 14]]],
+    [FACE_UP, [[38, 54, 15], [48, 68, 19]]],
+    [FACE_NS, [[40, 56, 16], [33, 47, 13], [45, 65, 18]]],
+    [FACE_EW, [[32, 47, 13], [40, 55, 16], [36, 51, 14]]],
 ]);
+/** Every leaf id the biomeTints rule tints (and its plains map_color reading, the probe's): the table's foliage-tinted leaves and TINTED_LEAVES. */
+const TINTED_LEAF_TINTS = Object.freeze({
+    "minecraft:oak_leaves": OAK_TINT, "minecraft:jungle_leaves": OAK_TINT, "minecraft:acacia_leaves": OAK_TINT,
+    "minecraft:dark_oak_leaves": OAK_TINT, "minecraft:mangrove_leaves": OAK_TINT, "minecraft:birch_leaves": BIRCH_TINT,
+    "minecraft:spruce_leaves": SPRUCE_TINT,
+});
+/** The light of the owner's three conditions (sky-lit: L = S) and a header for each: full daylight (F61), settled rain by
+ * day (F61: 12), dusk — the sky's dusk key, tod 13000, where the game's sky darkening gives 9 (it fades 15 → 4 over tod
+ * 12000–14000). */
+const LEAF_LIGHTS = Object.freeze([
+    ["day", 15, { tod: 1300, wx: "clear" }], ["rain", 12, { tod: 1300, wx: "rain" }], ["dusk", 9, { tod: 13000, wx: "clear" }],
+]);
+/** The level indices of a TC code (0–15 per channel). @param {number} code */
+const levelsOf = (code) => [code >> 8, (code >> 4) & 15, code & 15];
+/**
+ * "Green" on the 16 levels: the green channel at least ONE level above the red and above the blue. One level is the
+ * smallest step a picture can show (at the leaves' levels 2–7 a factor of 1.25–1.9) and exactly where every retail leaf
+ * sample lands (green one level over red, three over blue): a wider margin would ask for leaves greener than the game's,
+ * a red level equal to the green one is the grey-olive the owner refused ((35, 35, 12)). @param {number[]} lv
+ */
+const isGreenLevels = (lv) => lv[1] >= lv[0] + 1 && lv[1] >= lv[2] + 1;
+/** The colour code a word develops to (colour process) under a condition's header. */
+const developOne = (/** @type {number} */ word, /** @type {any} */ h) => develop([word], { w: 1, h: 1, dim: "minecraft:overworld", yaw: 0, pitch: 0, vfov: 60, ...h }, "color")[0];
+const lin = (/** @type {number} */ c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+/** OKLab of an sRGB colour (0..255). @param {ArrayLike<number>} c @returns {number[]} */
+function oklab(c) {
+    const r = lin(c[0]), g = lin(c[1]), b = lin(c[2]);
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b),
+        s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+}
+/**
+ * The error of developed leaf colours on the levels against RETAIL_LEAVES: RMS per channel and the mean OKLab ΔE ×100.
+ * @param {(face: number) => number[]} colourOf the developed colour (0..255) of the face struck
+ */
+function leafError(colourOf) {
+    let se = 0, n = 0, de = 0, m = 0;
+    for (const [face, samples] of RETAIL_LEAVES) {
+        const c = colourOf(/** @type {number} */ (face)), a = oklab(c);
+        for (const s of /** @type {number[][]} */ (samples)) {
+            for (let k = 0; k < 3; k++) { se += (c[k] - s[k]) ** 2; n++; }
+            const b = oklab(s);
+            de += Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * 100;
+            m++;
+        }
+    }
+    return { rms: Math.sqrt(se / n), dE: de / m };
+}
+/** The face centres of a block at `b` and their outward normals. */
+const FACE_AIMS = Object.freeze([
+    ["Up", FACE_UP, [0.5, 1, 0.5], [0, 1, 0]], ["Down", FACE_DOWN, [0.5, 0, 0.5], [0, -1, 0]],
+    ["North", FACE_NS, [0.5, 0.5, 0], [0, 0, -1]], ["South", FACE_NS, [0.5, 0.5, 1], [0, 0, 1]],
+    ["West", FACE_EW, [0, 0.5, 0.5], [-1, 0, 0]], ["East", FACE_EW, [1, 0.5, 0.5], [1, 0, 0]],
+]);
+/**
+ * A 4×3 capture of one face of a floating block at (8, 68, 12) (every pixel on that face; nothing else in the world), the
+ * eye 3 blocks out along the face's normal, a little off its axis; the light `L` everywhere (sky-lit).
+ * @param {string} id @param {any} tints @param {string} faceName @param {boolean} on @param {number} [L]
+ */
+function shootFace(id, tints, faceName, on, L = 15) {
+    const world = /** @type {any} */ (createFakeWorld({ tints, lightFn: () => ({ L, S: L }) }));
+    world.set(8, 68, 12, id);
+    const [, , c, nrm] = /** @type {any} */ (FACE_AIMS.find((f) => f[0] === faceName));
+    const target = v(8 + c[0], 68 + c[1], 12 + c[2]);
+    const eye = v(target.x + nrm[0] * 3 + 0.13, target.y + nrm[1] * 3 + 0.11, target.z + nrm[2] * 3 + 0.07);
+    const d = { x: target.x - eye.x, y: target.y - eye.y, z: target.z - eye.z };
+    const yaw = (Math.atan2(-d.x, d.z) * 180) / Math.PI, pitch = (-Math.atan2(d.y, Math.hypot(d.x, d.z)) * 180) / Math.PI;
+    const res = runCapture({ origin: eye, yaw, pitch, w: 4, h: 3, vfov: 3, biomeTints: on }, world);
+    return { words: [...res.words], px: [...res.words].map(unpackPixel) };
+}
 
 /**
  * A grass floor (y 63) with the engine's tints, a plant or leaves at (8, 64, 12) (a double plant's upper half above it), the
@@ -616,7 +691,11 @@ test("biomeTints: the rule is on in every shutter (engine/capture_world.js), no 
     }
     for (const id of TINTED_LEAVES) assert.equal(blockColor(`minecraft:${id}`)?.biome, undefined, `${id}: the table holds it for untinted`);
     assert.deepEqual([...PLAINS_GRASS_TINT], rgb255(GRASS_TINT).map(Math.round), "the plains reading of the probe");
-    assert.equal(LEAF_TEXTURE, 1.4);
+    assert.deepEqual([...LEAF_FACES], [FACE_UP, FACE_NS, FACE_NS, FACE_DOWN], "a tinted leaf's east/west faces shaded like north/south");
+    assert.ok(Object.isFrozen(LEAF_FACES));
+    // every leaf id the rule tints: the table's foliage-tinted leaves and TINTED_LEAVES — the kinds the leaf tests cover
+    const tinted = blockIdsV1().filter((id) => id.endsWith("_leaves") && (blockColor(id)?.biome === "foliage" || TINTED_LEAVES.includes(id.slice(10))));
+    assert.deepEqual(tinted.sort(), Object.keys(TINTED_LEAF_TINTS).sort());
 });
 
 test("biomeTints: tall grass, large ferns, bushes and sugar cane take the grass tint of the ground they stand on (read once per plant cell through tintAt), drawn lit like the ground (face Up); off they are the PLANT map colour of v0.1 and tintAt is never asked", () => {
@@ -687,31 +766,116 @@ test("biomeTints: short grass and ferns keep their own map_color tint, drawn lit
     }
 });
 
-test("biomeTints: leaves take the tint-ramp entry nearest LEAF_TEXTURE × their tintedColor (oak: (90, 115, 40), the retail game's yellow-green once developed); birch and spruce leaves read their map_color tint (off: PLANT, unread)", () => {
-    const oak = plantWorld("oak_leaves");
-    const oakOff = shootPlant(oak, false), oakOn = shootPlant(oak, true);
-    assert.ok(oakOff.px.every((p) => p.albedo === tintEntryOf(rgb255(OAK_TINT))), "off: the entry nearest the tint (v0.1)");
-    assert.deepEqual(ALBEDO_V1[oakOff.px[0].albedo].slice(), [53, 115, 40]);
-    assert.ok(oakOn.px.every((p) => p.albedo === tintEntryOf(rgb255(OAK_TINT, LEAF_TEXTURE)) && p.face === FACE_NS), "on: the leaf entry; leaves keep their faces");
-    assert.deepEqual(ALBEDO_V1[oakOn.px[0].albedo].slice(), [90, 115, 40]);
-    // developed (TINT_TEXTURE, full light, the face shades 1 / 0.8 / 0.65) against the retail game's oak leaves: the leaf
-    // entry is the ramp's closest to them, the entry of × 1.6 (greener east-west on the levels) is farther, v0.1's far
-    const rms = (/** @type {number[]} */ entry) => {
-        let sum = 0, n = 0;
-        for (const [shade, samples] of RETAIL_LEAVES) for (const c of samples) for (let k = 0; k < 3; k++) { sum += (entry[k] * TINT_TEXTURE * shade - c[k]) ** 2; n++; }
-        return Math.sqrt(sum / n);
-    };
-    const leaf = rms(ALBEDO_V1[oakOn.px[0].albedo]), greener = rms(ALBEDO_V1[tintEntryOf(rgb255(OAK_TINT, 1.6))]), v01 = rms(ALBEDO_V1[oakOff.px[0].albedo].map((c) => c / TINT_TEXTURE));
-    assert.deepEqual(ALBEDO_V1[tintEntryOf(rgb255(OAK_TINT, 1.6))].slice(), [110, 153, 23]);
-    assert.ok(leaf < 7 && greener > 11 && v01 > 15, `RMS per channel against the game: the leaf entry ${leaf.toFixed(1)}, × 1.6 ${greener.toFixed(1)}, v0.1 ${v01.toFixed(1)}`);
-    const onLevels = (/** @type {number[]} */ c) => codeColor(rgbCode(c[0] / 255, c[1] / 255, c[2] / 255));
-    assert.deepEqual(onLevels(ALBEDO_V1[oakOn.px[0].albedo].map((c) => c * TINT_TEXTURE)), [49, 65, 23], "the top on the levels (the game's (49, 65, 12))");
-    for (const [id, tint] of [["birch_leaves", BIRCH_TINT], ["spruce_leaves", SPRUCE_TINT]]) {
-        const w = plantWorld(/** @type {string} */ (id));
-        const off = shootPlant(w, false), on = shootPlant(w, true);
-        assert.ok(off.px.every((p) => p.albedo === 7), `${id} off: PLANT`);
-        assert.ok(on.px.every((p) => p.albedo === tintEntryOf(rgb255(/** @type {any} */ (tint), LEAF_TEXTURE)) && (p.flags & FLAG_FOLIAGE)), `${id} on: its tint`);
+test("biomeTints: a tinted leaf takes the tint-ramp entry nearest its own tintedColor (the plains oak (53, 115, 40), v0.1's entry; birch and spruce their map_color tint — off PLANT, unread) and carries LEAF_FACES: struck on an east or west face it is shaded like a north/south face, on its top, north/south and down faces as struck; untinted leaves (azalea, cherry, pale oak) are the same words with the rule", () => {
+    for (const [id, tint] of Object.entries(TINTED_LEAF_TINTS)) {
+        const want = tintEntryOf(rgb255(tint));
+        const table = /** @type {any} */ (blockColor(id));
+        for (const [name, struck] of FACE_AIMS) {
+            const off = shootFace(id, TINTED_LEAF_TINTS, /** @type {string} */ (name), false), on = shootFace(id, TINTED_LEAF_TINTS, /** @type {string} */ (name), true);
+            assert.ok(off.px.every((p) => p.kind === KIND_BLOCK && p.face === struck && (p.flags & FLAG_FOLIAGE)), `${id} ${name} off: the face struck`);
+            assert.ok(off.px.every((p) => p.albedo === (table.biome === "foliage" ? want : 7)), `${id} ${name} off: v0.1's albedo (the tint's entry, or PLANT unread)`);
+            assert.ok(on.px.every((p) => p.kind === KIND_BLOCK && p.albedo === want && p.face === LEAF_FACES[/** @type {number} */ (struck)] && (p.flags & FLAG_FOLIAGE)),
+                `${id} ${name} on: ${JSON.stringify(on.px[0])} — the tint's entry ${want}, face ${LEAF_FACES[/** @type {number} */ (struck)]}`);
+        }
     }
+    assert.deepEqual(ALBEDO_V1[tintEntryOf(rgb255(OAK_TINT))].slice(), [53, 115, 40], "the plains oak's entry (v0.1's)");
+    // leaves the rule does not tint, and the other biome tints (the grass block, a vine: the probe's tint), keep the face
+    // struck: the same words, rule or not
+    const others = { ...TINTED_LEAF_TINTS, "minecraft:grass_block": GRASS_TINT, "minecraft:vine": { red: 0.308, green: 0.444, blue: 0.12 } };
+    for (const id of ["minecraft:azalea_leaves", "minecraft:azalea_leaves_flowered", "minecraft:cherry_leaves", "minecraft:pale_oak_leaves", "minecraft:grass_block", "minecraft:vine"]) {
+        for (const [name, struck] of FACE_AIMS) {
+            const on = shootFace(id, others, /** @type {string} */ (name), true);
+            assert.ok(on.px.every((p) => p.kind === KIND_BLOCK && p.face === struck), `${id} ${name}: the face struck`);
+            assert.deepEqual(on.words, shootFace(id, others, /** @type {string} */ (name), false).words, `${id} ${name}`);
+        }
+    }
+});
+
+test("biomeTints: every leaf kind the rule tints reads GREEN on every face — top, north/south, east/west and down — developed on the 16 levels at full daylight, in rain and at dusk (sky light 15, 12, 9): the green level at least one above the red and the blue, where every retail leaf sample lands (the owner's decision, 2026-12-17: the trees green on every face)", () => {
+    // the margin: every retail sample on the levels has green exactly one level over red (three over blue)
+    for (const [, samples] of RETAIL_LEAVES) for (const s of /** @type {number[][]} */ (samples)) {
+        const lv = levelsOf(rgbCode(s[0] / 255, s[1] / 255, s[2] / 255));
+        assert.ok(isGreenLevels(lv) && lv[1] - lv[0] === 1 && lv[1] - lv[2] === 3, `${s}: levels ${lv}`);
+    }
+    const bad = [], seen = [];
+    for (const [id, tint] of Object.entries(TINTED_LEAF_TINTS)) for (const [cond, L, h] of LEAF_LIGHTS) for (const [name] of FACE_AIMS) {
+        const { words, px } = shootFace(id, { [id]: tint }, /** @type {string} */ (name), true, /** @type {number} */ (L));
+        assert.ok(px.every((p) => p.kind === KIND_BLOCK && p.L === L && p.S === L), `${id} ${name}: lit ${L}`);
+        for (const w of new Set(words)) {
+            const c = developOne(w, h);
+            seen.push(c);
+            if (!isGreenLevels(levelsOf(c))) bad.push(`${id} ${cond} ${name} (${codeColor(c)})`);
+        }
+    }
+    assert.deepEqual(bad, [], "a face that is not green");
+    assert.equal(seen.length, Object.keys(TINTED_LEAF_TINTS).length * LEAF_LIGHTS.length * FACE_AIMS.length, "one word per face and light");
+    // for the record, the leaves the rule does not tint: azalea's PLANT green is green on every face; cherry leaves stay
+    // pink — their own map colour, as the game shows them (the decision is about the tinted trees)
+    for (const [cond, L, h] of LEAF_LIGHTS) for (const [name] of FACE_AIMS) {
+        const az = shootFace("minecraft:azalea_leaves", {}, /** @type {string} */ (name), true, /** @type {number} */ (L));
+        assert.ok(isGreenLevels(levelsOf(developOne(az.words[0], h))), `azalea ${cond} ${name}`);
+        const ch = codeColor(developOne(shootFace("minecraft:cherry_leaves", {}, /** @type {string} */ (name), true, /** @type {number} */ (L)).words[0], h));
+        assert.ok(ch[0] > ch[1] && ch[2] > ch[1], `cherry ${cond} ${name}: pink ${ch}`);
+    }
+});
+
+test("biomeTints: LEAF_FACES on the tint's own entry is, of the leaf choices that keep every tinted kind green, the nearest to the retail game's oak leaves (RETAIL_LEAVES: RMS 11.6 per channel on the levels, OKLab ΔE×100 3.25) — every factor 1.00…2.00 on the tintedColor tried, with the block's own face shades and with LEAF_FACES: no factor from 1.03 to 1.95 keeps every kind green; × 1.4 (the first calibration, RMS 8.7) leaves the oak's east/west faces grey-olive, × 1.6 the spruce's grey; the tint's entry with the block's shades is farther (12.5 / 4.72)", () => {
+    // the capture's own leaves: the plains oak struck on its top, a north face and an east face at full light
+    /** @type {Record<number, number[]>} */
+    const got = {};
+    for (const [name, struck] of [["Up", FACE_UP], ["North", FACE_NS], ["East", FACE_EW]]) {
+        const { words } = shootFace("minecraft:oak_leaves", { "minecraft:oak_leaves": OAK_TINT }, /** @type {string} */ (name), true);
+        assert.equal(new Set(words).size, 1, `${name}: one word`);
+        got[/** @type {number} */ (struck)] = codeColor(developOne(words[0], LEAF_LIGHTS[0][2]));
+    }
+    assert.deepEqual([got[FACE_UP], got[FACE_NS], got[FACE_EW]], [[23, 65, 23], [23, 49, 23], [23, 49, 23]], "top, north/south, east/west on the levels");
+    const chosen = leafError((f) => got[f]);
+    assert.ok(Math.abs(chosen.rms - 11.6) < 0.01 && Math.abs(chosen.dE - 3.25) < 0.01, `the capture's leaves: RMS ${chosen.rms.toFixed(3)}, ΔE ${chosen.dE.toFixed(3)}`);
+
+    // every choice of the same kind: the entry nearest k × the tintedColor (per kind), with the block's face shades or
+    // LEAF_FACES; green = every kind on its top, north/south and east/west faces in the three lights
+    /** @type {Map<string, number>} */
+    const memo = new Map();
+    const dev = (/** @type {number} */ albedo, /** @type {number} */ face, /** @type {number} */ L, /** @type {any} */ h) => {
+        const key = `${albedo}|${face}|${L}`;
+        let c = memo.get(key);
+        if (c === undefined) {
+            c = developOne(packPixel({ kind: KIND_BLOCK, albedo, L, S: L, heat: 3, face, depth: depthCode(3), flags: FLAG_FOLIAGE }), h);
+            memo.set(key, c);
+        }
+        return c;
+    };
+    const AS_IS = Object.freeze([FACE_UP, FACE_NS, FACE_EW, FACE_DOWN]);
+    const options = [];
+    for (let i = 100; i <= 200; i++) for (const faces of [AS_IS, LEAF_FACES]) {
+        const k = i / 100;
+        const entries = Object.values(TINTED_LEAF_TINTS).map((t) => tintEntryOf(rgb255(t, k)));
+        const fails = [];
+        for (const [j, a] of entries.entries()) for (const [cond, L, h] of LEAF_LIGHTS) for (const f of [FACE_UP, FACE_NS, FACE_EW]) {
+            const c = dev(a, faces[f], /** @type {number} */ (L), h);
+            if (!isGreenLevels(levelsOf(c))) fails.push(`${Object.keys(TINTED_LEAF_TINTS)[j]} ${cond} ${f} (${codeColor(c)})`);
+        }
+        const e = leafError((f) => codeColor(dev(entries[0], faces[f], 15, LEAF_LIGHTS[0][2])));
+        options.push({ k, faces: faces === LEAF_FACES ? "LEAF_FACES" : "as is", entries, fails, ...e });
+    }
+    const greens = options.filter((o) => o.fails.length === 0);
+    for (const key of /** @type {const} */ (["rms", "dE"])) {
+        const min = Math.min(...greens.map((o) => o[key]));
+        const best = greens.filter((o) => o[key] < min + 1e-9);
+        assert.ok(best.every((o) => o.faces === "LEAF_FACES" && o.k <= 1.02) && Math.abs(min - chosen[key]) < 1e-9,
+            `the least ${key} of the green choices: ${JSON.stringify(best.map((o) => [o.k, o.faces, o[key]]))}`);
+    }
+    assert.ok(options.filter((o) => o.k >= 1.03 && o.k <= 1.95).every((o) => o.fails.length > 0), "no factor from 1.03 to 1.95 keeps every kind green");
+    const at = (/** @type {number} */ k, /** @type {string} */ faces) => /** @type {any} */ (options.find((o) => Math.abs(o.k - k) < 1e-9 && o.faces === faces));
+    // the first calibration: entry 88, nearest the samples on average but grey-olive on the oak's east/west faces
+    const old = at(1.4, "as is");
+    assert.ok(old.entries[0] === 88 && Math.abs(old.rms - 8.66) < 0.01 && Math.abs(old.dE - 4.09) < 0.01 && old.fails.includes("minecraft:oak_leaves day 2 (35,35,12)"), JSON.stringify(old));
+    // × 1.6: the oak's entry 93 is green, the spruce's 96 grey
+    const x16 = at(1.6, "as is");
+    assert.ok(x16.entries[0] === 93 && x16.entries[6] === 96 && x16.fails.includes("minecraft:spruce_leaves day 2 (35,35,35)") && x16.fails.every((s) => s.startsWith("minecraft:spruce")), JSON.stringify(x16));
+    // the tint's own entry with the block's face shades: green, farther from the game (east/west a level darker)
+    const plain = at(1, "as is");
+    assert.ok(plain.fails.length === 0 && Math.abs(plain.rms - 12.54) < 0.01 && Math.abs(plain.dE - 4.72) < 0.01 && plain.rms > chosen.rms && plain.dE > chosen.dE, JSON.stringify(plain));
 });
 
 test("biomeTints: in a whole meadow only the tinted plants' and leaves' pixels change — the same rays, the same header counters", () => {
@@ -790,6 +954,47 @@ test("biomeTints: a biome tint seen through WATER — a pond's grass floor, the 
         const word = runCapture(sp, w).words[0];
         assert.equal(runCapture({ ...sp, biomeTints: true }, w).words[0], word, `${id} under water: untouched`);
         assert.equal(!!(unpackPixel(word).flags & FLAG_FOLIAGE), id !== "stone", `${id}: foliage or not`);
+    }
+});
+
+test("biomeTints: a tinted leaf's face code does not depend on what lies in front of it — struck on its west face behind a window (clear or stained glass), under water and by a photographer under water, it stores the north/south code (LEAF_FACES; off: the east/west one), its north face as struck; the rule changes only the albedo and the face code, and behind clear glass the albedo is the tint's entry", () => {
+    const PLAINS_WATER = { red: 0.118, green: 0.355, blue: 0.961 };
+    const tints = { "minecraft:oak_leaves": OAK_TINT, "minecraft:birch_leaves": BIRCH_TINT, "minecraft:water": PLAINS_WATER };
+    /** A 4 × 3 picture of the spot `at` from `eye` (every pixel on one face of the leaf at (8, 62, 12)). */
+    const shot = (/** @type {any} */ world, /** @type {any} */ eye, /** @type {any} */ at, /** @type {boolean} */ on, /** @type {any} */ extra) => {
+        const d = { x: at.x - eye.x, y: at.y - eye.y, z: at.z - eye.z };
+        const yaw = (Math.atan2(-d.x, d.z) * 180) / Math.PI, pitch = (-Math.atan2(d.y, Math.hypot(d.x, d.z)) * 180) / Math.PI;
+        return [...runCapture({ origin: eye, yaw, pitch, w: 4, h: 3, vfov: 3, biomeTints: on, ...extra }, world).words].map(unpackPixel);
+    };
+    const WEST = v(8, 62.5, 12.5), NORTH = v(8.5, 62.5, 12);
+    const rest = (/** @type {any} */ p) => ({ ...p, albedo: 0, face: 0 });
+    for (const [id, tint] of /** @type {[string, any][]} */ ([["minecraft:oak_leaves", OAK_TINT], ["minecraft:birch_leaves", BIRCH_TINT]])) {
+        /** @type {[string, any, any, any, number, any][]} */
+        const scenes = [];
+        for (const glass of ["glass", "red_stained_glass"]) {
+            const w = createFakeWorld({ tints });
+            w.set(8, 62, 12, id);
+            w.set(6, 62, 12, glass); // a window west of the leaf
+            w.set(8, 62, 10, glass); // and one north of it
+            scenes.push([`behind ${glass}`, w, v(3.3, 62.57, 12.46), v(8.46, 62.55, 7.3), FLAG_GLASS, {}]);
+        }
+        // under water: the leaf in a pool (water y 58–65), seen from the air at 45° (about 5 blocks of water before it)
+        const pool = createFakeWorld({ tints });
+        pool.fill(0, 57, 4, 16, 57, 20, "stone");
+        pool.fill(0, 58, 4, 16, 65, 20, "water");
+        pool.set(8, 62, 12, id);
+        scenes.push(["under water", pool, v(2.4, 67.9, 12.47), v(8.47, 67.9, 6.4), FLAG_WATER, {}]);
+        scenes.push(["by an eye under water", pool, v(4.4, 63.1, 12.46), v(8.46, 63.1, 8.4), FLAG_WATER, { uw: true, waterTint: PLAINS_WATER }]);
+        for (const [what, world, eyeW, eyeN, flag, extra] of scenes) {
+            for (const [face, eye, at, struck] of /** @type {[string, any, any, number][]} */ ([["west", eyeW, WEST, FACE_EW], ["north", eyeN, NORTH, FACE_NS]])) {
+                const off = shot(world, eye, at, false, extra), on = shot(world, eye, at, true, extra);
+                const tag = `${id} ${what}, its ${face} face`;
+                assert.ok(off.every((p) => p.kind === KIND_BLOCK && p.face === struck && (p.flags & flag) && (p.flags & FLAG_FOLIAGE)), `${tag} off: the face struck, ${JSON.stringify(off[0])}`);
+                assert.ok(on.every((p) => p.face === LEAF_FACES[struck] && p.face === FACE_NS), `${tag} on: the north/south code, ${JSON.stringify(on[0])}`);
+                assert.ok(on.every((p, k) => JSON.stringify(rest(p)) === JSON.stringify(rest(off[k]))), `${tag}: only the albedo and the face code differ`);
+                if (what === "behind glass") assert.ok(on.every((p) => p.albedo === tintEntryOf(rgb255(tint))), `${tag}: the tint's entry`);
+            }
+        }
     }
 });
 
