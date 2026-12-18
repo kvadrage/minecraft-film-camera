@@ -225,12 +225,18 @@ Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, 
   `isValid` is a property, `GameMode.Creative`, the module runs in *early execution* (world reads throw until loaded).
 - Behavior pack + resource pack. BP uuid ebb0b9c0-142f-4a82-b69e-227e701bd01e — never change it (world data is tied to it).
   RP uuid f4e9991c-0edd-4194-9a69-e5c9ba2044fd. Pack icon: the same `pack_icon.png` in BP and RP, no watermark.
+  Both header descriptions name the version (0.2.1 polish): 'Film Camera 0.2.0 — Minecraft Bedrock add-on', 'Film
+  Camera Resources 0.2.0 — texts and textures for Film Camera' — after importing a newer version a world's pack list
+  shows the world's old pack and the new one as two identical «Film Camera» entries (name, icon, no version anywhere:
+  the 0.2.0 gate's beta-flow rehearsal, retail Android 26.70), and the description in their drop-downs is the one place
+  that tells them apart; the build refuses a description that does not name the header version.
 - Pipeline and the reasons behind it: skill `bedrock-addon-pipeline` (`references/pipeline.md`, §-numbers below).
 
 ## File structure
 ```
 src/behavior_pack/
-  manifest.json            ← v0.2.0; metadata (authors, license, url) — store pages read it
+  manifest.json            ← v0.2.0, its description too ('Film Camera 0.2.0 — …'); metadata (authors, license, url) —
+                             store pages read it
   scripts/main.js          ← events, persistence, isAdmin, wiring; fail-closed init on worldLoad
   scripts/commands.js      ← /filmcam:… custom commands (GameDirectors, cheatsRequired:false, own isAdmin guard)
   scripts/forms.js         ← server-ui layer: title+body+buttons, UserBusy retry, swappable classes for tests
@@ -308,8 +314,11 @@ tools/make-assets.py       ← the single art generator (pure Python, no Pillow,
                              overlay.py (4:3 viewfinder windows per mode + mask), particle.py, ui.py (the JSON UI files,
                              codes mirrored from core/ui_codes.js), icons.py (item icons, block textures, atlases, the
                              contact sheet docs/p2/looks.png)
-tools/build-mcaddon.sh     ← dist/FilmCamera-v<version>.mcaddon; refuses on version mismatch, on a changed src/
-                             under a released version (tag vX.Y.Z or vX.Y.Z-*), without pack icons
+tools/build-mcaddon.sh     ← dist/FilmCamera-v<version>.mcaddon; refuses on version mismatch (the manifests' headers,
+                             modules and BP→RP dependency, main.js VERSION, package.json and package-lock.json, and a
+                             BP or RP description that does not name the version — also with --force), on a changed
+                             src/ under a released version (tag vX.Y.Z or vX.Y.Z-*), without pack icons
+                             (tests/unit/version.test.mjs runs its guard on a temp copy)
 tools/playtest/            ← LAN BDS for phones/tablets (NetherNet, port 19132)
 tools/client-emu/          ← the retail game in the Android emulator (shared AVD via CLIENT_EMU_LOCAL), scene.sh
 tools/client-emu/scene.sh  ← SCENE_BP_DIR / SCENE_RP_DIR=<dir> run other packs (a spike build) instead of src/
@@ -1019,8 +1028,8 @@ in the emulator against BDS 1.26.70.3):
   motion, water animation).
 
 ## Testing
-- `npm test` (unit: 1325 tests with the 0.2.1 polish's text rules, 2026-12-18; 1323 on the 0.2.0 tree with the green
-  leaves; 1320 after the second fix round; 1271 after the first;
+- `npm test` (unit: 1327 tests with the 0.2.1 polish's text rules and pack descriptions, 2026-12-18; 1323 on the 0.2.0
+  tree with the green leaves; 1320 after the second fix round; 1271 after the first;
   1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
   `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose; `tests/unit/lang_args.mjs` checks the
@@ -1071,8 +1080,9 @@ in the emulator against BDS 1.26.70.3):
   the chat, not checked on a form body).
 
 ## Release (skill §18, §21)
-1. Bump the version everywhere at once (BP header + modules, RP header + module, BP→RP dependency, main.js `VERSION`,
-   package.json — the build refuses a mismatch); `docs/vX.Y.Z-RN.md` (what changed, tests run, what is unverified).
+1. Bump the version everywhere at once (BP header + modules, RP header + module, BP→RP dependency, both pack
+   descriptions, main.js `VERSION`, package.json and package-lock.json — the build refuses a mismatch);
+   `docs/vX.Y.Z-RN.md` (what changed, tests run, what is unverified).
 2. All test layers above; `tests/e2e/.build/forms-*.md` reviewed; the rendering client walk with screenshots looked at.
 3. Build; GitHub pre-release `vX.Y.Z-beta` (owner's OK) → `docs/BETA-TEST-ru.md` → fixes (a NEW version for every
    fixed build — devices keep the old pack otherwise) → release (Latest) → merge to `main` (`--no-ff --signoff`).
