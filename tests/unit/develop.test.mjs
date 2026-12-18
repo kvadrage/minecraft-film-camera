@@ -13,7 +13,7 @@ import {
     develop, prepareDevelop, developRows, developPixel, pixelColor, brightness, nightBrightness, irLevel, isProcess,
     levelIndex, rgbCode, greyCode, codeColor, isTcCode, rampColor, nightLevel, TINT_TEXTURE, TINT_TEXTURE_V020, isTintedFoliage,
     FACE_SHADE_V020, MAP_TEXTURE, DEVELOP_V020, isMapTextured, textureColor, DAY_LIGHT, DAYLIGHT_GRASS, WEATHER_LIGHT,
-    dayLight, openSkyLevel, lightFactors, FULL_DAY, WARM_TINT,
+    dayLight, openSkyLevel, lightFactors, FULL_DAY, WARM_TINT, HAZE_SKY_MAX_DY,
 } from "../../src/behavior_pack/scripts/core/develop.js";
 import { ALBEDO_V1 } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
 import {
@@ -21,12 +21,12 @@ import {
     FACE_UP, FACE_NS, FACE_EW, FACE_DOWN, FLAG_FOLIAGE, FLAG_EMISSIVE, FLAG_WATER, FLAG_GLASS,
 } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { PROCESS_RANGES } from "../../src/behavior_pack/scripts/core/codec.js";
-import { skyEnv, fogFraction, sunDirection } from "../../src/behavior_pack/scripts/core/sky.js";
+import { skyEnv, fogFraction, sunDirection, moonDirection, skyColorAt } from "../../src/behavior_pack/scripts/core/sky.js";
 import { kindOf } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { rayDir } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { captures } from "./captures.mjs";
 import { RETAIL_BLOCKS, RETAIL_GROUND, RETAIL_RAIN_GROUND, dE76, mean } from "./retail_calib.mjs";
-import { MATERIAL_BLOCKS } from "../../src/behavior_pack/scripts/core/capture_plan.js";
+import { MATERIAL_BLOCKS, SKY_MIN_DY } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -901,6 +901,51 @@ test("rain and thunder bring the haze nearer, as the game's rain fog (F106): a l
     }
 });
 
+// The 0.2.1 re-walk's skeptic: at dusk (tod 13000, the moon 3.5° up in the east) the picture cut the moon's lower third
+// off with a flat haze band — the capture stores a clean miss at or below SKY_MIN_DY (2.87°) as haze, and develop drew
+// haze as the fog colour. There the sky is the fog's colour: only the bodies and their halos differ.
+test("haze just above the horizon (0 < dy ≤ HAZE_SKY_MAX_DY = the capture's SKY_MIN_DY) develops as the sky along its ray: a dusk moon 3.5° up whole over the capture's band of haze words — its texels where the fog was, the same colour as the sky elsewhere in the band; haze below the horizon is the fog; IR, an eye under water and a uniform sky keep the fog; developRows gives developPixel's codes", () => {
+    assert.equal(HAZE_SKY_MAX_DY, SKY_MIN_DY);
+    const W = 160, H = 120, tod = 13000, m = moonDirection(tod);
+    assert.ok(Math.asin(m.y) * 180 / Math.PI > 3 && Math.asin(m.y) * 180 / Math.PI < 4, "the dusk moon 3–4° up");
+    // facing the moon, a little above it
+    const yaw = (Math.atan2(-m.x, m.z) * 180) / Math.PI, pitch = -((Math.asin(m.y) * 180) / Math.PI + 1);
+    const header = { v: 1, w: W, h: H, dim: "minecraft:overworld", biome: "minecraft:plains", tod, wx: "clear", moon: 0, uw: 0, yaw, pitch, vfov: 60 };
+    const ctx = prepareDevelop(header, "color");
+    // the capture's words: sky above SKY_MIN_DY, haze below (a clean miss on a host at simulation distance 4)
+    const words = new Uint32Array(W * H);
+    let band = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const d = rayDir(ctx.cam, x, y);
+        words[y * W + x] = d.y > SKY_MIN_DY ? 0 : hazeWord(28);
+        if (d.y > 0 && d.y <= SKY_MIN_DY) band++;
+    }
+    assert.ok(band > 300, `${band} haze pixels in the band above the horizon`);
+    const codes = develop(words, header, "color"), env = skyEnv(header), fogCode = rgbCode(env.fog[0] / 255, env.fog[1] / 255, env.fog[2] / 255);
+    let moonInBand = 0, below = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const k = y * W + x, d = rayDir(ctx.cam, x, y);
+        if (d.y > 0 && d.y <= SKY_MIN_DY) {
+            const c = skyColorAt(env, d);
+            assert.equal(codes[k], rgbCode(c[0] / 255, c[1] / 255, c[2] / 255), `pixel ${x},${y}: the sky along its ray`);
+            if (codes[k] !== fogCode) moonInBand++;
+        } else if (d.y <= 0) {
+            assert.equal(codes[k], fogCode, `pixel ${x},${y} below the horizon: the fog`);
+            below++;
+        }
+    }
+    assert.ok(moonInBand >= 40 && below > 1000, `the moon's lower part over the band: ${moonInBand} pixels differ from the fog`);
+    // the bands slice alike (developRows = developPixel)
+    const ctx2 = prepareDevelop(header, "color"), tmp = [0, 0, 0];
+    for (let k = 0; k < W * H; k += 37) assert.equal(developPixel(ctx2, words[k], k % W, Math.floor(k / W), tmp), codes[k]);
+    // IR, an eye under water, the Nether: the haze stays the fog (one code for every haze word)
+    for (const [p, h] of [["ir", header], ["color", { ...header, uw: 1 }], ["color", { ...header, dim: "minecraft:nether" }]]) {
+        const got = develop(words, /** @type {any} */ (h), /** @type {any} */ (p));
+        const hazeCodes = new Set(Array.from(words).map((w, k) => (kindOf(w) === KIND_HAZE ? got[k] : -1)).filter((c) => c >= 0));
+        assert.equal(hazeCodes.size, 1, `${p} ${h.dim} uw ${h.uw}: ${[...hazeCodes]}`);
+    }
+});
+
 test("sky pixels are cast at the header's vfov (the zoom): facing the sun (tod 1300, θ 0) the white square spans 2·f·tan 4.83° rows and columns of a 160×120 picture, f = 60/tan(vfov/2) — 18 at 1×, 26 at 1.5×, 36 at 2×; a sun 10° above the view's centre lies f·tan 10° rows up; the top row looks vfov/2 above the view, less half a row", () => {
     const W = 160, H = 120, DEG = Math.PI / 180, words = new Uint32Array(W * H); // every pixel sky
     /** How many pixel centres lie within ±s of the picture's middle along a side of n pixels. */
@@ -1095,34 +1140,40 @@ test("the word memo: developRows gives developPixel's code for every pixel — r
     for (const p of PROCESSES) assert.deepEqual(develop(words, hd, p), perPixel(words, hd, p), `edge rows ${p}`);
 });
 
-test("the word memo: only sky pixels and each distinct other word are developed — a 160×120 capture needs a third of the work or less", () => {
+test("the word memo: only sky and haze pixels (the haze's code may depend on its ray: HAZE_SKY_MAX_DY) and each distinct other word are developed — a 160×120 capture needs a third of the work or less", () => {
     for (const c of captures()) {
         const n = c.w * c.h;
-        let sky = 0;
+        let sky = 0, haze = 0;
         const distinct = new Set();
         for (let i = 0; i < n; i++) {
-            if (kindOf(c.words[i]) === KIND_SKY) sky++;
+            const k = kindOf(c.words[i]);
+            if (k === KIND_SKY) sky++;
+            else if (k === KIND_HAZE) haze++;
             else distinct.add(c.words[i]);
         }
         for (const p of ["color", "bw", "negative", "night"]) {
             const ctx = prepareDevelop(c.header, p), out = new Uint16Array(n);
+            const perPixel = sky + (ctx.hazeSky ? haze : 0), memo = distinct.size + (ctx.hazeSky ? 0 : new Set(Array.from(c.words).filter((w) => kindOf(w) === KIND_HAZE)).size);
             // sliced like the darkroom job and the negatives viewer: one row a call, one shared context
             for (let y = 0; y < c.h; y++) developRows(ctx, c.words, out, y, y + 1);
-            assert.equal(ctx.computed, sky + distinct.size, `${c.key} ${p}: sky pixels + distinct words`);
-            assert.equal(ctx.memo.size, distinct.size);
+            assert.equal(ctx.computed, perPixel + memo, `${c.key} ${p}: sky and haze pixels + distinct words`);
+            assert.equal(ctx.memo.size, memo);
             assert.ok(distinct.size <= 300, `${c.key}: ${distinct.size} distinct words`);
             if (c.w === 160) assert.ok(ctx.computed <= 0.36 * n, `${c.key} ${p}: ${ctx.computed} of ${n} pixels developed`);
-            // a second pass over the same context develops only the sky again
+            // a second pass over the same context develops only the sky and the haze again
             developRows(ctx, c.words, out, 0, c.h);
-            assert.equal(ctx.computed, 2 * sky + distinct.size);
+            assert.equal(ctx.computed, 2 * perPixel + memo);
         }
-        // IR gives all sky one level, and the Nether's and the End's sky is one colour: there the sky is one more word
+        // IR gives all sky one level (and its haze one level), and the Nether's and the End's sky is one colour: there the
+        // sky and the haze are memoized words too
         const skyWords = new Set(Array.from(c.words).filter((w) => kindOf(w) === KIND_SKY)).size;
+        const hazeWords = new Set(Array.from(c.words).filter((w) => kindOf(w) === KIND_HAZE)).size;
         for (const [p, hd] of [["ir", c.header], ["color", { ...c.header, dim: "minecraft:nether" }], ["night", { ...c.header, dim: "minecraft:the_end" }]]) {
             const ctx = prepareDevelop(hd, p);
             assert.equal(ctx.skyFlat, true, `${p} ${hd.dim}`);
+            assert.equal(ctx.hazeSky, false, `${p} ${hd.dim}`);
             developRows(ctx, c.words, new Uint16Array(n), 0, c.h);
-            assert.equal(ctx.computed, skyWords + distinct.size, `${c.key} ${p} ${hd.dim}: the sky is memoized too`);
+            assert.equal(ctx.computed, skyWords + hazeWords + distinct.size, `${c.key} ${p} ${hd.dim}: the sky and the haze are memoized too`);
         }
         assert.equal(prepareDevelop(c.header, "color").skyFlat, false, "an Overworld sky is a gradient: every sky pixel has its own ray");
     }

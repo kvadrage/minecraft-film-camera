@@ -22,7 +22,11 @@
 // The pipeline per pixel (§9), unchanged from v0.1 up to the colour (pixelColor):
 //  * sky (kind 0): the sky gradient along the pixel's ray (core/sky.js; the ray from the header's yaw, pitch, vfov
 //    as in raymath.js), sun and moon discs included;
-//  * haze (kind 1, unknown country): the fog colour;
+//  * haze (kind 1, unknown country): the fog colour — but a haze word whose ray points into the band just above the
+//    horizon where the capture stores a clean miss as haze (0 < dy ≤ HAZE_SKY_MAX_DY, = capture_plan.js SKY_MIN_DY:
+//    terrain beyond the capture's reach may stand there, or none) develops as the sky along its ray, with a dry eye in
+//    the Overworld: there the sky IS the fog's colour, so only the sun, the moon and their halos show — a dusk moon 3.5°
+//    up was cut off by a flat band of haze (the 0.2.1 re-walk's skeptic). IR keeps it haze;
 //  * block / entity (kinds 2, 3): albedo (ALBEDO_V1) × brightness × face shade, then the haze blend toward the fog
 //    colour by depth (the dimension's range in any weather and under water: an underwater eye's water tint is
 //    already in the albedo, mixed by the capture, §6).
@@ -374,6 +378,13 @@ export function textureColor(albedo, flags) {
 
 /** Header defaults for missing fields (a damaged or test header still develops). */
 export const DEFAULT_VFOV = 70;
+/**
+ * The band above the horizon (ray dy, 0 … this) where a haze word develops as the sky along its ray: the capture stores a
+ * clean miss there as haze (core/capture_plan.js SKY_MIN_DY: terrain beyond its reach may stand there, or none), and the
+ * sky there is the fog's colour — only the sun, the moon and their halos differ (see the header). Equal to SKY_MIN_DY
+ * (tests/unit/develop.test.mjs).
+ */
+export const HAZE_SKY_MAX_DY = 0.05;
 
 /** @param {unknown} p @returns {p is Process} */
 export function isProcess(p) {
@@ -553,14 +564,16 @@ export function rampColor(keys, t, out) {
  *   w: number, h: number, process: Process, skyless: boolean, env: SkyEnv, cam: RayCamera,
  *   fogY: number, fogNight: number, memo: Map<number, number>, skyFlat: boolean, computed: number,
  *   tint: readonly number[], faceShade: readonly number[], mapTexture: Readonly<Record<number, readonly number[]>> | null,
- *   day: readonly number[],
+ *   day: readonly number[], hazeSky: boolean,
  * }} DevelopContext
  *   memo: the code of every word developRows() has met whose code depends on the word alone (every non-sky word;
  *   sky words too when skyFlat); skyFlat: a sky pixel's code doesn't depend on its ray (the IR process, a uniform
  *   sky); computed: how many pixels developRows() really developed (the others came from the memo) — diagnostics and
  *   tests; tint: the share of a biome tint the game's textures show, per channel (TINT_TEXTURE; DevelopOptions); faceShade: a block
  *   word's face shades (FACE_SHADE); mapTexture: the map colours' texture factors (MAP_TEXTURE), null for none; day: the
- *   frame's light factors (dayLight; FULL_DAY in full daylight and with the option dayLight false).
+ *   frame's light factors (dayLight; FULL_DAY in full daylight and with the option dayLight false); hazeSky: a haze word's
+ *   code may depend on its ray (HAZE_SKY_MAX_DY: the Overworld's sky, a dry eye, not IR) — developRows develops haze
+ *   words per pixel then.
  */
 /**
  * @typedef {{ tintTexture?: number | readonly number[], faceShade?: readonly number[], mapTexture?: Readonly<Record<number, readonly number[]>> | null, dayLight?: boolean }} DevelopOptions
@@ -618,6 +631,7 @@ export function prepareDevelop(header, process, opts) {
         faceShade: opts && Array.isArray(opts.faceShade) && opts.faceShade.length === 4 && opts.faceShade.every((v) => typeof v === "number" && Number.isFinite(v)) ? opts.faceShade : FACE_SHADE,
         mapTexture: opts && opts.mapTexture !== undefined ? (opts.mapTexture && typeof opts.mapTexture === "object" ? opts.mapTexture : null) : MAP_TEXTURE,
         day: opts && opts.dayLight === false ? FULL_DAY : dayLight(header),
+        hazeSky: process !== "ir" && !env.uniform && !env.uw,
     };
 }
 
@@ -663,6 +677,15 @@ export function pixelColor(ctx, word, x, y, out) {
     }
     const fog = ctx.env.fog;
     if (kind === KIND_HAZE) {
+        if (ctx.hazeSky) {
+            // the band above the horizon a clean miss is haze in: the sky along the ray (its bodies and halos)
+            const d = rayDir(ctx.cam, x, y);
+            if (d.y > 0 && d.y <= HAZE_SKY_MAX_DY) {
+                const c = skyColorAt(ctx.env, d);
+                out[0] = c[0] / 255; out[1] = c[1] / 255; out[2] = c[2] / 255;
+                return;
+            }
+        }
         out[0] = fog[0] / 255; out[1] = fog[1] / 255; out[2] = fog[2] / 255;
         return;
     }
@@ -708,7 +731,16 @@ export function nightLevel(ctx, word, x, y, tmp) {
         pixelColor(ctx, word, x, y, tmp);
         return nightCurve(luma01(tmp[0], tmp[1], tmp[2]));
     }
-    if (kind === KIND_HAZE) return ctx.fogNight;
+    if (kind === KIND_HAZE) {
+        if (ctx.hazeSky) {
+            const d = rayDir(ctx.cam, x, y);
+            if (d.y > 0 && d.y <= HAZE_SKY_MAX_DY) {
+                pixelColor(ctx, word, x, y, tmp);
+                return nightCurve(luma01(tmp[0], tmp[1], tmp[2]));
+            }
+        }
+        return ctx.fogNight;
+    }
     albedoColor(ctx, word, tmp);
     let v = luma01(tmp[0], tmp[1], tmp[2]);
     if (!(flagsOf(word) & FLAG_EMISSIVE)) v *= nightBrightness(lightOf(word), ctx.skyless) * shadeOf(ctx, word);
@@ -748,9 +780,9 @@ export function developPixel(ctx, word, x, y, tmp) {
 
 /**
  * Develops rows [y0, y1) of a frame into `out` (w·h codes, row-major). Rows outside [0, h) are clipped. Every pixel
- * gets exactly developPixel()'s code; a word whose code doesn't depend on the pixel's place (every non-sky word; a
- * sky word when ctx.skyFlat) is developed once per context and then read from ctx.memo (the same word as the pixel to
- * its left: not even looked up).
+ * gets exactly developPixel()'s code; a word whose code doesn't depend on the pixel's place (every block and entity word;
+ * a sky word when ctx.skyFlat; a haze word unless ctx.hazeSky) is developed once per context and then read from ctx.memo
+ * (the same word as the pixel to its left: not even looked up).
  * @param {DevelopContext} ctx from prepareDevelop()
  * @param {ArrayLike<number>} words the raw frame's w·h pixel words
  * @param {Uint16Array} out w·h TC codes
@@ -759,7 +791,7 @@ export function developPixel(ctx, word, x, y, tmp) {
  * @returns {number} the row to continue from: min(y1, h) (or y0 when y0 is already past the end)
  */
 export function developRows(ctx, words, out, y0, y1) {
-    const { w, h, memo, skyFlat } = ctx;
+    const { w, h, memo, skyFlat, hazeSky } = ctx;
     if (!words || words.length !== w * h) throw new RangeError(`develop: ${words ? words.length : 0} words, expected ${w * h}`);
     if (!out || out.length !== w * h) throw new RangeError(`develop: output of ${out ? out.length : 0}, expected ${w * h}`);
     const a = Math.max(0, Math.floor(y0)), b = Math.min(h, Math.floor(y1));
@@ -774,7 +806,8 @@ export function developRows(ctx, words, out, y0, y1) {
                 out[row + x] = lastCode;
                 continue;
             }
-            if (!skyFlat && kindOf(word) === KIND_SKY) {
+            const kind = kindOf(word);
+            if ((!skyFlat && kind === KIND_SKY) || (hazeSky && kind === KIND_HAZE)) {
                 out[row + x] = developPixel(ctx, word, x, y, tmp);
                 computed++;
                 continue;

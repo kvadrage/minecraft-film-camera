@@ -303,6 +303,11 @@ Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its r
   to move — in the game's dusk light the birch's top and bottom of the 0.2.0 path go grey ((23,23,23)), and a v0.1.2
   frame's leaves may read grey-olive at dusk, as the game's own dusk leaves do (an owner question: those frames' green
   could only come from a develop rule that would also green the grass).
+- **A low sun or moon over the haze band** (`core/develop.js` HAZE_SKY_MAX_DY = the capture's SKY_MIN_DY; F123): a
+  haze word whose ray points 0–2.87° above the horizon — where the capture stores a clean miss as haze — develops as the
+  sky along its ray (dry eye, Overworld; not IR): the sky there is the fog's colour, so only the sun, the moon and their
+  halos show. A dusk moon 3.5° up was cut by a flat band (the re-walk's owner picture 05); a hill beyond the capture's
+  reach in that band would now show a body in front of it (the old rule drew neither).
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
@@ -537,6 +542,8 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   map-colour entries of MAP_TEXTURE (stone 11, oak 13, sand 2, the wool/concrete dyes 16–19, 21–27, …), not emissive and
   not seen through water, develops at MAP_TEXTURE[entry] × its albedo per channel: the measured texture colour of that
   entry's blocks ÷ its map colour (tests/unit/develop.test.mjs recomputes each from tests/unit/retail_calib.mjs);
+  a haze word just above the horizon (0 < dy ≤ HAZE_SKY_MAX_DY, the capture's SKY_MIN_DY band) develops as the sky
+  along its ray (its sun, moon and halos over the fog's colour; developRows develops haze per pixel then, ctx.hazeSky);
   `textureColor(albedo, flags)` is that colour before light and shade, the capture's materials rule chooses entries by
   it; `DEVELOP_V020` = { faceShade: FACE_SHADE_V020, mapTexture: null } develops the blocks as 0.2.0 did (with
   tintTexture 1 as v0.1.2 did) under today's sky — core/sky.js keeps no 0.2.0 sky —: the goldens under it are
@@ -1551,10 +1558,17 @@ data unless marked — calib-sky's poses, the re-walk's raw frames; no new devic
   ((55.3,70.3,38.1) and (47.6,60.2,35.5) for the game's (56,70.5,38) and (49,60,35)) and their nights. Measured on the
   plains grass top only (a light, not a texture: every surface lit by the open sky takes the same factors); the
   emulator's software GLES at brightness 50 %, not the iPad.
+- F123 (a low moon over the haze; the re-walk's skeptic on R-D13000-E-p10 and O-dusk-moon-13000b) At tod 13000 the
+  moon is 3.5° up (1.05–5.95° of elevation). The capture stores a clean miss at or below SKY_MIN_DY (2.87°) as haze, and
+  develop drew haze as the flat fog colour: rows 73–77 (0.4–2.4° up) cut the moon's lower third off — over the game's
+  whole moon square IoU 0.61–0.67 and ΔE76 19–21 per pixel (0.2.0: 0.46–0.51, 31–32), where counting sky words only gave
+  0.92–0.95 and 2.8–3.4 (the re-walk's claim). The game draws the whole square over the horizon's sky; there the sky is
+  the fog's colour, so develop now draws the band's haze as the sky along its ray (HAZE_SKY_MAX_DY).
 
 ## Testing
-- `npm test` (unit: 1366 tests on integrate/v0.2.1 with the leaves green under the haze of their depth, 2026-12-18 — 2 of
-  them skip without the classic tests/e2e/.data-1.26.70.3 —; 1365 with TINT_TEXTURE per channel; 1364 with the frame's
+- `npm test` (unit: 1367 tests on integrate/v0.2.1 with the haze band's sky bodies (F123), 2026-12-18 — 2 of them skip
+  without the classic tests/e2e/.data-1.26.70.3 —; 1366 with the leaves green under the haze of their depth; 1365 with
+  TINT_TEXTURE per channel; 1364 with the frame's
   light (F122); 1361 with the review's warm-up test; 1360 with the azaleas' picks (F120); 1359
   at the merge: the polish's text rules, pack
   descriptions and bump tool, run-locked.sh's 7 (tests/unit/run_locked.test.mjs: a temp lock dir and a stub run.sh), the
@@ -1700,7 +1714,8 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   block-drawn candidates (the yellow sheep turned lemon); the materials picks for an eye under water (the rule is off
   there). From the touch-ups (2026-12-18): the azaleas left in the plant green with the materials rule on (GREEN_LEAVES,
   F120).
-- The 0.2.1 fix round: develop's "no daylight factor" (spec §9, F21: the light level alone holds time and weather — the
+- The 0.2.1 fix round: haze words just above the horizon drawn as the flat fog colour (a low sun or moon cut off: they
+  are the sky along their ray, HAZE_SKY_MAX_DY); develop's "no daylight factor" (spec §9, F21: the light level alone holds time and weather — the
   game's dusk, sunrise, sunset, night and storms are lit otherwise, F122; `{ dayLight: false }` keeps it for
   DEVELOP_V020); the leaf picks green in full daylight's light only (greenAt without the frame's light: picks made for it
   were grey at dusk and blue-shifted at night); TINT_TEXTURE as one factor 0.55 (its red on the 65/81 midpoint in rain:
