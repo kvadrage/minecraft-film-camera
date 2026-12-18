@@ -169,7 +169,7 @@ export const MODE_KEYS = Object.freeze({ plain: "filmcam.mode.plain", night: "fi
 export const PROCESS_KEYS = Object.freeze({ bw: "filmcam.process.bw", color: "filmcam.process.color", night: "filmcam.process.night", ir: "filmcam.process.ir" });
 /**
  * The picture tiers the viewers offer (engine/viewer_pages.js TIERS). v0.2: v0.1's Simple tier is retired — a stored
- * 'simple' preference reads as Fine — so the handbook never lists it (its lang line stays for the spec's contract).
+ * 'simple' preference reads as Fine — so the handbook never lists it (its lang line is gone too).
  */
 export const TIER_KEYS = Object.freeze({ fine: "filmcam.tier.fine", text: "filmcam.tier.text" });
 /** The camera menu's [View frames] button (engine/vf_engine.js): the film chapter names it by its own label. */

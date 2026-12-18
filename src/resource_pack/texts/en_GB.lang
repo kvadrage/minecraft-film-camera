@@ -25,7 +25,6 @@ filmcam.process.night=Night enhancement
 filmcam.process.ir=Infrared
 filmcam.process.negative=Negative
 filmcam.tier.fine=Fine
-filmcam.tier.simple=Simple
 filmcam.tier.text=Text
 ## Viewfinder: status and control hints (actionbar)
 filmcam.msg.vf.status=%s ∙ %s ∙ Film: %s/%s

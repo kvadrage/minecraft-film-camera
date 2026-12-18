@@ -45,7 +45,7 @@ const CONTRACT = Object.freeze({
     "filmcam.mode.plain": 0, "filmcam.mode.night": 0, "filmcam.mode.thermal": 0,
     "filmcam.process.as_shot": 0, "filmcam.process.bw": 0, "filmcam.process.color": 0, "filmcam.process.night": 0,
     "filmcam.process.ir": 0, "filmcam.process.negative": 0,
-    "filmcam.tier.fine": 0, "filmcam.tier.simple": 0, "filmcam.tier.text": 0,
+    "filmcam.tier.fine": 0, "filmcam.tier.text": 0,
     // the message table
     [`${M}vf.status`]: 4, [`${M}vf.status_nofilm`]: 2,
     [`${M}hint.touch`]: 1, [`${M}hint.keyboard`]: 0, [`${M}hint.controller`]: 1, [`${M}hint.first`]: 1,

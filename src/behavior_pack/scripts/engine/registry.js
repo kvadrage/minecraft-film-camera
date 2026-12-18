@@ -28,7 +28,7 @@
  * @typedef {import("../core/frames.js").Identity} Identity
  * @typedef {import("../core/frames.js").FrameResult} FrameResult
  */
-/** @typedef {"fine" | "simple" | "text"} Tier  the snapshot viewer's picture tier (spec §9) */
+/** @typedef {"fine" | "text"} Tier  the viewers' picture tier (spec §9; v0.2: v0.1's "simple" is retired — a stored one reads as fine) */
 /** @typedef {"camera" | "film" | "darkroom" | "snapshots" | "settings"} ChapterId  core/guide_content.js CHAPTERS ids */
 /** @typedef {"plain" | "night" | "thermal"} Mode */
 /**

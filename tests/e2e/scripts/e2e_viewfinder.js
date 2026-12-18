@@ -1034,8 +1034,8 @@ test("viewfinder: the shutter — a press while raised calls ENGINE.capture.shut
 
 test("viewfinder: the camera menu — Sneak + Aim opens it; [Mode] and [Zoom] go onto the camera (the next raise uses them), [Picture] cycles the viewer tier, [Help] opens the handbook's camera chapter, v0.2 [View frames] → viewer.openCameraFrames, [Eject film] → film.eject", async () => {
     scriptedStart();
-    const cycle = spy("viewer", "cycleTier", { returns: "fine" });
-    const tierOf = spy("viewer", "tierOf", { returns: "simple" });
+    const cycle = spy("viewer", "cycleTier", { returns: "text" });
+    const tierOf = spy("viewer", "tierOf", { returns: "fine" }); // "fine": not the menu's own fallback ("text"), so the button proves the call
     const help = spy("book", "openChapter");
     const eject = spy("film", "eject");
     let frames;
@@ -1054,7 +1054,7 @@ test("viewfinder: the camera menu — Sneak + Aim opens it; [Mode] and [Zoom] go
         const cam = handCam(sim);
         check("[Mode] then [Zoom] stored on the camera: Night view, 1.5×", cam?.mode === "night" && cam?.zoom === 1.5, cam);
         check("the page after [Mode] shows [Mode: Night view]", hasKey(r.shown[1]?.buttons?.[0]?.text, "filmcam.mode.night"));
-        check("[Picture: Simple] from viewer.tierOf; pressing it → viewer.cycleTier", hasKey(r.shown[0]?.buttons?.[2]?.text, "filmcam.tier.simple") && cycle.calls.length === 1);
+        check("[Picture: Fine] from viewer.tierOf; pressing it → viewer.cycleTier", hasKey(r.shown[0]?.buttons?.[2]?.text, "filmcam.tier.fine") && cycle.calls.length === 1);
         check("[Help] → book.openChapter(player, 'camera')", help.calls.length === 1 && help.calls[0].args[1] === "camera", help.calls.map((c) => c.args[1]));
         // re-walk: 'No film' read as if the roll were missing — with a Film Roll in the inventory the menu says what the
         // status line says (the real inventory lookup, ctx.items.findIndex)

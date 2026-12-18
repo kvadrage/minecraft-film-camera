@@ -26,7 +26,6 @@ filmcam.process.night=Ночное усиление
 filmcam.process.ir=Инфракрасный
 filmcam.process.negative=Негатив
 filmcam.tier.fine=Чёткая
-filmcam.tier.simple=Простая
 filmcam.tier.text=Текст
 ## Viewfinder: status and control hints (actionbar)
 filmcam.msg.vf.status=%s ∙ %s ∙ Плёнка: %s/%s
