@@ -153,10 +153,11 @@
 //       a crown, a torch beside it (the owner's decision: the trees green on every face; one pick for all lights made the
 //       night and the shade grey-olive). Under a water surface or behind a tinting glass its daylight pick is mixed or
 //       tinted; cherry (kept pink) and pale oak from LEAF_COLORS; azalea as it is;
-//    water — under a water surface (a dry eye) the colour develop would give in the open, lit and shaded as struck, mixed
-//       with the game's water colour (waterColor: the map_color tint moved by WATER_HSV) by surfaceMix (WATER_SURFACE_MIX
-//       0.8 at the surface → 1 at WATER_DEPTH), the word then the surface's face code and light; the water itself the
-//       nearest mixable entry to waterColor; behind a tinting glass alone the nearest [entry, code] to texture × glass;
+//    water — under a water surface (a dry eye) the colour develop would give in the open, shaded as struck, mixed with
+//       the game's water colour (waterColor: the map_color tint moved by WATER_HSV) by surfaceMix (WATER_SURFACE_MIX 0.8 at
+//       the surface → 1 at WATER_DEPTH), the word then the surface's face code and light; the water itself the nearest
+//       mixable entry to waterColor; behind a tinting glass alone the [entry, code] that develop draws nearest texture ×
+//       glass for that kind of word (an entity: its own colour, 0.2.0's shades — never a block's MAP_TEXTURE or shades);
 //       an eye under water mixes as 0.2.0 did (no shutter is raised in water: core/standing.js canRaise).
 
 import { rayCamera, rayDir, rayBox, rayExitCell, along, basisFromRotation, hitDistance, faceExitT } from "./raymath.js";
@@ -1378,47 +1379,50 @@ export function greenAt(c, lv) {
  */
 /** Entries 1 … this − 1 are colours a block may take (ALBEDO_V1: map colours, the ramps, the dye and mob colours). */
 const ALBEDO_ENTITY_END = 224;
-/** @type {Map<number, CandidateSet>} by the word's flags */
+/** @type {Map<number, CandidateSet>} by the word's flags (block words) and by ~flags (entity words) */
 const candidateSets = new Map();
 /**
  * Every [entry, face code] a word with these flags can show (entries 1–223 but the reserved 62–63, codes 0–3 — an
- * emissive word's 0 only) as develop draws a block word: its texture colour (textureColor) × FACE_SHADE. Built once per
- * flags.
- * @param {number} flags @returns {CandidateSet}
+ * emissive word's 0 only) as develop draws it: a block word's texture colour (textureColor) × FACE_SHADE; an entity
+ * word's own albedo × FACE_SHADE_V020 (develop draws entities without MAP_TEXTURE or TINT_TEXTURE, with 0.2.0's
+ * shades). Built once per flags and kind.
+ * @param {number} flags @param {boolean} entity @returns {CandidateSet}
  */
-function candidatesFor(flags) {
-    let set = candidateSets.get(flags);
+function candidatesFor(flags, entity) {
+    const key = entity ? ~flags : flags;
+    let set = candidateSets.get(key);
     if (!set) {
         /** @type {Candidate[]} */
         const list = [];
-        const emissive = (flags & FLAG_EMISSIVE) !== 0;
+        const shade = entity ? FACE_SHADE_V020 : FACE_SHADE, emissive = (flags & FLAG_EMISSIVE) !== 0;
         for (let a = 1; a < ALBEDO_ENTITY_END; a++) {
             if (a === 62 || a === 63) continue;
-            const t = textureColor(a, flags);
+            const t = entity ? ALBEDO_V1[a] : textureColor(a, flags);
             // an emissive word is drawn without light or shade: its face code changes nothing
             for (let code = 0; code < (emissive ? 1 : 4); code++) {
-                const k = FACE_SHADE[code];
+                const k = shade[code];
                 /** @type {RGB} */
                 const c = [t[0] * k, t[1] * k, t[2] * k];
                 list.push({ albedo: a, code, c, lab: cielab(c), qlab: cielab(onLevels(c)) });
             }
         }
         set = { list, green: new Map() };
-        candidateSets.set(flags, set);
+        candidateSets.set(key, set);
     }
     return set;
 }
 /**
- * materials: the [entry, face code] whose colour as develop draws it (a block word with these flags, at full light) is
- * nearest `rgb`: the least CIELAB ΔE76 on the 16 levels + a quarter of the ΔE76 before them; ties to the first (lower
- * entry, then lower code). Never a reserved entry (62–63). `green` (a packed light L << 4 | S; −1: none): only the
- * candidates green on the levels at that light (greenAt; an emissive word's at full light: it is drawn unlit).
+ * materials: the [entry, face code] whose colour as develop draws it (a word with these flags, of a block or of an entity,
+ * at full light) is nearest `rgb`: the least CIELAB ΔE76 on the 16 levels + a quarter of the ΔE76 before them; ties to the
+ * first (lower entry, then lower code). Never a reserved entry (62–63). `green` (a packed light L << 4 | S; −1: none):
+ * only the candidates green on the levels at that light (greenAt; an emissive word's at full light: it is drawn unlit).
  * @param {ReadonlyArray<number>} rgb 0..255 @param {number} flags the word's flags @param {number} [green]
+ * @param {boolean} [entity] an entity word (develop draws it otherwise: candidatesFor)
  * @returns {[number, number]}
  */
-export function nearestMaterial(rgb, flags, green = -1) {
+export function nearestMaterial(rgb, flags, green = -1, entity = false) {
     const t = cielab(rgb);
-    const set = candidatesFor(flags), list = set.list;
+    const set = candidatesFor(flags, entity), list = set.list;
     /** @type {Uint8Array | null} */
     let ok = null;
     if (Number.isInteger(green) && green >= 0 && green <= FULL_LIGHT) {
@@ -1577,19 +1581,20 @@ function throughLayers(job, albedo, t, glass, water, deep = false, texture = fal
 
 /**
  * materials: what is seen behind the layers met before it (a dry eye; an eye under water mixes as 0.2.0 did — no shutter
- * is raised in water, canRaise). Through a WATER SURFACE: the colour develop would give it in the open (textureColor, its
- * face shade) mixed with the game's water colour (waterColor) by WATER_SURFACE_MIX … 1 over WATER_DEPTH blocks of water
- * along the ray (tinting glass above or below the water multiplies in its place), stored as the nearest mixable entry
- * with the water flag (develop leaves it as mixed) — the word then takes the SURFACE's face code and light (surface: true):
- * the water's share is lit like the surface, the floor's own light and shade are in its colour. Through a tinting glass
- * alone: the texture × the glass, stored as the [entry, face code] whose texture comes nearest (develop textures a word
- * behind glass); through clear glass: the word as it is.
+ * is raised in water, canRaise). Through a WATER SURFACE: the colour develop would give it in the open (its texture as develop draws its kind, its face
+ * shade) mixed with the game's water colour (waterColor) by WATER_SURFACE_MIX … 1 over WATER_DEPTH blocks of water along
+ * the ray (tinting glass above or below the water multiplies in its place), stored as the nearest mixable entry with the
+ * water flag (develop leaves it as mixed) — the word then takes the SURFACE's face code and light (surface: true): the
+ * water's share is lit like the surface, the floor's own light and shade are in its colour. Through a tinting glass alone:
+ * the texture × the glass, stored as the [entry, face code] that develop draws nearest it for this kind of word (a block's
+ * texture with FACE_SHADE, an entity's own colour with FACE_SHADE_V020: candidatesFor); through clear glass: the word as
+ * it is. develop shades no emissive word, so neither does the mix.
  * @param {CaptureJob} job @param {number} albedo @param {number} flags the word's own flags @param {number} fc its face code
  * @param {number} t @param {GlassLayer | null} glass @param {WaterLayer | null} water
- * @param {readonly number[]} shade the face shades develop gives this kind of word
+ * @param {boolean} entity an entity word (its colour and shades as develop draws an entity)
  * @returns {{ albedo: number, flags: number, fc: number, surface: boolean }}
  */
-function throughLayersMat(job, albedo, flags, fc, t, glass, water, shade) {
+function throughLayersMat(job, albedo, flags, fc, t, glass, water, entity) {
     if (job.uw) {
         const texture = job.biomeTints && (flags & FLAG_FOLIAGE) !== 0 && albedo >= ALBEDO_TINT_START && albedo <= TINT_RAMP_END;
         const seen = throughLayers(job, albedo, t, glass, water, false, texture);
@@ -1597,21 +1602,21 @@ function throughLayersMat(job, albedo, flags, fc, t, glass, water, shade) {
     }
     const g = glass && glass.t < t ? glass : null;
     const tinted = g !== null && g.tint;
-    const k = (flags & FLAG_EMISSIVE) !== 0 ? 1 : shade[fc]; // develop shades no emissive word
+    const k = (flags & FLAG_EMISSIVE) !== 0 ? 1 : (entity ? FACE_SHADE_V020 : FACE_SHADE)[fc];
     if (!water || !(water.t < t)) {
         if (!tinted) return { albedo, flags: g ? FLAG_GLASS : 0, fc, surface: false };
         // the same word behind the same glass picks the same entry: once per job
         const gl = /** @type {GlassLayer} */ (g).rgb;
-        const key = "g" + albedo + "|" + flags + "|" + fc + "|" + gl[0] + "," + gl[1] + "," + gl[2];
+        const key = (entity ? "e" : "g") + albedo + "|" + flags + "|" + fc + "|" + gl[0] + "," + gl[1] + "," + gl[2];
         let pick = job.picks.get(key);
         if (pick === undefined) {
-            const tex = textureColor(albedo, flags);
-            pick = nearestMaterial(glassTint([tex[0] * k, tex[1] * k, tex[2] * k], gl), flags);
+            const tex = entity ? ALBEDO_V1[albedo] : textureColor(albedo, flags);
+            pick = nearestMaterial(glassTint([tex[0] * k, tex[1] * k, tex[2] * k], gl), flags, -1, entity);
             job.picks.set(key, pick);
         }
         return { albedo: pick[0], flags: FLAG_GLASS, fc: pick[1], surface: false };
     }
-    const tex = textureColor(albedo, flags);
+    const tex = entity ? ALBEDO_V1[albedo] : textureColor(albedo, flags);
     let c = /** @type {RGB} */ ([tex[0] * k, tex[1] * k, tex[2] * k]);
     const glassFirst = tinted && /** @type {GlassLayer} */ (g).t > water.t; // the glass lies under the water
     if (tinted && glassFirst) c = glassTint(c, /** @type {GlassLayer} */ (g).rgb);
@@ -1891,7 +1896,7 @@ function tracePixel(job, k) {
         let albedo = bestAlbedo >= 0 ? bestAlbedo : box.albedo, fl = 0, fc = faceCode(bestFace), surface = false;
         if (layered) {
             if (job.materials) {
-                const seen = throughLayersMat(job, albedo, box.flags, fc, bestT, glass, water, FACE_SHADE_V020);
+                const seen = throughLayersMat(job, albedo, box.flags, fc, bestT, glass, water, true);
                 albedo = seen.albedo;
                 fl = seen.flags;
                 fc = seen.fc;
@@ -1975,7 +1980,7 @@ function tracePixel(job, k) {
         let fl = 0, surface = false;
         if (layered) {
             if (job.materials) {
-                const seen = throughLayersMat(job, albedo, flags, fc, tF, glass, water, FACE_SHADE);
+                const seen = throughLayersMat(job, albedo, flags, fc, tF, glass, water, false);
                 albedo = seen.albedo;
                 fl = seen.flags;
                 fc = seen.fc;

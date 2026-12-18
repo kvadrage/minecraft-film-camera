@@ -21,7 +21,7 @@ import {
     unpackPixel, packPixel, depthCode, KIND_ENTITY, KIND_BLOCK, FLAG_FOLIAGE, FLAG_WATER, FLAG_GLASS, FLAG_EMISSIVE, FACE_UP, FACE_NS, FACE_EW, FACE_DOWN,
 } from "../../src/behavior_pack/scripts/core/pixel.js";
 import {
-    codeColor, rgbCode, TINT_TEXTURE, develop, isTintedFoliage, DEVELOP_V020, FACE_SHADE, textureColor, brightness,
+    codeColor, rgbCode, TINT_TEXTURE, develop, isTintedFoliage, DEVELOP_V020, FACE_SHADE, FACE_SHADE_V020, textureColor, brightness,
 } from "../../src/behavior_pack/scripts/core/develop.js";
 import {
     RETAIL_BLOCKS, RETAIL_LEAF_FACES, RETAIL_LEAF_FLOATING, RETAIL_PLANTS, RETAIL_WATER, RETAIL_BASIN, RETAIL_BASIN_VIEWS,
@@ -29,7 +29,7 @@ import {
 } from "./retail_calib.mjs";
 import { blockColor, blockIdsV1 } from "../../src/behavior_pack/scripts/data/block_colors_v1.js";
 import { modelOf } from "../../src/behavior_pack/scripts/core/mobmodels.js";
-import { rayCamera, rayDir, basisFromRotation } from "../../src/behavior_pack/scripts/core/raymath.js";
+import { rayCamera, rayDir, basisFromRotation, rayBox } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { createFakeWorld } from "./fakeworld.mjs";
 
 const v = (x, y, z) => ({ x, y, z });
@@ -1650,4 +1650,99 @@ test("materials: in a whole scene only the pixels of what the rule names change 
     for (const id of ["brick_block", "hay_block", "white_wool", "grass_block", "allium", "lilac", "reeds", "oak_leaves", "birch_leaves", "spruce_leaves", "cherry_leaves", "pale_oak_leaves", "under water or glass"]) assert.ok((why[id] ?? 0) > 5, `${id} changed: ${JSON.stringify(why)}`);
     assert.ok(!why.oak_planks && !why.azalea_leaves && !why.red_sand && !why.stone, `untouched: ${JSON.stringify(why)}`);
     assert.ok(changed > 300, `${changed} pixels changed`);
+});
+
+/** A 1×1 capture whose one ray runs from `eye` through `at` (the camera's forward), with `params`; its word and ray. */
+function shootRay(/** @type {any} */ world, /** @type {any} */ eye, /** @type {any} */ at, /** @type {any} */ params) {
+    const { yaw, pitch } = aimAt(eye, at);
+    const p = { origin: eye, yaw, pitch, w: 1, h: 1, vfov: 3, ...params };
+    const d = rayDir(rayCamera(basisFromRotation(yaw, pitch), 1, 1, 3), 0, 0);
+    return { word: runCapture(p, world).words[0], d };
+}
+/** The face code of a Direction name. @param {string} f */
+const codeOfFace = (f) => (f === "Up" ? FACE_UP : f === "Down" ? FACE_DOWN : f === "North" || f === "South" ? FACE_NS : FACE_EW);
+
+test("materials: an entity seen through a tinting glass or under a water surface is stored as develop draws an ENTITY — its own colour × 0.2.0's face shades (FACE_SHADE_V020), never a block's MAP_TEXTURE or shades: a yellow sheep under an orange glass roof develops near the glass-tinted wool, not lemon yellow (the block choice, entry 18: ΔE76 36); every dye, struck on its top, a north/south and an east/west face", () => {
+    const orange = [...ALBEDO_V1[/** @type {any} */ (blockColor("minecraft:orange_stained_glass")).albedo]];
+    const W = waterColor(rgb255(PLAINS_WATER_TINT));
+    const box = (/** @type {number} */ y) => ({ min: v(8.05, y, 8.05), max: v(8.95, y + 1.3, 8.95) });
+    /** develop's colour of an entity word at full light, on the levels */
+    const developedEntity = (/** @type {number} */ a, /** @type {number} */ fc) => onLevels(ALBEDO_V1[a].map((c) => c * FACE_SHADE_V020[fc]));
+    // the entity candidates recomputed: every entry a word may take × 0.2.0's face shades, the rule's score
+    const cands = MAT_ENTRIES.flatMap((a) => [0, 1, 2, 3].map((code) => /** @type {[number, number, number[]]} */ ([a, code, ALBEDO_V1[a].map((c) => c * FACE_SHADE_V020[code])])));
+    const entityPick = (/** @type {number[]} */ t) => {
+        let best = /** @type {number[] | null} */ (null), bs = Infinity;
+        for (const [a, code, c] of cands) { const sc = choiceScore(t, c); if (sc < bs - 1e-9) { bs = sc; best = [a, code]; } }
+        return best;
+    };
+    // behind the glass: a roof over it (its top), a wall north of it (its north face), a wall east of it (its east face)
+    const glassed = createFakeWorld();
+    glassed.fill(-4, 63, -4, 20, 63, 20, "grass_block").fill(-4, 67, -4, 20, 67, 20, "orange_stained_glass")
+        .fill(-4, 64, 6, 20, 66, 6, "orange_stained_glass").fill(11, 64, -4, 11, 66, 20, "orange_stained_glass");
+    const glassShots = [["Up", v(8.47, 69.5, 8.43), v(8.5, 65.3, 8.5)], ["North", v(8.5, 65.5, 3.5), v(8.5, 64.65, 8.05)], ["East", v(13.5, 65.5, 8.5), v(8.95, 64.65, 8.5)]];
+    // under water: a pool (water y 60–63) over stone, the sheep inside it, the eye in the air
+    const pool = createFakeWorld({ tints: { "minecraft:water": PLAINS_WATER_TINT } });
+    pool.fill(-4, 59, -4, 20, 59, 20, "stone").fill(-4, 60, -4, 20, 63, 20, "water");
+    const waterShots = [["Up", v(8.47, 66.5, 8.43), v(8.5, 62.3, 8.5)], ["North", v(8.5, 66.5, 4.5), v(8.5, 61.65, 8.05)], ["East", v(12.5, 66.5, 8.5), v(8.95, 61.65, 8.5)]];
+    let blockApart = 0, shadeApart = 0;
+    for (let dye = 0; dye < 16; dye++) {
+        const albedo = 160 + dye;
+        for (const [name, eye, at] of glassShots) {
+            const sheep = { typeId: "minecraft:sheep", color: dye, center: v(8.5, 64.65, 8.5), extent: v(0.45, 0.65, 0.45) };
+            const { word, d } = shootRay(glassed, eye, at, { ...MAT_ON, entities: [sheep] });
+            const hit = rayBox(/** @type {any} */ (eye), d, box(64).min, box(64).max);
+            assert.equal(hit?.face, name, `dye ${dye}: the ray strikes its ${name} face`);
+            const fc = codeOfFace(/** @type {string} */ (name));
+            const target = glassTint(ALBEDO_V1[albedo].map((c) => c * FACE_SHADE_V020[fc]), orange);
+            const want = nearestMaterial(target, 0, -1, true), asBlock = nearestMaterial(glassTint(ALBEDO_V1[albedo].map((c) => c * FACE_SHADE[fc]), orange), 0);
+            assert.deepEqual(want, entityPick(target), `dye ${dye} ${name}: the entity candidates recomputed`);
+            const px = unpackPixel(word);
+            assert.deepEqual([px.kind, px.albedo, px.face, px.flags], [KIND_ENTITY, want[0], want[1], FLAG_GLASS], `dye ${dye} ${name} behind the glass`);
+            // develop draws it as it was chosen: the entity candidate's own colour
+            assert.deepEqual(codeColor(developOne(word, { tod: 6000, wx: "clear" })), developedEntity(want[0], want[1]), `dye ${dye} ${name}: developed as picked`);
+            if (`${want}` !== `${asBlock}`) blockApart++;
+            if (dye === 4 && name === "Up") {
+                const now = dE76(target, codeColor(developOne(word, { tod: 6000, wx: "clear" }))), wrong = dE76(target, developedEntity(asBlock[0], asBlock[1]));
+                assert.ok(now < 12 && wrong > 30, `the yellow sheep under orange glass: ΔE76 ${now.toFixed(1)}, the block choice ${wrong.toFixed(1)}`);
+            }
+        }
+        for (const [name, eye, at] of waterShots) {
+            const sheep = { typeId: "minecraft:sheep", color: dye, center: v(8.5, 61.65, 8.5), extent: v(0.45, 0.65, 0.45) };
+            const { word, d } = shootRay(pool, eye, at, { ...MAT_ON, entities: [sheep] });
+            const hit = /** @type {any} */ (rayBox(/** @type {any} */ (eye), d, box(61).min, box(61).max));
+            assert.equal(hit?.face, name, `dye ${dye}: under water its ${name} face`);
+            const fc = codeOfFace(/** @type {string} */ (name)), dw = hit.t - (64 - /** @type {any} */ (eye).y) / d.y;
+            const mixed = (/** @type {readonly number[]} */ shade) => nearestGeneral(ALBEDO_V1[albedo].map((c, k) => c * shade[fc] + (W[k] - c * shade[fc]) * surfaceMix(dw)));
+            const px = unpackPixel(word);
+            assert.deepEqual([px.kind, px.albedo, px.face, px.flags, px.L], [KIND_ENTITY, mixed(FACE_SHADE_V020), FACE_UP, FLAG_WATER, 15], `dye ${dye} ${name} under water`);
+            if (mixed(FACE_SHADE_V020) !== mixed(FACE_SHADE)) shadeApart++;
+        }
+    }
+    // the test can tell: the block's candidates (or shades) would have chosen otherwise
+    assert.ok(blockApart >= 10 && shadeApart >= 1, `block choices apart behind the glass ${blockApart}, block shades apart under water ${shadeApart}`);
+    // a block and an entity of one albedo behind the same glass in ONE picture — brown wool (MATERIAL_BLOCKS 172) and a
+    // brown sheep (dye 12: 172) under the orange roof, seen from above: each its own kind's pick (the job keeps glass picks
+    // per kind of word)
+    const pair = createFakeWorld();
+    pair.fill(-4, 63, -4, 20, 63, 20, "grass_block").fill(-4, 67, -4, 20, 67, 20, "orange_stained_glass").set(6, 64, 8, "brown_wool");
+    const brown = { typeId: "minecraft:sheep", color: 12, center: v(8.6, 64.65, 8.5), extent: v(0.45, 0.65, 0.45) };
+    const eyeP = v(7.6, 70, 8.5), pp = { origin: eyeP, yaw: 0, pitch: 89, w: 24, h: 24, vfov: 40, ...MAT_ON, entities: [brown] };
+    const { res, face } = struckFaces(pair, pp, "minecraft:brown_wool");
+    const cam = rayCamera(basisFromRotation(pp.yaw, pp.pitch), pp.w, pp.h, pp.vfov), sb = { min: v(8.15, 64, 8.05), max: v(9.05, 65.3, 8.95) };
+    const blockPick = (/** @type {number} */ fc) => nearestMaterial(glassTint(textureColor(172, 0).map((c) => c * FACE_SHADE[fc]), orange), 0);
+    const sheepPick = (/** @type {number} */ fc) => nearestMaterial(glassTint(ALBEDO_V1[172].map((c) => c * FACE_SHADE_V020[fc]), orange), 0, -1, true);
+    assert.notDeepEqual(blockPick(FACE_UP), sheepPick(FACE_UP), "one albedo, two kinds: two picks");
+    let wool = 0, woolSheep = 0;
+    for (let k = 0; k < res.words.length; k++) {
+        const px = unpackPixel(res.words[k]);
+        if (px.kind === KIND_ENTITY) {
+            const hit = /** @type {any} */ (rayBox(eyeP, rayDir(cam, k % pp.w, Math.floor(k / pp.w)), sb.min, sb.max));
+            assert.deepEqual([px.albedo, px.face], sheepPick(codeOfFace(hit.face)), `pixel ${k}: the brown sheep's ${hit.face} face`);
+            woolSheep++;
+        } else if (face[k] !== null) {
+            assert.deepEqual([px.albedo, px.face], blockPick(codeOfFace(/** @type {string} */ (face[k]))), `pixel ${k}: the brown wool's ${face[k]} face`);
+            wool++;
+        }
+    }
+    assert.ok(wool >= 20 && woolSheep >= 20, `wool ${wool}, sheep ${woolSheep} pixels`);
 });

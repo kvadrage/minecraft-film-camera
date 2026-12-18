@@ -403,12 +403,14 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   word stores (`greenAt`: develop's brightness and warm tint on the levels — the word's own light read first and
   reused; kept per job by tint, kind, face and light, per cell by the face code; under a water surface or behind a
   tinting glass its daylight pick, FULL_LIGHT, goes into the mix); cherry (kept pink) and pale oak LEAF_COLORS; azalea
-  as it is; under a water surface (a dry eye; throughLayersMat) the colour develop would give in the open, lit and
-  shaded as struck, mixed with the game's water colour (waterColor: WATER_HSV on the map_color tint) by surfaceMix
+  as it is; under a water surface (a dry eye; throughLayersMat) the colour develop would give in the open, shaded as
+  struck, mixed with the game's water colour (waterColor: WATER_HSV on the map_color tint) by surfaceMix
   (WATER_SURFACE_MIX 0.8 → 1 at WATER_DEPTH), stored as the nearest mixable entry with the water flag and the SURFACE's
-  face code and light; the water itself the nearest mixable entry to waterColor; behind a tinting glass alone the pick
-  nearest texture × glass (cached per job); an eye under water mixes as 0.2.0 (no shutter is raised in water:
-  canRaise). The same rays, header counters and light reads as without it.
+  face code and light; the water itself the nearest mixable entry to waterColor; behind a tinting glass alone the
+  [entry, code] develop draws nearest texture × glass for that kind of word (cached per job by kind, word and face code:
+  an ENTITY's own colour × FACE_SHADE_V020 among entity-drawn candidates — never a block's MAP_TEXTURE or shades); an
+  eye under water mixes as 0.2.0 (no shutter is raised in water: canRaise). The same rays, header counters and light
+  reads as without it.
   `queue` (job queue ≤ 16, up to 3 captures AND 1 development per player (perKind), runSlice with the ms budget, the
   pacer 20 → 10 → 5 ms; **captures before developments**: a free slot goes to the oldest waiting capture, a running
   development is set aside at a tick boundary for a waiting capture and resumed when none waits (its start() runs
@@ -1210,7 +1212,8 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   0.3 toward the map_color tint with the floor's face code and light — each stays only as its rule's or develop's
   'off' (0.2.0 exactly), never again the default. From the rule's review (2026-12-18): one leaf pick for every light,
   green at 15, 12 and 9 only (`GREEN_LIGHTS`, `greenOnLevels`: the night and the shade grey-olive, F119 — greenAt at
-  the word's own light now).
+  the word's own light now); entities behind a tinting glass picked among block-drawn candidates (the yellow sheep
+  turned lemon).
 - v0.2 retired the 128-colour pictures: the **Simple tier** (glyph page F6, `simpleTier`, the 16-colour palettes
   `pal16Pairs` / `nearestPal16` / `PAL16_SUBSETS`, the lang key `filmcam.tier.simple`) and the **dither and grain** of
   `core/develop.js` (`BAYER4`, `DITHER_AMP`, `NIGHT_GRAIN`, `hash32`) — the grain the owner disliked came from them
