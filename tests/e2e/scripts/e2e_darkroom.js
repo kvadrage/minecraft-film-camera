@@ -396,11 +396,11 @@ test("darkroom: the commit re-validates — an ingredient taken away while the j
         check("nothing consumed, nothing developed, both frames still on the film and in the store", counts(sim)["minecraft:red_dye"] === 1 && counts(sim)["minecraft:blue_dye"] === 1 &&
             snapshotsOf(sim).length === 0 && rollInfo(M.ctx.store, f.roll)?.frames.size === 2 && M.ctx.items.readFilm(M.ctx.items.slot(sim, 0))?.fr.length === 2, counts(sim));
         // v0.2 (the instant shutter): the player's own capture still exposing does not refuse the development — the job
-        // queues behind it (v0.1.x: one job per player → 'Camera busy, try again'; a develop job of theirs hides
-        // [Develop] instead — the queued-job test below)
+        // waits for it (the queue runs captures first; v0.1.x: one job per player → 'Camera busy, try again'; a develop
+        // job of theirs hides [Develop] instead — the queued-job test below)
         give(sim, "minecraft:yellow_dye", 1, 2);
         const until2 = system.currentTick + 40;
-        M.ctx.queue.enqueue({ playerId: sim.id, kind: "capture", perPlayer: 3, data: {}, handlers: { step: () => 1, done: () => system.currentTick >= until2 } });
+        M.ctx.queue.enqueue({ playerId: sim.id, kind: "capture", perKind: 3, data: {}, handlers: { step: () => 1, done: () => system.currentTick >= until2 } });
         await sleep(12);
         const from2 = CAPTURE.calls.length;
         const r2 = await drive(async () => { tapTable(sim, 0, pos); }, [press(K.develop)], 3);

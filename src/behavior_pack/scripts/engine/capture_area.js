@@ -6,10 +6,11 @@
 // shutter(player, shot) — ENGINE.capture.shutter, the viewfinder's reducer effect while raised, run in the press tick
 // (normal mode). v0.2: the shot is taken AT ONCE ('Click!' and the shutter sound in the press tick, no 'Exposing…'
 // wait); the frame is reserved on the film in that tick and exposes in the background:
-//   0  the player already has PLAYER_CAPTURES_MAX (3) jobs, or the queue is full (QUEUE_CAP 16) → 'Camera busy, try
-//      again' (an alert). A full roll (n = cap): while frames of it are still exposing — or being developed in the
-//      camera at the Darkroom Table — its rewind waits → 'Camera busy'; else the rewind now; no room → 'Film
-//      finished: make room for the Exposed Film'.
+//   0  the player already has PLAYER_CAPTURES_MAX (3) frames exposing — a development of theirs at the Darkroom Table
+//      does not count: captures run before developments (core/queue.js) — or the queue is full (QUEUE_CAP 16) →
+//      'Camera busy, try again' (an alert). A full roll (n = cap): while frames of it are still exposing — or being
+//      developed in the camera at the Darkroom Table — its rewind waits → 'Camera busy'; else the rewind now; no
+//      room → 'Film finished: make room for the Exposed Film'.
 //   0b room in the world film store for one more frame (stored + reserved + 1 ≤ 192, the photographer's share ≤ 96),
 //      else the automatic prune (core ensureRoom, after a fresh scan); still full → the store hints (+ the operators'
 //      pointer once per 12,000 ticks). Nothing is consumed.
@@ -24,15 +25,16 @@
 //      only, not on the roll's last frame; the black fade; 'Click! Frames left: k' (held CLICK_HOLD_TICKS) unless
 //      'Film loaded' shows.
 //   4  ctx.queue.enqueue a "capture" job: reserve 1 store frame, data.roll + data.i (the reserved index: the prune
-//      never touches the roll, area P's viewer shows the frame as being exposed), perPlayer 3, keepOnLeave (the job
-//      needs nothing of the player after this tick). The shot is ACCEPTED now: its tick goes onto the player's
-//      session (session.shotAt) — the press router ignores every shutter press of the next SHOT_GAP_TICKS (core/
-//      press.js: a double tap takes one frame, not two).
+//      never touches the roll, area P's viewer shows the frame as being exposed), perKind 3 (three captures of the
+//      player, whatever else they have queued), keepOnLeave (the job needs nothing of the player after this tick).
+//      The shot is ACCEPTED now: its tick goes onto the player's session (session.shotAt) — the press router ignores
+//      every shutter press of the next SHOT_GAP_TICKS (core/press.js: a double tap takes one frame, not two).
 //   'Camera busy, try again' is an actionbar alert; the next press the camera takes ends it (ctx.actionbar.endAlert),
 //   so that press's 'Click!' shows at once.
-// The job, in the shared slice (docs/engine-plan.md §8; the queue's capture budget is 20 ms per tick, backing off to
-// 10 / 5): start() = createCapture on the stored reads; step() = one pixel (its rays), then the store record a few
-// rows at a time; finish() = the commit — the store frame at the reserved index (core commitStoreFrame: i = max(i,
+// The job, in the shared slice (docs/engine-plan.md §8; the queue takes a capture before any development and sets a
+// running development aside for it, so the job starts within a tick or two of the shutter unless other captures are
+// ahead; its budget is 20 ms per tick, backing off to 10 / 5): start() = createCapture on the stored reads; step() =
+// one pixel (its rays), then the store record a few rows at a time; finish() = the commit — the store frame at the reserved index (core commitStoreFrame: i = max(i,
 // roll.next), so a copy of the camera that took the index meanwhile never loses its frame to ours), then the roll
 // record. The commit needs neither the camera nor the player: the camera counted the frame at the shutter, so a
 // camera on the cursor or in a chest, or a photographer who left, still gets the frame. A copy that took the index:
@@ -351,12 +353,14 @@ export function createCaptureArea(ctx, env, film) {
     }
 
     /**
-     * Room in the queue for one more capture of this player: fewer than PLAYER_CAPTURES_MAX jobs of theirs, fewer than
-     * QUEUE_CAP in all (the same rules ctx.queue.enqueue applies; checked first so nothing is used for a refused shot).
+     * Room in the queue for one more capture of this player: fewer than PLAYER_CAPTURES_MAX captures of theirs (their
+     * development, waiting or set aside, is not counted), fewer than QUEUE_CAP jobs in all (the same rules
+     * ctx.queue.enqueue applies with perKind; checked first so nothing is used for a refused shot).
      * @param {any} player
      */
     function queueRoom(player) {
-        return ctx.queue.jobsOf(String(player.id)).length < PLAYER_CAPTURES_MAX && ctx.queue.jobs().length < QUEUE_CAP;
+        const mine = ctx.queue.jobsOf(String(player.id)).filter((/** @type {Job} */ j) => j.kind === "capture").length;
+        return mine < PLAYER_CAPTURES_MAX && ctx.queue.jobs().length < QUEUE_CAP;
     }
 
     /**
@@ -509,7 +513,7 @@ export function createCaptureArea(ctx, env, film) {
             startMs: 0, startTick: now, ms: 0,
         };
         const q = ctx.queue.enqueue({
-            playerId: String(player.id), kind: "capture", reserve: 1, perPlayer: PLAYER_CAPTURES_MAX, keepOnLeave: true, data, handlers,
+            playerId: String(player.id), kind: "capture", reserve: 1, perKind: PLAYER_CAPTURES_MAX, keepOnLeave: true, data, handlers,
         });
         if (q.ok === false) {
             // not expected (step 0 checked the same rules in this tick): the frame is not taken after all

@@ -5,7 +5,7 @@
 // A press on the table (any item, or none: the press router, F28) → open():
 //   Spectator: nothing. A held camera with a loaded film (v0.2, owner 2026-12-13): that film, developed where it is —
 //   page D1 for its shot frames not developed yet — those with a store record and those still being exposed (their
-//   capture jobs are ahead of any develop job in the FIFO work queue); the camera keeps the film and its next frame
+//   capture jobs run before any develop job of the work queue); the camera keeps the film and its next frame
 //   number, the developed frames are marked on it (CamFilm.dev, darkroom_job.js). When it has nothing to develop now
 //   (every frame developed or lost) the table goes on as without a camera, and with no Exposed Film either says
 //   'Nothing to develop yet' on the actionbar. Otherwise the film: the held exposed film, else the only one
@@ -18,14 +18,19 @@
 //        shot' is unaffordable) → the quick re-validation (core pressDevelop: the page
 //        rebuilt now must offer the same job) → a "develop" job in the shared work queue (darkroom_job.js), the
 //        player's name and id and the world day go into the snapshots (snap.dev). v0.2, the instant shutter: the job
-//        queues BEHIND the player's own captures still exposing (perPlayer DEVELOP_PER_PLAYER: 'Camera busy' at the
-//        table was wrong for a child who shot and ran to it — the camera is not what they are using, and the 10-tick
-//        relock after each capture hit the table too); it starts when they are stored (FIFO), and the frames of this
-//        roll among them were planned and charged with the rest (core planDarkroom isPending). Only a full queue
-//        (16 jobs) still answers 'Camera busy, try again'. A job that has to wait behind other jobs — the player's
-//        captures or other players' jobs — says so at once ('Developing… wait for the snapshots', a soft actionbar
-//        line that the job's own progress line replaces when it starts: the queue shows progress only for the active
-//        job). While the player's develop job is queued or running, D1 says the same and offers no develop button
+//        is accepted beside the player's own captures still exposing (perKind DEVELOP_PER_PLAYER: one development per
+//        player, captures not counted — 'Camera busy' at the table was wrong for a child who shot and ran to it: the
+//        camera is not what they are using, and the 10-tick relock after each capture hit the table too). THE WORK
+//        QUEUE RUNS CAPTURES BEFORE DEVELOPMENTS (core/queue.js): the job starts when every capture enqueued before
+//        it has stored its frame — the frames of this roll among them were planned and charged with the rest (core
+//        planDarkroom isPending) — and it STANDS ASIDE, at a tick boundary, for every capture shot while it runs,
+//        the player's own or anybody's; then it goes on where it stopped (its start() ran once: the cursor, the
+//        frame half developed and the finished pictures stay in job.data). Only a full queue (16 jobs) still answers
+//        'Camera busy, try again'. A job that has to wait behind other jobs — captures, or other players'
+//        developments — says so at once ('Developing… wait for the snapshots', a soft actionbar line that the job's
+//        own progress line replaces when it starts). Once started, 'Developing… N%' stays on the actionbar while the
+//        job stands aside too (the number stands still for the second a frame takes). While the player's develop job
+//        is queued, set aside or running, D1 says 'Developing… wait for the snapshots' and offers no develop button
 //        (core planDarkroom `developing`), so a second tap at the table never ends in 'Camera busy'. Closing the
 //        form doesn't cancel the job; the progress line and the commit follow on their own.
 //     Damaged frames (records the viewers or a develop job found undecodable: the shared damage log) are counted,
@@ -46,7 +51,7 @@ import { tr } from "../text.js";
 import { hasFrame, deleteRoll, touchRoll } from "../core/film_store.js";
 import { chooseFilm, findFilm, planDarkroom, pressDevelop, parseChangeAnswer, planDiscard, parseFilm, MSG as DARK_MSG } from "../core/darkroom.js";
 import { ITEM_CAMERA, parseFilmData } from "../core/item_data.js";
-import { PLAYER_CAPTURES_MAX } from "../core/queue.js";
+import { PLAYER_DEVELOPS_MAX } from "../core/queue.js";
 import { KEYS, d1Body, d1Buttons, changePage, chooserPage } from "./darkroom_pages.js";
 import {
     readInventory, rightsOf, filmOf, developData, developHandlers, createDamageLog, cameraFilm, findCameraOf, REFUSE_SOUND,
@@ -61,17 +66,17 @@ export const MAX_PAGES = 200;
 /**
  * How long the soft 'Developing… wait for the snapshots' line may stand while the job waits behind others (20 s; the
  * job's own progress line replaces it at once when it starts). No bound of the queue: its watchdog ages a job from its
- * last work (JOB_WATCHDOG_TICKS 400 without a step, JOB_MAX_TICKS 2400 in all, core/queue.js), so the jobs ahead may
- * together run longer than this — the actionbar is then empty until the job starts, and the table's page D1 still
- * says 'Developing… wait for the snapshots'.
+ * last work (JOB_WATCHDOG_TICKS 400 without a step, JOB_MAX_TICKS 2400 of holding the slot, core/queue.js), so the
+ * jobs ahead may together run longer than this — the actionbar is then empty until the job starts, and the table's
+ * page D1 still says 'Developing… wait for the snapshots'.
  */
 export const WAIT_HOLD_TICKS = 400;
 /**
- * Jobs a player may have with a develop job (ctx.queue.enqueue perPlayer): the develop job itself behind up to
- * PLAYER_CAPTURES_MAX captures still exposing. One develop job per player all the same: D1 offers no develop button
- * while one is queued (`developing`), and the press is re-validated against a fresh page (core pressDevelop).
+ * Develop jobs a player may have (ctx.queue.enqueue perKind): one — beside up to PLAYER_CAPTURES_MAX captures of
+ * theirs, which the queue runs first. D1 offers no develop button while one is queued (`developing`) and the press is
+ * re-validated against a fresh page (core pressDevelop); the queue itself refuses a second one too.
  */
-export const DEVELOP_PER_PLAYER = PLAYER_CAPTURES_MAX + 1;
+export const DEVELOP_PER_PLAYER = PLAYER_DEVELOPS_MAX;
 
 /**
  * @typedef {import("./darkroom_job.js").DarkroomCtx & {
@@ -115,8 +120,8 @@ export function createDarkroom(ctx, ui, deps) {
     const handlers = developHandlers(ctx, { damaged, carried: deps.carried });
 
     /**
-     * The player's own develop job is queued, running or parked (one develop job per player; v0.2: their captures may
-     * be ahead of it, so every job of theirs is looked at, not the first alone).
+     * The player's own develop job is queued, set aside for captures, running or parked (one develop job per player;
+     * v0.2: their captures may be listed before it, so every job of theirs is looked at, not the first alone).
      * @param {any} player
      */
     function developing(player) {
@@ -130,7 +135,8 @@ export function createDarkroom(ctx, ui, deps) {
 
     /**
      * The frames of a roll still being exposed: the reserved indices (job.data.i) of its capture jobs in the work queue.
-     * They are ahead of any develop job queued now (FIFO), so D1 plans them like stored frames.
+     * They are stored before a develop job queued now starts (captures enqueued before a development always run first,
+     * core/queue.js), so D1 plans them like stored frames.
      * @param {string} roll
      * @returns {Set<number>}
      */
@@ -212,14 +218,15 @@ export function createDarkroom(ctx, ui, deps) {
             day = Math.floor(deps.day());
         } catch { /* unknown: day 0 */ }
         const data = developData(r.job, { by: String(player.name), byId: String(player.id), day }, source.camId);
-        // behind the player's own captures still exposing (FIFO: their frames are stored when this job starts)
-        const q = ctx.queue.enqueue({ playerId: player.id, kind: "develop", perPlayer: DEVELOP_PER_PLAYER, data, handlers });
+        // beside the player's own captures still exposing (the queue runs them first: their frames are stored when this
+        // job starts)
+        const q = ctx.queue.enqueue({ playerId: player.id, kind: "develop", perKind: DEVELOP_PER_PLAYER, data, handlers });
         if (q.ok !== true) {
             ctx.msg(player, KEY_BUSY, [], { sound: "random.click" });
             return;
         }
         log(`${player.name} develops ${data.frames.length} frame(s) of ${data.roll}`);
-        // behind another job: no progress line until ours starts (the queue posts it for the active job only)
+        // behind another job: no progress line until ours starts (the queue posts it once the job has started)
         let behind = false;
         try {
             const st = ctx.queue.status?.();

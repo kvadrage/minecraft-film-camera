@@ -2,8 +2,14 @@
 // docs/engine-plan.md §8). No @minecraft/server import: the world comes through ctx (fakes in
 // tests/unit/engine_darkroom.test.mjs).
 //
-// The job runs in THE work queue (ctx.queue, kind "develop", data.roll set so the prune never touches the roll):
-//   start    O(1): the cursor only (the plan came with the job; records are read lazily in step)
+// The job runs in THE work queue (ctx.queue, kind "develop", data.roll set so the prune never touches the roll). The
+// queue runs captures first (core/queue.js): the job starts when every capture enqueued before it has stored its frame,
+// and it is SET ASIDE at a tick boundary for every capture shot while it runs, then RESUMED — so ticks of other jobs
+// may pass between any two steps. Everything it has done lives in job.data (the cursor k, the frame in work cur with
+// its row, the finished pictures in results) and no step depends on the tick it runs in, so a resumed job goes on
+// exactly where it stopped and makes the same snapshots as an undisturbed one (tests/unit/engine_darkroom.test.mjs).
+//   start    O(1), ONCE (the queue never calls it again for a resumed job — it would throw the finished frames away):
+//            the cursor only (the plan came with the job; records are read lazily in step)
 //   step     ONE small unit, returning 0 rays (develop slices are timed after every step, SLICE_BY_KIND):
 //              · read + decode the next planned frame's store record (codec.decodeStoreFrame), or
 //              · develop one row of it (core/develop.js developRows), or
@@ -35,7 +41,8 @@
 //            snapshot is added); step 4 marks the developed frames on the camera (CamFilm.dev, read-modify-write:
 //            the film object, n and m stay whatever the camera holds now — shooting may have gone on), step 5
 //            deletes their records, never the roll (core/darkroom.js camCommitTail).
-//   progress 'Developing… N%' on the actionbar (the queue posts it every tick it runs, clears it at the release)
+//   progress 'Developing… N%' on the actionbar (the queue posts it every tick the job runs and every tick it stands
+//            aside for captures — the number then stands still — and clears it at the release)
 //   released anything but "done" ("error", "watchdog") tells the player 'Something changed: nothing was developed'
 //            ("left": nobody to tell; "cancel": never used).
 

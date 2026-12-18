@@ -67,7 +67,7 @@ function fakeWorld() {
     /** the queue's jobs not run yet, and the active one (another player's when blockQueue() was called) */
     const pending = [];
     let active = null;
-    /** capture jobs still in the queue (frames being exposed), ahead of every develop job (FIFO) */
+    /** capture jobs still in the queue (frames being exposed): the queue runs them before every develop job */
     const captures = [];
     let queueOk = true;
     let seed = 12345;
@@ -109,11 +109,13 @@ function fakeWorld() {
         queue: {
             enqueue: (spec) => {
                 if (!queueOk) return { ok: false, reason: "full" };
-                // core/queue.js enqueue: at most perPlayer jobs of the player, this one included (default 1)
-                const limit = Number.isInteger(spec.perPlayer) && spec.perPlayer > 1 ? spec.perPlayer : 1;
-                if (ctx.queue.jobsOf(spec.playerId).length >= limit) return { ok: false, reason: "player" };
+                // core/queue.js enqueue: at most perKind jobs of this kind of the player, this one included (without it:
+                // one job of any kind)
+                const mine = ctx.queue.jobsOf(spec.playerId);
+                const refused = Number.isInteger(spec.perKind) && spec.perKind >= 1 ? mine.filter((j) => j.kind === spec.kind).length >= spec.perKind : mine.length >= 1;
+                if (refused) return { ok: false, reason: "player" };
                 const job = { jobId: `j${queued.length + 1}`, playerId: spec.playerId, kind: spec.kind, data: spec.data };
-                queued.push({ job, handlers: spec.handlers, perPlayer: spec.perPlayer });
+                queued.push({ job, handlers: spec.handlers, perKind: spec.perKind, perPlayer: spec.perPlayer });
                 pending.push(job);
                 return { ok: true, job };
             },
@@ -1108,7 +1110,7 @@ test("a camera's film: developed frames are never planned; a frame with neither 
     assert.equal(w2.msgs.at(-1).key, KEY_NOTHING);
 });
 
-test("v0.2 [Develop] while the player's own captures are still exposing (a child shoots and runs to the table): no 'Camera busy' — the frames being exposed are planned and charged with the rest, the develop job queues behind the captures (perPlayer 4) and says 'Developing… wait for the snapshots'; stored by then they are developed, a lost one is dropped and not charged", async () => {
+test("v0.2 [Develop] while the player's own captures are still exposing (a child shoots and runs to the table): no 'Camera busy' — the frames being exposed are planned and charged with the rest, the develop job is queued beside the captures (perKind 1: the queue runs them first) and says 'Developing… wait for the snapshots'; stored by then they are developed, a lost one is dropped and not charged", async () => {
     const w = fakeWorld(), ui = fakeUi();
     const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 1 });
     const p = w.player("Kid");
@@ -1125,8 +1127,8 @@ test("v0.2 [Develop] while the player's own captures are still exposing (a child
     assert.ok(!bodyLines(ui.shown[0].body).some((l) => l.startsWith("Blank frames")), "a frame being exposed is not blank");
     assert.deepEqual([ui.shown[0].buttons[0].text.translate, render(ui.shown[0].buttons[0].text.with)], [KEYS.btnDevelop, "5"], "[Develop snapshots: 5]");
     assert.equal(w.queued.length, 1, "the develop job is queued — the old one-job-per-player enqueue was refused: 'Camera busy, try again'");
-    assert.equal(w.queued[0].perPlayer, DEVELOP_PER_PLAYER);
-    assert.equal(DEVELOP_PER_PLAYER, 4, "the develop job behind up to 3 captures");
+    assert.deepEqual([w.queued[0].perKind, w.queued[0].perPlayer], [DEVELOP_PER_PLAYER, undefined], "asked per kind: the player's captures do not count against their development");
+    assert.equal(DEVELOP_PER_PLAYER, 1, "one develop job per player, beside up to 3 captures");
     assert.deepEqual(w.queued[0].job.data.frames.map((f) => f.i), [0, 1, 2, 3, 4]);
     assert.deepEqual(w.msgs.map((m) => [m.key, m.opts]), [[KEY_WAIT, { soft: true, hold: WAIT_HOLD_TICKS }]], "behind the captures: the wait line, never 'Camera busy'");
     // the table again meanwhile: 'Developing… wait' and no second develop job (the captures are ahead of the develop job:
@@ -1136,7 +1138,7 @@ test("v0.2 [Develop] while the player's own captures are still exposing (a child
     assert.deepEqual(bodyLines(ui.shown[1].body), ["Film in the camera ∙ frames: 5 ∙ Kid", "Developing… wait for the snapshots"]);
     assert.deepEqual(btnKeys(ui.shown[1]), [KEYS.btnNegatives]);
     assert.equal(w.queued.length, 1);
-    // the captures finish first (FIFO): frames 2 and 3 are stored, frame 4 was lost
+    // the captures finish first (the queue runs captures before developments): frames 2 and 3 are stored, frame 4 was lost
     for (const i of [2, 3]) {
         assert.ok(commitStoreFrame(w.store, { roll, itemN: i, frame: encodeStoreFrame(header({ by: p.name, byId: p.id }), sceneWords(i)), by: p.name, byId: p.id, playerId: p.id, playerName: p.name, now: w.t.now }).ok);
     }
@@ -1338,5 +1340,188 @@ test("the dev marks are a read-modify-write of the camera AS IT IS at the write 
     assert.deepEqual(wrote[0].film.dev, [0, 1]);
     assert.deepEqual({ n: wrote[0].film.n, m: wrote[0].film.m }, { n: 2, m: "p1p1" }, "n and m untouched");
     assert.deepEqual(camOf(p).film.dev, [0, 1]);
+    assert.deepEqual(w.errors, []);
+});
+
+// ── v0.2: captures before developments — the develop job set aside and resumed (the REAL work queue) ─────────────────
+/**
+ * A fake world whose ctx.queue is the real queue engine and whose actionbar is the real arbiter (one player's): a tick
+ * runs the queue's interval, the deferred calls and the actionbar render, as main.js does.
+ */
+function realQueueWorld() {
+    const w = fakeWorld();
+    const ab = createActionbar();
+    const sent = [];
+    const t = Object.assign(w.t, { tick: w.t.now, ms: 0 }); // t.now (the fixtures' clock) follows t.tick
+    const send = () => {
+        const c = renderActionbar(ab, t.tick);
+        if (c !== undefined) sent.push({ tick: t.tick, c });
+    };
+    const intervals = new Map(), deferred = [];
+    let nextId = 1;
+    const q = createQueueEngine({
+        now: () => t.tick,
+        clock: () => (t.ms += 0.25), // every clock read costs 0.25 ms: a 5-ms develop slice is ~20 steps, an 80×60 frame ~3 ticks
+        runInterval: (fn) => { const id = nextId++; intervals.set(id, fn); return id; },
+        clearRun: (id) => intervals.delete(id),
+        run: (fn) => deferred.push(fn),
+        error: (where, e) => w.errors.push([where, String(e)]),
+        dbg: () => {},
+        settings: { get: () => ({ captureLoad: "normal" }) },
+        actionbar: { progress: (pl, content) => { if (pl?.id === w.watch) { setProgress(ab, content, t.tick); send(); } } },
+        playerById: (id) => w.players.get(id),
+        on: () => () => {},
+        queue: undefined,
+    });
+    w.ctx.queue = q;
+    w.ctx.now = () => t.tick;
+    w.ctx.msg = (pl, key, args = [], opts = {}) => {
+        w.msgs.push({ p: pl.id, key, args, opts });
+        if (pl.id !== w.watch) return;
+        postMessage(ab, tr(key, ...args), t.tick, opts.hold, opts.soft === true);
+        send();
+    };
+    const tick = () => {
+        t.tick += 1;
+        t.now = t.tick;
+        for (const fn of [...intervals.values()]) fn();
+        while (deferred.length) deferred.shift()();
+        send();
+    };
+    /** A capture job of `ticks` ticks (20 ms a tick at 0.25 ms per clock read every 16 rays: 80 units a tick). */
+    const capture = (player, ticks, log) => {
+        let done = 0;
+        return q.enqueue({
+            playerId: player.id, kind: "capture", reserve: 1, perKind: 3, keepOnLeave: true, data: { roll: "0therr0ll", i: 0 },
+            handlers: { step: () => { done += 1; return 16; }, done: () => done >= 80 * ticks, finish() {}, released: (j, reason) => log.push([t.tick, j.jobId, reason]) },
+        });
+    };
+    return Object.assign(w, { q, tick, sent, capture, watch: "" });
+}
+
+test("v0.2 captures before developments at the table (the REAL work queue and actionbar): frames shot while a film develops — the developer's own and another player's — are finished at once, the development stands aside in the middle of a frame and goes on where it stopped: its snapshots are byte-identical to an undisturbed development's, the ingredients are taken once, 'Developing… N%' stays on the actionbar meanwhile and never goes back, never 'Something changed'", async () => {
+    /** [Develop] on a camera's five frames; `shots`: at which of the job's own ticks captures are enqueued. */
+    const run = async (shots) => {
+        const w = realQueueWorld(), ui = fakeUi();
+        const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 3 });
+        const p = w.player("Kid"), other = w.player("Guest");
+        w.watch = p.id;
+        const { roll } = giveCamera(w, p, { shot: 5, slot: 0 });
+        p.inv.splice(1, 3, ...COLOR_SET());
+        ui.answers.push(press(KEYS.btnDevelop));
+        dark.open(p, camPress(0));
+        await settle();
+        const job = w.q.jobOf(p.id);
+        assert.equal(job?.kind, "develop");
+        const d = job.data;
+        const clog = [], seen = [];
+        let ticks = 0, devTicks = 0;
+        const snap = () => JSON.stringify([d.k, d.cur ? d.cur.row : -1, d.results.size]);
+        while (w.q.running() && ticks < 600) {
+            const due = shots[devTicks];
+            if (due && !due.done) {
+                due.done = true;
+                // mid-frame: a frame is half developed when the shutter comes
+                seen.push({ at: devTicks, k: d.k, row: d.cur?.row, results: d.results.size });
+                for (const who of due.who) {
+                    const r = w.capture(who === "kid" ? p : other, due.ticks, clog);
+                    assert.equal(r.ok, true, `a capture of ${who} is accepted while the film develops`);
+                }
+            }
+            const before = snap();
+            const activeBefore = w.q.status().active?.kind;
+            w.tick();
+            ticks += 1;
+            const st = w.q.status();
+            if (snap() !== before) devTicks += 1;
+            else if (activeBefore || st.active) {
+                // a tick in which the development did nothing: a capture had the slot, the development stood aside or waited
+                assert.ok(st.active?.kind === "capture" || clog.some((x) => x[0] === w.t.tick), `tick ${ticks}: the development stood still without a capture running`);
+            }
+            // standing aside: a capture has the slot (or has just left it: the development gets it back on the next tick)
+            if (st.aside) assert.deepEqual([st.aside.jobId, st.aside.kind, st.active?.kind ?? "capture"], [job.jobId, "develop", "capture"]);
+        }
+        assert.equal(w.q.running(), false, "everything finished");
+        return { w, p, roll, clog, seen, ticks, devTicks, snaps: snapsOf(p).map((x) => [x.typeId, x.dp[SNAP_DP], x.dp[PIC_DP]]) };
+    };
+    const plain = await run({});
+    assert.equal(plain.snaps.length, 5);
+    assert.ok(plain.devTicks >= 10, `the undisturbed development spans ticks (${plain.devTicks})`);
+    // shots at its 2nd, 5th and 9th tick: the developer's own, the guest's, and both at once (three ticks each)
+    const shot = await run({ 2: { who: ["kid"], ticks: 3 }, 5: { who: ["guest"], ticks: 3 }, 9: { who: ["kid", "guest", "kid"], ticks: 3 } });
+    assert.deepEqual(shot.seen.map((x) => x.results).every((n) => n < 5), true);
+    assert.ok(shot.seen.some((x) => x.row > 0 && x.row < H), `at least one shot came in the middle of a frame (${JSON.stringify(shot.seen)})`);
+    assert.deepEqual(shot.clog.map((x) => x[2]), ["done", "done", "done", "done", "done"], "every frame shot meanwhile was finished");
+    assert.equal(shot.devTicks, plain.devTicks, "the development did the same work in the same number of its own ticks");
+    assert.equal(shot.ticks, plain.ticks + 5 * 3, "…and ended later by exactly the captures' ticks: it never ran beside one, never repeated a step");
+    assert.deepEqual(shot.snaps, plain.snaps, "the same five snapshots, byte for byte: nothing was started again");
+    const p = shot.p;
+    assert.deepEqual(["minecraft:red_dye", "minecraft:yellow_dye", "minecraft:blue_dye"].map((id) => count(p, id)), [0, 0, 0], "two portions taken, once");
+    assert.deepEqual(camOf(p).film.dev, [0, 1, 2, 3, 4]);
+    assert.deepEqual(shot.w.chats.map((c) => [c.key, c.args]), [[DARK_MSG.done, ["5"]]]);
+    assert.ok(!shot.w.msgs.some((m) => m.key === DARK_MSG.changed), "never 'Something changed'");
+    assert.deepEqual(shot.w.errors, []);
+    // the actionbar: 'Developing… N%' from the job's first tick to its commit — the number never goes back and the line
+    // never drops out while the job stands aside (it is the only line until 'Snapshots developed: 5')
+    const lines = shot.w.sent.map((x) => x.c);
+    const pct = lines.filter((c) => c?.translate === "filmcam.msg.dark.developing").map((c) => parseInt(c.with.rawtext[0].text, 10));
+    assert.ok(pct.length >= 5 && pct.every((v, k) => k === 0 || v >= pct[k - 1]), `rising: ${pct}`);
+    assert.deepEqual(lines.at(-1), tr(DARK_MSG.done, "5"));
+    assert.ok(lines.every((c) => c?.translate === "filmcam.msg.dark.developing" || JSON.stringify(c) === JSON.stringify(tr(DARK_MSG.done, "5"))), "no other line, no empty bar");
+});
+
+test("v0.2 the invariant at the table (the REAL work queue): [Develop] while three of the player's frames still expose and the other player keeps shooting — the development does not take its first step before the three captures enqueued before it are released and their frames stored, however long it waited (far past its patience); every frame shot meanwhile is finished too", async () => {
+    const w = realQueueWorld(), ui = fakeUi();
+    const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 3 });
+    const p = w.player("Kid"), other = w.player("Guest");
+    w.watch = p.id;
+    const { roll } = giveCamera(w, p, { shot: 5, stored: 2, slot: 0 });
+    p.inv.splice(1, 3, ...COLOR_SET());
+    // three captures of the player's frames 2–4 are in the queue; each stores its frame when it is done (30 ticks each:
+    // 90 ticks, longer than a development's patience)
+    const clog = [];
+    const mine = [2, 3, 4].map((i) => {
+        let done = 0;
+        return w.q.enqueue({
+            playerId: p.id, kind: "capture", reserve: 1, perKind: 3, data: { roll, i },
+            handlers: {
+                step: () => { done += 1; return 16; }, done: () => done >= 80 * 30,
+                finish() { assert.ok(commitStoreFrame(w.store, { roll, itemN: i, frame: encodeStoreFrame(header({ by: p.name, byId: p.id }), sceneWords(i)), by: p.name, byId: p.id, playerId: p.id, playerName: p.name, now: w.t.tick }).ok); },
+                released: (j, reason) => clog.push([w.t.tick, `mine${i}`, reason]),
+            },
+        });
+    });
+    assert.ok(mine.every((r) => r.ok));
+    w.tick();
+    ui.answers.push(press(KEYS.btnDevelop));
+    dark.open(p, camPress(0));
+    await settle();
+    const job = w.q.jobsOf(p.id).find((j) => j.kind === "develop");
+    assert.ok(job, "the development is accepted beside the three captures");
+    assert.deepEqual(job.data.frames.map((f) => f.i), [0, 1, 2, 3, 4], "it planned the frames still being exposed");
+    assert.deepEqual(w.msgs.map((m) => m.key), [KEY_WAIT]);
+    let firstStep, shots = 0;
+    const glog = [];
+    const t0 = w.t.tick;
+    for (let k = 0; k < 400 && w.q.running(); k++) {
+        if (k % 40 === 5 && k < 170) {
+            assert.ok(w.capture(other, 4, glog).ok, `the guest's shot at tick ${k} is accepted`);
+            shots += 1;
+        }
+        const before = job.data.k + (job.data.cur ? 1 : 0) + job.data.results.size;
+        w.tick();
+        if (firstStep === undefined && job.data.k + (job.data.cur ? 1 : 0) + job.data.results.size !== before) {
+            firstStep = w.t.tick;
+            assert.deepEqual(clog.map((x) => x[1]), ["mine2", "mine3", "mine4"], "its first step: the three captures enqueued before it are released");
+            assert.ok([2, 3, 4].every((i) => hasFrame(w.store, roll, i)), "…and their frames are in the store");
+        }
+    }
+    assert.ok(firstStep !== undefined && firstStep > clog[2][0], "it started after them");
+    assert.ok(firstStep - t0 > 60, `it had waited ${firstStep - t0} ticks: past its patience, and still not before those three`);
+    assert.ok(shots >= 3 && glog.length === shots && glog.every((x) => x[2] === "done"), `the guest's ${shots} frames were all finished (${glog.map((x) => x[2])})`);
+    assert.equal(w.q.running(), false);
+    assert.equal(snapsOf(p).length, 5, "five snapshots: the three frames it waited for among them");
+    assert.deepEqual(camOf(p).film.dev, [0, 1, 2, 3, 4]);
+    assert.ok(!w.msgs.some((m) => m.key === DARK_MSG.changed));
     assert.deepEqual(w.errors, []);
 });
