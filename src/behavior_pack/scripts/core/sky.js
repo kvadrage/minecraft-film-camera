@@ -19,10 +19,12 @@
 //    (it fades between VIEW_OFFSET_SUN_DEG), in clear weather only; terrain never changes (F100). θ again from the
 //    picture's centre ray: the header's yaw and pitch, the basis develop.js casts the sky's rays with; neither the 4:3
 //    window, the zoom (vfov) nor where the sun lies in the frame matter (the data rules all three out).
-//  * The sun: a white square SUN_HALF_DEG·2 = 9.66° across; around it the halo, which takes back part of the offset and
-//    adds a glow: per channel add = c(ψ) + m(ψ)·offset by the angle ψ from the sun's centre (SUN_HALO, out to 21.5°),
-//    the same at every time of day — at sunset too, and with the sun just under the horizon (F104).
-//  * The moon: a textured square MOON_HALF_DEG·2 = 4.9° across, the full moon's 8×8 texels (MOON_FACE) along its sides,
+//  * The sun: a white square SUN_HALF_DEG·2 = 9.66° across facing the view, smaller the farther it is from the view's
+//    centre (× cos^BODY_SHRINK_POW θ, F104); around it the halo, which takes back part of the offset and adds a glow:
+//    per channel add = c(ψ) + m(ψ)·offset by the angle ψ from the sun's centre (SUN_HALO, out to 21.5°), the same at
+//    every time of day — at sunset too, and with the sun just under the horizon (F104).
+//  * The moon: a textured square MOON_HALF_DEG·2 = 4.9° across (shrinking off the centre like the sun), the full moon's
+//    8×8 texels (MOON_FACE) along its sides,
 //    with a bluish halo added (MOON_HALO_ADD at its edge, gone at MOON_HALO_END_DEG). Rain and thunder hide sun and moon.
 //    Stars (sparse points) are not drawn.
 //  * Nether: one uniform colour per biome = its fog colour (no sky); End: #0B080C.
@@ -107,6 +109,13 @@ export const VIEW_OFFSET_SUN_DEG = Object.freeze([-0.9, 0.3]);
 
 /** The sun is a square (retail: 158 px at 1×, 316 at 2× = 9.66° across, hard edges, F104); half its side, in degrees. */
 export const SUN_HALF_DEG = 4.83;
+/**
+ * The sun's square shrinks with the angle θ between the view and it: half its side = SUN_HALF_DEG·cos(θ)^BODY_SHRINK_POW
+ * (retail, measured in the sun's own plane: 4.83 at θ 0, 4.70 at 12°, 4.54 at 18°, 4.32 at 24°, 3.80 at 33.7°, 3.68 at
+ * 35.8°, within 0.02° of the law; the same at 1× and 2×, in every direction from the centre and at every tod — F104).
+ * The moon is assumed to do the same (measured near the centre only: 2.40 at 10°).
+ */
+export const BODY_SHRINK_POW = 1.28;
 /** The game draws the sun white (255 in every channel of the screen), at every time of day. */
 export const SUN_RGB = rgb(255, 255, 255);
 /**
@@ -129,7 +138,7 @@ export const SUN_HALO = Object.freeze([
 /** Beyond this angle from the sun's centre there is no halo (the table's last row). */
 export const SUN_HALO_END_DEG = 21.5;
 
-/** The moon is a square too (retail: the full moon's face 80 px at 1× = 4.9° across, F108); half its side, in degrees. */
+/** The moon is a square too (retail: the full moon's face 80 px at 1× = 4.9° across, F108); half its side, in degrees, facing the view. */
 export const MOON_HALF_DEG = 2.45;
 /** The full moon's texel colours (retail, the screen's own values). */
 export const MOON_TEXELS = Object.freeze([
@@ -347,12 +356,13 @@ export function viewOffset(cosTheta, sunY) {
  * @typedef {{
  *   dim: string, tod: number, wx: "clear" | "rain" | "thunder", uw: boolean,
  *   uniform: RGB | null, zenith: RGB, horizon: RGB, flat: boolean, view: Vec3, cosView: number, offset: number,
- *   sun: Vec3, moon: Vec3, moonLight: number, discs: boolean,
+ *   sun: Vec3, sunHalf: number, moon: Vec3, moonHalf: number, moonLight: number, discs: boolean,
  *   fog: RGB, fogStart: number, fogEnd: number
  * }} SkyEnv
  *   horizon: the frame's horizon colour, the sunrise tint mixed in by the view; flat: no gradient (a level view,
  *   FLAT_SKY_AT_LEVEL_VIEW); view: the picture's centre ray; cosView: cos of its angle to the sun; offset: the view offset
- *   taken from the whole sky and the haze.
+ *   taken from the whole sky and the haze; sunHalf, moonHalf: half the side of the sun's and the moon's squares in this
+ *   frame (bodyHalf).
  */
 
 /**
@@ -412,11 +422,23 @@ export function skyEnv(h) {
         fog = mixRgb(WATER_FOG_NIGHT, WATER_FOG_DAY, dayLevel);
     }
     return {
-        dim, tod, wx, uw, uniform, zenith, horizon, flat: FLAT_SKY_AT_LEVEL_VIEW && num(h.pitch) === 0, view, cosView, offset, sun, moon,
+        dim, tod, wx, uw, uniform, zenith, horizon, flat: FLAT_SKY_AT_LEVEL_VIEW && num(h.pitch) === 0, view, cosView, offset,
+        sun, sunHalf: bodyHalf(SUN_HALF_DEG, cosView), moon, moonHalf: bodyHalf(MOON_HALF_DEG, -cosView),
         moonLight: moonIllumination(h.moon),
         discs: dim === DIM_OVERWORLD && wx === "clear",
         fog, fogStart: range.start, fogEnd: range.end,
     };
+}
+
+/**
+ * Half the side of a sky body's square in a frame: full facing the view, × cos(θ)^BODY_SHRINK_POW off its centre (F104);
+ * 0 behind the view (never in a picture).
+ * @param {number} half the body's half side facing the view (SUN_HALF_DEG, MOON_HALF_DEG)
+ * @param {number} cosTheta cos of the angle between the view and the body
+ * @returns {number}
+ */
+export function bodyHalf(half, cosTheta) {
+    return cosTheta > 0 ? half * Math.min(1, cosTheta) ** BODY_SHRINK_POW : 0;
 }
 
 /**
@@ -517,7 +539,7 @@ export function skyColorAt(env, dir) {
     if (env.discs) {
         const sun = env.sun, cs = dir.x * sun.x + dir.y * sun.y + dir.z * sun.z;
         if (cs > COS_HALO_END) {
-            if (inSquare(dir, sun, SUN_HALF_DEG)) return [SUN_RGB[0], SUN_RGB[1], SUN_RGB[2]];
+            if (inSquare(dir, sun, env.sunHalf)) return [SUN_RGB[0], SUN_RGB[1], SUN_RGB[2]];
             const h = sunHalo(Math.acos(Math.min(1, cs)) / DEG);
             const rg = h[0] + h[1] * off;
             r += rg;
@@ -526,7 +548,7 @@ export function skyColorAt(env, dir) {
         }
         const moon = env.moon, light = env.moonLight, cm = dir.x * moon.x + dir.y * moon.y + dir.z * moon.z;
         if (light > 0 && cm > COS_MOON_HALO_END) {
-            const q = squareUV(dir, moon, MOON_HALF_DEG);
+            const q = squareUV(dir, moon, env.moonHalf);
             if (q && Math.abs(q.u) <= 1 && Math.abs(q.v) <= 1) {
                 const t = moonTexel(q.u, q.v);
                 r = lerp(r, t[0], light);
@@ -534,7 +556,7 @@ export function skyColorAt(env, dir) {
                 b = lerp(b, t[2], light);
             } else {
                 const psi = Math.acos(Math.min(1, cm)) / DEG;
-                const f = light * clamp(1 - (psi - MOON_HALF_DEG) / (MOON_HALO_END_DEG - MOON_HALF_DEG), 0, 1);
+                const f = light * clamp(1 - (psi - env.moonHalf) / (MOON_HALO_END_DEG - env.moonHalf), 0, 1);
                 r += MOON_HALO_ADD[0] * f;
                 g += MOON_HALO_ADD[1] * f;
                 b += MOON_HALO_ADD[2] * f;

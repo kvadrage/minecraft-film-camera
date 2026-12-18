@@ -8,10 +8,10 @@ import assert from "node:assert/strict";
 import {
     TICKS_PER_DAY, DIM_OVERWORLD, DIM_NETHER, DIM_END, NETHER_FOG, NETHER_DEFAULT, END_SKY, FOG_RANGES, WATER_FOG_DAY,
     WATER_FOG_NIGHT, SKY_COLOURS, HORIZON_FLOOR, SKY_PLANE_DEG, FLAT_SKY_AT_LEVEL_VIEW, VIEW_OFFSET_SCALE, VIEW_OFFSET_COS,
-    VIEW_OFFSET_SUN_DEG, SUNRISE_SUN_Y, SUNRISE_FADE_Y, SUN_HALF_DEG, SUN_RGB, SUN_HALO, SUN_HALO_END_DEG, MOON_HALF_DEG,
+    VIEW_OFFSET_SUN_DEG, SUNRISE_SUN_Y, SUNRISE_FADE_Y, SUN_HALF_DEG, BODY_SHRINK_POW, SUN_RGB, SUN_HALO, SUN_HALO_END_DEG, MOON_HALF_DEG,
     MOON_TEXELS, MOON_FACE, MOON_HALO_ADD, MOON_HALO_END_DEG,
     normDim, isSkyless, normWeather, normTod, celestialAngle, sunDirection, moonDirection, moonIllumination, skyBrightness,
-    skyColours, sunriseColour, viewOffset, skyEnv, fogFraction, squareUV, inSquare, planeShare, sunHalo, moonTexel,
+    skyColours, sunriseColour, viewOffset, skyEnv, fogFraction, squareUV, inSquare, planeShare, sunHalo, moonTexel, bodyHalf,
     skyColorAt, mixRgb, luma,
 } from "../../src/behavior_pack/scripts/core/sky.js";
 import { forwardFromRotation } from "../../src/behavior_pack/scripts/core/raymath.js";
@@ -205,6 +205,11 @@ const RETAIL = Object.freeze({
         ["D18000-p90", 18000, -90.001, -88.995, 60, 6.5, 83.76, 154.24, 5, 8, 14], ["D18000-p90", 18000, -90.001, -88.995, 60, 7.5, 82.45, 358.34, 2, 3, 7], ["D18000-p90", 18000, -90.001, -88.995, 60, 8.5, 81.4, 171.71, 0, 1, 2],
         ["D18000-p90", 18000, -90.001, -88.995, 60, 9.5, 80.53, 289.41, 0, 0, 1], ["D18000-p90", 18000, -90.001, -88.995, 60, 10.5, 79.51, 279.27, 0, 0, 1],
     ],
+    // the sun's square in its own plane by θ (its angle from the view's centre): [θ, half its side in degrees] — the white
+    // pixels back-projected (1300, 3000, 6000, 12000; 1× and 2×; the sun above, below, beside and diagonal to the centre),
+    // half a screen pixel (0.03°) added to the outermost pixel centres
+    sunSize: [[0, 4.83], [6, 4.79], [8.48, 4.79], [12, 4.70], [16.93, 4.58], [18, 4.54], [20, 4.47], [22.23, 4.39], [24, 4.32],
+        [25.36, 4.25], [33.72, 3.80], [35.8, 3.68]],
     // the level view: pitch exactly 0 (a flat sky) and ±0.5° (the gradient): [id, tod, yaw, pitch, vfov, el, az, r, g, b]
     level: [
         ["P0-1300-N-p0", 1300, -180, 0, 60, 4.16, 1.22, 170, 209, 254], ["P0-1300-N-p0", 1300, -180, 0, 60, 15.53, 359.75, 171, 210, 255], ["P0-1300-N-p0", 1300, -180, 0, 60, 24.59, 359.75, 171, 210, 255],
@@ -370,8 +375,21 @@ test("RETAIL: the sun's halo — near the sun the offset is taken back and a glo
     }
 });
 
-test("RETAIL: the sun is a white square 9.66° across — 158 px at 1× and 316 at 2× on the screen — centred on the celestial curve, its sides north–south and along its path; none in the rain", () => {
+test("RETAIL: the sun is a white square 9.66° across facing the view — 158 px at 1× and 316 at 2× on the screen — shrinking off the view's centre (× cos^1.28 θ: 8.6° at θ 24, the A5 framing), centred on the celestial curve, its sides north–south and along its path; none in the rain", () => {
     assert.equal(SUN_HALF_DEG, 4.83);
+    assert.equal(BODY_SHRINK_POW, 1.28);
+    for (const [th, half] of RETAIL.sunSize) {
+        const got = bodyHalf(SUN_HALF_DEG, Math.cos(th * DEG));
+        assert.ok(Math.abs(got - half) <= 0.03, `θ ${th}: ${got.toFixed(3)} vs the screen's ${half}`);
+    }
+    assert.equal(bodyHalf(SUN_HALF_DEG, -0.2), 0, "behind the view: none");
+    // the A5 framing (facing the sun 24° off): the square is 8.6°, a ray 4.5° under its centre is the halo, not the sun
+    const a5 = skyEnv({ tod: 1300, yaw: -90, pitch: -8 }), su = a5.sun;
+    assert.ok(Math.abs(2 * a5.sunHalf - 8.6) < 0.05, `${2 * a5.sunHalf}`);
+    const under = (deg) => ({ x: su.x * Math.cos(deg * DEG) + su.y * Math.sin(deg * DEG), y: su.y * Math.cos(deg * DEG) - su.x * Math.sin(deg * DEG), z: 0 });
+    assert.deepEqual(skyColorAt(a5, under(4.2)), [255, 255, 255]);
+    assert.notDeepEqual(skyColorAt(a5, under(4.5)), [255, 255, 255]);
+    assert.equal(skyEnv({ tod: 1300, yaw: -90, pitch: -32, vfov: 32.2 }).sunHalf, skyEnv({ tod: 1300, yaw: -90, pitch: -32 }).sunHalf, "the zoom does not matter");
     assert.deepEqual([...SUN_RGB], [255, 255, 255]);
     for (const [vfov, px] of [[60, 158], [32.2, 316]]) {
         const f = 540 / Math.tan((vfov / 2) * DEG);
@@ -393,6 +411,8 @@ test("RETAIL: the sun is a white square 9.66° across — 158 px at 1× and 316 
 test("RETAIL: the full moon — a square 4.9° across (80 px at 1×) of the game's own texels, the light top-left (north-west at the zenith) and the dark lower right, with a bluish halo added (16, 23, 40) at its edge, gone by 9°; a new moon is just the sky", () => {
     assert.equal(MOON_HALF_DEG, 2.45);
     assert.ok(Math.abs(2 * (540 / Math.tan(30 * DEG)) * Math.tan(MOON_HALF_DEG * DEG) - 80) < 1);
+    assert.ok(Math.abs(bodyHalf(MOON_HALF_DEG, Math.cos(10 * DEG)) - 2.40) < 0.03, "10° off the centre: 2.40 on the screen");
+    assert.ok(Math.abs(skyEnv({ tod: 18000, yaw: -90, pitch: -80 }).moonHalf - 2.40) < 0.03);
     assert.equal(MOON_FACE.length, 8);
     assert.ok(MOON_FACE.every((r) => r.length === 8 && r.every((i) => i >= 0 && i < MOON_TEXELS.length)));
     const midnight = skyEnv({ tod: 18000, moon: 0, yaw: -90, pitch: -89 });

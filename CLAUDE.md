@@ -194,10 +194,10 @@ Added by the second fix round (2026-12-17/18; the same terms):
   From the second fix round: water in front of a mob on land (a waterfall, an aquarium wall) is not seen, and a block
   before the water (a window, leaves) counts the air between as wall — each fix costs rays; the water reads are not in
   the 3 → 6 → 9 backoff; colours still off the game (F80: water bluer, flowers dark green, wool and concrete 1.2–1.3×
-  bright, grass-block sides tinted, the haze from 48 blocks); 16 levels and no dither keep the sky's contour bands and 2–3 rings in the sun's
-  halo (the owner disliked grain) — since v0.2.1 the sky's model follows the game at every measured pose (F100–F108)
-  and those 16 levels are its whole remaining error, CIELAB ΔE76 4–7 by clear day (F107; finer sky codes would be a new
-  picture format).
+  bright, grass-block sides tinted, the haze from 48 blocks); 16 levels and no dither keep the sky's contour bands and
+  2–3 rings in the sun's halo (the owner disliked grain) — since v0.2.1 the sky's model follows the game at every
+  measured pose (F100–F108) and those 16 levels are its whole remaining error, CIELAB ΔE76 4–7 by clear day (F107;
+  finer sky codes would be a new picture format).
 Added by the sky calibration (v0.2.1, 2026-12-18; the same terms):
 - **The sky re-fitted to the retail game** (`core/sky.js`, calib-sky's 310 poses, F100–F108): every frame developed
   from now on gets it — the beta's undeveloped 0.1.2 and 0.2.0 frames too; developed snapshots never change (decision
@@ -387,15 +387,15 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   Minecraft's sunrise colour by its alpha × cos⁴(θ/2) and the whole sky AND the haze lose the view offset
   VIEW_OFFSET_SCALE 255 × max(0, cos θ − VIEW_OFFSET_COS 0.8) (51 facing the sun, none from 36.9°, faded with the sun
   between VIEW_OFFSET_SUN_DEG −0.9° and +0.3°), θ = the angle between the picture's centre ray and the sun (vfov,
-  telephoto and where the sun lies in the frame do not matter); the sun a white SQUARE (SUN_HALF_DEG 4.83 = 9.66°
-  across) on the celestial curve with the halo table SUN_HALO (per 1° of ψ from its centre: red and green add
-  cRG + mRG·offset, blue cB + mB·offset, out to SUN_HALO_END_DEG 21.5°: the offset taken back near the sun and a glow
-  added, at every time of day); the full moon a 4.9° square (MOON_HALF_DEG 2.45) of the game's 8×8 texels (MOON_FACE,
-  MOON_TEXELS; other phases mixed into the sky by moonIllumination) with MOON_HALO_ADD (16,23,40) fading to
-  MOON_HALO_END_DEG 9°; no stars; the haze (env.fog) = the frame's horizon colour less the offset (under water the
-  blue water fog), from FOG_RANGES
-  (Overworld 48 → 104 blocks); the 16 levels leave a few contour bands, on purpose — and are the sky's whole
-  remaining error, F107),
+  telephoto and where the sun lies in the frame do not matter); the sun a white SQUARE on the celestial curve,
+  SUN_HALF_DEG 4.83 (9.66° across) facing the view and × cos^BODY_SHRINK_POW 1.28 of θ off it (bodyHalf: 8.6° at θ 24),
+  with the halo table SUN_HALO (per 1° of ψ from its centre: red and green add cRG + mRG·offset, blue cB + mB·offset,
+  out to SUN_HALO_END_DEG 21.5°: the offset taken back near the sun and a glow added, at every time of day); the full
+  moon a 4.9° square (MOON_HALF_DEG 2.45, shrinking alike) of the game's 8×8 texels (MOON_FACE, MOON_TEXELS; other
+  phases mixed into the sky by moonIllumination) with MOON_HALO_ADD (16,23,40) fading to MOON_HALO_END_DEG 9°; no stars;
+  the haze (env.fog) = the frame's horizon colour less the offset (under water the blue water fog), from FOG_RANGES
+  (Overworld 48 → 104 blocks); the 16 levels leave a few contour bands, on purpose — and are the sky's whole remaining
+  error, F107),
   `glyphs` (a picture = glyphs U+E200 + code on pages E2–F1, greys on F2; PICTURE_SCALES by width — every picture is
   192 GUI px wide; tiers **fine and text**, a stored 'simple' reads as fine), `caption` (caption lines, lore, biome
   keys).
@@ -1054,13 +1054,16 @@ tests/unit/sky.test.mjs RETAIL holds the game's colours with their poses):
   12000 facing the sun shows (143,127,104) at 0–8° = mix(the horizon, (237,157,51), 0.445) − 51. Along the horizon
   45–60° off the sun the game's tint is up to 0.055·alpha above cos⁴(θ/2) (5 levels of blue at sunset); facing up or
   down from the sun it fits within 0.01.
-- F104 **The sun** is a white (255,255,255) square 9.66° across with hard edges — 158 px at 1×, 316 at 2× — centred on
-  the celestial curve at every tod, sunset included (0.2.0 drew 8.6°; the 0.2.0 gate's 8.55° was a square cut by the
-  HUD). **Its halo is additive over the offset sky**, by ψ = the angle from its centre: add = c(ψ) + m(ψ)·offset per
-  channel (red = green; blue about 0.4 of it), e.g. at θ 0 +79/+79/+31 at ψ 5, +50 at 9, +12 at 15, faint to 20°;
-  near the sun red and green read about (160,205) whatever θ (the offset is taken back there); the same add at noon, at
-  sunset (on the orange horizon) and with the sun 3.5° under it (the glow above the horizon) — least squares over 45,000
-  grid samples, rms 2.2–3.4 levels on red and green (the game's halo is a blocky texture), 0.7–1.8 on blue.
+- - F104 **The sun** is a white (255,255,255) square with hard edges, centred on the celestial curve at every tod,
+  sunset included: 9.66° across facing the view (158 px at 1×, 316 at 2×), smaller the farther it is from the view's
+  centre — half its side in its own plane 4.83 × cos^1.28 θ (4.70 at θ 12, 4.54 at 18, 4.32 at 24, 3.80 at 33.7, 3.68 at
+  35.8; the same at 1× and 2×, above, below, beside or diagonal to the centre) — so the 0.2.0 gate's 8.55° at θ 24 and
+  0.2.0's 8.6° were right for that framing only. **Its halo is additive over the offset sky**, by ψ = the angle from its
+  centre: add = c(ψ) + m(ψ)·offset per channel (red = green; blue about 0.4 of it), e.g. at θ 0 +79/+79/+31 at ψ 5, +50
+  at 9, +12 at 15, faint to 20°; near the sun red and green read about (160,205) whatever θ (the offset is taken back
+  there); the same add at noon, at sunset (on the orange horizon) and with the sun 3.5° under it (the glow above the
+  horizon) — least squares over 45,000 grid samples, rms 2.2–3.4 levels on red and green (the game's halo is a blocky
+  texture), 0.7–1.8 on blue.
 - F105 **Rain and thunder** are neutral greys by the same brightness: horizon 102 in both, zenith 127.2 (rain) and 51
   (thunder), night (6,6,9) → 0 — no offset, tint, halo, sun or moon. After `/weather` the sky light settles in about
   5 s and the sky colour about 30 s later: the 0.2.0 re-walk's rain horizon (105–108,110–112,116–117) and F80's
@@ -1074,10 +1077,11 @@ tests/unit/sky.test.mjs RETAIL holds the game's colours with their poses):
   and thunder, 1.0–1.4 at night. v0.2.1's picture sky sits on that floor at every pose (median excess 0.00; the
   unquantized model ΔE76 0.2–0.4 by group); where the game's own value is near the midpoint of two levels a band of
   the picture can fall on either side (the 0.2.0 gate's A5 frame, 8–12°: G 171 between 160 and 182).
-- F108 **The moon** (full, tod 18000): a square 4.9° across (80 px at 1×) of 8×8 texels (217,228,255), (175,184,204),
-  (144,151,165), (116,125,147), (95,103,122), (80,86,102) — light toward the north-west at the zenith, dark at the lower
-  right; its halo adds (16,23,40) at its edge, (10,15,27) at 4.5°, nothing by 9°. Stars are sparse points from dusk to
-  dawn (not drawn). No cloud in any frame although Render Clouds was on. Other phases were not measured.
+- - F108 **The moon** (full, tod 18000): a square 4.9° across (80 px at 1×; 4.8° 10° off the view's centre) of 8×8
+  texels (217,228,255), (175,184,204), (144,151,165), (116,125,147), (95,103,122), (80,86,102) — light toward the
+  north-west at the zenith, dark at the lower right; its halo adds (16,23,40) at its edge, (10,15,27) at 4.5°, nothing
+  by 9°. Stars are sparse points from dusk to dawn (not drawn). No cloud in any frame although Render Clouds was on.
+  Other phases were not measured.
 - F109 **Real snapshots** (8 raw 160×120 frames, developed in node with 0.2.0's and v0.2.1's develop.js, each mapped
   onto its screenshot by the pinhole; sky ΔE76 per pixel, 0.2.0 → v0.2.1, the floor of F107 in brackets): facing the sun
   θ 0 9.05 → 4.14 (4.14), θ 12 8.06 → 5.39 (5.41), θ 24 3.96 → 4.10 (4.05), θ 42 10.56 → 4.12 (4.10), north 13.09 →
