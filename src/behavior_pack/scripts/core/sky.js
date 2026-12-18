@@ -24,9 +24,10 @@
 //    per channel add = c(ψ) + m(ψ)·offset by the angle ψ from the sun's centre (SUN_HALO, out to 21.5°), the same at
 //    every time of day — at sunset too, and with the sun just under the horizon (F104).
 //  * The moon: a textured square MOON_HALF_DEG·2 = 4.9° across (shrinking off the centre like the sun), the full moon's
-//    8×8 texels (MOON_FACE) along its sides,
-//    with a bluish halo added (MOON_HALO_ADD at its edge, gone at MOON_HALO_END_DEG). Rain and thunder hide sun and moon.
-//    Stars (sparse points) are not drawn.
+//    8×8 texels (MOON_FACE) along its sides, ADDED to the sky as the game blends it (F108: at midnight, over a black sky,
+//    the screen shows the texels themselves; at dusk and dawn the light ones clip to white and the dark ones show the sky
+//    under them), with a bluish halo added (MOON_HALO_ADD at its edge, gone at MOON_HALO_END_DEG). Rain and thunder hide
+//    sun and moon. Stars (sparse points) are not drawn.
 //  * Nether: one uniform colour per biome = its fog colour (no sky); End: #0B080C.
 //  * Haze (fog): the frame's horizon colour less the view offset (the far terrain on the game's screen fades into exactly
 //    that colour, F100; in rain and thunder the grey rain horizon), with a start/end distance per dimension and, in the
@@ -142,7 +143,11 @@ export const SUN_HALO_END_DEG = 21.5;
 
 /** The moon is a square too (retail: the full moon's face 80 px at 1× = 4.9° across, F108); half its side, in degrees, facing the view. */
 export const MOON_HALF_DEG = 2.45;
-/** The full moon's texel colours (retail, the screen's own values). */
+/**
+ * The full moon's texel colours: the screen's own values at midnight with the moon at the zenith, over a black sky — so
+ * exactly what the game adds to the sky (F108: at tod 13000 the texel (80, 86, 102) over the sky (71, 87, 110) shows
+ * (151, 173, 212), the light texels clip to white).
+ */
 export const MOON_TEXELS = Object.freeze([
     rgb(217, 228, 255), rgb(175, 184, 204), rgb(144, 151, 165), rgb(116, 125, 147), rgb(95, 103, 122), rgb(80, 86, 102),
 ]);
@@ -299,7 +304,8 @@ export function moonDirection(tod) {
 }
 
 /**
- * How lit the moon disc is: 1 at phase 0 (full), 0 at phase 4 (new), by cos (MoonPhaseCount 8). Unknown → 1.
+ * How lit the moon disc is: 1 at phase 0 (full), 0 at phase 4 (new), by cos (MoonPhaseCount 8) — the full moon's texels
+ * and halo are added × this (only the full moon was measured, F108). Unknown → 1.
  * @param {unknown} phase
  * @returns {number}
  */
@@ -538,8 +544,8 @@ export function moonTexel(u, v) {
 /**
  * The sky colour along a unit ray: the horizon-to-zenith gradient by the ray's elevation (none in a level view: env.flat),
  * less the frame's view offset;
- * then, in clear Overworld weather, the sun's halo and square and the moon's halo and face. Uniform skies (Nether,
- * End) ignore the direction. Every channel 0..255.
+ * then, in clear Overworld weather, the sun's halo (added) and square (white), the moon's halo and face (both added).
+ * Uniform skies (Nether, End) ignore the direction. Every channel 0..255.
  * @param {SkyEnv} env
  * @param {Vec3} dir
  * @returns {RGB}
@@ -564,10 +570,11 @@ export function skyColorAt(env, dir) {
         if (light > 0 && cm > COS_MOON_HALO_END) {
             const q = squareUV(dir, moon, env.moonHalf);
             if (q && Math.abs(q.u) <= 1 && Math.abs(q.v) <= 1) {
+                // added, as the game blends it (F108): over dusk's sky the light texels clip to white
                 const t = moonTexel(q.u, q.v);
-                r = lerp(r, t[0], light);
-                g = lerp(g, t[1], light);
-                b = lerp(b, t[2], light);
+                r += t[0] * light;
+                g += t[1] * light;
+                b += t[2] * light;
             } else {
                 const psi = Math.acos(Math.min(1, cm)) / DEG;
                 const f = light * clamp(1 - (psi - env.moonHalf) / (MOON_HALO_END_DEG - env.moonHalf), 0, 1);

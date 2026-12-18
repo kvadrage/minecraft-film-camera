@@ -201,6 +201,16 @@ const RETAIL = Object.freeze({
         ["D13000-W-p10", 13000, 90, -9.998, 60, 13.47, 7.5, 3.89, 271.22, 102, 110, 116], ["D13000-W-p10", 13000, 90, -9.998, 60, 13.47, 13.5, 6.74, 278.56, 80, 89, 107], ["D13000-W-p10", 13000, 90, -9.998, 60, 13.47, 15.5, 6.67, 258.1, 80, 88, 107],
         ["D13000-W-p10", 13000, 90, -9.998, 60, 13.47, 17.5, 6.59, 255.3, 79, 87, 107],
     ],
+    // the full moon's face over a dusk, dawn and night sky — the texel ADDED to the sky (the light ones clip to white at
+    // 13000 and 23000): one texel cell's inner 60 % each (36 screen px, all one colour), cells off the crosshair's lines;
+    // the ray at the cell's centre on the moon's square: [id, tod, yaw, pitch, vfov, el, az, r, g, b]
+    moonFace: [
+        ["D13000-E-p10", 13000, -90, -9.998, 60, 5.597, 87.865, 255, 255, 255], ["D13000-E-p10", 13000, -90, -9.998, 60, 5.599, 91.525, 151, 173, 212], ["D13000-E-p10", 13000, -90, -9.998, 60, 5.597, 92.135, 166, 190, 232],
+        ["D13000-E-p10", 13000, -90, -9.998, 60, 4.992, 88.476, 215, 238, 255], ["D13000-E-p10", 13000, -90, -9.998, 60, 4.384, 91.523, 187, 212, 255], ["D23000-W-p10", 23000, 90, -9.998, 60, 1.348, 268.481, 151, 173, 212],
+        ["D23000-W-p10", 23000, 90, -9.998, 60, 1.347, 272.125, 255, 255, 255], ["Dt13500-E-p10", 13500, -90, -9.998, 60, 13.799, 87.795, 236, 252, 255], ["Dt13500-E-p10", 13500, -90, -9.998, 60, 13.804, 91.575, 99, 110, 137],
+        ["Dt13500-E-p10", 13500, -90, -9.998, 60, 13.192, 88.428, 163, 176, 201], ["Dt13500-E-p10", 13500, -90, -9.998, 60, 12.58, 91.568, 136, 150, 183], ["Dt14000-E-p10", 14000, -90, -9.998, 60, 22.087, 87.733, 220, 232, 255],
+        ["Dt14000-E-p10", 14000, -90, -9.998, 60, 22.094, 91.62, 83, 90, 109], ["Dt14000-E-p10", 14000, -90, -9.998, 60, 21.494, 88.386, 147, 155, 173], ["Dt14000-E-p10", 14000, -90, -9.998, 60, 20.894, 91.608, 119, 129, 155],
+    ],
     // the terrain fog in settled rain and thunder, radial from the eye (1.62 above the flat grass): the share of the way
     // from the near ground's colour to the far one, by 8-block bins (the bin's mean distance): [id, weather, tod, [[d, f]…]]
     rainFog: [
@@ -418,7 +428,7 @@ test("RETAIL: the sun is a white square 9.66° across facing the view — 158 px
     assert.ok(Math.abs(Math.asin(sunDirection(1300).y) / DEG - 32.0) < 0.05);
 });
 
-test("RETAIL: the full moon — a square 4.9° across (80 px at 1×) of the game's own texels, the light top-left (north-west at the zenith) and the dark lower right, with a bluish halo added (16, 23, 40) at its edge, gone by 9°; a new moon is just the sky", () => {
+test("RETAIL: the full moon — a square 4.9° across (80 px at 1×) of the game's own texels ADDED to the sky: at midnight the texels themselves, at dusk and dawn the light ones clip to white and the dark ones show the sky under them (every cell within 2 levels); the light top-left (north-west at the zenith) and the dark lower right, with a bluish halo added (16, 23, 40) at its edge, gone by 9°; a new moon is just the sky", () => {
     assert.equal(MOON_HALF_DEG, 2.45);
     assert.ok(Math.abs(2 * (540 / Math.tan(30 * DEG)) * Math.tan(MOON_HALF_DEG * DEG) - 80) < 1);
     assert.ok(Math.abs(bodyHalf(MOON_HALF_DEG, Math.cos(10 * DEG)) - 2.40) < 0.03, "10° off the centre: 2.40 on the screen");
@@ -426,18 +436,30 @@ test("RETAIL: the full moon — a square 4.9° across (80 px at 1×) of the game
     assert.equal(MOON_FACE.length, 8);
     assert.ok(MOON_FACE.every((r) => r.length === 8 && r.every((i) => i >= 0 && i < MOON_TEXELS.length)));
     const midnight = skyEnv({ tod: 18000, moon: 0, yaw: -90, pitch: -89 });
-    // at the zenith u runs north → south (screen left → right facing east), v west → east (top → bottom)
+    /** The colour within `tol` levels of `want` in every channel. */
+    const near = (got, want, tol, msg) => assert.ok(maxDiff(got, want) <= tol, `${msg}: ${got.map((v) => v.toFixed(2))} vs ${[...want]}`);
+    // at midnight the sky under the moon is black (its horizon floor's last 0.007 at 87°: ≤ 0.2 a channel), so the
+    // screen showed the texels themselves; at the zenith u runs north → south (screen left → right facing east), v west
+    // → east (top → bottom)
     const tilt = (ax, az) => { const v = { x: Math.tan(ax * DEG), y: 1, z: Math.tan(az * DEG) }; const n = Math.hypot(v.x, v.y, v.z); return { x: v.x / n, y: v.y / n, z: v.z / n }; };
-    assert.deepEqual(skyColorAt(midnight, tilt(-2.2, -2.2)), [...MOON_TEXELS[0]], "north-west: the light (217, 228, 255)");
-    assert.deepEqual(skyColorAt(midnight, tilt(2.2, 2.2)), [...MOON_TEXELS[4]], "south-east: (95, 103, 122)");
+    near(skyColorAt(midnight, tilt(-2.2, -2.2)), MOON_TEXELS[0], 0.5, "north-west: the light (217, 228, 255)");
+    near(skyColorAt(midnight, tilt(2.2, 2.2)), MOON_TEXELS[4], 0.5, "south-east: (95, 103, 122)");
     assert.deepEqual([...moonTexel(-0.9, 0.9)], [...MOON_TEXELS[MOON_FACE[0][0]]]);
     assert.deepEqual([...moonTexel(0.9, -0.9)], [...MOON_TEXELS[MOON_FACE[7][7]]]);
     // off the diagonal, as the screen showed them (facing east, looking up): the top row's 7th texel is the darkest
     // (80, 86, 102), the 7th row's first one (116, 125, 147)
     const lim = Math.tan(midnight.moonHalf * DEG);
     const onFace = (u, v) => { const d = { x: -v * lim, y: 1, z: u * lim }; const n = Math.hypot(d.x, d.y, d.z); return { x: d.x / n, y: d.y / n, z: d.z / n }; };
-    assert.deepEqual(skyColorAt(midnight, onFace(0.625, 0.875)), [80, 86, 102]);
-    assert.deepEqual(skyColorAt(midnight, onFace(-0.875, -0.625)), [116, 125, 147]);
+    near(skyColorAt(midnight, onFace(0.625, 0.875)), [80, 86, 102], 0.5, "the top row's 7th texel");
+    near(skyColorAt(midnight, onFace(-0.875, -0.625)), [116, 125, 147], 0.5, "the 7th row's first texel");
+    // over the dusk, dawn and early-night sky: the game ADDS the face (13000: the dark texel (80, 86, 102) over the horizon
+    // (71, 87, 110) is (151, 173, 212), the light one white) — replacing the sky by the texel was 39–86 levels off there
+    checkTable(RETAIL.moonFace, ["id", "tod", "yaw", "pitch", "vfov", "el", "az", "r", "g", "b"], 2, "the moon's face");
+    const dusk = skyEnv({ tod: 13000, yaw: -90, pitch: -10, moon: 0 }), onDark = rayAz(5.599, 91.525);
+    const under = skyColorAt({ ...dusk, moonLight: 0 }, onDark);
+    near(skyColorAt(dusk, onDark), under.map((v, k) => Math.min(255, v + MOON_TEXELS[5][k])), 1e-9, "the sky + the texel");
+    const half = skyEnv({ tod: 13000, yaw: -90, pitch: -10, moon: 2 });
+    near(skyColorAt(half, onDark), under.map((v, k) => v + MOON_TEXELS[5][k] * moonIllumination(2)), 1e-9, "a half moon adds half (phases not measured)");
     checkTable(RETAIL.moonHalo, ["id", "tod", "yaw", "pitch", "vfov", "psi", "el", "az", "r", "g", "b"], 3.5, "the moon's halo");
     assert.deepEqual([...MOON_HALO_ADD], [16, 23, 40]);
     assert.equal(MOON_HALO_END_DEG, 9);

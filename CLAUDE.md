@@ -398,12 +398,13 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   SUN_HALF_DEG 4.83 (9.66° across) facing the view and × cos^BODY_SHRINK_POW 1.28 of θ off it (bodyHalf: 8.6° at θ 24),
   with the halo table SUN_HALO (per 1° of ψ from its centre: red and green add cRG + mRG·offset, blue cB + mB·offset,
   out to SUN_HALO_END_DEG 21.5°: the offset taken back near the sun and a glow added, at every time of day); the full
-  moon a 4.9° square (MOON_HALF_DEG 2.45, shrinking alike) of the game's 8×8 texels (MOON_FACE, MOON_TEXELS; other
-  phases mixed into the sky by moonIllumination) with MOON_HALO_ADD (16,23,40) fading to MOON_HALO_END_DEG 9°; no stars;
-  the haze (env.fog) = the frame's horizon colour less the offset (in rain and thunder the grey rain horizon; under
-  water the blue water fog), from FOG_RANGES — the game's own fog, radial: the Overworld in clear weather 76 → 112
-  blocks, in rain and thunder 26 → 80 with a dry eye (under water the clear range), F106; the 16 levels leave a few
-  contour bands, on purpose — and are the sky's whole remaining error, F107),
+  moon a 4.9° square (MOON_HALF_DEG 2.45, shrinking alike) of the game's 8×8 texels ADDED to the sky as the game blends
+  it (MOON_FACE, MOON_TEXELS: at dusk and dawn the light texels clip to white, F108; other phases added × moonIllumination,
+  not measured) with MOON_HALO_ADD (16,23,40) fading to MOON_HALO_END_DEG 9°; no stars; the haze (env.fog) = the frame's
+  horizon colour less the offset (in rain and thunder the grey rain horizon; under water the blue water fog), from
+  FOG_RANGES — the game's own fog, radial: the Overworld in clear weather 76 → 112 blocks, in rain and thunder 26 → 80
+  with a dry eye (under water the clear range), F106; the 16 levels leave a few contour bands, on purpose — and are the
+  sky's whole remaining error, F107),
   `glyphs` (a picture = glyphs U+E200 + code on pages E2–F1, greys on F2; PICTURE_SCALES by width — every picture is
   192 GUI px wide; tiers **fine and text**, a stored 'simple' reads as fine), `caption` (caption lines, lore, biome
   keys).
@@ -1094,8 +1095,13 @@ tests/unit/sky.test.mjs RETAIL holds the game's colours with their poses):
 - F108 **The moon** (full, tod 18000): a square 4.9° across (80 px at 1×; 4.8° 10° off the view's centre) of 8×8
   texels (217,228,255), (175,184,204), (144,151,165), (116,125,147), (95,103,122), (80,86,102) — light toward the
   north-west at the zenith, dark at the lower right; its halo adds (16,23,40) at its edge, (10,15,27) at 4.5°, nothing
-  by 9°. Stars are sparse points from dusk to dawn (not drawn). No cloud in any frame although Render Clouds was on.
-  Other phases were not measured.
+  by 9°. **The game adds the moon to the sky** (like the sun's halo; at midnight the sky under it is black, so those are
+  the texels themselves): at tods 13000 and 23000 (the moon 3.5° up) a dark texel over the horizon (71,87,110) shows
+  (151,173,212), the light ones (255,255,255); at 13500 (99,110,137) = the sky (19,24,35) + (80,86,102); at 14000 the
+  sky's (3,4,7) on top — every inner texel cell within 1 level of sky + texel (replacing the sky by the texel was 39–86
+  levels off by dusk and dawn; in a developed picture's moon 29.0 → 3.9 ΔE76 per pixel at 13000, floor 3.4). Stars are
+  sparse points from dusk to dawn (not drawn). No cloud in any frame although Render Clouds was on. Other phases were
+  not measured.
 - F109 **Real snapshots** (8 raw 160×120 frames, developed in node with 0.2.0's and v0.2.1's develop.js, each mapped
   onto its screenshot by the pinhole; sky ΔE76 per pixel, 0.2.0 → v0.2.1, the floor of F107 in brackets): facing the sun
   θ 0 9.05 → 4.14 (4.14), θ 12 8.06 → 5.39 (5.41), θ 24 3.96 → 4.10 (4.05), θ 42 10.56 → 4.12 (4.10), north 13.09 → 4.07
@@ -1211,4 +1217,5 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   `HORIZON_BAND_DEG` / `GRADIENT_DEG` / `zenithShare` (the sky plane: SKY_PLANE_DEG, planeShare), the linear additive
   halo `SUN_HALO_ADD` / `haloWeight` (the SUN_HALO table), the flat moon `MOON_RGB` and v0.1's moon halo `MOON_HALO_A`
   (MOON_TEXELS / MOON_FACE, MOON_HALO_ADD); the Overworld haze from 48 blocks (FOG_RANGES 76 … 112); after the review:
-  one haze range for every weather (rain and thunder: FOG_RANGES.weather 26 … 80, F106).
+  the moon's texels REPLACING the sky (a lerp by the phase — 78–86 levels off at dusk: they are added, F108) and one
+  haze range for every weather (rain and thunder: FOG_RANGES.weather 26 … 80, F106).
