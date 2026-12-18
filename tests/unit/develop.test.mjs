@@ -220,7 +220,7 @@ test("TINT_TEXTURE reaches only biome tints: no foliage flag, an albedo outside 
         [nearBlock({ ...base, albedo: 86, flags: 0 }), false, "a tint-ramp entry without the flag (the add-on's own blocks use some as plain colours)"],
         [nearBlock({ ...base, albedo: 7, flags: FLAG_FOLIAGE }), false, "foliage in a map colour (flowers, crops: PLANT)"],
         [nearBlock({ ...base, albedo: 63, flags: FLAG_FOLIAGE }), false, "just below the ramp"],
-        [nearBlock({ ...base, albedo: 128, flags: FLAG_FOLIAGE | FLAG_WATER }), false, "the water ramp, just above it"],
+        [nearBlock({ ...base, albedo: 128, flags: FLAG_FOLIAGE | FLAG_GLASS }), false, "the water ramp, just above it (grass through a tinting glass can land there)"],
         [packPixel({ kind: KIND_ENTITY, ...base, albedo: 86, flags: FLAG_FOLIAGE }), false, "an entity"],
         [nearBlock({ ...base, albedo: 64, flags: FLAG_FOLIAGE }), true, "the ramp's first entry"],
         [nearBlock({ ...base, albedo: 127, flags: FLAG_FOLIAGE | FLAG_GLASS }), true, "its last, seen through glass (a glass multiplies: the factor is still right)"],
