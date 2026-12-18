@@ -813,11 +813,14 @@ checks; BDS 1.26.66.1 in Docker under emulation on this Mac unless marked, never
   items, chest, frames and preferences too); a half-shot roll goes on (frames 0–4 W1 80×60, the next R1 160×120);
   old frames develop into P2 pictures at their own 80×60 — the picture v0.1.2 made of them, in true colour (block
   means within 5.9 of 255; fixture `tests/unit/fixtures/world_v012_developed.json` = v0.1.2's own development, NEVER
-  regenerated); old P1 snapshots open on page F5; a full v0.1 roll the camera could not rewind is rewound at the next
-  press with room; a stored tier 'simple' reads fine. The 'upgrade:' E2E passes on 1.26.66.1, 1.26.70.3 and 1.26.30.5.
-  Downgrade (0.2 → 0.1.2, measured): BDS loads the lower pack without a warning; 0.1 data keeps working, 0.2 frames
-  and snapshots read 'damaged', a Photo Frame with a P2 snapshot reads empty and a tap hangs another snapshot OVER it;
-  a shot under 0.1.2 drops the film's `dev` list. Untouched 0.2 data reads again under 0.2.
+  regenerated; since the second fix round that is the development with `{tintTexture: 1}`, still within 5.9 with
+  0.2's sky — today's darkens the biome-tinted grass and leaves by TINT_TEXTURE, 4,420 of the fixture's 14,400 pixels
+  and no other, block means 15–24 off in colour, B/W and night: upgrade.test.mjs); old P1 snapshots open on page F5; a
+  full v0.1 roll the camera could not rewind is rewound at the next press with room; a stored tier 'simple' reads fine.
+  The 'upgrade:' E2E passes on 1.26.66.1, 1.26.70.3 and 1.26.30.5. Downgrade (0.2 → 0.1.2, measured): BDS loads the
+  lower pack without a warning; 0.1 data keeps working, 0.2 frames and snapshots read 'damaged', a Photo Frame with a
+  P2 snapshot reads empty and a tap hangs another snapshot OVER it; a shot under 0.1.2 drops the film's `dev` list.
+  Untouched 0.2 data reads again under 0.2.
 - F66 (a session WITHOUT the add-on destroys its items; one run, a bot as the real client) a world still naming pack
   0.1.2 with only 0.2.0 installed starts WITHOUT the add-on on BDS ('Configured pack … was not found and was ignored',
   'Pack Stack - None'; the other way round the lower pack loads silently — a BDS host must rewrite
@@ -877,14 +880,15 @@ marked, never the iPad; each in a committed test, re-checked by its round's revi
   includeLiquidBlocks true and includePassableBlocks false passes 1, 3 and 6 blocks of water and returns the block
   under it; with includePassableBlocks true it returns the water at the surface. `getBlock` of water: isLiquid true,
   isWaterlogged false; a cow standing on the floor of water 1–6 deep reads `isInWater` true.
-- F76 (E2E 'viewfinder: thermal v0.2 hot blocks the walk missed', both builds) No getBlockFromRay returns fire or soul
-  fire: aimed at a fire cell's middle, passable blocks on or off, the ray lands on the block behind; `getBlock` reads
-  'minecraft:fire' (block_colors_v1 flags both fires hot). Read in the cell in front of a struck face, fire was marked
-  5 ticks after the raise; the jittered grid marked the test's 2×2 lava and magma pools at 65 ticks (its 4th cycle).
+- F76 (E2E 'viewfinder: thermal v0.2 hot blocks the walk missed', both builds) No getBlockFromRay returns fire: aimed
+  at a fire cell's middle, passable blocks on or off, the ray lands on the block behind; `getBlock` reads
+  'minecraft:fire' (block_colors_v1 flags both fires hot; soul fire was not probed — FIRE_TYPES reads it the same way).
+  Read in the cell in front of a struck face, fire was marked 5–8 ticks after the raise; the jittered grid marked the
+  test's 2×2 lava and magma pools at 65–68 ticks (its 4th cycle).
 - F77 (E2E 'viewfinder: thermal v0.2 the water walks' cost', Date.now in 1-ms steps over 15 emissions, a loaded Mac)
   A `getBlock` read with isLiquid costs 10.7 µs on 1.26.66.1 — the iPad's build — and 2.7 µs on 1.26.70.3 (4×); an
   occlusion getBlockFromRay to a mob 10–25 blocks away 20 / 10 µs. 40 squids 1–6.5 blocks under an 8-deep sea need
-  527–530 water reads an emission (8 ms / 3 ms) without WATER_READ_BUDGET; with it the emission tick averaged 7.4 ms on
+  526–530 water reads an emission (8 ms / 3 ms) without WATER_READ_BUDGET; with it the emission tick averaged 7.4 ms on
   1.26.66.1 and 5.0–5.8 ms on 1.26.70.3, against 3.7 / 5.1 ms for the 28-cow herd in the same runs. Squids under
   slowness 255, teleported back every tick, stay put and read `isInWater` true.
 - F78 (the same E2E as F76, both builds) The hot grid's rays (includePassableBlocks true) strike a standing torch and a
