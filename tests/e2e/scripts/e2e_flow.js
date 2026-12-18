@@ -365,7 +365,7 @@ test("flow: the main story at 160×120 through the real shutter — three quick 
         const rv = await drive(async () => { sim.useItemInSlot(0); }, [press(K.menuFrames), press(K.next), press(K.again), press(K.next)], 30);
         input.sneaking(sim, false);
         const v = shownTo(rv, sim);
-        check("Sneak + Aim: the camera menu says 'Exposing… wait for the frame', offers [View frames] first and no [Eject film]", hasKey(v[0]?.title, K.menuTitle) && hasKey(v[0]?.body, K.menuExposing) &&
+        check("Sneak + Aim: the camera menu says 'Film: 3/12 …' and 'The last frames are still being exposed …', offers [View frames] first and no [Eject film]", hasKey(v[0]?.title, K.menuTitle) && hasKey(v[0]?.body, K.menuFilm) && hasKey(v[0]?.body, K.menuExposing) &&
             buttonKeys(v[0])[0] === K.menuFrames && !buttonKeys(v[0]).includes(K.menuEject), { body: v[0]?.body, buttons: buttonKeys(v[0]) });
         check("[View frames] → frame 1: its negative, drawn under the 160-wide picture marker ('Frame 1/12 ∙ 1×')", is160(v[1]) && JSON.stringify(argsOf(captionOf(v[1]?.title))) === '["1","12","1×"]' &&
             v[1]?.body === negativeBody(roll, 0), { title: v[1]?.title, picture: parsePicture(typeof v[1]?.body === "string" ? v[1].body : "") && { ...parsePicture(v[1].body), values: undefined } });
@@ -734,7 +734,7 @@ test("flow: [Develop] at the table while the player's own three frames still exp
     }
 }, { nocheats: true });
 
-test("flow: the eject while frames still expose — the camera menu shows 'Exposing… wait for the frame' and no [Eject film], ENGINE.film.eject answers 'Camera busy' (nothing moves); once they are stored the menu's [Eject film] asks ('Unshot frames are lost: 10') and gives an Exposed Film with both frames", async () => {
+test("flow: the eject while frames still expose — the camera menu shows 'Film: 2/12 …' with 'The last frames are still being exposed …' and no [Eject film], ENGINE.film.eject answers 'Camera busy' (nothing moves); once they are stored the menu's [Eject film] asks ('Unshot frames are lost: 10') and gives an Exposed Film with both frames", async () => {
     let roll;
     scriptedStart();
     captureStart();
@@ -754,7 +754,7 @@ test("flow: the eject while frames still expose — the camera menu shows 'Expos
         await sleep(2);
         const rm = await drive(async () => { sim.useItemInSlot(0); }, [], 5);
         const menu = shownTo(rm, sim)[0];
-        check("the camera menu meanwhile: 'Exposing… wait for the frame', [View frames], no [Eject film]", hasKey(menu?.body, K.menuExposing) && buttonKeys(menu).includes(K.menuFrames) && !buttonKeys(menu).includes(K.menuEject),
+        check("the camera menu meanwhile: 'Film: 2/12 …' and 'The last frames are still being exposed …', [View frames], no [Eject film]", hasKey(menu?.body, K.menuFilm) && hasKey(menu?.body, K.menuExposing) && buttonKeys(menu).includes(K.menuFrames) && !buttonKeys(menu).includes(K.menuEject),
             { body: menu?.body, buttons: buttonKeys(menu) });
         const bar0 = CAPTURE.calls.length;
         const rj = await drive(async () => { M.ENGINE.film.eject(sim); }, [], 3);
