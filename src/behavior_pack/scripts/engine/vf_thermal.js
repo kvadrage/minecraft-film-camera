@@ -213,8 +213,9 @@ export function createThermal(ctx, platform, viewOf) {
 
     /**
      * core emitV2's occlusion ray on a dimension: the first block (liquids hit, passable blocks skipped — the spike:
-     * grass, flowers, open doors don't hide a mob) up to `d` blocks → its entry distance and |cos| of the struck face,
-     * from core rayBox on the block's cell (never faceLocation, F49); { t: Infinity } for none; null when it throws.
+     * grass, flowers, open doors don't hide a mob) up to `d` blocks → its entry distance, |cos| of the struck face and
+     * its normal, from core rayBox on the block's cell (never faceLocation, F49); { t: Infinity } for none; null when it
+     * throws.
      * A ray that starts inside a block gets that block back (F50: a head in a cobweb, a mob's centre in one): it is cast
      * once more from just past that cell, so the block around the eye (or the aim) never hides everything (that second
      * cast is rare and not counted in core RAY_BUDGET). A partial block in the aim's own cell (a slab or snow under a
@@ -244,7 +245,8 @@ export function createThermal(ctx, platform, viewOf) {
                 }
                 if (!h || !h.entry) return { t: Infinity, cos: 1 };
                 const n = NORMALS[h.entry.face];
-                return { t: base + h.entry.t, cos: Math.abs(u.x * n[0] + u.y * n[1] + u.z * n[2]) || 1 };
+                // the face's normal too: a reverse ray's far surface is reused as a plane by the candidate's other aims
+                return { t: base + h.entry.t, cos: Math.abs(u.x * n[0] + u.y * n[1] + u.z * n[2]) || 1, n: { x: n[0], y: n[1], z: n[2] } };
             } catch {
                 stats.losThrows++;
                 return null;

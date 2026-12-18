@@ -10,7 +10,7 @@ import {
     pointsInBox, towardEye, intervalFor, nextLevel, dueViewers, hotDue, viewerDemand, viewerLoad,
     hotGridRows, hotGridDone, hotGridRays, isHotBlock, collectHot,
     targetsV2, topAim, aimCount, markV2, xrayAllowed, markerColorV2, dimmed, emitV2, QUERY_MAX, PREFILTER_MAX, nearestInCone,
-    WIDE_EXTENT, isWide, focusOf, pictureHalfAngle, leadAim,
+    WIDE_EXTENT, isWide, focusOf, pictureHalfAngle, leadAim, occluderThickness, XRAY_COS_MIN, SPAN_EPS,
 } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { rayBox } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { LARGE_TYPES, BOX_REACH } from "../../src/behavior_pack/scripts/engine/entities.js";
@@ -55,7 +55,7 @@ function voxelRay(cells) {
         }
         if (!best) return { t: Infinity, cos: 1 };
         const n = NORMALS[best.face];
-        return { t: best.t, cos: Math.abs(dir.x * n[0] + dir.y * n[1] + dir.z * n[2]) || 1 };
+        return { t: best.t, cos: Math.abs(dir.x * n[0] + dir.y * n[1] + dir.z * n[2]) || 1, n: { x: n[0], y: n[1], z: n[2] } };
     });
 }
 /** Cells x0..x1 × y0..y1 × z0..z1 (inclusive). */
@@ -365,6 +365,44 @@ test("v0.2 x-ray: a mob behind a wall ≤ 3 blocks thick within 28 blocks shows 
     assert.deepEqual([at27.rays, at27.stats.top, at27.stats.back], [3, 0, 1], "centre, top (also hidden), reverse");
     const at30 = emitV2([{ id: "c", heat: "warm", box: cowAt(30) }], [], false, env(voxelRay(high)));
     assert.deepEqual([at30.spawns.length, at30.stats.back], [0, 0], "beyond 28: hidden, no reverse ray");
+});
+
+test("v0.2 a wall up to XRAY_SPAN blocks THICK shows the mob on the lines a player looks along (the walk: a wall exactly 3 thick never did — the span along the line is 3 / cos θ > 3 on every line not level and square to the wall): square on, 25° and 45° to the side, from a tower; a 4-thick wall hides at every angle; beyond 60° off square the stone along the line counts half", () => {
+    assert.deepEqual([XRAY_COS_MIN, SPAN_EPS], [0.5, 1e-6]);
+    assert.equal(occluderThickness(3), 3, "head-on: the span");
+    for (const deg of [10, 30, 45, 59]) {
+        const c = Math.cos(deg * DEG);
+        assert.ok(Math.abs(occluderThickness(3 / c, c) - 3) < 1e-12, `${deg}°: a 3-thick wall measures 3`);
+    }
+    assert.equal(occluderThickness(8, 0.2), 4, "grazing (78°): half the span");
+    assert.equal(occluderThickness(4, -1), 4, "the cosine's sign does not matter");
+    assert.equal(occluderThickness(2, NaN), 2, "no cosine: head-on");
+    // the walk's scene: the eye 1.62 above the floor, a stone wall z 5…8 (3 thick) 4 high and wide; adult cows 2.5 blocks
+    // behind it, straight ahead and to the side; then the same wall 4 thick (z 5…9)
+    const eyeTo = (q) => Math.hypot(q.x - EYE.x, q.y - EYE.y, q.z - EYE.z);
+    for (const [name, eye] of [["standing", EYE], ["on a tower 3 up", { x: 0, y: EYE.y + 3, z: 0 }]]) {
+        for (const x of [0, 4.7, 10.5]) {
+            const deg = Math.round(Math.atan2(x, 10.5) / DEG);
+            const cow = [{ id: "c", heat: "warm", box: cowAt(10.5, x) }];
+            const three = emitV2(cow, [], false, env(voxelRay(slab(-30, 30, 64, 67, 5, 7)), { eye }));
+            assert.equal(three.spawns.length, 2, `${name}, ${deg}° to the side, 3 thick: both points shown (${JSON.stringify(three.stats)})`);
+            for (const sp of three.spawns) {
+                assert.deepEqual(sp.rgb, DIM_WARM, "dimmed: seen through the wall");
+                assert.ok(sp.z < 5 && sp.z > 2, `in front of the wall's near face: ${sp.z}`);
+            }
+            const four = emitV2(cow, [], false, env(voxelRay(slab(-30, 30, 64, 67, 5, 8)), { eye }));
+            assert.equal(four.spawns.length, 0, `${name}, ${deg}° to the side, 4 thick: hidden`);
+        }
+    }
+    // the old rule on the same scene: the span along the line — over 3 for the level line to the cow straight ahead
+    const u = { x: 0, y: (64.65 + 0.3 - EYE.y), z: 10.05 };
+    assert.ok(3 * Math.hypot(u.y, u.z) / u.z > 3 + 1e-3, "3 / cos θ > 3 even 4° off level: why it never showed");
+    // grazing: a cow 64° off square behind the 3-thick wall — about 7 blocks of stone on the line: hidden
+    const graze = emitV2([{ id: "g", heat: "warm", box: cowAt(10, 21) }], [], false, env(voxelRay(slab(-40, 40, 64, 67, 5, 7))));
+    assert.equal(graze.spawns.length, 0, `64° off square: hidden (${JSON.stringify(graze.stats)})`);
+    // 50° off square: still the wall's thickness — shown
+    const fifty = emitV2([{ id: "f", heat: "warm", box: cowAt(10.5, 12.5) }], [], false, env(voxelRay(slab(-40, 40, 64, 67, 5, 7))));
+    assert.ok(fifty.spawns.length >= 1 && eyeTo(fifty.spawns[0]) < 9, `50° off square: shown (${JSON.stringify(fifty.stats)})`);
 });
 
 test("v0.2 the far top fallback (the skeptic: a cow's back over a 1-block wall was hidden): a far blob hidden at its centre is drawn at its top, bright, when that clears the occluder — also inside the x-ray range, instead of the dimmed x-ray blob", () => {

@@ -36,10 +36,15 @@
 //    occluded → a far blob first tries its box top (TOP_AIM: a cow's back over a wall shows bright, the skeptic's
 //    partly-hidden case), else, x-ray: drawn just in front of the first occluding block's near face (markV2: pulled
 //    OCC_PULL, more on an oblique face), at OCC_DIM brightness, only when the box centre is ≤ XRAY_RANGE away and the
-//    occluded span (first → last occluding surface on that line: a reverse ray from the aim toward the eye, cached per
-//    candidate for SPAN_CACHE_TICKS; no surface found = the whole rest of the way) is ≤ XRAY_SPAN — a house wall shows
-//    a mob, a hill or the ground under a cave does not. Players: like mobs, but through blocks only when not sneaking.
-//    A ray that throws (a non-ticking chunk) hides that aim.
+//    occluder is at most XRAY_SPAN THICK — a house wall shows a mob, a hill or the ground under a cave does not. The
+//    thickness (occluderThickness, the v0.2 walk: a wall exactly 3 thick never showed the mob, the span ALONG the line
+//    is 3 / cos θ) is the occluded span on that line (first → last occluding surface: a reverse ray from the aim toward
+//    the eye, cached per candidate for SPAN_CACHE_TICKS; no surface found = the whole rest of the way) times the cosine
+//    between the line and the near face's normal, that cosine taken as at least XRAY_COS_MIN: a line within 60° of
+//    square on to the wall measures the wall's own thickness; a more grazing line counts half the stone along it (a
+//    3-thick wall then hides from about 60° on, a 4-thick one at every angle).
+//    Players: like mobs, but through blocks only when not sneaking. A ray that throws (a non-ticking chunk) hides that
+//    aim.
 //    The herd (the v0.2 walk's skeptic: 24 cows ahead used up the 40 rays every emission, 4 cows behind them in clear
 //    sight never got a marker): an emission first gives every candidate ONE aim (its middle point), those served least
 //    recently first (env.served, per viewer: a candidate that got no ray last time leads the next emission), and only
@@ -116,8 +121,16 @@ export const NEAR_POINTS_D = 16;
 export const PROJECT_MAX = 16;
 /** Occluded targets are shown only when the box centre is at most this far (owner default 2026-12-13: 28 blocks). */
 export const XRAY_RANGE = 28;
-/** ...and only when the occluded span on the line of sight is at most this (owner default: a wall ≤ 3 blocks thick). */
+/** ...and only when the occluder is at most this thick (owner default: a wall ≤ 3 blocks thick; occluderThickness). */
 export const XRAY_SPAN = 3;
+/**
+ * occluderThickness: the occluded span on the line × the cosine between the line and the near face's normal, the cosine
+ * taken as at least this — lines within 60° of square on to a wall measure its own thickness, more grazing ones half the
+ * stone along them (the handbook's 'thickness up to XRAY_SPAN' for the lines a player looks along).
+ */
+export const XRAY_COS_MIN = 0.5;
+/** Rounding allowance of the thickness test (a 3-thick wall measures 3 ± 1e-12). */
+export const SPAN_EPS = 1e-6;
 /** An occluded marker sits at least this far in front of the occluder's near face (the spike's occPull). */
 export const OCC_PULL = 0.15;
 /** The colour factor of an occluded marker (additive particle: dimmer; retail: distinguishable at night). */
@@ -525,10 +538,14 @@ export function collectHot(hits) {
  * @property {number} backT the aim → the first block toward the eye (read only when occluded; Infinity: none found)
  * @property {number} [cos] |u · the struck face's normal| (1: head-on)
  */
-/** @typedef {{t: number, cos: number}} OccHit  the first block on an occlusion ray: its entry distance (Infinity: none) and |cos| of the struck face */
+/** @typedef {{t: number, cos: number, n?: Vec3}} OccHit  the first block on an occlusion ray: its entry distance (Infinity: none), |cos| of the struck face and that face's outward normal (when known) */
 /** @typedef {(from: Vec3, dir: Vec3, dist: number) => OccHit | null} OcclusionRay  the engine's ray up to `dist` blocks; null: it threw (a non-ticking chunk) */
 /** @typedef {{id: string, heat: HeatClass, box: Aabb, isPlayer?: boolean, sneaking?: boolean}} EmitCandidate  a candidate with a fresh box */
-/** @typedef {{tick: number, farD: number}} SpanEntry  a candidate's far occluding surface (its distance from the eye) at a tick */
+/**
+ * @typedef {{tick: number, farD: number, p?: Vec3, n?: Vec3}} SpanEntry  a candidate's far occluding surface at a tick: its
+ *   distance from the eye on the aim that measured it, and (when the reverse ray named its face) a point of it and its
+ *   normal — the candidate's other aims meet that plane on their own lines (farOn), not at the first aim's distance
+ */
 /**
  * @typedef {Object} EmitEnv
  * @property {Vec3} eye the viewer's eye (getHeadLocation())
@@ -631,9 +648,25 @@ export function aimCount(box, eye) {
 }
 
 /**
+ * How thick an occluder is for the x-ray rule (XRAY_SPAN): the span it takes on the line of sight × the cosine between
+ * the line and the normal of the face the line enters it by, that cosine at least XRAY_COS_MIN — a wall's own thickness
+ * for every line within 60° of square on to it (the span alone is thickness / cos θ: a 3-thick wall read 3.02 or more
+ * on every line not level and square to it, so it never showed the mob — the v0.2 walk); half the span for a more
+ * grazing line.
+ * @param {number} span the occluded span along the line (blocks)
+ * @param {number} [cos] |line · the near face's normal| (default 1: head-on)
+ * @returns {number}
+ */
+export function occluderThickness(span, cos = 1) {
+    const c = Number.isFinite(cos) ? clamp(Math.abs(cos), 0, 1) : 1;
+    return span * Math.max(c, XRAY_COS_MIN);
+}
+
+/**
  * The marker of one aim after its occlusion rays (null: hidden). Clear sight: at min(d, PROJECT_MAX). Occluded: only
- * x-ray-allowed candidates whose centre is within XRAY_RANGE and whose occluded span is ≤ XRAY_SPAN (backT Infinity:
- * the reverse ray found no surface — water is hit only from air — so the span is taken as the whole rest of the way),
+ * x-ray-allowed candidates whose centre is within XRAY_RANGE and whose occluder is at most XRAY_SPAN thick
+ * (occluderThickness of the occluded span, with los.cos of the near face — backT Infinity: the reverse ray found no
+ * surface, so the span is taken as the whole rest of the way),
  * drawn in front of the occluder's near face: pulled OCC_PULL, and on an oblique face by the share ang × tan α of the
  * distance that keeps the camera-facing billboard in front of it, at most half the way.
  * @param {Vec3} eye
@@ -649,7 +682,7 @@ export function markV2(eye, t, los, xrayOk) {
     if (!(hitT < t.d - LOS_EPS)) return place(Math.min(t.d, PROJECT_MAX), false);
     if (!xrayOk || !(t.dc <= XRAY_RANGE)) return null;
     const far = Number.isFinite(los.backT) ? t.d - los.backT : t.d;
-    if (!(far - hitT <= XRAY_SPAN)) return null;
+    if (!(occluderThickness(far - hitT, los.cos ?? 1) <= XRAY_SPAN + SPAN_EPS)) return null;
     const cos = clamp(los.cos ?? 1, 0.3, 1);
     const tan = Math.sqrt(1 - cos * cos) / cos;
     const m = Math.max(hitT * 0.5, Math.min(hitT - OCC_PULL, hitT * (1 - t.ang * tan)));
@@ -749,13 +782,19 @@ export function emitV2(cands, hot, includeHot, env) {
         let backT;
         const e = env.spans.get(c.id);
         if (e && env.now >= e.tick && env.now - e.tick < SPAN_CACHE_TICKS) {
-            backT = t.d - e.farD;
+            backT = t.d - farOn(e, eye, t);
             stats.cached++;
         } else if (rays + later < RAY_BUDGET) {
             stats.back++;
             const b = cast(t.q, { x: -t.u.x, y: -t.u.y, z: -t.u.z }, t.d);
             backT = b === null ? 0 : b.t; // a throw: as if the occluder reached the aim (hidden unless thin)
-            env.spans.set(c.id, { tick: env.now, farD: t.d - backT });
+            /** @type {SpanEntry} */
+            const entry = { tick: env.now, farD: t.d - backT };
+            if (b !== null && Number.isFinite(b.t) && b.n) {
+                entry.p = { x: t.q.x - t.u.x * b.t, y: t.q.y - t.u.y * b.t, z: t.q.z - t.u.z * b.t };
+                entry.n = { x: b.n.x, y: b.n.y, z: b.n.z };
+            }
+            env.spans.set(c.id, entry);
         } else {
             return starve(); // no ray left for the span: not guessed
         }
@@ -841,6 +880,25 @@ export function emitV2(cands, hot, includeHot, env) {
         }
     }
     return { spawns: out, rays, stats };
+}
+
+/**
+ * The far occluding surface of a span entry on an aim's own line (its distance from the eye): where the line meets the
+ * plane of the face the reverse ray struck (a wall's back face: exact for each of the candidate's aims — the distance
+ * the first aim measured is a little off on another, oblique line, enough to put a 3-thick wall over 3), within
+ * [0, the aim's distance]; the entry's distance when it has no plane or the line runs along it.
+ * @param {SpanEntry} e @param {Vec3} eye @param {{d: number, u: Vec3}} t
+ * @returns {number}
+ */
+export function farOn(e, eye, t) {
+    if (e.p && e.n) {
+        const den = e.n.x * t.u.x + e.n.y * t.u.y + e.n.z * t.u.z;
+        if (Math.abs(den) > 1e-6) {
+            const fd = (e.n.x * (e.p.x - eye.x) + e.n.y * (e.p.y - eye.y) + e.n.z * (e.p.z - eye.z)) / den;
+            if (Number.isFinite(fd) && fd > 0) return Math.min(fd, t.d);
+        }
+    }
+    return e.farD;
 }
 
 /**

@@ -832,6 +832,64 @@ const filler = (fills) => (x0, y0, z0, x1, y1, z1, block) => {
     cmd(`fill ${x0} ${y0} ${z0} ${x1} ${y1} ${z1} ${block}`);
 };
 
+test("viewfinder: thermal v0.2 a wall exactly 3 thick (the walk: it never showed the mob, the span along the line was 3 / cos θ) — adult cows straight ahead, 31° and 42° to the side show through a 3-thick stone wall, dimmed in front of its near face; a 4-thick wall hides all three", async () => {
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
+    const mobs = [], fills = [];
+    const fill = filler(fills);
+    let W;
+    try {
+        const sim = spawnSim("filmcam_vf_wall3", X0, Z0, 0);
+        camera(sim, { slot: 0, mode: "thermal" });
+        await sleep(14);
+        fill(X0 - 13, Y, Z0 + 5, X0 + 13, Y + 3, Z0 + 7, "stone"); // z Z0+5…Z0+7: 3 thick, 4 high
+        const cows = [
+            pinnedMob(mobs, "minecraft:cow", { x: X0 + 0.5, y: Y, z: Z0 + 11.5 }),
+            pinnedMob(mobs, "minecraft:cow", { x: X0 + 7.5, y: Y, z: Z0 + 11.5 }),
+            pinnedMob(mobs, "minecraft:cow", { x: X0 - 9.5, y: Y, z: Z0 + 10.5 }),
+        ];
+        check("raised in the thermal view", raiseNow(sim) && vfOf(sim)?.mode === "thermal", vfOf(sim));
+        const T = __vf.engine?.thermal;
+        await sleep(20);
+        W = watchEmissions(T, sim.id);
+        await sleep(18);
+        W.stop();
+        const eye = sim.getHeadLocation();
+        const sideDeg = cows.map((c) => Math.round(Math.atan2(Math.abs(c.location.x - eye.x), c.location.z - eye.z) * 180 / Math.PI));
+        // the rays as the server answers them (evidence): eye → each cow's centre, and back from the cow's centre
+        const probe = (from, to) => {
+            const d = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z }, n = Math.hypot(d.x, d.y, d.z);
+            try {
+                const h = dim.getBlockFromRay(from, { x: d.x / n, y: d.y / n, z: d.z / n }, { maxDistance: 40, includeLiquidBlocks: true, includePassableBlocks: false });
+                return h ? { block: h.block.typeId, at: h.block.location, face: String(h.face) } : null;
+            } catch (e) { return String(e); }
+        };
+        info("3-thick wall", { sideDeg, emissions: W.list.length, rays: W.list.map((e) => e.rays), probes: cows.map((c) => ({ fwd: probe(eye, c.getAABB().center), back: probe(c.getAABB().center, eye) })),
+            stats: W.list.at(-1)?.stats, ids: cows.map((c) => c.id) });
+        check("the scene: the cows are adults, straight ahead and 31° / 42° to the side", cows.every((c) => c.getAABB().extent.y > 0.6) && sideDeg[0] <= 1 && sideDeg[1] >= 28 && sideDeg[2] >= 38, sideDeg);
+        for (const [i, c] of cows.entries()) {
+            const marks = W.list.flatMap((e) => e.spawns.filter((sp) => sp.id === c.id));
+            const per = W.list.filter((e) => e.spawns.some((sp) => sp.id === c.id)).length;
+            check(`3 thick, ${sideDeg[i]}° to the side: the cow shows through the wall in every emission (dimmed, in front of the near face z ${Z0 + 5}, on its line of sight)`,
+                W.list.length >= 4 && per === W.list.length && marks.every((sp) => sp.rgb[0] === OCC_DIM && sp.z < Z0 + 5 && sp.z > eye.z && angleAt(eye, sp, c.getAABB().center) < 0.12),
+                { emissions: W.list.length, per, marks: marks.slice(0, 3) });
+        }
+        fill(X0 - 13, Y, Z0 + 8, X0 + 13, Y + 3, Z0 + 8, "stone"); // 4 thick now
+        await sleep(12);
+        W = watchEmissions(T, sim.id);
+        await sleep(18);
+        W.stop();
+        const any = W.list.flatMap((e) => e.spawns.filter((sp) => cows.some((c) => c.id === sp.id)));
+        check("4 thick: none of the three shows (thicker than XRAY_SPAN at every angle)", W.list.length >= 4 && any.length === 0, { emissions: W.list.length, any: any.slice(0, 3), stats: W.list.at(-1)?.stats });
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        W?.stop();
+        for (const e of mobs) try { e.remove(); } catch { /* */ }
+        for (const f of fills) cmd(`fill ${f[0]} ${f[1]} ${f[2]} ${f[3]} ${f[4]} ${f[5]} air`);
+    }
+}, { nocheats: true });
+
 test("viewfinder: thermal v0.2 the herd (the walk's skeptic: 24 adult cows 6–14 blocks ahead, 4 cows ~25 blocks out in clear sight above them never got a marker in 3.5 s) — all 28 are candidates and every one gets a marker within 9 ticks (3 emissions); rays ≤ 40 and spawns ≤ 48 per emission; rays and script time per emission are logged", async () => {
     const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
     const mobs = [], fills = [];
