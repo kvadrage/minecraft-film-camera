@@ -433,3 +433,4 @@ filmcam.viewer.again=Look again
 filmcam.msg.frame.unreadable=This snapshot needs a newer Film Camera
 filmcam.msg.frame.kept=The snapshot stays here for a newer Film Camera
 filmcam.viewer.newer=A newer Film Camera may still show it: keep it
+filmcam.dark.kept=They stay on the film: a newer Film Camera may develop them
