@@ -52,7 +52,8 @@ import { dimensionName, modeName, processName, zoomText } from "../core/caption.
  *   (FRAME_BYTES_EST per frame), no longer shown. The world's real total is worldBytes (getDynamicPropertyTotalByteCount).
  */
 
-const SEP = " ∙ ";
+/** The inline separator: a no-break space before "∙", so a wrapped line never starts with it (it reads as a bullet). */
+const SEP = `${NBSP}∙ `;
 /** @param {number | undefined} n */
 const num = (n) => (typeof n === "number" && Number.isFinite(n) ? String(Math.round(n * 10) / 10) : "?");
 /** Whole milliseconds as a RawMessage ('1234 ms', units from the lang). @param {number | undefined} n */

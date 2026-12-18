@@ -321,10 +321,10 @@ test("the hidden-stores line names the vanilla blocks and mobs by the game's own
 test("the handbook's clearer lines (integration check 2026-12-13): each player's room for rolls, the portion line heads the costs, a blank frame has no picture", () => {
     const en = readLang("en_US"), ru = readLang("ru_RU");
     // the number is FILM_SHARE_MAX in rolls (core/guide_content.js): what one photographer may keep, not the world's store
-    assert.equal(en.get("filmcam.guide.film.store"), "Undeveloped film is kept in the world ∙ room for rolls per player: %s");
-    assert.equal(ru.get("filmcam.guide.film.store"), "Непроявленная плёнка хранится в мире ∙ у каждого места для плёнок: %s");
-    assert.equal(en.get("filmcam.guide.dark.portion"), "Frames per portion: %s ∙ one portion costs:");
-    assert.equal(ru.get("filmcam.guide.dark.portion"), "Кадров на одну порцию: %s ∙ одна порция стоит:");
+    assert.equal(en.get("filmcam.guide.film.store"), "Undeveloped film is kept in the world\u00a0∙ room for rolls per player: %s");
+    assert.equal(ru.get("filmcam.guide.film.store"), "Непроявленная плёнка хранится в мире\u00a0∙ у каждого места для плёнок: %s");
+    assert.equal(en.get("filmcam.guide.dark.portion"), "Frames per portion: %s\u00a0∙ one portion costs:");
+    assert.equal(ru.get("filmcam.guide.dark.portion"), "Кадров на одну порцию: %s\u00a0∙ одна порция стоит:");
     assert.equal(en.get("filmcam.guide.film.blank"), "A blank frame has no picture any more (lost or already developed): it costs nothing");
     assert.equal(ru.get("filmcam.guide.film.blank"), "В пустом кадре картинки больше нет (потеряна или уже проявлена): за него не платят");
     // the portion line is the header of the cost lines under it (core/guide_content.js puts them right after it)
@@ -355,8 +355,8 @@ test("the settings page explains capture load: the hint starts with the page's o
 test("the /filmcam:status page: the pack's name as its title in every language, the rays line says it reads 0 while developing, [OK] is the game's own word", () => {
     for (const code of LANGS) assert.equal(readLang(code).get("filmcam.status.title"), "Film Camera", `${code}: the pack's name, untranslated`);
     // the work queue counts rays only for captures: during a development the last work tick has none
-    assert.equal(readLang("en_US").get("filmcam.status.rays"), "Rays in the last work tick (0 while developing): %s ∙ time: %s");
-    assert.equal(readLang("ru_RU").get("filmcam.status.rays"), "Лучей за последний рабочий тик (при проявке 0): %s ∙ время: %s");
+    assert.equal(readLang("en_US").get("filmcam.status.rays"), "Rays in the last work tick (0 while developing): %s\u00a0∙ time: %s");
+    assert.equal(readLang("ru_RU").get("filmcam.status.rays"), "Лучей за последний рабочий тик (при проявке 0): %s\u00a0∙ время: %s");
     for (const code of LANGS) assert.ok(!readLang(code).has("filmcam.status.ok"), `${code}: the pages' [OK] is the vanilla gui.ok (RU «ОК»), not our own key`);
 });
 
@@ -398,8 +398,8 @@ test("Russian: [Take the snapshot] is «Забрать снимок», never «�
 
 test("Russian /filmcam:inspect: the roll id is the film's code («Код плёнки»), not a film called «abcd1234»", () => {
     const ru = readLang("ru_RU");
-    assert.equal(ru.get("filmcam.cmd.inspect.roll"), "Код плёнки: %s ∙ кадров в хранилище: %s");
-    assert.equal(ru.get("filmcam.cmd.inspect.snapshot"), "Снимок: %s ∙ код плёнки %s ∙ кадр %s");
+    assert.equal(ru.get("filmcam.cmd.inspect.roll"), "Код плёнки: %s\u00a0∙ кадров в хранилище: %s");
+    assert.equal(ru.get("filmcam.cmd.inspect.snapshot"), "Снимок: %s\u00a0∙ код плёнки %s\u00a0∙ кадр %s");
 });
 
 test("Russian: the handbook's item-frame lines say «обычная рамка», next to the chapter's «фоторамка» lines", () => {
@@ -547,8 +547,8 @@ test("v0.2 /filmcam:inspect names a roll's frames: stored, developed, being expo
 
 test("v0.2 /filmcam:status: the store line shows the byte budget itself (no 'about' / «около»: an estimated part is named by its own note); the frames being exposed have their line", () => {
     const en = readLang("en_US"), ru = readLang("ru_RU");
-    assert.equal(en.get("filmcam.status.store_old"), "Rolls unseen for %s: %s ∙ store data: %s");
-    assert.equal(ru.get("filmcam.status.store_old"), "Плёнок не видно дольше %s: %s ∙ данные хранилища: %s");
+    assert.equal(en.get("filmcam.status.store_old"), "Rolls unseen for %s: %s\u00a0∙ store data: %s");
+    assert.equal(ru.get("filmcam.status.store_old"), "Плёнок не видно дольше %s: %s\u00a0∙ данные хранилища: %s");
     for (const code of LANGS) assert.ok(!/about|около/i.test(readLang(code).get("filmcam.status.store_old")), `${code}: v0.1's estimate wording`);
     assert.equal(en.get("filmcam.status.store_est"), "frames sized by estimate: %s");
     assert.equal(ru.get("filmcam.status.store_est"), "кадров по оценке: %s");
@@ -636,14 +636,14 @@ test("v0.2 the raised camera's refusals: a hovering Creative player may raise, s
 test("v0.2 the first-raise chat lines say what the camera menu holds — the frames on the film still in the camera ([View frames], owner wish 5), the film ([Eject film]) and the mode — before its keys; the keys and the handbook pointer stay", () => {
     const WANT = {
         en_US: {
-            "filmcam.msg.hint.first": "Camera menu (frames, film, mode): %s + Aim / Shoot ∙ the Camera Handbook explains the rest",
-            "filmcam.vf.hint.first_controller": "Camera menu (frames, film, mode): %s + Use ∙ the Camera Handbook explains the rest",
-            "filmcam.vf.hint.first_keyboard": "Camera menu (frames, film, mode): Shift + right click ∙ the Camera Handbook explains the rest",
+            "filmcam.msg.hint.first": "Camera menu (frames, film, mode): %s + Aim / Shoot\u00a0∙ the Camera Handbook explains the rest",
+            "filmcam.vf.hint.first_controller": "Camera menu (frames, film, mode): %s + Use\u00a0∙ the Camera Handbook explains the rest",
+            "filmcam.vf.hint.first_keyboard": "Camera menu (frames, film, mode): Shift + right click\u00a0∙ the Camera Handbook explains the rest",
         },
         ru_RU: {
-            "filmcam.msg.hint.first": "Меню камеры (кадры, плёнка, режим): %s + «Навести / Снять» ∙ остальное — в Справочнике фотографа",
-            "filmcam.vf.hint.first_controller": "Меню камеры (кадры, плёнка, режим): %s + «Использовать» ∙ остальное — в Справочнике фотографа",
-            "filmcam.vf.hint.first_keyboard": "Меню камеры (кадры, плёнка, режим): Shift + ПКМ ∙ остальное — в Справочнике фотографа",
+            "filmcam.msg.hint.first": "Меню камеры (кадры, плёнка, режим): %s + «Навести / Снять»\u00a0∙ остальное — в Справочнике фотографа",
+            "filmcam.vf.hint.first_controller": "Меню камеры (кадры, плёнка, режим): %s + «Использовать»\u00a0∙ остальное — в Справочнике фотографа",
+            "filmcam.vf.hint.first_keyboard": "Меню камеры (кадры, плёнка, режим): Shift + ПКМ\u00a0∙ остальное — в Справочнике фотографа",
         },
     };
     WANT.en_GB = WANT.en_US;
@@ -704,4 +704,41 @@ test("v0.2 frames: data this version can't read is not called empty or lost — 
         assert.ok(at > 0 && lines.lastIndexOf("## frames v0.2") === at, `${code}: the block`);
         assert.deepEqual(lines.slice(at + 1, at + 5).map((x) => x.split("=")[0]), ["filmcam.msg.frame.unreadable", "filmcam.msg.frame.kept", "filmcam.viewer.newer", "filmcam.dark.kept"], code);
     }
+});
+
+// ── v0.2 texts round (2026-12-17, the first retail walk of v0.2: touch, Android 26.70 against BDS 1.26.70.3) ─────
+/**
+ * Texts that never wrap, so their inline " ∙ " keeps a plain space: the actionbar's lines (one line, ≤ 48 characters —
+ * tests/unit/actionbar_width.mjs) and the camera menu's first line (≤ 30 characters, also the camera's lore). Every other
+ * text may wrap in a form body or in chat, and a wrapped line that starts with "∙" reads as a new bullet.
+ */
+const ONE_LINE = Object.freeze([
+    "filmcam.msg.vf.status", "filmcam.msg.vf.status_nofilm", "filmcam.vf.status_ready",
+    "filmcam.msg.hint.touch", "filmcam.msg.hint.keyboard", "filmcam.msg.hint.controller", "filmcam.vf.hint.sneak_shoots",
+    "filmcam.msg.item.exposed", "filmcam.msg.item.snapshot", "filmcam.msg.film.loaded",
+    "filmcam.msg.menu.film", "filmcam.msg.menu.nofilm", "filmcam.vf.menu_ready",
+]);
+
+test("v0.2 an inline '∙' never starts a wrapped line: a no-break space (U+00A0) before every ' ∙ ' inside a text — the retail walk read 'Thermal view: … glow' / '∙ far ones as one spot' as a new bullet (handbook, film page, /filmcam:inspect)", () => {
+    const plain = / ∙/; // an ordinary space before the separator: the game may break the line right there
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        let glued = 0;
+        for (const [k, v] of lang) {
+            if (ONE_LINE.includes(k)) continue;
+            assert.ok(!plain.test(v), `${code} ${k}: "${v.replace(/\u00a0/g, "<NBSP>")}" — U+00A0 before an inline ∙`);
+            assert.ok(!v.startsWith("∙"), `${code} ${k}: a bullet belongs to the code (text.js BULLET), not to a value`);
+            glued += (v.match(/\u00a0∙ /g) ?? []).length;
+        }
+        assert.ok(glued >= 40, `${code}: the rule bites (${glued} glued separators)`);
+        // the one-line texts: still there, still with a separator, and really short
+        for (const k of ONE_LINE) assert.ok(lang.has(k) && lang.get(k).includes(" ∙ "), `${code} ${k}: listed as a one-line text`);
+        for (const [k, args] of [["filmcam.msg.menu.film", ["12", "12", lang.get("filmcam.mode.thermal")]], ["filmcam.msg.menu.nofilm", [lang.get("filmcam.mode.thermal")]],
+            ["filmcam.vf.menu_ready", [lang.get("filmcam.mode.thermal")]]]) {
+            let i = 0;
+            const line = lang.get(k).replace(/%s/g, () => args[i++]);
+            assert.ok([...line].length <= 30, `${code} ${k}: "${line}" (${[...line].length}) must stay one short line`);
+        }
+    }
+    // the code's own separators (engine/cmd_text.js, core/guide_content.js, core/caption.js) follow it: engine_book_cmd.test.mjs
 });

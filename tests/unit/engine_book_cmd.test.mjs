@@ -225,7 +225,7 @@ test("v0.2 /filmcam:status: the film store line shows the byte budget — used/a
         assert.equal(storedBytes(ctx.store), 2 * FRAME_BYTES_EST, "the budget counts both by estimate");
         assert.deepEqual(data(b), { rawtext: [
             { translate: "filmcam.status.kb", with: { rawtext: [{ text: `${kbText(2 * FRAME_BYTES_EST)}/${kbText(FILM_STORE_BYTES_MAX)}` }] } },
-            { text: " ∙ " },
+            { text: "\u00a0∙ " },
             { translate: "filmcam.status.store_est", with: { rawtext: [{ text: "2" }] } },
         ] });
         assert.equal(`${kbText(2 * FRAME_BYTES_EST)}/${kbText(FILM_STORE_BYTES_MAX)}`, "52.1/4996.9", "52.1 of 4996.9 KB");
@@ -264,7 +264,7 @@ test("v0.2 /filmcam:status: 'Frames being exposed: N' counts the capture jobs in
             await flush();
             const line = lineOf(c.shown[0].body, "filmcam.status.exposing");
             assert.equal(arg(line, "filmcam.status.exposing", 0), "2", "two capture jobs; the develop job is no frame being exposed");
-            assert.deepEqual(line.rawtext.map((x) => x.translate ?? x.text), ["filmcam.status.exposing", " ∙ ", "filmcam.status.capture_ms"], "'Frames being exposed: 2 ∙ capture time per tick: …'");
+            assert.deepEqual(line.rawtext.map((x) => x.translate ?? x.text), ["filmcam.status.exposing", "\u00a0∙ ", "filmcam.status.capture_ms"], "'Frames being exposed: 2 ∙ capture time per tick: …' (U+00A0 before ∙: a wrap never starts a line with it)");
             assert.equal(arg(findKey(line, "filmcam.status.capture_ms"), "filmcam.status.ms", 0), String(ms), `pacer level ${level}`);
             assert.match(h.status(CONSOLE).message ?? "", new RegExp(`frames being exposed 2 at ${ms} ms per tick;`));
         }
