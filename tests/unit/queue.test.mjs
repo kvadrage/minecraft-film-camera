@@ -2,11 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    QUEUE_CAP, PLAYER_CAPTURES_MAX, JOB_WATCHDOG_TICKS, JOB_MAX_TICKS, SHUTTER_RELOCK_TICKS, MIN_RAYS_PER_TICK, CLOCK_CHECK_EVERY, RAY_MS_BY_LOAD,
-    CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT, SLOW_TICK_MS, RECOVER_TICKS,
+    QUEUE_CAP, PLAYER_CAPTURES_MAX, PLAYER_DEVELOPS_MAX, DEVELOP_PATIENCE_TICKS, DEVELOP_TURN_TICKS, JOB_WATCHDOG_TICKS, JOB_MAX_TICKS,
+    SHUTTER_RELOCK_TICKS, MIN_RAYS_PER_TICK, CLOCK_CHECK_EVERY, RAY_MS_BY_LOAD, CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT, SLOW_TICK_MS, RECOVER_TICKS,
     createQueue, jobs, size, isEmpty, jobOf, jobsOf, findJob, isPlayerBusy, enqueue, startNext, release, releasePlayer,
     jobAge, watchdog, reservedFrames, queueStatus, rayBudgetMs, raysPerTick, ticksForJob, runSlice, park, parkedJobs,
-    perPlayerLimit, createPacer, pace, captureBudgetMs, markWork,
+    perPlayerLimit, perKindLimit, createPacer, pace, captureBudgetMs, markWork, nextUp, isAside, asideJobs,
 } from "../../src/behavior_pack/scripts/core/queue.js";
 
 /** @param {any} r */
@@ -15,9 +15,12 @@ function ok(r) {
     return r.job;
 }
 
-test("the numbers: cap 16 (v0.2: 3 captures per player), watchdog 400 ticks without work (20 s) and 2400 in all (2 min), relock 10, floor 32 rays, clock every 16 rays, develop 5 / 2.5 ms, captures 20 → 10 → 5 ms (light 5) after ticks over 60 ms, 20 fast ticks to step back", () => {
+test("the numbers: cap 16 (v0.2: 3 captures and one development per player), a starving development's patience 60 ticks and its turn 20, watchdog 400 ticks without work (20 s) and 2400 of holding the slot (2 min), relock 10, floor 32 rays, clock every 16 rays, develop 5 / 2.5 ms, captures 20 → 10 → 5 ms (light 5) after ticks over 60 ms, 20 fast ticks to step back", () => {
     assert.equal(QUEUE_CAP, 16);
     assert.equal(PLAYER_CAPTURES_MAX, 3);
+    assert.equal(PLAYER_DEVELOPS_MAX, 1);
+    assert.equal(DEVELOP_PATIENCE_TICKS, 60);
+    assert.equal(DEVELOP_TURN_TICKS, 20);
     assert.deepEqual([...CAPTURE_RAY_MS], [20, 10, 5]);
     assert.equal(CAPTURE_RAY_MS_LIGHT, 5);
     assert.equal(SLOW_TICK_MS, 60);
@@ -30,10 +33,10 @@ test("the numbers: cap 16 (v0.2: 3 captures per player), watchdog 400 ticks with
     assert.deepEqual({ ...RAY_MS_BY_LOAD }, { normal: 5, light: 2.5 });
 });
 
-test("FIFO with one active job world-wide; capture and develop jobs share the slot", () => {
+test("one active job world-wide; captures and developments share the slot; each kind is FIFO among its own", () => {
     const q = createQueue();
     const a = ok(enqueue(q, { playerId: "A", kind: "capture", reserve: 1 }, 0));
-    const b = ok(enqueue(q, { playerId: "B", kind: "develop" }, 1));
+    const b = ok(enqueue(q, { playerId: "B", kind: "capture", reserve: 1 }, 1));
     const c = ok(enqueue(q, { playerId: "C", kind: "capture", reserve: 1 }, 2));
     assert.equal(size(q), 3);
     assert.equal(startNext(q, 5), a);
@@ -41,13 +44,228 @@ test("FIFO with one active job world-wide; capture and develop jobs share the sl
     assert.equal(startNext(q, 6), a, "still the same active job");
     assert.equal(a.startedTick, 5, "activation tick unchanged");
     assert.deepEqual(jobs(q).map((j) => j.jobId), [a.jobId, b.jobId, c.jobId]);
+    assert.deepEqual(jobs(q).map((j) => j.seq), [1, 2, 3], "seq: the order of enqueueing");
     release(q, a.jobId, 10);
-    assert.equal(startNext(q, 11), b, "the develop job is next");
+    assert.equal(startNext(q, 11), b, "captures: first in, first out");
     release(q, b.jobId, 20);
     assert.equal(startNext(q, 21), c);
     release(q, c.jobId, 30);
     assert.equal(startNext(q, 31), null);
     assert.ok(isEmpty(q));
+    // developments among themselves: first in, first out
+    const d1 = ok(enqueue(q, { playerId: "A", kind: "develop" }, 40));
+    const d2 = ok(enqueue(q, { playerId: "B", kind: "develop" }, 41));
+    assert.equal(startNext(q, 42), d1);
+    assert.equal(startNext(q, 43), d1, "a waiting development does not set an active one aside");
+    release(q, d1.jobId, 50);
+    assert.equal(startNext(q, 51), d2);
+});
+
+test("v0.2 rule (a), captures before developments: with the slot free the oldest waiting capture is taken before any waiting development — also one enqueued long before it (the old queue was FIFO: a frame waited for the whole development ahead of it)", () => {
+    const q = createQueue();
+    const d1 = ok(enqueue(q, { playerId: "A", kind: "develop" }, 0));
+    const d2 = ok(enqueue(q, { playerId: "B", kind: "develop" }, 1));
+    const c1 = ok(enqueue(q, { playerId: "C", kind: "capture", reserve: 1 }, 2));
+    const c2 = ok(enqueue(q, { playerId: "B", kind: "capture", reserve: 1, perKind: 3 }, 3));
+    assert.equal(nextUp(q, 4), c1, "nextUp: who gets the free slot");
+    assert.equal(q.active, null, "…without changing the queue");
+    const order = [];
+    for (let t = 4; !isEmpty(q); t += 2) {
+        const a = /** @type {any} */ (startNext(q, t));
+        order.push(a.jobId);
+        release(q, a.jobId, t + 1);
+    }
+    assert.deepEqual(order, [c1.jobId, c2.jobId, d1.jobId, d2.jobId], "the captures in their order, then the developments in theirs");
+    assert.deepEqual([d1.startedTick, d2.startedTick], [8, 10]);
+    assert.equal(nextUp(q, 20), null, "nothing waits");
+});
+
+test("v0.2 rule (b): an ACTIVE development is set aside at the next tick boundary as soon as a capture waits, and resumed — not started again — when none waits: startedTick stays, the job stays the player's and in every list, a capture is never set aside", () => {
+    const q = createQueue();
+    const d = ok(enqueue(q, { playerId: "A", kind: "develop", reserve: 2, data: { roll: "rA", done: 0 } }, 0));
+    assert.equal(startNext(q, 1), d);
+    d.data.done = 7; // its partial results
+    markWork(d, 9);
+    assert.equal(startNext(q, 10), d, "no capture waits: it keeps the slot");
+    assert.deepEqual([isAside(d), d.asideTick, d.asideTicks, d.resumedTick], [false, undefined, 0, undefined]);
+    // a capture is enqueued while the development runs (the shutter tick): the development's slice of that tick is done
+    const c1 = ok(enqueue(q, { playerId: "B", kind: "capture", reserve: 1, data: { roll: "rB" } }, 10));
+    assert.equal(q.active, d, "enqueue alone moves nothing: the change comes at the tick boundary");
+    assert.equal(startNext(q, 11), c1, "the next tick: the capture has the slot");
+    assert.deepEqual([c1.startedTick, d.startedTick], [11, 1], "the development's startedTick is its FIRST activation");
+    assert.deepEqual([isAside(d), d.asideTick], [true, 11]);
+    assert.deepEqual(asideJobs(q), [d]);
+    assert.equal(d.data.done, 7, "its data is untouched");
+    // it is a waiting job that has started: listed, the player's, counted
+    assert.deepEqual(jobs(q).map((j) => j.jobId), [c1.jobId, d.jobId], "jobs(): the active capture, then the development among the waiting");
+    assert.equal(jobOf(q, "A"), d);
+    assert.deepEqual(jobsOf(q, "A"), [d]);
+    assert.ok(isPlayerBusy(q, "A", 12));
+    assert.equal(reservedFrames(q), 3, "what it reserved stays reserved");
+    assert.equal(findJob(q, (j) => j.data.roll === "rA"), d, "the prune still sees its roll");
+    assert.equal(size(q), 2);
+    assert.deepEqual(queueStatus(q, 15), {
+        size: 2, waiting: 1, parked: 0, reserved: 3, active: { jobId: c1.jobId, playerId: "B", kind: "capture", age: 4 },
+        aside: { jobId: d.jobId, playerId: "A", kind: "develop", age: 10, waited: 4 },
+    });
+    // a second capture arrives while the first runs: the development waits for both (captures in their order)
+    const c2 = ok(enqueue(q, { playerId: "C", kind: "capture", reserve: 1, perKind: 3 }, 15));
+    assert.equal(startNext(q, 16), c1, "a capture is never set aside");
+    release(q, c1.jobId, 30);
+    assert.equal(startNext(q, 31), c2);
+    assert.ok(isAside(d));
+    release(q, c2.jobId, 45);
+    // no capture waits: the development is resumed, never started again
+    assert.equal(nextUp(q, 46), d);
+    assert.equal(startNext(q, 46), d);
+    assert.deepEqual([d.startedTick, isAside(d), d.asideTicks, d.resumedTick], [1, false, 35, 46], "resumed: 35 ticks stood aside (11 → 46)");
+    assert.deepEqual(asideJobs(q), []);
+    assert.equal(queueStatus(q, 50).aside, null);
+    assert.equal(jobAge(d, 50), 14, "its age: the ticks it held the slot (1 → 11, 46 → 50)");
+    // set aside again and again: the same job, at its place among the waiting (the order of enqueueing)
+    const d2 = ok(enqueue(q, { playerId: "B", kind: "develop" }, 50));
+    const c3 = ok(enqueue(q, { playerId: "C", kind: "capture", perKind: 3 }, 51));
+    assert.equal(startNext(q, 52), c3);
+    assert.deepEqual(q.pending.map((j) => j.jobId), [d.jobId, d2.jobId], "back at the head of the waiting developments");
+    release(q, c3.jobId, 60);
+    assert.equal(startNext(q, 61), d, "the development that had started goes on before the next one starts");
+    assert.equal(d.startedTick, 1);
+    assert.equal(d2.startedTick, undefined);
+    release(q, d.jobId, 70);
+    assert.equal(startNext(q, 71), d2);
+});
+
+test("v0.2 THE INVARIANT: a development never starts or continues while a capture enqueued BEFORE it is unreleased — waiting, active or parked (the darkroom plans and charges frames still being exposed and counts on them being stored first)", () => {
+    const q = createQueue();
+    // three captures of the player, then their development of the same roll
+    const c1 = ok(enqueue(q, { playerId: "A", kind: "capture", reserve: 1, perKind: 3 }, 0));
+    const c2 = ok(enqueue(q, { playerId: "A", kind: "capture", reserve: 1, perKind: 3 }, 1));
+    const c3 = ok(enqueue(q, { playerId: "A", kind: "capture", reserve: 1, perKind: 3 }, 2));
+    const d = ok(enqueue(q, { playerId: "A", kind: "develop", perKind: 1 }, 3));
+    const earlier = () => jobs(q).filter((j) => j.kind === "capture" && j.seq < d.seq).length;
+    assert.equal(startNext(q, 4), c1);
+    // a starving development (it waited far longer than its patience) still never passes an EARLIER capture
+    assert.equal(nextUp(q, 4 + 10 * DEVELOP_PATIENCE_TICKS), c2);
+    release(q, c1.jobId, 500);
+    assert.equal(startNext(q, 501), c2);
+    // c2's commit must wait: parked — its frame is not stored yet
+    assert.equal(park(q, c2.jobId), true);
+    assert.equal(startNext(q, 502), c3, "the next capture runs while c2's commit waits");
+    release(q, c3.jobId, 520);
+    assert.equal(earlier(), 1, "c2 is still unreleased");
+    assert.equal(nextUp(q, 521), null);
+    assert.equal(startNext(q, 521), null, "the development waits for the PARKED capture enqueued before it");
+    assert.equal(d.startedTick, undefined);
+    // a capture enqueued AFTER the development goes ahead of it all the same
+    const c4 = ok(enqueue(q, { playerId: "B", kind: "capture", reserve: 1, perKind: 3 }, 521));
+    assert.equal(startNext(q, 522), c4);
+    release(q, c4.jobId, 540);
+    assert.equal(startNext(q, 541), null);
+    release(q, c2.jobId, 545); // its commit went through
+    assert.equal(earlier(), 0);
+    assert.equal(startNext(q, 546), d, "every capture enqueued before it is released: now it starts");
+    assert.equal(d.turnUntil, 546 + DEVELOP_TURN_TICKS, "it waited longer than its patience: it starts with its turn");
+    // …and a capture enqueued after it that PARKS does not hold it back (its frame was not in the development's plan)
+    const c5 = ok(enqueue(q, { playerId: "B", kind: "capture", reserve: 1, perKind: 3 }, 546));
+    assert.equal(startNext(q, 547), d, "its turn");
+    assert.equal(startNext(q, 566), c5, "the turn is over: the capture");
+    assert.ok(isAside(d));
+    park(q, c5.jobId);
+    assert.equal(startNext(q, 567), d, "resumed while the later capture's commit waits");
+    release(q, d.jobId, 570);
+    release(q, c5.jobId, 571);
+    // a development never holds back a capture, parked or not
+    const d2 = ok(enqueue(q, { playerId: "C", kind: "develop" }, 581));
+    startNext(q, 582);
+    park(q, d2.jobId);
+    const c6 = ok(enqueue(q, { playerId: "C", kind: "capture", perKind: 3 }, 583));
+    assert.equal(startNext(q, 584), c6);
+});
+
+test("v0.2 no starving: a development that stood aside for captures 60 ticks in all gets the slot for a turn of 20 ticks before the next capture (enqueued after it), then the captures go first again — an endless stream of shots slows it down but never stops it, and a frame waits at most one turn longer", () => {
+    const q = createQueue();
+    const d = ok(enqueue(q, { playerId: "A", kind: "develop", perKind: 1 }, 0));
+    assert.equal(startNext(q, 1), d);
+    assert.equal(d.turnUntil, undefined, "it did not wait: no turn");
+    // an endless stream: a new capture is enqueued whenever fewer than two wait; each holds the slot 10 ticks
+    let t = 1, n = 0;
+    /** @type {any} */
+    let active = d;
+    let since = 1;
+    const devTicks = [];
+    /** @type {number[]} */
+    const lateBy = [];
+    const feed = () => {
+        while (jobs(q).filter((j) => j.kind === "capture").length < 2) ok(enqueue(q, { playerId: `P${n++ % 3}`, kind: "capture", reserve: 1, perKind: 3 }, t));
+    };
+    for (t = 2; t <= 1000; t++) {
+        feed();
+        if (active && active.kind === "capture" && t - since >= 10) {
+            lateBy.push(since - active.enqueuedTick);
+            release(q, active.jobId, t);
+        }
+        const now = startNext(q, t);
+        if (now !== active) since = t;
+        active = now;
+        assert.ok(active, "something always runs");
+        if (active === d) devTicks.push(t);
+    }
+    assert.ok(devTicks.length > 0, "the development got the slot although captures never stopped waiting");
+    // its turns: runs of exactly DEVELOP_TURN_TICKS ticks
+    const runs = [];
+    for (const k of devTicks) {
+        const last = runs.at(-1);
+        if (last && last.end === k - 1) last.end = k;
+        else runs.push({ start: k, end: k });
+    }
+    assert.ok(runs.length >= 8, `turn after turn (${runs.length})`);
+    for (const r of runs) assert.equal(r.end - r.start + 1, DEVELOP_TURN_TICKS, `a turn is ${DEVELOP_TURN_TICKS} ticks (${JSON.stringify(r)})`);
+    for (let k = 1; k < runs.length; k++) {
+        const gap = runs[k].start - runs[k - 1].end - 1;
+        assert.ok(gap >= DEVELOP_PATIENCE_TICKS && gap < DEVELOP_PATIENCE_TICKS + 10, `between two turns it waits its patience, then for the active capture to end (${gap})`);
+    }
+    assert.ok(devTicks.length / 1000 > 0.2, `about a quarter of the ticks (${devTicks.length} of 1000)`);
+    assert.ok(Math.max(...lateBy) <= 10 + DEVELOP_TURN_TICKS, `no capture waits more than the one ahead of it and one turn (${Math.max(...lateBy)})`);
+    assert.equal(d.startedTick, 1, "one start");
+    // a development that gets stretches of its own between the shots needs no turn: 20 ticks of work clear its account
+    const q2 = createQueue();
+    const e = ok(enqueue(q2, { playerId: "A", kind: "develop", perKind: 1 }, 0));
+    startNext(q2, 1);
+    for (let k = 0; k < 20; k++) {
+        const base = 10 + k * 50;
+        const c = ok(enqueue(q2, { playerId: "B", kind: "capture", perKind: 3 }, base));
+        assert.equal(startNext(q2, base + 1), c);
+        release(q2, c.jobId, base + 21); // 20 ticks aside …
+        assert.equal(startNext(q2, base + 22), e); // … then 29 ticks of its own
+        assert.equal(e.turnUntil, undefined, `stretch ${k}: no turn needed`);
+    }
+    // short stretches do not clear it: aside 20, work 5, aside 20, work 5, aside 20 → 60 waited → a turn
+    const q3 = createQueue();
+    const f = ok(enqueue(q3, { playerId: "A", kind: "develop", perKind: 1 }, 0));
+    startNext(q3, 1);
+    let at = 10;
+    for (let k = 0; k < 3; k++) {
+        const c = ok(enqueue(q3, { playerId: "B", kind: "capture", perKind: 3 }, at));
+        assert.equal(startNext(q3, at + 1), c);
+        release(q3, c.jobId, at + 20);
+        assert.equal(startNext(q3, at + 21), f);
+        at += 25;
+    }
+    assert.equal(f.turnUntil, at - 4 + DEVELOP_TURN_TICKS, "the third resumption comes with a turn");
+    const late = ok(enqueue(q3, { playerId: "B", kind: "capture", perKind: 3 }, at));
+    assert.equal(startNext(q3, at + 1), f, "its turn: the waiting capture does not set it aside");
+    assert.equal(startNext(q3, f.turnUntil - 1), f);
+    assert.equal(startNext(q3, /** @type {number} */ (f.turnUntil)), late, "the turn is over: captures first again");
+    // a development that never started and waited its patience behind OTHER developments takes its turn at its start
+    const q4 = createQueue();
+    const g1 = ok(enqueue(q4, { playerId: "A", kind: "develop", perKind: 1 }, 0));
+    const g2 = ok(enqueue(q4, { playerId: "B", kind: "develop", perKind: 1 }, 0));
+    startNext(q4, 1);
+    release(q4, g1.jobId, 100);
+    const cap = ok(enqueue(q4, { playerId: "C", kind: "capture", perKind: 3 }, 100));
+    assert.equal(startNext(q4, 101), g2);
+    assert.equal(g2.turnUntil, 101 + DEVELOP_TURN_TICKS);
+    assert.equal(startNext(q4, 121), cap);
 });
 
 test("job ids are unique and data is carried untouched", () => {
@@ -70,7 +288,7 @@ test("one job per player by default: a second is refused ('Camera busy'), also w
     assert.equal(size(q), 1);
 });
 
-test("v0.2: perPlayer lets a player queue up to that many jobs (captures: 3), in order; the next is refused; no relock for them", () => {
+test("perPlayer (the first v0.2 rule, kept for callers that pass it): a cap on ALL jobs of the player — up to that many, in order; the next is refused; no relock for them", () => {
     assert.deepEqual([perPlayerLimit(3), perPlayerLimit(undefined), perPlayerLimit(1), perPlayerLimit(0), perPlayerLimit(2.5), perPlayerLimit(-3), perPlayerLimit(/** @type {any} */ ("3"))], [3, 1, 1, 1, 1, 1, 1]);
     const q = createQueue();
     const cap = (/** @type {number} */ t) => enqueue(q, { playerId: "A", kind: "capture", reserve: 1, perPlayer: PLAYER_CAPTURES_MAX }, t);
@@ -94,34 +312,45 @@ test("v0.2: perPlayer lets a player queue up to that many jobs (captures: 3), in
     assert.deepEqual(enqueue(q2, { playerId: "C", kind: "capture", perPlayer: 3 }, 3), { ok: false, reason: "player" });
 });
 
-test("v0.2 flow: the darkroom's development (perPlayer = PLAYER_CAPTURES_MAX + 1) queues behind the player's own three captures as a fourth job, runs after them (FIFO), is never relocked after a capture's release — and a fifth job of the player is refused", () => {
+test("v0.2 per kind: a player may have three captures AND one development (perKind 3 / 1) — the development is accepted beside three captures, three captures beside a development (the first v0.2 rule counted every job: the developer got 'Camera busy' after two shots); a fourth capture and a second development are refused; neither kind is relocked; the captures run first", () => {
+    assert.deepEqual([perKindLimit(3), perKindLimit(1), perKindLimit(undefined), perKindLimit(0), perKindLimit(2.5), perKindLimit(-1), perKindLimit(/** @type {any} */ ("3"))], [3, 1, 0, 0, 0, 0, 0]);
     const q = createQueue();
-    const cap = (/** @type {number} */ t) => enqueue(q, { playerId: "A", kind: "capture", reserve: 1, perPlayer: PLAYER_CAPTURES_MAX }, t);
-    const dev = (/** @type {number} */ t) => enqueue(q, { playerId: "A", kind: "develop", perPlayer: PLAYER_CAPTURES_MAX + 1 }, t);
+    const cap = (/** @type {number} */ t, id = "A") => enqueue(q, { playerId: id, kind: "capture", reserve: 1, perKind: PLAYER_CAPTURES_MAX }, t);
+    const dev = (/** @type {number} */ t, id = "A") => enqueue(q, { playerId: id, kind: "develop", perKind: PLAYER_DEVELOPS_MAX }, t);
     const c1 = ok(cap(0)), c2 = ok(cap(1)), c3 = ok(cap(2));
     const d = ok(dev(3));
-    assert.deepEqual(jobsOf(q, "A").map((j) => j.kind), ["capture", "capture", "capture", "develop"]);
-    assert.deepEqual(dev(4), { ok: false, reason: "player" }, "a fifth job (a second development) is refused by the queue too");
+    assert.deepEqual(jobsOf(q, "A").map((j) => j.kind), ["capture", "capture", "capture", "develop"], "four jobs: the most a player can have");
+    assert.deepEqual(dev(4), { ok: false, reason: "player" }, "a second development is refused by the queue too");
     assert.deepEqual(cap(4), { ok: false, reason: "player" }, "no fourth capture");
-    // FIFO: the three captures become active before the development
+    assert.equal(ok(cap(4, "B")).playerId, "B", "another player's shutter is their own");
+    // the captures store their frames before the development starts
     const order = [];
     for (let t = 5; jobs(q).length; t += 5) {
         const a = /** @type {any} */ (startNext(q, t));
         order.push(a.jobId);
         release(q, a.jobId, t + 1);
     }
-    assert.deepEqual(order, [c1.jobId, c2.jobId, c3.jobId, d.jobId], "the captures store their frames before the development starts");
-    // right after a capture's release (the relock of one-job kinds): the development is still accepted
+    assert.deepEqual(order, [c1.jobId, c2.jobId, c3.jobId, "j5", d.jobId]);
+    // the other way round: with a development queued (or running, or set aside) all three captures still fit
     const q2 = createQueue();
-    const k = ok(enqueue(q2, { playerId: "B", kind: "capture", reserve: 1, perPlayer: PLAYER_CAPTURES_MAX }, 0));
+    const d2 = ok(enqueue(q2, { playerId: "B", kind: "develop", perKind: 1 }, 0));
     startNext(q2, 1);
-    release(q2, k.jobId, 20);
-    assert.deepEqual(enqueue(q2, { playerId: "B", kind: "develop" }, 21), { ok: false, reason: "relock" }, "a one-job kind is locked for 10 ticks (v0.1.x: 'Camera busy' at the table right after a shot)");
-    ok(enqueue(q2, { playerId: "B", kind: "develop", perPlayer: PLAYER_CAPTURES_MAX + 1 }, 21));
-    // with the development queued, two captures still fit (three jobs: the capture limit counts every job of the player)
-    ok(enqueue(q2, { playerId: "B", kind: "capture", perPlayer: PLAYER_CAPTURES_MAX }, 22));
-    ok(enqueue(q2, { playerId: "B", kind: "capture", perPlayer: PLAYER_CAPTURES_MAX }, 23));
-    assert.deepEqual(enqueue(q2, { playerId: "B", kind: "capture", perPlayer: PLAYER_CAPTURES_MAX }, 24), { ok: false, reason: "player" });
+    const k = [2, 3, 4].map((t) => ok(enqueue(q2, { playerId: "B", kind: "capture", reserve: 1, perKind: 3 }, t)));
+    assert.deepEqual(enqueue(q2, { playerId: "B", kind: "capture", reserve: 1, perKind: 3 }, 5), { ok: false, reason: "player" }, "the fourth");
+    assert.equal(startNext(q2, 5), k[0]);
+    assert.ok(isAside(d2));
+    assert.deepEqual(enqueue(q2, { playerId: "B", kind: "develop", perKind: 1 }, 6), { ok: false, reason: "player" }, "a development set aside is still the player's one development");
+    // no relock for either kind: right after a release the next one is accepted (a one-job kind is locked for 10 ticks)
+    release(q2, k[0].jobId, 20);
+    ok(enqueue(q2, { playerId: "B", kind: "capture", reserve: 1, perKind: 3 }, 20));
+    const q3 = createQueue();
+    const one = ok(enqueue(q3, { playerId: "C", kind: "capture", reserve: 1, perKind: 3 }, 0));
+    startNext(q3, 1);
+    release(q3, one.jobId, 20);
+    assert.deepEqual(enqueue(q3, { playerId: "C", kind: "develop" }, 21), { ok: false, reason: "relock" }, "a one-job kind is locked for 10 ticks (v0.1.x: 'Camera busy' at the table right after a shot)");
+    ok(enqueue(q3, { playerId: "C", kind: "develop", perKind: 1 }, 21));
+    // a one-job-per-player job (no perKind, no perPlayer) is still refused while the player has any job
+    assert.deepEqual(enqueue(q3, { playerId: "C", kind: "capture" }, 40), { ok: false, reason: "player" });
 });
 
 test("cap 16 counts the active job; a full queue refuses without side effects", () => {
@@ -228,7 +457,7 @@ test("watchdog: an active job older than 400 ticks is released once; waiting job
     assert.ok(isPlayerBusy(q, "A", 415), "a watchdog release also re-locks the shutter");
 });
 
-test("job age for /filmcam:status: since activation; while waiting, since it was queued", () => {
+test("job age for /filmcam:status: the ticks it has held the slot since its activation — the ticks a development stood aside left out; while waiting, since it was queued", () => {
     const q = createQueue();
     const a = ok(enqueue(q, { playerId: "A", kind: "capture" }, 100));
     const b = ok(enqueue(q, { playerId: "B", kind: "develop" }, 120));
@@ -236,8 +465,20 @@ test("job age for /filmcam:status: since activation; while waiting, since it was
     startNext(q, 160);
     assert.equal(jobAge(a, 175), 15);
     assert.equal(jobAge(b, 175), 55);
-    assert.deepEqual(queueStatus(q, 175), { size: 2, waiting: 1, parked: 0, reserved: 0, active: { jobId: a.jobId, playerId: "A", kind: "capture", age: 15 } });
-    assert.deepEqual(queueStatus(createQueue(), 0), { size: 0, waiting: 0, parked: 0, reserved: 0, active: null });
+    assert.deepEqual(queueStatus(q, 175), { size: 2, waiting: 1, parked: 0, reserved: 0, active: { jobId: a.jobId, playerId: "A", kind: "capture", age: 15 }, aside: null });
+    assert.deepEqual(queueStatus(createQueue(), 0), { size: 0, waiting: 0, parked: 0, reserved: 0, active: null, aside: null });
+    // the development: 20 ticks of work, 30 ticks aside for a capture, 5 more ticks of work
+    release(q, a.jobId, 180);
+    startNext(q, 200);
+    assert.equal(jobAge(b, 220), 20);
+    const c = ok(enqueue(q, { playerId: "C", kind: "capture" }, 220));
+    startNext(q, 220);
+    assert.equal(jobAge(b, 240), 20, "standing aside: its age stands still");
+    assert.deepEqual(queueStatus(q, 240).aside, { jobId: b.jobId, playerId: "B", kind: "develop", age: 20, waited: 20 });
+    release(q, c.jobId, 250);
+    startNext(q, 250);
+    assert.equal(jobAge(b, 255), 25);
+    assert.equal(queueStatus(q, 255).active?.age, 25);
 });
 
 test("store reservations: captures reserve a frame until released; a predicate gives one photographer's share", () => {
@@ -265,33 +506,43 @@ test("findJob: the prune never touches a roll with a queued job", () => {
     assert.equal(findJob(q, (j) => j.data.roll === "r3"), undefined);
 });
 
-test("park: a job whose commit waits frees the active slot but keeps its reservation, its player's lock and its cap place", () => {
+test("park: a job whose commit waits frees the active slot but keeps its reservation, its player's lock and its cap place; other captures go on meanwhile, a development enqueued after a parked capture waits for it", () => {
     const q = createQueue();
     const a = ok(enqueue(q, { playerId: "A", kind: "capture", reserve: 1, data: { roll: "r1" } }, 0));
-    const b = ok(enqueue(q, { playerId: "B", kind: "develop", data: { roll: "r2" } }, 0));
+    const b = ok(enqueue(q, { playerId: "B", kind: "capture", reserve: 1, data: { roll: "r2" } }, 0));
+    const d = ok(enqueue(q, { playerId: "D", kind: "develop", data: { roll: "r3" } }, 0));
     assert.equal(park(q, a.jobId), false, "only the active job can be parked");
     assert.equal(startNext(q, 5), a);
     assert.equal(park(q, a.jobId), true);
     assert.equal(q.active, null);
     assert.deepEqual(parkedJobs(q), [a]);
-    assert.equal(startNext(q, 6), b, "the next job runs while A's commit waits");
-    assert.deepEqual(jobs(q).map((j) => j.jobId), [b.jobId, a.jobId], "active first, then parked, then waiting");
-    assert.equal(size(q), 2);
+    assert.equal(startNext(q, 6), b, "the next capture runs while A's commit waits");
+    assert.deepEqual(jobs(q).map((j) => j.jobId), [b.jobId, a.jobId, d.jobId], "active first, then parked, then waiting");
+    assert.equal(size(q), 3);
     assert.equal(jobOf(q, "A"), a, "still A's job");
     assert.ok(isPlayerBusy(q, "A", 7), "A's shutter stays locked");
     assert.deepEqual(enqueue(q, { playerId: "A", kind: "capture" }, 7), { ok: false, reason: "player" });
     assert.deepEqual(jobsOf(q, "A"), [a], "the parked job is still the player's");
-    assert.equal(reservedFrames(q), 1, "the store frame stays reserved");
+    assert.equal(reservedFrames(q), 2, "the store frame stays reserved");
     assert.equal(findJob(q, (j) => j.data.roll === "r1"), a, "the prune still sees its roll");
-    assert.deepEqual(queueStatus(q, 8), { size: 2, waiting: 0, parked: 1, reserved: 1, active: { jobId: b.jobId, playerId: "B", kind: "develop", age: 2 } });
+    assert.deepEqual(queueStatus(q, 8), { size: 3, waiting: 1, parked: 1, reserved: 2, active: { jobId: b.jobId, playerId: "B", kind: "capture", age: 2 }, aside: null });
+    // the development was enqueued after the parked capture: it waits for that frame (the invariant)
+    assert.equal(release(q, b.jobId, 10).stopInterval, false);
+    assert.equal(startNext(q, 11), null, "nothing to activate: the development waits for A's commit");
     // released like any job, exactly once; the interval stops only when nothing is left
     const r = release(q, a.jobId, 20);
     assert.equal(r.job, a);
     assert.equal(r.wasActive, false);
-    assert.equal(r.stopInterval, false, "B is still active");
+    assert.equal(r.stopInterval, false, "the development still waits");
     assert.equal(release(q, a.jobId, 21).job, null);
     assert.ok(isPlayerBusy(q, "A", 25), "the release re-locks A for 10 ticks");
-    assert.equal(release(q, b.jobId, 30).stopInterval, true);
+    assert.equal(startNext(q, 26), d, "A's frame is stored: the development starts");
+    // a parked development holds nothing back
+    park(q, d.jobId);
+    const e = ok(enqueue(q, { playerId: "E", kind: "develop" }, 27));
+    assert.equal(startNext(q, 28), e);
+    assert.equal(release(q, e.jobId, 29).stopInterval, false);
+    assert.equal(release(q, d.jobId, 30).stopInterval, true);
     // a parked job alone keeps the interval alive (its commit is retried), and leaving releases it
     const c = ok(enqueue(q, { playerId: "C", kind: "capture", reserve: 1 }, 40));
     startNext(q, 40);
@@ -352,6 +603,174 @@ test("v0.2 watchdog: a job that keeps working is not stuck — it is aged from i
     startNext(q, 9000);
     assert.deepEqual(watchdog(q, 9000 + JOB_WATCHDOG_TICKS), [], "aged from its activation, not from an older mark");
     assert.equal(watchdog(q, 9000 + JOB_WATCHDOG_TICKS + 1)[0].job, d);
+});
+
+test("v0.2 watchdog and a development set aside: it is not aged while it stands aside — neither 'no work for 400 ticks' while a capture runs ahead of it, nor the 2400 ticks; resumed, it is aged from that tick; JOB_MAX_TICKS counts the ticks it held the slot", () => {
+    /** A development works 1000 ticks, then stands aside 2300 ticks for a capture that keeps working, then is resumed. */
+    const history = () => {
+        const q = createQueue();
+        const d = ok(enqueue(q, { playerId: "A", kind: "develop", perKind: 1 }, 0));
+        assert.equal(startNext(q, 0), d);
+        for (let t = 1; t <= 1000; t++) {
+            markWork(d, t);
+            assert.deepEqual(watchdog(q, t), []);
+        }
+        const c = ok(enqueue(q, { playerId: "B", kind: "capture", reserve: 1, perKind: 3 }, 1000));
+        assert.equal(startNext(q, 1001), c);
+        for (let t = 1002; t <= 3300; t++) {
+            assert.equal(startNext(q, t), c);
+            markWork(c, t);
+            assert.deepEqual(watchdog(q, t), [], `tick ${t}: nothing is released — the development (last work at 1000, started at 0) is waiting, not stuck`);
+        }
+        assert.ok(isAside(d));
+        assert.equal(jobOf(q, "A"), d);
+        release(q, c.jobId, 3300);
+        assert.equal(startNext(q, 3301), d);
+        assert.deepEqual([d.startedTick, d.resumedTick, d.asideTicks, jobAge(d, 3301)], [0, 3301, 2300, 1001]);
+        return { q, d };
+    };
+    // resumed 2300 ticks after its last work: aged from the resumption, not from that work
+    const { q, d } = history();
+    assert.deepEqual(watchdog(q, 3301), []);
+    assert.deepEqual(watchdog(q, 3301 + JOB_WATCHDOG_TICKS), [], "400 ticks without work since it got the slot back: not yet");
+    assert.equal(watchdog(q, 3301 + JOB_WATCHDOG_TICKS + 1)[0].job, d, "…then it is stuck like any job");
+    // JOB_MAX_TICKS: the ticks it HELD the slot — 1001 before and 1399 after make 2400; the 2300 aside do not count
+    const h = history();
+    const last = 3301 + (JOB_MAX_TICKS - 1001);
+    for (let t = 3302; t <= last; t++) {
+        markWork(h.d, t);
+        assert.deepEqual(watchdog(h.q, t), [], `tick ${t}: ${jobAge(h.d, t)} ticks of the slot`);
+    }
+    assert.equal(jobAge(h.d, last), JOB_MAX_TICKS);
+    markWork(h.d, last + 1);
+    assert.equal(watchdog(h.q, last + 1)[0].job, h.d, "its two minutes of the slot are over, whatever it does");
+});
+
+test("v0.2 a development set aside leaves the queue like any job, exactly once: cancel, its player leaving; the interval stops only when the queue is empty", () => {
+    const q = createQueue();
+    const d = ok(enqueue(q, { playerId: "A", kind: "develop", perKind: 1 }, 0));
+    startNext(q, 1);
+    const c = ok(enqueue(q, { playerId: "B", kind: "capture", reserve: 1, perKind: 3 }, 2));
+    assert.equal(startNext(q, 3), c);
+    assert.ok(isAside(d));
+    const r = release(q, d.jobId, 4);
+    assert.deepEqual([r.job, r.wasActive, r.stopInterval], [d, false, false]);
+    assert.deepEqual(release(q, d.jobId, 5), { job: null, wasActive: false, stopInterval: false }, "once");
+    assert.deepEqual(jobs(q), [c]);
+    assert.equal(startNext(q, 6), c, "the capture is untouched");
+    // its player leaves while it stands aside
+    const d2 = ok(enqueue(q, { playerId: "C", kind: "develop", perKind: 1 }, 7));
+    release(q, c.jobId, 8);
+    startNext(q, 9);
+    const c2 = ok(enqueue(q, { playerId: "C", kind: "capture", reserve: 1, perKind: 3 }, 10));
+    startNext(q, 11);
+    assert.deepEqual(jobsOf(q, "C"), [c2, d2], "the player's active capture, then their development set aside");
+    const left = releasePlayer(q, "C", 12);
+    assert.deepEqual(left.released, [c2, d2]);
+    assert.equal(left.stopInterval, true);
+    assert.equal(startNext(q, 13), null);
+});
+
+/** A small deterministic generator (mulberry32) for the property tests. @param {number} seed */
+function rng(seed) {
+    let a = seed >>> 0;
+    return () => {
+        a = (a + 0x6D2B79F5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+test("v0.2 property: over random interleavings of enqueue / tick / park / release for three players — the job holding the slot is never a development while a capture enqueued before it is unreleased; a capture is never set aside; every job gets the slot for the first time once; every job leaves exactly once; whenever something can run, something does", () => {
+    for (let seed = 1; seed <= 300; seed++) {
+        const rnd = rng(seed);
+        const pick = (/** @type {number} */ n) => Math.floor(rnd() * n);
+        const q = createQueue();
+        /** @type {Map<string, { job: any, left: number, starts: number, releases: number, firstTick: number }>} */
+        const all = new Map();
+        let t = 0;
+        /** @type {any} */
+        let prev = null;
+        const releaseJob = (/** @type {string} */ id) => {
+            const r = release(q, id, t);
+            const e = all.get(id);
+            if (r.job && e) e.releases += 1;
+            return r.job;
+        };
+        const check = (/** @type {any} */ a) => {
+            const live = jobs(q);
+            if (a && a.kind !== "capture") {
+                const earlier = live.filter((j) => j.kind === "capture" && j.seq < a.seq);
+                assert.deepEqual(earlier.map((j) => j.jobId), [], `seed ${seed} tick ${t}: ${a.jobId} holds the slot while earlier captures are unreleased`);
+            }
+            if (prev && prev.kind === "capture" && a !== prev && live.includes(prev)) {
+                assert.ok(q.parked.includes(prev), `seed ${seed} tick ${t}: the capture ${prev.jobId} lost the slot without being parked or released`);
+            }
+            assert.ok(asideJobs(q).length <= 1 && asideJobs(q).every((j) => j.kind === "develop"), `seed ${seed}: only a development stands aside, one at most`);
+            assert.equal(new Set(live.map((j) => j.jobId)).size, live.length, "no job is listed twice");
+            assert.ok(q.pending.every((j, k) => k === 0 || q.pending[k - 1].seq < j.seq), "the waiting jobs stay in the order of enqueueing");
+            // something can run ⇒ something runs: nothing is left waiting with a free slot unless an earlier parked capture holds it
+            if (!a && q.pending.length) {
+                assert.ok(q.pending.every((j) => j.kind !== "capture"), `seed ${seed} tick ${t}: a capture waits with the slot free`);
+                const head = q.pending[0];
+                assert.ok(q.parked.some((p) => p.kind === "capture" && p.seq < head.seq), `seed ${seed} tick ${t}: ${head.jobId} waits with the slot free and nothing ahead of it`);
+            }
+        };
+        for (let step = 0; step < 400; step++) {
+            const roll = rnd();
+            if (roll < 0.22) {
+                const kind = rnd() < 0.7 ? "capture" : "develop";
+                const r = enqueue(q, { playerId: `P${pick(3)}`, kind, reserve: kind === "capture" ? 1 : 0, perKind: kind === "capture" ? PLAYER_CAPTURES_MAX : PLAYER_DEVELOPS_MAX }, t);
+                if (r.ok) all.set(r.job.jobId, { job: r.job, left: kind === "capture" ? 1 + pick(12) : 5 + pick(60), starts: 0, releases: 0, firstTick: -1 });
+            } else if (roll < 0.27) {
+                const live = jobs(q);
+                if (live.length) releaseJob(live[pick(live.length)].jobId); // a cancel, a leave, an error
+            } else if (roll < 0.30) {
+                for (const p of [...q.parked]) if (rnd() < 0.5) releaseJob(p.jobId); // a parked commit went through
+            } else {
+                t += 1;
+                for (const w of watchdog(q, t)) { const e = all.get(w.job.jobId); if (e) e.releases += 1; }
+                const a = startNext(q, t);
+                check(a);
+                if (a) {
+                    const e = /** @type {any} */ (all.get(a.jobId));
+                    if (e.firstTick < 0) { e.firstTick = t; e.starts += 1; assert.equal(a.startedTick, t); }
+                    else assert.equal(a.startedTick, e.firstTick, `seed ${seed}: ${a.jobId} startedTick moved — it would be started again`);
+                    markWork(a, t);
+                    e.left -= 1;
+                    if (e.left <= 0) {
+                        if (rnd() < 0.08) park(q, a.jobId); // its commit must wait
+                        else releaseJob(a.jobId);
+                    }
+                }
+                prev = q.active;
+            }
+        }
+        // drain: no more enqueues; parked commits go through; everything must leave in bounded time
+        let guard = 0;
+        while (!isEmpty(q)) {
+            assert.ok(++guard < 5000, `seed ${seed}: the queue does not drain (${jobs(q).map((j) => j.jobId)})`);
+            t += 1;
+            for (const p of [...q.parked]) releaseJob(p.jobId);
+            const a = startNext(q, t);
+            check(a);
+            assert.ok(a || isEmpty(q), `seed ${seed}: jobs wait but nothing runs`);
+            if (a) {
+                const e = /** @type {any} */ (all.get(a.jobId));
+                if (e.firstTick < 0) { e.firstTick = t; e.starts += 1; }
+                else assert.equal(a.startedTick, e.firstTick);
+                e.left -= 1;
+                if (e.left <= 0) releaseJob(a.jobId);
+            }
+            prev = q.active;
+        }
+        for (const [id, e] of all) {
+            assert.equal(e.releases, 1, `seed ${seed}: ${id} released ${e.releases} times`);
+            assert.ok(e.starts <= 1, `seed ${seed}: ${id} started ${e.starts} times`);
+        }
+    }
 });
 
 // ── Slice budget ──────────────────────────────────────────────────────────────

@@ -3,7 +3,10 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createQueueEngine, install, SLICE_BY_KIND } from "../../src/behavior_pack/scripts/engine/queue_engine.js";
-import { QUEUE_CAP, JOB_WATCHDOG_TICKS, JOB_MAX_TICKS, SHUTTER_RELOCK_TICKS, PLAYER_CAPTURES_MAX, RECOVER_TICKS } from "../../src/behavior_pack/scripts/core/queue.js";
+import {
+    QUEUE_CAP, JOB_WATCHDOG_TICKS, JOB_MAX_TICKS, SHUTTER_RELOCK_TICKS, PLAYER_CAPTURES_MAX, PLAYER_DEVELOPS_MAX, RECOVER_TICKS, DEVELOP_PATIENCE_TICKS,
+    DEVELOP_TURN_TICKS,
+} from "../../src/behavior_pack/scripts/core/queue.js";
 import { checkRaw, assertLangArgs } from "./lang_args.mjs";
 
 afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
@@ -198,9 +201,9 @@ test("a throwing step / start / finish releases the job with 'error' (logged onc
     const rel = log.filter((x) => x[0] === "released").map((x) => [x[1], x[2], x[3]]);
     assert.deepEqual(rel, [
         ["j1", "error", "Error: step failed"],
+        ["j4", "done", undefined], // the second capture goes before the developments
         ["j2", "error", "Error: start failed"],
         ["j3", "error", "Error: commit failed"],
-        ["j4", "done", undefined],
     ]);
     assert.equal(c.errors.length, 3);
     assert.equal(q.status().stats.capture.errors, 1);
@@ -313,35 +316,38 @@ test("start() and finish() are timed into the job's stats; a start() that used t
     assert.equal(q.status().stats.capture.ms, 21 + 3 + 2, "start + steps + finish");
 });
 
-test("a parked job (its commit waits) keeps its reservation and its player's lock while the next player's job runs and finishes", () => {
+test("a parked job (its commit waits) keeps its reservation and its player's lock while the next player's capture runs and finishes; a development enqueued after a parked CAPTURE waits for its commit (the invariant)", () => {
     const { c, ctx } = fakeCtx();
     const q = createQueueEngine(ctx);
     const log = [];
     let cameraBack = false, until = 0, tries = 0;
-    // A: B's capture — the camera is on the cursor, so the commit is retried every 10 ticks until it comes back
+    // A: a capture whose commit must wait (v0.1: the camera on the cursor) — retried every 10 ticks until it goes through
     const a = {
         ...job(c, { units: 2, log }),
         wait: () => c.tick < until,
         finish: (j) => { tries += 1; log.push(["finish", j.jobId, cameraBack]); if (!cameraBack) { until = c.tick + 10; return false; } return true; },
     };
     q.enqueue({ playerId: "A", kind: "capture", reserve: 1, data: { roll: "rA" }, handlers: a });
-    q.enqueue({ playerId: "B", kind: "develop", data: { roll: "rB" }, handlers: job(c, { units: 3, log }) });
+    q.enqueue({ playerId: "B", kind: "capture", reserve: 1, data: { roll: "rB" }, handlers: job(c, { units: 3, log }) });
+    q.enqueue({ playerId: "D", kind: "develop", data: { roll: "rD" }, handlers: job(c, { units: 3, log }) });
     step(c); // A works and parks
     let st = q.status();
     assert.equal(st.parked, 1);
     assert.equal(st.active, null, "A no longer holds the active slot");
     assert.equal(q.isBusy("A"), true, "A's shutter stays locked while its frame waits");
-    assert.equal(q.reserved(), 1, "A's store frame stays reserved");
-    assert.deepEqual([...q.queuedRolls()].sort(), ["rA", "rB"], "the prune keeps away from both rolls");
+    assert.equal(q.reserved(), 2, "A's store frame stays reserved");
+    assert.deepEqual([...q.queuedRolls()].sort(), ["rA", "rB", "rD"], "the prune keeps away from every roll");
     assert.deepEqual(q.enqueue({ playerId: "A", kind: "capture", handlers: job(c) }), { ok: false, reason: "player" });
     step(c); // B runs now, without waiting for A's camera
     assert.deepEqual(log.filter((x) => x[0] === "released").map((x) => [x[1], x[2]]), [["j2", "done"]], "B finished first");
     assert.equal(q.running(), true, "the parked job keeps the interval for its retries");
     for (let i = 0; i < 12; i++) step(c);
     assert.ok(tries >= 2, "retried every 10 ticks");
+    assert.ok(!log.some((x) => x[1] === "j3"), "the development enqueued after A does not start while A's frame is not stored");
+    assert.deepEqual([q.status().active, q.status().waiting], [null, 1]);
     cameraBack = true;
     for (let i = 0; i < 12 && q.running(); i++) step(c);
-    assert.deepEqual(log.filter((x) => x[0] === "released").map((x) => [x[1], x[2]]), [["j2", "done"], ["j1", "done"]]);
+    assert.deepEqual(log.filter((x) => x[0] === "released").map((x) => [x[1], x[2]]), [["j2", "done"], ["j1", "done"], ["j3", "done"]], "A's commit, then the development");
     st = q.status();
     assert.equal(st.parked, 0);
     assert.equal(q.reserved(), 0);
@@ -435,4 +441,296 @@ test("F34: a stale run of a stopped interval (still due in the tick its clearRun
     assert.equal(q.running(), true, "and did not stop the new interval");
     step(c);
     assert.deepEqual(log2.map((x) => x[0]), ["start", "step", "step", "finish", "released"]);
+});
+
+// ── v0.2: captures before developments (core/queue.js startNext) on the REAL queue engine ──────────────────────────────
+/** A capture of `ticks` ticks at the 20-ms budget (two units of 16 rays and 10 ms per tick). */
+const captureJob = (c, ticks, log) => job(c, { units: 2 * ticks, rays: 16, ms: 10, log });
+/** A development of `ticks` ticks at the normal 5-ms budget (two ray-less units of 2.5 ms per tick; one per tick at light). */
+const developJob = (c, ticks, log) => job(c, { units: 2 * ticks, rays: 0, ms: 2.5, log });
+const stepsOf = (log, id) => log.filter((x) => x[0] === "step" && x[1] === id).map((x) => x[2]);
+const count = (log, what, id) => log.filter((x) => x[0] === what && x[1] === id).length;
+const releasedAt = (c, log, id) => { const k = log.findIndex((x) => x[0] === "released" && x[1] === id); return k < 0 ? undefined : k; };
+
+test("v0.2 captures before developments: a frame shot while a development runs is finished one capture later, not one development later — the development stands aside at the next tick, keeps its progress line, is listed among the waiting jobs, and goes on where it stopped: ONE start, every step once, its budget and stats carried on", () => {
+    const { c, ctx } = fakeCtx();
+    const q = createQueueEngine(ctx);
+    const dlog = [], clog = [];
+    const d = q.enqueue({ playerId: "kid", kind: "develop", perKind: PLAYER_DEVELOPS_MAX, data: { roll: "rKid" }, handlers: developJob(c, 40, dlog) });
+    assert.ok(d.ok);
+    for (let i = 0; i < 10; i++) step(c);
+    assert.deepEqual([count(dlog, "start", "j1"), stepsOf(dlog, "j1").length], [1, 20], "ten ticks of the development");
+    assert.deepEqual(c.progress.at(-1), ["kid", { text: "20/80" }]);
+    // the other player shoots: a capture of ten ticks
+    const shot = c.tick;
+    const k = q.enqueue({ playerId: "guest", kind: "capture", reserve: 1, perKind: PLAYER_CAPTURES_MAX, data: { roll: "rGuest", i: 0 }, handlers: captureJob(c, 10, clog) });
+    assert.ok(k.ok);
+    assert.equal(q.status().active?.jobId, "j1", "nothing moves inside the shutter tick");
+    c.captureLoad = "light"; // (the setting changes while the development stands aside: its budget was read at its start)
+    const p0 = c.progress.length;
+    step(c);
+    assert.deepEqual([count(clog, "start", "j2"), stepsOf(clog, "j2").length], [1, 2], "the capture started in the tick after its shutter");
+    assert.equal(stepsOf(dlog, "j1").length, 20, "the development did not step in that tick");
+    let st = q.status();
+    assert.deepEqual([st.size, st.waiting, st.parked, st.active?.jobId, st.active?.kind], [2, 1, 0, "j2", "capture"]);
+    assert.deepEqual(st.aside, { jobId: "j1", playerId: "kid", kind: "develop", age: 10, waited: 0 }, "status: the development set aside (ten ticks of work so far)");
+    assert.deepEqual(q.jobs().map((j) => [j.jobId, j.kind]), [["j2", "capture"], ["j1", "develop"]], "jobs(): the active capture, then the development among the waiting");
+    assert.deepEqual([q.jobOf("kid")?.jobId, q.jobsOf("kid").map((j) => j.jobId), q.isBusy("kid")], ["j1", ["j1"], true], "it is still its player's job");
+    assert.deepEqual([...q.queuedRolls()].sort(), ["rGuest", "rKid"], "the prune keeps away from its roll");
+    assert.deepEqual(c.progress.slice(p0).filter((x) => x[0] === "kid"), [["kid", { text: "20/80" }]], "its progress line is posted while it stands aside: the same 25 %");
+    for (let i = 0; i < 8; i++) step(c);
+    assert.equal(stepsOf(dlog, "j1").length, 20, "still aside");
+    assert.equal(c.progress.slice(p0).filter((x) => x[0] === "kid").length, 9, "its line every tick, so it never fades or expires");
+    assert.ok(c.progress.slice(p0).every((x) => x[0] !== "kid" || x[1]?.text === "20/80"));
+    step(c);
+    assert.deepEqual(clog.at(-1), ["released", "j2", "done", undefined]);
+    assert.equal(c.tick - shot, 10, "the frame was finished ten ticks after its shutter (the old queue: after the development's other thirty ticks too)");
+    assert.equal(q.status().aside?.waited, 9);
+    // no capture waits: the development is resumed — not started again — and goes on from step 21
+    step(c);
+    st = q.status();
+    assert.deepEqual([st.active?.jobId, st.active?.age, st.aside], ["j1", 10, null], "resumed; its age leaves out the ticks it stood aside");
+    assert.deepEqual([count(dlog, "start", "j1"), stepsOf(dlog, "j1").length], [1, 22], "one start; two more steps at its own 5-ms budget (not the light 2.5 ms)");
+    let ticks = 1;
+    while (q.running() && ticks < 200) {
+        step(c);
+        ticks += 1;
+    }
+    assert.equal(ticks, 30, "the thirty ticks it had left");
+    assert.deepEqual(stepsOf(dlog, "j1"), Array.from({ length: 80 }, (_, i) => i + 1), "every step once, in order");
+    assert.deepEqual(dlog.filter((x) => x[0] !== "step").map((x) => x[0]), ["start", "finish", "released"]);
+    assert.deepEqual(dlog.at(-1), ["released", "j1", "done", undefined]);
+    assert.deepEqual(c.progress.at(-1), ["kid", null], "the progress line is cleared at the release");
+    const stats = q.status().stats;
+    assert.deepEqual([stats.develop.jobs, stats.develop.ms, stats.capture.jobs, stats.capture.ms], [1, 200, 1, 200], "its slices before and after are one job's time");
+    assert.deepEqual(c.errors, []);
+});
+
+test("v0.2 the developer's own shots: three captures fit beside their development (perKind — the first v0.2 rule gave 'Camera busy' after two) and are finished before it goes on; the fourth is refused; a second development too", () => {
+    const { c, ctx } = fakeCtx();
+    const q = createQueueEngine(ctx);
+    const log = [];
+    const cap = () => q.enqueue({ playerId: "kid", kind: "capture", reserve: 1, perKind: PLAYER_CAPTURES_MAX, handlers: captureJob(c, 4, log) });
+    const dev = () => q.enqueue({ playerId: "kid", kind: "develop", perKind: PLAYER_DEVELOPS_MAX, handlers: developJob(c, 20, log) });
+    assert.ok(dev().ok);
+    step(c);
+    assert.deepEqual([cap().ok, cap().ok, cap().ok], [true, true, true], "three shots while their film develops");
+    assert.deepEqual(cap(), { ok: false, reason: "player" }, "the fourth: 'Camera busy'");
+    assert.deepEqual(dev(), { ok: false, reason: "player" }, "one development per player");
+    assert.deepEqual(q.jobsOf("kid").map((j) => j.kind), ["develop", "capture", "capture", "capture"], "four jobs, in the order they were enqueued");
+    assert.equal(q.reserved(), 3);
+    while (q.running()) step(c);
+    assert.deepEqual(log.filter((x) => x[0] === "released").map((x) => x[1]), ["j2", "j3", "j4", "j1"], "the three frames, then the development");
+    assert.equal(count(log, "start", "j1"), 1);
+    assert.deepEqual(stepsOf(log, "j1"), Array.from({ length: 40 }, (_, i) => i + 1));
+    assert.equal(cap().ok, true, "no relock after a release");
+});
+
+test("v0.2 the watchdog never releases a development for standing aside: 600 ticks behind a slow capture that keeps working (a 160×120 frame at captureLoad light) and it ends 'done'; a development stuck AFTER it was resumed is released 400 ticks after the resumption", () => {
+    const { c, ctx } = fakeCtx("light");
+    const q = createQueueEngine(ctx);
+    const dlog = [], clog = [];
+    q.enqueue({ playerId: "kid", kind: "develop", perKind: 1, handlers: job(c, { units: 30, rays: 0, ms: 2.5, log: dlog }) }); // light: one unit a tick
+    for (let i = 0; i < 10; i++) step(c);
+    // 5 ms per tick at 0.5 ms per unit of 16 rays → 10 units per tick: 6,000 units are 600 ticks of steady work
+    q.enqueue({ playerId: "guest", kind: "capture", reserve: 1, perKind: 3, handlers: job(c, { units: 6000, rays: 16, ms: 0.5, log: clog }) });
+    let ticks = 0;
+    while (clog.at(-1)?.[0] !== "released" && ticks < 1000) {
+        step(c);
+        ticks += 1;
+    }
+    assert.equal(ticks, 600);
+    assert.ok(ticks > JOB_WATCHDOG_TICKS, "longer than the watchdog's 400 ticks");
+    assert.deepEqual(dlog.filter((x) => x[0] === "released"), [], "the development was not released while it stood aside");
+    assert.equal(q.jobOf("kid")?.jobId, "j1");
+    while (q.running()) step(c);
+    assert.deepEqual(dlog.at(-1), ["released", "j1", "done", undefined]);
+    assert.deepEqual([count(dlog, "start", "j1"), stepsOf(dlog, "j1").length], [1, 30]);
+    assert.equal(q.status().stats.develop.errors, 0);
+    // a development that stops working after its resumption is stuck like any job
+    const hlog = [];
+    let hold = false;
+    q.enqueue({ playerId: "kid", kind: "develop", perKind: 1, handlers: { ...job(c, { units: 1e9, rays: 0, ms: 2.5, log: hlog }), wait: () => hold } });
+    for (let i = 0; i < 5; i++) step(c);
+    q.enqueue({ playerId: "guest", kind: "capture", reserve: 1, perKind: 3, handlers: job(c, { units: 6000, rays: 16, ms: 0.5, log: clog }) });
+    hold = true;
+    for (let i = 0; i < 600; i++) step(c); // the capture's 600 ticks: the development stands aside (and would only wait)
+    assert.deepEqual(hlog.filter((x) => x[0] === "released"), []);
+    const resumed = c.tick + 1;
+    while (q.running() && c.tick < resumed + 1000) step(c);
+    assert.deepEqual(hlog.at(-1)?.slice(0, 3), ["released", "j3", "watchdog"]);
+    assert.equal(c.tick - resumed, JOB_WATCHDOG_TICKS + 1, "400 ticks without a step since it got the slot back");
+    assert.deepEqual(c.errors, []);
+});
+
+test("v0.2 a development set aside is released exactly once on every path — cancel, its player leaving (the leave event), releasePlayer — with its progress line cleared, and the capture ahead of it goes on", () => {
+    for (const how of ["cancel", "leave", "releasePlayer"]) {
+        const { c, ctx } = fakeCtx();
+        install(ctx);
+        const q = ctx.queue;
+        const dlog = [], clog = [];
+        const d = q.enqueue({ playerId: "kid", kind: "develop", perKind: 1, handlers: developJob(c, 40, dlog) });
+        for (let i = 0; i < 5; i++) step(c);
+        // the developer's own capture (keepOnLeave, like the game's) sets it aside
+        q.enqueue({ playerId: "kid", kind: "capture", reserve: 1, perKind: 3, keepOnLeave: true, handlers: captureJob(c, 10, clog) });
+        step(c);
+        assert.equal(q.status().aside?.jobId, "j1", how);
+        if (how === "cancel") {
+            assert.equal(d.ok && q.cancel(d.job.jobId), true);
+            assert.equal(d.ok && q.cancel(d.job.jobId), false, "a second cancel releases nothing");
+        } else if (how === "leave") {
+            c.handlers.get("before.playerLeave")({ player: { id: "kid" } });
+            flush(c);
+        } else {
+            assert.equal(q.releasePlayer("kid"), true);
+            assert.equal(q.releasePlayer("kid"), false);
+        }
+        flush(c);
+        const reason = how === "cancel" ? "cancel" : "left";
+        assert.deepEqual(dlog.filter((x) => x[0] === "released").map((x) => [x[1], x[2]]), [["j1", reason]], `${how}: released once`);
+        assert.ok(c.progress.some((x) => x[0] === "kid" && x[1] === null), `${how}: its progress line is cleared`);
+        assert.equal(q.status().aside, null);
+        const steps = stepsOf(dlog, "j1").length;
+        while (q.running()) step(c);
+        assert.equal(stepsOf(dlog, "j1").length, steps, `${how}: it never runs again`);
+        assert.deepEqual(dlog.filter((x) => x[0] === "released").length, 1);
+        // the capture: its player's leave does not touch it (keepOnLeave); releasePlayer, asked for explicitly, takes it too
+        assert.deepEqual(clog.filter((x) => x[0] === "released").map((x) => x[2]), [how === "releasePlayer" ? "left" : "done"], how);
+        assert.deepEqual([q.status().size, q.reserved(), q.running()], [0, 0, false]);
+        assert.equal(q.status().stats.develop.jobs, 1, "counted once");
+        assert.deepEqual(c.errors, []);
+    }
+});
+
+test("v0.2 no starving at the engine: with frames shot without a pause a development still gets its turns (20 ticks after standing aside 60) and ends 'done', started once; meanwhile no frame waits more than the capture ahead of it and one turn", () => {
+    const { c, ctx } = fakeCtx();
+    const q = createQueueEngine(ctx);
+    const dlog = [], clog = [];
+    q.enqueue({ playerId: "kid", kind: "develop", perKind: 1, handlers: developJob(c, 100, dlog) });
+    step(c);
+    // two guests shoot whenever the queue lets them: a capture of ten ticks each, never fewer than two waiting or running
+    const shotAt = new Map();
+    let n = 0;
+    const feed = () => {
+        for (const id of ["ps5", "ipad"]) {
+            while (q.jobsOf(id).length < 1) {
+                const r = q.enqueue({ playerId: id, kind: "capture", reserve: 1, perKind: 3, handlers: captureJob(c, 10, clog) });
+                assert.ok(r.ok);
+                shotAt.set(r.job.jobId, c.tick);
+                n += 1;
+            }
+        }
+    };
+    const doneAt = new Map();
+    let ticks = 0;
+    while (dlog.at(-1)?.[0] !== "released" && ticks < 5000) {
+        feed();
+        step(c);
+        ticks += 1;
+        for (const x of clog) if (x[0] === "released" && !doneAt.has(x[1])) doneAt.set(x[1], c.tick);
+    }
+    assert.deepEqual(dlog.at(-1), ["released", "j1", "done", undefined], "the development ended although the shots never stopped");
+    assert.equal(count(dlog, "start", "j1"), 1);
+    assert.deepEqual(stepsOf(dlog, "j1"), Array.from({ length: 200 }, (_, i) => i + 1));
+    // 100 ticks of work in turns of 20 after every 60 + (the rest of the running capture): about 100 / 20 × 90 ticks
+    assert.ok(ticks > 100 && ticks <= 5 * (DEVELOP_PATIENCE_TICKS + DEVELOP_TURN_TICKS + 10) + 20, `it took ${ticks} ticks`);
+    const waits = [...doneAt].map(([id, t]) => t - shotAt.get(id));
+    assert.ok(waits.length >= 20, `${waits.length} frames meanwhile`);
+    assert.ok(Math.max(...waits) <= 10 + 10 + DEVELOP_TURN_TICKS, `the longest from shutter to stored: ${Math.max(...waits)} ticks (its own ten, the capture ahead, one turn)`);
+    assert.deepEqual(c.errors, []);
+});
+
+/** A small deterministic generator (mulberry32). @param {number} seed */
+function rng(seed) {
+    let a = seed >>> 0;
+    return () => {
+        a = (a + 0x6D2B79F5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+test("v0.2 property (the real queue engine, three players, random interleavings of enqueue / tick / cancel / leave / errors / parked commits): no handler of a development runs while a capture enqueued before it is unreleased; start() once per job; every accepted job is released exactly once; a development that could run never stands still longer than its patience and the capture ahead; the queue drains", () => {
+    const MAX_CAPTURE_TICKS = 12;
+    for (let seed = 1; seed <= 200; seed++) {
+        const rnd = rng(seed);
+        const pick = (/** @type {number} */ n) => Math.floor(rnd() * n);
+        const { c, ctx } = fakeCtx();
+        install(ctx);
+        const q = ctx.queue;
+        /** @type {Map<string, any>} */
+        const all = new Map();
+        const guard = (/** @type {any} */ j, /** @type {string} */ what) => {
+            if (j.kind !== "develop") return;
+            const earlier = q.jobs().filter((x) => x.kind === "capture" && x.seq < j.seq).map((x) => x.jobId);
+            assert.deepEqual(earlier, [], `seed ${seed} tick ${c.tick}: ${what}() of the development ${j.jobId} while earlier captures are unreleased`);
+        };
+        const make = (/** @type {"capture" | "develop"} */ kind) => {
+            const st = {
+                kind, units: kind === "capture" ? 2 * (1 + pick(MAX_CAPTURE_TICKS)) : 2 * (3 + pick(40)), done: 0, starts: 0, parks: 0, lastRun: -1, released: /** @type {string[]} */ ([]),
+                parkTimes: rnd() < 0.08 ? 1 + pick(15) : 0, failAt: rnd() < 0.05 ? pick(20) : -1, keep: kind === "capture" && rnd() < 0.7,
+            };
+            const handlers = {
+                start(/** @type {any} */ j) { guard(j, "start"); st.starts += 1; st.lastRun = c.tick; },
+                step(/** @type {any} */ j) {
+                    guard(j, "step");
+                    assert.equal(st.starts, 1, `seed ${seed}: a step of ${j.jobId} after ${st.starts} starts`);
+                    if (st.done === st.failAt) throw new Error("step failed");
+                    st.done += 1;
+                    st.lastRun = c.tick;
+                    c.ms += kind === "capture" ? 10 : 2.5;
+                    return kind === "capture" ? 16 : 0;
+                },
+                done: () => st.done >= st.units,
+                finish(/** @type {any} */ j) { guard(j, "finish"); if (st.parks < st.parkTimes) { st.parks += 1; return false; } return true; },
+                progress: () => ({ text: `${st.done}/${st.units}` }),
+                released(/** @type {any} */ j, /** @type {string} */ reason) { st.released.push(reason); },
+            };
+            const r = q.enqueue({ playerId: `P${pick(3)}`, kind, reserve: kind === "capture" ? 1 : 0, perKind: kind === "capture" ? PLAYER_CAPTURES_MAX : PLAYER_DEVELOPS_MAX, keepOnLeave: st.keep, handlers });
+            if (r.ok) all.set(r.job.jobId, { st, job: r.job });
+        };
+        /** The oldest development that still has work, when no capture enqueued before it is unreleased: it must not stand still for long. */
+        let stood = 0, standing = "";
+        const watch = () => {
+            const live = q.jobs();
+            const head = live.filter((j) => j.kind === "develop" && all.get(j.jobId).st.done < all.get(j.jobId).st.units).sort((a, b) => a.seq - b.seq)[0];
+            const ready = head && !live.some((j) => j.kind === "capture" && j.seq < head.seq);
+            if (!ready || all.get(head.jobId).st.lastRun === c.tick) { stood = 0; standing = ""; return; }
+            stood = standing === head.jobId ? stood + 1 : 1;
+            standing = head.jobId;
+            assert.ok(stood <= DEVELOP_PATIENCE_TICKS + MAX_CAPTURE_TICKS + 2, `seed ${seed} tick ${c.tick}: the development ${head.jobId} stood still ${stood} ticks although nothing was ahead of it but later captures`);
+        };
+        for (let k = 0; k < 500; k++) {
+            const roll = rnd();
+            if (roll < 0.20) make("capture");
+            else if (roll < 0.27) make("develop");
+            else if (roll < 0.30) { const live = q.jobs(); if (live.length) q.cancel(live[pick(live.length)].jobId); }
+            else if (roll < 0.32) c.handlers.get("before.playerLeave")({ player: { id: `P${pick(3)}` } });
+            else if (roll < 0.33) q.releasePlayer(`P${pick(3)}`);
+            else { step(c); watch(); }
+            if (!q.running()) flush(c);
+        }
+        let drain = 0;
+        while (q.running()) {
+            assert.ok(++drain < 4000, `seed ${seed}: the queue does not drain (${q.jobs().map((j) => j.jobId)})`);
+            step(c);
+            watch();
+        }
+        flush(c);
+        assert.deepEqual([q.status().size, q.reserved(), q.status().aside], [0, 0, null], `seed ${seed}`);
+        let done = 0;
+        for (const [id, { st }] of all) {
+            assert.equal(st.released.length, 1, `seed ${seed}: ${id} released ${st.released.length} times (${st.released})`);
+            assert.ok(st.starts <= 1, `seed ${seed}: ${id} started ${st.starts} times`);
+            if (st.released[0] === "done") {
+                done += 1;
+                assert.deepEqual([st.starts, st.done], [1, st.units], `seed ${seed}: ${id} done`);
+            }
+        }
+        const stats = q.status().stats;
+        assert.equal(stats.capture.jobs + stats.develop.jobs, all.size, `seed ${seed}: every job counted once`);
+        assert.ok(all.size === 0 || done > 0 || seed < 0, `seed ${seed}`);
+    }
 });
