@@ -56,13 +56,18 @@ Requires Bedrock **1.26.30** or newer. No experiments, no cheats.
   (if Minecraft isn't listed, tap *More*). Tapping the file alone only shows a preview. Email doesn't work: Gmail
   refuses `.mcaddon` attachments — send the release link instead.
 - Then *World settings → Behavior packs → Film Camera → Activate* (its resource pack comes with it). If the import says
-  *duplicate pack*, that version is already installed — just activate it. A newer version replaces the old one;
-  the same version number is never replaced.
-- **Updating a world that already has photos:** copy the world first, import the new version, and before you press
-  Play check in the world's *Behavior packs* that Film Camera is still active. Never open such a world without the
-  add-on: cameras, films and snapshots in inventories and nearby chests disappear for good (snapshots hanging in Photo
-  Frames stay). Everything made with an older version keeps working in a newer one; going back to an older version is
-  not supported — it cannot read newer photos.
+  *duplicate pack*, that version is already installed — just activate it. Importing a newer version does not replace
+  the old one: both stay installed, and a world keeps the version it was made with until you switch it.
+- **Updating a world that already has photos** (the steps as Android 26.70 shows them): copy the world first and
+  import the new version. Then, before you press Play, in that world's settings: *Behavior packs → Active → Film
+  Camera → Remove* (*Just continue*: the copy exists); *Resource packs → Active → Film Camera Resources → Remove* (the
+  game refuses this while the old behavior pack is on); *Behavior packs → Available* → activate the Film Camera whose
+  description names the new version — it asks *Update world?* → *Add the pack anyway*. Exactly one *Film Camera
+  Resources* must be active (two draw stripes on every picture). Don't open the world in between; in the world,
+  `/filmcam:status` shows the version. Never open such a world without the add-on: cameras, films and snapshots in
+  inventories and nearby chests disappear for good (snapshots hanging in Photo Frames stay). Everything made with an
+  older version keeps working in a newer one; going back to an older version is not supported — it cannot read newer
+  photos.
 - **Xbox, PlayStation, Switch:** join a world hosted on a PC, phone or tablet that has the add-on — the game downloads
   the packs when you join. Both devices need the same game version.
 
