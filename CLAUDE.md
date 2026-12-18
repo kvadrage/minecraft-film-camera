@@ -87,6 +87,11 @@ Owner decisions:
   identical to the screen ("один в один")** — a reconstruction can't be: only a frame the game itself renders reaches
   that, so Stage R decides whether the game lets an add-on keep a real client frame (level A), and what comes closest
   if not (a live replay of the viewpoint, the game's own screenshot brought back, textures by reference).
+- 2026-12-18 (after 0.2.1's colour round): (1) **one beta, 0.2.1, with all the colours**, published when the round
+  passes — the GitHub pre-release `v0.2.1-beta` with the very file the gates tested; `feat/v0.2` is pushed and made the
+  repository's default branch during the beta (`main` again after it); the release link goes by email to the beta
+  tester (the address lives in project memory, never in the repo). (2) **The live replay «Посмотреть с этой точки»**
+  (Stage R R5, F89: the game renders the world from the shot's stored pose) **waits for 0.3**.
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
@@ -116,28 +121,33 @@ Owner decisions:
 - Other agents (Codex …): `AGENTS.md` + `docs/agents/PROTOCOL.md`.
 
 ## Current version
-**v0.2.1 in the making** on `feat/v0.2` — LOCAL only: nothing is pushed since the public beta. **0.2.0 is the
-internal candidate** (`dist/FilmCamera-v0.2.0.mcaddon`, sha1 cda6fad8…, src = 4d4a2b0's; the manifests say 0.2.0 since
-the bump d3663aa): the beta gate (2026-12-18, F90–F99) imported it on the test emulator, so it is never handed out (a
-device keeps a pack by uuid + version); the lead bumps to 0.2.1 at the very end (`docs/v0.2.1-RN.md`). 0.2.1 = the
-candidate + the gate's fixes, merged from parallel branches on `integrate/v0.2.1`: the world switched by hand in the
-checklist, the release notes and the README (F90–F92; `docs/v0.2-gate`); U+00A0 between every label's ':' and its
-value in all three langs, the version in both pack descriptions ('Film Camera 0.2.1 — …': expected to tell a world's two
-identical «Film Camera» entries apart — not yet seen on a client) and `tools/bump-version.mjs` (`fix/v0.2-polish`;
-beside it `tests/e2e/run-locked.sh`, `fix/v0.2-e2e-locks`); a colour round — the retail game measured on the emulator
-beside the add-on's pictures, then the sky re-fitted to its 310 poses (`fix/v0.2-sky`: Minecraft's own sky by time of
-day, the view offset facing the sun, the sky plane, the sun's square and halo, the moon added to the sky, the haze from
-the game's fog — clear 76 → 112 blocks, rain and thunder 26 → 80; F100–F109) and the materials (`fix/v0.2-materials`:
-at develop time the blocks' east/west faces at 0.6 and 20 map colours in their textures, MAP_TEXTURE, for every frame
+**v0.2.1 in the making**, merged on `integrate/v0.2.1` (the lead fast-forwards `feat/v0.2` to it) — LOCAL only:
+nothing is pushed since the public beta. **0.2.0 is the internal candidate** (`dist/FilmCamera-v0.2.0.mcaddon`, sha1
+cda6fad8…, src = 4d4a2b0's; the manifests say 0.2.0 since the bump d3663aa, and still do on the merged tree): the beta
+gate (2026-12-18, F90–F99) imported it on the test emulator, so it is never handed out (a device keeps a pack by uuid +
+version); the lead bumps to 0.2.1 at the very end (`node tools/bump-version.mjs 0.2.1`), then the 0.2.1 build's
+battery and the beta-flow rehearsal of that very file fill `docs/v0.2.1-RN.md` "The 0.2.1 build", and the beta is
+published as the owner decided on 2026-12-18 (above). 0.2.1 = the candidate + the gate's fixes + a colour round,
+merged from five parallel branches on `integrate/v0.2.1`: the world switched by hand in the checklist, the release
+notes and the README (F90–F92; `docs/v0.2-gate`); U+00A0 between every label's ':' and its value in all three langs,
+the version in both pack descriptions ('Film Camera 0.2.1 — …': expected to tell a world's two identical «Film Camera»
+entries apart — not yet seen on a client, so the checklist, the README and the release notes tell them apart by
+«Обновить мир?» and the in-world check) and `tools/bump-version.mjs` (`fix/v0.2-polish`; beside it
+`tests/e2e/run-locked.sh`, `fix/v0.2-e2e-locks`); a colour round — the retail game measured on the emulator beside the
+add-on's pictures, then the sky re-fitted to its 310 poses (`fix/v0.2-sky`: Minecraft's own sky by time of day, the
+view offset facing the sun, the sky plane, the sun's square and halo, the moon added to the sky, the haze from the
+game's fog — clear 76 → 112 blocks, rain and thunder 26 → 80; F100–F109) and the materials (`fix/v0.2-materials`: at
+develop time the blocks' east/west faces at 0.6 and 20 map colours in their textures, MAP_TEXTURE, for every frame
 developed from now on; the capture rule `materials` for new frames — the blocks a shared map colour misses, grass-block
 sides, flowers, sugar cane, leaves in the game's yellow-green and green at every light, water; F110–F119), the
 azaleas' picks (F120); then the merged tree's review, a re-walk on the emulator's client and its skeptic, and their
 fix round on `integrate/v0.2.1` (F122–F124: the game's light by the time of day and the weather, TINT_TEXTURE per
 channel, the leaf picks green in the frame's light and under the haze of their depth, a low sun or moon over the haze
-band, the land past the camera's reach continued into the fog; the beta-facing docs brought to the colour round). The public
-build is the beta **v0.1.2** (pre-release `v0.1.2-beta`, 2026-12-13, on the owner's iPad + PS5;
-`docs/v0.1.2-RN.md`; its checklist is `feat/v0.1:docs/BETA-TEST-ru.md` — the tag's copy predates the rehearsal's
-fixes, and this branch's is 0.2.1's).
+band, the land past the camera's reach continued into the fog); then every doc at the round's final state (the release
+notes with the round's tests and an empty "The 0.2.1 build" for the lead, the checklist, the README, the store
+changelog, QUESTIONS.md, the plan's deviations). The public build is the beta **v0.1.2** (pre-release `v0.1.2-beta`,
+2026-12-13, on the owner's iPad + PS5; `docs/v0.1.2-RN.md`; its checklist is `feat/v0.1:docs/BETA-TEST-ru.md` — the
+tag's copy predates the rehearsal's fixes, and this branch's is 0.2.1's).
 - v0.1 (2026-12-12 … 13): scaffold on API 2.8.0 / game 1.26.30+; stage 0 (research + spikes); spec
   `docs/v0.1-SPEC.md`; stage-1 spikes S1–S16; P1 pure modules + generated data + lang (`docs/p1-notes.md`); P2 content
   and art (`docs/p2-notes.md`, `docs/p2/looks.png`); the engine foundation (`docs/engine-plan.md`); P3–P5 as five
@@ -158,7 +168,8 @@ fixes, and this branch's is 0.2.1's).
   final tree (src 8e855d5 = 4d4a2b0's) and the pre-release review (17 findings, all docs-level) → the beta gate of
   that build, the 0.2.0 candidate (2026-12-18: the beta-flow rehearsal with the real file in a 0.1.2 LOCAL world, a
   re-walk of colours, thermal and texts on a scene, a skeptic whose corrections win; F90–F99) → 0.2.1 (above). The
-  pre-release `v0.2.1-beta` and any push need the owner's yes.
+  owner approved the pre-release `v0.2.1-beta` and the push of `feat/v0.2` for when the round passes (2026-12-18);
+  until then nothing is pushed.
 v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.1-RN.md`):
 - **Picture size 160×120** (`engine/capture_world.js` CAPTURE_SIZE, one line; the owner asked for samples first — the
   retail walk's pictures go to him with the question); `core/codec.js` FRAME_SIZES also has 120×90, 96×43 and v0.1's
@@ -1681,12 +1692,15 @@ data unless marked — calib-sky's poses, the re-walk's raw frames; no new devic
 - Still manual (`QUESTIONS.md`): sounds and their loudness (the emulator's audio is silent, F58), fun/feel, the iPad/PS5
   layouts, a real double tap on the iPad (on the retail emulator's touch screen it is one frame, F72; sims cannot tap
   twice within 10 ticks, F68). Since the second fix round also: the colours on the iPad's screen (calibrated on the
-  emulator's software renderer, F80, F100–F119; does its renderer lower the sky near the sun too, F97, F100?), the
+  emulator's software renderer at brightness 50 %, F80, F100–F124; does its renderer lower the sky near the sun too and
+  light dusk and night like the emulator's, F97, F100, F122? its render distance — the fog ranges assume 7, F106), the
   thermal changes on the iPad's screen (the emulator's client saw them all in the beta gate, F99; not yet on any client:
   a school of fish, magma, a sneaking or invisible player), and the no-break spaces in the iPad's form bodies (on the
-  emulator's forms no '∙' started a line in the gate, EN + RU). Since the gate: the update steps on the iPad's 26.66
-  (its labels, the order of the two «Film Camera» entries, the dependency refusal: F91, F94) and the PS5 joining a world
-  that still holds two Film Camera RPs (F92).
+  emulator's forms no '∙' started a line in the gate, EN + RU; only a narrower form could wrap the handbook's
+  «Проявка» 2/3 cost line). Since the gate: the update steps on the iPad's 26.66 (its labels, the order of the two «Film
+  Camera» entries and of two RPs, the dependency refusal: F91, F94), whether a pack drop-down shows each version's own
+  description (0.2.1's names the version; not yet seen on a client), and the PS5 joining a world that still holds two
+  Film Camera RPs (F92).
 
 ## Release (skill §18, §21)
 1. Bump the version everywhere at once: `node tools/bump-version.mjs <x.y.z>` sets the BP header + modules, the RP
@@ -1701,8 +1715,9 @@ data unless marked — calib-sky's poses, the re-walk's raw frames; no new devic
 2. All test layers above; `tests/e2e/.build/forms-*.md` reviewed; the rendering client walk with screenshots looked at.
 3. Build; the beta-flow rehearsal of the built file, including the update of a world made with the previous public
    build (F90–F92); GitHub pre-release `vX.Y.Z-beta` (owner's OK; ask too which branch the beta goes on — GitHub's front
-   page shows the default branch's README, `QUESTIONS.md`) → `docs/BETA-TEST-ru.md` → fixes (a NEW version for every
-   fixed build — devices keep the old pack otherwise) → release (Latest) → merge to `main` (`--no-ff --signoff`).
+   page shows the default branch's README; for 0.2.1 decided on 2026-12-18: `feat/v0.2` as the default branch during the
+   beta, the link by email) → `docs/BETA-TEST-ru.md` → fixes (a NEW version for every fixed build — devices keep the old
+   pack otherwise) → release (Latest) → merge to `main` (`--no-ff --signoff`) and `main` the default branch again.
 4. Store kit + changelog (`store/curseforge/`); tell users how to switch a world to the new version: the import adds
    it beside the old one (F90–F92).
 
