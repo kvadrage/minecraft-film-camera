@@ -20,8 +20,9 @@ child.
 
 Still manual after the gate (only the owner's devices can show them):
 - The update steps on the iPad's 26.66: its labels (the steps quote Android 26.70's «Дублировать мир», «Подождите!»;
-  the BDS lang of both versions has «Копировать мир», «Стой!» — the checklist gives both), the order of the two
-  «Film Camera» entries, and whether it also refuses to remove the resource pack before the behavior pack (F91).
+  the BDS lang of both versions has «Копировать мир», «Стой!», and «Отключить» / «Активировать» for the buttons
+  «Удалить» / «Включить» — the checklist gives both), the order of the two «Film Camera» entries, and whether it also
+  refuses to remove the resource pack before the behavior pack (F91).
 - The PS5 joining a world that still holds two Film Camera resource packs: does it download both and draw the stripes
   (F92)? A guess, never observed.
 - The sounds (the emulator is silent, F58).

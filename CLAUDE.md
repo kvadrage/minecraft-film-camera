@@ -1071,14 +1071,15 @@ a gamertag):
   without it.
 - F94 (the client's own labels ≠ BDS's vanilla lang: quote the SCREEN) Russian 26.70 on screen: main menu «Начать»
   (menu.play=Начать in the 1.26.66.1 and 1.26.70.3 langs; «Играть» is menu.playNow — no main-menu button), the worlds
-  screen «ИГРА»; the world editor «ИЗМЕНИТЬ МИР» with «НАЧАТЬ» and «Общие / Дополнительно / Игра по сети / Читы / Наборы
-  ресурсов / Наборы параметров / Эксперименты»; the copy is «Общие» → scroll down → «Управление файлами» → «Дублировать
-  мир» (the lang's gui.copyWorld: «Копировать мир») beside a red «Удалить мир», toast «Скопировано: "<name>"», the copy
-  «<name> (1)» listed FIRST (later the order follows the last save or edit-screen visit); the removal warning
-  «Подождите!» / 'Hold on!' (the lang: «Стой!» / 'Wait!'); 'Required dependency' and «Технические данные» in neither
-  lang; pack lists «Активные» / «Доступные», buttons «Удалить» / «Включить»; in-world «Сохранить и выйти». On the
-  emulator's forms no '∙' started a line (EN + RU). The iPad's 26.66 screens were not seen: a checklist gives both
-  words where the langs differ.
+  screen «ИГРА»; the world editor «ИЗМЕНИТЬ МИР» with «НАЧАТЬ» and «Общие / Дополнительно / Игра по сети / Читы /
+  Наборы ресурсов / Наборы параметров / Эксперименты»; the copy is «Общие» → scroll down → «Управление файлами» →
+  «Дублировать мир» (the lang's gui.copyWorld: «Копировать мир») beside a red «Удалить мир», toast «Скопировано:
+  "<name>"», the copy «<name> (1)» listed FIRST (later the order follows the last save or edit-screen visit); the
+  removal warning «Подождите!» / 'Hold on!' (the lang: «Стой!» / 'Wait!'); 'Required dependency' and «Технические
+  данные» in neither lang; pack lists «Активные» / «Доступные», buttons «Удалить» / «Включить» (the lang:
+  resourcePack.selected.remove «Отключить», resourcePack.available.add «Активировать»); in-world «Сохранить и выйти».
+  On the emulator's forms no '∙' started a line (EN + RU). The iPad's 26.66 screens were not seen: a checklist gives
+  both words where the langs differ.
 - F95 (the local host's timings: the game hosting its own world on the emulator's software GPU, 0.2.0) tap → «Щёлк!»
   on screen 0.24–0.65 s — read from an `adb screenrecord` that delivered frames in pairs about every 0.2 s (5 Hz), so
   ±0.2 s: 'slower than BDS's 0.2–0.3 s' is NOT shown; 160×120 captures 331 ms of script on average (26, max 456); the
