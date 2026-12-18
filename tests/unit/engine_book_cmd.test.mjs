@@ -510,8 +510,69 @@ test("/filmcam:frames: the list page / console line; n → ENGINE.frames.adminTa
     }
 });
 
+test("/filmcam:frames lists the records this version cannot read after the readable ones (marked, with what n does), and n on such a line deletes it through ENGINE.frames.adminTake — no free slot needed, compared with the list as shown", async () => {
+    const op = player("op");
+    const { c, h, flush, ctx } = fakeCtx({ admins: ["op"], players: [op] });
+    const A = "filmcam:pf|minecraft:overworld|1|-60|2", U = "filmcam:pf|minecraft:overworld|5|-60|7", U2 = "filmcam:pf|minecraft:the_nether|0|40|0";
+    ctx.frames.index.set(A, { by: "Bob", byId: "2", bytes: 4096 });
+    ctx.frames.unreadable = new Map([[U2, 900], [U, 5300]]);
+    let take = { ok: true, outcome: "cleared" };
+    const rec = engine({ "frames.adminTake": () => take });
+    try {
+        h.frames(asPlayer(op), undefined);
+        await flush();
+        const b = c.shown[0].body;
+        assert.deepEqual([arg(b, "filmcam.cmd.frames.head", 0), arg(b, "filmcam.cmd.frames.head", 1)], ["1", String(FRAME_MAX)], "the head counts the snapshots: the unreadable records are in no cap");
+        assert.deepEqual([arg(b, "filmcam.cmd.frames.unreadable", 0), arg(b, "filmcam.cmd.frames.unreadable", 2)], ["2", "5 -60 7"], "numbered on after the readable ones, sorted by key");
+        assert.ok(hasKey(b, "filmcam.cmd.frames.hint") && hasKey(b, "filmcam.cmd.frames.hint_unreadable"));
+        assert.deepEqual(c.sessions.get("op").e.frameList.map((x) => [x.key, x.unreadable]), [[A, false], [U, true], [U2, true]]);
+        assert.match(h.frames(CONSOLE, undefined).message ?? "", /^photo frames with a snapshot 1\/128: 1 overworld 1 -60 2 Bob 4 KB; records this version can't read 2: 2 overworld 5 -60 7 5.2 KB; 3 the_nether 0 40 0 0.9 KB$/);
+        // n on an unreadable line: adminTake with its key, although the inventory is full (nothing is given)
+        c.free = false;
+        h.frames(asPlayer(op), 2);
+        await flush();
+        assert.deepEqual(rec.calls.at(-1).args, [op, U]);
+        assert.deepEqual(c.chats.at(-1), { player: "op", key: "filmcam.cmd.frames.cleared", args: ["2"] });
+        // a readable line still needs room
+        const calls = rec.calls.length;
+        h.frames(asPlayer(op), 1);
+        await flush();
+        assert.equal(rec.calls.length, calls, "a full inventory never reaches adminTake for a snapshot");
+        assert.equal(c.chats.at(-1).key, "filmcam.msg.inv.full");
+        // the record is not what the list said any more (cleared meanwhile → gone; readable now → listed otherwise)
+        ctx.frames.unreadable.delete(U2);
+        h.frames(asPlayer(op), 3);
+        await flush();
+        assert.equal(rec.calls.length, calls);
+        assert.deepEqual(c.chats.at(-1), { player: "op", key: "filmcam.cmd.frames.empty", args: [] });
+        ctx.frames.unreadable.delete(U);
+        ctx.frames.index.set(U, { by: "", byId: "", bytes: 5300 });
+        h.frames(asPlayer(op), 2);
+        await flush();
+        assert.equal(rec.calls.length, calls, "a record that reads now is never deleted on an old list's word");
+        assert.deepEqual(c.chats.at(-1), { player: "op", key: "filmcam.cmd.frames.changed", args: ["2"] });
+        // D's refusals of a clear are mapped too
+        ctx.frames.index.delete(U);
+        ctx.frames.unreadable.set(U, 5300);
+        take = { ok: false, outcome: "readable" };
+        h.frames(asPlayer(op), 2);
+        await flush();
+        assert.deepEqual(c.chats.at(-1), { player: "op", key: "filmcam.cmd.frames.changed", args: ["2"] });
+        // only unreadable records: 'No Photo Frame holds a snapshot', then they
+        ctx.frames.index.clear();
+        h.frames(asPlayer(op), undefined);
+        await flush();
+        const b2 = c.shown.at(-1).body;
+        assert.ok(hasKey(b2, "filmcam.cmd.frames.none") && hasKey(b2, "filmcam.cmd.frames.unreadable") && hasKey(b2, "filmcam.cmd.frames.hint_unreadable") && !hasKey(b2, "filmcam.cmd.frames.hint"));
+    } finally {
+        rec.restore();
+    }
+});
+
 test("framesTakeAnswer maps every adminTake outcome", () => {
     assert.deepEqual(framesTakeAnswer({ ok: true, outcome: "taken" }), { kind: "taken", key: "filmcam.cmd.frames.taken" });
+    assert.deepEqual(framesTakeAnswer({ ok: true, outcome: "cleared" }), { kind: "cleared", key: "filmcam.cmd.frames.cleared" });
+    for (const o of ["unreadable", "readable"]) assert.deepEqual(framesTakeAnswer({ ok: false, outcome: o }), { kind: "changed", key: "filmcam.cmd.frames.changed" }, o);
     assert.deepEqual(framesTakeAnswer({ ok: false, outcome: "rights" }), { kind: "rights", key: "filmcam.cmd.no_access" });
     assert.deepEqual(framesTakeAnswer({ ok: false, outcome: "inv_full" }), { kind: "inv_full", key: "filmcam.msg.inv.full" });
     for (const o of ["gone", "empty", "stale", "unknown_op", ""]) assert.equal(framesTakeAnswer({ ok: false, outcome: o }).kind, "empty", o);

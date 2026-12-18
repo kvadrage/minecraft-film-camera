@@ -437,3 +437,6 @@ filmcam.msg.frame.unreadable=This frame needs a newer Film Camera version
 filmcam.msg.frame.kept=The snapshot stays here for a newer version
 filmcam.viewer.newer=A newer Film Camera version may show it: keep it
 filmcam.dark.kept=They stay on the film: a newer Film Camera version may develop them
+filmcam.cmd.frames.unreadable=%s. %s %s ∙ can't be read ∙ %s
+filmcam.cmd.frames.hint_unreadable=A record that can't be read may belong to a newer Film Camera version: keep it, or delete it with /filmcam:frames <number>
+filmcam.cmd.frames.cleared=Deleted the record of Photo Frame %s that could not be read

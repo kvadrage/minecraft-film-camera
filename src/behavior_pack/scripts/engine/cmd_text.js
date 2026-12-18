@@ -262,20 +262,25 @@ export function inspectLines(d) {
 // ── /filmcam:frames ────────────────────────────────────────────────────────────
 
 /**
- * @typedef {{ n: number, key: string, dim: string, x: number, y: number, z: number, by: string, byId: string, bytes: number }} FrameEntry
- *   core/frames.js frameList() entries
+ * @typedef {{ n: number, key: string, dim: string, x: number, y: number, z: number, by: string, byId: string, bytes: number, unreadable?: true }} FrameEntry
+ *   core/frames.js frameList() entries; unreadable: a record this version cannot read (frameList's `unreadable` option:
+ *   listed after the others, in no cap) — "n" on such a line deletes the record
  */
 
-/** The list as the operator's page (n, dimension, x y z, hanger, size). @param {FrameEntry[]} list @param {number} max */
+/**
+ * The list as the operator's page (n, dimension, x y z, hanger, size), then the records this version cannot read
+ * (n, dimension, x y z, 'can't be read', size) with what "n" does to them.
+ * @param {FrameEntry[]} list @param {number} max
+ */
 export function framesLines(list, max) {
+    const full = list.filter((e) => !e.unreadable), odd = list.filter((e) => e.unreadable);
     /** @type {any[]} */
-    const out = [tr("filmcam.cmd.frames.head", String(list.length), String(max))];
-    if (!list.length) {
-        out.push(tr("filmcam.cmd.frames.none"));
-        return out;
-    }
-    for (const e of list) out.push(tr("filmcam.cmd.frames.line", String(e.n), dimensionName(e.dim), `${e.x} ${e.y} ${e.z}`, e.by || "—", kbRaw(e.bytes)));
-    out.push(tr("filmcam.cmd.frames.hint"));
+    const out = [tr("filmcam.cmd.frames.head", String(full.length), String(max))];
+    if (!full.length) out.push(tr("filmcam.cmd.frames.none"));
+    for (const e of full) out.push(tr("filmcam.cmd.frames.line", String(e.n), dimensionName(e.dim), `${e.x} ${e.y} ${e.z}`, e.by || "—", kbRaw(e.bytes)));
+    if (full.length) out.push(tr("filmcam.cmd.frames.hint"));
+    for (const e of odd) out.push(tr("filmcam.cmd.frames.unreadable", String(e.n), dimensionName(e.dim), `${e.x} ${e.y} ${e.z}`, kbRaw(e.bytes)));
+    if (odd.length) out.push(tr("filmcam.cmd.frames.hint_unreadable"));
     return out;
 }
 
@@ -283,11 +288,16 @@ export function framesLines(list, max) {
 export const CONSOLE_LIST_MAX = 40;
 /** The list in plain English for the console. @param {FrameEntry[]} list @param {number} max */
 export function framesLine(list, max) {
-    const head = `photo frames with a snapshot ${list.length}/${max}`;
-    if (!list.length) return head;
-    const shown = list.slice(0, CONSOLE_LIST_MAX).map((e) => `${e.n} ${e.dim.replace(/^minecraft:/, "")} ${e.x} ${e.y} ${e.z} ${e.by || "-"} ${kbText(e.bytes)} KB`);
-    const more = list.length > CONSOLE_LIST_MAX ? `; and ${list.length - CONSOLE_LIST_MAX} more` : "";
-    return `${head}: ${shown.join("; ")}${more}`;
+    const full = list.filter((e) => !e.unreadable), odd = list.filter((e) => e.unreadable);
+    const where = (/** @type {FrameEntry} */ e) => `${e.n} ${e.dim.replace(/^minecraft:/, "")} ${e.x} ${e.y} ${e.z}`;
+    let out = `photo frames with a snapshot ${full.length}/${max}`;
+    if (full.length) {
+        const shown = full.slice(0, CONSOLE_LIST_MAX).map((e) => `${where(e)} ${e.by || "-"} ${kbText(e.bytes)} KB`);
+        const more = full.length > CONSOLE_LIST_MAX ? `; and ${full.length - CONSOLE_LIST_MAX} more` : "";
+        out += `: ${shown.join("; ")}${more}`;
+    }
+    if (odd.length) out += `; records this version can't read ${odd.length}: ${odd.slice(0, CONSOLE_LIST_MAX).map((e) => `${where(e)} ${kbText(e.bytes)} KB`).join("; ")}`;
+    return out;
 }
 
 // ── /filmcam:prune ─────────────────────────────────────────────────────────────

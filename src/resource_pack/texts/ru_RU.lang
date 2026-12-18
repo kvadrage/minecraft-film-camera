@@ -436,3 +436,6 @@ filmcam.msg.frame.unreadable=Этой фоторамке нужна новая �
 filmcam.msg.frame.kept=Снимок остался здесь: ждёт новую версию
 filmcam.viewer.newer=Возможно, его покажет новая версия Film Camera: не выбрасывайте
 filmcam.dark.kept=Они останутся на плёнке: их может проявить новая версия Film Camera
+filmcam.cmd.frames.unreadable=%s. %s %s ∙ не читается ∙ %s
+filmcam.cmd.frames.hint_unreadable=Запись, которая не читается, может быть из новой версии Film Camera: оставьте её или удалите командой /filmcam:frames <номер>
+filmcam.cmd.frames.cleared=Запись фоторамки %s, которая не читалась, удалена

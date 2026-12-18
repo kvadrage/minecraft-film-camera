@@ -26,6 +26,9 @@
 //  * /filmcam:frames n means number n of the LIST THIS OPERATOR WAS SHOWN (the keys and what each line showed are kept
 //    in the session bag ctx.session(p).e.frameList): a frame emptied or changed since then is refused, never a
 //    neighbour that moved up into its number (spec §0, §11: a stale answer does nothing).
+//  * /filmcam:frames also lists the Photo Frame records this version CANNOT READ (a later version's after a return to
+//    this one; core/frames.js: play never changes them) after the readable ones, marked as such: for those "n" deletes
+//    the record — the one deliberate way to clear one (D: ENGINE.frames.adminTake answers "cleared").
 
 import { ENGINE, planStatus } from "./registry.js";
 import { storeStatus, rollStatus, ORPHAN_AGE, PRUNE_MIN_HOURS } from "../core/film_store.js";
@@ -44,15 +47,19 @@ import { statusLines, statusLine, inspectLines, framesLines, framesLine, pruneLi
  *   ok → 'Snapshot taken from Photo Frame %s'; "rights" (D re-checks isAdmin: e.g. an NPC button a Member clicked) →
  *   'Only operators can do this.'; "inv_full" → 'Make room in your inventory' (in chat with the refusal click, as the
  *   pre-check: every answer of the command is a chat line, review R6);
+ *   ok "cleared" (a record this version could not read, deleted at the operator's word) → 'Deleted the record of Photo
+ *   Frame %s that could not be read'; "unreadable" / "readable" (the record is not what the list said any more) →
+ *   'Photo Frame %s changed since the list: list them again';
  *   "gone" / "empty" / "stale" / anything else → 'That Photo Frame holds no snapshot now'.
  * @param {{ ok?: boolean, outcome?: string } | undefined} r
- * @returns {{ kind: "taken" | "rights" | "inv_full" | "empty", key: string }}
+ * @returns {{ kind: "taken" | "cleared" | "changed" | "rights" | "inv_full" | "empty", key: string }}
  */
 export function framesTakeAnswer(r) {
-    if (r && r.ok === true) return { kind: "taken", key: "filmcam.cmd.frames.taken" };
     const o = r && typeof r.outcome === "string" ? r.outcome : "";
+    if (r && r.ok === true) return o === "cleared" ? { kind: "cleared", key: "filmcam.cmd.frames.cleared" } : { kind: "taken", key: "filmcam.cmd.frames.taken" };
     if (o === "rights") return { kind: "rights", key: "filmcam.cmd.no_access" };
     if (o === "inv_full") return { kind: "inv_full", key: "filmcam.msg.inv.full" };
+    if (o === "unreadable" || o === "readable") return { kind: "changed", key: "filmcam.cmd.frames.changed" };
     return { kind: "empty", key: "filmcam.cmd.frames.empty" };
 }
 
@@ -79,7 +86,8 @@ const SNAPSHOT_TYPES = new Set(["filmcam:snapshot_bw", "filmcam:snapshot_color",
  * @typedef {import("./cmd_origin.js").CmdSource} CmdSource
  * @typedef {import("./cmd_origin.js").CmdResult} CmdResult
  *   message: the console's English line (players: undefined); told: the player got the answer in chat
- * @typedef {{ key: string, by: string, byId: string, bytes: number }} ShownFrame one line of the frame list as shown
+ * @typedef {{ key: string, by: string, byId: string, bytes: number, unreadable: boolean }} ShownFrame one line of the
+ *   frame list as shown (unreadable: a record this version cannot read — "n" deletes it)
  */
 /**
  * @typedef {{ give(player: any, by?: string): "given" | "pending" }} HandbookApi
@@ -462,6 +470,9 @@ export function createCommands(ctx, deps) {
          * operator's inventory (refused when full, or from the console) and the frame empties (D:
          * ENGINE.frames.adminTake). A frame emptied, taken or re-hung since the list was shown is refused (spec §0
          * compare-and-set): the numbers never shift onto another frame.
+         * The list goes on with the records this version cannot read (core frameList's `unreadable`): n on such a line
+         * DELETES that record (no snapshot can be made of it; no free slot is needed) → 'Deleted the record of Photo
+         * Frame %s that could not be read'.
          * @param {CmdSource} src @param {unknown} n
          */
         frames(src, n) {
@@ -471,15 +482,15 @@ export function createCommands(ctx, deps) {
                 if (src.player) {
                     const p = src.player;
                     page(src, tr("filmcam.cmd.frames.title"), () => {
-                        const list = read("frames", () => frameList(ctx.frames)) ?? [];
+                        const list = read("frames", () => frameList(ctx.frames, { unreadable: true })) ?? [];
                         /** @type {ShownFrame[]} */
-                        const shown = list.map((x) => ({ key: x.key, by: x.by, byId: x.byId, bytes: x.bytes }));
+                        const shown = list.map((x) => ({ key: x.key, by: x.by, byId: x.byId, bytes: x.bytes, unreadable: x.unreadable === true }));
                         ctx.session(p).e.frameList = shown; // memory only: what this operator's numbers mean
                         return framesLines(list, FRAME_MAX);
                     });
                     return ok();
                 }
-                return ok(framesLine(read("frames", () => frameList(ctx.frames)) ?? [], FRAME_MAX));
+                return ok(framesLine(read("frames", () => frameList(ctx.frames, { unreadable: true })) ?? [], FRAME_MAX));
             }
             if (!src.player) return playerOnly(src, "the snapshot goes to your inventory");
             const p = src.player;
@@ -491,16 +502,16 @@ export function createCommands(ctx, deps) {
             const want = shown[k - 1];
             later("frames take", () => {
                 if (!stillAllowed(src) || !ctx.valid(p)) return;
-                const cur = (read("frames", () => frameList(ctx.frames)) ?? []).find((x) => x.key === want.key);
+                const cur = (read("frames", () => frameList(ctx.frames, { unreadable: true })) ?? []).find((x) => x.key === want.key);
                 if (!cur) {
                     ctx.chat(p, "filmcam.cmd.frames.empty"); // emptied (or its frame removed) since the list
                     return;
                 }
-                if (cur.byId !== want.byId || cur.by !== want.by || cur.bytes !== want.bytes) {
+                if (cur.byId !== want.byId || cur.by !== want.by || cur.bytes !== want.bytes || (cur.unreadable === true) !== want.unreadable) {
                     ctx.chat(p, "filmcam.cmd.frames.changed", [String(k)]); // another snapshot hangs there now
                     return;
                 }
-                if (!ctx.items.hasFreeSlot(p)) {
+                if (!want.unreadable && !ctx.items.hasFreeSlot(p)) { // a record that can't be read is deleted: nothing is given
                     ctx.chat(p, "filmcam.msg.inv.full", [], INV_FULL_SOUND); // in chat, like the command's other answers
                     return;
                 }
@@ -508,7 +519,7 @@ export function createCommands(ctx, deps) {
                 if (!ctx.valid(p)) return;
                 const out = framesTakeAnswer(r);
                 if (out.kind === "inv_full") ctx.chat(p, out.key, [], INV_FULL_SOUND);
-                else ctx.chat(p, out.key, out.kind === "taken" ? [String(k)] : []);
+                else ctx.chat(p, out.key, out.kind === "taken" || out.kind === "cleared" || out.kind === "changed" ? [String(k)] : []);
             });
             return ok();
         },
