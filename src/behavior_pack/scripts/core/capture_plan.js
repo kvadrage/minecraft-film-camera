@@ -119,9 +119,9 @@
 //       map_color first, should an engine report one; else PLAINS_GRASS_TINT);
 //    TINTED_LEAVES (birch, spruce) read their map_color like the other leaves;
 //    leaves take the tint-ramp entry nearest LEAF_TEXTURE × their tintedColor: the leaf texture is lighter against
-//       the leaves' map colour than the grass's texture against white (retail, oak leaves on a north face: (39, 56, 16),
-//       i.e. 0.76 of the tintedColor where develop's 0.55 is right for the grass), so the entry is picked for what
-//       develop makes of it — for oak (90, 115, 40) instead of (53, 115, 40), the game's yellow-green;
+//       the leaves' map colour than the grass's texture against white (retail oak leaves, eight samples on two
+//       screens: about 0.76 of the tintedColor where develop's 0.55 is right for the grass), so the entry is picked for
+//       what develop makes of it — for oak (90, 115, 40) instead of (53, 115, 40): the game's yellow-green;
 //    GRASS_SPRITES (short grass, fern and the four above: the game draws them as crossed sprites, lit like the ground —
 //       retail: the tall grass (77, 99, 50) beside the grass top (82, 105, 51)) carry the face code Up, so develop
 //       shades them like the ground, not by the box face a ray happened to enter.
@@ -398,8 +398,12 @@ export const TINTED_LEAVES = Object.freeze(["birch_leaves", "spruce_leaves"]);
 /** biomeTints: the grass tint when a GROUND_TINTED plant's ground has none — the plains reading of the probe (0.573, 0.737, 0.345). */
 export const PLAINS_GRASS_TINT = /** @type {RGB} */ (Object.freeze([146, 188, 88]));
 /**
- * biomeTints: leaves take the tint-ramp entry nearest this × their tintedColor (retail: the leaves show 0.76 of it on a
- * north face, the grass 0.55 of its tint, and develop applies core/develop.js TINT_TEXTURE 0.55 to both: 0.76 / 0.55).
+ * biomeTints: leaves take the tint-ramp entry nearest this × their tintedColor (retail: the leaves show about 0.76 of it,
+ * the grass 0.55 of its tint, and develop applies core/develop.js TINT_TEXTURE 0.55 to both: 0.76 / 0.55). Checked against
+ * the retail game's oak leaves (plains, tod 1300; tests/unit/capture_rules.test.mjs RETAIL_LEAVES: two tops, three
+ * north-south and three east-west faces): the plains oak's entry (90, 115, 40) develops within 6.6 of them (RMS per
+ * channel); × 1.6 would take (110, 153, 23), 11.4 — greener on the east-west faces on the 16 levels ((35, 49, 4) against
+ * (35, 35, 12); the game (35, 49, 12)) but a level too bright on the tops and the north-south faces.
  */
 export const LEAF_TEXTURE = 1.4;
 

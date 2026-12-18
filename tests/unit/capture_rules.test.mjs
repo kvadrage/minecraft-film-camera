@@ -16,7 +16,7 @@ import {
 import { ALBEDO_V1, ALBEDO_ENTITY_START, nearestAlbedo, ALBEDO_TINT_START } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
 import { CAPTURE_OWN_BLOCKS, CAPTURE_RULES, CAPTURE_BIOME_TINTS, dimensionAdapter } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import { unpackPixel, KIND_ENTITY, KIND_BLOCK, FLAG_FOLIAGE, FACE_UP, FACE_NS } from "../../src/behavior_pack/scripts/core/pixel.js";
-import { develop, codeColor, TINT_TEXTURE } from "../../src/behavior_pack/scripts/core/develop.js";
+import { codeColor, rgbCode, TINT_TEXTURE } from "../../src/behavior_pack/scripts/core/develop.js";
 import { blockColor } from "../../src/behavior_pack/scripts/data/block_colors_v1.js";
 import { modelOf } from "../../src/behavior_pack/scripts/core/mobmodels.js";
 import { rayCamera, rayDir, basisFromRotation } from "../../src/behavior_pack/scripts/core/raymath.js";
@@ -566,6 +566,16 @@ const SPRUCE_TINT = { red: 0.206, green: 0.325, blue: 0.206 };
 const rgb255 = (/** @type {{ red: number, green: number, blue: number }} */ c, k = 1) => [c.red * 255 * k, c.green * 255 * k, c.blue * 255 * k].map((x) => Math.min(255, x));
 const tintEntryOf = (/** @type {number[]} */ c) => nearestAlbedo(c[0], c[1], c[2], ALBEDO_TINT_START, ALBEDO_TINT_START + 63);
 const TINT_EYE = v(8.37, 64.41, 8.43);
+/**
+ * The retail game's oak leaves (Android 26.70 against BDS 1.26.70.3, plains, tod 1300, full light; screen medians at cells
+ * mapped from the same pose's picture): [face shade, samples]. Tops and west faces seen from the air (CAP 091), north
+ * faces at the A5 pose (sk-020, two crowns) and from the air.
+ */
+const RETAIL_LEAVES = Object.freeze([
+    [1, [[38, 54, 15], [48, 68, 19]]],
+    [0.8, [[40, 56, 16], [33, 47, 13], [45, 65, 18]]],
+    [0.65, [[32, 47, 13], [40, 55, 16], [36, 51, 14]]],
+]);
 
 /**
  * A grass floor (y 63) with the engine's tints, a plant or leaves at (8, 64, 12) (a double plant's upper half above it), the
@@ -667,11 +677,18 @@ test("biomeTints: leaves take the tint-ramp entry nearest LEAF_TEXTURE × their 
     assert.deepEqual(ALBEDO_V1[oakOff.px[0].albedo].slice(), [53, 115, 40]);
     assert.ok(oakOn.px.every((p) => p.albedo === tintEntryOf(rgb255(OAK_TINT, LEAF_TEXTURE)) && p.face === FACE_NS), "on: the leaf entry; leaves keep their faces");
     assert.deepEqual(ALBEDO_V1[oakOn.px[0].albedo].slice(), [90, 115, 40]);
-    // developed (TINT_TEXTURE), a north face in full light: the retail game's oak leaves on a north face (39, 56, 16) within 6
-    const h = { v: 1, w: 4, h: 3, tod: 6000, yaw: 0, pitch: 0, vfov: 3 };
-    const dev = codeColor(develop(oakOn.res.words, h, "color")[0]);
-    const want = ALBEDO_V1[oakOn.px[0].albedo].map((c) => c * TINT_TEXTURE * 0.8);
-    assert.ok(want.every((c, k) => Math.abs(c - [39, 56, 16][k]) <= 6), `oak leaves develop as ${want.map(Math.round)} (levels ${dev})`);
+    // developed (TINT_TEXTURE, full light, the face shades 1 / 0.8 / 0.65) against the retail game's oak leaves: the leaf
+    // entry is the ramp's closest to them, the entry of × 1.6 (greener east-west on the levels) is farther, v0.1's far
+    const rms = (/** @type {number[]} */ entry) => {
+        let sum = 0, n = 0;
+        for (const [shade, samples] of RETAIL_LEAVES) for (const c of samples) for (let k = 0; k < 3; k++) { sum += (entry[k] * TINT_TEXTURE * shade - c[k]) ** 2; n++; }
+        return Math.sqrt(sum / n);
+    };
+    const leaf = rms(ALBEDO_V1[oakOn.px[0].albedo]), greener = rms(ALBEDO_V1[tintEntryOf(rgb255(OAK_TINT, 1.6))]), v01 = rms(ALBEDO_V1[oakOff.px[0].albedo].map((c) => c / TINT_TEXTURE));
+    assert.deepEqual(ALBEDO_V1[tintEntryOf(rgb255(OAK_TINT, 1.6))].slice(), [110, 153, 23]);
+    assert.ok(leaf < 7 && greener > 11 && v01 > 15, `RMS per channel against the game: the leaf entry ${leaf.toFixed(1)}, × 1.6 ${greener.toFixed(1)}, v0.1 ${v01.toFixed(1)}`);
+    const onLevels = (/** @type {number[]} */ c) => codeColor(rgbCode(c[0] / 255, c[1] / 255, c[2] / 255));
+    assert.deepEqual(onLevels(ALBEDO_V1[oakOn.px[0].albedo].map((c) => c * TINT_TEXTURE)), [49, 65, 23], "the top on the levels (the game's (49, 65, 12))");
     for (const [id, tint] of [["birch_leaves", BIRCH_TINT], ["spruce_leaves", SPRUCE_TINT]]) {
         const w = plantWorld(/** @type {string} */ (id));
         const off = shootPlant(w, false), on = shootPlant(w, true);
