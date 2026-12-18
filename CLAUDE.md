@@ -486,9 +486,11 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   entry to waterColor; behind a tinting glass alone the [entry, code] develop draws nearest texture × glass for that
   kind of word (cached per job by kind, word and face code: an ENTITY's own colour × FACE_SHADE_V020 among entity-drawn
   candidates — never a block's MAP_TEXTURE or shades); the rule is off for an eye under water (createCapture: the probe
-  path's frames are 0.2.0's, no shutter is raised in water, F116). The same rays, header counters and light reads as
-  without it. engine/capture_engine.js builds the rule's candidate tables (warmMaterials) 20 ticks after its install, so
-  no capture builds one inside a pixel's step.
+  path's frames are 0.2.0's, no shutter is raised in water, F116). No extra ray, and per traced pixel the same light
+  lookups as without it — but with adaptive sampling (on in production) the rule's other words can change which pixels
+  are copied (a rich 160×120 scene: 8,875 against 8,873 casts), and a word under a water surface takes the surface's light
+  cell, not its own (the same number of light calls, a few other cells read). engine/capture_engine.js builds the rule's
+  candidate tables (warmMaterials) 20 ticks after its install, so no capture builds one inside a pixel's step.
   `queue` (job queue ≤ 16, up to 3 captures AND 1 development per player (perKind), runSlice with the ms budget, the
   pacer 20 → 10 → 5 ms; **captures before developments**: a free slot goes to the oldest waiting capture, a running
   development is set aside at a tick boundary for a waiting capture and resumed when none waits (its start() runs
@@ -1011,10 +1013,10 @@ checks; BDS 1.26.66.1 in Docker under emulation on this Mac unless marked, never
   old frames develop into P2 pictures at their own 80×60 — the picture v0.1.2 made of them, in true colour (block
   means within 5.9 of 255; fixture `tests/unit/fixtures/world_v012_developed.json` = v0.1.2's own development, NEVER
   regenerated; since the second fix round that is the development with `{tintTexture: 1}`, still within 5.9 with
-  0.2's sky — today's darkens the biome-tinted grass and leaves by TINT_TEXTURE, 4,420 of the fixture's 14,400 pixels,
-  block means 15–24 off in colour, B/W and night, and since 0.2.1 it also draws the blocks of the MAP_TEXTURE entries in
-  their textures and every block's east/west faces at 0.6: 7,464 of the 8,992 block pixels those reach move — no other
-  pixel: upgrade.test.mjs); old P1 snapshots open on page F5; a
+  0.2's sky — today's darkens the biome-tinted grass and leaves by TINT_TEXTURE, 4,420 of the fixture's 14,400 pixels
+  (block means 15–24 off in colour, B/W and night with 0.2.0's development), and since 0.2.1 it also draws the blocks of
+  the MAP_TEXTURE entries in their textures and every block's east/west faces at 0.6: 7,464 of the 8,992 block pixels
+  those reach move — no other pixel (block means 17–26.5 off: upgrade.test.mjs); old P1 snapshots open on page F5; a
   full v0.1 roll the camera could not rewind is rewound at the next press with room; a stored tier 'simple' reads fine.
   The 'upgrade:' E2E passes on 1.26.66.1, 1.26.70.3 and 1.26.30.5. Downgrade (0.2 → 0.1.2, measured): BDS loads the
   lower pack without a warning; 0.1 data keeps working, 0.2 frames and snapshots read 'damaged', a Photo Frame with a
@@ -1367,7 +1369,10 @@ tests/unit/sky.test.mjs RETAIL holds the game's colours with their poses):
   10.47 → 2.34); oak SE 10.69 → 2.90 (2.89); far grass at 40–76 blocks (99,119,81) → (81,99,49) against the game's
   (82,105,51), ΔE76 11.4 → 3.6; the haze words 1.9–14.4 → 1.9–6.1. The sun's square in the pictures against the game's
   (intersection over union of their pixels): 1.0 facing it, at θ 12 and at sunset where 0.2.0's was 0.62–0.79; A5 0.986
-  → 0.977 (two edge pixels). The terrain in the rain (calib-sky's settled rain frame, per pixel): at 40–76 blocks 0.2.0
+  → 0.977 (two edge pixels). The 0.2.1 re-walk's skeptic, with its own masks on the same frames (2026-12-18), corrects
+  two of these: 0.2.0's square was 0.78–0.86 (at θ 0 a centred 16 × 16 inside the game's 18 × 18, 256/324 = 0.79; θ 12 and
+  noon 0.80, sunset 0.78, 2× 0.86), and θ 24 comes out even, not worse — sky 4.35 → 4.19 against a floor of 4.12, halo
+  5.05 → 4.47, IoU 0.97 in both (the result depends on the pixel set). The terrain in the rain (calib-sky's settled rain frame, per pixel): at 40–76 blocks 0.2.0
   10.2, v0.2.1 with the clear range 14.6, with the rain range 8.4 (floor 5.9); at 26–40 blocks 6.2, 6.2, 11.3 (floor
   5.1) — the picture's rain grass is (73,86,47) where the game's is (68,88,46), so the fog's first few % take its red
   over the 65/81 midpoint; by depth code against calib-sky's rain and thunder poses the grass at 26–80 blocks 9.1–17.2
