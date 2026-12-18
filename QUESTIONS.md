@@ -34,9 +34,10 @@ Still manual after the gate and the colour round (only the owner's devices can s
   brightness 50 %): does it lower the sky near the sun and light dusk and night as the emulator's does (F100, F122),
   and what is its render distance (the fog ranges assume 7, F106)? The checklist asks for a screenshot beside a
   snapshot of the same place where they differ.
-- The no-break spaces on the iPad's 4:3 forms (the emulator's ~198 GUI px bodies left no value alone on a line and no
-  '∙' at a line start): only a narrower form could wrap the handbook's «Проявка» page 2/3 cost line «∙ Инфракрасный:
-  ИК-проявитель ×1» — if it leaves a lone '∙', exempt filmcam.guide.dark.cost from the colon rule.
+- The no-break spaces on the iPad's 4:3 forms (re-wrapped at the emulator's ~198 GUI px body width, 0.2.1's texts
+  leave no value alone on a line and no '∙' at a line start; the gate saw 0.2.0's texts on the emulator, not these):
+  only a narrower form could wrap the handbook's «Проявка» page 2/3 cost line «∙ Инфракрасный: ИК-проявитель ×1» —
+  if it leaves a lone '∙', exempt filmcam.guide.dark.cost from the colon rule.
 - The sounds (the emulator is silent, F58).
 
 The 0.2.1 re-walk (2026-12-18, the emulator's client, the merged tree through the real shutter) measured 0.2.1's
