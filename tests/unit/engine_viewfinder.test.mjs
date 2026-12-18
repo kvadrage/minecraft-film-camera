@@ -1685,6 +1685,95 @@ test("thermal v0.2 fire (the walk: fire never glowed — no ray strikes it): the
     }
 });
 
+test("thermal v0.2 a wall exactly 3 thick at an angle (the review): the occlusion ray names the struck face's normal, so a cow's second point meets the wall's back face on its own line (core farOn) — both points of a cow 31° to the side show through 3 thick in every emission, none through 4", () => {
+    // on the ground, and up on a ledge (its back 2.7 above the eye: the lead — the upper point — is the steeper line, so
+    // the first aim's far distance would put the lower point's span over 3)
+    for (const [thick, shown, cy] of [[3, true, -59.35], [4, false, -59.35], [3, true, -56.35], [4, false, -56.35]]) {
+        // the eye (70.5, -58.38, 10.5) looks south; a stone wall z 15 … 14 + thick, x 56 … 86, y -61 … -53; an adult cow
+        // 6 east and 10 south of the eye behind it
+        const cells = [];
+        for (let x = 56; x <= 86; x++) for (let y = -61; y <= -53; y++) for (let z = 15; z < 15 + thick; z++) cells.push({ cell: { x, y, z } });
+        const cow = fakeMob("cow1", "minecraft:cow", { x: 76.5, y: cy, z: 20.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+        const { c, vf, rec } = thermalScene([cow], wallWorld(cells));
+        try {
+            const per = [];
+            for (let k = 0; k < 12; k++) {
+                advance(c, 1);
+                const v = vf.thermal.viewer("p1");
+                if (v.lastStats && c.tick % 3 === 0) per.push(v.last.filter((sp) => sp.id === "cow1"));
+            }
+            const v = vf.thermal.viewer("p1");
+            assert.ok(per.length >= 3, `${per.length} emissions`);
+            if (shown) {
+                for (const sps of per) {
+                    assert.equal(sps.length, 2, `${thick} thick, cow at y ${cy}: both points in every emission (${JSON.stringify(v.lastStats)})`);
+                    for (const sp of sps) assert.ok(sp.z < 15 && sp.z > 10.5 && sp.rgb[0] === OCC_DIM, JSON.stringify(sp));
+                }
+                assert.ok(vf.thermal.stats.cachedSpans > 0, "the second point used the cached far face");
+            } else {
+                assert.ok(per.every((sps) => sps.length === 0), `${thick} thick: hidden`);
+            }
+            assert.deepEqual(c.errors, []);
+        } finally {
+            rec.restore();
+        }
+    }
+});
+
+test("thermal v0.2 the water probe (the review): a waterlogged block counts as water (kelp, seagrass, a waterlogged slab), a block not loaded does not", () => {
+    // the viewer on a tower (eye y -48.38) looks south at a cow 3 blocks under a column of waterlogged cells (y -57 … -55)
+    // over air: through 3 blocks of "water" at a steep angle — shown dimmed in front of the column's top (y > -54)
+    const { p, c, vf, rec } = setup({ location: { x: 70.5, y: -50, z: 10.5 } });
+    try {
+        const logged = (l) => l.x >= 64 && l.x <= 77 && l.z >= 12 && l.z <= 20 && l.y >= -57 && l.y <= -55;
+        p.dimension.getBlock = (l) => (logged(l) ? { typeId: "minecraft:seagrass", isLiquid: false, isWaterlogged: true } : l.y >= -54 ? undefined : { typeId: "minecraft:air", isLiquid: false, isWaterlogged: false });
+        p.dimension.getBlockFromRay = wallWorld([]);
+        const cow = fakeMob("cow1", "minecraft:cow", { x: 70.5, y: -56.35, z: 14.5 }, { x: 0.45, y: 0.65, z: 0.45 }, { isInWater: true });
+        p.dimension.getEntities = (o) => queryEntities([cow], o);
+        p.viewDir = normalize({ x: 0, y: -1, z: 0.6 });
+        p.rotation = { x: 59, y: 0 };
+        p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+        vf.raise(p, {});
+        advance(c, 9);
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        assert.ok(heat.length >= 2, `shown (${JSON.stringify(vf.thermal.stats)})`);
+        for (const h of heat) assert.ok(h.m.rgb[0] === OCC_DIM && h.loc.y > -54, `dimmed, in front of the waterlogged column's top: ${JSON.stringify(h)}`);
+        assert.ok(vf.thermal.stats.water > 0, JSON.stringify(vf.thermal.stats));
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("thermal v0.2 hot blocks kept between grid cycles only while in the picture (the review): a lava pool found, then the viewer turns away — the next cycle drops it (no markers spent out of view)", () => {
+    const { p, c, vf, rec } = setup();
+    try {
+        const pool = new Set(["70,14", "71,14"]);
+        const cells = [];
+        for (let x = 50; x <= 92; x++) for (let z = 11; z <= 40; z++) cells.push({ cell: { x, y: -61, z }, typeId: pool.has(`${x},${z}`) ? "minecraft:lava" : "minecraft:grass_block", liquid: pool.has(`${x},${z}`) });
+        p.dimension.getBlockFromRay = f49World(cells);
+        p.dimension.getBlock = (l) => ({ typeId: l.y === -61 && pool.has(`${l.x},${l.z}`) ? "minecraft:lava" : l.y === -61 ? "minecraft:grass_block" : "minecraft:air", isWaterlogged: false });
+        p.viewDir = normalize({ x: 0, y: -1.62, z: 3.5 });
+        p.rotation = { x: 25, y: 0 };
+        p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+        vf.raise(p, {});
+        const v = vf.thermal.viewer("p1");
+        advance(c, 20);
+        assert.ok(v.hot.some((h) => h.typeId === "minecraft:lava"), `found: ${JSON.stringify(v.hot)}`);
+        // turn north (away from the pool): the grid now strikes nothing hot, and the kept pool is out of the picture
+        p.viewDir = normalize({ x: 0, y: -1.62, z: -3.5 });
+        p.rotation = { x: 25, y: 180 };
+        advance(c, 20);
+        assert.deepEqual(v.hot, [], "dropped at the next cycle");
+        const n = p.particles.length;
+        advance(c, 12);
+        assert.equal(p.particles.slice(n).filter((x) => x.id === PARTICLE_ID && x.m.size === HOT_SIZE).length, 0, "no hot markers out of view");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
 test("thermal v0.2 hot-grid jitter (the walk: 2×2 lava 8–9 blocks out under a shallow look never glowed): a level look over a flat floor — the fixed 16×12 grid strikes the floor 6.7 and 11.2 blocks out, never the pool 8.5–10.5 out; the jittered grid finds it within four seconds and keeps it shown while the cycles in between miss it; a pool that is gone drops at the next cycle", () => {
     const { p, c, vf, rec } = setup();
     try {

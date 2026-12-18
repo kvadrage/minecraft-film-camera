@@ -12,6 +12,7 @@ import {
     targetsV2, topAim, aimCount, markV2, xrayAllowed, markerColorV2, dimmed, emitV2, QUERY_MAX, PREFILTER_MAX, nearestInCone,
     WIDE_EXTENT, isWide, focusOf, pictureHalfAngle, leadAim, occluderThickness, waterWalk, XRAY_COS_MIN, SPAN_EPS,
     WATER_WALK_MAX, HOT_JITTER, HOT_KEEP_CYCLES, FIRE_TYPES, hotCycle, hotJitter, hotPoint, isFire, FACE_NORMAL,
+    farOn,
 } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { rayBox } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { LARGE_TYPES, BOX_REACH } from "../../src/behavior_pack/scripts/engine/entities.js";
@@ -477,6 +478,49 @@ test("v0.2 water counts as a wall (the walk: the line-of-sight ray passes throug
     assert.ok(eyeTo(em.spawns[0]) < eyeTo(cows[0].box.center));
 });
 
+test("v0.2 water under a block (the review): ice or glass over the water counts too — the span runs from the block's near face to the aim; a mob far out under water is never drawn bright by its top when the top is in the water as well; 2 under at 20 blocks shows dimmed at the surface, beyond XRAY_RANGE it is hidden", () => {
+    const col = (c) => c.y >= 60 && c.y <= 69 && Math.abs(c.x) <= 6 && c.z >= 4 && c.z <= 40;
+    const eye = { x: 0, y: 75.62, z: 0 };
+    const tank = (cells, over = {}) => ({ ...env(voxelRay(cells), { eye }), water: (q, u, max) => waterWalk(q, u, max, col), ...over });
+    const cow = (top, z = 8.5) => ({ id: "c", heat: "warm", box: box(0.5, top - 0.65, z, 0.45, 0.65, 0.45), inWater: true });
+    // its back 1 under the surface (y 70): through the water alone 1–2 blocks — shown
+    const open = emitV2([cow(69)], [], false, tank([]));
+    assert.ok(open.spawns.length >= 1 && open.spawns.every((sp) => sp.rgb[0] === OCC_DIM), JSON.stringify(open.stats));
+    // under 2 blocks of ice lying on the water (y 70, 71): ice + water ≥ 3.5 thick on every point — hidden
+    const ice2 = slab(-6, 6, 70, 71, 4, 12);
+    const under2 = emitV2([cow(69)], [], false, tank(ice2));
+    assert.deepEqual([under2.spawns.length, under2.stats.occluded], [0, 0], `ice 2 + water: hidden (${JSON.stringify(under2.stats)})`);
+    // 1 block of ice: the upper point (1.5–2.5 of ice and water) shows dimmed, in front of the ice's top (y > 71)
+    const under1 = emitV2([cow(69)], [], false, tank(slab(-6, 6, 70, 70, 4, 12)));
+    assert.ok(under1.spawns.length >= 1, JSON.stringify(under1.stats));
+    for (const sp of under1.spawns) assert.ok(sp.rgb[0] === OCC_DIM && sp.y > 71, `in front of the ice: ${JSON.stringify(sp)}`);
+    // far out (a far blob): 4.5 under at 20 blocks — its centre and its top in the water: hidden, never bright
+    const r = counted(clearRay);
+    const deepFar = emitV2([cow(65.5, 20)], [], false, tank([], { ray: r }));
+    assert.deepEqual(deepFar.spawns, [], `4.5 under, 20 out: hidden (${JSON.stringify(deepFar.stats)})`);
+    assert.equal(deepFar.stats.top, 0, "no bright top through the water");
+    assert.equal(r.calls.length, 1, "its line of sight only (a far blob's top is tried, so the water alone does not end it; the top's own walk finds water: no ray for it)");
+    // seen from higher up (eye y 85.62): its centre 1.5 under, 20 blocks out (26 from the eye) — a far blob within
+    // XRAY_RANGE, its top in the water too: dimmed at the surface; 26 out (31 from the eye): beyond the range, hidden
+    const high = { eye: { x: 0, y: 85.62, z: 0 } };
+    const far2 = emitV2([cow(69.15, 20)], [], false, tank([], high));
+    assert.equal(far2.spawns.length, 1, JSON.stringify(far2.stats));
+    assert.ok(far2.spawns[0].rgb[0] === OCC_DIM && far2.spawns[0].y > 70 && far2.stats.top === 0, JSON.stringify(far2));
+    const beyond = emitV2([cow(69.15, 26)], [], false, tank([], high));
+    assert.deepEqual([beyond.spawns.length, beyond.stats.water > 0], [0, true], JSON.stringify(beyond.stats));
+});
+
+test("v0.2 farOn: a cached far surface is met on each aim's own line, never beyond the aim; without a plane (or a line along it) the cached distance", () => {
+    const eye = { x: 0, y: 0, z: 0 };
+    const t = (x, z, d) => { const n = Math.hypot(x, z); return { d, u: { x: x / n, y: 0, z: z / n } }; };
+    const back = { tick: 0, farD: 8, p: { x: 0, y: 0, z: 8 }, n: { x: 0, y: 0, z: 1 } }; // a wall's back face z 8
+    assert.ok(Math.abs(farOn(back, eye, t(0, 1, 10)) - 8) < 1e-12, "head-on: 8");
+    assert.ok(Math.abs(farOn(back, eye, t(1, 1, 14)) - 8 * Math.SQRT2) < 1e-9, "45°: 8√2 on that line");
+    assert.equal(farOn(back, eye, t(0, 1, 6)), 6, "the plane beyond the aim: at most the aim's distance");
+    assert.equal(farOn({ tick: 0, farD: 7 }, eye, t(1, 1, 14)), 7, "no plane: the cached distance");
+    assert.equal(farOn(back, eye, t(1, 0, 14)), 8, "a line along the plane: the cached distance");
+});
+
 test("v0.2 the far top fallback (the skeptic: a cow's back over a 1-block wall was hidden): a far blob hidden at its centre is drawn at its top, bright, when that clears the occluder — also inside the x-ray range, instead of the dimmed x-ray blob", () => {
     // a 1-block wall 3 blocks before the cow: the line to its centre (y 64.65) passes through it, the line to its back
     // (y 64.65 + 0.9 × 0.65) over it
@@ -622,6 +666,34 @@ test("v0.2 the herd (the walk's skeptic: 24 cows 6–14 blocks ahead, 4 cows ~25
         for (const sp of em.spawns) got.add(sp.id);
     }
     assert.deepEqual([v40.size, got.size], [40, 40], "all 40 served and marked within three emissions");
+});
+
+test("v0.2 the second step keeps the ray budget (the review): an extra point's reverse ray may not take the line-of-sight rays its candidate's other points were admitted with — a golem whose lead point clears a low wall and whose lower points are behind it, admitted with the last 3 rays", () => {
+    // 36 cows far out in the open (one ray each) and a golem 4 blocks ahead: its upper-middle point (the lead) is clear,
+    // its two lowest points (below y 65.3, nearer than z 10) are occluded — the reverse ray answers 1 block back
+    const eye = EYE;
+    const ray = counted((from, dir, dist) => {
+        if (from !== eye) return { t: 1, cos: 1, n: { x: 0, y: 0, z: 1 } };
+        const y = from.y + dir.y * dist, z = from.z + dir.z * dist;
+        return z < 10 && y < 65.3 ? { t: dist - 2, cos: 1 } : { t: Infinity, cos: 1 };
+    });
+    const far = Array.from({ length: 36 }, (_, i) => ({ id: `f${i}`, heat: "warm", box: cowAt(30, -18 + i) }));
+    const e = emitV2([{ id: "golem", heat: "cold", box: GOLEM }, ...far], [], false, env(ray));
+    assert.equal(ray.calls.length, e.rays);
+    assert.ok(e.rays <= RAY_BUDGET, `${e.rays} rays (${JSON.stringify(e.stats)})`);
+    assert.equal(e.spawns.filter((sp) => sp.id === "golem").length, 2, "the lead and the clear upper point; the occluded two wait for a reverse ray");
+});
+
+test("v0.2 the near candidates' other points go nearest first, whoever was served last (the review): with one ray left after every candidate's first, the nearest cow gets its second point", () => {
+    const near = [cowAt(5), cowAt(7, 2), cowAt(9, -2)].map((b, i) => ({ id: `n${i}`, heat: "warm", box: b }));
+    const far = Array.from({ length: 36 }, (_, i) => ({ id: `f${i}`, heat: "warm", box: cowAt(30, -18 + i) }));
+    // served long ago: n2 first, then n1; n0 (the nearest) last served at the previous emission
+    const served = new Map([["n2", 10], ["n1", 20], ["n0", 97], ...far.map((f) => [f.id, 50])]);
+    const e = emitV2([...near, ...far], [], false, env(clearRay, { served }));
+    const count = (id) => e.spawns.filter((sp) => sp.id === id).length;
+    assert.deepEqual([e.rays, e.stats.extra], [RAY_BUDGET, 1], JSON.stringify(e.stats));
+    assert.deepEqual([count("n0"), count("n1"), count("n2")], [2, 1, 1], "the one extra point is the nearest cow's");
+    assert.deepEqual(e.spawns.slice(0, 2).map((sp) => sp.id), ["n2", "n1"], "the first points went least recently served first");
 });
 
 test("v0.2 the ray budget is never exceeded (E2E 2026-12-13: 41 rays in a dense scene): an extra ray of one aim may not take the line-of-sight rays its candidate's later aims were admitted with", () => {
