@@ -75,7 +75,17 @@ Owner decisions:
   When the owner brings the report back, run its proof-of-concept cards on the stand before changing the v0.2 plan.
   The owner runs it in Codex (2026-12-17): `docs/research/codex-screenshot-research-prompt-ru.md` is the same brief
   with a §0 for Codex (research only — no branches, commits or PRs, nothing run against the stand; internet needed;
-  the public repo is v0.1.2) and the v0.2 numbers and look as of the fix round.
+  the public repo is v0.1.2) and the v0.2 numbers and look as of the fix round. Codex's answer (2026-12-17) is a plan
+  of experiments, "Stage R" (R1 the Education camera items and photo pipeline, R2 the game's screenshot button from our
+  UI, R3 screenshots re-imported as a resource pack, R4 JSON UI renderers and vanilla textures by reference, R5 a live
+  replay of the shot's viewpoint, R6 structure dioramas, R7 new APIs — Codex ran nothing); it is run on the stand in the
+  research worktrees (branches `spikes/research-bds`, `spikes/research-client`; files under
+  `spikes/screenshot-research/`), never in production code.
+- 2026-12-17 (after the colour calibration's side-by-sides): the owner: the pictures are closer to the game ("Да, стало
+  похоже"); **the trees must read green on every face** (LEAF_TEXTURE re-chosen for that); and **the photos must be
+  identical to the screen ("один в один")** — a reconstruction can't be: only a frame the game itself renders reaches
+  that, so Stage R decides whether the game lets an add-on keep a real client frame (level A), and what comes closest
+  if not (a live replay of the viewpoint, the game's own screenshot brought back, textures by reference).
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
