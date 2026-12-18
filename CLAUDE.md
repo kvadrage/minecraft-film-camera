@@ -273,6 +273,15 @@ Added by 0.2.1's colour round — the sky and the materials calibrations (2026-1
   game's cyan-grey). Not measured, so as 0.2.0: other biomes' leaves and water (the same rules on their tints), mobs,
   light below 15, Simple graphics (opaque leaves), the iPad's Metal renderer; the rule is off for an eye under water
   (the probe path only — no shutter is raised in water, F116 — whose frames stay 0.2.0's).
+- **Open since the merge — the leaves in rain at a distance** (integrate/v0.2.1's seam check, 2026-12-18; node,
+  develop's own colours, plains tints at noon): the materials' leaf picks are green at the light their word stores,
+  mostly by one level (greenAt counts no haze), and the sky's rain and thunder fog starts at 26 blocks — at 28–54 blocks
+  5–16 of the 28 tinted kind-faces develop grey-olive ((49,49,23), (35,35,12) …) where 0.2.0 kept all 28 green to 54
+  blocks (its haze from 48) and the game's own leaves, fogged as the sky now fogs them, stay green on the levels to
+  about 46–54 blocks; either branch alone lost less (the sky with 0.2.0's picks from 39 blocks in rain, 29 in thunder;
+  the materials with 0.2.0's haze from 54). Clear weather and night keep them green farther than 0.2.0 (to 74 blocks).
+  Not changed by the merge: a fix is the lead's call (e.g. a pick that stays green under the fog of its own depth — the
+  frame's weather is known at the shutter).
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
@@ -1464,8 +1473,10 @@ the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured 
   forms-*.md carry the joined labels); fix/v0.2-sky (the sky re-fit, 2026-12-18): 1546/1546 on 1.26.66.1, and again
   after its review fixes (src b020153); the 0.2.1 materials branch (fix/v0.2-materials, 2026-12-18): 1577/1577 on
   1.26.66.1 and on 1.26.70.3 (one check fixed between: the stage scene's wool pixel now carries the materials rule's
-  entry), again 1577/1577 on both after the review's fixes (src 5a703ac); v0.1 had ~800 (docs/v0.1.2-RN.md). Test
-  names start with
+  entry), again 1577/1577 on both after the review's fixes (src 5a703ac); the merged 0.2.1 tree (integrate/v0.2.1,
+  2026-12-18): `E2E_FILTER="capture:,viewer:,darkroom:,upgrade:,flow:"` 792/792 on 1.26.66.1 (slot 3 through
+  run-locked.sh, the persistence phases included; render_forms 127 pages per language, 0 missing keys; src = 19eef9b's);
+  v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
   `.data-<v>-sN`, build `.build-sN`, bot port 19170+N, lock `/tmp/bedrock-locks/filmcam-e2e-sN`; at most three BDS at
@@ -1497,14 +1508,14 @@ the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured 
   picture's light), never by switching the weather cycle off (the weather tests need it, F60): `settledClearSky`
   (F82). Before the lead merges parallel branches, a reviewer's trial integration in a scratch clone (both merge orders,
   the contract patches, npm test) finds the merge hazards (F82: the lang union).
-- Still manual (`QUESTIONS.md`): sounds and their loudness (the emulator's audio is silent, F58), fun/feel, the
-  iPad/PS5 layouts, a real double tap on the iPad (on the retail emulator's touch screen it is one frame, F72; sims
-  cannot tap twice within 10 ticks, F68). Since the second fix round also: the colours on the iPad's screen (calibrated
-  on the emulator's software renderer, F80; does its renderer lower the sky near the sun too, F97?), the thermal
-  changes on the iPad's screen (the emulator's client saw them all in the beta gate, F99; not yet on any client: a
-  school of fish, magma, a sneaking or invisible player), and the no-break spaces in the iPad's form bodies (on the
-  emulator's forms no '∙' started a line in the gate, EN + RU). Since the gate: the update steps on the iPad's 26.66 (its
-  labels, the order of the two «Film Camera» entries, the dependency refusal: F91, F94) and the PS5 joining a world
+- Still manual (`QUESTIONS.md`): sounds and their loudness (the emulator's audio is silent, F58), fun/feel, the iPad/PS5
+  layouts, a real double tap on the iPad (on the retail emulator's touch screen it is one frame, F72; sims cannot tap
+  twice within 10 ticks, F68). Since the second fix round also: the colours on the iPad's screen (calibrated on the
+  emulator's software renderer, F80, F100–F119; does its renderer lower the sky near the sun too, F97, F100?), the
+  thermal changes on the iPad's screen (the emulator's client saw them all in the beta gate, F99; not yet on any client:
+  a school of fish, magma, a sneaking or invisible player), and the no-break spaces in the iPad's form bodies (on the
+  emulator's forms no '∙' started a line in the gate, EN + RU). Since the gate: the update steps on the iPad's 26.66
+  (its labels, the order of the two «Film Camera» entries, the dependency refusal: F91, F94) and the PS5 joining a world
   that still holds two Film Camera RPs (F92).
 
 ## Release (skill §18, §21)
