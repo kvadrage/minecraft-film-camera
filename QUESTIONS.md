@@ -57,8 +57,8 @@ single marker. Nothing of the second fix round has been on a rendering client ye
 - The far ender dragon in the thermal view is one small marker on the part of its body in view (built) — visible
   enough?
 - Colours calibrated to the retail game (built; side-by-side pictures game | before | now were made for the owner) —
-  closer to the game? Frames shot with 0.1.2 and not developed yet develop with the new colours (built; developed
-  snapshots never change) — or the old way?
+  closer to the game? Frames shot with 0.1.2 and not developed yet develop with the new sky and the darker grass and
+  leaves (built; their tall grass keeps its colour; developed snapshots never change) — or the old way?
 - Leaves: the entry closest to the game on average (built: a crown's east/west faces grey-olive) — or green sides with
   the top one level too bright?
 - Colours still off the game (built: as they are): water bluer, flowers dark green, wool and concrete 1.2–1.3× bright,
