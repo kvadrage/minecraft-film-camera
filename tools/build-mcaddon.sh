@@ -10,6 +10,7 @@
 #
 # Minecraft replaces an imported pack only when the new version is HIGHER: a changed build that
 # keeps the old version number is silently ignored on devices that already have it.
+# tools/bump-version.mjs <x.y.z> puts a new version into every place at once.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 FORCE=0
@@ -79,7 +80,7 @@ for TAG in $(git tag -l "v$VERSION" "v$VERSION-*" 2>/dev/null); do
   if ! git diff --quiet "$TAG" -- src/ || [[ -n "$(git ls-files --others --exclude-standard -- src/)" ]]; then
     if [[ $FORCE != 1 ]]; then
       echo "error: src/ differs from tag $TAG, but the version is still $VERSION." >&2
-      echo "       Bump the version (manifests, main.js VERSION, package.json) — devices ignore a" >&2
+      echo "       Bump the version: node tools/bump-version.mjs <x.y.z> (every place at once) — devices ignore a" >&2
       echo "       re-import of the same version. Use --force only for a local experiment." >&2
       exit 1
     fi

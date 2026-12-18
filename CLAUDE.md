@@ -319,6 +319,8 @@ tools/build-mcaddon.sh     ← dist/FilmCamera-v<version>.mcaddon; refuses on ve
                              BP or RP description that does not name the version — also with --force), on a changed
                              src/ under a released version (tag vX.Y.Z or vX.Y.Z-*), without pack icons
                              (tests/unit/version.test.mjs runs its guard on a temp copy)
+tools/bump-version.mjs     ← `node tools/bump-version.mjs <x.y.z> [--root <dir>]`: the version into every place the
+                             build checks at once (Release step 1); node only, no dependencies
 tools/playtest/            ← LAN BDS for phones/tablets (NetherNet, port 19132)
 tools/client-emu/          ← the retail game in the Android emulator (shared AVD via CLIENT_EMU_LOCAL), scene.sh
 tools/client-emu/scene.sh  ← SCENE_BP_DIR / SCENE_RP_DIR=<dir> run other packs (a spike build) instead of src/
@@ -1028,8 +1030,8 @@ in the emulator against BDS 1.26.70.3):
   motion, water animation).
 
 ## Testing
-- `npm test` (unit: 1327 tests with the 0.2.1 polish's text rules and pack descriptions, 2026-12-18; 1323 on the 0.2.0
-  tree with the green leaves; 1320 after the second fix round; 1271 after the first;
+- `npm test` (unit: 1329 tests with the 0.2.1 polish — text rules, pack descriptions, the bump tool —, 2026-12-18;
+  1323 on the 0.2.0 tree with the green leaves; 1320 after the second fix round; 1271 after the first;
   1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
   `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose; `tests/unit/lang_args.mjs` checks the
@@ -1080,9 +1082,13 @@ in the emulator against BDS 1.26.70.3):
   the chat, not checked on a form body).
 
 ## Release (skill §18, §21)
-1. Bump the version everywhere at once (BP header + modules, RP header + module, BP→RP dependency, both pack
-   descriptions, main.js `VERSION`, package.json and package-lock.json — the build refuses a mismatch);
-   `docs/vX.Y.Z-RN.md` (what changed, tests run, what is unverified).
+1. Bump the version everywhere at once: `node tools/bump-version.mjs <x.y.z>` sets the BP header + modules, the RP
+   header + module, the BP→RP dependency, both pack descriptions, main.js `VERSION`, and package.json and
+   package-lock.json's own version fields (the build refuses a mismatch). It refuses a malformed version (three whole
+   numbers, no leading zeros) and one lower than the BP header's, and a tree it cannot read as expected (a description
+   that names no version, no VERSION line, no BP→RP dependency) — writing nothing then; the same version again only
+   sets the places left behind; `--root <dir>` works on another tree (tests/unit/version.test.mjs bumps temp copies,
+   never the repository). Then `docs/vX.Y.Z-RN.md` (what changed, tests run, what is unverified).
 2. All test layers above; `tests/e2e/.build/forms-*.md` reviewed; the rendering client walk with screenshots looked at.
 3. Build; GitHub pre-release `vX.Y.Z-beta` (owner's OK) → `docs/BETA-TEST-ru.md` → fixes (a NEW version for every
    fixed build — devices keep the old pack otherwise) → release (Latest) → merge to `main` (`--no-ff --signoff`).

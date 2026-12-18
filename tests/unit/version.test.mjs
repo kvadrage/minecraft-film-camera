@@ -123,3 +123,118 @@ test("tools/build-mcaddon.sh refuses a build whose BP or RP description does not
         rmSync(dir, { recursive: true, force: true });
     }
 });
+
+// ── tools/bump-version.mjs <x.y.z> [--root <dir>]: the version everywhere at once (CLAUDE.md, Release step 1) ─────────
+const BUMP = join(ROOT, "tools/bump-version.mjs");
+/** @param {string[]} args */
+function bump(...args) {
+    const r = spawnSync(process.execPath, [BUMP, ...args], { encoding: "utf8", timeout: 60000 });
+    return { status: r.status, out: `${r.stdout}${r.stderr}` };
+}
+/** Every file of a tree that the tool may write, as bytes. @param {string} root */
+const snapshot = (root) => Object.fromEntries(Object.values(FILES).map((rel) => [rel, readFileSync(join(root, rel), "utf8")]));
+
+test("tools/bump-version.mjs sets the version in every place at once — headers, modules, the BP → RP dependency, both descriptions, main.js VERSION, package.json and its lock — and nothing else (on a temp copy; the repository is never bumped by a test)", () => {
+    const repoBefore = snapshot(ROOT);
+    const from = readJson(ROOT, FILES.bp).header.version.join(".");
+    const dir = sandbox();
+    try {
+        const before = snapshot(dir);
+        const r = bump("9.8.7", "--root", dir);
+        assert.equal(r.status, 0, r.out);
+        assert.ok(r.out.includes(`Film Camera ${from} → 9.8.7`), r.out);
+        // every place says it
+        for (const [where, got] of Object.entries(versions(dir))) assert.equal(got, "9.8.7", where);
+        const bp = readJson(dir, FILES.bp), rp = readJson(dir, FILES.rp);
+        assert.deepEqual({ bp: bp.header.description, rp: rp.header.description }, DESCRIPTIONS("9.8.7"));
+        // and nothing else changed: each file is the old one with only its version spots rewritten, in the same layout
+        const old = (/** @type {string} */ rel) => JSON.parse(before[rel]);
+        const v987 = [9, 8, 7];
+        const wantBp = old(FILES.bp), wantRp = old(FILES.rp), wantPkg = old(FILES.pkg), wantLock = old(FILES.lock);
+        for (const man of [wantBp, wantRp]) {
+            man.header.version = v987;
+            for (const m of man.modules) m.version = v987;
+        }
+        wantBp.dependencies.find((/** @type {any} */ d) => d.uuid === wantRp.header.uuid).version = v987;
+        wantBp.header.description = DESCRIPTIONS("9.8.7").bp;
+        wantRp.header.description = DESCRIPTIONS("9.8.7").rp;
+        wantPkg.version = "9.8.7";
+        wantLock.version = "9.8.7";
+        wantLock.packages[""].version = "9.8.7";
+        assert.deepEqual([bp, rp, readJson(dir, FILES.pkg), readJson(dir, FILES.lock)], [wantBp, wantRp, wantPkg, wantLock]);
+        // the layout: the manifests' lines differ only where a version is; main.js only in its VERSION line
+        const after = snapshot(dir);
+        for (const rel of [FILES.bp, FILES.rp, FILES.pkg, FILES.lock, FILES.main]) {
+            const a = before[rel].split("\n"), b = after[rel].split("\n");
+            assert.equal(b.length, a.length, `${rel}: the same lines`);
+            const differ = a.map((line, i) => [line, b[i]]).filter(([x, y]) => x !== y);
+            assert.ok(differ.length > 0, `${rel} changed`);
+            for (const [x, y] of differ) assert.ok(/version|VERSION|description|^\s*\d+,?$/.test(x) && x.replace(/\d+(\.\d+\.\d+)?/g, "#") === y.replace(/\d+(\.\d+\.\d+)?/g, "#"), `${rel}: "${x}" → "${y}"`);
+        }
+        assert.ok(after[FILES.bp].includes("Film Camera 9.8.7 \\u2014 Minecraft Bedrock add-on"), "non-ASCII stays escaped, as before");
+        // the build's guard agrees with what the tool wrote
+        const b = build(dir);
+        assert.ok(b.status === 0 && b.out.includes("dist/FilmCamera-v9.8.7.mcaddon"), b.out);
+        // the same version again: nothing to write
+        const again = bump("9.8.7", "--root", dir);
+        assert.ok(again.status === 0 && again.out.includes("every place says it already"), again.out);
+        assert.deepEqual(snapshot(dir), after);
+        // a place left behind by hand is set again by the same version, the rest untouched
+        writeFileSync(join(dir, FILES.main), after[FILES.main].replace('VERSION = "9.8.7"', `VERSION = "${from}"`));
+        const fix = bump("9.8.7", "--root", dir);
+        assert.ok(fix.status === 0 && fix.out.includes(`${FILES.main}: VERSION`) && !fix.out.includes(FILES.bp), fix.out);
+        assert.deepEqual(snapshot(dir), after);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+    assert.deepEqual(snapshot(ROOT), repoBefore, "the repository's own files are untouched");
+});
+
+test("tools/bump-version.mjs refuses a malformed version, a lower one and a tree it cannot read as expected — and then writes nothing", () => {
+    const dir = sandbox();
+    try {
+        assert.equal(bump("9.8.7", "--root", dir).status, 0);
+        const before = snapshot(dir);
+        const refused = (/** @type {string[]} */ args, /** @type {RegExp} */ why, code = 1) => {
+            const r = bump(...args);
+            assert.equal(r.status, code, `${JSON.stringify(args)}: ${r.out}`);
+            assert.match(r.out, why, JSON.stringify(args));
+            assert.deepEqual(snapshot(dir), before, `${JSON.stringify(args)}: nothing written`);
+        };
+        for (const bad of ["9.8", "9.8.7.1", "v9.8.8", "09.8.8", "9.08.8", "9.8.8-beta", "9.8.8 ", " 9.8.8", "9..8", "a.b.c", "", "1e3.0.0", "1234567890.0.0"]) {
+            refused([bad, "--root", dir], /is not a version/);
+        }
+        refused(["v9.9.0", "--root", dir], /without the 'v'/);
+        refused(["9.8.6", "--root", dir], /9\.8\.6 is lower than the current 9\.8\.7/);
+        refused(["9.7.99", "--root", dir], /lower than the current/);
+        // usage
+        refused([], /usage:/, 2);
+        refused(["9.9.0", "--root"], /--root needs a directory/, 2);
+        refused(["9.9.0", "--root", dir, "--force"], /unknown option --force/, 2);
+        refused(["9.9.0", "9.9.1", "--root", dir], /one version only/, 2);
+        refused(["9.9.0", "--root", join(dir, "nowhere")], /src\/behavior_pack\/manifest\.json not found/);
+        // a tree the tool cannot read as expected: each refused before any file is written
+        /** @type {[string, (t: string) => string, RegExp][]} */
+        const BROKEN = [
+            [FILES.bp, (t) => t.replace(/"Film Camera 9\.8\.7 /, '"Film Camera '), /the BP description names no version/],
+            [FILES.rp, (t) => t.replace(/"Film Camera Resources 9\.8\.7 /, '"Film Camera Resources '), /the RP description names no version/],
+            [FILES.main, (t) => t.replace(/export const VERSION = "9\.8\.7";/, ""), /expected one line 'export const VERSION/],
+            [FILES.bp, (t) => t.replace(/"f4e9991c-0edd-4194-9a69-e5c9ba2044fd"/, '"00000000-0000-0000-0000-000000000000"'), /no dependency on the resource pack/],
+            [FILES.lock, (t) => `${t.slice(0, -2)}`, /package-lock\.json is not valid JSON/],
+        ];
+        for (const [rel, edit, why] of BROKEN) {
+            const good = readFileSync(join(dir, rel), "utf8");
+            const broken = edit(good);
+            assert.notEqual(broken, good, `${rel}: the edit applies`);
+            writeFileSync(join(dir, rel), broken);
+            before[rel] = broken;
+            refused(["9.9.0", "--root", dir], why);
+            writeFileSync(join(dir, rel), good);
+            before[rel] = good;
+        }
+        assert.equal(bump("9.9.0", "--root", dir).status, 0, "repaired: the bump goes through");
+        assert.equal(bump("--help").status, 0);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
