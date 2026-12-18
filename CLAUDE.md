@@ -291,7 +291,9 @@ Added by 0.2.1's colour round — the sky and the materials calibrations (2026-1
   2026-12-17: the trees green on every face): the shutter passes the header's sky (params.sky) and each pick is the
   choice green in the frame's light AND under the haze develop gives its depth code in that frame (greenAt with the fog,
   per job and depth: core/capture_plan.js hazeKey) — every tinted kind and both azaleas green on every face at 24–74
-  blocks in rain, thunder, rain at night and clear weather (capture_rules.test.mjs). Where no candidate stays green (the
+  blocks in rain, thunder, rain at night and clear weather (capture_rules.test.mjs); on the re-walk's Z row (its raw
+  frames re-picked and re-developed in node) 0/9, 0/11, 0/13 kind-faces grey at 34 / 42 / 50 blocks, and nearer the
+  game's: ΔE76 (each face's mode against the game's median) 4.95 / 8.53 / 7.21 → 4.08 / 7.17 / 6.07. Where no candidate stays green (the
   fog's share near 1, past ~75 blocks in rain) the pick is the one green at its light alone and greys like the game's.
   The price: under the rain's fog the leaves are a cleaner green than the game's greying leaves (the game's own leaves,
   fogged, are not green on the levels at 42–50 blocks, re-walk skeptic); a frame shot before 0.2.1 has no pick to move.
@@ -312,6 +314,11 @@ Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its r
   sky along its ray (dry eye, Overworld; not IR): the sky there is the fog's colour, so only the sun, the moon and their
   halos show. A dusk moon 3.5° up was cut by a flat band (the re-walk's owner picture 05); a hill beyond the capture's
   reach in that band would now show a body in front of it (the old rule drew neither).
+- **Light blue concrete's top — re-checked, kept** (the re-walk's low): MATERIAL_BLOCKS gives a block of one texture ONE
+  entry for all its faces (the least mean ΔE76 over them, capture_rules.test.mjs); light blue concrete's 150 develops its
+  top (49,119,206) against the game's (34.6,135,195.9), ΔE76 19.4 (north/south 10.0, east/west 2.5). An entry of its
+  own for the top would reach 14.1 (17), brown wool's top 9.8 → 4.5 (34): per-face entries for one-texture blocks are a
+  recalibration of the rule, not built (QUESTIONS.md).
 - **The ground beyond the capture's reach** (`core/develop.js` groundOf, GROUND_REF_SHARE 0.5; F124): a haze word BELOW
   the horizon — a ray that ran out of the host's ticking range (simulation distance 4, the iPad: 54–80 blocks) —
   develops as its column's ground: the nearest top face below it in the same column (at least half as far as the haze's
@@ -1573,7 +1580,13 @@ data unless marked — calib-sky's poses, the re-walk's raw frames; no new devic
   a per-channel w fitted on their day (WEATHER_LIGHT): that reproduces the rain and thunder sunsets within 1.5 levels
   ((55.3,70.3,38.1) and (47.6,60.2,35.5) for the game's (56,70.5,38) and (49,60,35)) and their nights. Measured on the
   plains grass top only (a light, not a texture: every surface lit by the open sky takes the same factors); the
-  emulator's software GLES at brightness 50 %, not the iPad.
+  emulator's software GLES at brightness 50 %, not the iPad. On the re-walk's raw frames re-developed against its
+  screenshots (ΔE76 per pixel, merged → the fix round, with TINT_TEXTURE per channel): the dusk ground (tod 13000,
+  under 48 blocks) (65,65,35) 14.1–14.2 → (35,35,23) 3.1–3.3, the sunset ground (12000) 8.0–8.5 → 3.3–5.4, the near
+  grass in thunder 9.1–10.5 → 4.6–5.9, the night ground (14500) (35,35,23) 6.7–9.0 → (23,35,23) 6.2–8.0, the rain grass
+  at 24–40 blocks 10.0–13.9 → 7.1–10.7 (its olive band (81,81,49) gone); the leaf faces near the camera (the picks made
+  again as the fixed capture makes them, in node) at dusk 15.7 → 5.6 over 34 tinted and azalea faces, at night 6.5 →
+  3.6, in rain 5.9 → 4.2, by day 3.9 → 3.4, every one green; cherry at dusk 22.5 → 10.7, pale oak 15.2 → 4.8.
 - F123 (a low moon over the haze; the re-walk's skeptic on R-D13000-E-p10 and O-dusk-moon-13000b) At tod 13000 the
   moon is 3.5° up (1.05–5.95° of elevation). The capture stores a clean miss at or below SKY_MIN_DY (2.87°) as haze, and
   develop drew haze as the flat fog colour: rows 73–77 (0.4–2.4° up) cut the moon's lower third off — over the game's
@@ -1591,8 +1604,9 @@ data unless marked — calib-sky's poses, the re-walk's raw frames; no new devic
   3.1 → 6.1; from the ground (R-Zfar34-clear) 72–80 46.7 → 7.6, 80–88 39.7 → 13.7, 88–96 28.5 → 8.8.
 
 ## Testing
-- `npm test` (unit: 1367 tests on integrate/v0.2.1 with the haze band's sky bodies (F123), 2026-12-18 — 2 of them skip
-  without the classic tests/e2e/.data-1.26.70.3 —; 1366 with the leaves green under the haze of their depth; 1365 with
+- `npm test` (unit: 1368 tests on integrate/v0.2.1 with the ground beyond the capture's reach (F124), 2026-12-18 — 2 of
+  them skip without the classic tests/e2e/.data-1.26.70.3 —; 1367 with the haze band's sky bodies (F123); 1366 with the
+  leaves green under the haze of their depth; 1365 with
   TINT_TEXTURE per channel; 1364 with the frame's
   light (F122); 1361 with the review's warm-up test; 1360 with the azaleas' picks (F120); 1359
   at the merge: the polish's text rules, pack
@@ -1627,7 +1641,11 @@ data unless marked — calib-sky's poses, the re-walk's raw frames; no new devic
   2026-12-18): `E2E_FILTER="capture:,viewer:,darkroom:,upgrade:,flow:"` 792/792 on 1.26.66.1 (slot 3 through
   run-locked.sh, the persistence phases included; render_forms 127 pages per language, 0 missing keys; src = 19eef9b's);
   with the azaleas' picks (F120; src = 7ecc5d9's): the full suite 1577/1577 on 1.26.66.1 (slot 3 through run-locked.sh,
-  20 minutes; render_forms 181 pages per language, 0 missing keys);
+  20 minutes; render_forms 181 pages per language, 0 missing keys); after the fix round (F122–F124; src = ff7cf2d's, the
+  same as 785460d's but for a table of the same distances): the full suite 1577/1577 on 1.26.66.1 (slot 3 through
+  run-locked.sh, 20 minutes; render_forms 181 pages per language, 0 missing keys) and
+  `E2E_FILTER="capture:,flow:,upgrade:"` 607/607 on 1.26.70.3 (src = 785460d's; the persistence phases included,
+  render_forms 80 pages per language, 0 missing keys);
   v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
