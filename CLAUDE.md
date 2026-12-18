@@ -992,6 +992,19 @@ in the emulator against BDS 1.26.70.3):
 - F88 (StructureManager) createFromWorld of 64³: 8–17 ms; place of 64³: 158–299 ms in one tick; 65×1×1 throws; a placed
   copy is alive — copied mobs are new entities that walk and the originals stay (every placement duplicates them); 16³
   ≈ 20 KB raw (~1 KB deflated), 64³ ≈ 1.05 MB raw (~56 KB deflated) in LevelDB.
+- F89 (R5, the live replay of a viewpoint — level B; retail Android 26.70 vs BDS 1.26.70.3, re-measured by a verifier;
+  `spikes/screenshot-research/replay/`) `setCamera('minecraft:free', {location: getHeadLocation(), rotation})` +
+  `setFov(60)` + `hideAllExcept([])` makes the GAME render the current world from a stored pose (~104 B) in the same
+  projection (horizontal positions within ~0.05 %; setFov(60) = the slider-60 view × 1.125, R2 again); restored with
+  `camera.clear()`, `setFov()` and `resetHudElementsVisibility()` (yaw drifts −0.005° per replay). Against the
+  first-person view at the shot it is ~20 dB, not a copy: getHeadLocation() of a real player is feet + 1.52 while the
+  first-person eye is at + 1.62 — that 0.10 block of parallax is 80–86 % of the error (a +0.10 correction is coded, not
+  yet run); no hand; the viewer's own body shows (a veil from inside the head at the pose, the body in front) — an
+  invisibility effect removes both; mobs move or are gone (most likely the vanilla distance despawn of 1.26.70's
+  cow / pig files, not proven); a free camera loads no chunks — far from the spawn a viewer 600 blocks away saw only sky
+  ('Placing the camera outside a loaded and ticking chunk is not supported'), a ticking area of radius 2 at the pose
+  fixed it (scene ≤ 1.5 s, the horizon by 4–8 s). Noise floor between two frames of the same view: 32.8 dB (mobs' idle
+  motion, water animation).
 
 ## Testing
 - `npm test` (unit: 1323 tests on the 0.2.0 tree with the green leaves, 2026-12-18; 1320 after the second fix round; 1271 after the first;
