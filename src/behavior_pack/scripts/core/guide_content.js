@@ -92,7 +92,7 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.camera.pending": 1,  // Frames finishing at a time: up to %s ∙ with more the camera is busy for a moment
     "filmcam.guide.camera.shutter": 0,  // After a click the film winds on ∙ players nearby hear the shutter
     // the thermal view (GuideRules.thermal: core/thermal.js XRAY_SPAN, XRAY_RANGE, XRAY_PLAYERS)
-    "filmcam.guide.camera.thermal": 0,  // Thermal view: mobs and players glow ∙ far ones as one spot
+    "filmcam.guide.camera.thermal": 0,  // Thermal view: mobs and players glow, far ones as one spot
     "filmcam.guide.camera.xray": 2,     // It sees them through walls: thickness up to %s, distance up to %s (in blocks)
     "filmcam.guide.camera.xray_sneak": 0, // While sneaking you do not show through walls
     "filmcam.guide.camera.xray_never": 0, // Players do not show through walls
