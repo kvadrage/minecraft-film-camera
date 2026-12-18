@@ -103,6 +103,13 @@ export const RETAIL_LEAF_FACES = Object.freeze({
     pale_oak: { up: [103.9, 108.8, 101.5], ns: [79.2, 82.9, 77.2], ew: [59.8, 62.8, 58.2] },
 });
 
+/** Leaves floating against the sky (3×3×3 cubes at y −54…−52, seen from below): the north/south sides and the bottom. */
+export const RETAIL_LEAF_FLOATING = Object.freeze({
+    oak: { ns: [49.8, 71.3, 26.3], down: [39.5, 56.2, 21.1] },
+    spruce: { ns: [38.2, 58.8, 44.5], down: [32.4, 49.5, 38.5] },
+    birch: { ns: [48.8, 63.1, 41.7], down: [40.8, 53.0, 36.9] },
+});
+
 /**
  * Plants on the plains grass (the far views): the mean of the plant's own pixels and its two means with their shares
  * (a flower's petals and stem; sunflower_east: the sunflower's face seen from the east at 3 blocks).
@@ -158,6 +165,25 @@ export const RETAIL_WATER = Object.freeze({
     "stone:d5": [55.3, 101.7, 130.3],
     "sand:d2:stretch": [73.0, 121.0, 146.0],
 });
+/**
+ * The basin (world coordinates of the calibration's site; its water's surface at y −55): per compartment of RETAIL_WATER
+ * its floor block, the floor's top y and the compartment's x and z (inclusive); its walls and the rest of the basin are
+ * stone (x −301…−291, z −201…−159, y −60…−56), the ground around it grass at y −61.
+ */
+export const RETAIL_BASIN = Object.freeze({
+    "sand:d1": { floor: "sand", y: -57, x: [-300, -298], z: [-200, -198] }, "dirt:d1": { floor: "dirt", y: -57, x: [-297, -295], z: [-200, -198] },
+    "stone:d1": { floor: "stone", y: -57, x: [-294, -292], z: [-200, -198] }, "sand:d2": { floor: "sand", y: -58, x: [-300, -298], z: [-197, -195] },
+    "dirt:d2": { floor: "dirt", y: -58, x: [-297, -295], z: [-197, -195] }, "stone:d2": { floor: "stone", y: -58, x: [-294, -292], z: [-197, -195] },
+    "sand:d3": { floor: "sand", y: -59, x: [-300, -298], z: [-194, -192] }, "dirt:d3": { floor: "dirt", y: -59, x: [-297, -295], z: [-194, -192] },
+    "stone:d3": { floor: "stone", y: -59, x: [-294, -292], z: [-194, -192] }, "sand:d5": { floor: "sand", y: -61, x: [-300, -298], z: [-191, -189] },
+    "dirt:d5": { floor: "dirt", y: -61, x: [-297, -295], z: [-191, -189] }, "stone:d5": { floor: "stone", y: -61, x: [-294, -292], z: [-191, -189] },
+    "sand:d2:stretch": { floor: "sand", y: -58, x: [-300, -292], z: [-188, -160] },
+});
+/** The basin's four views (the capture's eye, yaw, pitch; vfov 60): 45° and 70° down, from the south and from the north. */
+export const RETAIL_BASIN_VIEWS = Object.freeze([
+    { eye: [-295.5, -47.48, -186.5], yaw: 180, pitch: 45 }, { eye: [-295.5, -47.48, -202.5], yaw: 0, pitch: 45 },
+    { eye: [-295.5, -42.48, -189.5], yaw: 180, pitch: 70 }, { eye: [-295.5, -42.48, -199.5], yaw: 0, pitch: 70 },
+]);
 /** The plains water's map_color tintedColor (E2E 'capture: map_color probe', F79). */
 export const PLAINS_WATER_TINT = Object.freeze({ red: 0.118, green: 0.355, blue: 0.961 });
 

@@ -11,14 +11,22 @@ import { fileURLToPath } from "node:url";
 import {
     runCapture, createCapture, stepCapture, captureDone, captureResult, plantCover, plantHash, MAX_HOPS, NOT_THIN, PLANT_NEAR,
     isFoliage, MODEL_MIN_ROWS, OWN_BLOCK_COLORS, nearestGeneral, GROUND_TINTED, GRASS_SPRITES, TINTED_LEAVES, PLAINS_GRASS_TINT,
-    LEAF_FACES, waterMix,
+    LEAF_FACES, waterMix, MATERIAL_BLOCKS, SAND_FACES, SAND_FACE_IDS, PLANT_COLORS, LEAF_COLORS, LEAF_TEXTURE, LEAF_SHADE,
+    REEDS_TEXTURE, WATER_HSV, WATER_SURFACE_MIX, WATER_DEPTH, nearestMaterial, greenOnLevels, waterColor, surfaceMix, glassTint,
+    cielab,
 } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { ALBEDO_V1, ALBEDO_ENTITY_START, nearestAlbedo, ALBEDO_TINT_START } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
-import { CAPTURE_OWN_BLOCKS, CAPTURE_RULES, CAPTURE_BIOME_TINTS, dimensionAdapter } from "../../src/behavior_pack/scripts/engine/capture_world.js";
+import { CAPTURE_OWN_BLOCKS, CAPTURE_RULES, CAPTURE_BIOME_TINTS, CAPTURE_MATERIALS, dimensionAdapter } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import {
-    unpackPixel, packPixel, depthCode, KIND_ENTITY, KIND_BLOCK, FLAG_FOLIAGE, FLAG_WATER, FLAG_GLASS, FACE_UP, FACE_NS, FACE_EW, FACE_DOWN,
+    unpackPixel, packPixel, depthCode, KIND_ENTITY, KIND_BLOCK, FLAG_FOLIAGE, FLAG_WATER, FLAG_GLASS, FLAG_EMISSIVE, FACE_UP, FACE_NS, FACE_EW, FACE_DOWN,
 } from "../../src/behavior_pack/scripts/core/pixel.js";
-import { codeColor, rgbCode, TINT_TEXTURE, develop, isTintedFoliage, DEVELOP_V020 } from "../../src/behavior_pack/scripts/core/develop.js";
+import {
+    codeColor, rgbCode, TINT_TEXTURE, develop, isTintedFoliage, DEVELOP_V020, FACE_SHADE, textureColor, brightness,
+} from "../../src/behavior_pack/scripts/core/develop.js";
+import {
+    RETAIL_BLOCKS, RETAIL_LEAF_FACES, RETAIL_LEAF_FLOATING, RETAIL_PLANTS, RETAIL_WATER, RETAIL_BASIN, RETAIL_BASIN_VIEWS,
+    PLAINS_WATER_TINT, dE76, mean,
+} from "./retail_calib.mjs";
 import { blockColor, blockIdsV1 } from "../../src/behavior_pack/scripts/data/block_colors_v1.js";
 import { modelOf } from "../../src/behavior_pack/scripts/core/mobmodels.js";
 import { rayCamera, rayDir, basisFromRotation } from "../../src/behavior_pack/scripts/core/raymath.js";
@@ -672,11 +680,11 @@ function plantWorld(id, o = {}) {
     });
     return world;
 }
-/** A 4×3 capture of the plant's cell (every pixel on it), the rule on or off. */
-function shootPlant(world, on, target = v(8.5, 64.5, 12.5)) {
+/** A 4×3 capture of the plant's cell (every pixel on it), the rule on or off (`extra`: more capture params). */
+function shootPlant(world, on, target = v(8.5, 64.5, 12.5), extra = {}) {
     const d = { x: target.x - TINT_EYE.x, y: target.y - TINT_EYE.y, z: target.z - TINT_EYE.z };
     const yaw = (Math.atan2(-d.x, d.z) * 180) / Math.PI, pitch = (-Math.atan2(d.y, Math.hypot(d.x, d.z)) * 180) / Math.PI;
-    const res = runCapture({ origin: TINT_EYE, yaw, pitch, w: 4, h: 3, vfov: 3, biomeTints: on }, world);
+    const res = runCapture({ origin: TINT_EYE, yaw, pitch, w: 4, h: 3, vfov: 3, biomeTints: on, ...extra }, world);
     return { res, px: [...res.words].map(unpackPixel) };
 }
 
@@ -1007,4 +1015,492 @@ test("dimensionAdapter.tintAt: the block at a cell and its map_color tintedColor
     assert.deepEqual(a.tintAt({ x: 1, y: 1, z: 3 }), { typeId: "minecraft:dirt", tinted: undefined });
     assert.equal(a.tintAt({ x: 9, y: 9, z: 9 }), undefined);
     assert.throws(() => a.tintAt({ x: 1, y: -5, z: 3 }));
+});
+
+// ── materials: the retail calibration of blocks, leaves, plants and water (2026-12-18) ─────────────────────────────────
+// tests/unit/retail_calib.mjs holds the game's colours; every constant of the rule is recomputed from them here.
+
+/** A colour on the 16 levels. @param {ArrayLike<number>} c */
+const onLevels = (c) => codeColor(rgbCode(c[0] / 255, c[1] / 255, c[2] / 255));
+/** The rule's measure of a choice: ΔE76 on the levels + a quarter of it before them. @param {ArrayLike<number>} t @param {ArrayLike<number>} c */
+const choiceScore = (t, c) => dE76(t, onLevels(c)) + 0.25 * dE76(t, c);
+/** Every entry the rule may choose. */
+const MAT_ENTRIES = Array.from({ length: 223 }, (_, i) => i + 1).filter((a) => a !== 62 && a !== 63);
+/** The colour an [entry, face code] develops to at full light, for a word with these flags. */
+const developedAt = (/** @type {number} */ a, /** @type {number} */ code, /** @type {number} */ flags) => textureColor(a, flags).map((v) => v * FACE_SHADE[code]);
+
+test("materials: the rule is on in every shutter (engine/capture_world.js CAPTURE_MATERIALS), no owner question (no CAPTURE_RULES entry); every id it names is a vanilla id of the frozen table, every entry a colour ALBEDO_V1 has (1–223 but the reserved 62–63), every face code 0–3", () => {
+    assert.equal(CAPTURE_MATERIALS, true);
+    assert.ok(!("materials" in CAPTURE_RULES));
+    const okEntry = (/** @type {unknown} */ a) => Number.isInteger(a) && /** @type {number} */ (a) >= 1 && /** @type {number} */ (a) <= 223 && a !== 62 && a !== 63;
+    const okPick = (/** @type {readonly number[]} */ p) => p.length === 2 && okEntry(p[0]) && [0, 1, 2, 3].includes(p[1]);
+    for (const [id, e] of Object.entries(MATERIAL_BLOCKS)) {
+        assert.ok(blockColor(`minecraft:${id}`), id);
+        assert.equal(e.length, 3, id);
+        assert.ok(e.every((a) => a === null || okEntry(a)) && e.some((a) => a !== null), id);
+    }
+    for (const id of SAND_FACE_IDS) assert.ok(blockColor(`minecraft:${id}`), id);
+    assert.deepEqual([...SAND_FACES], [FACE_UP, FACE_NS, FACE_NS, FACE_DOWN]);
+    for (const [id, p] of Object.entries(PLANT_COLORS)) {
+        const e = blockColor(`minecraft:${id}`);
+        assert.ok(e && e.kind === "plant" && isFoliage(`minecraft:${id}`), `${id}: a foliage plant`);
+        if (p.all) assert.ok(okPick(p.all) && !p.head && !p.stem, id);
+        else assert.ok(okPick(/** @type {any} */ (p.head)) && okPick(/** @type {any} */ (p.stem)) && typeof p.from === "number" && p.from > 0 && p.from < 2, id);
+    }
+    for (const [id, faces] of Object.entries(LEAF_COLORS)) {
+        assert.ok(blockColor(`minecraft:${id}`) && faces.length === 4 && faces.every(okPick), id);
+        assert.ok(!TINTED_LEAVES.includes(id) && blockColor(`minecraft:${id}`)?.biome === undefined, `${id}: untinted`);
+    }
+    assert.deepEqual(Object.keys(LEAF_TEXTURE).sort(), Object.keys(TINTED_LEAF_TINTS).map((id) => id.slice(10)).sort(), "every leaf the biomeTints rule tints");
+    assert.ok(!("azalea_leaves" in LEAF_COLORS) && !("azalea_leaves_flowered" in LEAF_COLORS), "azalea as it is");
+});
+
+/**
+ * The measured blocks' samples by texture: [colour, face code, weight] (each side face counted twice: north and south,
+ * east and west were measured apart). @param {string} id @param {"all" | "top" | "side"} group
+ */
+function blockSamples(id, group) {
+    const b = RETAIL_BLOCKS[id];
+    const out = /** @type {[number[], number][]} */ ([]);
+    if (group !== "side") out.push([b.top, FACE_UP]);
+    if (group !== "top") out.push([b.ns, FACE_NS], [b.ns, FACE_NS], [b.ew, FACE_EW], [b.ew, FACE_EW]);
+    return out;
+}
+/** Mean ΔE76 on the levels and the rule's score of an entry over samples (with a face map). */
+function entryFit(/** @type {number} */ a, /** @type {[number[], number][]} */ samples, /** @type {number} */ flags, faces = [0, 1, 2, 3]) {
+    let dq = 0, sc = 0;
+    for (const [game, code] of samples) {
+        const c = developedAt(a, faces[code], flags);
+        dq += dE76(game, onLevels(c));
+        sc += choiceScore(game, c);
+    }
+    return { a, dq: dq / samples.length, score: sc / samples.length };
+}
+/** Of the families MATERIAL_BLOCKS gives the entries of their block: the slabs, stairs, walls and carpets of the same texture. */
+const MATERIAL_FAMILIES = Object.freeze({
+    smooth_stone: ["smooth_stone_slab", "smooth_stone_double_slab"], diorite: ["diorite_slab", "diorite_double_slab", "diorite_stairs", "diorite_wall"],
+    brick_block: ["brick_slab", "brick_double_slab", "brick_stairs", "brick_wall"],
+    white_wool: ["white_carpet", "white_wool_slab", "white_wool_double_slab", "white_wool_stairs"],
+    orange_wool: ["orange_carpet", "orange_wool_slab", "orange_wool_double_slab", "orange_wool_stairs"],
+    blue_wool: ["blue_carpet", "blue_wool_slab", "blue_wool_double_slab", "blue_wool_stairs"],
+    brown_wool: ["brown_carpet", "brown_wool_slab", "brown_wool_double_slab", "brown_wool_stairs"],
+    red_wool: ["red_carpet", "red_wool_slab", "red_wool_double_slab", "red_wool_stairs"],
+    white_concrete: ["white_concrete_slab", "white_concrete_double_slab", "white_concrete_stairs"],
+    orange_concrete: ["orange_concrete_slab", "orange_concrete_double_slab", "orange_concrete_stairs"],
+    light_blue_concrete: ["light_blue_concrete_slab", "light_blue_concrete_double_slab", "light_blue_concrete_stairs"],
+});
+
+test("materials: MATERIAL_BLOCKS is recomputed from the retail blocks — per block and texture (a multi-texture block's top and sides apart) the entry of the least mean ΔE76 on the levels (+ a quarter before them) over its measured faces, wherever that gains 2 or more over the entry 0.2.0 stores; no other measured block gains 2; a hay bale's bottom is its top, the grass block's dirt's, the others' as the table; the slabs, stairs, walls and carpets of the same texture take their block's entries; SAND_FACES recomputed: sand gains 1 or more by it, red sand does not", () => {
+    /** @type {Record<string, (number | null)[]>} */
+    const want = {};
+    const gains = {};
+    for (const [id, b] of Object.entries(RETAIL_BLOCKS)) {
+        const flags = b.foliage ? FLAG_FOLIAGE : 0;
+        const stored = Array.isArray(b.e) ? b.e : [b.e, b.e];
+        const groups = /** @type {["all" | "top" | "side", number][]} */ (b.mt ? [["top", stored[0]], ["side", stored[1]]] : [["all", stored[0]]]);
+        const got = /** @type {Record<string, number | null>} */ ({});
+        for (const [g, s0] of groups) {
+            const samples = blockSamples(id, g);
+            const now = entryFit(s0, samples, flags);
+            let best = now;
+            for (const a of MAT_ENTRIES) {
+                const f = entryFit(a, samples, flags);
+                if (f.score < best.score - 1e-9) best = f;
+            }
+            got[g] = now.dq - best.dq >= 2 ? best.a : null;
+            /** @type {any} */ (gains)[`${id} ${g}`] = [now.dq, best.dq];
+        }
+        if (Object.values(got).every((x) => x === null)) continue;
+        want[id] = b.mt ? [got.top, got.side, null] : [got.all, got.all, got.all];
+    }
+    // the bottoms: the hay bale's ends are its top; the grass block's bottom is dirt
+    want.hay_block[2] = want.hay_block[0];
+    want.grass_block[2] = want.dirt[0];
+    for (const [id, e] of Object.entries(want)) {
+        assert.deepEqual([...MATERIAL_BLOCKS[id]], e, `${id}: ${JSON.stringify(gains[`${id} all`] ?? [gains[`${id} top`], gains[`${id} side`]])}`);
+        for (const f of /** @type {any} */ (MATERIAL_FAMILIES)[id] ?? []) assert.deepEqual(MATERIAL_BLOCKS[f], MATERIAL_BLOCKS[id], `${f} as ${id}`);
+    }
+    const families = Object.values(MATERIAL_FAMILIES).flat();
+    assert.deepEqual(Object.keys(MATERIAL_BLOCKS).filter((id) => !(id in want) && !families.includes(id)), [], "no entry without a measured block behind it");
+    // the mean over every measured block's faces: the stored entry with MAP_TEXTURE → with MATERIAL_BLOCKS and SAND_FACES
+    const sand = entryFit(2, blockSamples("sand", "all"), 0), sandF = entryFit(2, blockSamples("sand", "all"), 0, [...SAND_FACES]);
+    const redSand = entryFit(15, blockSamples("red_sand", "all"), 0), redSandF = entryFit(15, blockSamples("red_sand", "all"), 0, [...SAND_FACES]);
+    assert.ok(sand.dq - sandF.dq >= 1 && redSand.dq - redSandF.dq < 1, `sand ${sand.dq.toFixed(1)} → ${sandF.dq.toFixed(1)}, red sand ${redSand.dq.toFixed(1)} → ${redSandF.dq.toFixed(1)}`);
+    assert.deepEqual([...SAND_FACE_IDS], ["sand", "suspicious_sand"]);
+});
+
+/** One face of a lone block at (8, 68, 12), a 4×3 picture of it (every pixel on that face), with capture `params`. */
+function shootFaceWith(/** @type {string} */ id, /** @type {any} */ tints, /** @type {string} */ faceName, /** @type {any} */ params, L = 15, extra = /** @type {any} */ ({})) {
+    const world = /** @type {any} */ (createFakeWorld({ tints, lightFn: () => ({ L, S: L }), ...extra }));
+    world.set(8, 68, 12, id);
+    const [, , c, nrm] = /** @type {any} */ (FACE_AIMS.find((f) => f[0] === faceName));
+    const target = v(8 + c[0], 68 + c[1], 12 + c[2]);
+    const eye = v(target.x + nrm[0] * 3 + 0.13, target.y + nrm[1] * 3 + 0.11, target.z + nrm[2] * 3 + 0.07);
+    const d = { x: target.x - eye.x, y: target.y - eye.y, z: target.z - eye.z };
+    const yaw = (Math.atan2(-d.x, d.z) * 180) / Math.PI, pitch = (-Math.atan2(d.y, Math.hypot(d.x, d.z)) * 180) / Math.PI;
+    const res = runCapture({ origin: eye, yaw, pitch, w: 4, h: 3, vfov: 3, ...params }, world);
+    return { words: [...res.words], px: [...res.words].map(unpackPixel) };
+}
+const MAT_ON = Object.freeze({ biomeTints: true, materials: true }), MAT_OFF = Object.freeze({ biomeTints: true });
+
+test("materials: a block of MATERIAL_BLOCKS takes its entry by the face struck — top, sides, bottom — at the face code struck (sand's sides: SAND_FACES); the grass block's top keeps its biome tint, its sides the dirt-like side, its bottom dirt's; an entry of null keeps the table's; off: 0.2.0's words; a block it does not name is the same word either way", () => {
+    const tints = { "minecraft:grass_block": GRASS_TINT };
+    for (const id of ["brick_block", "hay_block", "grass_block", "bookshelf", "crafting_table", "diorite_wall", "white_carpet", "sand", "red_sand", "stone", "oak_planks"]) {
+        const bare = id, table = /** @type {any} */ (blockColor(`minecraft:${id}`));
+        const m = MATERIAL_BLOCKS[bare];
+        for (const [name, struck] of FACE_AIMS) {
+            const on = shootFaceWith(`minecraft:${id}`, tints, /** @type {string} */ (name), MAT_ON), off = shootFaceWith(`minecraft:${id}`, tints, /** @type {string} */ (name), MAT_OFF);
+            const slot = name === "Up" ? 0 : name === "Down" ? 2 : 1;
+            const entry = m ? m[slot] : null;
+            const fc = SAND_FACE_IDS.includes(bare) ? SAND_FACES[/** @type {number} */ (struck)] : struck;
+            assert.ok(on.px.every((p) => p.kind === KIND_BLOCK && p.face === fc), `${id} ${name}: face ${fc}, ${JSON.stringify(on.px[0])}`);
+            if (entry !== null) assert.ok(on.px.every((p) => p.albedo === entry), `${id} ${name}: entry ${entry}`);
+            else assert.ok(on.px.every((p, k) => p.albedo === off.px[k].albedo), `${id} ${name}: the table's (or the tint's) albedo`);
+            const rest = (/** @type {any} */ p) => ({ ...p, albedo: 0, face: 0 });
+            assert.ok(on.px.every((p, k) => JSON.stringify(rest(p)) === JSON.stringify(rest(off.px[k]))), `${id} ${name}: only the albedo and the face code`);
+            if (!m && !SAND_FACE_IDS.includes(bare)) assert.deepEqual(on.words, off.words, `${id} ${name}: untouched`);
+            // off: 0.2.0's albedo (the table's top for an Up face, the tint for the grass block)
+            if (bare !== "grass_block") assert.ok(off.px.every((p) => p.albedo === (name === "Up" && table.top !== undefined ? table.top : table.albedo)), `${id} ${name} off`);
+        }
+    }
+    // the grass block: the top its tint's entry (as 0.2.0), the sides the dirt-like side, the bottom dirt's
+    const top = shootFaceWith("minecraft:grass_block", tints, "Up", MAT_ON).px[0], side = shootFaceWith("minecraft:grass_block", tints, "North", MAT_ON).px[0];
+    const bottom = shootFaceWith("minecraft:grass_block", tints, "Down", MAT_ON).px[0];
+    assert.deepEqual([top.albedo, side.albedo, bottom.albedo], [tintEntryOf(rgb255(GRASS_TINT)), 34, MATERIAL_BLOCKS.dirt[0]]);
+    assert.ok(top.flags & FLAG_FOLIAGE && side.flags & FLAG_FOLIAGE, "still foliage (IR)");
+});
+
+/** The retail plants the rule draws with a head over a stem: [the petals' mean, the stem's mean, the petals' share, double]. */
+const HEAD_AND_STEM = Object.freeze({
+    poppy: 0, dandelion: 0, cornflower: 0, allium: 0, azure_bluet: 0, red_tulip: 0, orange_tulip: 0, white_tulip: 0, pink_tulip: 0,
+    lily_of_the_valley: 0, torchflower: 0, sunflower: 1, lilac: 1, rose_bush: 1, peony: 1,
+});
+/** The plants of one colour (the mean of their own pixels); the dead bush is the table's deadbush. */
+const ONE_COLOUR = Object.freeze({ blue_orchid: "blue_orchid", oxeye_daisy: "oxeye_daisy", wither_rose: "wither_rose", pink_petals: "pink_petals", sweet_berry_bush: "sweet_berry_bush", dead_bush: "deadbush" });
+
+test("materials: PLANT_COLORS is recomputed from the retail plants — a head over a stem for the flowers whose petals sit over their stems (each the [entry, face code] nearest its own mean, the petals the brighter of the two means; `from` = the box's height (10/16, a double plant 2) × (1 − the petals' share), to the hundredth), one colour for the rest (the plant's own mean); the four double ones are tall, the sunflower's face looks east", () => {
+    const pick = (/** @type {number[]} */ c) => [...nearestMaterial(c, FLAG_FOLIAGE)];
+    const luma = (/** @type {number[]} */ c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    for (const [id, tall] of Object.entries(HEAD_AND_STEM)) {
+        const [[a, sa], [b, sb]] = /** @type {any} */ (RETAIL_PLANTS[id].split);
+        // the petals: for these flowers the mean that is not the stem's green (the greener one is the stem)
+        const greenness = (/** @type {number[]} */ c) => c[1] - (c[0] + c[2]) / 2;
+        const [head, share, stem] = greenness(a) < greenness(b) ? [a, sa, b] : [b, sb, a];
+        const p = PLANT_COLORS[id];
+        assert.deepEqual([[...(p.head ?? [])], [...(p.stem ?? [])]], [pick(head), pick(stem)], `${id}: head ${head}, stem ${stem}`);
+        assert.equal(p.from, Math.round((tall ? 2 : 10 / 16) * (1 - share) * 100) / 100, `${id}: from (share ${share})`);
+        assert.equal(!!p.tall, !!tall, `${id}: tall`);
+        assert.ok(luma(head) > 0.6 * luma(stem), `${id}: the head is no darker than its stem`);
+    }
+    for (const [name, id] of Object.entries(ONE_COLOUR)) assert.deepEqual([...(PLANT_COLORS[id].all ?? [])], pick(RETAIL_PLANTS[name].mean), name);
+    assert.deepEqual(Object.keys(PLANT_COLORS).sort(), [...Object.keys(HEAD_AND_STEM), ...Object.values(ONE_COLOUR)].sort());
+    assert.equal(PLANT_COLORS.sunflower.east, true);
+    assert.ok(Object.values(PLANT_COLORS).filter((p) => p.east).length === 1);
+    // the grasses keep the ground's tint (ΔE76 2–7 already), sugar cane has REEDS_TEXTURE
+    for (const id of ["short_grass", "fern", "tall_grass", "large_fern", "bush", "reeds"]) assert.ok(!(id in PLANT_COLORS), id);
+});
+
+test("materials: a flower's hit at or above PLANT_COLORS `from` over its foot takes the head, below it the stem, with the pick's face code (a sprite has no face); a double plant's upper half counts from 1 — read once per cell through tintAt (the block under it is the same plant); the sunflower's upper half struck on its east face is all head; one-colour plants one word; off: the PLANT colour (7) as 0.2.0", () => {
+    const FLOWER = { box: { min: { x: 5 / 16, y: 0, z: 5 / 16 }, max: { x: 11 / 16, y: 10 / 16, z: 11 / 16 } }, passable: true };
+    const TALL = { box: { min: { x: 2 / 16, y: 0, z: 2 / 16 }, max: { x: 14 / 16, y: 1, z: 14 / 16 } }, passable: true };
+    /** a plant at (8, 64, 12) (a double one up to 65) on grass, a 24 × 32 picture from `eye` at the plant, all pixels kept by row */
+    const shoot = (/** @type {string} */ id, /** @type {boolean} */ tall, /** @type {any} */ eye, /** @type {any} */ params) => {
+        const w = /** @type {any} */ (createFakeWorld({ shapes: { [`minecraft:${id}`]: tall ? TALL : FLOWER } }));
+        w.fill(-4, 63, -4, 20, 63, 28, "grass_block").set(8, 64, 12, id);
+        if (tall) w.set(8, 65, 12, id);
+        w.reads = [];
+        w.tintAt = (/** @type {any} */ l) => { w.reads.push(`${l.x},${l.y},${l.z}`); const t = w.get(l.x, l.y, l.z); return t ? { typeId: t } : undefined; };
+        const at = v(8.5, tall ? 65 : 64.32, 12.5);
+        const d = { x: at.x - eye.x, y: at.y - eye.y, z: at.z - eye.z };
+        const yaw = (Math.atan2(-d.x, d.z) * 180) / Math.PI, pitch = (-Math.atan2(d.y, Math.hypot(d.x, d.z)) * 180) / Math.PI;
+        const p = { origin: eye, yaw, pitch, w: 24, h: 32, vfov: tall ? 24 : 9, ...params };
+        // the final cast's hit of every pixel (one pixel a step): the pixels that show the plant, and the face struck
+        const job = createCapture(p, w), last = /** @type {any[]} */ ([]);
+        const cast = w.getBlockFromRay.bind(w);
+        let got = null;
+        w.getBlockFromRay = (/** @type {any} */ o, /** @type {any} */ dd, /** @type {any} */ op) => (got = cast(o, dd, op));
+        while (!captureDone(job)) { got = null; const k = job.next; stepCapture(job, 1); last[k] = got; }
+        const res = captureResult(job);
+        const cam = rayCamera(basisFromRotation(yaw, pitch), p.w, p.h, p.vfov);
+        const hits = [];
+        for (let k = 0; k < res.words.length; k++) {
+            if (last[k]?.block.typeId !== `minecraft:${id}`) continue;
+            hits.push({ k, px: unpackPixel(res.words[k]), dir: rayDir(cam, k % p.w, Math.floor(k / p.w)), face: last[k].face });
+        }
+        return { hits, reads: w.reads, res };
+    };
+    // a poppy from the south, 3 blocks out: head above 0.31 of its cell, stem below
+    const eyeS = v(8.47, 64.62, 15.3);
+    const pop = shoot("poppy", false, eyeS, MAT_ON), popOff = shoot("poppy", false, eyeS, MAT_OFF);
+    const P = PLANT_COLORS.poppy;
+    let head = 0, stem = 0;
+    for (const h of pop.hits.filter((x) => x.face === "South")) {
+        // the hit point on the box's south face (z = 12 + 11/16)
+        const t = (12 + 11 / 16 - eyeS.z) / h.dir.z, y = eyeS.y + h.dir.y * t - 64;
+        const want = y >= /** @type {number} */ (P.from) ? P.head : P.stem;
+        assert.deepEqual([h.px.albedo, h.px.face], [...(/** @type {any} */ (want))], `poppy at ${y.toFixed(3)}`);
+        if (want === P.head) head++; else stem++;
+    }
+    assert.ok(head >= 40 && stem >= 40, `poppy: ${head} head and ${stem} stem pixels`);
+    assert.ok(popOff.hits.length === pop.hits.length && popOff.hits.every((h) => h.px.albedo === 7), "off: PLANT");
+    assert.ok(pop.hits.every((h) => h.px.flags & FLAG_FOLIAGE), "still foliage");
+    assert.deepEqual(pop.reads, [], "a small flower reads nothing");
+    // a lilac (double): the lower cell head above 0.62, the upper cell all head; one read per cell
+    const lil = shoot("lilac", true, v(8.47, 65.0, 17.5), MAT_ON), L = PLANT_COLORS.lilac;
+    let lowerHead = 0, lowerStem = 0, upper = 0;
+    for (const h of lil.hits.filter((x) => x.face === "South")) {
+        const t = (12 + 14 / 16 - 17.5) / h.dir.z, y = 65.0 + h.dir.y * t - 64;
+        if (y >= 1) { upper++; assert.deepEqual([h.px.albedo, h.px.face], [...(/** @type {any} */ (L.head))], `lilac upper ${y.toFixed(3)}`); continue; }
+        const want = y >= /** @type {number} */ (L.from) ? L.head : L.stem;
+        assert.deepEqual([h.px.albedo, h.px.face], [...(/** @type {any} */ (want))], `lilac lower ${y.toFixed(3)}`);
+        if (want === L.head) lowerHead++; else lowerStem++;
+    }
+    assert.ok(upper > 50 && lowerHead > 10 && lowerStem > 30, `lilac: upper ${upper}, lower head ${lowerHead} / stem ${lowerStem}`);
+    assert.deepEqual([...new Set(lil.reads)].sort(), ["8,63,12", "8,64,12"], "each half's cell read once (the block under it)");
+    assert.equal(lil.reads.length, 2);
+    // the sunflower from the east: its upper half all head (from 1.58 does not apply to its east face), the lower its stem
+    const sun = shoot("sunflower", true, v(11.5, 65.0, 12.47), MAT_ON), S = PLANT_COLORS.sunflower;
+    const eastUpper = sun.hits.filter((h) => { const t = (8 + 14 / 16 - 11.5) / h.dir.x; return h.face === "East" && 65.0 + h.dir.y * t - 64 >= 1; });
+    assert.ok(eastUpper.length > 50 && eastUpper.every((h) => h.px.albedo === /** @type {any} */ (S.head)[0]), `sunflower east: ${eastUpper.length} upper pixels, all head`);
+    // one colour: a wither rose is one word
+    const wr = shoot("wither_rose", false, eyeS, MAT_ON);
+    assert.deepEqual([...new Set(wr.hits.map((h) => `${h.px.albedo}/${h.px.face}`))], [`${PLANT_COLORS.wither_rose.all?.[0]}/${PLANT_COLORS.wither_rose.all?.[1]}`]);
+});
+
+test("materials: every tinted leaf kind's colour per face is the green choice nearest the game's — tint × LEAF_TEXTURE × LEAF_SHADE (LEAF_TEXTURE = each kind's retail top ÷ its plains tint; LEAF_SHADE the retail sides' and the floating oak's bottom's share of the top) — and nearer the retail faces than 0.2.0's leaves on every face (ΔE76 on the levels: the tinted kinds' tops 12.4–16.2 → ≤ 5.2, their sides 2.5–17.4 → ≤ 5.3); every kind green on every face in daylight, rain and at dusk (the owner's decision); cherry (kept pink) and pale oak from LEAF_COLORS, recomputed; azalea leaves untouched", () => {
+    const TINT_OF = { oak: OAK_TINT, jungle: OAK_TINT, acacia: OAK_TINT, dark_oak: OAK_TINT, mangrove: OAK_TINT, birch: BIRCH_TINT, spruce: SPRUCE_TINT };
+    for (const [kind, tint] of Object.entries(TINT_OF)) {
+        const want = RETAIL_LEAF_FACES[kind].up.map((g, k) => g / rgb255(tint)[k]);
+        LEAF_TEXTURE[`${kind}_leaves`].forEach((x, k) => assert.ok(Math.abs(x - want[k]) < 0.003, `${kind} channel ${k}: ${x} for ${want[k].toFixed(4)}`));
+    }
+    const luma = (/** @type {number[]} */ c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    const kinds = Object.keys(TINT_OF);
+    const ns = mean(kinds.map((k) => luma(RETAIL_LEAF_FACES[k].ns) / luma(RETAIL_LEAF_FACES[k].up)));
+    const ew = mean(kinds.map((k) => luma(RETAIL_LEAF_FACES[k].ew) / luma(RETAIL_LEAF_FACES[k].up)));
+    const down = luma(RETAIL_LEAF_FLOATING.oak.down) / luma(RETAIL_LEAF_FACES.oak.up);
+    assert.ok(Math.abs(ns - LEAF_SHADE[1]) < 0.015 && Math.abs(ew - LEAF_SHADE[2]) < 0.015 && Math.abs(down - LEAF_SHADE[3]) < 0.015 && LEAF_SHADE[0] === 1, `N/S ${ns.toFixed(3)} E/W ${ew.toFixed(3)} down ${down.toFixed(3)}`);
+    // in a capture, every kind and face struck
+    const bad = [], worse = [];
+    let maxTop = 0, maxSide = 0;
+    for (const [kind, tint] of Object.entries(TINT_OF)) {
+        const id = `minecraft:${kind}_leaves`;
+        for (const [name, struck] of FACE_AIMS) {
+            const on = shootFaceWith(id, { [id]: tint }, /** @type {string} */ (name), MAT_ON), off = shootFaceWith(id, { [id]: tint }, /** @type {string} */ (name), MAT_OFF);
+            const target = rgb255(tint).map((c, k) => c * LEAF_TEXTURE[`${kind}_leaves`][k] * LEAF_SHADE[/** @type {number} */ (struck)]);
+            assert.ok(on.px.every((p) => JSON.stringify([p.albedo, p.face]) === JSON.stringify([...nearestMaterial(target, FLAG_FOLIAGE, true)])), `${kind} ${name}: the green pick for ${target.map(Math.round)}`);
+            for (const [cond, L, h] of LEAF_LIGHTS) if (!isGreenLevels(levelsOf(developOne(packPixel({ ...on.px[0], L: /** @type {number} */ (L), S: /** @type {number} */ (L) }), h)))) bad.push(`${kind} ${name} ${cond}`);
+            if (struck === FACE_DOWN) continue;
+            const game = struck === FACE_UP ? RETAIL_LEAF_FACES[kind].up : struck === FACE_NS ? RETAIL_LEAF_FACES[kind].ns : RETAIL_LEAF_FACES[kind].ew;
+            const dNow = dE76(game, codeColor(developOne(on.words[0], LEAF_LIGHTS[0][2]))), d020 = dE76(game, codeColor(developOne(off.words[0], LEAF_LIGHTS[0][2], DEVELOP_V020)));
+            if (dNow > d020 + 0.01) worse.push(`${kind} ${name}: ${d020.toFixed(1)} → ${dNow.toFixed(1)}`);
+            if (struck === FACE_UP) maxTop = Math.max(maxTop, dNow); else maxSide = Math.max(maxSide, dNow);
+        }
+    }
+    assert.deepEqual(bad, [], "a face that is not green");
+    assert.deepEqual(worse, [], "a face farther from the game than 0.2.0's");
+    assert.ok(maxTop <= 5.2 && maxSide <= 5.3, `the farthest top ${maxTop.toFixed(2)}, side ${maxSide.toFixed(2)}`);
+    // cherry (pink: red at least a level above green, blue not below it, in the three lights) and pale oak, recomputed:
+    // the down face 0.70 of the top
+    const pinkOK = (/** @type {number[]} */ c) => [15, 12, 9].every((L) => { const k = brightness(L, false); const lv = levelsOf(rgbCode((c[0] * k) / 255, (c[1] * k) / 255, (c[2] * k) / 255)); return lv[0] >= lv[1] + 1 && lv[2] >= lv[1]; });
+    for (const [id, kind, filter] of [["cherry_leaves", "cherry", pinkOK], ["pale_oak_leaves", "pale_oak", () => true]]) {
+        const r = RETAIL_LEAF_FACES[/** @type {string} */ (kind)];
+        const targets = [r.up, r.ns, r.ew, r.up.map((c) => c * 0.7)];
+        targets.forEach((t, f) => {
+            let best = null, bestS = Infinity;
+            for (const a of MAT_ENTRIES) for (let code = 0; code < 4; code++) {
+                const c = developedAt(a, code, FLAG_FOLIAGE);
+                if (!(/** @type {any} */ (filter))(c)) continue;
+                const sc = choiceScore(t, c);
+                if (sc < bestS - 1e-9) { bestS = sc; best = [a, code]; }
+            }
+            assert.deepEqual([...LEAF_COLORS[/** @type {string} */ (id)][f]], best, `${id} face ${f}`);
+        });
+    }
+    for (const id of ["minecraft:azalea_leaves", "minecraft:azalea_leaves_flowered"]) for (const [name] of FACE_AIMS) {
+        assert.deepEqual(shootFaceWith(id, {}, /** @type {string} */ (name), MAT_ON).words, shootFaceWith(id, {}, /** @type {string} */ (name), MAT_OFF).words, `${id} ${name}`);
+    }
+});
+
+test("materials: sugar cane takes the grass tint of its ground × REEDS_TEXTURE (the retail cane ÷ the plains grass tint, recomputed), the [entry, face code] nearest it (read once per plant cell, as the biomeTints rule reads the ground) — the plains cane ΔE76 31 → ≤ 5 off the game's, another ground's tint moves it; the other GROUND_TINTED plants keep the ground's tint", () => {
+    const want = RETAIL_PLANTS.sugar_cane.mean.map((c, k) => c / rgb255(GRASS_TINT)[k]);
+    REEDS_TEXTURE.forEach((x, k) => assert.ok(Math.abs(x - want[k]) < 0.002, `channel ${k}: ${x} for ${want[k].toFixed(4)}`));
+    for (const [ground, tint] of [["plains", GRASS_TINT], ["swamp", SWAMP_TINT]]) {
+        const w = plantWorld("reeds", { groundTint: tint });
+        const on = shootPlant(w, true, undefined, { materials: true }), off = shootPlant(plantWorld("reeds", { groundTint: tint }), true);
+        const pick = nearestMaterial(rgb255(tint).map((c, k) => c * REEDS_TEXTURE[k]), FLAG_FOLIAGE);
+        assert.ok(on.px.every((p) => p.albedo === pick[0] && p.face === pick[1] && (p.flags & FLAG_FOLIAGE)), `${ground}: ${JSON.stringify(on.px[0])} for ${pick}`);
+        assert.deepEqual(w.tintCalls, [{ x: 8, y: 63, z: 12 }], `${ground}: the ground read once`);
+        assert.equal(on.res.stats.casts, off.res.stats.casts);
+        if (ground === "plains") {
+            const now = dE76(RETAIL_PLANTS.sugar_cane.mean, codeColor(developOne(on.res.words[0], LEAF_LIGHTS[0][2])));
+            const before = dE76(RETAIL_PLANTS.sugar_cane.mean, codeColor(developOne(off.res.words[0], LEAF_LIGHTS[0][2], DEVELOP_V020)));
+            assert.ok(now <= 5 && before > 30, `plains cane ΔE76 ${before.toFixed(1)} → ${now.toFixed(1)}`);
+        }
+    }
+    const swamp = shootPlant(plantWorld("reeds", { groundTint: SWAMP_TINT }), true, undefined, { materials: true }).px[0];
+    const plains = shootPlant(plantWorld("reeds"), true, undefined, { materials: true }).px[0];
+    assert.notEqual(swamp.albedo, plains.albedo, "the ground's tint moves it");
+    for (const id of ["tall_grass", "large_fern", "bush"]) {
+        const w = plantWorld(id, { groundTint: SWAMP_TINT });
+        assert.deepEqual(shootPlant(w, true, undefined, { materials: true }).res.words, shootPlant(plantWorld(id, { groundTint: SWAMP_TINT }), true).res.words, `${id}: the ground's tint either way`);
+    }
+});
+
+test("materials: water — the plains tint's game colour (waterColor: WATER_HSV) lands in the retail game's water from above over 2 or more blocks (47–62, 91–106, 115–137); what lies under a water surface is its colour as develop would draw it in the open (texture, shade) mixed with that by surfaceMix (WATER_SURFACE_MIX 0.8 at the surface → 1 at WATER_DEPTH), stored as the nearest mixable entry with the water flag, the word then the surface's face code and light; the water itself the nearest entry to its colour; a tinting glass alone: the nearest [entry, code] to the texture × the glass; clear glass: the block's own word; an eye under water: 0.2.0's mix; off: 0.2.0's words", () => {
+    const W = waterColor(rgb255(PLAINS_WATER_TINT));
+    assert.ok(W[0] >= 47 && W[0] <= 62 && W[1] >= 91 && W[1] <= 106 && W[2] >= 115 && W[2] <= 137, `${W.map(Math.round)}`);
+    assert.deepEqual(W.map(Math.round), [55, 103, 132], "the basin's fit (tests: the basin below)");
+    assert.deepEqual([WATER_HSV.hue, WATER_HSV.sat, WATER_HSV.val, WATER_SURFACE_MIX, WATER_DEPTH], [-20.5, 0.665, 0.539, 0.8, 8]);
+    assert.equal(surfaceMix(0), 0.8);
+    assert.equal(surfaceMix(-1), 0.8);
+    assert.ok(Math.abs(surfaceMix(4) - 0.9) < 1e-12);
+    assert.equal(surfaceMix(8), 1);
+    assert.equal(surfaceMix(30), 1);
+    // a grey stays grey (no hue), black stays black
+    assert.deepEqual(waterColor([100, 100, 100]).map(Math.round), [54, 54, 54]);
+    assert.deepEqual(waterColor([0, 0, 0]), [0, 0, 0]);
+    // a pond: a stone floor at y 60 (top 61), water y 61–63, the eye above looking (almost) straight down; light 15 above
+    // the water, 13 in it — the word takes the surface's
+    const lightFn = (/** @type {any} */ c) => (c.y >= 64 ? { L: 15, S: 15 } : { L: 13, S: 13 });
+    const pond = (/** @type {string} */ floor, depth = 3) => {
+        const w = createFakeWorld({ tints: { "minecraft:water": PLAINS_WATER_TINT, "minecraft:grass_block": GRASS_TINT }, lightFn });
+        w.fill(-4, 64 - depth - 1, -4, 20, 64 - depth - 1, 20, floor).fill(-4, 64 - depth, -4, 20, 63, 20, "water");
+        return w;
+    };
+    const p = { origin: v(8.37, 66.5, 8.43), yaw: 0, pitch: 89, w: 1, h: 1, vfov: 3 };
+    for (const [floor, flags] of /** @type {[string, number][]} */ ([["stone", 0], ["sand", 0], ["grass_block", FLAG_FOLIAGE]])) {
+        const on = unpackPixel(runCapture({ ...p, ...MAT_ON }, pond(floor)).words[0]), off = unpackPixel(runCapture({ ...p, ...MAT_OFF }, pond(floor)).words[0]);
+        const stored = floor === "grass_block" ? tintEntryOf(rgb255(GRASS_TINT)) : /** @type {any} */ (blockColor(`minecraft:${floor}`)).albedo;
+        const dw = 3 / Math.sin((89 * Math.PI) / 180);
+        const tex = textureColor(stored, flags);
+        const want = nearestGeneral(tex.map((c, k) => c + (W[k] - c) * surfaceMix(dw)));
+        assert.deepEqual([on.albedo, on.flags, on.face, on.L, on.S], [want, flags | FLAG_WATER, FACE_UP, 15, 15], `${floor} under water: ${JSON.stringify(on)}`);
+        assert.equal(off.L, 13, `${floor} off: the floor's light (0.2.0)`);
+        assert.equal(off.albedo, nearestGeneral((floor === "grass_block" ? ALBEDO_V1[stored].map((c) => c * TINT_TEXTURE) : ALBEDO_V1[stored]).map((c, k) => c + (rgb255(PLAINS_WATER_TINT)[k] - c) * waterMix(dw))), `${floor} off: 0.2.0's mix`);
+    }
+    // a wall under water seen from the side: its shade goes into its colour, the word takes the surface's code (Up)
+    const wall = createFakeWorld({ tints: { "minecraft:water": PLAINS_WATER_TINT }, lightFn });
+    wall.fill(-4, 59, -4, 20, 59, 20, "stone").fill(-4, 60, 12, 20, 63, 12, "white_wool").fill(-4, 60, -4, 20, 63, 11, "water");
+    const pw = { origin: v(8.4, 66.5, 4.43), yaw: 0, pitch: 40, w: 1, h: 1, vfov: 3 };
+    const ww = unpackPixel(runCapture({ ...pw, ...MAT_ON }, wall).words[0]);
+    assert.ok(ww.face === FACE_UP && (ww.flags & FLAG_WATER), `a wool wall seen through water: ${JSON.stringify(ww)}`);
+    // the water itself: no bottom within WATER_DEPTH
+    const deep = unpackPixel(runCapture({ ...p, ...MAT_ON }, pond("stone", 12)).words[0]);
+    assert.deepEqual([deep.albedo, deep.flags, deep.face, deep.L], [nearestGeneral(W), FLAG_WATER, FACE_UP, 15]);
+    // a tinting glass over a stone floor, no water: the nearest [entry, code] to the stone's texture × the glass
+    const RED = /** @type {any} */ (blockColor("minecraft:red_stained_glass"));
+    const glassed = createFakeWorld();
+    glassed.fill(-4, 60, -4, 20, 60, 20, "stone").fill(-4, 63, -4, 20, 63, 20, "red_stained_glass");
+    const g = unpackPixel(runCapture({ ...p, ...MAT_ON }, glassed).words[0]);
+    const gp = nearestMaterial(glassTint(textureColor(11, 0), [...ALBEDO_V1[RED.albedo]]), 0);
+    assert.deepEqual([g.albedo, g.face, g.flags], [gp[0], gp[1], FLAG_GLASS]);
+    // an emissive block (glowstone) behind the glass and under water: develop shades no emissive word, so neither does
+    // the mix, and its pick keeps the face code 0
+    const glow = createFakeWorld({ tints: { "minecraft:water": PLAINS_WATER_TINT } });
+    glow.fill(-4, 60, -4, 20, 60, 20, "glowstone").fill(-4, 63, -4, 20, 63, 20, "red_stained_glass");
+    const gg = unpackPixel(runCapture({ ...p, ...MAT_ON }, glow).words[0]);
+    const ggp = nearestMaterial(glassTint(textureColor(2, FLAG_EMISSIVE), [...ALBEDO_V1[RED.albedo]]), FLAG_EMISSIVE);
+    assert.deepEqual([gg.albedo, gg.face, ggp[1]], [ggp[0], 0, 0], "glowstone behind red glass");
+    const wet = createFakeWorld({ tints: { "minecraft:water": PLAINS_WATER_TINT }, lightFn });
+    wet.fill(-4, 60, -4, 20, 60, 20, "glowstone").fill(-4, 61, -4, 20, 63, 20, "water");
+    const gw = unpackPixel(runCapture({ ...p, ...MAT_ON }, wet).words[0]);
+    const dwg = 3 / Math.sin((89 * Math.PI) / 180);
+    assert.equal(gw.albedo, nearestGeneral(textureColor(2, FLAG_EMISSIVE).map((c, k) => c + (W[k] - c) * surfaceMix(dwg))), "glowstone under water: unshaded");
+    // clear glass: stone's own word (it has no materials entry), the glass flag — the same word with the rule off
+    const clear = createFakeWorld();
+    clear.fill(-4, 60, -4, 20, 60, 20, "stone").fill(-4, 63, -4, 20, 63, 20, "glass");
+    assert.equal(runCapture({ ...p, ...MAT_ON }, clear).words[0], runCapture({ ...p, ...MAT_OFF }, clear).words[0]);
+    // an eye under water: 0.2.0's words
+    const under = pond("sand", 8);
+    const q = { origin: v(8.37, 61.5, 8.43), yaw: 0, pitch: 60, w: 8, h: 6, vfov: 40, uw: true, waterTint: PLAINS_WATER_TINT };
+    assert.deepEqual([...runCapture({ ...q, ...MAT_ON }, under).words], [...runCapture({ ...q, ...MAT_OFF }, under).words], "under water: as 0.2.0");
+});
+
+test("materials: the calibration's basin in a fake world, seen from its four views (45° and 70° down, from the south and the north; 80×60) — the 13 compartments' mean developed colour comes from ΔE76 24.4 off the retail game's (0.2.0) to 5.5 (each compartment better, none over 12)", () => {
+    const world = /** @type {any} */ (createFakeWorld({
+        tints: { "minecraft:water": PLAINS_WATER_TINT, "minecraft:grass_block": GRASS_TINT },
+        lightFn: (/** @type {any} */ c) => (world.get(Math.floor(c.x), Math.floor(c.y), Math.floor(c.z)) === "minecraft:water" ? { L: 15 - Math.min(2, -55 - Math.floor(c.y)), S: 15 - Math.min(2, -55 - Math.floor(c.y)) } : { L: 15, S: 15 }),
+    }));
+    world.fill(-330, -61, -230, -260, -61, -130, "grass_block");
+    world.fill(-301, -60, -201, -291, -56, -159, "stone");
+    for (const b of Object.values(RETAIL_BASIN)) {
+        world.fill(b.x[0], b.y, b.z[0], b.x[1], b.y, b.z[1], b.floor);
+        world.fill(b.x[0], b.y + 1, b.z[0], b.x[1], -56, b.z[1], "water");
+    }
+    /** per compartment the pixels whose first water hit lies on its surface (the inner quarter of a block from its edges kept out) */
+    const sums = { on: /** @type {Record<string, number[]>} */ ({}), off: /** @type {Record<string, number[]>} */ ({}) };
+    for (const view of RETAIL_BASIN_VIEWS) {
+        const params = { origin: v(view.eye[0], view.eye[1], view.eye[2]), yaw: view.yaw, pitch: view.pitch, w: 80, h: 60, vfov: 60, maxReach: 64 };
+        const cam = rayCamera(basisFromRotation(view.yaw, view.pitch), 80, 60, 60);
+        for (const [tag, rules] of /** @type {[string, any][]} */ ([["on", MAT_ON], ["off", MAT_OFF]])) {
+            const res = runCapture({ ...params, ...rules }, world);
+            const hd = { w: 80, h: 60, dim: "minecraft:overworld", tod: 6000, wx: "clear", yaw: view.yaw, pitch: view.pitch, vfov: 60 };
+            const codes = develop(res.words, hd, "color", tag === "on" ? undefined : DEVELOP_V020);
+            for (let k = 0; k < codes.length; k++) {
+                const d = rayDir(cam, k % 80, Math.floor(k / 80));
+                if (d.y >= 0) continue;
+                const t = (-55 - view.eye[1]) / d.y, x = view.eye[0] + d.x * t, z = view.eye[2] + d.z * t;
+                for (const [key, b] of Object.entries(RETAIL_BASIN)) {
+                    if (x < b.x[0] + 0.25 || x > b.x[1] + 0.75 || z < b.z[0] + 0.25 || z > b.z[1] + 0.75) continue;
+                    const c = codeColor(codes[k]), e = (sums[tag][key] ??= [0, 0, 0, 0]);
+                    e[0] += c[0]; e[1] += c[1]; e[2] += c[2]; e[3]++;
+                }
+            }
+        }
+    }
+    const dOf = (/** @type {number[]} */ e, /** @type {string} */ key) => dE76(RETAIL_WATER[key], [e[0] / e[3], e[1] / e[3], e[2] / e[3]]);
+    const on = [], off = [];
+    for (const key of Object.keys(RETAIL_WATER)) {
+        assert.ok(sums.on[key]?.[3] > 20 && sums.off[key]?.[3] > 20, `${key}: seen`);
+        const a = dOf(sums.off[key], key), b = dOf(sums.on[key], key);
+        off.push(a);
+        on.push(b);
+        assert.ok(b < a && b <= 12, `${key}: ΔE76 ${a.toFixed(1)} → ${b.toFixed(1)}`);
+    }
+    assert.ok(Math.abs(mean(off) - 24.4) < 0.05 && Math.abs(mean(on) - 5.47) < 0.05, `ΔE76 ${mean(off).toFixed(2)} → ${mean(on).toFixed(2)}`);
+});
+
+test("materials: in a whole scene only the pixels of what the rule names change — its blocks (MATERIAL_BLOCKS, SAND_FACE_IDS), flowers and plants (PLANT_COLORS, sugar cane), leaves (the tinted kinds, LEAF_COLORS) and what lies under water or behind a tinting glass — the same rays, the same header counters", () => {
+    const w = /** @type {any} */ (plantWorld("stone"));
+    w.fill(0, 64, 22, 16, 69, 22, "stone");
+    const row = ["brick_block", "hay_block", "sand", "red_sand", "white_wool", "oak_planks", "grass_block", "diorite", "netherrack", "iron_block"];
+    row.forEach((id, k) => w.fill(k + 1, 64, 18, k + 1, 65, 18, id));
+    const plants = ["poppy", "dandelion", "allium", "red_tulip", "oxeye_daisy", "short_grass", "deadbush", "sweet_berry_bush"];
+    plants.forEach((id, k) => w.set(k + 2, 64, 15, id));
+    w.set(12, 64, 15, "lilac").set(12, 65, 15, "lilac");
+    ["oak_leaves", "birch_leaves", "spruce_leaves", "cherry_leaves", "pale_oak_leaves", "azalea_leaves"].forEach((id, k) => w.fill(k * 2, 67, 20, k * 2 + 1, 68, 20, id));
+    w.fill(13, 63, 12, 15, 63, 14, "water");
+    w.set(13, 64, 12, "reeds").set(13, 65, 12, "reeds");
+    w.fill(-2, 64, 13, 0, 66, 13, "red_stained_glass");
+    const tints = { "minecraft:water": PLAINS_WATER_TINT };
+    w.mapColor = (/** @type {any} */ hit) => (/** @type {any} */ (tints))[hit.block.typeId] ?? (hit.block.typeId === "minecraft:grass_block" ? GRASS_TINT : hit.block.typeId === "minecraft:oak_leaves" ? OAK_TINT : hit.block.typeId === "minecraft:birch_leaves" ? BIRCH_TINT : hit.block.typeId === "minecraft:spruce_leaves" ? SPRUCE_TINT : undefined);
+    const p = { origin: v(8.37, 66.62, 4.43), yaw: 5, pitch: 18, w: 64, h: 48, vfov: 60 };
+    /** the capture and every pixel's final hit and whether it passed water or glass */
+    const run = (/** @type {any} */ rules) => {
+        const job = createCapture({ ...p, ...rules }, w), info = /** @type {any[]} */ ([]);
+        const cast = w.getBlockFromRay;
+        let seen = /** @type {any[]} */ ([]);
+        w.getBlockFromRay = (/** @type {any} */ o, /** @type {any} */ d, /** @type {any} */ op) => { const h = cast(o, d, op); if (h) seen.push(h.block.typeId); return h; };
+        while (!captureDone(job)) { seen = []; const k = job.next; stepCapture(job, 1); info[k] = seen; }
+        w.getBlockFromRay = cast;
+        return { res: captureResult(job), info };
+    };
+    const off = run(MAT_OFF), on = run(MAT_ON);
+    assert.deepEqual([on.res.stats.casts, on.res.top, on.res.mobs], [off.res.stats.casts, off.res.top, off.res.mobs], "the same rays and counters");
+    const named = new Set([...Object.keys(MATERIAL_BLOCKS), ...SAND_FACE_IDS, ...Object.keys(PLANT_COLORS), ...Object.keys(LEAF_COLORS), ...Object.keys(LEAF_TEXTURE), "reeds"].map((id) => `minecraft:${id}`));
+    let changed = 0;
+    const why = /** @type {Record<string, number>} */ ({});
+    for (let k = 0; k < on.res.words.length; k++) {
+        if (on.res.words[k] === off.res.words[k]) continue;
+        changed++;
+        const hits = on.info[k], last = hits[hits.length - 1];
+        const layered = hits.includes("minecraft:water") || hits.includes("minecraft:red_stained_glass");
+        assert.ok(named.has(last) || layered, `pixel ${k}: ${hits.join(" → ")} changed`);
+        const tag = layered ? "under water or glass" : last.slice(10);
+        why[tag] = (why[tag] ?? 0) + 1;
+    }
+    // (sand changes only on an east or west face — none in this view: its faces test above)
+    for (const id of ["brick_block", "hay_block", "white_wool", "grass_block", "allium", "lilac", "reeds", "oak_leaves", "birch_leaves", "spruce_leaves", "cherry_leaves", "pale_oak_leaves", "under water or glass"]) assert.ok((why[id] ?? 0) > 5, `${id} changed: ${JSON.stringify(why)}`);
+    assert.ok(!why.oak_planks && !why.azalea_leaves && !why.red_sand && !why.stone, `untouched: ${JSON.stringify(why)}`);
+    assert.ok(changed > 300, `${changed} pixels changed`);
 });

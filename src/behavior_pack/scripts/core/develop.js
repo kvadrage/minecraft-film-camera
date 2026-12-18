@@ -39,7 +39,7 @@
 //        channel: the mean texture colour of the blocks measured in that entry ÷ the map colour (an entry only where
 //        those blocks are its main ones and agree; the others keep their map colour). Every frame develops so, v0.1's and
 //        0.2.0's too; a block a shared entry still misses needs another entry, which only a new frame's capture can
-//        store.
+//        store: the capture's materials rule (core/capture_plan.js MATERIAL_BLOCKS, 0.2.1).
 //      a biome-tinted block (TINT_TEXTURE, 2026-12-17): the capture stores what minecraft:map_color reports — the
 //        biome TINT (grass, short grass and ferns: the tint itself; leaves and vines: the tint × their map colour) as
 //        the nearest entry of ALBEDO_V1's tint ramp — while the game draws the block's TEXTURE × the tint, and the
@@ -192,7 +192,8 @@ export const GAMMA = 0.8;
  * Face shade of a BLOCK word by its face code (0 up, 1 N/S, 2 E/W, 3 down): the retail game's (Android 26.70 against BDS
  * 1.26.70.3, plains, tod 6000, clear, sky light 15, smooth lighting; calib-mat 2026-12-18): on 60 uniform opaque blocks
  * the north and south faces are 0.801 ± 0.003 of the top and the east and west faces 0.601 ± 0.002 (luma; N = S and E = W
- * within ΔE76 0.7); sand and red sand are shaded less (0.88 / 0.75). Bottoms not measured.
+ * within ΔE76 0.7); sand and red sand are shaded less (0.88 / 0.75: core/capture_plan.js SAND_FACES). Bottoms not
+ * measured.
  */
 export const FACE_SHADE = Object.freeze([1.0, 0.8, 0.6, 0.5]);
 /**
@@ -212,7 +213,8 @@ export const FACE_SHADE_V020 = Object.freeze([1.0, 0.8, 0.65, 0.5]);
  * 35 and 45 (one block measured, unlike the rest: the redstone block beside lava, the iron block beside anvils and pale oak
  * leaves, diorite beside quartz, netherrack beside nether bricks, mud beside cyan terracotta), 20 (pink wool gets no
  * nearer); the terracotta entries need none. Blocks measured in a listed entry but unlike its others are left out of
- * its factor (in brackets below).
+ * its factor (in brackets below) — the capture's materials rule gives them other entries (core/capture_plan.js
+ * MATERIAL_BLOCKS), as it does the blocks of the entries left out.
  *   2 sand top (216,204,160), sandstone (220,211,168) top / (213,201,154) sides (birch planks; sand's sides, shaded less)
  *   5 packed ice (139,176,246)
  *   11 stone (124,124,124), cobblestone (125,125,125), stone bricks (120,120,120), andesite (134,134,135), gravel
@@ -228,7 +230,7 @@ export const FACE_SHADE_V020 = Object.freeze([1.0, 0.8, 0.65, 0.5]);
  *   34 spruce planks (113,84,48), the oak log's bark (108,84,50)   59 deepslate (86,86,88) top / (79,79,81) sides
  * Over every face of the blocks measured in these entries the developed colour on the 16 levels comes from ΔE76 12.1 to
  * 5.2 on average (develop.test.mjs); over all 74 measured blocks' faces in the calibration's own frames re-developed,
- * 12.1 → 8.0.
+ * 12.1 → 8.0 (and with the capture's MATERIAL_BLOCKS, in node captures of the calibration's site, 5.1).
  * @type {Readonly<Record<number, readonly number[]>>}
  */
 export const MAP_TEXTURE = Object.freeze({
@@ -336,7 +338,8 @@ export function isMapTextured(w) {
  * The colour (0..255 per channel) develop gives a BLOCK of this albedo and these word flags before the light, the face
  * shade and the haze — its texture as far as develop knows it: the albedo × TINT_TEXTURE for a biome tint (the foliage
  * flag, a tint-ramp entry, no water flag), × MAP_TEXTURE for a listed map colour (not emissive, no water flag), else the
- * albedo itself — for a capture that chooses entries by the colour they develop to.
+ * albedo itself — the capture's materials rule chooses entries by it and mixes it with water (core/capture_plan.js
+ * nearestMaterial, throughLayersMat).
  * @param {number} albedo 0–255
  * @param {number} flags the word's flags (FLAG_*)
  * @returns {[number, number, number]}

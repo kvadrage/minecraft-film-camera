@@ -19,7 +19,8 @@ import { WX_PROPERTY, headerOf, dimensionAdapter, cameraEntities, entitySnap, re
 import { CAMERA_QUERY_MAX, BOX_REACH, LARGE_TYPES } from "./engine/entities.js";
 import { MC_ENV } from "./engine/capture_env.js";
 import { decodeStoreFrame, encodeStoreFrame, encodeStoreFrameW1, storeRecordParts, utf8Bytes } from "./core/codec.js";
-import { castSteps, runCapture, createCapture, stepCapture, captureDone, captureResult, OWN_BLOCK_COLORS, MID_GREY, nearestGeneral, GROUND_TINTED, TINTED_LEAVES, LEAF_FACES, PLAINS_GRASS_TINT } from "./core/capture_plan.js";
+import { castSteps, runCapture, createCapture, stepCapture, captureDone, captureResult, OWN_BLOCK_COLORS, MID_GREY, nearestGeneral, GROUND_TINTED, TINTED_LEAVES, LEAF_FACES, PLAINS_GRASS_TINT,
+    MATERIAL_BLOCKS, PLANT_COLORS, LEAF_COLORS, LEAF_TEXTURE, LEAF_SHADE, REEDS_TEXTURE, nearestMaterial } from "./core/capture_plan.js";
 import { develop, codeColor } from "./core/develop.js";
 import { ALBEDO_V1, nearestAlbedo, ALBEDO_TINT_START, ALBEDO_TINT_COUNT } from "./data/albedo_v1.js";
 import * as V01 from "./e2e_capture_plan_v01.js";
@@ -844,12 +845,133 @@ test("capture: biomeTints on this engine — tall grass, a large fern, a bush an
     }
 }, { nocheats: true });
 
+// The materials rule on this engine (2026-12-18, v0.2.1: the retail calibration of blocks, leaves, plants and water): a
+// row of blocks MATERIAL_BLOCKS names, a grass block's side, flowers with a head over a stem (a double one too), tinted
+// and untinted leaves, sugar cane by a pond — each pixel the entry the rule gives what the engine says it shows; the rule
+// off is 0.2.0; the same rays; and a real shutter's frame has it (engine/capture_world.js CAPTURE_MATERIALS).
+test("capture: materials on this engine — blocks of MATERIAL_BLOCKS take their entries by the face struck (off: the table's), the grass block's side its dirt-like entry, a poppy and a lilac a head over a stem, tinted leaves the green pick of THIS engine's map_color tint per face, cherry and pale oak LEAF_COLORS, azalea untouched, sugar cane its ground's tint × REEDS_TEXTURE, a pond's floor mixed under the surface with the surface's face code and light; the same rays and counters; a real shutter's frame has it", async () => {
+    const X = 3, Z = 48;
+    const blocks = ["brick_block", "hay_block", "hardened_clay", "white_wool", "iron_block", "diorite"];
+    const leaves = ["oak_leaves", "birch_leaves", "cherry_leaves", "pale_oak_leaves", "azalea_leaves"];
+    const under = [];
+    let roll;
+    try {
+        const sky = await settledClearSky({ x: X + 10, y: Y, z: Z });
+        check("a settled clear sky first: `weather clear`, the open sky's light still for 80 ticks", sky.ok === true, sky);
+        fill(0, Y, 40, 31, Y + 4, 52, "air");
+        fill(0, FLOOR, 40, 31, FLOOR, 52, "grass");
+        // the row: each block two high at z 50, leaves on top of it (persistent)
+        blocks.forEach((id, k) => fill(X + 2 * k, Y, Z + 2, X + 2 * k, Y + 1, Z + 2, id));
+        leaves.forEach((id, k) => cmd(`setblock ${X + 2 * k} ${Y + 2} ${Z + 2} ${id} ["persistent_bit"=true]`));
+        // a grass block standing on the floor (its north side in view), flowers, a lilac
+        cmd(`setblock ${X + 13} ${Y} ${Z} grass`);
+        cmd(`setblock ${X + 1} ${Y} ${Z - 2} poppy`);
+        cmd(`setblock ${X + 3} ${Y} ${Z - 2} allium`);
+        cmd(`setblock ${X + 5} ${Y} ${Z - 2} lilac ["upper_block_bit"=false]`);
+        cmd(`setblock ${X + 5} ${Y + 1} ${Z - 2} lilac ["upper_block_bit"=true]`);
+        // a pond one deep over a stone floor, sugar cane on the grass beside it
+        for (let x = X + 8; x <= X + 11; x++) for (let z = Z - 6; z <= Z - 4; z++) {
+            under.push([{ x, z }, dim.getBlock({ x, y: FLOOR - 1, z })?.typeId ?? "minecraft:dirt"]);
+            cmd(`setblock ${x} ${FLOOR - 1} ${z} stone`);
+            cmd(`setblock ${x} ${FLOOR} ${z} water`);
+        }
+        cmd(`setblock ${X + 12} ${Y} ${Z - 5} reeds`);
+        cmd(`setblock ${X + 12} ${Y + 1} ${Z - 5} reeds`);
+        await sleep(20);
+        const tintOf = (pos) => { const c = dim.getBlock(pos)?.getComponent("minecraft:map_color")?.tintedColor; return c ? [c.red * 255, c.green * 255, c.blue * 255] : null; };
+        const adapter = dimensionAdapter(dim, MC_ENV);
+        const p = { origin: { x: X + 7.4, y: Y + 2.62, z: Z - 10.3 }, yaw: 0, pitch: 12, w: 160, h: 120, vfov: 60, maxReach: 24, heightRange: { min: -64, max: 320 },
+            plantPass: false, ownBlocks: true, biomeTints: true };
+        const off = runCapture(p, adapter), on = runCapture({ ...p, materials: true }, adapter);
+        check("the same rays and header counters with the rule on and off", on.stats.casts === off.stats.casts && JSON.stringify(on.top) === JSON.stringify(off.top), { casts: [on.stats.casts, off.stats.casts] });
+        // which pixel shows what: the engine's own ray per pixel (its block, its face, the cast's hit point)
+        const cam = rayCamera(basisFromRotation(p.yaw, p.pitch), p.w, p.h, p.vfov);
+        const seen = {}, wet = [];
+        const names = new Set([...blocks, ...leaves, "grass_block", "poppy", "allium", "lilac", "reeds", "water"]);
+        for (let k = 0; k < on.words.length; k++) {
+            const d = rayDir(cam, k % p.w, Math.floor(k / p.w));
+            // the getters of a hit in a chunk that is not ticking throw (F46): read them inside the try
+            let id, face;
+            try {
+                const hit = dim.getBlockFromRay(p.origin, d, { maxDistance: 24, includeLiquidBlocks: true, includePassableBlocks: true });
+                id = hit?.block.typeId?.slice(10);
+                face = hit?.face;
+            } catch { id = undefined; }
+            if (!id || !names.has(id) || kindOf(on.words[k]) !== KIND_BLOCK) continue;
+            const hit = { face };
+            const e = (seen[id] ??= { px: 0, on: {}, off: {}, faces: {} });
+            e.px++;
+            const a = unpackPixel(on.words[k]), b = unpackPixel(off.words[k]);
+            const key = `${hit.face}:${a.albedo}/${a.face}`;
+            e.on[key] = (e.on[key] ?? 0) + 1;
+            e.off[`${hit.face}:${b.albedo}/${b.face}`] = (e.off[`${hit.face}:${b.albedo}/${b.face}`] ?? 0) + 1;
+            if (id === "water") wet.push([a.face, a.L, a.flags]);
+            if (id === "lilac" || id === "poppy" || id === "allium") e.faces[a.albedo] = (e.faces[a.albedo] ?? 0) + 1;
+        }
+        info("materials on BDS: per block the engine's face struck : the word's albedo / face code, on and off", seen);
+        const slotOf = (/** @type {string} */ f) => (f === "Up" ? 0 : f === "Down" ? 2 : 1);
+        const only = (/** @type {Record<string, number>} */ o, /** @type {(face: string, albedo: number, code: number) => boolean} */ ok) =>
+            Object.entries(o).every(([key, n]) => { const [face, rest] = key.split(":"); const [a, c] = rest.split("/").map(Number); return ok(face, a, c) || n <= 2; });
+        for (const id of blocks) {
+            const e = seen[id], m = MATERIAL_BLOCKS[id], table = blockColor(`minecraft:${id}`);
+            check(`${id}: on, the entry of MATERIAL_BLOCKS by the face struck; off, the table's (0.2.0)`, !!e && e.px > 30 &&
+                only(e.on, (f, a) => a === (m[slotOf(f)] ?? table.albedo)) && only(e.off, (f, a) => a === (f === "Up" && table.top !== undefined ? table.top : table.albedo)), e);
+        }
+        const g = seen.grass_block;
+        check("the grass block: its north side the dirt-like side's entry (34), its top the tint as before", !!g && only(g.on, (f, a) => (f === "Up" ? true : a === MATERIAL_BLOCKS.grass_block[1])) && Object.keys(g.on).some((k) => k.startsWith("North:34")), g);
+        for (const id of ["poppy", "lilac"]) {
+            const e = seen[id], P = PLANT_COLORS[id];
+            check(`${id}: its pixels the head's or the stem's entry (both shown), off the PLANT colour (7)`, !!e && e.px > 20 && (e.faces[P.head[0]] ?? 0) > 0 && (e.faces[P.stem[0]] ?? 0) > 0 &&
+                Object.keys(e.faces).every((a) => Number(a) === P.head[0] || Number(a) === P.stem[0]) && only(e.off, (f, a) => a === 7), e);
+        }
+        const groundTint = tintOf({ x: X + 12, y: FLOOR, z: Z - 5 });
+        const cane = nearestMaterial((groundTint ?? PLAINS_GRASS_TINT).map((c, k) => c * REEDS_TEXTURE[k]), FLAG_FOLIAGE);
+        check("sugar cane: the pick of its ground's tint × REEDS_TEXTURE, with its face code", !!seen.reeds && only(seen.reeds.on, (f, a, c) => a === cane[0] && c === cane[1]), { cane, e: seen.reeds });
+        for (const id of ["oak_leaves", "birch_leaves"]) {
+            const tint = tintOf({ x: X + 2 * leaves.indexOf(id), y: Y + 2, z: Z + 2 });
+            const pick = (/** @type {string} */ f) => nearestMaterial(tint.map((c, k) => c * LEAF_TEXTURE[id][k] * LEAF_SHADE[f === "Up" ? 0 : f === "Down" ? 3 : f === "North" || f === "South" ? 1 : 2]), FLAG_FOLIAGE, true);
+            check(`${id}: per face struck the green pick of this engine's tint (${tint?.map(Math.round)})`, !!tint && !!seen[id] && seen[id].px > 20 && only(seen[id].on, (f, a, c) => a === pick(f)[0] && c === pick(f)[1]), seen[id]);
+        }
+        for (const id of ["cherry_leaves", "pale_oak_leaves"]) {
+            const L = LEAF_COLORS[id];
+            check(`${id}: LEAF_COLORS by the face struck`, !!seen[id] && seen[id].px > 20 && only(seen[id].on, (f, a, c) => { const q = L[f === "Up" ? 0 : f === "Down" ? 3 : f === "North" || f === "South" ? 1 : 2]; return a === q[0] && c === q[1]; }), seen[id]);
+        }
+        check("azalea leaves: the same words with the rule", !!seen.azalea_leaves && JSON.stringify(seen.azalea_leaves.on) === JSON.stringify(seen.azalea_leaves.off), seen.azalea_leaves);
+        const surfaceL = dim.getLightLevel({ x: X + 9, y: Y, z: Z - 5 });
+        check("the pond: its floor under the surface — the water flag, the surface's face code (Up) and the light above the surface", wet.length > 30 && wet.every(([f, L, fl]) => f === FACE_UP && L === surfaceL && (fl & FLAG_WATER)), { n: wet.length, surfaceL, first: wet.slice(0, 5) });
+        // the real shutter: CAPTURE_MATERIALS goes into every shot
+        const sim = spawnSim("filmcam_materials", X + 7, Z - 10, 0);
+        sim.teleport({ x: p.origin.x, y: Y, z: p.origin.z }, { dimension: dim, rotation: { x: p.pitch, y: 0 } });
+        await sleep(20);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 1, 1);
+        M.ENGINE.capture.shutter(sim, shot());
+        const job = M.ctx.queue.jobOf(sim.id)?.data;
+        roll = job?.roll;
+        const params = job?.params;
+        await settled(sim);
+        const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, 0));
+        check("the shutter's capture params carry materials (engine/capture_world.js readSnapshot)", params?.materials === true && params?.biomeTints === true, params && { materials: params.materials, biomeTints: params.biomeTints });
+        const withRule = runCapture({ ...params, materials: true }, adapter), without = runCapture({ ...params, materials: false }, adapter);
+        const differ = (a, b) => { let n = 0; for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) n++; return n; };
+        const vsRule = dec.ok === true ? differ(dec.words, withRule.words) : -1, vsNone = dec.ok === true ? differ(dec.words, without.words) : -1;
+        check("a real shutter's frame is, pixel for pixel, the capture of its own params with materials — not the one without it", vsRule === 0 && vsNone > 200, { vsRule, vsNone, ok: dec.ok });
+        const lightAtEnd = openSkyLight(dim, { x: X + 10, y: Y, z: Z }, dim.heightRange);
+        check("…and the sky's light was the same from the first capture to the last", lightAtEnd === sky.light, { light: sky.light, lightAtEnd });
+    } finally {
+        fill(0, Y, 40, 31, Y + 4, 52, "air");
+        fill(0, FLOOR, 40, 31, FLOOR, 52, "grass");
+        for (const [c, id] of under) cmd(`setblock ${c.x} ${FLOOR - 1} ${c.z} ${id.replace("minecraft:", "")}`);
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
 // The owner's decision (2026-12-17): the trees read GREEN on every face. Every leaf kind the biomeTints rule tints, with
 // THIS engine's map_color (the unit tests take the probe's plains readings), struck on its top, its north face and its
 // west face, developed with the light the capture stores set to full daylight, settled rain and dusk (sky light 15, 12,
 // 9; tests/unit/capture_rules.test.mjs LEAF_LIGHTS): on the 16 levels the green level at least one above the red and the
 // blue. Each leaf floats alone (persistent) and is shot from the north-west above, so no other block is in its picture.
-test("capture: every leaf kind the biomeTints rule tints reads green on this engine — oak, jungle, acacia, dark oak, mangrove, birch and spruce leaves with this engine's map_color, struck on the top, north and west faces, developed at full light, in rain and at dusk (the light the capture stores set to 15, 12, 9): the green level at least one above the red and the blue on the 16 levels; the west faces carry the north/south face code; azalea and cherry leaves (no tint) are the same words with the rule", async () => {
+test("capture: every leaf kind the biomeTints rule tints reads green on this engine — oak, jungle, acacia, dark oak, mangrove, birch and spruce leaves with this engine's map_color, struck on the top, north and west faces, developed at full light, in rain and at dusk (the light the capture stores set to 15, 12, 9): the green level at least one above the red and the blue on the 16 levels; the west faces carry the north/south face code; azalea and cherry leaves (no tint) are the same words with the rule — and with the materials rule (v0.2.1) every tinted kind still green on every face, cherry pink, azalea untouched", async () => {
     const X0 = 3, ZL = 46;
     const kinds = ["oak_leaves", "jungle_leaves", "acacia_leaves", "dark_oak_leaves", "mangrove_leaves", "birch_leaves", "spruce_leaves", "azalea_leaves", "cherry_leaves"];
     const TINTED = new Set(kinds.slice(0, 7));
@@ -872,8 +994,9 @@ test("capture: every leaf kind the biomeTints rule tints reads green on this eng
             const yaw = (Math.atan2(-d.x, d.z) * 180) / Math.PI, pitch = (-Math.atan2(d.y, Math.hypot(d.x, d.z)) * 180) / Math.PI;
             const p = { origin, yaw, pitch, w: 32, h: 24, vfov: 30, maxReach: 16, heightRange: { min: -64, max: 320 } };
             const on = runCapture({ ...p, biomeTints: true }, adapter), off = runCapture(p, adapter);
+            const mat = runCapture({ ...p, biomeTints: true, materials: true }, adapter);
             const cam = rayCamera(basisFromRotation(yaw, pitch), p.w, p.h, p.vfov);
-            const e = { tint: null, px: 0, same: 0, faces: {} };
+            const e = { tint: null, px: 0, same: 0, matSame: 0, faces: {} };
             try { const c = dim.getBlock(b)?.getComponent("minecraft:map_color")?.tintedColor; e.tint = c ? [c.red, c.green, c.blue].map((v) => Math.round(v * 1000) / 1000) : null; } catch { /* none */ }
             for (let q = 0; q < on.words.length; q++) {
                 let hit;
@@ -881,10 +1004,12 @@ test("capture: every leaf kind the biomeTints rule tints reads green on this eng
                 if (hit?.block.typeId !== `minecraft:${id}` || kindOf(on.words[q]) !== KIND_BLOCK) continue;
                 e.px++;
                 if (on.words[q] === off.words[q]) e.same++;
+                if (mat.words[q] === off.words[q]) e.matSame++;
                 const cls = hit.face === "Up" ? "up" : hit.face === "North" || hit.face === "South" ? "N/S" : hit.face === "East" || hit.face === "West" ? "E/W" : "down";
-                const f = (e.faces[cls] ??= { px: 0, words: new Set(), on: {}, off: {} });
+                const f = (e.faces[cls] ??= { px: 0, words: new Set(), matWords: new Set(), on: {}, off: {} });
                 f.px++;
                 f.words.add(on.words[q]);
+                f.matWords.add(mat.words[q]);
                 f.on[faceOf(on.words[q])] = (f.on[faceOf(on.words[q])] ?? 0) + 1;
                 f.off[faceOf(off.words[q])] = (f.off[faceOf(off.words[q])] ?? 0) + 1;
             }
@@ -906,6 +1031,16 @@ test("capture: every leaf kind the biomeTints rule tints reads green on this eng
             const faces = ["up", "N/S", "E/W"].map((c) => e.faces[c]);
             if (!TINTED.has(id)) {
                 check(`${id} (no tint): the same words with the rule — its own colour, the face struck`, e.px > 60 && e.same === e.px, { px: e.px, same: e.same });
+                // the materials rule: cherry kept pink (LEAF_COLORS), azalea as it is
+                if (id === "azalea_leaves") check("azalea leaves: the same words with the materials rule too", e.matSame === e.px, { px: e.px, matSame: e.matSame });
+                else {
+                    const notPink = [];
+                    for (const [cls, f] of Object.entries(e.faces)) for (const [c, L, h] of LIGHTS) for (const w of f.matWords) {
+                        const lv = lvl(developed(w, L, h));
+                        if (!(lv[0] >= lv[1] + 1 && lv[2] >= lv[1])) notPink.push(`${cls} ${c} (${codeColor(developed(w, L, h))})`);
+                    }
+                    check("cherry leaves with the materials rule: pink on every face, at full light, in rain and at dusk (red a level over green, blue not below it)", notPink.length === 0 && e.matSame < e.px, { notPink, matSame: e.matSame, px: e.px });
+                }
                 continue;
             }
             check(`${id}: its top, north and west faces in the picture (${faces.map((f) => f?.px ?? 0).join(" / ")} px), a tint read from this engine; struck on the west face it carries the north/south face code with the rule (LEAF_FACES), the east/west one without; top and north as struck`,
@@ -917,6 +1052,13 @@ test("capture: every leaf kind the biomeTints rule tints reads green on this eng
                 if (!green(code)) bad.push(`${cls} ${c} (${codeColor(code)})`);
             }
             check(`${id}: green on every face struck at full light, in rain and at dusk (the green level at least one above the red and the blue)`, bad.length === 0, { bad, colours: colours[id] });
+            // the materials rule (v0.2.1): the leaves in the game's yellow-green per face — still green on every face
+            const badMat = [];
+            for (const [cls, f] of Object.entries(e.faces)) for (const [c, L, h] of LIGHTS) for (const w of f.matWords) {
+                const code = developed(w, L, h);
+                if (!green(code)) badMat.push(`${cls} ${c} (${codeColor(code)})`);
+            }
+            check(`${id} with the materials rule: green on every face struck at full light, in rain and at dusk, and not the biomeTints words`, badMat.length === 0 && e.matSame < e.px, { badMat, matSame: e.matSame, px: e.px });
         }
     } finally {
         fill(0, Y, 40, 31, Y + 4, 52, "air");
@@ -1096,7 +1238,7 @@ test("capture: v0.2 core — bit-exact with the v0.1 core on this engine (every 
     }
 }, { nocheats: true });
 
-test("capture: v0.2 rules on this engine — mob models change only entity pixels (same rays), see-through plants open the meadow, adaptive halves the rays (entities traced); the script cost of each rule on its own at 160×120", async () => {
+test("capture: v0.2 rules on this engine — mob models change only entity pixels (same rays), see-through plants open the meadow, adaptive halves the rays (entities traced); the colour rules (biomeTints, materials) cast the same rays; the script cost of each rule on its own at 160×120", async () => {
     try {
         // the weather may not change while the configurations are cast (they read the world in different ticks)
         const sky = await settledClearSky(Q_POSES[1].origin);
@@ -1107,7 +1249,8 @@ test("capture: v0.2 rules on this engine — mob models change only entity pixel
         const adapter = dimensionAdapter(dim, MC_ENV);
         const pose = Q_POSES[1];
         const base = { ...pose, w: 160, h: 120, vfov: 60, maxReach: 96, entities: Q_MOBS, heightRange: { min: -64, max: 320 } };
-        const configs = { off: {}, mobModels: { mobModels: true }, plantPass: { plantPass: true }, adaptive: { adaptive: true }, all: { mobModels: true, plantPass: true, adaptive: true } };
+        const configs = { off: {}, mobModels: { mobModels: true }, plantPass: { plantPass: true }, adaptive: { adaptive: true }, all: { mobModels: true, plantPass: true, adaptive: true },
+            biomeTints: { biomeTints: true }, materials: { biomeTints: true, materials: true } };
         const names = Object.keys(configs);
         // the pictures: every configuration in lockstep, so each reads the world in the same ticks (off and mobModels and
         // plantPass even pixel by pixel) — a block or a light level that changes between two captures can't pass for a rule
@@ -1130,7 +1273,8 @@ test("capture: v0.2 rules on this engine — mob models change only entity pixel
         const table = Object.fromEntries(names.map((k) => [k, { ms: ms[k], median: med(ms[k]), casts: res[k].stats.casts, entities: res[k].stats.entities, copied: res[k].stats.copied ?? 0 }]));
         const pct = (k) => Math.round((100 * (table[k].median - table.off.median)) / Math.max(1, table.off.median));
         info("v0.2 rules: script ms per 160×120 capture (3 runs, median) and rays", table);
-        info("v0.2 rules: cost of each rule on its own vs off (median script ms)", { mobModels: `${pct("mobModels")} %`, plantPass: `${pct("plantPass")} %`, adaptive: `${pct("adaptive")} %`, all: `${pct("all")} %`, entitiesInView: off.mobs.reduce((s, [, n]) => s + n, 0) + off.who.length, entityPixels: [off.stats.entities, mm.stats.entities] });
+        info("v0.2 rules: cost of each rule on its own vs off (median script ms)", { mobModels: `${pct("mobModels")} %`, plantPass: `${pct("plantPass")} %`, adaptive: `${pct("adaptive")} %`, all: `${pct("all")} %`, biomeTints: `${pct("biomeTints")} %`, materials: `${pct("materials")} % (with biomeTints)`, entitiesInView: off.mobs.reduce((s, [, n]) => s + n, 0) + off.who.length, entityPixels: [off.stats.entities, mm.stats.entities] });
+        check("the colour rules cast the same rays as off (biomeTints, materials on top of it)", res.biomeTints.stats.casts === off.stats.casts && res.materials.stats.casts === off.stats.casts, { casts: [off.stats.casts, res.biomeTints.stats.casts, res.materials.stats.casts] });
         const recHeader = { v: 1, w: 160, h: 120, pal: 1, mode: "plain", zoom: 1, by: "q", byId: "q", tick: 1, top: [], mobs: [], who: [] };
         info("v0.2 rules: the store record of each picture (R1, UTF-8 bytes; W1 would be 102,403 + the header)", Object.fromEntries(names.map((k) => [k, utf8Bytes(encodeStoreFrame(recHeader, res[k].words))])));
         // did the scene stand still? (the first capture against the last 'off' of the timing rounds, seconds later)

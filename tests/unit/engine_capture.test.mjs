@@ -13,6 +13,7 @@ import {
     createFrameEncoder, headerOf, readSnapshot, dimensionAdapter, knownBlockTypes, entitySnap, shotCode, weatherWord,
     weatherOfEvent, readWeather, skyWeather, openSkyLight, shutterWeather, SKY_WX,
     WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H, CAPTURE_SIZE, CAPTURE_RULES, ADAPTIVE_MIN_W,
+    CAPTURE_OWN_BLOCKS, CAPTURE_BIOME_TINTS, CAPTURE_MATERIALS,
     ENCODE_POSITIONS,
 } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import { createFilmArea } from "../../src/behavior_pack/scripts/engine/film_area.js";
@@ -1237,6 +1238,10 @@ test("readSnapshot: every read of the shutter tick — pose, FOV (zoomFov when t
     assert.equal(s.params.mobModels, true);
     assert.equal(s.params.adaptive, CAPTURE_W >= ADAPTIVE_MIN_W);
     assert.equal(ADAPTIVE_MIN_W, 120);
+    // the colour rules without an owner question (each off = 0.2.0's result): the add-on's own blocks, the biome tints and
+    // the materials (the retail calibration of 2026-12-18)
+    assert.deepEqual([s.params.ownBlocks, s.params.biomeTints, s.params.materials], [CAPTURE_OWN_BLOCKS, CAPTURE_BIOME_TINTS, CAPTURE_MATERIALS]);
+    assert.deepEqual([CAPTURE_OWN_BLOCKS, CAPTURE_BIOME_TINTS, CAPTURE_MATERIALS], [true, true, true]);
     assert.deepEqual(s.params.origin, p.getHeadLocation());
     assert.equal(entitySnap({ typeId: "x", getAABB: () => ({ center: { x: 0 }, extent: {} }) }), null);
     assert.equal(shotCode("thermal", 1.5), "th");

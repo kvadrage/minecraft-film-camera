@@ -133,6 +133,28 @@
 //       only where the mix happened to land in the tint ramp — swamp water, never the blue of most biomes). Through a
 //       tinting glass alone nothing changes here: the glass multiplies, so develop's factor on a tint-ramp result is
 //       already right.
+//  * A sixth rule (2026-12-18, v0.2.1: the materials calibration — retail Android 26.70 against BDS 1.26.70.3, CLAUDE.md
+//    F110–F117), off = 0.2.0 bit-exact: materials — the blocks, leaves, plants and water in the retail game's colours,
+//    each stored as the ALBEDO_V1 entry (with a face code where it brings its own: the code only shades) whose colour as
+//    core/develop.js draws it (textureColor: MAP_TEXTURE, TINT_TEXTURE; FACE_SHADE) comes nearest the game's
+//    (nearestMaterial: the least CIELAB ΔE76 on the 16 levels + a quarter of it before them; a block may take any entry
+//    1–223 but 62–63, the dye and mob colours too):
+//    MATERIAL_BLOCKS — the blocks a shared map colour still misses after develop's MAP_TEXTURE (terracotta, bricks, hay,
+//       diorite, iron, the wool and concrete of white, orange, blue, brown, red and light blue, dirt, mud, netherrack …,
+//       and the grass block's dirt-like sides and dirt bottom), [top, side, bottom] by the face struck; SAND_FACES: sand's
+//       sides shaded flatter, as the game's;
+//    PLANT_COLORS — flowers with their petals over their stems: a hit `from` blocks or more above the plant's foot takes
+//       the head (a double plant's upper half counts from 1: the block under it is the same plant, read once per cell
+//       through tintAt), a lower one the stem; the rest one colour; sugar cane its own colour against its ground's tint
+//       (REEDS_TEXTURE);
+//    leaves — a tinted leaf (with biomeTints) the green choice nearest tint × LEAF_TEXTURE (its kind) × LEAF_SHADE (its
+//       face): the game's yellow-green on every face, green in daylight, rain and at dusk (the owner's decision); cherry
+//       (kept pink) and pale oak from LEAF_COLORS; azalea as it is;
+//    water — under a water surface (a dry eye) the colour develop would give in the open, lit and shaded as struck, mixed
+//       with the game's water colour (waterColor: the map_color tint moved by WATER_HSV) by surfaceMix (WATER_SURFACE_MIX
+//       0.8 at the surface → 1 at WATER_DEPTH), the word then the surface's face code and light; the water itself the
+//       nearest mixable entry to waterColor; behind a tinting glass alone the nearest [entry, code] to texture × glass;
+//       an eye under water mixes as 0.2.0 did (no shutter is raised in water: core/standing.js canRaise).
 
 import { rayCamera, rayDir, rayBox, rayExitCell, along, basisFromRotation, hitDistance, faceExitT } from "./raymath.js";
 import { reach, chunkCache, chunkOf, CHUNK_SIZE, REACH_MAX } from "./reach.js";
@@ -142,8 +164,9 @@ import {
 } from "./pixel.js";
 import { blockColor, blockIdsV1 } from "../data/block_colors_v1.js";
 import { modelOf, placeModel, rayModel } from "./mobmodels.js";
-// the biomeTints rule darkens a biome tint seen through water as develop darkens one in the open (one constant)
-import { TINT_TEXTURE } from "./develop.js";
+// the biomeTints rule darkens a biome tint seen through water as develop darkens one in the open (one constant); the
+// materials rule chooses entries by the colours develop gives them (textureColor, FACE_SHADE, the levels)
+import { TINT_TEXTURE, FACE_SHADE, FACE_SHADE_V020, textureColor, levelIndex, LEVELS, brightness } from "./develop.js";
 import {
     ALBEDO_V1, nearestAlbedo, ALBEDO_MAP_COUNT, ALBEDO_TINT_START, ALBEDO_TINT_COUNT, ALBEDO_WATER_START,
     ALBEDO_WATER_COUNT,
@@ -216,12 +239,14 @@ import {
  *   adaptive?: boolean,
  *   ownBlocks?: boolean,
  *   biomeTints?: boolean,
+ *   materials?: boolean,
  * }} CaptureParams
  *   origin: the eye or the telephoto location; basis (core/raymath.js), else yaw/pitch from getRotation();
  *   vfov: the FOV actually set (degrees); aspect: tan(h/2)/tan(v/2), default w/h; maxReach: 96;
  *   heightRange: the dimension's build height (max exclusive) for the sky rule and the chunk probe's y;
  *   uw: the eye block is water; waterTint: the eye block's map_color (default: the water map colour);
- *   plantPass / mobModels / adaptive / ownBlocks / biomeTints: the v0.2 capture rules (header), each off (absent) = v0.1.
+ *   plantPass / mobModels / adaptive / ownBlocks / biomeTints / materials: the v0.2 capture rules (header), each off
+ *   (absent) = v0.1 (materials off = 0.2.0).
  */
 /**
  * @typedef {{
@@ -250,16 +275,22 @@ import {
  * @typedef {{ entry: BlockColor | undefined, glassLayer: boolean, invisible: boolean, water: boolean, rgb: RGB | null,
  *   tint: boolean, biomeTinted: boolean, flags: number, heat: number, cover: number,
  *   stateName: string | null, byState: ReadonlyArray<number> | null,
- *   groundTinted: boolean, sprite: boolean, tintedLeaf: boolean }} TypeInfo
+ *   groundTinted: boolean, sprite: boolean, tintedLeaf: boolean,
+ *   mat: readonly (number | null)[] | null, plant: (typeof PLANT_COLORS)[string] | null, leaf: readonly (readonly number[])[] | null,
+ *   leafTexture: readonly number[] | null, reeds: boolean, sandFaces: boolean }} TypeInfo
  *   cover: the share of its cell a thin plant covers (plantPass), 1 for every other type; stateName / byState: an own
  *   block whose colour follows one of its states (OWN_BLOCK_COLORS), else null; groundTinted / sprite / tintedLeaf: the
  *   biomeTints rule's GROUND_TINTED plants, GRASS_SPRITES and biome-tinted leaves (LEAF_FACES) — all false with the
- *   rule off.
+ *   rule off; mat / plant / leaf / leafTexture / reeds / sandFaces: the materials rule's MATERIAL_BLOCKS, PLANT_COLORS,
+ *   LEAF_COLORS, LEAF_TEXTURE (a tinted leaf), sugar cane (REEDS_TEXTURE) and SAND_FACES — null / false with it off.
  */
 /**
  * A cell's map_color reading for one block type (O2/O4), with the albedos made from it, each when first needed (−1).
- * @typedef {{ typeId: string, rgb: RGB | null, tint: number, gen: number, deep: number }} TintEntry
- *   tint: the tint-ramp albedo of a biome-tinted hit (with biomeTints: of a GROUND_TINTED plant too).
+ * @typedef {{ typeId: string, rgb: RGB | null, tint: number, gen: number, deep: number, code: number,
+ *   leaf: (readonly number[] | undefined)[] | null }} TintEntry
+ *   tint: the tint-ramp albedo of a biome-tinted hit (with biomeTints: of a GROUND_TINTED plant too; with materials: the
+ *   entry of sugar cane, and code its face code — −1 until chosen); leaf: with materials, a tinted leaf's [entry, face
+ *   code] by the code of the face struck (leafPick), each when first needed.
  */
 /** @typedef {{ key: string, px: number, first: number, sid: number }} BlockCount  a top-list entry; sid: its index in counts */
 /**
@@ -274,13 +305,15 @@ import {
  *   unknownSeen: Set<string>, stats: CaptureStats, states: Map<string, number>,
  *   optsPlain: CastOptions, optsEx: CastOptions,
  *   plantPass: boolean, alongZ: boolean, order: Int32Array | null, src: Int32Array | null, ownBlocks: boolean,
- *   biomeTints: boolean,
+ *   biomeTints: boolean, materials: boolean, picks: Map<string, [number, number]>, upper: Map<string, boolean>,
  * }} CaptureJob
  *   allLoaded: O1; boxRows: per picture row, the boxes whose screen rectangle covers it (O5); ox/oy/oz: the origin's
  *   cell (the numeric cache keys); counts: the top-list entries by sid; alongZ: the camera heads more along z than along x
  *   (plantPass: which columns a plant's top takes); order: the adaptive pixel order (null: row-major);
  *   src: per pixel what it was counted for (adaptive: 0 sky or haze, sid + 1 a block type, −(box + 1) an entity);
- *   states: per cell "x,y,z" the albedo of an own block whose colour follows a state (read once per cell).
+ *   states: per cell "x,y,z" the albedo of an own block whose colour follows a state (read once per cell); picks: the
+ *   materials rule's [entry, face code] per tinted leaf kind, face and tint (once per job); upper: per double plant's cell
+ *   "x,y,z" whether it is the upper half (read once per cell).
  */
 /**
  * @typedef {{ words: Uint32Array, top: [string, number][], mobs: [string, number][], who: [string, number][],
@@ -425,6 +458,167 @@ export const PLAINS_GRASS_TINT = /** @type {RGB} */ (Object.freeze([146, 188, 88
  * ΔE 3.93) the spruce's grey (35, 35, 35).
  */
 export const LEAF_FACES = Object.freeze([0, 1, 1, 3]);
+
+// ── v0.2.1: the materials rule (the retail calibration of blocks, leaves, plants and water, 2026-12-18) ──────────────
+// What the game shows (calib-mat: retail Android 26.70 in the emulator — software GLES, not the iPad — against BDS
+// 1.26.70.3, plains, tod 6000, clear, sky light 15; each colour the mean over a face's inner quad, 2–3 poses, 15–25
+// blocks; the plants the mean over their own pixels), and the ALBEDO_V1 entry — with the face code whose shade, times
+// the entry as core/develop.js draws it (textureColor: MAP_TEXTURE, TINT_TEXTURE; FACE_SHADE), comes nearest it: the
+// least mean CIELAB ΔE76 on the 16 levels (+ a quarter of it before the levels) at full light. Any entry of 1–223 but
+// the reserved 62–63 is a colour to develop: a block may take a dye or a mob colour (160–223) — never in a mix of
+// colours (nearestGeneral). tests/unit/capture_rules.test.mjs recomputes every entry from these colours.
+
+/**
+ * materials: blocks whose stored map colour — after MAP_TEXTURE — is still off the game's texture by ΔE76 2 or more:
+ * [top, side, bottom] entries (null: the table's own, or the biome tint of the grass block's top), the face struck shaded
+ * as usual. The block (and the slabs, stairs, walls, carpets of the same texture), its texture colour in the game — a top
+ * as measured, a side ÷ the side's shade — and the mean ΔE76 over its measured faces, stored entry → this one:
+ *   smooth stone (158,158,158) 168: 9.7 → 2.0   diorite (186,186,186) 3: 21.9 → 4.2   bricks (149,96,82) 10: 21.8 → 4.6
+ *   dirt (132,95,66) 200: 7.9 → 5.8   coarse dirt (117,84,58) 200: 10.9 → 3.8   terracotta (150,93,67) 10: 29.7 → 5.1
+ *   white wool (230,232,233) 192: 7.8 → 1.1   orange wool (237,116,19) 161: 12.2 → 6.9   blue wool (52,56,155) 171:
+ *   7.2 → 5.0   brown wool (112,70,40) 172: 10.1 → 6.1   red wool (159,39,34) 204: 7.4 → 3.4   white concrete
+ *   (204,210,211) 3: 14.4 → 2.9   orange concrete (220,95,1) 161: 14.9 → 10.9   light blue concrete (35,135,196) 150:
+ *   11.5 → 8.9   iron block (219,219,219) 178: 15.1 → 2.9   redstone block (166,23,4) 174: 32.6 → 10.9   netherrack
+ *   (96,38,38) 54: 18.8 → 6.4   mud (59,57,60) 196: 13.0 → 2.4   hay bale (164,137,12) top, (164,136,38) sides 77: 23.1
+ *   / 21.8 → 3.4 / 4.3   bookshelf sides (112,90,55) 34: 12.6 → 4.0 (its top keeps 13)   crafting table top (122,74,43)
+ *   172: 17.9 → 5.9, sides (128,104,67) 68: 8.5 → 6.0 (its bottom keeps the planks' 13)   grass block sides (121,95,62) 34: 17.3
+ *   → 5.8 — the game draws them in the dirt-like side texture, the picture in the green tint — and its bottom dirt's
+ *   200 (the top keeps the grass tint).
+ * @type {Readonly<Record<string, readonly (number | null)[]>>}
+ */
+export const MATERIAL_BLOCKS = Object.freeze(Object.fromEntries([
+    [["smooth_stone", "smooth_stone_slab", "smooth_stone_double_slab"], [168, 168, 168]],
+    [["diorite", "diorite_slab", "diorite_double_slab", "diorite_stairs", "diorite_wall"], [3, 3, 3]],
+    [["brick_block", "brick_slab", "brick_double_slab", "brick_stairs", "brick_wall"], [10, 10, 10]],
+    [["dirt", "coarse_dirt"], [200, 200, 200]],
+    [["hardened_clay"], [10, 10, 10]],
+    [["white_wool", "white_carpet", "white_wool_slab", "white_wool_double_slab", "white_wool_stairs"], [192, 192, 192]],
+    [["orange_wool", "orange_carpet", "orange_wool_slab", "orange_wool_double_slab", "orange_wool_stairs",
+        "orange_concrete", "orange_concrete_slab", "orange_concrete_double_slab", "orange_concrete_stairs"], [161, 161, 161]],
+    [["blue_wool", "blue_carpet", "blue_wool_slab", "blue_wool_double_slab", "blue_wool_stairs"], [171, 171, 171]],
+    [["brown_wool", "brown_carpet", "brown_wool_slab", "brown_wool_double_slab", "brown_wool_stairs"], [172, 172, 172]],
+    [["red_wool", "red_carpet", "red_wool_slab", "red_wool_double_slab", "red_wool_stairs"], [204, 204, 204]],
+    [["white_concrete", "white_concrete_slab", "white_concrete_double_slab", "white_concrete_stairs"], [3, 3, 3]],
+    [["light_blue_concrete", "light_blue_concrete_slab", "light_blue_concrete_double_slab", "light_blue_concrete_stairs"], [150, 150, 150]],
+    [["iron_block"], [178, 178, 178]],
+    [["redstone_block"], [174, 174, 174]],
+    [["netherrack"], [54, 54, 54]],
+    [["mud"], [196, 196, 196]],
+    [["hay_block"], [77, 77, 77]],
+    [["bookshelf"], [null, 34, null]],
+    [["crafting_table"], [172, 68, null]],
+    [["grass_block"], [null, 34, 200]],
+].flatMap(([ids, e]) => /** @type {string[]} */ (ids).map((id) => [id, Object.freeze(/** @type {(number | null)[]} */ (e))]))));
+/**
+ * materials: sand shades its sides less than other blocks — north/south 0.88, east/west 0.75 of the top where FACE_SHADE
+ * gives 0.8 / 0.6 (red sand the same; the measured faces of both) — so an east or west face of these is stored with the
+ * north/south code (indexed by the code of the face struck): sand's mean ΔE76 10.6 → 7.5. Red sand is not in the list:
+ * its entry (15) is too bright for the shallower shade to help (5.8 either way).
+ */
+export const SAND_FACES = Object.freeze([0, 1, 1, 3]);
+/** materials: the ids SAND_FACES shades (without "minecraft:"). */
+export const SAND_FACE_IDS = Object.freeze(["sand", "suspicious_sand"]);
+/**
+ * materials: flowers and plants in the game's colours, each [entry, face code] (the code only shades: a sprite has no
+ * face). A flower whose petals sit over its stem has a head and a stem: a hit `from` blocks or more above the plant's
+ * foot (a double plant's upper half counts from 1) takes the head, a lower one the stem — `from` = the box's height (10/16
+ * for a small flower, 2 for a double plant) × (1 − the petals' share of the plant's own pixels), so the share comes out as
+ * the game's (tall: a double plant). The rest have one colour, the mean of their own pixels. The colours (the far views at 10–12 blocks; head
+ * and stem the two means of the game's pixels with the petals' share), and the developed colour on the levels:
+ *   poppy (202,41,38) × 0.51 + (45,87,35) → (182,49,35) / (35,81,35)   dandelion (243,209,66) × 0.51 + (50,136,22) →
+ *   (255,206,65) / (0,119,0)   cornflower (83,110,220) × 0.50 + (75,132,65) → (119,119,206) / (65,119,49)   allium
+ *   (182,130,225) × 0.78 + (73,149,38) → (119,119,206) / (81,139,23)   azure bluet (235,235,191) × 0.60 + (81,159,43) →
+ *   (206,206,160) / (81,160,65)   red tulip (210,44,41) × 0.17 + (59,144,29) → (182,49,35) / (81,139,23)   orange tulip
+ *   (214,132,38) × 0.23 → (230,139,49)   white tulip (206,221,221) × 0.21 → (206,206,206)   pink tulip (232,194,247) ×
+ *   0.23 → (160,160,206) (the tulips' stems as the red one's)   lily of the valley (234,234,234) × 0.29 → (230,230,230),
+ *   its stem (82,151,44) → (81,139,23)   torchflower (226,151,65) × 0.26 + (56,80,83) → (230,139,49) / (49,81,81)
+ *   sunflower (242,194,53) × 0.21 + (54,132,28) → (230,182,35) / (35,119,23) — and seen from the east, its face, the
+ *   upper half's east face is all head (0.62 of its pixels there)   lilac (189,116,185) × 0.69 + (56,138,26) →
+ *   (182,99,139) / (81,139,23)   rose bush (187,41,34) × 0.46 + (47,104,39) → (182,49,35) / (49,99,35)   peony
+ *   (226,175,243) × 0.43 + (32,75,35) → (160,160,206) / (35,81,35)
+ *   one colour: blue orchid (40,171,230) → (49,160,206)   oxeye daisy (224,220,181) → (206,206,160)   wither rose
+ *   (42,46,25) → (49,49,23)   pink petals (160,134,134) → (160,139,119)   sweet berry bush (69,76,50) → (65,81,49)
+ *   dead bush (101,79,38) → (99,81,35)
+ * 0.2.0 drew every flower in the PLANT map colour (0, ~95, 0): ΔE76 19–92 off the game's mean.
+ * @type {Readonly<Record<string, Readonly<{ head?: readonly number[], stem?: readonly number[], from?: number, all?: readonly number[], tall?: boolean, east?: boolean }>>>}
+ */
+export const PLANT_COLORS = Object.freeze({
+    poppy: Object.freeze({ head: Object.freeze([174, 0]), stem: Object.freeze([105, 0]), from: 0.31 }),
+    dandelion: Object.freeze({ head: Object.freeze([164, 0]), stem: Object.freeze([7, 0]), from: 0.31 }),
+    cornflower: Object.freeze({ head: Object.freeze([154, 0]), stem: Object.freeze([211, 2]), from: 0.31 }),
+    allium: Object.freeze({ head: Object.freeze([154, 0]), stem: Object.freeze([19, 1]), from: 0.14 }),
+    azure_bluet: Object.freeze({ head: Object.freeze([2, 0]), stem: Object.freeze([209, 0]), from: 0.25 }),
+    red_tulip: Object.freeze({ head: Object.freeze([174, 0]), stem: Object.freeze([19, 1]), from: 0.52 }),
+    orange_tulip: Object.freeze({ head: Object.freeze([206, 0]), stem: Object.freeze([19, 1]), from: 0.48 }),
+    white_tulip: Object.freeze({ head: Object.freeze([178, 0]), stem: Object.freeze([19, 1]), from: 0.49 }),
+    pink_tulip: Object.freeze({ head: Object.freeze([219, 0]), stem: Object.freeze([19, 1]), from: 0.48 }),
+    lily_of_the_valley: Object.freeze({ head: Object.freeze([192, 0]), stem: Object.freeze([19, 1]), from: 0.44 }),
+    torchflower: Object.freeze({ head: Object.freeze([206, 0]), stem: Object.freeze([137, 3]), from: 0.46 }),
+    sunflower: Object.freeze({ head: Object.freeze([18, 0]), stem: Object.freeze([111, 0]), from: 1.58, east: true, tall: true }),
+    lilac: Object.freeze({ head: Object.freeze([20, 1]), stem: Object.freeze([19, 1]), from: 0.62, tall: true }),
+    rose_bush: Object.freeze({ head: Object.freeze([174, 0]), stem: Object.freeze([106, 0]), from: 1.08, tall: true }),
+    peony: Object.freeze({ head: Object.freeze([219, 0]), stem: Object.freeze([105, 0]), from: 1.14, tall: true }),
+    blue_orchid: Object.freeze({ all: Object.freeze([17, 0]) }),
+    oxeye_daisy: Object.freeze({ all: Object.freeze([2, 0]) }),
+    wither_rose: Object.freeze({ all: Object.freeze([49, 2]) }),
+    pink_petals: Object.freeze({ all: Object.freeze([36, 1]) }),
+    sweet_berry_bush: Object.freeze({ all: Object.freeze([213, 2]) }),
+    deadbush: Object.freeze({ all: Object.freeze([75, 1]) }),
+});
+/**
+ * materials: leaves the game does not tint, [entry, face code] by the face struck (up, north/south, east/west, down; the
+ * game's faces, the bottom 0.70 of the top as the tinted kinds' floating cubes show): cherry — kept pink (on the levels
+ * red at least one above green, blue not below it, in daylight, rain and at dusk) — top (209,157,177), north/south
+ * (163,122,138), east/west (130,98,111) → (230,160,160) / (182,119,139) / (139,99,99): ΔE76 26 / 21 / 21 → 14 / 10 / 8;
+ * pale oak (104,109,102) / (79,83,77) / (60,63,58) → (99,99,99) / (81,81,81) / (65,65,65): 21 / 23 / 16 → 6 / 4 / 4.
+ * Azalea leaves stay as they are (the lead's decision of 2026-12-18; the game's (80,102,39) is ΔE76 34 off their PLANT
+ * green).
+ * @type {Readonly<Record<string, readonly (readonly number[])[]>>}
+ */
+export const LEAF_COLORS = Object.freeze({
+    cherry_leaves: Object.freeze([Object.freeze([202, 0]), Object.freeze([166, 1]), Object.freeze([202, 2]), Object.freeze([202, 2])]),
+    pale_oak_leaves: Object.freeze([Object.freeze([22, 1]), Object.freeze([22, 2]), Object.freeze([22, 3]), Object.freeze([22, 2])]),
+});
+/**
+ * materials: the game's tinted leaves = their map_color tintedColor (F79: the leaves' map colour × the foliage tint) ×
+ * this per kind and channel (the leaf texture, see-through in Fancy graphics) × LEAF_SHADE by the face. Measured tops,
+ * plains: oak (56,80,23), jungle (62,87,22), acacia (58,82,24), dark oak (60,85,24), mangrove (55,78,21) over the tint
+ * (64,92,25); birch (54,69,35) over (69,90,46); spruce (41,63,39) over (53,83,53).
+ * @type {Readonly<Record<string, readonly number[]>>}
+ */
+export const LEAF_TEXTURE = Object.freeze({
+    oak_leaves: Object.freeze([0.878, 0.869, 0.908]), jungle_leaves: Object.freeze([0.976, 0.949, 0.9]),
+    acacia_leaves: Object.freeze([0.902, 0.885, 0.96]), dark_oak_leaves: Object.freeze([0.933, 0.927, 0.956]),
+    mangrove_leaves: Object.freeze([0.856, 0.845, 0.848]), birch_leaves: Object.freeze([0.773, 0.767, 0.765]),
+    spruce_leaves: Object.freeze([0.775, 0.765, 0.739]),
+});
+/**
+ * materials: a crown's faces in the game, by the code of the face struck (up, north/south, east/west, down) — flatter than
+ * a solid block's (0.6 east/west): the seven tinted kinds' north/south faces 0.81, east/west 0.69 of the top (0.77–0.85
+ * and 0.65–0.75 by kind and channel), the floating cubes' bottoms 0.70.
+ */
+export const LEAF_SHADE = Object.freeze([1, 0.8, 0.68, 0.7]);
+/**
+ * materials: sugar cane against the grass tint of its ground: the game's cane (83,138,35) where the plains grass tint is
+ * (146,188,88) — greener and brighter than the grass (82,106,51) the biomeTints rule gave it (ΔE76 31). Its colour =
+ * the ground's tint × this, the entry nearest (another biome's ground moves it the same way; not measured).
+ */
+export const REEDS_TEXTURE = Object.freeze([0.568, 0.736, 0.393]);
+/**
+ * materials: water — the game's own colour of a water surface from its map_color tint, by hue, saturation and value: the
+ * plains tint (30,91,245) is (55,103,132) in the game (seen from above over 2 or more blocks of water (47–62, 91–106,
+ * 115–137), level beyond 10 blocks (50–73, 98–117, 127–146): a cyaner, greyer, darker blue — hue −20.5°, saturation ×
+ * 0.665, value × 0.539). Other biomes' water takes the same map (not measured).
+ */
+export const WATER_HSV = Object.freeze({ hue: -20.5, sat: 0.665, val: 0.539 });
+/**
+ * materials: the share of the water colour in what is seen through water at its surface; it grows linearly to 1 at
+ * WATER_DEPTH blocks of water along the ray (0.2.0: WATER_MIX_MIN 0.3). The game shows a floor through 1–2 blocks only
+ * (sand at a depth of 1 the lightest), and with this — the floor's colour lit and shaded as it is struck, then mixed,
+ * the word lit and shaded like the surface — the basin's 13 compartments and the level views' 25 distance bands come to
+ * ΔE76 7.3 on average from 50.5 (the best of 0.7–0.9 over 4–16 blocks; flat around these).
+ */
+export const WATER_SURFACE_MIX = 0.8;
 
 /** The id without its namespace. @param {string} typeId */
 const bareId = (typeId) => typeId.slice(typeId.indexOf(":") + 1);
@@ -914,7 +1108,8 @@ export function createCapture(params, world) {
         optsPlain: { maxDistance: 0, includeLiquidBlocks: true, includePassableBlocks: true },
         optsEx: { maxDistance: 0, includeLiquidBlocks: true, includePassableBlocks: true, excludeTypes: NO_TYPES },
         plantPass: params.plantPass === true, alongZ: Math.abs(cam.f.z) >= Math.abs(cam.f.x), order, src,
-        ownBlocks: params.ownBlocks === true, biomeTints: params.biomeTints === true,
+        ownBlocks: params.ownBlocks === true, biomeTints: params.biomeTints === true, materials: params.materials === true,
+        picks: new Map(), upper: new Map(),
     };
 }
 
@@ -1052,6 +1247,15 @@ function lightAt(job, x, y, z, fx, fy, fz) {
 }
 
 /**
+ * materials: the light of a water surface — the cell in front of the face the ray entered it through (the light a word
+ * seen through that surface takes). @param {CaptureJob} job @param {WaterLayer} water
+ */
+function surfaceLight(job, water) {
+    const loc = water.loc, n = NORMALS[water.face] ?? NORMALS.Up;
+    return lightAt(job, loc.x + n.x, loc.y + n.y, loc.z + n.z, loc.x, loc.y, loc.z);
+}
+
+/**
  * The map_color entry of a hit cell for its block type, read once (O2: numeric cell keys near the origin; a second type
  * in a cell — the block changed during the capture — and far cells get "typeId|x,y,z").
  * @param {CaptureJob} job @param {RayHit} hit @param {string} typeId @param {Vec3} l
@@ -1087,7 +1291,7 @@ function newTint(job, hit, typeId) {
     } catch {
         v = null;
     }
-    return { typeId, rgb: v, tint: -1, gen: -1, deep: -1 };
+    return { typeId, rgb: v, tint: -1, gen: -1, deep: -1, code: -1, leaf: null };
 }
 
 /**
@@ -1121,6 +1325,106 @@ function groundTint(job, loc, typeId) {
 /** The tint-ramp entry nearest a colour. @param {RGB | ReadonlyArray<number>} rgb */
 const nearestTint = (rgb) => nearestAlbedo(rgb[0], rgb[1], rgb[2], ALBEDO_TINT_START, TINT_RAMP_END);
 
+// ── the materials rule's choice of an entry ─────────────────────────────────────
+
+/** sRGB 0..255 → CIELAB (D65). @param {ReadonlyArray<number>} c @returns {[number, number, number]} */
+export function cielab(c) {
+    /** @param {number} v */
+    const lin = (v) => {
+        const x = Math.max(0, Math.min(255, v)) / 255;
+        return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    };
+    const r = lin(c[0]), g = lin(c[1]), b = lin(c[2]);
+    /** @param {number} t */
+    const f = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (841 / 108) * t + 4 / 29);
+    const fx = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047), fy = f(0.2126 * r + 0.7152 * g + 0.0722 * b);
+    const fz = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+    return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+/** @param {ReadonlyArray<number>} a @param {ReadonlyArray<number>} b */
+const labDist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+/** A colour 0..255 on the 16 levels (develop's quantization). @param {ReadonlyArray<number>} c @returns {RGB} */
+const onLevels = (c) => [LEVELS[levelIndex(c[0] / 255)], LEVELS[levelIndex(c[1] / 255)], LEVELS[levelIndex(c[2] / 255)]];
+/** The sky light of daylight, settled rain and dusk (F61; the leaves' green test of the biomeTints rule). */
+const GREEN_LIGHTS = Object.freeze([15, 12, 9]);
+/**
+ * "Green" on the 16 levels: the green level at least one above the red and the blue, in daylight, rain and at dusk —
+ * the owner's decision for the trees (2026-12-17). @param {ReadonlyArray<number>} c a colour at full light
+ */
+export function greenOnLevels(c) {
+    return GREEN_LIGHTS.every((L) => {
+        const k = brightness(L, false);
+        const r = levelIndex((c[0] * k) / 255), g = levelIndex((c[1] * k) / 255), b = levelIndex((c[2] * k) / 255);
+        return g >= r + 1 && g >= b + 1;
+    });
+}
+/**
+ * @typedef {{ albedo: number, code: number, c: RGB, lab: number[], qlab: number[], green: boolean }} Candidate
+ *   one [entry, face code] as develop draws it at full light: its colour, the CIELAB of it and of it on the levels
+ */
+/** Entries 1 … this − 1 are colours a block may take (ALBEDO_V1: map colours, the ramps, the dye and mob colours). */
+const ALBEDO_ENTITY_END = 224;
+/** @type {Map<number, Candidate[]>} */
+const candidates = new Map();
+/**
+ * Every [entry, face code] a word with these flags can show (entries 1–223 but 62–63, codes 0–3 — an emissive word's 0
+ * only), built once per flags.
+ * @param {number} flags @returns {Candidate[]}
+ */
+function candidatesFor(flags) {
+    let list = candidates.get(flags);
+    if (!list) {
+        list = [];
+        for (let a = 1; a < ALBEDO_ENTITY_END; a++) {
+            if (a === 62 || a === 63) continue;
+            const t = textureColor(a, flags);
+            // an emissive word is drawn without light or shade: its face code changes nothing
+            for (let code = 0; code < ((flags & FLAG_EMISSIVE) !== 0 ? 1 : 4); code++) {
+                /** @type {RGB} */
+                const c = [t[0] * FACE_SHADE[code], t[1] * FACE_SHADE[code], t[2] * FACE_SHADE[code]];
+                list.push({ albedo: a, code, c, lab: cielab(c), qlab: cielab(onLevels(c)), green: greenOnLevels(c) });
+            }
+        }
+        candidates.set(flags, list);
+    }
+    return list;
+}
+/**
+ * materials: the [entry, face code] whose colour as develop draws it (flags, full light) is nearest `rgb`: the least CIELAB
+ * ΔE76 on the 16 levels + a quarter of the ΔE76 before them; ties to the first (lower entry, then lower code). `green`:
+ * only candidates green on the levels in daylight, rain and at dusk (greenOnLevels).
+ * @param {ReadonlyArray<number>} rgb 0..255 @param {number} flags the word's flags @param {boolean} [green]
+ * @returns {[number, number]}
+ */
+export function nearestMaterial(rgb, flags, green = false) {
+    const t = cielab(rgb);
+    let best = null, bestS = Infinity;
+    for (const k of candidatesFor(flags)) {
+        if (green && !k.green) continue;
+        const s = labDist(t, k.qlab) + 0.25 * labDist(t, k.lab);
+        if (s < bestS - 1e-9) {
+            bestS = s;
+            best = k;
+        }
+    }
+    return best ? [best.albedo, best.code] : [ALBEDO_PLANT, 0];
+}
+/**
+ * materials: the game's water colour of a map_color water tint (WATER_HSV: hue, saturation and value moved as the plains
+ * water's are). @param {ReadonlyArray<number>} rgb 0..255 @returns {RGB}
+ */
+export function waterColor(rgb) {
+    const r = rgb[0] / 255, g = rgb[1] / 255, b = rgb[2] / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+    let h = 0;
+    if (d > 0) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h = (((h * 60 + WATER_HSV.hue) % 360) + 360) % 360;
+    const s = (max > 0 ? d / max : 0) * WATER_HSV.sat, v = max * WATER_HSV.val;
+    const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+    const [r1, g1, b1] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+    return [(r1 + m) * 255, (g1 + m) * 255, (b1 + m) * 255];
+}
+
 /** O4: everything the hit rules read from a block type, once per type. @param {CaptureJob} job @param {string} typeId */
 function typeInfoOf(job, typeId) {
     let ti = job.typeInfo.get(typeId);
@@ -1130,7 +1434,7 @@ function typeInfoOf(job, typeId) {
         const own = !vanilla && job.ownBlocks && Object.prototype.hasOwnProperty.call(OWN_BLOCK_COLORS, typeId) ? OWN_BLOCK_COLORS[typeId] : undefined;
         const entry = vanilla ?? own;
         const kind = entry ? entry.kind : "solid";
-        const bare = bareId(typeId), rule = job.biomeTints && vanilla !== undefined;
+        const bare = bareId(typeId), rule = job.biomeTints && vanilla !== undefined, mats = job.materials && vanilla !== undefined;
         const biomeTinted = entry ? entry.biome === "grass" || entry.biome === "foliage" || (rule && TINTED_LEAVES.includes(bare)) : false;
         ti = {
             entry,
@@ -1148,6 +1452,12 @@ function typeInfoOf(job, typeId) {
             groundTinted: rule && GROUND_TINTED.includes(bare),
             sprite: rule && GRASS_SPRITES.includes(bare),
             tintedLeaf: rule && biomeTinted && bare.endsWith("_leaves"),
+            mat: mats && Object.prototype.hasOwnProperty.call(MATERIAL_BLOCKS, bare) ? MATERIAL_BLOCKS[bare] : null,
+            plant: mats && Object.prototype.hasOwnProperty.call(PLANT_COLORS, bare) ? PLANT_COLORS[bare] : null,
+            leaf: mats && Object.prototype.hasOwnProperty.call(LEAF_COLORS, bare) ? LEAF_COLORS[bare] : null,
+            leafTexture: mats && rule && biomeTinted && Object.prototype.hasOwnProperty.call(LEAF_TEXTURE, bare) ? LEAF_TEXTURE[bare] : null,
+            reeds: mats && rule && bare === "reeds",
+            sandFaces: mats && SAND_FACE_IDS.includes(bare),
         };
         job.typeInfo.set(typeId, ti);
     }
@@ -1230,6 +1540,118 @@ function throughLayers(job, albedo, t, glass, water, deep = false, texture = fal
     if (wl) c = mix(c, wl.rgb, waterMix(wl.dw));
     if (tinted && !glassFirst) c = glassTint(c, /** @type {GlassLayer} */ (g).rgb);
     return { albedo: nearestGeneral(c), flags };
+}
+
+/**
+ * materials: what is seen behind the layers met before it (a dry eye; an eye under water mixes as 0.2.0 did — no shutter
+ * is raised in water, canRaise). Through a WATER SURFACE: the colour develop would give it in the open (textureColor, its
+ * face shade) mixed with the game's water colour (waterColor) by WATER_SURFACE_MIX … 1 over WATER_DEPTH blocks of water
+ * along the ray (tinting glass above or below the water multiplies in its place), stored as the nearest mixable entry
+ * with the water flag (develop leaves it as mixed) — the word then takes the SURFACE's face code and light (surface: true):
+ * the water's share is lit like the surface, the floor's own light and shade are in its colour. Through a tinting glass
+ * alone: the texture × the glass, stored as the [entry, face code] whose texture comes nearest (develop textures a word
+ * behind glass); through clear glass: the word as it is.
+ * @param {CaptureJob} job @param {number} albedo @param {number} flags the word's own flags @param {number} fc its face code
+ * @param {number} t @param {GlassLayer | null} glass @param {WaterLayer | null} water
+ * @param {readonly number[]} shade the face shades develop gives this kind of word
+ * @returns {{ albedo: number, flags: number, fc: number, surface: boolean }}
+ */
+function throughLayersMat(job, albedo, flags, fc, t, glass, water, shade) {
+    if (job.uw) {
+        const texture = job.biomeTints && (flags & FLAG_FOLIAGE) !== 0 && albedo >= ALBEDO_TINT_START && albedo <= TINT_RAMP_END;
+        const seen = throughLayers(job, albedo, t, glass, water, false, texture);
+        return { albedo: seen.albedo, flags: seen.flags, fc, surface: false };
+    }
+    const g = glass && glass.t < t ? glass : null;
+    const tinted = g !== null && g.tint;
+    const k = (flags & FLAG_EMISSIVE) !== 0 ? 1 : shade[fc]; // develop shades no emissive word
+    if (!water || !(water.t < t)) {
+        if (!tinted) return { albedo, flags: g ? FLAG_GLASS : 0, fc, surface: false };
+        // the same word behind the same glass picks the same entry: once per job
+        const gl = /** @type {GlassLayer} */ (g).rgb;
+        const key = "g" + albedo + "|" + flags + "|" + fc + "|" + gl[0] + "," + gl[1] + "," + gl[2];
+        let pick = job.picks.get(key);
+        if (pick === undefined) {
+            const tex = textureColor(albedo, flags);
+            pick = nearestMaterial(glassTint([tex[0] * k, tex[1] * k, tex[2] * k], gl), flags);
+            job.picks.set(key, pick);
+        }
+        return { albedo: pick[0], flags: FLAG_GLASS, fc: pick[1], surface: false };
+    }
+    const tex = textureColor(albedo, flags);
+    let c = /** @type {RGB} */ ([tex[0] * k, tex[1] * k, tex[2] * k]);
+    const glassFirst = tinted && /** @type {GlassLayer} */ (g).t > water.t; // the glass lies under the water
+    if (tinted && glassFirst) c = glassTint(c, /** @type {GlassLayer} */ (g).rgb);
+    c = mix(c, waterColor(water.rgb), surfaceMix(t - water.t));
+    if (tinted && !glassFirst) c = glassTint(c, /** @type {GlassLayer} */ (g).rgb);
+    return { albedo: nearestGeneral(c), flags: (g ? FLAG_GLASS : 0) | FLAG_WATER, fc: faceCode(water.face), surface: true };
+}
+
+/**
+ * materials: the share of the game's water colour in what lies `dw` blocks of water behind a surface: WATER_SURFACE_MIX
+ * at the surface, 1 from WATER_DEPTH on (non-decreasing). @param {number} dw
+ */
+export function surfaceMix(dw) {
+    const k = dw > 0 ? Math.min(1, dw / WATER_DEPTH) : 0;
+    return WATER_SURFACE_MIX + (1 - WATER_SURFACE_MIX) * k;
+}
+
+/**
+ * materials: whether a double plant's cell is its upper half — the block under it is the same plant (read once per cell
+ * through the adapter's tintAt; none, or a read that throws: the lower half).
+ * @param {CaptureJob} job @param {string} typeId @param {Vec3} loc
+ */
+function upperHalf(job, typeId, loc) {
+    const key = loc.x + "," + loc.y + "," + loc.z;
+    let up = job.upper.get(key);
+    if (up === undefined) {
+        up = false;
+        const at = job.world.tintAt;
+        if (at) {
+            try {
+                up = at({ x: loc.x, y: loc.y - 1, z: loc.z })?.typeId === typeId;
+            } catch {
+                up = false;
+            }
+        }
+        job.upper.set(key, up);
+    }
+    return up;
+}
+
+/**
+ * materials: a flower's or plant's [entry, face code] at a hit `y` (world height of the hit point): its one colour, or its
+ * head from PLANT_COLORS `from` blocks above the plant's foot up (a double plant's upper half counts from 1; the
+ * sunflower's upper half seen on its east face is all head — its face looks east), its stem below.
+ * @param {CaptureJob} job @param {TypeInfo} ti @param {string} typeId @param {Vec3} loc @param {string} face @param {number} y
+ * @returns {readonly number[]}
+ */
+function plantPick(job, ti, typeId, loc, face, y) {
+    const p = /** @type {NonNullable<TypeInfo["plant"]>} */ (ti.plant);
+    if (p.all) return p.all;
+    let h = y - loc.y;
+    if (/** @type {number} */ (p.from) > 1 - 1e-9 || p.tall) {
+        if (upperHalf(job, typeId, loc)) h += 1;
+    }
+    if (p.east && face === "East" && h >= 1) return /** @type {readonly number[]} */ (p.head);
+    return /** @type {readonly number[]} */ (h >= /** @type {number} */ (p.from) ? p.head : p.stem);
+}
+
+/**
+ * materials: a tinted leaf's [entry, face code] — the game's leaf of that tint, texture and face (tint × LEAF_TEXTURE ×
+ * LEAF_SHADE), nearest among the choices that stay green (greenOnLevels); once per job for a tint, kind and face.
+ * @param {CaptureJob} job @param {RGB} tint 0..255 @param {readonly number[]} texture LEAF_TEXTURE of the kind
+ * @param {number} fc the code of the face struck @returns {readonly number[]}
+ */
+function leafPick(job, tint, texture, fc) {
+    const key = tint[0] + "," + tint[1] + "," + tint[2] + "|" + texture[0] + "," + texture[1] + "," + texture[2] + "|" + fc;
+    let pick = job.picks.get(key);
+    if (pick === undefined) {
+        const k = LEAF_SHADE[fc];
+        pick = nearestMaterial([tint[0] * texture[0] * k, tint[1] * texture[1] * k, tint[2] * texture[2] * k], FLAG_FOLIAGE, true);
+        job.picks.set(key, pick);
+    }
+    return pick;
 }
 
 /** faceFromDirection without the lookup helper (O6); an unknown name throws like it. @param {string} f */
@@ -1429,23 +1851,31 @@ function tracePixel(job, k) {
     let word, s = 0;
     if (best >= 0) {
         const box = job.boxes[best];
-        let albedo = bestAlbedo >= 0 ? bestAlbedo : box.albedo, fl = 0;
+        let albedo = bestAlbedo >= 0 ? bestAlbedo : box.albedo, fl = 0, fc = faceCode(bestFace), surface = false;
         if (layered) {
-            const seen = throughLayers(job, albedo, bestT, glass, water);
-            albedo = seen.albedo;
-            fl = seen.flags;
+            if (job.materials) {
+                const seen = throughLayersMat(job, albedo, box.flags, fc, bestT, glass, water, FACE_SHADE_V020);
+                albedo = seen.albedo;
+                fl = seen.flags;
+                fc = seen.fc;
+                surface = seen.surface;
+            } else {
+                const seen = throughLayers(job, albedo, bestT, glass, water);
+                albedo = seen.albedo;
+                fl = seen.flags;
+            }
         }
         const c = box.center;
-        const lv = lightAt(job, Math.floor(c.x), Math.floor(c.y), Math.floor(c.z),
+        const lv = surface ? surfaceLight(job, /** @type {WaterLayer} */ (water)) : lightAt(job, Math.floor(c.x), Math.floor(c.y), Math.floor(c.z),
             Math.floor(o.x + d.x * bestT), Math.floor(o.y + d.y * bestT), Math.floor(o.z + d.z * bestT));
-        word = packWord(KIND_ENTITY, albedo, lv, box.heat, faceCode(bestFace), depthCode(bestT), box.flags | fl);
+        word = packWord(KIND_ENTITY, albedo, lv, box.heat, fc, depthCode(bestT), box.flags | fl);
         box.px++;
         if (box.first < 0 || k < box.first) box.first = k;
         st.entities++;
         s = -(best + 1);
     } else if (hitF) {
         const ti = /** @type {TypeInfo} */ (infoF), entry = ti.entry;
-        let albedo, flags = 0;
+        let albedo, flags = 0, code = -1; // code: the face code a materials choice brings with its entry (−1: none)
         if (!entry) {
             if (!job.unknownSeen.has(typeF)) { job.unknownSeen.add(typeF); st.unknown.push(typeF); }
             const te = tintEntry(job, hitF, typeF, locF);
@@ -1453,32 +1883,65 @@ function tracePixel(job, k) {
             albedo = te.gen;
         } else {
             albedo = entry.top !== undefined && faceF === "Up" ? entry.top : entry.albedo;
-            if (ti.byState) albedo = stateAlbedo(job, hitF, locF, ti);
-            else if (ti.biomeTinted) {
+            // materials: the block's texture entry for the face struck (null: as below — the grass block's top keeps its tint)
+            const m = ti.mat !== null ? ti.mat[faceF === "Up" ? 0 : faceF === "Down" ? 2 : 1] : null;
+            if (m !== null) albedo = m;
+            else if (ti.byState) albedo = stateAlbedo(job, hitF, locF, ti);
+            else if (ti.plant !== null) {
+                const pick = plantPick(job, ti, typeF, locF, faceF, o.y + d.y * tF);
+                albedo = pick[0];
+                code = pick[1];
+            } else if (ti.leaf !== null) {
+                const pick = ti.leaf[faceCode(faceF)];
+                albedo = pick[0];
+                code = pick[1];
+            } else if (ti.biomeTinted) {
                 const te = tintEntry(job, hitF, typeF, locF);
                 if (te.rgb) {
-                    if (te.tint < 0) te.tint = nearestTint(te.rgb);
-                    albedo = te.tint;
+                    if (ti.leafTexture !== null) {
+                        const f = faceCode(faceF), cell = (te.leaf ??= [undefined, undefined, undefined, undefined]);
+                        const pick = (cell[f] ??= leafPick(job, te.rgb, ti.leafTexture, f));
+                        albedo = pick[0];
+                        code = pick[1];
+                    } else {
+                        if (te.tint < 0) te.tint = nearestTint(te.rgb);
+                        albedo = te.tint;
+                    }
                 }
             } else if (ti.groundTinted) {
-                // the ground's grass tint, never its own map_color (BDS 1.26.70.3: the untinted PLANT colour, method None)
+                // the ground's grass tint, never its own map_color (BDS 1.26.70.3: the untinted PLANT colour, method None);
+                // materials: sugar cane in its own colour against that tint (REEDS_TEXTURE)
                 const te = tintEntry(job, hitF, typeF, locF);
-                if (te.tint < 0) te.tint = nearestTint(groundTint(job, locF, typeF));
+                if (te.tint < 0) {
+                    const g = groundTint(job, locF, typeF);
+                    if (ti.reeds) [te.tint, te.code] = nearestMaterial([g[0] * REEDS_TEXTURE[0], g[1] * REEDS_TEXTURE[1], g[2] * REEDS_TEXTURE[2]], ti.flags);
+                    else te.tint = nearestTint(g);
+                }
                 albedo = te.tint;
+                if (te.code >= 0) code = te.code;
             }
             flags = ti.flags;
         }
-        let fl = 0;
+        // biomeTints: the grass sprites lit like the ground, a tinted leaf's east/west faces like its north/south ones;
+        // materials: a choice's own face code, sand's sides shaded flatter (SAND_FACES)
+        let fc = code >= 0 ? code : ti.sprite ? 0 : ti.tintedLeaf ? LEAF_FACES[faceCode(faceF)] : ti.sandFaces ? SAND_FACES[faceCode(faceF)] : faceCode(faceF);
+        let fl = 0, surface = false;
         if (layered) {
-            const texture = job.biomeTints && (flags & FLAG_FOLIAGE) !== 0 && albedo >= ALBEDO_TINT_START && albedo <= TINT_RAMP_END;
-            const seen = throughLayers(job, albedo, tF, glass, water, false, texture);
-            albedo = seen.albedo;
-            fl = seen.flags;
+            if (job.materials) {
+                const seen = throughLayersMat(job, albedo, flags, fc, tF, glass, water, FACE_SHADE);
+                albedo = seen.albedo;
+                fl = seen.flags;
+                fc = seen.fc;
+                surface = seen.surface;
+            } else {
+                const texture = job.biomeTints && (flags & FLAG_FOLIAGE) !== 0 && albedo >= ALBEDO_TINT_START && albedo <= TINT_RAMP_END;
+                const seen = throughLayers(job, albedo, tF, glass, water, false, texture);
+                albedo = seen.albedo;
+                fl = seen.flags;
+            }
         }
         const n = NORMALS[faceF] ?? NORMALS.Up;
-        const lv = lightAt(job, locF.x + n.x, locF.y + n.y, locF.z + n.z, locF.x, locF.y, locF.z);
-        // biomeTints: the grass sprites lit like the ground, a tinted leaf's east/west faces like its north/south ones
-        const fc = ti.sprite ? 0 : ti.tintedLeaf ? LEAF_FACES[faceCode(faceF)] : faceCode(faceF);
+        const lv = surface ? surfaceLight(job, /** @type {WaterLayer} */ (water)) : lightAt(job, locF.x + n.x, locF.y + n.y, locF.z + n.z, locF.x, locF.y, locF.z);
         word = packWord(KIND_BLOCK, albedo, lv, ti.heat, fc, depthCode(tF), flags | fl);
         st.blocks++;
         // a water-path pixel counts as water
@@ -1487,14 +1950,23 @@ function tracePixel(job, k) {
     } else if (water) {
         // the water itself: no bottom within WATER_DEPTH (or the re-cast threw)
         const loc = water.loc, n = NORMALS[water.face] ?? NORMALS.Up, te = water.te;
-        let deepAlbedo;
-        if (te.rgb === null || te.rgb !== water.rgb) {
-            deepAlbedo = nearestAlbedo(water.rgb[0], water.rgb[1], water.rgb[2], ALBEDO_WATER_START, WATER_RAMP_END);
+        let deepAlbedo, seen;
+        if (job.materials && !job.uw) {
+            // materials: the game's water colour (waterColor), stored as the nearest mixable entry; a tinting glass above
+            // the water multiplies it
+            let c = waterColor(water.rgb);
+            const g = glass && glass.t < water.t ? glass : null;
+            if (g && g.tint) c = glassTint(c, g.rgb);
+            seen = { albedo: nearestGeneral(c), flags: (g ? FLAG_GLASS : 0) | FLAG_WATER };
         } else {
-            if (te.deep < 0) te.deep = nearestAlbedo(water.rgb[0], water.rgb[1], water.rgb[2], ALBEDO_WATER_START, WATER_RAMP_END);
-            deepAlbedo = te.deep;
+            if (te.rgb === null || te.rgb !== water.rgb) {
+                deepAlbedo = nearestAlbedo(water.rgb[0], water.rgb[1], water.rgb[2], ALBEDO_WATER_START, WATER_RAMP_END);
+            } else {
+                if (te.deep < 0) te.deep = nearestAlbedo(water.rgb[0], water.rgb[1], water.rgb[2], ALBEDO_WATER_START, WATER_RAMP_END);
+                deepAlbedo = te.deep;
+            }
+            seen = throughLayers(job, deepAlbedo, water.t, glass, water, true);
         }
-        const seen = throughLayers(job, deepAlbedo, water.t, glass, water, true);
         const lv = lightAt(job, loc.x + n.x, loc.y + n.y, loc.z + n.z, loc.x, loc.y, loc.z);
         word = packWord(KIND_BLOCK, seen.albedo, lv, HEAT_AMBIENT, faceCode(water.face), depthCode(water.t), seen.flags);
         st.blocks++;
