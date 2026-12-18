@@ -957,6 +957,47 @@ test("biomeTints: a biome tint seen through WATER — a pond's grass floor, the 
     }
 });
 
+test("biomeTints: a tinted leaf's face code does not depend on what lies in front of it — struck on its west face behind a window (clear or stained glass), under water and by a photographer under water, it stores the north/south code (LEAF_FACES; off: the east/west one), its north face as struck; the rule changes only the albedo and the face code, and behind clear glass the albedo is the tint's entry", () => {
+    const PLAINS_WATER = { red: 0.118, green: 0.355, blue: 0.961 };
+    const tints = { "minecraft:oak_leaves": OAK_TINT, "minecraft:birch_leaves": BIRCH_TINT, "minecraft:water": PLAINS_WATER };
+    /** A 4 × 3 picture of the spot `at` from `eye` (every pixel on one face of the leaf at (8, 62, 12)). */
+    const shot = (/** @type {any} */ world, /** @type {any} */ eye, /** @type {any} */ at, /** @type {boolean} */ on, /** @type {any} */ extra) => {
+        const d = { x: at.x - eye.x, y: at.y - eye.y, z: at.z - eye.z };
+        const yaw = (Math.atan2(-d.x, d.z) * 180) / Math.PI, pitch = (-Math.atan2(d.y, Math.hypot(d.x, d.z)) * 180) / Math.PI;
+        return [...runCapture({ origin: eye, yaw, pitch, w: 4, h: 3, vfov: 3, biomeTints: on, ...extra }, world).words].map(unpackPixel);
+    };
+    const WEST = v(8, 62.5, 12.5), NORTH = v(8.5, 62.5, 12);
+    const rest = (/** @type {any} */ p) => ({ ...p, albedo: 0, face: 0 });
+    for (const [id, tint] of /** @type {[string, any][]} */ ([["minecraft:oak_leaves", OAK_TINT], ["minecraft:birch_leaves", BIRCH_TINT]])) {
+        /** @type {[string, any, any, any, number, any][]} */
+        const scenes = [];
+        for (const glass of ["glass", "red_stained_glass"]) {
+            const w = createFakeWorld({ tints });
+            w.set(8, 62, 12, id);
+            w.set(6, 62, 12, glass); // a window west of the leaf
+            w.set(8, 62, 10, glass); // and one north of it
+            scenes.push([`behind ${glass}`, w, v(3.3, 62.57, 12.46), v(8.46, 62.55, 7.3), FLAG_GLASS, {}]);
+        }
+        // under water: the leaf in a pool (water y 58–65), seen from the air at 45° (about 5 blocks of water before it)
+        const pool = createFakeWorld({ tints });
+        pool.fill(0, 57, 4, 16, 57, 20, "stone");
+        pool.fill(0, 58, 4, 16, 65, 20, "water");
+        pool.set(8, 62, 12, id);
+        scenes.push(["under water", pool, v(2.4, 67.9, 12.47), v(8.47, 67.9, 6.4), FLAG_WATER, {}]);
+        scenes.push(["by an eye under water", pool, v(4.4, 63.1, 12.46), v(8.46, 63.1, 8.4), FLAG_WATER, { uw: true, waterTint: PLAINS_WATER }]);
+        for (const [what, world, eyeW, eyeN, flag, extra] of scenes) {
+            for (const [face, eye, at, struck] of /** @type {[string, any, any, number][]} */ ([["west", eyeW, WEST, FACE_EW], ["north", eyeN, NORTH, FACE_NS]])) {
+                const off = shot(world, eye, at, false, extra), on = shot(world, eye, at, true, extra);
+                const tag = `${id} ${what}, its ${face} face`;
+                assert.ok(off.every((p) => p.kind === KIND_BLOCK && p.face === struck && (p.flags & flag) && (p.flags & FLAG_FOLIAGE)), `${tag} off: the face struck, ${JSON.stringify(off[0])}`);
+                assert.ok(on.every((p) => p.face === LEAF_FACES[struck] && p.face === FACE_NS), `${tag} on: the north/south code, ${JSON.stringify(on[0])}`);
+                assert.ok(on.every((p, k) => JSON.stringify(rest(p)) === JSON.stringify(rest(off[k]))), `${tag}: only the albedo and the face code differ`);
+                if (what === "behind glass") assert.ok(on.every((p) => p.albedo === tintEntryOf(rgb255(tint))), `${tag}: the tint's entry`);
+            }
+        }
+    }
+});
+
 test("dimensionAdapter.tintAt: the block at a cell and its map_color tintedColor (undefined without the component); no block → undefined; a throwing getBlock throws (the core catches it)", () => {
     const blocks = { "1,2,3": { typeId: "minecraft:grass_block", getComponent: (/** @type {string} */ k) => (k === "minecraft:map_color" ? { tintedColor: GRASS_TINT } : undefined) },
         "1,1,3": { typeId: "minecraft:dirt", getComponent: () => undefined } };
