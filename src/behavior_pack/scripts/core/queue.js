@@ -9,8 +9,9 @@
 //       never started again: the engine runs its start() once, its progress and partial results stay in job.data. A
 //       capture is never set aside.
 // Captures among themselves and developments among themselves stay FIFO. (v0.2.0 as first merged was strictly FIFO:
-// behind a development of nine frames a frame was stored 147–245 ticks after its shutter, and the other player read
-// 'Camera busy' after three shots until the development ended — measured, emulated BDS.)
+// behind a development of nine frames a frame was stored 147–245 ticks after its shutter — measured, emulated BDS —
+// and, by its rule of three jobs per player, the other player read 'Camera busy' after three shots until the
+// development ended.)
 // THE INVARIANT: a development never starts or continues while a capture enqueued BEFORE it is unreleased — waiting,
 // active or parked. The darkroom plans and charges frames that are still being exposed and counts on them being
 // stored first (engine/darkroom_flow.js, core/darkroom.js planDarkroom isPending); (a) + (b) give that, and a parked

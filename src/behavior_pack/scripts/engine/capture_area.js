@@ -33,7 +33,8 @@
 //   so that press's 'Click!' shows at once.
 // The job, in the shared slice (docs/engine-plan.md §8; the queue takes a capture before any development and sets a
 // running development aside for it, so the job starts within a tick or two of the shutter unless other captures are
-// ahead; its budget is 20 ms per tick, backing off to 10 / 5): start() = createCapture on the stored reads; step() =
+// ahead or a starving development has its turn — at most DEVELOP_TURN_TICKS, a second; its budget is 20 ms per tick,
+// backing off to 10 / 5): start() = createCapture on the stored reads; step() =
 // one pixel (its rays), then the store record a few rows at a time; finish() = the commit — the store frame at the reserved index (core commitStoreFrame: i = max(i,
 // roll.next), so a copy of the camera that took the index meanwhile never loses its frame to ours), then the roll
 // record. The commit needs neither the camera nor the player: the camera counted the frame at the shutter, so a
