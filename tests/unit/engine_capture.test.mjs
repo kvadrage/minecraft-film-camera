@@ -11,6 +11,7 @@ import {
 import { createActionbar, postMessage, setProgress, setStatus, render, endAlert } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import {
     createFrameEncoder, headerOf, readSnapshot, dimensionAdapter, knownBlockTypes, entitySnap, shotCode, weatherWord,
+    weatherOfEvent, readWeather, skyWeather, openSkyLight, shutterWeather, SKY_WX,
     WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H, CAPTURE_SIZE, CAPTURE_RULES, ADAPTIVE_MIN_W,
     ENCODE_POSITIONS,
 } from "../../src/behavior_pack/scripts/engine/capture_world.js";
@@ -26,11 +27,14 @@ import {
 import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, parseCam, parseFilmData } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { kindOf, KIND_BLOCK, KIND_ENTITY, hasFlag, FLAG_GLASS } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { zoomFov } from "../../src/behavior_pack/scripts/core/zoom.js";
+import { runCapture } from "../../src/behavior_pack/scripts/core/capture_plan.js";
+import { basisFromRotation, rayCamera, screenDir } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { QUEUE_CAP, PLAYER_CAPTURES_MAX } from "../../src/behavior_pack/scripts/core/queue.js";
 import {
     fakeCtx, fakeEnv, fakeDimension, fakePlayer, cameraStack, parseCamKeep, FakeStack, writes, tick, tickUntil, flush,
     stageWorld, rng,
 } from "./engine_capture_fakes.mjs";
+import { createFakeWorld } from "./fakeworld.mjs";
 import { assertLangArgs } from "./lang_args.mjs";
 import { lineWidth, ACTIONBAR_MAX } from "./actionbar_width.mjs";
 
@@ -827,11 +831,173 @@ test("weather: after.weatherChange stores the overworld's weather word; other di
         assert.equal(s.kv.get(WX_PROPERTY), "thunder");
         assert.equal(weatherWord("Rain"), "rain");
         assert.equal(weatherWord(undefined), "clear");
+        // at night the sky's light tells nothing (4 in every weather): the header takes the stored word
+        s.env.timeOfDay = () => 18000;
+        s.dim.getSkyLightLevel = () => 4;
         const snap = readSnapshot(s.ctx, s.env, s.p, SHOT);
         assert.equal(snap.base.wx, "thunder");
+        assert.equal(snap.base.tod, 18000);
+        // by day the sky of a thunderstorm (10) says the same
+        s.env.timeOfDay = () => 6000;
+        s.dim.getSkyLightLevel = () => 10;
+        assert.equal(readSnapshot(s.ctx, s.env, s.p, SHOT).base.wx, "thunder");
+        assert.equal(s.kv.get(WX_PROPERTY), "thunder");
     } finally {
         s.restore();
     }
+});
+
+test("skyWeather: by day (time 0 … 12000) the open sky's light is the weather — 15 clear, 12 rain, 10 thunder (9 at the day's ends) on BDS 1.26.66.1, the values between belong to the weather they fade from or to; at dusk, at night and at dawn, without a reading or below every weather's light: null", () => {
+    assert.deepEqual(SKY_WX, { from: 0, to: 12000, clear: 14, rain: 11, thunder: 8, settled: 15 });
+    // the measured table (BDS 1.26.66.1, settled weather): [time of day, clear, rain, thunder]
+    for (const [tod, c, r, t] of [[0, 15, 12, 9], [50, 15, 12, 9], [100, 15, 12, 10], [500, 15, 12, 10], [6000, 15, 12, 10], [11400, 15, 12, 10], [11950, 15, 12, 9], [12000, 15, 12, 9]]) {
+        assert.equal(skyWeather(tod, c), "clear", `clear at ${tod}`);
+        assert.equal(skyWeather(tod, r), "rain", `rain at ${tod}`);
+        assert.equal(skyWeather(tod, t), "thunder", `thunder at ${tod}`);
+    }
+    // outside the day the same lights mean other things (clear: 14 at 12050, 12 at 12500, 9 at 13000; night 4; dawn 12 at 23500)
+    for (const [tod, light] of [[12050, 14], [12500, 12], [13000, 9], [13500, 6], [18000, 4], [22500, 6], [23500, 12], [23950, 14], [24000, 15], [-1, 15]]) {
+        assert.equal(skyWeather(tod, light), null, `no weather from the sky at ${tod}`);
+    }
+    // a fade: clear → rain reads 15, 14, 13, 12; rain → thunder 12, 11, 10; thunder → clear 10 … 15
+    assert.deepEqual([15, 14, 13, 12, 11, 10, 9, 8].map((v) => skyWeather(6000, v)), ["clear", "clear", "rain", "rain", "rain", "thunder", "thunder", "thunder"]);
+    // no open sky was read (inside a block: 0), or nothing at all
+    for (const light of [7, 4, 0, -1, Number.NaN, undefined, null, "15"]) assert.equal(skyWeather(6000, light), null, String(light));
+    for (const tod of [Number.NaN, undefined, null, "6000"]) assert.equal(skyWeather(tod, 15), null, String(tod));
+    assert.equal(skyWeather(6000, 16), "clear");
+});
+
+test("openSkyLight: the brightest of the world's top layer and the layer above it, in the overworld only; a place with no reading is skipped", () => {
+    const reads = [];
+    const dim = (id, f) => ({ id, getSkyLightLevel: (l) => { reads.push([l.x, l.y, l.z]); return f(l); } });
+    const range = { min: -64, max: 320 }, at = { x: 8.5, y: -58.4, z: 3.5 };
+    assert.equal(openSkyLight(dim("minecraft:overworld", () => 12), at, range), 12);
+    assert.deepEqual(reads, [[8.5, 319, 3.5], [8.5, 320, 3.5]], "over the photographer, not at the eye (a roof, a cave)");
+    assert.equal(openSkyLight(dim("minecraft:overworld", (l) => (l.y === 319 ? 0 : 15)), at, range), 15, "a block at the very top reads 0 inside it: the layer above is the sky");
+    assert.equal(openSkyLight(dim("minecraft:overworld", (l) => { if (l.y === 320) throw new Error("out of the world"); return 10; }), at, range), 10, "a build that refuses the read above the world");
+    assert.equal(openSkyLight(dim("minecraft:overworld", () => { throw new Error("x"); }), at, range), null);
+    assert.equal(openSkyLight(dim("minecraft:overworld", () => undefined), at, range), null);
+    assert.equal(openSkyLight(dim("Overworld", () => 15), at, range), 15);
+    reads.length = 0;
+    assert.equal(openSkyLight(dim("minecraft:nether", () => 0), at, { min: 0, max: 128 }), null, "no sky, no weather");
+    assert.equal(openSkyLight(dim("minecraft:the_end", () => 0), at, { min: 0, max: 256 }), null);
+    assert.equal(openSkyLight(dim("minecraft:overworld", () => 15), at, undefined), null, "no build height known");
+    assert.equal(openSkyLight({ get id() { throw new Error("gone"); }, getSkyLightLevel: () => 15 }, at, range), null);
+    assert.deepEqual(reads, [], "no read where there is no sky");
+});
+
+test("shutterWeather: the sky's own weather by day, else the stored word; a clear sky by day also puts 'clear' back into filmcam:wx — a night's sleep ends the rain without a weatherChange event — and rain or thunder seen in the sky never overwrite the word", () => {
+    const kvOf = (word) => {
+        const m = new Map(word === undefined ? [] : [[WX_PROPERTY, word]]), writes = [];
+        return { m, writes, kv: { get: (k) => m.get(k), set: (k, v) => { writes.push([k, v]); m.set(k, v); } } };
+    };
+    // the morning after a slept-through rain: the word says rain, the sky is clear
+    const a = kvOf("rain");
+    assert.equal(shutterWeather({ kv: a.kv }, 100, 15), "clear");
+    assert.deepEqual(a.writes, [[WX_PROPERTY, "clear"]]);
+    assert.equal(shutterWeather({ kv: a.kv }, 6000, 15), "clear");
+    assert.equal(a.writes.length, 1, "written once: the word is right now");
+    const b = kvOf("thunder");
+    assert.equal(shutterWeather({ kv: b.kv }, 3000, 15), "clear");
+    assert.equal(b.m.get(WX_PROPERTY), "clear");
+    // a sky still fading (14: 30 ticks into a rain, or 30 before a rain's end is complete): clear in the header, the
+    // word is left — only the full light of a settled clear sky writes it
+    const fading = kvOf("rain");
+    assert.equal(shutterWeather({ kv: fading.kv }, 6000, 14), "clear");
+    assert.deepEqual(fading.writes, []);
+    assert.equal(shutterWeather({ kv: fading.kv }, 6000, 15), "clear");
+    assert.deepEqual(fading.writes, [[WX_PROPERTY, "clear"]]);
+    // an event the engine never fired, or a rain that began by itself before the handler read its event: the sky says so
+    const c = kvOf("clear");
+    assert.equal(shutterWeather({ kv: c.kv }, 6000, 12), "rain");
+    assert.equal(shutterWeather({ kv: c.kv }, 6000, 10), "thunder");
+    assert.equal(shutterWeather({ kv: kvOf(undefined).kv }, 6000, 12), "rain");
+    const d = kvOf("thunder");
+    assert.equal(shutterWeather({ kv: d.kv }, 6000, 12), "rain", "the thunder is over, the rain goes on");
+    assert.deepEqual([...c.writes, ...d.writes], [], "rain or thunder from the sky: the header only (the sky is still dark for seconds after a rain's end)");
+    // no word from the sky: the stored one, untouched
+    for (const [tod, light] of [[18000, 4], [12500, 12], [6000, null], [Number.NaN, 15], [6000, 0]]) {
+        const e = kvOf("rain");
+        assert.equal(shutterWeather({ kv: e.kv }, tod, light), "rain", `${tod}, ${light}`);
+        assert.deepEqual(e.writes, []);
+    }
+    assert.equal(shutterWeather({ kv: kvOf(undefined).kv }, 18000, 4), "clear", "nothing stored: clear");
+    // a store that cannot be written or read: the header is right all the same
+    assert.equal(shutterWeather({ kv: { get: () => "rain" } }, 6000, 15), "clear");
+    assert.equal(shutterWeather({ kv: { get: () => "rain", set: () => { throw new Error("x"); } } }, 6000, 15), "clear");
+    assert.equal(shutterWeather({ kv: { get: () => { throw new Error("x"); } } }, 6000, 12), "rain");
+    assert.equal(shutterWeather({}, 6000, 12), "rain");
+    assert.equal(shutterWeather({}, 18000, 4), "clear");
+});
+
+test("readSnapshot's weather: the sky over the photographer by day (read at the world's top, not at the eye), the stored word at night, in the Nether and when the time cannot be read; the morning after a slept-through rain the header says clear and filmcam:wx is clear again", () => {
+    const s = setup();
+    try {
+        const wx = () => readSnapshot(s.ctx, s.env, s.p, SHOT).base.wx;
+        const sky = (v) => { s.dim.getSkyLightLevel = (l) => (l.y >= 319 ? v : 3); }; // 3 at the eye: under a roof
+        // the handler heard the rain begin; the players slept; the engine cleared the sky and fired nothing
+        s.cap.onWeather({ dimension: "overworld", newWeather: "Rain", previousWeather: "Clear" });
+        assert.equal(s.kv.get(WX_PROPERTY), "rain");
+        s.env.timeOfDay = () => 40;
+        sky(15);
+        assert.equal(wx(), "clear", "the morning's picture has a clear sky");
+        assert.equal(s.kv.get(WX_PROPERTY), "clear", "and the word is right for the night to come");
+        s.env.timeOfDay = () => 18000;
+        sky(4);
+        assert.equal(wx(), "clear");
+        // a rain the stored word knows nothing of (no event: two changes within 100 ticks; a world loaded in the rain)
+        s.env.timeOfDay = () => 6000;
+        sky(12);
+        assert.equal(wx(), "rain");
+        sky(10);
+        assert.equal(wx(), "thunder");
+        assert.equal(s.kv.get(WX_PROPERTY), "clear", "not written: the night still reads the event's word");
+        s.env.timeOfDay = () => 18000;
+        sky(4);
+        assert.equal(wx(), "clear");
+        // the Nether has no sky: the overworld's stored word (core/sky.js ignores it there)
+        s.kv.set(WX_PROPERTY, "thunder");
+        s.env.timeOfDay = () => 6000;
+        sky(15);
+        s.dim.id = "minecraft:nether";
+        assert.equal(wx(), "thunder");
+        assert.equal(s.kv.get(WX_PROPERTY), "thunder");
+        s.dim.id = "minecraft:overworld";
+        // the clock cannot be read: no weather from the sky, the header's time says noon as before
+        s.env.timeOfDay = () => { throw new Error("x"); };
+        const snap = readSnapshot(s.ctx, s.env, s.p, SHOT);
+        assert.equal(snap.base.wx, "thunder");
+        assert.equal(snap.base.tod, 6000);
+        assert.equal(s.kv.get(WX_PROPERTY), "thunder");
+        // the sky cannot be read: the stored word
+        s.env.timeOfDay = () => 6000;
+        s.dim.getSkyLightLevel = () => { throw new Error("x"); };
+        assert.equal(wx(), "thunder");
+    } finally {
+        s.restore();
+    }
+});
+
+test("weatherOfEvent: the overworld's weather word whatever case the event's dimension id has — a /weather command's event says \"overworld\", the weather cycle's own says \"Overworld\" (BDS 1.26.66.1); another dimension's event is null", () => {
+    assert.equal(weatherOfEvent({ dimension: "overworld", newWeather: "Rain", previousWeather: "Clear" }), "rain", "a /weather command, Dimension.setWeather");
+    assert.equal(weatherOfEvent({ dimension: "Overworld", newWeather: "Clear", previousWeather: "Rain" }), "clear", "the weather cycle's own change: a capital O");
+    assert.equal(weatherOfEvent({ dimension: "Overworld", newWeather: "Thunder" }), "thunder");
+    assert.equal(weatherOfEvent({ dimension: "minecraft:overworld", newWeather: "Thunder" }), "thunder");
+    assert.equal(weatherOfEvent({ dimension: "MINECRAFT:OVERWORLD", newWeather: "Rain" }), "rain");
+    assert.equal(weatherOfEvent({ dimension: "nether", newWeather: "Rain" }), null);
+    assert.equal(weatherOfEvent({ dimension: "Nether", newWeather: "Rain" }), null);
+    assert.equal(weatherOfEvent({ dimension: "the_end", newWeather: "Thunder" }), null);
+    assert.equal(weatherOfEvent({ dimension: "TheEnd", newWeather: "Thunder" }), null);
+    assert.equal(weatherOfEvent({ newWeather: "Rain" }), "rain", "no dimension named: the overworld's");
+    assert.equal(weatherOfEvent({ dimension: "overworld", newWeather: "Snow" }), "clear", "an unknown weather is clear");
+    assert.equal(weatherOfEvent(undefined), "clear");
+    // the world DP as readSnapshot reads it
+    const kv = new Map();
+    const wx = weatherOfEvent({ dimension: "Overworld", newWeather: "Rain" });
+    if (wx) kv.set(WX_PROPERTY, wx);
+    assert.equal(readWeather({ get: (k) => kv.get(k) }), "rain");
+    assert.equal(readWeather(undefined), "clear");
+    assert.equal(readWeather({ get: () => { throw new Error("x"); } }), "clear");
 });
 
 test("readSnapshot: every read of the shutter tick — pose, FOV (zoomFov when the request's is bad), clock, biome, the underwater eye and its tint, entities", () => {
@@ -953,6 +1119,99 @@ test("cameraEntities (B's visibleEntities): mobs are found; spectators, invisibl
     assert.deepEqual(got, ["minecraft:sheep", "minecraft:cow"], "a mob is found (the engine's excludeGameModes would drop it)");
     assert.deepEqual(cameraEntities(dim, { x: 8.5, y: -58.4, z: 10 }, 96, 1, self, []).map((e) => e.typeId), ["minecraft:sheep"], "the nearest n");
     assert.deepEqual(cameraEntities({ getEntities: () => { throw new Error("x"); } }, { x: 0, y: 0, z: 0 }, 96, 64, null, []), [], "a failing query: none");
+    // with the picture's view (v0.2): only what the picture can show — looking +z from x 8.5, the sheep and the cow at
+    // z 10 are 90° off; looking +x they are ahead
+    const box = (e) => ({ ...e, getAABB: () => ({ center: { x: e.location.x, y: e.location.y + 0.65, z: e.location.z }, extent: { x: 0.45, y: 0.65, z: 0.45 } }) });
+    const dim2 = fakeDimension(f.c, stageWorld());
+    dim2.items.push(box(far), box(cow), box(sheep), self);
+    const eye = { x: 3.5, y: -58.4, z: 10 };
+    assert.deepEqual(cameraEntities(dim2, eye, 96, 64, self, [], { dir: { x: 1, y: 0, z: 0 }, vfov: 60, aspect: 4 / 3 }).map((e) => e.typeId), ["minecraft:sheep", "minecraft:cow"]);
+    assert.deepEqual(cameraEntities(dim2, eye, 96, 64, self, [], { dir: { x: 0, y: 0, z: 1 }, vfov: 60, aspect: 4 / 3 }), [], "looking south: nothing of them is in the picture");
+});
+
+test("readSnapshot in a crowd (v0.2): 140 chickens beside and behind the photographer, all nearer than a cow 30 blocks ahead — the cow is in the snapshot (the closest: 2 × 64 query read 64 chickens and never the cow); zoomed in, a mob outside the narrower picture is left out", () => {
+    const f = fakeCtx();
+    const env = fakeEnv();
+    const meadow = createFakeWorld();
+    meadow.fill(-40, -61, -40, 60, -61, 60, "grass_block");
+    const dim = fakeDimension(f.c, meadow);
+    const p = fakePlayer({ dim, rot: { x: 0, y: 0 } }); // head (8.5, −58.38, 8.5), looking south (+z), level
+    const head = p.getHeadLocation();
+    const mob = (typeId, id, x, z, w, h) => ({
+        typeId, id, isValid: true, location: { x, y: -60, z }, getEffect: () => undefined, getGameMode: () => "Survival", getRotation: () => ({ x: 0, y: 0 }),
+        getComponent: () => undefined, getAABB: () => ({ center: { x, y: -60 + h / 2, z }, extent: { x: w / 2, y: h / 2, z: w / 2 } }),
+    });
+    // the crowd: 90°…270° off the view direction, 2–12 blocks from the eye
+    for (let i = 0; i < 140; i++) {
+        const a = ((90 + (i % 19) * 10) * Math.PI) / 180, d = 2 + (i % 11);
+        dim.items.push(mob("minecraft:chicken", `c${i}`, head.x + Math.sin(a) * d, head.z + Math.cos(a) * d, 0.6, 0.8));
+    }
+    dim.items.push(mob("minecraft:cow", "cow", head.x + 2, head.z + 30, 0.9, 1.3), mob("minecraft:pig", "pig", head.x + 20, head.z + 30, 0.9, 0.9), p);
+    const s1 = readSnapshot(f.ctx, env, p, { tick: 1, mode: "plain", zoom: 1, vfov: zoomFov(1), tele: false });
+    assert.deepEqual(s1.params.entities.map((e) => e.id), ["cow", "pig"], "1× (60°): the cow and the pig 34° off, no chicken (none is in the picture), not the photographer");
+    const s2 = readSnapshot(f.ctx, env, p, { tick: 1, mode: "plain", zoom: 2, vfov: zoomFov(2), tele: false });
+    assert.deepEqual(s2.params.entities.map((e) => e.id), ["cow"], "2× (32.2°): the pig is outside the picture's cone (25.7°)");
+    // the capture core draws what the snapshot holds: the cow is in the result's mob list
+    const res = runCapture({ ...s1.params, w: 80, h: 60, adaptive: false }, dimensionAdapter(dim, env));
+    assert.ok(res.mobs.some(([k]) => k === "entity.cow.name"), JSON.stringify(res.mobs));
+    assert.ok(res.stats.entities > 0);
+    // turned round, the crowd is the picture: the nearest 64 of it
+    const back = fakePlayer({ dim, rot: { x: 0, y: 180 }, id: "-101" });
+    const s3 = readSnapshot(f.ctx, env, back, { tick: 1, mode: "plain", zoom: 1, vfov: zoomFov(1), tele: false });
+    assert.equal(s3.params.entities.length, 64);
+    assert.ok(s3.params.entities.every((e) => e.typeId === "minecraft:chicken" || e.typeId === "minecraft:player"));
+});
+
+test("readSnapshot asks with the picture's own view (v0.2): its pitch (a bat overhead is the picture of a photographer looking up, the cow ahead is not), its 4:3 corners (a mob in the corner 88 blocks out), the telephoto origin when the request has one — and the photographer is never among the own picture's entities", () => {
+    const f = fakeCtx();
+    const env = fakeEnv();
+    const dim = fakeDimension(f.c, createFakeWorld());
+    const head = { x: 8.5, y: -58.38, z: 8.5 };
+    const mob = (typeId, id, x, y, z, w, h) => ({
+        typeId, id, isValid: true, location: { x, y, z }, getEffect: () => undefined, getGameMode: () => "Survival", getRotation: () => ({ x: 0, y: 0 }),
+        getComponent: () => undefined, getAABB: () => ({ center: { x, y: y + h / 2, z }, extent: { x: w / 2, y: h / 2, z: w / 2 } }),
+    });
+    // a photographer as the engine has one: with a box, a game mode and effects (the eye is inside the own box)
+    const person = (rot, id) => {
+        const p = fakePlayer({ dim, rot, id });
+        return Object.assign(p, {
+            getEffect: () => undefined, getGameMode: () => "Survival",
+            getAABB: () => ({ center: { x: head.x, y: head.y - 1.62 + 0.9, z: head.z }, extent: { x: 0.3, y: 0.9, z: 0.3 } }),
+        });
+    };
+    const ids = (p, shot = {}) => readSnapshot(f.ctx, env, p, { tick: 1, mode: "plain", zoom: 1, vfov: zoomFov(1), tele: false, ...shot }).params.entities.map((e) => e.id);
+    const bat = mob("minecraft:bat", "bat", head.x, head.y + 30, head.z + 6, 0.5, 0.9);
+    const cow = mob("minecraft:cow", "cow", head.x, -60, head.z + 30, 0.9, 1.3);
+    // the corner: 96 % of the way to the picture's top left corner, 88 blocks out (42.7° off the axis: inside the 4:3
+    // cone of 43.9°, outside a square picture's 39.2° even with the box's slack)
+    const cam = rayCamera(basisFromRotation(0, 0), CAPTURE_W, CAPTURE_H, zoomFov(1));
+    const c = screenDir(cam, -0.96, 0.96);
+    const corner = mob("minecraft:parrot", "corner", head.x + c.x * 88, head.y + c.y * 88, head.z + c.z * 88, 0.5, 0.9);
+    const level = person({ x: 0, y: 0 }, "-1"), up = person({ x: -70, y: 0 }, "-2"), back = person({ x: 0, y: 180 }, "-3");
+    dim.items.push(bat, cow, corner, level);
+    assert.deepEqual(ids(level), ["cow", "corner"], "level: the cow ahead and the mob in the corner; not the bat overhead, not the photographer");
+    dim.items[3] = up;
+    assert.deepEqual(ids(up), ["bat"], "looking 70° up: the bat overhead alone");
+    dim.items[3] = back;
+    assert.deepEqual(ids(back), [], "turned round: none of them, and never the photographer");
+    assert.equal(CAPTURE_W / CAPTURE_H, 4 / 3, "the picture's aspect is the capture's");
+    // the yaw as getRotation gives it: 90 faces −x (west), −90 faces +x
+    const goat = mob("minecraft:goat", "goat", head.x - 20, -60, head.z, 0.9, 1.3);
+    const west = person({ x: 0, y: 90 }, "-4"), east = person({ x: 0, y: -90 }, "-5");
+    dim.items.length = 0;
+    dim.items.push(goat, cow, west);
+    assert.deepEqual(ids(west), ["goat"], "facing west: the goat 20 blocks west, not the cow to the south");
+    dim.items[2] = east;
+    assert.deepEqual(ids(east), [], "facing east: neither");
+    // a telephoto request: the camera's own location is the origin of the query and of the cone — a mob 100 blocks from
+    // the head (60 from the camera) is in the picture, one between the head and the camera is behind it
+    const origin = { x: head.x, y: head.y, z: head.z + 40 };
+    const far = mob("minecraft:pig", "far", head.x, -60, head.z + 100, 0.9, 0.9), between = mob("minecraft:sheep", "between", head.x, -60, head.z + 25, 0.9, 1.3);
+    dim.items.length = 0;
+    dim.items.push(far, between, level);
+    assert.deepEqual(ids(level), ["between"], "from the eye: the far one is out of the 96 blocks");
+    assert.deepEqual(ids(level, { origin }), ["far"], "from the telephoto camera 40 blocks ahead");
+    assert.deepEqual(readSnapshot(f.ctx, env, level, { tick: 1, mode: "plain", zoom: 1, vfov: zoomFov(1), tele: true, origin }).params.origin, origin);
 });
 
 test("copies, full inventory: a camera whose roll a copy filled loses the frame and is marked full (n = cap, its m kept); the next shutter refuses up front with the hint (no capture runs); a freed slot rewinds it via the pending set", () => {

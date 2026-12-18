@@ -39,6 +39,7 @@ import {
     serializeFilm, filmLore, checkSnapshotItem, snapLore, dpMax,
 } from "../core/item_data.js";
 import { tr } from "../text.js";
+import { visibleEntities as queryVisibleEntities } from "./entities.js";
 
 const LOG = "[FilmCamera]";
 /** The player inventory slots our scans cover (hotbar included). */
@@ -985,40 +986,25 @@ export const ctx = {
     },
 
     /**
-     * Entities a camera can see near `origin` (spec §6; shared by capture and the thermal markers): no spectators,
-     * items, orbs, projectiles, clouds or lightning, not `self`, not invisible (unless includeInvisible), the nearest n.
+     * Entities a camera can see near `origin` (spec §6): no spectators, items, orbs, projectiles, clouds or lightning,
+     * not `self`, not invisible (unless includeInvisible), the nearest n — with `view` (a picture or a viewfinder: its
+     * unit direction, vertical FOV in degrees and aspect, default 4:3) the nearest n IN that view. The query is
+     * engine/entities.js (the capture's cameraEntities runs the same one): the engine's `closest` cut counts every
+     * direction, so it asks wide and picks here — a crowd beside or behind the viewer never hides a mob ahead — and it
+     * never passes excludeGameModes, which drops EVERY non-player entity on BDS 1.26.66.1 / 1.26.70.3 (F45; spectators
+     * are filtered in JavaScript).
      * @param {Dimension} dimension
      * @param {Vector3} origin
      * @param {number} radius
      * @param {number} n
-     * @param {{ self?: Entity, includeInvisible?: boolean }} [o]
+     * @param {{ self?: Entity, includeInvisible?: boolean, view?: { dir: Vector3, vfov: number, aspect?: number } }} [o]
      * @returns {Entity[]}
      */
     visibleEntities(dimension, origin, radius, n, o = {}) {
-        let found;
-        try {
-            // No excludeGameModes: on BDS 1.26.66.1 / 1.26.70.3 that filter drops EVERY non-player entity (areas A and B,
-            // E2E 2026-12-13) — spectators are filtered below in JavaScript instead.
-            found = dimension.getEntities({
-                location: origin, maxDistance: radius, excludeTypes: [...NOT_VISIBLE_TYPES], closest: Math.max(1, 2 * n),
-            });
-        } catch (e) {
-            error("visibleEntities", e);
-            return [];
-        }
-        /** @type {{ e: Entity, d: number }[]} */
-        const out = [];
-        for (const e of found) {
-            try {
-                if (!e.isValid || (o.self && e.id === o.self.id)) continue;
-                if (e.typeId === "minecraft:player" && String(/** @type {Player} */ (e).getGameMode()) === GameMode.Spectator) continue;
-                if (!o.includeInvisible && e.getEffect("invisibility") !== undefined) continue;
-                const l = e.location;
-                out.push({ e, d: (l.x - origin.x) ** 2 + (l.y - origin.y) ** 2 + (l.z - origin.z) ** 2 });
-            } catch { /* gone */ }
-        }
-        out.sort((a, b) => a.d - b.d);
-        return out.slice(0, n).map((x) => x.e);
+        return queryVisibleEntities(dimension, origin, radius, n, {
+            self: o.self, includeInvisible: o.includeInvisible, view: o.view, hiddenTypes: NOT_VISIBLE_TYPES,
+            onError: (e) => error("visibleEntities", e),
+        });
     },
 
     /** E2E seams the areas honour (never changed in play). */

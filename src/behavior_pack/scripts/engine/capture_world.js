@@ -7,6 +7,9 @@
 //                                 this server knows (an id from a newer vanilla-data must never fail a whole re-cast).
 //  * entitySnap(e)                one entity as the shutter sees it (getAABB, type, body yaw, name key, colour, chest
 //                                 armour, fire).
+//  * cameraEntities(…, view)      the entities of a picture: the nearest ENTITY_MAX IN VIEW (engine/entities.js — the
+//                                 engine's `closest` cut counts every direction, so the query is wide and the picture's
+//                                 cone picks; a crowd beside or behind the photographer never hides a mob in the frame).
 //  * readSnapshot(ctx, env, p, s) EVERY read of the shutter tick (spec §6 step 2, §4): pose, FOV, clock, weather, biome,
 //                                 underwater eye, build height, entities → { base (header fields), params (createCapture,
 //                                 with the v0.2 capture rules CAPTURE_RULES) }.
@@ -17,10 +20,15 @@
 //                                 encodeStoreFrame (core/codec.js createStoreFrameEncoder, unit-tested).
 //  * headerOf(record)             a stored frame's header without parsing its payload (the rewind's t0): a whole record,
 //                                 the joined parts of one, or its part 0 alone (the header is always in part 0).
-//  * weather: WX_PROPERTY (world DP filmcam:wx, kept by after.weatherChange, F22), weatherWord(), readWeather().
+//  * weather: WX_PROPERTY (world DP filmcam:wx, kept by after.weatherChange, F22), weatherWord(), weatherOfEvent()
+//    (the overworld's event, whatever case its dimension id has), readWeather(); skyWeather() / shutterWeather(): by day
+//    the open sky's own light tells the weather, and the shutter believes it before the stored word — the engine fires no
+//    weatherChange when a night's sleep ends the rain.
 
 import { FRAME_SIZES, createStoreFrameEncoder, fitHeader } from "../core/codec.js";
 import { REACH_MAX } from "../core/reach.js";
+import { forwardFromRotation } from "../core/raymath.js";
+import { visibleEntities, SPECTATOR } from "./entities.js";
 import { zoomCode, zoomFov } from "../core/zoom.js";
 import { MODES, ZOOMS } from "../core/item_data.js";
 
@@ -35,13 +43,23 @@ const SIZES = /** @type {readonly { w: number, h: number }[]} */ (FRAME_SIZES);
 const SIZE = SIZES.find((s) => s.w === CAPTURE_SIZE.w && s.h === CAPTURE_SIZE.h) ?? SIZES[0];
 export const CAPTURE_W = SIZE.w;
 export const CAPTURE_H = SIZE.h;
-/** Entities the capture snapshots: visibleEntities(origin, 96, 64) (spec §6 step 2). */
+/** Entities the capture snapshots: the nearest 64 in the picture's view within 96 blocks (spec §6 step 2; v0.2: in view). */
 export const ENTITY_RADIUS = 96;
 export const ENTITY_MAX = 64;
 /** The albedo palette version written into every header (ALBEDO_V1). */
 export const HEADER_PAL = 1;
 /** World dynamic property with the overworld weather ("clear" | "rain" | "thunder"), kept by after.weatherChange. */
 export const WX_PROPERTY = "filmcam:wx";
+/**
+ * The times of day (ticks) at which the open sky's light tells the weather apart, and its lowest value for each
+ * weather there (skyWeather). BDS 1.26.66.1 (review probes of 2026-12-17: every 500 ticks round the clock, every 50
+ * around dawn and dusk; one run each, the weather settled for 125 ticks): from 0 to 12000 the sky light of the open sky
+ * is 15 when clear, 12 in rain and 10 in a thunderstorm (9 within 50 ticks of both ends); after 12000 dusk darkens it
+ * (clear: 14 at 12050, 12 at 12500, 9 at 13000), at night it is 4 in every weather, and dawn ends at 0. After a weather
+ * change it moves by 1 about every 30 ticks (clear → rain: 15 → 12 in 90 ticks), so for a few seconds it reads the
+ * weather the sky still shows.
+ */
+export const SKY_WX = Object.freeze({ from: 0, to: 12000, clear: 14, rain: 11, thunder: 8, settled: 15 });
 /** Plane bytes the store-record encoder takes per step (R1: 4·w·h in all; ≈ 0.1–0.2 ms a step on emulated BDS). */
 export const ENCODE_POSITIONS = 480;
 /**
@@ -101,6 +119,21 @@ export function weatherWord(v) {
 }
 
 /**
+ * The weather word a weatherChange event carries for the OVERWORLD, or null for another dimension's event. The id is
+ * compared without case: BDS 1.26.66.1 names the dimension "overworld" in the event of a /weather command (and of
+ * Dimension.setWeather) but "Overworld", with a capital O, in the event of a change the weather cycle makes by itself —
+ * the rain that starts and stops in every survival world (E2E 'capture: the weather'). An event that names no
+ * dimension is taken for the overworld's.
+ * @param {any} ev a WeatherChangeAfterEvent
+ * @returns {Weather | null}
+ */
+export function weatherOfEvent(ev) {
+    const d = ev?.dimension;
+    if (typeof d === "string" && !d.toLowerCase().endsWith("overworld")) return null;
+    return weatherWord(ev?.newWeather);
+}
+
+/**
  * The weather the world DP holds (unknown = clear, spec §6 step 2; corrected by the first weatherChange).
  * @param {{ get(key: string): unknown } | undefined} kv
  * @returns {Weather}
@@ -111,6 +144,73 @@ export function readWeather(kv) {
     } catch {
         return "clear";
     }
+}
+
+/**
+ * The weather the open sky's light shows at a time of day, or null when the light cannot tell: outside the day
+ * (SKY_WX.from … to), without a reading, or a light below every weather's (the read was no open sky).
+ * @param {unknown} tod world.getTimeOfDay()
+ * @param {unknown} light the sky light level of the open sky (0 … 15)
+ * @returns {Weather | null}
+ */
+export function skyWeather(tod, light) {
+    if (!finite(tod) || !finite(light) || tod < SKY_WX.from || tod > SKY_WX.to) return null;
+    if (light >= SKY_WX.clear) return "clear";
+    if (light >= SKY_WX.rain) return "rain";
+    return light >= SKY_WX.thunder ? "thunder" : null;
+}
+
+/**
+ * The sky light of the open sky over `at` in the overworld, or null: the brightest of the world's top layer and the
+ * layer above it (BDS 1.26.66.1: a read above the build height returns the open sky's light; a block at the very top
+ * reads 0 inside it). Other dimensions have no sky light (0) and no weather: null.
+ * @param {any} dim a Dimension
+ * @param {Vec3} at
+ * @param {{ min: number, max: number } | undefined} heightRange
+ * @returns {number | null}
+ */
+export function openSkyLight(dim, at, heightRange) {
+    let id = "";
+    try {
+        id = String(dim.id);
+    } catch { /* no id: no sky */ }
+    if (!heightRange || !id.toLowerCase().endsWith("overworld")) return null;
+    /** @type {number | null} */
+    let best = null;
+    for (const y of [heightRange.max - 1, heightRange.max]) {
+        try {
+            const v = dim.getSkyLightLevel({ x: at.x, y, z: at.z });
+            if (finite(v) && (best === null || v > best)) best = v;
+        } catch { /* no reading there */ }
+    }
+    return best;
+}
+
+/**
+ * The weather of a shutter tick: what the open sky shows when it can tell (skyWeather: the overworld, by day), else the
+ * stored word. The stored word comes from after.weatherChange, and the engine fires none when the players sleep through
+ * the rain: the night is skipped, the sky is clear, the word still says "rain" (BDS 1.26.66.1, 3 of 3 probes: rain and
+ * thunder, daylight cycle on and off) — until the next change of the weather, which can be days away. So a clear sky by
+ * day also puts "clear" back into the world DP (the one write of the shutter tick's reads: the next night's pictures
+ * read the word) — only at the full light of a settled clear sky (SKY_WX.settled: a rain that has just begun leaves the
+ * sky at 15 for its first 30 ticks, a wrong word then is the risk taken; at 14 it is fading one way or the other). Rain
+ * or thunder seen in the sky go into the header only: just after a rain's end the sky is still dark for a few seconds,
+ * and a word written then would be wrong all night.
+ * @param {{ kv?: { get(key: string): unknown, set?(key: string, value: any): unknown } }} ctx
+ * @param {unknown} tod world.getTimeOfDay(), or null when it could not be read
+ * @param {number | null} light openSkyLight()
+ * @returns {Weather}
+ */
+export function shutterWeather(ctx, tod, light) {
+    const stored = readWeather(ctx.kv);
+    const sky = skyWeather(tod, light);
+    if (!sky) return stored;
+    if (sky === "clear" && stored !== "clear" && /** @type {number} */ (light) >= SKY_WX.settled) {
+        try {
+            ctx.kv?.set?.(WX_PROPERTY, "clear");
+        } catch { /* the header is right all the same */ }
+    }
+    return sky;
 }
 
 // ── the Dimension adapter (core/capture_plan.js CaptureWorld) ─────────────────
@@ -215,43 +315,27 @@ export function entitySnap(e) {
     }
 }
 
-/** GameMode.Spectator's value (2.8.0 string enum). */
-export const SPECTATOR = "Spectator";
+export { SPECTATOR };
 
 /**
  * The entities a camera can see near `origin` (spec §6 visibleEntities): no spectators, no item / orb / projectile /
- * cloud / lightning types (`hiddenTypes`), not `self`, not invisible, the nearest n.
- * B's own copy of the ctx.visibleEntities rules (written while the shared query still passed excludeGameModes:
- * [Spectator], which drops EVERY non-player entity — F45; the shared one no longer does). Spectators are filtered here in
- * JavaScript, never by the engine query.
+ * cloud / lightning types (`hiddenTypes`), not `self`, not invisible, the nearest n — with a `view` (the picture: its
+ * direction, FOV and aspect) the nearest n IN VIEW, so a crowd beside or behind the photographer never pushes a mob in
+ * the frame out of the list (v0.2). The query itself is engine/entities.js visibleEntities, the one ctx.visibleEntities
+ * runs too (B had its own copy while the shared query still passed excludeGameModes: [Spectator], which drops EVERY
+ * non-player entity — F45): a wide `closest`, one location read each, the picture's cone, then the full reads;
+ * spectators are filtered in JavaScript, never by the engine query.
  * @param {any} dim
  * @param {Vec3} origin
  * @param {number} radius
  * @param {number} n
  * @param {any} self
  * @param {readonly string[]} hiddenTypes
+ * @param {import("./entities.js").EntityView} [view]
  * @returns {any[]}
  */
-export function cameraEntities(dim, origin, radius, n, self, hiddenTypes) {
-    let found;
-    try {
-        found = dim.getEntities({ location: origin, maxDistance: radius, excludeTypes: [...hiddenTypes], closest: Math.max(1, 2 * n) });
-    } catch {
-        return [];
-    }
-    /** @type {{ e: any, d: number }[]} */
-    const out = [];
-    for (const e of found) {
-        try {
-            if (!e.isValid || (self && e.id === self.id)) continue;
-            if (e.typeId === PLAYER && String(e.getGameMode()) === SPECTATOR) continue;
-            if (e.getEffect("invisibility") !== undefined) continue;
-            const l = e.location;
-            out.push({ e, d: (l.x - origin.x) ** 2 + (l.y - origin.y) ** 2 + (l.z - origin.z) ** 2 });
-        } catch { /* gone */ }
-    }
-    out.sort((a, b) => a.d - b.d);
-    return out.slice(0, n).map((x) => x.e);
+export function cameraEntities(dim, origin, radius, n, self, hiddenTypes, view) {
+    return visibleEntities(dim, origin, radius, n, { self: self ?? undefined, hiddenTypes, view });
 }
 
 // ── the shutter tick ───────────────────────────────────────────────────────────
@@ -288,9 +372,10 @@ function isWaterAt(block) {
 
 /**
  * Every read of the shutter tick (spec §6 step 2; §4: the pose of the shutter tick): the job's start() only runs
- * createCapture on what this returns, however late it starts. Entities: cameraEntities (B's copy of the
- * ctx.visibleEntities rules; spectators filtered in JavaScript, F45).
- * @param {{ now(): number, version: string, kv: { get(key: string): unknown } }} ctx
+ * createCapture on what this returns, however late it starts. Entities: cameraEntities with the picture's view (the
+ * ctx.visibleEntities query; spectators filtered in JavaScript, F45).
+ * The weather is shutterWeather's: the sky's own by day, else the stored word.
+ * @param {{ now(): number, version: string, kv: { get(key: string): unknown, set?(key: string, value: any): unknown } }} ctx
  * @param {CaptureEnv} env
  * @param {any} player
  * @param {ShotRequest} shot
@@ -337,15 +422,19 @@ export function readSnapshot(ctx, env, player, shot) {
     } catch { /* no sky rule above the build height */ }
     /** @type {EntitySnap[]} */
     const entities = [];
-    for (const e of cameraEntities(dim, origin, ENTITY_RADIUS, ENTITY_MAX, player, env.hiddenEntityTypes ?? [])) {
+    // the picture's own view (the pose and FOV of this tick, the capture's aspect): its entities are the nearest IN it
+    const view = { dir: forwardFromRotation(yaw, pitch), vfov, aspect: CAPTURE_W / CAPTURE_H };
+    for (const e of cameraEntities(dim, origin, ENTITY_RADIUS, ENTITY_MAX, player, env.hiddenEntityTypes ?? [], view)) {
         const s = entitySnap(e);
         if (s) entities.push(s);
     }
     const tick = ctx.now();
+    const tod = clock(env.timeOfDay, Number.NaN); // NaN: the time could not be read (the header then says noon)
     /** @type {HeaderBase} */
     const base = {
         w: CAPTURE_W, h: CAPTURE_H, mode, zoom, vfov: round(vfov), tele: shot?.tele ? 1 : 0, dim: String(dim.id), biome,
-        tod: clock(env.timeOfDay, 6000), day: clock(env.day, 0), moon: clock(env.moonPhase, 0), wx: readWeather(ctx.kv),
+        tod: finite(tod) ? tod : 6000, day: clock(env.day, 0), moon: clock(env.moonPhase, 0),
+        wx: shutterWeather(ctx, tod, openSkyLight(dim, origin, heightRange)),
         uw: uw ? 1 : 0, eye: [round(origin.x), round(origin.y), round(origin.z)], yaw: round(yaw), pitch: round(pitch),
         by: String(player.name), byId: String(player.id), at: clock(env.absoluteTime, tick), tick, av: String(ctx.version),
     };

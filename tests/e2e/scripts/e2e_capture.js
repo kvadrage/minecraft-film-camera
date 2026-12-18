@@ -15,7 +15,8 @@ import { camera, loadedCamera, filmRolls, exposedFilm, fillInventory, give } fro
 import { __captureTest } from "./engine/capture_engine.js";
 import { __filmTest } from "./engine/film_engine.js";
 import { SHUTTER_SOUND, WINDER_SOUND, WINDER_DELAY_TICKS, SHUTTER_NEAR_VOLUME, CLICK_HOLD_TICKS } from "./engine/capture_area.js";
-import { WX_PROPERTY, headerOf, dimensionAdapter, cameraEntities, entitySnap, CAPTURE_W, CAPTURE_H } from "./engine/capture_world.js";
+import { WX_PROPERTY, headerOf, dimensionAdapter, cameraEntities, entitySnap, readSnapshot, weatherOfEvent, openSkyLight, skyWeather, CAPTURE_W, CAPTURE_H, ENTITY_MAX, ENTITY_RADIUS } from "./engine/capture_world.js";
+import { CAMERA_QUERY_MAX, BOX_REACH, LARGE_TYPES } from "./engine/entities.js";
 import { MC_ENV } from "./engine/capture_env.js";
 import { decodeStoreFrame, encodeStoreFrame, encodeStoreFrameW1, storeRecordParts, utf8Bytes } from "./core/codec.js";
 import { castSteps, runCapture, createCapture, stepCapture, captureDone, captureResult } from "./core/capture_plan.js";
@@ -28,7 +29,8 @@ import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, ITEM_FILM, parseCam, parseF
 import { kindOf, albedoOf, heatOf, depthOf, faceOf, hasFlag, depthCode, KIND_BLOCK, KIND_ENTITY, KIND_HAZE, KIND_SKY, FLAG_GLASS, FLAG_WATER, FLAG_EMISSIVE, FLAG_FOLIAGE, HEAT_HOT, FACE_UP } from "./core/pixel.js";
 import { blockColor } from "./data/block_colors_v1.js";
 import { zoomFov } from "./core/zoom.js";
-import { basisFromRotation, rayCamera, rayDir, rayExitCell, faceExitT, hitDistance } from "./core/raymath.js";
+import { viewHalfAngle } from "./core/entity_view.js";
+import { basisFromRotation, forwardFromRotation, rayCamera, rayDir, rayBox, rayExitCell, faceExitT, hitDistance } from "./core/raymath.js";
 
 const Z = ZONES.capture;
 const FLOOR = Y - 1;
@@ -71,6 +73,24 @@ async function photographer(name, x, z, yaw = 0, mode = GameMode.Survival, pitch
     return sim;
 }
 
+/**
+ * A mob that is never a baby. dim.spawnEntity gives a BABY 5 % of the time for cows, sheep, pigs, chickens and
+ * villagers (the vanilla minecraft:entity_spawned event: weight 95 adult / 5 baby; BDS 1.26.66.1 data) — half the box,
+ * a quarter of the pixels, under MODEL_MIN_ROWS sooner — so a mob whose box, pixels or model a check reads is grown up:
+ * now, and once more after the entity's own spawn event has surely run (read it ≥ 3 ticks later).
+ */
+function grownUp(e) {
+    const grow = () => { try { if (e.isValid) e.triggerEvent("minecraft:ageable_grow_up"); } catch { /* not ageable */ } };
+    grow();
+    system.runTimeout(grow, 2);
+    return e;
+}
+/** A mob that stays where it is (slowness 255). */
+function pinned(e, ticks = 2400) {
+    try { e.addEffect("slowness", ticks, { amplifier: 255, showParticles: false }); } catch { /* */ }
+    return e;
+}
+
 // ── the stage scene ────────────────────────────────────────────────────────────
 test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone, a barrier, a torch and a sheep in front of a wall — decodes as expected, no ray throws, TPS ≥ 19; v0.2: the shot is taken at once (the camera counts it, the shutter sound to the photographer, the winder 9 ticks later), the frame exposes in slices of the 20-ms budget, nothing via dimension.playSound, no 'Exposing…' line", async () => {
     // the photographer at (16, 36) looks south at a wall 12 blocks away; the wall fills the whole 4:3 frame, so no ray
@@ -90,7 +110,7 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
         fill(12, FLOOR, 39, 13, FLOOR, 40, "lava");
         cmd(`setblock 14 ${Y} 45 glowstone`);
         cmd(`setblock 15 ${Y} 40 torch`);
-        sheep = dim.spawnEntity("minecraft:sheep", { x: 20.5, y: Y, z: 45.5 });
+        sheep = grownUp(dim.spawnEntity("minecraft:sheep", { x: 20.5, y: Y, z: 45.5 })); // its pixels are checked: never a lamb
         sheep.addEffect("slowness", 600, { amplifier: 255, showParticles: false });
         const sim = spawnSim("filmcam_stage", 16, 36, 0);
         await sleep(20);
@@ -98,8 +118,11 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
         camera(sim, { slot: 0 });
         filmRolls(sim, 2, 1);
         M.ctx.soundAt = (d, loc, id, o) => { sounds.push({ dim: d.id, loc, id, o }); return realSoundAt(d, loc, id, o); };
-        info("ctx.visibleEntities sees (foundation: its excludeGameModes filter drops every mob on BDS; B queries without it)",
+        check("ctx.visibleEntities sees the sheep (no engine excludeGameModes filter: it would drop every mob, F45) and not the photographer",
+            M.ctx.visibleEntities(dim, sim.getHeadLocation(), 96, 64, { self: sim }).some((e) => e.id === sheep.id) &&
+            !M.ctx.visibleEntities(dim, sim.getHeadLocation(), 96, 64, { self: sim }).some((e) => e.id === sim.id),
             M.ctx.visibleEntities(dim, sim.getHeadLocation(), 96, 64, { self: sim }).map((e) => e.typeId));
+        check("the sheep is an adult (extent.y 0.65; a lamb's box is half that)", sheep.getAABB().extent.y > 0.6, sheep.getAABB().extent);
         const from = CAPTURE.calls.length;
         const t0 = system.currentTick, ms0 = Date.now();
         M.ENGINE.capture.shutter(sim, shot());
@@ -302,7 +325,8 @@ test("capture: depths from the ray, never block.location + faceLocation (F49) �
         const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, 0));
         check("the frame was stored and decodes", dec.ok === true, dec.ok === true ? "ok" : dec);
         if (dec.ok !== true) return;
-        const W = dec.header.w, H = dec.header.h; // the shutter's frame size (160×120 in v0.2)
+        // the frame's own size (80×60 in v0.1, CAPTURE_W×CAPTURE_H now): every pixel is judged by its own ray
+        const W = dec.header.w, H = dec.header.h, scale = (W * H) / (80 * 60);
         const camR = rayCamera(basisFromRotation(rot.y, rot.x), W, H, zoomFov(1));
         const inPond = (x, z) => x >= POND.x0 && x < POND.x1 + 1 && z >= POND.z0 && z < POND.z1 + 1;
         let floor = 0, pond = 0, edge = 0, up = 0;
@@ -330,10 +354,10 @@ test("capture: depths from the ray, never block.location + faceLocation (F49) �
             }
         }
         info("floor and pond pixels", { w: W, h: H, floor, pond, edge, up, eye: { x: r3(o.x), y: r3(o.y), z: r3(o.z) }, rot, top: dec.header.top });
-        // 3,000 of an 80×60 frame's 4,800 pixels, at any frame size
-        check("every floor pixel: a block word, face Up, at depthCode(the distance to the floor plane along its ray), no water flag", floor >= 0.625 * W * H && up === 0 && floorBad.length === 0,
+        check(`the frame has the capture's size (${CAPTURE_W}×${CAPTURE_H}); the pixels below are read at that size`, W === CAPTURE_W && H === CAPTURE_H, { W, H });
+        check("every floor pixel: a block word, face Up, at depthCode(the distance to the floor plane along its ray), no water flag", floor >= 3000 * scale && up === 0 && floorBad.length === 0,
             { floor, up, bad: floorBad.length, first: floorBad.slice(0, 6) });
-        check("every pond pixel whose ray reaches the bottom inside the pond: the water flag and the BOTTOM's depth (not the water itself)", pond >= 40 && pondBad.length === 0,
+        check("every pond pixel whose ray reaches the bottom inside the pond: the water flag and the BOTTOM's depth (not the water itself)", pond >= 40 * scale && pondBad.length === 0,
             { pond, edge, bad: pondBad.length, first: pondBad.slice(0, 6) });
     } finally {
         fill(POND.x0, FLOOR, POND.z0, POND.x1, FLOOR, POND.z1, "grass_block");
@@ -572,10 +596,11 @@ test("capture: v0.2 core — bit-exact with the v0.1 core on this engine (every 
         const adapter = dimensionAdapter(dim, MC_ENV);
         const real = [];
         try {
-            real.push(dim.spawnEntity("minecraft:cow", { x: 11.5, y: Y, z: 44.5 }), dim.spawnEntity("minecraft:pig", { x: 19.5, y: Y, z: 42.5 }));
+            // adults (their boxes go into every pose's snapshot: the same picture and timings in every run)
+            real.push(grownUp(dim.spawnEntity("minecraft:cow", { x: 11.5, y: Y, z: 44.5 })), grownUp(dim.spawnEntity("minecraft:pig", { x: 19.5, y: Y, z: 42.5 })));
             for (const e of real) e.addEffect("slowness", 600, { amplifier: 255, showParticles: false });
         } catch (e) { info("v0.2 core: no real mobs", String(e)); }
-        await sleep(2);
+        await sleep(4);
         const snaps = [...cameraEntities(dim, Q_POSES[0].origin, 96, 64, null, MC_ENV.hiddenEntityTypes).map(entitySnap).filter(Boolean), ...Q_MOBS];
         info("v0.2 core: real entities snapshotted (type, body yaw)", snaps.filter((s) => s.id).map((s) => [s.typeId, s.yaw]));
         check("the real mobs carry a finite body yaw from getRotation() (what a model turns by)", real.length === 0 || snaps.filter((s) => s.id).every((s) => Number.isFinite(s.yaw)), snaps.filter((s) => s.id).map((s) => s.yaw));
@@ -1487,23 +1512,654 @@ test("capture: sightings beyond the 36 slots (F41) — a film in the player's en
     }
 });
 
-// ── weather ─────────────────────────────────────────────────────────────────────
-test("capture: the weather — a weather change is kept in the world DP filmcam:wx (the frame header's wx)", async () => {
+// ── v0.2: the picture's entities are the nearest IN VIEW ─────────────────────────
+// The engine's entity query cuts with `closest: k` in EVERY direction. The v0.1 query asked for the 2 × 64 nearest
+// around the photographer, so from 128 entities on (a pen, a herd, a village beside or behind) a mob in the frame was
+// never read: no entity pixels, not in the header's mob list. engine/entities.js asks wide (CAMERA_QUERY_MAX), reads one
+// location each and keeps the nearest inside the picture's cone (core/entity_view.js).
+const CROWD = Object.freeze({ x0: 2, x1: 30, z0: 32, z1: 35, wallZ: 60, sim: { x: 16, z: 37 }, cowZ: 55.5, n: 150 });
+test(`capture: a crowd beside the photographer (v0.2) — ${CROWD.n} chickens in a pen beside and behind, every one nearer than a cow 18 blocks ahead: the engine's closest-128 cut never returns the cow, the picture's query does; a real shutter picture has the cow in its header's mob list and entity pixels where the cow stands, no chicken; ctx.visibleEntities with the view agrees; the cost of the shutter tick's reads in the crowd — beside, and AROUND the photographer (the query's worst case), where the picture with the query's entities is, pixel for pixel, the picture with every entity`, async () => {
+    const mobs = [];
+    let roll;
+    const addChickens = async (n) => {
+        for (let i = 0; i < n; i++) {
+            const k = mobs.length;
+            // two rows inside the pen (z 33.3 / 34.4), x 3.3 … 29.7
+            mobs.push(pinned(dim.spawnEntity("minecraft:chicken", { x: 3.3 + ((k * 0.37) % 26.4), y: Y, z: k % 2 ? 33.3 : 34.4 }), 6000));
+            if (i % 50 === 49) await sleep(1);
+        }
+    };
     try {
-        // a known start: a world that already rains fires no weatherChange for 'weather rain' (nothing changes), and the
-        // world's own weather cycle runs during the suite; the change itself may take a few seconds under a busy VM
-        cmd("weather clear");
-        await waitFor(() => M.ctx.kv.get(WX_PROPERTY) === "clear", 200, 2);
-        await sleep(5);
-        cmd("weather rain");
-        const rain = await waitFor(() => M.ctx.kv.get(WX_PROPERTY) === "rain", 200, 2);
-        check("weather rain → filmcam:wx 'rain'", !!rain, M.ctx.kv.get(WX_PROPERTY));
-        cmd("weather thunder");
-        const thunder = await waitFor(() => M.ctx.kv.get(WX_PROPERTY) === "thunder", 200, 2);
-        check("weather thunder → 'thunder'", !!thunder, M.ctx.kv.get(WX_PROPERTY));
+        // the pen: glass, two blocks high (no ray of a picture taken looking south meets it); a wall closes the view
+        fill(CROWD.x0, Y, CROWD.z0, CROWD.x1, Y + 1, CROWD.z0, "glass");
+        fill(CROWD.x0, Y, CROWD.z1, CROWD.x1, Y + 1, CROWD.z1, "glass");
+        fill(CROWD.x0, Y, CROWD.z0, CROWD.x0, Y + 1, CROWD.z1, "glass");
+        fill(CROWD.x1, Y, CROWD.z0, CROWD.x1, Y + 1, CROWD.z1, "glass");
+        fill(0, Y, CROWD.wallZ, 31, Y + 14, CROWD.wallZ, "stone");
+        const sim = await photographer("filmcam_crowd", CROWD.sim.x, CROWD.sim.z, 0, GameMode.Survival, 0);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 2, 1);
+        const cow = pinned(grownUp(dim.spawnEntity("minecraft:cow", { x: CROWD.sim.x + 0.5, y: Y, z: CROWD.cowZ })), 6000);
+        mobs.push(cow);
+        await addChickens(CROWD.n);
+        await sleep(20);
+        const eye = sim.getHeadLocation(), rot = sim.getRotation();
+        const hidden = MC_ENV.hiddenEntityTypes;
+        const dist = (e) => { const l = e.location; return Math.hypot(l.x - eye.x, l.y - eye.y, l.z - eye.z); };
+        const chickens = mobs.filter((e) => e.isValid && e.typeId === "minecraft:chicken");
+        const cowDist = dist(cow);
+        check(`the scene: ${CROWD.n} chickens, all behind the photographer (z < the eye's − 2) and nearer than the cow; the cow an adult ${Math.round(cowDist)} blocks ahead; the photographer looks south, level`,
+            chickens.length === CROWD.n && chickens.every((e) => e.location.z < eye.z - 2 && dist(e) < cowDist) && cow.getAABB().extent.y > 0.6 && Math.abs(rot.x) < 1.5 && Math.abs(rot.y) < 1.5,
+            { chickens: chickens.length, nearest: Math.min(...chickens.map(dist)), farthest: Math.max(...chickens.map(dist)), maxZ: Math.max(...chickens.map((e) => e.location.z)), eyeZ: eye.z, cowDist, cowBox: cow.getAABB().extent, rot });
+        // the engine fact behind the bug: `closest` counts every direction
+        const cut = dim.getEntities({ location: eye, maxDistance: ENTITY_RADIUS, excludeTypes: [...hidden], closest: 2 * ENTITY_MAX });
+        check(`the engine's cut: getEntities({ closest: ${2 * ENTITY_MAX} }) around the eye returns ${2 * ENTITY_MAX} entities and not the cow (what the v0.1 snapshot read)`,
+            cut.length === 2 * ENTITY_MAX && !cut.some((e) => e.id === cow.id), { n: cut.length, types: [...new Set(cut.map((e) => e.typeId))] });
+        const wide = dim.getEntities({ location: eye, maxDistance: ENTITY_RADIUS, excludeTypes: [...hidden], closest: CAMERA_QUERY_MAX });
+        check(`…the wide cut (closest: ${CAMERA_QUERY_MAX}) returns the cow among all of them`, wide.some((e) => e.id === cow.id) && wide.length >= CROWD.n + 2, wide.length);
+        const view = { dir: forwardFromRotation(rot.y, rot.x), vfov: zoomFov(1), aspect: CAPTURE_W / CAPTURE_H };
+        const inView = cameraEntities(dim, eye, ENTITY_RADIUS, ENTITY_MAX, sim, hidden, view);
+        check("cameraEntities with the picture's view: the cow, and only it (nothing else is in the picture)", inView.length === 1 && inView[0].id === cow.id, inView.map((e) => e.typeId));
+        const around = cameraEntities(dim, eye, ENTITY_RADIUS, ENTITY_MAX, sim, hidden);
+        check(`…without a view it is the nearest ${ENTITY_MAX} around the eye: chickens, no cow, never the photographer`, around.length === ENTITY_MAX && around.every((e) => e.typeId === "minecraft:chicken"), [...new Set(around.map((e) => e.typeId))]);
+        const viaCtx = M.ctx.visibleEntities(dim, eye, ENTITY_RADIUS, ENTITY_MAX, { self: sim, view });
+        const viaCtx24 = M.ctx.visibleEntities(dim, eye, 64, 24, { self: sim, view: { dir: view.dir, vfov: view.vfov } });
+        check("ctx.visibleEntities with the view: the cow too (n 64 within 96 blocks; n 24 within 64 blocks, the default 4:3 aspect)", viaCtx.length === 1 && viaCtx[0].id === cow.id && viaCtx24.length === 1 && viaCtx24[0].id === cow.id,
+            { n64: viaCtx.map((e) => e.typeId), n24: viaCtx24.map((e) => e.typeId) });
+        check("…and without one the nearest n around, the photographer left out", M.ctx.visibleEntities(dim, eye, ENTITY_RADIUS, 5, { self: sim }).every((e) => e.typeId === "minecraft:chicken") &&
+            M.ctx.visibleEntities(dim, eye, ENTITY_RADIUS, 5, { self: sim }).length === 5);
+        // the real shutter
+        const e0 = engineErrorCount();
+        const ms0 = Date.now();
+        M.ENGINE.capture.shutter(sim, shot());
+        const shutterMs = Date.now() - ms0;
+        const job = M.ctx.queue.jobOf(sim.id);
+        roll = job?.data?.roll;
+        check("the shutter's snapshot (job.data.params.entities) holds the cow and nothing else", job?.data?.params?.entities?.length === 1 && job.data.params.entities[0].id === cow.id && job.data.params.entities[0].typeId === "minecraft:cow",
+            job?.data?.params?.entities?.map((e) => e.typeId));
+        await settled(sim);
+        const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, 0));
+        check("the frame was stored and decodes, no engine error", dec.ok === true && engineErrorsSince(e0).length === 0, dec.ok === true ? "ok" : { dec, errors: engineErrorsSince(e0) });
+        if (dec.ok !== true) return;
+        const h = dec.header, W = h.w, H = h.h;
+        check("the header's mob list: the cow, once — no chicken", (h.mobs ?? []).length === 1 && h.mobs[0][0] === "entity.cow.name" && h.mobs[0][1] === 1, h.mobs);
+        // entity pixels where the cow stands: every entity pixel's ray meets the cow's box (0.5 block of slack: the model
+        // is turned and its long side passes the square box), and the pixel aimed at the box centre is an entity pixel
+        const box = cow.getAABB();
+        const slack = 0.5;
+        const min = { x: box.center.x - box.extent.x - slack, y: box.center.y - box.extent.y - slack, z: box.center.z - box.extent.z - slack };
+        const max = { x: box.center.x + box.extent.x + slack, y: box.center.y + box.extent.y + slack, z: box.center.z + box.extent.z + slack };
+        const camR = rayCamera(basisFromRotation(h.yaw, h.pitch), W, H, h.vfov);
+        const o = { x: h.eye[0], y: h.eye[1], z: h.eye[2] };
+        const to = { x: box.center.x - o.x, y: box.center.y - o.y, z: box.center.z - o.z };
+        const toLen = Math.hypot(to.x, to.y, to.z);
+        let ent = 0, outside = 0, best = -2, bestKind = -1, bestAt = null;
+        for (let j = 0; j < H; j++) {
+            for (let i = 0; i < W; i++) {
+                const w = dec.words[j * W + i], d = rayDir(camR, i, j);
+                const cos = (d.x * to.x + d.y * to.y + d.z * to.z) / toLen;
+                if (cos > best) { best = cos; bestKind = kindOf(w); bestAt = [i, j]; }
+                if (kindOf(w) !== KIND_ENTITY) continue;
+                ent++;
+                if (!rayBox(o, d, min, max)) outside++;
+            }
+        }
+        // the cow's box is 1.3 high: at 18 blocks about 1.3 · H / (2 · 18 · tan 30°) rows
+        const rows = (2 * box.extent.y * H) / (2 * toLen * Math.tan((h.vfov * Math.PI) / 360));
+        info("the cow in the picture", { mobs: h.mobs, entityPixels: ent, outsideTheBox: outside, centrePixel: bestAt, rows: Math.round(rows * 10) / 10, cowDist: Math.round(toLen * 10) / 10, shutterMs });
+        check("entity pixels where the cow stands: the pixel aimed at its box centre is an entity pixel, every entity pixel's ray meets its box, and there are many (≥ a fifth of rows²)",
+            bestKind === KIND_ENTITY && ent >= (rows * rows) / 5 && outside === 0, { bestKind, bestAt, ent, outside, rows });
+        // the cost of the shutter tick's reads (Date.now: 1-ms steps, so the mean of many calls)
+        const timeIt = (fn, reps) => { const t0 = Date.now(); let r; for (let i = 0; i < reps; i++) r = fn(); return { us: Math.round(((Date.now() - t0) * 1000) / reps), r }; };
+        const oldSnapshot = () => { // the v0.1 query and its 64 full reads
+            const found = dim.getEntities({ location: eye, maxDistance: ENTITY_RADIUS, excludeTypes: [...hidden], closest: 2 * ENTITY_MAX });
+            const out = [];
+            for (const e of found) {
+                if (!e.isValid || e.id === sim.id) continue;
+                if (e.typeId === "minecraft:player" && String(e.getGameMode()) === "Spectator") continue;
+                if (e.getEffect("invisibility") !== undefined) continue;
+                const l = e.location;
+                out.push({ e, d: (l.x - eye.x) ** 2 + (l.y - eye.y) ** 2 + (l.z - eye.z) ** 2 });
+            }
+            out.sort((p, q) => p.d - q.d);
+            return out.slice(0, ENTITY_MAX).map((x) => entitySnap(x.e)).filter(Boolean);
+        };
+        const cost = async (label) => {
+            const n = mobs.filter((e) => e.isValid).length;
+            const query = timeIt(() => dim.getEntities({ location: eye, maxDistance: ENTITY_RADIUS, excludeTypes: [...hidden], closest: CAMERA_QUERY_MAX }).length, 30);
+            await sleep(1);
+            const newRead = timeIt(() => cameraEntities(dim, eye, ENTITY_RADIUS, ENTITY_MAX, sim, hidden, view).map(entitySnap).length, 30);
+            await sleep(1);
+            const oldRead = timeIt(() => oldSnapshot().length, 30);
+            await sleep(1);
+            const snap = timeIt(() => readSnapshot(M.ctx, MC_ENV, sim, shot()).params.entities.length, 30);
+            await sleep(1);
+            const r = { mobs: n, returned: query.r, wideQueryUs: query.us, entitiesNewUs: newRead.us, entitiesNew: newRead.r, entitiesOldUs: oldRead.us, entitiesOld: oldRead.r, readSnapshotUs: snap.us, snapshotEntities: snap.r };
+            info(`the shutter tick's entity reads, ${label} (µs, the mean of 30 calls; emulated BDS)`, r);
+            return r;
+        };
+        const c1 = await cost(`${CROWD.n} chickens beside, the cow in view`);
+        await addChickens(500 - CROWD.n);
+        await sleep(10);
+        const c2 = await cost("500 chickens beside, the cow in view");
+        check("the wider query's cost: all of the shutter tick's reads (readSnapshot) take under 20 ms even with 500 mobs beside the photographer, and the snapshot is still the cow alone",
+            c1.readSnapshotUs < 20000 && c2.readSnapshotUs < 20000 && c1.snapshotEntities === 1 && c2.snapshotEntities === 1 && c2.returned >= 500, { c1: c1.readSnapshotUs, c2: c2.readSnapshotUs, n: [c1.snapshotEntities, c2.snapshotEntities] });
+        // the query's worst case: a crowd AROUND the photographer — every neighbour within BOX_REACH of the eye passes
+        // the location test and gets a box read, in view or not. 120 more chickens in a disc of 6.5 blocks around the
+        // eye (not in the pen's glass: z ≥ 36.4; the pen itself is the crowd behind), and grown mobs with models at the
+        // frame's edges (their long sides pass their square boxes)
+        const AROUND = 120;
+        for (let k = 0, placed = 0; placed < AROUND; k++) {
+            const a = k * 2.39996, r = 1.2 + 5.3 * Math.sqrt((k * 0.61803) % 1);
+            const z = eye.z + Math.cos(a) * r;
+            if (z < CROWD.z1 + 1.4) continue;
+            mobs.push(pinned(dim.spawnEntity("minecraft:chicken", { x: eye.x + Math.sin(a) * r, y: Y, z }), 6000));
+            if (++placed % 40 === 0) await sleep(1);
+        }
+        for (const [type, deg, d] of [["minecraft:horse", 40, 4], ["minecraft:iron_golem", 46, 6], ["minecraft:llama", -39, 5], ["minecraft:pig", 56, 3], ["minecraft:sheep", -60, 4]]) {
+            const a = (deg * Math.PI) / 180;
+            try { mobs.push(pinned(grownUp(dim.spawnEntity(type, { x: eye.x - Math.sin(a) * d, y: Y, z: eye.z + Math.cos(a) * d })), 6000)); } catch (e) { info(`no ${type} at the frame's edge`, String(e)); }
+        }
+        await sleep(20);
+        const near = mobs.filter((e) => e.isValid && dist(e) <= BOX_REACH).length;
+        const c3 = await cost(`500 chickens beside, ${AROUND} around (${near} mobs within ${BOX_REACH} blocks of the eye), mobs at the frame's edges`);
+        check(`the cost with the crowd AROUND the photographer: readSnapshot under 20 ms, its snapshot the nearest in view (more than the cow, at most ${ENTITY_MAX}) — v0.1 read 64 of whatever stood nearest`,
+            c3.readSnapshotUs < 20000 && c3.snapshotEntities > 10 && c3.snapshotEntities <= ENTITY_MAX && near >= 40 && c3.returned >= 500 + AROUND, { us: c3.readSnapshotUs, old: c3.entitiesOldUs, entities: c3.snapshotEntities, near, returned: c3.returned });
+        // nothing in a picture is lost to the query: a capture with the view query's entities against a capture with
+        // EVERY entity around (both snapshots in one tick; 80×60, mob models on), the photographer turned all the way round
+        const adapter = dimensionAdapter(dim, MC_ENV);
+        const eq = { poses: 0, differ: 0, pixels: 0, entityPixels: 0, inView: [Infinity, 0], all: 0, worst: [] };
+        for (const pitch of [0, 35]) {
+            for (let yaw = -180; yaw < 180; yaw += 30) {
+                const v = { dir: forwardFromRotation(yaw, pitch), vfov: zoomFov(1), aspect: 4 / 3 };
+                const A = cameraEntities(dim, eye, ENTITY_RADIUS, 5000, sim, hidden, v).map(entitySnap).filter(Boolean);
+                const B = cameraEntities(dim, eye, ENTITY_RADIUS, 5000, sim, hidden).map(entitySnap).filter(Boolean);
+                const p = { origin: eye, yaw, pitch, w: 80, h: 60, vfov: v.vfov, maxReach: 96, uw: false, plantPass: true, mobModels: true, adaptive: false };
+                const ra = runCapture({ ...p, entities: A }, adapter), rb = runCapture({ ...p, entities: B }, adapter);
+                let d = 0;
+                for (let i = 0; i < ra.words.length; i++) if (ra.words[i] !== rb.words[i]) d++;
+                eq.poses++; eq.all = B.length; eq.entityPixels += rb.stats.entities;
+                eq.inView = [Math.min(eq.inView[0], A.length), Math.max(eq.inView[1], A.length)];
+                if (d) { eq.differ++; eq.pixels += d; if (eq.worst.length < 4) eq.worst.push({ yaw, pitch, d, a: A.length, b: B.length }); }
+                await sleep(1);
+            }
+        }
+        info("the picture with the view query's entities against the picture with every entity around", eq);
+        check("in 24 poses (every 30°, level and 35° down) the picture with the view query's entities is, pixel for pixel, the picture with every entity around — the query drops nothing a picture shows",
+            eq.poses === 24 && eq.differ === 0 && eq.all >= 500 + AROUND && eq.inView[0] > 0 && eq.inView[0] < eq.all / 4 && eq.entityPixels > 5000, eq);
     } finally {
+        for (const e of mobs) try { e.remove(); } catch { /* */ }
+        for (const e of dim.getEntities({ location: { x: 16, y: Y, z: 34 }, maxDistance: 20, type: "minecraft:item" })) try { e.remove(); } catch { /* eggs */ }
+        fill(CROWD.x0, Y, CROWD.z0, CROWD.x1, Y + 1, CROWD.z1, "air");
+        fill(0, Y, CROWD.wallZ, 31, Y + 14, CROWD.wallZ, "air");
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
+// The ender dragon's box (13 × 4 × 13) reaches 10 blocks from its feet — twice BOX_REACH, the margin the query's location
+// test gives every other mob. With that margin alone a dragon beside the photographer was dropped while a part of its box
+// was in the picture; engine/entities.js LARGE_TYPES asks for it by type and gives it its own reach.
+test("capture: an ender dragon beside the photographer (v0.2) — its feet are far outside the picture's cone, a part of its 13 × 4 × 13 box is in the picture: the picture's query returns it, once (by type, with its own reach), the shutter's snapshot holds it, and a capture of that snapshot has its pixels and names it; the dragon lives for one tick", async () => {
+    let dragon, r;
+    const sim = await photographer("filmcam_dragon", 16, 37, 0, GameMode.Survival, 0);
+    const eye = sim.getHeadLocation(), rot = sim.getRotation();
+    const hidden = MC_ENV.hiddenEntityTypes;
+    const view = { dir: forwardFromRotation(rot.y, rot.x), vfov: zoomFov(1), aspect: CAPTURE_W / CAPTURE_H };
+    try {
+        // spawned, read and removed in ONE tick: it never flies, breaks a block or attacks anything
+        dragon = dim.spawnEntity("minecraft:ender_dragon", { x: eye.x + 13, y: Y, z: eye.z + 4 });
+        const box = dragon.getAABB(), loc = dragon.location, id = dragon.id;
+        const count = (list) => list.filter((e) => e.id === id).length;
+        const snap = readSnapshot(M.ctx, MC_ENV, sim, shot());
+        const res = runCapture({ ...snap.params, w: 80, h: 60, adaptive: false }, dimensionAdapter(dim, MC_ENV));
+        r = {
+            box, loc,
+            inView: count(cameraEntities(dim, eye, ENTITY_RADIUS, ENTITY_MAX, sim, hidden, view)),
+            viaCtx: count(M.ctx.visibleEntities(dim, eye, ENTITY_RADIUS, ENTITY_MAX, { self: sim, view })),
+            around: count(cameraEntities(dim, eye, ENTITY_RADIUS, ENTITY_MAX, sim, hidden)),
+            byType: dim.getEntities({ type: "minecraft:ender_dragon", location: eye, maxDistance: ENTITY_RADIUS }).length,
+            snapshot: snap.params.entities.map((e) => e.typeId), mobs: res.mobs, entityPixels: res.stats.entities, total: res.words.length,
+        };
+    } catch (e) {
+        r = { error: String(e) };
+    } finally {
+        try { dragon?.remove(); } catch { /* */ }
+    }
+    info("the dragon beside the photographer", r);
+    if (!check("an ender dragon can be spawned, read and removed in one tick", !r.error && !!r.box && dragon?.isValid === false, r.error ?? "ok")) return;
+    const to = { x: r.loc.x - eye.x, y: r.loc.y - eye.y, z: r.loc.z - eye.z };
+    const d = Math.hypot(to.x, to.y, to.z);
+    const deg = (a) => Math.round((a * 1800) / Math.PI) / 10;
+    const off = Math.acos((to.x * view.dir.x + to.y * view.dir.y + to.z * view.dir.z) / d), half = viewHalfAngle(view.vfov, view.aspect);
+    const reach = LARGE_TYPES.find((t) => t.type === "minecraft:ender_dragon")?.reach ?? 0;
+    check("the dragon's box as the engine gives it: 13 × 4 × 13, its centre 2 above its feet — the far top corner 10.02 blocks from the feet, inside its reach in LARGE_TYPES",
+        Math.abs(r.box.extent.x - 6.5) < 0.01 && Math.abs(r.box.extent.y - 2) < 0.01 && Math.abs(r.box.extent.z - 6.5) < 0.01 && Math.abs(r.box.center.y - r.loc.y - 2) < 0.01 &&
+        reach >= Math.hypot(r.box.extent.x, 2 * r.box.extent.y, r.box.extent.z) && reach > BOX_REACH, { box: r.box, loc: r.loc, reach });
+    check(`the scene: its feet are ${deg(off)}° off the view axis — outside the picture's cone (${deg(half)}°) even with BOX_REACH around them (+${deg(Math.asin(BOX_REACH / d))}° at ${Math.round(d * 10) / 10} blocks), inside it with the dragon's own reach`,
+        off > half + Math.asin(BOX_REACH / d) + 0.05 && off < half + Math.asin(Math.min(1, reach / d)), { off: deg(off), half: deg(half), d });
+    check("the picture's query returns the dragon, once: cameraEntities and ctx.visibleEntities with the view, and the shutter's snapshot (readSnapshot) holds it",
+        r.inView === 1 && r.viaCtx === 1 && r.snapshot.filter((t) => t === "minecraft:ender_dragon").length === 1, { inView: r.inView, viaCtx: r.viaCtx, snapshot: r.snapshot });
+    check("…and without a view it is returned once too (the one wide query); a query by type finds it", r.around === 1 && r.byType === 1, { around: r.around, byType: r.byType });
+    check("a capture of that snapshot shows it: entity pixels at the picture's edge, and the mob list names it once",
+        r.entityPixels >= 20 && r.entityPixels < r.total / 2 && r.mobs.some(([k, n]) => /ender_dragon/.test(k) && n === 1), { entityPixels: r.entityPixels, mobs: r.mobs });
+}, { nocheats: true });
+
+// ── odd places, and photographers who go away while their frames expose ──────────
+/** How many pixels of each kind a frame has. */
+function kindCounts(words) {
+    const c = { sky: 0, haze: 0, block: 0, entity: 0 };
+    for (const w of words) {
+        const k = kindOf(w);
+        if (k === KIND_SKY) c.sky++;
+        else if (k === KIND_HAZE) c.haze++;
+        else if (k === KIND_BLOCK) c.block++;
+        else if (k === KIND_ENTITY) c.entity++;
+    }
+    return c;
+}
+const topPx = (header, key) => (header.top ?? []).find(([k]) => k === key)?.[1] ?? 0;
+
+test("capture: above the build limit and below the world (creative flight) — the shutter works where the world's own reads throw: at y 330, just above the limit and under the bedrock every frame is stored with no ray thrown and no engine error; a level picture is sky above the horizon and haze below (nothing within reach); looking down from above the limit shows the blocks at the world's top, looking up from under the world the bedrock's underside; the biome is empty and the eye dry there", async () => {
+    const TOP = Object.freeze({ x0: 8, x1: 24, z0: 36, z1: 52, y: 319 });
+    let roll;
+    try {
+        const hr = dim.heightRange;
+        check("the overworld's build height: −64 … 320 (max exclusive)", hr.min === -64 && hr.max === 320, hr);
+        fill(TOP.x0, TOP.y, TOP.z0, TOP.x1, TOP.y, TOP.z1, "gold_block");
+        const sim = spawnSim("filmcam_high", 16, 40, 0, GameMode.Creative);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 1, 1);
+        await sleep(10);
+        if (!check("SimulatedPlayer.fly() exists", typeof sim.fly === "function")) return;
+        const gold = blockColor("minecraft:gold_block")?.albedo, bedrock = blockColor("minecraft:bedrock")?.albedo;
+        let n = 0;
+        /** Fly to `feet`, look along `look` (a point 20 blocks away), shoot, and read the frame. */
+        const take = async (label, feet, look) => {
+            const e0 = engineErrorCount();
+            sim.teleport(feet, { dimension: dim, rotation: { x: 0, y: 0 } });
+            sim.fly();
+            await sleep(6);
+            const eye0 = sim.getHeadLocation();
+            try { sim.lookAtLocation({ x: eye0.x + look.x * 20, y: eye0.y + look.y * 20, z: eye0.z + look.z * 20 }); } catch (e) { info("lookAtLocation failed", String(e)); }
+            await sleep(6);
+            const at = sim.location, rot = sim.getRotation(), eye = sim.getHeadLocation();
+            const reads = {};
+            for (const [k, f] of [["getBlock", () => String(dim.getBlock(eye)?.typeId)], ["getBiome", () => String(dim.getBiome(eye)?.id)], ["isChunkLoaded", () => dim.isChunkLoaded(eye)]]) {
+                try { reads[k] = f(); } catch (e) { reads[k] = "THROWS " + String(e).split(":")[0]; }
+            }
+            M.ENGINE.capture.shutter(sim, shot());
+            const job = M.ctx.queue.jobOf(sim.id);
+            roll = roll ?? job?.data?.roll;
+            const ok = await settled(sim, 1200);
+            const last = __captureTest.area()?.last;
+            const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, n));
+            n++;
+            const W = dec.ok ? dec.header.w : 1, H = dec.ok ? dec.header.h : 1;
+            const px = (fx, fy) => (dec.ok ? dec.words[Math.min(H - 1, Math.floor(fy * H)) * W + Math.min(W - 1, Math.floor(fx * W))] : 0);
+            const r = {
+                label, ok: !!ok && dec.ok === true && last?.outcome === "stored", flying: sim.isFlying, y: Math.round(at.y * 10) / 10, pitch: Math.round(rot.x), reads,
+                throws: last?.stats?.throws, lightErrors: last?.stats?.lightErrors, kinds: dec.ok ? kindCounts(dec.words) : null, total: W * H,
+                header: dec.ok ? { eye: dec.header.eye, biome: dec.header.biome, uw: dec.header.uw, reach: dec.header.reach, top: dec.header.top, dim: dec.header.dim } : null,
+                top: px(0.5, 0.02), centre: px(0.5, 0.5), bottom: px(0.5, 0.98), errors: engineErrorsSince(e0),
+            };
+            info(`shot ${label}`, { ...r, top: kindOf(r.top), centre: kindOf(r.centre), bottom: kindOf(r.bottom) });
+            return r;
+        };
+        const fine = (r) => r.ok && r.flying === true && r.throws === 0 && r.errors.length === 0;
+        const LEVEL = { x: 0, y: 0, z: 1 }, DOWN60 = { x: 0, y: -Math.sin(Math.PI / 3), z: 0.5 }, UP60 = { x: 0, y: Math.sin(Math.PI / 3), z: 0.5 };
+        // 1: far above the build limit, level
+        const a = await take("at y 330, level", { x: 16.5, y: 330, z: 40.5 }, LEVEL);
+        check("y 330, level: stored, no ray threw, no engine error; the world's reads at the eye throw there (getBlock, getBiome) and are caught: an empty biome, a dry eye",
+            fine(a) && a.y > 329 && Math.abs(a.pitch) <= 1 && String(a.reads.getBlock).startsWith("THROWS") && String(a.reads.getBiome).startsWith("THROWS") && a.header.biome === "" && a.header.uw === 0 && a.header.eye[1] > 330, a);
+        check("…the picture: sky above the horizon, haze below it (the ground is 390 blocks down, out of reach), no block, no entity",
+            kindOf(a.top) === KIND_SKY && kindOf(a.bottom) === KIND_HAZE && a.kinds.block === 0 && a.kinds.entity === 0 && a.kinds.sky > 0.4 * a.total && a.kinds.haze > 0.4 * a.total && a.kinds.sky + a.kinds.haze === a.total, a.kinds);
+        // 2: just above the limit, looking down at the top layer of the world
+        const b = await take("at y 322, looking 60° down at gold blocks at y 319", { x: 16.5, y: 322, z: 40.5 }, DOWN60);
+        check("y 322 looking down: stored, no throw; rays that start above the build limit meet the blocks at the world's top — the centre pixel is the gold, the header's top list counts it",
+            fine(b) && b.pitch >= 58 && b.pitch <= 62 && kindOf(b.centre) === KIND_BLOCK && albedoOf(b.centre) === gold && topPx(b.header, "tile.gold_block.name") > 0.2 * b.total && b.kinds.sky === 0,
+            { ...b.kinds, pitch: b.pitch, gold: topPx(b.header, "tile.gold_block.name"), centre: [kindOf(b.centre), albedoOf(b.centre), gold], lightErrors: b.lightErrors });
+        // 3: far above, looking up
+        const c = await take("at y 330, looking 60° up", { x: 16.5, y: 330, z: 40.5 }, UP60);
+        check("y 330 looking up: every pixel is sky", fine(c) && c.pitch <= -58 && c.kinds.sky === c.total, { ...c.kinds, pitch: c.pitch });
+        // 4: under the world (the flat world's bedrock is its bottom layer, y −64)
+        const d = await take("at y −70, looking 60° up at the bedrock", { x: 16.5, y: -70, z: 40.5 }, UP60);
+        check("y −70 looking up: stored, no throw; the bedrock's underside — the centre pixel is bedrock, the header's top list names it",
+            fine(d) && d.y < -69 && d.pitch <= -58 && kindOf(d.centre) === KIND_BLOCK && albedoOf(d.centre) === bedrock && topPx(d.header, "tile.bedrock.name") > 0.5 * d.total && d.header.biome === "",
+            { ...d.kinds, pitch: d.pitch, bedrock: topPx(d.header, "tile.bedrock.name"), centre: [kindOf(d.centre), albedoOf(d.centre), bedrock], lightErrors: d.lightErrors, y: d.y });
+        const e = await take("at y −70, level", { x: 16.5, y: -70, z: 40.5 }, LEVEL);
+        check("y −70, level: the bedrock above the horizon, haze below it (the void), no throw", fine(e) && kindOf(e.top) === KIND_BLOCK && kindOf(e.bottom) === KIND_HAZE && e.kinds.block > 0.3 * e.total && e.kinds.haze > 0.4 * e.total, e.kinds);
+        const f = await take("at y −200, level", { x: 16.5, y: -200, z: 40.5 }, LEVEL);
+        check("y −200 (the bedrock out of reach), level: stored, no throw, no block — haze below the horizon and, by the clean-miss rule, sky above it", fine(f) && f.kinds.block === 0 && kindOf(f.bottom) === KIND_HAZE && f.kinds.sky + f.kinds.haze === f.total, f.kinds);
+        check("the camera counted the six frames", camAt(sim)?.film?.n === 6, camAt(sim));
+    } finally {
+        fill(TOP.x0, TOP.y, TOP.z0, TOP.x1, TOP.y, TOP.z1, "air");
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
+const AWAY = Object.freeze({ sim: { x: 16, z: 36 }, cowZ: 44.5, wallZ: 56, gold: { x0: 11, x1: 21, z: 50, y1: Y + 5 } });
+test("capture: the photographer goes away while three frames expose (the scene's chunks stay loaded) — teleported 500 blocks away in the shutter tick, then into the Nether: all three frames are stored each time, with the pose, the dimension and the mobs of the shutter tick (the cow stood there then; it is removed before the rays are cast) and with the blocks as they are when their rays are cast (a wall built a tick after the shutter is in the frames); no engine error, nothing is said to the photographer", async () => {
+    let roll, cow;
+    scriptedStart();
+    try {
+        fill(0, Y, AWAY.wallZ, 31, Y + 14, AWAY.wallZ, "stone");
+        const sim = await photographer("filmcam_away", AWAY.sim.x, AWAY.sim.z, 0, GameMode.Survival, 0);
+        check("the harness sees the photographer's chat", proveChat(sim), CHAT);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 1, 1);
+        cow = pinned(grownUp(dim.spawnEntity("minecraft:cow", { x: AWAY.sim.x + 0.5, y: Y, z: AWAY.cowZ })));
+        await sleep(20);
+        const eye = sim.getHeadLocation();
+        const goldKey = "tile.gold_block.name";
+        /** Three shutters in one tick, `away()` in the same tick, `after()` one tick later; then the frames n0 … n0 + 2. */
+        const three = async (label, away, after) => {
+            const e0 = engineErrorCount(), ch0 = chats.length;
+            const n0 = camAt(sim)?.film?.n ?? 0;
+            for (let k = 0; k < 3; k++) M.ENGINE.capture.shutter(sim, shot());
+            const jobs = M.ctx.queue.jobsOf(String(sim.id));
+            roll = roll ?? jobs[0]?.data?.roll;
+            const pending = jobs.length, snapMobs = jobs.map((j) => (j.data?.params?.entities ?? []).map((s) => s.typeId));
+            away();
+            await sleep(1);
+            await after();
+            const done = await waitFor(() => M.ctx.queue.status().size === 0, 2400, 1);
+            await sleep(12);
+            const frames = [];
+            for (let k = 0; k < 3; k++) {
+                const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, n0 + k));
+                frames.push(dec.ok ? { ok: true, ...kindCounts(dec.words), eye: dec.header.eye, dim: dec.header.dim, mobs: dec.header.mobs, gold: topPx(dec.header, goldKey), reach: dec.header.reach, total: dec.words.length } : { ok: false });
+            }
+            const r = { label, pending, snapMobs, done: !!done, frames, cam: camAt(sim)?.film?.n, errors: engineErrorsSince(e0), said: chats.slice(ch0).filter((c) => c.player === sim.name).map((c) => JSON.stringify(c.message).slice(0, 90)), now: { dim: sim.dimension.id, x: Math.round(sim.location.x) } };
+            info(`three frames, ${label}`, r);
+            return r;
+        };
+        const sameEye = (f) => Math.abs(f.eye[0] - eye.x) < 0.02 && Math.abs(f.eye[1] - eye.y) < 0.02 && Math.abs(f.eye[2] - eye.z) < 0.02;
+        const cowIn = (f) => f.ok && f.entity > 0 && (f.mobs ?? []).some(([k, c]) => k === "entity.cow.name" && c === 1);
+        // 1: 500 blocks away in the shutter tick; a tick later the cow is gone and a gold wall stands behind its place
+        const a = await three("teleported 500 blocks away",
+            () => sim.teleport({ x: 516.5, y: Y, z: 36.5 }, { dimension: dim }),
+            async () => { try { cow.remove(); } catch { /* */ } fill(AWAY.gold.x0, Y, AWAY.gold.z, AWAY.gold.x1, AWAY.gold.y1, AWAY.gold.z, "gold_block"); });
+        check("three captures were pending at the shutter, each with the cow in its snapshot; the photographer is 500 blocks away, the cow removed", a.pending === 3 && a.snapMobs.every((m) => m.length === 1 && m[0] === "minecraft:cow") && a.now.x > 500 && !cow.isValid, a);
+        check("all three frames are stored (the film counts 3), no engine error, nothing said to the photographer", a.done && a.frames.every((f) => f.ok) && a.cam === 3 && a.errors.length === 0 && a.said.length === 0, { cam: a.cam, errors: a.errors, said: a.said });
+        check("each frame has the pose and the dimension of the shutter tick, and the cow of the shutter tick (entity pixels, the header's mob list) although it is gone",
+            a.frames.every((f) => f.ok && sameEye(f) && f.dim === "minecraft:overworld" && cowIn(f)), a.frames);
+        check("…and the blocks as they are when their rays are cast: the gold wall built a tick after the shutter is in the second and third frame (and in most of the first)",
+            a.frames[1].gold > 0.01 * a.frames[1].total && a.frames[2].gold === a.frames[1].gold && a.frames[0].gold > 0 && a.frames[0].gold <= a.frames[1].gold, a.frames.map((f) => f.gold));
+        // 2: back, three more, into the Nether in the shutter tick
+        sim.teleport({ x: AWAY.sim.x + 0.5, y: Y, z: AWAY.sim.z + 0.5 }, { dimension: dim, rotation: { x: 0, y: 0 } });
+        await sleep(20);
+        const b = await three("into the Nether", () => sim.teleport({ x: 16.5, y: 128, z: 36.5 }, { dimension: world.getDimension("nether") }), async () => {});
+        check("into the Nether with three frames pending: all stored (the film counts 6), no engine error, nothing said; the photographer is in the Nether",
+            b.pending === 3 && b.done && b.frames.every((f) => f.ok) && b.cam === 6 && b.errors.length === 0 && b.said.length === 0 && b.now.dim === "minecraft:nether", b);
+        check("…each frame is the overworld scene of the shutter tick (its eye, dimension minecraft:overworld, the gold wall, no mob)",
+            b.frames.every((f) => f.ok && sameEye(f) && f.dim === "minecraft:overworld" && f.gold > a.frames[1].gold && f.gold === b.frames[0].gold && f.entity === 0 && (f.mobs ?? []).length === 0), b.frames);
+        sim.teleport({ x: AWAY.sim.x + 0.5, y: Y, z: AWAY.sim.z + 0.5 }, { dimension: dim });
+        await sleep(10);
+    } finally {
+        scriptedEnd();
+        try { cow?.remove(); } catch { /* */ }
+        fill(AWAY.gold.x0, Y, AWAY.gold.z, AWAY.gold.x1, AWAY.gold.y1, AWAY.gold.z, "air");
+        fill(0, Y, AWAY.wallZ, 31, Y + 14, AWAY.wallZ, "air");
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
+/** A ticking area far from every zone, added for one test and removed in it: removing it unloads its chunks a tick later. */
+const FAR = Object.freeze({ x0: 192, z0: 192, x1: 223, z1: 223, name: "e2e_far", sim: { x: 208, z: 196 }, wallZ: 220 });
+test("capture: frames whose scene is gone — shot outside the suite's ticking areas; the photographer is taken away and the chunks unload (a) in the shutter tick: each of the three frames is stored as haze alone (reach 0, not a ray cast); (b) while the first frame exposes: it keeps what it had and the rest is haze, the two behind it are haze alone. Nothing throws, no job hangs, the film counts every frame, and the photographer is told nothing (today's behaviour: a grey frame, not a lost one)", async () => {
+    let roll;
+    const addArea = async () => {
+        cmd(`tickingarea add ${FAR.x0} -64 ${FAR.z0} ${FAR.x1} -40 ${FAR.z1} ${FAR.name} true`);
+        return !!await waitFor(() => { try { return dim.getBlock({ x: 208, y: FLOOR, z: 208 })?.typeId === "minecraft:grass_block" && dim.isChunkLoaded({ x: FAR.x0 + 1, y: Y, z: FAR.z1 - 1 }) && dim.isChunkLoaded({ x: FAR.x1 - 1, y: Y, z: FAR.z0 + 1 }); } catch { return false; } }, 600, 5);
+    };
+    const loaded = () => { try { return dim.isChunkLoaded({ x: FAR.sim.x, y: Y, z: FAR.sim.z }) === true; } catch { return false; } };
+    const home = { x: 16.5, y: Y, z: 40.5 };
+    scriptedStart();
+    try {
+        if (!check("a ticking area far from the zones (x 192…223, z 192…223) loads", await addArea())) return;
+        const sim = spawnSim("filmcam_gone", FAR.sim.x, FAR.sim.z, 0);
+        sim.teleport({ x: FAR.sim.x + 0.5, y: Y, z: FAR.sim.z + 0.5 }, { dimension: dim, rotation: { x: 0, y: 0 } });
+        check("the harness sees the photographer's chat", proveChat(sim), CHAT);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 1, 1);
+        fill(FAR.x0, Y, FAR.wallZ, FAR.x1, Y + 14, FAR.wallZ, "stone");
+        await sleep(30);
+        /** k shutters in one tick; `delay` ticks later the photographer goes home and the area is removed; the frames. */
+        const shoot = async (label, k, leave, delay = 0) => {
+            const e0 = engineErrorCount(), ch0 = chats.length, lost0 = __captureTest.area()?.stats().lost;
+            const n0 = camAt(sim)?.film?.n ?? 0;
+            for (let i = 0; i < k; i++) M.ENGINE.capture.shutter(sim, shot());
+            roll = roll ?? M.ctx.queue.jobsOf(String(sim.id))[0]?.data?.roll;
+            const pending = M.ctx.queue.jobsOf(String(sim.id)).length;
+            if (delay) await sleep(delay);
+            if (leave) {
+                sim.teleport(home, { dimension: dim });
+                cmd(`tickingarea remove ${FAR.name}`);
+            }
+            await sleep(1);
+            const unloaded = !loaded();
+            const done = await waitFor(() => M.ctx.queue.status().size === 0, 2400, 1);
+            await sleep(12);
+            const frames = [];
+            for (let i = 0; i < k; i++) {
+                const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, n0 + i));
+                frames.push(dec.ok ? { ok: true, ...kindCounts(dec.words), reach: dec.header.reach, total: dec.words.length, stone: topPx(dec.header, "tile.stone.stone.name") } : { ok: false });
+            }
+            const r = { label, pending, unloaded, done: !!done, frames, cam: camAt(sim)?.film?.n, lost: (__captureTest.area()?.stats().lost ?? 0) - (lost0 ?? 0), errors: engineErrorsSince(e0),
+                said: chats.slice(ch0).filter((c) => c.player === sim.name).map((c) => JSON.stringify(c.message).slice(0, 90)) };
+            info(`frames, ${label}`, r);
+            return r;
+        };
+        const quiet = (r) => r.done && r.errors.length === 0 && r.said.length === 0 && r.lost === 0 && r.frames.every((f) => f.ok);
+        const hazeOnly = (f) => f.ok && f.haze === f.total && f.reach === 0;
+        // the control: the scene is there, the frame is a picture of it
+        const c = await shoot("the control (nobody leaves)", 1, false);
+        check("the control: with the area loaded the frame shows the wall and the ground (blocks, hardly any haze)", quiet(c) && !c.unloaded && c.frames[0].block > 0.8 * c.frames[0].total && c.frames[0].stone > 0.3 * c.frames[0].total, c);
+        // (a) gone in the shutter tick
+        const a = await shoot("(a) away and unloaded in the shutter tick", 3, true);
+        check("(a) three frames pending, the scene's chunks unloaded a tick after the shutter: no error, no job hangs, nothing said, none counted lost — all three are stored and the film counts them (4)",
+            a.pending === 3 && a.unloaded && quiet(a) && a.cam === 4, { ...a, frames: undefined });
+        check("…and each is haze alone: every pixel haze, reach 0 (a uniform grey frame)", a.frames.every(hazeOnly), a.frames);
+        // (b) gone while the first frame exposes
+        if (!check("the area loads again", await addArea())) return;
+        sim.teleport({ x: FAR.sim.x + 0.5, y: Y, z: FAR.sim.z + 0.5 }, { dimension: dim, rotation: { x: 0, y: 0 } });
+        await sleep(40);
+        const b = await shoot("(b) away and unloaded 6 ticks after the shutter", 3, true, 6);
+        check("(b) unloaded while the first frame exposes: no error, no job hangs, nothing said, all three stored (the film counts 7)", b.pending === 3 && b.unloaded && quiet(b) && b.cam === 7, { ...b, frames: undefined });
+        check("…the first frame keeps the part exposed before (blocks) and the rest is haze or sky (more of both than the control); the two behind it are haze alone",
+            b.frames[0].block > 0.01 * b.frames[0].total && b.frames[0].block < c.frames[0].block && b.frames[0].haze + b.frames[0].sky > c.frames[0].haze + c.frames[0].sky + 0.05 * c.frames[0].total &&
+            hazeOnly(b.frames[1]) && hazeOnly(b.frames[2]), { control: c.frames[0], frames: b.frames });
+    } finally {
+        scriptedEnd();
+        // the wall goes while its chunks are loaded; then the area for good
+        try {
+            await addArea();
+            fill(FAR.x0, Y, FAR.wallZ, FAR.x1, Y + 14, FAR.wallZ, "air");
+            await sleep(5);
+        } finally {
+            cmd(`tickingarea remove ${FAR.name}`);
+        }
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
+// ── the weather from the sky ─────────────────────────────────────────────────────
+// after.weatherChange is all the engine tells a script about the weather, and it does not always tell: when the players
+// sleep through the rain the night is skipped and the sky is clear, with NO event (BDS 1.26.66.1, probed 2026-12-17:
+// rain and thunder, daylight cycle on and off) — the stored word would say "rain" on every sunny day until the weather
+// changes again. By day the open sky's own light tells the weather (15 clear, 12 rain, 10 thunder at the world's top),
+// so the shutter reads it there and believes it before the stored word (engine/capture_world.js shutterWeather).
+const SKY = Object.freeze({ sim: { x: 16, z: 40 }, bed: { x: 16, z: 42 }, settle: 125 });
+test("capture: the weather of a picture comes from the sky by day (v0.2) — settled, the open sky's light at the world's top is 15 when clear, 12 in rain and 10 in a thunderstorm at noon, 4 at midnight; a shutter believes it before the stored word: a stale 'rain' gives a 'clear' header and filmcam:wx is 'clear' again, a rain and a thunderstorm the stored word knows nothing of give 'rain' and 'thunder' headers and are not written; at night the stored word stands; and a real night's sleep through the rain: the morning's picture is 'clear' and so is the word", async () => {
+    const seen = [];
+    const onWx = (ev) => { try { seen.push({ tick: system.currentTick, dim: String(ev.dimension), prev: String(ev.previousWeather), next: String(ev.newWeather) }); } catch { /* */ } };
+    const tod0 = world.getTimeOfDay();
+    let cycle0 = false, subscribed = false, roll;
+    try { cycle0 = world.gameRules.doDayLightCycle === true; } catch { /* the suite runs with it off */ }
+    const word = () => M.ctx.kv.get(WX_PROPERTY);
+    const setWord = (w) => M.ctx.kv.set(WX_PROPERTY, w);
+    try {
+        world.afterEvents.weatherChange.subscribe(onWx);
+        subscribed = true;
+        const sim = await photographer("filmcam_sky", SKY.sim.x, SKY.sim.z, 0, GameMode.Survival, 20);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 1, 1);
+        const light = () => openSkyLight(dim, sim.getHeadLocation(), dim.heightRange);
+        const snapWx = () => readSnapshot(M.ctx, MC_ENV, sim, shot()).base.wx;
+        /** A real shutter; the stored frame's header weather. */
+        let frames = 0;
+        const shootWx = async () => {
+            M.ENGINE.capture.shutter(sim, shot());
+            roll = roll ?? M.ctx.queue.jobOf(sim.id)?.data?.roll;
+            const after = word();
+            await settled(sim);
+            const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, frames++));
+            return { wx: dec.ok === true ? dec.header.wx : `not stored: ${JSON.stringify(dec).slice(0, 80)}`, wordAfterTheShutter: after };
+        };
+        // noon, a settled clear sky
+        cmd("time set 6000");
         cmd("weather clear");
-        await waitFor(() => M.ctx.kv.get(WX_PROPERTY) === "clear", 40, 2);
+        await sleep(SKY.settle);
+        const clear = { light: light(), tod: world.getTimeOfDay() };
+        check("a settled clear sky at noon: the open sky's light at the world's top is 15 — skyWeather: clear", clear.light === 15 && clear.tod === 6000 && skyWeather(clear.tod, clear.light) === "clear", clear);
+        // the word a slept-through rain leaves behind: the header is clear, and the word again
+        setWord("rain");
+        const stale = await shootWx();
+        check("the stored word says 'rain' under a clear sky (what a night's sleep through the rain leaves): the picture's header says 'clear', and filmcam:wx is 'clear' from the shutter tick on",
+            stale.wx === "clear" && stale.wordAfterTheShutter === "clear" && word() === "clear", { ...stale, word: word() });
+        // rain: the sky shows it, whatever the word says
+        cmd("weather rain");
+        await sleep(SKY.settle);
+        const rain = { light: light(), word: word() };
+        check("settled rain at noon: the sky's light is 12 — skyWeather: rain (and the event put 'rain' into filmcam:wx)", rain.light === 12 && skyWeather(6000, rain.light) === "rain" && rain.word === "rain", rain);
+        setWord("clear");
+        const hidden = await shootWx();
+        check("a rain the stored word knows nothing of (an event the engine never fired): the picture's header says 'rain'; the word is left as it is",
+            hidden.wx === "rain" && hidden.wordAfterTheShutter === "clear" && word() === "clear", { ...hidden, word: word() });
+        cmd("weather thunder");
+        await sleep(SKY.settle);
+        const thunder = { light: light(), word: word() };
+        check("a settled thunderstorm at noon: the sky's light is 10 — skyWeather: thunder", thunder.light === 10 && skyWeather(6000, thunder.light) === "thunder" && thunder.word === "thunder", thunder);
+        setWord("clear");
+        check("…and the shutter's snapshot says 'thunder' whatever the word", snapWx() === "thunder" && word() === "clear", { wx: snapWx(), word: word() });
+        // midnight: the sky's light is the same in every weather, the stored word stands
+        cmd("time set 18000");
+        await sleep(3);
+        const night = { light: light(), tod: world.getTimeOfDay(), clearWord: snapWx() };
+        setWord("thunder");
+        night.thunderWord = snapWx();
+        check("midnight in the thunderstorm: the sky's light is 4 (skyWeather: no word), so the snapshot takes the stored word — 'clear' while it says clear, 'thunder' once it says thunder",
+            night.light === 4 && night.tod === 18000 && skyWeather(night.tod, night.light) === null && night.clearWord === "clear" && night.thunderWord === "thunder", night);
+        // a real night: the photographer sleeps through the rain
+        cmd("weather clear");
+        cmd("gamerule dodaylightcycle true");
+        await sleep(SKY.settle);
+        cmd("time set 13000");
+        cmd("weather rain");
+        await sleep(SKY.settle);
+        const before = { word: word(), light: light(), tod: world.getTimeOfDay() };
+        sim.getComponent("minecraft:inventory").container.setItem(2, new ItemStack("minecraft:bed", 1));
+        sim.selectedSlotIndex = 2;
+        await sleep(4);
+        let placed, used;
+        try { placed = sim.useItemInSlotOnBlock(2, { x: SKY.bed.x, y: FLOOR, z: SKY.bed.z }, Direction.Up); } catch (e) { placed = String(e); }
+        await sleep(8);
+        const bedZ = [SKY.bed.z, SKY.bed.z + 1].find((z) => { try { return dim.getBlock({ x: SKY.bed.x, y: Y, z })?.typeId === "minecraft:bed"; } catch { return false; } });
+        const n0 = seen.length;
+        try { used = bedZ === undefined ? "no bed" : sim.interactWithBlock({ x: SKY.bed.x, y: Y, z: bedZ }); } catch (e) { used = String(e); }
+        await sleep(10);
+        const asleep = sim.isSleeping === true;
+        const morning = await waitFor(() => world.getTimeOfDay() < 1000 && sim.isSleeping !== true, 200, 2);
+        await sleep(20);
+        const events = seen.slice(n0);
+        const woke = { placed, used, asleep, tod: world.getTimeOfDay(), light: light(), word: word(), events };
+        info("the night's sleep through the rain (BDS 1.26.66.1: no weatherChange event at all, so the word still says 'rain' in the morning)", { before, ...woke });
+        check("the photographer slept through the rainy night: in bed at 13000 with 'rain' stored, the morning comes (time of day under 1000) and the sky is clear — its light is 15",
+            before.word === "rain" && before.tod >= 13000 && asleep && !!morning && woke.tod < 1000 && woke.light === 15, { before, ...woke });
+        sim.teleport({ x: SKY.sim.x + 0.5, y: Y, z: SKY.sim.z + 0.5 }, { dimension: dim, rotation: { x: 20, y: 0 } });
+        sim.selectedSlotIndex = 0;
+        await sleep(10);
+        const dawn = await shootWx();
+        check("the morning's picture: its header says 'clear', and filmcam:wx is 'clear' from that shutter on — whether or not the engine fired an event for the night",
+            dawn.wx === "clear" && dawn.wordAfterTheShutter === "clear" && word() === "clear", { ...dawn, word: word(), eventsInTheNight: events.length });
+    } finally {
+        if (subscribed) try { world.afterEvents.weatherChange.unsubscribe(onWx); } catch { /* */ }
+        for (const z of [SKY.bed.z - 1, SKY.bed.z, SKY.bed.z + 1, SKY.bed.z + 2]) try { if (dim.getBlock({ x: SKY.bed.x, y: Y, z })?.typeId === "minecraft:bed") dim.setBlockType({ x: SKY.bed.x, y: Y, z }, "minecraft:air"); } catch { /* */ }
+        await sleep(2);
+        for (const e of dim.getEntities({ location: { x: SKY.bed.x, y: Y, z: SKY.bed.z }, maxDistance: 8, type: "minecraft:item" })) try { e.remove(); } catch { /* the bed's drop */ }
+        cmd(`gamerule dodaylightcycle ${cycle0 ? "true" : "false"}`);
+        cmd(`time set ${tod0}`);
+        cmd("weather clear");
+        await sleep(2);
+        try { setWord("clear"); } catch { /* */ }
+        dropRolls(roll);
+    }
+}, { nocheats: true });
+
+// ── weather ─────────────────────────────────────────────────────────────────────
+// What BDS 1.26.66.1 does (probed 2026-12-17 with a raw subscription logging every event of a full run):
+//  * a /weather command (and Dimension.setWeather) fires before- and after.weatherChange INSIDE the command, in its
+//    tick, with dimension "overworld"; a change the weather cycle makes by itself (a rain that ends when its time is
+//    up) fires them with dimension "Overworld" — a capital O;
+//  * the engine compares the new weather with the one its rain and lightning LEVELS still imply, and those move 0.01 a
+//    tick: for up to 100 ticks after a change the "previous weather" is the old one, and a command for the weather
+//    the fading levels still show fires NO event at all (`weather thunder` within 100 ticks of the `weather clear`
+//    that ended a thunderstorm; `weather rain` 5 ticks after a clear from rain). That was this test's flake: it began
+//    with `weather clear` and went on 5 ticks later, so it failed whenever the suite reached it during a thunderstorm
+//    — the world's own cycle starts one 6,000–18,000 ticks after the last `weather clear`, about the length of a full
+//    run — and passed in every short, filtered run.
+// So: every step starts from a SETTLED sky (WX_SETTLE_TICKS after the last change), and the checks read the event the
+// engine really fired.
+const WX_SETTLE_TICKS = 120;
+test("capture: the weather — a weather change is kept in the world DP filmcam:wx (the frame header's wx): rain, thunder and clear by command, each from a settled sky, in the command's own tick; the weather cycle's own change arrives as dimension \"Overworld\" and weatherOfEvent reads it", async () => {
+    /** @type {{ tick: number, dim: string, prev: string, next: string, word: string | null }[]} */
+    const seen = [];
+    const onWx = (ev) => { try { seen.push({ tick: system.currentTick, dim: String(ev.dimension), prev: String(ev.previousWeather), next: String(ev.newWeather), word: weatherOfEvent(ev) }); } catch { /* */ } };
+    const wx = () => M.ctx.kv.get(WX_PROPERTY);
+    let subscribed = false;
+    try {
+        world.afterEvents.weatherChange.subscribe(onWx);
+        subscribed = true;
+        /** One /weather command: the events it fired within 2 ticks (tick 0 = the command's own) and the DP after them. */
+        const command = async (c) => {
+            const n = seen.length, t = system.currentTick;
+            cmd(c);
+            await sleep(2);
+            return { c, events: seen.slice(n).map((e) => ({ ...e, tick: e.tick - t })), wx: wx() };
+        };
+        const changed = (r, prev, next) => r.events.length === 1 && r.events[0].tick === 0 && r.events[0].prev === prev && r.events[0].next === next && r.events[0].dim === "overworld" && r.wx === next.toLowerCase();
+        // a settled clear sky, whatever the world's own cycle was doing (its levels need 100 ticks to fade)
+        const first = await command("weather clear");
+        await sleep(WX_SETTLE_TICKS);
+        info("the start: `weather clear` (an event only if the world's own weather was not clear)", first);
+        const rain = await command("weather rain");
+        check("weather rain from a settled clear sky: one event in the command's tick (Clear → Rain, dimension \"overworld\"), filmcam:wx 'rain'", changed(rain, "Clear", "Rain"), rain);
+        await sleep(WX_SETTLE_TICKS);
+        const thunder = await command("weather thunder");
+        check("weather thunder from settled rain: Rain → Thunder, filmcam:wx 'thunder'", changed(thunder, "Rain", "Thunder"), thunder);
+        await sleep(WX_SETTLE_TICKS);
+        const clear = await command("weather clear");
+        check("weather clear from a settled thunderstorm: Thunder → Clear, filmcam:wx 'clear'", changed(clear, "Thunder", "Clear"), clear);
+        // the engine's lag, logged (not judged: another build may differ): thunder again while the lightning still fades
+        await sleep(20);
+        const lag = await command("weather thunder");
+        info("`weather thunder` 22 ticks after the clear that ended a thunderstorm (BDS 1.26.66.1: no event at all, so filmcam:wx keeps 'clear' in a thunderstorm — two weather changes within 100 ticks; known)", lag);
+        await command("weather clear");
+        await sleep(WX_SETTLE_TICKS);
+        // the weather cycle's own change: a 5-tick rain ends by itself
+        const n0 = seen.length, t0 = system.currentTick;
+        cmd("weather rain 5");
+        const ended = await waitFor(() => seen.slice(n0).find((e) => e.next === "Clear"), 100, 1);
+        const own = seen.slice(n0).map((e) => ({ ...e, tick: e.tick - t0 }));
+        check("a rain of 5 ticks: Clear → Rain by the command (\"overworld\"), then the cycle's own Rain → Clear 5 ticks later — its dimension id is \"Overworld\" (any case of \"overworld\")",
+            own.length === 2 && own[0].next === "Rain" && own[0].dim === "overworld" && own[0].tick === 0 && !!ended && own[1].prev === "Rain" && own[1].tick >= 4 && own[1].tick <= 8 && /^overworld$/i.test(own[1].dim), own);
+        check("…and weatherOfEvent reads the cycle's own event as the overworld's: 'clear'", own.length === 2 && own[1].word === "clear" && own[0].word === "rain", own.map((e) => [e.dim, e.word]));
+        info("filmcam:wx after the weather cycle's own change (the add-on's handler; 'clear' once engine/capture_area.js onWeather uses weatherOfEvent)", { wx: wx(), dimension: own[1]?.dim });
+    } finally {
+        if (subscribed) try { world.afterEvents.weatherChange.unsubscribe(onWx); } catch { /* */ }
+        cmd("weather clear");
+        await sleep(2);
+        try { M.ctx.kv.set(WX_PROPERTY, "clear"); } catch { /* */ } // the sky is clear: never leave a stale word behind
     }
 }, { nocheats: true });
 
