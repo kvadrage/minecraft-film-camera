@@ -53,7 +53,7 @@ import { PICTURE_MARKERS } from "./core/ui_codes.js";
 import { FRAME_BLOCK, frameKey as photoFrameKey, readRecord } from "./core/frames.js";
 import { CAM_DP, ITEM_CAMERA, ITEM_EXPOSED, ITEM_FILM } from "./core/item_data.js";
 import { kindOf, KIND_BLOCK, KIND_ENTITY, KIND_SKY } from "./core/pixel.js";
-import { SHOT_GAP_TICKS, DEBOUNCE_TICKS } from "./core/press.js";
+import { SHOT_GAP_TICKS, DEBOUNCE_TICKS, newPress, debounceInit } from "./core/press.js";
 import { JOB_WATCHDOG_TICKS, JOB_MAX_TICKS, PLAYER_CAPTURES_MAX, DEVELOP_TURN_TICKS } from "./core/queue.js";
 import { defaults } from "./core/settings.js";
 
@@ -540,15 +540,37 @@ const dyes = (sim, n, slot = 2) => {
 };
 
 // ── the shot gap ───────────────────────────────────────────────────────────────
-test("flow: the shot gap (v0.2) — a double tap on a block within reach takes ONE frame (the second tap, 10 ticks later, is a first event: v0.1.x took a second frame), the Shoot button 10 ticks after a shot takes none (v0.1.x: a second frame) — silently: no sound, no message, nothing consumed; past the gap the next press shoots; three deliberate shots in two seconds are three frames", async () => {
+test("flow: the shot gap (v0.2) — a double tap on a block within reach takes ONE frame (the second tap, 10 ticks later, passes the press debounce — a first event, or 10 quiet ticks: v0.1.x took a second frame — and the shot gap drops it; were it dropped by the debounce on some build: an info line), the Shoot button 10 ticks after a shot passes the debounce and takes none (v0.1.x: a second frame) — the gap's proof on every build — silently: no sound, no message, nothing consumed; past the gap the next press shoots; three deliberate shots in two seconds are three frames", async () => {
     const name = "ff_gap";
-    const taps = [];
-    // the block before-event as its LAST subscriber sees it: after the press router set ev.cancel
+    // every raw press event of the photographer the press router sees (engine/press_engine.js): the block before-event
+    // as its LAST subscriber sees it (after the router set ev.cancel) and the Shoot button's after.itemUse
+    const raw = [];
     const onTap = world.beforeEvents.playerInteractWithBlock.subscribe((ev) => {
         try {
-            if (ev.player.name === name) taps.push({ tick: system.currentTick, first: ev.isFirstEvent, cancel: ev.cancel });
+            if (ev.player.name === name) raw.push({ tick: system.currentTick, src: "block", first: ev.isFirstEvent, cancel: ev.cancel });
         } catch { /* a read failed: the checks see no entry */ }
     });
+    const onUse = world.afterEvents.itemUse.subscribe((ev) => {
+        try {
+            if (ev.source.name === name) raw.push({ tick: system.currentTick, src: "use" });
+        } catch { /* a read failed: the checks see no entry */ }
+    });
+    const taps = { filter: (/** @type {(t: any) => boolean} */ f) => raw.filter((t) => t.src === "block" && f(t)) };
+    /**
+     * Does this raw event pass the press debounce — the router's own rule (core/press.js newPress) over every raw event
+     * of the photographer before it, in order: a first event, or DEBOUNCE_TICKS quiet ticks? Only a press that passes
+     * reaches the shot gap; one that does not is dropped by the debounce, whatever the gap says.
+     */
+    const passes = (/** @type {any} */ e) => {
+        let deb = debounceInit();
+        for (const x of raw) {
+            const d = newPress(deb, x.tick, x.src === "block" ? x.first === true : undefined);
+            deb = d.state;
+            if (x === e) return d.counts;
+        }
+        return false;
+    };
+    const seenSince = (/** @type {number} */ t0) => raw.filter((t) => t.tick >= t0 - DEBOUNCE_TICKS).map((t) => [t.tick - t0, t.src, t.src === "block" ? t.first : "-"]);
     captureStart();
     let roll;
     try {
@@ -566,8 +588,12 @@ test("flow: the shot gap (v0.2) — a double tap on a block within reach takes O
         const said = (from) => captured(from, sim.name, "actionbar").filter((c) => hasKey(c.value, K.busy) || hasKey(c.value, K.done) || hasKey(c.value, K.loaded)).map((c) => (hasKey(c.value, K.busy) ? "busy" : "shot"));
 
         // (a) a double tap on a block within reach: +0 and +10. A simulated player's block taps reach the server at most
-        // once per 10 ticks (a burst at +0, +2 … +10 fired the before-event at +0 and +10 only, BDS 1.26.66.1), and the
-        // one at +10 is a FIRST event: the debounce counts it (v0.1.x: a second frame), the shot gap drops it
+        // once per 10 ticks (a burst at +0, +2 … +10 fired the before-event at +0 and +10 only, BDS 1.26.66.1). On
+        // 1.26.66.1 the one at +10 is a FIRST event; BDS 1.26.30.5 reports both taps with isFirstEvent false, but the one
+        // at +10 comes after 10 quiet ticks (no other raw event between them: measured 2026-12-17) — either way the
+        // router's debounce counts it (v0.1.x: a second frame) and the shot gap drops it. The premise is checked with the
+        // router's own rule over the raw events seen (passes): a build whose debounce dropped the tap itself would make
+        // this part prove nothing about the gap — an info line then, and part (b) proves the gap
         let from = CAPTURE.calls.length;
         const tA = system.currentTick;
         tap();
@@ -578,8 +604,17 @@ test("flow: the shot gap (v0.2) — a double tap on a block within reach takes O
         const camA = camAt(sim);
         roll = camA?.film?.roll;
         check("both taps reached the block before-event and were cancelled (raised: the grass is never used)", pair.length === 2 && pair.every((t) => t.cancel === true), pair.map((t) => [t.tick - tA, t.first, t.cancel]));
-        check("…the second one, 10 ticks after the shot, as a first event: a press the debounce counts (what took a second frame)", pair[1]?.first === true && pair[1].tick - tA < SHOT_GAP_TICKS, pair.map((t) => [t.tick - tA, t.first]));
-        check("ONE frame was taken: the camera counts n 1, one capture job, one shutter sound", camA?.film?.n === 1 && jobsOf(sim).length + (stored(roll, 0) ? 1 : 0) === 1 && shutters(from) === 1,
+        const gapSawIt = pair.length === 2 && passes(pair[1]);
+        if (gapSawIt) {
+            check("…the second one, 10 ticks after the shot, passed the press debounce (what took a second frame in v0.1.x): it is the shot gap that must drop it", pair[1].tick - tA < SHOT_GAP_TICKS,
+                { taps: pair.map((t) => [t.tick - tA, t.first]), rawEvents: seenSince(tA) });
+            if (pair[1].first !== true) {
+                info("THE SHOT GAP'S DOUBLE TAP ON THIS BUILD: the taps come with isFirstEvent false — the second passed the press debounce by its 10 quiet ticks, so the shot gap is what dropped it (part (b), the Shoot button, proves the gap as well)", { taps: pair.map((t) => [t.tick - tA, t.first]), rawEvents: seenSince(tA) });
+            }
+        } else {
+            info("THE SHOT GAP'S DOUBLE TAP ON THIS BUILD: the second tap came with isFirstEvent false and fewer than 10 quiet ticks — the press debounce dropped it before the shot gap could (one frame either way); part (b), the Shoot button, proves the gap", { taps: pair.map((t) => [t.tick - tA, t.first]), rawEvents: seenSince(tA) });
+        }
+        check(`ONE frame was taken: the camera counts n 1, one capture job, one shutter sound (${gapSawIt ? "the shot gap" : "the press debounce"} dropped the second tap)`, camA?.film?.n === 1 && jobsOf(sim).length + (stored(roll, 0) ? 1 : 0) === 1 && shutters(from) === 1,
             { n: camA?.film?.n, jobs: jobsOf(sim).length, shutters: shutters(from) });
         check("the dropped tap was silent: no 'Camera busy', no second 'Click!', no Film Roll used", !said(from).includes("busy") && counts(sim)[ITEM_FILM] === 1, { said: [...new Set(said(from))], rolls: counts(sim)[ITEM_FILM] });
         await sleep(8); // 20 ticks after the shot, 10 after the dropped tap
@@ -590,12 +625,19 @@ test("flow: the shot gap (v0.2) — a double tap on a block within reach takes O
         check("the winder of each accepted shot played, none for the dropped tap", captured(from, sim.name, "sound").filter((c) => c.value === WINDER_SOUND).length === 2);
         await queueEmpty();
 
-        // (b) the Shoot button: 10 quiet ticks re-arm it (the press debounce) — within the gap it takes no frame
+        // (b) the Shoot button: 10 quiet ticks re-arm it (the press debounce) — within the gap it takes no frame. This is
+        // the gap's proof on every build: the press passes the debounce (checked with the router's own rule over the raw
+        // events seen), so nothing but the shot gap can drop it
         await sleep(PRESS_GAP);
         from = CAPTURE.calls.length;
+        const tB = system.currentTick;
         check("the Shoot button takes frame 3", (await shoot(sim)) === 2, camAt(sim)?.film);
         await sleep(DEBOUNCE_TICKS - 2); // the button again exactly 10 ticks after the shot
+        const tAgain = system.currentTick;
         const again = await shoot(sim);
+        const useAgain = raw.find((t) => t.src === "use" && t.tick >= tAgain);
+        check("the button 10 ticks after the shot passed the press debounce (10 quiet ticks: the router's rule over every raw event seen) — so only the shot gap can drop it", !!useAgain && passes(useAgain) && useAgain.tick - tB < SHOT_GAP_TICKS,
+            { rawEvents: seenSince(tB) });
         check("the button 10 ticks after the shot: no frame (v0.1.x took one), no sound, no message", again === -1 && camAt(sim)?.film?.n === 3 && shutters(from) === 1 && !said(from).includes("busy"),
             { again, n: camAt(sim)?.film?.n, shutters: shutters(from), said: [...new Set(said(from))] });
         await sleep(DEBOUNCE_TICKS); // 10 quiet ticks since that press (22 since the shot)
@@ -615,6 +657,7 @@ test("flow: the shot gap (v0.2) — a double tap on a block within reach takes O
             { next: rollInfo(M.ctx.store, roll)?.next, n: camAt(sim)?.film?.n });
     } finally {
         world.beforeEvents.playerInteractWithBlock.unsubscribe(onTap);
+        world.afterEvents.itemUse.unsubscribe(onUse);
         captureEnd();
         clearStage();
         try { if (roll) deleteRoll(M.ctx.store, roll); } catch { /* gone */ }
