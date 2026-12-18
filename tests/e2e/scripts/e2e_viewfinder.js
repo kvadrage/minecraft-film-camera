@@ -19,7 +19,11 @@ import { MARKER_KEY, serializeMarker, planMarker } from "./core/marker.js";
 import { VF_CODE, TITLE_CLEAR } from "./core/ui_codes.js";
 import { fovForZoom } from "./core/zoom.js";
 import { NV_SIG } from "./core/nv_policy.js";
-import { PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM, SIZE_MAX, MIN_ANGLE, NEAR_POINTS_D, coneHalfAngle, targetsV2 } from "./core/thermal.js";
+import {
+    PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM, SIZE_MAX, MIN_ANGLE, NEAR_POINTS_D, coneHalfAngle, targetsV2,
+    HOT_SIZE, HOT_LIFT, RAY_BUDGET, VIEWER_BUDGET, CANDIDATE_MAX, HOT_JITTER, HOT_GRID_PERIOD, WATER_READ_BUDGET, WATER_WALK_MAX,
+    waterWalk, pictureHalfAngle,
+} from "./core/thermal.js";
 import { parseCam } from "./core/item_data.js";
 import { deleteRoll } from "./core/film_store.js";
 
@@ -93,13 +97,69 @@ const inAir = (q) => {
     }
 };
 /**
- * A hot-block marker the viewer can see (F49): just outside the cell (≤ 0.15: the hit point pulled 0.1 toward the eye),
- * in an air cell, and the line of sight eye → marker does not pass through the block.
+ * A hot-block marker the viewer can see whole (F49; the v0.2 walk: discs half sunk into lava and magma): HOT_LIFT off
+ * the block — more than its disc's radius HOT_SIZE, over the centre of the struck face —, in an air cell, and the line
+ * of sight eye → marker does not pass through the block.
  */
 const inFrontOf = (eye, q, cell) => {
     const d = boxDist(q, cellBox(cell));
-    return d > 0 && d <= 0.15 && inAir(q) && !segmentHitsBox(eye, q, cellBox(cell));
+    return d > HOT_SIZE && d <= HOT_LIFT + 0.01 && inAir(q) && !segmentHitsBox(eye, q, cellBox(cell));
 };
+/** Markers that belong to a hot cell: within HOT_LIFT of it (and a little more). */
+const nearCell = (q, cell) => boxDist(q, cellBox(cell)) <= HOT_LIFT + 0.05;
+/**
+ * A small hot block's marker (core hotPoint: fire, a torch, a lantern …): on a line of sight from the eye into the cell,
+ * HOT_LIFT before the ray enters it.
+ */
+const onLineBefore = (eye, q, cell) => {
+    const d = { x: q.x - eye.x, y: q.y - eye.y, z: q.z - eye.z }, n = Math.hypot(d.x, d.y, d.z);
+    const u = { x: d.x / n, y: d.y / n, z: d.z / n };
+    let t0 = 0, t1 = Infinity;
+    for (const k of ["x", "y", "z"]) {
+        if (Math.abs(u[k]) < 1e-12) { if (eye[k] < cell[k] || eye[k] > cell[k] + 1) return false; continue; }
+        let ta = (cell[k] - eye[k]) / u[k], tb = (cell[k] + 1 - eye[k]) / u[k];
+        if (ta > tb) [ta, tb] = [tb, ta];
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+    }
+    return t0 <= t1 && Math.abs(t0 - n - HOT_LIFT) < 1e-4;
+};
+/**
+ * A mob that does not walk away (slowness 255, as the thermal spike pinned them) and is an ADULT (F55: 5 % of spawned
+ * cows are calves; ageable_grow_up now and once more after the entity's own spawn event). Pushed onto `list`.
+ * @param {any[]} list @param {string} type @param {{x: number, y: number, z: number}} at the feet
+ */
+function pinnedMob(list, type, at) {
+    const e = dim.spawnEntity(type, at);
+    try { e.addEffect("slowness", 2400, { amplifier: 255, showParticles: false }); } catch { /* */ }
+    const grow = () => { try { if (e.isValid) e.triggerEvent("minecraft:ageable_grow_up"); } catch { /* not ageable */ } };
+    grow();
+    system.runTimeout(grow, 2);
+    list.push(e);
+    return e;
+}
+/**
+ * Every emission of one thermal viewer, read right after the thermal tick that made it (the engine's tick wrapped): its
+ * spawns (each names its candidate: core emitV2 Spawn.id), rays and the core's stats, and the script time of that tick.
+ * stop() unwraps it (also call it in finally).
+ * @param {any} T the thermal engine @param {string} id the viewer
+ */
+function watchEmissions(T, id) {
+    const list = [];
+    const orig = T.tick;
+    let on = true;
+    T.tick = (now) => {
+        const e0 = T.stats.emissions;
+        const t0 = Date.now();
+        try {
+            orig(now);
+        } finally {
+            const ms = Date.now() - t0;
+            const v = T.viewer(id);
+            if (on && v && T.stats.emissions > e0) list.push({ tick: now, ms, rays: v.rays, stats: v.lastStats, spawns: v.last.map((sp) => ({ ...sp })), served: new Map(v.served) });
+        }
+    };
+    return { list, stop: () => { if (on) { T.tick = orig; on = false; } } };
+}
 
 // ── raise, the marker, the client state, Sneak ─────────────────────────────────
 test("viewfinder: raise — a real press right after selecting the camera raises it: marker, locks, HUD, first person, FOV, overlay code, sound, status + hint, first-raise line; Sneak restores all of it", async () => {
@@ -490,11 +550,13 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
         check("…with our night vision (613, amplifier 0, no particles)", nv && nv.a === 0 && nv.d > NV_SIG - 10 && nv.d <= NV_SIG, nv);
 
         const eye0 = sim.getHeadLocation();
-        cow = dim.spawnEntity("minecraft:cow", { x: eye0.x, y: Y, z: eye0.z + 4 });
-        // an adult (5 % of spawned cows are calves, half the box: fewer marker points per emission) — now, and again
-        // after the entity's own spawn event; the markers are read ≥ 30 ticks later
-        for (const t of [0, 2]) system.runTimeout(() => { try { if (cow?.isValid) cow.triggerEvent("minecraft:ageable_grow_up"); } catch { /* */ } }, t);
-        magma = { x: Math.floor(eye0.x) + 1, y: Y + 1, z: Math.floor(eye0.z) + 3 }; // a hot block at eye height, right of the cow
+        // an adult that does not walk (pinnedMob: slowness 255, grown up): in a full run of 2026-12-17 the cow walked 0.4
+        // east, its lines of sight went through the magma block and 3 of 22 markers were x-rayed in front of the magma's
+        // West face (pulled toward the eye on that oblique face) — the product right, the scene not still
+        cow = pinnedMob([], "minecraft:cow", { x: eye0.x, y: Y, z: eye0.z + 4 });
+        // a hot block at eye height beside the cow's lines of sight: cell x 69, z 22 — every line to the pinned cow's box
+        // (x ≤ 68.95 at z 24.05) passes x ≤ 68.82 there
+        magma = { x: Math.floor(eye0.x) + 1, y: Y + 1, z: Math.floor(eye0.z) + 2 };
         dim.setBlockType(magma, "minecraft:magma");
         Player.prototype.spawnParticle = function (id, loc, vars) {
             try {
@@ -509,17 +571,19 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
         const th = __vf.engine?.thermal;
         const v = th?.viewer(sim.id);
         info("thermal engine", { stats: th?.stats, level: th?.level(), viewer: v && { start: v.start, cands: (v.cands ?? []).map((c) => [c.id, c.heat, Math.round(c.dist * 10) / 10]), hot: v.hot.length, demand: v.demand }, recs: recs.length, cow: cow?.isValid });
-        const magmaBox = cellBox(magma);
-        const atMagma = recs.filter((r) => r.name === sim.name && boxDist(r.loc, magmaBox) <= 0.2);
+        const atMagma = recs.filter((r) => r.name === sim.name && nearCell(r.loc, magma));
         const badMagma = atMagma.filter((r) => !inFrontOf(r.eye, r.loc, magma));
-        check("the hot-block grid: markers just outside the magma block's face on the viewer's side (pulled 0.1 toward the eye; not buried, the line of sight clear)",
+        check("the hot-block grid: markers HOT_LIFT off the magma block's face on the viewer's side (the whole disc outside the block, the line of sight clear)",
             atMagma.length >= 1 && badMagma.length === 0, { n: atMagma.length, bad: badMagma.slice(0, 3), hot: __vf.engine?.thermal?.viewer(sim.id)?.hot?.length });
-        const mine = recs.filter((r) => r.name === sim.name && r.box && boxDist(r.loc, magmaBox) > 0.2);
+        const mine = recs.filter((r) => r.name === sim.name && r.box && !nearCell(r.loc, magma));
         check("heat markers spawned for the viewer (player.spawnParticle filmcam:heat)", mine.length >= 4, mine.length);
         check("the cow is an adult (extent.y 0.65; a calf's half-size box gets fewer marker points an emission)", cow.isValid && cow.getAABB().extent.y > 0.6, cow.isValid ? cow.getAABB().extent : "gone");
         const bad = mine.filter((r) => boxDist(r.loc, r.box) === 0 || boxDist(r.loc, r.box) > SURFACE_GAP + 0.01 || segmentHitsBox(r.eye, r.loc, r.box));
-        check("every marker sits just outside the cow's box on the side facing the viewer (retail P2: inside points were hidden)", mine.length > 0 && bad.length === 0,
+        check("every marker sits just outside the cow's box (read in the marker's own tick) on the side facing the viewer (retail P2: inside points were hidden)", mine.length > 0 && bad.length === 0,
             { bad: bad.slice(0, 3), n: mine.length });
+        const cb = cow.getAABB();
+        check("the pinned cow stayed put (its box centre within 0.1 of where it was spawned: no line of sight crosses the magma block)",
+            Math.abs(cb.center.x - eye0.x) < 0.1 && Math.abs(cb.center.z - (eye0.z + 4)) < 0.1, cb.center);
         check("the status line follows the mode and zoom ('Thermal view ∙ 1.5× ∙ Film: 2/12')", actionbarWith(t1, sim.name, "filmcam.mode.thermal").some((c) => hasKey(c.value, "filmcam.msg.vf.status")));
 
         // B's frame commit while raised: the camera's data rewritten (fires playerInventoryItemChange, F32) + refreshStatus
@@ -548,7 +612,7 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
     }
 }, { nocheats: true });
 
-test("viewfinder: thermal hot blocks (F49) — markers on the side the viewer sees, just outside the block, never buried: a lava pool and a magma floor in the ground (Up face), a magma block standing on it (East / Up faces)", async () => {
+test("viewfinder: thermal hot blocks (F49; the v0.2 walk: discs half sunk) — markers on the side the viewer sees, HOT_LIFT off the face, the whole disc outside the block: a lava pool and a magma floor in the ground (Up face), a magma block standing on it (East / Up faces)", async () => {
     // the photographer at (80.5, 20.5) looks south (teleported with a 40° pitch, which a simulated player's head did not
     // keep on BDS 1.26.66.1): the hot cells lie 2.5–3.5 blocks ahead, where the 16×12 grid sees each of them at any pitch
     // 0–45° (checked offline with core hotGridRays). faceLocation is the fractional part of the hit for solid blocks
@@ -604,9 +668,9 @@ test("viewfinder: thermal hot blocks (F49) — markers on the side the viewer se
             ["the magma floor (its Up face)", floor, (q) => q.y > floor.y + 1],
             ["the standing magma block (its East / Up faces)", block, (q) => q.x > block.x + 1 || q.y > block.y + 1],
         ]) {
-            const near = recs.filter((r) => boxDist(r.loc, cellBox(c)) <= 0.25);
+            const near = recs.filter((r) => nearCell(r.loc, c));
             const bad = near.filter((r) => !inFrontOf(r.eye, r.loc, c) || !face(r.loc));
-            check(`${name}: heat markers just outside it, in the air on the face the viewer sees, the line of sight clear`, near.length >= 1 && bad.length === 0,
+            check(`${name}: heat markers ${HOT_LIFT} off it (the disc's radius ${HOT_SIZE}: none of it in the block), in the air on the face the viewer sees, the line of sight clear`, near.length >= 1 && bad.length === 0,
                 { n: near.length, bad: bad.slice(0, 3), cell: c });
         }
         check("no ray threw during this view (every grid ray hit the floor inside the ticking area)", th !== undefined && th.stats.rayThrows === throws0, { throws0, stats: th?.stats });
@@ -777,6 +841,370 @@ test("viewfinder: thermal v0.2 x-ray (owner wish 6) — a cow and a standing pla
         Player.prototype.spawnParticle = origSP;
         for (const e of mobs) try { e.remove(); } catch { /* */ }
         for (const f of fills) cmd(`fill ${f[0]} ${f[1]} ${f[2]} ${f[3]} ${f[4]} ${f[5]} air`);
+    }
+}, { nocheats: true });
+
+// ── the v0.2 walk's thermal defects (FINDINGS / SKEPTIC 2026-12-17): each scene as the retail walk built it ─────────
+/** The angle between two directions from the eye. */
+const angleAt = (eye, a, b) => {
+    const u = { x: a.x - eye.x, y: a.y - eye.y, z: a.z - eye.z }, v = { x: b.x - eye.x, y: b.y - eye.y, z: b.z - eye.z };
+    return Math.acos(Math.min(1, (u.x * v.x + u.y * v.y + u.z * v.z) / (Math.hypot(u.x, u.y, u.z) * Math.hypot(v.x, v.y, v.z))));
+};
+/** A fill that `fills` remembers for the clean-up (air fills are not remembered). */
+const filler = (fills) => (x0, y0, z0, x1, y1, z1, block) => {
+    if (block !== "air") fills.push([x0, y0, z0, x1, y1, z1]);
+    cmd(`fill ${x0} ${y0} ${z0} ${x1} ${y1} ${z1} ${block}`);
+};
+
+test("viewfinder: thermal v0.2 a wall exactly 3 thick (the walk: it never showed the mob, the span along the line was 3 / cos θ) — adult cows straight ahead, 31° and 42° to the side show through a 3-thick stone wall, dimmed in front of its near face; a 4-thick wall hides all three", async () => {
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
+    const mobs = [], fills = [];
+    const fill = filler(fills);
+    let W;
+    try {
+        const sim = spawnSim("filmcam_vf_wall3", X0, Z0, 0);
+        camera(sim, { slot: 0, mode: "thermal" });
+        await sleep(14);
+        fill(X0 - 13, Y, Z0 + 5, X0 + 13, Y + 3, Z0 + 7, "stone"); // z Z0+5…Z0+7: 3 thick, 4 high
+        const cows = [
+            pinnedMob(mobs, "minecraft:cow", { x: X0 + 0.5, y: Y, z: Z0 + 11.5 }),
+            pinnedMob(mobs, "minecraft:cow", { x: X0 + 7.5, y: Y, z: Z0 + 11.5 }),
+            pinnedMob(mobs, "minecraft:cow", { x: X0 - 9.5, y: Y, z: Z0 + 10.5 }),
+        ];
+        check("raised in the thermal view", raiseNow(sim) && vfOf(sim)?.mode === "thermal", vfOf(sim));
+        const T = __vf.engine?.thermal;
+        await sleep(20);
+        W = watchEmissions(T, sim.id);
+        await sleep(18);
+        W.stop();
+        const eye = sim.getHeadLocation();
+        const sideDeg = cows.map((c) => Math.round(Math.atan2(Math.abs(c.location.x - eye.x), c.location.z - eye.z) * 180 / Math.PI));
+        // the rays as the server answers them (evidence): eye → each cow's centre, and back from the cow's centre
+        const probe = (from, to) => {
+            const d = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z }, n = Math.hypot(d.x, d.y, d.z);
+            try {
+                const h = dim.getBlockFromRay(from, { x: d.x / n, y: d.y / n, z: d.z / n }, { maxDistance: 40, includeLiquidBlocks: true, includePassableBlocks: false });
+                return h ? { block: h.block.typeId, at: h.block.location, face: String(h.face) } : null;
+            } catch (e) { return String(e); }
+        };
+        info("3-thick wall", { sideDeg, emissions: W.list.length, rays: W.list.map((e) => e.rays), probes: cows.map((c) => ({ fwd: probe(eye, c.getAABB().center), back: probe(c.getAABB().center, eye) })),
+            stats: W.list.at(-1)?.stats, ids: cows.map((c) => c.id) });
+        check("the scene: the cows are adults, straight ahead and 31° / 42° to the side", cows.every((c) => c.getAABB().extent.y > 0.6) && sideDeg[0] <= 1 && sideDeg[1] >= 28 && sideDeg[2] >= 38, sideDeg);
+        for (const [i, c] of cows.entries()) {
+            const marks = W.list.flatMap((e) => e.spawns.filter((sp) => sp.id === c.id));
+            const per = W.list.filter((e) => e.spawns.some((sp) => sp.id === c.id)).length;
+            check(`3 thick, ${sideDeg[i]}° to the side: the cow shows through the wall in every emission (dimmed, in front of the near face z ${Z0 + 5}, on its line of sight)`,
+                W.list.length >= 4 && per === W.list.length && marks.every((sp) => sp.rgb[0] === OCC_DIM && sp.z < Z0 + 5 && sp.z > eye.z && angleAt(eye, sp, c.getAABB().center) < 0.12),
+                { emissions: W.list.length, per, marks: marks.slice(0, 3) });
+        }
+        fill(X0 - 13, Y, Z0 + 8, X0 + 13, Y + 3, Z0 + 8, "stone"); // 4 thick now
+        await sleep(12);
+        W = watchEmissions(T, sim.id);
+        await sleep(18);
+        W.stop();
+        const any = W.list.flatMap((e) => e.spawns.filter((sp) => cows.some((c) => c.id === sp.id)));
+        check("4 thick: none of the three shows (thicker than XRAY_SPAN at every angle)", W.list.length >= 4 && any.length === 0, { emissions: W.list.length, any: any.slice(0, 3), stats: W.list.at(-1)?.stats });
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        W?.stop();
+        for (const e of mobs) try { e.remove(); } catch { /* */ }
+        for (const f of fills) cmd(`fill ${f[0]} ${f[1]} ${f[2]} ${f[3]} ${f[4]} ${f[5]} air`);
+    }
+}, { nocheats: true });
+
+test("viewfinder: thermal v0.2 water counts as a wall (the walk: a cow under 4.6 blocks of water glowed — the line-of-sight ray passes through water on BDS 1.26.70.3) — a tank 1, 3 and 6 blocks deep with an adult cow on each floor, seen from a tower: 1 deep shows (its back above the water), 3 deep shows dimmed at the surface, 6 deep is hidden; the rays' answer through the water is logged", async () => {
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
+    const mobs = [], fills = [];
+    const fill = filler(fills);
+    let W, hold;
+    try {
+        // the tower: the viewer's feet at Y+10 (eye Y+11.62) at (X0, Z0); the tank z Z0+5…Z0+14 (walls) with water
+        // z Z0+6…Z0+13, surface at Y+6: x X0-7…X0-3 1 deep, X0-2…X0+2 3 deep, X0+3…X0+7 6 deep
+        fill(X0, Y, Z0, X0, Y + 9, Z0, "stone");
+        fill(X0 - 8, Y, Z0 + 5, X0 + 8, Y + 5, Z0 + 14, "stone");
+        fill(X0 - 7, Y + 5, Z0 + 6, X0 - 3, Y + 5, Z0 + 13, "water");
+        fill(X0 - 2, Y + 3, Z0 + 6, X0 + 2, Y + 5, Z0 + 13, "water");
+        fill(X0 + 3, Y, Z0 + 6, X0 + 7, Y + 5, Z0 + 13, "water");
+        const sim = spawnSim("filmcam_vf_water", X0, Z0 - 1, 0);
+        sim.teleport({ x: X0 + 0.5, y: Y + 10, z: Z0 + 0.5 }, { dimension: dim, rotation: { x: 0, y: 0 } });
+        camera(sim, { slot: 0, mode: "thermal" });
+        const spots = [{ x: X0 - 4.5, y: Y + 5, z: Z0 + 12.5, deep: 1 }, { x: X0 + 0.5, y: Y + 3, z: Z0 + 12.5, deep: 3 }, { x: X0 + 5.5, y: Y, z: Z0 + 12.5, deep: 6 }];
+        const cows = spots.map((sp) => pinnedMob(mobs, "minecraft:cow", sp));
+        // cows float up in water: each is put back on its floor every tick
+        hold = system.runInterval(() => {
+            for (const [i, c] of cows.entries()) try { if (c.isValid) c.teleport({ x: spots[i].x, y: spots[i].y, z: spots[i].z }); } catch { /* */ }
+        }, 1);
+        await sleep(16);
+        check("raised in the thermal view on the tower", raiseNow(sim) && vfOf(sim)?.mode === "thermal", { vf: vfOf(sim), loc: sim.location });
+        const T = __vf.engine?.thermal;
+        await sleep(20);
+        W = watchEmissions(T, sim.id);
+        await sleep(21);
+        W.stop();
+        const eye = sim.getHeadLocation();
+        // what the server answers for a ray through the water (both option sets) and what it reads in the water
+        const probe = (to, passable) => {
+            const d = { x: to.x - eye.x, y: to.y - eye.y, z: to.z - eye.z }, n = Math.hypot(d.x, d.y, d.z);
+            try {
+                const h = dim.getBlockFromRay(eye, { x: d.x / n, y: d.y / n, z: d.z / n }, { maxDistance: 60, includeLiquidBlocks: true, includePassableBlocks: passable });
+                return h ? { block: h.block.typeId, y: h.block.location.y, face: String(h.face) } : null;
+            } catch (e) { return String(e); }
+        };
+        const waterCell = dim.getBlock({ x: X0 + 5, y: Y + 2, z: Z0 + 10 });
+        const rays = cows.map((c) => ({ deep: spots[cows.indexOf(c)].deep, noPassable: probe(c.getAABB().center, false), passable: probe(c.getAABB().center, true), inWater: c.isInWater, centre: c.getAABB().center }));
+        info("the water tank (the line-of-sight ray: liquids yes, passable no)", { rays, water: { typeId: waterCell?.typeId, isLiquid: waterCell?.isLiquid, isWaterlogged: waterCell?.isWaterlogged },
+            emissions: W.list.length, stats: W.list.at(-1)?.stats, eye });
+        check("the scene: three adult cows in the water (isInWater), each on its floor, the eye above the surface", cows.every((c) => c.isInWater === true && c.getAABB().extent.y > 0.6) &&
+            cows.every((c, i) => Math.abs(c.location.y - spots[i].y) < 0.3) && eye.y > Y + 6, rays);
+        check("the water is a liquid to the script (getBlock: isLiquid)", waterCell?.isLiquid === true, waterCell?.typeId);
+        const of = (c) => W.list.flatMap((e) => e.spawns.filter((sp) => sp.id === c.id));
+        const per = (c) => W.list.filter((e) => e.spawns.some((sp) => sp.id === c.id)).length;
+        check("1 deep: shown in every emission (its back above the water)", W.list.length >= 5 && per(cows[0]) === W.list.length, { per: per(cows[0]), marks: of(cows[0]).slice(0, 3) });
+        check("3 deep (its back 1.7 under): shown in every emission, dimmed, in front of the water's surface (y > Y+6) on its line of sight",
+            per(cows[1]) === W.list.length && of(cows[1]).every((sp) => sp.rgb[0] === OCC_DIM && sp.y > Y + 6 && angleAt(eye, sp, cows[1].getAABB().center) < 0.12), { per: per(cows[1]), marks: of(cows[1]).slice(0, 3) });
+        check("6 deep (its back 4.7 under): hidden — deep water hides it, as the handbook says", of(cows[2]).length === 0 && cows[2].isValid, { marks: of(cows[2]).slice(0, 3) });
+        check("water seen by the water walk (core stats), no ray threw", W.list.some((e) => (e.stats?.water ?? 0) > 0) && W.list.every((e) => (e.stats?.throws ?? 0) === 0), W.list.at(-1)?.stats);
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        W?.stop();
+        if (hold !== undefined) system.clearRun(hold);
+        for (const e of mobs) try { e.remove(); } catch { /* */ }
+        // water first (so nothing flows), then the stone
+        cmd(`fill ${X0 - 8} ${Y} ${Z0 + 5} ${X0 + 8} ${Y + 5} ${Z0 + 14} air`);
+        for (const f of fills) cmd(`fill ${f[0]} ${f[1]} ${f[2]} ${f[3]} ${f[4]} ${f[5]} air`);
+        clearItems({ x: X0 + 0.5, y: Y, z: Z0 + 10 }, 12);
+    }
+}, { nocheats: true });
+
+test("viewfinder: thermal v0.2 the water walks' cost (the review: 40 mobs in deep water could walk up to 4,000 cells an emission by the bound, outside every budget) — 40 squids 1–6.5 blocks under the surface of an 8-deep sea, seen from a tower: every emission reads at most WATER_READ_BUDGET cells (+ one walk), every squid is served within 6 emissions, the shallow ones show dimmed above the surface, the deep ones never; the cost of one getBlock read and of one occlusion ray, the reads every walk of one emission would take without the budget, and the script time per emission are logged", async () => {
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
+    const mobs = [], fills = [];
+    const fill = filler(fills);
+    let W, hold;
+    try {
+        // the sea: x X0-10…X0+10, z Z0+6…Z0+24, y Y…Y+7 (surface Y+8) in a stone basin; the viewer on a stone tower at
+        // (X0, Z0), its feet at Y+10, looking level south
+        fill(X0, Y, Z0, X0, Y + 9, Z0, "stone");
+        fill(X0 - 11, Y, Z0 + 5, X0 + 11, Y + 7, Z0 + 25, "stone");
+        fill(X0 - 10, Y, Z0 + 6, X0 + 10, Y + 7, Z0 + 24, "water");
+        const sim = spawnSim("filmcam_vf_sea", X0, Z0 - 1, 0);
+        sim.teleport({ x: X0 + 0.5, y: Y + 10, z: Z0 + 0.5 }, { dimension: dim, rotation: { x: 0, y: 0 } });
+        camera(sim, { slot: 0, mode: "thermal" });
+        // 8 columns × 5 rows; a column's squids have their backs `deep` under the surface; held in place every tick
+        const DEEP = [1, 1.5, 2, 3.5, 4, 5, 6, 6.5];
+        const spots = [];
+        for (let i = 0; i < 40; i++) {
+            const col = i % 8, row = Math.floor(i / 8);
+            spots.push({ x: X0 - 5.5 + col * 1.6, y: Y + 8 - DEEP[col] - 0.95, z: Z0 + 10.5 + row * 3, deep: DEEP[col], row });
+        }
+        const squids = spots.map((sp) => pinnedMob(mobs, "minecraft:squid", sp));
+        hold = system.runInterval(() => {
+            for (const [i, c] of squids.entries()) try { if (c.isValid) c.teleport({ x: spots[i].x, y: spots[i].y, z: spots[i].z }); } catch { /* */ }
+        }, 1);
+        await sleep(16);
+        check("raised in the thermal view on the tower", raiseNow(sim) && vfOf(sim)?.mode === "thermal", { vf: vfOf(sim), loc: sim.location });
+        const T = __vf.engine?.thermal;
+        await sleep(12);
+        W = watchEmissions(T, sim.id);
+        await sleep(45);
+        W.stop();
+        const v = T.viewer(sim.id);
+        const eye = sim.getHeadLocation(), dir = sim.getViewDirection();
+        // the costs, measured here (emulated BDS in Docker on a Mac; Date.now: 1-ms steps — many calls each)
+        const isWater = (c) => { const b = dim.getBlock(c); return !!b && (b.isLiquid === true || b.isWaterlogged === true); };
+        const usPerRead = [0, 1, 2].map(() => {
+            const n = 3000, t0 = Date.now();
+            for (let k = 0; k < n; k++) isWater({ x: X0 - 10 + (k % 21), y: Y + (k % 8), z: Z0 + 6 + (k % 19) });
+            return ((Date.now() - t0) * 1000) / n;
+        }).sort((a, b) => a - b)[1];
+        const usPerRay = [0, 1, 2].map(() => {
+            let n = 0;
+            const t0 = Date.now();
+            for (let k = 0; k < 10; k++) for (const sq of squids) {
+                const c = sq.getAABB().center, d = { x: c.x - eye.x, y: c.y - eye.y, z: c.z - eye.z }, l = Math.hypot(d.x, d.y, d.z);
+                try { dim.getBlockFromRay(eye, { x: d.x / l, y: d.y / l, z: d.z / l }, { maxDistance: Math.ceil(l * 2), includeLiquidBlocks: true, includePassableBlocks: false }); } catch { /* */ }
+                n++;
+            }
+            return ((Date.now() - t0) * 1000) / n;
+        }).sort((a, b) => a - b)[1];
+        // every walk one emission would take without the budget (each squid's aims, as core targetsV2 makes them)
+        let allReads = 0;
+        const t1 = Date.now();
+        for (const sq of squids) {
+            for (const a of targetsV2(sq.getAABB(), eye, Math.random, dir, pictureHalfAngle(fovForZoom(1)))) allReads += waterWalk(a.q, a.u, WATER_WALK_MAX, isWater).reads;
+        }
+        const allMs = Date.now() - t1;
+        const firstServed = new Map();
+        for (const [k, e] of W.list.entries()) for (const [id, tick] of e.served) if (tick === e.tick && !firstServed.has(id)) firstServed.set(id, k);
+        const marks = (sq) => W.list.flatMap((e) => e.spawns.filter((sp) => sp.id === sq.id));
+        info("the water walks' cost (emulated BDS in Docker; Date.now: 1-ms steps)", {
+            usPerRead, usPerRay, allReads, allMs, cands: v?.cands?.length, emissions: W.list.length,
+            reads: W.list.map((e) => e.stats?.waterReads), rays: W.list.map((e) => e.rays), skipped: W.list.map((e) => e.stats?.skipped),
+            ms: W.list.map((e) => e.ms), msAvg: Math.round((W.list.reduce((a, e) => a + e.ms, 0) / Math.max(1, W.list.length)) * 100) / 100,
+            firstServed: squids.map((q) => firstServed.get(q.id) ?? null), stats: W.list.at(-1)?.stats, level: T.level(),
+        });
+        check("the scene: 40 squids in the water (isInWater), 40 candidates", squids.every((q) => q.isValid && q.isInWater === true) && v?.cands?.length === 40, { cands: v?.cands?.length, inWater: squids.filter((q) => q.isInWater).length });
+        check(`every emission reads at most WATER_READ_BUDGET ${WATER_READ_BUDGET} cells (+ one walk); ≤ ${RAY_BUDGET} rays`, W.list.length >= 10 &&
+            W.list.every((e) => (e.stats?.waterReads ?? Infinity) <= WATER_READ_BUDGET + 1 + 3 * (Math.ceil(WATER_WALK_MAX) + 2) && e.rays <= RAY_BUDGET), W.list.map((e) => [e.stats?.waterReads, e.rays]));
+        check("without the budget one emission's walks would read more than the budget (the scene is worth the test)", allReads > WATER_READ_BUDGET, allReads);
+        check("every squid is served within the first 6 emissions (the ones whose walk did not fit lead the next)", squids.every((q) => (firstServed.get(q.id) ?? 99) <= 5), squids.map((q) => firstServed.get(q.id) ?? null));
+        // shallow and near (the two nearest rows: the line 22–28° down, so ≤ 2.3 of water by the 60° rule); farther out the
+        // line grazes the surface and the same water along it counts half — 1.5 under 20 blocks out is more than XRAY_SPAN
+        const shallow = squids.filter((_, i) => spots[i].deep <= 1.5 && spots[i].row <= 1), deep = squids.filter((_, i) => spots[i].deep >= 3.5);
+        check("the shallow near ones (backs 1–1.5 under, 10–14 blocks out) show, dimmed, in front of the surface", shallow.every((q) => marks(q).length >= 1 && marks(q).every((sp) => sp.rgb[0] === OCC_DIM && sp.y > Y + 8)),
+            shallow.map((q) => marks(q).length));
+        check("the deep ones (backs 3.5–6.5 under) never", deep.every((q) => marks(q).length === 0), deep.map((q) => marks(q).length));
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        W?.stop();
+        if (hold !== undefined) system.clearRun(hold);
+        for (const e of mobs) try { e.remove(); } catch { /* */ }
+        cmd(`fill ${X0 - 11} ${Y} ${Z0 + 5} ${X0 + 11} ${Y + 7} ${Z0 + 25} air`); // the sea and its basin at once
+        for (const f of fills) cmd(`fill ${f[0]} ${f[1]} ${f[2]} ${f[3]} ${f[4]} ${f[5]} air`);
+        clearItems({ x: X0 + 0.5, y: Y, z: Z0 + 15 }, 16);
+    }
+}, { nocheats: true });
+
+test("viewfinder: thermal v0.2 the herd (the walk's skeptic: 24 adult cows 6–14 blocks ahead, 4 cows ~25 blocks out in clear sight above them never got a marker in 3.5 s) — all 28 are candidates and every one gets a marker within 9 ticks (3 emissions); rays ≤ 40 and spawns ≤ 48 per emission; rays and script time per emission are logged", async () => {
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
+    const mobs = [], fills = [];
+    const fill = filler(fills);
+    let W;
+    try {
+        const sim = spawnSim("filmcam_vf_herd", X0, Z0, 0);
+        camera(sim, { slot: 0, mode: "thermal" });
+        // the herd: 4 rows of 6, 6–14 blocks ahead, 3 blocks apart (F57: slowed mobs still push each other — not packed)
+        for (let r = 0; r < 4; r++) for (let i = 0; i < 6; i++) pinnedMob(mobs, "minecraft:cow", { x: X0 - 7 + 3 * i + (r % 2 ? 1.5 : 0), y: Y, z: Z0 + 6.5 + 2.5 * r });
+        // four cows on a platform 3 high, ~25 blocks out
+        fill(X0 - 6, Y, Z0 + 25, X0 + 6, Y + 2, Z0 + 26, "stone");
+        const far = [-4.5, -1.5, 1.5, 4.5].map((dx) => pinnedMob(mobs, "minecraft:cow", { x: X0 + 0.5 + dx, y: Y + 3, z: Z0 + 25.5 }));
+        await sleep(14);
+        check("raised in the thermal view", raiseNow(sim) && vfOf(sim)?.mode === "thermal", vfOf(sim));
+        const T = __vf.engine?.thermal;
+        await sleep(12); // the first candidate refresh after the raise has run
+        W = watchEmissions(T, sim.id);
+        await sleep(45);
+        W.stop();
+        const ids = mobs.map((m) => m.id);
+        const v = T.viewer(sim.id);
+        const firstAt = new Map();
+        for (const [k, e] of W.list.entries()) for (const sp of e.spawns) if (sp.id && !firstAt.has(sp.id)) firstAt.set(sp.id, k);
+        const late = ids.filter((id) => !(firstAt.get(id) <= 2));
+        const eye = sim.getHeadLocation();
+        // the far four by geometry too (a build without Spawn.id): blobs PROJECT_MAX out on the line to each one's centre
+        const farBlobs = far.map((f) => W.list.reduce((n, e) => n + e.spawns.filter((sp) =>
+            Math.abs(Math.hypot(sp.x - eye.x, sp.y - eye.y, sp.z - eye.z) - PROJECT_MAX) < 0.01 && angleAt(eye, sp, f.getAABB().center) < 0.01).length, 0));
+        info("the herd: rays and script time per emission (emulated BDS in Docker; Date.now: 1-ms steps)", {
+            emissions: W.list.length, rays: W.list.map((e) => e.rays), spawns: W.list.map((e) => e.spawns.length), ms: W.list.map((e) => e.ms), farBlobs,
+            msAvg: Math.round((W.list.reduce((a, e) => a + e.ms, 0) / Math.max(1, W.list.length)) * 100) / 100, level: T.level(),
+            cands: v?.cands?.length, firstAt: ids.map((id) => firstAt.get(id) ?? null), stats: W.list.at(-1)?.stats,
+            farDist: far.map((f) => Math.round(Math.hypot(f.location.x - eye.x, f.location.z - eye.z) * 10) / 10),
+        });
+        check("the scene: 28 adult cows, the herd 6–14 blocks ahead, the four far ones 24–26 blocks out", mobs.length === 28 && mobs.every((m) => m.isValid && m.getAABB().extent.y > 0.6) &&
+            far.every((f) => { const d = Math.hypot(f.location.x - eye.x, f.location.z - eye.z); return d > 24 && d < 26.5; }), mobs.length);
+        check("all 28 are candidates (CANDIDATE_MAX 40; 24 before: the far four were never one)", v?.cands?.length === 28 && CANDIDATE_MAX >= 28, v?.cands?.length);
+        check("every cow — the far four too — gets a marker within the first 3 emissions (9 ticks)", W.list.length >= 10 && late.length === 0,
+            { late, far: far.map((f) => firstAt.get(f.id) ?? null) });
+        check("…and the far four in every emission after their first (also by geometry: one blob each per emission)", far.every((f) => W.list.slice(firstAt.get(f.id) ?? 0).every((e) => e.spawns.some((sp) => sp.id === f.id))) &&
+            farBlobs.every((n) => n === W.list.length), farBlobs);
+        check("≤ 40 rays and ≤ 48 spawns per emission (the budgets unchanged)", W.list.every((e) => e.rays <= RAY_BUDGET && e.spawns.length <= VIEWER_BUDGET), W.list.map((e) => [e.rays, e.spawns.length]));
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        W?.stop();
+        for (const e of mobs) try { e.remove(); } catch { /* */ }
+        for (const f of fills) cmd(`fill ${f[0]} ${f[1]} ${f[2]} ${f[3]} ${f[4]} ${f[5]} air`);
+    }
+}, { nocheats: true });
+
+test("viewfinder: thermal v0.2 hot blocks the walk missed — fire on netherrack 7 blocks out (no ray strikes fire: the cell in front of the struck netherrack is read), a 2×2 lava pool and a 2×2 magma floor 8.5–10.5 blocks out under a level look (the grid's jitter), a torch and a lantern (the review: small hot blocks): each gets a marker within 5 s — a full block's HOT_LIFT over its face, fire's, the torch's and the lantern's on the grid ray's line of sight HOT_LIFT in front of their cell; the rays' answer at the fire is logged", async () => {
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
+    const recs = [];
+    const origSP = Player.prototype.spawnParticle;
+    const cells = [];
+    let fireTick;
+    try {
+        try { fireTick = world.gameRules.doFireTick; world.gameRules.doFireTick = false; } catch { /* the fire on netherrack burns on anyway */ }
+        const F = Y - 1; // the floor's own layer
+        const lava = [[X0 - 3, Z0 + 9], [X0 - 2, Z0 + 9], [X0 - 3, Z0 + 10], [X0 - 2, Z0 + 10]].map(([x, z]) => ({ x, y: F, z }));
+        const magma = [[X0 + 3, Z0 + 9], [X0 + 4, Z0 + 9], [X0 + 3, Z0 + 10], [X0 + 4, Z0 + 10]].map(([x, z]) => ({ x, y: F, z }));
+        const rack = { x: X0, y: F, z: Z0 + 7 }, flame = { x: X0, y: Y, z: Z0 + 7 };
+        // a torch 2 blocks ahead on the left and a lantern 3 ahead on the right — off every line to the fire, the pools and
+        // each other, where the jittered 16×12 grid strikes their small shapes in every cycle (computed offline with core
+        // hotGridRays for an eye 1.42–1.62 up)
+        const torch = { x: X0 - 1, y: Y, z: Z0 + 2 }, lantern = { x: X0 + 2, y: Y, z: Z0 + 3 };
+        for (const c of [...lava, ...magma, rack, flame, torch, lantern]) cells.push({ c, was: dim.getBlock(c)?.typeId ?? "minecraft:air" });
+        for (const c of lava) dim.setBlockType(c, "minecraft:lava");
+        for (const c of magma) dim.setBlockType(c, "minecraft:magma");
+        dim.setBlockType(rack, "minecraft:netherrack");
+        dim.setBlockType(flame, "minecraft:fire");
+        dim.setBlockType(torch, "minecraft:torch");
+        dim.setBlockType(lantern, "minecraft:lantern");
+        const sim = spawnSim("filmcam_vf_hot2", X0, Z0, 0);
+        camera(sim, { slot: 0, mode: "thermal" });
+        await sleep(14);
+        const eye = sim.getHeadLocation();
+        const probe = (to, passable) => {
+            const d = { x: to.x - eye.x, y: to.y - eye.y, z: to.z - eye.z }, n = Math.hypot(d.x, d.y, d.z);
+            try {
+                const h = dim.getBlockFromRay(eye, { x: d.x / n, y: d.y / n, z: d.z / n }, { maxDistance: 30, includeLiquidBlocks: true, includePassableBlocks: passable });
+                return h ? { block: h.block.typeId, at: h.block.location, face: String(h.face) } : null;
+            } catch (e) { return String(e); }
+        };
+        const fireMid = { x: flame.x + 0.5, y: flame.y + 0.4, z: flame.z + 0.5 };
+        const fireRays = { passable: probe(fireMid, true), noPassable: probe(fireMid, false), block: dim.getBlock(flame)?.typeId };
+        info("a ray at the fire (where it lands)", fireRays);
+        check("the scene: fire on netherrack, the pools in the floor, a level look", fireRays.block === "minecraft:fire" && Math.abs(sim.getViewDirection().y) < 0.05, { fireRays, view: sim.getViewDirection() });
+        Player.prototype.spawnParticle = function (id, loc, vars) {
+            try {
+                if (id === PARTICLE_ID && this.name === sim.name) recs.push({ loc: { x: loc.x, y: loc.y, z: loc.z }, eye: this.getHeadLocation(), tick: system.currentTick });
+            } catch { /* */ }
+            return origSP.call(this, id, loc, vars);
+        };
+        const T = __vf.engine?.thermal;
+        const fire0 = T?.stats?.fire ?? 0;
+        check("raised in the thermal view", raiseNow(sim) && vfOf(sim)?.mode === "thermal", vfOf(sim));
+        const t0 = system.currentTick;
+        const seen = { lava: -1, magma: -1, fire: -1, torch: -1, lantern: -1 };
+        for (let k = 0; k < 110 && Object.values(seen).some((v) => v < 0); k++) {
+            await sleep(1);
+            for (const r of recs) {
+                if (seen.lava < 0 && lava.some((c) => nearCell(r.loc, c))) seen.lava = r.tick - t0;
+                if (seen.magma < 0 && magma.some((c) => nearCell(r.loc, c))) seen.magma = r.tick - t0;
+                if (seen.fire < 0 && onLineBefore(r.eye, r.loc, flame)) seen.fire = r.tick - t0;
+                if (seen.torch < 0 && nearCell(r.loc, torch)) seen.torch = r.tick - t0;
+                if (seen.lantern < 0 && nearCell(r.loc, lantern)) seen.lantern = r.tick - t0;
+            }
+        }
+        await sleep(25); // a little longer: the markers that follow are checked too
+        info("hot blocks found (ticks after the raise; the grid shifts every 20 ticks)", { seen, hot: T?.viewer(sim.id)?.hot?.map((h) => [h.key, h.typeId, h.seen]), fire: (T?.stats?.fire ?? 0) - fire0, jitter: HOT_JITTER, period: HOT_GRID_PERIOD });
+        check("the lava pool 8.5–10.5 blocks out: a marker within 5 s", seen.lava >= 0 && seen.lava <= 100, seen);
+        check("the magma floor 8.5–10.5 blocks out: a marker within 5 s", seen.magma >= 0 && seen.magma <= 100, seen);
+        check("the fire: a marker on the grid ray's line of sight, HOT_LIFT in front of the fire's cell, within 5 s (found in front of the netherrack's top face)", seen.fire >= 0 && seen.fire <= 100 && (T?.stats?.fire ?? 0) > fire0, seen);
+        for (const [name, c] of [["the torch", torch], ["the lantern", lantern]]) {
+            const ms = recs.filter((r) => nearCell(r.loc, c));
+            const bad = ms.filter((r) => !onLineBefore(r.eye, r.loc, c) || !inAir(r.loc));
+            check(`${name}: markers within 5 s, each on the line of sight to its cell, HOT_LIFT in front of it, in the air (not a block off it beside a face)`,
+                seen[name.slice(4)] >= 0 && seen[name.slice(4)] <= 100 && ms.length >= 1 && bad.length === 0, { seen: seen[name.slice(4)], n: ms.length, bad: bad.slice(0, 3) });
+        }
+        const pools = recs.filter((r) => [...lava, ...magma].some((c) => nearCell(r.loc, c)));
+        const badPool = pools.filter((r) => !(Math.abs(r.loc.y - (F + 1 + HOT_LIFT)) < 1e-6 && inAir(r.loc) && [...lava, ...magma].some((c) => inFrontOf(r.eye, r.loc, c))));
+        check(`pool markers ${HOT_LIFT} over the top face (the disc's radius ${HOT_SIZE}: none of it under the surface), in the air, the line of sight clear`, pools.length >= 2 && badPool.length === 0,
+            { n: pools.length, bad: badPool.slice(0, 3) });
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        Player.prototype.spawnParticle = origSP;
+        for (const { c, was } of [...cells].reverse()) try { dim.setBlockType(c, was); } catch { /* */ }
+        try { if (fireTick !== undefined) world.gameRules.doFireTick = fireTick; } catch { /* */ }
     }
 }, { nocheats: true });
 
@@ -1068,7 +1496,7 @@ test("viewfinder: thermal v0.2 cost — 24 villagers 8–17 blocks away behind a
             skippedPerEmission: Math.round((d("skipped") / Math.max(1, d("emissions"))) * 10) / 10, occluded: d("occluded"), hidden: d("hidden"),
             maxRays, maxSpawns, cands: v?.cands?.length, losThrows: d("losThrows"),
         });
-        check("24 candidates (radius 64, at most 24)", v?.cands?.length === 24, v?.cands?.length);
+        check(`24 candidates (radius 64, at most ${CANDIDATE_MAX})`, v?.cands?.length === 24, v?.cands?.length);
         const heights = mobs.filter((e) => e.isValid).map((e) => Math.round(e.getAABB().extent.y * 200) / 100);
         check("the 24 villagers are adults (1.9 high; a child is half that)", heights.length === 24 && heights.every((h) => h > 1.5), [...new Set(heights)]);
         check("≤ 40 occlusion rays per emission (line of sight, top and reverse together)", maxRays > 0 && maxRays <= 40, maxRays);

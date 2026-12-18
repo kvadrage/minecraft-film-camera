@@ -526,6 +526,21 @@ test("v0.2 the thermal view: the wall thickness and the distance come from the r
     assert.deepEqual(thermalLines({ span: 3, range: 28 }).map(flat), ["∙ <filmcam.guide.camera.thermal>", "∙ <filmcam.guide.camera.xray|3|28>", "∙ <filmcam.guide.camera.water>"]);
 });
 
+test("v0.2 the thermal lines carry no inline '∙' (the walk: 'Thermal view: mobs and players glow ∙ far ones as one spot' wrapped, and its '∙' at a line start read as a new bullet) — each is one bullet, its parts joined by a comma or a dash", () => {
+    const keys = ["filmcam.guide.camera.thermal", "filmcam.guide.camera.xray", "filmcam.guide.camera.xray_sneak", "filmcam.guide.camera.xray_never", "filmcam.guide.camera.water"];
+    for (const code of ["en_US", "en_GB", "ru_RU"]) {
+        const lang = new Map(readFileSync(join(ROOT, `src/resource_pack/texts/${code}.lang`), "utf8").split("\n").filter((l) => l.includes("=") && !l.startsWith("#")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]));
+        for (const k of keys) {
+            assert.ok(lang.has(k), `${code} ${k}`);
+            assert.ok(!lang.get(k).includes("∙"), `${code} ${k}: "${lang.get(k)}"`);
+        }
+    }
+    const en = new Map(readFileSync(join(ROOT, "src/resource_pack/texts/en_US.lang"), "utf8").split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+    const ru = new Map(readFileSync(join(ROOT, "src/resource_pack/texts/ru_RU.lang"), "utf8").split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+    assert.equal(en.get("filmcam.guide.camera.thermal"), "Thermal view: mobs and players glow, far ones as one spot");
+    assert.equal(ru.get("filmcam.guide.camera.thermal"), "Тепловизор: мобы и игроки светятся, дальние — одним пятном");
+});
+
 test("v0.2 the camera menu starts with [View frames]: the film chapter names the button by the camera menu's own label, right under the Exposed Film's negatives", () => {
     assert.equal(MENU_FRAMES_KEY, "filmcam.vf.menu_frames");
     for (const kind of INPUT_KINDS) {
