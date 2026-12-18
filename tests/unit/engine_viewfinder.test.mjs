@@ -12,7 +12,8 @@ import { parseCam, serializeCam } from "../../src/behavior_pack/scripts/core/ite
 import { VF_CODE, TITLE_CLEAR } from "../../src/behavior_pack/scripts/core/ui_codes.js";
 import { BASE_FOV, fovForZoom } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { NV_SIG } from "../../src/behavior_pack/scripts/core/nv_policy.js";
-import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_PULL, OCC_DIM, OCC_PULL, MIN_ANGLE, PROJECT_MAX, COLD_RGB, RAY_BUDGET, CANDIDATE_MAX, QUERY_MAX } from "../../src/behavior_pack/scripts/core/thermal.js";
+import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_PULL, OCC_DIM, OCC_PULL, MIN_ANGLE, PROJECT_MAX, COLD_RGB, RAY_BUDGET, CANDIDATE_MAX, QUERY_MAX, VIEWER_BUDGET, SIZE_MAX, coneHalfAngle } from "../../src/behavior_pack/scripts/core/thermal.js";
+import { LARGE_TYPES } from "../../src/behavior_pack/scripts/engine/entities.js";
 import { createActionbar } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import { checkKeyArgs, checkRaw, checkForm, assertLangArgs } from "./lang_args.mjs";
 import { ACTIONBAR_MAX, lineWidth, renderLine } from "./actionbar_width.mjs";
@@ -200,10 +201,10 @@ const emit = (c, name, ...args) => { for (const fn of c.handlers.get(name) ?? []
 const hasKey = (m, key) => JSON.stringify(m).includes(`"translate":"${key}"`);
 
 /** A fresh engine with one standing player (the ring filled). */
-function setup(over = {}, answers = []) {
+function setup(over = {}, answers = [], platformOver = {}) {
     const p = fakePlayer("p1", over);
     const { c, ctx } = fakeCtx([p]);
-    const platform = fakePlatform(answers);
+    const platform = { ...fakePlatform(answers), ...platformOver };
     const rec = recordEngine({ "viewer.tierOf": "simple", "viewer.cycleTier": "fine" });
     const vf = createViewfinder(ctx, platform);
     vf.install();
@@ -1059,7 +1060,7 @@ test("thermal: markers on the viewer's side of each mob's box (retail P2), only 
             getAABB: () => ({ center: { x: 70.5, y: -59.35, z: 15.5 }, extent: { x: 0.45, y: 0.65, z: 0.45 } }),
             getEffect: () => undefined, getComponent: () => undefined };
         c.entities = [cow];
-        p.dimension.getEntities = (o) => { c.query = o; return c.entities; };
+        p.dimension.getEntities = (o) => { if (o.closest !== undefined) c.query = o; return queryEntities(c.entities, o); };
         p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
         vf.raise(p, {});
         advance(c, 1);
@@ -1119,17 +1120,29 @@ function fakeMob(id, typeId, center, extent, over = {}) {
         getAABB: () => ({ center, extent }), getEffect: () => undefined, getComponent: () => undefined, ...over,
     };
 }
-/** Raise p in the thermal view among `entities` with the world's getBlockFromRay. */
-function thermalScene(entities, rayFn) {
-    const t = setup();
+/**
+ * Dimension.getEntities as the engine answers it: with `type` only that type, none of `excludeTypes`, within
+ * maxDistance of the query's location, and with `closest` the nearest that many IN EVERY DIRECTION (the query knows no
+ * view cone).
+ */
+function queryEntities(entities, o) {
+    const d = (e) => dist3(e.location, o.location);
+    let list = entities.filter((e) => (o.type === undefined || e.typeId === o.type) && !(o.excludeTypes ?? []).includes(e.typeId));
+    if (o.maxDistance !== undefined) list = list.filter((e) => d(e) <= o.maxDistance);
+    return o.closest === undefined ? list : [...list].sort((a, b) => d(a) - d(b)).slice(0, o.closest);
+}
+/**
+ * Raise p in the thermal view among `entities` with the world's getBlockFromRay. c.queries: every entity query of the
+ * viewer; c.query: its last WIDE one (the one with `closest`).
+ */
+function thermalScene(entities, rayFn, platformOver = {}) {
+    const t = setup({}, [], platformOver);
     t.c.entities = entities;
-    // like the engine: within maxDistance of the query's location, and with `closest` the nearest that many IN EVERY
-    // DIRECTION (the query knows no view cone)
+    t.c.queries = [];
     t.p.dimension.getEntities = (o) => {
-        t.c.query = o;
-        const d = (e) => dist3(e.location, o.location);
-        const near = t.c.entities.filter((e) => d(e) <= o.maxDistance);
-        return o.closest === undefined ? near : [...near].sort((a, b) => d(a) - d(b)).slice(0, o.closest);
+        t.c.queries.push(o);
+        if (o.closest !== undefined) t.c.query = o;
+        return queryEntities(t.c.entities, o);
     };
     t.p.dimension.getBlockFromRay = rayFn;
     t.p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
@@ -1333,7 +1346,7 @@ test("thermal v0.2 under load: many viewers of a dense scene back off to 9 ticks
         // 16 iron golems 5–8 blocks ahead of everybody (all players stand in one place): 4 points each
         const golems = Array.from({ length: 16 }, (_, i) => fakeMob(`g${i}`, "minecraft:iron_golem", { x: 67 + (i % 8), y: -58.65, z: 15.5 + 2 * Math.floor(i / 8) }, { x: 0.7, y: 1.35, z: 0.7 }));
         for (const pl of all) {
-            pl.dimension.getEntities = () => golems;
+            pl.dimension.getEntities = (o) => queryEntities(golems, o);
             pl.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
             vf.raise(pl, {});
         }
@@ -1368,7 +1381,7 @@ test("thermal v0.2 under load: many viewers of a dense scene back off to 9 ticks
         advance(u.c, 10);
         const golems = Array.from({ length: 16 }, (_, i) => fakeMob(`g${i}`, "minecraft:iron_golem", { x: 67 + (i % 8), y: -58.65, z: 15.5 + 2 * Math.floor(i / 8) }, { x: 0.7, y: 1.35, z: 0.7 }));
         for (const pl of [u.p, ...others]) {
-            pl.dimension.getEntities = () => golems;
+            pl.dimension.getEntities = (o) => queryEntities(golems, o);
             pl.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
             u.vf.raise(pl, {});
         }
@@ -1420,6 +1433,101 @@ test("thermal v0.2 candidates are the nearest mobs IN VIEW (plan: radius 64, ≤
         assert.deepEqual(t.c.errors, []);
     } finally {
         t.rec.restore();
+    }
+});
+
+test("thermal v0.2: an ender dragon beside the viewer — its feet 68° off the view axis (the cone is 57°), a third of the picture its 13 × 4 × 13 box — is a candidate and is marked IN the picture: the large types (engine/entities.js LARGE_TYPES, the camera's table) are asked for by type and carry their reach through both cone tests; once; never a type the camera does not see; the caps hold", () => {
+    const DRAGON = "minecraft:ender_dragon";
+    // the viewer's eye (70.5, -58.38, 10.5) looks south; the dragon's feet 10 east and 4 south of it: its box x 74…87, z 8…21
+    const dragon = () => fakeMob("dragon", DRAGON, { x: 80.5, y: -58, z: 14.5 }, { x: 6.5, y: 2, z: 6.5 });
+    // a cow standing at the dragon's feet: as far out of the cone, and its box reaches nowhere
+    const cow = fakeMob("cow", "minecraft:cow", { x: 80.5, y: -59.35, z: 14.5 }, { x: 0.45, y: 0.65, z: 0.45 });
+    const t = thermalScene([dragon(), cow], wallWorld([]));
+    const { p, c, vf } = t;
+    const eye = p.getHeadLocation();
+    const inPicture = (q) => q.z - eye.z > 0 && Math.abs(q.x - eye.x) <= (4 / 3) * Math.tan(Math.PI / 6) * (q.z - eye.z) && Math.abs(q.y - eye.y) <= Math.tan(Math.PI / 6) * (q.z - eye.z);
+    try {
+        const feet = { x: 10, y: -1.62, z: 4 };
+        const off = Math.acos(feet.z / Math.hypot(feet.x, feet.y, feet.z));
+        assert.ok(off > coneHalfAngle(60) + 0.15, `the scene: the feet ${Math.round((off * 180) / Math.PI)}° off the axis, the cone ${Math.round((coneHalfAngle(60) * 180) / Math.PI)}°`);
+        advance(c, 12);
+        const v = vf.thermal.viewer("p1");
+        assert.deepEqual(v.cands.map((x) => [x.id, x.heat]), [["dragon", "warm"]], "the dragon is the candidate — once; the cow at its feet is not");
+        // the queries of one refresh: the wide one without the large type, then that type alone (no `closest`: it has no crowd)
+        const [wide, byType] = c.queries;
+        assert.deepEqual([wide.maxDistance, wide.closest, wide.type], [64, QUERY_MAX, undefined]);
+        assert.ok(wide.excludeTypes.includes(DRAGON) && wide.excludeTypes.includes("minecraft:item"), `${wide.excludeTypes}`);
+        assert.deepEqual([byType.type, byType.maxDistance, byType.closest, byType.location], [DRAGON, 64, undefined, eye]);
+        assert.equal(c.queries.length % (1 + LARGE_TYPES.length), 0, "per refresh: the wide query and one per large type");
+        assert.ok(c.queries.every((q) => q.excludeGameModes === undefined), "never excludeGameModes (F45)");
+        // the markers: four per emission (its height), on the west face of its box, in the picture, the v0.1 size of a wide box
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        assert.ok(heat.length >= 12 && heat.length % 4 === 0, `${heat.length} markers`);
+        for (const h of heat) {
+            assert.ok(inPicture(h.loc), `in the picture: ${JSON.stringify(h.loc)}`);
+            assert.ok(h.loc.x < 74 && h.loc.x > 74 - 2 * SURFACE_GAP && h.loc.y > -60 && h.loc.y < -56 && h.loc.z > 8 && h.loc.z < 21, `on the box's side facing the viewer: ${JSON.stringify(h.loc)}`);
+            assert.deepEqual(h.m.rgb, [1, 0.45, 0.05]);
+            assert.ok(Math.abs(h.m.size - SIZE_MAX) < 1e-9);
+        }
+        assert.equal(vf.thermal.stats.clear, heat.length);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        t.rec.restore();
+    }
+    // a type the camera never sees is not asked for (platform.notVisibleTypes: ctx.js NOT_VISIBLE_TYPES)
+    const hid = thermalScene([dragon()], wallWorld([]), { notVisibleTypes: ["minecraft:item", DRAGON] });
+    try {
+        advance(hid.c, 12);
+        assert.deepEqual(hid.vf.thermal.viewer("p1").cands, []);
+        assert.ok(hid.c.queries.length >= 1 && hid.c.queries.every((q) => q.type === undefined && q.excludeTypes.includes(DRAGON)), "no query by type");
+        assert.equal(hid.p.particles.filter((x) => x.id === PARTICLE_ID).length, 0);
+    } finally {
+        hid.rec.restore();
+    }
+    // a type query that throws (a server that does not know the type): the other mobs are read all the same
+    const odd = thermalScene([fakeMob("cow2", "minecraft:cow", { x: 70.5, y: -59.35, z: 15.5 }, { x: 0.45, y: 0.65, z: 0.45 })], wallWorld([]));
+    try {
+        const wideQuery = odd.p.dimension.getEntities;
+        odd.p.dimension.getEntities = (o) => { if (o.type !== undefined) throw new Error("unknown type"); return wideQuery(o); };
+        advance(odd.c, 12);
+        assert.deepEqual(odd.vf.thermal.viewer("p1").cands.map((x) => x.id), ["cow2"]);
+        assert.deepEqual(odd.c.errors, []);
+    } finally {
+        odd.rec.restore();
+    }
+    // a dragon right behind the viewer (its feet 8 blocks north: inside its own reach, so the generous candidate test
+    // keeps it): no point of its box is in the view cone — no ray is cast for it and nothing is spawned
+    const back = thermalScene([fakeMob("dragon", DRAGON, { x: 70.5, y: -58, z: 2.5 }, { x: 6.5, y: 2, z: 6.5 })], wallWorld([]));
+    try {
+        advance(back.c, 12);
+        const v = back.vf.thermal.viewer("p1");
+        assert.deepEqual(v.cands.map((x) => x.id), ["dragon"]);
+        assert.deepEqual([back.p.particles.filter((x) => x.id === PARTICLE_ID).length, v.rays, back.p.dimension.getBlockFromRay.calls.filter((o) => !o?.includePassableBlocks).length], [0, 0, 0]);
+        assert.ok(back.vf.thermal.stats.unseen >= 3 && back.vf.thermal.stats.unseen === back.vf.thermal.stats.emissions, JSON.stringify(back.vf.thermal.stats));
+        assert.deepEqual(back.c.errors, []);
+    } finally {
+        back.rec.restore();
+    }
+    // the caps hold with a dragon in the list: 40 chickens in view behind it — 24 candidates nearest first (the dragon, by
+    // its feet, the nearest), ≤ 48 spawns and ≤ 40 rays in every emission
+    const herd = Array.from({ length: 40 }, (_, i) => fakeMob(`h${i}`, "minecraft:chicken", { x: 66.5 + (i % 8), y: -59.65, z: 24.5 + Math.floor(i / 8) }, { x: 0.2, y: 0.35, z: 0.2 }));
+    const crowd = thermalScene([...herd, dragon()], wallWorld([]));
+    try {
+        let maxSpawns = 0, maxRays = 0;
+        for (let k = 0; k < 12; k++) {
+            const n = crowd.p.particles.length;
+            advance(crowd.c, 1);
+            maxSpawns = Math.max(maxSpawns, crowd.p.particles.length - n);
+            maxRays = Math.max(maxRays, crowd.vf.thermal.viewer("p1").rays);
+        }
+        const cands = crowd.vf.thermal.viewer("p1").cands;
+        assert.equal(cands.length, CANDIDATE_MAX);
+        assert.equal(cands[0].id, "dragon");
+        assert.equal(cands.filter((x) => x.id === "dragon").length, 1);
+        assert.ok(maxSpawns > 4 && maxSpawns <= VIEWER_BUDGET && maxRays > 4 && maxRays <= RAY_BUDGET, `${maxSpawns} spawns, ${maxRays} rays`);
+        assert.deepEqual(crowd.c.errors, []);
+    } finally {
+        crowd.rec.restore();
     }
 });
 

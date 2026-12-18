@@ -14,11 +14,12 @@ import {
 } from "./e2e_harness.js";
 import { camera, loadedCamera, filmRolls, give } from "./e2e_fixtures.js";
 import { __vf } from "./engine/vf_engine.js";
+import { LARGE_TYPES } from "./engine/entities.js";
 import { MARKER_KEY, serializeMarker, planMarker } from "./core/marker.js";
 import { VF_CODE, TITLE_CLEAR } from "./core/ui_codes.js";
 import { fovForZoom } from "./core/zoom.js";
 import { NV_SIG } from "./core/nv_policy.js";
-import { PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM } from "./core/thermal.js";
+import { PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM, SIZE_MAX, coneHalfAngle, targetsV2 } from "./core/thermal.js";
 import { parseCam } from "./core/item_data.js";
 import { deleteRoll } from "./core/film_store.js";
 
@@ -828,6 +829,129 @@ test("viewfinder: thermal v0.2 candidates — 60 chickens beside the viewer (out
     } finally {
         Player.prototype.spawnParticle = origSP;
         for (const e of mobs) try { e.remove(); } catch { /* */ }
+    }
+}, { nocheats: true });
+
+// The ender dragon's box (13 × 4 × 13) reaches 10 blocks from its feet. The thermal view tested the FEET against its cone:
+// a dragon beside the viewer — feet out of the cone, a third of the picture its box — was no candidate and had no marker
+// (and its points, around the box centre, would all have been out of the picture). Like 'capture: an ender dragon beside
+// the photographer' the dragon lives for ONE tick: spawned, read by a thermal tick of this very tick, removed — it never
+// flies, breaks a block or attacks anything, also when a check throws.
+test("viewfinder: thermal v0.2 an ender dragon beside the viewer — its feet are far outside the thermal cone, a part of its 13 × 4 × 13 box is in the picture: it is a candidate (asked for by type, once, with its own reach) and its markers are spawned on the side of its box facing the viewer, IN the picture; the dragon lives for one tick", async () => {
+    const DRAGON = "minecraft:ender_dragon";
+    const recs = [];
+    const queries = [];
+    const origSP = Player.prototype.spawnParticle;
+    const DimProto = Object.getPrototypeOf(dim);
+    const origGE = DimProto.getEntities;
+    let dragon, r, wrapped = false;
+    const dragonsLeft = () => dim.getEntities({ type: DRAGON }).length;
+    try {
+        const sim = await stander("filmcam_vf_dragon", 6, 6);
+        camera(sim, { slot: 0, mode: "thermal" });
+        await sleep(2);
+        check("raised in the thermal view", raiseNow(sim) && vfOf(sim)?.mode === "thermal", vfOf(sim));
+        await sleep(12);
+        const T = __vf.engine?.thermal;
+        const eye = sim.getHeadLocation(), dir = sim.getViewDirection();
+        // a tick on which this viewer emits: one viewer, the base interval (core dueViewers: tick % 3 === 0)
+        const due = await waitFor(() => T.count() === 1 && T.level() === 0 && system.currentTick % 3 === 0, 40, 1);
+        if (!check("one thermal viewer at the base interval, on a tick it emits", !!due && !!T.viewer(sim.id), { count: T?.count(), level: T?.level(), tick: system.currentTick })) return;
+        Player.prototype.spawnParticle = function (id, loc, vars) {
+            try {
+                if (id === PARTICLE_ID && this.name === sim.name) recs.push({ x: loc.x, y: loc.y, z: loc.z, tick: system.currentTick });
+            } catch { /* */ }
+            return origSP.call(this, id, loc, vars);
+        };
+        try {
+            DimProto.getEntities = function (o) {
+                try { queries.push({ type: o?.type, closest: o?.closest, maxDistance: o?.maxDistance, excludes: (o?.excludeTypes ?? []).includes(DRAGON), tick: system.currentTick }); } catch { /* */ }
+                return origGE.call(this, o);
+            };
+            wrapped = true;
+        } catch (e) {
+            info("Dimension.getEntities could not be observed", String(e));
+        }
+        // ── ONE tick: the dragon, a thermal tick of this tick (the candidates read afresh), the readings, gone ──
+        const now = system.currentTick;
+        try {
+            dragon = dim.spawnEntity(DRAGON, { x: eye.x + 10, y: Y, z: eye.z + 4 });
+            const b = dragon.getAABB(), loc = dragon.location, id = dragon.id;
+            const box = { center: { x: b.center.x, y: b.center.y, z: b.center.z }, extent: { x: b.extent.x, y: b.extent.y, z: b.extent.z } };
+            const v = T.viewer(sim.id);
+            const q0 = queries.length, n0 = recs.length;
+            v.cands = null; // "not read yet": the thermal tick reads the candidates at once
+            T.tick(now);
+            r = {
+                box, loc: { x: loc.x, y: loc.y, z: loc.z }, id, now,
+                cands: (v.cands ?? []).map((c) => ({ id: c.id, heat: c.heat, dist: Math.round(c.dist * 100) / 100 })),
+                last: v.last.map((sp) => ({ x: sp.x, y: sp.y, z: sp.z, size: sp.size, rgb: sp.rgb })), rays: v.rays,
+                recs: recs.slice(n0), queries: queries.slice(q0),
+                // the pattern before (around the box centre), on this very box: where its points would have been
+                old: targetsV2(box, eye, Math.random).map((a) => a.q),
+            };
+        } catch (e) {
+            r = { error: String(e) };
+        } finally {
+            try { dragon?.remove(); } catch { /* */ }
+        }
+        const gone = dragon?.isValid === false && system.currentTick === now;
+        if (wrapped) DimProto.getEntities = origGE; // a hot call of every area: observed for this one tick only
+        wrapped = false;
+        info("the dragon beside the thermal viewer", { ...r, eye, dir });
+        if (!check("an ender dragon can be spawned, read by a thermal tick and removed in one tick", !r.error && !!r.box && gone && dragonsLeft() === 0, r.error ?? { gone, left: dragonsLeft() })) return;
+
+        const deg = (a) => Math.round((a * 1800) / Math.PI) / 10;
+        const to = { x: r.loc.x - eye.x, y: r.loc.y - eye.y, z: r.loc.z - eye.z };
+        const d = Math.hypot(to.x, to.y, to.z);
+        const off = Math.acos((to.x * dir.x + to.y * dir.y + to.z * dir.z) / d);
+        const half = coneHalfAngle(fovForZoom(1));
+        const reach = LARGE_TYPES.find((t) => t.type === DRAGON)?.reach ?? 0;
+        check("the dragon's box as the engine gives it: 13 × 4 × 13, its centre 2 above its feet", Math.abs(r.box.extent.x - 6.5) < 0.01 && Math.abs(r.box.extent.y - 2) < 0.01 && Math.abs(r.box.extent.z - 6.5) < 0.01 &&
+            Math.abs(r.box.center.y - r.loc.y - 2) < 0.01, { box: r.box, loc: r.loc });
+        check(`the scene: its feet are ${deg(off)}° off the view axis — outside the thermal cone (${deg(half)}°), inside it with the dragon's reach (${reach} blocks at ${Math.round(d * 10) / 10}: +${deg(Math.asin(Math.min(1, reach / d)))}°)`,
+            off > half + 0.1 && (reach >= d || off < half + Math.asin(reach / d)), { off: deg(off), half: deg(half), d });
+        // the picture: 4:3 at the FOV of 1×, around the view direction (the simulated player looks level)
+        const tv = Math.tan((fovForZoom(1) * Math.PI) / 360);
+        const rightV = { x: dir.z, y: 0, z: -dir.x }, rl = Math.hypot(rightV.x, rightV.z) || 1;
+        const inPicture = (q) => {
+            const w = { x: q.x - eye.x, y: q.y - eye.y, z: q.z - eye.z };
+            const f = w.x * dir.x + w.y * dir.y + w.z * dir.z;
+            const side = (w.x * rightV.x + w.z * rightV.z) / rl;
+            const up = Math.sqrt(Math.max(0, w.x * w.x + w.y * w.y + w.z * w.z - f * f - side * side));
+            return f > 0 && Math.abs(side) <= (4 / 3) * tv * f && up <= tv * f;
+        };
+        check("the level view of the simulated player (the picture's frame is computed around it)", Math.abs(dir.y) < 0.05, dir);
+        check("…a part of the box is in the picture, and the points of the pattern before (around the box centre) are all outside it — the bug's scene",
+            inPicture({ x: r.box.center.x - 6.4, y: eye.y, z: r.box.center.z + 6.4 }) && r.old.length === 4 && r.old.every((q) => !inPicture(q)), { old: r.old });
+        const mine = r.cands.filter((c) => c.id === r.id);
+        check("the dragon is a thermal candidate — once, a warm one, by the distance of its feet (and the only mob in view: the markers below are its own)", mine.length === 1 && r.cands.length === 1 &&
+            mine[0].heat === "warm" && Math.abs(mine[0].dist - d) < 0.02, r.cands);
+        if (r.queries.length) {
+            const wide = r.queries.filter((q) => q.closest !== undefined), byType = r.queries.filter((q) => q.type === DRAGON);
+            check("its query: the wide one (closest 256, radius 64) leaves the type out, one more asks for the type alone within the same radius", wide.length === 1 && wide[0].closest === 256 && wide[0].maxDistance === 64 &&
+                wide[0].excludes === true && wide[0].type === undefined && byType.length === 1 && byType[0].maxDistance === 64 && byType[0].closest === undefined && r.queries.length === 1 + LARGE_TYPES.length, r.queries);
+        }
+        check("four markers in that emission (its height: one per band), each a real player.spawnParticle of filmcam:heat for the viewer, ≤ 40 rays", r.last.length === 4 && r.recs.length === 4 && r.rays === 4 &&
+            r.recs.every((p, i) => Math.abs(p.x - r.last[i].x) < 1e-6 && Math.abs(p.z - r.last[i].z) < 1e-6 && p.tick === r.now), { last: r.last, recs: r.recs, rays: r.rays });
+        const bad = r.last.filter((q) => boxDist(q, r.box) === 0 || boxDist(q, r.box) > SURFACE_GAP + 0.01 || segmentHitsBox(eye, q, r.box));
+        check("every marker sits just outside the dragon's box on the side facing the viewer (clear sight: bright warm, the v0.1 size of a wide box)", bad.length === 0 &&
+            r.last.every((q) => Math.abs(q.size - SIZE_MAX) < 1e-6 && q.rgb[0] === 1 && q.rgb[1] > 0.4 && q.rgb[1] < 0.5), { bad, last: r.last });
+        const shown = r.last.filter(inPicture).length;
+        check("…and IN the picture: at least 3 of the 4 (the points gather on the part of the box nearest the view axis)", shown >= 3, { shown, last: r.last });
+        // the next refresh (≤ 10 ticks) drops the dragon that is gone; nothing more is spawned for it
+        const n1 = recs.length;
+        await sleep(12);
+        check("after it: no candidate, no marker, no dragon in the world", (T.viewer(sim.id)?.cands ?? []).length === 0 && recs.length === n1 && dragonsLeft() === 0,
+            { cands: T.viewer(sim.id)?.cands?.length, left: dragonsLeft() });
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        Player.prototype.spawnParticle = origSP;
+        if (wrapped) try { DimProto.getEntities = origGE; } catch { /* */ }
+        try { if (dragon?.isValid) dragon.remove(); } catch { /* */ }
+        try { for (const e of dim.getEntities({ type: DRAGON })) e.remove(); } catch { /* none */ }
     }
 }, { nocheats: true });
 

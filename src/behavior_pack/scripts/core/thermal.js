@@ -10,6 +10,13 @@
 //    The engine's query knows no cone — its `closest` cut counts every direction — so it asks for the QUERY_MAX nearest
 //    and nearestInCone picks the PREFILTER_MAX nearest IN VIEW from one location read each, before the costly reads
 //    (families, effects, fire): a herd beside or behind the viewer never pushes a far mob ahead out of the list.
+//    A location is the entity's FEET. For nearly every mob that is its place in the view; a type whose box reaches far
+//    from its feet (the ender dragon: 13 × 4 × 13 — the engine's table, engine/entities.js LARGE_TYPES, as for the
+//    camera's pictures) comes with a `margin` in blocks, and both cone tests then keep it while a sphere of that
+//    radius around its feet reaches into the cone: a dragon beside the viewer, its feet out of the cone and its body
+//    in view, was no candidate at all. That sphere is generous (it also keeps a dragon right behind the viewer): at
+//    the emission, with the box read, a wide box whose nearest point (focusOf) is outside the cone gets no ray and no
+//    marker — the camera's query does the same in two steps (engine/entities.js: the location, then the box).
 //  * v0.2 projected markers (emitV2): every marker lies ON THE LINE OF SIGHT eye → its aim, its billboard sized by angle
 //    (variable.size = the billboard HALF-size = angle × the marker's own distance), so it shows at the target's screen
 //    position with the target's angular size wherever on the line it sits (the raised photographer cannot move: no
@@ -17,7 +24,10 @@
 //    getAABB() by its height (jittered with an injected rng), each moved toward the eye onto the box surface +
 //    SURFACE_GAP (retail P2: points inside were hidden by the mob's body) — and the v0.1 size clamp(0.6·width, 0.3,
 //    0.8), at least MIN_ANGLE; a farther one is ONE blob at the box centre of max(MIN_ANGLE, BLOB_K × its larger side /
-//    distance). One occlusion ray per aim (liquids hit, passable blocks skipped; the engine): clear sight → drawn at
+//    distance). The points of a WIDE box (a horizontal half-side over WIDE_EXTENT: the dragon) are spread around its
+//    FOCUS instead of its centre — the point of the box nearest the view axis by angle (focusOf): the part of the body
+//    the photographer looks at, or the edge of it that is in view, is what glows.
+//    One occlusion ray per aim (liquids hit, passable blocks skipped; the engine): clear sight → drawn at
 //    min(distance, PROJECT_MAX) (a far blob is drawn nearer, scaled: no ticking-range throw of spawnParticle, no fog);
 //    occluded → a far blob first tries its box top (TOP_AIM: a cow's back over a wall shows bright, the skeptic's
 //    partly-hidden case), else, x-ray: drawn just in front of the first occluding block's near face (markV2: pulled
@@ -46,7 +56,7 @@
 import { entityColor, DEFAULT_ENTITY_COLOR, HEAT_MARKER_RGB } from "../data/entity_colors_v1.js";
 import { blockColor } from "../data/block_colors_v1.js";
 import { basisFromView, rayCamera, rayDir } from "./raymath.js";
-import { QUERY_MAX, viewHalfAngle, inCone, nearestInCone as nearestIn } from "./entity_view.js";
+import { QUERY_MAX, viewHalfAngle, inCone, sphereInCone, nearestInCone as nearestIn } from "./entity_view.js";
 
 export const PARTICLE_ID = "filmcam:heat";
 export const CANDIDATE_REFRESH_TICKS = 10;
@@ -117,6 +127,12 @@ export const SPAN_CACHE_TICKS = 10;
 export const RAY_WEIGHT = 1.5;
 /** A far blob hidden at its centre tries this point: the box centre + TOP_AIM × its half-height. */
 export const TOP_AIM = 0.9;
+/**
+ * A box whose horizontal half-side is larger than this is WIDE: its near points gather around its focus (focusOf), not
+ * its centre. 2.5 = a box wider than 5 blocks — in the vanilla data the ender dragon alone (half-side 6.5; the ghasts'
+ * is 2.0), the line engine/entities.js BOX_REACH draws for the camera's query.
+ */
+export const WIDE_EXTENT = 2.5;
 /** The cold class (undead, golems) in v0.2: cyan-white (owner default 2026-12-13; the table's dim violet before). */
 export const COLD_RGB = Object.freeze([0.55, 0.85, 1.0]);
 /** @typedef {"always" | "notSneaking" | "never"} XrayPlayers */
@@ -135,6 +151,7 @@ export const XRAY_PLAYERS = "notSneaking";
  * @property {boolean} [invisible] minecraft:invisibility
  * @property {string[]} [families] minecraft:type_family
  * @property {boolean} [onFire] minecraft:onfire
+ * @property {number} [margin] blocks its box may reach from its location (the engine's large types); default 0
  */
 /** @typedef {{id: string, heat: HeatClass, dist: number, isPlayer: boolean}} Candidate */
 /** @typedef {{x: number, y: number, z: number, rgb: readonly number[], size: number}} Spawn */
@@ -182,9 +199,10 @@ export function markerColor(heat) {
 /**
  * The engine's pre-filter before its full entity reads (see the header): of the entities the query returned, each with
  * its location, those inside the view cone, nearest the eye first, at most `max`. The engine's `closest` cut alone
- * would count the mobs beside and behind the viewer too.
+ * would count the mobs beside and behind the viewer too. An entry's `margin` (blocks its box may reach from its
+ * location: the engine's large types) widens the cone for it, as in the camera's query (core/entity_view.js).
  * @template T
- * @param {{ref: T, location: Vec3}[]} located
+ * @param {{ref: T, location: Vec3, margin?: number}[]} located
  * @param {{eye: Vec3, dir: Vec3, vfov: number, aspect?: number}} viewer
  * @param {number} [max]
  * @returns {T[]}
@@ -209,7 +227,9 @@ export function filterCandidates(entities, viewer) {
         if (e.isPlayer === true && e.invisible === true) continue;
         const heat = heatOf(e);
         if (markerColor(heat) === null) continue;
-        if (!inCone(viewer.eye, viewer.dir, e.location, half)) continue;
+        // the feet in the cone — or, for a type with a margin, a sphere of that radius around them reaching into it
+        const m = e.margin !== undefined && e.margin > 0 ? e.margin : 0;
+        if (m > 0 ? !sphereInCone(viewer.eye, viewer.dir, e.location, m, half) : !inCone(viewer.eye, viewer.dir, e.location, half)) continue;
         const dist = Math.hypot(e.location.x - viewer.eye.x, e.location.y - viewer.eye.y, e.location.z - viewer.eye.z);
         out.push({ id: e.id, heat, dist, isPlayer: e.isPlayer === true });
     }
@@ -230,26 +250,96 @@ export function pointCount(box) {
 }
 
 /**
- * 1–4 points strictly inside the box: evenly spaced in height (one per band), jittered within the inner half of the
- * box horizontally and the inner half of each band vertically.
+ * 1–4 points inside the box: evenly spaced in height (one per band), jittered within the inner half of the box
+ * horizontally and the inner half of each band vertically. With a `focus` (a wide box: focusOf) the horizontal jitter
+ * is around that point instead of the centre, kept inside the box (a point may then lie on a side face).
  * @param {Aabb} box
  * @param {() => number} rng values in [0, 1)
+ * @param {Vec3} [focus]
  * @returns {Vec3[]}
  */
-export function pointsInBox(box, rng) {
+export function pointsInBox(box, rng, focus) {
     const n = pointCount(box);
     const c = box.center, ex = Math.abs(box.extent.x), ey = Math.abs(box.extent.y), ez = Math.abs(box.extent.z);
     const band = (2 * ey) / n;
+    const fx = focus ? focus.x : c.x, fz = focus ? focus.z : c.z;
     /** @type {Vec3[]} */
     const pts = [];
     for (let k = 0; k < n; k++) {
-        pts.push({
-            x: c.x + (rng() - 0.5) * ex,
-            y: c.y - ey + band * (k + 0.5) + (rng() - 0.5) * band * 0.5,
-            z: c.z + (rng() - 0.5) * ez,
-        });
+        const x = fx + (rng() - 0.5) * ex;
+        const y = c.y - ey + band * (k + 0.5) + (rng() - 0.5) * band * 0.5;
+        const z = fz + (rng() - 0.5) * ez;
+        pts.push(focus ? { x: clamp(x, c.x - ex, c.x + ex), y, z: clamp(z, c.z - ez, c.z + ez) } : { x, y, z });
     }
     return pts;
+}
+
+/** Is the box wide (see WIDE_EXTENT)? @param {Aabb} box */
+export function isWide(box) {
+    return Math.max(Math.abs(box.extent.x), Math.abs(box.extent.z)) > WIDE_EXTENT;
+}
+
+/**
+ * The focus of a box for a viewer: the point of the box nearest the view axis BY ANGLE — where the axis passes through
+ * the box, the middle of its way through it (the eye inside the box: of its way out); else the point of the box's
+ * twelve edges whose direction from the eye is nearest the axis (the nearest direction of a convex body the axis
+ * misses lies on its outline; along one edge the angle has a single minimum, found in closed form). Not the point
+ * nearest the axis in blocks: along a face parallel to the axis every point is equally near, and only the far ones
+ * are in view.
+ * @param {Aabb} box
+ * @param {Vec3} eye
+ * @param {Vec3} dir unit view direction
+ * @returns {Vec3}
+ */
+export function focusOf(box, eye, dir) {
+    const c = box.center, e = { x: Math.abs(box.extent.x), y: Math.abs(box.extent.y), z: Math.abs(box.extent.z) };
+    const lo = { x: c.x - e.x, y: c.y - e.y, z: c.z - e.z }, hi = { x: c.x + e.x, y: c.y + e.y, z: c.z + e.z };
+    // the axis through the box (slab test from the eye onward)
+    let t0 = 0, t1 = Infinity;
+    for (const a of /** @type {("x" | "y" | "z")[]} */ (["x", "y", "z"])) {
+        if (Math.abs(dir[a]) < 1e-12) {
+            if (eye[a] < lo[a] || eye[a] > hi[a]) t1 = -1;
+            continue;
+        }
+        const ta = (lo[a] - eye[a]) / dir[a], tb = (hi[a] - eye[a]) / dir[a];
+        t0 = Math.max(t0, Math.min(ta, tb));
+        t1 = Math.min(t1, Math.max(ta, tb));
+    }
+    if (t1 >= t0 && Number.isFinite(t1)) {
+        const t = (t0 + t1) / 2;
+        return { x: eye.x + dir.x * t, y: eye.y + dir.y * t, z: eye.z + dir.z * t };
+    }
+    // the axis misses the box: the best point of each edge A + s·V, s in [0, 1] — cos(angle) = (a + b·s) / √(q + 2·d·s + v·s²)
+    // has its one stationary point at s = (a·d − b·q) / (b·d − a·v)
+    let best = { x: c.x, y: c.y, z: c.z }, bestCos = -Infinity;
+    /** @param {Vec3} A @param {Vec3} V */
+    const edge = (A, V) => {
+        const W = { x: A.x - eye.x, y: A.y - eye.y, z: A.z - eye.z };
+        const a = W.x * dir.x + W.y * dir.y + W.z * dir.z, b = V.x * dir.x + V.y * dir.y + V.z * dir.z;
+        const q = W.x * W.x + W.y * W.y + W.z * W.z, d = W.x * V.x + W.y * V.y + W.z * V.z, v = V.x * V.x + V.y * V.y + V.z * V.z;
+        const den = b * d - a * v;
+        const ss = [0, 1];
+        if (Math.abs(den) > 1e-12) ss.push(clamp((a * d - b * q) / den, 0, 1));
+        for (const sv of ss) {
+            const len = Math.sqrt(q + 2 * d * sv + v * sv * sv);
+            const cos = len > 1e-9 ? (a + b * sv) / len : 1;
+            if (cos > bestCos) {
+                bestCos = cos;
+                best = { x: A.x + V.x * sv, y: A.y + V.y * sv, z: A.z + V.z * sv };
+            }
+        }
+    };
+    const size = { x: 2 * e.x, y: 2 * e.y, z: 2 * e.z };
+    for (const [a, b1, b2] of /** @type {["x" | "y" | "z", "x" | "y" | "z", "x" | "y" | "z"][]} */ ([["x", "y", "z"], ["y", "x", "z"], ["z", "x", "y"]])) {
+        // the four edges along axis a: the other two coordinates at lo or hi
+        for (const u of [lo[b1], hi[b1]]) for (const w of [lo[b2], hi[b2]]) {
+            const A = { x: 0, y: 0, z: 0 }, V = { x: 0, y: 0, z: 0 };
+            A[a] = lo[a]; A[b1] = u; A[b2] = w;
+            V[a] = size[a];
+            edge(A, V);
+        }
+    }
+    return best;
 }
 
 /**
@@ -420,13 +510,16 @@ export function collectHot(hits) {
 /**
  * @typedef {Object} EmitEnv
  * @property {Vec3} eye the viewer's eye (getHeadLocation())
+ * @property {Vec3} [dir] the viewer's unit view direction (getViewDirection()): a wide box's points gather where it looks
+ * @property {number} [half] the view cone's half-angle in radians (coneHalfAngle), with `dir`: a wide box with no point
+ *   inside that cone is left out (no rays, no markers; stats.unseen)
  * @property {() => number} rng values in [0, 1) (the near points' jitter)
  * @property {number} now the tick (the span cache)
  * @property {OcclusionRay} ray
  * @property {Map<string, SpanEntry>} spans this viewer's span cache (candidate id → entry), updated in place
  * @property {number} [budgetLeft] what the tick budget still allows (default TICK_BUDGET)
  */
-/** @typedef {{clear: number, occluded: number, top: number, hidden: number, skipped: number, los: number, back: number, cached: number, throws: number}} EmitStats */
+/** @typedef {{clear: number, occluded: number, top: number, hidden: number, skipped: number, unseen: number, los: number, back: number, cached: number, throws: number}} EmitStats */
 /** @typedef {{spawns: Spawn[], rays: number, stats: EmitStats}} Emission */
 
 /** @param {Vec3} a @param {Vec3} b */
@@ -445,20 +538,24 @@ function aimAt(q, eye, ang, dc, far) {
 
 /**
  * The aims of one candidate (see the header): nearer than NEAR_POINTS_D its v0.1 points on the box surface facing the
- * eye with max(MIN_ANGLE, the v0.1 size / distance); farther one blob at the box centre.
+ * eye with max(MIN_ANGLE, the v0.1 size / distance) — for a wide box with a view direction, around its focus (the part
+ * of it nearest the view axis; without `dir`: around the centre, as for every other box); farther one blob at the box
+ * centre.
  * @param {Aabb} box a fresh getAABB()
  * @param {Vec3} eye
  * @param {() => number} rng
+ * @param {Vec3} [dir] the viewer's unit view direction
  * @returns {Aim[]}
  */
-export function targetsV2(box, eye, rng) {
+export function targetsV2(box, eye, rng, dir) {
     const c = box.center;
     const dc = dist3(c, eye);
     /** @type {Aim[]} */
     const out = [];
     if (dc < NEAR_POINTS_D) {
         const size = markerSize(box);
-        for (const q0 of pointsInBox(box, rng)) {
+        const focus = dir && isWide(box) ? focusOf(box, eye, dir) : undefined;
+        for (const q0 of pointsInBox(box, rng, focus)) {
             const q = towardEye(q0, box, eye);
             const d = dist3(q, eye);
             const a = aimAt(q, eye, Math.max(MIN_ANGLE, size / Math.max(d, 1e-3)), dc, false);
@@ -543,7 +640,8 @@ export function dimmed(rgb) {
 }
 
 /**
- * One viewer's emission: candidates nearest first — their aims (targetsV2), one occlusion ray each through env.ray,
+ * One viewer's emission: candidates nearest first (a wide box with no point inside the view cone is left out: env.dir,
+ * env.half) — their aims (targetsV2), one occlusion ray each through env.ray,
  * a far blob's top fallback, the x-ray span (the reverse ray or env.spans), markV2 — then the hot blocks, capped at
  * min(VIEWER_BUDGET, budgetLeft) spawns and RAY_BUDGET rays. A candidate's markers are never split, and a candidate
  * that can't get all its spawns or one ray per aim is skipped before any of its rays and before its aims are built
@@ -558,7 +656,7 @@ export function dimmed(rgb) {
 export function emitV2(cands, hot, includeHot, env) {
     const cap = Math.max(0, Math.min(VIEWER_BUDGET, env.budgetLeft ?? TICK_BUDGET));
     /** @type {EmitStats} */
-    const stats = { clear: 0, occluded: 0, top: 0, hidden: 0, skipped: 0, los: 0, back: 0, cached: 0, throws: 0 };
+    const stats = { clear: 0, occluded: 0, top: 0, hidden: 0, skipped: 0, unseen: 0, los: 0, back: 0, cached: 0, throws: 0 };
     let rays = 0;
     /** @param {Vec3} from @param {Vec3} dir @param {number} dist @returns {OccHit | null} */
     const cast = (from, dir, dist) => {
@@ -625,12 +723,18 @@ export function emitV2(cands, hot, includeHot, env) {
         if (out.length >= cap) break;
         const rgb = markerColorV2(c.heat);
         if (rgb === null) continue;
+        // a wide box came into the list by a generous sphere around its feet (filterCandidates): its markers are worth
+        // rays and spawns only when a part of the box is inside the view cone
+        if (env.dir && env.half !== undefined && isWide(c.box) && !inCone(eye, env.dir, focusOf(c.box, eye, env.dir), env.half)) {
+            stats.unseen++;
+            continue;
+        }
         const n = aimCount(c.box, eye);
         if (out.length + n > cap || rays + n > RAY_BUDGET) {
             stats.skipped++;
             continue;
         }
-        const aims = targetsV2(c.box, eye, env.rng); // n aims (fewer only when one lies at the eye)
+        const aims = targetsV2(c.box, eye, env.rng, env.dir); // n aims (fewer only when one lies at the eye)
         const xray = xrayAllowed(c);
         /** @type {Mark[]} */
         const marks = [];
