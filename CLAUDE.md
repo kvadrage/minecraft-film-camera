@@ -105,11 +105,12 @@ Owner decisions:
   MICROSOFT." and the public contact kvadrage@gmail.com. License: Apache-2.0.
 - Accounts, sign-ins, purchases, 2FA, store logins: the owner's — prepare everything up to that step, then ask.
   Downloads from official sources only; ask before new large downloads (> ~1 GB) or system-level installs.
-- Translations: check every name against the vanilla lang for collisions (Prank Chest: «сундук-ловушка» is the
-  vanilla Trapped Chest — it caused a false "doesn't work" playtest). Russian UI names for instructions: «Наборы
-  параметров» (behavior packs), «Наборы ресурсов», «Настройки мира», «Активировать» — but quote the client's own
-  screen where it differs from the BDS lang (F94: «Начать», «Дублировать мир», «Подождите!», the pack button
-  «Включить»); a duplicate import says «Обнаружен дубликат набора» (= already installed, not a failure).
+- Translations: check every name against the vanilla lang for collisions (Prank Chest: «сундук-ловушка» is the vanilla
+  Trapped Chest — it caused a false "doesn't work" playtest). Russian UI names for instructions: «Наборы параметров»
+  (behavior packs), «Наборы ресурсов», «Настройки мира», «Активировать» — but quote the client's own screen where it
+  differs from the BDS lang (F94: «Дублировать мир», «Подождите!», the pack button «Включить»; the main menu's
+  «Начать» is the lang's own menu.play — «Играть» is no main-menu button); a duplicate import says «Обнаружен дубликат
+  набора» (= already installed, not a failure).
 - Sharing a build: Gmail refuses `.mcaddon` attachments — send the GitHub release link. iOS import: Safari download →
   Files → Share → Minecraft (tapping the file only previews it).
 - Other agents (Codex …): `AGENTS.md` + `docs/agents/PROTOCOL.md`.
@@ -1047,25 +1048,27 @@ a gamertag):
   Remove → 'Hold on!' («Подождите!»; 'Copy and continue' / 'Just continue' = «Копировать и продолжить» / «Продолжить
   без копирования») → 'Just continue'; then the RP → Remove with no dialog ('Film Camera Resources deactivated'); then
   Available lists two identical «Film Camera» entries — the global 0.2.0 (there the last entry) asks 'Update world?' →
-  'Add the pack anyway', the world's own old copy (the first) switches on silently; then exactly ONE «Film Camera
-  Resources» is active. Result: 'Version: 0.2.0', 17/192 frames ∙ 2 rolls, Photo Frames 1/128 ∙ 7 KB, [View frames]
-  first in the camera menu, a clean 80×60 old negative. The rehearsal's switched copy kept every 0.1 thing: the
-  camera's half roll (frames 1–5 as 80×60 negatives, frame 6 then 160×120), the 12-frame Exposed Film, snapshots in the
-  inventory and a chest, the Photo Frame's record (its snapshot dot for dot as in 0.1.2, without the gap columns), the
-  handbook, «Сбоев с запуска: 0». The steps for people: `docs/BETA-TEST-ru.md` §1, README, `docs/v0.2.1-RN.md`.
+  'Add the pack anyway', the first (the old version — most likely the world's own copy, F93; seen in the rehearsal)
+  switches on silently; then exactly ONE «Film Camera Resources» is active. Result: 'Version: 0.2.0', 17/192 frames ∙
+  2 rolls, Photo Frames 1/128 ∙ 7 KB, [View frames] first in the camera menu, a clean 80×60 old negative. The
+  rehearsal's switched copy kept every 0.1 thing: the camera's half roll (frames 1–5 as 80×60 negatives, frame 6 then
+  160×120), the 12-frame Exposed Film, snapshots in the inventory and a chest, the Photo Frame's record (its snapshot
+  dot for dot as in 0.1.2, without the gap columns), the handbook, «Сбоев с запуска: 0». The steps for people:
+  `docs/BETA-TEST-ru.md` §1, README, `docs/v0.2.1-RN.md`.
 - F92 (two resource packs) Activating the new BP while the old RP is still active (the rehearsal's order) leaves two
   «Film Camera Resources» in «Наборы ресурсов» → «Активные», the old one #1 above the new #2 (the higher-ranked pack's
   changes apply): the OLD pack's UI files win, so every picture — old P1 snapshots and v0.2 negatives alike — draws
   with 0.1.2's 1-texel gap columns plus a repeated strip of the picture's top rows under it; removing #1 fixes it.
   Which of the two another device lists first was not seen (F91's order never makes two); whether a joining PS5 then
   downloads both is a guess.
-- F93 (what the pack screens tell) «Технические данные» opens «Информация о наборе» (manifestvalidation.title) with ONE
-  stale record — version 0.1.2 and a path inside one world's folder (…/behavior_packs/FilmCamera) — for every Film
-  Camera entry of two different worlds, before and after the switch, and for both RPs: it tells neither the version
-  nor the world (that a world keeps its own pack copy is inferred from the extra «Доступные» entry that switches on
-  without a question — likely, unproven). «Обновить мир?» / 'Update world?' (green «Не добавлять набор» / grey «Все
-  равно добавить») is resourcePack.warning.add.*, the game's generic warning for any pack newly added to a world that
-  was played — not a version check; a world's own old copy re-activates without it.
+- F93 (what the pack screens tell) «Технические данные» opens «Информация о наборе» (manifestvalidation.title) with
+  one stale record per pack — version 0.1.2 and a path inside one world's folder (…/behavior_packs/FilmCamera; for the
+  RPs …/resource_packs/FilmCamera) — for every Film Camera entry of two different worlds, before and after the switch,
+  the RPs too: it tells neither the version nor the world (that a world keeps its own pack copy is inferred from the
+  extra «Доступные» entry that switches on without a question — likely, unproven). «Обновить мир?» / 'Update world?'
+  (green «Не добавлять набор» / grey «Все равно добавить») is resourcePack.warning.add.*, the game's generic warning
+  for any pack newly added to a world that was played — not a version check; a world's own old copy re-activates
+  without it.
 - F94 (the client's own labels ≠ BDS's vanilla lang: quote the SCREEN) Russian 26.70 on screen: main menu «Начать»
   (menu.play=Начать in the 1.26.66.1 and 1.26.70.3 langs; «Играть» is menu.playNow — no main-menu button), the worlds
   screen «ИГРА»; the world editor «ИЗМЕНИТЬ МИР» with «НАЧАТЬ» and «Общие / Дополнительно / Игра по сети / Читы / Наборы
