@@ -10,7 +10,9 @@
 //                width: core/glyphs.js PICTURE_SCALES, ui_codes.js PICTURE_MARKERS; a true-colour picture (a P2
 //                snapshot, a developed negative) on pages E2–F2, a v0.1 P1 snapshot on page F5), or text (the caption
 //                card); a blank frame says 'This frame is blank', a damaged picture 'This snapshot is damaged' (a
-//                negative whose store record does not decode: 'This frame is damaged') with whatever caption is
+//                negative whose store record does not decode: 'This frame is damaged') and under it 'A newer Film
+//                Camera may still show it: keep it' (data this version cannot read is most likely a later version's —
+//                the line keeps a child from throwing the item away), with whatever caption is
 //                readable; a frame developed while the film was in the camera (CamFilm.dev, carried to the Exposed
 //                Film) 'Developed'; a camera frame whose capture is still running 'Being exposed…' with [Look again]
 //                (a form can't refresh itself: the button builds the page anew — the negative once it is stored).
@@ -66,6 +68,7 @@ export const KEYS = Object.freeze({
     blank: "filmcam.msg.viewer.blank",             // This frame is blank
     damaged: "filmcam.msg.viewer.damaged",         // This snapshot is damaged
     frameDamaged: "filmcam.viewer.frame_damaged",  // This frame is damaged (a negative)
+    newer: "filmcam.viewer.newer",                 // A newer Film Camera may still show it: keep it (under both 'damaged' lines)
     developed: "filmcam.viewer.developed",         // Developed (a frame developed while the film was in the camera)
     exposing: "filmcam.viewer.exposing",           // Being exposed… (a camera frame whose capture still runs)
     allBlank: "filmcam.msg.dark.all_blank",        // All frames on this film are blank
@@ -254,7 +257,7 @@ export function mainPage(m) {
     if (pic.exposing) return { title: m.caption, body: tr(KEYS.exposing), buttons };
     if (pic.damaged || !pic.header) {
         const what = tr(film ? KEYS.frameDamaged : KEYS.damaged);
-        return { title: m.caption, body: lines(what, ...cardLines(pic, m.settings)), buttons };
+        return { title: m.caption, body: lines(what, tr(KEYS.newer), ...cardLines(pic, m.settings)), buttons };
     }
     const glyphs = pictureText(pic, tier);
     if (glyphs) return { title: fineTitle(m.caption, false, /** @type {number} */ (pic.w)), body: glyphs, buttons };
