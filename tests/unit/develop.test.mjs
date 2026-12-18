@@ -23,6 +23,7 @@ import { skyEnv, fogFraction } from "../../src/behavior_pack/scripts/core/sky.js
 import { kindOf } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { captures } from "./captures.mjs";
 import { RETAIL_BLOCKS, dE76, mean } from "./retail_calib.mjs";
+import { MATERIAL_BLOCKS } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -410,6 +411,33 @@ test("MAP_TEXTURE + FACE_SHADE bring the retail blocks' colours nearer: over eve
     assert.deepEqual(worse.sort(), ["bookshelf:top", "brown_wool", "oak_log:top", "oak_planks"], "the only ones that lose on the levels");
     const at = (/** @type {string} */ m) => perBlock[m].slice(0, 2).map((v) => Math.round((v / perBlock[m][2]) * 10) / 10);
     assert.deepEqual([at("stone"), at("lapis_block")], [[4.5, 1.6], [33.7, 4.8]]);
+});
+
+test("FACE_SHADE + MAP_TEXTURE per face, on frames shot before 0.2.1 and developed now: of every measured block's top, north/south and east/west faces none loses more than 2 ΔE76 on the levels against 0.2.0's development but three east/west faces — diorite (entry 14 at 0.6 lands a level yellow, (160,160,139)), light blue concrete (17: the wool and concrete mean) and brown wool (26) — and the capture's materials rule gives each of them an entry of its own in new frames (≤ 5.6); on the east/west shade only two map colours change between grey and tinted on the levels: 14 (quartz, diorite, birch bark, pale oak …: grey → the yellow cast) and 45 (a cyan cast → grey). Known and accepted (the release notes); a new loss fails here", () => {
+    const L15 = (/** @type {number} */ albedo, /** @type {number} */ face, /** @type {number} */ flags, /** @type {any} */ opts) => {
+        const ctx = prepareDevelop(HEADERS.noon, "color", opts);
+        return codeColor(developPixel(ctx, nearBlock({ albedo, face, flags }), 0, 0, [0, 0, 0]));
+    };
+    const losses = [];
+    for (const [id, b] of Object.entries(RETAIL_BLOCKS)) {
+        const e = Array.isArray(b.e) ? b.e : [b.e, b.e], flags = b.foliage ? FLAG_FOLIAGE : 0;
+        for (const [name, face, game, a] of /** @type {[string, number, number[], number][]} */ ([["top", FACE_UP, b.top, e[0]], ["N/S", FACE_NS, b.ns, e[1]], ["E/W", FACE_EW, b.ew, e[1]]])) {
+            const d0 = dE76(game, L15(a, face, flags, DEVELOP_V020)), d1 = dE76(game, L15(a, face, flags, undefined));
+            if (d1 > d0 + 2) losses.push(`${id} ${name}: ${d0.toFixed(1)} → ${d1.toFixed(1)}`);
+        }
+    }
+    assert.deepEqual(losses.map((x) => x.split(":")[0]).sort(), ["brown_wool E/W", "diorite E/W", "light_blue_concrete E/W"], losses.join("; "));
+    for (const id of ["brown_wool", "diorite", "light_blue_concrete"]) {
+        const fresh = dE76(RETAIL_BLOCKS[id].ew, L15(/** @type {number} */ (MATERIAL_BLOCKS[id][1]), FACE_EW, 0, undefined));
+        assert.ok(fresh <= 5.6, `${id} E/W in a new frame: ${fresh.toFixed(1)}`);
+    }
+    const flips = [];
+    for (let a = 1; a < 62; a++) {
+        const n = L15(a, FACE_EW, 0, undefined), o = L15(a, FACE_EW, 0, DEVELOP_V020);
+        if ((n[0] === n[1] && n[1] === n[2]) !== (o[0] === o[1] && o[1] === o[2])) flips.push(a);
+    }
+    assert.deepEqual(flips, [14, 45]);
+    assert.deepEqual([L15(14, FACE_EW, 0, undefined), L15(14, FACE_EW, 0, DEVELOP_V020)], [[160, 160, 139], [160, 160, 160]]);
 });
 
 test("MAP_TEXTURE reaches block words of a listed map colour only: not emissive (lava, glowstone and torches share entries with lit blocks), not seen through water (a mix), not entities, not the ramps, not the unlisted map colours; behind glass yes (the block's own entry); light, shade, the warm tint and the haze still on top; B/W, negative and night follow, IR does not; textureColor is the colour develop draws at full light", () => {

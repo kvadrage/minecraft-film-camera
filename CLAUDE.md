@@ -227,8 +227,11 @@ Added by the second fix round (2026-12-17/18; the same terms):
   bright, grass-block sides tinted, the haze from 48 blocks — all but the haze (core/sky.js) brought to the game by
   0.2.1's materials calibration, F110–F117; still off: azalea leaves (kept), the blue, purple and pastel flower heads
   (cornflower, allium, lilac, peony, the pink tulip: no entry near them, ΔE76 15–23 on the head), the redstone block
-  (ΔE76 11), orange concrete (11), clear glass's slight tint); 16 levels and no dither keep the sky's contour bands and 2–3 rings in the sun's halo (the owner disliked
-  grain).
+  (ΔE76 11), orange concrete (11), clear glass's slight tint; at develop time the east/west faces of map colour 14
+  — quartz, diorite, birch bark, pale oak planks — a level yellow, (160,160,139) where 0.2.0 drew grey, and of three
+  measured blocks 2–5 worse on frames shot before 0.2.1: diorite, light blue concrete, brown wool, each given an entry
+  of its own in new frames, develop.test); 16 levels and no dither keep the sky's contour bands and 2–3 rings in the
+  sun's halo (the owner disliked grain).
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
