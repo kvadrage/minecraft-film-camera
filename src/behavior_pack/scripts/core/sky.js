@@ -187,8 +187,10 @@ export const MOON_HALO_END_DEG = 9;
  *    blocks).
  *  * `weather`, rain and thunder with a dry eye: linear from 26 blocks to the grey rain horizon at 80 — 102 by day, 95 at
  *    sunset, (6, 6, 9) at night; rain and thunder alike (6 retail poses, rms 0.5–1.3 % of the way).
- * The far pixels the capture cannot resolve (haze words) are the haze colour. Under water the dimension's clear range
- * holds in any weather (see the header).
+ * The far pixels the capture cannot resolve (haze words) are the haze colour — but core/develop.js draws one just above
+ * the horizon as the sky along its ray (HAZE_SKY_MAX_DY: its sun and moon) and one below it as its column's ground hazed
+ * at its flat distance (groundOf; 0.2.1's fix round). Under water the dimension's clear range holds in any weather (see
+ * the header).
  * @type {Readonly<Record<"overworld" | "weather" | "nether" | "end", FogRange>>}
  */
 export const FOG_RANGES = Object.freeze({

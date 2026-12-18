@@ -26,7 +26,13 @@
 //    horizon where the capture stores a clean miss as haze (0 < dy ≤ HAZE_SKY_MAX_DY, = capture_plan.js SKY_MIN_DY:
 //    terrain beyond the capture's reach may stand there, or none) develops as the sky along its ray, with a dry eye in
 //    the Overworld: there the sky IS the fog's colour, so only the sun, the moon and their halos show — a dusk moon 3.5°
-//    up was cut off by a flat band of haze (the 0.2.1 re-walk's skeptic). IR keeps it haze;
+//    up was cut off by a flat band of haze (the 0.2.1 re-walk's skeptic). And a haze word BELOW the horizon — a ray
+//    that ran out of the capture's reach (a host at simulation distance 4 resolves 54–80 blocks) — develops as the
+//    ground of its column at the distance a flat ground puts it (groundOf: the nearest top face below it in the same
+//    column, at least half as far as the reach, its height under the eye carried along the haze's own ray, never
+//    nearer than the reach), lit and shaded as that word and hazed at that exact distance: the game's grass to 76
+//    blocks and its fog to 112 where a flat band of the horizon's colour stood (the re-walk: from 30 up ΔE76 47 / 55 /
+//    39 at 72–96 blocks, CLAUDE.md F124). IR keeps it haze;
 //  * block / entity (kinds 2, 3): albedo (ALBEDO_V1) × brightness × face shade, then the haze blend toward the fog
 //    colour by depth (the dimension's range in any weather and under water: an underwater eye's water tint is
 //    already in the albedo, mixed by the capture, §6).
@@ -88,8 +94,8 @@
 // in the test must then be re-recorded on purpose.
 
 import {
-    KIND_SKY, KIND_HAZE, KIND_BLOCK, FLAG_EMISSIVE, FLAG_FOLIAGE, FLAG_WATER,
-    kindOf, albedoOf, lightOf, skyLightOf, heatOf, faceOf, depthOf, flagsOf, depthDistance,
+    KIND_SKY, KIND_HAZE, KIND_BLOCK, FACE_UP, FLAG_EMISSIVE, FLAG_FOLIAGE, FLAG_WATER,
+    kindOf, albedoOf, lightOf, skyLightOf, heatOf, faceOf, depthOf, flagsOf, depthDistance, depthCode,
 } from "./pixel.js";
 import { basisFromRotation, rayCamera, rayDir } from "./raymath.js";
 import { skyEnv, skyColorAt, fogFraction, isSkyless, sunDirection, skyBrightness, normWeather } from "./sky.js";
@@ -564,7 +570,8 @@ export function rampColor(keys, t, out) {
  *   w: number, h: number, process: Process, skyless: boolean, env: SkyEnv, cam: RayCamera,
  *   fogY: number, fogNight: number, memo: Map<number, number>, skyFlat: boolean, computed: number,
  *   tint: readonly number[], faceShade: readonly number[], mapTexture: Readonly<Record<number, readonly number[]>> | null,
- *   day: readonly number[], hazeSky: boolean,
+ *   day: readonly number[], hazeSky: boolean, hazeGround: boolean, words: ArrayLike<number> | null,
+ *   ground: Int32Array | null,
  * }} DevelopContext
  *   memo: the code of every word developRows() has met whose code depends on the word alone (every non-sky word;
  *   sky words too when skyFlat); skyFlat: a sky pixel's code doesn't depend on its ray (the IR process, a uniform
@@ -572,25 +579,29 @@ export function rampColor(keys, t, out) {
  *   tests; tint: the share of a biome tint the game's textures show, per channel (TINT_TEXTURE; DevelopOptions); faceShade: a block
  *   word's face shades (FACE_SHADE); mapTexture: the map colours' texture factors (MAP_TEXTURE), null for none; day: the
  *   frame's light factors (dayLight; FULL_DAY in full daylight and with the option dayLight false); hazeSky: a haze word's
- *   code may depend on its ray (HAZE_SKY_MAX_DY: the Overworld's sky, a dry eye, not IR) — developRows develops haze
- *   words per pixel then.
+ *   code may depend on its ray (HAZE_SKY_MAX_DY: the Overworld's sky, a dry eye, not IR) and its column (groundOf) —
+ *   developRows develops haze words per pixel then; hazeGround: a haze word below the horizon may take its column's
+ *   ground (groundOf; DevelopOptions); words / ground: the frame bound to the context (bindFrame: developRows binds
+ *   its own) and, per pixel of a haze word, the index of the top face it takes its ground from (−1: none).
  */
 /**
- * @typedef {{ tintTexture?: number | readonly number[], faceShade?: readonly number[], mapTexture?: Readonly<Record<number, readonly number[]>> | null, dayLight?: boolean }} DevelopOptions
+ * @typedef {{ tintTexture?: number | readonly number[], faceShade?: readonly number[], mapTexture?: Readonly<Record<number, readonly number[]>> | null, dayLight?: boolean, hazeGround?: boolean }} DevelopOptions
  *   tintTexture: TINT_TEXTURE unless given — one number for all three channels (1 develops a biome-tinted block in its
  *   tint itself, as before the retail calibration: tests compare old frames with v0.1.2's own development that way;
  *   TINT_TEXTURE_V020, 0.55, as 0.2.0) or three; faceShade: FACE_SHADE unless given (4
  *   numbers); mapTexture: MAP_TEXTURE unless given, null for none; dayLight: false develops every frame in full daylight's
- *   light (FULL_DAY: 0.2.0's b(L) and warm tint), as 0.2.0 did. DEVELOP_V020 = 0.2.0's block colours and light (no option
+ *   light (FULL_DAY: 0.2.0's b(L) and warm tint), as 0.2.0 did; hazeGround: false leaves every haze word below the
+ *   horizon the fog (0.2.0: no ground from its column, groundOf). DEVELOP_V020 = 0.2.0's block colours and light (no option
  *   reaches the sky: it is core/sky.js's, re-fitted in 0.2.1).
  */
 /**
  * The options that develop the blocks as 0.2.0 did (the block face shades with E/W 0.65, no MAP_TEXTURE, the light of
- * develop's integer light alone, one tint factor TINT_TEXTURE_V020 as since the calibration of 2026-12-17) — with
- * { tintTexture: 1 } instead, as v0.1.2 did; the sky and the haze are today's (core/sky.js has no 0.2.0 sky).
+ * develop's integer light alone, one tint factor TINT_TEXTURE_V020 as since the calibration of 2026-12-17, no ground
+ * under the far haze) — with { tintTexture: 1 } instead, as v0.1.2 did; the sky and the haze's colour are today's
+ * (core/sky.js has no 0.2.0 sky).
  * @type {Readonly<DevelopOptions>}
  */
-export const DEVELOP_V020 = Object.freeze({ tintTexture: TINT_TEXTURE_V020, faceShade: FACE_SHADE_V020, mapTexture: null, dayLight: false });
+export const DEVELOP_V020 = Object.freeze({ tintTexture: TINT_TEXTURE_V020, faceShade: FACE_SHADE_V020, mapTexture: null, dayLight: false, hazeGround: false });
 
 /** @param {unknown} v @returns {v is number} */
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
@@ -632,8 +643,72 @@ export function prepareDevelop(header, process, opts) {
         mapTexture: opts && opts.mapTexture !== undefined ? (opts.mapTexture && typeof opts.mapTexture === "object" ? opts.mapTexture : null) : MAP_TEXTURE,
         day: opts && opts.dayLight === false ? FULL_DAY : dayLight(header),
         hazeSky: process !== "ir" && !env.uniform && !env.uw,
+        hazeGround: !(opts && opts.hazeGround === false),
+        words: null, ground: null,
     };
 }
+
+/**
+ * Binds a frame's words to a context: the haze ground's references of its columns (groundRefs), once per frame —
+ * developRows binds the words it develops; developPixel / pixelColor / nightLevel read a haze word's ground only from a
+ * bound frame (none bound: the fog, as before the rule).
+ * @param {DevelopContext} ctx @param {ArrayLike<number>} words the frame's w·h words
+ */
+export function bindFrame(ctx, words) {
+    if (ctx.words === words) return;
+    ctx.words = words;
+    ctx.ground = ctx.hazeSky && ctx.hazeGround ? groundRefs(ctx, words) : null;
+}
+
+/**
+ * The haze ground's references of a frame (ctx.hazeSky): per pixel of a haze word, the index of the nearest block word
+ * below it in its column that shows a top face (face code Up — a ray going down: the ground, a roof, a water surface)
+ * and lies at least GROUND_REF_SHARE as far as that haze's reach; else −1.
+ * @param {DevelopContext} ctx @param {ArrayLike<number>} words the frame's w·h words
+ * @returns {Int32Array}
+ */
+function groundRefs(ctx, words) {
+    const { w, h } = ctx, g = new Int32Array(w * h).fill(-1);
+    for (let x = 0; x < w; x++) {
+        let cand = -1;
+        for (let y = h - 1; y >= 0; y--) {
+            const k = y * w + x, word = words[k] >>> 0, kind = kindOf(word);
+            if (kind === KIND_BLOCK && faceOf(word) === FACE_UP) cand = k;
+            else if (kind === KIND_HAZE && cand >= 0 && depthDistance(depthOf(words[cand] >>> 0)) >= GROUND_REF_SHARE * depthDistance(depthOf(word))) g[k] = cand;
+        }
+    }
+    return g;
+}
+/**
+ * A reference top face counts for a haze word only from this share of the haze's reach on: the last ground the capture
+ * resolved before its reach ran out, not a near roof or slab under a column of other things.
+ */
+export const GROUND_REF_SHARE = 0.5;
+/**
+ * The ground a haze word BELOW the horizon develops as (see the header), or null: its column's reference top face
+ * (groundRefs: its word) and the distance a flat ground at that face's height puts along the haze's own ray — the face's
+ * height under the eye (its ray's dy × its distance) over the haze ray's dy —, never nearer than the haze's own reach.
+ * null above the horizon, without a bound frame or a reference, or for a reference not below the eye. The result is
+ * shared (the next call overwrites it).
+ * @param {DevelopContext} ctx @param {number} word a haze word @param {number} x @param {number} y
+ * @returns {{ word: number, t: number } | null}
+ */
+export function groundOf(ctx, word, x, y) {
+    const g = ctx.ground, words = ctx.words;
+    if (g === null || words === null) return null;
+    const ref = g[y * ctx.w + x];
+    if (ref < 0) return null;
+    const d = rayDir(ctx.cam, x, y);
+    if (!(d.y < 0)) return null;
+    const rw = words[ref] >>> 0, rx = ref % ctx.w, dr = rayDir(ctx.cam, rx, (ref - rx) / ctx.w);
+    if (!(dr.y < 0)) return null;
+    const below = dr.y * depthDistance(depthOf(rw)); // the reference's height under the eye (negative)
+    GROUND.word = rw;
+    GROUND.t = Math.max(below / d.y, depthDistance(depthOf(word)));
+    return GROUND;
+}
+/** groundOf's result (one pixel at a time). */
+const GROUND = { word: 0, t: 0 };
 
 /**
  * A block or entity word's albedo as develop draws it before the light (0..1 per channel, into `out`): × the biome tint's
@@ -685,10 +760,27 @@ export function pixelColor(ctx, word, x, y, out) {
                 out[0] = c[0] / 255; out[1] = c[1] / 255; out[2] = c[2] / 255;
                 return;
             }
+            // below the horizon beyond the reach: the ground of its column at its flat distance
+            const g = groundOf(ctx, word, x, y);
+            if (g !== null) {
+                litColor(ctx, g.word, g.t, out);
+                return;
+            }
         }
         out[0] = fog[0] / 255; out[1] = fog[1] / 255; out[2] = fog[2] / 255;
         return;
     }
+    litColor(ctx, word, depthDistance(depthOf(word)), out);
+}
+
+/**
+ * A block or entity word's colour lit, shaded and hazed at the distance `t` (its own depth's, or a far haze's ground's),
+ * 0..1 per channel, into `out`.
+ * @param {DevelopContext} ctx @param {number} word a block or entity word @param {number} t blocks
+ * @param {number[]} out length 3
+ */
+function litColor(ctx, word, t, out) {
+    const fog = ctx.env.fog;
     albedoColor(ctx, word, out);
     let r = out[0], g = out[1], b = out[2];
     if (!(flagsOf(word) & FLAG_EMISSIVE)) {
@@ -709,7 +801,7 @@ export function pixelColor(ctx, word, x, y, out) {
             r *= LIGHT[0] * s; g *= LIGHT[1] * s; b *= LIGHT[2] * s;
         }
     }
-    const f = fogFraction(ctx.env, depthDistance(depthOf(word)));
+    const f = fogFraction(ctx.env, t);
     if (f > 0) {
         r += (fog[0] / 255 - r) * f;
         g += (fog[1] / 255 - g) * f;
@@ -738,13 +830,24 @@ export function nightLevel(ctx, word, x, y, tmp) {
                 pixelColor(ctx, word, x, y, tmp);
                 return nightCurve(luma01(tmp[0], tmp[1], tmp[2]));
             }
+            const g = groundOf(ctx, word, x, y);
+            if (g !== null) return nightLit(ctx, g.word, g.t, tmp);
         }
         return ctx.fogNight;
     }
+    return nightLit(ctx, word, depthDistance(depthOf(word)), tmp);
+}
+
+/**
+ * The night process's level of a block or entity word lit and hazed at the distance `t`.
+ * @param {DevelopContext} ctx @param {number} word @param {number} t @param {number[]} tmp scratch of length 3
+ * @returns {number}
+ */
+function nightLit(ctx, word, t, tmp) {
     albedoColor(ctx, word, tmp);
     let v = luma01(tmp[0], tmp[1], tmp[2]);
     if (!(flagsOf(word) & FLAG_EMISSIVE)) v *= nightBrightness(lightOf(word), ctx.skyless) * shadeOf(ctx, word);
-    const f = fogFraction(ctx.env, depthDistance(depthOf(word)));
+    const f = fogFraction(ctx.env, t);
     return v + (ctx.fogNight - v) * f;
 }
 
@@ -780,9 +883,9 @@ export function developPixel(ctx, word, x, y, tmp) {
 
 /**
  * Develops rows [y0, y1) of a frame into `out` (w·h codes, row-major). Rows outside [0, h) are clipped. Every pixel
- * gets exactly developPixel()'s code; a word whose code doesn't depend on the pixel's place (every block and entity word;
- * a sky word when ctx.skyFlat; a haze word unless ctx.hazeSky) is developed once per context and then read from ctx.memo
- * (the same word as the pixel to its left: not even looked up).
+ * gets exactly developPixel()'s code (the frame bound to the context first: bindFrame); a word whose code doesn't depend
+ * on the pixel's place (every block and entity word; a sky word when ctx.skyFlat; a haze word unless ctx.hazeSky) is
+ * developed once per context and then read from ctx.memo (the same word as the pixel to its left: not even looked up).
  * @param {DevelopContext} ctx from prepareDevelop()
  * @param {ArrayLike<number>} words the raw frame's w·h pixel words
  * @param {Uint16Array} out w·h TC codes
@@ -794,6 +897,8 @@ export function developRows(ctx, words, out, y0, y1) {
     const { w, h, memo, skyFlat, hazeSky } = ctx;
     if (!words || words.length !== w * h) throw new RangeError(`develop: ${words ? words.length : 0} words, expected ${w * h}`);
     if (!out || out.length !== w * h) throw new RangeError(`develop: output of ${out ? out.length : 0}, expected ${w * h}`);
+    // the haze's ground (groundOf) reads the frame's columns: their references once per frame
+    if (hazeSky) bindFrame(ctx, words);
     const a = Math.max(0, Math.floor(y0)), b = Math.min(h, Math.floor(y1));
     const tmp = [0, 0, 0];
     let computed = 0;

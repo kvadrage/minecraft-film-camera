@@ -308,6 +308,14 @@ Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its r
   sky along its ray (dry eye, Overworld; not IR): the sky there is the fog's colour, so only the sun, the moon and their
   halos show. A dusk moon 3.5° up was cut by a flat band (the re-walk's owner picture 05); a hill beyond the capture's
   reach in that band would now show a body in front of it (the old rule drew neither).
+- **The ground beyond the capture's reach** (`core/develop.js` groundOf, GROUND_REF_SHARE 0.5; F124): a haze word BELOW
+  the horizon — a ray that ran out of the host's ticking range (simulation distance 4, the iPad: 54–80 blocks) —
+  develops as its column's ground: the nearest top face below it in the same column (at least half as far as the haze's
+  reach), lit and shaded as that word and hazed at the distance a flat ground at that face's height puts along the
+  haze's own ray (never nearer than the reach) — the game's grass to 76 blocks and its fog to 112 where a flat band of
+  the horizon's colour stood (a hard green / sky-blue edge from height). Every frame developed from now on;
+  `{ hazeGround: false }` = the fog (DEVELOP_V020); IR keeps haze. A guess: the ground beyond is taken flat and of the
+  last resolved top face's kind (a hill, a lake or a forest past the reach shows as that ground).
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
@@ -320,7 +328,8 @@ Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, 
 - **Sky for every clean miss above the horizon** (`core/capture_plan.js`): dir.y > SKY_MIN_DY with no hit is sky
   whatever the reach (spec §6 said haze unless the reach was the full 96: on a host at simulation distance 4 — the
   iPad — every level shot's sky became haze). Distant terrain beyond the ticking chunks shows as sky above the
-  horizon, haze below.
+  horizon, haze below (since 0.2.1's fix round develop draws that haze as the sky along its ray in the band up to
+  SKY_MIN_DY, F123, and below the horizon as its column's ground at its flat distance, F124).
 - **Hidden stores refused** (`core/press.js`, extends decision 16): decorated pots, shelves (`*_shelf`) and armor
   stands refuse an exposed film or a camera with shot frames (hint `filmcam.msg.store.refused`) — the sweep can't
   see inside them (F41/F42), so such a film would look orphaned and could be pruned at the cap.
@@ -544,6 +553,9 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   entry's blocks ÷ its map colour (tests/unit/develop.test.mjs recomputes each from tests/unit/retail_calib.mjs);
   a haze word just above the horizon (0 < dy ≤ HAZE_SKY_MAX_DY, the capture's SKY_MIN_DY band) develops as the sky
   along its ray (its sun, moon and halos over the fog's colour; developRows develops haze per pixel then, ctx.hazeSky);
+  a haze word below the horizon develops as its column's ground (groundOf: the nearest top face below it, ≥ GROUND_REF_SHARE
+  of the haze's reach away, hazed at the flat distance along its own ray, never nearer than the reach; bindFrame binds
+  the frame's columns — developRows does —; `{ hazeGround: false }` and DEVELOP_V020 keep the fog);
   `textureColor(albedo, flags)` is that colour before light and shade, the capture's materials rule chooses entries by
   it; `DEVELOP_V020` = { faceShade: FACE_SHADE_V020, mapTexture: null } develops the blocks as 0.2.0 did (with
   tintTexture 1 as v0.1.2 did) under today's sky — core/sky.js keeps no 0.2.0 sky —: the goldens under it are
@@ -1564,6 +1576,15 @@ data unless marked — calib-sky's poses, the re-walk's raw frames; no new devic
   whole moon square IoU 0.61–0.67 and ΔE76 19–21 per pixel (0.2.0: 0.46–0.51, 31–32), where counting sky words only gave
   0.92–0.95 and 2.8–3.4 (the re-walk's claim). The game draws the whole square over the horizon's sky; there the sky is
   the fog's colour, so develop now draws the band's haze as the sky along its ray (HAZE_SKY_MAX_DY).
+- F124 (the ground past the capture's reach; the re-walk's raw frames re-developed in node against its screenshots,
+  8-block bins of the flat-ground distance, ΔE76 per pixel, merged → fixed) A host at simulation distance 4 resolves
+  54–74 blocks; past that every ray below the horizon is a haze word, which develop drew as the horizon's colour where
+  the game shows its grass to 76 blocks, then its fog to 112. Drawn as the column's ground at its flat distance
+  (groundOf): from 30 up (R-G1300-air30-N-p+20, reach 56) 64–72 blocks 13.8 → 4.2, 72–80 47.3 → 5.8, 80–88 54.7 → 8.6,
+  88–96 38.8 → 10.3, 96–104 22.0 → 11.5, but 104–112 7.6 → 9.9 and 112–120 3.1 → 4.8 (the fog's last few % on the 16
+  levels, and the reference's depth code, a step of 8 % there); from 10 up (m5-S, reach 56) 56–64 18.3 → 3.8, 64–72
+  42.7 → 3.8, 72–80 68.6 → 7.2, 80–88 55.4 → 10.8, 88–96 39.3 → 13.0, 96–104 23.4 → 12.1, 104–112 5.9 → 12.6, 112–120
+  3.1 → 6.1; from the ground (R-Zfar34-clear) 72–80 46.7 → 7.6, 80–88 39.7 → 13.7, 88–96 28.5 → 8.8.
 
 ## Testing
 - `npm test` (unit: 1367 tests on integrate/v0.2.1 with the haze band's sky bodies (F123), 2026-12-18 — 2 of them skip
@@ -1715,7 +1736,8 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   there). From the touch-ups (2026-12-18): the azaleas left in the plant green with the materials rule on (GREEN_LEAVES,
   F120).
 - The 0.2.1 fix round: haze words just above the horizon drawn as the flat fog colour (a low sun or moon cut off: they
-  are the sky along their ray, HAZE_SKY_MAX_DY); develop's "no daylight factor" (spec §9, F21: the light level alone holds time and weather — the
+  are the sky along their ray, HAZE_SKY_MAX_DY), and below it as the horizon's colour (a hard edge past the capture's
+  reach: the column's ground at its flat distance, groundOf); develop's "no daylight factor" (spec §9, F21: the light level alone holds time and weather — the
   game's dusk, sunrise, sunset, night and storms are lit otherwise, F122; `{ dayLight: false }` keeps it for
   DEVELOP_V020); the leaf picks green in full daylight's light only (greenAt without the frame's light: picks made for it
   were grey at dusk and blue-shifted at night); TINT_TEXTURE as one factor 0.55 (its red on the 65/81 midpoint in rain:

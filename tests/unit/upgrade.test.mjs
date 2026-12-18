@@ -34,8 +34,8 @@ import {
     deleteFrames, decodeRollRecord, encodeRollRecord, setCode, frameKey, rollKey, parseKey, touchRoll, sightedRoll, sightHolder,
     planAutoPrune, planPrune, FRAME_BYTES_EST, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, ORPHAN_AGE,
 } from "../../src/behavior_pack/scripts/core/film_store.js";
-import { develop, isTcCode, codeColor, TC_GREY, TINT_TEXTURE_V020, isTintedFoliage, isMapTextured, DEVELOP_V020 } from "../../src/behavior_pack/scripts/core/develop.js";
-import { kindOf, faceOf, flagsOf, KIND_BLOCK, FACE_EW, FLAG_EMISSIVE } from "../../src/behavior_pack/scripts/core/pixel.js";
+import { develop, isTcCode, codeColor, TC_GREY, TINT_TEXTURE_V020, isTintedFoliage, isMapTextured, DEVELOP_V020, prepareDevelop, bindFrame, groundOf } from "../../src/behavior_pack/scripts/core/develop.js";
+import { kindOf, faceOf, flagsOf, KIND_BLOCK, KIND_HAZE, FACE_EW, FLAG_EMISSIVE } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { parseFilm, frameCode, modeOfCode, asShotProcess, snapshotSnap, planDarkroom, planDiscard, planCommit, commitTail, MSG as DARK_MSG } from "../../src/behavior_pack/scripts/core/darkroom.js";
 import { fineText, fineRows, tcText, parsePicture, pictureScale } from "../../src/behavior_pack/scripts/core/glyphs.js";
 import { PICTURE_MARKERS } from "../../src/behavior_pack/scripts/core/ui_codes.js";
@@ -215,7 +215,8 @@ test("an old frame developed today: every process gives an 80×60 true-colour pi
  * channel (F121, F122; 0.2.0's one factor is TINT_TEXTURE_V020) are taken apart the same way: v0.1.2's picture is the
  * development with DEVELOP_V020 and tintTexture 1, 0.2.0's with DEVELOP_V020; today's differs from 0.2.0's ONLY at the
  * pixels those touch — a block of a MAP_TEXTURE entry (isMapTextured), a block's east/west face, a biome-tinted pixel
- * (isTintedFoliage). The frames were shot by day (the frame's light, dayLight, is full daylight's: nothing moves by it).
+ * (isTintedFoliage), a haze pixel that takes its column's ground (groundOf: DEVELOP_V020 has no such ground). The frames
+ * were shot by day (the frame's light, dayLight, is full daylight's: nothing moves by it).
  */
 const SAME_PICTURE = Object.freeze({ mean: 9, block: 72 });
 
@@ -234,7 +235,7 @@ test("an old frame developed today is the picture v0.1.2 ITSELF made of it — t
         return Array.from(sum, (v) => v / (PX * PX));
     };
     const luma = (/** @type {number[]} */ c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
-    let tintedSeen = 0, blocksReached = 0, blocksMoved = 0, tintedMoved = 0, tintedBluer = 0;
+    let tintedSeen = 0, blocksReached = 0, blocksMoved = 0, tintedMoved = 0, tintedBluer = 0, hazeGrounded = 0;
     for (const [key, ref] of Object.entries(DEV012.frames)) {
         const d = decodeStoreFrame(FX.world[key]);
         assert.ok(d.ok === true);
@@ -279,9 +280,13 @@ test("an old frame developed today is the picture v0.1.2 ITSELF made of it — t
             // (3) today's: 0.2.0's but at the pixels the blocks' calibration reaches — a MAP_TEXTURE entry, a block's
             // east/west face (not emissive) — and the biome tints' (TINT_TEXTURE per channel); IR not at all
             const today = develop(d.words, d.header, /** @type {any} */ (process));
+            // a haze pixel below the horizon that takes its column's ground (groundOf, 0.2.1's fix round) is that ground
+            const probe = prepareDevelop(d.header, /** @type {any} */ (process));
+            bindFrame(probe, d.words);
             let outside = 0, reached = 0, moved = 0, tintMoved = 0, bluer = 0;
             for (let i = 0; i < today.length; i++) {
                 const w = d.words[i] >>> 0;
+                if (kindOf(w) === KIND_HAZE && groundOf(probe, w, i % d.header.w, Math.floor(i / d.header.w)) !== null) { hazeGrounded += process === "color" ? 1 : 0; continue; }
                 const touched = isMapTextured(w) || (kindOf(w) === KIND_BLOCK && faceOf(w) === FACE_EW && !(flagsOf(w) & FLAG_EMISSIVE));
                 if (touched) {
                     reached++;
@@ -315,6 +320,7 @@ test("an old frame developed today is the picture v0.1.2 ITSELF made of it — t
     // TINT_TEXTURE per channel (F121, F122) moves few of their biome-tinted pixels in colour — they were shot by day, where
     // it gives 0.2.0's levels but for blue (51/102 = 0.5 where 0.2.0 took 0.55): those only drop a blue level, toward the
     // game's grass
+    assert.ok(hazeGrounded <= 6, `the genuine frames' haze pixels (6) that take their column's ground: ${hazeGrounded}`);
     assert.ok(tintedMoved === tintedBluer && tintedMoved < 0.05 * tintedSeen, `the genuine frames' biome-tinted pixels moved by TINT_TEXTURE per channel: ${tintedMoved} of ${tintedSeen}, ${tintedBluer} of them a blue level down`);
 });
 
