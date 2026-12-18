@@ -108,15 +108,16 @@
 //    not at all in the cell's corners or with includePassableBlocks off).
 //  * A fifth rule (2026-12-17, the first retail walk of v0.2), off = v0.1 bit-exact like the others: biomeTints — the
 //    biome-tinted plants and leaves as the game shows them (core/develop.js TINT_TEXTURE darkens every biome tint to the
-//    game's texture × tint; this rule gets the tint itself right first). What the engine reports (BDS 1.26.66.1, E2E
-//    'capture: map_color probe', plains): grass, short grass and ferns have map_color tintedColor = the grass tint
-//    (0.573, 0.737, 0.345); tall grass (both halves), large ferns, bushes and sugar cane have NO map_color — v0.1 drew
-//    them in the PLANT map colour (0, 124, 0), the retail game in the grass tint; leaves have tintedColor = their map
-//    colour (0.541) × the foliage tint (oak (0.25, 0.361, 0.098)), birch and spruce leaves too (BirchFoliage,
-//    EvergreenFoliage), which the frozen table holds for untinted. So, with the rule:
+//    game's texture × tint; this rule gets the tint itself right first). What the engine reports (E2E 'capture:
+//    map_color probe', plains): grass, short grass and ferns have map_color tintedColor = the grass tint (0.573, 0.737,
+//    0.345) on both E2E builds; tall grass (both halves), large ferns, bushes and sugar cane have NO map_color on BDS
+//    1.26.66.1 and on 1.26.70.3 the untinted PLANT colour (0, 0.486, 0), tint method None (that build gives every
+//    probed block a map_color) — v0.1 drew them in the PLANT map colour (0, 124, 0), the retail game in the grass
+//    tint; leaves have tintedColor = their map colour (0.541) × the foliage tint (oak (0.25, 0.361, 0.098)), birch and
+//    spruce leaves too (BirchFoliage, EvergreenFoliage), which the frozen table holds for untinted. So, with the rule:
 //    GROUND_TINTED plants (tall grass, large fern, bush, sugar cane) take the grass tint of the ground they stand on
-//       (the map_color of the grass-tinted block under them, read once per cell through the adapter's tintAt; their own
-//       map_color first, should an engine report one; else PLAINS_GRASS_TINT);
+//       (the map_color of the grass-tinted block under them, read once per cell through the adapter's tintAt — never
+//       their own, untinted where an engine gives one; else PLAINS_GRASS_TINT);
 //    TINTED_LEAVES (birch, spruce) read their map_color like the other leaves;
 //    leaves take the tint-ramp entry nearest LEAF_TEXTURE × their tintedColor: the leaf texture is lighter against
 //       the leaves' map colour than the grass's texture against white (retail oak leaves, eight samples on two
@@ -386,9 +387,9 @@ export const OWN_BLOCK_COLORS = Object.freeze({
 });
 
 /**
- * biomeTints: the grass-tinted plants the engine reports no map_color for (BDS 1.26.66.1, E2E 'capture: map_color
- * probe': both halves of tall grass and large ferns, bushes, sugar cane) — they take the grass tint of their ground.
- * Ids without "minecraft:".
+ * biomeTints: the grass-tinted plants the engine reports no grass tint for (E2E 'capture: map_color probe': both halves of
+ * tall grass and large ferns, bushes, sugar cane — no map_color on BDS 1.26.66.1, the untinted PLANT colour with tint
+ * method None on 1.26.70.3) — they take the grass tint of their ground. Ids without "minecraft:".
  */
 export const GROUND_TINTED = Object.freeze(["tall_grass", "large_fern", "bush", "reeds"]);
 /** biomeTints: the grass-tinted crossed sprites, lit like the ground (face code Up). Ids without "minecraft:". */
@@ -1441,9 +1442,9 @@ function tracePixel(job, k) {
                     albedo = te.tint;
                 }
             } else if (ti.groundTinted) {
-                // its own map_color first (no engine reports one today), else the ground's grass tint
+                // the ground's grass tint, never its own map_color (BDS 1.26.70.3: the untinted PLANT colour, method None)
                 const te = tintEntry(job, hitF, typeF, locF);
-                if (te.tint < 0) te.tint = nearestTint(te.rgb ?? groundTint(job, locF, typeF));
+                if (te.tint < 0) te.tint = nearestTint(groundTint(job, locF, typeF));
                 albedo = te.tint;
             }
             flags = ti.flags;

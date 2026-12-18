@@ -692,12 +692,14 @@ test("capture: map_color probe — the tinted blocks and plants (grass, short an
         check("the probe placed every block it reads", cells.every(([label, pos]) => { try { return dim.getBlock(pos)?.typeId === "minecraft:" + label.split(" ")[0]; } catch { return false; } }),
             cells.map(([label, pos]) => [label, (() => { try { return dim.getBlock(pos)?.typeId; } catch { return "?"; } })()]));
         check("the grass block has a map_color with a tint (what a photo's grass colour has come from since v0.1)", out.grass_block?.has === true && Array.isArray(out.grass_block?.tinted), out.grass_block);
-        // what core/capture_plan.js biomeTints rests on (it reads a plant's own map_color first, so an engine that one day
-        // reports one for these plants is still drawn right; this check then tells the facts changed)
-        check("short grass and ferns report the grass block's tint; tall grass (both halves), large ferns, bushes and sugar cane report no map_color — the biomeTints rule gives them the ground's",
+        // what core/capture_plan.js biomeTints rests on: the plants below never report the grass tint — BDS 1.26.66.1 gives
+        // them no map_color, 1.26.70.3 the untinted PLANT colour (0, 0.486, 0) with tint method None — so the rule takes
+        // the ground's and never their own
+        const plants = ["tall_grass", "tall_grass (upper)", "large_fern", "large_fern (upper)", "bush", "reeds"];
+        check("short grass and ferns report the grass block's tint; tall grass (both halves), large ferns, bushes and sugar cane no grass tint (no map_color, or one with tint method None) — the biomeTints rule gives them the ground's",
             ["short_grass", "fern"].every((k) => JSON.stringify(out[k]?.tinted) === JSON.stringify(out.grass_block?.tinted)) &&
-            ["tall_grass", "tall_grass (upper)", "large_fern", "large_fern (upper)", "bush", "reeds"].every((k) => out[k]?.has === false),
-            Object.fromEntries(["short_grass", "fern", "tall_grass", "tall_grass (upper)", "large_fern", "large_fern (upper)", "bush", "reeds"].map((k) => [k, out[k]?.tinted ?? null])));
+            plants.every((k) => out[k]?.has === false || (out[k]?.method === "None" && JSON.stringify(out[k]?.tinted) !== JSON.stringify(out.grass_block?.tinted))),
+            Object.fromEntries(plants.map((k) => [k, out[k]?.has ? { tinted: out[k].tinted, method: out[k].method } : null])));
         check("every kind of leaves the table holds for tinted (oak, jungle, acacia, dark oak, mangrove) and birch and spruce leaves (TINTED_LEAVES) report a tint", ["oak_leaves", "jungle_leaves", "acacia_leaves", "dark_oak_leaves", "mangrove_leaves", ...TINTED_LEAVES].every((k) => Array.isArray(out[k]?.tinted)),
             Object.fromEntries(["oak_leaves", ...TINTED_LEAVES].map((k) => [k, out[k]?.tinted ?? null])));
     } finally {

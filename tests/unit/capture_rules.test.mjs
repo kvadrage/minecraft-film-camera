@@ -639,7 +639,7 @@ test("biomeTints: tall grass, large ferns, bushes and sugar cane take the grass 
     assert.deepEqual(tall.tintCalls, [{ x: 8, y: 64, z: 12 }, { x: 8, y: 63, z: 12 }]);
 });
 
-test("biomeTints: a ground with no grass tint (sand, dirt), a read that throws or an adapter without tintAt give the plains grass; the plant's own map_color, should the engine report one, comes first", () => {
+test("biomeTints: a ground with no grass tint (sand, dirt), a read that throws or an adapter without tintAt give the plains grass; the plant's own map_color is never used (BDS 1.26.70.3 reports the untinted PLANT colour for them)", () => {
     const plains = tintEntryOf([...PLAINS_GRASS_TINT]);
     for (const ground of ["sand", "dirt"]) {
         const w = plantWorld("reeds", { ground });
@@ -650,9 +650,13 @@ test("biomeTints: a ground with no grass tint (sand, dirt), a read that throws o
     const none = plantWorld("large_fern", { groundTint: SWAMP_TINT });
     delete none.tintAt;
     assert.ok(shootPlant(none, true).px.every((p) => p.albedo === plains), "no tintAt: the default");
-    const own = plantWorld("tall_grass", { groundTint: SWAMP_TINT, tints: { "minecraft:tall_grass": OAK_TINT } });
-    assert.ok(shootPlant(own, true).px.every((p) => p.albedo === tintEntryOf(rgb255(OAK_TINT))), "its own map_color first");
-    assert.equal(own.tintCalls.length, 0, "…and then no ground read");
+    // BDS 1.26.70.3: tall grass, large ferns, bushes and sugar cane report map_color (0, 0.486, 0), tint method None
+    const PLANT_MAP = { red: 0, green: 0.486, blue: 0 };
+    for (const id of GROUND_TINTED) {
+        const own = plantWorld(id, { groundTint: SWAMP_TINT, tints: { [`minecraft:${id}`]: PLANT_MAP } });
+        assert.ok(shootPlant(own, true).px.every((p) => p.albedo === tintEntryOf(rgb255(SWAMP_TINT))), `${id}: the ground's tint, not its own untinted map colour`);
+        assert.deepEqual(own.tintCalls, [{ x: 8, y: 63, z: 12 }]);
+    }
 });
 
 test("biomeTints: short grass and ferns keep their own map_color tint, drawn lit like the ground (face Up); the grass block itself, a flower and stone are untouched", () => {
