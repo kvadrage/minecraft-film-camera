@@ -7,8 +7,12 @@
 // enhancement, thermal → IR). Blank frames (an index whose store record is missing: pruned, or developed from a copy)
 // are never planned or charged; an all-blank film offers only [Discard the film]. Damaged frames (a record the engine
 // already found undecodable: an isDamaged() it passes in) are never planned or charged either — they stay on the film
-// and in the store (a newer version's record is not ours to delete), so the film never empties while one is left; a
-// film with nothing but blank and damaged frames offers only [Discard the film] too.
+// and in the store (a newer version's record is not ours to delete), so the film never empties while one is left.
+// A frame whose record EXISTS is never blank, readable or not, and [Discard the film] — which deletes the roll with
+// every record under it — is offered and allowed only for a film none of whose frames has a record (v0.2, 2026-12-17:
+// v0.1.2 offered it as the only button for a film of v0.2 frames, and one tap destroyed photos the newer version would
+// have developed). A film with nothing but damaged (and blank) frames keeps them: its page counts them, says that a
+// newer Film Camera version may develop them, and offers [View negatives] alone.
 // Costs: per process, ceil(frames / 4) portions (decision 9): B/W = an ink sac or a black dye (ink sac first), colour
 // = red + yellow + blue dye (lapis lazuli counts as blue), night = a Night Developer, IR = an Infrared Developer;
 // free in creative.
@@ -94,9 +98,11 @@ export const MSG = Object.freeze({
  *   damaged: number[], allBlank: boolean, developing: boolean, camera: boolean, nothing: boolean,
  *   choice: PlanChoice, planned: PlannedFrame[], room: number | null, creative: boolean, visitor: boolean,
  *   color: Fit | null, bw: Fit | null, buttons: ("develop" | "color" | "bw" | "change" | "negatives" | "discard")[],
+ *   kept: boolean,
  * }} DarkroomPage
  *   frames: indices on the film (fr.length); live: the frames that can be developed (a record, not damaged);
- *   damaged: frames whose record is known not to decode; room: 'Room for snapshots: N' (only when capacity limits
+ *   damaged: frames whose record is known not to decode; kept: nothing can be developed and damaged frames are what
+ *   is left in the store (they stay on the film: no discard); room: 'Room for snapshots: N' (only when capacity limits
  *   the plan); developing: the player's own develop job is still in the queue (no develop buttons until it commits);
  *   color / bw: the one-tap Full color / Black & White fallback plans, when their buttons show; camera: the film is in
  *   a camera (v0.2); nothing: a camera's film with no frame to develop now ('Nothing to develop yet').
@@ -107,8 +113,8 @@ export const MSG = Object.freeze({
  *   camera?: boolean,
  * }} Fresh
  *   the same-tick reads at a commit: the film found again (the captured slot, else the 36 slots by roll id), the
- *   store index, the inventory and the player's rights; isDamaged: frames known not to decode (a discard may drop
- *   them); carried: items outside the 36 slots that come back into them (the cursor: 0 or 1); camera: the film is a
+ *   store index, the inventory and the player's rights; isDamaged: frames known not to decode (kept: never
+ *   planned, never discarded — planDiscard asks hasFrame alone); carried: items outside the 36 slots that come back into them (the cursor: 0 or 1); camera: the film is a
  *   camera's (found again by camera id and roll; fr = its shot frames not developed yet).
  */
 
@@ -321,8 +327,9 @@ export function fitPlan(planned, ctx) {
  * fallbacks for every planned frame — [Develop in Full color] when colour is affordable (a Night-view or Thermal frame
  * makes 'As shot' need a Night or Infrared Developer), then [Develop in Black & White] when B/W is (both may show,
  * colour first; a film of plain frames only has no colour fallback: 'As shot' is colour there); [Change process or
- * frames]; [View negatives]. A film with nothing to develop (every frame blank, or blank and damaged) offers only
- * [Discard the film]; a Visitor only [View negatives]; so does a player whose own develop job is still in the queue
+ * frames]; [View negatives]. A film whose every frame is blank (no record at all) offers only [Discard the film]; a
+ * film with nothing to develop whose damaged frames still have their records (`kept`) only [View negatives] — never
+ * the discard, which would delete those records; a Visitor only [View negatives]; so does a player whose own develop job is still in the queue
  * (`developing`: one job per player, a [Develop] would only be refused — the page says 'Developing… wait for the
  * snapshots' instead). Creative pays nothing, so 'As shot' is always affordable there and no fallback shows.
  * A camera's film (`camera`): the film never empties, no [Discard the film], its blank frames are counted but never
@@ -367,10 +374,12 @@ export function planDarkroom(o) {
     }
     const allBlank = !camera && stored.length === 0;
     const nothing = camera && live.length === 0;
+    // nothing to develop, yet records exist (every stored frame is known damaged): they are kept, not discarded
+    const kept = live.length === 0 && stored.length > 0;
     /** @type {DarkroomPage["buttons"]} */
     let buttons;
-    if (visitor || developing || nothing) buttons = ["negatives"];
-    else if (live.length === 0) buttons = ["discard"];
+    if (visitor || developing || nothing || kept) buttons = ["negatives"];
+    else if (live.length === 0) buttons = ["discard"]; // every frame blank: no record is left under the film
     else {
         buttons = [];
         if (fit.affordable && fit.develop.length) buttons.push("develop");
@@ -381,7 +390,7 @@ export function planDarkroom(o) {
     return {
         ...fit, roll: film.roll, by: film.by, m: film.m, filmSlot: o.filmSlot, frames: film.fr.length, live, blank, damaged,
         allBlank, developing, camera, nothing, choice: { process, frames: sel ? [...sel] : null }, planned,
-        room: fit.develop.length < planned.length ? fit.develop.length : null, creative, visitor, color, bw, buttons,
+        room: fit.develop.length < planned.length ? fit.develop.length : null, creative, visitor, color, bw, buttons, kept,
     };
 }
 
@@ -580,9 +589,10 @@ export function camCommitTail(plan, delivered) {
 }
 
 /**
- * [Discard the film] (nothing left to develop: every frame blank, or blank and known damaged), re-validated: the film
- * is found again, still of that roll and still with nothing to develop, and the player may develop. Then the engine
- * removes the film item and deletes its roll (the damaged records with it: the player chose to).
+ * [Discard the film] (every frame blank), re-validated: the film is found again, still of that roll, NONE of its frames
+ * has a store record, and the player may develop. Then the engine removes the film item and deletes its roll. A frame
+ * whose record exists refuses it whether it can be developed or not (fresh.isDamaged is not asked): a record this
+ * version cannot decode may be a newer version's, and the discard would delete it with the roll.
  * @param {string} roll
  * @param {Fresh} fresh
  * @returns {{ ok: true, removeFilm: number, deleteRoll: string } | { ok: false, msg: string }}
@@ -590,8 +600,7 @@ export function camCommitTail(plan, delivered) {
 export function planDiscard(roll, fresh) {
     const film = fresh.film;
     if (!film || film.roll !== roll || fresh.filmSlot < 0 || fresh.visitor || fresh.spectator) return { ok: false, msg: MSG.changed };
-    const isDamaged = typeof fresh.isDamaged === "function" ? fresh.isDamaged : () => false;
-    if (film.fr.some((i) => fresh.hasFrame(i) && !isDamaged(i))) return { ok: false, msg: MSG.changed };
+    if (film.fr.some((i) => fresh.hasFrame(i))) return { ok: false, msg: MSG.changed };
     return { ok: true, removeFilm: fresh.filmSlot, deleteRoll: roll };
 }
 

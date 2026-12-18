@@ -15,7 +15,11 @@
 //     down and hung again; Photo Frame records written by v0.1.2 are indexed, repaired on the block, viewed, taken;
 //   * the stale marker of a camera raised when the old world closed is restored for the player;
 //   * across a real server restart (the persistence phases): the v0.1 store and Photo Frame records are indexed from
-//     the world by the load itself.
+//     the world by the load itself;
+//   * the NEXT upgrade, seen from this version (never destroy what it cannot read): the same genuine film with some of
+//     its frame records stamped the way a later version would stamp its own — the Darkroom Table develops around them,
+//     keeps them on the film and in the store, and never offers [Discard the film] for what is left (v0.1.2 offered it
+//     as the only button for a film of v0.2 frames).
 // Items get their v0.1.2 properties and lore byte for byte (ItemStack.setDynamicProperty / setLore, never through
 // today's serializers); world records go in through ctx.kv and are indexed by the engine's own load
 // (ctx.inject.reloadWorldStore, or the restart). Scenes: ZONES.capture (photographers look down at the floor, pitch 45:
@@ -36,6 +40,7 @@ import { PICTURE_MARKERS } from "./core/ui_codes.js";
 import { FRAME_BLOCK, POLL_EVERY_TICKS, readRecord, parseFrameKey, frameKey } from "./core/frames.js";
 import { MARKER_KEY } from "./core/marker.js";
 import { CAPTURE_W, CAPTURE_H } from "./engine/capture_world.js";
+import { getViewer, damageLog } from "./engine/viewer_engine.js";
 
 const ZC = ZONES.capture, ZF = ZONES.frames;
 const TABLE = "filmcam:darkroom_table";
@@ -43,6 +48,8 @@ const K = {
     develop: "filmcam.msg.dark.btn.develop", change: "filmcam.msg.dark.btn.change", next: "filmcam.msg.viewer.btn.next",
     details: "filmcam.msg.viewer.btn.details", take: "filmcam.msg.viewer.btn.take", picture: "filmcam.msg.menu.btn.picture",
     camFilm: "filmcam.dark.cam_film", viewFrames: "filmcam.vf.menu_frames",
+    negatives: "filmcam.msg.dark.btn.negatives", discard: "filmcam.msg.dark.btn.discard", damaged: "filmcam.dark.damaged", kept: "filmcam.dark.kept",
+    frameDamaged: "filmcam.viewer.frame_damaged", newer: "filmcam.viewer.newer", blank: "filmcam.msg.dark.blank", allBlank: "filmcam.msg.dark.all_blank",
 };
 const PROCESS_OF = { p: "color", n: "night", t: "ir" };
 
@@ -353,6 +360,95 @@ test("upgrade: a v0.1.2 Exposed Film developed in part (genuine film data: eight
     } finally {
         scriptedEnd();
         try { dim.setBlockType(pos, "minecraft:air"); } catch { /* */ }
+        unplant(keys, [R.roll]);
+    }
+}, { nocheats: true });
+
+// ── the next upgrade, seen from this version ───────────────────────────────────
+/** The first {translate: key} node inside a RawMessage. */
+function findKey(m, key) {
+    if (!m || typeof m !== "object") return undefined;
+    if (m.translate === key) return m;
+    for (const x of [...(Array.isArray(m) ? m : []), ...(m.rawtext ?? []), ...(m.with?.rawtext ?? [])]) {
+        const hit = findKey(x, key);
+        if (hit) return hit;
+    }
+    return undefined;
+}
+const argsOf = (node) => (node?.with?.rawtext ?? []).map((x) => x.text ?? x.translate);
+
+test("upgrade: the next upgrade, seen from this version — a genuine v0.1.2 Exposed Film three of whose frame records a later version stamped (\"v\":2, px 'R9:…', cut short): the Darkroom Table develops the five it reads, keeps the three on the film and in the store byte for byte, counts them as damaged (never blank) and then offers [View negatives] alone — no [Discard the film]", async () => {
+    const R = filmRoll("filmPartial"); // frames 2 3 (plain) 5 6 7 (night) 9 10 11 (thermal)
+    const keys = plantRolls([R]);
+    const sim = await photographer("up_later", 24, 6);
+    const pos = placeTable(24, 6);
+    scriptedStart();
+    try {
+        // what a later version's records look like to this one: each exists under its key and none decodes
+        const stamp = {
+            3: (raw) => JSON.stringify({ ...JSON.parse(raw), v: 2 }),
+            5: (raw) => { const o = JSON.parse(raw); return JSON.stringify({ ...o, px: "R9:" + o.px.slice(3) }); },
+            6: (raw) => raw.slice(0, Math.floor(raw.length / 2)),
+        };
+        const later = {};
+        for (const [i, f] of Object.entries(stamp)) {
+            later[i] = f(M.ctx.kv.get(storeFrameKey(R.roll, Number(i))));
+            M.ctx.kv.set(storeFrameKey(R.roll, Number(i)), later[i]);
+        }
+        M.inject.reloadWorldStore();
+        // the test before this one viewed the negatives of this very roll: the viewer caches a negative by roll and index
+        // (a store record never changes in play, it is only deleted), so the stamped frames would show the old pictures
+        getViewer()?.clearCache();
+        damageLog.forget(R.roll);
+        const same = () => Object.entries(later).every(([i, raw]) => M.ctx.kv.get(storeFrameKey(R.roll, Number(i))) === raw);
+        check("the three stamped records are in the store's index (their keys exist) and this version cannot decode them", [3, 5, 6].every((i) => rollInfo(M.ctx.store, R.roll)?.frames.has(i) &&
+            decodeStoreFrame(readFrame(M.ctx.store, R.roll, i)).ok === false) && rollInfo(M.ctx.store, R.roll)?.frames.size === 8, [...(rollInfo(M.ctx.store, R.roll)?.frames ?? [])]);
+        plantItem(sim, "filmPartial", 0);
+        sim.selectedSlotIndex = 0;
+        give(sim, "minecraft:red_dye", 2, 2);
+        give(sim, "minecraft:yellow_dye", 2, 3);
+        give(sim, "minecraft:blue_dye", 2, 4);
+        give(sim, "filmcam:night_developer", 2, 5);
+        give(sim, "filmcam:ir_developer", 2, 6);
+        await sleep(14);
+        const readable = [2, 7, 9, 10, 11];
+        const want = expected(R.roll, readable.map((i) => [i, PROCESS_OF[R.m.slice(2 * i, 2 * i + 1)]]));
+        // a real tap on the table and [Develop snapshots: 8] (a plan reads no record: nothing is known yet)
+        let r = await developAt(sim, 0, pos, [press(K.develop)]);
+        let shown = r.shown.filter((x) => x.player === sim.name);
+        check("page D1 first: no frame is blank, no [Discard the film]; [Develop snapshots: 8]", buttonKeys(shown[0])[0] === K.develop && argsOf(shown[0]?.buttons?.[0]?.text)[0] === "8" &&
+            !buttonKeys(shown[0]).includes(K.discard) && !hasKey(shown[0]?.body, K.blank) && !hasKey(shown[0]?.body, K.allBlank) && r.errors.length === 0,
+            { buttons: buttonKeys(shown[0]), errors: r.errors });
+        const snaps = developedOf(sim, R.roll, want);
+        check("the development made the five snapshots it could, each exactly its frame's development", snaps.length === 5 && snaps.every((s) => s.exact && s.format === "P2") &&
+            JSON.stringify(snaps.map((s) => s.fr).sort((a, b) => a - b)) === JSON.stringify(readable), snaps.map((s) => [s.fr, s.p, s.exact]));
+        const f1 = filmAt(sim, 0);
+        check("…and dropped NONE of the three it could not read: the film still lists frames 4, 6 and 7 (fr 3, 5, 6) with their codes", !!f1 && f1.roll === R.roll && JSON.stringify(f1.fr) === "[3,5,6]" &&
+            f1.m.slice(6, 8) === "p1" && f1.m.slice(10, 14) === "nhnh", f1);
+        check("…their records are in the store byte for byte, the roll record too; the five developed records are gone", same() && !!rollInfo(M.ctx.store, R.roll) &&
+            JSON.stringify([...rollInfo(M.ctx.store, R.roll).frames].sort((a, b) => a - b)) === "[3,5,6]" && readable.every((i) => M.ctx.kv.get(storeFrameKey(R.roll, i)) === undefined),
+            { same: same(), frames: [...(rollInfo(M.ctx.store, R.roll)?.frames ?? [])] });
+        // the table again: nothing but the three is left — v0.1.2's page here had one button, [Discard the film]
+        sim.selectedSlotIndex = 0;
+        await sleep(14);
+        r = await drive(async () => { tapTable(sim, 0, pos); }, [press(K.negatives), press(K.next), close], 8);
+        shown = r.shown.filter((x) => x.player === sim.name);
+        const d1 = shown[0];
+        check("page D1 now: 'Damaged frames: 3', 'They stay on the film: a newer Film Camera version may develop them' — not blank, not 'All frames … are blank'", argsOf(findKey(d1?.body, K.damaged))[0] === "3" &&
+            hasKey(d1?.body, K.kept) && !hasKey(d1?.body, K.blank) && !hasKey(d1?.body, K.allBlank), d1?.body);
+        check("…and ONE button, [View negatives]: no [Discard the film], no [Develop …]", JSON.stringify(buttonKeys(d1)) === JSON.stringify([K.negatives]), buttonKeys(d1));
+        check("[View negatives]: each of them says 'This frame is damaged' and 'A newer Film Camera version may show it: keep it'", shown.length >= 3 &&
+            [1, 2].every((k) => hasKey(shown[k]?.body, K.frameDamaged) && hasKey(shown[k]?.body, K.newer)) && r.errors.length === 0, { shown: shown.length, errors: r.errors, body: shown[1]?.body });
+        check("no form of the whole walk ever offered [Discard the film]", !recordedForms.filter((x) => x.player === sim.name).some((x) => buttonKeys(x).includes(K.discard)));
+        await sleep(POLL_EVERY_TICKS);
+        const f2 = filmAt(sim, 0);
+        check("in the end: the Exposed Film is still in the hand with its three frames, the roll and the three records as they were", !!f2 && JSON.stringify(f2.fr) === "[3,5,6]" && same() &&
+            slotsOf(sim, (it) => it.typeId === "filmcam:exposed_film").length === 1 && rollInfo(M.ctx.store, R.roll)?.frames.size === 3, { fr: f2?.fr, same: same() });
+    } finally {
+        scriptedEnd();
+        try { dim.setBlockType(pos, "minecraft:air"); } catch { /* */ }
+        getViewer()?.clearCache();
+        damageLog.forget(R.roll);
         unplant(keys, [R.roll]);
     }
 }, { nocheats: true });

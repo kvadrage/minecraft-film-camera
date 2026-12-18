@@ -658,3 +658,50 @@ test("v0.2 the first-raise chat lines say what the camera menu holds — the fra
     // the Aim / Shoot button is named as the item's button calls it
     assert.ok(WANT.en_US["filmcam.msg.hint.first"].includes(en.get("filmcam.action.camera")) && WANT.ru_RU["filmcam.msg.hint.first"].includes(`«${ru.get("filmcam.action.camera")}»`));
 });
+
+test("v0.2 frames: data this version can't read is not called empty or lost — the frame line and the break line name a newer version and fit the actionbar (≤ 48 characters); the viewer and the darkroom say to keep it; a child's Russian", () => {
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.msg.frame.unreadable"), "This frame needs a newer Film Camera version");
+    assert.equal(ru.get("filmcam.msg.frame.unreadable"), "Этой фоторамке нужна новая версия Film Camera");
+    assert.equal(en.get("filmcam.msg.frame.kept"), "The snapshot stays here for a newer version");
+    assert.equal(ru.get("filmcam.msg.frame.kept"), "Снимок остался здесь: ждёт новую версию");
+    assert.equal(en.get("filmcam.viewer.newer"), "A newer Film Camera version may show it: keep it");
+    assert.equal(ru.get("filmcam.viewer.newer"), "Возможно, его покажет новая версия Film Camera: не выбрасывайте");
+    assert.equal(en.get("filmcam.dark.kept"), "They stay on the film: a newer Film Camera version may develop them");
+    assert.equal(ru.get("filmcam.dark.kept"), "Они останутся на плёнке: их может проявить новая версия Film Camera");
+    // In English the camera ITEM is called "Film Camera" (FilmCamera=Film Camera): 'needs a newer Film Camera' reads as
+    // "craft a new camera" — the child crafts one, taps again and reads the same line. Every line names a VERSION.
+    for (const code of ["en_US", "en_GB"]) {
+        const l = readLang(code);
+        assert.equal(l.get("FilmCamera"), "Film Camera", `${code}: the item's name`);
+        for (const k of ["filmcam.msg.frame.unreadable", "filmcam.msg.frame.kept", "filmcam.viewer.newer", "filmcam.dark.kept"]) {
+            assert.ok(/\bversion\b/.test(l.get(k)) && !/newer Film Camera(?! version)/.test(l.get(k)), `${code} ${k}: "${l.get(k)}"`);
+        }
+    }
+    // the tap line is about the FRAME: the player may be holding a snapshot of their own, which is fine — never 'This
+    // snapshot' / «Этому снимку» there (the frame refuses a damaged snapshot in the hand with 'This snapshot is damaged')
+    assert.ok(!/snapshot/i.test(en.get("filmcam.msg.frame.unreadable")) && /frame/.test(en.get("filmcam.msg.frame.unreadable")));
+    assert.ok(!/снимк/i.test(ru.get("filmcam.msg.frame.unreadable")) && /фоторамк/.test(ru.get("filmcam.msg.frame.unreadable")));
+    for (const code of LANGS) {
+        const l = readLang(code);
+        // the two actionbar lines (tests/unit/actionbar_width.mjs ACTIONBAR_MAX: the iPad's 4:3 width)
+        for (const k of ["filmcam.msg.frame.unreadable", "filmcam.msg.frame.kept"]) assert.ok([...l.get(k)].length <= 48, `${code} ${k}: ${[...l.get(k)].length} characters`);
+        // never the words of a loss: such a picture is neither empty nor gone
+        for (const k of ["filmcam.msg.frame.unreadable", "filmcam.msg.frame.kept", "filmcam.viewer.newer", "filmcam.dark.kept"]) {
+            assert.ok(!/empty|blank|lost|discard|пуст|потер|выбро[сш]ена/i.test(l.get(k)), `${code} ${k}: "${l.get(k)}"`);
+        }
+    }
+    // the add-on's own words: «Фоторамка», «снимок», «плёнка» — and its name as the status page writes it
+    assert.ok(/Снимок/.test(ru.get("filmcam.msg.frame.kept")) && /плёнке/.test(ru.get("filmcam.dark.kept")));
+    for (const k of ["filmcam.msg.frame.unreadable", "filmcam.viewer.newer", "filmcam.dark.kept"]) {
+        assert.ok(en.get(k).includes("newer Film Camera version"), k);
+        assert.ok(ru.get(k).includes("новая версия Film Camera"), k);
+    }
+    // one block '## frames v0.2' in each file, opening with these four in the same order
+    for (const code of LANGS) {
+        const lines = readFileSync(join(TEXTS, `${code}.lang`), "utf8").trimEnd().split("\n");
+        const at = lines.indexOf("## frames v0.2");
+        assert.ok(at > 0 && lines.lastIndexOf("## frames v0.2") === at, `${code}: the block`);
+        assert.deepEqual(lines.slice(at + 1, at + 5).map((x) => x.split("=")[0]), ["filmcam.msg.frame.unreadable", "filmcam.msg.frame.kept", "filmcam.viewer.newer", "filmcam.dark.kept"], code);
+    }
+});

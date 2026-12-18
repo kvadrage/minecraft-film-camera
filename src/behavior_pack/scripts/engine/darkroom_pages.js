@@ -15,12 +15,13 @@
 //   Blank frames: 2              (only when there are any)
 //   Damaged frames: 1            (only when there are any: records the viewers or a develop job found undecodable)
 //   an all-blank film: 'All frames on this film are blank' and only [Discard the film]; nothing but blank and damaged
-//   frames: their counts and only [Discard the film]
+//   frames: their counts, 'They stay on the film: a newer Film Camera version may develop them' and only [View negatives] —
+//   a record that exists is kept, readable or not (core/darkroom.js `kept`; v0.1.2 offered [Discard the film] here)
 //   the player's own develop job still queued or running: 'Developing… wait for the snapshots' and [View negatives]
 //   a camera's film (v0.2): first line 'Film in the camera ∙ frames: 3 ∙ Alex' (its shot frames not developed yet:
 //   the ones to develop — those still being exposed too — and the blank ones, which 'Blank frames: N' counts);
-//   nothing to develop now: 'Nothing to develop yet' (+ the blank and damaged counts) and [View negatives] (the
-//   camera's frames)
+//   nothing to develop now: 'Nothing to develop yet' (+ the blank and damaged counts, and the 'They stay on the
+//   film…' line with damaged ones) and [View negatives] (the camera's frames)
 // Buttons in core/darkroom.js's order: [Develop snapshots: N] [Develop in Full color] [Develop in Black & White]
 // [Change process or frames] [View negatives] / [Discard the film]. The two fallbacks show only when 'As shot' is
 // unaffordable (a Night-view or Thermal frame needs a developer), each with its costs as a body line ('In Full color:
@@ -57,6 +58,7 @@ export const KEYS = Object.freeze({
     processFrames: "filmcam.dark.process_frames",   // %s — frames: %s (a process and how many frames it develops)
     camFilm: "filmcam.dark.cam_film",               // Film in the camera ∙ frames: %s ∙ %s (v0.2)
     nothing: "filmcam.dark.nothing",                // Nothing to develop yet (v0.2: a camera's film)
+    kept: "filmcam.dark.kept",                      // They stay on the film: a newer Film Camera version may develop them
     btnDevelop: "filmcam.msg.dark.btn.develop",     // Develop snapshots: %s
     btnColor: "filmcam.msg.dark.btn.color",         // Develop in Full color
     btnBw: "filmcam.msg.dark.btn.bw",               // Develop in Black & White
@@ -144,7 +146,7 @@ export function d1Body(page, nameOf) {
     if (page.nothing) {
         out.push(tr(KEYS.nothing));
         if (page.blank.length) out.push(tr(KEYS.blank, String(page.blank.length)));
-        if (page.damaged.length) out.push(tr(KEYS.damaged, String(page.damaged.length)));
+        if (page.damaged.length) out.push(tr(KEYS.damaged, String(page.damaged.length)), tr(KEYS.kept));
         return lines(...out);
     }
     if (page.allBlank) {
@@ -152,9 +154,9 @@ export function d1Body(page, nameOf) {
         return lines(...out);
     }
     if (!page.live.length) {
-        // nothing to develop: blank and damaged frames only
+        // nothing to develop: blank and damaged frames only — the damaged ones keep their records and the film
         if (page.blank.length) out.push(tr(KEYS.blank, String(page.blank.length)));
-        out.push(tr(KEYS.damaged, String(page.damaged.length)));
+        out.push(tr(KEYS.damaged, String(page.damaged.length)), tr(KEYS.kept));
         return lines(...out);
     }
     out.push(processLine(page));

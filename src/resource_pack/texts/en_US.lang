@@ -432,3 +432,8 @@ filmcam.viewer.again=Look again
 filmcam.status.aside=Paused while frames are being exposed: %s ∙ %s ∙ %s
 ## menu v0.2
 filmcam.vf.menu_developing=Snapshots are still being developed at the Darkroom Table: the film can be ejected in a moment
+## frames v0.2
+filmcam.msg.frame.unreadable=This frame needs a newer Film Camera version
+filmcam.msg.frame.kept=The snapshot stays here for a newer version
+filmcam.viewer.newer=A newer Film Camera version may show it: keep it
+filmcam.dark.kept=They stay on the film: a newer Film Camera version may develop them

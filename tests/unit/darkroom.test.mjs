@@ -8,6 +8,7 @@ import {
     snapshotSnap, camCommitTail,
 } from "../../src/behavior_pack/scripts/core/darkroom.js";
 import { SNAPSHOT_IDS, encodeSnapshot, decodeSnapshot } from "../../src/behavior_pack/scripts/core/codec.js";
+import { KEYS as PAGE_KEYS, d1Body, d1Buttons } from "../../src/behavior_pack/scripts/engine/darkroom_pages.js";
 
 // ── helpers ────────────────────────────────────────────────────────────────────
 
@@ -471,7 +472,7 @@ test("snapshotSnap builds the filmcam:snap object that codec.encodeSnapshot acce
 
 // ── damaged records, a job still queued, the cursor (review fixes) ───────────────────────────────────────────────
 
-test("damaged frames (isDamaged: a record known not to decode) are never planned or charged, keep the film from emptying, and a film with nothing else left offers only [Discard the film]", () => {
+test("damaged frames (isDamaged: a record known not to decode) are never planned or charged, keep the film from emptying, and a film with nothing else left KEEPS them: [View negatives] alone, never [Discard the film]", () => {
     const f = film([0, 1, 2, 3, 4], "p1p1p1p1p1");
     const slots = inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 1], 2: [YELLOW, 1], 3: [BLUE, 1] });
     const p = planDarkroom({ film: f, filmSlot: 0, hasFrame: stored([1, 2, 3, 4]), isDamaged: (i) => i === 2, slots });
@@ -488,24 +489,67 @@ test("damaged frames (isDamaged: a record known not to decode) are never planned
         slots: inv({ 0: [EXPOSED_FILM, 1], 1: [NIGHT, 16] }, { full: true }) });
     assert.deepEqual(full.develop, [], "frame 1 develops only into the film's slot, which the damaged frame keeps");
     assert.equal(full.room, 0);
-    // nothing but blank and damaged frames left: only the discard (a Visitor: only the negatives)
+    assert.equal(p.kept, false, "there is something to develop");
+    // nothing but blank and damaged frames left: the damaged record EXISTS, so the film is kept — the page offers the
+    // negatives alone (v0.1.2 offered [Discard the film] as the only button here, and it deleted a newer version's frames)
     const left = planDarkroom({ film: f, filmSlot: 0, hasFrame: stored([2]), isDamaged: (i) => i === 2, slots });
     assert.equal(left.allBlank, false, "not all blank: one frame has a (damaged) record");
     assert.deepEqual(left.live, []);
-    assert.deepEqual(left.buttons, ["discard"]);
+    assert.deepEqual(left.blank, [0, 1, 3, 4], "a frame whose record exists is never counted as blank");
+    assert.deepEqual(left.damaged, [2]);
+    assert.equal(left.kept, true);
+    assert.deepEqual(left.buttons, ["negatives"]);
+    assert.equal(developJob(left, "develop"), null, "nothing to develop");
     assert.deepEqual(planDarkroom({ film: f, filmSlot: 0, hasFrame: stored([2]), isDamaged: (i) => i === 2, slots, visitor: true }).buttons, ["negatives"]);
+    // every frame damaged, in creative, with every ingredient: the same
+    const all = planDarkroom({ film: f, filmSlot: 0, hasFrame: stored(f.fr), isDamaged: () => true, slots, creative: true });
+    assert.deepEqual([all.live, all.blank, all.damaged, all.kept, all.buttons], [[], [], f.fr, true, ["negatives"]]);
     // without isDamaged nothing changes
     assert.deepEqual(planDarkroom({ film: f, filmSlot: 0, hasFrame: stored([2]), slots }).live, [2]);
     assert.deepEqual(planDarkroom({ film: f, filmSlot: 0, hasFrame: stored([2]), slots }).damaged, []);
+    assert.equal(planDarkroom({ film: f, filmSlot: 0, hasFrame: stored([2]), slots }).kept, false);
+    // an all-blank film (no record at all) is the one that may be discarded
+    const blank = planDarkroom({ film: f, filmSlot: 0, hasFrame: () => false, isDamaged: () => true, slots });
+    assert.deepEqual([blank.allBlank, blank.kept, blank.buttons], [true, false, ["discard"]]);
 });
 
-test("[Discard the film] is allowed once every listed frame is blank or known damaged, refused while one can still be developed", () => {
+test("[Discard the film] is allowed only when NO listed frame has a store record — a record that exists refuses it, developable or damaged (it may be a newer version's, and the discard deletes the roll)", () => {
     const f = film([0, 1, 2], "p1p1p1");
     const fresh = { film: f, filmSlot: 2, hasFrame: stored([1, 2]), slots: [] };
     assert.deepEqual(planDiscard(ROLL, fresh), { ok: false, msg: MSG.changed }, "two frames can be developed");
     assert.deepEqual(planDiscard(ROLL, { ...fresh, isDamaged: (i) => i === 1 }), { ok: false, msg: MSG.changed }, "frame 3 can still be developed");
-    assert.deepEqual(planDiscard(ROLL, { ...fresh, isDamaged: () => true }), { ok: true, removeFilm: 2, deleteRoll: ROLL });
-    assert.deepEqual(planDiscard(ROLL, { ...fresh, isDamaged: () => true, visitor: true }), { ok: false, msg: MSG.changed });
+    assert.deepEqual(planDiscard(ROLL, { ...fresh, isDamaged: () => true }), { ok: false, msg: MSG.changed }, "every stored frame damaged: their records exist — kept");
+    assert.deepEqual(planDiscard(ROLL, { ...fresh, hasFrame: stored([2]), isDamaged: () => true }), { ok: false, msg: MSG.changed }, "one damaged record among blanks");
+    // a forged or stale press of the button on a film whose frames turned out stored is refused the same way
+    assert.deepEqual(planDiscard(ROLL, { ...fresh, hasFrame: () => true }), { ok: false, msg: MSG.changed });
+    const blank = { ...fresh, hasFrame: () => false };
+    assert.deepEqual(planDiscard(ROLL, blank), { ok: true, removeFilm: 2, deleteRoll: ROLL }, "every frame blank");
+    assert.deepEqual(planDiscard(ROLL, { ...blank, isDamaged: () => true }), { ok: true, removeFilm: 2, deleteRoll: ROLL }, "isDamaged is not asked");
+    assert.deepEqual(planDiscard(ROLL, { ...blank, visitor: true }), { ok: false, msg: MSG.changed });
+    assert.deepEqual(planDiscard(ROLL, { ...blank, spectator: true }), { ok: false, msg: MSG.changed });
+    assert.deepEqual(planDiscard("bbbbbbbb", blank), { ok: false, msg: MSG.changed }, "another roll");
+});
+
+test("a development never drops a frame whose record exists but does not decode: it is not in the commit's blank list, the film does not empty, only the delivered frames are deleted — the roll stays", () => {
+    // frames 0 and 2 develop, frame 1's record exists but was skipped by the job as damaged, frame 3 is blank (no record)
+    const f = film([0, 1, 2, 3], "p1p1p1p1");
+    const slots = inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 1], 2: [YELLOW, 1], 3: [BLUE, 1] });
+    const plan = planCommit({ roll: ROLL, filmSlot: 0, frames: [{ i: 0, process: "color" }, { i: 2, process: "color" }] },
+        { film: f, filmSlot: 0, hasFrame: stored([0, 1, 2]), slots });
+    assert.equal(plan.ok, true);
+    if (plan.ok !== true) return;
+    assert.deepEqual(plan.blank, [3], "only the frame without a record is blank");
+    assert.equal(plan.filmEmpties, false, "frame 1 keeps the film");
+    assert.ok(plan.deliver.every((d) => d.to === "add"), "no snapshot replaces the film");
+    const tail = commitTail(f, plan, [0, 2]);
+    assert.deepEqual(tail.film, { fr: [1], m: "--p1----" }, "the undecodable frame stays on the film with its code");
+    assert.deepEqual([tail.removeFilm, tail.deleteRoll, tail.deleteFrames], [false, false, [0, 2]]);
+    assert.ok(!tail.effects.some((e) => e.type === "deleteRoll" || e.type === "removeFilm"));
+    assert.deepEqual(tail.effects.filter((e) => e.type === "deleteFrames"), [{ type: "deleteFrames", roll: ROLL, frames: [0, 2] }]);
+    // the same in a camera: the marks cover the delivered frames alone
+    const cam = camCommitTail({ roll: ROLL, filmSlot: 0, deliver: [{ i: 0 }, { i: 2 }] }, [0, 2]);
+    assert.deepEqual(cam.dev, [0, 2]);
+    assert.deepEqual(cam.effects.filter((e) => e.type === "deleteFrames"), [{ type: "deleteFrames", roll: ROLL, frames: [0, 2] }]);
 });
 
 test("a player whose own develop job is still queued (developing): no develop buttons, only [View negatives]; the press re-validation refuses a stale [Develop]", () => {
@@ -598,7 +642,9 @@ test("a camera's film (camera: true): never empties, no [Discard the film]; a fr
     assert.deepEqual(none.buttons, ["negatives"]);
     const damagedOnly = planDarkroom({ film: film([2], "p1p1p1"), filmSlot: 0, hasFrame: stored([2]), isDamaged: (i) => i === 2, slots, camera: true });
     assert.equal(damagedOnly.nothing, true);
+    assert.equal(damagedOnly.kept, true, "its record exists: the page says the frame stays on the film");
     assert.deepEqual(damagedOnly.buttons, ["negatives"]);
+    assert.equal(none.kept, false);
     // capacity: no film slot to free — 2 frames, 1 free slot → room for 1
     const tight = planDarkroom({ film: film([0, 1], "p1p1"), filmSlot: 0, hasFrame: stored([0, 1]), slots: inv({ 0: [JUNK, 1] }, { full: true }).map((x, k) => (k === 5 ? undefined : x)), creative: true, camera: true });
     assert.equal(tight.develop.length, 1);
@@ -637,4 +683,37 @@ test("camCommitTail: the delivered frames marked developed on the camera and the
     ]);
     assert.ok(!t.effects.some((e) => e.type === "deleteRoll" || e.type === "removeFilm" || e.type === "film"));
     assert.deepEqual(camCommitTail(plan, []), { developed: 0, dev: [], effects: [] }, "nothing delivered: nothing changes");
+});
+
+// ── what the pages show for frames whose record exists but cannot be read (engine/darkroom_pages.js) ─────────────────
+
+/** The lang keys of a page body, line by line, with their arguments. @param {any} body */
+const bodyKeys = (body) => body.rawtext.filter((/** @type {any} */ x) => x.translate).map((/** @type {any} */ x) => [x.translate, ...(x.with?.rawtext ?? []).map((/** @type {any} */ a) => a.text ?? a.translate)]);
+
+test("page D1 of a film with nothing but damaged (and blank) frames: their counts, 'They stay on the film: a newer Film Camera version may develop them', and [View negatives] alone — never [Discard the film], never 'All frames … are blank'", () => {
+    const f = film([0, 1, 2, 3], "p1p1p1p1");
+    const slots = inv({ 0: [EXPOSED_FILM, 1], 1: [RED, 9], 2: [YELLOW, 9], 3: [BLUE, 9] });
+    const nameOf = (/** @type {string} */ id) => id;
+    // two records exist and do not decode, two frames have no record
+    const mixed = planDarkroom({ film: f, filmSlot: 0, hasFrame: stored([1, 3]), isDamaged: () => true, slots });
+    assert.deepEqual(bodyKeys(d1Body(mixed, nameOf)), [[PAGE_KEYS.film, "4", "Alex"], [PAGE_KEYS.blank, "2"], [PAGE_KEYS.damaged, "2"], [PAGE_KEYS.kept]]);
+    assert.deepEqual(d1Buttons(mixed).map((b) => b.id), ["negatives"]);
+    // every frame's record exists and none decodes (a film shot with a later version): v0.1.2 showed one button here, [Discard the film]
+    const all = planDarkroom({ film: f, filmSlot: 0, hasFrame: () => true, isDamaged: () => true, slots });
+    assert.deepEqual(bodyKeys(d1Body(all, nameOf)), [[PAGE_KEYS.film, "4", "Alex"], [PAGE_KEYS.damaged, "4"], [PAGE_KEYS.kept]]);
+    assert.deepEqual(d1Buttons(all).map((b) => b.text.translate), [PAGE_KEYS.btnNegatives]);
+    // a camera's film: 'Nothing to develop yet', the counts, the same line
+    const cam = planDarkroom({ film: f, filmSlot: 0, hasFrame: stored([1]), isDamaged: () => true, slots, camera: true });
+    assert.deepEqual(bodyKeys(d1Body(cam, nameOf)), [[PAGE_KEYS.camFilm, "4", "Alex"], [PAGE_KEYS.nothing], [PAGE_KEYS.blank, "3"], [PAGE_KEYS.damaged, "1"], [PAGE_KEYS.kept]]);
+    assert.deepEqual(d1Buttons(cam).map((b) => b.id), ["negatives"]);
+    // while something can still be developed the page is the usual one: the damaged count, no extra line
+    const some = planDarkroom({ film: f, filmSlot: 0, hasFrame: () => true, isDamaged: (i) => i === 2, slots });
+    const keys = bodyKeys(d1Body(some, nameOf)).map((l) => l[0]);
+    assert.ok(keys.includes(PAGE_KEYS.damaged) && !keys.includes(PAGE_KEYS.kept), keys.join(" "));
+    assert.deepEqual(d1Buttons(some).map((b) => b.id), ["develop", "change", "negatives"]);
+    // the all-blank film (no record anywhere) keeps its own page and its discard
+    const blank = planDarkroom({ film: f, filmSlot: 0, hasFrame: () => false, slots });
+    assert.deepEqual(bodyKeys(d1Body(blank, nameOf)), [[PAGE_KEYS.film, "4", "Alex"], [PAGE_KEYS.allBlank]]);
+    assert.deepEqual(d1Buttons(blank).map((b) => b.id), ["discard"]);
+    assert.equal(PAGE_KEYS.kept, "filmcam.dark.kept");
 });

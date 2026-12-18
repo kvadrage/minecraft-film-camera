@@ -12,7 +12,7 @@
 // [Change process or frames]; the capacity limit; the one-tap fallbacks (Full color, Black & White) and their cost
 // lines; the all-blank [Discard the film];
 // Adventure and creative; the commit's re-validation; 'Camera busy'; [View negatives] and back; TPS during 12 frames;
-// a frame record that does not decode (developed around, counted, then discarded); another player's film taken from a
+// a frame record that does not decode (developed around, counted, then KEPT: no discard); another player's film taken from a
 // chest, viewed and developed (snap.dev = the developer, the header = the photographer); a job waiting behind another
 // player's job ('Developing… wait for the snapshots', D1 without develop buttons); the cursor read of a sim.
 import { Direction, GameMode, system } from "@minecraft/server";
@@ -482,7 +482,7 @@ test("darkroom: a 12-frame film develops in the shared slice — progress rises,
     }
 }, { nocheats: true });
 
-test("darkroom: a frame record that does not decode ({v:9,…}) — the job develops the other frame and says 'Damaged frames: 1' (kept on the film and in the store); D1 then counts it and offers only [Discard the film], which removes the film and its roll", async () => {
+test("darkroom: a frame record that does not decode ({v:9,…}) — the job develops the other frame and says 'Damaged frames: 1' (kept on the film and in the store); D1 then counts it, says it stays on the film and offers [View negatives] alone — no [Discard the film]: the film, the roll and the record stay", async () => {
     const sim = spawnSim("fd_dmg", Z.x0 + 22, Z.z0 + 26, 0);
     const pos = placeTable(Z.x0 + 22, Z.z0 + 26);
     scriptedStart();
@@ -512,13 +512,15 @@ test("darkroom: a frame record that does not decode ({v:9,…}) — the job deve
         check("the damage log names it", damageLog.has(f.roll, 1));
         await sleep(12);
         const from = CAPTURE.calls.length;
-        const r2 = await drive(async () => { tapTable(sim, 0, pos); }, [press(K.discard)], 5);
+        // v0.1.2 offered [Discard the film] as the only button here — one tap deleted a newer version's frames with the roll
+        const r2 = await drive(async () => { tapTable(sim, 0, pos); }, [press(K.discard)], 5); // no such button: the press closes the form
         const d1 = r2.shown.filter((x) => x.player === sim.name)[0];
-        check("D1: 'Damaged frames: 1' and only [Discard the film]", argsOf(findKey(d1?.body, K.damaged))[0] === "1" && JSON.stringify(buttonKeys(d1)) === JSON.stringify([K.discard]),
-            { body: d1?.body, buttons: buttonKeys(d1) });
+        check("D1: 'Damaged frames: 1', 'They stay on the film: a newer Film Camera version may develop them', and only [View negatives]", argsOf(findKey(d1?.body, K.damaged))[0] === "1" &&
+            hasKey(d1?.body, "filmcam.dark.kept") && JSON.stringify(buttonKeys(d1)) === JSON.stringify([K.negatives]), { body: d1?.body, buttons: buttonKeys(d1) });
         await sleep(3);
-        check("discarded: the film item gone, the roll and its damaged record deleted, 'The film was discarded'", !counts(sim)["filmcam:exposed_film"] && !rollInfo(M.ctx.store, f.roll) &&
-            storeKeysOf(f.roll).length === 0 && actionbarWith(from, sim.name, K.discarded).length >= 1 && !damageLog.has(f.roll, 1), { inv: counts(sim), keys: storeKeysOf(f.roll) });
+        check("nothing was discarded: the film item with its frame, the roll and the record byte for byte, no 'The film was discarded'", counts(sim)["filmcam:exposed_film"] === 1 &&
+            JSON.stringify(M.ctx.items.readFilm(M.ctx.items.slot(sim, 0))?.fr) === "[1]" && !!rollInfo(M.ctx.store, f.roll) && M.ctx.store.kv.get(frameKey(f.roll, 1)) === future &&
+            actionbarWith(from, sim.name, K.discarded).length === 0 && damageLog.has(f.roll, 1), { inv: counts(sim), keys: storeKeysOf(f.roll) });
     } finally {
         captureEnd();
         scriptedEnd();

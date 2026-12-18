@@ -344,6 +344,13 @@ test("main page bodies: fine = the width's marker title + the picture and nothin
     assert.deepEqual(blank.body, { translate: KEYS.blank });
     const bad = mainPage({ kind: "snapshot", tier: "fine", caption: "c", pic: { process: "color", damaged: true, header: h } });
     assert.ok(hasKey(bad.body, KEYS.damaged) && hasKey(bad.body, "filmcam.msg.caption.where"), "damaged + whatever caption is readable");
+    // …and right under it, before the card: data this version can't read is most likely a later version's — keep the item
+    assert.deepEqual(bad.body.rawtext.slice(0, 3), [{ translate: KEYS.damaged }, { text: "§r\n" }, { translate: KEYS.newer }]);
+    for (const kind of ["negative", "camera"]) {
+        const neg = mainPage({ kind, tier: "fine", caption: "c", pic: { process: "negative", damaged: true }, count: 1 });
+        assert.deepEqual(neg.body, { rawtext: [{ translate: KEYS.frameDamaged }, { text: "§r\n" }, { translate: KEYS.newer }] }, kind);
+    }
+    assert.ok(!hasKey(blank.body, KEYS.newer) && !hasKey(fine.body, KEYS.newer) && !hasKey(text.body, KEYS.newer), "only a damaged page says it");
     assert.equal(typeof bad.title, "string", "never the fine marker without a picture");
     const dev = mainPage({ kind: "camera", tier: "fine", caption: "c", pic: { process: "negative", developed: true }, count: 2 });
     assert.deepEqual(dev.body, { translate: KEYS.developed });
@@ -480,7 +487,7 @@ test("negatives: a record that does not decode ({v:9,…}) — 'This frame is da
     const bad = ui.shown[1];
     assert.equal(render(bad.title), "Frame 2/12 ∙ 1.5×", "the title from the film's per-frame code, no fine marker");
     assert.ok(hasKey(bad.body, KEYS.frameDamaged) && !hasKey(bad.body, KEYS.damaged), JSON.stringify(bad.body));
-    assert.equal(render(bad.body), "⟦filmcam.viewer.frame_damaged⟧", "nothing else: no header is readable");
+    assert.equal(render(bad.body), "⟦filmcam.viewer.frame_damaged⟧§r\n⟦filmcam.viewer.newer⟧", "the damaged line, 'a newer Film Camera version may show it', nothing else: no header is readable");
     assert.deepEqual(buttonKeys(bad), [KEYS.next, KEYS.prev, KEYS.picture], "no Details on a damaged page");
     assert.deepEqual(ui.shown[3].title, bad.title);
     assert.deepEqual(ui.shown[3].body, bad.body, "still damaged on the next visit");
@@ -915,4 +922,64 @@ test("negatives opened in the text tier, then [Picture] → fine: the frame is d
     assert.equal(ui.shown[1].body, tcText(develop(rec.words, rec.header, "negative"), W, H), "fine: the frame's negative, developed now");
     assert.equal(v.stats().renders, 1);
     assert.deepEqual(w.errors, []);
+});
+
+// ── never destroy what this version cannot read (v0.2, 2026-12-17) ────────────────────────────────────────────────
+
+test("a snapshot ITEM this version cannot read (a later picture format 'P9:…', snap \"v\":2, a header size it does not know, broken JSON): 'This snapshot is damaged' + 'A newer Film Camera version may show it: keep it', no picture, no Details — and the item's two properties stay byte for byte", async () => {
+    const mk = () => {
+        const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+        const p = w.player();
+        const s = giveSnapshot(w, p, { big: true });
+        return { w, ui, v, p, s };
+    };
+    const cases = /** @type {[string, (s: any) => { snap?: string, pic?: string }, boolean][]} */ ([
+        ["a later picture format (pic 'P9:…')", (s) => ({ pic: "P9:" + s.pic.slice(3) }), true],
+        ["a later snapshot version (snap \"v\":2)", (s) => ({ snap: JSON.stringify({ ...s.snapObj, v: 2 }) }), true],
+        ["a header size this version does not know (320×240)", (s) => ({ snap: JSON.stringify({ ...s.snapObj, h: { ...s.snapObj.h, w: 320, h: 240 } }) }), false],
+        ["a later header version (h.v 2)", (s) => ({ snap: JSON.stringify({ ...s.snapObj, h: { ...s.snapObj.h, v: 2 } }) }), false],
+        ["broken JSON in the snap", (s) => ({ snap: s.snap.slice(0, 50) }), false],
+        ["no picture property at all", () => ({ pic: undefined }), true],
+    ]);
+    for (const [label, change, card] of cases) {
+        const { w, ui, v, p, s } = mk();
+        const c = change(s);
+        if ("snap" in c) p.inv[0].dp[SNAP_DP] = c.snap;
+        if ("pic" in c) p.inv[0].dp[PIC_DP] = c.pic;
+        const before = JSON.stringify(p.inv[0]);
+        ui.answers.push(press(KEYS.picture), press(KEYS.picture));
+        v.openSnapshot(p, { slot: 0 });
+        await w.tick(30);
+        assert.equal(ui.shown.length, 3, `${label}: the page in both tiers`);
+        for (const page of ui.shown) {
+            assert.deepEqual(page.body.rawtext.slice(0, 3), [{ translate: KEYS.damaged }, { text: "§r\n" }, { translate: KEYS.newer }], `${label}: ${JSON.stringify(page.body).slice(0, 160)}`);
+            assert.equal(hasKey(page.body, "filmcam.msg.caption.by"), card, `${label}: the caption card when its header reads`);
+            assert.deepEqual(buttonKeys(page), [KEYS.picture], `${label}: no Details`);
+            assert.deepEqual(page.title, { translate: "Snapshot" }, `${label}: never the fine marker without a picture`);
+        }
+        assert.equal(JSON.stringify(p.inv[0]), before, `${label}: viewing changes nothing on the item`);
+        assert.deepEqual(w.errors, [], label);
+    }
+});
+
+test("a Photo Frame's viewer over a record whose picture does not decode (it passed the frame's light check): damaged + the newer-version line, and [Take the snapshot] still hands the take to area D with the identity shown", async () => {
+    const calls = [];
+    const orig = ENGINE.frames.take;
+    ENGINE.frames.take = (player, key, ident) => { calls.push({ key, ident }); return true; };
+    try {
+        const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+        const p = w.player();
+        const s = giveSnapshot(w, p, { big: true });
+        const record = { v: 1, id: SNAPSHOT_IDS.color, snap: s.snapObj, pic: "P2:AAAA", by: "Alex", byId: p.id };
+        ui.answers.push(press(KEYS.take));
+        v.openFrame(p, { key: "filmcam:pf|minecraft:overworld|1|2|3", pos: { dim: "minecraft:overworld", x: 1, y: 2, z: 3 }, record, canTake: true });
+        await w.tick(20);
+        assert.equal(ui.shown.length, 1);
+        assert.deepEqual(ui.shown[0].body.rawtext.slice(0, 3), [{ translate: KEYS.damaged }, { text: "§r\n" }, { translate: KEYS.newer }]);
+        assert.deepEqual(buttonKeys(ui.shown[0]), [KEYS.take, KEYS.picture]);
+        assert.deepEqual(calls, [{ key: "filmcam:pf|minecraft:overworld|1|2|3", ident: { roll: "abcd1234", fr: 2, day: 7 } }]);
+        assert.deepEqual(w.errors, []);
+    } finally {
+        ENGINE.frames.take = orig;
+    }
 });

@@ -19,7 +19,7 @@ import { WX_PROPERTY, headerOf, dimensionAdapter, cameraEntities, entitySnap, re
 import { CAMERA_QUERY_MAX, BOX_REACH, LARGE_TYPES } from "./engine/entities.js";
 import { MC_ENV } from "./engine/capture_env.js";
 import { decodeStoreFrame, encodeStoreFrame, encodeStoreFrameW1, storeRecordParts, utf8Bytes } from "./core/codec.js";
-import { castSteps, runCapture, createCapture, stepCapture, captureDone, captureResult } from "./core/capture_plan.js";
+import { castSteps, runCapture, createCapture, stepCapture, captureDone, captureResult, OWN_BLOCK_COLORS, MID_GREY, nearestGeneral } from "./core/capture_plan.js";
 import * as V01 from "./e2e_capture_plan_v01.js";
 import {
     rollInfo, frameKey, rollKey, storedFrames, readFrame, deleteRoll, commitStoreFrame, newRollId, FILM_STORE_MAX,
@@ -502,6 +502,139 @@ test("capture: F23 probe — a ray starting inside leaves gets them back at the 
         check("a picture from inside the leaves (three directions) never shows them: every ray is re-cast from where it leaves them", shots.leaves.per.every((p) => p.own === 0), shots.leaves);
     } finally {
         for (const c of [LEAF, WEB, GRASS, TALL_UP, TALL]) cmd(`setblock ${c.x} ${c.y} ${c.z} air`);
+    }
+}, { nocheats: true });
+
+// ── the add-on's own blocks in a photo (v0.2, 2026-12-17) ─────────────────────────────────────────────────────────
+// filmcam:darkroom_table and filmcam:photo_frame are in no vanilla colour table: a photo drew them as "unknown ids" and
+// logged 'photo: block ids without a colour …'. The ownBlocks rule (core/capture_plan.js OWN_BLOCK_COLORS, switched on
+// by engine/capture_world.js CAPTURE_OWN_BLOCKS) gives them the colours of their own textures. First the probe the rule
+// rests on: what a ray does with the Photo Frame — a thin plate on a wall with its own geometry, no collision box and a
+// 14 × 14 × 1 selection box — and what the engine reports as the two blocks' map colour.
+// Measured on BDS 1.26.66.1 (2026-12-17, this test's first run): the frame is hit by its real plate — a ray at its front
+// stops at 15/16 of the cell (face North), one through the cell's corner (outside the 14 × 14) or across the cell's
+// middle passes it, a grazing ray hits the plate's edge at 1/16; with includePassableBlocks off it is not hit at all.
+// And the engine DOES report a custom block's minecraft:map_color (color = tintedColor = the JSON's #7A2A2A / #8B6A3E,
+// tintMethod None), so with the rule off the table was drawn in entry 50 and the frame in entry 13 — not mid-grey.
+test("capture: the add-on's own blocks in a photo (v0.2) — a ray probe of the Photo Frame (is it hit, by which shape, with and without passable blocks) and of the blocks' map colour; then a real shot of a Darkroom Table and two Photo Frames on walls: their pixels carry the override's albedos (the table's sides and top apart, each frame by its look), none is mid-grey, the header counts them, and no 'block ids without a colour' line is logged", async () => {
+    const TABLE = "filmcam:darkroom_table", FRAME = "filmcam:photo_frame";
+    const WOOL = "minecraft:white_wool";
+    const T = { x: 16, y: Y, z: 44 };               // the table, 8 blocks south of the photographer
+    const PILLAR = { x: 13, z: 41 };                // a wool pillar with a frame on its north face
+    const F = { x: PILLAR.x, y: Y + 1, z: PILLAR.z - 1 };
+    const F2 = { x: 20, y: Y + 2, z: 47 };          // a second frame on the back wall
+    let roll;
+    const logged = [];
+    const realLog = M.ctx.log;
+    try {
+        fill(4, Y, 48, 28, Y + 13, 48, "white_wool");
+        fill(PILLAR.x, Y, PILLAR.z, PILLAR.x, Y + 2, PILLAR.z, "white_wool");
+        cmd(`setblock ${T.x} ${T.y} ${T.z} ${TABLE}`);
+        cmd(`setblock ${F.x} ${F.y} ${F.z} ${FRAME} ["minecraft:block_face"="north","filmcam:pic"=2]`);
+        cmd(`setblock ${F2.x} ${F2.y} ${F2.z} ${FRAME} ["minecraft:block_face"="north","filmcam:pic"=0]`);
+        await sleep(20); // the light of the new blocks settles
+        const fb = dim.getBlock(F);
+        check("the scene stands: the table, and two frames on the north faces of their walls", dim.getBlock(T)?.typeId === TABLE && fb?.typeId === FRAME && fb.permutation.getState("minecraft:block_face") === "north" &&
+            dim.getBlock(F2)?.typeId === FRAME, { table: dim.getBlock(T)?.typeId, frame: fb?.typeId, face: fb?.permutation.getState("minecraft:block_face") });
+
+        // ── the probe: rays at the frame (its plate lies against the wall: z from F.z + 15/16 to F.z + 1) ──
+        const cast = (from, dir, o = {}) => {
+            try {
+                const hit = dim.getBlockFromRay(from, dir, { maxDistance: 8, includeLiquidBlocks: true, includePassableBlocks: true, ...o });
+                if (!hit) return { miss: true };
+                const loc = hit.block.location;
+                const t = hitDistance(from, dir, loc, hit.face, hit.faceLocation, 0);
+                return { typeId: hit.block.typeId, face: hit.face, cell: [loc.x, loc.y, loc.z], faceLocation: [r3(hit.faceLocation.x), r3(hit.faceLocation.y), r3(hit.faceLocation.z)],
+                    point: [r3(from.x + dir.x * t), r3(from.y + dir.y * t), r3(from.z + dir.z * t)], t: r3(t) };
+            } catch (e) { return { threw: String(e) }; }
+        };
+        const SOUTH = { x: 0, y: 0, z: 1 }, EAST = { x: 1, y: 0, z: 0 }, DOWN = { x: 0, y: -1, z: 0 };
+        const probe = {
+            frontCentre: cast({ x: F.x + 0.5, y: F.y + 0.5, z: F.z - 3.5 }, SOUTH),
+            frontNoPassable: cast({ x: F.x + 0.5, y: F.y + 0.5, z: F.z - 3.5 }, SOUTH, { includePassableBlocks: false }),
+            frontNearEdge: cast({ x: F.x + 0.1, y: F.y + 0.1, z: F.z - 3.5 }, SOUTH),     // inside the 14 × 14 plate (1/16 … 15/16)
+            frontCorner: cast({ x: F.x + 0.02, y: F.y + 0.02, z: F.z - 3.5 }, SOUTH),     // inside the cell, outside the plate
+            sideMidCell: cast({ x: F.x - 2.5, y: F.y + 0.5, z: F.z + 0.5 }, EAST),        // across the cell's middle: in front of the plate
+            sideThroughPlate: cast({ x: F.x - 2.5, y: F.y + 0.5, z: F.z + 0.97 }, EAST),  // through the plate's 1/16
+            fromAboveMidCell: cast({ x: F.x + 0.5, y: F.y + 3.5, z: F.z + 0.5 }, DOWN),
+            fromAboveThroughPlate: cast({ x: F.x + 0.5, y: F.y + 3.5, z: F.z + 0.97 }, DOWN),
+            excluded: cast({ x: F.x + 0.5, y: F.y + 0.5, z: F.z - 3.5 }, SOUTH, { excludeTypes: [FRAME] }),
+            tableFront: cast({ x: T.x + 0.5, y: T.y + 0.5, z: T.z - 3.5 }, SOUTH),
+        };
+        info("PROBE the Photo Frame under getBlockFromRay (BDS, this build): what each ray hit", probe);
+        const mapColorOf = (pos) => {
+            try {
+                const c = dim.getBlock(pos)?.getComponent("minecraft:map_color");
+                return c ? { color: c.color && [r3(c.color.red), r3(c.color.green), r3(c.color.blue)], tinted: c.tintedColor && [r3(c.tintedColor.red), r3(c.tintedColor.green), r3(c.tintedColor.blue)], tint: c.tintMethod } : null;
+            } catch (e) { return { threw: String(e) }; }
+        };
+        info("PROBE minecraft:map_color of the add-on's blocks (their JSON sets #7A2A2A and #8B6A3E), and their localizationKey", {
+            table: mapColorOf(T), frame: mapColorOf(F), tableKey: dim.getBlock(T)?.localizationKey, frameKey: fb?.localizationKey,
+        });
+        check("a ray at the frame's front hits the Photo Frame itself (north face) on its plate, 1/16 before the wall — not the wall behind it", probe.frontCentre.typeId === FRAME && probe.frontCentre.face === "North" &&
+            Math.abs(probe.frontCentre.point[2] - (F.z + 15 / 16)) < 0.002, probe.frontCentre);
+        check("…by its real shape, the 14 × 14 × 1 plate: hit near the plate's edge and through its 1/16 from the side and from above; passed in the cell's corner and across the cell's middle",
+            probe.frontNearEdge.typeId === FRAME && probe.sideThroughPlate.typeId === FRAME && probe.sideThroughPlate.face === "West" && Math.abs(probe.sideThroughPlate.point[0] - (F.x + 1 / 16)) < 0.002 &&
+            probe.fromAboveThroughPlate.typeId === FRAME && probe.frontCorner.typeId === WOOL && probe.sideMidCell.typeId !== FRAME && probe.fromAboveMidCell.typeId !== FRAME,
+            { nearEdge: probe.frontNearEdge.typeId, side: probe.sideThroughPlate, above: probe.fromAboveThroughPlate.typeId, corner: probe.frontCorner.typeId, mid: probe.sideMidCell });
+        check("…only as a passable block (it has no collision box): with includePassableBlocks off the ray goes through to the wall — the capture always casts with it on", probe.frontNoPassable.typeId === WOOL, probe.frontNoPassable);
+        const mc = { table: mapColorOf(T), frame: mapColorOf(F) };
+        check("the engine reports the custom blocks' minecraft:map_color (the JSON's #7A2A2A and #8B6A3E): with the rule off they were drawn in that colour, not mid-grey",
+            Math.abs((mc.table?.tinted?.[0] ?? 0) - 0x7a / 255) < 0.01 && Math.abs((mc.frame?.tinted?.[0] ?? 0) - 0x8b / 255) < 0.01, mc);
+        check("…and with the frame's type excluded it reaches the wall (the capture's re-cast works on it)", probe.excluded.typeId === WOOL, probe.excluded);
+        check("a ray at the table hits it as a full block", probe.tableFront.typeId === TABLE && probe.tableFront.face === "North" && Math.abs(probe.tableFront.t - 3.5) < 0.01, probe.tableFront);
+
+        // ── what the rule changes, on the same rays: off (v0.1), then on ──
+        const adapter = dimensionAdapter(dim, MC_ENV);
+        const small = { origin: { x: 16.5, y: Y + 1.62, z: 36.5 }, yaw: 0, pitch: 8, w: 80, h: 60, vfov: 60, maxReach: 96, heightRange: { min: -64, max: 320 } };
+        const off = runCapture(small, adapter), on = runCapture({ ...small, ownBlocks: true }, adapter);
+        const albedosAt = (res, other) => { const out = {}; for (let k = 0; k < res.words.length; k++) if (res.words[k] !== other.words[k]) { const a = albedoOf(res.words[k]); out[a] = (out[a] ?? 0) + 1; } return out; };
+        check("off (v0.1): the table is drawn in the nearest entry to its map colour and the frames in theirs — never mid-grey on this engine", albedosAt(off, on)[nearestGeneral([0x7a, 0x2a, 0x2a])] > 0 &&
+            albedosAt(off, on)[nearestGeneral([0x8b, 0x6a, 0x3e])] > 0 && !(MID_GREY in albedosAt(off, on)), albedosAt(off, on));
+        info("the rule off (v0.1) and on, 80×60, the same pose: the pixels that differ, by albedo, and the ids each lists as unknown", { off: albedosAt(off, on), on: albedosAt(on, off), unknownOff: off.stats.unknown, unknownOn: on.stats.unknown });
+        check("off: the two blocks are unknown ids (what logged 'block ids without a colour'); on: no unknown id is left", off.stats.unknown.includes(TABLE) && on.stats.unknown.length === 0, { off: off.stats.unknown, on: on.stats.unknown });
+        const ownAlbedos = [OWN_BLOCK_COLORS[TABLE].albedo, OWN_BLOCK_COLORS[TABLE].top, ...OWN_BLOCK_COLORS[FRAME].byState];
+        check("…the rule casts the same rays and changes only pixels of those blocks", on.stats.casts === off.stats.casts && Object.keys(albedosAt(on, off)).every((a) => ownAlbedos.includes(Number(a))), { casts: [on.stats.casts, off.stats.casts], on: albedosAt(on, off) });
+
+        // ── the real shot ──
+        const sim = spawnSim("filmcam_own", 16, 36, 0);
+        sim.teleport({ x: 16.5, y: Y, z: 36.5 }, { dimension: dim, rotation: { x: 8, y: 0 } });
+        await sleep(20);
+        camera(sim, { slot: 0 });
+        filmRolls(sim, 2, 1);
+        try { M.ctx.log = (m) => { logged.push(String(m)); return realLog(m); }; } catch (e) { info("ctx.log could not be observed", String(e)); }
+        M.ENGINE.capture.shutter(sim, shot());
+        roll = M.ctx.queue.jobOf(sim.id)?.data?.roll;
+        await waitFor(() => M.ctx.queue.status().size === 0, 900, 1);
+        await sleep(5);
+        const last = __captureTest.area()?.last;
+        const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, 0));
+        check(`the frame is stored and decodes (${CAPTURE_W}×${CAPTURE_H}); no ray threw`, dec.ok === true && last?.outcome === "stored" && last.stats?.throws === 0, dec.ok === true ? { outcome: last?.outcome, throws: last?.stats?.throws } : dec);
+        if (dec.ok !== true) return;
+        const words = dec.words, h = dec.header;
+        const count = (pred) => { let n = 0; for (const w of words) if (pred(w)) n++; return n; };
+        const block = (a) => (w) => kindOf(w) === KIND_BLOCK && albedoOf(w) === a;
+        const own = { table: OWN_BLOCK_COLORS[TABLE], frame: OWN_BLOCK_COLORS[FRAME] };
+        const side = count(block(own.table.albedo)), top = count(block(own.table.top));
+        // the near frame holds a colour picture (pic 2), the far one is empty (pic 0): each has its own look's tone
+        const colourPx = count(block(own.frame.byState[2])), emptyPx = count(block(own.frame.byState[0]));
+        const topOf = (key) => (h.top ?? []).find(([k]) => k === key)?.[1] ?? 0;
+        const tableKey = dim.getBlock(T)?.localizationKey, frameKey = fb?.localizationKey;
+        info("the shot: pixels of the table's sides (albedo 26), its top (65), the frame with a colour picture (80), the empty frame (21), mid-grey (11), and the header's top list",
+            { side, top, colourPx, emptyPx, midGrey: count(block(MID_GREY)), headerTop: h.top, wool: blockColor(WOOL)?.albedo });
+        check("the Darkroom Table is in the picture in its own colours: its side (albedo 26, the bench's wood) and its top (65, the trays), every pixel the header counts for it", side > 60 && top > 10 &&
+            side + top === topOf(tableKey), { side, top, header: topOf(tableKey), tableKey });
+        check("the Photo Frames are in the picture, each in the tone of its look — the one with a colour picture (pic 2: albedo 80) and the empty one (pic 0: 21) — every pixel the header counts for them",
+            colourPx > 150 && emptyPx > 20 && colourPx + emptyPx === topOf(frameKey), { colourPx, emptyPx, header: topOf(frameKey), frameKey });
+        check("not one mid-grey pixel is left (the scene has no stone: mid-grey was what an unknown id got)", count(block(MID_GREY)) === 0, count(block(MID_GREY)));
+        check("the job met no unknown id, and no 'block ids without a colour' line was logged", Array.isArray(last?.stats?.unknown) && last.stats.unknown.length === 0 &&
+            !logged.some((m) => /without a colour/.test(m)), { unknown: last?.stats?.unknown, logged: logged.filter((m) => /photo:/.test(m)) });
+    } finally {
+        try { M.ctx.log = realLog; } catch { /* was never replaced */ }
+        fill(4, Y, 36, 28, Y + 13, 48, "air");
+        dropRolls(roll);
+        await sleep(3);
+        for (const e of dim.getEntities({ type: "minecraft:item", location: { x: 16, y: Y, z: 42 }, maxDistance: 16 })) { try { e.remove(); } catch { /* gone */ } }
     }
 }, { nocheats: true });
 

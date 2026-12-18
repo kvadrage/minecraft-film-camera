@@ -4,10 +4,16 @@
 // tests/unit/capture_exact.test.mjs.   run: node --test tests/unit/capture_rules.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { inflateSync } from "node:zlib";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
     runCapture, createCapture, stepCapture, captureDone, captureResult, plantCover, plantHash, MAX_HOPS, NOT_THIN, PLANT_NEAR,
-    isFoliage, MODEL_MIN_ROWS,
+    isFoliage, MODEL_MIN_ROWS, OWN_BLOCK_COLORS, nearestGeneral,
 } from "../../src/behavior_pack/scripts/core/capture_plan.js";
+import { ALBEDO_V1, ALBEDO_ENTITY_START } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
+import { CAPTURE_OWN_BLOCKS, CAPTURE_RULES } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import { unpackPixel, KIND_ENTITY, KIND_BLOCK } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { blockColor } from "../../src/behavior_pack/scripts/data/block_colors_v1.js";
 import { modelOf } from "../../src/behavior_pack/scripts/core/mobmodels.js";
@@ -456,4 +462,93 @@ test("adaptive: ties in the header lists still go by the FIRST pixel row-major, 
     assert.deepEqual(fullM.mobs, [["entity.cow.name", 1], ["entity.pig.name", 1]]);
     assert.deepEqual(Array.from(adM.words), Array.from(fullM.words));
     assert.deepEqual(adM.mobs, fullM.mobs, "adaptive: the cow still comes first");
+});
+
+// ── ownBlocks: the add-on's own blocks beside the frozen table ──────────────────────────────────────────────────
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const BLOCK_TEXTURES = join(ROOT, "src/resource_pack/textures/blocks/filmcam");
+
+/**
+ * The pixels of one of the pack's 16×16 block textures (tools/make-assets.py writes 8-bit RGBA, filter 0 on every row).
+ * @param {string} name @returns {(x: number, y: number) => number[]} RGBA at (x, y)
+ */
+function texture(name) {
+    const buf = readFileSync(join(BLOCK_TEXTURES, `${name}.png`));
+    let pos = 8, w = 0, h = 0;
+    const idat = [];
+    for (;;) {
+        const len = buf.readUInt32BE(pos), type = buf.toString("latin1", pos + 4, pos + 8);
+        if (type === "IHDR") {
+            w = buf.readUInt32BE(pos + 8);
+            h = buf.readUInt32BE(pos + 12);
+            assert.deepEqual([buf[pos + 16], buf[pos + 17]], [8, 6], `${name}: 8-bit RGBA`);
+        } else if (type === "IDAT") idat.push(buf.subarray(pos + 8, pos + 8 + len));
+        else if (type === "IEND") break;
+        pos += 12 + len;
+    }
+    assert.deepEqual([w, h], [16, 16], name);
+    const raw = inflateSync(Buffer.concat(idat));
+    assert.equal(raw.length, h * (w * 4 + 1), name);
+    for (let y = 0; y < h; y++) assert.equal(raw[y * (w * 4 + 1)], 0, `${name}: filter 0 on row ${y}`);
+    return (x, y) => [...raw.subarray(y * (w * 4 + 1) + 1 + x * 4, y * (w * 4 + 1) + 5 + x * 4)];
+}
+/** The mean RGB of the pixels (x, y) of a texture that `pick` keeps. @param {string} name @param {(x: number, y: number) => boolean} [pick] */
+function meanOf(name, pick = () => true) {
+    const at = texture(name);
+    let n = 0;
+    const sum = [0, 0, 0];
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        if (!pick(x, y)) continue;
+        const px = at(x, y);
+        assert.equal(px[3], 255, `${name}: block textures are opaque`);
+        for (let c = 0; c < 3; c++) sum[c] += px[c];
+        n++;
+    }
+    return sum.map((v) => v / n);
+}
+
+test("ownBlocks: every block the pack defines has its colours in OWN_BLOCK_COLORS (kind solid), none of them in the frozen vanilla table; the engine switches the rule on", () => {
+    const dir = join(ROOT, "src/behavior_pack/blocks");
+    const ids = readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => JSON.parse(readFileSync(join(dir, n), "utf8"))["minecraft:block"].description.identifier).sort();
+    assert.deepEqual(ids, ["filmcam:darkroom_table", "filmcam:photo_frame"], "the pack's blocks");
+    assert.deepEqual(Object.keys(OWN_BLOCK_COLORS).sort(), ids, "a new block of the pack needs its colour here (else it is mid-grey in photos)");
+    for (const id of ids) {
+        const e = OWN_BLOCK_COLORS[id];
+        assert.equal(blockColor(id), undefined, `${id}: not a vanilla id — the frozen table is untouched`);
+        assert.deepEqual([e.kind, e.hot, e.biome, e.tint], ["solid", false, undefined, undefined], id);
+        for (const a of [e.albedo, e.top ?? e.albedo, ...(e.byState ?? [])]) assert.ok(Number.isInteger(a) && a >= 1 && a < ALBEDO_ENTITY_START && a !== 62 && a !== 63, `${id}: ${a} is a block colour of ALBEDO_V1 (a map colour or a ramp), never an entity colour`);
+        assert.equal(isFoliage(id), false, id);
+        assert.equal(plantCover(id, e), 1, `${id}: opaque`);
+    }
+    assert.equal(CAPTURE_OWN_BLOCKS, true, "engine/capture_world.js passes ownBlocks with every shutter");
+    assert.ok(!("ownBlocks" in CAPTURE_RULES), "no owner question hangs on it: it is no CAPTURE_RULES entry");
+});
+
+test("ownBlocks: each colour is the ALBEDO_V1 entry nearest to the mean colour of the block's own texture, recomputed here from the resource pack's PNGs (tools/assets/icons.py draws them)", () => {
+    const table = OWN_BLOCK_COLORS["filmcam:darkroom_table"], frame = OWN_BLOCK_COLORS["filmcam:photo_frame"];
+    const dist = (/** @type {readonly number[]} */ a, /** @type {readonly number[]} */ b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    // the Darkroom Table: "*" = the side, "up" = the top, "down" = the bottom (the block's material_instances)
+    const side = meanOf("darkroom_table_side"), top = meanOf("darkroom_table_top"), bottom = meanOf("darkroom_table_bottom");
+    assert.equal(table.albedo, nearestGeneral(side), `the sides: mean ${side.map(Math.round)}`);
+    assert.equal(table.top, nearestGeneral(top), `the top: mean ${top.map(Math.round)}`);
+    assert.equal(table.albedo, nearestGeneral(bottom), `the bottom shares the sides' entry: mean ${bottom.map(Math.round)}`);
+    // the Photo Frame: one front texture per filmcam:pic state, in the state's order (the block's permutations); the model
+    // shows pixels 1..14 of it — the walnut ring and the 10 × 10 inside
+    const shown = (/** @type {number} */ x, /** @type {number} */ y) => x >= 1 && x <= 14 && y >= 1 && y <= 14;
+    const LOOKS = ["empty", "bw", "color", "night", "ir"];
+    const blockJson = readFileSync(join(ROOT, "src/behavior_pack/blocks/photo_frame.json"), "utf8");
+    LOOKS.forEach((look, pic) => assert.ok(new RegExp(`'filmcam:pic'\\) == ${pic}"[^]*?"texture": "filmcam_pf_${look}"`).test(blockJson), `pic ${pic} shows photo_frame_${look}.png`));
+    const fronts = LOOKS.map((k) => meanOf(`photo_frame_${k}`, shown));
+    assert.equal(frame.state, "filmcam:pic");
+    assert.deepEqual(frame.byState, fronts.map((m) => nearestGeneral(m)), `the five fronts: means ${fronts.map((m) => `(${m.map(Math.round)})`).join(" ")}`);
+    const all = [0, 1, 2].map((c) => fronts.reduce((s, m) => s + m[c], 0) / fronts.length);
+    assert.equal(frame.albedo, nearestGeneral(all), `a frame whose state can't be read: the mean of the five (${all.map(Math.round)})`);
+    assert.equal(frame.top, undefined, "a wall plate: no top of its own");
+    assert.ok(new Set(frame.byState).size >= 4, "the looks are told apart in a photo (B/W, colour, night and IR by their tone, empty by its dark felt)");
+    // how near "nearest" is: within 25 of 441 (the frozen palette has no closer block colour)
+    const pairs = /** @type {[string, number, number[]][]} */ ([["table side", table.albedo, side], ["table top", /** @type {number} */ (table.top), top],
+        ...LOOKS.map((k, i) => /** @type {[string, number, number[]]} */ ([`frame ${k}`, /** @type {number[]} */ (frame.byState)[i], fronts[i]]))]);
+    for (const [what, a, m] of pairs) assert.ok(dist(ALBEDO_V1[a], m) < 25, `${what}: ${ALBEDO_V1[a]} vs ${m.map(Math.round)}`);
+    assert.deepEqual([table.albedo, table.top, frame.albedo, [...(frame.byState ?? [])]], [26, 65, 64, [21, 64, 80, 84, 46]]);
 });

@@ -6,7 +6,7 @@ import {
     createCapture, stepCapture, captureDone, captureProgress, captureResult, runCapture,
     nearestGeneral, glassTint, waterMix, glassFamily, isFoliage, blockHeat, isBars, nameHash, armorMaterial,
     entityAlbedo, entityHeat, MID_GREY, MAX_HOPS, WATER_DEPTH, SKY_MIN_DY, EXIT_STEP, TOP_BLOCKS, PLAYER_MIN_PX,
-    GLASS_DARKEN, WATER_MIX_MIN, FOLIAGE_RULES, castSteps,
+    GLASS_DARKEN, WATER_MIX_MIN, FOLIAGE_RULES, castSteps, OWN_BLOCK_COLORS,
 } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { basisFromView, basisFromRotation, rayCamera, rayDir, normalize } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { reach, chunkCache } from "../../src/behavior_pack/scripts/core/reach.js";
@@ -680,6 +680,77 @@ test("unknown ids: map_color if present, else mid-grey; listed once for the engi
     for (const w of res.words) assert.equal(unpackPixel(w).albedo, MID_GREY);
     assert.deepEqual(res.stats.unknown, ["custom:thing"]);
     assert.deepEqual(res.top, [["tile.custom:thing.name", 192]]);
+});
+
+test("ownBlocks (v0.2): the Darkroom Table and the Photo Frame take their colours from OWN_BLOCK_COLORS — the table's sides and its top apart, the frame by its filmcam:pic state (read once per cell), kind solid, ambient heat, no flags — and are no unknown ids (no log line); off, they are the unknown ids of v0.1", () => {
+    const TABLE = "filmcam:darkroom_table", FRAME = "filmcam:photo_frame";
+    // whatever map colour the engine reports for them is not asked: the override wins, like a table entry
+    const tints = { [TABLE]: { red: 0x7a / 255, green: 0x2a / 255, blue: 0x2a / 255 }, [FRAME]: { red: 0x8b / 255, green: 0x6a / 255, blue: 0x3e / 255 } };
+    for (const [id, want] of [[TABLE, OWN_BLOCK_COLORS[TABLE]], [FRAME, OWN_BLOCK_COLORS[FRAME]]]) {
+        const side = shoot(wallZ(createFakeWorld({ tints }), 11, id), EYE, SOUTH, { ownBlocks: true });
+        assert.deepEqual(side.px, { kind: KIND_BLOCK, albedo: want.albedo, L: 15, S: 15, heat: HEAT_AMBIENT, face: FACE_NS, depth: depthCode(11 - EYE.z), flags: 0 }, id);
+        assert.deepEqual(side.stats.unknown, [], `${id}: no 'block ids without a colour' line`);
+        assert.equal(side.casts.length, 1, `${id}: solid — one cast, no glass, plant or invisible re-cast`);
+        assert.deepEqual(side.top, [[`tile.${id}.name`, 1]], `${id}: still counted in the header's top list`);
+        // the rule off (absent): exactly v0.1 — the map colour when the engine gives one, else mid-grey, and listed
+        const off = shoot(wallZ(createFakeWorld({ tints }), 11, id), EYE, SOUTH);
+        assert.equal(off.px.albedo, nearestGeneral(id === TABLE ? [0x7a, 0x2a, 0x2a] : [0x8b, 0x6a, 0x3e]), id);
+        assert.deepEqual(off.stats.unknown, [id]);
+        assert.equal(shoot(wallZ(createFakeWorld(), 11, id), EYE, SOUTH).px.albedo, MID_GREY, `${id}: no map colour, rule off`);
+        assert.equal(shoot(wallZ(createFakeWorld(), 11, id), EYE, SOUTH, { ownBlocks: false }).px.albedo, MID_GREY, `${id}: only true switches it on`);
+    }
+    // the table's top (the trays) has its own colour, the sides and the bottom share one
+    const floor = () => createFakeWorld({ tints }).fill(0, 69, 0, 15, 69, 15, TABLE);
+    const top = shoot(floor(), v(8.37, 72.41, 8.43), v(0, -1, 0), { ownBlocks: true });
+    assert.deepEqual([top.px.albedo, top.px.face, top.px.heat, top.px.flags], [OWN_BLOCK_COLORS[TABLE].top, FACE_UP, HEAT_AMBIENT, 0]);
+    const under = shoot(floor(), v(8.37, 66.41, 8.43), v(0, 1, 0), { ownBlocks: true });
+    assert.deepEqual([under.px.albedo, under.px.face], [OWN_BLOCK_COLORS[TABLE].albedo, FACE_DOWN]);
+    assert.notEqual(OWN_BLOCK_COLORS[TABLE].top, OWN_BLOCK_COLORS[TABLE].albedo);
+    // behind glass and under water it is tinted like any block (the colour goes through the layers)
+    const glassed = wallZ(wallZ(createFakeWorld({ tints }), 13, TABLE), 11, "red_stained_glass");
+    const g = shoot(glassed, EYE, SOUTH, { ownBlocks: true });
+    assert.equal(g.px.flags & FLAG_GLASS, FLAG_GLASS);
+    assert.equal(g.px.albedo, nearestGeneral(glassTint(ALBEDO_V1[OWN_BLOCK_COLORS[TABLE].albedo], ALBEDO_V1[blockColor("minecraft:red_stained_glass").albedo])));
+    // the Photo Frame shows another texture per filmcam:pic state: the adapter's blockState gives the state, once per cell
+    const frame = OWN_BLOCK_COLORS[FRAME];
+    assert.equal(frame.state, "filmcam:pic");
+    assert.equal(frame.byState.length, 5, "pic 0 … 4: empty, B/W, colour, night, IR");
+    for (let pic = 0; pic < 5; pic++) {
+        const world = wallZ(createFakeWorld({ tints }), 11, FRAME);
+        const asked = [];
+        const withState = { ...world, blockState: (hit, name) => { asked.push([hit.block.typeId, name, hit.block.location.x, hit.block.location.y]); return pic; } };
+        const res = runCapture({ origin: EYE, yaw: 0, pitch: 0, w: 16, h: 12, vfov: 30, ownBlocks: true }, withState);
+        for (const w of res.words) assert.deepEqual([unpackPixel(w).kind, unpackPixel(w).albedo], [KIND_BLOCK, frame.byState[pic]], `pic ${pic}`);
+        assert.ok(asked.every(([id, name]) => id === FRAME && name === "filmcam:pic"), "only the frame's own state is asked");
+        assert.equal(asked.length, new Set(asked.map((a) => `${a[2]},${a[3]}`)).size, `pic ${pic}: one read per cell, not per pixel (${asked.length} reads for 192 pixels)`);
+        assert.ok(asked.length >= 1 && asked.length < 60);
+        assert.deepEqual(res.stats.unknown, []);
+    }
+    // two frames side by side with different pictures keep their own colours (the cache is per cell)
+    const two = wallZ(createFakeWorld({ tints }), 11, FRAME);
+    const twoRes = runCapture({ origin: EYE, yaw: 0, pitch: 0, w: 32, h: 4, vfov: 20, ownBlocks: true }, { ...two, blockState: (hit) => (hit.block.location.x < 8 ? 1 : 4) });
+    assert.deepEqual([...new Set([...twoRes.words].map((w) => unpackPixel(w).albedo))].sort(), [frame.byState[1], frame.byState[4]].sort());
+    // a state outside the list, a read that throws, a world adapter without blockState: the frame's own albedo
+    for (const blockState of [() => 7, () => -1, () => "2", () => 1.5, () => undefined, () => { throw new Error("unloaded"); }, undefined]) {
+        const world = wallZ(createFakeWorld({ tints }), 11, FRAME);
+        const one = shoot(blockState ? { ...world, blockState } : world, EYE, SOUTH, { ownBlocks: true });
+        assert.equal(one.px.albedo, frame.albedo, String(blockState));
+        assert.equal(one.stats.throws, 0, "a state read that throws is no lost pixel");
+    }
+    // the table has no state: blockState is never asked for it
+    const tableWorld = wallZ(createFakeWorld({ tints }), 11, TABLE);
+    shoot({ ...tableWorld, blockState: () => { throw new Error("never asked"); } }, EYE, SOUTH, { ownBlocks: true });
+    assert.equal(OWN_BLOCK_COLORS[TABLE].state, undefined);
+    // every other custom id stays unknown with the rule on; vanilla ids are untouched by it
+    const other = shoot(wallZ(createFakeWorld(), 11, "custom:thing"), EYE, SOUTH, { ownBlocks: true });
+    assert.equal(other.px.albedo, MID_GREY);
+    assert.deepEqual(other.stats.unknown, ["custom:thing"]);
+    for (const id of ["stone", "oak_planks", "glass", "white_wool"]) {
+        const a = runCapture({ origin: EYE, yaw: 0, pitch: 0, w: 16, h: 12, vfov: 70 }, wallZ(createFakeWorld(), 11, id));
+        const b = runCapture({ origin: EYE, yaw: 0, pitch: 0, w: 16, h: 12, vfov: 70, ownBlocks: true }, wallZ(createFakeWorld(), 11, id));
+        assert.deepEqual([...b.words], [...a.words], id);
+        assert.deepEqual(b.stats, a.stats, id);
+    }
 });
 
 // ── Entities ──────────────────────────────────────────────────────────────────

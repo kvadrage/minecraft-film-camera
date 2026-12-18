@@ -35,7 +35,7 @@ const K = {
     title: "filmcam.viewer.title", blankTitle: "filmcam.msg.viewer.title_blank", blank: "filmcam.msg.viewer.blank",
     damaged: "filmcam.msg.viewer.damaged", frameDamaged: "filmcam.viewer.frame_damaged", next: "filmcam.msg.viewer.btn.next",
     prev: "filmcam.msg.viewer.btn.prev", details: "filmcam.msg.viewer.btn.details", take: "filmcam.msg.viewer.btn.take",
-    back: "filmcam.viewer.back", picture: "filmcam.msg.menu.btn.picture", snapshot: "Snapshot",
+    back: "filmcam.viewer.back", picture: "filmcam.msg.menu.btn.picture", snapshot: "Snapshot", newer: "filmcam.viewer.newer",
 };
 /** The caption node of a viewer title (inside the fine marker's rawtext, or the title itself). */
 const captionOf = (title) => (title?.rawtext ? title.rawtext[title.rawtext.length - 1] : title);
@@ -314,6 +314,13 @@ test("viewer: Look aimed at blocks — on grass an exposed film opens the negati
     const viewerForms = (from) => recordedForms.slice(from).filter((x) => x.player === sim.name);
     scriptedStart();
     try {
+        // the slot's world persists between runs: the floor cell this test taps is set to grass here (a run on
+        // 2026-12-17 found it turned to dirt by an earlier run, and the tap was seen on 'minecraft:dirt')
+        const above = { x: grass.x, y: Y, z: grass.z };
+        const was = { grass: dim.getBlock(grass)?.typeId, above: dim.getBlock(above)?.typeId };
+        if (was.grass !== "minecraft:grass_block" || was.above !== "minecraft:air") info("the tapped floor cell as the world left it (set back to grass, air above)", was);
+        dim.setBlockType(above, "minecraft:air");
+        dim.setBlockType(grass, "minecraft:grass_block");
         dim.setBlockType(wall, "minecraft:stone");
         dim.getBlock(frame)?.setPermutation(BlockPermutation.resolve("filmcam:photo_frame", { "minecraft:block_face": "north", "filmcam:pic": 0 }));
         // a whole door: the lower half, then the upper (a lone lower half ignores a tap: the old test's door never opened)
@@ -460,5 +467,60 @@ test("viewer: the v0.2 picture sizes in the engine — a 160×120 snapshot (the 
             Object.entries(cost).every(([k, v]) => v.best < (k.startsWith("develop") ? 1000 : 100)), cost);
     } finally {
         scriptedEnd();
+    }
+}, { nocheats: true });
+
+// ── never destroy what this version cannot read (v0.2, 2026-12-17) ────────────────────────────────────────────────
+test("viewer: a snapshot this version cannot read (a later picture format 'P9:…', a later snapshot version \"v\":2, a picture size it does not know) — Look says 'This snapshot is damaged' and 'A newer Film Camera version may show it: keep it', no picture; a Photo Frame takes nothing of it; the item's data stays byte for byte through all of it", async () => {
+    const sim = freshSim("fc_later", Z.x0 + 24, Z.z0 + 10);
+    const frame = { x: Z.x0 + 24, y: Y, z: Z.z0 + 12 }, wall = { x: frame.x, y: Y, z: frame.z + 1 };
+    const frameKeyOf = `filmcam:pf|minecraft:overworld|${frame.x}|${frame.y}|${frame.z}`;
+    await sleep(10);
+    scriptedStart();
+    captureStart();
+    try {
+        dim.setBlockType(wall, "minecraft:stone");
+        dim.getBlock(frame)?.setPermutation(BlockPermutation.resolve("filmcam:photo_frame", { "minecraft:block_face": "north", "filmcam:pic": 0 }));
+        const obs = proveCapture(sim);
+        const good = snapshot(sim, { process: "color", slot: 0, w: 160, h: 120 });
+        const snapObj = JSON.parse(good.snap);
+        const later = {
+            "pic 'P9:…'": { snap: good.snap, pic: "P9:" + good.pic.slice(3) },
+            "snap \"v\":2": { snap: JSON.stringify({ ...snapObj, v: 2 }), pic: good.pic },
+            "a 320×240 picture": { snap: JSON.stringify({ ...snapObj, h: { ...snapObj.h, w: 320, h: 240 } }), pic: good.pic },
+        };
+        for (const [label, it] of Object.entries(later)) {
+            const slot = M.ctx.items.slot(sim, 0);
+            slot.setDynamicProperty("filmcam:snap", it.snap);
+            slot.setDynamicProperty("filmcam:pic", it.pic);
+            const same = () => { const st = sim.getComponent("minecraft:inventory").container.getItem(0); return st?.getDynamicProperty("filmcam:snap") === it.snap && st?.getDynamicProperty("filmcam:pic") === it.pic; };
+            check(`${label}: this version cannot decode it`, decodeSnapshot(it.snap, it.pic).ok === false);
+            await sleep(12);
+            // Look in the air: the viewer, in both tiers
+            const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.picture)], 20);
+            const shown = r.shown.filter((x) => x.player === sim.name);
+            check(`${label}: the viewer says 'This snapshot is damaged' and 'A newer Film Camera version may show it: keep it' (fine and text tier), no picture, only [Picture: …]`, shown.length === 2 && r.errors.length === 0 &&
+                shown.every((f) => hasKey(f.body, K.damaged) && hasKey(f.body, K.newer) && !isFine(f) && JSON.stringify(buttonKeys(f)) === JSON.stringify([K.picture]) && f.title?.translate === K.snapshot),
+                { shown: shown.length, errors: r.errors, body: shown[0]?.body, buttons: buttonKeys(shown[0]) });
+            check(`${label}: viewing changed nothing on the item`, same());
+            M.ctx.prefs.set(sim, "tier", undefined);
+            // a real tap on an empty Photo Frame: nothing is hung, the item stays
+            await sleep(12);
+            const from = CAPTURE.calls.length;
+            sim.useItemInSlotOnBlock(0, frame, Direction.North, { x: 0.5, y: 0.5, z: 0.5 });
+            await sleep(5);
+            check(`${label}: a Photo Frame takes nothing of it — no record, the frame stays empty, the item is in the hand byte for byte`, M.ctx.kv.get(frameKeyOf) === undefined &&
+                dim.getBlock(frame)?.permutation.getState("filmcam:pic") === 0 && same(), { record: M.ctx.kv.get(frameKeyOf) !== undefined, same: same() });
+            if (obs) check(`${label}: …with 'This snapshot is damaged' on the actionbar`, captured(from, sim.name, "actionbar").some((c) => hasKey(c.value, K.damaged)),
+                captured(from, sim.name, "actionbar").map((c) => JSON.stringify(c.value).slice(0, 80)));
+        }
+    } finally {
+        captureEnd();
+        scriptedEnd();
+        try { if (M.ctx.kv.get(frameKeyOf) !== undefined) M.ctx.kv.set(frameKeyOf, undefined); } catch { /* none */ }
+        M.inject.reloadWorldStore();
+        for (const p of [frame, wall]) { try { dim.setBlockType(p, "minecraft:air"); } catch { /* */ } }
+        await sleep(3);
+        for (const e of dim.getEntities({ type: "minecraft:item", location: frame, maxDistance: 4 })) { try { e.remove(); } catch { /* gone */ } }
     }
 }, { nocheats: true });

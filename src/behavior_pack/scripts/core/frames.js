@@ -17,6 +17,17 @@
 // a vanilla item frame (decision 22): frame item + snapshot drop. The poll and the support check run with no player
 // nearby: a block write the engine refuses there (a chunk that is loaded but not ticking) leaves the frame "unknown"
 // for that round, like an unloaded chunk.
+//
+// A record this version cannot read is never touched (v0.2, 2026-12-17): a property under a frame key that EXISTS but
+// is no record readRecord accepts — a later version's record after a return to this one ("v":2, a picture "P9:…"), or
+// a broken one — is not an empty frame. The upgrade experiment measured what v0.1.2 did with v0.2's records: the frame
+// read 'empty', its look was repaired to empty, a tap with a snapshot hung it OVER the record and a break deleted it —
+// pictures gone for good that the newer version would have shown again. So here: such a record is not indexed (not in
+// the caps, not polled, not listed) but remembered in Frames.unreadable; a tap, a hang and a take answer "unreadable"
+// ('This frame needs a newer Film Camera version') and change nothing — not the record, not the block's look; a break,
+// a pop and the poll's removal leave the record where it is (the frame item drops as usual), so the version that wrote it
+// finds it again — its own poll drops the snapshot there, or a frame placed there adopts it. The only way to delete one
+// is an operator's own choice: commitFrame "clear" (/filmcam:frames lists them with frameList's `unreadable` option).
 
 import { SNAPSHOT_IDS, encodePhotoFrameRecord, photoFrameRecordMax, pictureFormat, utf8Bytes } from "./codec.js";
 
@@ -44,6 +55,8 @@ export const MSG = Object.freeze({
     limit: "filmcam.msg.frame.limit",               // Photo Frame limit reached: %s
     invFull: "filmcam.msg.inv.full",                // Make room in your inventory
     damaged: "filmcam.msg.viewer.damaged",          // This snapshot is damaged
+    unreadable: "filmcam.msg.frame.unreadable",     // This frame needs a newer Film Camera version (a record this version can't read)
+    kept: "filmcam.msg.frame.kept",                 // The snapshot stays here for a newer version (its frame was broken)
     vframeRefused: "filmcam.msg.vframe.refused",    // Item frames don't take exposed film or a camera with frames
     vframeSnapshot: "filmcam.msg.vframe.snapshot",  // Hang it in a Photo Frame to see the picture
 });
@@ -64,8 +77,11 @@ const INT_RE = /^-?(0|[1-9][0-9]*)$/;
  * @typedef {{ v: 1, id: string, snap: Record<string, any>, pic: string, name?: string, by: string, byId: string }} FrameRecord
  * @typedef {{ byId: string, by: string, bytes: number, pic: number }} IndexEntry
  *   pic: the pic state the record asks for (expectedPic), so the poll needn't parse a 3–8 KB record to check it.
- * @typedef {{ kv: KV, index: Map<string, IndexEntry>, wrong: Map<string, number>, cursor: number }} Frames
- *   wrong: key → the tick of the poll's first wrong reading; cursor: the poll's round-robin position.
+ * @typedef {{ kv: KV, index: Map<string, IndexEntry>, wrong: Map<string, number>, cursor: number,
+ *   unreadable?: Map<string, number> }} Frames
+ *   wrong: key → the tick of the poll's first wrong reading; cursor: the poll's round-robin position; unreadable: key →
+ *   UTF-8 bytes of a property that exists under a frame key but is no record this version reads (never indexed, never
+ *   changed; see the header). Absent on a Frames object made elsewhere (tests): read it through `?.`.
  * @typedef {{ typeId: string, pic: number, face: string }} BlockReading   face: the minecraft:block_face state
  * @typedef {{ id: string, name: string, gameMode: string, permissionLevel: number }} PlayerReading
  *   gameMode: GameMode ('Survival', 'Adventure' …); permissionLevel: PlayerPermissionLevel (0 = Visitor).
@@ -100,15 +116,18 @@ const INT_RE = /^-?(0|[1-9][0-9]*)$/;
  *   | { type: "take", pos: FramePos, playerId: string, ident?: Identity, admin?: boolean }
  *   | { type: "break", pos: FramePos, newTypeId: string, breakerId?: string }
  *   | { type: "pop", pos: FramePos }
- *   | { type: "poll", pos: FramePos }} FrameOp
+ *   | { type: "poll", pos: FramePos }
+ *   | { type: "clear", pos: FramePos }} FrameOp
  *   tap/hang held: the selected slot and the held item captured at the tap (typeId and snapshot identity);
  *   take ident: the snapshot the viewer showed (absent with admin: /filmcam:frames n); break: onBreak's e.block type
- *   (the new block) and entitySource's player id.
+ *   (the new block) and entitySource's player id; clear: the operator's deletion of a record this version cannot read.
  * @typedef {{ ok: boolean, outcome: string, msg?: { key: string, args?: string[] }, record?: FrameRecord, canTake?: boolean }} FrameResult
- *   outcome: view | hung | taken | delivered | dropped | replaced | popped | removed | repaired | ok and the refusals
- *   gone | stale | occupied | empty | hint | view_only | limit | damaged | inv_full | supported | unknown | wrong_once |
- *   kept (the snapshot had to drop but nothing could be spawned: the record stays, the poll retries) | rights (the
- *   engine's adminTake for a caller who is no operator).
+ *   outcome: view | hung | taken | delivered | dropped | replaced | popped | removed | repaired | ok | cleared and the
+ *   refusals gone | stale | occupied | empty | hint | view_only | limit | damaged | inv_full | supported | unknown |
+ *   wrong_once | kept (the snapshot had to drop but nothing could be spawned: the record stays, the poll retries) |
+ *   rights (the engine's adminTake for a caller who is no operator) | unreadable (a record this version cannot read
+ *   lies at the frame's place: nothing was changed — ok false for a tap, a hang, a take and the poll, ok true for a
+ *   break, whose frame is gone while the record stays) | readable (clear: the record reads, nothing was deleted).
  */
 
 // ── Keys, records, small rules ─────────────────────────────────────────────────
@@ -234,7 +253,9 @@ export function neighbourFrames(removed) {
 /**
  * The vanilla item frame rule (decision 16) for a tap on a block while holding an item: exposed film, and a camera
  * whose film holds frames (film.n ≥ 1), are refused (their frames live in the world store, invisible to the sweep
- * inside a vanilla frame); a snapshot passes with a one-time hint; anything else passes.
+ * inside a vanilla frame); a snapshot passes with a one-time hint — also one whose picture this version cannot read:
+ * the item carries its data byte for byte (F17), nothing of it lives in the store; anything else passes.
+ * (The press router has the live copy of this rule: core/press.js with item_data camFilmShot.)
  * @param {string} blockTypeId
  * @param {string} itemTypeId
  * @param {unknown} [camRaw] the camera's filmcam:cam property
@@ -322,21 +343,59 @@ export function encodeHangRecord(rec) {
 /**
  * Build the index from the property ids (worldLoad, script start after /reload).
  * @param {KV} kv
- * @returns {{ frames: Frames, damaged: string[] }} damaged: keys whose record is unreadable (not indexed; a hang
- *   over such a frame overwrites it, a break deletes it).
+ * @returns {{ frames: Frames, damaged: string[] }} damaged: keys whose record is unreadable (not indexed, kept in
+ *   frames.unreadable: nothing is hung over such a frame and a break leaves the record, see the header).
  */
 export function loadFrames(kv) {
     /** @type {Frames} */
-    const fs = { kv, index: new Map(), wrong: new Map(), cursor: 0 };
+    const fs = { kv, index: new Map(), wrong: new Map(), cursor: 0, unreadable: new Map() };
     const damaged = [];
     for (const key of kv.ids()) {
         if (!parseFrameKey(key)) continue;
         const raw = kv.get(key);
         const rec = readRecord(raw);
         if (rec) fs.index.set(key, { byId: rec.byId, by: rec.by, bytes: utf8Bytes(/** @type {string} */ (raw)), pic: expectedPic(rec) });
-        else damaged.push(key);
+        else {
+            damaged.push(key);
+            noteUnreadable(fs, key, raw);
+        }
     }
     return { frames: fs, damaged };
+}
+
+/** The UTF-8 bytes of a property value (0 for one that is no string). @param {unknown} raw */
+const rawBytes = (raw) => (typeof raw === "string" ? utf8Bytes(raw) : 0);
+
+/**
+ * Remember that the property under `key` exists but is no record this version reads: out of the index (the caps, the
+ * poll, the list), into Frames.unreadable. Nothing is written.
+ * @param {Frames} fs @param {string} key @param {unknown} raw the property's value (not undefined)
+ */
+function noteUnreadable(fs, key, raw) {
+    fs.index.delete(key);
+    fs.wrong.delete(key);
+    const map = (fs.unreadable ??= new Map());
+    if (!map.has(key)) map.set(key, rawBytes(raw));
+}
+
+/**
+ * Whether a property EXISTS under `key` although no record could be read from it (call it only after readRecord gave
+ * null): then it is remembered (noteUnreadable) and the caller must leave it alone. false: there is no property.
+ * @param {Frames} fs @param {string} key
+ */
+function unreadableAt(fs, key) {
+    const raw = fs.kv.get(key);
+    if (raw === undefined) {
+        fs.unreadable?.delete(key);
+        return false;
+    }
+    noteUnreadable(fs, key, raw);
+    return true;
+}
+
+/** Records this version cannot read (they are in no cap and no poll). @param {Frames} fs */
+export function unreadableCount(fs) {
+    return fs.unreadable?.size ?? 0;
 }
 
 /** @param {Frames} fs */
@@ -379,22 +438,43 @@ export function nextPollKeys(fs, n = POLL_BATCH) {
     return out;
 }
 
+/** @param {[string, unknown]} a @param {[string, unknown]} b */
+const byKey = (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+
 /**
  * /filmcam:frames: the list (n from 1, dimension, x y z, hanger, size); /filmcam:frames n takes entry n.
+ * With `unreadable` the records this version cannot read follow the readable ones (numbered on, `unreadable: true`, no
+ * hanger): for such an entry "n" can only delete the record — the operator's choice (commitFrame "clear").
  * @param {Frames} fs
+ * @param {{ unreadable?: boolean }} [o]
+ * @returns {{ n: number, key: string, dim: string, x: number, y: number, z: number, by: string, byId: string, bytes: number, unreadable?: true }[]}
  */
-export function frameList(fs) {
-    return [...fs.index].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([key, e], k) => {
+export function frameList(fs, o = {}) {
+    /** @type {ReturnType<typeof frameList>} */
+    const list = [...fs.index].sort(byKey).map(([key, e], k) => {
         const pos = /** @type {FramePos} */ (parseFrameKey(key));
         return { n: k + 1, key, ...pos, by: e.by, byId: e.byId, bytes: e.bytes };
     });
+    if (o.unreadable === true) {
+        for (const [key, bytes] of [...(fs.unreadable ?? [])].sort(byKey)) {
+            const pos = parseFrameKey(key);
+            if (pos) list.push({ n: list.length + 1, key, ...pos, by: "", byId: "", bytes, unreadable: true });
+        }
+    }
+    return list;
 }
 
-/** /filmcam:status: frames/FRAME_MAX and the records' bytes. @param {Frames} fs */
+/**
+ * /filmcam:status: frames/FRAME_MAX and the records' bytes; unreadable / unreadableBytes: records this version cannot
+ * read (in no cap).
+ * @param {Frames} fs
+ */
 export function frameStatus(fs) {
     let bytes = 0;
     for (const e of fs.index.values()) bytes += e.bytes;
-    return { frames: fs.index.size, max: FRAME_MAX, perHanger: FRAME_MAX_PER_HANGER, bytes };
+    let unreadableBytes = 0;
+    for (const b of (fs.unreadable ?? new Map()).values()) unreadableBytes += b;
+    return { frames: fs.index.size, max: FRAME_MAX, perHanger: FRAME_MAX_PER_HANGER, bytes, unreadable: unreadableCount(fs), unreadableBytes };
 }
 
 /**
@@ -422,7 +502,11 @@ function deleteRecord(fs, key) {
     fs.kv.set(key, undefined);
     fs.index.delete(key);
     fs.wrong.delete(key);
+    fs.unreadable?.delete(key);
 }
+
+/** The refusal for a frame whose record this version cannot read: nothing was changed. @returns {FrameResult} */
+const unreadable = () => ({ ok: false, outcome: "unreadable", msg: msg(MSG.unreadable) });
 
 /** @param {FrameEnv} env @param {FramePos} pos */
 function ourBlock(env, pos) {
@@ -485,7 +569,9 @@ function doPop(env, pos, soft = false) {
  * The one read → check → mutate for a Photo Frame (inside system.run). See FrameOp for the operations.
  * - tap: lost support → pop; a record → the viewer (canTake unless view-only); an empty frame + a snapshot → hang
  *   (view-only: 'You can only look here'); an empty frame showing a picture (pic without a record, e.g. /clone) →
- *   repaired + 'This frame is empty'; otherwise 'Hold a Snapshot to hang it here'. Every tap repairs pic.
+ *   repaired + 'This frame is empty'; otherwise 'Hold a Snapshot to hang it here'. Every tap repairs pic — except
+ *   over a record this version cannot read: "unreadable" ('This frame needs a newer Film Camera version'), whatever is
+ *   held, and neither the record nor the block's look is touched (hang and take answer the same).
  * - hang: re-reads the block, support, rights, record (must be absent), the slot captured at the tap (typeId and
  *   snapshot identity unchanged) and the caps; then encodes the record (the full picture decode: a damaged snapshot is
  *   refused with 'This snapshot is damaged'; a name tag too long for the record's cap is shortened), writes it, sets pic,
@@ -495,12 +581,18 @@ function doPop(env, pos, soft = false) {
  * - break (onBreak; e.block is already the new block): replaced by itself → the record stays, pic repaired; else the
  *   snapshot goes to the breaker (entitySource), or drops at the frame (no player, or a leftover: decision 19), then
  *   the record is deleted — unless nothing could be spawned: "kept", the record stays and the poll retries the drop.
+ *   A record this version cannot read STAYS where it is ("unreadable", ok: the frame is gone, with 'The snapshot stays
+ *   here for a newer version' for a breaker): no snapshot can be made of it, and deleting it would lose the picture.
  * - pop (decision 22, the support check): our frame whose support is air or liquid → setAir (onBreak then drops the
  *   snapshot) + the frame item + block.itemframe.break; a refused setAir → unknown.
  * - poll: unloaded → unknown; not our frame → the no-player removal after two wrong readings ≥ 3 ticks apart (a
  *   foreign setPermutation; a drop that fails keeps the record: "kept", retried at the next reading); support gone →
  *   pop; else pic repaired (refused writes → unknown). A frame placed over an orphan record adopts it ("repaired" with
- *   the record).
+ *   the record). An indexed record that no longer reads leaves the index and stays ("unreadable"); one that is gone
+ *   leaves the index.
+ * - clear (an operator, /filmcam:frames n on an entry the list marks unreadable): deletes a record this version
+ *   cannot read — and only such a one ("readable": it reads, nothing deleted; "gone": no property) — and sets a frame
+ *   still standing there to the empty look. The one deliberate exception to "never destroy what this version can't read".
  * @param {Frames} fs
  * @param {FrameOp} op
  * @param {FrameEnv} env
@@ -520,6 +612,7 @@ export function commitFrame(fs, op, env, now) {
             return supportGone(env, op.pos, b) ? doPop(env, op.pos, true) : { ok: false, outcome: "supported" };
         }
         case "poll": return poll(fs, key, op.pos, env, now);
+        case "clear": return clear(fs, key, op.pos, env);
         default: return { ok: false, outcome: "unknown_op" };
     }
 }
@@ -535,6 +628,7 @@ function tap(fs, key, op, env) {
     const p = env.readPlayer(op.playerId);
     if (!p) return { ok: false, outcome: "gone" };
     const rec = recordAt(fs, key);
+    if (!rec && unreadableAt(fs, key)) return unreadable(); // not empty: nothing is hung over it, its look stays
     const showedPic = b.pic !== PIC_EMPTY;
     repair(env, op.pos, b, rec);
     const viewOnly = isViewOnly(p);
@@ -562,6 +656,7 @@ function hang(fs, key, op, env) {
         repair(env, op.pos, b, existing);
         return { ok: false, outcome: "occupied" }; // someone else hung first
     }
+    if (unreadableAt(fs, key)) return unreadable(); // never over a record this version cannot read
     const held = op.held;
     if (!held || !isSnapshotType(held.typeId)) return { ok: false, outcome: "hint", msg: msg(MSG.hold) };
     const slot = env.readSlot(op.playerId, held.slot);
@@ -611,6 +706,7 @@ function take(fs, key, op, env) {
     if (!admin && isViewOnly(p)) return { ok: false, outcome: "view_only", msg: msg(MSG.viewOnly) };
     const rec = recordAt(fs, key);
     if (!rec) {
+        if (unreadableAt(fs, key)) return unreadable(); // no snapshot can be made of it: it stays
         if (b) repair(env, op.pos, b, null);
         return { ok: false, outcome: "empty", msg: msg(MSG.empty) };
     }
@@ -633,13 +729,16 @@ function take(fs, key, op, env) {
  */
 function onBreak(fs, key, op, env) {
     const rec = recordAt(fs, key);
+    const kept = !rec && unreadableAt(fs, key); // a record this version cannot read: it outlives its frame
     if (op.newTypeId === FRAME_BLOCK) {
+        if (kept) return { ok: true, outcome: "replaced" }; // …and the new frame's look is not ours to set
         env.setPic(op.pos, expectedPic(rec)); // replaced by itself: the record stays
         return rec ? { ok: true, outcome: "replaced", record: rec } : { ok: true, outcome: "replaced" };
     }
     if (!rec) {
-        if (fs.kv.get(key) !== undefined) deleteRecord(fs, key); // an unreadable record dies with its frame
-        return { ok: true, outcome: "empty" };
+        if (!kept) return { ok: true, outcome: "empty" };
+        env.log?.(`photo frame ${key} removed ${op.breakerId ? "by a player" : "with no player"}: its record can't be read by this version and stays (${fs.unreadable?.get(key) ?? 0} bytes) — a newer Film Camera version may read it`);
+        return op.breakerId ? { ok: true, outcome: "unreadable", msg: msg(MSG.kept) } : { ok: true, outcome: "unreadable" };
     }
     const item = snapshotItem(rec);
     if (op.breakerId && env.give(op.breakerId, item)) {
@@ -671,20 +770,50 @@ function poll(fs, key, pos, env, now) {
             return { ok: false, outcome: "wrong_once" };
         }
         const rec = recordAt(fs, key);
+        if (!rec && unreadableAt(fs, key)) {
+            // it no longer reads: out of the index, and it stays (nothing to drop, nothing deleted)
+            env.log?.(`photo frame ${key} is gone (no onBreak): its record can't be read by this version and stays`);
+            return { ok: false, outcome: "unreadable" };
+        }
         // dup over loss: a snapshot that could not be dropped keeps its record (and the first wrong reading): the next
         // visit retries
         if (rec && !env.drop(pos, snapshotItem(rec))) return { ok: false, outcome: "kept", record: rec };
         deleteRecord(fs, key);
-        env.log?.(`photo frame ${key} is gone (no onBreak): ${rec ? "snapshot dropped" : "unreadable record deleted"}`);
+        env.log?.(`photo frame ${key} is gone (no onBreak): ${rec ? "snapshot dropped" : "no record was left"}`);
         return rec ? { ok: true, outcome: "removed", record: rec } : { ok: true, outcome: "removed" };
     }
     fs.wrong.delete(key);
     if (supportGone(env, pos, b)) return doPop(env, pos, true);
     if (entry.pic === b.pic) return { ok: true, outcome: "ok" }; // the index knows the pic: no 3–8 KB record parse
     const rec = recordAt(fs, key);
+    if (!rec) {
+        if (unreadableAt(fs, key)) return { ok: false, outcome: "unreadable" }; // its look is not repaired to empty
+        fs.index.delete(key); // the record is gone: an empty frame, no longer counted
+    }
     const want = expectedPic(rec);
     entry.pic = want;
     if (b.pic === want) return { ok: true, outcome: "ok" };
     if (!softWrite(env, "repair", pos, () => env.setPic(pos, want))) return { ok: false, outcome: "unknown" };
     return rec ? { ok: true, outcome: "repaired", record: rec } : { ok: true, outcome: "repaired" };
+}
+
+/**
+ * The operator's deletion of a record this version cannot read (see commitFrame). Never a readable record.
+ * @param {Frames} fs @param {string} key @param {FramePos} pos @param {FrameEnv} env
+ * @returns {FrameResult}
+ */
+function clear(fs, key, pos, env) {
+    const raw = fs.kv.get(key);
+    if (raw === undefined) {
+        fs.unreadable?.delete(key);
+        return { ok: false, outcome: "gone" };
+    }
+    if (readRecord(raw)) return { ok: false, outcome: "readable" };
+    const bytes = rawBytes(raw);
+    deleteRecord(fs, key);
+    env.log?.(`photo frame ${key}: its unreadable record (${bytes} bytes) was deleted by an operator`);
+    // a frame still standing there is empty now (a write the engine refuses with no player nearby: the next tap repairs it)
+    const b = ourBlock(env, pos);
+    if (b && b.pic !== PIC_EMPTY) softWrite(env, "clear", pos, () => env.setPic(pos, PIC_EMPTY));
+    return { ok: true, outcome: "cleared" };
 }

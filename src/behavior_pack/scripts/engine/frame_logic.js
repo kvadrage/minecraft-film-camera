@@ -20,6 +20,13 @@
 //                            no game-mode or identity check, but isAdmin is re-checked here (script-run commands bypass
 //                            rights: a caller that skipped its own guard gets "rights"); E answers the player from the
 //                            FrameResult. Call it in normal mode (ctx.run): command callbacks are read-only.
+//                            For a key whose record this version cannot read (core Frames.unreadable — E reaches such
+//                            keys only through frameList's `unreadable` option, where the list says so) there is no
+//                            snapshot to take: the operator's "n" DELETES that record ("cleared").
+// A record this version cannot read (a later version's after a return to this one) is never changed by play (core/
+// frames.js header): a tap says 'This frame needs a newer Film Camera version' and nothing is hung over it, its look is
+// not repaired, a break or a lost support leaves the record where it is (the breaker reads 'The snapshot stays here for
+// a newer version'; the frame item drops as usual).
 // Events: before.playerBreakBlock (a full frame + no free slot → cancel + 'Make room in your inventory'),
 // after.playerBreakBlock / after.blockExplode (1 tick later: the side neighbours of each removed block — a frame that
 // hung on it pops), after.playerPlaceBlock (a frame placed where a record outlived its block adopts it at once).
@@ -111,7 +118,7 @@ export const MSG_OPTS = Object.freeze(/** @type {Readonly<Record<string, Readonl
 /** No identity at all: matches no snapshot (a stale or unreadable press). @type {Identity} */
 const NO_IDENTITY = Object.freeze({ roll: null, fr: null, day: null });
 /** Outcomes after which the record is gone from its frame (the renderer hides it). */
-const GONE_OUTCOMES = new Set(["taken", "delivered", "dropped", "removed", "popped", "empty"]);
+const GONE_OUTCOMES = new Set(["taken", "delivered", "dropped", "removed", "popped", "empty", "cleared"]);
 
 /** The centre of a block cell (drops, sounds). @param {Vec3} pos @returns {Vec3} */
 export const centreOf = (pos) => ({ x: pos.x + 0.5, y: pos.y + 0.5, z: pos.z + 0.5 });
@@ -311,9 +318,11 @@ export function createFrameEnv(ctx, mc, hooks = {}) {
 export function createFrameEngine(ctx, mc, o = {}) {
     /**
      * Counters for diagnostics and the E2E. kept: removals whose snapshot could not be dropped yet (the record stays);
-     * deferred: writes or drops the engine refused with no player nearby (the frame was "unknown" that round).
+     * deferred: writes or drops the engine refused with no player nearby (the frame was "unknown" that round);
+     * unreadable: commits that met a record this version cannot read and left it alone; cleared: such records an
+     * operator deleted.
      */
-    const stats = { taps: 0, hung: 0, taken: 0, breaks: 0, popped: 0, removed: 0, polled: 0, adopted: 0, guarded: 0, supportChecks: 0, kept: 0, deferred: 0 };
+    const stats = { taps: 0, hung: 0, taken: 0, breaks: 0, popped: 0, removed: 0, polled: 0, adopted: 0, guarded: 0, supportChecks: 0, kept: 0, deferred: 0, unreadable: 0, cleared: 0 };
     const env = createFrameEnv(ctx, mc, {
         deferred(what, pos, err) {
             stats.deferred++;
@@ -361,6 +370,8 @@ export function createFrameEngine(ctx, mc, o = {}) {
             case "taken": stats.taken++; break;
             case "popped": stats.popped++; break;
             case "removed": stats.removed++; break;
+            case "unreadable": stats.unreadable++; break;
+            case "cleared": stats.cleared++; break;
             case "kept":
                 stats.kept++;
                 if (!keptLogged.has(key)) {
@@ -427,6 +438,9 @@ export function createFrameEngine(ctx, mc, o = {}) {
      * works on a frame in an unloaded chunk). isAdmin is re-checked here — script-run commands bypass rights, so a
      * caller that skipped its own guard must not hand any snapshot in the world to anyone: "rights", nothing changes.
      * No message here: E answers from the result.
+     * A key whose record this version cannot read (ctx.frames.unreadable): no snapshot can be made of it, so the
+     * operator's command deletes the record — "cleared" (core commitFrame "clear": never a record that reads; a frame
+     * still standing there goes to the empty look). E lists such keys only with frameList's `unreadable` option.
      * @param {any} player @param {string} key
      * @returns {FrameResult}
      */
@@ -435,8 +449,11 @@ export function createFrameEngine(ctx, mc, o = {}) {
         if (ctx.isAdmin(player) !== true) return { ok: false, outcome: "rights" };
         const pos = parseFrameKey(key);
         if (!pos) return { ok: false, outcome: "gone" };
-        const r = commitFrame(ctx.frames, { type: "take", pos, playerId: player.id, admin: true }, env, ctx.now());
+        /** @type {FrameOp} */
+        const op = ctx.frames.unreadable?.has(key) ? { type: "clear", pos } : { type: "take", pos, playerId: player.id, admin: true };
+        const r = commitFrame(ctx.frames, op, env, ctx.now());
         settle(key, pos, r);
+        if (r.outcome === "cleared") ctx.log(`photo frame ${key}: ${player.name} deleted its unreadable record (/filmcam:frames)`);
         return r;
     }
 
@@ -464,6 +481,11 @@ export function createFrameEngine(ctx, mc, o = {}) {
         stats.breaks++;
         const r = commitFrame(ctx.frames, op, env, ctx.now());
         settle(key, pos, r);
+        // the breaker of a frame whose record this version can't read: no snapshot came out, and why
+        if (r.msg && breakerId) {
+            const breaker = env.player(breakerId);
+            if (breaker) say(breaker, r.msg);
+        }
     }
 
     /**

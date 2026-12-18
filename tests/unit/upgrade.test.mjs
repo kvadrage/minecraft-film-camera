@@ -35,11 +35,12 @@ import {
     planAutoPrune, planPrune, FRAME_BYTES_EST, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, ORPHAN_AGE,
 } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { develop, isTcCode, codeColor, TC_GREY } from "../../src/behavior_pack/scripts/core/develop.js";
-import { parseFilm, frameCode, modeOfCode, asShotProcess, snapshotSnap } from "../../src/behavior_pack/scripts/core/darkroom.js";
+import { parseFilm, frameCode, modeOfCode, asShotProcess, snapshotSnap, planDarkroom, planDiscard, planCommit, commitTail, MSG as DARK_MSG } from "../../src/behavior_pack/scripts/core/darkroom.js";
 import { fineText, fineRows, tcText, parsePicture, pictureScale } from "../../src/behavior_pack/scripts/core/glyphs.js";
 import { PICTURE_MARKERS } from "../../src/behavior_pack/scripts/core/ui_codes.js";
 import {
     readRecord, loadFrames, snapshotItem, encodeHangRecord, expectedPic, identityOf, frameCount, parseFrameKey, PIC_OF_PROCESS,
+    commitFrame, frameList, unreadableCount, vanillaFrameRule, MSG as FRAME_MSG, FRAME_BLOCK,
 } from "../../src/behavior_pack/scripts/core/frames.js";
 import { parseStored, serializeSettings, SETTINGS_PROPERTY } from "../../src/behavior_pack/scripts/core/settings.js";
 import { parseMarker, serializeMarker, restoreIfStale, MARKER_KEY, RAISE_LOCKS } from "../../src/behavior_pack/scripts/core/marker.js";
@@ -507,4 +508,137 @@ test("tests/e2e/scripts/e2e_upgrade.js embeds exactly this fixture (the E2E pack
     const { _about, ...data } = FX;
     assert.deepEqual(JSON.parse(m[1]), data, "regenerate the line from the fixture, never the other way round");
     assert.ok(Array.isArray(_about));
+});
+
+// ── the next upgrade seen from this version: never destroy what it cannot read ───────────────────────────────────────
+// The experiment of 2026-12-17 ran the downgrade for real: v0.1.2 on a world v0.2 had played in. It read a Photo Frame
+// with a v0.2 snapshot as empty, hung another snapshot over the record, deleted it with the frame, and offered one
+// button for a film of v0.2 frames — [Discard the film]. v0.2.0 will be in the field when a later version changes a
+// format, and it cannot be fixed afterwards: the same genuine strings, stamped the way a later version would stamp its
+// own, must come through every action of this version byte for byte.
+
+/** A genuine string as a later version would write it: [label, value]. @param {string} json @param {"pic" | "px"} field */
+function laterVersions(json, field) {
+    const o = JSON.parse(json);
+    return /** @type {[string, string][]} */ ([
+        [`"v":2`, JSON.stringify({ ...o, v: 2 })],
+        [`${field} of a format this version does not know`, JSON.stringify({ ...o, [field]: (field === "pic" ? "P9:" : "R9:") + o[field].slice(3) })],
+        ["cut short (broken JSON)", json.slice(0, Math.floor(json.length / 2))],
+    ]);
+}
+
+test("a genuine Photo Frame record stamped by a later version (\"v\":2, pic 'P9:…', cut short): not empty, nothing hung over it, not repaired, not deleted with its frame — the stored bytes are the same after every action", () => {
+    const key = PF_KEYS[0];
+    const pos = /** @type {NonNullable<ReturnType<typeof parseFrameKey>>} */ (parseFrameKey(key));
+    const snap = SNAPS[0];
+    const held = { slot: 0, typeId: snap.typeId, ident: /** @type {any} */ (identityOf(snap.props["filmcam:snap"])) };
+    for (const [label, raw] of laterVersions(FX.world[key], "pic")) {
+        const kv = memoryKV();
+        for (const k of PF_KEYS) kv.map.set(k, FX.world[k]);
+        kv.map.set(key, raw);
+        const before = new Map(kv.map);
+        const fs = loadFrames(kv).frames;
+        assert.deepEqual([frameCount(fs), unreadableCount(fs)], [PF_KEYS.length - 1, 1], `${label}: in no cap, but known`);
+        assert.ok(!frameList(fs).some((e) => e.key === key) && frameList(fs, { unreadable: true }).some((e) => e.key === key && e.unreadable === true), label);
+        /** @type {string[]} */
+        const calls = [];
+        const block = { typeId: FRAME_BLOCK, pic: 2, face: "north" }; // the look the other version left
+        /** @type {any} */
+        const env = {
+            readBlock: () => block, readSupport: () => "solid",
+            readPlayer: (/** @type {string} */ id) => ({ id, name: "BetaKid", gameMode: "Survival", permissionLevel: 1 }),
+            readSlot: () => ({ typeId: snap.typeId, snap: snap.props["filmcam:snap"], pic: snap.props["filmcam:pic"] }),
+            hasFreeSlot: () => true,
+            setPic: () => calls.push("setPic"), clearSlot: () => calls.push("clearSlot"), give: () => (calls.push("give"), true),
+            drop: () => (calls.push("drop"), true), setAir: () => calls.push("setAir"), dropFrameItem: () => calls.push("dropFrameItem"),
+            sound: () => calls.push("sound"),
+        };
+        const ops = /** @type {any[]} */ ([
+            { type: "tap", pos, playerId: "p" }, { type: "tap", pos, playerId: "p", held }, { type: "hang", pos, playerId: "p", held },
+            { type: "take", pos, playerId: "p", ident: held.ident }, { type: "take", pos, playerId: "p", admin: true }, { type: "poll", pos },
+            { type: "break", pos, newTypeId: FRAME_BLOCK }, { type: "break", pos, newTypeId: "minecraft:air", breakerId: "p" }, { type: "break", pos, newTypeId: "minecraft:air" },
+        ]);
+        for (const op of ops) {
+            const r = commitFrame(fs, op, env, 100);
+            assert.ok(["unreadable", "no_record", "replaced"].includes(r.outcome), `${label}: ${op.type} → ${r.outcome}`);
+            if (op.type === "tap" || op.type === "hang") assert.deepEqual(r.msg, { key: FRAME_MSG.unreadable }, `${label}: ${op.type}`);
+            assert.deepEqual([...kv.map], [...before], `${label}: after ${op.type}${op.held ? " with a snapshot" : ""}${op.breakerId ? " by a player" : ""} every stored byte is the same`);
+        }
+        assert.deepEqual(calls, [], `${label}: no block write, no give, no drop, no slot cleared`);
+    }
+    // the genuine record itself reads as it always did (the rule is about what CANNOT be read)
+    assert.ok(readRecord(FX.world[key]));
+});
+
+test("genuine W1 frames stamped by a later version (\"v\":2, px 'R9:…', cut short): never blank, never dropped by a development, and a film of nothing else is not offered [Discard the film] — planDiscard refuses it even when asked", () => {
+    const roll = partObj.roll;
+    const film = /** @type {NonNullable<ReturnType<typeof parseFilm>>} */ (parseFilm(FILM_PART));
+    assert.ok(film.fr.length >= 3, "the partly developed genuine film still lists frames");
+    const [a, b] = film.fr; // a stays a genuine W1 record, b is stamped
+    for (const [label, raw] of laterVersions(W1.n, "px")) {
+        const kv = memoryKV();
+        for (const i of film.fr) kv.map.set(frameKey(roll, i), W1.n);
+        kv.map.set(frameKey(roll, b), raw);
+        kv.map.set(rollKey(roll), FX.world[rollKey(roll)]);
+        const before = new Map(kv.map);
+        const { store } = loadStore(kv, 5000);
+        assert.deepEqual([...kv.map], [...before], `${label}: loading the store writes nothing`);
+        assert.equal(rollInfo(store, roll)?.frames.has(b), true, `${label}: the frame is stored — its key exists`);
+        assert.equal(readFrame(store, roll, b), raw, `${label}: read back whole`);
+        assert.equal(decodeStoreFrame(raw).ok, false, `${label}: and this version cannot decode it`);
+        const hasFrame = (/** @type {number} */ i) => rollInfo(store, roll)?.frames.has(i) ?? false;
+        const slots = /** @type {any[]} */ (Array.from({ length: 36 }, (_, k) => (k === 0 ? { typeId: "filmcam:exposed_film", amount: 1, film: FILM_PART } : undefined)));
+        // before any viewer or develop job has looked (the damage log is empty): planned like the others, never blank
+        const fresh = planDarkroom({ film, filmSlot: 0, hasFrame, slots, creative: true });
+        assert.deepEqual(fresh.blank, [], `${label}: not counted as blank`);
+        assert.ok(!fresh.buttons.includes("discard"), label);
+        // the develop job skipped it as damaged and developed frame a: the commit keeps it on the film and in the store
+        const plan = planCommit({ roll, filmSlot: 0, frames: [{ i: a, process: "night" }] }, { film, filmSlot: 0, hasFrame, slots, creative: true });
+        assert.equal(plan.ok, true, label);
+        if (plan.ok !== true) continue;
+        assert.ok(!plan.blank.includes(b) && plan.filmEmpties === false, `${label}: not blank, and it keeps the film`);
+        const tail = commitTail(film, plan, [a]);
+        assert.ok(tail.film?.fr.includes(b) && !tail.deleteRoll && !tail.deleteFrames.includes(b), `${label}: stays on the film; only frame ${a} is deleted`);
+        // once it is known damaged (the job, a viewer): counted, never planned, the film kept
+        const known = planDarkroom({ film, filmSlot: 0, hasFrame, isDamaged: () => true, slots, creative: true });
+        assert.deepEqual([known.live, known.blank, known.damaged, known.kept, known.buttons], [[], [], film.fr, true, ["negatives"]], label);
+        // a forged press of [Discard the film] deletes nothing
+        assert.deepEqual(planDiscard(roll, { film, filmSlot: 0, hasFrame, isDamaged: () => true, slots }), { ok: false, msg: DARK_MSG.changed }, label);
+        assert.deepEqual([...kv.map], [...before], `${label}: every stored byte is the same`);
+    }
+    // frames whose record is simply GONE stay blank as before: that film is the one that may be discarded
+    const none = planDarkroom({ film, filmSlot: 0, hasFrame: () => false, slots: [] });
+    assert.deepEqual([none.blank, none.allBlank, none.buttons], [film.fr, true, ["discard"]]);
+    assert.equal(planDiscard(roll, { film, filmSlot: 0, hasFrame: () => false, slots: [] }).ok, true);
+});
+
+test("genuine v0.1.2 items stamped by a later version: a snapshot (snap \"v\":2 or pic 'P9:…') is refused by a Photo Frame with 'This snapshot is damaged' (nothing written, the slot kept) and still passes into a vanilla item frame (its data travels whole)", () => {
+    const snap = SNAPS[1];
+    const item = { typeId: snap.typeId, snap: snap.props["filmcam:snap"], pic: snap.props["filmcam:pic"] };
+    const variants = /** @type {[string, typeof item][]} */ ([
+        ["snap \"v\":2", { ...item, snap: JSON.stringify({ ...JSON.parse(item.snap), v: 2 }) }],
+        ["pic 'P9:…'", { ...item, pic: "P9:" + item.pic.slice(3) }],
+    ]);
+    for (const [label, it] of variants) {
+        assert.equal(decodeSnapshot(it.snap, it.pic).ok, false, `${label}: this version cannot show it`);
+        assert.equal(encodeHangRecord({ id: it.typeId, snap: JSON.parse(it.snap), pic: it.pic, by: "BetaKid", byId: "p" }), null, `${label}: no record is made of it`);
+        const kv = memoryKV();
+        const fs = loadFrames(kv).frames;
+        /** @type {string[]} */
+        const calls = [];
+        /** @type {any} */
+        const env = {
+            readBlock: () => ({ typeId: FRAME_BLOCK, pic: 0, face: "north" }), readSupport: () => "solid",
+            readPlayer: (/** @type {string} */ id) => ({ id, name: "BetaKid", gameMode: "Survival", permissionLevel: 1 }), readSlot: () => it,
+            hasFreeSlot: () => true, setPic: () => calls.push("setPic"), clearSlot: () => calls.push("clearSlot"), give: () => true, drop: () => true,
+            setAir: () => {}, dropFrameItem: () => {}, sound: () => calls.push("sound"),
+        };
+        const pos = { dim: "minecraft:overworld", x: 1, y: 2, z: 3 };
+        const r = commitFrame(fs, { type: "tap", pos, playerId: "p", held: { slot: 0, typeId: it.typeId, ident: /** @type {any} */ (identityOf(it.snap)) } }, env, 0);
+        assert.deepEqual([r.ok, r.outcome, r.msg], [false, "damaged", { key: FRAME_MSG.damaged }], label);
+        assert.deepEqual([calls, kv.map.size], [[], 0], `${label}: nothing written, the slot not cleared`);
+        assert.deepEqual(vanillaFrameRule("minecraft:frame", it.typeId), { action: "hint", msg: FRAME_MSG.vframeSnapshot }, label);
+    }
+    // the genuine camera with 5 frames is still refused by a vanilla frame
+    assert.equal(vanillaFrameRule("minecraft:frame", "filmcam:camera", CAM).action, "refuse");
 });
