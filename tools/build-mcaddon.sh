@@ -8,8 +8,9 @@
 #   tools/build-mcaddon.sh --force   # build anyway (local experiments only — never ship that; the
 #                                    # version check still runs)
 #
-# Minecraft replaces an imported pack only when the new version is HIGHER: a changed build that
-# keeps the old version number is silently ignored on devices that already have it.
+# A changed build needs a higher version: devices keep a pack by uuid + version (the same version is
+# refused on import as a duplicate), and a higher one is added beside the old one, not over it — a
+# world keeps the version it names until it is switched by hand (CLAUDE.md F90–F92).
 # tools/bump-version.mjs <x.y.z> puts a new version into every place at once.
 set -euo pipefail
 cd "$(dirname "$0")/.."
