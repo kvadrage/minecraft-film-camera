@@ -1243,6 +1243,9 @@ test("readSnapshot: every read of the shutter tick — pose, FOV (zoomFov when t
     // the materials (the retail calibration of 2026-12-18)
     assert.deepEqual([s.params.ownBlocks, s.params.biomeTints, s.params.materials], [CAPTURE_OWN_BLOCKS, CAPTURE_BIOME_TINTS, CAPTURE_MATERIALS]);
     assert.deepEqual([CAPTURE_OWN_BLOCKS, CAPTURE_BIOME_TINTS, CAPTURE_MATERIALS], [true, true, true]);
+    // the header's fields develop's light reads (core/develop.js dayLight): the materials rule keeps its leaf picks green
+    // in that light — exactly the header's own (rounded) values
+    assert.deepEqual(s.params.sky, { dim: s.base.dim, tod: s.base.tod, wx: s.base.wx, uw: s.base.uw, yaw: s.base.yaw, pitch: s.base.pitch });
     assert.deepEqual(s.params.origin, p.getHeadLocation());
     assert.equal(entitySnap({ typeId: "x", getAABB: () => ({ center: { x: 0 }, extent: {} }) }), null);
     assert.equal(shotCode("thermal", 1.5), "th");

@@ -1,6 +1,7 @@
 // src/behavior_pack/scripts/core/develop.js — run: node --test tests/unit/develop.test.mjs
-// Spec §9 (development, processes), §14 (develop: golden checksums per process; b = L/15 with no daylight factor and the
-// higher floor where S is always 0; the block-lit tint only where L > S; IR monotonic in heat; negative = inverse; rows
+// Spec §9 (development, processes), §14 (develop: golden checksums per process; b = L/15 — since 0.2.1 times the frame's
+// light (dayLight: the retail game's by the time of day and the weather) — and the higher floor where S is always 0; the
+// block-lit tint only where L > S; IR monotonic in heat; negative = inverse; rows
 // sliced in any chunking give the same result); v0.2 (docs/v0.2-PLAN.md "P"): true colour on 16 perceptual levels per
 // channel, no dither, B/W on 256 greys, negatives inverted per channel in true colour, any w×h.
 import { test } from "node:test";
@@ -11,7 +12,8 @@ import {
     LEVELS, LEVEL_GAMMA, TC_GREY, TC_COUNT, TC_GLYPH_BASE, NIGHT_RAMP, IR_RAMP,
     develop, prepareDevelop, developRows, developPixel, pixelColor, brightness, nightBrightness, irLevel, isProcess,
     levelIndex, rgbCode, greyCode, codeColor, isTcCode, rampColor, nightLevel, TINT_TEXTURE, isTintedFoliage,
-    FACE_SHADE_V020, MAP_TEXTURE, DEVELOP_V020, isMapTextured, textureColor,
+    FACE_SHADE_V020, MAP_TEXTURE, DEVELOP_V020, isMapTextured, textureColor, DAY_LIGHT, DAYLIGHT_GRASS, WEATHER_LIGHT,
+    dayLight, openSkyLevel, lightFactors, FULL_DAY, WARM_TINT,
 } from "../../src/behavior_pack/scripts/core/develop.js";
 import { ALBEDO_V1 } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
 import {
@@ -19,7 +21,7 @@ import {
     FACE_UP, FACE_NS, FACE_EW, FACE_DOWN, FLAG_FOLIAGE, FLAG_EMISSIVE, FLAG_WATER, FLAG_GLASS,
 } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { PROCESS_RANGES } from "../../src/behavior_pack/scripts/core/codec.js";
-import { skyEnv, fogFraction } from "../../src/behavior_pack/scripts/core/sky.js";
+import { skyEnv, fogFraction, sunDirection } from "../../src/behavior_pack/scripts/core/sky.js";
 import { kindOf } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { rayDir } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { captures } from "./captures.mjs";
@@ -149,6 +151,10 @@ function color(word, header = HEADERS.noon) {
  * sky, every Overworld picture moved in colour, B/W, night and negative, the Nether kept the blocks' calibration's own
  * and IR its own; GOLDEN_V020 = 0.2.0's block colours under today's sky — exactly fix/v0.2-sky's GOLDEN (core/sky.js has
  * no 0.2.0 sky; DEVELOP_V020 develops the blocks as 0.2.0 did, byte for byte).
+ * Re-recorded 2026-12-18 (the 0.2.1 fix round: the frame's light, dayLight — the game's light by the time of day and the
+ * weather, F122): sunset (tod 12100) and rainNight in colour, B/W and negative (their lit blocks take the game's sunset and
+ * rainy night); noon, the Nether and underwater (tod 3000) are full daylight and kept theirs, the night process and IR
+ * keep develop's light alone, GOLDEN_V020 ({ dayLight: false }) is unchanged.
  */
 const GOLDEN = {
     noon: {
@@ -159,18 +165,18 @@ const GOLDEN = {
         negative: "208931c37b99b3699e2595a8d96e97551e269ffe4fbc941588ea8e99c7ba1aaa",
     },
     sunset: {
-        color: "3df9ee1de1be619d9cd239bb4ab19f8c8c7f76784a2ae3c5a311e1e9968fd688",
-        bw: "def1e4b7800b1875379ac8182897c093e163b0292b29e5619398d62a819d344a",
+        color: "776ede77173fc381d4631ebd162b294fa5948ffda4c4eb290d2c3760781afd73",
+        bw: "12ddc6d6ccf00c3b5042a85dfd9ad7c45dbb9db2b58e2da7f57518174b696c92",
         night: "083cf3039b7476d3f35dde46a08e3d8fdad76330ff1b057747e53b19a0d7c089",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "13ecb8e0807b6ad83f473db5e5b149bdd2ee0b7d9b2704110c8f8b49b233ad93",
+        negative: "d66fe71e3076517aed70e70eb4542b4468b6820f83ae5a00ff40a181875263df",
     },
     rainNight: {
-        color: "5b23ca5afe79317733ef29293e0bdc389602ba59503268c0c4938b251ec18d23",
-        bw: "fdaae6b94bcf60940af97d90d5bf0ad48a32cebf50ba5d796744e75e7889ca1f",
+        color: "ef731ab8317eb482ee801f8a606f33f5a506002f0b0d0cc43f52dc2253b80778",
+        bw: "e97218e763707d4d361d41acc211d8fc4961850b50a90f402c99b1fec91173c4",
         night: "e83190bd570cce8da82d95110f674e2340ad49f441b6c8d4f3bd2e617dcf8116",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "e049787396d82b3653efef00107816fbc6f6e64a293066f93d837abd570b0fe4",
+        negative: "abcbde5a0c7491e3f57a98c4b25d06c00ca25fdd3bbe10fcb95dda9b6e7d51a4",
     },
     nether: {
         color: "68861104df969686f9511d27c359c244e7e6a4fcd13b563118d98d6a9d356c9c",
@@ -646,7 +652,7 @@ test("negative = the colour inverted per channel before quantizing (1 − v), pi
     assert.ok(lum(one(0, HEADERS.noon, "negative")) < lum(one(0, HEADERS.noon, "color")));
 });
 
-// ── brightness (F21: no daylight factor) ─────────────────────────────────────────────────────────────────────────────
+// ── brightness (F21) and the frame's light (0.2.1: the game's by the time of day and the weather, F122) ───────────────
 
 test("brightness b = max(L/15, floor)^0.8: the floor is 0.06, and 0.12 where S is always 0 (Nether, End)", () => {
     assert.equal(FLOOR, 0.06);
@@ -667,16 +673,81 @@ test("brightness b = max(L/15, floor)^0.8: the floor is 0.06, and 0.12 where S i
     assert.equal(one(nearBlock({ L: 9, S: 0 }), HEADERS.noon, "bw"), one(nearBlock({ L: 9, S: 0 }), HEADERS.nether, "bw"));
 });
 
-test("no daylight factor: a lit block develops the same at noon, at midnight and in the rain (L already holds them)", () => {
-    for (const L of [0, 3, 7, 11, 15]) {
+test("openSkyLevel: the light an open sky's surface reads is Minecraft's 15 − floor((1 − b·w)·11) — 15 / 12 / 10 by day clear / rain / thunder, 4 at night in every weather (F61), and at every DAY_LIGHT time the light the game's sky read there (calib-sky: 15 to tod 12000, 13, 12, 10 ×3, 9 ×3, 6, 4); morning and evening alike", () => {
+    for (const tod of [750, 1300, 6000, 11250]) assert.deepEqual(["clear", "rain", "thunder"].map((wx) => openSkyLevel(tod, wx)), [15, 12, 10], `tod ${tod}`);
+    for (const tod of [14000, 18000, 22000]) assert.deepEqual(["clear", "rain", "thunder"].map((wx) => openSkyLevel(tod, wx)), [4, 4, 4], `night ${tod}`);
+    assert.deepEqual(DAY_LIGHT.map((r) => openSkyLevel(r[0], "clear")), [15, 15, 15, 15, 13, 12, 10, 10, 10, 9, 9, 9, 6, 4, 4]);
+    for (const r of DAY_LIGHT) assert.equal(openSkyLevel(36000 - r[0], "clear"), openSkyLevel(r[0], "clear"), `the morning's ${36000 - r[0]}`);
+    assert.deepEqual([openSkyLevel(12000, "rain"), openSkyLevel(12000, "thunder")], [12, 9], "the rain's and the thunder's sunset");
+});
+
+test("the frame's light (dayLight): full daylight (FULL_DAY, develop's light level alone as before) from tod 750 to 11250 in clear weather and in the Nether and the End; otherwise per channel the game's ground under the open sky (DAY_LIGHT by the sun's height, WEATHER_LIGHT) over b of the light that sky reads — a sky-lit block in the open develops to exactly the game's light, at sunrise and sunset dimmer at light 15, at dusk darker and greener-dimmed, at night bluer; the morning mirrors the evening; the night and IR processes and DEVELOP_V020 ({ dayLight: false }) keep develop's light alone", () => {
+    for (const tod of [750, 1300, 6000, 9000, 11250]) assert.equal(dayLight({ tod, wx: "clear" }), FULL_DAY, `tod ${tod}`);
+    assert.equal(dayLight({ dim: "minecraft:nether", tod: 18000, wx: "rain" }), FULL_DAY);
+    assert.equal(dayLight({ dim: "minecraft:the_end", tod: 13000 }), FULL_DAY);
+    assert.equal(dayLight({}), FULL_DAY, "a header without the fields: noon, clear");
+    // the rows are the game's grass by the sun's height, falling with it (the night's flat), the first one full daylight
+    assert.deepEqual([...DAY_LIGHT[0].slice(1)], [...DAYLIGHT_GRASS]);
+    for (let k = 1; k < DAY_LIGHT.length; k++) {
+        assert.ok(sunDirection(DAY_LIGHT[k][0]).y < sunDirection(DAY_LIGHT[k - 1][0]).y, `row ${k}: the sun lower`);
+        for (let c = 1; c <= 3; c++) assert.ok(DAY_LIGHT[k][c] <= DAY_LIGHT[k - 1][c] + 1, `row ${k}: no brighter`);
+    }
+    /** An open-sky grass-like block at its frame's light: develop's colour (0..1) over the same block in full daylight. */
+    const ratio = (/** @type {any} */ h) => {
+        const L = openSkyLevel(h.tod, h.wx);
+        const w = nearBlock({ albedo: 8, L, S: L, face: FACE_UP });
+        const got = color(w, { ...HEADERS.noon, ...h }), full = color(nearBlock({ albedo: 8, face: FACE_UP }), HEADERS.noon);
+        return got.map((v, k) => v / full[k]);
+    };
+    for (const r of DAY_LIGHT) {
+        const got = ratio({ tod: r[0], wx: "clear" }), want = r.slice(1).map((v, k) => v / DAYLIGHT_GRASS[k]);
+        assert.ok(got.every((v, k) => Math.abs(v - want[k]) < 1e-9), `tod ${r[0]}: ${got} for the game's ${want}`);
+        const morning = ratio({ tod: (36000 - r[0]) % 24000, wx: "clear" });
+        assert.ok(morning.every((v, k) => Math.abs(v - got[k]) < 1e-9), `the morning mirrors tod ${r[0]}`);
+    }
+    for (const wx of /** @type {const} */ (["rain", "thunder"])) {
+        const got = ratio({ tod: 1300, wx }), want = WEATHER_LIGHT[wx].map((v, k) => v / DAYLIGHT_GRASS[k]);
+        assert.ok(got.every((v, k) => Math.abs(v - want[k]) < 1e-9), `${wx} by day: ${got}`);
+        const night = ratio({ tod: 18000, wx }), clearNight = ratio({ tod: 18000, wx: "clear" });
+        assert.ok(night.every((v, k) => Math.abs(v - clearNight[k]) < 1e-9), `${wx} at night: the night's`);
+    }
+    // the game's rain and thunder sunsets (calib-sky: (56, 70.5, 38), (49, 60, 35)) within 1.5 levels per channel
+    for (const [wx, game] of /** @type {const} */ ([["rain", [56, 70.5, 38]], ["thunder", [49, 60, 35]]])) {
+        const got = ratio({ tod: 12000, wx }).map((v, k) => v * DAYLIGHT_GRASS[k]);
+        assert.ok(got.every((v, k) => Math.abs(v - game[k]) <= 1.5), `${wx} at sunset ${got.map((v) => v.toFixed(1))}`);
+    }
+    // what the game shows: dusk greyer (green dims the most), night bluer
+    const dusk = ratio({ tod: 13000, wx: "clear" }), night = ratio({ tod: 18000, wx: "clear" });
+    assert.ok(dusk[1] < dusk[0] && dusk[1] < dusk[2] && night[2] > night[0] && night[2] > night[1]);
+    // the night and IR processes and 0.2.0's development keep develop's light alone
+    for (const L of [0, 4, 9, 15]) {
         const w = nearBlock({ albedo: 15, L, S: L, face: FACE_NS });
-        for (const p of PROCESSES) {
-            const at = (hd) => one(w, hd, p);
-            const ref = at(HEADERS.noon);
-            assert.equal(at({ ...HEADERS.noon, tod: 18000 }), ref, `${p} L ${L} midnight`);
-            assert.equal(at({ ...HEADERS.noon, tod: 12500, wx: "thunder" }), ref, `${p} L ${L} thunder`);
+        for (const h of [{ tod: 18000 }, { tod: 13000 }, { tod: 12500, wx: "thunder" }]) {
+            for (const p of /** @type {const} */ (["night", "ir"])) assert.equal(one(w, { ...HEADERS.noon, ...h }, p), one(w, HEADERS.noon, p), `${p} L ${L}`);
+            const v020 = (/** @type {any} */ hd) => develop([w], { ...hd, w: 1, h: 1 }, "color", DEVELOP_V020)[0];
+            assert.equal(v020({ ...HEADERS.noon, ...h }), v020(HEADERS.noon), `DEVELOP_V020 L ${L}`);
         }
     }
+});
+
+test("the frame's light and block light (lightFactors): a word lit by more than the sky (L > S) takes per channel the brighter of its block light (b(L), warm-tinted, as before) and the sky's share (b(S) × the frame's light) — a torch-lit block at night develops as at noon, the night's bluer sky shows only where it outshines a faint block light; FULL_DAY is exactly 0.2.0's b(L) and warm tint", () => {
+    const out = [0, 0, 0];
+    for (let L = 0; L <= 15; L++) for (let S = 0; S <= L; S++) {
+        lightFactors(L, S, false, FULL_DAY, out);
+        const b = brightness(L, false), t = L > S ? (L - S) / 15 : 0;
+        assert.deepEqual(out, [0, 1, 2].map((c) => b * (1 + (WARM_TINT[c] - 1) * t)), `L ${L} S ${S}`);
+    }
+    const night = dayLight({ tod: 18000, wx: "clear" });
+    // a torch beside a wall at night: the block light wins every channel — the noon colour
+    const torch = nearBlock({ albedo: 13, L: 14, S: 4, face: FACE_NS });
+    assert.equal(one(torch, { ...HEADERS.noon, tod: 18000 }, "color"), one(torch, HEADERS.noon, "color"));
+    // one level of block light over the night sky: red and green from the block light, blue from the bluer sky
+    lightFactors(5, 4, false, night, out);
+    const b5 = brightness(5, false), b4 = brightness(4, false);
+    assert.ok(Math.abs(out[0] - b5) < 1e-12 && Math.abs(out[2] - b4 * night[2]) < 1e-12 && b4 * night[2] > b5 * (1 + (WARM_TINT[2] - 1) / 15), JSON.stringify(out));
+    // a sky-lit word at night: b(S) × the night's light
+    lightFactors(4, 4, false, night, out);
+    assert.ok(out.every((v, k) => Math.abs(v - b4 * night[k]) < 1e-12));
 });
 
 test("S only tells sky-lit from block-lit: a warm tint only where L > S, growing with L − S", () => {
@@ -750,7 +821,7 @@ test("haze: the colour moves toward the fog colour with depth, reaching it past 
     assert.equal(one(hazeWord(31), HEADERS.noon, "color"), rgbCode(fog[0], fog[1], fog[2]));
 });
 
-test("rain and thunder bring the haze nearer, as the game's rain fog (F106): a lit block short of 26 blocks develops the same in clear weather, rain and thunder (L holds the light); from 26 blocks it moves toward the grey rain horizon, linearly, all of it from 80; at 26–76 blocks clear weather leaves it alone; under water the clear range in any weather", () => {
+test("rain and thunder bring the haze nearer, as the game's rain fog (F106): a lit block short of 26 blocks develops as at the camera in the same weather (no haze); from 26 blocks it moves toward the grey rain horizon, linearly, all of it from 80; at 26–76 blocks clear weather leaves it alone; under water the clear range in any weather", () => {
     const rain = { ...HEADERS.noon, wx: "rain" }, thunder = { ...HEADERS.noon, wx: "thunder" };
     const env = skyEnv(rain);
     assert.deepEqual([env.fogStart, env.fogEnd, skyEnv(thunder).fogStart, skyEnv(thunder).fogEnd], [26, 80, 26, 80]);
@@ -758,11 +829,11 @@ test("rain and thunder bring the haze nearer, as the game's rain fog (F106): a l
     for (let dc = 0; dc <= 31; dc++) (depthDistance(dc) <= env.fogStart ? before : within).push(dc);
     assert.ok(before.some((dc) => depthDistance(dc) > 24) && within.length >= 7, "covers both sides of 26 blocks");
     for (const dc of before) {
-        const w = nearBlock({ albedo: 1, L: 15, S: 15, depth: dc, flags: FLAG_FOLIAGE });
+        const w = nearBlock({ albedo: 1, L: 15, S: 15, depth: dc, flags: FLAG_FOLIAGE }), w0 = nearBlock({ albedo: 1, L: 15, S: 15, depth: 0, flags: FLAG_FOLIAGE });
         for (const p of PROCESSES) {
-            const ref = one(w, HEADERS.noon, p);
-            assert.equal(one(w, rain, p), ref, `${p} dc ${dc} rain`);
-            assert.equal(one(w, thunder, p), ref, `${p} dc ${dc} thunder`);
+            assert.equal(one(w, HEADERS.noon, p), one(w0, HEADERS.noon, p), `${p} dc ${dc} clear`);
+            assert.equal(one(w, rain, p), one(w0, rain, p), `${p} dc ${dc} rain`);
+            assert.equal(one(w, thunder, p), one(w0, thunder, p), `${p} dc ${dc} thunder`);
         }
     }
     // farther: the near colour moved toward the rain's haze colour (its grey horizon) by the fog fraction
@@ -783,8 +854,9 @@ test("rain and thunder bring the haze nearer, as the game's rain fog (F106): a l
     for (const wx of ["rain", "thunder"]) {
         for (const dc of [22, 25, 28]) {
             const w = packPixel({ kind: KIND_BLOCK, albedo: 2, L: 12, S: 12, heat: 2, face: FACE_UP, depth: dc, flags: FLAG_WATER });
-            for (const p of PROCESSES) assert.equal(one(w, { ...HEADERS.noon, uw: 1, wx }, p), one(w, HEADERS.noon, p), `${wx} under water dc ${dc} ${p}`);
-            assert.notEqual(one(w, { ...HEADERS.noon, wx }, "color"), one(w, HEADERS.noon, "color"), `${wx} with a dry eye dc ${dc}: hazed`);
+            const w0 = packPixel({ kind: KIND_BLOCK, albedo: 2, L: 12, S: 12, heat: 2, face: FACE_UP, depth: 0, flags: FLAG_WATER });
+            for (const p of PROCESSES) assert.equal(one(w, { ...HEADERS.noon, uw: 1, wx }, p), one(w0, { ...HEADERS.noon, uw: 1, wx }, p), `${wx} under water dc ${dc} ${p}`);
+            assert.notDeepEqual(color(w, { ...HEADERS.noon, wx }), color(w0, { ...HEADERS.noon, wx }), `${wx} with a dry eye dc ${dc}: hazed`);
         }
     }
 });

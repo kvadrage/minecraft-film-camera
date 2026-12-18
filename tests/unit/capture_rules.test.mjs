@@ -22,6 +22,7 @@ import {
 } from "../../src/behavior_pack/scripts/core/pixel.js";
 import {
     codeColor, rgbCode, TINT_TEXTURE, develop, isTintedFoliage, DEVELOP_V020, FACE_SHADE, FACE_SHADE_V020, textureColor, brightness,
+    dayLight, openSkyLevel, FULL_DAY,
 } from "../../src/behavior_pack/scripts/core/develop.js";
 import {
     RETAIL_BLOCKS, RETAIL_LEAF_FACES, RETAIL_LEAF_FLOATING, RETAIL_PLANTS, RETAIL_WATER, RETAIL_BASIN, RETAIL_BASIN_VIEWS,
@@ -799,23 +800,25 @@ test("biomeTints: a tinted leaf takes the tint-ramp entry nearest its own tinted
     }
 });
 
-test("biomeTints: every leaf kind the rule tints reads GREEN on every face — top, north/south, east/west and down — developed on the 16 levels at full daylight, in rain and at dusk (sky light 15, 12, 9): the green level at least one above the red and the blue, where every retail leaf sample lands (the owner's decision, 2026-12-17: the trees green on every face)", () => {
+test("biomeTints: every leaf kind the rule tints reads GREEN on every face — top, north/south, east/west and down — developed on the 16 levels at full daylight, in rain and at dusk (sky light 15, 12, 9) in the light develop had when the rule was made (0.2.0's: develop's integer light alone, { dayLight: false }): the green level at least one above the red and the blue, where every retail leaf sample lands (the owner's decision, 2026-12-17: the trees green on every face); in today's light (develop.js dayLight: the game's dusk dims green the most) the birch's top and bottom alone go grey at dusk — the path without the materials rule (0.2.0's words: the materials rule keeps every face green in the frame's light)", () => {
     // the margin: every retail sample on the levels has green exactly one level over red (three over blue)
     for (const [, samples] of RETAIL_LEAVES) for (const s of /** @type {number[][]} */ (samples)) {
         const lv = levelsOf(rgbCode(s[0] / 255, s[1] / 255, s[2] / 255));
         assert.ok(isGreenLevels(lv) && lv[1] - lv[0] === 1 && lv[1] - lv[2] === 3, `${s}: levels ${lv}`);
     }
-    const bad = [], seen = [];
+    const bad = [], seen = [], today = [];
     for (const [id, tint] of Object.entries(TINTED_LEAF_TINTS)) for (const [cond, L, h] of LEAF_LIGHTS) for (const [name] of FACE_AIMS) {
         const { words, px } = shootFace(id, { [id]: tint }, /** @type {string} */ (name), true, /** @type {number} */ (L));
         assert.ok(px.every((p) => p.kind === KIND_BLOCK && p.L === L && p.S === L), `${id} ${name}: lit ${L}`);
         for (const w of new Set(words)) {
-            const c = developOne(w, h);
+            const c = developOne(w, h, { dayLight: false });
             seen.push(c);
             if (!isGreenLevels(levelsOf(c))) bad.push(`${id} ${cond} ${name} (${codeColor(c)})`);
+            if (!isGreenLevels(levelsOf(developOne(w, h)))) today.push(`${id} ${cond} ${name}`);
         }
     }
     assert.deepEqual(bad, [], "a face that is not green");
+    assert.deepEqual(today, ["minecraft:birch_leaves dusk Up", "minecraft:birch_leaves dusk Down"], "in the game's dusk light only the birch's top and bottom lose their green");
     assert.equal(seen.length, Object.keys(TINTED_LEAF_TINTS).length * LEAF_LIGHTS.length * FACE_AIMS.length, "one word per face and light");
     // for the record, the leaves the rule does not tint: azalea's PLANT green is green on every face; cherry leaves stay
     // pink — their own map colour, as the game shows them (the decision is about the tinted trees)
@@ -1436,6 +1439,50 @@ test("materials: every tinted leaf kind reads GREEN on every face at every light
     assert.ok([...byFace.values()].every((set) => set.size >= 2), "every kind and face takes more than one pick over the lights");
 });
 
+/** The night's header fields (the shutter's params.sky): clear, tod 18000. */
+const NIGHT = Object.freeze({ dim: "minecraft:overworld", tod: 18000, wx: "clear" });
+/** Frames whose light is not full daylight (develop.js dayLight): [name, the header's sky fields]. */
+const FRAME_LIGHTS = Object.freeze([
+    ["sunrise", { tod: 0, wx: "clear" }], ["sunset", { tod: 12000, wx: "clear" }], ["dusk", { tod: 12500, wx: "clear" }],
+    ["dusk 13000", { tod: 13000, wx: "clear" }], ["late dusk", { tod: 13500, wx: "clear" }], ["night", { tod: 18000, wx: "clear" }],
+    ["dawn", { tod: 23250, wx: "clear" }], ["rain", { tod: 1300, wx: "rain" }], ["rain sunset", { tod: 12000, wx: "rain" }],
+    ["rain night", { tod: 18000, wx: "rain" }], ["thunder", { tod: 1300, wx: "thunder" }], ["thunder sunset", { tod: 12000, wx: "thunder" }],
+].map(([n, h]) => Object.freeze([n, Object.freeze({ dim: "minecraft:overworld", ...(/** @type {any} */ (h)) })])));
+
+test("materials: the leaf picks stay green in the FRAME's light (develop.js dayLight: the game's sunrise, sunset, dusk, night, rain and thunder — green dims the most at dusk, the night is bluer) — every tinted kind and both azaleas on their top, a side and the bottom, lit by the open sky then (openSkyLevel) and in the shade under it: the capture given the frame's sky (params.sky, the header's fields the shutter passes) picks among the candidates green in that light, and the word develops green under that header; without params.sky the picks are full daylight's, and those are not all green in these lights", () => {
+    const bad = [], dayBad = [];
+    let n = 0;
+    for (const [name, sky] of FRAME_LIGHTS) {
+        const day = dayLight(sky);
+        assert.notEqual(day, FULL_DAY, `${name}: not full daylight`);
+        const open = openSkyLevel(sky.tod, sky.wx);
+        for (const L of [open, Math.max(0, open - 3)]) {
+            const lv = (L << 4) | L, light = { day, cache: new Map() };
+            /** @type {[string, any, (fc: number) => number[]][]} */
+            const kinds = [
+                ...Object.entries(MAT_LEAF_TINTS).map(([kind, tint]) => /** @type {[string, any, (fc: number) => number[]]} */ ([`minecraft:${kind}_leaves`, { [`minecraft:${kind}_leaves`]: tint }, (fc) => leafTarget(kind, fc)])),
+                ...Object.keys(GREEN_LEAVES).map((id) => /** @type {[string, any, (fc: number) => number[]]} */ ([`minecraft:${id}`, {}, (fc) => [...GREEN_LEAVES[id][fc]]])),
+            ];
+            for (const [id, tints, target] of kinds) for (const face of ["Up", "North", "East", "Down"]) {
+                const fc = codeOfFace(face);
+                const want = nearestMaterial(target(fc), FLAG_FOLIAGE, lv, false, light);
+                const { words, px } = shootFaceWith(id, tints, face, { ...MAT_ON, sky }, L);
+                assert.ok(px.every((p) => p.L === L && p.S === L && p.albedo === want[0] && p.face === want[1]), `${name} ${id} ${face} L ${L}: ${JSON.stringify(px[0])}, the pick green in the frame's light ${want}`);
+                const c = developOne(words[0], sky);
+                if (!isGreenLevels(levelsOf(c))) bad.push(`${name} ${id} ${face} L ${L} (${codeColor(c)})`);
+                // without the frame's sky: full daylight's pick
+                const plain = shootFaceWith(id, tints, face, MAT_ON, L);
+                const full = nearestMaterial(target(fc), FLAG_FOLIAGE, lv);
+                assert.ok(plain.px.every((p) => p.albedo === full[0] && p.face === full[1]), `${name} ${id} ${face}: without params.sky full daylight's pick`);
+                if (!isGreenLevels(levelsOf(developOne(plain.words[0], sky)))) dayBad.push(`${name} ${id} ${face} L ${L}`);
+                n++;
+            }
+        }
+    }
+    assert.deepEqual(bad, [], "a leaf face not green in its frame's light");
+    assert.ok(n === FRAME_LIGHTS.length * 2 * 9 * 4 && dayBad.length >= 10, `${n} faces; full daylight's picks not green in the frame's light: ${dayBad.length}`);
+});
+
 test("materials: one leaf block's faces in one picture each take their own face's pick — the picks are kept per cell and per job by the code of the face struck (a cache that forgot the face gave a second face the first one's colour); the job's leaf picks are deterministic", () => {
     // an oak leaf at (8, 68, 12) seen from the north-east above: its top, north and east faces in one picture, lit 15
     const id = "minecraft:oak_leaves";
@@ -1524,16 +1571,18 @@ test("materials: an azalea leaf as a tinted one — one block's faces in one pic
         assert.ok(count.Up >= 15 && count.North >= 60 && count.East >= 60, `${id} ${JSON.stringify(count)}`);
         assert.equal(new Set(Object.values(want).map(String)).size, 3, `${id}: three faces, three picks ${JSON.stringify(want)}`);
         assert.deepEqual([...runCapture(p, world).words], [...res.words]);
-        // at night, its north face: directly the pick green at night, through a red glass cell the daylight pick tinted
+        // at night (the frame's own light: the shutter passes the header's sky), its north face: directly the pick green at
+        // night in the night's light, through a red glass cell the daylight pick tinted
         const nightWorld = createFakeWorld({ lightFn: () => ({ L: 4, S: 4 }) });
         nightWorld.set(8, 68, 12, id).set(7, 68, 11, "red_stained_glass");
         const eyeN = v(7.6, 68.5, 9.2);
-        const q = { origin: eyeN, ...aimAt(eyeN, v(8.5, 68.5, 12)), w: 16, h: 6, vfov: 22, ...MAT_ON };
+        const q = { origin: eyeN, ...aimAt(eyeN, v(8.5, 68.5, 12)), w: 16, h: 6, vfov: 22, ...MAT_ON, sky: NIGHT };
         const shot = struckFaces(nightWorld, q, id);
-        const night = nearestMaterial(faces[FACE_NS], FLAG_FOLIAGE, (4 << 4) | 4), day = nearestMaterial(faces[FACE_NS], FLAG_FOLIAGE, FULL_LIGHT);
+        const nightLight = dayLight(NIGHT);
+        const night = nearestMaterial(faces[FACE_NS], FLAG_FOLIAGE, (4 << 4) | 4, false, { day: nightLight, cache: new Map() }), day = nearestMaterial(faces[FACE_NS], FLAG_FOLIAGE, FULL_LIGHT);
         const red = [.../** @type {any} */ (ALBEDO_V1[/** @type {any} */ (blockColor("minecraft:red_stained_glass")).albedo])];
         const behind = nearestMaterial(glassTint(developedAt(day[0], day[1], FLAG_FOLIAGE), red), FLAG_FOLIAGE);
-        assert.ok(!greenAt(developedAt(day[0], day[1], FLAG_FOLIAGE), (4 << 4) | 4) || JSON.stringify(night) === JSON.stringify(day), `${id}: the night's pick is the day's only if the day's is green at night`);
+        assert.ok(!greenAt(developedAt(day[0], day[1], FLAG_FOLIAGE), (4 << 4) | 4, nightLight) || JSON.stringify(night) === JSON.stringify(day), `${id}: the night's pick is the day's only if the day's is green at night`);
         let direct = 0, glassed = 0;
         for (let k = 0; k < shot.res.words.length; k++) {
             if (shot.face[k] !== "North") continue;
@@ -1545,7 +1594,7 @@ test("materials: an azalea leaf as a tinted one — one block's faces in one pic
             } else {
                 direct++;
                 assert.deepEqual([px.albedo, px.face], night, `${id} pixel ${k} seen directly: the pick green at night`);
-                assert.ok(isGreenLevels(levelsOf(developOne(shot.res.words[k], { tod: 18000, wx: "clear" }))), `${id} pixel ${k}: green at night`);
+                assert.ok(isGreenLevels(levelsOf(developOne(shot.res.words[k], NIGHT))), `${id} pixel ${k}: green at night`);
             }
         }
         assert.ok(direct >= 8 && glassed >= 8, `${id}: seen directly ${direct}, through the glass ${glassed}`);

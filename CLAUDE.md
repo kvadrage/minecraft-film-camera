@@ -286,6 +286,18 @@ Added by 0.2.1's colour round — the sky and the materials calibrations (2026-1
   the materials with 0.2.0's haze from 54). Clear weather and night keep them green farther than 0.2.0 (to 74 blocks).
   Not changed by the merge: a fix is the lead's call (e.g. a pick that stays green under the fog of its own depth — the
   frame's weather is known at the shutter).
+Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its re-walk on the emulator; the same terms):
+- **The game's light by the time of day and the weather** (`core/develop.js` dayLight, DAY_LIGHT, WEATHER_LIGHT,
+  openSkyLevel; F122): a lit word develops at develop's brightness of its light × the frame's light factors per channel —
+  the game's ground under the open sky at that time and weather over the brightness of the light that sky reads — so the
+  dusk is darker and greyer (green dims the most), sunrise and sunset dimmer at light 15, the night, rain and thunder
+  bluer, as on the game's screen; full clear daylight (tods 750–11250) is unchanged. Every frame developed from now on,
+  0.1.2's and 0.2.0's too (developed snapshots never change); `{ dayLight: false }` = develop's light alone (DEVELOP_V020).
+  The materials rule's leaf picks stay green in it: the shutter passes the header's sky fields (params.sky) and greenAt
+  takes the same factors. The price: frames shot WITHOUT the rule (0.2.0's words, a v0.1.2 frame's leaves) have no pick
+  to move — in the game's dusk light the birch's top and bottom of the 0.2.0 path go grey ((23,23,23)), and a v0.1.2
+  frame's leaves may read grey-olive at dusk, as the game's own dusk leaves do (an owner question: those frames' green
+  could only come from a develop rule that would also green the grass).
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
@@ -476,9 +488,11 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   half counts from 1 — the block under it is the same plant, read once per cell through tintAt) takes the head, a lower
   one the stem; one colour for the rest; sugar cane its ground's tint × REEDS_TEXTURE; a tinted leaf the pick nearest
   tint × LEAF_TEXTURE (its kind) × LEAF_SHADE (up 1, N/S 0.8, E/W 0.68, down 0.7) among those green at the light its
-  word stores (`greenAt`: develop's brightness and warm tint on the levels — the word's own light read first and
-  reused; kept per job by tint, kind, face and light, per cell by the face code; under a water surface or behind a
-  tinting glass its daylight pick, FULL_LIGHT, goes into the mix); cherry (kept pink) and pale oak LEAF_COLORS; the
+  word stores (`greenAt`: develop's brightness and warm tint on the levels, in the frame's light — params.sky, the
+  header's fields, through develop.js dayLight/lightFactors; its green flags kept per job then, PickLight — the word's own
+  light read first and reused; kept per job by tint, kind, face and light, per cell by the face code; under a water
+  surface or behind a tinting glass its daylight pick, DAYLIGHT_PICK (green at FULL_LIGHT in full daylight), goes into the
+  mix); cherry (kept pink) and pale oak LEAF_COLORS; the
   azaleas the same way from their own faces (GREEN_LEAVES: the game's top, N/S and E/W, the bottom 0.70 of the top —
   `greenLeafPick`, kept per job by kind, face and light, per type by the face code); under a water surface (a dry eye;
   throughLayersMat) the colour develop would give in the open, shaded as struck, mixed with the game's water colour
@@ -516,7 +530,12 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   `textureColor(albedo, flags)` is that colour before light and shade, the capture's materials rule chooses entries by
   it; `DEVELOP_V020` = { faceShade: FACE_SHADE_V020, mapTexture: null } develops the blocks as 0.2.0 did (with
   tintTexture 1 as v0.1.2 did) under today's sky — core/sky.js keeps no 0.2.0 sky —: the goldens under it are
-  GOLDEN_V020), `sky` (sky/haze
+  GOLDEN_V020); since the 0.2.1 fix round the frame's light (dayLight, F122): a lit word's brightness b(L) per channel ×
+  the frame's factors (DAY_LIGHT by the sun's height — the game's plains grass at 15 evening tods, the morning their
+  mirror — and WEATHER_LIGHT for rain and thunder, over b(openSkyLevel): Minecraft's 15 − floor((1 − b·w)·11)), FULL_DAY
+  (unchanged arithmetic) in full clear daylight, the Nether and the End; a word with block light over the sky's takes per
+  channel the brighter of its warm-tinted block light and b(S) × the factors (lightFactors); the night and IR processes
+  keep develop's light alone; DEVELOP_V020 adds `dayLight: false`), `sky` (sky/haze
   colours by time, weather, dimension, and since v0.2.1 by the VIEW — re-fitted to 310 retail poses, F100–F108, the
   model within ~0.3 ΔE76 of the game's sky; skyEnv(header) computes everything once per frame, the view from the
   header's yaw and pitch exactly as develop.js casts the rays, so develop.js knows nothing of it: Minecraft's sky
@@ -1495,10 +1514,28 @@ the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured 
   puts the dusk's red under 57 at L 9 (from 0.543 down): the dusk is develop's light's error (no dusk light), not the
   texture's. Three plant picks would move with it (rose bush and peony stems, the wither rose; ΔE76 within 0.7). Not
   applied: the lead's call.
+The 0.2.1 fix round, 2026-12-18 (the merged tree's review, the re-walk on the emulator and its skeptic; node on their
+data unless marked — calib-sky's poses, the re-walk's raw frames; no new device run):
+- F122 (the game's light by time and weather; calib-sky's grass of F121, 45 conditions) The light an open sky reads is
+  Minecraft's skylight subtraction: 15 − floor((1 − b·w)·11), b = core/sky.js skyBrightness (clamp(2·sunY + 0.5, 0, 1)),
+  w = 1 clear, 11/16 rain, (11/16)² thunder — exactly the API's value at all 45 conditions (clear at 36 tods, rain and
+  thunder by day, at sunset and at night). The game's ground at that light is NOT develop's brightness of it: the
+  game's light follows the sun's height continuously — its grass (82,105.5,51) in full daylight falls from tod 11250 (the
+  sun 23.9° up) to (65,82,42) at 12000 still at light 15, (40,41,27) at 13000 (light 9: 0.49 / 0.39 / 0.53 of the day per
+  channel where develop's b(9) gave 0.66 on all three), the night (26,34,25) (0.32 / 0.32 / 0.49 against b(4) 0.35) —
+  while rain and thunder by day are b(12), b(10) within 0.03 on red and green, bluer by 0.05–0.08. Morning and evening
+  alike. A Java-1.12-style lightmap with the 50 % brightness's gamma tracks the day, sunrise, rain and thunder within
+  0.01–0.03 but not the dusk (its red 0.35 where the game's is 0.49: the game's dusk keeps red, dims green), so develop
+  takes the measured grass as a table by the sun's height (DAY_LIGHT) and the weathers as the night + (clear − night) ×
+  a per-channel w fitted on their day (WEATHER_LIGHT): that reproduces the rain and thunder sunsets within 1.5 levels
+  ((55.3,70.3,38.1) and (47.6,60.2,35.5) for the game's (56,70.5,38) and (49,60,35)) and their nights. Measured on the
+  plains grass top only (a light, not a texture: every surface lit by the open sky takes the same factors); the
+  emulator's software GLES at brightness 50 %, not the iPad.
 
 ## Testing
-- `npm test` (unit: 1361 tests on integrate/v0.2.1 with the review's warm-up test, 2026-12-18 — 2 of them skip without
-  the classic tests/e2e/.data-1.26.70.3 —; 1360 with the azaleas' picks (F120); 1359 at the merge: the polish's text rules, pack
+- `npm test` (unit: 1364 tests on integrate/v0.2.1 with the frame's light (F122), 2026-12-18 — 2 of them skip without
+  the classic tests/e2e/.data-1.26.70.3 —; 1361 with the review's warm-up test; 1360 with the azaleas' picks (F120); 1359
+  at the merge: the polish's text rules, pack
   descriptions and bump tool, run-locked.sh's 7 (tests/unit/run_locked.test.mjs: a temp lock dir and a stub run.sh), the
   sky re-fit and the materials calibration with their review fixes; on their branches the polish 1330 (1337 with
   run-locked.sh), fix/v0.2-sky 1323 (1322 before its review fixes), fix/v0.2-materials 1345 (1336 before them); 1323 on
@@ -1642,3 +1679,7 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   block-drawn candidates (the yellow sheep turned lemon); the materials picks for an eye under water (the rule is off
   there). From the touch-ups (2026-12-18): the azaleas left in the plant green with the materials rule on (GREEN_LEAVES,
   F120).
+- The 0.2.1 fix round: develop's "no daylight factor" (spec §9, F21: the light level alone holds time and weather — the
+  game's dusk, sunrise, sunset, night and storms are lit otherwise, F122; `{ dayLight: false }` keeps it for
+  DEVELOP_V020); the leaf picks green in full daylight's light only (greenAt without the frame's light: picks made for it
+  were grey at dusk and blue-shifted at night).

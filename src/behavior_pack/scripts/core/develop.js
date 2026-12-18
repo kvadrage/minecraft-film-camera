@@ -27,7 +27,14 @@
 //    colour by depth (the dimension's range in any weather and under water: an underwater eye's water tint is
 //    already in the albedo, mixed by the capture, §6).
 //      brightness b = max(L/15, floor)^0.8 — L is total light = max(block light, sky light) with time of day and
-//        weather inside (F21), so there is NO daylight factor; floor 0.06, or 0.12 where S is always 0 (Nether, End);
+//        weather inside (F21); floor 0.06, or 0.12 where S is always 0 (Nether, End);
+//      the frame's light (0.2.1, dayLight: the retail game's ground by the time of day and the weather, CLAUDE.md F122):
+//        the sky's light is the game's, per channel — b of the light a sky-lit word stores × DAY_LIGHT's factor of the
+//        frame (1 in full daylight: none from tod 750 to 11250 in clear weather), so a word under the open sky develops to
+//        the game's own light there: darker and greyer at dusk, at sunrise and sunset dimmer at the same light 15, bluer
+//        at night, in rain and in thunder (develop's integer light alone gave the dusk 0.66 of the day where the game shows
+//        0.39–0.53); a word with block light over the sky's (L > S) takes, per channel, the brighter of its block light
+//        (warm-tinted, below) and the sky's share (b of S × the factor);
 //      S only tells sky-lit from block-lit: L > S → a slight warm tint (strength (L − S)/15);
 //      face shade of a BLOCK up 1.0, N/S 0.8, E/W 0.6, down 0.5 (FACE_SHADE: the retail game's, 2026-12-18; 0.2.0 had
 //        E/W 0.65, which entities keep: FACE_SHADE_V020 — no retail sample of a mob's faces); emissive → brightness 1, no
@@ -78,7 +85,7 @@ import {
     kindOf, albedoOf, lightOf, skyLightOf, heatOf, faceOf, depthOf, flagsOf, depthDistance,
 } from "./pixel.js";
 import { basisFromRotation, rayCamera, rayDir } from "./raymath.js";
-import { skyEnv, skyColorAt, fogFraction, isSkyless } from "./sky.js";
+import { skyEnv, skyColorAt, fogFraction, isSkyless, sunDirection, skyBrightness, normWeather } from "./sky.js";
 import { ALBEDO_V1, ALBEDO_TINT_START, ALBEDO_TINT_COUNT, ALBEDO_MAP_COUNT } from "../data/albedo_v1.js";
 import { COLOR128_START, GREY32_START, NIGHT32_START, IRONBOW32_START, AMBER32_START } from "../data/palettes_v1.js";
 
@@ -386,6 +393,120 @@ export function nightBrightness(L, skyless) {
 /** The night tone curve on a luminance 0..1 (sky and haze). @param {number} y */
 const nightCurve = (y) => Math.min(1, Math.max(0, y) ** NIGHT_EXP * NIGHT_GAIN);
 
+// ── The frame's light: the game's by the time of day and the weather (0.2.1, CLAUDE.md F122) ────────────────────────
+
+/**
+ * The retail game's plains grass top in full daylight (Android 26.70 against BDS 1.26.70.3, F80, F121: (82, 105–106, 51)
+ * in every calib-sky pose from tod 750 to 11250): DAY_LIGHT's colours are over it.
+ */
+export const DAYLIGHT_GRASS = Object.freeze([82, 105.5, 51]);
+/**
+ * The game's light under the open sky in clear weather by the time of day: rows [tod, r, g, b], the plains grass top as the
+ * game draws it then (calib-sky 2026-12-18: the ground under 26 blocks, channel medians over 196 poses at sky light 15 …
+ * 4; F121), the evening's — the morning is its mirror (tod t as 36000 − t: every measured pair alike, F101). The light is
+ * a function of the sun's height on the celestial curve (sunDirection(tod).y, the same morning and evening): a frame takes
+ * it linearly between the rows by that height, the first row's (full daylight) from its height up, the night's at the
+ * bottom. The game's dusk is darker and greyer than its light level says — green dims the most (at tod 13000, sky light
+ * 9: (40, 41, 27), 0.49 / 0.39 / 0.53 of the day per channel, where develop's integer light gave 0.66) — and its night is
+ * bluer ((26, 34, 25): 0.32 / 0.32 / 0.49 where L 4 gave 0.35).
+ * @type {ReadonlyArray<readonly number[]>}
+ */
+export const DAY_LIGHT = Object.freeze([
+    [11250, 82, 105.5, 51], [11500, 76, 98, 48], [11750, 71, 91, 45], [12000, 65, 82, 42], [12250, 60, 73, 38],
+    [12500, 55, 63, 35], [12750, 48, 52, 31], [12800, 47, 50, 30], [12850, 45, 48, 30], [12900, 43, 45, 29],
+    [12950, 42, 43, 28], [13000, 40, 41, 27], [13500, 31, 34, 25], [14000, 27, 34, 25], [18000, 26, 34, 25],
+].map((r) => Object.freeze(r)));
+/**
+ * The same grass by day in settled rain and in a thunderstorm (calib-sky: (68, 88, 45) and (57, 73, 41) at tods 1300 and
+ * 6000, sky light 12 and 10). The weather's light = the night's + (the clear sky's − the night's) × w per channel, w from
+ * these: 0.750 / 0.755 / 0.769 in rain, 0.554 / 0.545 / 0.615 in thunder — which gives their sunset (tod 12000) within 1.5
+ * levels of the game's ((56, 70.5, 38), (49, 60, 35)) and their night the clear night's ((26, 33, 25) both).
+ * @type {Readonly<Record<"rain" | "thunder", readonly number[]>>}
+ */
+export const WEATHER_LIGHT = Object.freeze({ rain: Object.freeze([68, 88, 45]), thunder: Object.freeze([57, 73, 41]) });
+/**
+ * The light an open sky's surface reads (getSkyLightLevel, F21, F61) at a time of day in a weather — Minecraft's own: 15 −
+ * floor((1 − b·w)·11), b = core/sky.js skyBrightness(tod), w = 1 clear, 11/16 rain, (11/16)² thunder: 15 / 12 / 10 by day,
+ * 4 at night in every weather, 9 at tod 13000 — every one of calib-sky's 45 conditions (clear at 36 tods, rain and thunder
+ * by day, at sunset and at night).
+ * @param {number} tod @param {unknown} wx
+ * @returns {number} 4–15
+ */
+export function openSkyLevel(tod, wx) {
+    const w = normWeather(wx);
+    const k = w === "rain" ? 11 / 16 : w === "thunder" ? (11 / 16) ** 2 : 1;
+    return 15 - Math.floor((1 - skyBrightness(tod) * k) * 11);
+}
+/** The rows' sun heights (DAY_LIGHT), computed once. */
+const DAY_SUN_Y = DAY_LIGHT.map((r) => sunDirection(r[0]).y);
+/** The clear sky's light at a sun height, 0..1 per channel of DAYLIGHT_GRASS (DAY_LIGHT interpolated). @param {number} y */
+function clearLight(y) {
+    const n = DAY_LIGHT.length;
+    if (y >= DAY_SUN_Y[0] - 1e-9) return [1, 1, 1]; // full daylight (the morning's mirror of the first row too)
+    let k = 0;
+    while (k < n - 1 && y < DAY_SUN_Y[k + 1]) k++;
+    if (k >= n - 1) {
+        const r = DAY_LIGHT[n - 1];
+        return [r[1] / DAYLIGHT_GRASS[0], r[2] / DAYLIGHT_GRASS[1], r[3] / DAYLIGHT_GRASS[2]];
+    }
+    const a = DAY_LIGHT[k], b = DAY_LIGHT[k + 1], u = (DAY_SUN_Y[k] - y) / (DAY_SUN_Y[k] - DAY_SUN_Y[k + 1]);
+    return [0, 1, 2].map((c) => (a[c + 1] + (b[c + 1] - a[c + 1]) * u) / DAYLIGHT_GRASS[c]);
+}
+/** All three channels 1: full daylight (and every frame of the Nether and the End). */
+export const FULL_DAY = Object.freeze([1, 1, 1]);
+/**
+ * The frame's light factors (per channel): the game's light under the open sky at the frame's time and weather (DAY_LIGHT,
+ * WEATHER_LIGHT) over develop's brightness of the light that sky reads (openSkyLevel) — so a sky-lit word in the open
+ * develops to exactly the game's light, and a shaded one keeps its share of it as before. FULL_DAY in full clear daylight
+ * (tods 750–11250) and outside the Overworld (no sky light there). The capture's materials rule uses the same factors to
+ * keep its leaf picks green (core/capture_plan.js greenAt).
+ * @param {{ dim?: unknown, tod?: unknown, wx?: unknown }} [h] a frame header (missing fields: the Overworld, noon, clear)
+ * @returns {readonly number[]}
+ */
+export function dayLight(h) {
+    if (h && isSkyless(h.dim)) return FULL_DAY;
+    const tod = h && typeof h.tod === "number" && Number.isFinite(h.tod) ? h.tod : 6000;
+    const wx = normWeather(h ? h.wx : undefined);
+    let c = clearLight(sunDirection(tod).y);
+    if (wx !== "clear") {
+        const night = DAY_LIGHT[DAY_LIGHT.length - 1], day = WEATHER_LIGHT[wx];
+        c = c.map((v, k) => {
+            const n = night[k + 1] / DAYLIGHT_GRASS[k], w = (day[k] / DAYLIGHT_GRASS[k] - n) / (1 - n);
+            return n + (v - n) * w;
+        });
+    }
+    if (wx === "clear" && c[0] === 1 && c[1] === 1 && c[2] === 1) return FULL_DAY;
+    const b = brightness(openSkyLevel(tod, wx), false);
+    return Object.freeze([c[0] / b, c[1] / b, c[2] / b]);
+}
+
+/**
+ * The light of a lit (not emissive) word per channel, before its face shade, written into `out`: b(L) — × the warm tint
+ * where block light is over the sky's (L > S), and then the sky's share b(S) × the frame's factors where that is brighter
+ * — else b(L) × the frame's factors (a sky-lit word). With FULL_DAY exactly 0.2.0's b(L) and warm tint.
+ * @param {number} L total light 0–15 @param {number} S sky light 0–15 @param {boolean} skyless
+ * @param {readonly number[]} day the frame's factors (dayLight)
+ * @param {number[]} out length 3
+ */
+export function lightFactors(L, S, skyless, day, out) {
+    const k = brightness(L, skyless);
+    out[0] = k; out[1] = k; out[2] = k;
+    if (L > S) {
+        const t = (L - S) / 15;
+        out[0] *= 1 + (WARM_TINT[0] - 1) * t;
+        out[1] *= 1 + (WARM_TINT[1] - 1) * t;
+        out[2] *= 1 + (WARM_TINT[2] - 1) * t;
+        if (day !== FULL_DAY) {
+            const ks = brightness(S, skyless);
+            out[0] = Math.max(out[0], ks * day[0]);
+            out[1] = Math.max(out[1], ks * day[1]);
+            out[2] = Math.max(out[2], ks * day[2]);
+        }
+    } else if (day !== FULL_DAY) {
+        out[0] *= day[0]; out[1] *= day[1]; out[2] *= day[2];
+    }
+}
+
 /**
  * The IR level of a block or entity word: IR_HEAT[heat] + 0.08·foliage + 0.05·emissive.
  * @param {number} w a kind 2 or 3 word
@@ -419,28 +540,30 @@ export function rampColor(keys, t, out) {
  * @typedef {{
  *   w: number, h: number, process: Process, skyless: boolean, env: SkyEnv, cam: RayCamera,
  *   fogY: number, fogNight: number, memo: Map<number, number>, skyFlat: boolean, computed: number, tint: number,
- *   faceShade: readonly number[], mapTexture: Readonly<Record<number, readonly number[]>> | null,
+ *   faceShade: readonly number[], mapTexture: Readonly<Record<number, readonly number[]>> | null, day: readonly number[],
  * }} DevelopContext
  *   memo: the code of every word developRows() has met whose code depends on the word alone (every non-sky word;
  *   sky words too when skyFlat); skyFlat: a sky pixel's code doesn't depend on its ray (the IR process, a uniform
  *   sky); computed: how many pixels developRows() really developed (the others came from the memo) — diagnostics and
  *   tests; tint: the share of a biome tint the game's textures show (TINT_TEXTURE; DevelopOptions); faceShade: a block
- *   word's face shades (FACE_SHADE); mapTexture: the map colours' texture factors (MAP_TEXTURE), null for none.
+ *   word's face shades (FACE_SHADE); mapTexture: the map colours' texture factors (MAP_TEXTURE), null for none; day: the
+ *   frame's light factors (dayLight; FULL_DAY in full daylight and with the option dayLight false).
  */
 /**
- * @typedef {{ tintTexture?: number, faceShade?: readonly number[], mapTexture?: Readonly<Record<number, readonly number[]>> | null }} DevelopOptions
+ * @typedef {{ tintTexture?: number, faceShade?: readonly number[], mapTexture?: Readonly<Record<number, readonly number[]>> | null, dayLight?: boolean }} DevelopOptions
  *   tintTexture: TINT_TEXTURE unless given — 1 develops a biome-tinted block in its tint itself, as before the retail
  *   calibration (tests compare old frames with v0.1.2's own development that way); faceShade: FACE_SHADE unless given (4
- *   numbers); mapTexture: MAP_TEXTURE unless given, null for none. DEVELOP_V020 = 0.2.0's block colours (no option
+ *   numbers); mapTexture: MAP_TEXTURE unless given, null for none; dayLight: false develops every frame in full daylight's
+ *   light (FULL_DAY: 0.2.0's b(L) and warm tint), as 0.2.0 did. DEVELOP_V020 = 0.2.0's block colours and light (no option
  *   reaches the sky: it is core/sky.js's, re-fitted in 0.2.1).
  */
 /**
- * The options that develop the blocks as 0.2.0 did (the block face shades with E/W 0.65, no MAP_TEXTURE; TINT_TEXTURE as
- * since the calibration of 2026-12-17) — with { tintTexture: 1 } added, as v0.1.2 did; the sky and the haze are today's
- * (core/sky.js has no 0.2.0 sky).
+ * The options that develop the blocks as 0.2.0 did (the block face shades with E/W 0.65, no MAP_TEXTURE, the light of
+ * develop's integer light alone; TINT_TEXTURE as since the calibration of 2026-12-17) — with { tintTexture: 1 } added, as
+ * v0.1.2 did; the sky and the haze are today's (core/sky.js has no 0.2.0 sky).
  * @type {Readonly<DevelopOptions>}
  */
-export const DEVELOP_V020 = Object.freeze({ faceShade: FACE_SHADE_V020, mapTexture: null });
+export const DEVELOP_V020 = Object.freeze({ faceShade: FACE_SHADE_V020, mapTexture: null, dayLight: false });
 
 /**
  * Everything develop() derives from the header once. Missing header fields use defaults (Overworld, noon, clear,
@@ -465,6 +588,7 @@ export function prepareDevelop(header, process, opts) {
         tint: opts && typeof opts.tintTexture === "number" && Number.isFinite(opts.tintTexture) ? opts.tintTexture : TINT_TEXTURE,
         faceShade: opts && Array.isArray(opts.faceShade) && opts.faceShade.length === 4 && opts.faceShade.every((v) => typeof v === "number" && Number.isFinite(v)) ? opts.faceShade : FACE_SHADE,
         mapTexture: opts && opts.mapTexture !== undefined ? (opts.mapTexture && typeof opts.mapTexture === "object" ? opts.mapTexture : null) : MAP_TEXTURE,
+        day: opts && opts.dayLight === false ? FULL_DAY : dayLight(header),
     };
 }
 
@@ -489,6 +613,8 @@ function albedoColor(ctx, word, out) {
 
 /** The face shade of a word: a block's by the context's shades, an entity's by 0.2.0's (FACE_SHADE_V020). @param {DevelopContext} ctx @param {number} word */
 const shadeOf = (ctx, word) => (kindOf(word) === KIND_BLOCK ? ctx.faceShade : FACE_SHADE_V020)[faceOf(word)];
+/** Scratch for lightFactors in pixelColor (one pixel at a time). */
+const LIGHT = [0, 0, 0];
 
 /**
  * The developed colour of a pixel, 0..1 per channel, written into `out` (the colour, B/W and negative processes).
@@ -513,13 +639,20 @@ export function pixelColor(ctx, word, x, y, out) {
     let r = out[0], g = out[1], b = out[2];
     if (!(flagsOf(word) & FLAG_EMISSIVE)) {
         const L = lightOf(word), S = skyLightOf(word);
-        const k = brightness(L, ctx.skyless) * shadeOf(ctx, word);
-        r *= k; g *= k; b *= k;
-        if (L > S) {
-            const t = (L - S) / 15;
-            r *= 1 + (WARM_TINT[0] - 1) * t;
-            g *= 1 + (WARM_TINT[1] - 1) * t;
-            b *= 1 + (WARM_TINT[2] - 1) * t;
+        if (ctx.day === FULL_DAY) {
+            // full daylight: b(L) and the warm tint, exactly as before the frame's light (0.2.0's arithmetic)
+            const k = brightness(L, ctx.skyless) * shadeOf(ctx, word);
+            r *= k; g *= k; b *= k;
+            if (L > S) {
+                const t = (L - S) / 15;
+                r *= 1 + (WARM_TINT[0] - 1) * t;
+                g *= 1 + (WARM_TINT[1] - 1) * t;
+                b *= 1 + (WARM_TINT[2] - 1) * t;
+            }
+        } else {
+            const s = shadeOf(ctx, word);
+            lightFactors(L, S, ctx.skyless, ctx.day, LIGHT);
+            r *= LIGHT[0] * s; g *= LIGHT[1] * s; b *= LIGHT[2] * s;
         }
     }
     const f = fogFraction(ctx.env, depthDistance(depthOf(word)));

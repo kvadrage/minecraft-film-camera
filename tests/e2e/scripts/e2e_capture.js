@@ -998,7 +998,10 @@ test("capture: every leaf kind the biomeTints rule tints reads green on this eng
     const at = (k) => ({ x: X0 + 3 * k, y: Y + 1, z: ZL });
     const lvl = (c) => [c >> 8, (c >> 4) & 15, c & 15];
     const green = (c) => lvl(c)[1] >= lvl(c)[0] + 1 && lvl(c)[1] >= lvl(c)[2] + 1;
-    const developed = (w, L, h) => develop([packPixel({ ...unpackPixel(w), L, S: L })], { w: 1, h: 1, dim: "minecraft:overworld", yaw: 0, pitch: 0, vfov: 60, ...h }, "color")[0];
+    // the biomeTints words (0.2.0's path) in the light develop had when the rule was made (develop's integer light alone:
+    // today's develop gives the game's dusk light, where the birch's top and bottom lose their green on that path —
+    // tests/unit/capture_rules.test.mjs); the materials rule's words below in their frame's own light
+    const developed = (w, L, h) => develop([packPixel({ ...unpackPixel(w), L, S: L })], { w: 1, h: 1, dim: "minecraft:overworld", yaw: 0, pitch: 0, vfov: 60, ...h }, "color", { dayLight: false })[0];
     try {
         fill(0, Y, 40, 31, Y + 4, 52, "air");
         fill(0, FLOOR, 40, 31, FLOOR, 52, "grass");
@@ -1014,8 +1017,9 @@ test("capture: every leaf kind the biomeTints rule tints reads green on this eng
             const p = { origin, yaw, pitch, w: 32, h: 24, vfov: 30, maxReach: 16, heightRange: { min: -64, max: 320 } };
             const on = runCapture({ ...p, biomeTints: true }, adapter), off = runCapture(p, adapter);
             const mat = runCapture({ ...p, biomeTints: true, materials: true }, adapter);
-            // the same picture with the light every read gives set to each condition's (the engine's own reads otherwise)
-            const lit = MAT_LIGHTS.map(([c, L, h]) => [c, L, h, runCapture({ ...p, biomeTints: true, materials: true }, { ...adapter, getLightLevel: () => L, getSkyLightLevel: () => L }).words]);
+            // the same picture with the light every read gives set to each condition's (the engine's own reads otherwise), in
+            // that condition's frame (params.sky: the shutter passes the header's, the picks stay green in its light)
+            const lit = MAT_LIGHTS.map(([c, L, h]) => [c, L, h, runCapture({ ...p, biomeTints: true, materials: true, sky: { dim: "minecraft:overworld", ...h } }, { ...adapter, getLightLevel: () => L, getSkyLightLevel: () => L }).words]);
             const cam = rayCamera(basisFromRotation(yaw, pitch), p.w, p.h, p.vfov);
             const e = { tint: null, px: 0, same: 0, matSame: 0, faces: {} };
             try { const c = dim.getBlock(b)?.getComponent("minecraft:map_color")?.tintedColor; e.tint = c ? [c.red, c.green, c.blue].map((v) => Math.round(v * 1000) / 1000) : null; } catch { /* none */ }
@@ -1064,9 +1068,11 @@ test("capture: every leaf kind the biomeTints rule tints reads green on this eng
                     check("azalea leaves with the materials rule: green on every face struck at the light its word stores — day, rain, dusk, thunder, the shade, the night — and not the PLANT green of 0.2.0", badAz.length === 0 && litAz.length >= 18 && e.matSame < e.px, { badAz, matSame: e.matSame, px: e.px, litAz: [...new Set(litAz)] });
                 } else {
                     const notPink = [];
+                    // in today's light (the frame's: develop.js dayLight)
+                    const now = (w, L, h) => develop([packPixel({ ...unpackPixel(w), L, S: L })], { w: 1, h: 1, dim: "minecraft:overworld", yaw: 0, pitch: 0, vfov: 60, ...h }, "color")[0];
                     for (const [cls, f] of Object.entries(e.faces)) for (const [c, L, h] of LIGHTS) for (const w of f.matWords) {
-                        const lv = lvl(developed(w, L, h));
-                        if (!(lv[0] >= lv[1] + 1 && lv[2] >= lv[1])) notPink.push(`${cls} ${c} (${codeColor(developed(w, L, h))})`);
+                        const lv = lvl(now(w, L, h));
+                        if (!(lv[0] >= lv[1] + 1 && lv[2] >= lv[1])) notPink.push(`${cls} ${c} (${codeColor(now(w, L, h))})`);
                     }
                     check("cherry leaves with the materials rule: pink on every face, at full light, in rain and at dusk (red a level over green, blue not below it)", notPink.length === 0 && e.matSame < e.px, { notPink, matSame: e.matSame, px: e.px });
                 }
