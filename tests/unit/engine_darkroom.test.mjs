@@ -4,10 +4,10 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { d1Body, d1Buttons, processLine, needList, alternatives, changePage, chooserPage, zoomLabel, KEYS } from "../../src/behavior_pack/scripts/engine/darkroom_pages.js";
+import { d1Body, d1Buttons, processLines, needList, alternatives, changePage, chooserPage, zoomLabel, KEYS } from "../../src/behavior_pack/scripts/engine/darkroom_pages.js";
 import {
     developData, developStep, developDone, developPercent, commitDevelop, developHandlers, readInventory, createDamageLog, KEY_DAMAGED,
-    REFUSE_SOUND, DAMAGE_LOG_MAX,
+    REFUSE_SOUND, DAMAGE_LOG_MAX, developProgress, KEY_DEVELOPING, KEY_DEVELOPING_PAUSED,
 } from "../../src/behavior_pack/scripts/engine/darkroom_job.js";
 import { createDarkroom, KEY_BUSY, KEY_DISCARDED, KEY_WAIT, KEY_NOTHING, WAIT_HOLD_TICKS, DEVELOP_PER_PLAYER } from "../../src/behavior_pack/scripts/engine/darkroom_flow.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
@@ -307,21 +307,24 @@ const pageOf = (w, p, o = {}) => {
 const COLOR_SET = () => [item("minecraft:red_dye", 2), item("minecraft:yellow_dye", 2), item("minecraft:blue_dye", 2)];
 
 // ── pages ──────────────────────────────────────────────────────────────────────
-test("D1 lines: the film, 'Process: As shot (…)', the costs with alternatives, 'Missing: …' — and no develop button until everything is there", () => {
+test("D1 lines: the film, 'Process: As shot' and one line per process with its frames, the costs with alternatives, 'Missing: …' — and no develop button until everything is there", () => {
     const w = fakeWorld();
     const p = w.player();
     giveFilm(w, p, { frames: 3 });
     const page = pageOf(w, p);
     assert.deepEqual(bodyLines(d1Body(page, nameOf)), [
         "Exposed Film ∙ frames: 3 ∙ Alex",
-        "Process: As shot (Full color — frames: 1, Night enhancement — frames: 1, Infrared — frames: 1)",
+        "Process: As shot",
+        "∙ Full color — frames: 1",
+        "∙ Night enhancement — frames: 1",
+        "∙ Infrared — frames: 1",
         "Costs: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1, Night Developer ×1, Infrared Developer ×1",
         "Missing: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1, Night Developer ×1, Infrared Developer ×1",
     ]);
     assert.deepEqual(btnIds(page), ["change", "negatives"]);
     p.inv.splice(1, 5, ...COLOR_SET(), item("filmcam:night_developer"), item("filmcam:ir_developer"));
     const ok = pageOf(w, p);
-    assert.equal(bodyLines(d1Body(ok, nameOf))[3], "You have everything.");
+    assert.equal(bodyLines(d1Body(ok, nameOf))[6], "You have everything.");
     assert.deepEqual(btnIds(ok), ["develop", "change", "negatives"]);
     assert.equal(render(d1Buttons(ok)[0].text), "⟦filmcam.msg.dark.btn.develop⟧".replace("⟦filmcam.msg.dark.btn.develop⟧", render(d1Buttons(ok)[0].text)));
     assert.deepEqual(d1Buttons(ok)[0].text, { translate: KEYS.btnDevelop, with: { rawtext: [{ text: "3" }] } });
@@ -341,7 +344,7 @@ test("D1: Room for snapshots when the capacity limits the plan; blank frames cou
     deleteFrames(w.store, roll, [1]);
     const withBlank = pageOf(w, p);
     assert.ok(bodyLines(d1Body(withBlank, nameOf)).includes("Blank frames: 1"));
-    assert.ok(bodyLines(d1Body(withBlank, nameOf))[1].endsWith("(Full color — frames: 2)"), "the blank frame is never planned");
+    assert.deepEqual(bodyLines(d1Body(withBlank, nameOf)).slice(1, 3), ["Process: As shot", "∙ Full color — frames: 2"], "the blank frame is never planned");
     deleteFrames(w.store, roll, [0, 2]);
     const blank = pageOf(w, p);
     assert.deepEqual(bodyLines(d1Body(blank, nameOf)), ["Exposed Film ∙ frames: 3 ∙ Alex", "All frames on this film are blank"]);
@@ -373,13 +376,13 @@ test("names: alternatives joined with dark.or, nested for more; 'Name ×N' alwa
     const w = fakeWorld();
     const p = w.player();
     giveFilm(w, p, { frames: 3 });
-    assert.equal(render(processLine(pageOf(w, p, { choice: { process: "bw", frames: null } }))), "Process: Black & White — frames: 3");
-    assert.equal(render(processLine(pageOf(w, p, { choice: { process: "as_shot", frames: [] } }))), "Process: As shot");
+    assert.deepEqual(processLines(pageOf(w, p, { choice: { process: "bw", frames: null } })).map(render), ["Process: Black & White", "∙ Black & White — frames: 3"]);
+    assert.deepEqual(processLines(pageOf(w, p, { choice: { process: "as_shot", frames: [] } })).map(render), ["Process: As shot"], "no frames chosen: no count lines");
     assert.equal(zoomLabel("n2"), "2×");
     assert.equal(zoomLabel("--"), "—");
 });
 
-test("the process line counts frames as 'Name — frames: N' (battery 2026-12-13: '×N' is for the costs' items, no two colons in a row) — rendered with the add-on's own lang files", () => {
+test("the process lines count frames as 'Name — frames: N' (battery 2026-12-13: '×N' is for the costs' items, no two colons in a row), each process on a line of its own under 'Process: <choice>' — the retail walk saw 'Process: As shot (Full color — frames:' / '3)' and «кадров: 12)» alone on a line — rendered with the add-on's own lang files", () => {
     /** key → value of src/resource_pack/texts/<code>.lang */
     const langOf = (code) => new Map(readFileSync(new URL(`../../src/resource_pack/texts/${code}.lang`, import.meta.url), "utf8").split("\n")
         .filter((l) => l && !l.startsWith("##")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
@@ -396,17 +399,22 @@ test("the process line counts frames as 'Name — frames: N' (battery 2026-12-13
     const w = fakeWorld();
     const p = w.player();
     giveFilm(w, p, { frames: 3 }); // plain, night, thermal
-    const asShot = processLine(pageOf(w, p));
-    const bw = processLine(pageOf(w, p, { choice: { process: "bw", frames: [0, 2] } }));
+    const asShot = processLines(pageOf(w, p));
+    const bw = processLines(pageOf(w, p, { choice: { process: "bw", frames: [0, 2] } }));
     const en = langOf("en_US"), gb = langOf("en_GB"), ru = langOf("ru_RU");
-    assert.equal(renderIn(en, asShot), "Process: As shot (Full color — frames: 1, Night enhancement — frames: 1, Infrared — frames: 1)");
-    assert.equal(renderIn(gb, asShot), "Process: As shot (Full colour — frames: 1, Night enhancement — frames: 1, Infrared — frames: 1)");
-    assert.equal(renderIn(ru, asShot), "Процесс: Как снято (Цветной — кадров: 1, Ночное усиление — кадров: 1, Инфракрасный — кадров: 1)");
-    assert.equal(renderIn(en, bw), "Process: Black & White — frames: 2");
-    assert.equal(renderIn(ru, bw), "Процесс: Чёрно-белый — кадров: 2");
-    for (const line of [asShot, bw].flatMap((m) => [renderIn(en, m), renderIn(ru, m)])) {
+    const N = "\u00a0"; // 'frames:' and its number never part on a wrap
+    const lines = (lang, ls) => ls.map((m) => renderIn(lang, m));
+    assert.deepEqual(lines(en, asShot), ["Process: As shot", `∙ Full color — frames:${N}1`, `∙ Night enhancement — frames:${N}1`, `∙ Infrared — frames:${N}1`]);
+    assert.deepEqual(lines(gb, asShot), ["Process: As shot", `∙ Full colour — frames:${N}1`, `∙ Night enhancement — frames:${N}1`, `∙ Infrared — frames:${N}1`]);
+    assert.deepEqual(lines(ru, asShot), ["Процесс: Как снято", `∙ Цветной — кадров:${N}1`, `∙ Ночное усиление — кадров:${N}1`, `∙ Инфракрасный — кадров:${N}1`]);
+    assert.deepEqual(lines(en, bw), ["Process: Black & White", `∙ Black & White — frames:${N}2`]);
+    assert.deepEqual(lines(ru, bw), ["Процесс: Чёрно-белый", `∙ Чёрно-белый — кадров:${N}2`]);
+    for (const line of [asShot, bw].flatMap((m) => [...lines(en, m), ...lines(ru, m)])) {
         assert.ok(!line.includes("×"), `no '×N' for frames: ${line}`);
         assert.ok(!/^[^:]*:[^:(—]*:/.test(line), `no second colon right after 'Process:' (the old 'Process: As shot: …'): ${line}`);
+        // a line short enough for the form body (≈ 34 pixel-font characters at the iPad's and the phone's width): the
+        // widest count line, 'Night enhancement' with 12 frames, stays on one line in both languages
+        assert.ok([...line.replace(/1$|2$/, "12")].length <= 32, `"${line}" stays one line`);
     }
     assert.ok(/^[^:]*:[^:(—]*:/.test("Процесс: Как снято: Цветной ×1"), "the colon check bites on the old line");
 });
@@ -436,7 +444,10 @@ test("D1: dyes but no developers for a plain / night / thermal film → [Develop
     const page = pageOf(w, p);
     assert.deepEqual(bodyLines(d1Body(page, nameOf)), [
         "Exposed Film ∙ frames: 3 ∙ Alex",
-        "Process: As shot (Full color — frames: 1, Night enhancement — frames: 1, Infrared — frames: 1)",
+        "Process: As shot",
+        "∙ Full color — frames: 1",
+        "∙ Night enhancement — frames: 1",
+        "∙ Infrared — frames: 1",
         "Missing: Night Developer ×1, Infrared Developer ×1",
         "In Full color: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1",
         "In Black & White: Ink Sac or Black Dye ×1",
@@ -477,7 +488,7 @@ test("D1 (re-walk 2026-12-13, a Russian phone): with a fallback offered the As s
     const lines = bodyLines(d1Body(both, nameOf));
     assert.ok(lines.includes("Missing: Night Developer ×1, Infrared Developer ×1"), lines.join(" | "));
     assert.ok(lines.some((l) => l.startsWith("In Full color: ")) && lines.some((l) => l.startsWith("In Black & White: ")), lines.join(" | "));
-    assert.equal(lines.length, 5, "film, process, missing and the two fallbacks");
+    assert.equal(lines.length, 8, "film, process and its three count lines, missing and the two fallbacks");
     // an ink sac only: the B/W fallback alone — still no As shot costs; 'Missing' lists everything As shot lacks
     p.inv.splice(1, 4, item("minecraft:ink_sac", 1), null, null, null);
     const bwOnly = pageOf(w, p);
@@ -576,7 +587,7 @@ test("a partial develop (Change: Black & White, frame 2 off): two B/W snapshots,
     await settle();
     assert.equal(ui.shown.length, 3, "D1, the change form, D1 again");
     assert.equal(ui.shown[1].kind, "modal");
-    assert.ok(bodyLines(ui.shown[2].body).includes("Process: Black & White — frames: 2"), bodyLines(ui.shown[2].body).join(" | "));
+    assert.ok(bodyLines(ui.shown[2].body).join(" | ").includes("Process: Black & White | ∙ Black & White — frames: 2"), bodyLines(ui.shown[2].body).join(" | "));
     w.runJob();
     const snaps = p.inv.filter((x) => x && x.typeId.startsWith("filmcam:snapshot_"));
     assert.deepEqual(snaps.map((s) => s.typeId), [SNAPSHOT_IDS.bw, SNAPSHOT_IDS.bw]);
@@ -909,7 +920,7 @@ test("a damaged frame the viewers found first is never planned or charged and ke
     dark.open(p, { slot: 0 });
     await settle();
     assert.deepEqual(bodyLines(ui.shown[0].body), [
-        "Exposed Film ∙ frames: 3 ∙ Alex", "Process: As shot (Full color — frames: 2)", "Costs: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1",
+        "Exposed Film ∙ frames: 3 ∙ Alex", "Process: As shot", "∙ Full color — frames: 2", "Costs: Red Dye ×1, Yellow Dye ×1, Blue Dye or Lapis Lazuli ×1",
         "You have everything.", "Damaged frames: 1",
     ]);
     assert.deepEqual(ui.shown[0].buttons[0].text.with.rawtext, [{ text: "2" }], "[Develop snapshots: 2]");
@@ -1055,7 +1066,7 @@ test("a held camera's film (v0.2): D1 for its shot frames; the snapshots are add
     assert.equal(ui.shown.length, 1);
     const lines = bodyLines(ui.shown[0].body);
     assert.equal(lines[0], "Film in the camera ∙ frames: 3 ∙ Alex");
-    assert.ok(lines.includes("Process: As shot (Full color — frames: 3)"), lines.join(" | "));
+    assert.deepEqual(lines.slice(1, 3), ["Process: As shot", "∙ Full color — frames: 3"], lines.join(" | "));
     assert.equal(w.queued.length, 1);
     assert.equal(w.queued[0].job.data.camId, camId, "the job knows the camera");
     assert.equal(w.queued[0].job.data.roll, roll);
@@ -1093,7 +1104,7 @@ test("a camera's film: developed frames are never planned; a frame with neither 
     await settle();
     const lines = bodyLines(ui.shown[0].body);
     assert.equal(lines[0], "Film in the camera ∙ frames: 3 ∙ Cam", "frames not developed yet: 1, 2, 3");
-    assert.ok(lines.includes("Process: As shot (Full color — frames: 2)"), "only the stored ones: " + lines.join(" | "));
+    assert.deepEqual(lines.slice(1, 3), ["Process: As shot", "∙ Full color — frames: 2"], "only the stored ones: " + lines.join(" | "));
     assert.ok(lines.includes("Blank frames: 1"), "the page says why 3 frames give 2 snapshots (v0.1.x counted the lost frame with no explanation): " + lines.join(" | "));
     assert.deepEqual(w.queued[0].job.data.frames.map((f) => f.i), [1, 2]);
     w.runJob();
@@ -1126,8 +1137,8 @@ test("v0.2 [Develop] while the player's own captures are still exposing (a child
     ui.answers.push(press(KEYS.btnDevelop));
     dark.open(p, camPress(0));
     await settle();
-    assert.deepEqual(bodyLines(ui.shown[0].body).slice(0, 3), [
-        "Film in the camera ∙ frames: 5 ∙ Kid", "Process: As shot (Full color — frames: 5)", "Costs: Red Dye\u00a0×2, Yellow Dye\u00a0×2, Blue Dye or Lapis Lazuli\u00a0×2",
+    assert.deepEqual(bodyLines(ui.shown[0].body).slice(0, 4), [
+        "Film in the camera ∙ frames: 5 ∙ Kid", "Process: As shot", "∙ Full color — frames: 5", "Costs: Red Dye\u00a0×2, Yellow Dye\u00a0×2, Blue Dye or Lapis Lazuli\u00a0×2",
     ], "all five frames, two portions: the frames still exposing count");
     assert.ok(!bodyLines(ui.shown[0].body).some((l) => l.startsWith("Blank frames")), "a frame being exposed is not blank");
     assert.deepEqual([ui.shown[0].buttons[0].text.translate, render(ui.shown[0].buttons[0].text.with)], [KEYS.btnDevelop, "5"], "[Develop snapshots: 5]");
@@ -1302,7 +1313,7 @@ test("a camera's D1 with nothing to develop (back from its frames by [Darkroom T
     dark.reopen(p, { slot: 0, roll, camId }, null); // what the viewer's [Darkroom Table] calls
     await settle();
     assert.equal(ui.shown.length, 1, "D1 is shown (a tap on the table would not: it says so on the actionbar)");
-    assert.deepEqual(bodyLines(ui.shown[0].body), ["Film in the camera ∙ frames: 2 ∙ Cam", "Process: As shot (Full color — frames: 1)", "Creative mode: developing is free", "Blank frames: 1"],
+    assert.deepEqual(bodyLines(ui.shown[0].body), ["Film in the camera ∙ frames: 2 ∙ Cam", "Process: As shot", "∙ Full color — frames: 1", "Creative mode: developing is free", "Blank frames: 1"],
         "frame 2 has a record: it can be developed; the lost frame 3 is counted as blank");
     damaged.add(roll, 1);
     dark.reopen(p, { slot: 0, roll, camId }, null);
@@ -1467,12 +1478,22 @@ test("v0.2 captures before developments at the table (the REAL work queue and ac
     assert.ok(!shot.w.msgs.some((m) => m.key === DARK_MSG.changed), "never 'Something changed'");
     assert.deepEqual(shot.w.errors, []);
     // the actionbar: 'Developing… N%' from the job's first tick to its commit — the number never goes back and the line
-    // never drops out while the job stands aside (it is the only line until 'Snapshots developed: 5')
+    // never drops out while the job stands aside (it is the only line until 'Snapshots developed: 5'); standing aside it
+    // reads 'Developing… N% ∙ paused while frames finish' at the number it stopped at (v0.2 texts round: the retail
+    // walk's child on the host would think the table stuck while the guest shoots), and the plain line again once resumed
+    const DEV = ["filmcam.msg.dark.developing", "filmcam.dark.developing_paused"];
+    const progOf = (/** @type {any} */ run) => run.w.sent.map((x) => x.c).filter((c) => DEV.includes(c?.translate))
+        .map((c) => ({ paused: c.translate === DEV[1], v: parseInt(c.with.rawtext[0].text, 10) }));
     const lines = shot.w.sent.map((x) => x.c);
-    const pct = lines.filter((c) => c?.translate === "filmcam.msg.dark.developing").map((c) => parseInt(c.with.rawtext[0].text, 10));
+    const prog = progOf(shot), pct = prog.map((x) => x.v);
     assert.ok(pct.length >= 5 && pct.every((v, k) => k === 0 || v >= pct[k - 1]), `rising: ${pct}`);
     assert.deepEqual(lines.at(-1), tr(DARK_MSG.done, "5"));
-    assert.ok(lines.every((c) => c?.translate === "filmcam.msg.dark.developing" || JSON.stringify(c) === JSON.stringify(tr(DARK_MSG.done, "5"))), "no other line, no empty bar");
+    assert.ok(lines.every((c) => DEV.includes(c?.translate) || JSON.stringify(c) === JSON.stringify(tr(DARK_MSG.done, "5"))), "no other line, no empty bar");
+    const resumed = prog.filter((x, k) => k > 0 && !x.paused && prog[k - 1].paused).length;
+    assert.equal(resumed, 3, `three stretches aside (the shots at its 2nd, 5th and 9th tick), each paused, then the plain line again: ${JSON.stringify(prog)}`);
+    assert.ok(prog.every((x, k) => !x.paused || (k > 0 && x.v === prog[k - 1].v)), "paused at the number it had reached: it stands still");
+    assert.equal(prog.at(-1)?.paused, false, "the last progress line before 'Snapshots developed' is the running one");
+    assert.ok(!progOf(plain).some((x) => x.paused), "an undisturbed development never reads 'paused'");
 });
 
 test("v0.2 the invariant at the table (the REAL work queue): [Develop] while three of the player's frames still expose and the other player keeps shooting — the development does not take its first step before the three captures enqueued before it are released and their frames stored, however long it waited (far past its patience); every frame shot meanwhile is finished too", async () => {
@@ -1529,4 +1550,25 @@ test("v0.2 the invariant at the table (the REAL work queue): [Develop] while thr
     assert.deepEqual(camOf(p).film.dev, [0, 1, 2, 3, 4]);
     assert.ok(!w.msgs.some((m) => m.key === DARK_MSG.changed));
     assert.deepEqual(w.errors, []);
+});
+
+test("v0.2 texts round: the develop job's progress line — 'Developing… 40%' while it runs, 'Developing… 40% ∙ paused while frames finish' while it stands aside for captures (core/queue.js isAside: asideTick set), the same number; ≤ 48 characters in both languages", () => {
+    const data = { frames: [{ i: 0 }, { i: 1 }], k: 0, cur: null, results: new Map(), n: 2 };
+    const job = /** @type {any} */ ({ jobId: "j", playerId: "p", kind: "develop", asideTick: undefined, data });
+    const run = developProgress(job);
+    assert.equal(run.translate, KEY_DEVELOPING);
+    job.asideTick = 120;
+    const paused = developProgress(job);
+    assert.equal(paused.translate, KEY_DEVELOPING_PAUSED);
+    assert.deepEqual(paused.with, run.with, "the same number: it stands still");
+    job.asideTick = undefined; // resumed (core/queue.js resume clears asideTick)
+    assert.equal(developProgress(job).translate, KEY_DEVELOPING, "the plain line again");
+    // the handlers the queue calls use it
+    assert.equal(developHandlers(/** @type {any} */ ({})).progress?.({ ...job, asideTick: 5 })?.translate, KEY_DEVELOPING_PAUSED);
+    for (const code of /** @type {const} */ (["en_US", "ru_RU"])) {
+        const at = (/** @type {string} */ pct) => ({ translate: KEY_DEVELOPING_PAUSED, with: { rawtext: [{ text: pct }] } });
+        assert.ok(lineWidth(at("100%"), code) <= ACTIONBAR_MAX, `${code}: "${renderLine(at("100%"), code)}"`);
+    }
+    assert.equal(renderLine({ translate: KEY_DEVELOPING_PAUSED, with: { rawtext: [{ text: "40%" }] } }, "en_US"), "Developing… 40% ∙ paused while frames finish");
+    assert.equal(renderLine({ translate: KEY_DEVELOPING_PAUSED, with: { rawtext: [{ text: "40%" }] } }, "ru_RU"), "Проявка… 40% ∙ пауза, пока кадры готовятся");
 });

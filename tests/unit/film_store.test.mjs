@@ -182,7 +182,7 @@ test("load: the index comes from the property ids — frame values are never rea
     assert.equal(kv.map.get("filmcam:settings"), "{}", "other properties untouched");
 });
 
-test("load repair: frame keys without a record get one (seen = now, hold = ''), records without frames are deleted", () => {
+test("load repair: frame keys without a record get one (seen = now, hold = ''), readable records without frames are deleted; a record this version cannot read is kept as it is", () => {
     const kv = loggingKV();
     kv.map.set(frameKey("orphan00", 0), "x");
     kv.map.set(frameKey("orphan00", 4), "x");
@@ -194,22 +194,27 @@ test("load repair: frame keys without a record get one (seen = now, hold = ''), 
     kv.map.set(rollKey("lagging0"), encodeRollRecord({ by: "C", byId: "P3", next: 2, seen: 10, hold: "P3" }));
     kv.map.set("filmcam:fr|bad|1", "x");
     const res = loadStore(kv, 7777);
-    assert.deepEqual(res.created, ["damaged0", "orphan00"]);
+    assert.deepEqual(res.created, ["orphan00"]);
     assert.deepEqual(res.deleted, ["empty000"]);
     assert.deepEqual(res.damaged, ["damaged0"]);
     assert.deepEqual(res.raised, ["lagging0"]);
     assert.equal(kv.map.has(rollKey("empty000")), false);
     const o = decodeRollRecord(kv.map.get(rollKey("orphan00")));
     assert.deepEqual(o, { ok: true, record: { by: "", byId: "", next: 5, seen: 7777, hold: "", holdName: "" } }, "next covers the stored frames");
-    assert.equal(decodeRollRecord(kv.map.get(rollKey("damaged0"))).ok, true, "a damaged record is recreated");
+    // v0.2 fix round: never destroy what this version cannot read — the record stays as it was (it used to be replaced
+    // by a fresh one: by '', seen = now), its roll is indexed as opaque with its frame
+    assert.equal(kv.map.get(rollKey("damaged0")), "{not json", "an unreadable record is kept as it is");
+    assert.ok(!kv.sets.includes(rollKey("damaged0")) && !kv.sets.includes(`-${rollKey("damaged0")}`), "never written or deleted");
+    assert.equal(rollInfo(res.store, "damaged0")?.opaque, true);
+    assert.deepEqual([...(rollInfo(res.store, "damaged0")?.frames ?? [])], [1]);
     assert.equal(rollInfo(res.store, "lagging0")?.next, 6, "a lagging next is raised so a copy never overwrites frame 5");
     assert.equal(JSON.parse(String(kv.map.get(rollKey("lagging0")))).next, 6, "and written");
     assert.equal(kv.map.get("filmcam:fr|bad|1"), "x", "a malformed key is left alone");
     assert.equal(storedFrames(res.store), 5);
-    // a second load finds nothing to repair
+    // a second load finds nothing to repair (the unreadable record is named again — kept, never rewritten)
     const again = loggingKV(kv.map);
     const res2 = loadStore(again, 9999);
-    assert.deepEqual([res2.created, res2.deleted, res2.raised, res2.damaged], [[], [], [], []]);
+    assert.deepEqual([res2.created, res2.deleted, res2.raised, res2.damaged], [[], [], [], ["damaged0"]]);
     assert.deepEqual(again.sets, []);
 });
 
@@ -891,4 +896,105 @@ test("the automatic prune's byte target counts the queued captures: bytes that a
     const reserved = Math.floor((free - PRUNE_TARGET_FREE_BYTES) / FRAME_RESERVE_BYTES) + 1;
     assert.ok(FILM_STORE_MAX - storedFrames(s) - reserved >= PRUNE_TARGET_FREE, "the frames stay free either way: only the bytes bind");
     assert.deepEqual(planAutoPrune(s, { now, reserved }).map((p) => p.roll), ["oooooooo"], `${reserved} queued captures take the free bytes below the target`);
+});
+
+// ── a roll record this version cannot read (v0.2 fix round: 'never destroy what this version cannot read') ────
+/** A newer version's roll record: "v":2 (a v1 record keeps "v":1 — older versions already drop unknown v1 fields). */
+const NEWER = JSON.stringify({ v: 2, by: "Ann", byId: "-42", next: 7, seen: 5000, hold: "-42", holdName: "Ann", album: ["x"] });
+
+test("a roll record this version cannot read (a newer version's \"v\":2) is never written or deleted: at load, by a commit to its roll, by sightings, by a development and by the emptied film's deleteRoll — and it survives a reload byte for byte", () => {
+    const kv = loggingKV();
+    kv.map.set(rollKey("newer001"), NEWER);
+    for (const i of [0, 3]) kv.map.set(frameKey("newer001", i), `{"v":1,"px":"W1:n${i}"}`);
+    kv.map.set(rollKey("newer002"), NEWER); // no frame keys under it (a newer version may keep them elsewhere)
+    kv.map.set(rollKey("plain001"), encodeRollRecord({ by: "Bob", byId: "P2", next: 1, seen: 10, hold: "", holdName: "" }));
+    kv.map.set(frameKey("plain001", 0), "x");
+    const res = loadStore(kv, 9000);
+    assert.deepEqual(res.damaged, ["newer001", "newer002"], "named at load (engine/ctx.js logs them)");
+    assert.deepEqual([res.created, res.deleted, res.raised], [[], [], []], "neither recreated nor deleted, a record without frames too");
+    assert.deepEqual(kv.sets, [], "the load writes nothing");
+    const s = res.store;
+    const e = /** @type {any} */ (rollInfo(s, "newer001"));
+    assert.deepEqual({ opaque: e.opaque, by: e.by, byId: e.byId, next: e.next, seen: e.seen, hold: e.hold, frames: [...e.frames].sort() },
+        { opaque: true, by: "", byId: "", next: 4, seen: 9000, hold: "", frames: [0, 3] }, "the index knows its frames; nothing it can't read is guessed");
+    assert.equal(rollInfo(s, "newer002")?.opaque, true, "kept in the index too: a later commit must not write it");
+    // its frames: counted in the world's caps (they take room), in no photographer's share (the byId is unreadable)
+    assert.equal(storedFrames(s), 3);
+    assert.equal(storedBytes(s), 3 * FRAME_BYTES_EST);
+    assert.equal(shareOf(s, "-42"), 0);
+    assert.equal(readFrame(s, "newer001", 3), '{"v":1,"px":"W1:n3"}', "its frames read like any other");
+    // sightings: the index learns, the record is not written
+    assert.equal(sightHolder(s, "P9", ["newer001", "newer002"], 9000 + SEEN_WRITE_TICKS + 1, "Kid"), 0, "no write counted");
+    assert.deepEqual([e.hold, e.holdName], ["P9", "Kid"], "held, in memory");
+    assert.equal(sightHolder(s, "P9", [], 9000 + 2 * SEEN_WRITE_TICKS), 0, "gone from the inventory: no write either");
+    assert.equal(touchRoll(s, "newer001", "P9", 9000 + 3 * SEEN_WRITE_TICKS, "Kid"), false);
+    assert.equal(sightLoose(s, ["newer001"], 9000 + 4 * SEEN_WRITE_TICKS), 0);
+    // a frame shot onto it in this version is stored under it — the record stays the newer version's
+    const c = commitStoreFrame(s, { roll: "newer001", itemN: 4, frame: '{"v":1,"px":"R1:z"}', by: "Kid", byId: "P9", playerId: "P9", playerName: "Kid", now: 50000 });
+    assert.deepEqual(c, { ok: true, i: 4, next: 5 });
+    assert.equal(kv.map.get(frameKey("newer001", 4)), '{"v":1,"px":"R1:z"}');
+    // a development deletes the developed frames' records; the emptied film's deleteRoll keeps the record and the entry
+    assert.equal(deleteFrames(s, "newer001", [0]), 1);
+    assert.equal(deleteRoll(s, "newer001"), 2, "the frames go");
+    assert.equal(rollInfo(s, "newer001")?.opaque, true, "the entry stays: a camera of the roll may shoot on");
+    assert.deepEqual([...kv.map.keys()].filter((k) => k.startsWith(`${FRAME_KEY_PREFIX}newer001`)), []);
+    assert.equal(kv.map.get(rollKey("newer001")), NEWER, "byte for byte");
+    assert.equal(kv.map.get(rollKey("newer002")), NEWER);
+    assert.ok(!kv.sets.some((k) => k.endsWith(rollKey("newer001")) || k.endsWith(rollKey("newer002"))), JSON.stringify(kv.sets));
+    // the persistence round trip: what this session wrote, loaded again — the records untouched, the frame shot here indexed
+    commitStoreFrame(s, { roll: "newer002", itemN: 0, frame: '{"v":1,"px":"R1:y"}', by: "Kid", byId: "P9", playerId: "P9", playerName: "Kid", now: 50001 });
+    const again = loggingKV(kv.map);
+    const res2 = loadStore(again, 60000);
+    assert.deepEqual(res2.damaged, ["newer001", "newer002"]);
+    assert.deepEqual(again.sets, [], "a second load writes nothing either");
+    assert.equal(again.map.get(rollKey("newer001")), NEWER);
+    assert.equal(again.map.get(rollKey("newer002")), NEWER);
+    assert.deepEqual([...(rollInfo(res2.store, "newer002")?.frames ?? [])], [0], "the frame shot in this version is found under it");
+    assert.deepEqual(decodeRollRecord(again.map.get(rollKey("plain001"))).ok, true, "a readable roll beside it is untouched");
+});
+
+test("a roll whose record this version cannot read is never pruned — not automatically at the cap, not by /filmcam:prune (not even listed), not counted as unseen on the status page — while readable rolls just as old are", () => {
+    const now = 10 * ORPHAN_AGE;
+    const kv = loggingKV();
+    // the cap is full: the opaque roll holds most of the frames, a readable orphan roll the rest
+    for (let i = 0; i < FILM_STORE_MAX - 12; i++) kv.map.set(frameKey("newer001", i), "x");
+    kv.map.set(rollKey("newer001"), NEWER);
+    for (let i = 0; i < 12; i++) kv.map.set(frameKey("old00001", i), "x");
+    kv.map.set(rollKey("old00001"), encodeRollRecord({ by: "Bob", byId: "P2", next: 12, seen: 0, hold: "", holdName: "" }));
+    const s = loadStore(kv, 0).store; // both 'seen' at 0 (the opaque one: at load)
+    assert.equal(storedFrames(s), FILM_STORE_MAX);
+    assert.deepEqual(planAutoPrune(s, { now }).map((p) => p.roll), ["old00001"], "only the readable roll");
+    const dry = planPrune(s, { now });
+    assert.ok(dry.ok && dry.rolls.map((r) => r.roll).join() === "old00001", JSON.stringify(dry));
+    const real = prune(s, { now, hours: PRUNE_MIN_HOURS });
+    assert.ok(real.ok && real.rolls.map((r) => r.roll).join() === "old00001");
+    assert.equal(kv.map.get(rollKey("newer001")), NEWER);
+    assert.equal(rollInfo(s, "newer001")?.frames.size, FILM_STORE_MAX - 12, "its frames stay");
+    assert.equal(storeStatus(s, now).unseen, 0, "the status page counts only the rolls a prune could take");
+    // ensureRoom at the cap: nothing it may prune is left, so the shutter is refused (the store is full) — never the opaque roll
+    for (let i = 0; i < 12; i++) kv.map.set(frameKey("old00002", i), "x");
+    const s2 = loadStore(memoryKV(kv.map), now).store;
+    const r = ensureRoom(s2, { byId: "P1", now: now + ORPHAN_AGE });
+    assert.ok(r.ok === false || r.pruned.every((p) => p.roll !== "newer001"), JSON.stringify(r));
+    assert.equal(kv.map.get(rollKey("newer001")), NEWER);
+});
+
+test("a roll record this version cannot read: its multi-part frame keeps the part count the keys show — estimated by its parts in the byte budget, and deleted with every part — while the record stays", () => {
+    const kv = loggingKV();
+    const { rec } = v02Record("noise");
+    const parts = storeRecordParts(rec);
+    assert.equal(parts.length, 4);
+    kv.map.set(rollKey("newer003"), NEWER);
+    for (let k = 1; k < parts.length; k++) kv.map.set(partKey("newer003", 0, k), parts[k]);
+    kv.map.set(frameKey("newer003", 0), parts[0]);
+    const s = loadStore(kv, 100).store;
+    const e = /** @type {any} */ (rollInfo(s, "newer003"));
+    assert.equal(e.opaque, true);
+    assert.equal(e.parts.get(0), 4, "the part keys found at load");
+    assert.equal(frameBytes(e, 0), 4 * PART_BYTES_EST, "estimated as four parts, not as one v0.1 frame");
+    assert.equal(storedBytes(s), 4 * PART_BYTES_EST);
+    assert.equal(readFrame(s, "newer003", 0), rec, "read back whole");
+    assert.equal(deleteRoll(s, "newer003"), 1);
+    assert.deepEqual([...kv.map.keys()].filter((k) => k.startsWith(`${FRAME_KEY_PREFIX}newer003|`)), [], "every part deleted");
+    assert.equal(kv.map.get(rollKey("newer003")), NEWER, "the record stays");
 });

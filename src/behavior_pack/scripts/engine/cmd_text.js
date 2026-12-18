@@ -52,7 +52,8 @@ import { dimensionName, modeName, processName, zoomText } from "../core/caption.
  *   (FRAME_BYTES_EST per frame), no longer shown. The world's real total is worldBytes (getDynamicPropertyTotalByteCount).
  */
 
-const SEP = " ∙ ";
+/** The inline separator: a no-break space before "∙", so a wrapped line never starts with it (it reads as a bullet). */
+const SEP = `${NBSP}∙ `;
 /** @param {number | undefined} n */
 const num = (n) => (typeof n === "number" && Number.isFinite(n) ? String(Math.round(n * 10) / 10) : "?");
 /** Whole milliseconds as a RawMessage ('1234 ms', units from the lang). @param {number | undefined} n */
@@ -212,9 +213,10 @@ function holderRaw(r) {
 const indexList = (ix) => (ix.length ? ix.map((i) => String(i + 1)).join(", ") : "—");
 
 /**
- * The inspection page's lines: the item, each property's bytes, its data, and for a camera's or exposed film's roll:
- * frames stored, then each frame by name — stored, developed, being exposed, lost (v0.2: a developed frame or one still
- * finishing after the instant shutter read as 'blank' before) — last seen, the holder (spec §11).
+ * The inspection page's lines: the item, each property's bytes ('Data: <id> v<N> — <bytes>'), its data, and for a
+ * camera's or exposed film's roll: frames stored, then each frame by its NUMBER — stored, developed, being exposed, lost
+ * ('Stored frame numbers: 4': a list, never a count; v0.2: a developed frame or one still finishing after the instant
+ * shutter read as 'blank' before) — last seen, the holder (spec §11).
  * @param {InspectData} d
  * @returns {any[]}
  */
@@ -222,7 +224,8 @@ export function inspectLines(d) {
     if (!d) return [tr("filmcam.cmd.inspect.none")];
     /** @type {any[]} */
     const out = [tr("filmcam.cmd.inspect.item", d.nameKey ? { translate: d.nameKey } : d.typeId, d.amount > 1 ? `${d.typeId}${NBSP}×${d.amount}` : d.typeId)];
-    for (const p of d.props) out.push(cat(BULLET, p.v === undefined ? `${p.id}: ` : `${p.id} v${p.v}: `, bytesRaw(p.bytes)));
+    // 'Data: filmcam:cam v1 — 155 B' (a bare '∙ filmcam:cam v1: 155 B' under the item line read as its wrapped end)
+    for (const p of d.props) out.push(tr("filmcam.cmd.inspect.data", p.v === undefined ? p.id : `${p.id} v${p.v}`, bytesRaw(p.bytes)));
     if (!d.props.length && d.kind !== "camera") {
         out.push(tr("filmcam.cmd.inspect.nodata")); // a fresh camera reads as the defaults; anything else has nothing
         return out;

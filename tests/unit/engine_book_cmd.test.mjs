@@ -225,7 +225,7 @@ test("v0.2 /filmcam:status: the film store line shows the byte budget — used/a
         assert.equal(storedBytes(ctx.store), 2 * FRAME_BYTES_EST, "the budget counts both by estimate");
         assert.deepEqual(data(b), { rawtext: [
             { translate: "filmcam.status.kb", with: { rawtext: [{ text: `${kbText(2 * FRAME_BYTES_EST)}/${kbText(FILM_STORE_BYTES_MAX)}` }] } },
-            { text: " ∙ " },
+            { text: "\u00a0∙ " },
             { translate: "filmcam.status.store_est", with: { rawtext: [{ text: "2" }] } },
         ] });
         assert.equal(`${kbText(2 * FRAME_BYTES_EST)}/${kbText(FILM_STORE_BYTES_MAX)}`, "52.1/4996.9", "52.1 of 4996.9 KB");
@@ -264,7 +264,7 @@ test("v0.2 /filmcam:status: 'Frames being exposed: N' counts the capture jobs in
             await flush();
             const line = lineOf(c.shown[0].body, "filmcam.status.exposing");
             assert.equal(arg(line, "filmcam.status.exposing", 0), "2", "two capture jobs; the develop job is no frame being exposed");
-            assert.deepEqual(line.rawtext.map((x) => x.translate ?? x.text), ["filmcam.status.exposing", " ∙ ", "filmcam.status.capture_ms"], "'Frames being exposed: 2 ∙ capture time per tick: …'");
+            assert.deepEqual(line.rawtext.map((x) => x.translate ?? x.text), ["filmcam.status.exposing", "\u00a0∙ ", "filmcam.status.capture_ms"], "'Frames being exposed: 2 ∙ capture time per tick: …' (U+00A0 before ∙: a wrap never starts a line with it)");
             assert.equal(arg(findKey(line, "filmcam.status.capture_ms"), "filmcam.status.ms", 0), String(ms), `pacer level ${level}`);
             assert.match(h.status(CONSOLE).message ?? "", new RegExp(`frames being exposed 2 at ${ms} ms per tick;`));
         }
@@ -687,7 +687,11 @@ test("/filmcam:inspect: a camera's roll (stored, blank, holder), an exposed film
     assert.deepEqual([arg(b, "filmcam.cmd.inspect.roll", 0), arg(b, "filmcam.cmd.inspect.roll", 1)], ["abcd1234", "2"]);
     assert.equal(arg(b, "filmcam.cmd.inspect.blank", 0), "2", "frame index 1 (shown as 2) has no record");
     assert.equal(arg(b, "filmcam.cmd.inspect.seen", 1), "op", "the online holder by name");
-    assert.ok(texts(b).some((t) => t === "filmcam:cam v1: "), "each property with its schema version and bytes");
+    // each property on a labelled line, 'Data: filmcam:cam v1 — 155 B' (v0.2 texts round: a bare '∙ filmcam:cam v1: 155 B'
+    // under the item line read as the item line's wrapped end)
+    assert.equal(arg(b, "filmcam.cmd.inspect.data", 0), "filmcam:cam v1", "each property with its schema version");
+    assert.equal(findKey(b, "filmcam.cmd.inspect.data")?.with?.rawtext?.[1]?.translate, "filmcam.status.bytes", "and its bytes");
+    assert.ok(!texts(b).some((t) => t.startsWith("∙")), "no bare bullet line on the page");
     c.slot = slot("filmcam:exposed_film", { "filmcam:film": serializeFilm({ v: 1, roll: "zzzz9999", cap: 12, shot: 4, by: "Ann", byId: "1", t0: 0, t1: 0, fr: [0, 1, 3], m: "p1p1p1p1" }) });
     h.inspect(asPlayer(op));
     await flush();
@@ -930,4 +934,35 @@ test("texts: every text node is pixel-font only, units ride on lang keys, no 'Er
     assert.match(pruneLine(dry), /^dry run: rolls unseen for 4 h or more: 0, frames 0$/);
     assert.deepEqual(inspectLines(null), [{ translate: "filmcam.cmd.inspect.none" }]);
     for (const line of [statusLine(d), framesLine(many, 128), pruneLine(dry)]) assert.ok(!/Error/.test(line));
+});
+
+// ── v0.2 texts round (2026-12-17, the first retail walk of v0.2) ─────────────
+test("v0.2 texts round: the command pages as read — the separators the code builds carry U+00A0 before '∙' (a wrapped line never starts with it), every property is a labelled 'Data:' line, the frame lists are NUMBERS ('Stored frame numbers: 4' beside 'frames in the store: 1')", async () => {
+    const { renderLine } = await import("./actionbar_width.mjs");
+    const d = {
+        typeId: "filmcam:camera", nameKey: "FilmCamera", amount: 1, props: [{ id: "filmcam:cam", bytes: 155, v: 1 }, { id: "filmcam:odd", bytes: 7 }], kind: /** @type {const} */ ("camera"),
+        cam: { v: 1, id: "9kkwm5c9", mode: "thermal", zoom: 1, film: { roll: "ukz4sd71", n: 4, cap: 12, by: "Ann", byId: "1", m: "t1t1t1t1" } },
+        roll: { roll: "ukz4sd71", known: true, stored: 1, kept: [3], dev: [0, 1, 2], exposing: [], blank: [], seenAge: 20, holder: "Ann", offline: false },
+    };
+    const en = inspectLines(/** @type {any} */ (d)).map((l) => renderLine(l, "en_US"));
+    const ru = inspectLines(/** @type {any} */ (d)).map((l) => renderLine(l, "ru_RU"));
+    assert.deepEqual(en.slice(1, 3), ["Data: filmcam:cam v1 — 155\u00a0B", "Data: filmcam:odd — 7\u00a0B"], JSON.stringify(en));
+    assert.ok(en.includes("Roll: ukz4sd71\u00a0∙ frames in the store: 1") && en.includes("Stored frame numbers: 4") && en.includes("Developed frame numbers: 1, 2, 3"), JSON.stringify(en));
+    assert.ok(ru.includes("Номера кадров в хранилище: 4") && ru.includes("Данные: filmcam:cam v1 — 155\u00a0Б"), JSON.stringify(ru));
+    for (const line of [...en, ...ru]) {
+        assert.ok(!line.startsWith("∙"), `"${line}": no bare bullet line on the inspect page`);
+        assert.ok(!/ ∙/.test(line), `"${line}": U+00A0 before every inline ∙`);
+    }
+    // the separators engine/cmd_text.js builds itself: the store's estimate note, the capture time, a prune entry's holder
+    const sep = (/** @type {any} */ m) => (m.rawtext ?? []).filter((/** @type {any} */ x) => typeof x.text === "string" && x.text.includes("∙")).map((/** @type {any} */ x) => x.text);
+    const status = statusLines({
+        version: "0.2.0", uptime: 0, store: { frames: 2, max: 192, rolls: 1, unseen: 0, budgetBytes: 10, bytesMax: 100, estimated: 2 }, unseenAge: ORPHAN_AGE,
+        exposing: 1, captureMs: 20, settings: defaults(), features: FEATURES, debug: false, failures: 0, stubs: [],
+    });
+    const built = [findKey(status, "filmcam.status.store_old")?.with?.rawtext?.[2], status.find((l) => hasKey(l, "filmcam.status.capture_ms"))];
+    const prune = pruneLines({ ok: true, dryRun: true, minAge: ORPHAN_AGE, frames: 12, rolls: [{ roll: "abcd1234", by: "Ann", byId: "1", frames: 12, unseenTicks: ORPHAN_AGE, unseenHours: 4, hold: "2", holdName: "Bob" }] });
+    built.push(findKey(prune, "filmcam.cmd.prune.entry") && prune.find((l) => hasKey(l, "filmcam.cmd.prune.held"))?.rawtext?.[1]);
+    for (const m of built) assert.deepEqual(sep(m), ["\u00a0∙ "], JSON.stringify(m));
+    // the deliberate lists keep their bullets at the line start: the settings on the status page, the rolls of a prune
+    assert.ok(status.some((l) => l?.rawtext?.[0] === "∙ " || l?.rawtext?.[0]?.text === "∙ "), "the settings list");
 });

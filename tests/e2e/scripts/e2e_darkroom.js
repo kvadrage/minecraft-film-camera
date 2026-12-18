@@ -44,6 +44,8 @@ const K = {
 };
 const buttonKeys = (f) => (f?.buttons ?? []).map((b) => b.text?.translate);
 const argsOf = (node) => (node?.with?.rawtext ?? []).map((x) => x.text ?? x.translate);
+/** The body's lines that are one translate node of `key` (lines() joins RawMessages with "§r\n" text nodes). */
+const linesOf = (body, key) => (Array.isArray(body?.rawtext) ? body.rawtext : [body]).filter((x) => hasKey(x, key));
 /** The table, 2 blocks in front of where a test's sim stands (sims face +z). */
 function placeTable(x, z) {
     const pos = { x, y: Y, z: z + 2 };
@@ -119,9 +121,11 @@ test("darkroom: page D1 for a film shot in plain / night / thermal — 'As shot'
         const film = findKey(d1?.body, K.film);
         check("'Exposed Film ∙ frames: 3 ∙ <photographer>'", JSON.stringify(argsOf(film)) === JSON.stringify(["3", sim.name]), argsOf(film));
         const proc = findKey(d1?.body, K.process);
-        check("'Process: As shot (Full color — frames: 1, Night enhancement — frames: 1, Infrared — frames: 1)': frames counted with dark.process_frames, no '×'",
-            hasKey(proc, "filmcam.process.as_shot") && hasKey(proc, "filmcam.process.color") && hasKey(proc, "filmcam.process.night") && hasKey(proc, "filmcam.process.ir") &&
-            JSON.stringify(argsOf(findKey(proc, K.processFrames))) === JSON.stringify(["filmcam.process.color", "1"]) && !JSON.stringify(proc).includes("×"), JSON.stringify(proc).slice(0, 300));
+        const counts = linesOf(d1?.body, K.processFrames).map((l) => argsOf(findKey(l, K.processFrames)));
+        check("'Process: As shot', then a line per process: '∙ Full color — frames: 1', '∙ Night enhancement — frames: 1', '∙ Infrared — frames: 1' (v0.2 texts round: the count never wraps alone); dark.process_frames, no '×'",
+            JSON.stringify(argsOf(proc)) === JSON.stringify(["filmcam.process.as_shot"]) &&
+            JSON.stringify(counts) === JSON.stringify([["filmcam.process.color", "1"], ["filmcam.process.night", "1"], ["filmcam.process.ir", "1"]]) &&
+            linesOf(d1?.body, K.processFrames).every((l) => !JSON.stringify(l).includes("×")), { proc: JSON.stringify(proc).slice(0, 200), counts });
         const costs = findKey(d1?.body, K.costs);
         check("costs name the alternatives: 'Blue Dye or Lapis Lazuli ×1' (dark.or)", hasKey(costs, K.or) && JSON.stringify(costs).includes("NightDeveloper") && JSON.stringify(costs).includes("InfraredDeveloper"),
             JSON.stringify(costs).slice(0, 400));
@@ -208,9 +212,10 @@ test("darkroom: [Change process or frames] → Black & White with frame 2 off: t
         check("D1, the change form (a dropdown + three toggles), D1 again", shown.length === 3 && shown[1]?.kind === "modal" &&
             JSON.stringify(shown[1].fields.map((x) => x.type)) === JSON.stringify(["dropdown", "toggle", "toggle", "toggle"]), shown.map((x) => x.kind));
         const procAgain = findKey(shown[2]?.body, K.process);
-        check("D1 again: 'Process: Black & White — frames: 2', [Develop snapshots: 2]", hasKey(procAgain, "filmcam.process.bw") &&
-            JSON.stringify(argsOf(findKey(procAgain, K.processFrames))) === JSON.stringify(["filmcam.process.bw", "2"]) &&
-            argsOf(shown[2]?.buttons?.[0]?.text)[0] === "2", { buttons: buttonKeys(shown[2]), proc: JSON.stringify(procAgain).slice(0, 200) });
+        const countsAgain = linesOf(shown[2]?.body, K.processFrames).map((l) => argsOf(findKey(l, K.processFrames)));
+        check("D1 again: 'Process: Black & White' and '∙ Black & White — frames: 2', [Develop snapshots: 2]", JSON.stringify(argsOf(procAgain)) === JSON.stringify(["filmcam.process.bw"]) &&
+            JSON.stringify(countsAgain) === JSON.stringify([["filmcam.process.bw", "2"]]) &&
+            argsOf(shown[2]?.buttons?.[0]?.text)[0] === "2", { buttons: buttonKeys(shown[2]), proc: JSON.stringify(procAgain).slice(0, 200), countsAgain });
         await jobDone(sim);
         const snaps = snapshotsOf(sim);
         check("two B/W snapshots of frames 1 and 3", snaps.length === 2 && snaps.every((s) => s.typeId === SNAPSHOT_IDS.bw) &&

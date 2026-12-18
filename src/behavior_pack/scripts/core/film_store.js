@@ -17,8 +17,20 @@
 //
 // The in-memory index (roll → by, byId, next, seen, hold, frames) is built at load from the property ids — keys
 // only; roll records are read (small), frame values never (they are read only to view or develop). Load-time
-// repair: frame keys whose roll has no (readable) record get one (seen = now, hold = ""), a roll record without
+// repair: frame keys whose roll has no record get one (seen = now, hold = ""), a (readable) roll record without
 // frame keys is deleted, a record whose next lags behind its frames is raised.
+// A roll record this version cannot read (decodeRollRecord fails: a newer version's — a v1 record keeps "v":1 — or a
+// damaged one) is NEVER written or deleted: 'never destroy what this version cannot read' (v0.2 fix round; it used to
+// be replaced by a fresh record, by '' and seen = now, losing the photographer, the sighting and any new field). Its
+// roll is indexed as OPAQUE (RollEntry.opaque), with or without frame keys:
+//   · its frames count in the world caps (frames and bytes: they take room in the world) — in no photographer's share
+//     (the byId can't be read);
+//   · it is never pruned, neither automatically nor by /filmcam:prune (the dry run does not list it), nor counted as
+//     an unseen roll on the status page;
+//   · its frames read like any other (readFrame + decodeStoreFrame: a record that decodes is viewed and developed, one
+//     that doesn't stays as damaged), a developed frame's record is deleted, and a frame a camera of this roll shoots
+//     in this version is stored under it — the index alone tracks seen, hold and next (max frame + 1) for it;
+//   · deleteRoll (an emptied or discarded film) deletes its frames but keeps the record and the index entry.
 //
 // Caps (decision 23): FILM_STORE_MAX undeveloped frames world-wide, FILM_SHARE_MAX per photographer (the roll's
 // byId), checked at the shutter as stored + reserved by queued jobs + 1 and re-checked at the commit; v0.2 adds a byte
@@ -90,8 +102,9 @@ const BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz";
  *   hold: the id of the player whose inventory last showed the roll, or "" (a container, an item entity, gone);
  *   holdName: that player's name ("" when hold is "" or the name is unknown; decoded records always carry it).
  * @typedef {RollRecord & { holdName: string, frames: Set<number>, wroteSeen: number, parts?: Map<number, number>,
- *   bytes?: Map<number, number> }} RollEntry
+ *   bytes?: Map<number, number>, opaque?: true }} RollEntry
  *   frames: the stored frame indices (part 0 present); wroteSeen: the seen value of the record as last written;
+ *   opaque: the stored record is one this version cannot read — never written or deleted (see the header);
  *   parts: frame index → its part count when more than one (from the keys at load, set by the commit); bytes: frame
  *   index → its exact stored bytes (the commit, or measured) — a frame without one is estimated (frameBytes). Entries
  *   made elsewhere (tests) may lack both maps.
@@ -286,17 +299,24 @@ export function memoryKV(map = new Map()) {
     };
 }
 
+/** @param {Set<number>} frames */
+const maxFrameOf = (frames) => (frames.size ? Math.max(...frames) : -1);
 /** @param {RollEntry} e */
-const maxFrame = (e) => (e.frames.size ? Math.max(...e.frames) : -1);
+const maxFrame = (e) => maxFrameOf(e.frames);
 
 /**
+ * Write the roll record from its index entry — never for an opaque one (a record this version cannot read stays as
+ * it is: the index alone keeps what this version learns about that roll).
  * @param {FilmStore} s
  * @param {string} roll
  * @param {RollEntry} e
+ * @returns {boolean} the record was written
  */
 function writeRoll(s, roll, e) {
+    if (e.opaque) return false;
     s.kv.set(rollKey(roll), encodeRollRecord(e));
     e.wroteSeen = e.seen;
+    return true;
 }
 
 /**
@@ -305,9 +325,10 @@ function writeRoll(s, roll, e) {
  * @param {KV} kv
  * @param {number} now
  * @returns {{ store: FilmStore, created: string[], deleted: string[], raised: string[], damaged: string[], orphanParts: string[] }}
- *   created: rolls that got a record (frame keys without a readable record); deleted: roll records without frame
- *   keys; raised: records whose next was raised to cover their frames; damaged: unreadable roll records; orphanParts:
- *   part keys (…|<i>|<k>) whose part 0 is gone, deleted (a crash between the writes or deletes of one frame's parts).
+ *   created: rolls that got a record (frame keys without a record); deleted: readable roll records without frame keys;
+ *   raised: records whose next was raised to cover their frames; damaged: roll records this version cannot read — kept
+ *   as they are, their rolls indexed as opaque (with or without frames; see the header); orphanParts: part keys
+ *   (…|<i>|<k>) whose part 0 is gone, deleted (a crash between the writes or deletes of one frame's parts).
  */
 export function loadStore(kv, now) {
     /** @type {FilmStore} */
@@ -345,15 +366,21 @@ export function loadStore(kv, now) {
     const created = [], deleted = [], raised = [], damaged = [];
     for (const roll of rollIds) {
         const set = frames.get(roll);
+        const d = decodeRollRecord(kv.get(rollKey(roll)));
+        if (!d.ok) {
+            // a record this version cannot read: kept as it is, the roll indexed as opaque (counted, never pruned or written)
+            damaged.push(roll);
+            const fr = set ?? new Set();
+            s.rolls.set(roll, {
+                by: "", byId: "", next: maxFrameOf(fr) + 1, seen: now, hold: "", holdName: "", frames: fr, wroteSeen: now,
+                parts: partsOf.get(roll) ?? new Map(), bytes: new Map(), opaque: true,
+            });
+            continue;
+        }
         if (!set) {
             kv.set(rollKey(roll), undefined);
             deleted.push(roll);
             continue;
-        }
-        const d = decodeRollRecord(kv.get(rollKey(roll)));
-        if (!d.ok) {
-            damaged.push(roll);
-            continue; // recreated below like a missing record
         }
         /** @type {RollEntry} */
         const e = { ...d.record, frames: set, wroteSeen: d.record.seen, parts: partsOf.get(roll) ?? new Map(), bytes: new Map() };
@@ -707,7 +734,8 @@ export function deleteFrames(s, roll, indices) {
 }
 
 /**
- * Delete a roll: every remaining frame record and the roll record (an emptied or discarded film, the prune).
+ * Delete a roll: every remaining frame record and the roll record (an emptied or discarded film, the prune). An opaque
+ * roll (its record is one this version cannot read) loses its frames only: the record and the index entry stay.
  * @param {FilmStore} s
  * @param {string} roll
  * @returns {number} frame records deleted
@@ -716,6 +744,7 @@ export function deleteRoll(s, roll) {
     const e = s.rolls.get(roll);
     if (!e) return 0;
     const n = deleteFrames(s, roll, [...e.frames]);
+    if (e.opaque) return n;
     s.kv.set(rollKey(roll), undefined);
     s.rolls.delete(roll);
     return n;
@@ -740,10 +769,7 @@ function stamp(s, roll, e, hold, now, name) {
     e.seen = now;
     e.hold = hold;
     e.holdName = holdName;
-    if (holdChanged || now - e.wroteSeen >= SEEN_WRITE_TICKS || now < e.wroteSeen) {
-        writeRoll(s, roll, e);
-        return true;
-    }
+    if (holdChanged || now - e.wroteSeen >= SEEN_WRITE_TICKS || now < e.wroteSeen) return writeRoll(s, roll, e);
     return false;
 }
 
@@ -770,8 +796,7 @@ export function sightHolder(s, playerId, present, now, playerName) {
         if (e.hold === playerId && !here.has(roll)) {
             e.hold = "";
             e.holdName = "";
-            writeRoll(s, roll, e);
-            writes++;
+            if (writeRoll(s, roll, e)) writes++;
         }
     }
     return writes;
@@ -853,7 +878,8 @@ const oldestFirst = (a, b) => a[1].seen - b[1].seen || (a[0] < b[0] ? -1 : a[0] 
 /**
  * The automatic prune's plan (only when a shot meets the world cap, after a fresh scan of every online player):
  * rolls with hold = "" (in no inventory — rolls last seen in an offline player's inventory are never pruned
- * automatically), unseen ≥ ORPHAN_AGE, holding frames and no queued job, oldest seen first, until PRUNE_TARGET_FREE
+ * automatically), unseen ≥ ORPHAN_AGE, holding frames, no queued job and a record this version can read (never an opaque
+ * roll), oldest seen first, until PRUNE_TARGET_FREE
  * frames (FILM_STORE_MAX − stored − reserved) and PRUNE_TARGET_FREE_BYTES (FILM_STORE_BYTES_MAX − stored bytes −
  * reserved × FRAME_RESERVE_BYTES) are free, or no candidate is left.
  * @param {FilmStore} s
@@ -863,7 +889,7 @@ const oldestFirst = (a, b) => a[1].seen - b[1].seen || (a[0] < b[0] ? -1 : a[0] 
 export function planAutoPrune(s, o) {
     const queued = new Set(o.queuedRolls ?? []);
     const cands = [...s.rolls]
-        .filter(([roll, e]) => e.hold === "" && e.frames.size > 0 && o.now - e.seen >= ORPHAN_AGE && !queued.has(roll))
+        .filter(([roll, e]) => !e.opaque && e.hold === "" && e.frames.size > 0 && o.now - e.seen >= ORPHAN_AGE && !queued.has(roll))
         .sort(oldestFirst);
     let free = FILM_STORE_MAX - storedFrames(s) - (o.reserved ?? 0);
     let freeBytes = FILM_STORE_BYTES_MAX - storedBytes(s) - (o.reserved ?? 0) * FRAME_RESERVE_BYTES;
@@ -883,7 +909,8 @@ export function planAutoPrune(s, o) {
  * '/filmcam:prune 4' would delete. With hours (≥ PRUNE_MIN_HOURS) the rolls unseen at least that long, offline-held
  * ones included. Never a roll in an online inventory (hold = an online player) or with a queued job. Oldest first.
  * Each entry carries the photographer, frames, unseen hours and, for an offline holder, holdName ('held by <name>
- * (offline)'). The engine runs a fresh scan of every online player before a real prune.
+ * (offline)'). Never an opaque roll (a record this version cannot read: not even listed). The engine runs a fresh scan
+ * of every online player before a real prune.
  * @param {FilmStore} s
  * @param {{ now: number, hours?: number | null, online?: Iterable<string>, queuedRolls?: Iterable<string> }} o
  * @returns {{ ok: true, dryRun: boolean, minAge: number, rolls: PruneEntry[], frames: number } | { ok: false, reason: "hours" }}
@@ -899,7 +926,7 @@ export function planPrune(s, o) {
     const online = new Set(o.online ?? []);
     const queued = new Set(o.queuedRolls ?? []);
     const rolls = [...s.rolls]
-        .filter(([roll, e]) => o.now - e.seen >= minAge && !(e.hold !== "" && online.has(e.hold)) && !queued.has(roll))
+        .filter(([roll, e]) => !e.opaque && o.now - e.seen >= minAge && !(e.hold !== "" && online.has(e.hold)) && !queued.has(roll))
         .sort(oldestFirst)
         .map(([roll, e]) => pruneEntry(roll, e, o.now));
     return { ok: true, dryRun, minAge, rolls, frames: rolls.reduce((n, r) => n + r.frames, 0) };
@@ -920,7 +947,8 @@ export function prune(s, o) {
 // ── Status ─────────────────────────────────────────────────────────────────────
 
 /**
- * /filmcam:status numbers: stored frames N/FILM_STORE_MAX, rolls, rolls unseen ≥ 4 h; bytes: the v0.1 estimate
+ * /filmcam:status numbers: stored frames N/FILM_STORE_MAX, rolls, rolls unseen ≥ 4 h (the ones a prune may take: never an
+ * opaque roll); bytes: the v0.1 estimate
  * (FRAME_BYTES_EST per stored frame, the page's 'about … KB'); budgetBytes: what the byte budget counts (storedBytes:
  * exact for this session's frames, estimated for the rest) against bytesMax (FILM_STORE_BYTES_MAX). The engine adds
  * getDynamicPropertyTotalByteCount().
@@ -929,7 +957,7 @@ export function prune(s, o) {
  */
 export function storeStatus(s, now) {
     let unseen = 0;
-    for (const e of s.rolls.values()) if (now - e.seen >= ORPHAN_AGE) unseen++;
+    for (const e of s.rolls.values()) if (!e.opaque && now - e.seen >= ORPHAN_AGE) unseen++;
     const frames = storedFrames(s);
     return {
         frames, max: FILM_STORE_MAX, shareMax: FILM_SHARE_MAX, rolls: s.rolls.size, unseen, bytes: frames * FRAME_BYTES_EST,

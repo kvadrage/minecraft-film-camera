@@ -14,16 +14,17 @@
 //   0b room in the world film store for one more frame (stored + reserved + 1 ≤ 192, the photographer's share ≤ 96),
 //      else the automatic prune (core ensureRoom, after a fresh scan); still full → the store hints (+ the operators'
 //      pointer once per 12,000 ticks). Nothing is consumed.
-//   1  no film loaded → a Film Roll from the 36 slots (creative: not consumed), a new roll id → 'Film loaded ∙ frames:
-//      12' (held CLICK_HOLD_TICKS); no Film Roll → 'No film: put a Film Roll in your inventory'.
+//   1  no film loaded → a Film Roll from the 36 slots (creative: not consumed), a new roll id → this shot takes its first
+//      frame: 'Click! Film loaded ∙ frames left: 11' (held CLICK_HOLD_TICKS, in place of 'Click! Frames left: 11'); no
+//      Film Roll → 'No film: put a Film Roll in your inventory'.
 //   2  every read of this tick (engine/capture_world.js readSnapshot): the pose, FOV, clock, weather, biome, entities.
 //   2b the frame is RESERVED on the film: the camera's n + 1 and the frame's code, one item write (the status line, the
 //      lore and the viewers count it at once; a film loaded by this shot is written with it).
 //   3  the shutter sound: the photographer hears SHUTTER_SOUND (player.playSound, volume 1, pitch 0.97–1.03); every
 //      other player in the same dimension within 16 blocks hears it at the photographer's head (volume 0.6) — never
 //      dimension.playSound, the photographer would hear it twice; the winder WINDER_DELAY_TICKS later, photographer
-//      only, not on the roll's last frame; the black fade; 'Click! Frames left: k' (held CLICK_HOLD_TICKS) unless
-//      'Film loaded' shows.
+//      only, not on the roll's last frame; the black fade; 'Click! Frames left: k' (held CLICK_HOLD_TICKS) — on a roll's
+//      first shot 'Click! Film loaded ∙ frames left: k' (the retail walk: 'Film loaded ∙ frames: 12' alone hid the shot).
 //   4  ctx.queue.enqueue a "capture" job: reserve 1 store frame, data.roll + data.i (the reserved index: the prune
 //      never touches the roll, area P's viewer shows the frame as being exposed), perKind 3 (three captures of the
 //      player, whatever else they have queued), keepOnLeave (the job needs nothing of the player after this tick).
@@ -78,7 +79,7 @@ export const WINDER_VOLUME = 0.7;
 /** The black fade of the shutter (seconds; skipped in telephoto, spec §6 step 3). */
 export const SHUTTER_FADE = Object.freeze({ fadeInTime: 0.1, holdTime: 0.05, fadeOutTime: 0.35 });
 /**
- * 'Click! Frames left: k' and a roll's first 'Film loaded ∙ frames: 12' hold the actionbar this long, then the
+ * 'Click! Frames left: k' and a roll's first 'Click! Film loaded ∙ frames left: 11' hold the actionbar this long, then the
  * viewfinder's status line ('Film: 3/12', which already counts the frame) shows again. core/actionbar.js BRIEF_HOLD_TICKS.
  */
 export const CLICK_HOLD_TICKS = 20;
@@ -492,15 +493,16 @@ export function createCaptureArea(ctx, env, film) {
             }
         }
         const f = /** @type {import("../core/item_data.js").CamFilm} */ (w.film);
-        // 3: the shot, at once — the sound, the fade, 'Click!' ('Film loaded' on a roll's first shot)
+        // 3: the shot, at once — the sound, the fade, 'Click!' (with 'Film loaded' on a roll's first shot: it took frame 1)
         shutterSound(player, snap.dim, snap.head);
         if (!shot?.tele) {
             try {
                 player.camera.fade({ fadeTime: SHUTTER_FADE, fadeColor: { red: 0, green: 0, blue: 0 } });
             } catch { /* a client without the fade: the sound and the message are enough */ }
         }
-        if (loaded) ctx.msg(player, CAPTURE_MSG.loaded, [String(FILM_CAP)], { sound: FILM_SOUND.roll, hold: CLICK_HOLD_TICKS });
-        else ctx.msg(player, CAPTURE_MSG.done, [String(Math.max(0, f.cap - f.n))], { hold: CLICK_HOLD_TICKS });
+        const left = String(Math.max(0, f.cap - f.n));
+        if (loaded) ctx.msg(player, CAPTURE_MSG.loaded, [left], { sound: FILM_SOUND.roll, hold: CLICK_HOLD_TICKS });
+        else ctx.msg(player, CAPTURE_MSG.done, [left], { hold: CLICK_HOLD_TICKS });
         if (f.n < f.cap) {
             ctx.later(WINDER_DELAY_TICKS, () => {
                 if (ctx.valid(player)) ctx.sound(player, WINDER_SOUND, { volume: WINDER_VOLUME });

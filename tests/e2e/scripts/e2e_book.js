@@ -23,7 +23,7 @@ import { MAX_LINES, pageCount, CHAPTERS } from "./core/guide_content.js";
 import { captionLines } from "./core/caption.js";
 import { encodePhotoFrameRecord } from "./core/codec.js";
 import { frameKey, frameCount, FRAME_MAX } from "./core/frames.js";
-import { storedFrames, deleteFrames, storeStatus, partKey, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, FRAME_BYTES_EST } from "./core/film_store.js";
+import { storedFrames, deleteFrames, storeStatus, partKey, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, FRAME_BYTES_EST, rollKey, rollInfo, frameKey as storeFrameKey } from "./core/film_store.js";
 import { rayBudgetMs, PLAYER_CAPTURES_MAX, CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT } from "./core/queue.js";
 import { XRAY_SPAN, XRAY_RANGE, XRAY_PLAYERS } from "./core/thermal.js";
 import {
@@ -420,7 +420,10 @@ test("book: /filmcam:inspect shows the held item's data — a loaded camera's ro
         check("…its film 3/12 and roll: 2 frames stored, frame 2 blank, held by the operator", argOf(b, "filmcam.cmd.inspect.film", 0) === "3" && argOf(b, "filmcam.cmd.inspect.film", 1) === "12" &&
             argOf(b, "filmcam.cmd.inspect.roll", 0) === cam.roll && argOf(b, "filmcam.cmd.inspect.roll", 1) === "2" && argOf(b, "filmcam.cmd.inspect.blank", 0) === "2" &&
             argOf(b, "filmcam.cmd.inspect.seen", 1) === op.name, bodyLines(b));
-        check("…and its property with its schema version and bytes", JSON.stringify(b).includes("filmcam:cam v1: ") && hasKey(b, "filmcam.status.bytes"));
+        const dataLines = (/** @type {any} */ body) => (Array.isArray(body?.rawtext) ? body.rawtext : []).filter((x) => x?.translate === "filmcam.cmd.inspect.data").map((x) => argOf(x, "filmcam.cmd.inspect.data", 0));
+        check("…and its property with its schema version and bytes on a labelled line, 'Data: filmcam:cam v1 — 155 B' (v0.2 texts round: never a bare '∙ …' line under the item line)",
+            JSON.stringify(dataLines(b)) === JSON.stringify(["filmcam:cam v1"]) && findKey(b, "filmcam.cmd.inspect.data")?.with?.rawtext?.[1]?.translate === "filmcam.status.bytes" &&
+            !(b?.rawtext ?? []).some((x) => typeof x?.text === "string" && x.text.startsWith("∙")) && !(b?.rawtext ?? []).some((x) => x?.rawtext?.[0]?.text?.startsWith?.("∙")), bodyLines(b));
         // an offline holder (review R9): '%s (offline)' in the reader's language, '—' without a stored name, never the
         // raw player id. The holder is set in memory right before the command; a sweep pass (every 40 ticks) landing in
         // between re-stamps the operator, so that attempt is repeated.
@@ -452,7 +455,7 @@ test("book: /filmcam:inspect shows the held item's data — a loaded camera's ro
         r = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close]);
         b = r.shown[0]?.body;
         check("a snapshot: Night enhancement, an 80×60 picture that decodes, both properties with their bytes", hasKey(b, "filmcam.process.night") && argOf(b, "filmcam.cmd.inspect.picture", 0) === "80" &&
-            argOf(b, "filmcam.cmd.inspect.picture", 1) === "60" && hasKey(b, "filmcam.cmd.inspect.readable") && JSON.stringify(b).includes("filmcam:pic: ") && JSON.stringify(b).includes("filmcam:snap v1: "), bodyLines(b));
+            argOf(b, "filmcam.cmd.inspect.picture", 1) === "60" && hasKey(b, "filmcam.cmd.inspect.readable") && JSON.stringify(dataLines(b).sort()) === JSON.stringify(["filmcam:pic", "filmcam:snap v1"]), { lines: bodyLines(b), data: dataLines(b) });
         op.selectedSlotIndex = 8;
         await sleep(2);
         r = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close]);
@@ -1095,6 +1098,36 @@ persist("book: v0.2 — a frame part left without its frame (a crash between the
         const lines = LOAD_LOG.lines.filter((l) => l.includes(ORPHAN_PART));
         check("ctx logged it once at load: 'film store at load: frame parts without their frame deleted: filmcam:fr|orph0001|4|1'",
             lines.length === 1 && lines[0].includes("film store at load: frame parts without their frame deleted: ") && !/Error/.test(lines[0]), LOAD_LOG.lines);
+    },
+});
+
+// ── a roll record this version cannot read (v0.2 texts round: 'never destroy what this version cannot read') ──────
+/** A newer version's roll record ("v":2): v0.2 used to replace it at load by a fresh record (by '', seen = now). */
+const NEWER_ROLL = JSON.stringify({ v: 2, by: "Future", byId: "-7", next: 9, seen: 77, hold: "", holdName: "", album: ["kept"] });
+const NEWER_ROLLS = ["newr0001", "newr0002"]; // the first with a frame under it, the second with none
+persist("book: v0.2 — a roll record this version cannot read (a newer version's) survives the world load byte for byte, with or without frames: indexed as opaque, its frame counted, never rewritten", {
+    async a() {
+        for (const r of NEWER_ROLLS) M.ctx.kv.set(rollKey(r), NEWER_ROLL);
+        M.ctx.kv.set(storeFrameKey(NEWER_ROLLS[0], 2), '{"v":1,"px":"x"}');
+        check("the records are in the world before the restart", NEWER_ROLLS.every((r) => M.ctx.kv.get(rollKey(r)) === NEWER_ROLL));
+    },
+    async b() {
+        try {
+            check("both records are byte-identical after the load (the old load recreated the first and deleted the second)",
+                NEWER_ROLLS.every((r) => M.ctx.kv.get(rollKey(r)) === NEWER_ROLL), NEWER_ROLLS.map((r) => M.ctx.kv.get(rollKey(r))));
+            const e = rollInfo(M.ctx.store, NEWER_ROLLS[0]), e2 = rollInfo(M.ctx.store, NEWER_ROLLS[1]);
+            check("indexed as opaque: the first with its frame 2 (counted in the store), the second with none", e?.opaque === true && JSON.stringify([...(e?.frames ?? [])]) === "[2]" &&
+                e2?.opaque === true && e2.frames.size === 0, { e: e && { opaque: e.opaque, frames: [...e.frames] }, e2: e2 && { opaque: e2.opaque, frames: [...e2.frames] } });
+            check("the log is observed from before the world load", LOAD_LOG.ok);
+            // ctx's own lines (the harness's FILMCAM_E2E lines can quote the collected log in an earlier check's detail)
+            const lines = LOAD_LOG.lines.filter((l) => !l.includes("FILMCAM_E2E") && NEWER_ROLLS.every((r) => l.includes(r)));
+            check("ctx named them once at load ('film store at load: roll records …: newr0001, newr0002')", lines.length === 1 && lines[0].includes("film store at load: roll records ") && !/Error/.test(lines[0]), LOAD_LOG.lines);
+        } finally {
+            for (const r of NEWER_ROLLS) M.ctx.kv.set(rollKey(r), undefined);
+            M.ctx.kv.set(storeFrameKey(NEWER_ROLLS[0], 2), undefined);
+            M.inject.reloadWorldStore();
+            check("cleaned up: no planted record left, none indexed", NEWER_ROLLS.every((r) => M.ctx.kv.get(rollKey(r)) === undefined && !rollInfo(M.ctx.store, r)));
+        }
     },
 });
 
