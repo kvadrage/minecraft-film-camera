@@ -562,7 +562,7 @@ export const ctx = {
             store = s.store;
             const fs = loadFrames(ctx.kv);
             frames = fs.frames;
-            for (const [what, list] of /** @type {[string, string[]][]} */ ([["created", s.created], ["deleted", s.deleted], ["raised", s.raised], ["damaged", s.damaged]])) {
+            for (const [what, list] of /** @type {[string, string[]][]} */ ([["created", s.created], ["deleted", s.deleted], ["raised", s.raised], ["this version cannot read (kept as they are)", s.damaged]])) {
                 if (list.length) log(`film store at load: roll records ${what}: ${list.join(", ")}`);
             }
             // v0.2: parts of a multi-part frame record whose part 0 is gone (a crash between the writes or deletes of one frame)

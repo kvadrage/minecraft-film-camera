@@ -185,8 +185,11 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
         check(`v0.2: the winder ${WINDER_DELAY_TICKS} ticks after the shutter, to the photographer (volume 0.7)`, winders.length === 1 && winders[0].tick - t0 >= WINDER_DELAY_TICKS &&
             winders[0].tick - t0 <= WINDER_DELAY_TICKS + 2 && winders[0].options?.volume === 0.7, winders.map((c) => ({ tick: c.tick - t0, options: c.options })));
         const loadedAt = actionbarWith(from, sim.name, "filmcam.msg.film.loaded")[0]?.tick;
-        check("'Film loaded ∙ frames: 12' with its sound in the shutter tick (the roll's first shot), no 'Click!' over it",
-            loadedAt === t0 && captured(from, sim.name, "sound").some((c) => c.value === "crossbow.loading.end") && actionbarWith(from, sim.name, "filmcam.msg.shot.done").length === 0,
+        /** The {translate: key} node of a RawMessage, wherever it sits. @param {any} m @param {string} key @returns {any} */
+        const node = (m, key) => (m?.translate === key ? m : (m?.rawtext ?? []).map((x) => node(x, key)).find(Boolean));
+        const loadedArg = node(actionbarWith(from, sim.name, "filmcam.msg.film.loaded")[0]?.value, "filmcam.msg.film.loaded")?.with?.rawtext?.[0]?.text;
+        check("'Click! Film loaded ∙ frames left: 11' with its sound in the shutter tick (the roll's first shot took frame 1; v0.2 texts round), in place of 'Click! Frames left: 11'",
+            loadedAt === t0 && loadedArg === "11" && captured(from, sim.name, "sound").some((c) => c.value === "crossbow.loading.end") && actionbarWith(from, sim.name, "filmcam.msg.shot.done").length === 0,
             captured(from, sim.name, "actionbar").map((c) => JSON.stringify(c.value).slice(0, 80)));
         check("v0.2: no 'Exposing… N%' line, ever", actionbarWith(from, sim.name, "filmcam.msg.shot.exposing").length === 0);
         const raw = items().readDP(items().slot(sim, 0), CAM_DP);
