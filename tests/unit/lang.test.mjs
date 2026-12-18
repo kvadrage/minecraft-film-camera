@@ -584,6 +584,31 @@ test("v0.2 texts, edited: a camera frame's viewer pages are whole sentences like
 });
 
 // ── v0.2 menu round (2026-12-17): the camera menu's body and the raised camera's lines ──
+test("v0.2 the camera menu's second reason a film can't be ejected yet — snapshots still being developed — reads like the first (frames still being exposed): what is going on, then the same promise that the film can be ejected in a moment, in the [Eject film] button's own verb; nothing asks to wait", () => {
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.vf.menu_developing"), "Snapshots are still being developed: the film can be ejected in a moment");
+    assert.equal(ru.get("filmcam.vf.menu_developing"), "Снимки ещё проявляются: плёнку можно будет вынуть чуть позже");
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        const promise = (k) => lang.get(k).slice(lang.get(k).indexOf(":") + 1);
+        assert.ok(lang.get("filmcam.vf.menu_developing").includes(": "), `${code}: reason, then the promise`);
+        assert.equal(promise("filmcam.vf.menu_developing"), promise("filmcam.msg.menu.exposing"), `${code}: both lines end in the same promise`);
+        assert.ok(promise("filmcam.vf.menu_developing").length > 15, `${code}: "${lang.get("filmcam.vf.menu_developing")}"`);
+        for (const k of ["filmcam.vf.menu_developing", "filmcam.msg.menu.exposing"]) assert.ok(!/\bwait|дождитесь|подожд/i.test(lang.get(k)), `${code} ${k}: "${lang.get(k)}"`);
+        // body lines, not buttons: whole sentences without a full stop, like the film line above them
+        assert.ok(!/[.!]$/.test(lang.get("filmcam.vf.menu_developing")), `${code}: no full stop`);
+        // the block: appended under its own '## menu v0.2' comment (the three builders of the round each append one)
+        const raw = readFileSync(join(TEXTS, `${code}.lang`), "utf8").split("\n");
+        const at = raw.findIndex((l) => l.startsWith("filmcam.vf.menu_developing="));
+        assert.equal(raw[at - 1], "## menu v0.2", `${code}: the key's place`);
+    }
+    // the promise names the button: [Eject film] / «Вынуть плёнку»
+    assert.ok(/\beject/i.test(en.get("filmcam.msg.menu.btn.eject")) && /\bejected\b/.test(en.get("filmcam.vf.menu_developing")));
+    assert.ok(/^Вынуть плёнку$/.test(ru.get("filmcam.msg.menu.btn.eject")) && /плёнку можно будет вынуть/.test(ru.get("filmcam.vf.menu_developing")));
+    // Russian for a child: the things being developed are «снимки» (the darkroom's button «Проявить снимки: N»), the word «проявляются»
+    assert.ok(/^Снимки ещё проявляются:/.test(ru.get("filmcam.vf.menu_developing")) && /Проявить снимки/.test(ru.get("filmcam.msg.dark.btn.develop")));
+});
+
 test("v0.2 the raised camera's refusals: a hovering Creative player may raise, so the 'moving' line no longer says 'Stand' — 'Hold still to aim' (Russian «Остановитесь» fits both); 'Land first' stays for the others in the air; 'Switch to first person' (a line no code shows) is gone", () => {
     const en = readLang("en_US"), gb = readLang("en_GB"), ru = readLang("ru_RU");
     assert.equal(en.get("filmcam.msg.refuse.still"), "Hold still to aim");

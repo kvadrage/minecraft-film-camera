@@ -9,10 +9,10 @@
 // (the harness's capture), particles (a spawnParticle recorder below).
 import { world, system, Player, GameMode, ItemStack, Direction, HudVisibility, BlockPermutation } from "@minecraft/server";
 import {
-    M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, input, spy, captureStart, proveCapture, captured,
-    actionbarWith, CAPTURE, scriptedStart, scriptedEnd, proveChat, chatWith, chats, drive, press, close, hasKey, cmd,
+    M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, input, spy, captureStart, captureEnd, proveCapture, captured,
+    actionbarWith, CAPTURE, scriptedStart, scriptedEnd, proveChat, chatWith, chats, drive, press, close, hasKey, findKey, cmd,
 } from "./e2e_harness.js";
-import { camera, loadedCamera, filmRolls } from "./e2e_fixtures.js";
+import { camera, loadedCamera, filmRolls, give } from "./e2e_fixtures.js";
 import { __vf } from "./engine/vf_engine.js";
 import { MARKER_KEY, serializeMarker, planMarker } from "./core/marker.js";
 import { VF_CODE, TITLE_CLEAR } from "./core/ui_codes.js";
@@ -20,6 +20,7 @@ import { fovForZoom } from "./core/zoom.js";
 import { NV_SIG } from "./core/nv_policy.js";
 import { PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM } from "./core/thermal.js";
 import { parseCam } from "./core/item_data.js";
+import { deleteRoll } from "./core/film_store.js";
 
 const Z = ZONES.viewfinder;
 const MOVEMENT = 2, SNEAK = 5, JUMP = 6, CAMERA_LOCK = 1;
@@ -1093,6 +1094,143 @@ test("viewfinder: the camera menu — Sneak + Aim opens it; [Mode] and [Zoom] go
             { shown: r2.shown.length, eject: eject.calls.length });
     } finally {
         cycle.restore(); tierOf.restore(); help.restore(); eject.restore(); frames?.restore();
+    }
+}, { nocheats: true });
+
+// ── v0.2 menu round: the camera menu while the work queue holds the film ─────────
+// A real shutter and a real Darkroom Table: the capture jobs are held with the E2E seam of engine/capture_area.js
+// (data.holdUntil, as tests/e2e/scripts/e2e_flow.js holds them — nothing in play holds a capture), the develop job is a
+// real one that waits behind ANOTHER photographer's held frame: a held capture keeps the queue's active slot, whatever
+// order the queue gives captures and developments. Held jobs are released within 400 ticks (the queue's watchdog).
+test("viewfinder: the camera menu while the work queue holds the film (v0.2) — two frames of a real shutter held in the queue: 'Film: 2/12 ∙ …' AND 'still being exposed', no [Eject film]; [Develop] at a Darkroom Table with the camera in hand on top of them: both lines; the frames stored and the development still waiting: the film line and 'snapshots are still being developed', no [Eject film] — ENGINE.film.eject would answer 'Camera busy'; the queue empty: the film line alone and [Eject film]", async () => {
+    const TABLE = "filmcam:darkroom_table";
+    const K = {
+        film: "filmcam.msg.menu.film", exposing: "filmcam.msg.menu.exposing", developing: "filmcam.vf.menu_developing", frames: "filmcam.vf.menu_frames",
+        eject: "filmcam.msg.menu.btn.eject", busy: "filmcam.msg.shot.busy", develop: "filmcam.msg.dark.btn.develop",
+    };
+    const GAP = 13; // between two presses of one player: past the press debounce (10) and the shot gap (12)
+    const jobsOf = (sim) => M.ctx.queue.jobsOf(sim.id);
+    const kinds = (sim) => jobsOf(sim).map((j) => j.kind).sort();
+    const buttons = (f) => (f?.buttons ?? []).map((b) => b.text?.translate);
+    /** The lang keys of the body's lines, in order (lines() joins them with "§r\n" text nodes). */
+    const lineKeys = (body) => (Array.isArray(body?.rawtext) ? body.rawtext : [body]).map((x) => x?.translate).filter(Boolean);
+    const filmArgs = (body) => (findKey(body, K.film)?.with?.rawtext ?? []).map((x) => x.text ?? x.translate);
+    const realRaise = async (sim) => {
+        sim.useItemInSlot(0);
+        const up = !!(await waitFor(() => isUp(sim), 12, 1));
+        if (up) await sleep(12); // past the shutter guard (10 ticks after a raise) and the debounce
+        return up;
+    };
+    /** The Shoot button with the raised camera; every capture job of the player is held where it is. */
+    const shootHeld = async (sim) => {
+        const n0 = handCam(sim)?.film?.n ?? 0;
+        sim.useItemInSlot(0);
+        await sleep(2);
+        for (const j of jobsOf(sim)) if (j.kind === "capture") j.data.holdUntil = system.currentTick + 380;
+        return (handCam(sim)?.film?.n ?? 0) - n0;
+    };
+    const releaseOf = (sim) => { for (const j of jobsOf(sim)) if (j.data && j.data.holdUntil) j.data.holdUntil = 0; };
+    /** Sneak + Aim on the lowered camera: the menu, closed again. */
+    const menuOf = async (sim) => {
+        const r = await drive(async () => { sim.useItemInSlot(0); }, [close], 6);
+        const f = r.shown.filter((x) => x.player === sim.name)[0];
+        return { f, lines: lineKeys(f?.body), buttons: buttons(f), errors: r.errors };
+    };
+    let tablePos, rollA, rollB;
+    scriptedStart();
+    captureStart();
+    try {
+        const a = await stander("filmcam_vf_mq_a", 6, 4);
+        const b = spawnSim("filmcam_vf_mq_b", Z.x0 + 12, Z.z0 + 4, 0);
+        check("the harness observes the photographer's actionbar", proveCapture(a), CAPTURE.calls.slice(-2));
+        camera(a, { slot: 0 });
+        filmRolls(a, 1, 1);
+        give(a, "minecraft:red_dye", 2, 2);
+        give(a, "minecraft:yellow_dye", 2, 3);
+        give(a, "minecraft:blue_dye", 2, 4);
+        camera(b, { slot: 0 });
+        filmRolls(b, 1, 1);
+        await sleep(14);
+        const e0 = M.ctx.health.errorCount;
+
+        // ── 1. two frames of a real shutter, both still in the queue ──
+        check("a real press raises the camera", await realRaise(a), vfOf(a));
+        const shot1 = await shootHeld(a);
+        await sleep(GAP - 2);
+        const shot2 = await shootHeld(a);
+        rollA = handCam(a)?.film?.roll;
+        check("two real shutter presses: the camera counts two frames, two capture jobs of that roll are in the queue (held)", shot1 === 1 && shot2 === 1 && handCam(a)?.film?.n === 2 &&
+            JSON.stringify(kinds(a)) === '["capture","capture"]' && jobsOf(a).every((j) => j.data?.roll === rollA), { shot1, shot2, film: handCam(a)?.film, jobs: kinds(a) });
+        input.jump(a);
+        await sleep(2);
+        check("Jump lowers the camera", restored(a), state(a));
+        input.sneaking(a, true);
+        await sleep(GAP);
+        const m1 = await menuOf(a);
+        check("(a) the menu while the roll's frames are still being exposed: 'Film: 2/12 ∙ <mode>' FIRST and the 'still being exposed' line under it (that line used to stand in the film line's place)",
+            JSON.stringify(m1.lines) === JSON.stringify([K.film, K.exposing]) && JSON.stringify(filmArgs(m1.f?.body)) === JSON.stringify(["2", "12", "filmcam.mode.plain"]), { lines: m1.lines, body: m1.f?.body });
+        check("…[View frames] first, no [Eject film]", m1.buttons[0] === K.frames && !m1.buttons.includes(K.eject) && m1.errors.length === 0, m1.buttons);
+
+        // ── 2. another photographer's frame, held: the queue's active slot stays taken after A's frames ──
+        check("the other photographer raises with a real press", await realRaise(b), vfOf(b));
+        const shotB = await shootHeld(b);
+        rollB = handCam(b)?.film?.roll;
+        input.jump(b);
+        check("the other photographer's frame is in the queue too (held)", shotB === 1 && JSON.stringify(kinds(b)) === '["capture"]' && !!rollB && rollB !== rollA, { shotB, jobs: kinds(b) });
+
+        // ── 3. [Develop] at the table with the camera in hand, the frames still exposing ──
+        input.sneaking(a, false);
+        const at = a.location;
+        tablePos = { x: Math.floor(at.x), y: Y, z: Math.floor(at.z) + 2 };
+        dim.setBlockType(tablePos, TABLE);
+        await sleep(GAP);
+        const rt = await drive(async () => { a.useItemInSlotOnBlock(0, tablePos, Direction.North, { x: 0.5, y: 0.5, z: 0 }); }, [press(K.develop)], 3);
+        check("a tap on the Darkroom Table with the camera in hand, [Develop snapshots: 2]: a real develop job joins the two captures", rt.left === 0 && rt.errors.length === 0 &&
+            JSON.stringify(kinds(a)) === '["capture","capture","develop"]', { jobs: kinds(a), shown: rt.shown.map((f) => buttons(f)), left: rt.left });
+        input.sneaking(a, true);
+        await sleep(GAP);
+        const m2 = await menuOf(a);
+        check("(b) frames still being exposed AND the development queued: the film line, then both lines — one per reason the film can't be ejected yet",
+            JSON.stringify(m2.lines) === JSON.stringify([K.film, K.exposing, K.developing]) && JSON.stringify(filmArgs(m2.f?.body)) === JSON.stringify(["2", "12", "filmcam.mode.plain"]), { lines: m2.lines, jobs: kinds(a) });
+        check("…no [Eject film]", m2.buttons[0] === K.frames && !m2.buttons.includes(K.eject), m2.buttons);
+
+        // ── 4. the frames are stored; the development waits (the queue's slot is the other photographer's held frame) ──
+        releaseOf(a);
+        await waitFor(() => !jobsOf(a).some((j) => j.kind === "capture"), 600, 1);
+        await sleep(GAP);
+        const premise = { a: kinds(a), b: kinds(b), stored: M.ctx.kv.ids().filter((k) => k.startsWith(`filmcam:fr|${rollA}|`)).length };
+        if (check("the scene for (c): both frames are stored, the player's only job is the development, still in the queue behind the other photographer's held frame",
+            JSON.stringify(premise.a) === '["develop"]' && JSON.stringify(premise.b) === '["capture"]' && premise.stored >= 2, premise)) {
+            const m3 = await menuOf(a);
+            check("(c) the film is being developed and nothing exposes: the film line and 'Snapshots are still being developed …' (before: the film line alone, [Eject film] gone without a word)",
+                JSON.stringify(m3.lines) === JSON.stringify([K.film, K.developing]), { lines: m3.lines, body: m3.f?.body });
+            check("…no [Eject film], [View frames] first", m3.buttons[0] === K.frames && !m3.buttons.includes(K.eject), m3.buttons);
+            const bar0 = CAPTURE.calls.length;
+            const rj = await drive(async () => { M.ENGINE.film.eject(a); }, [], 3);
+            check("the line tells the truth: ENGINE.film.eject now answers 'Camera busy, try again' — no confirmation, the film stays", actionbarWith(bar0, a.name, K.busy).length >= 1 &&
+                rj.shown.length === 0 && handCam(a)?.film?.n === 2 && JSON.stringify(kinds(a)) === '["develop"]', { shown: rj.shown.length, film: handCam(a)?.film, jobs: kinds(a) });
+        }
+
+        // ── 5. the queue empties: 'in a moment' has come ──
+        releaseOf(b);
+        await waitFor(() => M.ctx.queue.status().size === 0, 1500, 1);
+        await sleep(GAP);
+        const cam = handCam(a);
+        const c = a.getComponent("minecraft:inventory").container;
+        let snaps = 0;
+        for (let i = 0; i < c.size; i++) if (c.getItem(i)?.typeId.startsWith("filmcam:snapshot_")) snaps++;
+        check("the development is done: two snapshots, the film still in the camera (n 2, both frames marked developed)", snaps === 2 && cam?.film?.roll === rollA && cam.film.n === 2 &&
+            JSON.stringify(cam.film.dev) === "[0,1]", { snaps, film: cam?.film });
+        const m4 = await menuOf(a);
+        check("the menu now: the film line alone, and [Eject film] is back (after [View frames])", JSON.stringify(m4.lines) === JSON.stringify([K.film]) && m4.buttons[0] === K.frames && m4.buttons[1] === K.eject, { lines: m4.lines, buttons: m4.buttons });
+        check("no engine error on the way", M.ctx.health.errorCount === e0, M.ctx.health.errorCount - e0);
+    } finally {
+        try { for (const j of M.ctx.queue.jobs()) if (j.data && j.data.holdUntil) j.data.holdUntil = 0; } catch { /* */ }
+        captureEnd();
+        scriptedEnd();
+        try { if (tablePos) dim.setBlockType(tablePos, "minecraft:air"); } catch { /* */ }
+        await waitFor(() => M.ctx.queue.status().size === 0, 600, 2);
+        for (const r of [rollA, rollB]) try { if (r) deleteRoll(M.ctx.store, r); } catch { /* gone */ }
     }
 }, { nocheats: true });
 

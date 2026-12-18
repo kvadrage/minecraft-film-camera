@@ -426,3 +426,5 @@ filmcam.status.exposing=Frames being exposed: %s
 filmcam.status.capture_ms=capture time per tick: %s
 ## flow v0.2
 filmcam.viewer.again=Look again
+## menu v0.2
+filmcam.vf.menu_developing=Snapshots are still being developed: the film can be ejected in a moment

@@ -3,7 +3,7 @@
 // functions of the other areas are replaced by recorders and restored after each test.
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { createViewfinder, MENU_ZOOM, HINT_TICKS, SNEAK_KEY, JUMP_KEY, __vf } from "../../src/behavior_pack/scripts/engine/vf_engine.js";
+import { createViewfinder, menuJobs, MENU_ZOOM, HINT_TICKS, SNEAK_KEY, JUMP_KEY, __vf } from "../../src/behavior_pack/scripts/engine/vf_engine.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { initialState, isRaised, sneakLowerTick } from "../../src/behavior_pack/scripts/core/viewfinder.js";
 import { route, debounceInit } from "../../src/behavior_pack/scripts/core/press.js";
@@ -87,7 +87,9 @@ function fakePlayer(id = "p1", over = {}) {
 function fakeCtx(players = []) {
     const c = {
         tick: T0, handlers: new Map(), tasks: [], loads: [], timers: [], msgs: [], chats: [], sounds: [], status: [], errors: [],
-        sessions: new Map(), players, input: new Map(), mode: new Map(), prefs: new Map(), entities: [], jobs: new Map(),
+        sessions: new Map(), players, input: new Map(), mode: new Map(), prefs: new Map(), entities: [],
+        // the work queue's jobs (core/queue.js Job: playerId, kind, data) in the order ctx.queue.jobs() gives them
+        queue: [],
     };
     const ctx = {
         on: (name, fn) => { (c.handlers.get(name) ?? c.handlers.set(name, []).get(name)).push(fn); return () => {}; },
@@ -138,7 +140,12 @@ function fakeCtx(players = []) {
         chat: (p, key, args = []) => { checkKeyArgs(key, args, "vf chat"); c.chats.push({ player: p.id, key, args }); },
         sound: (p, id, o = {}) => c.sounds.push({ player: p.id, id, ...o }),
         prefs: { get: (p, n) => c.prefs.get(`${p.id}.${n}`), set: (p, n, v) => c.prefs.set(`${p.id}.${n}`, v) },
-        queue: { jobOf: (id) => c.jobs.get(id) },
+        // the real queue's three readers (engine/queue_engine.js): every job, a player's jobs, a player's first job
+        queue: {
+            jobs: () => [...c.queue],
+            jobsOf: (id) => c.queue.filter((j) => j.playerId === id),
+            jobOf: (id) => c.queue.find((j) => j.playerId === id),
+        },
     };
     return { c, ctx };
 }
@@ -763,8 +770,8 @@ test("the camera menu: body and buttons; [Mode] and [Zoom] store on the camera a
         assert.ok(rec.calls.some((x) => x.fn === "viewer.cycleTier"));
         assert.deepEqual(rec.calls.find((x) => x.fn === "book.openChapter")?.args[1], "camera");
         assert.equal(c.sounds.filter((x) => x.id === "item.book.page_turn").length, 4);
-        // a film loaded with shot frames: [View frames] first (v0.2), [Eject film] next → ENGINE.film.eject; with a job:
-        // no [Eject film], 'Exposing…' for a capture
+        // a film loaded with shot frames: [View frames] first (v0.2), [Eject film] next → ENGINE.film.eject; with a capture
+        // of the roll in the queue: no [Eject film], the 'still being exposed' line UNDER the film line
         p.hand.dp.set("filmcam:cam", serializeCam({ ...cam, film: { roll: "r0ll0001", n: 3, cap: 12, by: "p1", byId: "p1", m: "p1p1p1" } }));
         platform.answers.push(pressBtn("filmcam.msg.menu.btn.eject"));
         await vf.menu(p, {});
@@ -772,13 +779,14 @@ test("the camera menu: body and buttons; [Mode] and [Zoom] store on the camera a
         assert.ok(hasKey(f.body, "filmcam.msg.menu.film"));
         assert.deepEqual(f.buttons.map((b) => b.text.translate).slice(0, 3), ["filmcam.vf.menu_frames", "filmcam.msg.menu.btn.eject", "filmcam.msg.menu.btn.mode"]);
         assert.ok(rec.calls.some((x) => x.fn === "film.eject"));
-        c.jobs.set("p1", { kind: "capture" });
+        c.queue.push({ jobId: "j1", playerId: "p1", kind: "capture", data: { roll: "r0ll0001", i: 2 } });
         await vf.menu(p, {});
         const fj = platform.shown.at(-1);
         assert.ok(hasKey(fj.body, "filmcam.msg.menu.exposing") && !fj.buttons.some((b) => b.text.translate === "filmcam.msg.menu.btn.eject"));
+        assert.ok(hasKey(fj.body, "filmcam.msg.menu.film"), "…and still 'Film: 3/12 ∙ <mode>' (the line used to take its place)");
         assert.equal(fj.buttons[0].text.translate, "filmcam.vf.menu_frames", "the frames so far can be viewed while one is being captured");
         // a forged index, and a slot change between showing and answering: nothing happens
-        c.jobs.clear();
+        c.queue.length = 0;
         const before = p.hand.dp.get("filmcam:cam");
         platform.answers.push(() => ({ canceled: false, selection: 99 }));
         await vf.menu(p, {});
@@ -846,6 +854,156 @@ test("v0.2 the camera menu's [View frames] (owner wish 5): only with shot frames
         platform.answers.push((form) => { film(0, "r0ll0002"); return pressBtn("filmcam.vf.menu_frames")(form); });
         await vf.menu(p, {});
         assert.equal(calls.length, 3, "no shot frames any more: not opened");
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+// ── v0.2: the camera menu while the work queue holds the film ───────────────────
+const ROLL = "r0ll0001";
+/** Jobs as the work queue holds them (core/queue.js Job): the menu's player is p1, its camera abcd1234 holds ROLL. */
+const JOB = Object.freeze({
+    capMine: { playerId: "p1", kind: "capture", data: { roll: ROLL, i: 2 } },
+    capMine2: { playerId: "p1", kind: "capture", data: { roll: ROLL, i: 1 } },
+    capMine3: { playerId: "p1", kind: "capture", data: { roll: ROLL, i: 0 } },
+    capMineOtherRoll: { playerId: "p1", kind: "capture", data: { roll: "r0ll0002", i: 0 } }, // shot with their other camera
+    capTheirsThisRoll: { playerId: "p2", kind: "capture", data: { roll: ROLL, i: 2 } }, // the camera was handed over
+    capTheirs: { playerId: "p2", kind: "capture", data: { roll: "r0ll0009", i: 0 } },
+    devMineCam: { playerId: "p1", kind: "develop", data: { roll: ROLL, camId: "abcd1234" } }, // the table with this camera in hand
+    devMineFilm: { playerId: "p1", kind: "develop", data: { roll: "r0ll0003" } }, // an Exposed Film of theirs
+    devTheirsCamThisRoll: { playerId: "p2", kind: "develop", data: { roll: ROLL, camId: "abcd1234" } },
+    devTheirsFilmThisRoll: { playerId: "p2", kind: "develop", data: { roll: ROLL } }, // a copy as an Exposed Film: the rewind does not wait for it
+    devTheirs: { playerId: "p2", kind: "develop", data: { roll: "r0ll0009", camId: "zzzz9999" } },
+});
+const MENU_FILM = "filmcam.msg.menu.film", MENU_EXPOSING = "filmcam.msg.menu.exposing", MENU_DEVELOPING = "filmcam.vf.menu_developing";
+/** The body's lines: lines() joins them with "§r\n". */
+const bodyLines = (body, code) => renderLine(body, code).split("§r\n");
+const bodyKeys = (body) => [MENU_FILM, MENU_EXPOSING, MENU_DEVELOPING, "filmcam.vf.menu_ready", "filmcam.msg.menu.nofilm"].filter((k) => hasKey(body, k));
+
+test("v0.2 menuJobs: what in the work queue keeps a film in its camera — the roll's captures (anyone's) and the player's own, the player's development and anyone's of this roll in a camera; every job is read, whatever its place", () => {
+    const J = JOB;
+    assert.deepEqual(menuJobs([], "p1", ROLL), { exposing: 0, developing: 0, held: false });
+    assert.deepEqual(menuJobs(undefined, "p1", ROLL), { exposing: 0, developing: 0, held: false });
+    assert.deepEqual(menuJobs([J.capMine], "p1", ROLL), { exposing: 1, developing: 0, held: true });
+    assert.deepEqual(menuJobs([J.capMine3, J.capMine2, J.capMine], "p1", ROLL), { exposing: 3, developing: 0, held: true });
+    assert.deepEqual(menuJobs([J.devMineCam], "p1", ROLL), { exposing: 0, developing: 1, held: true });
+    // the player's first job alone tells half of it (what the menu read before): the same answer in every order, among other players' jobs
+    for (const q of [[J.capMine, J.devMineCam], [J.devMineCam, J.capMine], [J.capTheirs, J.devMineCam, J.devTheirs, J.capMine], [J.capMine, J.capTheirs, J.devTheirs, J.devMineCam]]) {
+        assert.deepEqual(menuJobs(q, "p1", ROLL), { exposing: 1, developing: 1, held: true }, q.map((j) => `${j.playerId}:${j.kind}`).join(" "));
+    }
+    assert.deepEqual(menuJobs([J.capTheirsThisRoll], "p1", ROLL), { exposing: 1, developing: 0, held: true }, "the roll's frames, whoever shot them");
+    assert.deepEqual(menuJobs([J.devTheirsCamThisRoll], "p1", ROLL), { exposing: 0, developing: 1, held: true }, "this roll developed in a camera: the rewind waits for it");
+    assert.deepEqual(menuJobs([J.capMineOtherRoll], "p1", ROLL), { exposing: 1, developing: 0, held: true }, "the player's own captures of another roll: the eject is refused all the same");
+    assert.deepEqual(menuJobs([J.devMineFilm], "p1", ROLL), { exposing: 0, developing: 1, held: true });
+    assert.deepEqual(menuJobs([J.capTheirs, J.devTheirs, J.devTheirsFilmThisRoll], "p1", ROLL), { exposing: 0, developing: 0, held: false }, "other players' work on other films holds nothing here");
+    // no film loaded: only the player's own jobs count (nothing is 'of the roll'); junk entries are skipped
+    assert.deepEqual(menuJobs([J.capTheirsThisRoll, J.devTheirsCamThisRoll], "p1", undefined), { exposing: 0, developing: 0, held: false });
+    assert.deepEqual(menuJobs([null, {}, { playerId: "p2" }, { kind: "capture" }, { playerId: "p2", kind: "capture", data: null }], "p1", ROLL), { exposing: 0, developing: 0, held: false });
+    assert.deepEqual(menuJobs([{ playerId: "p1", kind: "repair" }], "p1", ROLL), { exposing: 0, developing: 0, held: true }, "a job of the player of a kind the menu has no line for still holds the film");
+});
+
+test("v0.2 the camera menu tells the truth about the film in every combination: 'Film: 3/12 ∙ <mode>' always, plus one line while frames are still being exposed, plus one while snapshots are being developed — and [Eject film] is offered exactly when neither is there", async () => {
+    const J = JOB;
+    const { p, c, vf, rec, platform } = setup();
+    const film = (n = 3) => p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "plain", zoom: 1, film: { roll: ROLL, n, cap: 12, by: "p1", byId: "p1", m: "p1".repeat(n) } }));
+    const page = async (queue) => {
+        c.queue = [...queue];
+        await vf.menu(p, {});
+        const f = platform.shown.at(-1);
+        return { f, keys: bodyKeys(f.body), buttons: f.buttons.map((b) => b.text.translate) };
+    };
+    const EJECT = "filmcam.msg.menu.btn.eject";
+    /** [the queue, the body's lines in order, is [Eject film] offered, what the case is] */
+    const CASES = [
+        [[], [MENU_FILM], true, "nothing in the queue"],
+        [[J.capMine], [MENU_FILM, MENU_EXPOSING], false, "(a) a capture of the loaded roll: the film line stays, the line is added"],
+        [[J.capMine3, J.capMine2, J.capMine], [MENU_FILM, MENU_EXPOSING], false, "three captures: one line"],
+        [[J.devMineCam], [MENU_FILM, MENU_DEVELOPING], false, "(c) the film is being developed with the camera in hand: said, not just a missing button"],
+        [[J.devMineFilm], [MENU_FILM, MENU_DEVELOPING], false, "the player's Exposed Film is being developed: the eject is refused, said"],
+        [[J.capMine, J.devMineCam], [MENU_FILM, MENU_EXPOSING, MENU_DEVELOPING], false, "(b) a capture ahead of the development: both lines"],
+        [[J.devMineCam, J.capMine], [MENU_FILM, MENU_EXPOSING, MENU_DEVELOPING], false, "(b) the development ahead of the capture: both lines"],
+        [[J.capTheirs, J.devMineCam, J.devTheirs, J.capMine2, J.capMine], [MENU_FILM, MENU_EXPOSING, MENU_DEVELOPING], false, "the player's jobs anywhere among other players'"],
+        [[J.capTheirsThisRoll], [MENU_FILM, MENU_EXPOSING], false, "the roll's frames shot by the camera's last holder"],
+        [[J.devTheirsCamThisRoll], [MENU_FILM, MENU_DEVELOPING], false, "this roll developed in a camera by another player"],
+        [[J.capMineOtherRoll], [MENU_FILM, MENU_EXPOSING], false, "the player's frames on another film still expose"],
+        [[J.capTheirs, J.devTheirs, J.devTheirsFilmThisRoll], [MENU_FILM], true, "other players' work on other films: nothing to say, the eject works"],
+    ];
+    try {
+        film();
+        for (const [queue, want, eject, what] of CASES) {
+            const r = await page(queue);
+            assert.deepEqual(r.keys, want, what);
+            assert.equal(bodyLines(r.f.body, "en_US").length, want.length, `${what}: one line each (${JSON.stringify(bodyLines(r.f.body, "en_US"))})`);
+            assert.equal(r.buttons.includes(EJECT), eject, `${what}: [Eject film]`);
+            assert.equal(r.buttons[0], "filmcam.vf.menu_frames", `${what}: [View frames] first`);
+        }
+        // the lines as a player reads them, in both languages
+        const both = (await page([J.devMineCam, J.capMine])).f.body;
+        assert.deepEqual(bodyLines(both, "en_US"), [
+            "Film: 3/12 ∙ Plain view",
+            "The last frames are still being exposed: the film can be ejected in a moment",
+            "Snapshots are still being developed: the film can be ejected in a moment",
+        ]);
+        assert.deepEqual(bodyLines(both, "ru_RU"), [
+            "Плёнка: 3/12 ∙ Обычный вид",
+            "Последние кадры ещё готовятся: плёнку можно будет вынуть чуть позже",
+            "Снимки ещё проявляются: плёнку можно будет вынуть чуть позже",
+        ]);
+        // a film with nothing shot yet: the same rules (no [View frames])
+        film(0);
+        const r0 = await page([J.devMineFilm]);
+        assert.deepEqual([r0.keys, r0.buttons.includes(EJECT), r0.buttons.includes("filmcam.vf.menu_frames")], [[MENU_FILM, MENU_DEVELOPING], false, false]);
+        // no film loaded: nothing to eject, so nothing about the queue — 'Film: ready' / 'No film' alone
+        p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "plain", zoom: 1, film: null }));
+        p.inv = ["filmcam:film"];
+        assert.deepEqual((await page([J.capMineOtherRoll, J.devMineFilm])).keys, ["filmcam.vf.menu_ready"]);
+        p.inv = [];
+        const none = await page([J.capMineOtherRoll, J.devMineFilm]);
+        assert.deepEqual([none.keys, none.buttons.includes(EJECT)], [["filmcam.msg.menu.nofilm"], false]);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
+test("v0.2 the camera menu's [Eject film]: pressed with nothing in the queue → ENGINE.film.eject; a job that came in while the menu was open → no eject, the menu again with its line; a queue that can't be read hides nothing (the eject asks it itself)", async () => {
+    const pressBtn = (key) => (form) => {
+        const i = form.buttons.findIndex((b) => hasKey(b.text, key));
+        return i < 0 ? { canceled: true } : { canceled: false, selection: i };
+    };
+    const EJECT = "filmcam.msg.menu.btn.eject";
+    const { p, c, ctx, vf, rec, platform } = setup();
+    const ejects = () => rec.calls.filter((x) => x.fn === "film.eject").length;
+    try {
+        p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "plain", zoom: 1, film: { roll: ROLL, n: 3, cap: 12, by: "p1", byId: "p1", m: "p1p1p1" } }));
+        platform.answers.push(pressBtn(EJECT));
+        await vf.menu(p, {});
+        assert.equal(ejects(), 1, "nothing in the queue: the eject");
+        // the development starts between the page and the press (another player's, of this roll in a camera)
+        const n = platform.shown.length;
+        platform.answers.push((form) => { c.queue.push(JOB.devTheirsCamThisRoll); return pressBtn(EJECT)(form); }, () => ({ canceled: true }));
+        await vf.menu(p, {});
+        assert.equal(ejects(), 1, "held now: ENGINE.film.eject is not called (it would answer 'Camera busy')");
+        assert.equal(platform.shown.length, n + 2, "the menu again");
+        const again = platform.shown.at(-1);
+        assert.deepEqual(bodyKeys(again.body), [MENU_FILM, MENU_DEVELOPING], "…and it says why");
+        assert.ok(!again.buttons.some((b) => b.text.translate === EJECT));
+        // the film changed meanwhile (another roll loaded): nothing, the menu closes
+        c.queue.length = 0;
+        const n2 = platform.shown.length;
+        platform.answers.push((form) => {
+            p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "plain", zoom: 1, film: { roll: "r0ll0002", n: 1, cap: 12, by: "p1", byId: "p1", m: "p1" } }));
+            return pressBtn(EJECT)(form);
+        });
+        await vf.menu(p, {});
+        assert.deepEqual([ejects(), platform.shown.length], [1, n2 + 1]);
+        // a queue whose jobs can't be read: the button stays (ENGINE.film.eject checks the queue itself), no engine error
+        ctx.queue.jobs = () => { throw new Error("queue broke"); };
+        platform.answers.push(pressBtn(EJECT));
+        await vf.menu(p, {});
+        assert.ok(platform.shown.at(-1).buttons.some((b) => b.text.translate === EJECT));
+        assert.equal(ejects(), 2);
         assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
