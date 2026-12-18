@@ -1647,6 +1647,52 @@ test("thermal hot blocks (F49): the marker sits just outside the block on the si
     }
 });
 
+test("thermal v0.2 water (the walk: the line of sight passes through water on BDS 1.26.70.3 — a cow under 4.6 blocks of water glowed): a mob in water (isInWater) is seen through a little water, dimmed at the surface, and hidden by deep water; the water is read with getBlock (a liquid or a waterlogged block), the line-of-sight ray is unchanged", () => {
+    // the viewer on a tower: its eye (70.5, -48.38, 10.5) looks south; a tank of water x 64…77, z 14…22, y -61…-56 (its
+    // surface at y -55); three cows 8 blocks out with their backs 1, 2.5 and 4.5 blocks under the surface
+    const { p, c, vf, rec } = setup({ location: { x: 70.5, y: -50, z: 10.5 } });
+    try {
+        const inTank = (l) => l.x >= 64 && l.x <= 77 && l.z >= 14 && l.z <= 22 && l.y >= -61 && l.y <= -56;
+        let reads = 0;
+        p.dimension.getBlock = (l) => {
+            reads++;
+            return inTank(l) ? { typeId: "minecraft:water", isLiquid: true, isWaterlogged: false } : { typeId: "minecraft:air", isLiquid: false, isWaterlogged: false };
+        };
+        const world = wallWorld([]); // the ray passes the water (BDS 1.26.70.3, liquids yes / passable no)
+        p.dimension.getBlockFromRay = world;
+        const cow = (id, x, top, inWater = true) => fakeMob(id, "minecraft:cow", { x, y: top - 0.65, z: 18.5 }, { x: 0.45, y: 0.65, z: 0.45 }, { isInWater: inWater });
+        const cows = [cow("d1", 67.5, -56), cow("d25", 70.5, -57.5), cow("d45", 73.5, -59.5)];
+        p.dimension.getEntities = (o) => queryEntities(cows, o);
+        p.hand.dp.set("filmcam:cam", serializeCam({ v: 1, id: "abcd1234", mode: "thermal", zoom: 1, film: null }));
+        vf.raise(p, {});
+        advance(c, 15);
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        const near = (x) => heat.filter((h) => {
+            const eye = p.getHeadLocation();
+            const k = (18.5 - eye.z) / (h.loc.z - eye.z);
+            return Math.abs(eye.x + (h.loc.x - eye.x) * k - x) < 0.6;
+        });
+        assert.ok(near(67.5).length >= 2 && near(70.5).length >= 2, `1 and 2.5 blocks under: shown (${JSON.stringify(vf.thermal.stats)})`);
+        for (const h of [...near(67.5), ...near(70.5)]) {
+            assert.deepEqual(h.m.rgb, [OCC_DIM, 0.45 * OCC_DIM, 0.05 * OCC_DIM], "dimmed");
+            assert.ok(h.loc.y > -55, `in front of the water's surface: y ${h.loc.y}`);
+        }
+        assert.equal(near(73.5).length, 0, "4.5 blocks under: hidden");
+        assert.ok(vf.thermal.stats.water > 0 && reads > 0);
+        const occ = world.calls.filter((o) => o?.includePassableBlocks === false);
+        assert.ok(occ.length > 0 && occ.every((o) => o.includeLiquidBlocks === true), "the line-of-sight ray as before (the hot grid's rays are the ones with passable blocks)");
+        assert.deepEqual(c.errors, []);
+        // the same cows read as not in water: the water is not seen (the walk's bug) — every one bright
+        for (const m of cows) m.isInWater = false;
+        const n = p.particles.length;
+        advance(c, 12);
+        const later = p.particles.slice(n).filter((x) => x.id === PARTICLE_ID);
+        assert.ok(later.length >= 6 && later.every((h) => h.m.rgb[0] === 1), "isInWater false: no water walk");
+    } finally {
+        rec.restore();
+    }
+});
+
 test("thermal v0.2 the herd (the walk's skeptic: 24 cows 6–14 blocks ahead used up the 40 rays every emission; 4 cows ~25 blocks out in clear sight above them never got a marker): all 28 are candidates and every one gets a marker in the first emissions; the served map keeps only the candidates", () => {
     const herd = [];
     for (let r = 0; r < 4; r++) for (let i = 0; i < 6; i++) herd.push(fakeMob(`h${r}${i}`, "minecraft:cow", { x: 65.5 + 2 * i, y: -59.35, z: 16.5 + 2.5 * r }, { x: 0.45, y: 0.65, z: 0.45 }));

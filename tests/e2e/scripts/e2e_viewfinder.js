@@ -890,6 +890,72 @@ test("viewfinder: thermal v0.2 a wall exactly 3 thick (the walk: it never showed
     }
 }, { nocheats: true });
 
+test("viewfinder: thermal v0.2 water counts as a wall (the walk: a cow under 4.6 blocks of water glowed — the line-of-sight ray passes through water on BDS 1.26.70.3) — a tank 1, 3 and 6 blocks deep with an adult cow on each floor, seen from a tower: 1 deep shows (its back above the water), 3 deep shows dimmed at the surface, 6 deep is hidden; the rays' answer through the water is logged", async () => {
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
+    const mobs = [], fills = [];
+    const fill = filler(fills);
+    let W, hold;
+    try {
+        // the tower: the viewer's feet at Y+10 (eye Y+11.62) at (X0, Z0); the tank z Z0+5…Z0+14 (walls) with water
+        // z Z0+6…Z0+13, surface at Y+6: x X0-7…X0-3 1 deep, X0-2…X0+2 3 deep, X0+3…X0+7 6 deep
+        fill(X0, Y, Z0, X0, Y + 9, Z0, "stone");
+        fill(X0 - 8, Y, Z0 + 5, X0 + 8, Y + 5, Z0 + 14, "stone");
+        fill(X0 - 7, Y + 5, Z0 + 6, X0 - 3, Y + 5, Z0 + 13, "water");
+        fill(X0 - 2, Y + 3, Z0 + 6, X0 + 2, Y + 5, Z0 + 13, "water");
+        fill(X0 + 3, Y, Z0 + 6, X0 + 7, Y + 5, Z0 + 13, "water");
+        const sim = spawnSim("filmcam_vf_water", X0, Z0 - 1, 0);
+        sim.teleport({ x: X0 + 0.5, y: Y + 10, z: Z0 + 0.5 }, { dimension: dim, rotation: { x: 0, y: 0 } });
+        camera(sim, { slot: 0, mode: "thermal" });
+        const spots = [{ x: X0 - 4.5, y: Y + 5, z: Z0 + 12.5, deep: 1 }, { x: X0 + 0.5, y: Y + 3, z: Z0 + 12.5, deep: 3 }, { x: X0 + 5.5, y: Y, z: Z0 + 12.5, deep: 6 }];
+        const cows = spots.map((sp) => pinnedMob(mobs, "minecraft:cow", sp));
+        // cows float up in water: each is put back on its floor every tick
+        hold = system.runInterval(() => {
+            for (const [i, c] of cows.entries()) try { if (c.isValid) c.teleport({ x: spots[i].x, y: spots[i].y, z: spots[i].z }); } catch { /* */ }
+        }, 1);
+        await sleep(16);
+        check("raised in the thermal view on the tower", raiseNow(sim) && vfOf(sim)?.mode === "thermal", { vf: vfOf(sim), loc: sim.location });
+        const T = __vf.engine?.thermal;
+        await sleep(20);
+        W = watchEmissions(T, sim.id);
+        await sleep(21);
+        W.stop();
+        const eye = sim.getHeadLocation();
+        // what the server answers for a ray through the water (both option sets) and what it reads in the water
+        const probe = (to, passable) => {
+            const d = { x: to.x - eye.x, y: to.y - eye.y, z: to.z - eye.z }, n = Math.hypot(d.x, d.y, d.z);
+            try {
+                const h = dim.getBlockFromRay(eye, { x: d.x / n, y: d.y / n, z: d.z / n }, { maxDistance: 60, includeLiquidBlocks: true, includePassableBlocks: passable });
+                return h ? { block: h.block.typeId, y: h.block.location.y, face: String(h.face) } : null;
+            } catch (e) { return String(e); }
+        };
+        const waterCell = dim.getBlock({ x: X0 + 5, y: Y + 2, z: Z0 + 10 });
+        const rays = cows.map((c) => ({ deep: spots[cows.indexOf(c)].deep, noPassable: probe(c.getAABB().center, false), passable: probe(c.getAABB().center, true), inWater: c.isInWater, centre: c.getAABB().center }));
+        info("the water tank (the line-of-sight ray: liquids yes, passable no)", { rays, water: { typeId: waterCell?.typeId, isLiquid: waterCell?.isLiquid, isWaterlogged: waterCell?.isWaterlogged },
+            emissions: W.list.length, stats: W.list.at(-1)?.stats, eye });
+        check("the scene: three adult cows in the water (isInWater), each on its floor, the eye above the surface", cows.every((c) => c.isInWater === true && c.getAABB().extent.y > 0.6) &&
+            cows.every((c, i) => Math.abs(c.location.y - spots[i].y) < 0.3) && eye.y > Y + 6, rays);
+        check("the water is a liquid to the script (getBlock: isLiquid)", waterCell?.isLiquid === true, waterCell?.typeId);
+        const of = (c) => W.list.flatMap((e) => e.spawns.filter((sp) => sp.id === c.id));
+        const per = (c) => W.list.filter((e) => e.spawns.some((sp) => sp.id === c.id)).length;
+        check("1 deep: shown in every emission (its back above the water)", W.list.length >= 5 && per(cows[0]) === W.list.length, { per: per(cows[0]), marks: of(cows[0]).slice(0, 3) });
+        check("3 deep (its back 1.7 under): shown in every emission, dimmed, in front of the water's surface (y > Y+6) on its line of sight",
+            per(cows[1]) === W.list.length && of(cows[1]).every((sp) => sp.rgb[0] === OCC_DIM && sp.y > Y + 6 && angleAt(eye, sp, cows[1].getAABB().center) < 0.12), { per: per(cows[1]), marks: of(cows[1]).slice(0, 3) });
+        check("6 deep (its back 4.7 under): hidden — deep water hides it, as the handbook says", of(cows[2]).length === 0 && cows[2].isValid, { marks: of(cows[2]).slice(0, 3) });
+        check("water seen by the water walk (core stats), no ray threw", W.list.some((e) => (e.stats?.water ?? 0) > 0) && W.list.every((e) => (e.stats?.throws ?? 0) === 0), W.list.at(-1)?.stats);
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        W?.stop();
+        if (hold !== undefined) system.clearRun(hold);
+        for (const e of mobs) try { e.remove(); } catch { /* */ }
+        // water first (so nothing flows), then the stone
+        cmd(`fill ${X0 - 8} ${Y} ${Z0 + 5} ${X0 + 8} ${Y + 5} ${Z0 + 14} air`);
+        for (const f of fills) cmd(`fill ${f[0]} ${f[1]} ${f[2]} ${f[3]} ${f[4]} ${f[5]} air`);
+        clearItems({ x: X0 + 0.5, y: Y, z: Z0 + 10 }, 12);
+    }
+}, { nocheats: true });
+
 test("viewfinder: thermal v0.2 the herd (the walk's skeptic: 24 adult cows 6–14 blocks ahead, 4 cows ~25 blocks out in clear sight above them never got a marker in 3.5 s) — all 28 are candidates and every one gets a marker within 9 ticks (3 emissions); rays ≤ 40 and spawns ≤ 48 per emission; rays and script time per emission are logged", async () => {
     const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
     const mobs = [], fills = [];

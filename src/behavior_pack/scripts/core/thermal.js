@@ -43,8 +43,17 @@
 //    between the line and the near face's normal, that cosine taken as at least XRAY_COS_MIN: a line within 60° of
 //    square on to the wall measures the wall's own thickness; a more grazing line counts half the stone along it (a
 //    3-thick wall then hides from about 60° on, a 4-thick one at every angle).
-//    Players: like mobs, but through blocks only when not sneaking. A ray that throws (a non-ticking chunk) hides that
-//    aim.
+//    Water (the v0.2 walk: the line-of-sight ray passes through water on BDS 1.26.70.3, so deep water hid nothing):
+//    for a candidate the engine reads as in water (Entity.isInWater) each aim walks the water cells back from the aim
+//    toward the eye (waterWalk over the engine's block reads, at most WATER_WALK_MAX blocks): an aim inside water is
+//    occluded from where the line enters that water, the water's surface is the face, and the span reaches the aim — so
+//    a mob under a little water shows dimmed, under deep water (thicker than XRAY_SPAN by the same rule) it is hidden,
+//    a mob swimming at the surface shows bright above it and dimmed below, a mob in a puddle the same. No reverse ray is
+//    needed for an aim in water (the water reaches it). The viewer's own eye is never in water (core/standing.js refuses
+//    the raise there); water elsewhere on a line — a waterfall in front of a mob on land — is not seen (the ray passes
+//    it), a known limit.
+//    Players: like mobs, but through blocks (and water) only when not sneaking. A ray that throws (a non-ticking chunk)
+//    hides that aim.
 //    The herd (the v0.2 walk's skeptic: 24 cows ahead used up the 40 rays every emission, 4 cows behind them in clear
 //    sight never got a marker): an emission first gives every candidate ONE aim (its middle point), those served least
 //    recently first (env.served, per viewer: a candidate that got no ray last time leads the next emission), and only
@@ -70,7 +79,7 @@
 
 import { entityColor, DEFAULT_ENTITY_COLOR, HEAT_MARKER_RGB } from "../data/entity_colors_v1.js";
 import { blockColor } from "../data/block_colors_v1.js";
-import { basisFromView, rayCamera, rayDir } from "./raymath.js";
+import { basisFromView, rayCamera, rayDir, rayExitCell } from "./raymath.js";
 import { QUERY_MAX, viewHalfAngle, inCone, sphereInCone, nearestInCone as nearestIn } from "./entity_view.js";
 
 export const PARTICLE_ID = "filmcam:heat";
@@ -131,6 +140,8 @@ export const XRAY_SPAN = 3;
 export const XRAY_COS_MIN = 0.5;
 /** Rounding allowance of the thickness test (a 3-thick wall measures 3 ± 1e-12). */
 export const SPAN_EPS = 1e-6;
+/** An aim's walk back through water stops here: more water than this along the line hides it at any angle (XRAY_SPAN / XRAY_COS_MIN). */
+export const WATER_WALK_MAX = XRAY_SPAN / XRAY_COS_MIN;
 /** An occluded marker sits at least this far in front of the occluder's near face (the spike's occPull). */
 export const OCC_PULL = 0.15;
 /** The colour factor of an occluded marker (additive particle: dimmer; retail: distinguishable at night). */
@@ -179,6 +190,7 @@ export const XRAY_PLAYERS = "notSneaking";
  */
 /** @typedef {{id: string, heat: HeatClass, dist: number, isPlayer: boolean}} Candidate */
 /** @typedef {{x: number, y: number, z: number, rgb: readonly number[], size: number, id?: string}} Spawn  id: the candidate it marks (none for a hot block) */
+/** @typedef {import("./raymath.js").Face} Face */
 /** @typedef {{key: string, p: Vec3, dist: number}} HotBlock */
 /** @typedef {{block: Vec3, typeId: string, point: Vec3, dir: Vec3, dist: number}} RayHit  one grid ray's hit */
 
@@ -500,6 +512,13 @@ export function isHotBlock(typeId) {
     return blockColor(typeId)?.hot === true;
 }
 
+/** Outward face normals (core/raymath.js Face names). @type {Readonly<Record<Face, Vec3>>} */
+export const FACE_NORMAL = Object.freeze({
+    Up: Object.freeze({ x: 0, y: 1, z: 0 }), Down: Object.freeze({ x: 0, y: -1, z: 0 }),
+    North: Object.freeze({ x: 0, y: 0, z: -1 }), South: Object.freeze({ x: 0, y: 0, z: 1 }),
+    East: Object.freeze({ x: 1, y: 0, z: 0 }), West: Object.freeze({ x: -1, y: 0, z: 0 }),
+});
+
 /**
  * One grid cycle's hits → the hot blocks: hot ids only, one per block (the nearest hit), nearest first, at most
  * HOT_MAX; each at its hit point pulled HOT_PULL toward the eye.
@@ -540,7 +559,8 @@ export function collectHot(hits) {
  */
 /** @typedef {{t: number, cos: number, n?: Vec3}} OccHit  the first block on an occlusion ray: its entry distance (Infinity: none), |cos| of the struck face and that face's outward normal (when known) */
 /** @typedef {(from: Vec3, dir: Vec3, dist: number) => OccHit | null} OcclusionRay  the engine's ray up to `dist` blocks; null: it threw (a non-ticking chunk) */
-/** @typedef {{id: string, heat: HeatClass, box: Aabb, isPlayer?: boolean, sneaking?: boolean}} EmitCandidate  a candidate with a fresh box */
+/** @typedef {{id: string, heat: HeatClass, box: Aabb, isPlayer?: boolean, sneaking?: boolean, inWater?: boolean}} EmitCandidate  a candidate with a fresh box (inWater: Entity.isInWater at the emission) */
+/** @typedef {(q: Vec3, u: Vec3, max: number) => {back: number, cos: number} | null} WaterProbe  the engine's waterWalk over the dimension's blocks; null: it threw */
 /**
  * @typedef {{tick: number, farD: number, p?: Vec3, n?: Vec3}} SpanEntry  a candidate's far occluding surface at a tick: its
  *   distance from the eye on the aim that measured it, and (when the reverse ray named its face) a point of it and its
@@ -560,12 +580,13 @@ export function collectHot(hits) {
  * @property {Map<string, SpanEntry>} spans this viewer's span cache (candidate id → entry), updated in place
  * @property {Map<string, number>} [served] this viewer's candidates → the tick their first aim last got all the rays it
  *   needed (updated in place): the least recently served lead the next emission (the herd fix); without it, nearest first
+ * @property {WaterProbe} [water] the water around an aim of an in-water candidate (waterWalk); without it no water is seen
  * @property {number} [budgetLeft] what the tick budget still allows (default TICK_BUDGET)
  */
 /**
- * @typedef {{clear: number, occluded: number, top: number, hidden: number, skipped: number, unseen: number, los: number, back: number, cached: number, throws: number, extra: number}} EmitStats
- *   skipped: candidates that got no aim this emission for want of rays or spawns (they lead the next one); extra: the
- *   near candidates' other aims drawn after every candidate had its first
+ * @typedef {{clear: number, occluded: number, top: number, hidden: number, skipped: number, unseen: number, los: number, back: number, cached: number, throws: number, water: number, extra: number}} EmitStats
+ *   skipped: candidates that got no aim this emission for want of rays or spawns (they lead the next one); water: aims
+ *   inside water; extra: the near candidates' other aims drawn after every candidate had its first
  */
 /** @typedef {{spawns: Spawn[], rays: number, stats: EmitStats}} Emission */
 
@@ -652,7 +673,7 @@ export function aimCount(box, eye) {
  * the line and the normal of the face the line enters it by, that cosine at least XRAY_COS_MIN — a wall's own thickness
  * for every line within 60° of square on to it (the span alone is thickness / cos θ: a 3-thick wall read 3.02 or more
  * on every line not level and square to it, so it never showed the mob — the v0.2 walk); half the span for a more
- * grazing line.
+ * grazing line. Water is measured the same way against its surface.
  * @param {number} span the occluded span along the line (blocks)
  * @param {number} [cos] |line · the near face's normal| (default 1: head-on)
  * @returns {number}
@@ -663,10 +684,38 @@ export function occluderThickness(span, cos = 1) {
 }
 
 /**
+ * The water around an aim, walked back from the aim toward the eye (the engine's in-water candidates): cell by cell
+ * along −u from the aim's cell while `isWater` says the cell is water (a liquid or a waterlogged block), at most `max`
+ * blocks. → back: how far back from the aim the line leaves the water (0: the aim's cell is not water; Infinity: still
+ * in water after `max`), cos: |u · the normal of the face it leaves the water by| (the surface seen straight down: 1).
+ * @param {Vec3} q the aim
+ * @param {Vec3} u the unit direction eye → aim
+ * @param {number} max
+ * @param {(cell: Vec3) => boolean} isWater
+ * @returns {{back: number, cos: number}}
+ */
+export function waterWalk(q, u, max, isWater) {
+    const back = { x: -u.x, y: -u.y, z: -u.z };
+    let cell = { x: Math.floor(q.x), y: Math.floor(q.y), z: Math.floor(q.z) };
+    if (!isWater(cell)) return { back: 0, cos: 1 };
+    // a walk of `max` blocks crosses at most 3 × (max + 1) cells
+    for (let i = 0; i < 3 * (Math.ceil(max) + 2); i++) {
+        const ex = rayExitCell(q, back, cell);
+        if (!ex) return { back: 0, cos: 1 };
+        if (ex.t > max) return { back: Infinity, cos: 1 };
+        const n = FACE_NORMAL[ex.face];
+        const next = { x: cell.x + n.x, y: cell.y + n.y, z: cell.z + n.z };
+        if (!isWater(next)) return { back: ex.t, cos: Math.abs(u.x * n.x + u.y * n.y + u.z * n.z) };
+        cell = next;
+    }
+    return { back: Infinity, cos: 1 };
+}
+
+/**
  * The marker of one aim after its occlusion rays (null: hidden). Clear sight: at min(d, PROJECT_MAX). Occluded: only
  * x-ray-allowed candidates whose centre is within XRAY_RANGE and whose occluder is at most XRAY_SPAN thick
  * (occluderThickness of the occluded span, with los.cos of the near face — backT Infinity: the reverse ray found no
- * surface, so the span is taken as the whole rest of the way),
+ * surface, so the span is taken as the whole rest of the way; backT 0: the occluder reaches the aim, an aim in water),
  * drawn in front of the occluder's near face: pulled OCC_PULL, and on an oblique face by the share ang × tan α of the
  * distance that keeps the camera-facing billboard in front of it, at most half the way.
  * @param {Vec3} eye
@@ -717,7 +766,7 @@ export function dimmed(rgb) {
  * One viewer's emission (see the header): every candidate in view gets ONE aim first — its middle point (leadAim) —
  * the least recently served first (env.served; ties: nearest first; a wide box with no point inside the view cone is
  * left out: env.dir, env.half), each with its line-of-sight ray, a far blob's top fallback and the x-ray span (the
- * reverse ray or env.spans) → markV2; then, with the rays and spawns
+ * reverse ray or env.spans; an aim in water: the water walk, no reverse ray) → markV2; then, with the rays and spawns
  * left, the other aims of the near candidates, nearest first, a candidate's other aims all or none; then the hot
  * blocks. Capped at min(VIEWER_BUDGET, budgetLeft) spawns and RAY_BUDGET rays: a candidate whose first aim did not get
  * every ray it needed (no ray left for its line of sight, its top or its span) is not served — it leads the next
@@ -732,7 +781,7 @@ export function dimmed(rgb) {
 export function emitV2(cands, hot, includeHot, env) {
     const cap = Math.max(0, Math.min(VIEWER_BUDGET, env.budgetLeft ?? TICK_BUDGET));
     /** @type {EmitStats} */
-    const stats = { clear: 0, occluded: 0, top: 0, hidden: 0, skipped: 0, unseen: 0, los: 0, back: 0, cached: 0, throws: 0, extra: 0 };
+    const stats = { clear: 0, occluded: 0, top: 0, hidden: 0, skipped: 0, unseen: 0, los: 0, back: 0, cached: 0, throws: 0, water: 0, extra: 0 };
     let rays = 0;
     /** @param {Vec3} from @param {Vec3} dir @param {number} dist @returns {OccHit | null} */
     const cast = (from, dir, dist) => {
@@ -742,6 +791,23 @@ export function emitV2(cands, hot, includeHot, env) {
         return h;
     };
     const eye = env.eye;
+    /**
+     * The water around an aim of an in-water candidate: {back, cos} when the aim lies in water (deeper than LOS_EPS),
+     * else null.
+     * @param {Aim} t @param {EmitCandidate} c
+     */
+    const waterOf = (t, c) => {
+        if (c.inWater !== true || !env.water) return null;
+        let w = null;
+        try {
+            w = env.water(t.q, t.u, WATER_WALK_MAX);
+        } catch {
+            w = null;
+        }
+        if (!w || !(w.back > LOS_EPS)) return null;
+        stats.water++;
+        return w;
+    };
     /**
      * One aim's marker. → mark (null: hidden), starved: an extra ray it needed did not fit (not served).
      * @param {Aim} t @param {EmitCandidate} c @param {boolean} xray
@@ -755,17 +821,21 @@ export function emitV2(cands, hot, includeHot, env) {
             return { mark: null, starved: false };
         };
         const starve = () => ({ mark: null, starved: true });
+        const w = waterOf(t, c);
+        // water alone hides it (too deep, too far, a sneaking player) and no top can be tried: no ray at all
+        if (w && !t.far && !(xray && t.dc <= XRAY_RANGE && Number.isFinite(w.back))) return hidden();
         stats.los++;
         const h = cast(eye, t.u, t.d);
         if (h === null) return hidden(); // a non-ticking chunk on the way
-        if (!(h.t < t.d - LOS_EPS)) {
+        const waterT = w ? t.d - w.back : Infinity;
+        if (!(Math.min(h.t, waterT) < t.d - LOS_EPS)) {
             stats.clear++;
             return { mark: markV2(eye, t, { hitT: h.t, backT: Infinity }, xray), starved: false };
         }
         let starved = false;
         if (t.far) {
             const top = topAim(c.box, eye, t.ang);
-            if (top) {
+            if (top && !waterOf(top, c)) {
                 if (rays + later < RAY_BUDGET) {
                     stats.los++;
                     const ht = cast(eye, top.u, top.d);
@@ -779,26 +849,35 @@ export function emitV2(cands, hot, includeHot, env) {
             }
         }
         if (!xray || !(t.dc <= XRAY_RANGE)) return starved ? starve() : hidden();
-        let backT;
-        const e = env.spans.get(c.id);
-        if (e && env.now >= e.tick && env.now - e.tick < SPAN_CACHE_TICKS) {
-            backT = t.d - farOn(e, eye, t);
-            stats.cached++;
-        } else if (rays + later < RAY_BUDGET) {
-            stats.back++;
-            const b = cast(t.q, { x: -t.u.x, y: -t.u.y, z: -t.u.z }, t.d);
-            backT = b === null ? 0 : b.t; // a throw: as if the occluder reached the aim (hidden unless thin)
-            /** @type {SpanEntry} */
-            const entry = { tick: env.now, farD: t.d - backT };
-            if (b !== null && Number.isFinite(b.t) && b.n) {
-                entry.p = { x: t.q.x - t.u.x * b.t, y: t.q.y - t.u.y * b.t, z: t.q.z - t.u.z * b.t };
-                entry.n = { x: b.n.x, y: b.n.y, z: b.n.z };
-            }
-            env.spans.set(c.id, entry);
+        /** @type {Los} */
+        let los;
+        if (w) {
+            if (!Number.isFinite(w.back)) return starved ? starve() : hidden();
+            // the aim is in water: the occluded span reaches it — from the water's surface (or a solid before it)
+            los = waterT <= h.t ? { hitT: waterT, backT: 0, cos: w.cos } : { hitT: h.t, backT: 0, cos: h.cos };
         } else {
-            return starve(); // no ray left for the span: not guessed
+            let backT;
+            const e = env.spans.get(c.id);
+            if (e && env.now >= e.tick && env.now - e.tick < SPAN_CACHE_TICKS) {
+                backT = t.d - farOn(e, eye, t);
+                stats.cached++;
+            } else if (rays + later < RAY_BUDGET) {
+                stats.back++;
+                const b = cast(t.q, { x: -t.u.x, y: -t.u.y, z: -t.u.z }, t.d);
+                backT = b === null ? 0 : b.t; // a throw: as if the occluder reached the aim (hidden unless thin)
+                /** @type {SpanEntry} */
+                const entry = { tick: env.now, farD: t.d - backT };
+                if (b !== null && Number.isFinite(b.t) && b.n) {
+                    entry.p = { x: t.q.x - t.u.x * b.t, y: t.q.y - t.u.y * b.t, z: t.q.z - t.u.z * b.t };
+                    entry.n = { x: b.n.x, y: b.n.y, z: b.n.z };
+                }
+                env.spans.set(c.id, entry);
+            } else {
+                return starve(); // no ray left for the span: not guessed
+            }
+            los = { hitT: h.t, backT, cos: h.cos };
         }
-        const m = markV2(eye, t, { hitT: h.t, backT, cos: h.cos }, xray);
+        const m = markV2(eye, t, los, xray);
         if (m) {
             stats.occluded++;
             return { mark: m, starved: false };

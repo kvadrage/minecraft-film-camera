@@ -15,11 +15,13 @@
 //    table: the ender dragon, 13 × 4 × 13) is asked for by type — one more small query, the wide one leaves the type
 //    out — and goes through both cone tests with its reach as margin (a dragon beside the viewer, its feet out of the
 //    cone and its body in view, had no marker);
-//  * per emission (dueViewers: staggered, 3 → 6 → 9 ticks under load) a FRESH getAABB() per candidate, players' isSneaking
+//  * per emission (dueViewers: staggered, 3 → 6 → 9 ticks under load) a FRESH getAABB() per candidate, players'
+//    isSneaking, every candidate's isInWater
 //    → core emitV2 (v0.2 projected markers, owner wish 6; the view direction, the cone and the picture's own cone go in
 //    too: a wide box's points gather where the viewer looks, one with no point in the cone costs no ray, and a far one
 //    whose centre is off the picture is marked at its focus; the viewer's `served` map: who got no ray last time goes
-//    first — the herd fix): its occlusion rays are
+//    first — the herd fix; the water probe: core waterWalk over getBlock, a liquid or a waterlogged block is water —
+//    the line-of-sight ray passes through water on BDS 1.26.70.3, so deep water hid nothing): its occlusion rays are
 //    this module's occlusionRay —
 //    getBlockFromRay with liquids, without passable blocks, up to the aim (castSteps: maxDistance counts cell steps,
 //    F46); the struck block's entry point and face come from core rayBox (never faceLocation, F49); a throw (a ray into
@@ -35,7 +37,7 @@
 import {
     PARTICLE_ID, CANDIDATE_RADIUS, QUERY_MAX, HOT_RAY_MAX, TICK_BUDGET, candidatesDue, nearestInCone, filterCandidates,
     emitV2, viewerDemand, viewerLoad, nextLevel, dueViewers, hotDue, hotGridRows, hotGridDone, hotGridRays, collectHot,
-    coneHalfAngle, pictureHalfAngle,
+    coneHalfAngle, pictureHalfAngle, waterWalk,
 } from "../core/thermal.js";
 import { castSteps } from "../core/capture_plan.js";
 import { rayBox, rayExitCell, along } from "../core/raymath.js";
@@ -121,8 +123,9 @@ export function createThermal(ctx, platform, viewOf) {
         // v0.2 occlusion (core emitV2 EmitStats, summed; losThrows: occlusion rays that threw — rayThrows stays the grid's;
         // unseen: wide boxes left out of an emission, no point of them in the view cone)
         losRays: 0, backRays: 0, cachedSpans: 0, clear: 0, occluded: 0, top: 0, hidden: 0, skipped: 0, unseen: 0, losThrows: 0,
-        // extra: the near candidates' other points drawn after every candidate had one
-        extra: 0,
+        // water: aims inside water (core waterWalk); waterThrows: water probes that threw; extra: the near candidates'
+        // other points drawn after every candidate had one
+        water: 0, waterThrows: 0, extra: 0,
     };
 
     /** @param {any} player */
@@ -213,9 +216,9 @@ export function createThermal(ctx, platform, viewOf) {
 
     /**
      * core emitV2's occlusion ray on a dimension: the first block (liquids hit, passable blocks skipped — the spike:
-     * grass, flowers, open doors don't hide a mob) up to `d` blocks → its entry distance, |cos| of the struck face and
-     * its normal, from core rayBox on the block's cell (never faceLocation, F49); { t: Infinity } for none; null when it
-     * throws.
+     * grass, flowers, open doors don't hide a mob; water itself is passed through on BDS 1.26.70.3, the v0.2 walk — the
+     * water probe below finds it) up to `d` blocks → its entry distance, |cos| of the struck face and its normal, from
+     * core rayBox on the block's cell (never faceLocation, F49); { t: Infinity } for none; null when it throws.
      * A ray that starts inside a block gets that block back (F50: a head in a cobweb, a mob's centre in one): it is cast
      * once more from just past that cell, so the block around the eye (or the aim) never hides everything (that second
      * cast is rare and not counted in core RAY_BUDGET). A partial block in the aim's own cell (a slab or snow under a
@@ -249,6 +252,28 @@ export function createThermal(ctx, platform, viewOf) {
                 return { t: base + h.entry.t, cos: Math.abs(u.x * n[0] + u.y * n[1] + u.z * n[2]) || 1, n: { x: n[0], y: n[1], z: n[2] } };
             } catch {
                 stats.losThrows++;
+                return null;
+            }
+        };
+    }
+
+    /**
+     * core emitV2's water probe on a dimension: core waterWalk over getBlock — a cell is water when its block is a
+     * liquid or waterlogged (seagrass, kelp …); a block not loaded (undefined) is not; null when a read throws.
+     * @param {any} dim
+     * @returns {import("../core/thermal.js").WaterProbe}
+     */
+    function waterProbe(dim) {
+        /** @param {any} c */
+        const isWater = (c) => {
+            const b = dim.getBlock(c);
+            return !!b && (b.isLiquid === true || b.isWaterlogged === true);
+        };
+        return (q, u, max) => {
+            try {
+                return waterWalk(q, u, max, isWater);
+            } catch {
+                stats.waterThrows++;
                 return null;
             }
         };
@@ -322,17 +347,20 @@ export function createThermal(ctx, platform, viewOf) {
             for (const c of v.cands ?? []) {
                 const box = aabbOf(c.ref);
                 if (!box) continue;
-                let sneaking = false;
+                let sneaking = false, inWater = false;
                 if (c.isPlayer) {
                     try {
                         sneaking = c.ref.isSneaking === true;
                     } catch { /* gone: not sneaking */ }
                 }
-                ents.push({ id: c.id, heat: c.heat, box, isPlayer: c.isPlayer, sneaking });
+                try {
+                    inWater = c.ref.isInWater === true;
+                } catch { /* gone: not in water */ }
+                ents.push({ id: c.id, heat: c.heat, box, isPlayer: c.isPlayer, sneaking, inWater });
             }
             const em = emitV2(ents, v.hot, includeHot, {
                 eye, dir, half, pic, rng: platform.rng, now, ray: occlusionRay(p.dimension), spans: v.spans, served: v.served,
-                budgetLeft: left,
+                water: waterProbe(p.dimension), budgetLeft: left,
             });
             const spawns = em.spawns;
             v.rays = em.rays;
@@ -341,7 +369,7 @@ export function createThermal(ctx, platform, viewOf) {
             v.lastStats = es;
             stats.losRays += es.los; stats.backRays += es.back; stats.cachedSpans += es.cached; stats.clear += es.clear;
             stats.occluded += es.occluded; stats.top += es.top; stats.hidden += es.hidden; stats.skipped += es.skipped;
-            stats.unseen += es.unseen; stats.extra += es.extra;
+            stats.unseen += es.unseen; stats.water += es.water; stats.extra += es.extra;
             left -= spawns.length;
             stats.emissions++;
             for (const sp of spawns) {

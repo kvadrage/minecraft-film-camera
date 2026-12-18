@@ -498,9 +498,11 @@ const positive = (n) => typeof n === "number" && Number.isFinite(n) && n > 0;
 
 /**
  * The thermal view's lines (v0.2, owner wish 6): what glows, how far it shows through walls (both numbers from the
- * code), the players' rule, water — to core/thermal.js an obstacle like any block (the line of sight is cast with
- * liquids): a mob under at most XRAY_SPAN blocks of water still shows, a deeper one is hidden. Without the rules only
- * the two lines that carry no number or rule.
+ * code: a wall up to XRAY_SPAN thick — core/thermal.js occluderThickness measures a wall's own thickness on every line
+ * within 60° of square on to it), the players' rule, water — to core/thermal.js a wall like any other (the v0.2 walk:
+ * the line-of-sight ray passes through water, so a mob in water walks the water back to its surface, waterWalk): a mob
+ * under a little water still shows, under more than XRAY_SPAN blocks it is hidden. Without the rules only the two lines
+ * that carry no number or rule.
  * @param {ThermalRules | undefined} t
  * @returns {any[]}
  */

@@ -10,7 +10,8 @@ import {
     pointsInBox, towardEye, intervalFor, nextLevel, dueViewers, hotDue, viewerDemand, viewerLoad,
     hotGridRows, hotGridDone, hotGridRays, isHotBlock, collectHot,
     targetsV2, topAim, aimCount, markV2, xrayAllowed, markerColorV2, dimmed, emitV2, QUERY_MAX, PREFILTER_MAX, nearestInCone,
-    WIDE_EXTENT, isWide, focusOf, pictureHalfAngle, leadAim, occluderThickness, XRAY_COS_MIN, SPAN_EPS,
+    WIDE_EXTENT, isWide, focusOf, pictureHalfAngle, leadAim, occluderThickness, waterWalk, XRAY_COS_MIN, SPAN_EPS,
+    WATER_WALK_MAX,
 } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { rayBox } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { LARGE_TYPES, BOX_REACH } from "../../src/behavior_pack/scripts/engine/entities.js";
@@ -403,6 +404,77 @@ test("v0.2 a wall up to XRAY_SPAN blocks THICK shows the mob on the lines a play
     // 50° off square: still the wall's thickness — shown
     const fifty = emitV2([{ id: "f", heat: "warm", box: cowAt(10.5, 12.5) }], [], false, env(voxelRay(slab(-40, 40, 64, 67, 5, 7))));
     assert.ok(fifty.spawns.length >= 1 && eyeTo(fifty.spawns[0]) < 9, `50° off square: shown (${JSON.stringify(fifty.stats)})`);
+});
+
+test("v0.2 water counts as a wall (the walk: the line-of-sight ray passes through 6 blocks of water on BDS 1.26.70.3, so a cow under deep water glowed): an in-water candidate's aims walk the water back to its surface — a little water shows it dimmed at the surface, deep water hides it; no reverse ray; at the surface it shows bright above and dimmed below; a sneaking player under water is hidden", () => {
+    assert.equal(WATER_WALK_MAX, XRAY_SPAN / XRAY_COS_MIN);
+    // waterWalk on its own: a column of water y 60…69 (surface 70) under the aim
+    const col = (c) => c.y >= 60 && c.y <= 69 && Math.abs(c.x) <= 6 && c.z >= 4 && c.z <= 12;
+    const down = { x: 0, y: -1, z: 0 };
+    const w1 = waterWalk({ x: 0.5, y: 68.5, z: 8.5 }, down, WATER_WALK_MAX, col);
+    assert.ok(Math.abs(w1.back - 1.5) < 1e-12 && w1.cos === 1, `straight down: 1.5 blocks of water above the aim (${JSON.stringify(w1)})`);
+    assert.deepEqual(waterWalk({ x: 0.5, y: 61.5, z: 8.5 }, down, WATER_WALK_MAX, col), { back: Infinity, cos: 1 }, "8.5 blocks: past the walk's end");
+    assert.deepEqual(waterWalk({ x: 0.5, y: 71.5, z: 8.5 }, down, WATER_WALK_MAX, col), { back: 0, cos: 1 }, "the aim in the air");
+    const slant = { x: 0, y: -Math.sin(40 * DEG), z: Math.cos(40 * DEG) };
+    const ws = waterWalk({ x: 0.5, y: 68, z: 8.5 }, slant, WATER_WALK_MAX, col);
+    assert.ok(Math.abs(ws.back - 2 / Math.sin(40 * DEG)) < 1e-9 && Math.abs(ws.cos - Math.sin(40 * DEG)) < 1e-12, `40° down: the way through 2 blocks of water and the surface's cosine (${JSON.stringify(ws)})`);
+    let reads = 0;
+    waterWalk({ x: 0.5, y: 61.5, z: 8.5 }, down, WATER_WALK_MAX, (c) => { reads++; return col(c); });
+    assert.ok(reads <= WATER_WALK_MAX + 2, `bounded: ${reads} block reads`);
+    // the tank: the eye on a tower (y 75.62), cows pinned in the water at four depths of their backs (1, 2.5, 4, 6.2)
+    const eye = { x: 0, y: 75.62, z: 0 };
+    const tank = (over = {}) => ({ ...env(voxelRay([]), { eye }), water: counted((q, u, max) => waterWalk(q, u, max, col)), ...over });
+    const at = (x, top) => box(x, top - 0.65, 8.5, 0.45, 0.65, 0.45);
+    const cows = [[-4.5, 69, "d1"], [-1.5, 67.5, "d2"], [1.5, 66, "d4"], [4.5, 63.8, "d6"]].map(([x, top, id]) => ({ id, heat: "warm", box: at(x, top), inWater: true }));
+    const e = tank();
+    const em = emitV2(cows, [], false, e);
+    const by = (id) => em.spawns.filter((sp) => sp.id === id);
+    const eyeTo = (q) => Math.hypot(q.x - eye.x, q.y - eye.y, q.z - eye.z);
+    for (const id of ["d1", "d2"]) {
+        assert.ok(by(id).length >= 1, `${id}: shown (${JSON.stringify(em.stats)})`);
+        for (const sp of by(id)) {
+            assert.deepEqual(sp.rgb, DIM_WARM, `${id}: dimmed`);
+            assert.ok(sp.y > 70, `${id}: in front of the surface (y ${sp.y})`);
+        }
+    }
+    assert.deepEqual([by("d4").length, by("d6").length], [0, 0], "4 and 6 blocks under: hidden");
+    assert.deepEqual([em.stats.back, em.stats.clear], [0, 0], "no reverse ray for an aim in water; never clear");
+    assert.ok(em.stats.water >= 6, JSON.stringify(em.stats));
+    // without the water probe (or for a candidate not in water) the water is not seen — the walk's bug
+    const blind = emitV2(cows.map((c) => ({ ...c, inWater: false })), [], false, tank());
+    assert.equal(blind.spawns.filter((sp) => sp.rgb[0] === 1).length, blind.spawns.length, "not in water: the ray passes the water — bright");
+    assert.ok(blind.spawns.length >= 8);
+    const noProbe = tank();
+    delete noProbe.water;
+    assert.equal(emitV2(cows, [], false, noProbe).spawns.length, blind.spawns.length);
+    // the deepest costs no ray at all (more than WATER_WALK_MAX of water)
+    const r6 = counted(clearRay);
+    const deep = emitV2([cows[3]], [], false, tank({ ray: r6 }));
+    assert.deepEqual([deep.spawns.length, r6.calls.length], [0, 0]);
+    // at the surface (seen from lower down): the upper point in the air is bright, the lower in the water dimmed
+    const swim = { id: "s", heat: "warm", box: box(0, 69.9, 8.5, 0.45, 0.65, 0.45), inWater: true };
+    const sw = emitV2([swim], [], false, tank({ eye: { x: 0, y: 71.12, z: 0 } }));
+    assert.equal(sw.spawns.length, 2);
+    assert.deepEqual(sw.spawns.map((sp) => sp.rgb[0]).sort(), [OCC_DIM, 1], `bright above, dimmed below (${JSON.stringify(sw.stats)})`);
+    // a cow in a 1-deep puddle (its legs in the water): the same
+    const puddle = (c) => c.y === 69 && Math.abs(c.x) <= 6 && c.z >= 4 && c.z <= 12;
+    const pd = emitV2([{ id: "p", heat: "warm", box: box(0, 70.0, 8.5, 0.45, 0.65, 0.45), inWater: true }], [], false, tank({ water: (q, u, max) => waterWalk(q, u, max, puddle) }));
+    assert.ok(pd.spawns.some((sp) => sp.rgb[0] === 1), "its back above the puddle: bright");
+    // players: not sneaking — shown under a little water; sneaking — hidden (as behind a wall), no ray spent
+    const pl = (sneaking) => ({ id: "pl", heat: "player", box: box(-4.5, 68.1, 8.5, 0.3, 0.9, 0.3), isPlayer: true, sneaking, inWater: true });
+    assert.ok(emitV2([pl(false)], [], false, tank()).spawns.length >= 1, "a player 1 block under: shown");
+    const rs = counted(clearRay);
+    const sn = emitV2([pl(true)], [], false, tank({ ray: rs }));
+    assert.deepEqual([sn.spawns.length, rs.calls.length], [0, 0], "a sneaking player under water: hidden, no ray");
+    // a far mob swimming (its centre just under the surface, 20+ blocks out): its top clears the water — bright
+    const farSwim = { id: "fs", heat: "warm", box: box(0, 69.8, 22, 0.45, 0.65, 0.45), inWater: true };
+    const wide = (c) => c.y >= 60 && c.y <= 69 && Math.abs(c.x) <= 6 && c.z >= 4 && c.z <= 30;
+    const fsw = emitV2([farSwim], [], false, tank({ water: (q, u, max) => waterWalk(q, u, max, wide) }));
+    assert.deepEqual([fsw.spawns.length, fsw.spawns[0]?.rgb[0], fsw.stats.top], [1, 1, 1], `its back over the water, bright (${JSON.stringify(fsw.stats)})`);
+    // a probe that throws (an unloaded chunk): no water seen, nothing thrown
+    const thr = emitV2([cows[0]], [], false, tank({ water: () => { throw new Error("unloaded"); } }));
+    assert.ok(thr.spawns.length >= 1 && thr.spawns.every((sp) => sp.rgb[0] === 1));
+    assert.ok(eyeTo(em.spawns[0]) < eyeTo(cows[0].box.center));
 });
 
 test("v0.2 the far top fallback (the skeptic: a cow's back over a 1-block wall was hidden): a far blob hidden at its centre is drawn at its top, bright, when that clears the occluder — also inside the x-ray range, instead of the dimmed x-ray blob", () => {
