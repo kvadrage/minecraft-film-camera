@@ -195,9 +195,10 @@ Added by the second fix round (2026-12-17/18; the same terms):
   before the water (a window, leaves) counts the air between as wall — each fix costs rays; the water reads are not in
   the 3 → 6 → 9 backoff; colours still off the game (F80: water bluer, flowers dark green, wool and concrete 1.2–1.3×
   bright, grass-block sides tinted); 16 levels and no dither keep the sky's contour bands and 2–3 rings in the sun's
-  halo (the owner disliked grain) — since v0.2.1 the sky's model follows the game at every measured pose (F100–F108)
-  and those 16 levels are its whole remaining error, CIELAB ΔE76 4–7 by clear day (F107; finer sky codes would be a new
-  picture format).
+  halo (the owner disliked grain) — since v0.2.1 the sky's model follows the game where it was measured (F100–F108:
+  the sky in clear weather, rain and thunder at 1× and 2× zoom, the sun and its halo, the full moon from dusk to dawn,
+  the haze ranges; not the telephoto, other biomes or moon phases) and there those 16 levels are its remaining error,
+  CIELAB ΔE76 4–7 by clear day (F107; finer sky codes would be a new picture format).
 Added by the sky calibration (v0.2.1, 2026-12-18; the same terms):
 - **The sky re-fitted to the retail game** (`core/sky.js`, calib-sky's 310 poses, F100–F108): every frame developed
   from now on gets it — the beta's undeveloped 0.1.2 and 0.2.0 frames too; developed snapshots never change (decision
@@ -396,8 +397,9 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   (FLAT_SKY_AT_LEVEL_VIEW: none at a header pitch of exactly 0, as the game); clear weather only: the horizon takes
   Minecraft's sunrise colour by its alpha × cos⁴(θ/2) and the whole sky AND the haze lose the view offset
   VIEW_OFFSET_SCALE 255 × max(0, cos θ − VIEW_OFFSET_COS 0.8) (51 facing the sun, none from 36.9°, faded with the sun
-  between VIEW_OFFSET_SUN_DEG −0.9° and +0.3°), θ = the angle between the picture's centre ray and the sun (vfov,
-  telephoto and where the sun lies in the frame do not matter); the sun a white SQUARE on the celestial curve,
+  between VIEW_OFFSET_SUN_DEG −0.9° and +0.3°), θ = the angle between the picture's centre ray and the sun (the zoom —
+  1× and 2× measured, the telephoto not — and where the sun lies in the frame do not matter); the sun a white SQUARE on
+  the celestial curve,
   SUN_HALF_DEG 4.83 (9.66° across) facing the view and × cos^BODY_SHRINK_POW 1.28 of θ off it (bodyHalf: 8.6° at θ 24),
   with the halo table SUN_HALO (per 1° of ψ from its centre: red and green add cRG + mRG·offset, blue cB + mB·offset,
   out to SUN_HALO_END_DEG 21.5°: the offset taken back near the sun and a glow added, at every time of day); the full
@@ -407,7 +409,7 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   horizon colour less the offset (in rain and thunder the grey rain horizon; under water the blue water fog, its day
   level the sky brightness × WATER_DAY_LIGHT of the weather), from FOG_RANGES — the game's own fog, radial: the Overworld
   in clear weather 76 → 112 blocks, in rain and thunder 26 → 80 with a dry eye (under water the clear range), F106; the
-  16 levels leave a few contour bands, on purpose — and are the sky's whole remaining error, F107),
+  16 levels leave a few contour bands, on purpose — and are the sky's remaining error where it was measured, F107),
   `glyphs` (a picture = glyphs U+E200 + code on pages E2–F1, greys on F2; PICTURE_SCALES by width — every picture is
   192 GUI px wide; tiers **fine and text**, a stored 'simple' reads as fine), `caption` (caption lines, lore, biome
   keys).

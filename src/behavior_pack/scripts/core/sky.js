@@ -18,7 +18,8 @@
 //    VIEW_OFFSET_SCALE·max(0, cos θ − VIEW_OFFSET_COS), 51 facing the sun, nothing from θ 36.9° on — while the sun is up
 //    (it fades between VIEW_OFFSET_SUN_DEG), in clear weather only; terrain never changes (F100). θ again from the
 //    picture's centre ray: the header's yaw and pitch, the basis develop.js casts the sky's rays with; neither the 4:3
-//    window, the zoom (vfov) nor where the sun lies in the frame matter (the data rules all three out).
+//    window, the zoom (1× and 2×; the telephoto was not measured) nor where the sun lies in the frame matter (the data
+//    rules all three out).
 //  * The sun: a white square SUN_HALF_DEG·2 = 9.66° across facing the view, smaller the farther it is from the view's
 //    centre (× cos^BODY_SHRINK_POW θ, F104); around it the halo, which takes back part of the offset and adds a glow:
 //    per channel add = c(ψ) + m(ψ)·offset by the angle ψ from the sun's centre (SUN_HALO, out to 21.5°), the same at
@@ -38,7 +39,9 @@
 //    Light is NOT here: L already holds time and weather (F21) — this is only the sky's own colour and the haze it
 //    blends toward.
 // The picture shows each channel on 16 levels (develop.js LEVELS): the game's own sky colours already quantize to
-// CIELAB ΔE76 4–7 by clear day (F107) — no model can come closer within today's codes.
+// CIELAB ΔE76 4–7 by clear day (F107) — where the model fits the game (the sky bands at 1× and 2×, the sun, the moon,
+// the haze ranges; not the telephoto, other biomes or moon phases: never measured), no model can come closer within
+// today's codes.
 // Colours are [r, g, b] in 0..255 (floats allowed); directions are unit vectors (raymath.js conventions: +X east,
 // +Y up, +Z south). Pictures are developed from the raw frame, so a retune here reaches every frame developed after it,
 // v0.1 frames included; a developed snapshot keeps its picture (decision 21).
@@ -394,7 +397,7 @@ export function viewOffset(cosTheta, sunY) {
 /**
  * The sky of a frame header (fields dim, biome, tod, wx, moon, uw, yaw, pitch; all optional: Overworld, noon, clear,
  * full moon, dry eye, yaw 0, pitch 0 — develop.js's defaults). The view is the picture's centre ray, from the header's
- * yaw and pitch as develop.js casts the frame's rays (the vfov does not matter, F100).
+ * yaw and pitch as develop.js casts the frame's rays (the vfov does not matter at 1× and 2×, F100).
  * @param {{ dim?: unknown, biome?: unknown, tod?: unknown, wx?: unknown, moon?: unknown, uw?: unknown, yaw?: unknown, pitch?: unknown }} h
  * @returns {SkyEnv}
  */
