@@ -2,10 +2,10 @@
 
 A Minecraft Bedrock Edition add-on: a hand-held analog photo camera. Stand still (in Creative you may also hover in
 flight), raise the camera and look through its viewfinder — zoom in, switch to night vision or a thermal view — then
-press the shutter. The pictures go onto a film roll you craft from paper. Develop the film at a Darkroom Table with
-dyes (black & white, full colour, night enhancement, infrared) and get snapshots: real pixel pictures of what was in
-the frame, 160×120 in true colour, with grass, leaves and the sky in the game's own colours. (The game gives add-ons no
-screenshots: the camera works the picture out itself, block by block, from what the lens saw.) Give them away, keep
+press the shutter. The pictures go onto a film roll you craft from paper. Develop the film at a Darkroom Table with dyes
+(black & white, full colour, night enhancement, infrared) and get snapshots: real pixel pictures of what was in the
+frame, 160×120 in true colour, with grass, leaves and the sky close to the game's own colours. (The game gives add-ons
+no screenshots: the camera works the picture out itself, block by block, from what the lens saw.) Give them away, keep
 them in chests, or hang them on a wall in a Photo Frame — anyone can tap it to see the snapshot (in this version the
 frame shows a picture of the process, not the photo itself). Without film the camera still works as binoculars, a
 night-vision device or a thermal viewer.
