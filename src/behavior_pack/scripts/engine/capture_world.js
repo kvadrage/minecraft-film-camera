@@ -82,9 +82,9 @@ export const CAPTURE_OWN_BLOCKS = true;
 /**
  * The biome-tinted plants and leaves as the retail game shows them (core/capture_plan.js `biomeTints`, 2026-12-17: tall
  * grass, large ferns, bushes and sugar cane in the grass tint of their ground — the engine gives them no map_color —, birch
- * and spruce leaves in their map_color tint, leaves on the tint-ramp entry their texture calls for, the grass-tinted
- * sprites lit like the ground). A fix of the colours, no owner question: no CAPTURE_RULES entry; off = the v0.1 result,
- * bit-exact, like those.
+ * and spruce leaves in their map_color tint, a tinted leaf's east/west faces shaded like its north/south ones (LEAF_FACES:
+ * the trees green on every face, the owner's decision of 2026-12-17), the grass-tinted sprites lit like the ground). A fix
+ * of the colours, no owner question: no CAPTURE_RULES entry; off = the v0.1 result, bit-exact, like those.
  */
 export const CAPTURE_BIOME_TINTS = true;
 /** Adaptive sampling only from this picture width on (the spike measured it at 120×90 and 160×120). */

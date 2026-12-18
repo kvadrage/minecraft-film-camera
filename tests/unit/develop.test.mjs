@@ -208,10 +208,13 @@ test("TINT_TEXTURE: a biome-tinted block (foliage flag, an albedo of the tint ra
     // v0.2 before the calibration (tintTexture 1): the tint itself, the pale khaki the walk saw (160, 182, 99)
     const ctx1 = prepareDevelop({ ...HEADERS.noon }, "color", { tintTexture: 1 });
     assert.deepEqual(codeColor(developPixel(ctx1, grass, 0, 0, [0, 0, 0])), [160, 182, 99]);
-    // leaves (the biomeTints rule's entry 88 for the plains oak) on a north face: within a level of the game's (39, 56, 16)
-    const oak = nearBlock({ albedo: 88, heat: 3, face: FACE_NS, flags: FLAG_FOLIAGE });
-    const got = color(oak).map((v) => v * 255);
-    assert.ok(got.every((v, k) => Math.abs(v - [39, 56, 16][k]) <= 6), `oak leaves ${got.map(Math.round)}`);
+    // leaves (the plains oak's tint entry 104, which the biomeTints rule gives them, on a north face — and on an east/west
+    // face, LEAF_FACES): green on the levels, on the green level of the game's north faces (39, 56, 16), red a level
+    // below it (the trees green on every face, tests/unit/capture_rules.test.mjs)
+    const oak = nearBlock({ albedo: 104, heat: 3, face: FACE_NS, flags: FLAG_FOLIAGE });
+    assert.deepEqual([...ALBEDO_V1[104]], [53, 115, 40]);
+    assert.deepEqual(codeColor(one(oak, HEADERS.noon, "color")), [23, 49, 23]);
+    assert.equal(codeColor(one(oak, HEADERS.noon, "color"))[1], codeColor(rgbCode(39 / 255, 56 / 255, 16 / 255))[1], "the game's green level");
 });
 
 test("TINT_TEXTURE reaches only biome tints: no foliage flag, an albedo outside the tint ramp, entities, sky and haze develop as before; light, shade, warm tint and haze still apply on top; B/W and negative follow the colour, night its luma; IR not at all", () => {
