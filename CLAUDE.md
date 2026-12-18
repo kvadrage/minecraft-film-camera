@@ -1039,8 +1039,8 @@ a gamertag):
   «Film Camera» (the old one), «Доступные» a second «Film Camera»; the original and a duplicate, opened as they are,
   run 0.1.2 (`/filmcam:status` «Версия: 0.1.2») with no dialog, the add-on active and every item and record intact —
   F66's loss does not happen in that flow, and the world never moves to the new version by itself. No pack screen
-  shows a version (name, icon, description only); 26.70's Settings → Storage opens no pack list, so a version cannot
-  be deleted there (going back is unverified on a client).
+  shows a version (name, icon, description only); 26.70's Settings → Storage opens no pack list (no way to delete a
+  version was found there; going back is unverified on a client).
 - F91 (the switch; the skeptic's run on a duplicate of the genuine 0.1.2 world, the game in English) The resource pack
   an active behavior pack depends on cannot be removed: 'Required dependency — This pack is required by another pack
   that is applied, so it can't be removed.' [Go back] (the Russian text not seen). The order that works: the BP →
