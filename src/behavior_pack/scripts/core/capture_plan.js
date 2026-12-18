@@ -1451,6 +1451,17 @@ export function nearestMaterial(rgb, flags, green = -1, entity = false) {
     return best ? [best.albedo, best.code] : [ALBEDO_PLANT, 0];
 }
 /**
+ * materials: builds the candidate tables the rule picks from — block words plain, foliage, emissive and both; entity
+ * words plain and emissive — and the foliage's green flags in full daylight: what the first pick of each would build
+ * inside one pixel's step otherwise (1–2 ms each in node, a slice cannot split a pixel). The engine calls it once, 20
+ * ticks after its install (engine/capture_engine.js).
+ */
+export function warmMaterials() {
+    for (const flags of [0, FLAG_FOLIAGE, FLAG_EMISSIVE, FLAG_FOLIAGE | FLAG_EMISSIVE]) candidatesFor(flags, false);
+    for (const flags of [0, FLAG_EMISSIVE]) candidatesFor(flags, true);
+    nearestMaterial([0, 0, 0], FLAG_FOLIAGE, FULL_LIGHT);
+}
+/**
  * materials: the game's water colour of a map_color water tint (WATER_HSV: hue, saturation and value moved as the plains
  * water's are). @param {ReadonlyArray<number>} rgb 0..255 @returns {RGB}
  */

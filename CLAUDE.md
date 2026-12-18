@@ -411,7 +411,8 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   [entry, code] develop draws nearest texture × glass for that kind of word (cached per job by kind, word and face code:
   an ENTITY's own colour × FACE_SHADE_V020 among entity-drawn candidates — never a block's MAP_TEXTURE or shades); the
   rule is off for an eye under water (createCapture: the probe path's frames are 0.2.0's, no shutter is raised in
-  water, F116). The same rays, header counters and light reads as without it.
+  water, F116). The same rays, header counters and light reads as without it. engine/capture_engine.js builds the rule's
+  candidate tables (warmMaterials) 20 ticks after its install, so no capture builds one inside a pixel's step.
   `queue` (job queue ≤ 16, up to 3 captures AND 1 development per player (perKind), runSlice with the ms budget, the
   pacer 20 → 10 → 5 ms; **captures before developments**: a free slot goes to the oldest waiting capture, a running
   development is set aside at a tick boundary for a waiting capture and resumed when none waits (its start() runs

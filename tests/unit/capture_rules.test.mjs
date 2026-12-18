@@ -12,7 +12,7 @@ import {
     runCapture, createCapture, stepCapture, captureDone, captureResult, plantCover, plantHash, MAX_HOPS, NOT_THIN, PLANT_NEAR,
     isFoliage, MODEL_MIN_ROWS, OWN_BLOCK_COLORS, nearestGeneral, GROUND_TINTED, GRASS_SPRITES, TINTED_LEAVES, PLAINS_GRASS_TINT,
     LEAF_FACES, waterMix, MATERIAL_BLOCKS, SAND_FACES, SAND_FACE_IDS, PLANT_COLORS, LEAF_COLORS, LEAF_TEXTURE, LEAF_SHADE,
-    REEDS_TEXTURE, WATER_HSV, WATER_SURFACE_MIX, WATER_DEPTH, nearestMaterial, greenAt, FULL_LIGHT, waterColor,
+    REEDS_TEXTURE, WATER_HSV, WATER_SURFACE_MIX, WATER_DEPTH, nearestMaterial, greenAt, FULL_LIGHT, warmMaterials, waterColor,
     surfaceMix, glassTint, cielab,
 } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { ALBEDO_V1, ALBEDO_ENTITY_START, nearestAlbedo, ALBEDO_TINT_START } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
@@ -1790,7 +1790,10 @@ test("materials: an emissive block (glowstone) struck on a SIDE face behind a ti
     assert.deepEqual([w.albedo, w.flags & FLAG_WATER, w.face], [mixed(1), FLAG_WATER, FACE_UP], "glowstone's east face under water: unshaded");
 });
 
-test("materials: nearestMaterial never answers a reserved entry (62–63, black like NONE) — not for black or near-black targets, not for any entry's own colour, for block or entity words, with or without a green light", () => {
+test("materials: nearestMaterial never answers a reserved entry (62–63, black like NONE) — not for black or near-black targets, not for any entry's own colour, for block or entity words, with or without a green light; warmMaterials builds the tables without changing a pick", () => {
+    const before = nearestMaterial([90, 120, 40], FLAG_FOLIAGE, (4 << 4) | 4);
+    warmMaterials();
+    assert.deepEqual(nearestMaterial([90, 120, 40], FLAG_FOLIAGE, (4 << 4) | 4), before);
     const okEntry = (/** @type {number} */ a) => a >= 1 && a <= 223 && a !== 62 && a !== 63;
     const bad = [];
     for (const entity of [false, true]) for (const flags of [0, FLAG_FOLIAGE, FLAG_EMISSIVE]) {
