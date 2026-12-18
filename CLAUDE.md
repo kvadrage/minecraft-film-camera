@@ -205,12 +205,14 @@ Added by the second fix round (2026-12-17/18; the same terms):
   spruce grey. The price: a cleaner, slightly bluer green than the game's yellow-green (one level less red). A per-face
   rule could reach RMS 9.0 / ΔE 2.9 but mixes two hues in one crown (not built). Azalea keeps the plant green, cherry
   stays pink (the capture does not tint them). Since 0.2.1 (the materials rule, F113) this is only the path without
-  it: every tinted kind takes, per face struck, the GREEN choice nearest the game's own leaf of that tint, texture and
-  face (tint × LEAF_TEXTURE × LEAF_SHADE) — the game's yellow-green, ΔE76 2–5 per face where it was 7–17 (the crown's
-  faces each in their own entry: the hues stay close, since each is the game's), green in daylight, rain and at dusk;
-  cherry leaves in the game's pink (LEAF_COLORS, still pink on the levels), pale oak in its grey-green; azalea as it is
-  (the lead's call for 0.2.1: the game's azalea, (80,102,39) on top, is ΔE76 28–34 by face off the plant green it
-  keeps, the flowering one 35–43).
+  it: every tinted kind takes, per face struck, the choice nearest the game's own leaf of that tint, texture and face
+  (tint × LEAF_TEXTURE × LEAF_SHADE) among those GREEN at the light its word stores (greenAt: develop's brightness and
+  warm tint on the levels) — the game's yellow-green in daylight, ΔE76 2–5 per face where it was 7–17 (the crown's faces
+  each in their own entry: the hues stay close, since each is the game's), and green at every light, 0–15 and a torch
+  beside it (one pick green at 15, 12 and 9 only, the rule's first build, left the night's faces (23,23,12) and the
+  shade's (49,49,23): F119); cherry leaves in the game's pink (LEAF_COLORS, pink on the levels from light 3 up), pale oak
+  in its grey-green; azalea as it is (the lead's call for 0.2.1: the game's azalea, (80,102,39) on top, is ΔE76 28–34 by
+  face off the plant green it keeps, the flowering one 35–43).
 - **Texts**: a development set aside says 'Developing… 40% ∙ paused while frames finish' / «Проявка… 40% ∙ пауза, пока
   кадры готовятся» (the owner: «пауза» or «ждёт»?).
 - **Roll records this version cannot read are kept** (`core/film_store.js` opaque rolls): never written, deleted or
@@ -393,17 +395,20 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   measured blocks a shared map colour still misses (terracotta 10, bricks 10, hay 77, diorite 3, iron 178, the redstone
   block 174, white / orange / blue / brown / red wool and white, orange and light blue concrete, dirt and coarse dirt
   200, mud, netherrack, smooth stone, the bookshelf's sides, the crafting table, the grass block's dirt-like sides 34 and
-  dirt bottom; with their slabs, stairs, walls and carpets), [top, side, bottom] by the face struck; SAND_FACES (sand's sides shaded
-  flatter, F110); PLANT_COLORS: a flower's hit `from` blocks or more above its foot (a double plant's upper half counts
-  from 1 — the block under it is the same plant, read once per cell through tintAt) takes the head, a lower one the stem;
-  one colour for the rest; sugar cane its ground's tint × REEDS_TEXTURE; a tinted leaf the GREEN pick nearest tint ×
-  LEAF_TEXTURE (its kind) × LEAF_SHADE (up 1, N/S 0.8, E/W 0.68, down 0.7), cached per cell; cherry (kept pink) and
-  pale oak LEAF_COLORS; azalea as it is; under a water surface (a dry eye; throughLayersMat) the colour develop would
-  give in the open, lit and shaded as struck, mixed with the game's water colour (waterColor: WATER_HSV on the map_color
-  tint) by surfaceMix (WATER_SURFACE_MIX 0.8 → 1 at WATER_DEPTH), stored as the nearest mixable entry with the water flag
-  and the SURFACE's face code and light; the water itself the nearest mixable entry to waterColor; behind a tinting glass
-  alone the pick nearest texture × glass (cached per job); an eye under water mixes as 0.2.0 (no shutter is raised in
-  water: canRaise). The same rays and header counters as without it.
+  dirt bottom; with their slabs, stairs, walls and carpets), [top, side, bottom] by the face struck; SAND_FACES (sand's
+  sides shaded flatter, F110); PLANT_COLORS: a flower's hit `from` blocks or more above its foot (a double plant's upper
+  half counts from 1 — the block under it is the same plant, read once per cell through tintAt) takes the head, a lower
+  one the stem; one colour for the rest; sugar cane its ground's tint × REEDS_TEXTURE; a tinted leaf the pick nearest
+  tint × LEAF_TEXTURE (its kind) × LEAF_SHADE (up 1, N/S 0.8, E/W 0.68, down 0.7) among those green at the light its
+  word stores (`greenAt`: develop's brightness and warm tint on the levels — the word's own light read first and
+  reused; kept per job by tint, kind, face and light, per cell by the face code; under a water surface or behind a
+  tinting glass its daylight pick, FULL_LIGHT, goes into the mix); cherry (kept pink) and pale oak LEAF_COLORS; azalea
+  as it is; under a water surface (a dry eye; throughLayersMat) the colour develop would give in the open, lit and
+  shaded as struck, mixed with the game's water colour (waterColor: WATER_HSV on the map_color tint) by surfaceMix
+  (WATER_SURFACE_MIX 0.8 → 1 at WATER_DEPTH), stored as the nearest mixable entry with the water flag and the SURFACE's
+  face code and light; the water itself the nearest mixable entry to waterColor; behind a tinting glass alone the pick
+  nearest texture × glass (cached per job); an eye under water mixes as 0.2.0 (no shutter is raised in water:
+  canRaise). The same rays, header counters and light reads as without it.
   `queue` (job queue ≤ 16, up to 3 captures AND 1 development per player (perKind), runSlice with the ms budget, the
   pacer 20 → 10 → 5 ms; **captures before developments**: a free slot goes to the oldest waiting capture, a running
   development is set aside at a tick boundary for a waiting capture and resumed when none waits (its start() runs
@@ -1119,6 +1124,16 @@ feet + 1.62 against the capture's 1.52; no skeptic has re-measured them):
   frame equals the capture of its params with the rule. The colour rules cast no extra ray and cost no measurable
   script time: a 160×120 capture of the Q scene 829 ms with materials, 826 with biomeTints alone, 837 with neither
   (medians of three, 20-ms slices, 1.26.66.1).
+- F119 (the rule's review, 2026-12-18; node, develop's own colours) One leaf pick for every light — the choice nearest
+  the game's leaf among those green at sky light 15, 12 and 9 (the rule's first build) — is not green at the other
+  lights a word stores: at night (sky light 4 in every weather, F61) 8 of the 28 tinted kind-faces developed (23,23,12)
+  or (23,23,4), at L 10–14 (the shade inside a crown, a thunderstorm, the dusk fade) 10 of 112 (49,49,23), (35,35,12)
+  or (35,35,35); a node capture of seven 3×3×3 crowns at 160×120 had 35 % of its leaf pixels grey-olive at night and
+  34 % at L 11, the 0.2.0 path none. The game's own leaf colour is not green on the levels at night (the oak's top × the
+  night's brightness lands on (23,23,…)): a face green at low light needs another entry than in daylight, so the pick is
+  made per light (greenAt, the word's own light), every one green; at full light the picks develop to the same levels
+  as the first build's (ΔE76 3.61 mean, 5.22 max against the retail faces). Requiring one pick green at every light
+  2–15 instead would cost the daylight ΔE76 6.90 mean, 10.37 max.
 ## Testing
 - `npm test` (unit: 1336 tests with 0.2.1's materials calibration, 2026-12-18; 1323 on the 0.2.0 tree with the green leaves; 1320 after the second fix round; 1271 after the first;
   1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
@@ -1193,7 +1208,9 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   and DEVELOP_V020's only), the map colour itself for the MAP_TEXTURE entries, the grass block's sides in its tint, every
   flower in the PLANT colour, the tinted leaves' tint-ramp entry with LEAF_FACES as THE leaf colour, and water mixed from
   0.3 toward the map_color tint with the floor's face code and light — each stays only as its rule's or develop's
-  'off' (0.2.0 exactly), never again the default.
+  'off' (0.2.0 exactly), never again the default. From the rule's review (2026-12-18): one leaf pick for every light,
+  green at 15, 12 and 9 only (`GREEN_LIGHTS`, `greenOnLevels`: the night and the shade grey-olive, F119 — greenAt at
+  the word's own light now).
 - v0.2 retired the 128-colour pictures: the **Simple tier** (glyph page F6, `simpleTier`, the 16-colour palettes
   `pal16Pairs` / `nearestPal16` / `PAL16_SUBSETS`, the lang key `filmcam.tier.simple`) and the **dither and grain** of
   `core/develop.js` (`BAYER4`, `DITHER_AMP`, `NIGHT_GRAIN`, `hash32`) — the grain the owner disliked came from them

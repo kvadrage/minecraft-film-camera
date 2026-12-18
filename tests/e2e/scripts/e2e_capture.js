@@ -901,11 +901,13 @@ test("capture: materials on this engine — blocks of MATERIAL_BLOCKS take their
             } catch { id = undefined; }
             if (!id || !names.has(id) || kindOf(on.words[k]) !== KIND_BLOCK) continue;
             const hit = { face };
-            const e = (seen[id] ??= { px: 0, on: {}, off: {}, faces: {} });
+            const e = (seen[id] ??= { px: 0, on: {}, off: {}, faces: {}, lit: {} });
             e.px++;
             const a = unpackPixel(on.words[k]), b = unpackPixel(off.words[k]);
             const key = `${hit.face}:${a.albedo}/${a.face}`;
             e.on[key] = (e.on[key] ?? 0) + 1;
+            // a tinted leaf's pick follows the light its word stores
+            if (id.endsWith("_leaves")) { const lk = `${key}@${a.L}/${a.S}`; e.lit[lk] = (e.lit[lk] ?? 0) + 1; }
             e.off[`${hit.face}:${b.albedo}/${b.face}`] = (e.off[`${hit.face}:${b.albedo}/${b.face}`] ?? 0) + 1;
             if (id === "water") wet.push([a.face, a.L, a.flags]);
             if (id === "lilac" || id === "poppy" || id === "allium") e.faces[a.albedo] = (e.faces[a.albedo] ?? 0) + 1;
@@ -931,8 +933,14 @@ test("capture: materials on this engine — blocks of MATERIAL_BLOCKS take their
         check("sugar cane: the pick of its ground's tint × REEDS_TEXTURE, with its face code", !!seen.reeds && only(seen.reeds.on, (f, a, c) => a === cane[0] && c === cane[1]), { cane, e: seen.reeds });
         for (const id of ["oak_leaves", "birch_leaves"]) {
             const tint = tintOf({ x: X + 2 * leaves.indexOf(id), y: Y + 2, z: Z + 2 });
-            const pick = (/** @type {string} */ f) => nearestMaterial(tint.map((c, k) => c * LEAF_TEXTURE[id][k] * LEAF_SHADE[f === "Up" ? 0 : f === "Down" ? 3 : f === "North" || f === "South" ? 1 : 2]), FLAG_FOLIAGE, true);
-            check(`${id}: per face struck the green pick of this engine's tint (${tint?.map(Math.round)})`, !!tint && !!seen[id] && seen[id].px > 20 && only(seen[id].on, (f, a, c) => a === pick(f)[0] && c === pick(f)[1]), seen[id]);
+            // the pick green at the light the word stores (L << 4 | S), nearest this engine's tint × LEAF_TEXTURE × LEAF_SHADE
+            const pick = (/** @type {string} */ f, /** @type {number} */ L, /** @type {number} */ S) => nearestMaterial(tint.map((c, k) => c * LEAF_TEXTURE[id][k] * LEAF_SHADE[f === "Up" ? 0 : f === "Down" ? 3 : f === "North" || f === "South" ? 1 : 2]), FLAG_FOLIAGE, (L << 4) | S);
+            const okLit = !!seen[id] && Object.entries(seen[id].lit).every(([key, n]) => {
+                const [face, rest] = key.split(":"), [ac, ls] = rest.split("@"), [a, c] = ac.split("/").map(Number), [L, S] = ls.split("/").map(Number);
+                const q = pick(face, L, S);
+                return (a === q[0] && c === q[1]) || n <= 2;
+            });
+            check(`${id}: per face struck the pick green at its word's light, of this engine's tint (${tint?.map(Math.round)})`, !!tint && !!seen[id] && seen[id].px > 20 && okLit, seen[id]);
         }
         for (const id of ["cherry_leaves", "pale_oak_leaves"]) {
             const L = LEAF_COLORS[id];
@@ -978,6 +986,9 @@ test("capture: every leaf kind the biomeTints rule tints reads green on this eng
     const kinds = ["oak_leaves", "jungle_leaves", "acacia_leaves", "dark_oak_leaves", "mangrove_leaves", "birch_leaves", "spruce_leaves", "azalea_leaves", "cherry_leaves"];
     const TINTED = new Set(kinds.slice(0, 7));
     const LIGHTS = [["day", 15, { tod: 1300, wx: "clear" }], ["rain", 12, { tod: 1300, wx: "rain" }], ["dusk", 9, { tod: 13000, wx: "clear" }]];
+    // the materials rule picks per light: its words are captured with the light the capture reads set to each of these
+    // (night: sky light 4 in every weather, F61; the shade inside a crown by day; a thunderstorm) and developed as stored
+    const MAT_LIGHTS = [...LIGHTS, ["thunder", 10, { tod: 1300, wx: "thunder" }], ["shade", 11, { tod: 1300, wx: "clear" }], ["night", 4, { tod: 18000, wx: "clear" }]];
     const at = (k) => ({ x: X0 + 3 * k, y: Y + 1, z: ZL });
     const lvl = (c) => [c >> 8, (c >> 4) & 15, c & 15];
     const green = (c) => lvl(c)[1] >= lvl(c)[0] + 1 && lvl(c)[1] >= lvl(c)[2] + 1;
@@ -997,6 +1008,8 @@ test("capture: every leaf kind the biomeTints rule tints reads green on this eng
             const p = { origin, yaw, pitch, w: 32, h: 24, vfov: 30, maxReach: 16, heightRange: { min: -64, max: 320 } };
             const on = runCapture({ ...p, biomeTints: true }, adapter), off = runCapture(p, adapter);
             const mat = runCapture({ ...p, biomeTints: true, materials: true }, adapter);
+            // the same picture with the light every read gives set to each condition's (the engine's own reads otherwise)
+            const lit = MAT_LIGHTS.map(([c, L, h]) => [c, L, h, runCapture({ ...p, biomeTints: true, materials: true }, { ...adapter, getLightLevel: () => L, getSkyLightLevel: () => L }).words]);
             const cam = rayCamera(basisFromRotation(yaw, pitch), p.w, p.h, p.vfov);
             const e = { tint: null, px: 0, same: 0, matSame: 0, faces: {} };
             try { const c = dim.getBlock(b)?.getComponent("minecraft:map_color")?.tintedColor; e.tint = c ? [c.red, c.green, c.blue].map((v) => Math.round(v * 1000) / 1000) : null; } catch { /* none */ }
@@ -1008,10 +1021,11 @@ test("capture: every leaf kind the biomeTints rule tints reads green on this eng
                 if (on.words[q] === off.words[q]) e.same++;
                 if (mat.words[q] === off.words[q]) e.matSame++;
                 const cls = hit.face === "Up" ? "up" : hit.face === "North" || hit.face === "South" ? "N/S" : hit.face === "East" || hit.face === "West" ? "E/W" : "down";
-                const f = (e.faces[cls] ??= { px: 0, words: new Set(), matWords: new Set(), on: {}, off: {} });
+                const f = (e.faces[cls] ??= { px: 0, words: new Set(), matWords: new Set(), litWords: new Map(), on: {}, off: {} });
                 f.px++;
                 f.words.add(on.words[q]);
                 f.matWords.add(mat.words[q]);
+                for (const [c, L, h, words] of lit) (f.litWords.get(c) ?? f.litWords.set(c, { L, h, words: new Set() }).get(c)).words.add(words[q]);
                 f.on[faceOf(on.words[q])] = (f.on[faceOf(on.words[q])] ?? 0) + 1;
                 f.off[faceOf(off.words[q])] = (f.off[faceOf(off.words[q])] ?? 0) + 1;
             }
@@ -1054,13 +1068,15 @@ test("capture: every leaf kind the biomeTints rule tints reads green on this eng
                 if (!green(code)) bad.push(`${cls} ${c} (${codeColor(code)})`);
             }
             check(`${id}: green on every face struck at full light, in rain and at dusk (the green level at least one above the red and the blue)`, bad.length === 0, { bad, colours: colours[id] });
-            // the materials rule (v0.2.1): the leaves in the game's yellow-green per face — still green on every face
-            const badMat = [];
-            for (const [cls, f] of Object.entries(e.faces)) for (const [c, L, h] of LIGHTS) for (const w of f.matWords) {
-                const code = developed(w, L, h);
-                if (!green(code)) badMat.push(`${cls} ${c} (${codeColor(code)})`);
+            // the materials rule (v0.2.1): the leaves in the game's yellow-green per face — green on every face at the light
+            // each word stores (its pick follows the light): day, rain, dusk, a thunderstorm, the shade, the night
+            const badMat = [], litSeen = [];
+            for (const [cls, f] of Object.entries(e.faces)) for (const [c, { L, h, words }] of f.litWords) for (const w of words) {
+                const px = unpackPixel(w), code = develop([w], { w: 1, h: 1, dim: "minecraft:overworld", yaw: 0, pitch: 0, vfov: 60, ...h }, "color")[0];
+                if (px.L !== L || px.S !== L || !green(code)) badMat.push(`${cls} ${c} L ${px.L}/${px.S} (${codeColor(code)})`);
+                litSeen.push(`${cls} ${c} ${px.albedo}/${px.face} (${codeColor(code)})`);
             }
-            check(`${id} with the materials rule: green on every face struck at full light, in rain and at dusk, and not the biomeTints words`, badMat.length === 0 && e.matSame < e.px, { badMat, matSame: e.matSame, px: e.px });
+            check(`${id} with the materials rule: green on every face struck at the light its word stores — day, rain, dusk, thunder, the shade, the night — and not the biomeTints words`, badMat.length === 0 && litSeen.length >= 18 && e.matSame < e.px, { badMat, matSame: e.matSame, px: e.px, litSeen: [...new Set(litSeen)] });
         }
     } finally {
         fill(0, Y, 40, 31, Y + 4, 52, "air");
