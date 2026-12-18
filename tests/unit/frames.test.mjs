@@ -983,6 +983,18 @@ test("the poll never visits an unreadable record; an INDEXED record that stops r
     assert.deepEqual([frameCount(c.fs), unreadableCount(c.fs), c.block()?.pic], [0, 0, 0]);
 });
 
+test("a key remembered as unreadable whose property is GONE meanwhile is forgotten at the next commit there: the frame is an ordinary empty frame, and the operator's list never offers a record that is not there", () => {
+    const [, raw] = unreadableRecords()[0];
+    const w = world({ record: raw, pic: 0 });
+    assert.equal(unreadableCount(w.fs), 1);
+    w.kv.map.delete(KEY); // e.g. an operator's clear through another Frames object, or another add-on
+    const s = snapshot("bw", 3);
+    w.addPlayer("P1", { slots: [s] });
+    assert.equal(commitFrame(w.fs, { type: "tap", pos: POS, playerId: "P1", held: heldOf(s) }, w.env, 0).outcome, "hung");
+    assert.equal(unreadableCount(w.fs), 0, "forgotten");
+    assert.deepEqual(frameList(w.fs, { unreadable: true }).map((e) => [e.key, e.unreadable === true]), [[KEY, false]], "listed once, as the snapshot it holds now");
+});
+
 test("an operator can still clear an unreadable record: commitFrame 'clear' deletes it (and only such a one) and empties a frame still standing there; frameList lists it only when asked", () => {
     const [, raw] = unreadableRecords()[1];
     const w = world({ record: raw, pic: 2 });
