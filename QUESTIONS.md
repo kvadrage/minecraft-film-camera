@@ -8,12 +8,12 @@ in the checklist: the update of the 0.1.2 world on the iPad (is Film Camera stil
 first Play?), the pictures on both screens and their colours against the game (grass, leaves, sky, sun — calibrated
 on the Android emulator only), the shutter and winder sounds and their loudness (the emulator's audio is silent), a
 real double tap on a touch screen, the host's smoothness while two players shoot and develop (the PS5's shots are all
-taken while the iPad develops a full film — no 'Camera busy', each frame ready about a second after the shot — and the
-iPad's line reads «Проявка… 40% ∙ пауза, пока кадры готовятся», then «Проявка… 41%» again), the thermal view on a
-real screen (a cow behind a 3-block wall square-on and at about 45° shows dimmed; fish near the surface dimmed and
-deep ones hidden, without blinking; fire and a torch glowing on the object; a big herd all marked), how the camera
-menu's two lines and the darkroom's process lines wrap on the iPad's 4:3 forms, the photo tones of the Darkroom Table
-and of Photo Frames, and how it feels to a child.
+taken while the iPad develops a full film — no 'Camera busy, try again', each frame ready about a second after the
+shot — and the iPad's line reads «Проявка… 40% ∙ пауза, пока кадры готовятся», then «Проявка… 41%» again), the
+thermal view on a real screen (a cow behind a 3-block wall square-on and at about 45° shows dimmed; fish near the
+surface dimmed and deep ones hidden, without blinking; fire and a torch glowing on the object; a big herd all marked),
+how the camera menu's two lines and the darkroom's process lines wrap on the iPad's 4:3 forms, the photo tones of the
+Darkroom Table and of Photo Frames, and how it feels to a child.
 
 The next retail walk (EN + RU) adds what the beta does not reach: no wrapped line starts with '∙' (the handbook's
 camera 2/4 and 4/4, film 2/2, the /filmcam:inspect page, the darkroom's page) and no count stands alone on a line (the
@@ -46,8 +46,8 @@ single marker. Nothing of the second fix round has been on a rendering client ye
 - The v0.1 "own-cell" bug: from inside a cobweb or powder snow the rays see through the next solid blocks (F56; built:
   kept) — the fix changes v0.1 pictures.
 - Captures before developments: under nonstop shooting a 12-frame development takes about 40 s instead of about 6 (a
-  model, not measured in the game); a camera whose full film is being developed says 'Camera busy' until it ends
-  (built) — give the development more time?
+  model, not measured in the game); a camera whose full film is being developed says 'Camera busy, try again' until it
+  ends (built) — give the development more time?
 - The camera menu: both reasons end in the same promise ('… the film can be ejected in a moment'; built: both) — keep
   it in the last line only? The first-raise chat line 'Camera menu (frames, film, mode): …' — fine for a child?
 - Data a newer version wrote is kept (built): a broken Photo Frame keeps a newer snapshot's record and that spot takes
