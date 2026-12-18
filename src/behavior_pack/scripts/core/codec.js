@@ -717,11 +717,14 @@ export function p2Palette(codes) {
     const palette = used.slice(0, P2_PALETTE_MAX);
     const slot = new Int16Array(TC_COUNT).fill(-1);
     palette.forEach((c, k) => { slot[c] = k; });
+    // the kept colours' RGB once (only a picture over the palette needs them): codeColor() per pair was most of the
+    // time of a worst-case encode
+    const rgb = used.length > P2_PALETTE_MAX ? palette.map((c) => codeColor(c)) : [];
     for (let u = P2_PALETTE_MAX; u < used.length; u++) {
         const [r, g, b] = codeColor(used[u]);
         let best = 0, bestD = Infinity;
-        for (let k = 0; k < palette.length; k++) {
-            const q = codeColor(palette[k]);
+        for (let k = 0; k < rgb.length; k++) {
+            const q = rgb[k];
             const d = (q[0] - r) ** 2 + (q[1] - g) ** 2 + (q[2] - b) ** 2;
             if (d < bestD) { bestD = d; best = k; }
         }
