@@ -761,23 +761,38 @@ const VALUE = `[«"']?%(?:\\d+\\$)?[sd]`;
 /** Shows the no-break spaces of a value in a failure message. @param {string} v */
 const shown = (v) => v.replace(/\u00a0/g, "<NBSP>");
 
-test("0.2.1 a label's ':' and its value are joined by U+00A0: never a plain space between ':' and %s, in any key of any language — the gate read «Плёнка в фотоаппарате ∙ кадров:» / «7 ∙ <name>», «…места для плёнок:» / «8», «(пустых) кадров:» / «—», «кадров по оценке:» / «17» on separate lines (and the iPad's 4:3 form is narrower)", () => {
-    const plain = new RegExp(`:[ \\t]+${VALUE}`); // an ordinary space: the game may break the line right there
-    const joined = new RegExp(`:\\u00a0${VALUE}`, "g");
-    for (const code of LANGS) {
-        let glued = 0;
-        for (const [k, v] of readLang(code)) {
-            // every key, ONE_LINE texts and button labels too: they never wrap, and U+00A0 does them no harm
-            assert.ok(!plain.test(v), `${code} ${k}: "${shown(v)}" — a plain space after a label's ':' lets its value wrap away from it: write ':' + U+00A0 + %s`);
-            glued += (v.match(joined) ?? []).length;
-        }
-        assert.ok(glued >= 100, `${code}: the rule bites (${glued} labels joined to their values)`);
+/** A label's ':' and its value with an ordinary space between: the game may break the line right there. */
+const COLON_PLAIN = new RegExp(`:[ \\t]+${VALUE}`);
+const COLON_JOINED = new RegExp(`:\\u00a0${VALUE}`, "g");
+/** Each language joins at least this many labels to their values (108 in 0.2.1): fewer means the check reads nothing. */
+const COLON_FLOOR = 100;
+/**
+ * The colon rule over one language: no plain space between ':' and %s in any key — ONE_LINE texts and button labels
+ * too (they never wrap, and U+00A0 does them no harm) — and the rule is not vacuous (a broken pattern would pass all).
+ * @param {string} code @param {Map<string, string>} lang
+ */
+function checkColonRule(code, lang) {
+    let glued = 0;
+    for (const [k, v] of lang) {
+        assert.ok(!COLON_PLAIN.test(v), `${code} ${k}: "${shown(v)}" — a plain space after a label's ':' lets its value wrap away from it: write ':' + U+00A0 + %s`);
+        glued += (v.match(COLON_JOINED) ?? []).length;
     }
+    assert.ok(glued >= COLON_FLOOR, `${code}: the rule bites (${glued} labels joined to their values, at least ${COLON_FLOOR})`);
+}
+
+test("0.2.1 a label's ':' and its value are joined by U+00A0: never a plain space between ':' and %s, in any key of any language — the gate read «Плёнка в фотоаппарате ∙ кадров:» / «7 ∙ <name>», «…места для плёнок:» / «8», «(пустых) кадров:» / «—», «кадров по оценке:» / «17» on separate lines (and the iPad's 4:3 form may be narrower — not measured)", () => {
+    for (const code of LANGS) checkColonRule(code, readLang(code));
     // the rule bites on the gate's lines as 0.2.0 had them, and leaves a colon that ends a label alone
     for (const old of ["Плёнка в фотоаппарате\u00a0∙ кадров: %s\u00a0∙ %s", "кадров по оценке: %s", "Плёнка ещё в фотоаппарате: «%s» в меню камеры", "Day: %1$s"]) {
-        assert.ok(plain.test(old), `the check bites: "${old}"`);
+        assert.ok(COLON_PLAIN.test(old), `the check bites: "${old}"`);
     }
-    for (const fine of ["кадров:\u00a0%s", "Film: ready", "%s: look", "Take a snapshot: /filmcam:frames <number>"]) assert.ok(!plain.test(fine), fine);
+    for (const fine of ["кадров:\u00a0%s", "Film: ready", "%s: look", "Take a snapshot: /filmcam:frames <number>"]) assert.ok(!COLON_PLAIN.test(fine), fine);
+    // and so does the whole check: a plain space fails it, and so does a language with too few joined labels
+    assert.throws(() => checkColonRule("xx", new Map([["k", "кадров: %s"]])), /xx k: .* a plain space after a label's ':'/);
+    const few = new Map(Array.from({ length: COLON_FLOOR - 1 }, (_, i) => [`k${i}`, "кадров:\u00a0%s"]));
+    assert.throws(() => checkColonRule("xx", few), /xx: the rule bites \(99 labels joined/);
+    few.set("one more", "Film:\u00a0%s");
+    assert.doesNotThrow(() => checkColonRule("xx", few));
 });
 
 /**
@@ -786,20 +801,30 @@ test("0.2.1 a label's ':' and its value are joined by U+00A0: never a plain spac
  * «данные хранилища: около» / «442.4/4996.9 КБ»), 'up to' / «до», 'unseen for' / «дольше».
  */
 const NUMBER_WORDS = Object.freeze({ en: ["about", "to", "for"], ru: ["около", "до", "дольше"] });
+/** A word of NUMBER_WORDS, as a whole word, then a plain space and a placeholder. @param {"en" | "ru"} lang */
+const numberWordRule = (lang) => new RegExp(`(?<!\\p{L})(${NUMBER_WORDS[lang].join("|")}) ${VALUE}`, "u");
 
 test("0.2.1 a word that leads into a number keeps it company (U+00A0): no 'about %s' / «около %s», 'up to %s' / «до %s», 'unseen for %s' / «дольше %s» with a plain space; a snapshot's roll and frame numbers stay with their words on /filmcam:inspect", () => {
     for (const code of LANGS) {
-        const words = NUMBER_WORDS[code.slice(0, 2)];
-        const plain = new RegExp(`(?<!\\p{L})(${words.join("|")}) ${VALUE}`, "u");
+        const plain = numberWordRule(/** @type {"en" | "ru"} */ (code.slice(0, 2)));
         for (const [k, v] of readLang(code)) {
             const m = plain.exec(v);
             assert.ok(!m, `${code} ${k}: "${shown(v)}" — '${m?.[1]}' leads into a number: join them with U+00A0, so the word never stays alone at a line end`);
         }
     }
-    // the check bites: 0.1.2's status line (the gate saw «около» / «442.4/4996.9 КБ») and v0.2.0's handbook line
-    const ru = new RegExp(`(?<!\\p{L})(${NUMBER_WORDS.ru.join("|")}) ${VALUE}`, "u"), en = new RegExp(`(?<!\\p{L})(${NUMBER_WORDS.en.join("|")}) ${VALUE}`, "u");
-    assert.ok(ru.test("Плёнок не видно дольше %s: %s ∙ данные хранилища: около %s") && en.test("Rolls unseen for %s: %s ∙ store data: about %s"));
-    assert.ok(ru.test("толщина до %s") && en.test("thickness up to %s") && !ru.test("Кадров на одну порцию:\u00a0%s") && !en.test("Photo Frame %s"));
+    // the check bites on every word by itself — one phrase per word, so a word dropped from NUMBER_WORDS fails here:
+    // 0.1.2's status line (the gate saw «данные хранилища: около» / «442.4/4996.9 КБ»), v0.2.0's handbook and store lines
+    const BITES = { en: ["store data: about %s", "thickness up to %s", "Rolls unseen for %s"], ru: ["данные хранилища: около %s", "толщина до %s", "Плёнок не видно дольше %s"] };
+    for (const lang of /** @type {("en" | "ru")[]} */ (["en", "ru"])) {
+        const rule = numberWordRule(lang);
+        for (const phrase of BITES[lang]) {
+            assert.ok(rule.test(phrase), `the check bites: "${phrase}"`);
+            assert.ok(!rule.test(phrase.replace(/ %s$/, "\u00a0%s")), `joined, it passes: "${phrase}"`);
+        }
+    }
+    // a whole word only, and only before a value: 'into' and «надо» are no 'to' and «до»
+    const ru = numberWordRule("ru"), en = numberWordRule("en");
+    assert.ok(!ru.test("Кадров на одну порцию:\u00a0%s") && !en.test("Photo Frame %s") && !en.test("into %s") && !ru.test("надо %s"));
     // the store line of 0.2.0 says no 'about' at all (the byte budget is shown as counted): only its age is led in
     assert.equal(readLang("en_US").get("filmcam.status.store_old"), "Rolls unseen for\u00a0%s:\u00a0%s\u00a0∙ store data:\u00a0%s");
     assert.equal(readLang("en_US").get("filmcam.guide.camera.pending"), "Frames finishing at a time: up to\u00a0%s\u00a0∙ with more the camera is busy for a moment");

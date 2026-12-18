@@ -517,9 +517,9 @@ view: mobs and players glow, far ones as one spot'.
 label's ':' and its value are joined by U+00A0 — ':' + U+00A0 + %s (also before a quoted «%s») in EVERY key of every
 language, the one-line texts and button labels too (they never wrap; U+00A0 does them no harm): the gate's Russian forms
 left the value alone on the next line («Плёнка в фотоаппарате ∙ кадров:» / «7 ∙ <name>», «…места для плёнок:» / «8»,
-«Номера потерянных (пустых) кадров:» / «—», «кадров по оценке:» / «17»), and the iPad's 4:3 form is narrower still. A
-word that leads into a number is joined to it the same way: 'up to %s' / «до %s» (the handbook's thermal and
-frames-at-a-time lines), 'unseen for %s' / «дольше %s» (the status page's store line, the prune list), and on
+«Номера потерянных (пустых) кадров:» / «—», «кадров по оценке:» / «17»), and the iPad's 4:3 form may be narrower (not
+measured). A word that leads into a number is joined to it the same way: 'up to %s' / «до %s» (the handbook's thermal
+and frames-at-a-time lines), 'unseen for %s' / «дольше %s» (the status page's store line, the prune list), and on
 `/filmcam:inspect` of a snapshot 'roll %s' / «код плёнки %s» and 'frame %s' / «кадр %s». tests/unit/lang.test.mjs
 refuses a plain space between ':' and %s anywhere and after the words of NUMBER_WORDS ('about', 'to', 'for' / «около»,
 «до», «дольше»). The gate's «данные хранилища: около» / «442.4/4996.9 КБ» was 0.1.2's store line ('about %s', gone in
