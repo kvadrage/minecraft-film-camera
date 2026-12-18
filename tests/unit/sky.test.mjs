@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     TICKS_PER_DAY, DIM_OVERWORLD, DIM_NETHER, DIM_END, NETHER_FOG, NETHER_DEFAULT, END_SKY, FOG_RANGES, WATER_FOG_DAY,
-    WATER_FOG_NIGHT, SKY_COLOURS, HORIZON_FLOOR, SKY_PLANE_DEG, FLAT_SKY_AT_LEVEL_VIEW, VIEW_OFFSET_SCALE, VIEW_OFFSET_COS,
+    WATER_FOG_NIGHT, WATER_DAY_LIGHT, SKY_COLOURS, HORIZON_FLOOR, SKY_PLANE_DEG, FLAT_SKY_AT_LEVEL_VIEW, VIEW_OFFSET_SCALE, VIEW_OFFSET_COS,
     VIEW_OFFSET_SUN_DEG, SUNRISE_SUN_Y, SUNRISE_FADE_Y, SUN_HALF_DEG, BODY_SHRINK_POW, SUN_RGB, SUN_HALO, SUN_HALO_END_DEG, MOON_HALF_DEG,
     MOON_TEXELS, MOON_FACE, MOON_HALO_ADD, MOON_HALO_END_DEG,
     normDim, isSkyless, normWeather, normTod, celestialAngle, sunDirection, moonDirection, moonIllumination, skyBrightness,
@@ -543,7 +543,15 @@ test("fog: none before fogStart, all fog colour from fogEnd, linear between; und
     assert.deepEqual([uw.zenith, uw.horizon], [env.zenith, env.horizon], "the sky itself is unchanged");
     const uwNight = skyEnv({ tod: 18000, uw: true });
     assert.ok(luma(uwNight.fog) < luma(uw.fog), "darker water at night");
-    assert.ok(close(uwNight.fog, mixRgb(WATER_FOG_NIGHT, WATER_FOG_DAY, luma(uwNight.zenith) / luma(SKY_COLOURS.clear.zenith))));
+    assert.ok(close(uwNight.fog, [...WATER_FOG_NIGHT]), "the night water colour (b = 0)");
+    // the day level = the sky brightness × the weather's share of the open sky's light by day (F61: 15, 12, 10 of 15) —
+    // not the zenith's grey (thunder's 51 made its water a third darker); not measured on a client
+    assert.deepEqual({ ...WATER_DAY_LIGHT }, { clear: 1, rain: 12 / 15, thunder: 10 / 15 });
+    for (const [tod, wx] of [[6000, "clear"], [6000, "rain"], [6000, "thunder"], [13000, "clear"], [13000, "thunder"], [23000, "rain"], [18000, "thunder"]]) {
+        const e = skyEnv({ tod, wx, uw: 1 });
+        assert.ok(close(e.fog, mixRgb(WATER_FOG_NIGHT, WATER_FOG_DAY, skyBrightness(tod) * WATER_DAY_LIGHT[wx]), 1e-9), `${wx} ${tod}: ${e.fog}`);
+    }
+    assert.ok(close(skyEnv({ tod: 6000, wx: "thunder", uw: 1 }).fog, mixRgb(WATER_FOG_NIGHT, WATER_FOG_DAY, 2 / 3), 1e-9), "thunder at noon: two thirds of the day water");
     const uwRain = skyEnv({ tod: 6000, wx: "rain", uw: 1 });
     assert.deepEqual([uwRain.fogStart, uwRain.fogEnd], [env.fogStart, env.fogEnd], "rain under water: still the same range");
     const uwNether = skyEnv({ dim: "nether", uw: 1 });
@@ -553,7 +561,7 @@ test("fog: none before fogStart, all fog colour from fogEnd, linear between; und
 
 test("tables are frozen; the weather word, time of day and dimension fold as before", () => {
     assert.equal(TICKS_PER_DAY, 24000);
-    for (const t of [SKY_COLOURS, SKY_COLOURS.clear, SKY_COLOURS.clear.zenith, FOG_RANGES, FOG_RANGES.weather, NETHER_FOG, SUN_HALO, SUN_HALO[0], MOON_TEXELS, MOON_FACE, MOON_FACE[0], HORIZON_FLOOR]) assert.ok(Object.isFrozen(t));
+    for (const t of [SKY_COLOURS, SKY_COLOURS.clear, SKY_COLOURS.clear.zenith, FOG_RANGES, FOG_RANGES.weather, NETHER_FOG, SUN_HALO, SUN_HALO[0], MOON_TEXELS, MOON_FACE, MOON_FACE[0], HORIZON_FLOOR, WATER_DAY_LIGHT]) assert.ok(Object.isFrozen(t));
     assert.equal(normTod(0), 0);
     assert.equal(normTod(24000), 0);
     assert.equal(normTod(30000), 6000);

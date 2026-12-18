@@ -211,6 +211,9 @@ Added by the sky calibration (v0.2.1, 2026-12-18; the same terms):
   a dry eye; under water the clear range in any weather). The price in the rain: by day the grass at 26–40 blocks can
   show one level more red than the game's (the picture's rain grass is already 5 units redder, 73 against 68, on the
   65/81 midpoint — the first few % of fog push it over; F109).
+- **The underwater haze dims with the weather's light** (`WATER_DAY_LIGHT`: its day level = the sky brightness × 15, 12
+  or 10 of 15 for clear, rain and thunder, F61): not measured on a client (by the zenith's grey, thunder's 51, it came
+  out a third darker than 0.2.0's; noon in thunder now (29,59,119), 0.2.0 (28,57,114)).
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
@@ -401,10 +404,10 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   moon a 4.9° square (MOON_HALF_DEG 2.45, shrinking alike) of the game's 8×8 texels ADDED to the sky as the game blends
   it (MOON_FACE, MOON_TEXELS: at dusk and dawn the light texels clip to white, F108; other phases added × moonIllumination,
   not measured) with MOON_HALO_ADD (16,23,40) fading to MOON_HALO_END_DEG 9°; no stars; the haze (env.fog) = the frame's
-  horizon colour less the offset (in rain and thunder the grey rain horizon; under water the blue water fog), from
-  FOG_RANGES — the game's own fog, radial: the Overworld in clear weather 76 → 112 blocks, in rain and thunder 26 → 80
-  with a dry eye (under water the clear range), F106; the 16 levels leave a few contour bands, on purpose — and are the
-  sky's whole remaining error, F107),
+  horizon colour less the offset (in rain and thunder the grey rain horizon; under water the blue water fog, its day
+  level the sky brightness × WATER_DAY_LIGHT of the weather), from FOG_RANGES — the game's own fog, radial: the Overworld
+  in clear weather 76 → 112 blocks, in rain and thunder 26 → 80 with a dry eye (under water the clear range), F106; the
+  16 levels leave a few contour bands, on purpose — and are the sky's whole remaining error, F107),
   `glyphs` (a picture = glyphs U+E200 + code on pages E2–F1, greys on F2; PICTURE_SCALES by width — every picture is
   192 GUI px wide; tiers **fine and text**, a stored 'simple' reads as fine), `caption` (caption lines, lore, biome
   keys).
@@ -1217,5 +1220,6 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   `HORIZON_BAND_DEG` / `GRADIENT_DEG` / `zenithShare` (the sky plane: SKY_PLANE_DEG, planeShare), the linear additive
   halo `SUN_HALO_ADD` / `haloWeight` (the SUN_HALO table), the flat moon `MOON_RGB` and v0.1's moon halo `MOON_HALO_A`
   (MOON_TEXELS / MOON_FACE, MOON_HALO_ADD); the Overworld haze from 48 blocks (FOG_RANGES 76 … 112); after the review:
-  the moon's texels REPLACING the sky (a lerp by the phase — 78–86 levels off at dusk: they are added, F108) and one
-  haze range for every weather (rain and thunder: FOG_RANGES.weather 26 … 80, F106).
+  the moon's texels REPLACING the sky (a lerp by the phase — 78–86 levels off at dusk: they are added, F108), one haze
+  range for every weather (rain and thunder: FOG_RANGES.weather 26 … 80, F106) and the underwater haze's day level from
+  the zenith's grey (WATER_DAY_LIGHT).

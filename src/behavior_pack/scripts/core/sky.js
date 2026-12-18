@@ -211,6 +211,14 @@ export const END_SKY = /** @type {RGB} */ (Object.freeze([11, 8, 12]));
 /** Underwater haze colour, by day and by night (mixed by the day level). */
 export const WATER_FOG_DAY = /** @type {RGB} */ (Object.freeze([40, 82, 160]));
 export const WATER_FOG_NIGHT = /** @type {RGB} */ (Object.freeze([8, 14, 36]));
+/**
+ * The underwater haze's day level in the Overworld = the sky brightness b × the share of the open sky's light the weather
+ * leaves by day (F61, settled: 15 clear, 12 rain, 10 thunder of 15) — so clear water follows the time of day alone, and
+ * rain and thunder dim it like the light, not like their zenith greys (thunder's 51 would make it a third darker). Not
+ * measured on a client: no retail sample under water in rain or thunder.
+ * @type {Readonly<Record<"clear" | "rain" | "thunder", number>>}
+ */
+export const WATER_DAY_LIGHT = Object.freeze({ clear: 1, rain: 12 / 15, thunder: 10 / 15 });
 
 const DEG = Math.PI / 180;
 const TAN_PLANE = Math.tan(SKY_PLANE_DEG * DEG);
@@ -438,7 +446,7 @@ export function skyEnv(h) {
     let fog = [Math.max(0, horizon[0] - offset), Math.max(0, horizon[1] - offset), Math.max(0, horizon[2] - offset)];
     if (uw) {
         // only the colour: the capture already tinted blocks and entities by their water distance (§6)
-        const dayLevel = dim === DIM_OVERWORLD ? clamp(luma(zenith) / luma(SKY_COLOURS.clear.zenith), 0, 1) : 0.3;
+        const dayLevel = dim === DIM_OVERWORLD ? skyBrightness(tod) * WATER_DAY_LIGHT[wx] : 0.3;
         fog = mixRgb(WATER_FOG_NIGHT, WATER_FOG_DAY, dayLevel);
     }
     return {
