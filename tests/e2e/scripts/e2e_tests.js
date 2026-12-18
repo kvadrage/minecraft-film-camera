@@ -10,3 +10,4 @@ import "./e2e_darkroom.js";
 import "./e2e_frames.js";
 import "./e2e_book.js";
 import "./e2e_flow.js";
+import "./e2e_upgrade.js";

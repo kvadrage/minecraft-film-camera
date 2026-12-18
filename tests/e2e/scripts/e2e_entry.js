@@ -11,6 +11,7 @@ import "./e2e_darkroom.js";
 import "./e2e_frames.js";
 import "./e2e_book.js";
 import "./e2e_flow.js";
+import "./e2e_upgrade.js";
 
 // tests/e2e/run-filter.sh waits for this line (every test file is loaded by now)
 console.warn("FILMCAM_E2E_LOADED");
