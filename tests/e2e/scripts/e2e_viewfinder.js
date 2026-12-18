@@ -1374,7 +1374,7 @@ test("viewfinder: thermal v0.2 cost — 24 villagers 8–17 blocks away behind a
             skippedPerEmission: Math.round((d("skipped") / Math.max(1, d("emissions"))) * 10) / 10, occluded: d("occluded"), hidden: d("hidden"),
             maxRays, maxSpawns, cands: v?.cands?.length, losThrows: d("losThrows"),
         });
-        check("24 candidates (radius 64, at most 24)", v?.cands?.length === 24, v?.cands?.length);
+        check(`24 candidates (radius 64, at most ${CANDIDATE_MAX})`, v?.cands?.length === 24, v?.cands?.length);
         const heights = mobs.filter((e) => e.isValid).map((e) => Math.round(e.getAABB().extent.y * 200) / 100);
         check("the 24 villagers are adults (1.9 high; a child is half that)", heights.length === 24 && heights.every((h) => h > 1.5), [...new Set(heights)]);
         check("≤ 40 occlusion rays per emission (line of sight, top and reverse together)", maxRays > 0 && maxRays <= 40, maxRays);

@@ -1393,7 +1393,7 @@ test("thermal v0.2 under load: many viewers of a dense scene back off to 9 ticks
     }
 });
 
-test("thermal v0.2 candidates are the nearest mobs IN VIEW (plan: radius 64, ≤ 24 nearest first): a crowd beside and behind the viewer does not push a far cow ahead out of the entity query; the mobs out of the view cost one location read each, no component reads", () => {
+test("thermal v0.2 candidates are the nearest mobs IN VIEW (plan: radius 64, ≤ CANDIDATE_MAX nearest first — 40 since the v0.2 walk): a crowd beside and behind the viewer does not push a far cow ahead out of the entity query; the mobs out of the view cost one location read each, no component reads", () => {
     // the viewer (70.5, 10.5) looks south at 1× (cone half-angle 57°); 60 chickens in an arc 3–5 blocks around it, from
     // 75° to 285° off the view direction — beside and behind, none in view; a cow 30 blocks ahead in clear sight
     let reads = 0;
@@ -1418,18 +1418,18 @@ test("thermal v0.2 candidates are the nearest mobs IN VIEW (plan: radius 64, ≤
     } finally {
         rec.restore();
     }
-    // a crowd IN view: the nearest 24 are the candidates (the cow behind them waits), and at most 2 × 24 entities get the
+    // a crowd IN view: the nearest CANDIDATE_MAX are the candidates (the cow behind them waits), and at most 2 × CANDIDATE_MAX entities get the
     // full read however many the query returns
     let full = 0;
-    const herd = Array.from({ length: 80 }, (_, i) => fakeMob(`h${i}`, "minecraft:chicken", { x: 66.5 + (i % 9), y: -59.65, z: 13.5 + Math.floor(i / 9) }, { x: 0.2, y: 0.35, z: 0.2 },
+    const herd = Array.from({ length: 3 * CANDIDATE_MAX }, (_, i) => fakeMob(`h${i}`, "minecraft:chicken", { x: 66.5 + (i % 9), y: -59.65, z: 13.5 + Math.floor(i / 9) }, { x: 0.2, y: 0.35, z: 0.2 },
         { getEffect: () => { full++; return undefined; } }));
     const t = thermalScene([...herd, fakeMob("cow", "minecraft:cow", { x: 70.5, y: -59.35, z: 40.5 }, { x: 0.45, y: 0.65, z: 0.45 })], wallWorld([]));
     try {
         advance(t.c, 2);
         const cands = t.vf.thermal.viewer("p1").cands;
         assert.equal(cands.length, CANDIDATE_MAX);
-        assert.ok(cands.every((x) => x.id.startsWith("h")) && cands.every((x, i) => i === 0 || cands[i - 1].dist <= x.dist), "the nearest 24, nearest first");
-        assert.equal(full, 2 * CANDIDATE_MAX, "the full read for the 48 nearest in view only");
+        assert.ok(cands.every((x) => x.id.startsWith("h")) && cands.every((x, i) => i === 0 || cands[i - 1].dist <= x.dist), `the nearest ${CANDIDATE_MAX}, nearest first`);
+        assert.equal(full, 2 * CANDIDATE_MAX, `the full read for the ${2 * CANDIDATE_MAX} nearest in view only`);
         assert.deepEqual(t.c.errors, []);
     } finally {
         t.rec.restore();
