@@ -111,9 +111,11 @@ test("CamFilm.dev survives every writer's read-modify-write: the capture commit,
     assert.deepEqual(camUndeveloped({ ...dark, n: 0 }), []);
 });
 
-test("camFilmShot: the press router's film.n (decision 16) — 0 without a film or data", () => {
+test("camFilmShot: the press router's film.n (decision 16) — 0 without a film or data; data this version cannot read counts as holding a frame (kept out of vanilla frames and hidden stores)", () => {
     assert.equal(camFilmShot(undefined), 0);
-    assert.equal(camFilmShot("garbage"), 0);
+    assert.equal(camFilmShot("garbage"), 1, "present but unreadable: never 'no frames' by guess");
+    assert.equal(camFilmShot(JSON.stringify({ v: 2, id: "abcd1234", rolls: [{ roll: "aaaaaaaa", n: 4 }] })), 1, "a later version's camera data");
+    assert.equal(camFilmShot(JSON.stringify({ v: 1, id: "abcd1234", mode: "plain", zoom: 1, film: { roll: "bad id", n: 4 } })), 1, "a broken film part");
     assert.equal(camFilmShot(serializeCam(cam({ film: null }))), 0);
     assert.equal(camFilmShot(serializeCam(cam())), 3);
 });

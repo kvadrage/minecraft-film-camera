@@ -201,11 +201,15 @@ export function serializeCam(cam) {
 
 /**
  * The shot frames of the held camera's film (0 without a film or data): the press router's filmShot (decision 16).
+ * A camera whose data is present but unreadable (a later version's, or broken: parseCam → null) counts as holding a
+ * frame: its film may have some, and "none" would let it into a vanilla item frame, a decorated pot, a shelf or an
+ * armor stand, where the sweep can't see the roll (it would look orphaned and could be pruned at the cap).
  * @param {unknown} raw
  */
 export function camFilmShot(raw) {
     const c = parseCam(raw);
-    return c && c.film ? c.film.n : 0;
+    if (c === null) return 1;
+    return c.film ? c.film.n : 0;
 }
 
 /**

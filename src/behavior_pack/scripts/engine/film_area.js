@@ -205,6 +205,10 @@ export function createFilmArea(ctx, env) {
     function itemRoll(typeId, raw) {
         if (typeId === ITEM_CAMERA) {
             const c = parseCam(raw);
+            // a camera whose data this version cannot read (a later version's, after a return to this one): its roll as
+            // the loose reader finds it — else the sweep takes it for gone (hold '') and the auto-prune at the cap deletes
+            // the frames it holds
+            if (c === null) return { roll: sightedRoll(typeId, raw), full: false };
             const f = c?.film;
             return { roll: f && f.n >= 1 ? f.roll : null, full: !!f && f.n >= f.cap };
         }

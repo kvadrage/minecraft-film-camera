@@ -7,7 +7,7 @@ import { createFilmArea, cameraDevelops, DEATH_RADIUS, ITEM_SWEEP_RADIUS } from 
 import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { encodeStoreFrame } from "../../src/behavior_pack/scripts/core/codec.js";
 import {
-    commitStoreFrame, rollInfo, frameKey, rollKey, decodeRollRecord, ORPHAN_AGE, OP_HINT_TICKS, TICKS_PER_HOUR,
+    commitStoreFrame, rollInfo, frameKey, rollKey, decodeRollRecord, ORPHAN_AGE, OP_HINT_TICKS, TICKS_PER_HOUR, planAutoPrune,
 } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, parseCam, parseFilmData, serializeFilm } from "../../src/behavior_pack/scripts/core/item_data.js";
 import {
@@ -280,6 +280,27 @@ test("sightings: the round-robin sweep stamps hold on the holder (inventory, cur
         s.film.sweepTick(); // Alex again
         assert.equal(rollInfo(s.store, "inv00001").hold, "");
         assert.equal(rollInfo(s.store, "inv00001").seen, seen, "seen unchanged when it left");
+    } finally {
+        s.restore();
+    }
+});
+
+test("sightings: a camera whose data this version cannot read (a later version's: \"v\":2) still shows its roll to the sweep — held, never an orphan for the auto-prune; its bytes are not touched", () => {
+    const s = setup();
+    try {
+        storeFrames(s, s.p, "late0001", 2);
+        Object.assign(rollInfo(s.store, "late0001"), { hold: "", holdName: "" });
+        const later = JSON.stringify({ ...JSON.parse(cameraStack(loaded("late0001", 2)).dp.get(CAM_DP)), v: 2, lens: "wide" });
+        assert.equal(parseCam(later), null, "this version cannot read it");
+        const cam = new FakeStack(ITEM_CAMERA);
+        cam.dp.set(CAM_DP, later);
+        s.p.inv.setItem(4, cam);
+        s.c.tick += 100;
+        s.film.sweepTick();
+        assert.equal(rollInfo(s.store, "late0001").hold, s.p.id, "held by the player who carries it");
+        assert.equal(rollInfo(s.store, "late0001").seen, s.c.tick, "seen now");
+        assert.equal(s.p.inv.items[4].getDynamicProperty(CAM_DP), later, "the camera's data byte for byte");
+        assert.deepEqual(planAutoPrune(s.store, { now: s.c.tick + 2 * ORPHAN_AGE }).map((e) => e.roll), [], "never a candidate of the auto-prune: it is held");
     } finally {
         s.restore();
     }
