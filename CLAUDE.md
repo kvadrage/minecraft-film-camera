@@ -82,7 +82,8 @@ Owner decisions:
   research worktrees (branches `spikes/research-bds`, `spikes/research-client`; files under
   `spikes/screenshot-research/`), never in production code.
 - 2026-12-17 (after the colour calibration's side-by-sides): the owner: the pictures are closer to the game ("Да, стало
-  похоже"); **the trees must read green on every face** (LEAF_TEXTURE re-chosen for that); and **the photos must be
+  похоже"); **the trees must read green on every face** (built in fix/v0.2-leaves: the tint's own entry and LEAF_FACES;
+  LEAF_TEXTURE is gone); and **the photos must be
   identical to the screen ("один в один")** — a reconstruction can't be: only a frame the game itself renders reaches
   that, so Stage R decides whether the game lets an add-on keep a real client frame (level A), and what comes closest
   if not (a live replay of the viewpoint, the game's own screenshot brought back, textures by reference).
@@ -173,9 +174,16 @@ Added by the second fix round (2026-12-17/18; the same terms):
 - **Biome tints darkened at develop time** (`core/develop.js` TINT_TEXTURE 0.55): every frame developed from now on
   gets the game's greens — the beta's undeveloped 0.1.2 frames too (their grass came from the same map_color); developed
   snapshots never change (decision 21); a 0.1.2 frame's grass under water develops as 0.1.2 developed it.
-- **Leaves** (`core/capture_plan.js` LEAF_TEXTURE 1.4, the entry nearest the 8 retail samples on average: RMS 8.7 on
-  the levels): a crown's east/west faces come out grey-olive (35,35,12) where the game shows (32–40,47–55,13–16); ×1.6
-  makes them green and the top one level too bright (RMS 11.5).
+- **Leaves green on every face** (the owner's decision 2026-12-17; `core/capture_plan.js`): a tinted leaf takes the
+  tint-ramp entry nearest its OWN tintedColor (plains oak and spruce 104, birch 100) and its east/west faces carry the
+  north/south face code (LEAF_FACES [0,1,1,3], under biomeTints only; the game's crown sides are at 0.84 of the top
+  where FACE_SHADE gives 0.65). Green on the levels = G at least one level above R and B, by day (L 15), in rain (12),
+  at dusk (9) and at night: every tinted kind on every face, also behind glass, under water and from under water. Of
+  the green choices tried it is the least error by RMS (11.6) and CIELAB ΔE76 (9.4); sides shaded (1, 1, 0.8) are 0.04
+  nearer in OKLab (3.21) but 11.8 RMS; ×1.4 (RMS 8.7, the old choice) made E/W grey-olive (35,35,12), ×1.6 turned
+  spruce grey. The price: a cleaner, slightly bluer green than the game's yellow-green (one level less red). A per-face
+  rule could reach RMS 9.0 / ΔE 2.9 but mixes two hues in one crown (not built). Azalea keeps the plant green, cherry
+  stays pink (the capture does not tint them).
 - **Texts**: a development set aside says 'Developing… 40% ∙ paused while frames finish' / «Проявка… 40% ∙ пауза, пока
   кадры готовятся» (the owner: «пауза» or «ждёт»?).
 - **Roll records this version cannot read are kept** (`core/film_store.js` opaque rolls): never written, deleted or
@@ -344,8 +352,8 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   CaptureWorld adapter's optional `tintAt(location)` → {typeId, tinted}: GROUND_TINTED plants (tall grass, large fern,
   bush, sugar cane) take the grass tint of the ground under them, read once per plant cell — never their own map_color
   (none on 1.26.66.1, the untinted plant colour on 1.26.70.3, F79), else PLAINS_GRASS_TINT; birch and spruce leaves
-  read their map_color tint (TINTED_LEAVES); leaves take the tint-ramp entry nearest LEAF_TEXTURE 1.4 × their
-  tintedColor; the grass sprites (short grass, fern and those four) are shaded like the ground (face Up); a biome tint
+  read their map_color tint (TINTED_LEAVES); every tinted leaf takes the tint-ramp entry nearest its
+  tintedColor and carries LEAF_FACES (east/west struck faces stored with the north/south code); the grass sprites (short grass, fern and those four) are shaded like the ground (face Up); a biome tint
   seen through water is darkened by develop's TINT_TEXTURE BEFORE the water is mixed in (F80)),
   `queue` (job queue ≤ 16, up to 3 captures AND 1 development per player (perKind), runSlice with the ms budget, the
   pacer 20 → 10 → 5 ms; **captures before developments**: a free slot goes to the oldest waiting capture, a running
@@ -986,7 +994,7 @@ in the emulator against BDS 1.26.70.3):
   ≈ 20 KB raw (~1 KB deflated), 64³ ≈ 1.05 MB raw (~56 KB deflated) in LevelDB.
 
 ## Testing
-- `npm test` (unit: 1320 tests on the merged 0.2.0 tree after the second fix round, 2026-12-18; 1271 after the first;
+- `npm test` (unit: 1323 tests on the 0.2.0 tree with the green leaves, 2026-12-18; 1320 after the second fix round; 1271 after the first;
   1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
   `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose; `tests/unit/lang_args.mjs` checks the

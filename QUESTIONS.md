@@ -59,8 +59,8 @@ single marker. Nothing of the second fix round has been on a rendering client ye
 - Colours calibrated to the retail game (built; side-by-side pictures game | before | now were made for the owner) —
   closer to the game? Frames shot with 0.1.2 and not developed yet develop with the new sky and the darker grass and
   leaves (built; their tall grass keeps its colour; developed snapshots never change) — or the old way?
-- Leaves: the entry closest to the game on average (built: a crown's east/west faces grey-olive) — or green sides with
-  the top one level too bright?
+- Leaves — ANSWERED 2026-12-17: green on every face (built in fix/v0.2-leaves). Check on the iPad's screen that trees
+  read green on every side, also behind a window and in a pond.
 - Colours still off the game (built: as they are): water bluer, flowers dark green, wool and concrete 1.2–1.3× bright,
   grass-block sides green, far grass hazy from 48 blocks; the sky's contour bands and 2–3 rings in the sun's halo (16
   levels, no dither) — a next round? (Flowers need retail samples.)
