@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import {
     TICKS_PER_DAY, DIM_OVERWORLD, DIM_NETHER, DIM_END, OVERWORLD_KEYS, NETHER_FOG, NETHER_DEFAULT, END_SKY,
     FOG_RANGES, WATER_FOG_DAY, WATER_FOG_NIGHT, SUN_RGB, MOON_RGB, SUN_HALF_DEG, MOON_HALF_DEG, SUN_HALO_ADD, SUN_HALO_END_DEG,
-    MOON_HALO_END_DEG, HORIZON_BAND_DEG, WEATHER,
+    MOON_HALO_END_DEG, MOON_HALO_A, HORIZON_BAND_DEG, WEATHER,
     normDim, isSkyless, normWeather, normTod, skyKeyframe, applyWeather, sunDirection, moonDirection, moonIllumination,
     celestialAngle, skyEnv, fogFraction, inSquare, haloWeight, zenithShare, skyColorAt, mixRgb, luma,
 } from "../../src/behavior_pack/scripts/core/sky.js";
@@ -308,6 +308,36 @@ test("retail: the sun's halo — the sky brightens toward the sun as on the scre
     assert.equal(haloWeight(at(SUN_HALO_END_DEG + 0.1), s, SUN_HALF_DEG, SUN_HALO_END_DEG), 0);
     assert.ok(SUN_HALO_END_DEG < 8 * 2.2, "inside v0.1's 17.6°");
     assert.deepEqual([...SUN_HALO_ADD], [64, 64, 26]);
+});
+
+test("the sky's bodies as skyColorAt draws them: the moon's square is MOON_HALF_DEG (not the sun's), its halo v0.1's MOON_HALO_A × (the linear share)²; a sun just under the horizon still lights the sky above it with its halo (the halo's reach, not the horizon, is the gate); a rainy sunset's glow takes the horizon's weather factors", () => {
+    // the full moon straight up at midnight: its square by skyColorAt, along both of its axes
+    const midnight = skyEnv({ tod: 18000, moon: 0 });
+    const tilt = (ax, az) => { const v = { x: Math.tan(ax * DEG), y: 1, z: Math.tan(az * DEG) }; const n = Math.hypot(v.x, v.y, v.z); return { x: v.x / n, y: v.y / n, z: v.z / n }; };
+    for (const [ax, az] of [[MOON_HALF_DEG - 0.2, 0], [0, MOON_HALF_DEG - 0.2], [MOON_HALF_DEG - 0.2, MOON_HALF_DEG - 0.2]]) {
+        assert.deepEqual(skyColorAt(midnight, tilt(ax, az)), [...MOON_RGB], `${ax}, ${az}: the moon`);
+    }
+    for (const [ax, az] of [[MOON_HALF_DEG + 0.3, 0], [0, MOON_HALF_DEG + 0.3], [SUN_HALF_DEG - 0.2, 0]]) {
+        assert.notDeepEqual(skyColorAt(midnight, tilt(ax, az)), [...MOON_RGB], `${ax}, ${az}: beyond the moon's side`);
+    }
+    // its halo: half way from its side to MOON_HALO_END_DEG (measured from its centre) a quarter of MOON_HALO_A
+    const mid = (MOON_HALF_DEG + MOON_HALO_END_DEG) / 2;
+    assert.ok(close(skyColorAt(midnight, ray(90 - mid, 0, 1)), mixRgb(midnight.zenith, MOON_RGB, MOON_HALO_A * 0.25), 1e-9), "the moon's halo: (½)² of MOON_HALO_A");
+    // the sun about 2° under the west horizon: no square in the picture (the capture's sky starts above 2.9°), but its
+    // halo still brightens the sky above the horizon toward it, as up to SUN_HALO_END_DEG from its centre
+    let tod = 12000;
+    while (Math.asin(sunDirection(tod).y) / DEG > -2) tod += 10;
+    const dusk = skyEnv({ tod, moon: 0 }), s = dusk.sun;
+    assert.ok(s.y < 0 && s.y > -Math.sin(3 * DEG), `the sun ${Math.asin(s.y) / DEG}° at tod ${tod}`);
+    const above = ray(5, -1, 0); // 5° up, toward the west: about 7° from the sun's centre
+    const share = haloWeight(above, s, SUN_HALF_DEG, SUN_HALO_END_DEG);
+    assert.ok(share > 0.5, `the halo's share there: ${share}`);
+    const plain = { ...dusk, discs: false }, lit = skyColorAt(dusk, above), base = skyColorAt(plain, above);
+    for (let k = 0; k < 3; k++) assert.ok(Math.abs(lit[k] - Math.min(255, base[k] + SUN_HALO_ADD[k] * share)) < 1e-9, `channel ${k}: the halo added`);
+    // a rainy sunset: the glow takes the weather's horizon factors (like the horizon band and the haze it colours)
+    const rainy = skyEnv({ tod: 12000, wx: "rain" }), key = skyKeyframe(12000);
+    assert.ok(close(rainy.glow, applyWeather(key.glow, "rain", "horizon"), 1e-9), "the glow: the horizon's factors");
+    assert.ok(!close(rainy.glow, applyWeather(key.glow, "rain", "zenith"), 1), "not the zenith's");
 });
 
 test("gradient: the horizon colour in the band, the zenith colour high up, darker with height by day", () => {
