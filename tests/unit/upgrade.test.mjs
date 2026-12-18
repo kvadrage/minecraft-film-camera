@@ -34,7 +34,7 @@ import {
     deleteFrames, decodeRollRecord, encodeRollRecord, setCode, frameKey, rollKey, parseKey, touchRoll, sightedRoll, sightHolder,
     planAutoPrune, planPrune, FRAME_BYTES_EST, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, ORPHAN_AGE,
 } from "../../src/behavior_pack/scripts/core/film_store.js";
-import { develop, isTcCode, codeColor, TC_GREY } from "../../src/behavior_pack/scripts/core/develop.js";
+import { develop, isTcCode, codeColor, TC_GREY, TINT_TEXTURE, isTintedFoliage } from "../../src/behavior_pack/scripts/core/develop.js";
 import { parseFilm, frameCode, modeOfCode, asShotProcess, snapshotSnap, planDarkroom, planDiscard, planCommit, commitTail, MSG as DARK_MSG } from "../../src/behavior_pack/scripts/core/darkroom.js";
 import { fineText, fineRows, tcText, parsePicture, pictureScale } from "../../src/behavior_pack/scripts/core/glyphs.js";
 import { PICTURE_MARKERS } from "../../src/behavior_pack/scripts/core/ui_codes.js";
@@ -203,10 +203,17 @@ test("an old frame developed today: every process gives an 80×60 true-colour pi
  * between v0.1.2's development and today's on the three genuine frames: mean |Δ| ≤ 5.9 in every process; the worst
  * single block 54 (a colour v0.1's palette could not hold: its dither mixed two far colours), 12 outside colour.
  * A deliberate retune of the levels stays inside; a wrong channel, row order, brightness or process does not.
+ * The retail calibration of 2026-12-17 changed two things on purpose, and the test takes them apart: the sky
+ * (core/sky.js — the genuine frames hold 11 sky and 6 haze pixels, the sky in two blocks of one frame: still inside
+ * the bounds) and the biome tints (core/develop.js TINT_TEXTURE: the grass and leaves the capture stored as their
+ * map_color tint develop at 0.55 of it, as the game draws texture × tint — 4,420 of the 14,400 pixels, most of these
+ * frames' lower half; their luma falls to 0.528–0.530 of it on the 16 levels). So the frames are developed
+ * twice: with tintTexture 1 every block must still be v0.1.2's own picture within the old bounds, and the real
+ * development must differ from that one ONLY at the biome-tinted pixels, each darker, together by the factor.
  */
 const SAME_PICTURE = Object.freeze({ mean: 9, block: 72 });
 
-test("an old frame developed today is the picture v0.1.2 ITSELF made of it — the same colours block by block, only finer; its negative is that picture inverted", () => {
+test("an old frame developed today is the picture v0.1.2 ITSELF made of it — the same colours block by block, only finer (the biome tints aside: by exactly TINT_TEXTURE); its negative is that picture inverted", () => {
     const { w: BW, h: BH, px: PX } = DEV012.blocks;
     assert.deepEqual([BW * PX, BH * PX], [80, 60]);
     assert.deepEqual(Object.keys(DEV012.frames).sort(), Object.keys(FX.world).filter((k) => k.startsWith("filmcam:fr|")).sort(), "a reference for every genuine frame");
@@ -220,15 +227,22 @@ test("an old frame developed today is the picture v0.1.2 ITSELF made of it — t
         }
         return Array.from(sum, (v) => v / (PX * PX));
     };
+    const luma = (/** @type {number[]} */ c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    let tintedSeen = 0;
     for (const [key, ref] of Object.entries(DEV012.frames)) {
         const d = decodeStoreFrame(FX.world[key]);
         assert.ok(d.ok === true);
         if (d.ok !== true) continue;
         assert.deepEqual(Object.keys(ref), ["color", "bw", "night", "ir"]);
+        const tinted = Array.from(d.words, (w) => isTintedFoliage(w));
+        const nTinted = tinted.filter(Boolean).length;
+        tintedSeen += nTinted;
         for (const [process, want] of Object.entries(ref)) {
             assert.equal(want.length, BW * BH * 3);
             assert.ok(new Set(want).size > 8, "the reference is a picture, not one flat colour");
-            const got = blocksOf(develop(d.words, d.header, /** @type {any} */ (process)));
+            // (1) the tints as the map_color gave them: v0.1.2's own picture, block by block
+            const asBefore = develop(d.words, d.header, /** @type {any} */ (process), { tintTexture: 1 });
+            const got = blocksOf(asBefore);
             let sum = 0, worst = 0;
             for (let j = 0; j < want.length; j++) {
                 const e = Math.abs(got[j] - want[j]);
@@ -238,6 +252,24 @@ test("an old frame developed today is the picture v0.1.2 ITSELF made of it — t
             const mean = sum / want.length;
             assert.ok(mean <= SAME_PICTURE.mean && worst <= SAME_PICTURE.block,
                 `${key} developed in ${process}: mean |Δ| ${mean.toFixed(1)} (≤ ${SAME_PICTURE.mean}), worst block ${worst.toFixed(0)} (≤ ${SAME_PICTURE.block}) against v0.1.2's picture`);
+            // (2) today's development: the same codes everywhere but at the biome-tinted pixels, which are darker — together
+            // by the factor in colour (luma of the tinted pixels, today over (1))
+            const now = develop(d.words, d.header, /** @type {any} */ (process));
+            let other = 0, lighter = 0, lumNow = 0, lumBefore = 0;
+            for (let i = 0; i < now.length; i++) {
+                if (!tinted[i]) { if (now[i] !== asBefore[i]) other++; continue; }
+                const a = codeColor(now[i]), b = codeColor(asBefore[i]);
+                if (process !== "ir" && (a[0] > b[0] || a[1] > b[1] || a[2] > b[2])) lighter++;
+                lumNow += luma(a);
+                lumBefore += luma(b);
+            }
+            assert.equal(other, 0, `${key} ${process}: only the biome-tinted pixels differ`);
+            if (process === "ir") assert.ok(now.every((c, i) => c === asBefore[i]), `${key}: IR does not see colours`);
+            else assert.equal(lighter, 0, `${key} ${process}: no tinted pixel got lighter`);
+            if (process === "color" && nTinted > 0) {
+                const ratio = lumNow / lumBefore;
+                assert.ok(Math.abs(ratio - TINT_TEXTURE) < 0.06, `${key}: the tinted pixels' luma × ${ratio.toFixed(3)} (TINT_TEXTURE ${TINT_TEXTURE}, the 16 levels between)`);
+            }
         }
         // the negative the viewers show for an undeveloped frame: the colour picture inverted, within one level step
         const color = develop(d.words, d.header, "color"), negative = develop(d.words, d.header, "negative");
@@ -248,6 +280,7 @@ test("an old frame developed today is the picture v0.1.2 ITSELF made of it — t
         }
         assert.equal(off, 0, `${key}: every pixel of the negative is the inverse of the colour picture`);
     }
+    assert.ok(tintedSeen > 3000, `the genuine frames hold biome-tinted grass and leaves (${tintedSeen} pixels): the factor was put to the test`);
 });
 
 test("loading the v0.1.2 store: the index is built from the keys and NOTHING is written or repaired", () => {

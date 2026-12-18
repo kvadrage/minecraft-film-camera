@@ -30,6 +30,20 @@
 //        weather inside (F21), so there is NO daylight factor; floor 0.06, or 0.12 where S is always 0 (Nether, End);
 //      S only tells sky-lit from block-lit: L > S → a slight warm tint (strength (L − S)/15);
 //      face shade up 1.0, N/S 0.8, E/W 0.65, down 0.5; emissive → brightness 1, no shade, no tint.
+//      a biome-tinted block (TINT_TEXTURE, 2026-12-17): the capture stores what minecraft:map_color reports — the
+//        biome TINT (grass, short grass and ferns: the tint itself; leaves and vines: the tint × their map colour) as
+//        the nearest entry of ALBEDO_V1's tint ramp — while the game draws the block's TEXTURE × the tint, and the
+//        textures are much darker than white. So a foliage word whose albedo lies in the tint ramp (64–127) takes
+//        TINT_TEXTURE of it, before the light: the retail game's grass (Android 26.70 against BDS 1.26.70.3, the same
+//        pose on screen and in a picture, 1,525 + 4,238 matched cells, plains, tod 1300, L 15, top face) is
+//        (82, 105, 51) where the tint ramp's entry gives (158, 186, 102): × 0.55 lands on the game's levels. Every frame
+//        develops so, the beta's v0.1 frames too (their grass came from the same map_color); words of other kinds,
+//        other albedos or without the foliage flag are untouched (the add-on's own blocks use tint-ramp entries as plain
+//        colours, without the flag), and so are words seen through WATER (the water flag): their albedo is the capture's
+//        mix of the block and the water, no tint — darkening it would darken the water's share too, and only where the
+//        mix happened to land in the tint ramp (swamp water; the blue of most biomes never does, so a pond's grass kept
+//        its bright tint beside the darkened bank). The capture's biomeTints rule darkens the tint before the mix
+//        (core/capture_plan.js); a v0.1 frame's grass under water develops as v0.1.2 developed it.
 // Then each channel is quantized to the nearest of LEVELS — no dither (v0.2, the owner's wish 1: "true colour
 // without grain"; v0.1's COLOR128 + 4×4 Bayer dither made the grain, the lavender sky and the olive grass).
 // Processes:
@@ -50,12 +64,12 @@
 // in the test must then be re-recorded on purpose.
 
 import {
-    KIND_SKY, KIND_HAZE, FLAG_EMISSIVE, FLAG_FOLIAGE,
+    KIND_SKY, KIND_HAZE, KIND_BLOCK, FLAG_EMISSIVE, FLAG_FOLIAGE, FLAG_WATER,
     kindOf, albedoOf, lightOf, skyLightOf, heatOf, faceOf, depthOf, flagsOf, depthDistance,
 } from "./pixel.js";
 import { basisFromRotation, rayCamera, rayDir } from "./raymath.js";
 import { skyEnv, skyColorAt, fogFraction, isSkyless } from "./sky.js";
-import { ALBEDO_V1 } from "../data/albedo_v1.js";
+import { ALBEDO_V1, ALBEDO_TINT_START, ALBEDO_TINT_COUNT } from "../data/albedo_v1.js";
 import { COLOR128_START, GREY32_START, NIGHT32_START, IRONBOW32_START, AMBER32_START } from "../data/palettes_v1.js";
 
 /** @typedef {"color" | "bw" | "night" | "ir" | "negative"} Process */
@@ -202,6 +216,26 @@ export const IR_RAMP = Object.freeze([
     rampKey(0, 0, 0, 0), rampKey(0.15, 30, 0, 110), rampKey(0.33, 120, 0, 150), rampKey(0.5, 200, 30, 110),
     rampKey(0.65, 240, 90, 30), rampKey(0.8, 255, 160, 0), rampKey(0.92, 255, 220, 70), rampKey(1, 255, 255, 235),
 ]);
+/**
+ * The share of a biome tint the game's textures show (see the header): a foliage block word whose albedo lies in the tint
+ * ramp is developed at TINT_TEXTURE × its albedo (retail calibration 2026-12-17: the grass top's tint-ramp entry
+ * (158, 186, 102) → the game's (82, 105, 51); 0.55 puts all three channels on the game's levels, and matches the game's
+ * brightness of the grass block (Rec. 601 luma 91.9 → 92.4)).
+ */
+export const TINT_TEXTURE = 0.55;
+
+/**
+ * Whether a word is a biome-tinted block the way the capture stores one: a block word with the foliage flag whose albedo
+ * lies in ALBEDO_V1's tint ramp (64–127), not seen through water (the water flag: the albedo is a mix, see the header).
+ * @param {number} w
+ * @returns {boolean}
+ */
+export function isTintedFoliage(w) {
+    if (kindOf(w) !== KIND_BLOCK || (flagsOf(w) & (FLAG_FOLIAGE | FLAG_WATER)) !== FLAG_FOLIAGE) return false;
+    const a = albedoOf(w);
+    return a >= ALBEDO_TINT_START && a < ALBEDO_TINT_START + ALBEDO_TINT_COUNT;
+}
+
 /** Header defaults for missing fields (a damaged or test header still develops). */
 export const DEFAULT_VFOV = 70;
 
@@ -267,12 +301,17 @@ export function rampColor(keys, t, out) {
  * The frame-wide state of one development: the sky, the ray camera for sky pixels, and the word memo.
  * @typedef {{
  *   w: number, h: number, process: Process, skyless: boolean, env: SkyEnv, cam: RayCamera,
- *   fogY: number, fogNight: number, memo: Map<number, number>, skyFlat: boolean, computed: number,
+ *   fogY: number, fogNight: number, memo: Map<number, number>, skyFlat: boolean, computed: number, tint: number,
  * }} DevelopContext
  *   memo: the code of every word developRows() has met whose code depends on the word alone (every non-sky word;
  *   sky words too when skyFlat); skyFlat: a sky pixel's code doesn't depend on its ray (the IR process, a uniform
  *   sky); computed: how many pixels developRows() really developed (the others came from the memo) — diagnostics and
- *   tests.
+ *   tests; tint: the share of a biome tint the game's textures show (TINT_TEXTURE; DevelopOptions).
+ */
+/**
+ * @typedef {{ tintTexture?: number }} DevelopOptions
+ *   tintTexture: TINT_TEXTURE unless given — 1 develops a biome-tinted block in its tint itself, as before the retail
+ *   calibration (tests compare old frames with v0.1.2's own development that way).
  */
 
 /**
@@ -280,9 +319,10 @@ export function rampColor(keys, t, out) {
  * yaw 0, pitch 0, vfov 70). Throws RangeError on an unknown process or a size that isn't positive integers.
  * @param {Record<string, any>} header frame header v1 (§6): w, h, dim, biome, tod, wx, moon, uw, yaw, pitch, vfov
  * @param {string} process
+ * @param {DevelopOptions} [opts]
  * @returns {DevelopContext}
  */
-export function prepareDevelop(header, process) {
+export function prepareDevelop(header, process, opts) {
     if (!isProcess(process)) throw new RangeError(`develop: unknown process ${String(process)}`);
     const w = header ? header.w : undefined;
     const h = header ? header.h : undefined;
@@ -294,6 +334,7 @@ export function prepareDevelop(header, process) {
     return {
         w, h, process, skyless: isSkyless(header.dim), env, cam, fogY, fogNight: nightCurve(fogY),
         memo: new Map(), skyFlat: process === "ir" || !!env.uniform, computed: 0,
+        tint: opts && typeof opts.tintTexture === "number" && Number.isFinite(opts.tintTexture) ? opts.tintTexture : TINT_TEXTURE,
     };
 }
 
@@ -318,6 +359,9 @@ export function pixelColor(ctx, word, x, y, out) {
     }
     const a = ALBEDO_V1[albedoOf(word)];
     let r = a[0] / 255, g = a[1] / 255, b = a[2] / 255;
+    if (isTintedFoliage(word)) {
+        r *= ctx.tint; g *= ctx.tint; b *= ctx.tint;
+    }
     if (!(flagsOf(word) & FLAG_EMISSIVE)) {
         const L = lightOf(word), S = skyLightOf(word);
         const k = brightness(L, ctx.skyless) * FACE_SHADE[faceOf(word)];
@@ -354,6 +398,7 @@ export function nightLevel(ctx, word, x, y, tmp) {
     if (kind === KIND_HAZE) return ctx.fogNight;
     const a = ALBEDO_V1[albedoOf(word)];
     let v = luma01(a[0] / 255, a[1] / 255, a[2] / 255);
+    if (isTintedFoliage(word)) v *= ctx.tint;
     if (!(flagsOf(word) & FLAG_EMISSIVE)) v *= nightBrightness(lightOf(word), ctx.skyless) * FACE_SHADE[faceOf(word)];
     const f = fogFraction(ctx.env, depthDistance(depthOf(word)));
     return v + (ctx.fogNight - v) * f;
@@ -442,10 +487,11 @@ export function developRows(ctx, words, out, y0, y1) {
  * @param {ArrayLike<number>} words w·h raw pixel words (core/pixel.js)
  * @param {Record<string, any>} header frame header v1 (§6)
  * @param {string} process "color" | "bw" | "night" | "ir" | "negative"
+ * @param {DevelopOptions} [opts]
  * @returns {Uint16Array} w·h TC codes
  */
-export function develop(words, header, process) {
-    const ctx = prepareDevelop(header, process);
+export function develop(words, header, process, opts) {
+    const ctx = prepareDevelop(header, process, opts);
     const out = new Uint16Array(ctx.w * ctx.h);
     developRows(ctx, words, out, 0, ctx.h);
     return out;

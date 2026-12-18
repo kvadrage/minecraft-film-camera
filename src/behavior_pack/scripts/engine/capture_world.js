@@ -79,6 +79,14 @@ export const CAPTURE_RULES = Object.freeze({ plantPass: true, mobModels: true, a
  * question hangs on it, so it is no CAPTURE_RULES entry; off = the v0.1 result, bit-exact, like those.
  */
 export const CAPTURE_OWN_BLOCKS = true;
+/**
+ * The biome-tinted plants and leaves as the retail game shows them (core/capture_plan.js `biomeTints`, 2026-12-17: tall
+ * grass, large ferns, bushes and sugar cane in the grass tint of their ground — the engine gives them no map_color —, birch
+ * and spruce leaves in their map_color tint, leaves on the tint-ramp entry their texture calls for, the grass-tinted
+ * sprites lit like the ground). A fix of the colours, no owner question: no CAPTURE_RULES entry; off = the v0.1 result,
+ * bit-exact, like those.
+ */
+export const CAPTURE_BIOME_TINTS = true;
 /** Adaptive sampling only from this picture width on (the spike measured it at 120×90 and 160×120). */
 export const ADAPTIVE_MIN_W = 120;
 /** The per-frame code's mode letter (spec §1 m: mode p|n|t + zoom 1|h|2|4|8). */
@@ -250,8 +258,9 @@ export function knownBlockTypes(list, env) {
 /**
  * The CaptureWorld over a Dimension (F21–F24): getBlockFromRay (may throw for a hit in a not-ticking chunk: the core
  * catches it and counts a haze pixel), isChunkLoaded, the two light levels, the hit block's map_color (tinted blocks
- * only), its localizationKey (the header's top list) and one of its states (the Photo Frame's filmcam:pic: the core
- * asks only for the add-on's own blocks, once per cell).
+ * only), its localizationKey (the header's top list), one of its states (the Photo Frame's filmcam:pic: the core
+ * asks only for the add-on's own blocks, once per cell) and the block at a cell with its map_color (tintAt: the ground
+ * under a tall grass, once per plant cell; getBlock may throw in an unloaded chunk — the core catches it).
  * @param {any} dim a Dimension
  * @param {CaptureEnv} [env]
  * @returns {CaptureWorld}
@@ -268,6 +277,10 @@ export function dimensionAdapter(dim, env) {
         mapColor: (hit) => /** @type {any} */ (hit.block).getComponent("minecraft:map_color")?.tintedColor,
         blockName: (hit) => /** @type {any} */ (hit.block).localizationKey,
         blockState: (hit, name) => /** @type {any} */ (hit.block).permutation.getState(name),
+        tintAt: (location) => {
+            const b = dim.getBlock(location);
+            return b ? { typeId: String(b.typeId), tinted: b.getComponent("minecraft:map_color")?.tintedColor } : undefined;
+        },
     };
 }
 
@@ -451,7 +464,7 @@ export function readSnapshot(ctx, env, player, shot) {
     const params = {
         origin, yaw, pitch, w: CAPTURE_W, h: CAPTURE_H, vfov, maxReach: REACH_MAX, uw, entities,
         plantPass: CAPTURE_RULES.plantPass, mobModels: CAPTURE_RULES.mobModels, adaptive: CAPTURE_RULES.adaptive && CAPTURE_W >= ADAPTIVE_MIN_W,
-        ownBlocks: CAPTURE_OWN_BLOCKS,
+        ownBlocks: CAPTURE_OWN_BLOCKS, biomeTints: CAPTURE_BIOME_TINTS,
     };
     if (heightRange) params.heightRange = heightRange;
     if (waterTint) params.waterTint = waterTint;

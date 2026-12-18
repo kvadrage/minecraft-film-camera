@@ -10,11 +10,13 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
     runCapture, createCapture, stepCapture, captureDone, captureResult, plantCover, plantHash, MAX_HOPS, NOT_THIN, PLANT_NEAR,
-    isFoliage, MODEL_MIN_ROWS, OWN_BLOCK_COLORS, nearestGeneral,
+    isFoliage, MODEL_MIN_ROWS, OWN_BLOCK_COLORS, nearestGeneral, GROUND_TINTED, GRASS_SPRITES, TINTED_LEAVES, PLAINS_GRASS_TINT,
+    LEAF_TEXTURE, waterMix,
 } from "../../src/behavior_pack/scripts/core/capture_plan.js";
-import { ALBEDO_V1, ALBEDO_ENTITY_START } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
-import { CAPTURE_OWN_BLOCKS, CAPTURE_RULES } from "../../src/behavior_pack/scripts/engine/capture_world.js";
-import { unpackPixel, KIND_ENTITY, KIND_BLOCK } from "../../src/behavior_pack/scripts/core/pixel.js";
+import { ALBEDO_V1, ALBEDO_ENTITY_START, nearestAlbedo, ALBEDO_TINT_START } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
+import { CAPTURE_OWN_BLOCKS, CAPTURE_RULES, CAPTURE_BIOME_TINTS, dimensionAdapter } from "../../src/behavior_pack/scripts/engine/capture_world.js";
+import { unpackPixel, KIND_ENTITY, KIND_BLOCK, FLAG_FOLIAGE, FLAG_WATER, FLAG_GLASS, FACE_UP, FACE_NS } from "../../src/behavior_pack/scripts/core/pixel.js";
+import { codeColor, rgbCode, TINT_TEXTURE, develop, isTintedFoliage } from "../../src/behavior_pack/scripts/core/develop.js";
 import { blockColor } from "../../src/behavior_pack/scripts/data/block_colors_v1.js";
 import { modelOf } from "../../src/behavior_pack/scripts/core/mobmodels.js";
 import { rayCamera, rayDir, basisFromRotation } from "../../src/behavior_pack/scripts/core/raymath.js";
@@ -551,4 +553,253 @@ test("ownBlocks: each colour is the ALBEDO_V1 entry nearest to the mean colour o
         ...LOOKS.map((k, i) => /** @type {[string, number, number[]]} */ ([`frame ${k}`, /** @type {number[]} */ (frame.byState)[i], fronts[i]]))]);
     for (const [what, a, m] of pairs) assert.ok(dist(ALBEDO_V1[a], m) < 25, `${what}: ${ALBEDO_V1[a]} vs ${m.map(Math.round)}`);
     assert.deepEqual([table.albedo, table.top, frame.albedo, [...(frame.byState ?? [])]], [26, 65, 64, [21, 64, 80, 84, 46]]);
+});
+
+// ── biomeTints: the biome-tinted plants and leaves as the game shows them (2026-12-17) ────────────────────────────────
+// The map_color readings of BDS 1.26.66.1 (E2E 'capture: map_color probe', plains): the grass tint on grass, short grass
+// and ferns; none on tall grass, large ferns, bushes, sugar cane; the leaves' map colour × the foliage tint.
+const GRASS_TINT = { red: 0.573, green: 0.737, blue: 0.345 };
+const SWAMP_TINT = { red: 0.416, green: 0.439, blue: 0.224 };
+const OAK_TINT = { red: 0.25, green: 0.361, blue: 0.098 };
+const BIRCH_TINT = { red: 0.272, green: 0.354, blue: 0.18 };
+const SPRUCE_TINT = { red: 0.206, green: 0.325, blue: 0.206 };
+const rgb255 = (/** @type {{ red: number, green: number, blue: number }} */ c, k = 1) => [c.red * 255 * k, c.green * 255 * k, c.blue * 255 * k].map((x) => Math.min(255, x));
+const tintEntryOf = (/** @type {number[]} */ c) => nearestAlbedo(c[0], c[1], c[2], ALBEDO_TINT_START, ALBEDO_TINT_START + 63);
+const TINT_EYE = v(8.37, 64.41, 8.43);
+/**
+ * The retail game's oak leaves (Android 26.70 against BDS 1.26.70.3, plains, tod 1300, full light; screen medians at cells
+ * mapped from the same pose's picture): [face shade, samples]. Tops and west faces seen from the air (CAP 091), north
+ * faces at the A5 pose (sk-020, two crowns) and from the air.
+ */
+const RETAIL_LEAVES = Object.freeze([
+    [1, [[38, 54, 15], [48, 68, 19]]],
+    [0.8, [[40, 56, 16], [33, 47, 13], [45, 65, 18]]],
+    [0.65, [[32, 47, 13], [40, 55, 16], [36, 51, 14]]],
+]);
+
+/**
+ * A grass floor (y 63) with the engine's tints, a plant or leaves at (8, 64, 12) (a double plant's upper half above it), the
+ * eye 3.6 blocks north looking south; tintAt answers like dimensionAdapter's (the block and its map_color), every call kept.
+ * @param {string} id @param {{ ground?: string, groundTint?: any, upper?: boolean, tints?: Record<string, any>, tintAt?: any }} [o]
+ */
+function plantWorld(id, o = {}) {
+    const tints = { "minecraft:grass_block": o.groundTint ?? GRASS_TINT, "minecraft:short_grass": GRASS_TINT, "minecraft:fern": GRASS_TINT,
+        "minecraft:oak_leaves": OAK_TINT, "minecraft:birch_leaves": BIRCH_TINT, "minecraft:spruce_leaves": SPRUCE_TINT, ...(o.tints ?? {}) };
+    const world = /** @type {any} */ (createFakeWorld({ tints }));
+    world.fill(-8, 63, -8, 24, 63, 30, o.ground ?? "grass_block");
+    world.set(8, 64, 12, id);
+    if (o.upper) world.set(8, 65, 12, id);
+    world.tintCalls = [];
+    world.tintAt = o.tintAt ?? ((/** @type {any} */ loc) => {
+        world.tintCalls.push({ ...loc });
+        const t = world.get(loc.x, loc.y, loc.z);
+        return t ? { typeId: t, tinted: tints[t] } : undefined;
+    });
+    return world;
+}
+/** A 4×3 capture of the plant's cell (every pixel on it), the rule on or off. */
+function shootPlant(world, on, target = v(8.5, 64.5, 12.5)) {
+    const d = { x: target.x - TINT_EYE.x, y: target.y - TINT_EYE.y, z: target.z - TINT_EYE.z };
+    const yaw = (Math.atan2(-d.x, d.z) * 180) / Math.PI, pitch = (-Math.atan2(d.y, Math.hypot(d.x, d.z)) * 180) / Math.PI;
+    const res = runCapture({ origin: TINT_EYE, yaw, pitch, w: 4, h: 3, vfov: 3, biomeTints: on }, world);
+    return { res, px: [...res.words].map(unpackPixel) };
+}
+
+test("biomeTints: the rule is on in every shutter (engine/capture_world.js), no owner question (no CAPTURE_RULES entry); its lists are real ids of the frozen table", () => {
+    assert.equal(CAPTURE_BIOME_TINTS, true);
+    assert.ok(!("biomeTints" in CAPTURE_RULES));
+    for (const id of [...GROUND_TINTED, ...GRASS_SPRITES, ...TINTED_LEAVES]) assert.ok(blockColor(`minecraft:${id}`), id);
+    for (const id of GROUND_TINTED) {
+        const e = blockColor(`minecraft:${id}`);
+        assert.ok(e && e.biome === undefined && isFoliage(`minecraft:${id}`), `${id}: foliage with no biome tint in the table — the rule gives it one`);
+        assert.ok(GRASS_SPRITES.includes(id), `${id}: a crossed sprite`);
+    }
+    for (const id of TINTED_LEAVES) assert.equal(blockColor(`minecraft:${id}`)?.biome, undefined, `${id}: the table holds it for untinted`);
+    assert.deepEqual([...PLAINS_GRASS_TINT], rgb255(GRASS_TINT).map(Math.round), "the plains reading of the probe");
+    assert.equal(LEAF_TEXTURE, 1.4);
+});
+
+test("biomeTints: tall grass, large ferns, bushes and sugar cane take the grass tint of the ground they stand on (read once per plant cell through tintAt), drawn lit like the ground (face Up); off they are the PLANT map colour of v0.1 and tintAt is never asked", () => {
+    for (const id of GROUND_TINTED) {
+        // a swamp-tinted ground tells the ground's tint from the plains default
+        const w = plantWorld(id, { groundTint: SWAMP_TINT });
+        const off = shootPlant(w, false);
+        assert.ok(off.px.every((p) => p.kind === KIND_BLOCK && p.albedo === 7 && p.face === FACE_NS), `${id} off: PLANT (0, 124, 0), its north face`);
+        assert.equal(w.tintCalls.length, 0, `${id} off: no tintAt`);
+        const on = shootPlant(w, true);
+        const want = tintEntryOf(rgb255(SWAMP_TINT));
+        assert.ok(on.px.every((p) => p.kind === KIND_BLOCK && p.albedo === want && p.face === FACE_UP && (p.flags & FLAG_FOLIAGE)), `${id} on: ${JSON.stringify(on.px[0])} — the swamp grass's entry ${want}, face Up, foliage`);
+        assert.deepEqual(w.tintCalls, [{ x: 8, y: 63, z: 12 }], `${id}: the ground read once for the cell's 12 pixels`);
+        assert.equal(on.res.stats.casts, off.res.stats.casts, "the same rays");
+    }
+    // the upper half of a double plant: down through its lower half to the ground
+    const tall = plantWorld("tall_grass", { groundTint: SWAMP_TINT, upper: true });
+    const upper = shootPlant(tall, true, v(8.5, 65.5, 12.5));
+    assert.ok(upper.px.every((p) => p.albedo === tintEntryOf(rgb255(SWAMP_TINT))), "the upper half takes the ground's tint too");
+    assert.deepEqual(tall.tintCalls, [{ x: 8, y: 64, z: 12 }, { x: 8, y: 63, z: 12 }]);
+});
+
+test("biomeTints: a ground with no grass tint (sand, dirt), a read that throws or an adapter without tintAt give the plains grass; the plant's own map_color is never used (BDS 1.26.70.3 reports the untinted PLANT colour for them)", () => {
+    const plains = tintEntryOf([...PLAINS_GRASS_TINT]);
+    for (const ground of ["sand", "dirt"]) {
+        const w = plantWorld("reeds", { ground });
+        assert.ok(shootPlant(w, true).px.every((p) => p.albedo === plains), ground);
+    }
+    const throwing = plantWorld("bush", { groundTint: SWAMP_TINT, tintAt: () => { throw new Error("LocationInUnloadedChunkError"); } });
+    assert.ok(shootPlant(throwing, true).px.every((p) => p.albedo === plains && p.face === FACE_UP), "a throw: the default");
+    const none = plantWorld("large_fern", { groundTint: SWAMP_TINT });
+    delete none.tintAt;
+    assert.ok(shootPlant(none, true).px.every((p) => p.albedo === plains), "no tintAt: the default");
+    // BDS 1.26.70.3 gives EVERY probed block a map_color (its map colour, tint method None): a sand or dirt ground then
+    // reports one too — only a grass-tinted block of the table (grass, short grass, fern) lends its tint
+    const SAND_MAP = { red: 0.969, green: 0.914, blue: 0.639 }, DIRT_MAP = { red: 0.592, green: 0.427, blue: 0.302 };
+    for (const [ground, tint] of [["sand", SAND_MAP], ["dirt", DIRT_MAP]]) {
+        const w = plantWorld("reeds", { ground, tints: { [`minecraft:${ground}`]: tint } });
+        assert.ok(shootPlant(w, true).px.every((p) => p.albedo === plains), `${ground} with a map_color of its own: still the plains grass`);
+    }
+    // the first block under the plant that is not the plant decides: a grass block below a dirt one lends nothing
+    const layered = plantWorld("bush", { groundTint: SWAMP_TINT });
+    layered.fill(-8, 62, -8, 24, 62, 30, "grass_block");
+    layered.set(8, 63, 12, "dirt");
+    assert.ok(shootPlant(layered, true).px.every((p) => p.albedo === plains), "a bush on dirt over grass: the plains default");
+    assert.deepEqual(layered.tintCalls, [{ x: 8, y: 63, z: 12 }], "one read: the dirt ends the walk");
+    // BDS 1.26.70.3: tall grass, large ferns, bushes and sugar cane report map_color (0, 0.486, 0), tint method None
+    const PLANT_MAP = { red: 0, green: 0.486, blue: 0 };
+    for (const id of GROUND_TINTED) {
+        const own = plantWorld(id, { groundTint: SWAMP_TINT, tints: { [`minecraft:${id}`]: PLANT_MAP } });
+        assert.ok(shootPlant(own, true).px.every((p) => p.albedo === tintEntryOf(rgb255(SWAMP_TINT))), `${id}: the ground's tint, not its own untinted map colour`);
+        assert.deepEqual(own.tintCalls, [{ x: 8, y: 63, z: 12 }]);
+    }
+});
+
+test("biomeTints: short grass and ferns keep their own map_color tint, drawn lit like the ground (face Up); the grass block itself, a flower and stone are untouched", () => {
+    for (const id of ["short_grass", "fern"]) {
+        const w = plantWorld(id);
+        const off = shootPlant(w, false), on = shootPlant(w, true);
+        const tint = tintEntryOf(rgb255(GRASS_TINT));
+        assert.ok(off.px.every((p) => p.albedo === tint) && on.px.every((p) => p.albedo === tint), `${id}: the tint entry ${tint} either way`);
+        assert.ok(off.px.some((p) => p.face !== FACE_UP) && on.px.every((p) => p.face === FACE_UP), `${id}: face Up with the rule`);
+        assert.equal(w.tintCalls.length, 0, `${id}: no ground read`);
+    }
+    for (const id of ["grass_block", "poppy", "stone", "white_wool"]) {
+        const w = plantWorld(id);
+        assert.deepEqual([...shootPlant(w, true).res.words], [...shootPlant(w, false).res.words], `${id}: bit-identical`);
+    }
+});
+
+test("biomeTints: leaves take the tint-ramp entry nearest LEAF_TEXTURE × their tintedColor (oak: (90, 115, 40), the retail game's yellow-green once developed); birch and spruce leaves read their map_color tint (off: PLANT, unread)", () => {
+    const oak = plantWorld("oak_leaves");
+    const oakOff = shootPlant(oak, false), oakOn = shootPlant(oak, true);
+    assert.ok(oakOff.px.every((p) => p.albedo === tintEntryOf(rgb255(OAK_TINT))), "off: the entry nearest the tint (v0.1)");
+    assert.deepEqual(ALBEDO_V1[oakOff.px[0].albedo].slice(), [53, 115, 40]);
+    assert.ok(oakOn.px.every((p) => p.albedo === tintEntryOf(rgb255(OAK_TINT, LEAF_TEXTURE)) && p.face === FACE_NS), "on: the leaf entry; leaves keep their faces");
+    assert.deepEqual(ALBEDO_V1[oakOn.px[0].albedo].slice(), [90, 115, 40]);
+    // developed (TINT_TEXTURE, full light, the face shades 1 / 0.8 / 0.65) against the retail game's oak leaves: the leaf
+    // entry is the ramp's closest to them, the entry of × 1.6 (greener east-west on the levels) is farther, v0.1's far
+    const rms = (/** @type {number[]} */ entry) => {
+        let sum = 0, n = 0;
+        for (const [shade, samples] of RETAIL_LEAVES) for (const c of samples) for (let k = 0; k < 3; k++) { sum += (entry[k] * TINT_TEXTURE * shade - c[k]) ** 2; n++; }
+        return Math.sqrt(sum / n);
+    };
+    const leaf = rms(ALBEDO_V1[oakOn.px[0].albedo]), greener = rms(ALBEDO_V1[tintEntryOf(rgb255(OAK_TINT, 1.6))]), v01 = rms(ALBEDO_V1[oakOff.px[0].albedo].map((c) => c / TINT_TEXTURE));
+    assert.deepEqual(ALBEDO_V1[tintEntryOf(rgb255(OAK_TINT, 1.6))].slice(), [110, 153, 23]);
+    assert.ok(leaf < 7 && greener > 11 && v01 > 15, `RMS per channel against the game: the leaf entry ${leaf.toFixed(1)}, × 1.6 ${greener.toFixed(1)}, v0.1 ${v01.toFixed(1)}`);
+    const onLevels = (/** @type {number[]} */ c) => codeColor(rgbCode(c[0] / 255, c[1] / 255, c[2] / 255));
+    assert.deepEqual(onLevels(ALBEDO_V1[oakOn.px[0].albedo].map((c) => c * TINT_TEXTURE)), [49, 65, 23], "the top on the levels (the game's (49, 65, 12))");
+    for (const [id, tint] of [["birch_leaves", BIRCH_TINT], ["spruce_leaves", SPRUCE_TINT]]) {
+        const w = plantWorld(/** @type {string} */ (id));
+        const off = shootPlant(w, false), on = shootPlant(w, true);
+        assert.ok(off.px.every((p) => p.albedo === 7), `${id} off: PLANT`);
+        assert.ok(on.px.every((p) => p.albedo === tintEntryOf(rgb255(/** @type {any} */ (tint), LEAF_TEXTURE)) && (p.flags & FLAG_FOLIAGE)), `${id} on: its tint`);
+    }
+});
+
+test("biomeTints: in a whole meadow only the tinted plants' and leaves' pixels change — the same rays, the same header counters", () => {
+    const w = plantWorld("stone");
+    for (let x = 0; x <= 16; x++) for (let z = 10; z <= 20; z++) {
+        const k = (x * 7 + z * 3) % 6;
+        if (k === 0) w.set(x, 64, z, "short_grass");
+        else if (k === 1) { w.set(x, 64, z, "tall_grass"); w.set(x, 65, z, "tall_grass"); }
+        else if (k === 2) w.set(x, 64, z, "poppy");
+        else if (k === 3) w.set(x, 64, z, "oak_leaves");
+        else if (k === 4) w.set(x, 64, z, "reeds");
+    }
+    const p = { origin: TINT_EYE, yaw: 10, pitch: 20, w: 40, h: 30, vfov: 60 };
+    const off = runCapture(p, w), on = runCapture({ ...p, biomeTints: true }, w);
+    assert.deepEqual([on.stats.casts, on.top, on.mobs], [off.stats.casts, off.top, off.mobs]);
+    let changed = 0;
+    for (let k = 0; k < off.words.length; k++) {
+        if (off.words[k] === on.words[k]) continue;
+        changed++;
+        const a = unpackPixel(off.words[k]);
+        assert.ok(a.kind === KIND_BLOCK && (a.flags & FLAG_FOLIAGE) && (a.albedo === 7 || a.albedo >= ALBEDO_TINT_START), `only tinted plants and leaves change: ${JSON.stringify(a)}`);
+    }
+    assert.ok(changed > 100, `${changed} pixels changed`);
+});
+
+test("biomeTints: a biome tint seen through WATER — a pond's grass floor, the grass seen by a photographer under water — takes TINT_TEXTURE before the water is mixed in (the game's texture × tint under the water), and develop leaves that word as it is; off, v0.1's mix of the tint itself; a glass alone changes nothing; water-less pixels and non-tints are untouched", () => {
+    const PLAINS_WATER = { red: 0.118, green: 0.355, blue: 0.961 }, SWAMP_WATER = { red: 0.3, green: 0.4, blue: 0.35 };
+    const grass = tintEntryOf(rgb255(GRASS_TINT));
+    const hdr = { v: 1, w: 1, h: 1, dim: "minecraft:overworld", tod: 6000, wx: "clear", yaw: 0, pitch: 89, vfov: 3 };
+    const luma = (/** @type {ArrayLike<number>} */ c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    const mixed = (/** @type {number[]} */ c, /** @type {number[]} */ wrgb, /** @type {number} */ m) => nearestGeneral(c.map((x, k) => x + (wrgb[k] - x) * m));
+    for (const [what, water] of [["plains water", PLAINS_WATER], ["swamp water", SWAMP_WATER]]) {
+        const wrgb = rgb255(water);
+        // a pond: the grass floor at y 60 (its top at 61), water y 61–63, the eye above looking (almost) straight down
+        const pond = createFakeWorld({ tints: { "minecraft:grass_block": GRASS_TINT, "minecraft:water": water } });
+        pond.fill(-4, 60, -4, 20, 60, 20, "grass_block");
+        pond.fill(-4, 61, -4, 20, 63, 20, "water");
+        const p = { origin: v(8.37, 66.5, 8.43), yaw: 0, pitch: 89, w: 1, h: 1, vfov: 3 };
+        const off = unpackPixel(runCapture(p, pond).words[0]), onRes = runCapture({ ...p, biomeTints: true }, pond), on = unpackPixel(onRes.words[0]);
+        const m = waterMix(3 / Math.sin((89 * Math.PI) / 180));
+        assert.equal(off.albedo, mixed([...ALBEDO_V1[grass]], wrgb, m), `${what} off: v0.1's mix of the tint`);
+        assert.equal(on.albedo, mixed(ALBEDO_V1[grass].map((c) => c * TINT_TEXTURE), wrgb, m), `${what} on: the darkened tint mixed`);
+        assert.ok(on.flags === (FLAG_FOLIAGE | FLAG_WATER) && off.flags === on.flags, `${what}: foliage seen through water`);
+        assert.ok(luma(ALBEDO_V1[on.albedo]) < luma(ALBEDO_V1[off.albedo]), `${what}: darker than v0.1's mix`);
+        // develop keeps it: the darkening happened once, here
+        const word = onRes.words[0];
+        assert.equal(isTintedFoliage(word), false);
+        assert.deepEqual([...develop([word], hdr, "color")], [...develop([word], hdr, "color", { tintTexture: 1 })], `${what}: develop does not darken it again`);
+        // the photographer under water looking at the grass: the same, with the eye block's water
+        const under = createFakeWorld({ tints: { "minecraft:grass_block": GRASS_TINT, "minecraft:water": water } });
+        under.fill(-4, 60, -4, 20, 60, 20, "grass_block");
+        under.fill(-4, 61, -4, 20, 66, 20, "water");
+        const q = { origin: v(8.37, 63.5, 8.43), yaw: 0, pitch: 89, w: 1, h: 1, vfov: 3, uw: true, waterTint: water };
+        const uOff = unpackPixel(runCapture(q, under).words[0]), uOn = unpackPixel(runCapture({ ...q, biomeTints: true }, under).words[0]);
+        const mu = waterMix(2.5 / Math.sin((89 * Math.PI) / 180));
+        assert.equal(uOff.albedo, mixed([...ALBEDO_V1[grass]], wrgb, mu), `${what}, under water, off`);
+        assert.equal(uOn.albedo, mixed(ALBEDO_V1[grass].map((c) => c * TINT_TEXTURE), wrgb, mu), `${what}, under water, on`);
+    }
+    // through a glass alone (clear or tinting) and in the open nothing changes here: develop's factor does it
+    for (const glass of ["glass", "red_stained_glass"]) {
+        const w = createFakeWorld({ tints: { "minecraft:grass_block": GRASS_TINT } });
+        w.fill(-4, 60, -4, 20, 60, 20, "grass_block");
+        w.fill(-4, 63, -4, 20, 63, 20, glass);
+        const p = { origin: v(8.37, 66.5, 8.43), yaw: 0, pitch: 89, w: 1, h: 1, vfov: 3 };
+        const a = runCapture(p, w).words[0], b = runCapture({ ...p, biomeTints: true }, w).words[0];
+        assert.equal(b, a, `${glass}: the same word`);
+        assert.ok(unpackPixel(b).flags & FLAG_GLASS);
+    }
+    // a non-tint under water — stone, and foliage in a map colour of its own (moss, azalea and cherry leaves: the foliage
+    // flag, no biome tint) — is the same word with the rule on
+    for (const id of ["stone", "moss_block", "azalea_leaves", "cherry_leaves"]) {
+        const w = createFakeWorld({ tints: { "minecraft:water": PLAINS_WATER } });
+        w.fill(-4, 60, -4, 20, 60, 20, id);
+        w.fill(-4, 61, -4, 20, 63, 20, "water");
+        const sp = { origin: v(8.37, 66.5, 8.43), yaw: 0, pitch: 89, w: 1, h: 1, vfov: 3 };
+        const word = runCapture(sp, w).words[0];
+        assert.equal(runCapture({ ...sp, biomeTints: true }, w).words[0], word, `${id} under water: untouched`);
+        assert.equal(!!(unpackPixel(word).flags & FLAG_FOLIAGE), id !== "stone", `${id}: foliage or not`);
+    }
+});
+
+test("dimensionAdapter.tintAt: the block at a cell and its map_color tintedColor (undefined without the component); no block → undefined; a throwing getBlock throws (the core catches it)", () => {
+    const blocks = { "1,2,3": { typeId: "minecraft:grass_block", getComponent: (/** @type {string} */ k) => (k === "minecraft:map_color" ? { tintedColor: GRASS_TINT } : undefined) },
+        "1,1,3": { typeId: "minecraft:dirt", getComponent: () => undefined } };
+    const dim = { getBlock: (/** @type {any} */ l) => { if (l.y < 0) throw new Error("unloaded"); return blocks[`${l.x},${l.y},${l.z}`]; } };
+    const a = /** @type {any} */ (dimensionAdapter(dim));
+    assert.deepEqual(a.tintAt({ x: 1, y: 2, z: 3 }), { typeId: "minecraft:grass_block", tinted: GRASS_TINT });
+    assert.deepEqual(a.tintAt({ x: 1, y: 1, z: 3 }), { typeId: "minecraft:dirt", tinted: undefined });
+    assert.equal(a.tintAt({ x: 9, y: 9, z: 9 }), undefined);
+    assert.throws(() => a.tintAt({ x: 1, y: -5, z: 3 }));
 });
