@@ -297,7 +297,8 @@ tests/unit/                ← node:test (npm test): one file per core module, f
                              and world_v012_developed.json (GENUINE v0.1.2 strings and v0.1.2's own development of
                              them: never regenerated with newer code; upgrade.test.mjs)
 tests/e2e/                 ← headless BDS 1.26.66.1 by default (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
-                             render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs)
+                             render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs),
+                             run-locked.sh (run.sh under the slot lock and a run token, both released at the end)
 tests/e2e/scripts/         ← the in-server suite: e2e_entry.js (the test pack's entry: one import per file;
                              e2e_tests.js is only a shim for old spike builds), e2e_harness.js, one e2e_<area>.js per
                              area (viewfinder, capture, viewer, darkroom, frames, book), e2e_flow.js (whole paths at
@@ -1034,7 +1035,8 @@ in the emulator against BDS 1.26.70.3):
   motion, water animation).
 
 ## Testing
-- `npm test` (unit: 1330 tests with the 0.2.1 polish — text rules, pack descriptions, the bump tool —, 2026-12-18;
+- `npm test` (unit: 1337 tests with the 0.2.1 polish — text rules, pack descriptions, the bump tool — and
+  run-locked.sh's 7 (tests/unit/run_locked.test.mjs: a temp lock dir and a stub run.sh), 2026-12-18; 1330 without them;
   1323 on the 0.2.0 tree with the green leaves; 1320 after the second fix round; 1271 after the first;
   1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
@@ -1056,15 +1058,19 @@ in the emulator against BDS 1.26.70.3):
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
   `.data-<v>-sN`, build `.build-sN`, bot port 19170+N, lock `/tmp/bedrock-locks/filmcam-e2e-sN`; at most three BDS at
-  once, one per run token `/tmp/bedrock-locks/filmcam-run-1..3` — run.sh takes NEITHER the lock nor a token: the caller
-  takes both by mkdir before it, waiting for a free token, and removes both after it, docs/agents/PROTOCOL.md);
+  once, one per run token `/tmp/bedrock-locks/filmcam-run-1..3` — run.sh takes NEITHER the lock nor a token:
+  **`tests/e2e/run-locked.sh`** does (same environment and flags as run.sh, `E2E_OWNER=<who>` names the holder): the
+  slot's lock at once — held: it names the owner and exits 3, take another slot —, then the first free token, waiting
+  up to 3 h (exit 4 if none came), runs run.sh and returns its exit code; both are removed when it ends, also on Ctrl-C
+  or a kill, after run.sh has ended (a SIGKILL leaves them: each owner file has the holder's pid). By hand: both by
+  mkdir before run.sh, removed after it, docs/agents/PROTOCOL.md);
   `E2E_FILTER="area:"` runs only those tests. The
   weather tests wait 120 ticks after every weather change (F60: a second change within ~100 ticks fires no event —
   that, not the load, made the old check flaky), and one of them sleeps a night: the world's day counter moves on.
   `.data-1.26.13.1` / `.data-1.21.100.7` are no longer used. `tests/e2e/run-filter.sh
   "name,…"` hot-reloads a running server (not for new files or changed command parameters).
 - Shared resources on this Mac (also used by Prank Chest): take the E2E lock `/tmp/bedrock-locks/filmcam-e2e` before
-  `run.sh` (see `docs/agents/PROTOCOL.md`); this project's containers are `filmcam-bds` (bots on UDP
+  `run.sh` (see `docs/agents/PROTOCOL.md`; `tests/e2e/run-locked.sh` takes it and a run token); this project's containers are `filmcam-bds` (bots on UDP
   19143 — Prank Chest owns 19140) and `filmcam-play` (TCP+UDP 19132, the same as Prank Chest's LAN server: stop
   one before starting the other); the client-emu AVD (emulator-5570) and scene port 19155 are one session at a time
   (lock `/tmp/bedrock-locks/emulator-5570`).

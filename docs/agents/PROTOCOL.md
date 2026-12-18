@@ -66,6 +66,9 @@ mkdir -p "${L%/*}" && mkdir "$L" 2>/dev/null && echo "<agent> $(date -u +%FT%TZ)
 # … tests/e2e/run.sh, or the emulator session …
 rm -rf "$L"
 ```
+For an E2E run `tests/e2e/run-locked.sh` (same flags and environment as run.sh) takes the slot's lock and one of the
+three run tokens `/tmp/bedrock-locks/filmcam-run-1..3` (at most three BDS at once on this Mac) and removes both when it
+ends; run.sh itself takes neither.
 Before an emulator session also check that nothing else drives it (`docker ps` shows nothing on 19155). A lock older
 than 2 hours whose holder runs nothing (`docker ps`, `ps`, its STATUS.md) is stale: note it in your STATUS.md and
 remove it. A live lock is never removed: wait and retry (every 2 min), and report it if it is still held after 30 min.
