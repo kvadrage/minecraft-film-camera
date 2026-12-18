@@ -2,12 +2,15 @@
 # Build dist/FilmCamera-v<version>.mcaddon from src/behavior_pack + src/resource_pack.
 # Double-click the result (or open it with Minecraft) to import the addon.
 #
-#   tools/build-mcaddon.sh           # refuses to build if the versions disagree, or if src/
-#                                    # changed since the tag of this version was released
-#   tools/build-mcaddon.sh --force   # build anyway (local experiments only — never ship that)
+#   tools/build-mcaddon.sh           # refuses to build if the versions disagree (a pack description
+#                                    # that does not name the version too), or if src/ changed since
+#                                    # the tag of this version was released
+#   tools/build-mcaddon.sh --force   # build anyway (local experiments only — never ship that; the
+#                                    # version check still runs)
 #
 # Minecraft replaces an imported pack only when the new version is HIGHER: a changed build that
 # keeps the old version number is silently ignored on devices that already have it.
+# tools/bump-version.mjs <x.y.z> puts a new version into every place at once.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 FORCE=0
@@ -37,6 +40,19 @@ js = re.search(r'export const VERSION = "([^"]+)"', open("src/behavior_pack/scri
 if not js or js.group(1) != s: bad.append(f'main.js VERSION: {js and js.group(1)}')
 pkg = json.load(open("package.json"))["version"]
 if pkg != s: bad.append(f'package.json: {pkg}')
+try:
+    lock = json.load(open("package-lock.json"))
+    for where, got in (("package-lock.json", lock.get("version")), ('package-lock.json packages[""]', lock.get("packages", {}).get("", {}).get("version"))):
+        if got != s: bad.append(f'{where}: {got}')
+except FileNotFoundError:
+    bad.append("package-lock.json: missing")
+# Both packs' descriptions name the version: after an import a world's pack list can show the world's old pack and the
+# new one as two identical entries (name, icon — no version anywhere); the description in their drop-downs is expected
+# to tell them apart (not yet seen on a client: 0.1.2 and 0.2.0 had the same description).
+named = re.compile(r"(?<![\d.])" + re.escape(s) + r"(?!\.?\d)")
+for name, man in (("BP", bp), ("RP", rp)):
+    desc = man["header"].get("description")
+    if not isinstance(desc, str) or not named.search(desc): bad.append(f"{name} description does not name {s}: {desc!r}")
 if bad:
     sys.exit("error: version mismatch (BP header is %s):\n  " % s + "\n  ".join(bad))
 EOF
@@ -65,7 +81,7 @@ for TAG in $(git tag -l "v$VERSION" "v$VERSION-*" 2>/dev/null); do
   if ! git diff --quiet "$TAG" -- src/ || [[ -n "$(git ls-files --others --exclude-standard -- src/)" ]]; then
     if [[ $FORCE != 1 ]]; then
       echo "error: src/ differs from tag $TAG, but the version is still $VERSION." >&2
-      echo "       Bump the version (manifests, main.js VERSION, package.json) — devices ignore a" >&2
+      echo "       Bump the version: node tools/bump-version.mjs <x.y.z> (every place at once) — devices ignore a" >&2
       echo "       re-import of the same version. Use --force only for a local experiment." >&2
       exit 1
     fi

@@ -321,10 +321,10 @@ test("the hidden-stores line names the vanilla blocks and mobs by the game's own
 test("the handbook's clearer lines (integration check 2026-12-13): each player's room for rolls, the portion line heads the costs, a blank frame has no picture", () => {
     const en = readLang("en_US"), ru = readLang("ru_RU");
     // the number is FILM_SHARE_MAX in rolls (core/guide_content.js): what one photographer may keep, not the world's store
-    assert.equal(en.get("filmcam.guide.film.store"), "Undeveloped film is kept in the world\u00a0∙ room for rolls per player: %s");
-    assert.equal(ru.get("filmcam.guide.film.store"), "Непроявленная плёнка хранится в мире\u00a0∙ у каждого места для плёнок: %s");
-    assert.equal(en.get("filmcam.guide.dark.portion"), "Frames per portion: %s\u00a0∙ one portion costs:");
-    assert.equal(ru.get("filmcam.guide.dark.portion"), "Кадров на одну порцию: %s\u00a0∙ одна порция стоит:");
+    assert.equal(en.get("filmcam.guide.film.store"), "Undeveloped film is kept in the world\u00a0∙ room for rolls per player:\u00a0%s");
+    assert.equal(ru.get("filmcam.guide.film.store"), "Непроявленная плёнка хранится в мире\u00a0∙ у каждого места для плёнок:\u00a0%s");
+    assert.equal(en.get("filmcam.guide.dark.portion"), "Frames per portion:\u00a0%s\u00a0∙ one portion costs:");
+    assert.equal(ru.get("filmcam.guide.dark.portion"), "Кадров на одну порцию:\u00a0%s\u00a0∙ одна порция стоит:");
     assert.equal(en.get("filmcam.guide.film.blank"), "A blank frame has no picture any more (lost or already developed): it costs nothing");
     assert.equal(ru.get("filmcam.guide.film.blank"), "В пустом кадре картинки больше нет (потеряна или уже проявлена): за него не платят");
     // the portion line is the header of the cost lines under it (core/guide_content.js puts them right after it)
@@ -334,8 +334,8 @@ test("the handbook's clearer lines (integration check 2026-12-13): each player's
 test("the tiers line sets its explanation off with ' — ', never another '∙' (the tier names inside %s are joined with '∙')", () => {
     // re-walk 2026-12-13: «Картинка: Чёткая ∙ Простая ∙ Текст ∙ меняется в любом просмотре» wrapped before the last '∙',
     // which then read as a bullet of its own
-    assert.equal(readLang("en_US").get("filmcam.guide.snap.tiers"), "Picture: %s — switch it in any viewer");
-    assert.equal(readLang("ru_RU").get("filmcam.guide.snap.tiers"), "Картинка: %s — меняется в любом просмотре");
+    assert.equal(readLang("en_US").get("filmcam.guide.snap.tiers"), "Picture:\u00a0%s — switch it in any viewer");
+    assert.equal(readLang("ru_RU").get("filmcam.guide.snap.tiers"), "Картинка:\u00a0%s — меняется в любом просмотре");
     for (const code of LANGS) {
         const v = readLang(code).get("filmcam.guide.snap.tiers");
         assert.ok(v.includes("%s — ") && !v.includes("∙"), `${code}: "${v}"`);
@@ -355,8 +355,8 @@ test("the settings page explains capture load: the hint starts with the page's o
 test("the /filmcam:status page: the pack's name as its title in every language, the rays line says it reads 0 while developing, [OK] is the game's own word", () => {
     for (const code of LANGS) assert.equal(readLang(code).get("filmcam.status.title"), "Film Camera", `${code}: the pack's name, untranslated`);
     // the work queue counts rays only for captures: during a development the last work tick has none
-    assert.equal(readLang("en_US").get("filmcam.status.rays"), "Rays in the last work tick (0 while developing): %s\u00a0∙ time: %s");
-    assert.equal(readLang("ru_RU").get("filmcam.status.rays"), "Лучей за последний рабочий тик (при проявке 0): %s\u00a0∙ время: %s");
+    assert.equal(readLang("en_US").get("filmcam.status.rays"), "Rays in the last work tick (0 while developing):\u00a0%s\u00a0∙ time:\u00a0%s");
+    assert.equal(readLang("ru_RU").get("filmcam.status.rays"), "Лучей за последний рабочий тик (при проявке 0):\u00a0%s\u00a0∙ время:\u00a0%s");
     for (const code of LANGS) assert.ok(!readLang(code).has("filmcam.status.ok"), `${code}: the pages' [OK] is the vanilla gui.ok (RU «ОК»), not our own key`);
 });
 
@@ -398,8 +398,8 @@ test("Russian: [Take the snapshot] is «Забрать снимок», never «�
 
 test("Russian /filmcam:inspect: the roll id is the film's code («Код плёнки»), not a film called «abcd1234»", () => {
     const ru = readLang("ru_RU");
-    assert.equal(ru.get("filmcam.cmd.inspect.roll"), "Код плёнки: %s\u00a0∙ кадров в хранилище: %s");
-    assert.equal(ru.get("filmcam.cmd.inspect.snapshot"), "Снимок: %s\u00a0∙ код плёнки %s\u00a0∙ кадр %s");
+    assert.equal(ru.get("filmcam.cmd.inspect.roll"), "Код плёнки:\u00a0%s\u00a0∙ кадров в хранилище:\u00a0%s");
+    assert.equal(ru.get("filmcam.cmd.inspect.snapshot"), "Снимок:\u00a0%s\u00a0∙ код плёнки\u00a0%s\u00a0∙ кадр\u00a0%s");
 });
 
 test("Russian: the handbook's item-frame lines say «обычная рамка», next to the chapter's «фоторамка» lines", () => {
@@ -433,8 +433,8 @@ test("captions: the part of the day never repeats the day label ('Day: 5 ∙ day
         const label = lang.get("filmcam.msg.caption.day").split(":")[0].trim().toLowerCase(); // Day / День
         for (const word of tod(lang)) assert.notEqual(word.toLowerCase(), label, `${code}: "${lang.get("filmcam.msg.caption.day")}" with "${word}"`);
     }
-    assert.equal(readLang("ru_RU").get("filmcam.msg.caption.by"), "Фотограф: %s", "not the masculine «Снимал»");
-    assert.equal(readLang("en_US").get("filmcam.msg.caption.by"), "Photographer: %s");
+    assert.equal(readLang("ru_RU").get("filmcam.msg.caption.by"), "Фотограф:\u00a0%s", "not the masculine «Снимал»");
+    assert.equal(readLang("en_US").get("filmcam.msg.caption.by"), "Photographer:\u00a0%s");
 });
 
 // ── v0.2 (owner wishes 2026-12-13): the handbook's and the commands' texts ───────
@@ -494,8 +494,8 @@ test("v0.2 the camera menu's lines list [View frames] first, in the menu button'
     const en = readLang("en_US"), ru = readLang("ru_RU");
     assert.equal(en.get("filmcam.book.menu_zoom"), "The camera menu: view frames, eject the film, the mode, the zoom, the picture, help");
     assert.equal(ru.get("filmcam.book.menu_zoom"), "Меню: смотреть кадры, вынуть плёнку, режим, зум, картинка, справка");
-    assert.equal(en.get("filmcam.guide.camera.xray"), "It sees them through walls: thickness up to %s, distance up to %s (in blocks)");
-    assert.equal(ru.get("filmcam.guide.camera.xray"), "Он видит их и сквозь стены: толщина до %s, расстояние до %s (в блоках)");
+    assert.equal(en.get("filmcam.guide.camera.xray"), "It sees them through walls: thickness up to\u00a0%s, distance up to\u00a0%s (in blocks)");
+    assert.equal(ru.get("filmcam.guide.camera.xray"), "Он видит их и сквозь стены: толщина до\u00a0%s, расстояние до\u00a0%s (в блоках)");
 });
 
 test("v0.2 the thermal page's water line states the rule — water counts as a wall, so deep water hides and a little water does not (core/thermal.js: the wall limits apply to the water on the line of sight) — never a bare 'water hides them'", () => {
@@ -525,7 +525,7 @@ test("v0.2 Russian handbook lines use the add-on's own words: «Фотоаппа
     assert.equal(ru.get("filmcam.guide.dark.camera"), "Или с фотоаппаратом в руке: кадры проявятся, плёнка останется в нём — снимайте дальше");
     assert.ok(!/камер/i.test(ru.get("filmcam.guide.dark.camera")));
     assert.ok(ru.get("filmcam.guide.camera.fly").startsWith(ru.get("filmcam.guide.film.creative").split(":")[0]), "the same «Творческий режим» as the film chapter");
-    assert.equal(ru.get("filmcam.guide.film.cam_frames"), "Плёнка ещё в фотоаппарате: «%s» в меню камеры");
+    assert.equal(ru.get("filmcam.guide.film.cam_frames"), "Плёнка ещё в фотоаппарате:\u00a0«%s» в меню камеры");
     // a frame still on the film is «кадр»; «снимок» is the developed Snapshot item
     for (const k of ["filmcam.guide.camera.instant", "filmcam.guide.camera.pending"]) assert.ok(/кадр/i.test(ru.get(k)) && !/снимк|снимок/i.test(ru.get(k)), `${k}: "${ru.get(k)}"`);
 });
@@ -533,12 +533,12 @@ test("v0.2 Russian handbook lines use the add-on's own words: «Фотоаппа
 test("v0.2 /filmcam:inspect names a roll's frames: stored, developed, being exposed, lost — each 'Label: list' of frame NUMBERS (the retail walk read 'Stored frames: 4' next to 'frames in the store: 1' as a count) — and the lost ones keep the viewers' word (blank / «пустые»)", () => {
     const en = readLang("en_US"), ru = readLang("ru_RU");
     const KEYS = ["filmcam.cmd.inspect.kept", "filmcam.cmd.inspect.dev", "filmcam.cmd.inspect.exposing", "filmcam.cmd.inspect.blank"];
-    assert.deepEqual(KEYS.map((k) => en.get(k)), ["Stored frame numbers: %s", "Developed frame numbers: %s", "Numbers of frames being exposed: %s", "Lost frame numbers (blank): %s"]);
-    assert.deepEqual(KEYS.map((k) => ru.get(k)), ["Номера кадров в хранилище: %s", "Номера проявленных кадров: %s", "Номера кадров, которые ещё готовятся: %s", "Номера потерянных (пустых) кадров: %s"]);
+    assert.deepEqual(KEYS.map((k) => en.get(k)), ["Stored frame numbers:\u00a0%s", "Developed frame numbers:\u00a0%s", "Numbers of frames being exposed:\u00a0%s", "Lost frame numbers (blank):\u00a0%s"]);
+    assert.deepEqual(KEYS.map((k) => ru.get(k)), ["Номера кадров в хранилище:\u00a0%s", "Номера проявленных кадров:\u00a0%s", "Номера кадров, которые ещё готовятся:\u00a0%s", "Номера потерянных (пустых) кадров:\u00a0%s"]);
     for (const code of LANGS) {
         const lang = readLang(code);
         for (const k of KEYS) {
-            assert.ok(lang.get(k).endsWith(": %s"), `${code} ${k}: "${lang.get(k)}"`);
+            assert.ok(lang.get(k).endsWith(":\u00a0%s"), `${code} ${k}: "${lang.get(k)}"`);
             // a list of numbers says so (engine/cmd_text.js indexList: '1, 2, 3' or '—'), never reads as a count
             assert.ok(/numbers|Номера/i.test(lang.get(k)), `${code} ${k}: "${lang.get(k)}" names frame numbers`);
         }
@@ -553,16 +553,16 @@ test("v0.2 /filmcam:inspect names a roll's frames: stored, developed, being expo
 
 test("v0.2 /filmcam:status: the store line shows the byte budget itself (no 'about' / «около»: an estimated part is named by its own note); the frames being exposed have their line", () => {
     const en = readLang("en_US"), ru = readLang("ru_RU");
-    assert.equal(en.get("filmcam.status.store_old"), "Rolls unseen for %s: %s\u00a0∙ store data: %s");
-    assert.equal(ru.get("filmcam.status.store_old"), "Плёнок не видно дольше %s: %s\u00a0∙ данные хранилища: %s");
+    assert.equal(en.get("filmcam.status.store_old"), "Rolls unseen for\u00a0%s:\u00a0%s\u00a0∙ store data:\u00a0%s");
+    assert.equal(ru.get("filmcam.status.store_old"), "Плёнок не видно дольше\u00a0%s:\u00a0%s\u00a0∙ данные хранилища:\u00a0%s");
     for (const code of LANGS) assert.ok(!/about|около/i.test(readLang(code).get("filmcam.status.store_old")), `${code}: v0.1's estimate wording`);
-    assert.equal(en.get("filmcam.status.store_est"), "frames sized by estimate: %s");
-    assert.equal(ru.get("filmcam.status.store_est"), "кадров по оценке: %s");
+    assert.equal(en.get("filmcam.status.store_est"), "frames sized by estimate:\u00a0%s");
+    assert.equal(ru.get("filmcam.status.store_est"), "кадров по оценке:\u00a0%s");
     // the count and — only while frames are being exposed (engine/cmd_text.js exposingRaw) — a capture's time per tick, joined by ' ∙ '
-    assert.equal(en.get("filmcam.status.exposing"), "Frames being exposed: %s");
-    assert.equal(ru.get("filmcam.status.exposing"), "Кадров готовится: %s");
-    assert.equal(en.get("filmcam.status.capture_ms"), "capture time per tick: %s");
-    assert.equal(ru.get("filmcam.status.capture_ms"), "время съёмки за тик: %s");
+    assert.equal(en.get("filmcam.status.exposing"), "Frames being exposed:\u00a0%s");
+    assert.equal(ru.get("filmcam.status.exposing"), "Кадров готовится:\u00a0%s");
+    assert.equal(en.get("filmcam.status.capture_ms"), "capture time per tick:\u00a0%s");
+    assert.equal(ru.get("filmcam.status.capture_ms"), "время съёмки за тик:\u00a0%s");
     for (const code of LANGS) assert.ok(/^\p{Ll}/u.test(readLang(code).get("filmcam.status.capture_ms")), `${code}: a part after ' ∙ ' starts in lower case, like 'frames sized by estimate'`);
 });
 
@@ -642,13 +642,13 @@ test("v0.2 the raised camera's refusals: a hovering Creative player may raise, s
 test("v0.2 the first-raise chat lines say what the camera menu holds — the frames on the film still in the camera ([View frames], owner wish 5), the film ([Eject film]) and the mode — before its keys; the keys and the handbook pointer stay", () => {
     const WANT = {
         en_US: {
-            "filmcam.msg.hint.first": "Camera menu (frames, film, mode): %s + Aim / Shoot\u00a0∙ the Camera Handbook explains the rest",
-            "filmcam.vf.hint.first_controller": "Camera menu (frames, film, mode): %s + Use\u00a0∙ the Camera Handbook explains the rest",
+            "filmcam.msg.hint.first": "Camera menu (frames, film, mode):\u00a0%s + Aim / Shoot\u00a0∙ the Camera Handbook explains the rest",
+            "filmcam.vf.hint.first_controller": "Camera menu (frames, film, mode):\u00a0%s + Use\u00a0∙ the Camera Handbook explains the rest",
             "filmcam.vf.hint.first_keyboard": "Camera menu (frames, film, mode): Shift + right click\u00a0∙ the Camera Handbook explains the rest",
         },
         ru_RU: {
-            "filmcam.msg.hint.first": "Меню камеры (кадры, плёнка, режим): %s + «Навести / Снять»\u00a0∙ остальное — в Справочнике фотографа",
-            "filmcam.vf.hint.first_controller": "Меню камеры (кадры, плёнка, режим): %s + «Использовать»\u00a0∙ остальное — в Справочнике фотографа",
+            "filmcam.msg.hint.first": "Меню камеры (кадры, плёнка, режим):\u00a0%s + «Навести / Снять»\u00a0∙ остальное — в Справочнике фотографа",
+            "filmcam.vf.hint.first_controller": "Меню камеры (кадры, плёнка, режим):\u00a0%s + «Использовать»\u00a0∙ остальное — в Справочнике фотографа",
             "filmcam.vf.hint.first_keyboard": "Меню камеры (кадры, плёнка, режим): Shift + ПКМ\u00a0∙ остальное — в Справочнике фотографа",
         },
     };
@@ -755,16 +755,95 @@ test("v0.2 an inline '∙' never starts a wrapped line: a no-break space (U+00A0
     // the code's own separators (engine/cmd_text.js, core/guide_content.js, core/caption.js) follow it: engine_book_cmd.test.mjs
 });
 
+// ── 0.2.1 polish (the 0.2.0 gate on the retail client, Android 26.70, 2026-12-18): a value never wraps away from its label ──
+/** A placeholder, bare or quoted («%s», '%s', "%s"). */
+const VALUE = `[«"']?%(?:\\d+\\$)?[sd]`;
+/** Shows the no-break spaces of a value in a failure message. @param {string} v */
+const shown = (v) => v.replace(/\u00a0/g, "<NBSP>");
+
+/** A label's ':' and its value with an ordinary space between: the game may break the line right there. */
+const COLON_PLAIN = new RegExp(`:[ \\t]+${VALUE}`);
+const COLON_JOINED = new RegExp(`:\\u00a0${VALUE}`, "g");
+/** Each language joins at least this many labels to their values (108 in 0.2.1): fewer means the check reads nothing. */
+const COLON_FLOOR = 100;
+/**
+ * The colon rule over one language: no plain space between ':' and %s in any key — ONE_LINE texts and button labels
+ * too (they never wrap, and U+00A0 does them no harm) — and the rule is not vacuous (a broken pattern would pass all).
+ * @param {string} code @param {Map<string, string>} lang
+ */
+function checkColonRule(code, lang) {
+    let glued = 0;
+    for (const [k, v] of lang) {
+        assert.ok(!COLON_PLAIN.test(v), `${code} ${k}: "${shown(v)}" — a plain space after a label's ':' lets its value wrap away from it: write ':' + U+00A0 + %s`);
+        glued += (v.match(COLON_JOINED) ?? []).length;
+    }
+    assert.ok(glued >= COLON_FLOOR, `${code}: the rule bites (${glued} labels joined to their values, at least ${COLON_FLOOR})`);
+}
+
+test("0.2.1 a label's ':' and its value are joined by U+00A0: never a plain space between ':' and %s, in any key of any language — the gate read «Плёнка в фотоаппарате ∙ кадров:» / «7 ∙ <name>», «…места для плёнок:» / «8», «(пустых) кадров:» / «—», «кадров по оценке:» / «17» on separate lines (and the iPad's 4:3 form may be narrower — not measured)", () => {
+    for (const code of LANGS) checkColonRule(code, readLang(code));
+    // the rule bites on the gate's lines as 0.2.0 had them, and leaves a colon that ends a label alone
+    for (const old of ["Плёнка в фотоаппарате\u00a0∙ кадров: %s\u00a0∙ %s", "кадров по оценке: %s", "Плёнка ещё в фотоаппарате: «%s» в меню камеры", "Day: %1$s"]) {
+        assert.ok(COLON_PLAIN.test(old), `the check bites: "${old}"`);
+    }
+    for (const fine of ["кадров:\u00a0%s", "Film: ready", "%s: look", "Take a snapshot: /filmcam:frames <number>"]) assert.ok(!COLON_PLAIN.test(fine), fine);
+    // and so does the whole check: a plain space fails it, and so does a language with too few joined labels
+    assert.throws(() => checkColonRule("xx", new Map([["k", "кадров: %s"]])), /xx k: .* a plain space after a label's ':'/);
+    const few = new Map(Array.from({ length: COLON_FLOOR - 1 }, (_, i) => [`k${i}`, "кадров:\u00a0%s"]));
+    assert.throws(() => checkColonRule("xx", few), /xx: the rule bites \(99 labels joined/);
+    few.set("one more", "Film:\u00a0%s");
+    assert.doesNotThrow(() => checkColonRule("xx", few));
+});
+
+/**
+ * Words that lead into a number (an estimate, a limit, an age), joined to it by U+00A0 so the word never stays alone at a
+ * line end: 'about' / «около» (0.1.2's store line, on the gate's status page while the old resource pack still lay on top:
+ * «данные хранилища: около» / «442.4/4996.9 КБ»), 'up to' / «до», 'unseen for' / «дольше».
+ */
+const NUMBER_WORDS = Object.freeze({ en: ["about", "to", "for"], ru: ["около", "до", "дольше"] });
+/** A word of NUMBER_WORDS, as a whole word, then a plain space and a placeholder. @param {"en" | "ru"} lang */
+const numberWordRule = (lang) => new RegExp(`(?<!\\p{L})(${NUMBER_WORDS[lang].join("|")}) ${VALUE}`, "u");
+
+test("0.2.1 a word that leads into a number keeps it company (U+00A0): no 'about %s' / «около %s», 'up to %s' / «до %s», 'unseen for %s' / «дольше %s» with a plain space; a snapshot's roll and frame numbers stay with their words on /filmcam:inspect", () => {
+    for (const code of LANGS) {
+        const plain = numberWordRule(/** @type {"en" | "ru"} */ (code.slice(0, 2)));
+        for (const [k, v] of readLang(code)) {
+            const m = plain.exec(v);
+            assert.ok(!m, `${code} ${k}: "${shown(v)}" — '${m?.[1]}' leads into a number: join them with U+00A0, so the word never stays alone at a line end`);
+        }
+    }
+    // the check bites on every word by itself — one phrase per word, so a word dropped from NUMBER_WORDS fails here:
+    // 0.1.2's status line (the gate saw «данные хранилища: около» / «442.4/4996.9 КБ»), v0.2.0's handbook and store lines
+    const BITES = { en: ["store data: about %s", "thickness up to %s", "Rolls unseen for %s"], ru: ["данные хранилища: около %s", "толщина до %s", "Плёнок не видно дольше %s"] };
+    for (const lang of /** @type {("en" | "ru")[]} */ (["en", "ru"])) {
+        const rule = numberWordRule(lang);
+        for (const phrase of BITES[lang]) {
+            assert.ok(rule.test(phrase), `the check bites: "${phrase}"`);
+            assert.ok(!rule.test(phrase.replace(/ %s$/, "\u00a0%s")), `joined, it passes: "${phrase}"`);
+        }
+    }
+    // a whole word only, and only before a value: 'into' and «надо» are no 'to' and «до»
+    const ru = numberWordRule("ru"), en = numberWordRule("en");
+    assert.ok(!ru.test("Кадров на одну порцию:\u00a0%s") && !en.test("Photo Frame %s") && !en.test("into %s") && !ru.test("надо %s"));
+    // the store line of 0.2.0 says no 'about' at all (the byte budget is shown as counted): only its age is led in
+    assert.equal(readLang("en_US").get("filmcam.status.store_old"), "Rolls unseen for\u00a0%s:\u00a0%s\u00a0∙ store data:\u00a0%s");
+    assert.equal(readLang("en_US").get("filmcam.guide.camera.pending"), "Frames finishing at a time: up to\u00a0%s\u00a0∙ with more the camera is busy for a moment");
+    assert.equal(readLang("ru_RU").get("filmcam.guide.camera.pending"), "Готовится кадров за раз: до\u00a0%s\u00a0∙ если больше, камера ненадолго занята");
+    // /filmcam:inspect of a snapshot: 'roll 2kq…' and 'frame 7' — the word names the number after it
+    assert.equal(readLang("en_US").get("filmcam.cmd.inspect.snapshot"), "Snapshot:\u00a0%s\u00a0∙ roll\u00a0%s\u00a0∙ frame\u00a0%s");
+    assert.equal(readLang("ru_RU").get("filmcam.cmd.inspect.snapshot"), "Снимок:\u00a0%s\u00a0∙ код плёнки\u00a0%s\u00a0∙ кадр\u00a0%s");
+});
+
 test("v0.2 the roll's first shot says 'Click!' like every shot — 'Click! Film loaded ∙ frames left: 11': it took frame 1 (the retail walk: 'Film loaded ∙ frames: 12' hid the shot from a child); ≤ 48 characters", () => {
     const en = readLang("en_US"), ru = readLang("ru_RU");
-    assert.equal(en.get("filmcam.msg.film.loaded"), "Click! Film loaded ∙ frames left: %s");
-    assert.equal(ru.get("filmcam.msg.film.loaded"), "Щёлк! Плёнка заправлена ∙ осталось кадров: %s");
+    assert.equal(en.get("filmcam.msg.film.loaded"), "Click! Film loaded ∙ frames left:\u00a0%s");
+    assert.equal(ru.get("filmcam.msg.film.loaded"), "Щёлк! Плёнка заправлена ∙ осталось кадров:\u00a0%s");
     for (const code of LANGS) {
         const lang = readLang(code);
         const click = lang.get("filmcam.msg.shot.done").split(" ")[0]; // 'Click!' / «Щёлк!»
         assert.ok(/!$/.test(click) && lang.get("filmcam.msg.film.loaded").startsWith(`${click} `), `${code}: "${lang.get("filmcam.msg.film.loaded")}" opens with "${click}"`);
         // the count is the frames LEFT, in the shot line's own words
-        const left = lang.get("filmcam.msg.shot.done").slice(click.length + 1).toLowerCase(); // 'frames left: %s' / «осталось кадров: %s»
+        const left = lang.get("filmcam.msg.shot.done").slice(click.length + 1).toLowerCase(); // 'frames left:\u00a0%s' / «осталось кадров:\u00a0%s»
         assert.ok(lang.get("filmcam.msg.film.loaded").endsWith(left), `${code}: ends like the shot line, "${left}"`);
         assert.ok([...lang.get("filmcam.msg.film.loaded").replace("%s", "11")].length <= 48, `${code}: fits the iPad's actionbar`);
     }
@@ -793,8 +872,8 @@ test("v0.2 the darkroom's process counts keep 'frames: N' together (U+00A0): the
 });
 
 test("v0.2 /filmcam:inspect: each item property on a labelled line 'Data: <id> v1 — 155 B' (a bare '∙ filmcam:cam v1: 155 B' under the item line read as its wrapped end)", () => {
-    assert.equal(readLang("en_US").get("filmcam.cmd.inspect.data"), "Data: %s — %s");
-    assert.equal(readLang("ru_RU").get("filmcam.cmd.inspect.data"), "Данные: %s — %s");
+    assert.equal(readLang("en_US").get("filmcam.cmd.inspect.data"), "Data:\u00a0%s — %s");
+    assert.equal(readLang("ru_RU").get("filmcam.cmd.inspect.data"), "Данные:\u00a0%s — %s");
 });
 
 test("v0.2 texts round: one block '## texts v0.2b' at the end of each file, the same keys in the same order", () => {

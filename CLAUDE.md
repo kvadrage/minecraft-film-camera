@@ -225,12 +225,22 @@ Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, 
   `isValid` is a property, `GameMode.Creative`, the module runs in *early execution* (world reads throw until loaded).
 - Behavior pack + resource pack. BP uuid ebb0b9c0-142f-4a82-b69e-227e701bd01e — never change it (world data is tied to it).
   RP uuid f4e9991c-0edd-4194-9a69-e5c9ba2044fd. Pack icon: the same `pack_icon.png` in BP and RP, no watermark.
+  Both header descriptions name the version (0.2.1 polish): 'Film Camera <x.y.z> — Minecraft Bedrock add-on', 'Film
+  Camera Resources <x.y.z> — texts and textures for Film Camera' — after importing a newer version a world's pack list
+  shows the world's old pack and the new one as two identical «Film Camera» entries (name, icon, no version anywhere:
+  the 0.2.0 gate's beta-flow rehearsal, retail Android 26.70), and the description in their drop-downs is EXPECTED to
+  tell them apart — not seen on a client yet (0.1.2 and 0.2.0 had the same description, and «Технические данные» showed
+  one stale record for every Film Camera entry, so the drop-down may read one per uuid too): until a client shows two
+  different descriptions there, the «Обновить мир?» question (the new entry asks it, the world's old copy does not)
+  and the in-world check (`/filmcam:status` 'Version: …', [View frames] first in the camera menu) stay the deciders.
+  The build refuses a description that does not name the header version.
 - Pipeline and the reasons behind it: skill `bedrock-addon-pipeline` (`references/pipeline.md`, §-numbers below).
 
 ## File structure
 ```
 src/behavior_pack/
-  manifest.json            ← v0.2.0; metadata (authors, license, url) — store pages read it
+  manifest.json            ← v0.2.0 (its description names it too); metadata (authors, license, url) — store pages
+                             read it
   scripts/main.js          ← events, persistence, isAdmin, wiring; fail-closed init on worldLoad
   scripts/commands.js      ← /filmcam:… custom commands (GameDirectors, cheatsRequired:false, own isAdmin guard)
   scripts/forms.js         ← server-ui layer: title+body+buttons, UserBusy retry, swappable classes for tests
@@ -308,8 +318,13 @@ tools/make-assets.py       ← the single art generator (pure Python, no Pillow,
                              overlay.py (4:3 viewfinder windows per mode + mask), particle.py, ui.py (the JSON UI files,
                              codes mirrored from core/ui_codes.js), icons.py (item icons, block textures, atlases, the
                              contact sheet docs/p2/looks.png)
-tools/build-mcaddon.sh     ← dist/FilmCamera-v<version>.mcaddon; refuses on version mismatch, on a changed src/
-                             under a released version (tag vX.Y.Z or vX.Y.Z-*), without pack icons
+tools/build-mcaddon.sh     ← dist/FilmCamera-v<version>.mcaddon; refuses on version mismatch (the manifests' headers,
+                             modules and BP→RP dependency, main.js VERSION, package.json and package-lock.json, and a
+                             BP or RP description that does not name the version — also with --force), on a changed
+                             src/ under a released version (tag vX.Y.Z or vX.Y.Z-*), without pack icons
+                             (tests/unit/version.test.mjs runs its guard on a temp copy)
+tools/bump-version.mjs     ← `node tools/bump-version.mjs <x.y.z> [--root <dir>]`: the version into every place the
+                             build checks at once (Release step 1); node only, no dependencies
 tools/playtest/            ← LAN BDS for phones/tablets (NetherNet, port 19132)
 tools/client-emu/          ← the retail game in the Android emulator (shared AVD via CLIENT_EMU_LOCAL), scene.sh
 tools/client-emu/scene.sh  ← SCENE_BP_DIR / SCENE_RP_DIR=<dir> run other packs (a spike build) instead of src/
@@ -502,6 +517,18 @@ processLines; 'frames:' and the count joined by U+00A0 — the one-line list lef
 'Numbers of frames being exposed: …', 'Lost frame numbers (blank): …' — 'Stored frames: 4' read like a count) and puts
 each item property on a labelled line, 'Data: filmcam:cam v1 — 155 B'. The handbook's thermal line reads 'Thermal
 view: mobs and players glow, far ones as one spot'.
+**0.2.1 polish rules (2026-12-18; the texts the 0.2.0 gate saw on the retail client):** beside the separator rule, a
+label's ':' and its value are joined by U+00A0 — ':' + U+00A0 + %s (also before a quoted «%s») in EVERY key of every
+language, the one-line texts and button labels too (they never wrap; U+00A0 does them no harm): the gate's Russian forms
+left the value alone on the next line («Плёнка в фотоаппарате ∙ кадров:» / «7 ∙ <name>», «…места для плёнок:» / «8»,
+«Номера потерянных (пустых) кадров:» / «—», «кадров по оценке:» / «17»), and the iPad's 4:3 form may be narrower (not
+measured). A word that leads into a number is joined to it the same way: 'up to %s' / «до %s» (the handbook's thermal
+and frames-at-a-time lines), 'unseen for %s' / «дольше %s» (the status page's store line, the prune list), and on
+`/filmcam:inspect` of a snapshot 'roll %s' / «код плёнки %s» and 'frame %s' / «кадр %s». tests/unit/lang.test.mjs
+refuses a plain space between ':' and %s anywhere and after the words of NUMBER_WORDS ('about', 'to', 'for' / «около»,
+«до», «дольше»). The gate's «данные хранилища: около» / «442.4/4996.9 КБ» was 0.1.2's store line ('about %s', gone in
+0.2.0): that status page was read while the world still had the old resource pack on top (keys only 0.2.0 has, such as
+«кадров по оценке», came from the new pack below it).
 Beta fix round rules (2026-12-13): the "lowered by Sneak" mark (core/viewfinder.js sneakAt) lasts until the player's
 next Sneak press (the touch Sneak button is a toggle a script can't clear), and the camera menu opens on Sneak + Aim
 only without a live mark or with the Sneak button physically held (controller ○, keyboard Shift: inputInfo); while
@@ -1007,7 +1034,8 @@ in the emulator against BDS 1.26.70.3):
   motion, water animation).
 
 ## Testing
-- `npm test` (unit: 1323 tests on the 0.2.0 tree with the green leaves, 2026-12-18; 1320 after the second fix round; 1271 after the first;
+- `npm test` (unit: 1330 tests with the 0.2.1 polish — text rules, pack descriptions, the bump tool —, 2026-12-18;
+  1323 on the 0.2.0 tree with the green leaves; 1320 after the second fix round; 1271 after the first;
   1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
   `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose; `tests/unit/lang_args.mjs` checks the
@@ -1023,11 +1051,14 @@ in the emulator against BDS 1.26.70.3):
   after the first fix round (the merged e941a91: 1460/1460 on 1.26.66.1 and 1.26.70.3, `--nocheats` 1296/1296), on the
   second round's branches 1500 (thermal), 1481 (picture) and 1467 (texts); the 0.2.0 build (2026-12-18, src 8e855d5):
   1546/1546 on 1.26.66.1, 1.26.70.3 and 1.26.30.5, `--nocheats` 1375/1375, `--bots` 45/45 (docs/v0.2.0-RN.md
-  "Tests run"); v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
+  "Tests run"); the 0.2.1 polish branch (texts, pack descriptions; src a1ad604): 1546/1546 on 1.26.66.1 (slot 5, its
+  forms-*.md carry the joined labels); v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
   `.data-<v>-sN`, build `.build-sN`, bot port 19170+N, lock `/tmp/bedrock-locks/filmcam-e2e-sN`; at most three BDS at
-  once via the run tokens `/tmp/bedrock-locks/filmcam-run-1..3`); `E2E_FILTER="area:"` runs only those tests. The
+  once, one per run token `/tmp/bedrock-locks/filmcam-run-1..3` — run.sh takes NEITHER the lock nor a token: the caller
+  takes both by mkdir before it, waiting for a free token, and removes both after it, docs/agents/PROTOCOL.md);
+  `E2E_FILTER="area:"` runs only those tests. The
   weather tests wait 120 ticks after every weather change (F60: a second change within ~100 ticks fires no event —
   that, not the load, made the old check flaky), and one of them sleeps a night: the world's day counter moves on.
   `.data-1.26.13.1` / `.data-1.21.100.7` are no longer used. `tests/e2e/run-filter.sh
@@ -1058,8 +1089,15 @@ in the emulator against BDS 1.26.70.3):
   the chat, not checked on a form body).
 
 ## Release (skill §18, §21)
-1. Bump the version everywhere at once (BP header + modules, RP header + module, BP→RP dependency, main.js `VERSION`,
-   package.json — the build refuses a mismatch); `docs/vX.Y.Z-RN.md` (what changed, tests run, what is unverified).
+1. Bump the version everywhere at once: `node tools/bump-version.mjs <x.y.z>` sets the BP header + modules, the RP
+   header + module, the BP→RP dependency, both pack descriptions, main.js `VERSION`, and package.json and
+   package-lock.json's own version fields (the build refuses a mismatch). It refuses a malformed version (three whole
+   numbers, no leading zeros) and one lower than the BP header's, and a tree it cannot read as expected (a description
+   without a whole x.y.z right after the pack's name — the one number it sets there, whatever it says —, no VERSION
+   line, no BP→RP dependency) — writing nothing then; the same version again only sets the places left behind (an
+   empty value, the descriptions a bump by hand missed); `--root <dir>` works on another tree, and the tool runs through
+   a symlinked path too (tests/unit/version.test.mjs bumps temp copies, never the repository). Then
+   `docs/vX.Y.Z-RN.md` (what changed, tests run, what is unverified).
 2. All test layers above; `tests/e2e/.build/forms-*.md` reviewed; the rendering client walk with screenshots looked at.
 3. Build; GitHub pre-release `vX.Y.Z-beta` (owner's OK) → `docs/BETA-TEST-ru.md` → fixes (a NEW version for every
    fixed build — devices keep the old pack otherwise) → release (Latest) → merge to `main` (`--no-ff --signoff`).

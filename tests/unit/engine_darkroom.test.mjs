@@ -402,13 +402,13 @@ test("the process lines count frames as 'Name — frames: N' (battery 2026-12-13
     const asShot = processLines(pageOf(w, p));
     const bw = processLines(pageOf(w, p, { choice: { process: "bw", frames: [0, 2] } }));
     const en = langOf("en_US"), gb = langOf("en_GB"), ru = langOf("ru_RU");
-    const N = "\u00a0"; // 'frames:' and its number never part on a wrap
+    const N = "\u00a0"; // 'frames:' and its number never part on a wrap, nor 'Process:' and its choice (the colon rule, 0.2.1)
     const lines = (lang, ls) => ls.map((m) => renderIn(lang, m));
-    assert.deepEqual(lines(en, asShot), ["Process: As shot", `∙ Full color — frames:${N}1`, `∙ Night enhancement — frames:${N}1`, `∙ Infrared — frames:${N}1`]);
-    assert.deepEqual(lines(gb, asShot), ["Process: As shot", `∙ Full colour — frames:${N}1`, `∙ Night enhancement — frames:${N}1`, `∙ Infrared — frames:${N}1`]);
-    assert.deepEqual(lines(ru, asShot), ["Процесс: Как снято", `∙ Цветной — кадров:${N}1`, `∙ Ночное усиление — кадров:${N}1`, `∙ Инфракрасный — кадров:${N}1`]);
-    assert.deepEqual(lines(en, bw), ["Process: Black & White", `∙ Black & White — frames:${N}2`]);
-    assert.deepEqual(lines(ru, bw), ["Процесс: Чёрно-белый", `∙ Чёрно-белый — кадров:${N}2`]);
+    assert.deepEqual(lines(en, asShot), [`Process:${N}As shot`, `∙ Full color — frames:${N}1`, `∙ Night enhancement — frames:${N}1`, `∙ Infrared — frames:${N}1`]);
+    assert.deepEqual(lines(gb, asShot), [`Process:${N}As shot`, `∙ Full colour — frames:${N}1`, `∙ Night enhancement — frames:${N}1`, `∙ Infrared — frames:${N}1`]);
+    assert.deepEqual(lines(ru, asShot), [`Процесс:${N}Как снято`, `∙ Цветной — кадров:${N}1`, `∙ Ночное усиление — кадров:${N}1`, `∙ Инфракрасный — кадров:${N}1`]);
+    assert.deepEqual(lines(en, bw), [`Process:${N}Black & White`, `∙ Black & White — frames:${N}2`]);
+    assert.deepEqual(lines(ru, bw), [`Процесс:${N}Чёрно-белый`, `∙ Чёрно-белый — кадров:${N}2`]);
     for (const line of [asShot, bw].flatMap((m) => [...lines(en, m), ...lines(ru, m)])) {
         assert.ok(!line.includes("×"), `no '×N' for frames: ${line}`);
         assert.ok(!/^[^:]*:[^:(—]*:/.test(line), `no second colon right after 'Process:' (the old 'Process: As shot: …'): ${line}`);
