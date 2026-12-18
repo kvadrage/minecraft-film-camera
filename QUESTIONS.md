@@ -6,8 +6,11 @@ The beta checklist for v0.2.0 is `docs/BETA-TEST-ru.md` (Russian: the iPad hosts
 automated layers already prove is listed in `docs/v0.2.0-RN.md` ("Tests run"); only what a person must see or hear is
 in the checklist: the update of the 0.1.2 world on the iPad (is Film Camera still active after the import, before the
 first Play?), the pictures on both screens, the shutter and winder sounds and their loudness (the emulator's audio is
-silent), a real double tap on a touch screen, the host's smoothness while two players shoot and develop, and how it
-feels to a child.
+silent), a real double tap on a touch screen, the host's smoothness while two players shoot and develop (the PS5's
+shots are all taken while the iPad develops a full film — no 'Camera busy', each frame ready about a second after the
+shot, the iPad's 'Developing… N%' standing still meanwhile), how the camera menu's two new lines wrap on the iPad's
+4:3 form (the Russian development line is 81 characters), the photo tones of the Darkroom Table and of Photo Frames,
+and how it feels to a child.
 
 ## Design questions — answered (the owner's decisions, with dates)
 
@@ -33,5 +36,14 @@ feels to a child.
 - The v0.1 "own-cell" bug: from inside a cobweb or powder snow the rays see through the next solid blocks (F56); the
   fix changes v0.1 pictures.
 - R8 (from v0.1): the held camera's first-person model covers the viewfinder window's lower right — mask that corner?
+- Captures before developments: while someone shoots without a pause, a 12-frame development takes about 40 s
+  instead of about 6 (a model, not measured in the game); a camera whose full film is being developed says 'Camera
+  busy' until it ends. Give the development more time?
+- The camera menu: both reasons end in the same promise ('… the film can be ejected in a moment') — keep it in the last
+  line only? The first-raise chat line now reads 'Camera menu (frames, film, mode): …' — fine for a child?
+- Data a newer version wrote is kept (a broken Photo Frame keeps a newer snapshot's record; that spot then takes no
+  snapshot until an operator clears it with /filmcam:frames). A Photo Frame refuses a newer version's snapshot ITEM
+  with 'This snapshot is damaged' (the viewer adds 'keep it') — say 'needs a newer version' there too?
+- The far ender dragon in the thermal view is one small marker on the part of its body in view — visible enough?
 - BASE_FOV 60 vs 66 (raising at 1× zooms in ~12 % on the retail Android client) — waiting for the iPad.
 - After the beta passes: merge to `main` and switch the GitHub default branch back to `main`.
