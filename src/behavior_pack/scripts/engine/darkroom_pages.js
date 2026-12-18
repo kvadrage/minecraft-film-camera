@@ -4,8 +4,10 @@
 //
 // Page D1 (ActionForm, title Darkroom Table; counts as 'Label: N' or 'Name ×N', §13 — ×N only for items):
 //   Exposed Film ∙ frames: 9 ∙ Alex
-//   Process: As shot (Full color — frames: 6, Night enhancement — frames: 3)
-//                                                    (another choice: 'Process: Black & White — frames: 9')
+//   Process: As shot                 (the choice, as the [Change process or frames] dropdown names it)
+//   ∙ Full color — frames: 6         (one line per process with its frames; another choice: 'Process: Black & White'
+//   ∙ Night enhancement — frames: 3   and '∙ Black & White — frames: 9' — the retail walk: on one line the count
+//                                     wrapped alone, 'Process: As shot (Full color — frames:' / '3)')
 //   Costs: Red Dye ×2, Yellow Dye ×2, Blue Dye or Lapis Lazuli ×2   (creative: 'Creative mode: developing is free';
 //                                                                    left out when a fallback below is offered)
 //   You have everything. | Missing: Blue Dye or Lapis Lazuli ×1    (alternatives always named)
@@ -29,7 +31,7 @@
 // Item names are {translate: <the item's localizationKey>} — the engine passes nameOf(typeId) (ItemStack's own key, so
 // every language gets the game's own word).
 
-import { tr, cat, lines, NBSP } from "../text.js";
+import { tr, cat, lines, NBSP, BULLET } from "../text.js";
 import { processName, modeName, zoomText } from "../core/caption.js";
 import { zoomFromCode } from "../core/zoom.js";
 import { changeForm } from "../core/darkroom.js";
@@ -114,7 +116,8 @@ export function choiceName(c) {
 }
 
 /**
- * 'Full color — frames: 6': a process and its frame count ('×N' counts the items of the costs line, battery 2026-12-13).
+ * 'Full color — frames: 6': a process and its frame count ('×N' counts the items of the costs line, battery 2026-12-13);
+ * the lang puts a no-break space between 'frames:' and N, so the count never wraps alone.
  * @param {ProcessCount} c
  */
 export function processFrames(c) {
@@ -122,14 +125,15 @@ export function processFrames(c) {
 }
 
 /**
- * 'Process: As shot (Full color — frames: 6, Night enhancement — frames: 3)' / 'Process: Black & White — frames: 9' /
- * 'Process: As shot'.
+ * The process lines: 'Process: <the choice>' ('As shot', 'Black & White' — the dropdown's own word), then one line per
+ * process with the frames it develops, '∙ Full color — frames: 6', '∙ Night enhancement — frames: 3' (none without
+ * counts). The retail walk (2026-12-17): on ONE line, 'Process: As shot (Full color — frames: 3)' wrapped so that '3)'
+ * — in Russian 'кадров: 12)' — stood alone on the next line.
  * @param {DarkroomPage} page
+ * @returns {any[]} RawMessages, one per line
  */
-export function processLine(page) {
-    const list = joined(page.counts.map(processFrames));
-    if (page.choice.process === "as_shot") return tr(KEYS.process, page.counts.length ? cat(tr(KEYS.asShot), " (", list, ")") : tr(KEYS.asShot));
-    return tr(KEYS.process, page.counts.length ? list : choiceName(page.choice.process));
+export function processLines(page) {
+    return [tr(KEYS.process, choiceName(page.choice.process)), ...page.counts.map((c) => cat(BULLET, processFrames(c)))];
 }
 
 /**
@@ -159,7 +163,7 @@ export function d1Body(page, nameOf) {
         out.push(tr(KEYS.damaged, String(page.damaged.length)), tr(KEYS.kept));
         return lines(...out);
     }
-    out.push(processLine(page));
+    out.push(...processLines(page));
     if (page.develop.length) {
         if (page.creative) out.push(tr(KEYS.free));
         else {

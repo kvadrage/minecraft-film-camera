@@ -749,6 +749,14 @@ test("v0.2 an inline '∙' never starts a wrapped line: a no-break space (U+00A0
     // the code's own separators (engine/cmd_text.js, core/guide_content.js, core/caption.js) follow it: engine_book_cmd.test.mjs
 });
 
+test("v0.2 the darkroom's process counts keep 'frames: N' together (U+00A0): the retail walk saw '3)' / «кадров: 12)» alone on a line", () => {
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.dark.process_frames"), "%s — frames:\u00a0%s");
+    assert.equal(ru.get("filmcam.dark.process_frames"), "%s — кадров:\u00a0%s");
+    // the process line itself names the choice only: its counts go on lines of their own (engine/darkroom_pages.js processLines)
+    for (const code of LANGS) assert.equal(readLang(code).get("filmcam.msg.dark.process").split("%s").length, 2, code);
+});
+
 test("v0.2 /filmcam:inspect: each item property on a labelled line 'Data: <id> v1 — 155 B' (a bare '∙ filmcam:cam v1: 155 B' under the item line read as its wrapped end)", () => {
     assert.equal(readLang("en_US").get("filmcam.cmd.inspect.data"), "Data: %s — %s");
     assert.equal(readLang("ru_RU").get("filmcam.cmd.inspect.data"), "Данные: %s — %s");
