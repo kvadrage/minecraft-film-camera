@@ -6,7 +6,8 @@
 //    ticking range at simulation distance 4; vf_thermal.js: items, projectiles … excluded by type, spectators in
 //    JavaScript — F45): not the viewer, not the inanimate family, not armor_stand, not an invisible PLAYER (never, also
 //    through walls; invisible mobs still glow), not a heat class "none" type, and inside the view cone: half-angle =
-//    CONE_FACTOR × the half-diagonal FOV of the viewfinder (vfov + 4:3 aspect). Nearest first, at most CANDIDATE_MAX 24.
+//    CONE_FACTOR × the half-diagonal FOV of the viewfinder (vfov + 4:3 aspect). Nearest first, at most CANDIDATE_MAX 40
+//    (= RAY_BUDGET: one emission can give every candidate one ray — the herd fix, below; 24 before the v0.2 walk).
 //    The engine's query knows no cone — its `closest` cut counts every direction — so it asks for the QUERY_MAX nearest
 //    and nearestInCone picks the PREFILTER_MAX nearest IN VIEW from one location read each, before the costly reads
 //    (families, effects, fire): a herd beside or behind the viewer never pushes a far mob ahead out of the list.
@@ -39,6 +40,11 @@
 //    candidate for SPAN_CACHE_TICKS; no surface found = the whole rest of the way) is ≤ XRAY_SPAN — a house wall shows
 //    a mob, a hill or the ground under a cave does not. Players: like mobs, but through blocks only when not sneaking.
 //    A ray that throws (a non-ticking chunk) hides that aim.
+//    The herd (the v0.2 walk's skeptic: 24 cows ahead used up the 40 rays every emission, 4 cows behind them in clear
+//    sight never got a marker): an emission first gives every candidate ONE aim (its middle point), those served least
+//    recently first (env.served, per viewer: a candidate that got no ray last time leads the next emission), and only
+//    then the other aims of the near candidates with the rays and spawns left, nearest first. Every candidate in view is
+//    marked within a few emissions (all at once while one ray each fits), the budgets unchanged.
 //  * Colours by heat class (data/entity_colors_v1.js HEAT_MARKER_RGB, v0.2 cold override): warm mob orange, player
 //    pale, hot (blaze, magma_cube, strider; any burning entity) yellow-white, undead and golems cyan-white COLD_RGB
 //    (the frozen table's dim violet before v0.2). Unknown types are warm.
@@ -46,13 +52,14 @@
 //    per viewer; hits whose block has the table's hot flag (data/block_colors_v1.js) are de-duplicated per block and
 //    the nearest HOT_MAX kept; each gets one particle every second emission (every 6 ticks at the base interval), at
 //    the hit point pulled 0.1 toward the eye so the depth-tested particle is not buried in the block.
-//  * Budgets: at most VIEWER_BUDGET spawns per viewer per emission (entities nearest first, never split, then hot
-//    blocks) and TICK_BUDGET per tick server-wide (viewers served in a rotating order, the rest dropped for that tick);
-//    at most RAY_BUDGET occlusion rays per viewer per emission (line of sight, top and reverse rays together; a
-//    candidate that can't get one ray per aim is skipped before any ray is cast — the skeptic: uncapped rays cost 1.4×
-//    v0.1 in dense scenes). Viewers are staggered by their index (viewer k emits when (tick + k) % interval == 0). The
-//    emission interval backs off 3 → 6 → 9 ticks when the total per-emission demand of all viewers (spawns +
-//    RAY_WEIGHT × rays) divided by the interval exceeds TICK_BUDGET, and steps back down only with 20 % headroom.
+//  * Budgets: at most VIEWER_BUDGET spawns per viewer per emission (one per candidate first, then the near candidates'
+//    other points, then hot blocks) and TICK_BUDGET per tick server-wide (viewers served in a rotating order, the rest
+//    dropped for that tick); at most RAY_BUDGET occlusion rays per viewer per emission (line of sight, top and reverse
+//    rays together — the skeptic: uncapped rays cost 1.4× v0.1 in dense scenes; a candidate whose rays did not fit waits
+//    for the next emission, first in line). Viewers are staggered by their index (viewer k emits when
+//    (tick + k) % interval == 0). The emission interval backs off 3 → 6 → 9 ticks when the total per-emission demand of
+//    all viewers (spawns + RAY_WEIGHT × rays) divided by the interval exceeds TICK_BUDGET, and steps back down only with
+//    20 % headroom.
 //  * Particles are depth-tested (the x-ray is the placement in front of the occluder); the engine swallows
 //    unloaded-chunk throws.
 
@@ -64,7 +71,8 @@ import { QUERY_MAX, viewHalfAngle, inCone, sphereInCone, nearestInCone as neares
 export const PARTICLE_ID = "filmcam:heat";
 export const CANDIDATE_REFRESH_TICKS = 10;
 export const CANDIDATE_RADIUS = 64;
-export const CANDIDATE_MAX = 24;
+/** Candidates per viewer: as many as one emission can give one ray each (RAY_BUDGET; 24 before the v0.2 walk's herd fix). */
+export const CANDIDATE_MAX = 40;
 /**
  * The engine query's `closest`: the nearest this many entities around the eye, in every direction (one location read
  * each) — core/entity_view.js QUERY_MAX (256), the module the camera's entity query shares the view test with.
@@ -157,7 +165,7 @@ export const XRAY_PLAYERS = "notSneaking";
  * @property {number} [margin] blocks its box may reach from its location (the engine's large types); default 0
  */
 /** @typedef {{id: string, heat: HeatClass, dist: number, isPlayer: boolean}} Candidate */
-/** @typedef {{x: number, y: number, z: number, rgb: readonly number[], size: number}} Spawn */
+/** @typedef {{x: number, y: number, z: number, rgb: readonly number[], size: number, id?: string}} Spawn  id: the candidate it marks (none for a hot block) */
 /** @typedef {{key: string, p: Vec3, dist: number}} HotBlock */
 /** @typedef {{block: Vec3, typeId: string, point: Vec3, dir: Vec3, dist: number}} RayHit  one grid ray's hit */
 
@@ -533,9 +541,15 @@ export function collectHot(hits) {
  * @property {number} now the tick (the span cache)
  * @property {OcclusionRay} ray
  * @property {Map<string, SpanEntry>} spans this viewer's span cache (candidate id → entry), updated in place
+ * @property {Map<string, number>} [served] this viewer's candidates → the tick their first aim last got all the rays it
+ *   needed (updated in place): the least recently served lead the next emission (the herd fix); without it, nearest first
  * @property {number} [budgetLeft] what the tick budget still allows (default TICK_BUDGET)
  */
-/** @typedef {{clear: number, occluded: number, top: number, hidden: number, skipped: number, unseen: number, los: number, back: number, cached: number, throws: number}} EmitStats */
+/**
+ * @typedef {{clear: number, occluded: number, top: number, hidden: number, skipped: number, unseen: number, los: number, back: number, cached: number, throws: number, extra: number}} EmitStats
+ *   skipped: candidates that got no aim this emission for want of rays or spawns (they lead the next one); extra: the
+ *   near candidates' other aims drawn after every candidate had its first
+ */
 /** @typedef {{spawns: Spawn[], rays: number, stats: EmitStats}} Emission */
 
 /** @param {Vec3} a @param {Vec3} b */
@@ -667,13 +681,15 @@ export function dimmed(rgb) {
 }
 
 /**
- * One viewer's emission: candidates nearest first (a wide box with no point inside the view cone is left out: env.dir,
- * env.half) — their aims (targetsV2), one occlusion ray each through env.ray,
- * a far blob's top fallback, the x-ray span (the reverse ray or env.spans), markV2 — then the hot blocks, capped at
- * min(VIEWER_BUDGET, budgetLeft) spawns and RAY_BUDGET rays. A candidate's markers are never split, and a candidate
- * that can't get all its spawns or one ray per aim is skipped before any of its rays and before its aims are built
- * (aimCount; a farther, smaller one may still fit); an extra ray (top, reverse) is cast only when the candidate's
- * remaining line-of-sight rays still fit after it (never past RAY_BUDGET) — without one that aim is hidden.
+ * One viewer's emission (see the header): every candidate in view gets ONE aim first — its middle point (leadAim) —
+ * the least recently served first (env.served; ties: nearest first; a wide box with no point inside the view cone is
+ * left out: env.dir, env.half), each with its line-of-sight ray, a far blob's top fallback and the x-ray span (the
+ * reverse ray or env.spans) → markV2; then, with the rays and spawns
+ * left, the other aims of the near candidates, nearest first, a candidate's other aims all or none; then the hot
+ * blocks. Capped at min(VIEWER_BUDGET, budgetLeft) spawns and RAY_BUDGET rays: a candidate whose first aim did not get
+ * every ray it needed (no ray left for its line of sight, its top or its span) is not served — it leads the next
+ * emission (stats.skipped). Within the second step an extra ray (top, reverse) of one aim is cast only when the
+ * candidate's remaining line-of-sight rays still fit after it.
  * @param {EmitCandidate[]} cands nearest first, with fresh boxes
  * @param {HotBlock[]} hot this viewer's hot blocks (nearest first)
  * @param {boolean} includeHot hotDue()
@@ -683,7 +699,7 @@ export function dimmed(rgb) {
 export function emitV2(cands, hot, includeHot, env) {
     const cap = Math.max(0, Math.min(VIEWER_BUDGET, env.budgetLeft ?? TICK_BUDGET));
     /** @type {EmitStats} */
-    const stats = { clear: 0, occluded: 0, top: 0, hidden: 0, skipped: 0, unseen: 0, los: 0, back: 0, cached: 0, throws: 0 };
+    const stats = { clear: 0, occluded: 0, top: 0, hidden: 0, skipped: 0, unseen: 0, los: 0, back: 0, cached: 0, throws: 0, extra: 0 };
     let rays = 0;
     /** @param {Vec3} from @param {Vec3} dir @param {number} dist @returns {OccHit | null} */
     const cast = (from, dir, dist) => {
@@ -694,37 +710,42 @@ export function emitV2(cands, hot, includeHot, env) {
     };
     const eye = env.eye;
     /**
+     * One aim's marker. → mark (null: hidden), starved: an extra ray it needed did not fit (not served).
      * @param {Aim} t @param {EmitCandidate} c @param {boolean} xray
      * @param {number} later the line-of-sight rays this candidate still needs after this aim's (reserved: an extra ray
      *   only fits when rays + later < RAY_BUDGET)
-     * @returns {Mark | null}
+     * @returns {{mark: Mark | null, starved: boolean}}
      */
     const markAim = (t, c, xray, later) => {
+        const hidden = () => {
+            stats.hidden++;
+            return { mark: null, starved: false };
+        };
+        const starve = () => ({ mark: null, starved: true });
         stats.los++;
         const h = cast(eye, t.u, t.d);
-        if (h === null) {
-            stats.hidden++; // a non-ticking chunk on the way
-            return null;
-        }
+        if (h === null) return hidden(); // a non-ticking chunk on the way
         if (!(h.t < t.d - LOS_EPS)) {
             stats.clear++;
-            return markV2(eye, t, { hitT: h.t, backT: Infinity }, xray);
+            return { mark: markV2(eye, t, { hitT: h.t, backT: Infinity }, xray), starved: false };
         }
-        if (t.far && rays + later < RAY_BUDGET) {
+        let starved = false;
+        if (t.far) {
             const top = topAim(c.box, eye, t.ang);
             if (top) {
-                stats.los++;
-                const ht = cast(eye, top.u, top.d);
-                if (ht !== null && !(ht.t < top.d - LOS_EPS)) {
-                    stats.top++;
-                    return markV2(eye, top, { hitT: ht.t, backT: Infinity }, xray);
+                if (rays + later < RAY_BUDGET) {
+                    stats.los++;
+                    const ht = cast(eye, top.u, top.d);
+                    if (ht !== null && !(ht.t < top.d - LOS_EPS)) {
+                        stats.top++;
+                        return { mark: markV2(eye, top, { hitT: ht.t, backT: Infinity }, xray), starved: false };
+                    }
+                } else {
+                    starved = true; // its top might have shown it
                 }
             }
         }
-        if (!xray || !(t.dc <= XRAY_RANGE)) {
-            stats.hidden++;
-            return null;
-        }
+        if (!xray || !(t.dc <= XRAY_RANGE)) return starved ? starve() : hidden();
         let backT;
         const e = env.spans.get(c.id);
         if (e && env.now >= e.tick && env.now - e.tick < SPAN_CACHE_TICKS) {
@@ -736,18 +757,22 @@ export function emitV2(cands, hot, includeHot, env) {
             backT = b === null ? 0 : b.t; // a throw: as if the occluder reached the aim (hidden unless thin)
             env.spans.set(c.id, { tick: env.now, farD: t.d - backT });
         } else {
-            stats.hidden++; // no ray left for the span
-            return null;
+            return starve(); // no ray left for the span: not guessed
         }
         const m = markV2(eye, t, { hitT: h.t, backT, cos: h.cos }, xray);
-        if (m) stats.occluded++;
-        else stats.hidden++;
-        return m;
+        if (m) {
+            stats.occluded++;
+            return { mark: m, starved: false };
+        }
+        return starved ? starve() : hidden();
     };
     /** @type {Spawn[]} */
     const out = [];
+    /** @param {Mark} m @param {readonly number[]} rgb @param {string} id */
+    const push = (m, rgb, id) => out.push({ x: m.x, y: m.y, z: m.z, rgb: m.occluded ? dimmed(rgb) : rgb, size: m.size, id });
+    /** @type {{c: EmitCandidate, rgb: readonly number[], idx: number}[]} */
+    const live = [];
     for (const c of cands) {
-        if (out.length >= cap) break;
         const rgb = markerColorV2(c.heat);
         if (rgb === null) continue;
         // a wide box came into the list by a generous sphere around its feet (filterCandidates): its markers are worth
@@ -756,20 +781,57 @@ export function emitV2(cands, hot, includeHot, env) {
             stats.unseen++;
             continue;
         }
-        const n = aimCount(c.box, eye);
-        if (out.length + n > cap || rays + n > RAY_BUDGET) {
+        live.push({ c, rgb, idx: live.length });
+    }
+    // step 1: one aim each, the least recently served first (never served: first of all), ties nearest first
+    const served = env.served;
+    /** @param {{c: EmitCandidate}} e */
+    const when = (e) => {
+        const v = served?.get(e.c.id);
+        return typeof v === "number" ? v : -Infinity;
+    };
+    const order = served ? [...live].sort((a, b) => {
+        const wa = when(a), wb = when(b);
+        return wa < wb ? -1 : wa > wb ? 1 : a.idx - b.idx;
+    }) : live;
+    /** @type {{c: EmitCandidate, rgb: readonly number[], idx: number, xray: boolean, aims: Aim[]}[]} */
+    const rest = [];
+    for (const e of order) {
+        if (out.length >= cap || rays >= RAY_BUDGET) {
             stats.skipped++;
             continue;
         }
-        const aims = targetsV2(c.box, eye, env.rng, env.dir, env.pic); // n aims (fewer only when one lies at the eye)
+        const c = e.c;
+        const aims = targetsV2(c.box, eye, env.rng, env.dir, env.pic);
         const xray = xrayAllowed(c);
-        /** @type {Mark[]} */
-        const marks = [];
-        for (let i = 0; i < aims.length; i++) {
-            const m = markAim(aims[i], c, xray, aims.length - 1 - i);
-            if (m) marks.push(m);
+        if (!aims.length) {
+            served?.set(c.id, env.now);
+            continue;
         }
-        for (const m of marks) out.push({ x: m.x, y: m.y, z: m.z, rgb: m.occluded ? dimmed(rgb) : rgb, size: m.size });
+        const lead = leadAim(aims.length);
+        const r = markAim(aims[lead], c, xray, 0);
+        if (r.mark) push(r.mark, e.rgb, c.id);
+        if (r.starved) {
+            stats.skipped++; // it leads the next emission
+            continue;
+        }
+        served?.set(c.id, env.now);
+        if (aims.length > 1) rest.push({ ...e, xray, aims: aims.filter((_, i) => i !== lead) });
+    }
+    // step 2: the near candidates' other aims with what is left, nearest first, all or none per candidate
+    rest.sort((a, b) => a.idx - b.idx);
+    for (const e of rest) {
+        const k = e.aims.length;
+        if (out.length + k > cap || rays + k > RAY_BUDGET) continue;
+        for (let i = 0; i < k; i++) {
+            const r = markAim(e.aims[i], e.c, e.xray, k - 1 - i);
+            if (r.mark) {
+                push(r.mark, e.rgb, e.c.id);
+                stats.extra++;
+            } else if (r.starved) {
+                stats.hidden++; // an extra point without its ray: not guessed
+            }
+        }
     }
     if (includeHot) {
         const rgb = /** @type {readonly number[]} */ (HEAT_MARKER_RGB.hot);
@@ -779,6 +841,16 @@ export function emitV2(cands, hot, includeHot, env) {
         }
     }
     return { spawns: out, rays, stats };
+}
+
+/**
+ * The aim of a near candidate's points that goes first (emitV2): the middle one — of two the upper, which clears a
+ * low wall sooner; of one, that one.
+ * @param {number} n the number of aims
+ * @returns {number}
+ */
+export function leadAim(n) {
+    return n > 1 ? Math.floor(n / 2) : 0;
 }
 
 /**

@@ -19,7 +19,10 @@ import { MARKER_KEY, serializeMarker, planMarker } from "./core/marker.js";
 import { VF_CODE, TITLE_CLEAR } from "./core/ui_codes.js";
 import { fovForZoom } from "./core/zoom.js";
 import { NV_SIG } from "./core/nv_policy.js";
-import { PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM, SIZE_MAX, MIN_ANGLE, NEAR_POINTS_D, coneHalfAngle, targetsV2 } from "./core/thermal.js";
+import {
+    PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM, SIZE_MAX, MIN_ANGLE, NEAR_POINTS_D, coneHalfAngle, targetsV2,
+    RAY_BUDGET, VIEWER_BUDGET, CANDIDATE_MAX,
+} from "./core/thermal.js";
 import { parseCam } from "./core/item_data.js";
 import { deleteRoll } from "./core/film_store.js";
 
@@ -100,6 +103,43 @@ const inFrontOf = (eye, q, cell) => {
     const d = boxDist(q, cellBox(cell));
     return d > 0 && d <= 0.15 && inAir(q) && !segmentHitsBox(eye, q, cellBox(cell));
 };
+/**
+ * A mob that does not walk away (slowness 255, as the thermal spike pinned them) and is an ADULT (F55: 5 % of spawned
+ * cows are calves; ageable_grow_up now and once more after the entity's own spawn event). Pushed onto `list`.
+ * @param {any[]} list @param {string} type @param {{x: number, y: number, z: number}} at the feet
+ */
+function pinnedMob(list, type, at) {
+    const e = dim.spawnEntity(type, at);
+    try { e.addEffect("slowness", 2400, { amplifier: 255, showParticles: false }); } catch { /* */ }
+    const grow = () => { try { if (e.isValid) e.triggerEvent("minecraft:ageable_grow_up"); } catch { /* not ageable */ } };
+    grow();
+    system.runTimeout(grow, 2);
+    list.push(e);
+    return e;
+}
+/**
+ * Every emission of one thermal viewer, read right after the thermal tick that made it (the engine's tick wrapped): its
+ * spawns (each names its candidate: core emitV2 Spawn.id), rays and the core's stats, and the script time of that tick.
+ * stop() unwraps it (also call it in finally).
+ * @param {any} T the thermal engine @param {string} id the viewer
+ */
+function watchEmissions(T, id) {
+    const list = [];
+    const orig = T.tick;
+    let on = true;
+    T.tick = (now) => {
+        const e0 = T.stats.emissions;
+        const t0 = Date.now();
+        try {
+            orig(now);
+        } finally {
+            const ms = Date.now() - t0;
+            const v = T.viewer(id);
+            if (on && v && T.stats.emissions > e0) list.push({ tick: now, ms, rays: v.rays, stats: v.lastStats, spawns: v.last.map((sp) => ({ ...sp })) });
+        }
+    };
+    return { list, stop: () => { if (on) { T.tick = orig; on = false; } } };
+}
 
 // ── raise, the marker, the client state, Sneak ─────────────────────────────────
 test("viewfinder: raise — a real press right after selecting the camera raises it: marker, locks, HUD, first person, FOV, overlay code, sound, status + hint, first-raise line; Sneak restores all of it", async () => {
@@ -775,6 +815,71 @@ test("viewfinder: thermal v0.2 x-ray (owner wish 6) — a cow and a standing pla
         check("Jump lowers and restores", restored(sim), state(sim));
     } finally {
         Player.prototype.spawnParticle = origSP;
+        for (const e of mobs) try { e.remove(); } catch { /* */ }
+        for (const f of fills) cmd(`fill ${f[0]} ${f[1]} ${f[2]} ${f[3]} ${f[4]} ${f[5]} air`);
+    }
+}, { nocheats: true });
+
+// ── the v0.2 walk's thermal defects (FINDINGS / SKEPTIC 2026-12-17): each scene as the retail walk built it ─────────
+/** The angle between two directions from the eye. */
+const angleAt = (eye, a, b) => {
+    const u = { x: a.x - eye.x, y: a.y - eye.y, z: a.z - eye.z }, v = { x: b.x - eye.x, y: b.y - eye.y, z: b.z - eye.z };
+    return Math.acos(Math.min(1, (u.x * v.x + u.y * v.y + u.z * v.z) / (Math.hypot(u.x, u.y, u.z) * Math.hypot(v.x, v.y, v.z))));
+};
+/** A fill that `fills` remembers for the clean-up (air fills are not remembered). */
+const filler = (fills) => (x0, y0, z0, x1, y1, z1, block) => {
+    if (block !== "air") fills.push([x0, y0, z0, x1, y1, z1]);
+    cmd(`fill ${x0} ${y0} ${z0} ${x1} ${y1} ${z1} ${block}`);
+};
+
+test("viewfinder: thermal v0.2 the herd (the walk's skeptic: 24 adult cows 6–14 blocks ahead, 4 cows ~25 blocks out in clear sight above them never got a marker in 3.5 s) — all 28 are candidates and every one gets a marker within 9 ticks (3 emissions); rays ≤ 40 and spawns ≤ 48 per emission; rays and script time per emission are logged", async () => {
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
+    const mobs = [], fills = [];
+    const fill = filler(fills);
+    let W;
+    try {
+        const sim = spawnSim("filmcam_vf_herd", X0, Z0, 0);
+        camera(sim, { slot: 0, mode: "thermal" });
+        // the herd: 4 rows of 6, 6–14 blocks ahead, 3 blocks apart (F57: slowed mobs still push each other — not packed)
+        for (let r = 0; r < 4; r++) for (let i = 0; i < 6; i++) pinnedMob(mobs, "minecraft:cow", { x: X0 - 7 + 3 * i + (r % 2 ? 1.5 : 0), y: Y, z: Z0 + 6.5 + 2.5 * r });
+        // four cows on a platform 3 high, ~25 blocks out
+        fill(X0 - 6, Y, Z0 + 25, X0 + 6, Y + 2, Z0 + 26, "stone");
+        const far = [-4.5, -1.5, 1.5, 4.5].map((dx) => pinnedMob(mobs, "minecraft:cow", { x: X0 + 0.5 + dx, y: Y + 3, z: Z0 + 25.5 }));
+        await sleep(14);
+        check("raised in the thermal view", raiseNow(sim) && vfOf(sim)?.mode === "thermal", vfOf(sim));
+        const T = __vf.engine?.thermal;
+        await sleep(12); // the first candidate refresh after the raise has run
+        W = watchEmissions(T, sim.id);
+        await sleep(45);
+        W.stop();
+        const ids = mobs.map((m) => m.id);
+        const v = T.viewer(sim.id);
+        const firstAt = new Map();
+        for (const [k, e] of W.list.entries()) for (const sp of e.spawns) if (sp.id && !firstAt.has(sp.id)) firstAt.set(sp.id, k);
+        const late = ids.filter((id) => !(firstAt.get(id) <= 2));
+        const eye = sim.getHeadLocation();
+        // the far four by geometry too (a build without Spawn.id): blobs PROJECT_MAX out on the line to each one's centre
+        const farBlobs = far.map((f) => W.list.reduce((n, e) => n + e.spawns.filter((sp) =>
+            Math.abs(Math.hypot(sp.x - eye.x, sp.y - eye.y, sp.z - eye.z) - PROJECT_MAX) < 0.01 && angleAt(eye, sp, f.getAABB().center) < 0.01).length, 0));
+        info("the herd: rays and script time per emission (emulated BDS in Docker; Date.now: 1-ms steps)", {
+            emissions: W.list.length, rays: W.list.map((e) => e.rays), spawns: W.list.map((e) => e.spawns.length), ms: W.list.map((e) => e.ms), farBlobs,
+            msAvg: Math.round((W.list.reduce((a, e) => a + e.ms, 0) / Math.max(1, W.list.length)) * 100) / 100, level: T.level(),
+            cands: v?.cands?.length, firstAt: ids.map((id) => firstAt.get(id) ?? null), stats: W.list.at(-1)?.stats,
+            farDist: far.map((f) => Math.round(Math.hypot(f.location.x - eye.x, f.location.z - eye.z) * 10) / 10),
+        });
+        check("the scene: 28 adult cows, the herd 6–14 blocks ahead, the four far ones 24–26 blocks out", mobs.length === 28 && mobs.every((m) => m.isValid && m.getAABB().extent.y > 0.6) &&
+            far.every((f) => { const d = Math.hypot(f.location.x - eye.x, f.location.z - eye.z); return d > 24 && d < 26.5; }), mobs.length);
+        check("all 28 are candidates (CANDIDATE_MAX 40; 24 before: the far four were never one)", v?.cands?.length === 28 && CANDIDATE_MAX >= 28, v?.cands?.length);
+        check("every cow — the far four too — gets a marker within the first 3 emissions (9 ticks)", W.list.length >= 10 && late.length === 0,
+            { late, far: far.map((f) => firstAt.get(f.id) ?? null) });
+        check("…and the far four in every emission after their first (also by geometry: one blob each per emission)", far.every((f) => W.list.slice(firstAt.get(f.id) ?? 0).every((e) => e.spawns.some((sp) => sp.id === f.id))) &&
+            farBlobs.every((n) => n === W.list.length), farBlobs);
+        check("≤ 40 rays and ≤ 48 spawns per emission (the budgets unchanged)", W.list.every((e) => e.rays <= RAY_BUDGET && e.spawns.length <= VIEWER_BUDGET), W.list.map((e) => [e.rays, e.spawns.length]));
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        W?.stop();
         for (const e of mobs) try { e.remove(); } catch { /* */ }
         for (const f of fills) cmd(`fill ${f[0]} ${f[1]} ${f[2]} ${f[3]} ${f[4]} ${f[5]} air`);
     }

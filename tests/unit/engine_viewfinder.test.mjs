@@ -1647,6 +1647,35 @@ test("thermal hot blocks (F49): the marker sits just outside the block on the si
     }
 });
 
+test("thermal v0.2 the herd (the walk's skeptic: 24 cows 6–14 blocks ahead used up the 40 rays every emission; 4 cows ~25 blocks out in clear sight above them never got a marker): all 28 are candidates and every one gets a marker in the first emissions; the served map keeps only the candidates", () => {
+    const herd = [];
+    for (let r = 0; r < 4; r++) for (let i = 0; i < 6; i++) herd.push(fakeMob(`h${r}${i}`, "minecraft:cow", { x: 65.5 + 2 * i, y: -59.35, z: 16.5 + 2.5 * r }, { x: 0.45, y: 0.65, z: 0.45 }));
+    const far = Array.from({ length: 4 }, (_, i) => fakeMob(`f${i}`, "minecraft:cow", { x: 66 + 3 * i, y: -56.35, z: 35.5 }, { x: 0.45, y: 0.65, z: 0.45 }));
+    const { p, c, vf, rec } = thermalScene([...herd, ...far], wallWorld([]));
+    try {
+        const seen = new Set();
+        let maxRays = 0;
+        for (let k = 0; k < 7; k++) {
+            advance(c, 1);
+            const v = vf.thermal.viewer("p1");
+            for (const sp of v.last) if (sp.id) seen.add(sp.id);
+            maxRays = Math.max(maxRays, v.rays);
+        }
+        const v = vf.thermal.viewer("p1");
+        assert.equal(v.cands.length, 28, "all 28 in view are candidates (≤ 40)");
+        assert.equal(seen.size, 28, `every cow marked: ${[...far.map((f) => f.id)].filter((id) => !seen.has(id))} missing`);
+        for (const f of far) assert.ok(seen.has(f.id), f.id);
+        assert.ok(maxRays <= RAY_BUDGET && v.last.length <= VIEWER_BUDGET);
+        assert.equal(v.served.size, 28);
+        c.entities = herd; // the far four walk away: the next refresh drops them from the served map
+        advance(c, 10);
+        assert.equal(v.served.size, 24);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        rec.restore();
+    }
+});
+
 test("the exception net: a throw in one raised player's tick lowers that camera and is logged; the other player goes on", () => {
     const p1 = fakePlayer("p1"), p2 = fakePlayer("p2");
     const { c, ctx } = fakeCtx([p1, p2]);

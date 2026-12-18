@@ -18,7 +18,8 @@
 //  * per emission (dueViewers: staggered, 3 → 6 → 9 ticks under load) a FRESH getAABB() per candidate, players' isSneaking
 //    → core emitV2 (v0.2 projected markers, owner wish 6; the view direction, the cone and the picture's own cone go in
 //    too: a wide box's points gather where the viewer looks, one with no point in the cone costs no ray, and a far one
-//    whose centre is off the picture is marked at its focus): its occlusion rays are
+//    whose centre is off the picture is marked at its focus; the viewer's `served` map: who got no ray last time goes
+//    first — the herd fix): its occlusion rays are
 //    this module's occlusionRay —
 //    getBlockFromRay with liquids, without passable blocks, up to the aim (castSteps: maxDistance counts cell steps,
 //    F46); the struck block's entry point and face come from core rayBox (never faceLocation, F49); a throw (a ray into
@@ -49,10 +50,11 @@ import { LARGE_TYPES } from "./entities.js";
  * @typedef {import("../core/thermal.js").SpanEntry} SpanEntry
  * @typedef {import("../core/thermal.js").EmitCandidate} EmitCandidate
  * @typedef {{ id: string, heat: import("../data/entity_colors_v1.js").HeatClass, dist: number, isPlayer: boolean, ref: any }} Cand
- * @typedef {{ id: string, start: number, cands: Cand[] | null, hot: HotBlock[], hits: RayHit[], demand: number, rays: number, spans: Map<string, SpanEntry>, last: import("../core/thermal.js").Spawn[] }} Viewer
+ * @typedef {{ id: string, start: number, cands: Cand[] | null, hot: HotBlock[], hits: RayHit[], demand: number, rays: number, spans: Map<string, SpanEntry>, served: Map<string, number>, last: import("../core/thermal.js").Spawn[], lastStats: import("../core/thermal.js").EmitStats | null }} Viewer
  *   cands null: not read yet (the first tick reads them at once, then every CANDIDATE_REFRESH_TICKS); demand: the spawns
  *   it would like per emission (core viewerDemand); rays: the occlusion rays of its last emission; spans: its span cache;
- *   last: its last emission's spawns (the E2E reads colours and sizes there: a MolangVariableMap has no getters)
+ *   served: its candidates → the tick their first aim last got its rays (core emitV2); last: its last emission's spawns
+ *   (the E2E reads colours and sizes there: a MolangVariableMap has no getters); lastStats: that emission's core stats
  * @typedef {Object} ThermalPlatform
  * @property {(rgb: readonly number[], size: number) => any} molang a MolangVariableMap with variable.color and variable.size
  * @property {() => number} rng values in [0, 1) (the marker jitter)
@@ -119,11 +121,13 @@ export function createThermal(ctx, platform, viewOf) {
         // v0.2 occlusion (core emitV2 EmitStats, summed; losThrows: occlusion rays that threw — rayThrows stays the grid's;
         // unseen: wide boxes left out of an emission, no point of them in the view cone)
         losRays: 0, backRays: 0, cachedSpans: 0, clear: 0, occluded: 0, top: 0, hidden: 0, skipped: 0, unseen: 0, losThrows: 0,
+        // extra: the near candidates' other points drawn after every candidate had one
+        extra: 0,
     };
 
     /** @param {any} player */
     function start(player) {
-        viewers.set(player.id, { id: player.id, start: ctx.now(), cands: null, hot: [], hits: [], demand: 0, rays: 0, spans: new Map(), last: [] });
+        viewers.set(player.id, { id: player.id, start: ctx.now(), cands: null, hot: [], hits: [], demand: 0, rays: 0, spans: new Map(), served: new Map(), last: [], lastStats: null });
     }
     /** @param {string} id */
     function stop(id) {
@@ -201,9 +205,10 @@ export function createThermal(ctx, platform, viewOf) {
             if (box) boxes.push({ box });
         }
         v.demand = viewerDemand(boxes, eye, v.hot.length);
-        // the span cache keeps only the current candidates (entries also expire by age in core emitV2)
+        // the span cache and the served map keep only the current candidates (spans also expire by age in core emitV2)
         const ids = new Set(v.cands.map((c) => c.id));
         for (const id of [...v.spans.keys()]) if (!ids.has(id)) v.spans.delete(id);
+        for (const id of [...v.served.keys()]) if (!ids.has(id)) v.served.delete(id);
     }
 
     /**
@@ -323,14 +328,18 @@ export function createThermal(ctx, platform, viewOf) {
                 }
                 ents.push({ id: c.id, heat: c.heat, box, isPlayer: c.isPlayer, sneaking });
             }
-            const em = emitV2(ents, v.hot, includeHot, { eye, dir, half, pic, rng: platform.rng, now, ray: occlusionRay(p.dimension), spans: v.spans, budgetLeft: left });
+            const em = emitV2(ents, v.hot, includeHot, {
+                eye, dir, half, pic, rng: platform.rng, now, ray: occlusionRay(p.dimension), spans: v.spans, served: v.served,
+                budgetLeft: left,
+            });
             const spawns = em.spawns;
             v.rays = em.rays;
             v.last = spawns;
             const es = em.stats;
+            v.lastStats = es;
             stats.losRays += es.los; stats.backRays += es.back; stats.cachedSpans += es.cached; stats.clear += es.clear;
             stats.occluded += es.occluded; stats.top += es.top; stats.hidden += es.hidden; stats.skipped += es.skipped;
-            stats.unseen += es.unseen;
+            stats.unseen += es.unseen; stats.extra += es.extra;
             left -= spawns.length;
             stats.emissions++;
             for (const sp of spawns) {

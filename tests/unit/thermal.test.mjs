@@ -10,7 +10,7 @@ import {
     pointsInBox, towardEye, intervalFor, nextLevel, dueViewers, hotDue, viewerDemand, viewerLoad,
     hotGridRows, hotGridDone, hotGridRays, isHotBlock, collectHot,
     targetsV2, topAim, aimCount, markV2, xrayAllowed, markerColorV2, dimmed, emitV2, QUERY_MAX, PREFILTER_MAX, nearestInCone,
-    WIDE_EXTENT, isWide, focusOf, pictureHalfAngle,
+    WIDE_EXTENT, isWide, focusOf, pictureHalfAngle, leadAim,
 } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { rayBox } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { LARGE_TYPES, BOX_REACH } from "../../src/behavior_pack/scripts/engine/entities.js";
@@ -69,11 +69,12 @@ const env = (ray, over = {}) => ({ eye: EYE, rng: lcg(1), now: 100, ray, spans: 
 /** A cow standing on the floor y 64 at (x, z) (its box centre and extents as BDS reports them). */
 const cowAt = (z, x = 0) => box(x, 64.65, z, 0.45, 0.65, 0.45);
 
-test("constants (§5, §11; v0.2: radius 64, 24 candidates)", () => {
+test("constants (§5, §11; v0.2: radius 64; the v0.2 walk's herd fix: 40 candidates, one ray each per emission)", () => {
     assert.equal(PARTICLE_ID, "filmcam:heat");
     assert.equal(CANDIDATE_REFRESH_TICKS, 10);
     assert.equal(CANDIDATE_RADIUS, 64, "v0.2: the iPad's ticking range at simulation distance 4");
-    assert.equal(CANDIDATE_MAX, 24);
+    assert.equal(CANDIDATE_MAX, 40, "24 before the walk: a herd ahead pushed far mobs in clear sight out");
+    assert.equal(CANDIDATE_MAX, RAY_BUDGET, "one emission can give every candidate one ray");
     assert.equal(CONE_FACTOR, 1.3);
     assert.deepEqual(EMIT_INTERVALS, [3, 6, 9]);
     assert.equal(VIEWER_BUDGET, 48);
@@ -135,14 +136,14 @@ test("filterCandidates: not self, not inanimate, not armor_stand, not invisible 
     assert.deepEqual(c.map((x) => x.heat), ["cold", "warm", "warm", "player"]);
     assert.deepEqual(c.map((x) => x.isPlayer), [false, false, false, true], "players marked (the x-ray rule reads it)");
     assert.ok(c.every((x, i) => i === 0 || c[i - 1].dist <= x.dist));
-    const herd = Array.from({ length: 25 }, (_, i) => e(`c${i}`, "minecraft:cow", 2 + i));
+    const herd = Array.from({ length: CANDIDATE_MAX + 1 }, (_, i) => e(`c${i}`, "minecraft:cow", 2 + i));
     const near = filterCandidates(herd, VIEWER);
     assert.equal(near.length, CANDIDATE_MAX);
     assert.equal(near[0].id, "c0");
     assert.equal(filterCandidates([e("side", "minecraft:cow", 0.5, { location: { x: 10, y: 65, z: 0.5 } })], { ...VIEWER, vfov: 30 }).length, 0, "zoomed in: the side is out of the cone");
 });
 
-test("nearestInCone (the engine's pre-filter): the nearest entities IN VIEW, whatever stands beside or behind the viewer; at most 2 × 24 get the full read; the engine query's cut is wide", () => {
+test("nearestInCone (the engine's pre-filter): the nearest entities IN VIEW, whatever stands beside or behind the viewer; at most 2 × 40 get the full read; the engine query's cut is wide", () => {
     assert.deepEqual([QUERY_MAX, PREFILTER_MAX], [256, 2 * CANDIDATE_MAX]);
     const at = (deg, r, ref) => ({ ref, location: { x: Math.sin(deg * DEG) * r, y: 64, z: Math.cos(deg * DEG) * r } });
     // 200 mobs 2–6 blocks away beside and behind (70°…290° off the view), three ahead at 10, 30 and 60 blocks
@@ -150,10 +151,10 @@ test("nearestInCone (the engine's pre-filter): the nearest entities IN VIEW, wha
     const ahead = [at(5, 60, "far"), at(-40, 10, "near"), at(0, 30, "mid")];
     assert.deepEqual(nearestInCone([...crowd, ...ahead], VIEWER), ["near", "mid", "far"], "only the mobs in view, nearest first");
     assert.deepEqual(nearestInCone([...ahead, ...crowd], { ...VIEWER, vfov: 30 }), ["mid", "far"], "zoomed in: a narrower cone (31°: the mob 40° off is out)");
-    const row = Array.from({ length: 100 }, (_, i) => at(0, 2 + i * 0.5, i));
+    const row = Array.from({ length: 120 }, (_, i) => at(0, 2 + i * 0.4, i));
     const kept = nearestInCone([...row].reverse(), VIEWER);
     assert.equal(kept.length, PREFILTER_MAX);
-    assert.deepEqual(kept, Array.from({ length: PREFILTER_MAX }, (_, i) => i), "the nearest 48 in view");
+    assert.deepEqual(kept, Array.from({ length: PREFILTER_MAX }, (_, i) => i), "the nearest 80 in view");
     assert.deepEqual(nearestInCone(row, VIEWER, 3), [0, 1, 2]);
     assert.deepEqual(nearestInCone([], VIEWER), []);
 });
@@ -222,7 +223,7 @@ test("v0.2 near aims (< 16 blocks): the v0.1 points on the side of the box facin
         assert.deepEqual(p.rgb, [1, 0.45, 0.05]);
         assert.ok(Math.abs(p.size - 0.54) < 1e-9, `the v0.1 size clamp(0.6 · 0.9, 0.3, 0.8): ${p.size}`);
     }
-    assert.ok(e.spawns[1].y > e.spawns[0].y, "still spread over the height");
+    assert.ok(e.spawns[0].y > e.spawns[1].y, "still spread over the height — the upper point first (leadAim: the middle one, of two the upper)");
     // seen from above (the viewer on a hill): the points go to the top face
     for (const t of targetsV2(COW, { x: 0, y: 75, z: 5 }, lcg(2))) assert.ok(t.q.y > COW.center.y + COW.extent.y, "above the top face");
     // random boxes and eyes: always outside, within the gap and visible from the eye
@@ -256,35 +257,38 @@ test("towardEye: an eye inside the box (or at the point) leaves the point alone;
     assert.ok(q.z < COW.center.z - COW.extent.z && q.z > nearEye.z, `between the face and the eye: ${q.z}`);
 });
 
-test("emitV2 caps: ≤ 40 occlusion rays and ≤ 48 spawns per viewer per emission, nearest candidates first, never a split candidate, hot blocks after", () => {
+test("emitV2 caps: ≤ 40 occlusion rays and ≤ 48 spawns per viewer per emission; every candidate one marker first (its middle point), then the near ones' other points nearest first, all or none per candidate; hot blocks after", () => {
     assert.deepEqual([RAY_BUDGET, VIEWER_BUDGET], [40, 48]);
     const golems = Array.from({ length: 16 }, (_, i) => ({ id: `g${i}`, heat: "cold", box: GOLEM }));
     const ray = counted(clearRay);
     const g = emitV2(golems, [], false, env(ray));
-    assert.equal(g.spawns.length, 40, "16 near golems × 4 points: the ray budget binds first — 10 golems");
-    assert.deepEqual([g.rays, ray.calls.length, g.stats.skipped], [40, 40, 6], "the other 6 skipped before any ray");
-    assert.equal(emitV2(golems, [], false, env(clearRay, { budgetLeft: 39 })).spawns.length, 36, "the tick budget left: 9 whole golems");
-    assert.equal(emitV2(golems, [], false, env(clearRay, { budgetLeft: 0 })).spawns.length, 0);
+    assert.equal(g.spawns.length, 40, "16 golems × 1, then 8 of them 3 more points: the ray budget binds");
+    assert.deepEqual([g.rays, ray.calls.length, g.stats.skipped, g.stats.extra], [40, 40, 0, 24], "none waits: each has its marker");
+    assert.equal(emitV2(golems, [], false, env(clearRay, { budgetLeft: 39 })).spawns.length, 16 + 7 * 3, "the tick budget left: one each, then 7 whole golems");
+    const none = emitV2(golems, [], false, env(clearRay, { budgetLeft: 0 }));
+    assert.deepEqual([none.spawns.length, none.rays, none.stats.skipped], [0, 0, 16], "no budget: nothing cast, all wait");
     const lava = Array.from({ length: 24 }, (_, i) => ({ key: `${i},64,9`, p: { x: i, y: 64.5, z: 8.9 }, dist: 9 + i }));
     assert.equal(emitV2(golems, lava, true, env(clearRay)).spawns.length, VIEWER_BUDGET, "40 entity markers + 8 hot blocks = 48");
     const mixed = [{ id: "golem", heat: "cold", box: GOLEM }, { id: "cow", heat: "warm", box: COW }];
     const hot = [{ key: "1,64,5", p: { x: 1, y: 64.5, z: 4.9 }, dist: 5 }, { key: "2,64,6", p: { x: 2, y: 64.5, z: 5.9 }, dist: 6 }];
     const all = emitV2(mixed, hot, true, env(clearRay)).spawns;
     assert.equal(all.length, 4 + 2 + 2);
-    for (const [i, b] of [[0, GOLEM], [3, GOLEM], [4, COW], [5, COW]]) assert.ok(!inside(all[i], b) && boxDist(all[i], b) <= SURFACE_GAP + 1e-9, "on the surface");
-    assert.deepEqual(all.slice(6).map((x) => [x.x, x.y, x.z]), [[1, 64.5, 4.9], [2, 64.5, 5.9]], "hot blocks keep their pulled points");
+    // the leads first (golem, cow), then the golem's other 3 and the cow's other one
+    for (const [i, b] of [[0, GOLEM], [1, COW], [2, GOLEM], [3, GOLEM], [4, GOLEM], [5, COW]]) assert.ok(!inside(all[i], b) && boxDist(all[i], b) <= SURFACE_GAP + 1e-9, `${i} on the surface`);
+    const gy = [all[0], all[2], all[3], all[4]].map((x) => x.y).sort((a, b) => a - b);
+    assert.ok(gy.indexOf(all[0].y) === 2, "the golem's first marker is its upper middle point (of four, the third from the bottom)");
+    assert.ok(all[1].y > all[5].y, "the cow's first marker is its upper point");
+    assert.deepEqual(all.slice(6).map((x) => [x.x, x.y, x.z]), [[1, 64.5, 4.9], [2, 64.5, 5.9]], "hot blocks keep their points");
     assert.deepEqual(all[6].rgb, markerColor("hot"));
     assert.equal(all[6].size, HOT_SIZE);
     assert.deepEqual(all[0].rgb, COLD_RGB, "v0.2: the cold class is cyan-white");
     assert.equal(emitV2(mixed, hot, false, env(clearRay)).spawns.length, 6, "hot blocks only on their emissions");
     assert.equal(emitV2(mixed, hot, true, env(clearRay, { budgetLeft: 7 })).spawns.length, 7, "hot blocks fill up to the cap");
-    // a candidate that does not fit whole is skipped before any of its rays; a smaller farther one may still fit
+    // the other points come all or none per candidate: a golem whose 3 do not fit is passed, a smaller one may still fit
     const ray2 = counted(clearRay);
-    const e = emitV2([{ id: "golem", heat: "cold", box: GOLEM }, { id: "golem2", heat: "cold", box: GOLEM }, { id: "cow", heat: "warm", box: COW }], [], false, env(ray2, { budgetLeft: 6 }));
-    assert.equal(e.spawns.length, 6, "golem (4) + cow (2); the second golem skipped");
-    assert.equal(e.stats.skipped, 1);
-    assert.equal(ray2.calls.length, 6, "no ray for the skipped golem");
-    assert.equal(e.rays, 6);
+    const e = emitV2([{ id: "golem", heat: "cold", box: GOLEM }, { id: "golem2", heat: "cold", box: GOLEM }, { id: "cow", heat: "warm", box: COW }], [], false, env(ray2, { budgetLeft: 7 }));
+    assert.equal(e.spawns.length, 3 + 3 + 1, "one each (3), golem's other 3, not golem2's (3 more would be 9), the cow's other 1");
+    assert.deepEqual([e.stats.skipped, ray2.calls.length, e.rays], [0, 7, 7], "no ray for golem2's other points");
 });
 
 const DIM_WARM = [1 * OCC_DIM, 0.45 * OCC_DIM, 0.05 * OCC_DIM];
@@ -341,10 +345,11 @@ test("v0.2 x-ray: a mob behind a wall ≤ 3 blocks thick within 28 blocks shows 
     const aims = targetsV2(cow, EYE, lcg(1));
     const e = emitV2([{ id: "cow", heat: "warm", box: cow }], [], false, env(wall));
     assert.equal(e.spawns.length, 2, `both points shown through the wall (${JSON.stringify(e.stats)})`);
+    const byAim = [aims[leadAim(2)], aims[1 - leadAim(2)]]; // the lead (upper) point first
     for (const [i, sp] of e.spawns.entries()) {
         assert.ok(sp.z < 5 && sp.z >= 5 - OCC_PULL - 0.02, `just in front of the near face z 5: ${sp.z}`);
-        assert.ok(onLine(sp, aims[i].q), "on the line of sight to its point");
-        assert.ok(Math.abs(sp.size / mDist(sp) - aims[i].ang) < 1e-9, "the angular size kept");
+        assert.ok(onLine(sp, byAim[i].q), "on the line of sight to its point");
+        assert.ok(Math.abs(sp.size / mDist(sp) - byAim[i].ang) < 1e-9, "the angular size kept");
         assert.deepEqual(sp.rgb, DIM_WARM, "75 % brightness");
     }
     assert.deepEqual([e.stats.occluded, e.stats.back, e.stats.cached, e.rays], [2, 1, 1, 3], "one reverse ray, the second point reuses its span");
@@ -443,47 +448,95 @@ test("v0.2 markV2: the x-ray limits (28 blocks, span 3) are inclusive; an obliqu
     assert.equal(markV2(EYE, aim(10), { hitT: 0.04, backT: 6, cos: 1 }, true), null, "an occluder at the eye: nothing to draw");
 });
 
-test("v0.2 the ray budget counts line-of-sight, top and reverse rays; a candidate is skipped before its rays when it can't get one per aim; with no ray left an occluded aim is hidden, never guessed", () => {
+test("v0.2 the ray budget counts line-of-sight, top and reverse rays; a candidate whose first aim can't get every ray it needs is not guessed — it waits and leads the next emission", () => {
     const cells = slab(-12, 12, 64, 66, 5, 5);
     const cows = Array.from({ length: 16 }, (_, i) => ({ id: `c${i}`, heat: "warm", box: cowAt(9.5, -7.5 + i) }));
     const ray = voxelRay(cells);
     const e = emitV2(cows, [], false, env(ray));
     assert.ok(e.rays <= RAY_BUDGET && ray.calls.length === e.rays, `${e.rays} rays`);
-    assert.deepEqual([e.rays, e.spawns.length, e.stats.skipped], [39, 26, 3], "13 cows × (2 points + 1 reverse ray); 3 skipped");
-    // 13 cows use 39 rays, then a far cow behind the same wall gets its line of sight (40) but no top or reverse ray: hidden
-    const withFar = [...cows.slice(0, 13), { id: "far", heat: "warm", box: cowAt(20) }];
-    const f = emitV2(withFar, [], false, env(voxelRay(slab(-12, 12, 64, 68, 5, 5))));
+    assert.deepEqual([e.rays, e.spawns.length, e.stats.skipped, e.stats.back], [40, 24, 0, 16], "16 cows × (1 point + its reverse ray), then 8 of them their other point (the span cached)");
+    // 19 cows behind the wall take 38 rays; a far cow behind a high wall gets its line of sight and its top but no ray
+    // for its span: no marker (never guessed), not served — the next emission it goes first and shows
+    const high = slab(-12, 12, 64, 68, 5, 5);
+    const nineteen = [...Array.from({ length: 19 }, (_, i) => ({ id: `c${i}`, heat: "warm", box: cowAt(9.5, -9 + i) })), { id: "far", heat: "warm", box: cowAt(20) }];
+    const spans = new Map(), served = new Map();
+    const f = emitV2(nineteen, [], false, env(voxelRay(high), { spans, served }));
     assert.equal(f.rays, RAY_BUDGET);
-    assert.equal(f.spawns.length, 26, "the far cow is not guessed");
-    assert.equal(f.stats.hidden, 1);
+    assert.equal(f.spawns.length, 19, "the far cow is not guessed");
+    assert.deepEqual([f.stats.skipped, served.has("far"), served.get("c0")], [1, false, 100]);
+    const g = emitV2(nineteen, [], false, env(voxelRay(high), { now: 103, spans, served }));
+    const eyeTo = (q) => Math.hypot(q.x - EYE.x, q.y - EYE.y, q.z - EYE.z);
+    assert.ok(g.spawns.length >= 20 && g.rays <= RAY_BUDGET, JSON.stringify(g.stats));
+    assert.ok(onLine(g.spawns[0], cowAt(20).center, 1e-6) && g.spawns[0].z < 5 && g.spawns[0].rgb[0] === OCC_DIM && eyeTo(g.spawns[0]) < 5, "the far cow leads: its dimmed blob in front of the wall");
+    assert.equal(served.get("far"), 103);
+});
+
+test("v0.2 the herd (the walk's skeptic: 24 cows 6–14 blocks ahead, 4 cows ~25 blocks out in clear sight above them never got a marker): every candidate gets a marker within a few emissions — at once in the open, within two behind a wall — with the same 40 rays", () => {
+    // the herd: 24 adult cows 6–14 blocks ahead in 4 rows of 6; the four far cows on a platform 25 blocks out, 3 up
+    const herd = [];
+    for (let r = 0; r < 4; r++) for (let i = 0; i < 6; i++) herd.push({ id: `h${r}${i}`, heat: "warm", box: box(-5 + 2 * i, 64.65, 6.5 + 2.5 * r, 0.45, 0.65, 0.45) });
+    const far = Array.from({ length: 4 }, (_, i) => ({ id: `f${i}`, heat: "warm", box: box(-4.5 + 3 * i, 67.65, 25.5, 0.45, 0.65, 0.45) }));
+    const all = [...herd, ...far]; // nearest first, as the engine passes them
+    /** The ids marked by an emission's spawns (each spawn names its candidate). */
+    const markedBy = (spawns) => new Set(spawns.map((sp) => sp.id));
+    // in the open: all 28 in the first emission (the old code: the 40 rays went to the 20 nearest, 2 each — the far 4
+    // never had one, emission after emission)
+    const served = new Map();
+    const ray = counted(clearRay);
+    const e1 = emitV2(all, [], false, env(ray, { served }));
+    assert.equal(markedBy(e1.spawns).size, 28, `all 28 marked at once (${JSON.stringify(e1.stats)})`);
+    assert.deepEqual([e1.rays, e1.stats.skipped, e1.spawns.length], [RAY_BUDGET, 0, 28 + 12], "one ray each, the 12 left for the nearest cows' second points");
+    for (const id of ["f0", "f1", "f2", "f3"]) assert.ok(markedBy(e1.spawns).has(id), id);
+    // without the served map (a caller that keeps none) the order is the nearest first — still one each first
+    assert.equal(markedBy(emitV2(all, [], false, env(clearRay)).spawns).size, 28);
+    // behind a 1-block wall (each first aim needs its line of sight AND a reverse ray): within two emissions every one
+    // has had a marker, then every emission marks all of them (the spans cached)
+    const wall = slab(-12, 12, 64, 68, 5, 5);
+    const spans = new Map(), sv = new Map(), seen = new Set();
+    const firstSeen = new Map();
+    for (let k = 0; k < 4; k++) {
+        const em = emitV2(all, [], false, env(voxelRay(wall), { now: 100 + 3 * k, spans, served: sv }));
+        assert.ok(em.rays <= RAY_BUDGET && em.spawns.length <= VIEWER_BUDGET, JSON.stringify(em.stats));
+        for (const id of markedBy(em.spawns)) { seen.add(id); if (!firstSeen.has(id)) firstSeen.set(id, k); }
+        if (k >= 2) assert.equal(markedBy(em.spawns).size, 28, `emission ${k}: all 28 (${JSON.stringify(em.stats)})`);
+    }
+    assert.equal(seen.size, 28);
+    assert.ok(Math.max(...firstSeen.values()) <= 1, `every cow within two emissions: ${JSON.stringify([...firstSeen])}`);
+    // 40 candidates behind the wall (the most a viewer keeps; the farthest, 16.2 blocks out, is a far blob: line of
+    // sight, top and reverse ray): never more than 40 rays, all marked within 3 emissions
+    const forty = Array.from({ length: 40 }, (_, i) => ({ id: `q${i}`, heat: "warm", box: cowAt(7.5 + Math.floor(i / 10) * 2, -9 + 2 * (i % 10)) }));
+    const s40 = new Map(), v40 = new Map(), got = new Set();
+    for (let k = 0; k < 3; k++) {
+        const em = emitV2(forty, [], false, env(voxelRay(slab(-14, 14, 64, 68, 5, 5)), { now: 200 + 3 * k, spans: s40, served: v40 }));
+        assert.ok(em.rays <= RAY_BUDGET);
+        for (const sp of em.spawns) got.add(sp.id);
+    }
+    assert.deepEqual([v40.size, got.size], [40, 40], "all 40 served and marked within three emissions");
 });
 
 test("v0.2 the ray budget is never exceeded (E2E 2026-12-13: 41 rays in a dense scene): an extra ray of one aim may not take the line-of-sight rays its candidate's later aims were admitted with", () => {
     const wall = slab(-12, 13, 64, 66, 5, 5);
     const player = (id, x) => ({ id, heat: "player", box: box(x, 64.9, 9.5, 0.3, 0.9, 0.3), isPlayer: true, sneaking: false });
-    // 9 players behind the wall: 3 points + 1 reverse ray each = 36; a far cow in the open: 1 → 37; then a player
-    // behind the wall is admitted with its 3 line-of-sight rays (37 + 3 = 40) but has no room for its reverse ray
+    // 10 players behind the wall and a far cow in the open: one marker each first (10 × (1 + 1 reverse) + 1 = 21 rays),
+    // then the players' other two points (the span cached: 2 rays each) while they fit — the 10th does not (41)
     const cands = [...Array.from({ length: 9 }, (_, i) => player(`p${i}`, -8 + 2 * i)), { id: "far", heat: "warm", box: box(150, 64.65, 40, 0.45, 0.65, 0.45) }, player("last", 10)];
     const ray = voxelRay(wall);
     const e = emitV2(cands, [], false, env(ray));
     assert.equal(ray.calls.length, e.rays);
-    assert.equal(e.rays, RAY_BUDGET, `${e.rays} rays (${JSON.stringify(e.stats)})`);
-    assert.equal(e.spawns.length, 9 * 3 + 1, "the last player: its aims cast, hidden for want of a reverse ray (it gets one when the cache frees rays)");
-    // the next emission: the 9 spans are cached, so the last player gets its reverse ray and shows
-    const spans = new Map();
-    emitV2(cands, [], false, env(voxelRay(wall), { now: 100, spans }));
-    const next = emitV2(cands, [], false, env(voxelRay(wall), { now: 103, spans }));
-    assert.ok(next.rays <= RAY_BUDGET);
-    assert.equal(next.spawns.length, 9 * 3 + 1 + 3, `${JSON.stringify(next.stats)}`);
-    // random dense scenes: never past the budget
+    assert.deepEqual([e.rays, e.spawns.length, e.stats.extra], [39, 11 + 9 * 2, 18], `${e.rays} rays (${JSON.stringify(e.stats)})`);
+    // random dense scenes, with and without the served map, over several emissions: never past the budget
     const rng = lcg(5);
     for (let k = 0; k < 200; k++) {
-        const cs = Array.from({ length: 24 }, (_, i) => (rng() < 0.5
+        const cs = Array.from({ length: 40 }, (_, i) => (rng() < 0.5
             ? player(`q${i}`, -10 + rng() * 22)
             : { id: `c${i}`, heat: "warm", box: box(-20 + rng() * 40, 64.65, 6.5 + rng() * 30, 0.45, 0.65, 0.45) }));
-        const r = voxelRay(wall);
-        const em = emitV2(cs, [], false, env(r, { rng }));
-        assert.ok(em.rays <= RAY_BUDGET && r.calls.length === em.rays, `scene ${k}: ${em.rays} rays`);
+        const spans = new Map(), served = k % 2 ? new Map() : undefined;
+        for (let n = 0; n < 3; n++) {
+            const r = voxelRay(wall);
+            const em = emitV2(cs, [], false, env(r, { rng, now: 100 + 3 * n, spans, served }));
+            assert.ok(em.rays <= RAY_BUDGET && r.calls.length === em.rays, `scene ${k}: ${em.rays} rays`);
+            assert.ok(em.spawns.length <= VIEWER_BUDGET);
+        }
     }
 });
 
