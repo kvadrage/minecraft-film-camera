@@ -1117,7 +1117,7 @@ tests/unit/sky.test.mjs RETAIL holds the game's colours with their poses):
   after the first fix round (the merged e941a91: 1460/1460 on 1.26.66.1 and 1.26.70.3, `--nocheats` 1296/1296), on the
   second round's branches 1500 (thermal), 1481 (picture) and 1467 (texts); the 0.2.0 build (2026-12-18, src 8e855d5):
   1546/1546 on 1.26.66.1, 1.26.70.3 and 1.26.30.5, `--nocheats` 1375/1375, `--bots` 45/45 (docs/v0.2.0-RN.md
-  "Tests run"); v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
+  "Tests run"); fix/v0.2-sky (the sky re-fit, 2026-12-18): 1546/1546 on 1.26.66.1; v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
   `.data-<v>-sN`, build `.build-sN`, bot port 19170+N, lock `/tmp/bedrock-locks/filmcam-e2e-sN`; at most three BDS at
