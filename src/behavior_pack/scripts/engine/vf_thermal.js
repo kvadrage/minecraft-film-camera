@@ -16,8 +16,9 @@
 //    out — and goes through both cone tests with its reach as margin (a dragon beside the viewer, its feet out of the
 //    cone and its body in view, had no marker);
 //  * per emission (dueViewers: staggered, 3 → 6 → 9 ticks under load) a FRESH getAABB() per candidate, players' isSneaking
-//    → core emitV2 (v0.2 projected markers, owner wish 6; the view direction and the cone go in too: a wide box's
-//    points gather where the viewer looks, and one with no point in the cone costs no ray): its occlusion rays are
+//    → core emitV2 (v0.2 projected markers, owner wish 6; the view direction, the cone and the picture's own cone go in
+//    too: a wide box's points gather where the viewer looks, one with no point in the cone costs no ray, and a far one
+//    whose centre is off the picture is marked at its focus): its occlusion rays are
 //    this module's occlusionRay —
 //    getBlockFromRay with liquids, without passable blocks, up to the aim (castSteps: maxDistance counts cell steps,
 //    F46); the struck block's entry point and face come from core rayBox (never faceLocation, F49); a throw (a ray into
@@ -33,7 +34,7 @@
 import {
     PARTICLE_ID, CANDIDATE_RADIUS, QUERY_MAX, HOT_RAY_MAX, TICK_BUDGET, candidatesDue, nearestInCone, filterCandidates,
     emitV2, viewerDemand, viewerLoad, nextLevel, dueViewers, hotDue, hotGridRows, hotGridDone, hotGridRays, collectHot,
-    coneHalfAngle,
+    coneHalfAngle, pictureHalfAngle,
 } from "../core/thermal.js";
 import { castSteps } from "../core/capture_plan.js";
 import { rayBox, rayExitCell, along } from "../core/raymath.js";
@@ -283,7 +284,7 @@ export function createThermal(ctx, platform, viewOf) {
     function tick(now) {
         rate[now % RATE_WINDOW] = 0;
         if (!viewers.size) return;
-        /** @type {{ v: Viewer, p: any, eye: any, dir: any, half: number }[]} */
+        /** @type {{ v: Viewer, p: any, eye: any, dir: any, half: number, pic: number }[]} */
         const live = [];
         for (const v of [...viewers.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
             const s = ctx.sessionOf(v.id);
@@ -298,7 +299,7 @@ export function createThermal(ctx, platform, viewOf) {
                 const dir = p.getViewDirection();
                 if (v.cands === null || candidatesDue(now, v.start)) refresh(v, p, eye, dir, view.vfov);
                 hotGrid(v, p, eye, dir, p.getRotation().y, view.vfov, now);
-                live.push({ v, p, eye, dir, half: coneHalfAngle(view.vfov) });
+                live.push({ v, p, eye, dir, half: coneHalfAngle(view.vfov), pic: pictureHalfAngle(view.vfov) });
             } catch (e) {
                 ctx.error("thermal viewer", e);
             }
@@ -308,7 +309,7 @@ export function createThermal(ctx, platform, viewOf) {
         const includeHot = hotDue(now, level);
         let left = TICK_BUDGET;
         for (const k of dueViewers(live.length, now, level)) {
-            const { v, p, eye, dir, half } = live[k];
+            const { v, p, eye, dir, half, pic } = live[k];
             /** @type {EmitCandidate[]} */
             const ents = [];
             for (const c of v.cands ?? []) {
@@ -322,7 +323,7 @@ export function createThermal(ctx, platform, viewOf) {
                 }
                 ents.push({ id: c.id, heat: c.heat, box, isPlayer: c.isPlayer, sneaking });
             }
-            const em = emitV2(ents, v.hot, includeHot, { eye, dir, half, rng: platform.rng, now, ray: occlusionRay(p.dimension), spans: v.spans, budgetLeft: left });
+            const em = emitV2(ents, v.hot, includeHot, { eye, dir, half, pic, rng: platform.rng, now, ray: occlusionRay(p.dimension), spans: v.spans, budgetLeft: left });
             const spawns = em.spawns;
             v.rays = em.rays;
             v.last = spawns;

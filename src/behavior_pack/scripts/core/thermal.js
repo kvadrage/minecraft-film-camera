@@ -26,7 +26,10 @@
 //    0.8), at least MIN_ANGLE; a farther one is ONE blob at the box centre of max(MIN_ANGLE, BLOB_K × its larger side /
 //    distance). The points of a WIDE box (a horizontal half-side over WIDE_EXTENT: the dragon) are spread around its
 //    FOCUS instead of its centre — the point of the box nearest the view axis by angle (focusOf): the part of the body
-//    the photographer looks at, or the edge of it that is in view, is what glows.
+//    the photographer looks at, or the edge of it that is in view, is what glows. A FAR wide box whose centre lies
+//    outside the picture (the cone through its corners, pictureHalfAngle) gets its one marker at its focus too, with a
+//    near point's size: its blob at the centre — off the picture, sized by the whole box — showed nothing of a body
+//    partly in view (a dragon 16–40 blocks beside the view axis, most of all at 2×).
 //    One occlusion ray per aim (liquids hit, passable blocks skipped; the engine): clear sight → drawn at
 //    min(distance, PROJECT_MAX) (a far blob is drawn nearer, scaled: no ticking-range throw of spawnParticle, no fog);
 //    occluded → a far blob first tries its box top (TOP_AIM: a cow's back over a wall shows bright, the skeptic's
@@ -169,6 +172,17 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
  */
 export function coneHalfAngle(vfov, aspect = VIEW_ASPECT) {
     return Math.min(Math.PI, CONE_FACTOR * viewHalfAngle(vfov, aspect));
+}
+
+/**
+ * The picture's own half-angle (radians): the cone through the corners of a vfov × (aspect·vfov) view — everything
+ * the viewfinder shows lies inside it (coneHalfAngle is this × CONE_FACTOR, the candidates' generous cone).
+ * @param {number} vfov vertical FOV in degrees (the FOV set)
+ * @param {number} [aspect]
+ * @returns {number}
+ */
+export function pictureHalfAngle(vfov, aspect = VIEW_ASPECT) {
+    return viewHalfAngle(vfov, aspect);
 }
 
 /**
@@ -513,6 +527,8 @@ export function collectHot(hits) {
  * @property {Vec3} [dir] the viewer's unit view direction (getViewDirection()): a wide box's points gather where it looks
  * @property {number} [half] the view cone's half-angle in radians (coneHalfAngle), with `dir`: a wide box with no point
  *   inside that cone is left out (no rays, no markers; stats.unseen)
+ * @property {number} [pic] the picture's half-angle in radians (pictureHalfAngle), with `dir`: a far wide box whose
+ *   centre lies outside it is marked at its focus (targetsV2)
  * @property {() => number} rng values in [0, 1) (the near points' jitter)
  * @property {number} now the tick (the span cache)
  * @property {OcclusionRay} ray
@@ -540,14 +556,18 @@ function aimAt(q, eye, ang, dc, far) {
  * The aims of one candidate (see the header): nearer than NEAR_POINTS_D its v0.1 points on the box surface facing the
  * eye with max(MIN_ANGLE, the v0.1 size / distance) — for a wide box with a view direction, around its focus (the part
  * of it nearest the view axis; without `dir`: around the centre, as for every other box); farther one blob at the box
- * centre.
+ * centre — but a wide box whose centre lies outside the picture (`pic`, with `dir`) gets ONE marker at its focus, of a
+ * near point's size (max(MIN_ANGLE, the v0.1 size / distance)): the blob at a centre off the picture, its size the
+ * whole box's, left a body partly in view unmarked. That aim is no far blob (far false): the top fallback aims at the
+ * centre's column, off the picture as well.
  * @param {Aabb} box a fresh getAABB()
  * @param {Vec3} eye
  * @param {() => number} rng
  * @param {Vec3} [dir] the viewer's unit view direction
+ * @param {number} [pic] the picture's half-angle (pictureHalfAngle)
  * @returns {Aim[]}
  */
-export function targetsV2(box, eye, rng, dir) {
+export function targetsV2(box, eye, rng, dir, pic) {
     const c = box.center;
     const dc = dist3(c, eye);
     /** @type {Aim[]} */
@@ -561,6 +581,13 @@ export function targetsV2(box, eye, rng, dir) {
             const a = aimAt(q, eye, Math.max(MIN_ANGLE, size / Math.max(d, 1e-3)), dc, false);
             if (a) out.push(a);
         }
+        return out;
+    }
+    if (dir && pic !== undefined && isWide(box) && !inCone(eye, dir, c, pic)) {
+        const q = towardEye(focusOf(box, eye, dir), box, eye);
+        const d = dist3(q, eye);
+        const a = aimAt(q, eye, Math.max(MIN_ANGLE, markerSize(box) / Math.max(d, 1e-3)), dc, false);
+        if (a) out.push(a);
         return out;
     }
     const side = 2 * Math.max(Math.abs(box.extent.x), Math.abs(box.extent.y), Math.abs(box.extent.z));
@@ -734,7 +761,7 @@ export function emitV2(cands, hot, includeHot, env) {
             stats.skipped++;
             continue;
         }
-        const aims = targetsV2(c.box, eye, env.rng, env.dir); // n aims (fewer only when one lies at the eye)
+        const aims = targetsV2(c.box, eye, env.rng, env.dir, env.pic); // n aims (fewer only when one lies at the eye)
         const xray = xrayAllowed(c);
         /** @type {Mark[]} */
         const marks = [];

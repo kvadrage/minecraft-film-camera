@@ -10,7 +10,7 @@ import {
     pointsInBox, towardEye, intervalFor, nextLevel, dueViewers, hotDue, viewerDemand, viewerLoad,
     hotGridRows, hotGridDone, hotGridRays, isHotBlock, collectHot,
     targetsV2, topAim, aimCount, markV2, xrayAllowed, markerColorV2, dimmed, emitV2, QUERY_MAX, PREFILTER_MAX, nearestInCone,
-    WIDE_EXTENT, isWide, focusOf,
+    WIDE_EXTENT, isWide, focusOf, pictureHalfAngle,
 } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { rayBox } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { LARGE_TYPES, BOX_REACH } from "../../src/behavior_pack/scripts/engine/entities.js";
@@ -816,4 +816,67 @@ test("v0.2 the margin is generous, the box decides: with the view cone known a w
     const cowBehind = box(0, 64.65, -5, 0.45, 0.65, 0.45);
     const e = emitV2([{ id: "cow", heat: "warm", box: cowBehind }], [], false, { eye: EYE, dir: SOUTH, half, rng: lcg(5), now: 100, ray: counted(clearRay), spans: new Map() });
     assert.deepEqual([e.spawns.length, e.stats.unseen], [2, 0]);
+});
+
+// ── v0.2 menu round, review: a FAR wide box partly in the picture ─────────────────
+test("v0.2 a far wide box whose centre is off the picture is marked at its focus: a dragon 16–40 blocks out beside the view axis, a part of its body in the picture, got one blob at its centre — off the picture, so nothing showed (at 1× and at 2×); a far box whose centre is in the picture stays one big blob; every other box is untouched", () => {
+    const drawn = (b, vfov, o = {}) => emitV2([{ id: "dragon", heat: "warm", box: b }], [], false,
+        { eye: EYE, dir: SOUTH, half: coneHalfAngle(vfov), pic: pictureHalfAngle(vfov), rng: lcg(5), now: 100, ray: counted(clearRay), spans: new Map(), ...o });
+    assert.ok(Math.abs(pictureHalfAngle(60) * CONE_FACTOR - coneHalfAngle(60)) < 1e-12, "the picture's cone: the candidates' cone without CONE_FACTOR");
+    // [the dragon's feet, the vfov]: its centre 16+ blocks out and off the picture, its nearest point in it
+    const SCENES = [[{ x: 16, y: 64, z: 10 }, 60], [{ x: 17, y: 64, z: 9 }, 60], [{ x: 20, y: 64, z: 14 }, 60], [{ x: 18, y: 64, z: 26 }, 32.2], [{ x: 20, y: 64, z: 30 }, 32.2]];
+    for (const [feet, vfov] of SCENES) {
+        const b = dragonBox(feet);
+        const what = `feet ${JSON.stringify(feet)} at ${vfov}°`;
+        assert.ok(Math.hypot(b.center.x, b.center.y - EYE.y, b.center.z) >= NEAR_POINTS_D, `${what}: far (one aim)`);
+        assert.ok(!inPicture(b.center, vfov) && !inCone(EYE, SOUTH, b.center, pictureHalfAngle(vfov)) && inPicture(focusOf(b, EYE, SOUTH), vfov), `${what}: the scene`);
+        // (feet 20 / 14: the centre 55° off the axis — inside the candidates' wider cone, outside the picture's own)
+        if (feet.z === 14) assert.ok(inCone(EYE, SOUTH, b.center, coneHalfAngle(vfov)), `${what}: the candidates' cone is not the picture's`);
+        // before (no picture cone): the blob at the centre, its whole disc off the picture's side
+        const old = drawn(b, vfov, { pic: undefined });
+        assert.equal(old.spawns.length, 1);
+        const sp0 = old.spawns[0], m0 = Math.hypot(sp0.x - EYE.x, sp0.y - EYE.y, sp0.z - EYE.z);
+        const hx = Math.atan((4 / 3) * Math.tan((vfov * DEG) / 2));
+        assert.ok(Math.atan2(sp0.x, sp0.z) - Math.atan(sp0.size / m0) > hx, `${what}: the old blob reaches no part of the picture`);
+        // now: one marker at the focus, in the picture, a near point's size, one ray
+        const em = drawn(b, vfov);
+        assert.deepEqual([em.spawns.length, em.rays, em.stats.clear, em.stats.unseen], [1, 1, 1, 0], what);
+        const sp = em.spawns[0];
+        assert.ok(inPicture(sp, vfov), `${what}: ${JSON.stringify(sp)}`);
+        const [t] = targetsV2(b, EYE, lcg(1), SOUTH, pictureHalfAngle(vfov));
+        assert.equal(t.far, false, "no far blob: no top fallback at the centre's column");
+        assert.ok(Math.abs(t.ang - Math.max(MIN_ANGLE, SIZE_MAX / t.d)) < 1e-12, `${what}: the v0.1 size of a wide box by angle`);
+        const f = focusOf(b, EYE, SOUTH);
+        assert.ok(Math.abs(Math.hypot(t.q.x - f.x, t.q.y - f.y, t.q.z - f.z) - SURFACE_GAP) < 1e-9 && !inside(t.q, b), `${what}: at the focus, SURFACE_GAP toward the eye (never on or in the body)`);
+        assert.ok(Math.abs(t.dc - Math.hypot(b.center.x, b.center.y - EYE.y, b.center.z)) < 1e-9, "dc: the centre's distance (the x-ray range)");
+    }
+    // a far wide box whose centre is in the picture: one blob at the centre with the whole box's size, as before
+    for (const feet of [{ x: 5, y: 64, z: 30 }, { x: 20, y: 64, z: 30 }]) {
+        const b = dragonBox(feet);
+        const [t] = targetsV2(b, EYE, lcg(1), SOUTH, pictureHalfAngle(60));
+        assert.deepEqual([t.far, t.q], [true, b.center]);
+        assert.deepEqual(targetsV2(b, EYE, lcg(1), SOUTH, pictureHalfAngle(60)), targetsV2(b, EYE, lcg(1), SOUTH));
+    }
+    // near wide boxes keep their four points around the focus; narrow boxes (far or near) are the same with or without it
+    const near = dragonBox({ x: 10, y: 64, z: 4 });
+    assert.deepEqual(targetsV2(near, EYE, lcg(3), SOUTH, pictureHalfAngle(60)), targetsV2(near, EYE, lcg(3), SOUTH));
+    for (const bx of [COW, GOLEM, box(30, 64.65, 20, 0.45, 0.65, 0.45), box(-25, 66, 20, 2, 2, 2)]) {
+        assert.deepEqual(targetsV2(bx, EYE, lcg(11), SOUTH, pictureHalfAngle(60)), targetsV2(bx, EYE, lcg(11)));
+    }
+    // occluded by a thin wall within the x-ray range: drawn dimmed in front of it (an x-ray like every aim), never the
+    // top fallback; beyond XRAY_RANGE hidden
+    const b = dragonBox({ x: 16, y: 64, z: 10 });
+    const f = focusOf(b, EYE, SOUTH);
+    const u = { x: f.x / Math.hypot(f.x, f.y - EYE.y, f.z), z: f.z / Math.hypot(f.x, f.y - EYE.y, f.z) };
+    const wall = [];
+    for (let y = 64; y <= 67; y++) wall.push({ x: Math.floor(u.x * 8), y, z: Math.floor(u.z * 8) });
+    const occ = drawn(b, 60, { ray: voxelRay(wall) });
+    assert.deepEqual([occ.spawns.length, occ.stats.occluded, occ.stats.top], [1, 1, 0], JSON.stringify(occ.stats));
+    assert.deepEqual(occ.spawns[0].rgb, dimmed(markerColorV2("warm")));
+    const far = dragonBox({ x: 20, y: 64, z: 30 });
+    assert.ok(Math.hypot(far.center.x, far.center.y - EYE.y, far.center.z) > XRAY_RANGE);
+    const fu = focusOf(far, EYE, SOUTH), fl = Math.hypot(fu.x, fu.y - EYE.y, fu.z);
+    const wall2 = [];
+    for (let y = 64; y <= 67; y++) wall2.push({ x: Math.floor((fu.x / fl) * 8), y, z: Math.floor((fu.z / fl) * 8) });
+    assert.equal(drawn(far, 32.2, { ray: voxelRay(wall2) }).spawns.length, 0);
 });

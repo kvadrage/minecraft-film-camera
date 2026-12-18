@@ -19,7 +19,7 @@ import { MARKER_KEY, serializeMarker, planMarker } from "./core/marker.js";
 import { VF_CODE, TITLE_CLEAR } from "./core/ui_codes.js";
 import { fovForZoom } from "./core/zoom.js";
 import { NV_SIG } from "./core/nv_policy.js";
-import { PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM, SIZE_MAX, coneHalfAngle, targetsV2 } from "./core/thermal.js";
+import { PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM, SIZE_MAX, MIN_ANGLE, NEAR_POINTS_D, coneHalfAngle, targetsV2 } from "./core/thermal.js";
 import { parseCam } from "./core/item_data.js";
 import { deleteRoll } from "./core/film_store.js";
 
@@ -834,10 +834,12 @@ test("viewfinder: thermal v0.2 candidates — 60 chickens beside the viewer (out
 
 // The ender dragon's box (13 × 4 × 13) reaches 10 blocks from its feet. The thermal view tested the FEET against its cone:
 // a dragon beside the viewer — feet out of the cone, a third of the picture its box — was no candidate and had no marker
-// (and its points, around the box centre, would all have been out of the picture). Like 'capture: an ender dragon beside
-// the photographer' the dragon lives for ONE tick: spawned, read by a thermal tick of this very tick, removed — it never
-// flies, breaks a block or attacks anything, also when a check throws.
-test("viewfinder: thermal v0.2 an ender dragon beside the viewer — its feet are far outside the thermal cone, a part of its 13 × 4 × 13 box is in the picture: it is a candidate (asked for by type, once, with its own reach) and its markers are spawned on the side of its box facing the viewer, IN the picture; the dragon lives for one tick", async () => {
+// (and its points, around the box centre, would all have been out of the picture). A dragon farther out (its centre
+// 16+ blocks away: one aim, not four points) whose centre is off the picture got one blob AT that centre — its whole
+// disc off the picture too; it is marked at the part of its body nearest the view axis now. Like 'capture: an ender
+// dragon beside the photographer' each dragon lives for ONE tick: spawned, read by a thermal tick of this very tick,
+// removed — it never flies, breaks a block or attacks anything, also when a check throws.
+test("viewfinder: thermal v0.2 an ender dragon beside the viewer — its feet are far outside the thermal cone, a part of its 13 × 4 × 13 box is in the picture: it is a candidate (asked for by type, once, with its own reach) and its markers are spawned on the side of its box facing the viewer, IN the picture; a dragon 19 blocks out, its centre off the picture, gets one marker at its corner in the picture; each dragon lives for one tick", async () => {
     const DRAGON = "minecraft:ender_dragon";
     const recs = [];
     const queries = [];
@@ -946,6 +948,52 @@ test("viewfinder: thermal v0.2 an ender dragon beside the viewer — its feet ar
         await sleep(12);
         check("after it: no candidate, no marker, no dragon in the world", (T.viewer(sim.id)?.cands ?? []).length === 0 && recs.length === n1 && dragonsLeft() === 0,
             { cands: T.viewer(sim.id)?.cands?.length, left: dragonsLeft() });
+
+        // ── a dragon farther out: its feet 17 east and 9 south (62° off the axis), its centre 19 blocks out and off the
+        // picture, the corner of its box nearest the axis (west, south) about 34° off: in the picture ──
+        const due2 = await waitFor(() => T.count() === 1 && T.level() === 0 && system.currentTick % 3 === 0, 40, 1);
+        if (!check("…a tick on which the viewer emits again", !!due2 && !!T.viewer(sim.id), { count: T?.count(), level: T?.level() })) return;
+        const now2 = system.currentTick;
+        let r2;
+        try {
+            dragon = dim.spawnEntity(DRAGON, { x: eye.x + 17, y: Y, z: eye.z + 9 });
+            const b = dragon.getAABB(), loc = dragon.location, id = dragon.id;
+            const box = { center: { x: b.center.x, y: b.center.y, z: b.center.z }, extent: { x: b.extent.x, y: b.extent.y, z: b.extent.z } };
+            const v = T.viewer(sim.id);
+            const n0 = recs.length;
+            v.cands = null;
+            T.tick(now2);
+            r2 = {
+                box, loc: { x: loc.x, y: loc.y, z: loc.z }, id,
+                cands: (v.cands ?? []).map((c) => c.id),
+                last: v.last.map((sp) => ({ x: sp.x, y: sp.y, z: sp.z, size: sp.size, rgb: sp.rgb })), rays: v.rays, recs: recs.slice(n0),
+                old: targetsV2(box, eye, Math.random, dir).map((a) => ({ q: a.q, ang: a.ang, far: a.far })), // the aim before (no picture cone)
+            };
+        } catch (e) {
+            r2 = { error: String(e) };
+        } finally {
+            try { dragon?.remove(); } catch { /* */ }
+        }
+        const gone2 = dragon?.isValid === false && system.currentTick === now2;
+        info("the far dragon beside the thermal viewer", { ...r2, eye, dir });
+        if (!check("a second dragon, farther out, spawned, read by a thermal tick and removed in one tick", !r2.error && !!r2.box && gone2 && dragonsLeft() === 0, r2.error ?? { gone: gone2, left: dragonsLeft() })) return;
+        const c2 = r2.box.center;
+        const corner = { x: c2.x - r2.box.extent.x + 0.01, y: eye.y, z: c2.z + r2.box.extent.z - 0.01 };
+        const dc2 = Math.hypot(c2.x - eye.x, c2.y - eye.y, c2.z - eye.z);
+        const hx = Math.atan((4 / 3) * tv);
+        const offH = (q) => Math.atan2(Math.abs(((q.x - eye.x) * rightV.x + (q.z - eye.z) * rightV.z) / rl), (q.x - eye.x) * dir.x + (q.z - eye.z) * dir.z);
+        check("the scene: its centre is farther than the near points' range (one aim) and off the picture, the corner of its box nearest the axis is in it — and the aim before was one blob at the centre whose whole disc lies off the picture",
+            dc2 >= NEAR_POINTS_D && !inPicture(c2) && inPicture(corner) && r2.old.length === 1 && r2.old[0].far === true &&
+            offH(r2.old[0].q) - Math.atan(r2.old[0].ang) > hx, { dc: dc2, centre: deg(offH(c2)), corner: deg(offH(corner)), picture: deg(hx), old: r2.old });
+        check("it is a thermal candidate, the only one", JSON.stringify(r2.cands) === JSON.stringify([r2.id]), r2.cands);
+        const sp2 = r2.last[0];
+        const dq = Math.hypot(corner.x - eye.x, corner.y - eye.y, corner.z - eye.z);
+        check("ONE marker for it (one ray), a real player.spawnParticle, IN the picture, on the line of sight of that corner, the size of a near point (bright warm)",
+            r2.last.length === 1 && r2.recs.length === 1 && r2.rays === 1 && inPicture(sp2) && Math.abs(offH(sp2) - offH(corner)) < 0.02 &&
+            Math.abs(sp2.size - Math.max(MIN_ANGLE, SIZE_MAX / dq) * Math.min(dq, PROJECT_MAX)) < 0.02 && sp2.rgb[0] === 1 && sp2.rgb[1] > 0.4 && sp2.rgb[1] < 0.5,
+            { last: r2.last, recs: r2.recs, rays: r2.rays, corner: deg(offH(corner)) });
+        await sleep(12);
+        check("after it: no candidate, no dragon in the world", (T.viewer(sim.id)?.cands ?? []).length === 0 && dragonsLeft() === 0, { cands: T.viewer(sim.id)?.cands?.length, left: dragonsLeft() });
         input.jump(sim);
         await sleep(2);
         check("Jump lowers and restores", restored(sim), state(sim));

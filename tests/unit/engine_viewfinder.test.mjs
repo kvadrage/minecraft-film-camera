@@ -1531,6 +1531,37 @@ test("thermal v0.2: an ender dragon beside the viewer — its feet 68° off the 
     }
 });
 
+test("thermal v0.2: an ender dragon 24 blocks out beside the view axis — its centre off the picture (inside the candidates' wider cone), a part of its body in it — is marked IN the picture at the part nearest the axis (before: one blob at its centre, wholly off the picture); the engine passes the picture's own cone to the emission", () => {
+    const DRAGON = "minecraft:ender_dragon";
+    // the eye (70.5, -58.38, 10.5) looks south; the dragon's feet 20 east and 14 south: its box x 84…97, z 18…31, its
+    // centre 24 blocks out (one aim, not the four near points), 55° off the axis — inside the candidates' cone (57°),
+    // outside the picture's own (44° to its corners); its nearest corner (84, ·, 31) 33°
+    const t = thermalScene([fakeMob("dragon", DRAGON, { x: 90.5, y: -58, z: 24.5 }, { x: 6.5, y: 2, z: 6.5 })], wallWorld([]));
+    const { p, c, vf } = t;
+    const eye = p.getHeadLocation();
+    const tv = Math.tan(Math.PI / 6);
+    const inPicture = (q) => q.z - eye.z > 0 && Math.abs(q.x - eye.x) <= (4 / 3) * tv * (q.z - eye.z) && Math.abs(q.y - eye.y) <= tv * (q.z - eye.z);
+    try {
+        assert.ok(Math.hypot(20, 0.38, 14) > 16 && !inPicture({ x: 90.5, y: -58, z: 24.5 }) && inPicture({ x: 84.01, y: eye.y, z: 30.99 }), "the scene");
+        assert.ok(Math.atan2(20, 14) < coneHalfAngle(60) && Math.atan2(20, 14) > Math.atan(Math.hypot(1, 4 / 3) * tv), "between the two cones");
+        advance(c, 12);
+        assert.deepEqual(vf.thermal.viewer("p1").cands.map((x) => x.id), ["dragon"]);
+        const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
+        assert.ok(heat.length >= 3, `${heat.length} markers`);
+        for (const h of heat) {
+            assert.ok(inPicture(h.loc), `in the picture: ${JSON.stringify(h.loc)}`);
+            // drawn at PROJECT_MAX on the line of sight of the box's corner nearest the axis (84, eye height, 31)
+            const d = Math.hypot(h.loc.x - eye.x, h.loc.y - eye.y, h.loc.z - eye.z);
+            assert.ok(Math.abs(d - PROJECT_MAX) < 1e-6 && Math.abs(Math.atan2(h.loc.x - eye.x, h.loc.z - eye.z) - Math.atan2(84 - eye.x, 31 - eye.z)) < 0.01, JSON.stringify(h.loc));
+            assert.ok(Math.abs(h.m.size - Math.max(MIN_ANGLE, SIZE_MAX / Math.hypot(84 - eye.x, 0, 31 - eye.z)) * PROJECT_MAX) < 0.01, `a near point's size: ${h.m.size}`);
+        }
+        assert.equal(vf.thermal.stats.clear, heat.length);
+        assert.deepEqual(c.errors, []);
+    } finally {
+        t.rec.restore();
+    }
+});
+
 /**
  * A fake getBlockFromRay over a few cells that answers like BDS 1.26.70.3 (F49, integration walk): faceLocation is the
  * FRACTIONAL part of the hit point for solid blocks — so on East, Up and South faces the coordinate along the normal
