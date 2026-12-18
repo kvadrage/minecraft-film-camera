@@ -931,6 +931,13 @@ test("weather: after.weatherChange stores the overworld's weather word; other di
         assert.equal(s.kv.get(WX_PROPERTY), "thunder");
         s.cap.onWeather({ dimension: "nether", newWeather: "Rain" });
         assert.equal(s.kv.get(WX_PROPERTY), "thunder");
+        // the weather cycle's own change names the dimension "Overworld" (BDS 1.26.66.1): kept too
+        s.cap.onWeather({ dimension: "Overworld", newWeather: "Clear", previousWeather: "Thunder" });
+        assert.equal(s.kv.get(WX_PROPERTY), "clear", "a natural change (dimension \"Overworld\") is recorded");
+        s.cap.onWeather({ dimension: "Overworld", newWeather: "Thunder", previousWeather: "Clear" });
+        assert.equal(s.kv.get(WX_PROPERTY), "thunder");
+        s.cap.onWeather({ dimension: "Nether", newWeather: "Rain" });
+        assert.equal(s.kv.get(WX_PROPERTY), "thunder");
         assert.equal(weatherWord("Rain"), "rain");
         assert.equal(weatherWord(undefined), "clear");
         // at night the sky's light tells nothing (4 in every weather): the header takes the stored word

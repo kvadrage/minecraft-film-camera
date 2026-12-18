@@ -2154,7 +2154,14 @@ test("capture: the weather — a weather change is kept in the world DP filmcam:
         check("a rain of 5 ticks: Clear → Rain by the command (\"overworld\"), then the cycle's own Rain → Clear 5 ticks later — its dimension id is \"Overworld\" (any case of \"overworld\")",
             own.length === 2 && own[0].next === "Rain" && own[0].dim === "overworld" && own[0].tick === 0 && !!ended && own[1].prev === "Rain" && own[1].tick >= 4 && own[1].tick <= 8 && /^overworld$/i.test(own[1].dim), own);
         check("…and weatherOfEvent reads the cycle's own event as the overworld's: 'clear'", own.length === 2 && own[1].word === "clear" && own[0].word === "rain", own.map((e) => [e.dim, e.word]));
-        info("filmcam:wx after the weather cycle's own change (the add-on's handler; 'clear' once engine/capture_area.js onWeather uses weatherOfEvent)", { wx: wx(), dimension: own[1]?.dim });
+        check("…and the add-on keeps it: filmcam:wx is 'clear' after the weather cycle's own change (engine/capture_area.js onWeather)", wx() === "clear", { wx: wx(), dimension: own[1]?.dim });
+        // the cycle's own START: when a clear time is up it begins a thunderstorm (both timers end together)
+        const n1 = seen.length, t1 = system.currentTick;
+        cmd("weather clear 40");
+        const storm = await waitFor(() => seen.slice(n1).find((e) => e.next !== "Clear"), 120, 1);
+        await sleep(2);
+        check("the weather that begins by itself when a clear time is up (40 ticks) reaches filmcam:wx: the header of a photo taken then says so",
+            !!storm && /^overworld$/i.test(storm.dim) && storm.tick - t1 >= 38 && storm.tick - t1 <= 44 && wx() === storm.next.toLowerCase() && wx() !== "clear", { storm, wx: wx() });
     } finally {
         if (subscribed) try { world.afterEvents.weatherChange.unsubscribe(onWx); } catch { /* */ }
         cmd("weather clear");

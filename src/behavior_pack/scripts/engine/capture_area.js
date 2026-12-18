@@ -43,7 +43,7 @@
 // more, the rewind (engine/film_area.js; no room → the hint and the pending set).
 
 import { ENGINE } from "./registry.js";
-import { readSnapshot, dimensionAdapter, frameHeader, createFrameEncoder, shotCode, weatherWord, WX_PROPERTY } from "./capture_world.js";
+import { readSnapshot, dimensionAdapter, frameHeader, createFrameEncoder, shotCode, weatherOfEvent, WX_PROPERTY } from "./capture_world.js";
 import { FILM_MSG, FILM_SOUND, findCameraOf, pendingCaptures } from "./film_area.js";
 import { createCapture, stepCapture, captureDone, captureResult } from "../core/capture_plan.js";
 import { QUEUE_CAP, PLAYER_CAPTURES_MAX } from "../core/queue.js";
@@ -525,10 +525,14 @@ export function createCaptureArea(ctx, env, film) {
         shutter,
         commit,
         handlers,
-        /** after.weatherChange: the overworld's weather into the world DP filmcam:wx (F22: no event at load). @param {any} ev */
+        /**
+         * after.weatherChange: the overworld's weather into the world DP filmcam:wx (F22: no event at load). The event of
+         * a /weather command names the dimension "overworld", the weather cycle's own change "Overworld" (BDS 1.26.66.1):
+         * capture_world.js weatherOfEvent reads both. @param {any} ev
+         */
         onWeather(ev) {
-            if (ev && typeof ev.dimension === "string" && !ev.dimension.endsWith("overworld")) return;
-            ctx.kv.set(WX_PROPERTY, weatherWord(ev?.newWeather));
+            const wx = weatherOfEvent(ev);
+            if (wx) ctx.kv.set(WX_PROPERTY, wx);
         },
         /** The last finished capture (or null), and the counts since the start. */
         get last() {
