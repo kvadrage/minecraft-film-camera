@@ -1124,7 +1124,7 @@ tests/unit/sky.test.mjs RETAIL holds the game's colours with their poses):
   world can still be fading its weather for about 30 s.
 
 ## Testing
-- `npm test` (unit: 1322 tests on fix/v0.2-sky, 2026-12-18 (2 skipped); 1323 on the 0.2.0 tree with the green leaves; 1320 after the second fix round; 1271 after the first;
+- `npm test` (unit: 1323 tests on fix/v0.2-sky after its review fixes, 2026-12-18 (2 skipped; 1322 before); 1323 on the 0.2.0 tree with the green leaves; 1320 after the second fix round; 1271 after the first;
   1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
   `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose; `tests/unit/lang_args.mjs` checks the

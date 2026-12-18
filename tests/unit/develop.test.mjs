@@ -20,6 +20,7 @@ import {
 import { PROCESS_RANGES } from "../../src/behavior_pack/scripts/core/codec.js";
 import { skyEnv, fogFraction } from "../../src/behavior_pack/scripts/core/sky.js";
 import { kindOf } from "../../src/behavior_pack/scripts/core/pixel.js";
+import { rayDir } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { captures } from "./captures.mjs";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -534,6 +535,32 @@ test("rain and thunder bring the haze nearer, as the game's rain fog (F106): a l
             for (const p of PROCESSES) assert.equal(one(w, { ...HEADERS.noon, uw: 1, wx }, p), one(w, HEADERS.noon, p), `${wx} under water dc ${dc} ${p}`);
             assert.notEqual(one(w, { ...HEADERS.noon, wx }, "color"), one(w, HEADERS.noon, "color"), `${wx} with a dry eye dc ${dc}: hazed`);
         }
+    }
+});
+
+test("sky pixels are cast at the header's vfov (the zoom): facing the sun (tod 1300, θ 0) the white square spans 2·f·tan 4.83° rows and columns of a 160×120 picture, f = 60/tan(vfov/2) — 18 at 1×, 26 at 1.5×, 36 at 2×; a sun 10° above the view's centre lies f·tan 10° rows up; the top row looks vfov/2 above the view, less half a row", () => {
+    const W = 160, H = 120, DEG = Math.PI / 180, words = new Uint32Array(W * H); // every pixel sky
+    /** How many pixel centres lie within ±s of the picture's middle along a side of n pixels. */
+    const span = (n, s) => Array.from({ length: n }, (_, j) => j).filter((j) => Math.abs(n / 2 - 0.5 - j) <= s).length;
+    for (const [vfov, rows] of [[60, 18], [42.1, 26], [32.2, 36]]) {
+        const f = H / 2 / Math.tan((vfov / 2) * DEG);
+        assert.equal(span(H, f * Math.tan(4.83 * DEG)), rows, `vfov ${vfov}: the expected count`);
+        const hd = { v: 1, w: W, h: H, dim: "minecraft:overworld", tod: 1300, wx: "clear", moon: 0, uw: 0, yaw: -90, pitch: -31.998, vfov };
+        const codes = develop(words, hd, "color");
+        const white = (x, y) => codes[y * W + x] === 0xfff;
+        const col = Array.from({ length: H }, (_, y) => y).filter((y) => white(80, y));
+        const row = Array.from({ length: W }, (_, x) => x).filter((x) => white(x, 60));
+        assert.deepEqual([col.length, row.length], [rows, rows], `vfov ${vfov}: the sun's square, rows × columns`);
+        assert.equal(codes.filter((c) => c === 0xfff).length, rows * rows, `vfov ${vfov}: a square, nothing else white`);
+        // 10° under the sun: its square's middle f·tan 10° rows above the picture's middle (half a row for the perspective)
+        const up = develop(words, { ...hd, pitch: -21.998 }, "color");
+        const ys = Array.from({ length: H }, (_, y) => y).filter((y) => up[y * W + 80] === 0xfff);
+        const mid = (ys[0] + ys[ys.length - 1]) / 2;
+        assert.ok(Math.abs(mid - (H / 2 - 0.5 - f * Math.tan(10 * DEG))) <= 1, `vfov ${vfov}: the sun's middle row ${mid} vs ${(H / 2 - 0.5 - f * Math.tan(10 * DEG)).toFixed(2)}`);
+        // the top row's ray: vfov/2 above the view, less half a row
+        const ctx = prepareDevelop(hd, "color"), v = ctx.env.view, top = rayDir(ctx.cam, 80, 0);
+        const angle = Math.acos(top.x * v.x + top.y * v.y + top.z * v.z) / DEG;
+        assert.ok(Math.abs(angle - Math.atan(Math.hypot(H / 2 - 0.5, 0.5) / f) / DEG) < 1e-6 && top.y > v.y, `vfov ${vfov}: the top row ${angle}° above the view`);
     }
 });
 
