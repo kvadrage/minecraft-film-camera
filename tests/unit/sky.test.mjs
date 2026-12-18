@@ -423,6 +423,12 @@ test("RETAIL: the full moon — a square 4.9° across (80 px at 1×) of the game
     assert.deepEqual(skyColorAt(midnight, tilt(2.2, 2.2)), [...MOON_TEXELS[4]], "south-east: (95, 103, 122)");
     assert.deepEqual([...moonTexel(-0.9, 0.9)], [...MOON_TEXELS[MOON_FACE[0][0]]]);
     assert.deepEqual([...moonTexel(0.9, -0.9)], [...MOON_TEXELS[MOON_FACE[7][7]]]);
+    // off the diagonal, as the screen showed them (facing east, looking up): the top row's 7th texel is the darkest
+    // (80, 86, 102), the 7th row's first one (116, 125, 147)
+    const lim = Math.tan(midnight.moonHalf * DEG);
+    const onFace = (u, v) => { const d = { x: -v * lim, y: 1, z: u * lim }; const n = Math.hypot(d.x, d.y, d.z); return { x: d.x / n, y: d.y / n, z: d.z / n }; };
+    assert.deepEqual(skyColorAt(midnight, onFace(0.625, 0.875)), [80, 86, 102]);
+    assert.deepEqual(skyColorAt(midnight, onFace(-0.875, -0.625)), [116, 125, 147]);
     checkTable(RETAIL.moonHalo, ["id", "tod", "yaw", "pitch", "vfov", "psi", "el", "az", "r", "g", "b"], 3.5, "the moon's halo");
     assert.deepEqual([...MOON_HALO_ADD], [16, 23, 40]);
     assert.equal(MOON_HALO_END_DEG, 9);
