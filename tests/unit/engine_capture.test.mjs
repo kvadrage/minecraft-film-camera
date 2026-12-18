@@ -848,7 +848,7 @@ test("weather: after.weatherChange stores the overworld's weather word; other di
 });
 
 test("skyWeather: by day (time 0 … 12000) the open sky's light is the weather — 15 clear, 12 rain, 10 thunder (9 at the day's ends) on BDS 1.26.66.1, the values between belong to the weather they fade from or to; at dusk, at night and at dawn, without a reading or below every weather's light: null", () => {
-    assert.deepEqual(SKY_WX, { from: 0, to: 12000, clear: 14, rain: 11, thunder: 8 });
+    assert.deepEqual(SKY_WX, { from: 0, to: 12000, clear: 14, rain: 11, thunder: 8, settled: 15 });
     // the measured table (BDS 1.26.66.1, settled weather): [time of day, clear, rain, thunder]
     for (const [tod, c, r, t] of [[0, 15, 12, 9], [50, 15, 12, 9], [100, 15, 12, 10], [500, 15, 12, 10], [6000, 15, 12, 10], [11400, 15, 12, 10], [11950, 15, 12, 9], [12000, 15, 12, 9]]) {
         assert.equal(skyWeather(tod, c), "clear", `clear at ${tod}`);
@@ -900,6 +900,13 @@ test("shutterWeather: the sky's own weather by day, else the stored word; a clea
     const b = kvOf("thunder");
     assert.equal(shutterWeather({ kv: b.kv }, 3000, 15), "clear");
     assert.equal(b.m.get(WX_PROPERTY), "clear");
+    // a sky still fading (14: 30 ticks into a rain, or 30 before a rain's end is complete): clear in the header, the
+    // word is left — only the full light of a settled clear sky writes it
+    const fading = kvOf("rain");
+    assert.equal(shutterWeather({ kv: fading.kv }, 6000, 14), "clear");
+    assert.deepEqual(fading.writes, []);
+    assert.equal(shutterWeather({ kv: fading.kv }, 6000, 15), "clear");
+    assert.deepEqual(fading.writes, [[WX_PROPERTY, "clear"]]);
     // an event the engine never fired, or a rain that began by itself before the handler read its event: the sky says so
     const c = kvOf("clear");
     assert.equal(shutterWeather({ kv: c.kv }, 6000, 12), "rain");

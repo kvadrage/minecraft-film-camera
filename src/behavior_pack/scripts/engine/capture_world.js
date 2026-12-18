@@ -59,7 +59,7 @@ export const WX_PROPERTY = "filmcam:wx";
  * change it moves by 1 about every 30 ticks (clear → rain: 15 → 12 in 90 ticks), so for a few seconds it reads the
  * weather the sky still shows.
  */
-export const SKY_WX = Object.freeze({ from: 0, to: 12000, clear: 14, rain: 11, thunder: 8 });
+export const SKY_WX = Object.freeze({ from: 0, to: 12000, clear: 14, rain: 11, thunder: 8, settled: 15 });
 /** Plane bytes the store-record encoder takes per step (R1: 4·w·h in all; ≈ 0.1–0.2 ms a step on emulated BDS). */
 export const ENCODE_POSITIONS = 480;
 /**
@@ -192,8 +192,10 @@ export function openSkyLight(dim, at, heightRange) {
  * the rain: the night is skipped, the sky is clear, the word still says "rain" (BDS 1.26.66.1, 3 of 3 probes: rain and
  * thunder, daylight cycle on and off) — until the next change of the weather, which can be days away. So a clear sky by
  * day also puts "clear" back into the world DP (the one write of the shutter tick's reads: the next night's pictures
- * read the word). Rain or thunder seen in the sky go into the header only: just after a rain's end the sky is still
- * dark for a few seconds, and a word written then would be wrong all night.
+ * read the word) — only at the full light of a settled clear sky (SKY_WX.settled: a rain that has just begun leaves the
+ * sky at 15 for its first 30 ticks, a wrong word then is the risk taken; at 14 it is fading one way or the other). Rain
+ * or thunder seen in the sky go into the header only: just after a rain's end the sky is still dark for a few seconds,
+ * and a word written then would be wrong all night.
  * @param {{ kv?: { get(key: string): unknown, set?(key: string, value: any): unknown } }} ctx
  * @param {unknown} tod world.getTimeOfDay(), or null when it could not be read
  * @param {number | null} light openSkyLight()
@@ -203,7 +205,7 @@ export function shutterWeather(ctx, tod, light) {
     const stored = readWeather(ctx.kv);
     const sky = skyWeather(tod, light);
     if (!sky) return stored;
-    if (sky === "clear" && stored !== "clear") {
+    if (sky === "clear" && stored !== "clear" && /** @type {number} */ (light) >= SKY_WX.settled) {
         try {
             ctx.kv?.set?.(WX_PROPERTY, "clear");
         } catch { /* the header is right all the same */ }
