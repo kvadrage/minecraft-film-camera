@@ -442,3 +442,4 @@ filmcam.cmd.frames.hint_unreadable=Запись, которая не читае�
 filmcam.cmd.frames.cleared=Запись фоторамки %s, которая не читалась, удалена
 ## texts v0.2b
 filmcam.cmd.inspect.data=Данные: %s — %s
+filmcam.dark.developing_paused=Проявка… %s ∙ пауза, пока кадры готовятся

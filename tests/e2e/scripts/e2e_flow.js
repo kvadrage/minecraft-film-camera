@@ -75,6 +75,7 @@ const K = {
     viewerTitle: "filmcam.viewer.title", snapshot: "Snapshot",
     table: "DarkroomTable", camFilm: "filmcam.dark.cam_film", film: "filmcam.msg.dark.film", develop: "filmcam.msg.dark.btn.develop",
     processFrames: "filmcam.dark.process_frames", wait: "filmcam.dark.wait", nothing: "filmcam.dark.nothing", developing: "filmcam.msg.dark.developing",
+    developingPaused: "filmcam.dark.developing_paused",
     darkDone: "filmcam.msg.dark.done", changed: "filmcam.msg.dark.changed", blank: "filmcam.msg.dark.blank",
 };
 
@@ -1091,6 +1092,16 @@ test("flow: two photographers (the iPad and the PS5) shoot three frames each in 
 
 /** The numbers of 'Developing… N%' a player's actionbar showed since `from`, in order. */
 const developingPercents = (from, name) => actionbarWith(from, name, K.developing).map((c) => parseInt(String(argsOf(findKey(c.value, K.developing))[0]), 10));
+/**
+ * Every progress line of a development since `from`, in order: { paused, v } — paused: 'Developing… N% ∙ paused while
+ * frames finish' (the job stood aside for captures; v0.2 texts round), else the running 'Developing… N%'.
+ */
+const progressLines = (from, name) => captured(from, name, "actionbar").filter((c) => hasKey(c.value, K.developing) || hasKey(c.value, K.developingPaused)).map((c) => {
+    const key = hasKey(c.value, K.developingPaused) ? K.developingPaused : K.developing;
+    return { paused: key === K.developingPaused, v: parseInt(String(argsOf(findKey(c.value, key))[0]), 10) };
+});
+/** The paused form showed, never went back in number, and the running line came back after it (the last line is the running one). */
+const pausedAndResumed = (seq) => seq.some((x) => x.paused) && seq.some((x, k) => !x.paused && k > 0 && seq[k - 1].paused) && seq.at(-1)?.paused === false && rising(seq.map((x) => x.v));
 const rising = (list) => list.every((v, k) => Number.isFinite(v) && (k === 0 || v >= list[k - 1]));
 /**
  * For each finished capture of the sampler, in the order they ran: the ticks from the moment it could have started —
@@ -1190,6 +1201,9 @@ test("flow: shots while a development runs (captures before developments) — th
         const pct = developingPercents(bar0, a.name);
         check("…and was resumed, never started again: one start tick, 'Developing… N%' on the developer's actionbar never went back", dev.startedTick === devStarted && pct.length >= 3 && rising(pct) && pct[pct.length - 1] > pct[0],
             { startedTick: [devStarted, dev.startedTick], percents: pct.filter((v, k) => k === 0 || v !== pct[k - 1]) });
+        const seq = progressLines(bar0, a.name);
+        check("…while it stood aside the developer read 'Developing… N% ∙ paused while frames finish' (v0.2 texts round: a number standing still read as stuck), and the running line again once it resumed",
+            pausedAndResumed(seq), seq.filter((x, k) => k === 0 || x.paused !== seq[k - 1].paused || x.v !== seq[k - 1].v));
         const snaps = snapshotsOf(a);
         const res = snaps.map((s) => snapshotCheck(s, want));
         check("the development committed: nine P2 160×120 snapshots = develop() of the nine frames, 'Snapshots developed: 9', never 'Something changed'", snaps.length === 9 && res.every((x) => x.ok) &&

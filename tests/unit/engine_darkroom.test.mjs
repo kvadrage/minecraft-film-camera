@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { d1Body, d1Buttons, processLines, needList, alternatives, changePage, chooserPage, zoomLabel, KEYS } from "../../src/behavior_pack/scripts/engine/darkroom_pages.js";
 import {
     developData, developStep, developDone, developPercent, commitDevelop, developHandlers, readInventory, createDamageLog, KEY_DAMAGED,
-    REFUSE_SOUND, DAMAGE_LOG_MAX,
+    REFUSE_SOUND, DAMAGE_LOG_MAX, developProgress, KEY_DEVELOPING, KEY_DEVELOPING_PAUSED,
 } from "../../src/behavior_pack/scripts/engine/darkroom_job.js";
 import { createDarkroom, KEY_BUSY, KEY_DISCARDED, KEY_WAIT, KEY_NOTHING, WAIT_HOLD_TICKS, DEVELOP_PER_PLAYER } from "../../src/behavior_pack/scripts/engine/darkroom_flow.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
@@ -1478,12 +1478,22 @@ test("v0.2 captures before developments at the table (the REAL work queue and ac
     assert.ok(!shot.w.msgs.some((m) => m.key === DARK_MSG.changed), "never 'Something changed'");
     assert.deepEqual(shot.w.errors, []);
     // the actionbar: 'Developing… N%' from the job's first tick to its commit — the number never goes back and the line
-    // never drops out while the job stands aside (it is the only line until 'Snapshots developed: 5')
+    // never drops out while the job stands aside (it is the only line until 'Snapshots developed: 5'); standing aside it
+    // reads 'Developing… N% ∙ paused while frames finish' at the number it stopped at (v0.2 texts round: the retail
+    // walk's child on the host would think the table stuck while the guest shoots), and the plain line again once resumed
+    const DEV = ["filmcam.msg.dark.developing", "filmcam.dark.developing_paused"];
+    const progOf = (/** @type {any} */ run) => run.w.sent.map((x) => x.c).filter((c) => DEV.includes(c?.translate))
+        .map((c) => ({ paused: c.translate === DEV[1], v: parseInt(c.with.rawtext[0].text, 10) }));
     const lines = shot.w.sent.map((x) => x.c);
-    const pct = lines.filter((c) => c?.translate === "filmcam.msg.dark.developing").map((c) => parseInt(c.with.rawtext[0].text, 10));
+    const prog = progOf(shot), pct = prog.map((x) => x.v);
     assert.ok(pct.length >= 5 && pct.every((v, k) => k === 0 || v >= pct[k - 1]), `rising: ${pct}`);
     assert.deepEqual(lines.at(-1), tr(DARK_MSG.done, "5"));
-    assert.ok(lines.every((c) => c?.translate === "filmcam.msg.dark.developing" || JSON.stringify(c) === JSON.stringify(tr(DARK_MSG.done, "5"))), "no other line, no empty bar");
+    assert.ok(lines.every((c) => DEV.includes(c?.translate) || JSON.stringify(c) === JSON.stringify(tr(DARK_MSG.done, "5"))), "no other line, no empty bar");
+    const resumed = prog.filter((x, k) => k > 0 && !x.paused && prog[k - 1].paused).length;
+    assert.equal(resumed, 3, `three stretches aside (the shots at its 2nd, 5th and 9th tick), each paused, then the plain line again: ${JSON.stringify(prog)}`);
+    assert.ok(prog.every((x, k) => !x.paused || (k > 0 && x.v === prog[k - 1].v)), "paused at the number it had reached: it stands still");
+    assert.equal(prog.at(-1)?.paused, false, "the last progress line before 'Snapshots developed' is the running one");
+    assert.ok(!progOf(plain).some((x) => x.paused), "an undisturbed development never reads 'paused'");
 });
 
 test("v0.2 the invariant at the table (the REAL work queue): [Develop] while three of the player's frames still expose and the other player keeps shooting — the development does not take its first step before the three captures enqueued before it are released and their frames stored, however long it waited (far past its patience); every frame shot meanwhile is finished too", async () => {
@@ -1540,4 +1550,25 @@ test("v0.2 the invariant at the table (the REAL work queue): [Develop] while thr
     assert.deepEqual(camOf(p).film.dev, [0, 1, 2, 3, 4]);
     assert.ok(!w.msgs.some((m) => m.key === DARK_MSG.changed));
     assert.deepEqual(w.errors, []);
+});
+
+test("v0.2 texts round: the develop job's progress line — 'Developing… 40%' while it runs, 'Developing… 40% ∙ paused while frames finish' while it stands aside for captures (core/queue.js isAside: asideTick set), the same number; ≤ 48 characters in both languages", () => {
+    const data = { frames: [{ i: 0 }, { i: 1 }], k: 0, cur: null, results: new Map(), n: 2 };
+    const job = /** @type {any} */ ({ jobId: "j", playerId: "p", kind: "develop", asideTick: undefined, data });
+    const run = developProgress(job);
+    assert.equal(run.translate, KEY_DEVELOPING);
+    job.asideTick = 120;
+    const paused = developProgress(job);
+    assert.equal(paused.translate, KEY_DEVELOPING_PAUSED);
+    assert.deepEqual(paused.with, run.with, "the same number: it stands still");
+    job.asideTick = undefined; // resumed (core/queue.js resume clears asideTick)
+    assert.equal(developProgress(job).translate, KEY_DEVELOPING, "the plain line again");
+    // the handlers the queue calls use it
+    assert.equal(developHandlers(/** @type {any} */ ({})).progress?.({ ...job, asideTick: 5 })?.translate, KEY_DEVELOPING_PAUSED);
+    for (const code of /** @type {const} */ (["en_US", "ru_RU"])) {
+        const at = (/** @type {string} */ pct) => ({ translate: KEY_DEVELOPING_PAUSED, with: { rawtext: [{ text: pct }] } });
+        assert.ok(lineWidth(at("100%"), code) <= ACTIONBAR_MAX, `${code}: "${renderLine(at("100%"), code)}"`);
+    }
+    assert.equal(renderLine({ translate: KEY_DEVELOPING_PAUSED, with: { rawtext: [{ text: "40%" }] } }, "en_US"), "Developing… 40% ∙ paused while frames finish");
+    assert.equal(renderLine({ translate: KEY_DEVELOPING_PAUSED, with: { rawtext: [{ text: "40%" }] } }, "ru_RU"), "Проявка… 40% ∙ пауза, пока кадры готовятся");
 });

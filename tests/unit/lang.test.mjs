@@ -723,6 +723,7 @@ const ONE_LINE = Object.freeze([
     "filmcam.msg.hint.touch", "filmcam.msg.hint.keyboard", "filmcam.msg.hint.controller", "filmcam.vf.hint.sneak_shoots",
     "filmcam.msg.item.exposed", "filmcam.msg.item.snapshot", "filmcam.msg.film.loaded",
     "filmcam.msg.menu.film", "filmcam.msg.menu.nofilm", "filmcam.vf.menu_ready",
+    "filmcam.dark.developing_paused",
 ]);
 
 test("v0.2 an inline '∙' never starts a wrapped line: a no-break space (U+00A0) before every ' ∙ ' inside a text — the retail walk read 'Thermal view: … glow' / '∙ far ones as one spot' as a new bullet (handbook, film page, /filmcam:inspect)", () => {
@@ -764,6 +765,20 @@ test("v0.2 the roll's first shot says 'Click!' like every shot — 'Click! Film 
     }
 });
 
+test("v0.2 a development set aside for captures says so: 'Developing… 40% ∙ paused while frames finish' (the retail walk: a number standing still read as stuck); ≤ 48 characters; Russian says «кадры готовятся»", () => {
+    const en = readLang("en_US"), ru = readLang("ru_RU");
+    assert.equal(en.get("filmcam.dark.developing_paused"), "Developing… %s ∙ paused while frames finish");
+    assert.equal(ru.get("filmcam.dark.developing_paused"), "Проявка… %s ∙ пауза, пока кадры готовятся");
+    for (const code of LANGS) {
+        const lang = readLang(code);
+        // the running line, then why it stands still: the same words while it runs and while it waits
+        assert.ok(lang.get("filmcam.dark.developing_paused").startsWith(`${lang.get("filmcam.msg.dark.developing")} ∙ `), `${code}: "${lang.get("filmcam.dark.developing_paused")}"`);
+        assert.ok([...lang.get("filmcam.dark.developing_paused").replace("%s", "100%")].length <= 48, `${code}: fits the iPad's actionbar`);
+        assert.ok(!/\bwait|подожд|дождитесь/i.test(lang.get("filmcam.dark.developing_paused")), `${code}: says what happens, asks nothing`);
+    }
+    assert.ok(/кадры готовятся/.test(ru.get("filmcam.dark.developing_paused")), "the add-on's own word for a frame being finished");
+});
+
 test("v0.2 the darkroom's process counts keep 'frames: N' together (U+00A0): the retail walk saw '3)' / «кадров: 12)» alone on a line", () => {
     const en = readLang("en_US"), ru = readLang("ru_RU");
     assert.equal(en.get("filmcam.dark.process_frames"), "%s — frames:\u00a0%s");
@@ -775,4 +790,20 @@ test("v0.2 the darkroom's process counts keep 'frames: N' together (U+00A0): the
 test("v0.2 /filmcam:inspect: each item property on a labelled line 'Data: <id> v1 — 155 B' (a bare '∙ filmcam:cam v1: 155 B' under the item line read as its wrapped end)", () => {
     assert.equal(readLang("en_US").get("filmcam.cmd.inspect.data"), "Data: %s — %s");
     assert.equal(readLang("ru_RU").get("filmcam.cmd.inspect.data"), "Данные: %s — %s");
+});
+
+test("v0.2 texts round: one block '## texts v0.2b' at the end of each file, the same keys in the same order", () => {
+    /** @type {string[][]} */
+    const blocks = LANGS.map((code) => {
+        const lines = readFileSync(join(TEXTS, `${code}.lang`), "utf8").trimEnd().split("\n");
+        const at = lines.indexOf("## texts v0.2b");
+        assert.ok(at > 0 && lines.lastIndexOf("## texts v0.2b") === at, `${code}: the block`);
+        const keys = [];
+        for (const l of lines.slice(at + 1)) {
+            if (l.startsWith("## ")) break;
+            keys.push(l.split("=")[0]);
+        }
+        return keys;
+    });
+    for (const b of blocks) assert.deepEqual(b, ["filmcam.cmd.inspect.data", "filmcam.dark.developing_paused"]);
 });

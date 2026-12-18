@@ -440,3 +440,4 @@ filmcam.cmd.frames.hint_unreadable=A record that can't be read may belong to a n
 filmcam.cmd.frames.cleared=Deleted the record of Photo Frame %s that could not be read
 ## texts v0.2b
 filmcam.cmd.inspect.data=Data: %s — %s
+filmcam.dark.developing_paused=Developing… %s ∙ paused while frames finish

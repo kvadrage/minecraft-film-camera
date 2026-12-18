@@ -42,7 +42,9 @@
 //            the film object, n and m stay whatever the camera holds now — shooting may have gone on), step 5
 //            deletes their records, never the roll (core/darkroom.js camCommitTail).
 //   progress 'Developing… N%' on the actionbar (the queue posts it every tick the job runs and every tick it stands
-//            aside for captures — the number then stands still — and clears it at the release)
+//            aside for captures, and clears it at the release); standing aside — the number stands still then — it
+//            reads 'Developing… N% ∙ paused while frames finish' (core/queue.js isAside: the retail walk's child on
+//            the host would think the table stuck while a guest shoots), and the plain line again once it resumes
 //   released anything but "done" ("error", "watchdog") tells the player 'Something changed: nothing was developed'
 //            ("left": nobody to tell; "cancel": never used).
 
@@ -51,10 +53,12 @@ import { prepareDevelop, developRows } from "../core/develop.js";
 import { hasFrame, readFrame, deleteFrames, deleteRoll, touchRoll } from "../core/film_store.js";
 import { planCommit, commitTail, camCommitTail, findFilm, snapshotSnap, MSG as DARK_MSG } from "../core/darkroom.js";
 import { FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, parseFilmData, camUndeveloped, withDev } from "../core/item_data.js";
+import { isAside } from "../core/queue.js";
 
 /** The refusal sound of §13 (dark.changed: random.click at pitch 0.6). */
 export const REFUSE_SOUND = Object.freeze({ sound: "random.click", pitch: 0.6 });
 export const KEY_DEVELOPING = "filmcam.msg.dark.developing"; // Developing… %s
+export const KEY_DEVELOPING_PAUSED = "filmcam.dark.developing_paused"; // Developing… %s ∙ paused while frames finish
 export const KEY_DAMAGED = "filmcam.dark.damaged";           // Damaged frames: %s
 /** The damage log's size: the store holds at most 192 frames (FILM_STORE_MAX), so this never forgets a live one. */
 export const DAMAGE_LOG_MAX = 256;
@@ -416,6 +420,16 @@ export function commitDevelop(ctx, player, d, deps = {}) {
 }
 
 /**
+ * The develop job's actionbar line: 'Developing… 40%', or — while the job stands aside for captures (the queue posts it
+ * every tick then too) — 'Developing… 40% ∙ paused while frames finish'.
+ * @param {import("../core/queue.js").Job} job
+ */
+export function developProgress(job) {
+    const pct = { rawtext: [{ text: `${developPercent(/** @type {DevelopData} */ (job.data))}%` }] };
+    return { translate: isAside(job) ? KEY_DEVELOPING_PAUSED : KEY_DEVELOPING, with: pct };
+}
+
+/**
  * The queue handlers of a develop job (ctx.queue.enqueue).
  * @param {DarkroomCtx} ctx
  * @param {JobDeps} [deps] the damage log and the cursor (engine/darkroom_engine.js passes the real ones)
@@ -435,7 +449,7 @@ export function developHandlers(ctx, deps = {}) {
             if (!player) return; // left: nothing is committed (the queue releases the job)
             commitDevelop(ctx, player, /** @type {DevelopData} */ (job.data), deps);
         },
-        progress: (job) => ({ translate: KEY_DEVELOPING, with: { rawtext: [{ text: `${developPercent(/** @type {DevelopData} */ (job.data))}%` }] } }),
+        progress: (job) => developProgress(job),
         released(job, reason) {
             if (reason !== "error" && reason !== "watchdog") return;
             const player = ctx.playerById(job.playerId);
