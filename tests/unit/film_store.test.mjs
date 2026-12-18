@@ -978,3 +978,23 @@ test("a roll whose record this version cannot read is never pruned — not autom
     assert.ok(r.ok === false || r.pruned.every((p) => p.roll !== "newer001"), JSON.stringify(r));
     assert.equal(kv.map.get(rollKey("newer001")), NEWER);
 });
+
+test("a roll record this version cannot read: its multi-part frame keeps the part count the keys show — estimated by its parts in the byte budget, and deleted with every part — while the record stays", () => {
+    const kv = loggingKV();
+    const { rec } = v02Record("noise");
+    const parts = storeRecordParts(rec);
+    assert.equal(parts.length, 4);
+    kv.map.set(rollKey("newer003"), NEWER);
+    for (let k = 1; k < parts.length; k++) kv.map.set(partKey("newer003", 0, k), parts[k]);
+    kv.map.set(frameKey("newer003", 0), parts[0]);
+    const s = loadStore(kv, 100).store;
+    const e = /** @type {any} */ (rollInfo(s, "newer003"));
+    assert.equal(e.opaque, true);
+    assert.equal(e.parts.get(0), 4, "the part keys found at load");
+    assert.equal(frameBytes(e, 0), 4 * PART_BYTES_EST, "estimated as four parts, not as one v0.1 frame");
+    assert.equal(storedBytes(s), 4 * PART_BYTES_EST);
+    assert.equal(readFrame(s, "newer003", 0), rec, "read back whole");
+    assert.equal(deleteRoll(s, "newer003"), 1);
+    assert.deepEqual([...kv.map.keys()].filter((k) => k.startsWith(`${FRAME_KEY_PREFIX}newer003|`)), [], "every part deleted");
+    assert.equal(kv.map.get(rollKey("newer003")), NEWER, "the record stays");
+});
