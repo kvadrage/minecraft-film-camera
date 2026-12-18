@@ -1662,6 +1662,27 @@ function shootRay(/** @type {any} */ world, /** @type {any} */ eye, /** @type {a
 /** The face code of a Direction name. @param {string} f */
 const codeOfFace = (f) => (f === "Up" ? FACE_UP : f === "Down" ? FACE_DOWN : f === "North" || f === "South" ? FACE_NS : FACE_EW);
 
+test("materials: behind one tinting glass two faces of one block each take their own face's pick — the glass picks are kept per job by the word, its flags AND its face code (a key without the face gave the second face the first one's)", () => {
+    const world = createFakeWorld();
+    // a stone block under a red glass roof, seen from the north above: its top and its north face through the glass
+    world.fill(-4, 63, -4, 20, 63, 24, "grass_block").set(8, 64, 12, "stone").fill(-4, 67, -4, 20, 67, 24, "red_stained_glass");
+    const eye = v(8.47, 69.4, 9.3);
+    const p = { origin: eye, ...aimAt(eye, v(8.5, 64.6, 12.2)), w: 24, h: 24, vfov: 24, ...MAT_ON };
+    const { res, face } = struckFaces(world, p, "minecraft:stone");
+    const red = [...ALBEDO_V1[/** @type {any} */ (blockColor("minecraft:red_stained_glass")).albedo]];
+    const want = (/** @type {number} */ fc) => nearestMaterial(glassTint(developedAt(11, fc, 0), red), 0);
+    assert.notDeepEqual(want(FACE_UP), want(FACE_NS), "the two faces pick apart");
+    const count = { Up: 0, North: 0 };
+    for (let k = 0; k < res.words.length; k++) {
+        const f = face[k];
+        if (f === null) continue;
+        const px = unpackPixel(res.words[k]);
+        assert.deepEqual([f, px.albedo, px.face, px.flags], [f, ...want(codeOfFace(f)), FLAG_GLASS], `pixel ${k}: its ${f} face's pick behind the glass`);
+        /** @type {any} */ (count)[f]++;
+    }
+    assert.ok(count.Up >= 20 && count.North >= 20, JSON.stringify(count));
+});
+
 test("materials: an entity seen through a tinting glass or under a water surface is stored as develop draws an ENTITY — its own colour × 0.2.0's face shades (FACE_SHADE_V020), never a block's MAP_TEXTURE or shades: a yellow sheep under an orange glass roof develops near the glass-tinted wool, not lemon yellow (the block choice, entry 18: ΔE76 36); every dye, struck on its top, a north/south and an east/west face", () => {
     const orange = [...ALBEDO_V1[/** @type {any} */ (blockColor("minecraft:orange_stained_glass")).albedo]];
     const W = waterColor(rgb255(PLAINS_WATER_TINT));
@@ -1745,6 +1766,48 @@ test("materials: an entity seen through a tinting glass or under a water surface
         }
     }
     assert.ok(wool >= 20 && woolSheep >= 20, `wool ${wool}, sheep ${woolSheep} pixels`);
+});
+
+test("materials: an emissive block (glowstone) struck on a SIDE face behind a tinting glass or under a water surface is mixed unshaded — develop draws an emissive word without light or shade — and its glass pick keeps the face code 0", () => {
+    const glow = /** @type {any} */ (blockColor("minecraft:glowstone")).albedo, tex = textureColor(glow, FLAG_EMISSIVE);
+    const red = [...ALBEDO_V1[/** @type {any} */ (blockColor("minecraft:red_stained_glass")).albedo]];
+    // behind a red glass wall east of it, struck on its east face
+    const glassed = createFakeWorld();
+    glassed.fill(-4, 63, -4, 20, 63, 20, "grass_block").set(8, 64, 8, "glowstone").fill(11, 64, -4, 11, 66, 20, "red_stained_glass");
+    const g = unpackPixel(shootRay(glassed, v(13.5, 64.5, 8.5), v(9, 64.5, 8.5), MAT_ON).word);
+    const want = nearestMaterial(glassTint(tex, red), FLAG_EMISSIVE), shaded = nearestMaterial(glassTint(tex.map((c) => c * FACE_SHADE[FACE_EW]), red), FLAG_EMISSIVE);
+    assert.notDeepEqual(want, shaded, "a shaded mix would pick otherwise");
+    assert.deepEqual([g.albedo, g.face, g.flags], [want[0], 0, FLAG_EMISSIVE | FLAG_GLASS], "glowstone's east face behind red glass");
+    // in a pool, struck on its east face under the surface
+    const pool = createFakeWorld({ tints: { "minecraft:water": PLAINS_WATER_TINT } });
+    pool.fill(-4, 59, -4, 20, 59, 20, "stone").fill(-4, 60, -4, 20, 63, 20, "water").set(8, 60, 8, "glowstone");
+    const eye = v(12.5, 66.5, 8.5);
+    const { word, d } = shootRay(pool, eye, v(9, 60.5, 8.5), MAT_ON);
+    const W = waterColor(rgb255(PLAINS_WATER_TINT)), dw = (9 - eye.x) / d.x - (64 - eye.y) / d.y;
+    const mixed = (/** @type {number} */ k) => nearestGeneral(tex.map((c, q) => c * k + (W[q] - c * k) * surfaceMix(dw)));
+    assert.notEqual(mixed(1), mixed(FACE_SHADE[FACE_EW]), "a shaded mix would differ");
+    const w = unpackPixel(word);
+    assert.deepEqual([w.albedo, w.flags & FLAG_WATER, w.face], [mixed(1), FLAG_WATER, FACE_UP], "glowstone's east face under water: unshaded");
+});
+
+test("materials: nearestMaterial never answers a reserved entry (62–63, black like NONE) — not for black or near-black targets, not for any entry's own colour, for block or entity words, with or without a green light", () => {
+    const okEntry = (/** @type {number} */ a) => a >= 1 && a <= 223 && a !== 62 && a !== 63;
+    const bad = [];
+    for (const entity of [false, true]) for (const flags of [0, FLAG_FOLIAGE, FLAG_EMISSIVE]) {
+        for (let g = 0; g <= 8; g++) if (!okEntry(nearestMaterial([g, g, g], flags, -1, entity)[0])) bad.push(`grey ${g} flags ${flags} entity ${entity}`);
+        for (let e = 0; e < 256; e++) if (!okEntry(nearestMaterial(ALBEDO_V1[e], flags, -1, entity)[0])) bad.push(`entry ${e} flags ${flags} entity ${entity}`);
+    }
+    for (const [L, S] of ALL_LIGHTS) if (!okEntry(nearestMaterial([0, 0, 0], FLAG_FOLIAGE, (L << 4) | S)[0])) bad.push(`black green at ${L}/${S}`);
+    assert.deepEqual(bad, []);
+    // an emissive word is drawn unlit: green at full light is green at any light it stores
+    let lit = 0;
+    for (let g = 40; g <= 220; g += 20) for (const r of [20, 60, 100]) {
+        const c = [r, g, 30];
+        for (const [L, S] of ALL_LIGHTS) assert.deepEqual(nearestMaterial(c, FLAG_EMISSIVE, (L << 4) | S), nearestMaterial(c, FLAG_EMISSIVE, FULL_LIGHT), `${c} at ${L}/${S}`);
+        if (`${nearestMaterial(c, FLAG_FOLIAGE, (4 << 4) | 4)}` !== `${nearestMaterial(c, FLAG_FOLIAGE, FULL_LIGHT)}`) lit++;
+    }
+    assert.ok(lit > 0, "a lit word's green does depend on the light");
+    assert.deepEqual(nearestMaterial([0, 0, 0], 0), [29, 3], "black: the black wool's darkest face, not the reserved black");
 });
 
 test("materials: the rule is OFF for an eye under water (the probe path: no shutter is raised in water, F116) — every word of that frame is 0.2.0's: blocks the rule names (wool, bricks, sand), a flower, tinted and untinted leaves, a dyed sheep, the water; a dry eye over the same pool sees the rule's colours", () => {
