@@ -158,8 +158,10 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
             h.zoom === 1 && h.dim === "minecraft:overworld" && Math.abs(h.eye[0] - 16.5) < 0.01 && h.eye[1] > Y + 1.4 && h.eye[1] < Y + 1.7 && typeof h.wx === "string" && h.av === M.VERSION,
             { by: h.by, mode: h.mode, dim: h.dim, eye: h.eye, wx: h.wx, biome: h.biome, reach: h.reach, av: h.av });
         const centre = words[Math.floor(h.h / 2) * h.w + Math.floor(h.w / 2)];
-        const wool = blockColor("minecraft:white_wool");
-        check("the centre pixel is the wool block (kind block, the wool's albedo)", kindOf(centre) === KIND_BLOCK && albedoOf(centre) === wool?.albedo, { kind: kindOf(centre), albedo: albedoOf(centre), wool: wool?.albedo });
+        // the wool's albedo: the table's (8), or since 0.2.1 the materials rule's entry for a wool side (MATERIAL_BLOCKS: the
+        // shutter's capture params carry the rule)
+        const wool = blockColor("minecraft:white_wool"), woolSide = MATERIAL_BLOCKS.white_wool?.[1] ?? wool?.albedo;
+        check("the centre pixel is the wool block (kind block, the wool's albedo — the materials rule's entry for its side)", kindOf(centre) === KIND_BLOCK && albedoOf(centre) === woolSide, { kind: kindOf(centre), albedo: albedoOf(centre), wool: wool?.albedo, woolSide });
         const count = (pred) => { let n = 0; for (const w of words) if (pred(w)) n++; return n; };
         const glass = count((w) => hasFlag(w, FLAG_GLASS)), water = count((w) => hasFlag(w, FLAG_WATER));
         // each light source by its own albedo (glowstone 2, torch 30, lava 4: distinct), so one can't stand in for another
