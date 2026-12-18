@@ -23,7 +23,7 @@ import { MAX_LINES, pageCount, CHAPTERS } from "./core/guide_content.js";
 import { captionLines } from "./core/caption.js";
 import { encodePhotoFrameRecord } from "./core/codec.js";
 import { frameKey, frameCount, FRAME_MAX } from "./core/frames.js";
-import { storedFrames, deleteFrames, storeStatus, partKey, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, FRAME_BYTES_EST } from "./core/film_store.js";
+import { storedFrames, deleteFrames, storeStatus, partKey, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, FRAME_BYTES_EST, rollKey, rollInfo, frameKey as storeFrameKey } from "./core/film_store.js";
 import { rayBudgetMs, PLAYER_CAPTURES_MAX, CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT } from "./core/queue.js";
 import { XRAY_SPAN, XRAY_RANGE, XRAY_PLAYERS } from "./core/thermal.js";
 import {
@@ -1098,6 +1098,36 @@ persist("book: v0.2 — a frame part left without its frame (a crash between the
         const lines = LOAD_LOG.lines.filter((l) => l.includes(ORPHAN_PART));
         check("ctx logged it once at load: 'film store at load: frame parts without their frame deleted: filmcam:fr|orph0001|4|1'",
             lines.length === 1 && lines[0].includes("film store at load: frame parts without their frame deleted: ") && !/Error/.test(lines[0]), LOAD_LOG.lines);
+    },
+});
+
+// ── a roll record this version cannot read (v0.2 texts round: 'never destroy what this version cannot read') ──────
+/** A newer version's roll record ("v":2): v0.2 used to replace it at load by a fresh record (by '', seen = now). */
+const NEWER_ROLL = JSON.stringify({ v: 2, by: "Future", byId: "-7", next: 9, seen: 77, hold: "", holdName: "", album: ["kept"] });
+const NEWER_ROLLS = ["newr0001", "newr0002"]; // the first with a frame under it, the second with none
+persist("book: v0.2 — a roll record this version cannot read (a newer version's) survives the world load byte for byte, with or without frames: indexed as opaque, its frame counted, never rewritten", {
+    async a() {
+        for (const r of NEWER_ROLLS) M.ctx.kv.set(rollKey(r), NEWER_ROLL);
+        M.ctx.kv.set(storeFrameKey(NEWER_ROLLS[0], 2), '{"v":1,"px":"x"}');
+        check("the records are in the world before the restart", NEWER_ROLLS.every((r) => M.ctx.kv.get(rollKey(r)) === NEWER_ROLL));
+    },
+    async b() {
+        try {
+            check("both records are byte-identical after the load (the old load recreated the first and deleted the second)",
+                NEWER_ROLLS.every((r) => M.ctx.kv.get(rollKey(r)) === NEWER_ROLL), NEWER_ROLLS.map((r) => M.ctx.kv.get(rollKey(r))));
+            const e = rollInfo(M.ctx.store, NEWER_ROLLS[0]), e2 = rollInfo(M.ctx.store, NEWER_ROLLS[1]);
+            check("indexed as opaque: the first with its frame 2 (counted in the store), the second with none", e?.opaque === true && JSON.stringify([...(e?.frames ?? [])]) === "[2]" &&
+                e2?.opaque === true && e2.frames.size === 0, { e: e && { opaque: e.opaque, frames: [...e.frames] }, e2: e2 && { opaque: e2.opaque, frames: [...e2.frames] } });
+            check("the log is observed from before the world load", LOAD_LOG.ok);
+            // ctx's own lines (the harness's FILMCAM_E2E lines can quote the collected log in an earlier check's detail)
+            const lines = LOAD_LOG.lines.filter((l) => !l.includes("FILMCAM_E2E") && NEWER_ROLLS.every((r) => l.includes(r)));
+            check("ctx named them once at load ('film store at load: roll records …: newr0001, newr0002')", lines.length === 1 && lines[0].includes("film store at load: roll records ") && !/Error/.test(lines[0]), LOAD_LOG.lines);
+        } finally {
+            for (const r of NEWER_ROLLS) M.ctx.kv.set(rollKey(r), undefined);
+            M.ctx.kv.set(storeFrameKey(NEWER_ROLLS[0], 2), undefined);
+            M.inject.reloadWorldStore();
+            check("cleaned up: no planted record left, none indexed", NEWER_ROLLS.every((r) => M.ctx.kv.get(rollKey(r)) === undefined && !rollInfo(M.ctx.store, r)));
+        }
     },
 });
 
