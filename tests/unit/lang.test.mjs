@@ -746,6 +746,9 @@ test("v0.2 an inline '∙' never starts a wrapped line: a no-break space (U+00A0
             const line = lang.get(k).replace(/%s/g, () => args[i++]);
             assert.ok([...line].length <= 30, `${code} ${k}: "${line}" (${[...line].length}) must stay one short line`);
         }
+        // the handbook's thermal line: the thermal round (fix/v0.2-thermal) dropped its inline '∙' for a comma — taken over
+        // word for word, so the two rounds change the line alike (the union merge of the lang files would keep both)
+        assert.ok(!lang.get("filmcam.guide.camera.thermal").includes("∙"), `${code}: "${lang.get("filmcam.guide.camera.thermal")}"`);
     }
     // the code's own separators (engine/cmd_text.js, core/guide_content.js, core/caption.js) follow it: engine_book_cmd.test.mjs
 });
