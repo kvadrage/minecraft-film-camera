@@ -19,13 +19,24 @@ without blinking; fire and a torch glowing on the object; a big herd all marked)
 and the darkroom's lines wrap on the iPad's 4:3 forms, [Next]'s two places in [View frames], and how it feels to a
 child.
 
-Still manual after the gate (only the owner's devices can show them):
+Still manual after the gate and the colour round (only the owner's devices can show them):
 - The update steps on the iPad's 26.66: its labels (the steps quote Android 26.70's «Дублировать мир», «Подождите!»;
   the BDS lang of both versions has «Копировать мир», «Стой!», and «Отключить» / «Активировать» for the buttons
-  «Удалить» / «Включить» — the checklist gives both), the order of the two «Film Camera» entries, and whether it also
+  «Удалить» / «Включить» — the checklist gives both), the order of the two «Film Camera» entries and of two «Film
+  Camera Resources» (the checklist removes the upper one: the old one was on top on the emulator), and whether it also
   refuses to remove the resource pack before the behavior pack (F91).
+- The pack drop-down: does a world's list show each installed version's own description (0.2.1 names its version in
+  both; the gate saw only identical ones, and «Технические данные» one stale record per pack)? Until a client shows it,
+  the checklist tells the entries apart by «Обновить мир?» and the check inside the world.
 - The PS5 joining a world that still holds two Film Camera resource packs: does it download both and draw the stripes
   (F92)? A guess, never observed.
+- The colours on the iPad's screen (Metal; every colour of 0.2.1 was measured on the emulator's software renderer at
+  brightness 50 %): does it lower the sky near the sun and light dusk and night as the emulator's does (F100, F122),
+  and what is its render distance (the fog ranges assume 7, F106)? The checklist asks for a screenshot beside a
+  snapshot of the same place where they differ.
+- The no-break spaces on the iPad's 4:3 forms (the emulator's ~198 GUI px bodies left no value alone on a line and no
+  '∙' at a line start): only a narrower form could wrap the handbook's «Проявка» page 2/3 cost line «∙ Инфракрасный:
+  ИК-проявитель ×1» — if it leaves a lone '∙', exempt filmcam.guide.dark.cost from the colon rule.
 - The sounds (the emulator is silent, F58).
 
 The 0.2.1 re-walk (2026-12-18, the emulator's client, the merged tree through the real shutter) measured 0.2.1's
@@ -40,7 +51,13 @@ dragon's single marker, a sneaking and an invisible player in the thermal view.
 
 ## Design questions — answered (the owner's decisions, with dates)
 
-- See CLAUDE.md "Owner decisions" (2026-12-12/13/17, decisions 1–26 and the v0.2 wishes) and docs/DESIGN.md.
+- See CLAUDE.md "Owner decisions" (2026-12-12/13/17/18, decisions 1–26 and the v0.2 wishes) and docs/DESIGN.md.
+- 2026-12-17: the pictures are closer to the game («Да, стало похоже»); the trees read green on every face (since 0.2.1
+  per face in the game's yellow-green, green at every light and in the rain's haze — its open consequences below).
+- 2026-12-18: one beta, 0.2.1, with all the colours, published when the round passes: the GitHub pre-release
+  `v0.2.1-beta` with the very file the gates tested; `feat/v0.2` is pushed and made the default branch during the beta
+  (GitHub's front page then shows 0.2.1's README), `main` again after it (merge `--no-ff --signoff`); the release link
+  by email to the beta tester. The live replay «Посмотреть с этой точки» (Stage R R5, F89) waits for 0.3.
 
 ## Open questions for the owner (oldest first; the built default in each; each is one constant or a small change)
 
@@ -74,32 +91,40 @@ dragon's single marker, a sneaking and an invisible player in the thermal view.
   say 'needs a newer version' there too?
 - The far ender dragon in the thermal view is one small marker on the part of its body in view (built) — visible
   enough?
-- Colours calibrated to the retail game (built; side-by-side pictures game | before | now were made for the owner) —
-  closer to the game? Frames shot with 0.1.2 and not developed yet develop with the new sky and the darker grass and
-  leaves (built; their tall grass keeps its colour; developed snapshots never change) — or the old way?
-- Leaves — ANSWERED 2026-12-17: green on every face (built in fix/v0.2-leaves). Since 0.2.1 each face is the game's
-  yellow-green (ΔE 14 → 4.5 by day on the client), green at every light and in the rain's haze (F119, F120, F122, the
-  seam); the checklist asks how they look on the iPad, also through a window, under water, at dusk, at night and far
-  away in the rain (item 3). Two consequences for the owner: (1) far away in the rain the picture's leaves are a
-  cleaner green than the game's, which grey in the fog (the rule wins over the game; keep?); (2) frames shot before
-  0.2.1 have no per-face pick — in the game's dusk light (F122) their leaves may read grey-olive, as the game's own dusk
-  leaves do (a develop rule that kept them green would green the grass too; keep?).
+- Frames shot with 0.1.2 and not developed yet develop with 0.2.1's sky, light and fog, the darker grass and most
+  leaves and the blocks' texture colours (built; what is picked when a frame is shot — tall grass and its kin, birch and
+  spruce leaves, flowers, water — keeps 0.1.2's colour; developed snapshots never change) — or the old way?
+- Leaves under the green rule (the owner's decision of 2026-12-17, since 0.2.1 per face: F119, F120, F122, the seam;
+  the checklist asks how they look on the iPad, also through a window, under water, at dusk, at night and far away in
+  the rain, item 3). Three consequences: (1) far away in the rain the picture's leaves are a cleaner green than the
+  game's, which grey in the fog (the rule wins over the look; keep?); (2) frames shot before 0.2.1 have no per-face
+  pick — in the game's dusk light (F122) their leaves may read grey-olive, as the game's own dusk leaves do (a develop
+  rule that kept them green would green the grass too; keep?); (3) leaves that vary with light: each face takes, at the
+  light its word stores, the green nearest the game's leaf there, so one crown's faces at different lights (sun, shade,
+  dusk) can take different entries — one green per face at every light 2–15 would cost the daylight ΔE76 6.90 against
+  3.61 (built: per light; fine?).
 - The 0.2.1 colour round (built; CLAUDE.md F100–F124; docs/v0.2.1-RN.md): the sky re-fitted to 310 retail views (sky ΔE
-  4–7 by clear day, on the 16 levels' floor), the haze as the game's fog, blocks, flowers, leaves and water in the
-  game's colours (blocks ΔE 13.7 → 5.9 on the client, plants 40.6 → 8.3, water from above 23.8 → 6.7), and in its fix
-  round the game's light by time and weather (the dusk ground ΔE 14 → 3), the rain grass on the game's levels, the
-  land past the camera's reach continued into the fog, a low sun or moon over the haze band. Open after it:
-  - finer sky codes (the 16 levels are the sky's remaining error: contour steps, 2–3 halo rings) would need a new
-    picture format — worth planning?
+  4–7 by clear day, on the 16 levels' floor), the haze as the game's fog, blocks, flowers, leaves and water closer to
+  the game's colours (on the emulator's client blocks ΔE 13.7 → 5.9, plants 40.6 → 8.3, water from above
+  23.8 → 6.7), and in its fix round the game's light by time and weather (the dusk ground ΔE 14 → 3), the grass per
+  channel (the rain grass on the game's levels), the land past the camera's reach continued into the fog, a low sun or
+  moon over the haze band. Open after it:
+  - a finer picture format: the 16 levels per channel are the sky's remaining error (contour steps, 2–3 halo rings, and
+    bands that land on either side of a midpoint — about 15–20° from the sun a lilac horizon and a turquoise band
+    above it); finer sky codes would be a new picture format and new glyph pages — worth planning, for later?
   - FLAT_SKY_AT_LEVEL_VIEW (built: on) copies the emulator: a view at a pitch of exactly 0 draws a flat sky — keep?
-  - the pale purple and pink flower heads (allium, lilac, peony, pink tulip) have no near colour in the frozen table
-    (ΔE 15–22): plan a v2 colour table?
-  - map colour 14 (quartz, birch bark, pale oak planks …): its east/west faces a shade yellow since 0.2.1 — measure
-    birch bark and quartz on the emulator for a factor of their own?
+  - the pale purple and pink flower heads (allium, lilac, peony, pink tulip; the cornflower lavender up close) have no
+    near colour in the frozen table (ΔE 15–22): plan a v2 colour table?
+  - map colour 14 (quartz, birch bark, pale oak planks, diorite in older frames …): its east/west faces a shade yellow
+    since 0.2.1 ((160,160,139) where 0.2.0 drew grey) — measure birch bark and quartz on the emulator for a factor of
+    their own, or leave it?
   - light blue concrete's top (ΔE 19 with one entry for all its faces; its own top entry would reach 14, brown wool's
     top 9.8 → 4.5) — fit MATERIAL_BLOCKS per face?
-  - mob faces were never measured (entities keep the 0.65 east/west shade); other biomes, moon phases other than full,
-    the telephoto, the iPad's Metal renderer and its brightness setting are not measured;
+  - the mob face shading: mobs were never measured (entities keep 0.2.0's east/west 0.65 and their table colours) — a
+    mob calibration later?
+  - not measured, so built on the plains / full-moon model: other biomes (their leaves, grass, water and sky), moon
+    phases other than full, the telephoto, the iPad's Metal renderer, its brightness setting and render distance (the
+    fog ranges assume 7);
   - `materials` is a constant like ownBlocks and biomeTints, not an owner switch (built) — keep?
   - the land past the camera's reach is a guess (flat, of the last ground seen; built) — fine, or the plain fog?
 - Thermal walls: a 3-block wall shows the mob for lines within 60° of square-on, a more grazing line hides it (built;
@@ -120,10 +145,6 @@ dragon's single marker, a sneaking and an invisible player in the thermal view.
   same place pages on one and presses another button on the other — keep [Next] in one place on every page (pad the
   short pages to the picture's height, or put [Next] after the other buttons), or leave it? (Built: as is.)
 - The version in the pack NAME too (the gate): after the import a world lists two identical «Film Camera» entries;
-  0.2.1 names its version in both pack descriptions, which show only in the drop-down. 'Film Camera 0.2.1' as the
-  pack name would tell them apart at a glance, but the name shows everywhere the pack is listed and changes with
-  every build. (Built: the descriptions only.)
-- Which branch carries the beta on GitHub (the pre-release review): the front page shows the default branch's README,
-  `feat/v0.1` during the 0.1 beta (0.1.2's: no 0.2 features, no update steps). Push `feat/v0.2` and make it the
-  default for the 0.2.1 beta, or keep the front page on 0.1.2 until the release? (Nothing is pushed yet.)
-- After the beta passes: merge to `main` and switch the GitHub default branch back to `main`.
+  0.2.1 names its version in both pack descriptions, which should show in the drop-down (not yet seen on a client).
+  'Film Camera 0.2.1' as the pack name would tell them apart at a glance, but the name shows everywhere the pack is
+  listed and changes with every build. (Built: the descriptions only.)
