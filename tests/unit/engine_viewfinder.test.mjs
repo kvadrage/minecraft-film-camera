@@ -942,12 +942,12 @@ test("v0.2 the camera menu tells the truth about the film in every combination: 
         // the lines as a player reads them, in both languages
         const both = (await page([J.devMineCam, J.capMine])).f.body;
         assert.deepEqual(bodyLines(both, "en_US"), [
-            "Film: 3/12 ∙ Plain view",
+            "Film:\u00a03/12 ∙ Plain view",
             "The last frames are still being exposed: the film can be ejected in a moment",
             "Snapshots are still being developed at the Darkroom Table: the film can be ejected in a moment",
         ]);
         assert.deepEqual(bodyLines(both, "ru_RU"), [
-            "Плёнка: 3/12 ∙ Обычный вид",
+            "Плёнка:\u00a03/12 ∙ Обычный вид",
             "Последние кадры ещё готовятся: плёнку можно будет вынуть чуть позже",
             "Снимки ещё проявляются на проявочном столе: плёнку можно будет вынуть чуть позже",
         ]);
@@ -2060,7 +2060,7 @@ test("every actionbar line the viewfinder itself shows fits the iPad's 48 charac
                 assert.ok(lineWidth(line, code) > 5 && lineWidth(line, code) <= ACTIONBAR_MAX, `${what} ${code}: "${renderLine(line, code)}" is ${lineWidth(line, code)} characters`);
             }
         }
-        assert.equal(renderLine(shown[0][1], "ru_RU"), "Обычный вид ∙ 1.5× ∙ Плёнка: 12/12");
+        assert.equal(renderLine(shown[0][1], "ru_RU"), "Обычный вид ∙ 1.5× ∙ Плёнка:\u00a012/12");
         assert.equal(renderLine(shown[7][1], "en_US"), "Thermal view ∙ 1.5× ∙ Film: ready");
         assert.equal(renderLine(shown[8][1], "ru_RU"), "Тепловизор ∙ 1.5× ∙ Без плёнки", "the thermal viewer without film");
         assert.deepEqual(c.errors, []);

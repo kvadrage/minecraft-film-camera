@@ -946,12 +946,15 @@ test("v0.2 texts round: the command pages as read — the separators the code bu
     };
     const en = inspectLines(/** @type {any} */ (d)).map((l) => renderLine(l, "en_US"));
     const ru = inspectLines(/** @type {any} */ (d)).map((l) => renderLine(l, "ru_RU"));
-    assert.deepEqual(en.slice(1, 3), ["Data: filmcam:cam v1 — 155\u00a0B", "Data: filmcam:odd — 7\u00a0B"], JSON.stringify(en));
-    assert.ok(en.includes("Roll: ukz4sd71\u00a0∙ frames in the store: 1") && en.includes("Stored frame numbers: 4") && en.includes("Developed frame numbers: 1, 2, 3"), JSON.stringify(en));
-    assert.ok(ru.includes("Номера кадров в хранилище: 4") && ru.includes("Данные: filmcam:cam v1 — 155\u00a0Б"), JSON.stringify(ru));
+    assert.deepEqual(en.slice(1, 3), ["Data:\u00a0filmcam:cam v1 — 155\u00a0B", "Data:\u00a0filmcam:odd — 7\u00a0B"], JSON.stringify(en));
+    assert.ok(en.includes("Roll:\u00a0ukz4sd71\u00a0∙ frames in the store:\u00a01") && en.includes("Stored frame numbers:\u00a04") && en.includes("Developed frame numbers:\u00a01, 2, 3"), JSON.stringify(en));
+    assert.ok(ru.includes("Номера кадров в хранилище:\u00a04") && ru.includes("Данные:\u00a0filmcam:cam v1 — 155\u00a0Б"), JSON.stringify(ru));
     for (const line of [...en, ...ru]) {
         assert.ok(!line.startsWith("∙"), `"${line}": no bare bullet line on the inspect page`);
         assert.ok(!/ ∙/.test(line), `"${line}": U+00A0 before every inline ∙`);
+        // the colon rule (0.2.1): every label's ':' is followed by U+00A0 and its value — the gate's retail screen read
+        // «Номера потерянных (пустых) кадров:» / «—» — so no ': ' is left on the page at all
+        assert.ok(!/: /.test(line), `"${line}": U+00A0 after a label's ':', its value never wraps away from it`);
     }
     // the separators engine/cmd_text.js builds itself: the store's estimate note, the capture time, a prune entry's holder
     const sep = (/** @type {any} */ m) => (m.rawtext ?? []).filter((/** @type {any} */ x) => typeof x.text === "string" && x.text.includes("∙")).map((/** @type {any} */ x) => x.text);

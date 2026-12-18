@@ -502,6 +502,18 @@ processLines; 'frames:' and the count joined by U+00A0 — the one-line list lef
 'Numbers of frames being exposed: …', 'Lost frame numbers (blank): …' — 'Stored frames: 4' read like a count) and puts
 each item property on a labelled line, 'Data: filmcam:cam v1 — 155 B'. The handbook's thermal line reads 'Thermal
 view: mobs and players glow, far ones as one spot'.
+**0.2.1 polish rules (2026-12-18; the texts the 0.2.0 gate saw on the retail client):** beside the separator rule, a
+label's ':' and its value are joined by U+00A0 — ':' + U+00A0 + %s (also before a quoted «%s») in EVERY key of every
+language, the one-line texts and button labels too (they never wrap; U+00A0 does them no harm): the gate's Russian forms
+left the value alone on the next line («Плёнка в фотоаппарате ∙ кадров:» / «7 ∙ <name>», «…места для плёнок:» / «8»,
+«Номера потерянных (пустых) кадров:» / «—», «кадров по оценке:» / «17»), and the iPad's 4:3 form is narrower still. A
+word that leads into a number is joined to it the same way: 'up to %s' / «до %s» (the handbook's thermal and
+frames-at-a-time lines), 'unseen for %s' / «дольше %s» (the status page's store line, the prune list), and on
+`/filmcam:inspect` of a snapshot 'roll %s' / «код плёнки %s» and 'frame %s' / «кадр %s». tests/unit/lang.test.mjs
+refuses a plain space between ':' and %s anywhere and after the words of NUMBER_WORDS ('about', 'to', 'for' / «около»,
+«до», «дольше»). The gate's «данные хранилища: около» / «442.4/4996.9 КБ» was 0.1.2's store line ('about %s', gone in
+0.2.0): that status page was read while the world still had the old resource pack on top (keys only 0.2.0 has, such as
+«кадров по оценке», came from the new pack below it).
 Beta fix round rules (2026-12-13): the "lowered by Sneak" mark (core/viewfinder.js sneakAt) lasts until the player's
 next Sneak press (the touch Sneak button is a toggle a script can't clear), and the camera menu opens on Sneak + Aim
 only without a live mark or with the Sneak button physically held (controller ○, keyboard Shift: inputInfo); while
@@ -1007,7 +1019,8 @@ in the emulator against BDS 1.26.70.3):
   motion, water animation).
 
 ## Testing
-- `npm test` (unit: 1323 tests on the 0.2.0 tree with the green leaves, 2026-12-18; 1320 after the second fix round; 1271 after the first;
+- `npm test` (unit: 1325 tests with the 0.2.1 polish's text rules, 2026-12-18; 1323 on the 0.2.0 tree with the green
+  leaves; 1320 after the second fix round; 1271 after the first;
   1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
   `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose; `tests/unit/lang_args.mjs` checks the

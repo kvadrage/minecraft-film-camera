@@ -98,8 +98,8 @@ test("the first shot is taken at once: it loads a Film Roll (a new roll id) and 
         // v0.2 texts round: the press took frame 1, so the line counts the frames LEFT (was 'Film loaded ∙ frames: 12':
         // a child saw no 'Click!' for the roll's first shot)
         assert.deepEqual(s.c.msgs[0].args, ["11"]);
-        assert.equal(renderLine({ translate: "filmcam.msg.film.loaded", with: s.c.msgs[0].args }, "en_US"), "Click! Film loaded ∙ frames left: 11");
-        assert.equal(renderLine({ translate: "filmcam.msg.film.loaded", with: s.c.msgs[0].args }, "ru_RU"), "Щёлк! Плёнка заправлена ∙ осталось кадров: 11");
+        assert.equal(renderLine({ translate: "filmcam.msg.film.loaded", with: s.c.msgs[0].args }, "en_US"), "Click! Film loaded ∙ frames left:\u00a011");
+        assert.equal(renderLine({ translate: "filmcam.msg.film.loaded", with: s.c.msgs[0].args }, "ru_RU"), "Щёлк! Плёнка заправлена ∙ осталось кадров:\u00a011");
         for (const code of /** @type {const} */ (["en_US", "ru_RU"])) assert.ok(lineWidth({ translate: "filmcam.msg.film.loaded", with: s.c.msgs[0].args }, code) <= ACTIONBAR_MAX, code);
         assert.equal(s.c.msgs[0].opts.sound, "crossbow.loading.end");
         assert.equal(s.c.msgs[0].opts.hold, CLICK_HOLD_TICKS);
