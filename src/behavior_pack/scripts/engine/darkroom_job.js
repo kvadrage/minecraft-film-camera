@@ -20,7 +20,7 @@
 //            or a picture that doesn't encode is skipped and logged (kept in the store and on the film — never
 //            deleted: it may be a newer version's record). An undecodable record also goes into the damage log
 //            (createDamageLog, shared with the viewers): D1 then never plans or charges it, counts it ('Damaged
-//            frames: N') and offers [Discard the film] once nothing else is left on the film.
+//            frames: N') and, once nothing else is left on the film, keeps it there ([View negatives] alone).
 //   finish   the commit, in the tick of the last step (bounded writes only), spec §8 step 2:
 //              0 nothing left to commit because every developed frame turned out damaged: 'Damaged frames: N'
 //                (instead of 'Something changed', which would send the player round in circles);
@@ -62,7 +62,7 @@ export const DAMAGE_LOG_MAX = 256;
 /**
  * The frames whose store record does not decode (a corrupt record, or a newer version's), world-wide and in memory
  * only: the viewers and the develop job add to it, the darkroom's plans read it (never plan or charge such a frame,
- * offer [Discard the film] when nothing else is left), a deleted roll is forgotten. A restart forgets everything: the
+ * never discard it), a deleted roll is forgotten. A restart forgets everything: the
  * next view or develop job finds the damage again.
  * @param {number} [cap] the oldest entries go first beyond this
  */
@@ -324,7 +324,7 @@ export function commitDevelop(ctx, player, d, deps = {}) {
         const r = d.results.get(f.i);
         return !!r && "skip" in r && r.skip === "damaged";
     }).map((f) => f.i);
-    // 0. every frame that is still there turned out undecodable: say so (D1 now counts them and offers the discard)
+    // 0. every frame that is still there turned out undecodable: say so (D1 now counts them and keeps them)
     if (!ready.length && damaged.length) {
         ctx.msg(player, KEY_DAMAGED, [String(damaged.length)], REFUSE_SOUND);
         ctx.dbg(`darkroom: nothing to commit for ${player.name}: damaged frames ${damaged.join(", ")} of ${d.roll}`);

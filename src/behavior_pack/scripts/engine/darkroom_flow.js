@@ -34,14 +34,15 @@
 //        (core planDarkroom `developing`), so a second tap at the table never ends in 'Camera busy'. Closing the
 //        form doesn't cancel the job; the progress line and the commit follow on their own.
 //     Damaged frames (records the viewers or a develop job found undecodable: the shared damage log) are counted,
-//        never planned or charged; a film with nothing else left offers [Discard the film].
+//        never planned or charged, and KEPT: a film with nothing else left says they stay on the film and offers
+//        [View negatives] alone (core planDarkroom `kept`; a record this version can't read may be a newer version's).
 //     [Change process or frames] → a ModalForm (forms.modalForm: one dropdown + one toggle per remaining frame),
 //        validated like a forged answer (core parseChangeAnswer), then D1 again with that choice (closing it: D1 with
 //        the old choice).
 //     [View negatives] → the negatives viewer (engine/viewer_flow.js; a camera's film: its frames viewer) with a last
 //        button [Darkroom Table] back to D1.
-//     [Discard the film] (nothing to develop: blank and damaged frames only) → re-validated (core planDiscard), the
-//        film item removed, its roll deleted.
+//     [Discard the film] (every frame blank: none has a store record) → re-validated (core planDiscard), the film
+//        item removed, its roll deleted.
 //   Rights (spec §11): Adventure players develop; a Visitor only sees [View negatives] (core planDarkroom), and every
 //   commit re-checks Visitor / Spectator (core planCommit / planDiscard).
 // One flow per player, shared with the viewers (their token): a newer form ends an older flow at its next step.
@@ -236,7 +237,7 @@ export function createDarkroom(ctx, ui, deps) {
     }
 
     /**
-     * [Discard the film] (nothing to develop: blank and damaged frames only), re-validated.
+     * [Discard the film] (every frame blank: none has a store record), re-validated.
      * @param {any} player @param {number} filmSlot @param {string} roll
      */
     function discard(player, filmSlot, roll) {

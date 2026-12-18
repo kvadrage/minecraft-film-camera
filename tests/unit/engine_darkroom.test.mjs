@@ -284,6 +284,7 @@ const EN = {
     "filmcam.dark.color_costs": "In Full color: %s", "filmcam.dark.bw_costs": "In Black & White: %s",
     "filmcam.dark.process_frames": "%s — frames: %s",
     "filmcam.dark.cam_film": "Film in the camera ∙ frames: %s ∙ %s", "filmcam.dark.nothing": "Nothing to develop yet",
+    "filmcam.dark.kept": "They stay on the film: a newer Film Camera version may develop them",
 };
 function render(m) {
     if (m === undefined || m === null) return "";
@@ -861,7 +862,7 @@ test("the damage log: add / has / forget a roll; the oldest entries go first bey
     assert.ok(DAMAGE_LOG_MAX >= 192, "never smaller than the film store (FILM_STORE_MAX 192 frames)");
 });
 
-test("a record that does not decode: the job skips and logs it, the commit develops the rest and says 'Damaged frames: 1'; D1 then never plans or charges it and, once it is all that is left, offers only [Discard the film]", async () => {
+test("a record that does not decode: the job skips and logs it, the commit develops the rest and says 'Damaged frames: 1'; D1 then never plans or charges it and, once it is all that is left, KEEPS it — 'They stay on the film…' and [View negatives] alone, no [Discard the film]", async () => {
     const w = fakeWorld(), ui = fakeUi();
     const damaged = createDamageLog();
     const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 4, damaged });
@@ -881,20 +882,22 @@ test("a record that does not decode: the job skips and logs it, the commit devel
     assert.ok(damaged.has(roll, 1), "logged for the next plan");
     assert.deepEqual(w.chats.map((c) => [c.key, c.args]), [[DARK_MSG.done, ["2"]], [KEY_DAMAGED, ["1"]]]);
     assert.deepEqual(w.msgs.map((m) => [m.key, m.args]), [[DARK_MSG.done, ["2"]]], "no 'Something changed': the actionbar says 'Snapshots developed: 2'");
-    // D1 again: the damaged frame is all that is left
-    ui.answers.push(press(KEYS.btnDiscard));
+    // D1 again: the damaged frame is all that is left — its record exists, so the film is kept (v0.1.2 offered
+    // [Discard the film] as the only button here, and it deleted a newer version's frames with the roll)
+    ui.answers.push(press(KEYS.btnDiscard)); // there is no such button: the press closes the form
     dark.open(p, { slot: 0 });
     await settle();
-    assert.deepEqual(bodyLines(ui.shown[1].body), ["Exposed Film ∙ frames: 1 ∙ Alex", "Damaged frames: 1"]);
-    assert.deepEqual(btnKeys(ui.shown[1]), [KEYS.btnDiscard]);
-    assert.equal(p.inv[0], null, "[Discard the film] removed the film");
-    assert.equal(rollInfo(w.store, roll), undefined, "and deleted its roll, the damaged record with it");
-    assert.equal(damaged.has(roll, 1), false, "the discarded roll is forgotten");
-    assert.deepEqual(w.msgs.map((m) => m.key), [DARK_MSG.done, KEY_DISCARDED], "the develop's 'Snapshots developed: 2', then the discard's line");
+    assert.deepEqual(bodyLines(ui.shown[1].body), ["Exposed Film ∙ frames: 1 ∙ Alex", "Damaged frames: 1", "They stay on the film: a newer Film Camera version may develop them"]);
+    assert.deepEqual(btnKeys(ui.shown[1]), [KEYS.btnNegatives]);
+    assert.deepEqual(parseFilmData(p.inv[0].dp[FILM_DP]).fr, [1], "the film is still there with its frame");
+    assert.deepEqual([...rollInfo(w.store, roll).frames], [1], "the roll too");
+    assert.equal(w.store.kv.get(frameKey(roll, 1)), future, "and the record, byte for byte");
+    assert.equal(damaged.has(roll, 1), true);
+    assert.deepEqual(w.msgs.map((m) => m.key), [DARK_MSG.done], "the develop's 'Snapshots developed: 2' and nothing else");
     assert.deepEqual(w.errors, []);
 });
 
-test("a damaged frame the viewers found first is never planned or charged and keeps the film; a film whose only frame turns out damaged in the job → 'Damaged frames: 1' (not 'Something changed'), nothing consumed, then [Discard the film]", async () => {
+test("a damaged frame the viewers found first is never planned or charged and keeps the film; a film whose only frame turns out damaged in the job → 'Damaged frames: 1' (not 'Something changed'), nothing consumed, then the film is kept: [View negatives] alone", async () => {
     const w = fakeWorld(), ui = fakeUi();
     const damaged = createDamageLog();
     const dark = createDarkroom(w.ctx, ui, { viewer: () => undefined, nameOf, day: () => 4, damaged });
@@ -933,8 +936,9 @@ test("a damaged frame the viewers found first is never planned or charged and ke
     assert.deepEqual(parseFilmData(q.inv[0].dp[FILM_DP]).fr, [0]);
     dark2.open(q, { slot: 0 });
     await settle();
-    assert.deepEqual(bodyLines(ui2.shown[1].body), ["Exposed Film ∙ frames: 1 ∙ Alex", "Damaged frames: 1"]);
-    assert.deepEqual(btnKeys(ui2.shown[1]), [KEYS.btnDiscard]);
+    assert.deepEqual(bodyLines(ui2.shown[1].body), ["Exposed Film ∙ frames: 1 ∙ Alex", "Damaged frames: 1", "They stay on the film: a newer Film Camera version may develop them"]);
+    assert.deepEqual(btnKeys(ui2.shown[1]), [KEYS.btnNegatives], "no [Discard the film]: the record exists");
+    assert.equal(w2.store.kv.get(frameKey(f2.roll, 0)), "{broken", "kept byte for byte");
     assert.deepEqual(w2.errors, []);
 });
 
@@ -1303,7 +1307,7 @@ test("a camera's D1 with nothing to develop (back from its frames by [Darkroom T
     damaged.add(roll, 1);
     dark.reopen(p, { slot: 0, roll, camId }, null);
     await settle();
-    assert.deepEqual(bodyLines(ui.shown[1].body), ["Film in the camera ∙ frames: 2 ∙ Cam", "Nothing to develop yet", "Blank frames: 1", "Damaged frames: 1"]);
+    assert.deepEqual(bodyLines(ui.shown[1].body), ["Film in the camera ∙ frames: 2 ∙ Cam", "Nothing to develop yet", "Blank frames: 1", "Damaged frames: 1", "They stay on the film: a newer Film Camera version may develop them"]);
     assert.deepEqual(btnKeys(ui.shown[1]), [KEYS.btnNegatives], "no develop button, no [Discard the film]: the film is in the camera");
     // every frame developed: the page says so too, without a damaged line
     const w2 = fakeWorld(), ui2 = fakeUi();
