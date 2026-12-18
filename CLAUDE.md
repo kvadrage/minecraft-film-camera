@@ -112,13 +112,17 @@ Owner decisions:
   parallel areas in worktrees (A viewfinder, B capture + film, C viewers + darkroom, D Photo Frames, E handbook +
   settings + commands), each built, reviewed adversarially and fixed, then merged; integration check, the beta fix
   round, a final battery, a retail re-walk and the pre-release review → 0.1.2.
-- v0.2 (2026-12-13 … 17; the owner's six wishes above): four stage-2 spikes, each re-checked by a skeptic
+- v0.2 (2026-12-13 … 18; the owner's six wishes above): four stage-2 spikes, each re-checked by a skeptic
   (`spikes/stage2/FINDINGS.md`: capture, render, thermal, sound) → the plan `docs/v0.2-PLAN.md` → four areas in
   worktrees — **Q** capture core + raw store, **S** instant shutter + sounds, **P** true-colour picture + partial
   films, **T** thermal v2 + Creative flight + [View frames] — each built, reviewed adversarially and merged → the
   integration round (four seams: handbook and commands, entity queries, the whole path through the real shutter, the
-  v0.1.2 world upgrade), each reviewed with mutation checks and merged → the fix round and the first retail walk of
-  v0.2 → the battery, the beta-flow rehearsal with the real file (incl. the upgrade of a 0.1.2 world), the
+  v0.1.2 world upgrade), each reviewed with mutation checks and merged → the fix round (captures before developments,
+  the camera menu's lines, data this version cannot read kept, the add-on's own blocks in photos, the thermal dragon)
+  and beside it the first retail walk of v0.2 (retail Android 26.70 at f714cb2, re-checked by a skeptic) → the second
+  fix round from the walk (the thermal view: 3-thick walls, water, herds, fire and small pools; the picture's colours
+  calibrated to the retail game; the texts), each built, reviewed adversarially and merged, then the version bump
+  (d3663aa) → the battery, the beta-flow rehearsal with the real file (incl. the upgrade of a 0.1.2 world), the
   pre-release review. The pre-release `v0.2.0-beta` and any push need the owner's yes.
 v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.0-RN.md`):
 - **Picture size 160×120** (`engine/capture_world.js` CAPTURE_SIZE, one line; the owner asked for samples first — the
@@ -144,9 +148,35 @@ v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owne
   an all-damaged film has no [Discard the film].
 - **Texts**: a frame still being finished reads 'This frame is still being exposed…' / «Кадр ещё готовится…» (v0.1's
   «Экспозиция…» is gone with the wait); the Simple picture tier is retired (fine and text; a stored 'simple' reads fine).
+Added by the second fix round (2026-12-17/18; the same terms):
+- **Thermal walls by thickness, the 60° rule** (`core/thermal.js` XRAY_COS_MIN 0.5): a line within 60° of square-on
+  measures a wall's own thickness (≤ XRAY_SPAN 3 shows the mob dimmed), a more grazing one counts half the stone along
+  it — a 3-thick wall hides from about 60° on, a 4-thick one always.
+- **Thermal: up to 40 candidates** (CANDIDATE_MAX 40 = RAY_BUDGET, was 24), each one aim first: in view of more than
+  40, the farthest get no marker.
+- **Thermal water reads** WATER_READ_BUDGET 240 per viewer per emission: in a 40-squid sea each squid is walked every
+  other emission (its 0.3-s marker should stay on between — not seen on a device).
+- **Thermal hot blocks**: HOT_KEEP_CYCLES 4 (a small far pool may glow 1–4 s late; one covered stays up to 4 s while
+  its block is there and in the picture — the depth test should hide it, not checked on a client); HOT_LIFT 0.45 (a
+  full block's disc whole over its struck face); small hot blocks (torches, lanterns, fire …) on the line of sight.
+- **Biome tints darkened at develop time** (`core/develop.js` TINT_TEXTURE 0.55): every frame developed from now on
+  gets the game's greens — the beta's undeveloped 0.1.2 frames too (their grass came from the same map_color); developed
+  snapshots never change (decision 21); a 0.1.2 frame's grass under water develops as 0.1.2 developed it.
+- **Leaves** (`core/capture_plan.js` LEAF_TEXTURE 1.4, the entry nearest the 8 retail samples on average: RMS 8.7 on
+  the levels): a crown's east/west faces come out grey-olive (35,35,12) where the game shows (32–40,47–55,13–16); ×1.6
+  makes them green and the top one level too bright (RMS 11.5).
+- **Texts**: a development set aside says 'Developing… 40% ∙ paused while frames finish' / «Проявка… 40% ∙ пауза, пока
+  кадры готовятся» (the owner: «пауза» or «ждёт»?).
+- **Roll records this version cannot read are kept** (`core/film_store.js` opaque rolls): never written, deleted or
+  pruned; their frames count in the world caps and take room until the world is opened with the newer version again.
 - **Kept as they are, each an owner question**: a frame whose scene unloaded before its rays were cast is stored as a
   plain haze frame without a message; frames reserved when the world closes within seconds stay blank and counted; the
   v0.1 own-cell bug (F56); the ender dragon is drawn as one box; at most 64 mobs per picture (the nearest in view).
+  From the second fix round: water in front of a mob on land (a waterfall, an aquarium wall) is not seen, and a block
+  before the water (a window, leaves) counts the air between as wall — each fix costs rays; the water reads are not in
+  the 3 → 6 → 9 backoff; colours still off the game (F80: water bluer, flowers dark green, wool and concrete 1.2–1.3×
+  bright, grass-block sides tinted, the haze from 48 blocks); 16 levels and no dither keep the sky's contour bands and
+  2–3 rings in the sun's halo (the owner disliked grain).
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
@@ -296,7 +326,14 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   box), `adaptive` (grid first, equal neighbours copied; entity rectangles always traced; from ADAPTIVE_MIN_W 120);
   a fourth, `ownBlocks`, is switched on by engine/capture_world.js CAPTURE_OWN_BLOCKS (off = v0.1): the Darkroom Table
   and the Photo Frame in ALBEDO entries nearest their textures (OWN_BLOCK_COLORS: table sides 26, top 65; the frame by
-  its `filmcam:pic` state 21 / 64 / 80 / 84 / 46, else 64 — recomputed from the PNGs by capture_rules.test)),
+  its `filmcam:pic` state 21 / 64 / 80 / 84 / 46, else 64 — recomputed from the PNGs by capture_rules.test); a fifth,
+  `biomeTints`, by CAPTURE_BIOME_TINTS (off = v0.1; no owner question, so neither is a CAPTURE_RULES entry), with the
+  CaptureWorld adapter's optional `tintAt(location)` → {typeId, tinted}: GROUND_TINTED plants (tall grass, large fern,
+  bush, sugar cane) take the grass tint of the ground under them, read once per plant cell — never their own map_color
+  (none on 1.26.66.1, the untinted plant colour on 1.26.70.3, F79), else PLAINS_GRASS_TINT; birch and spruce leaves
+  read their map_color tint (TINTED_LEAVES); leaves take the tint-ramp entry nearest LEAF_TEXTURE 1.4 × their
+  tintedColor; the grass sprites (short grass, fern and those four) are shaded like the ground (face Up); a biome tint
+  seen through water is darkened by develop's TINT_TEXTURE BEFORE the water is mixed in (F80)),
   `queue` (job queue ≤ 16, up to 3 captures AND 1 development per player (perKind), runSlice with the ms budget, the
   pacer 20 → 10 → 5 ms; **captures before developments**: a free slot goes to the oldest waiting capture, a running
   development is set aside at a tick boundary for a waiting capture and resumed when none waits (its start() runs
@@ -306,26 +343,58 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   slot — a set-aside development is not aged and its stretches aside are left out of its age).
 - Develop: `develop` (B/W, colour, night, IR, negative → **true-colour codes**: 0–4095 = rgb444 on 16 perceptual
   levels round(255·(k/15)^1.5), 4096–4351 = 256 greys for B/W; no dither, no grain; a negative inverts each channel
-  before quantizing; the word memo develops each distinct pixel word once), `sky` (sky/haze colours by time, weather,
-  dimension), `glyphs` (a picture = glyphs U+E200 + code on pages E2–F1, greys on F2; PICTURE_SCALES by width — every
-  picture is 192 GUI px wide; tiers **fine and text**, a stored 'simple' reads as fine), `caption` (caption lines,
-  lore, biome keys).
+  before quantizing; the word memo develops each distinct pixel word once; a block word with the foliage flag, an
+  albedo in ALBEDO_V1's tint ramp (64–127) and NO water flag is developed at TINT_TEXTURE 0.55 × its albedo — the game
+  draws texture × tint, the capture stores the tint: retail grass (82,105,51) where the ramp entry gives (158,186,102),
+  F80 — so every frame developed now, the beta's v0.1 frames too, gets the game's greens; a word seen through water
+  holds the capture's mix and develops as captured; `{tintTexture: 1}` = before the calibration), `sky` (sky/haze
+  colours by time, weather, dimension; calibrated to the retail game, F80: the day key's zenith (101,146,226) over a
+  horizon (142,181,226) held up to HORIZON_BAND_DEG 8° of elevation, then 1 − e^−(e − 8°)/GRADIENT_DEG 8° toward the
+  zenith; midnight (10,13,23) throughout; sunrise and sunset v0.1's colours scaled like the day key, dusk and dawn as
+  v0.1; the sun and moon on Minecraft's celestial curve (celestialAngle) as SQUARES — the sun SUN_HALF_DEG 4.3, white,
+  with the game's halo (SUN_HALO_ADD +64/+64/+26 at its edge, gone at SUN_HALO_END_DEG 15.5°), the moon MOON_HALF_DEG
+  3; rain dims and greys the zenith (desat 0.96, dim 0.89) more than the horizon (0.54, 0.78), thunder in v0.1's
+  proportion to rain; the 16 levels leave a few contour bands, on purpose), `glyphs` (a picture = glyphs U+E200 + code
+  on pages E2–F1, greys on F2; PICTURE_SCALES by width — every picture is 192 GUI px wide; tiers **fine and text**, a
+  stored 'simple' reads as fine), `caption` (caption lines, lore, biome keys).
 - Viewfinder: `viewfinder` (reducer: raise/lower/zoom/mode, dueChecks), `marker` (write-ahead player marker,
   restoreIfStale plan), `press` (press router for every item kind, debounce), `standing` (canRaise refusals, drift;
   v0.2: a Creative flyer may raise — never gliding or falling),
   `inputmap` (joystick edges), `zoom` (ladder, FOV, telephoto k/N), `nv_policy` (613-tick signature, theirs/ours),
   `thermal` (v0.2: every marker on the eye→target line with its size by angle; clear sight → at min(distance, 16);
-  hidden → on the occluder's near face, only ≤ 28 blocks away through ≤ 3 blocks, at 75 % brightness; far mobs one
-  blob; players like mobs but not through walls while sneaking, invisible never; candidates = the nearest IN VIEW
-  (`nearestInCone`), ≤ 24; ≤ 40 rays and 48 spawns per viewer per emission, 160 per tick, a 10-tick occluder cache;
-  the large types of engine/entities.js LARGE_TYPES — the ender dragon — are asked for by type and keep their reach
-  as the cone margin; a wide box (half-side over WIDE_EXTENT 2.5) puts its near points around the box point nearest
-  the view axis (focusOf), a far one whose centre is outside the picture's own cone (pictureHalfAngle) gets one marker
-  there, and a wide box with no point in the cone costs no ray),
+  hidden → on the occluder's near face, only ≤ XRAY_RANGE 28 blocks away through an occluder at most XRAY_SPAN 3 THICK,
+  at 75 % brightness — occluderThickness = the occluded span on the line (the far surface from a reverse ray, cached
+  per candidate as a plane: farOn) × max(the cosine to the near face's normal, XRAY_COS_MIN 0.5): within 60° of
+  square-on a wall's own thickness, more grazing half the stone along the line (the span along the line made every
+  3-thick wall hide, F74); WATER counts as a wall by the same rule: for a candidate the engine reads `isInWater`, each
+  aim walks the water cells back toward the eye (waterWalk over getBlock: liquid or waterlogged, ≤ WATER_WALK_MAX 6
+  blocks; the line-of-sight ray passes water, F75), the water's entry is the near face — a mob under a little water
+  shows dimmed, under deep water hidden, water alone thicker than XRAY_SPAN costs no ray; the walks have their own
+  budget, WATER_READ_BUDGET 240 reads per viewer per emission (a walk that does not fit waits, first in line; not in
+  the backoff demand); not seen: water elsewhere on a line (a waterfall before a mob on land), and a block before the
+  water (a window, leaves) counts the air between; far mobs one blob; players like mobs but not through walls or water
+  while sneaking, invisible never; candidates = the nearest IN VIEW (`nearestInCone` over PREFILTER_MAX 80),
+  ≤ CANDIDATE_MAX 40 (= RAY_BUDGET); an emission first gives EVERY candidate one aim (its middle point, the least
+  recently served first: `served` per viewer), then the near candidates' other points, nearest first, with what is
+  left (24 cows ahead used to starve 4 behind them); ≤ 40 rays and 48 spawns per viewer per emission, 160 per tick, a
+  10-tick occluder cache; the large types of engine/entities.js LARGE_TYPES — the ender dragon — are asked for by type
+  and keep their reach as the cone margin; a wide box (half-side over WIDE_EXTENT 2.5) puts its near points around the
+  box point nearest the view axis (focusOf), a far one whose centre is outside the picture's own cone
+  (pictureHalfAngle) gets one marker there, and a wide box with no point in the cone costs no ray; hot blocks: the
+  16×12 ray grid once a second, shifted each second by a quarter cell (HOT_JITTER, 4 offsets), a hot block kept
+  HOT_KEEP_CYCLES 4 cycles while getBlock still reads it there and it is in the picture (a 2×2 pool 8–10 blocks out is
+  found within 4 s); fire, which no ray strikes (F76), is read in the cell in front of each struck face; a full hot
+  block's marker sits HOT_LIFT 0.45 over its struck face's centre (the whole disc shows), a small one's
+  (SMALL_HOT_TYPES: fire, torches, lanterns, campfires, end rod …) on the grid ray's line of sight HOT_LIFT in front
+  of its cell),
   `actionbar` (arbiter), `ui_codes` (title codes, picture markers per width).
 - World: `film_store` (world film store over a KV adapter {get, set(k, undefined)=delete, ids}: index, caps 192/96
   frames and — v0.2 — a byte budget of 5,116,800 B world-wide / half per photographer, records in parts,
-  reservations, sightings, prune), `item_data` (camera / film / snapshot item data; v0.2 `CamFilm.dev` / `FilmData.dev`
+  reservations, sightings, prune; a roll record this version cannot read — a newer version's, a damaged one — is never
+  written or deleted: the roll is indexed OPAQUE, its frames count in the world caps (frames and bytes) but in no
+  photographer's share, it is never pruned, listed by /filmcam:prune or counted unseen, its frames read, view and
+  develop like any, a camera on that roll stores new frames under it, deleteRoll keeps the record; the load log names
+  such records 'kept as they are'), `item_data` (camera / film / snapshot item data; v0.2 `CamFilm.dev` / `FilmData.dev`
   = the frames already developed, absent when none; every camera write spreads the parsed data), `darkroom` (plans,
   costs, develop-then-commit), `frames` (Photo Frame records,
   commitFrame incl. pop, caps 128/32, vanilla-frame rule), `settings` (registry `filmcam:settings` v1),
@@ -373,10 +442,10 @@ frames with neither a record nor a capture; the rewind also waits for a developm
 The Camera Handbook (camera 4 pages, film 2, darkroom 3, snapshots 3) tells v0.2 and types NO number: every figure
 comes from a code constant through GuideRules (captures, thermal span / range / players, creativeFlight — the flight
 line shows only while `core/standing.js` supported() allows a Creative flyer); a lang test refuses a typed digit.
-`/filmcam:inspect` names a roll's frames in four lines (stored, developed, being exposed, lost); `/filmcam:status`
-shows the byte budget as counted (frames from earlier sessions count 26,650 B each until measured: 'frames sized by
-estimate: N') and 'Frames being exposed: N', with the capture time per tick only while N > 0; ctx logs the orphan
-frame parts deleted at load.
+`/filmcam:inspect` names a roll's frames in four lines (stored, developed, being exposed, lost — by frame number since
+the second fix round); `/filmcam:status` shows the byte budget as counted (frames from earlier sessions count 26,650 B
+each until measured: 'frames sized by estimate: N') and 'Frames being exposed: N', with the capture time per tick only
+while N > 0; ctx logs the orphan frame parts deleted at load.
 **v0.2 fix round rules (2026-12-17/18):** the camera menu's body is 'Film: n/cap ∙ mode' whenever a film is loaded;
 under it 'The last frames are still being exposed: …' while captures of the roll (anyone's) or of the player are
 queued, and 'Snapshots are still being developed at the Darkroom Table: …' while the player has a develop job or this
@@ -394,6 +463,21 @@ with a store record is never blank; [Discard the film] only for a film with no r
 'A newer Film Camera version may show it: keep it'. A camera whose `filmcam:cam` does not parse counts as holding
 frames (press.js keeps it out of vanilla frames and hidden stores) and the sweep sights its roll through the store's
 loose `sightedRoll`, so the auto-prune never takes its frames.
+**v0.2 second fix round rules (2026-12-17/18; the texts the first retail walk saw):** every inline ' ∙ ' in a lang
+value has U+00A0 before it, so a wrapped line never starts with '∙' (it read like a new bullet); the exceptions are the
+lines that never wrap — the actionbar lines and the camera menu's first line, tests/unit/lang.test.mjs ONE_LINE (the
+lang test refuses a plain space before '∙' anywhere else) — and the code's own separators follow the rule
+(engine/cmd_text.js SEP, core/guide_content.js SEP, core/caption.js CARD_SEP for the caption card; the item lore
+keeps ' ∙ ': a tooltip never wraps, and today's writer still derives v0.1.2's lore). A roll's first shot took frame 1
+and says so: 'Click! Film loaded ∙ frames left: 11' (was 'Film loaded ∙ frames: 12'). A development set aside for
+captures posts 'Developing… N% ∙ paused while frames finish' (darkroom_job.js developProgress over core/queue.js
+isAside), the plain 'Developing… N%' again once it resumes. The darkroom's D1 names the choice on a line of its own,
+then one line per process: 'Process: As shot', then '∙ Full color — frames: 3' (engine/darkroom_pages.js
+processLines; 'frames:' and the count joined by U+00A0 — the one-line list left '3)' alone on a line).
+`/filmcam:inspect` names its four frame lists as numbers ('Stored frame numbers: 4', 'Developed frame numbers: …',
+'Numbers of frames being exposed: …', 'Lost frame numbers (blank): …' — 'Stored frames: 4' read like a count) and puts
+each item property on a labelled line, 'Data: filmcam:cam v1 — 155 B'. The handbook's thermal line reads 'Thermal
+view: mobs and players glow, far ones as one spot'.
 Beta fix round rules (2026-12-13): the "lowered by Sneak" mark (core/viewfinder.js sneakAt) lasts until the player's
 next Sneak press (the touch Sneak button is a toggle a script can't clear), and the camera menu opens on Sneak + Aim
 only without a live mark or with the Sneak button physically held (controller ○, keyboard Shift: inputInfo); while
@@ -408,9 +492,9 @@ faceLocation; the darkroom offers [Develop in Full color] / [Develop in Black & 
 is unaffordable; snapshot and Photo Frame viewers are titled "Snapshot" (or the name tag); viewer buttons play the
 page-turn sound; allays are hidden stores too. Polish (2026-12-13): every actionbar line ≤ 48 characters in RU and EN
 (the iPad's 4:3 width; tests/unit/actionbar_width.mjs measures the control hints and the router's hints), the camera
-menu says "Film: ready" like the status line, the darkroom's process line counts frames as "Name — frames: N" and
-leaves out As shot's costs when a fallback is offered, durations show whole seconds below a minute, the handbook gives
-the per-photographer room for rolls (FILM_SHARE_MAX: 8 rolls).
+menu says "Film: ready" like the status line, the darkroom's process line counts frames as "Name — frames: N" (v0.2:
+one line per process, the second fix round rules) and leaves out As shot's costs when a fallback is offered, durations
+show whole seconds below a minute, the handbook gives the per-photographer room for rolls (FILM_SHARE_MAX: 8 rolls).
 Patterns that worked (§4): logic in pure modules
 with no Minecraft imports + unit tests; before-events and command callbacks are read-only → writes, `form.show`,
 `addItem` via `system.run`; markers + safety nets for engine-driven actions (test each path separately); spread
@@ -482,7 +566,8 @@ Stage 0, 2026-12-12 (`spikes/stage0/`, details and frames in `docs/DESIGN.md` F1
   chunk THROW ("not in a chunk currently loaded and ticking"); glass stops a ray (re-cast behind see-through blocks).
 - **map_color:** `block.getComponent("minecraft:map_color")` exists only on tinted blocks (grass_block, short_grass,
   oak_leaves, water → `tintedColor` with the biome tint, tint Grass/DefaultFoliage/Water); stone, sand, wool, glass,
-  lava, logs, dirt, snow, torch, campfire, magma have none → ship our own block colour table.
+  lava, logs, dirt, snow, torch, campfire, magma have none → ship our own block colour table. (CORRECTED for BDS
+  1.26.70.3 by F79: there every probed block has one, the untinted ones with tint method None.)
 - **Item dynamic properties:** ≤ 32767 chars per string property (32768 throws); 40 × 30000-char properties on one
   item worked; stackable items throw ("Cannot set dynamic properties on stackable items"); the data survives a chest
   round-trip and a server restart (BDS).
@@ -786,9 +871,71 @@ Android 26.70 in the emulator, touch, against BDS 1.26.70.3; each walk claim re-
   first); fire never got a hot marker, 2×2 lava pools 8–9 blocks away under a shallow look none either; lava markers
   sat half under the surface. Custom command descriptions (plain strings in commands.js) show in English in a Russian
   client's chat autocomplete; the eject confirmation (MessageFormData) body draws in the smooth font (v0.1 too).
+Second fix round, 2026-12-17/18 (E2E on BDS 1.26.66.1 and 1.26.70.3 in Docker under emulation on this Mac unless
+marked, never the iPad; each in a committed test, re-checked by its round's reviewer):
+- F75 (E2E 'viewfinder: thermal v0.2 water counts as a wall', both builds; refines F23 and F74) getBlockFromRay with
+  includeLiquidBlocks true and includePassableBlocks false passes 1, 3 and 6 blocks of water and returns the block
+  under it; with includePassableBlocks true it returns the water at the surface. `getBlock` of water: isLiquid true,
+  isWaterlogged false; a cow standing on the floor of water 1–6 deep reads `isInWater` true.
+- F76 (E2E 'viewfinder: thermal v0.2 hot blocks the walk missed', both builds) No getBlockFromRay returns fire or soul
+  fire: aimed at a fire cell's middle, passable blocks on or off, the ray lands on the block behind; `getBlock` reads
+  'minecraft:fire' (block_colors_v1 flags both fires hot). Read in the cell in front of a struck face, fire was marked
+  5 ticks after the raise; the jittered grid marked the test's 2×2 lava and magma pools at 65 ticks (its 4th cycle).
+- F77 (E2E 'viewfinder: thermal v0.2 the water walks' cost', Date.now in 1-ms steps over 15 emissions, a loaded Mac)
+  A `getBlock` read with isLiquid costs 10.7 µs on 1.26.66.1 — the iPad's build — and 2.7 µs on 1.26.70.3 (4×); an
+  occlusion getBlockFromRay to a mob 10–25 blocks away 20 / 10 µs. 40 squids 1–6.5 blocks under an 8-deep sea need
+  527–530 water reads an emission (8 ms / 3 ms) without WATER_READ_BUDGET; with it the emission tick averaged 7.4 ms on
+  1.26.66.1 and 5.0–5.8 ms on 1.26.70.3, against 3.7 / 5.1 ms for the 28-cow herd in the same runs. Squids under
+  slowness 255, teleported back every tick, stay put and read `isInWater` true.
+- F78 (the same E2E as F76, both builds) The hot grid's rays (includePassableBlocks true) strike a standing torch and a
+  lantern by their shapes: both marked 6–8 ticks after the raise.
+- F79 (E2E 'capture: map_color probe', plains; corrects F8 for 1.26.70.3) BDS 1.26.30.5 and 1.26.66.1 alike: grass
+  block, short grass and fern color 1, tintedColor (0.573, 0.737, 0.345), method Grass; leaves color 0.541 × the
+  foliage tint — oak, jungle, acacia, dark oak, mangrove (0.25, 0.361, 0.098) DefaultFoliage, birch (0.272, 0.354,
+  0.18) BirchFoliage, spruce (0.206, 0.325, 0.206) EvergreenFoliage (the frozen table holds birch and spruce leaves for
+  untinted); vine color 0.667, tinted (0.308, 0.444, 0.12); water tinted (0.118, 0.355, 0.961); tall_dry_grass (1, 1,
+  0), method None; NO map_color: tall grass (both halves), large fern, bush, reeds, azalea and cherry leaves,
+  waterlily, poppy, oak sapling, melon stem, firefly bush. BDS 1.26.70.3: the tinted ones the same, but EVERY probed
+  block has a map_color — the untinted ones their map colour with method None (tall grass and its kin, poppy, sapling,
+  azalea leaves, waterlily (0, 0.486, 0); cherry leaves (0.949, 0.498, 0.647)). Today's code reads map_color only for
+  biome-tinted table entries (with biomeTints birch and spruce leaves too), the grass-tinted ground under a
+  GROUND_TINTED plant and unknown ids — never the plant's own.
+- F80 (the retail calibration: Android 26.70 in the emulator — software GLES, NOT the iPad — against BDS 1.26.70.3,
+  plains, time 1300; the same pose on screen and in a picture; tests/unit/sky.test.mjs RETAIL, develop.test.mjs,
+  capture_rules.test.mjs RETAIL_LEAVES) The 160×120 picture at vfov 60 maps onto the raised 4:3 window as x = 1203 +
+  (i − 80)·9.1, y = 549 + (j − 60)·8.93 screen px (fitted on the wool wall's block edges; the walk skeptic's f = 857 px
+  does not fit it). Grass top (82,105,51) over 5,763 cells on two poses (a reviewer's own sample (81.9,105.6,51.0))
+  where the tint-ramp entry gives (158,186,102); tall grass (77,99,50); oak leaves: tops (38–48,54–68,15–19),
+  north/south faces (33–45,47–65,13–18), east/west (32–40,47–55,13–16). Clear sky by elevation: 2–8° (142,181,226),
+  10° (133,173,226), 14.3° (120,162,226), 20° (111,155,226), 31° (103,148,226); rain: horizon (123,138,154), 31°
+  (124,127,131); midnight (10,13,23) throughout (a walker's shot assumed at time 18000). The sun: a white square
+  centred 32.3° up (the celestial curve gives 32.0°, the old linear angle 19.5°), 8.5° across; its halo adds
+  +64/+64/+26 at its edge and is gone by 15.5°. In rain blocks show 0.85 of their clear colour (the L 12 brightness,
+  0.837, already gives it). Off and not calibrated: a pond's dirt bottom under water, game (59,100,124) vs picture
+  (81,99,160); wool and concrete 1.2–1.3× brighter in the picture (lime (81,139,12) vs (65,109,14): map colours
+  brighter than the textures, FACE_SHADE E/W 0.65 vs ~0.6); no haze on the game's screen where the picture's starts at
+  48 blocks; grass-block sides are dirt in the game; flowers have the PLANT colour (0,124,0) in the frozen table, the
+  game shows poppies, dandelions and cornflowers red, yellow and blue. No samples of sunrise, sunset, dusk, dawn,
+  thunder, the moon, or grass under water.
+- F81 (sim kit, both builds) A simulated player's getHeadLocation() is 1.52 above its feet (y −58.48 at feet −60), not
+  a real player's 1.62: the thermal E2E's torch and lantern spots were computed for eyes 1.42–1.62.
+- F82 (kit) (a) `*.lang merge=union` duplicates a key not only when two branches change the same line but also
+  ADJACENT lines — git's conflict region spans both and union keeps both sides: the base's
+  `filmcam.guide.camera.pending` came back beside the texts round's (bf980bb). Before a parallel round edits lang
+  lines, compare their neighbours with the other branches; after the merge drop the copy equal to the merge base's value
+  and let the lang tests (duplicate keys, the separator rule) confirm. (b) The `/filmcam:inspect` E2E test (e2e_book.js)
+  is tagged `{ nocheats: true }`, like the whole flows: a round that edits a tagged test runs `--nocheats` (with a
+  filter 836 checks, ~10 minutes). (c) A thermal E2E scene pins its mobs (slowness 255, grown up — F55) and keeps its
+  own hot or occluding blocks off every line of sight to them: 'viewfinder: the joystick' failed about once a run with
+  a walking cow whose lines crossed the test's magma block — not a lag (every emission reads a fresh box). (d) A test
+  that compares captures cast in different ticks starts with `settledClearSky` (e2e_capture.js: `weather clear`, then
+  until the open sky's light at the world's top holds 80 ticks — 120–200 ticks seen) and checks the light again at the
+  end; doWeatherCycle stays on (F60). (e) A module-level console.warn collector also collects the harness's
+  FILMCAM_E2E lines (a check's detail can quote the log): filter them out before counting.
 
 ## Testing
-- `npm test` (unit: 1271 tests after the v0.2 fix round, 2026-12-18; 1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
+- `npm test` (unit: 1320 tests on the merged 0.2.0 tree after the second fix round, 2026-12-18; 1271 after the first;
+  1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
   `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose; `tests/unit/lang_args.mjs` checks the
   %s count of every {translate} the engine tests build against the lang files), `npm run typecheck` (tsc against the
@@ -799,8 +946,10 @@ Android 26.70 in the emulator, touch, against BDS 1.26.70.3; each walk claim re-
   `BDS_VERSION=1.26.30.5 tests/e2e/run.sh` (the minimum game — full suite, it has world-level simulated players);
   `BDS_VERSION=1.26.70.3 tests/e2e/run.sh` (the newest, = the retail client); `--nocheats` (the tests tagged
   `{ nocheats: true }` on a cheats-off server); `--bots` (real clients, cheats off; bedrock-protocol 3.61.0 → BDS
-  1.26.66.1 only). The integrated v0.2 (2026-12-17): 1316 checks per full run on 1.26.66.1 (1316/1316; about 20
-  minutes), the release's runs are in docs/v0.2.0-RN.md; v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
+  1.26.66.1 only). Checks per full run on 1.26.66.1 (about 18–20 minutes): 1316 at the integration (2026-12-17), 1460
+  after the first fix round (the merged e941a91: 1460/1460 on 1.26.66.1 and 1.26.70.3, `--nocheats` 1296/1296), on the
+  second round's branches 1500 (thermal), 1481 (picture) and 1467 (texts); the 0.2.0 build's battery goes into
+  docs/v0.2.0-RN.md ("Tests run"); v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
   `.data-<v>-sN`, build `.build-sN`, bot port 19170+N, lock `/tmp/bedrock-locks/filmcam-e2e-sN`; at most three BDS at
@@ -823,10 +972,16 @@ Android 26.70 in the emulator, touch, against BDS 1.26.70.3; each walk claim re-
   A check on random positions (jittered thermal markers) needs its false-failure rate COMPUTED before its threshold is
   chosen (one was a 1-in-385 flake). The slot worlds persist between runs: a test that relies on a block sets it.
   Pixel-comparing capture tests pin the weather themselves (a natural thunderstorm in the E2E world once moved a whole
-  picture's light), never by switching the weather cycle off (the weather tests need it, F60).
+  picture's light), never by switching the weather cycle off (the weather tests need it, F60): `settledClearSky`
+  (F82). Before the lead merges parallel branches, a reviewer's trial integration in a scratch clone (both merge orders,
+  the contract patches, npm test) finds the merge hazards (F82: the lang union).
 - Still manual (`QUESTIONS.md`): sounds and their loudness (the emulator's audio is silent, F58), fun/feel, the
   iPad/PS5 layouts, a real double tap on the iPad (on the retail emulator's touch screen it is one frame, F72; sims
-  cannot tap twice within 10 ticks, F68).
+  cannot tap twice within 10 ticks, F68). Since the second fix round also: the colours on the iPad's screen (calibrated
+  on the emulator's software renderer, F80), every thermal change on a rendering client (a 3-thick wall at a slant,
+  water — markers steady over a school of fish —, fire, torches and lanterns, lava and magma discs whole, a far pool
+  within ~4 s, a herd), and whether U+00A0 keeps '∙' off a line start in the iPad's form bodies (a Prank Chest fact from
+  the chat, not checked on a form body).
 
 ## Release (skill §18, §21)
 1. Bump the version everywhere at once (BP header + modules, RP header + module, BP→RP dependency, main.js `VERSION`,
@@ -860,3 +1015,11 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   person itself). 'Stand still to aim' became 'Hold still to aim' (a hovering flyer cannot stand).
 - [Discard the film] for a film whose frames this version cannot read (they stay for a newer version), and the
   deletion of an unreadable Photo Frame record on a break, a pop or a new hang.
+- The second fix round: `HOT_PULL` (a hot marker pulled 0.1 toward the eye sat half under lava and magma — HOT_LIFT);
+  the thermal wall test on the span ALONG the line (occluderThickness); the sky's round sun on a linear angle and its
+  constants `discWeight`, `SUN_RADIUS_DEG`, `MOON_RADIUS_DEG`, `HALO_SCALE`, `SUN_HALO_A`, `GRADIENT_TOP` (the
+  celestial curve, square sun and moon, SUN_HALO_ADD / SUN_HALO_END_DEG, HORIZON_BAND_DEG / GRADIENT_DEG); a roll
+  record this version cannot read recreated (by '', seen = now) or deleted at load (it is kept: opaque rolls);
+  'Film loaded ∙ frames: 12' at a roll's first shot (now 'Click! Film loaded ∙ frames left: 11'); 'Stored frames' as
+  a /filmcam:inspect label ('Stored frame numbers'); the one-line process list
+  'Process: As shot (Full color — frames: 3)' (one line per process now).
