@@ -10,8 +10,9 @@ import {
     PROCESSES, PROCESS_SECTION, FACE_SHADE, FLOOR, FLOOR_SKYLESS, GAMMA, IR_HEAT, IR_FOLIAGE, IR_EMISSIVE,
     LEVELS, LEVEL_GAMMA, TC_GREY, TC_COUNT, TC_GLYPH_BASE, NIGHT_RAMP, IR_RAMP,
     develop, prepareDevelop, developRows, developPixel, pixelColor, brightness, nightBrightness, irLevel, isProcess,
-    levelIndex, rgbCode, greyCode, codeColor, isTcCode, rampColor, nightLevel,
+    levelIndex, rgbCode, greyCode, codeColor, isTcCode, rampColor, nightLevel, TINT_TEXTURE, isTintedFoliage,
 } from "../../src/behavior_pack/scripts/core/develop.js";
+import { ALBEDO_V1 } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
 import {
     packPixel, hazeWord, depthCode, depthDistance, KIND_SKY, KIND_HAZE, KIND_BLOCK, KIND_ENTITY,
     FACE_UP, FACE_NS, FACE_EW, FACE_DOWN, FLAG_FOLIAGE, FLAG_EMISSIVE, FLAG_WATER, FLAG_GLASS,
@@ -188,6 +189,71 @@ test("the golden scene's processes differ from each other and from sky to sky", 
     // them apart only by the grain, seeded by the tick)
     assert.equal(sha(develop(words, HEADERS.noon, "night")), sha(develop(words, HEADERS.sunset, "night")));
     assert.equal(seen.size, Object.keys(HEADERS).length * (PROCESSES.length - 1) + 1 - 1);
+});
+
+// ── biome tints as the game draws them (retail calibration, 2026-12-17) ─────────────────────────────────────────────
+
+test("TINT_TEXTURE: a biome-tinted block (foliage flag, an albedo of the tint ramp) develops at 0.55 of its albedo — the grass's tint-ramp entry lands on the retail game's grass (82, 105, 51) to the level", () => {
+    assert.equal(TINT_TEXTURE, 0.55);
+    // the grass block of the walk's scene: map_color tintedColor (146, 188, 88) → tint-ramp entry 86 (158, 186, 102)
+    const grass = nearBlock({ albedo: 86, heat: 3, flags: FLAG_FOLIAGE });
+    assert.deepEqual([...ALBEDO_V1[86]], [158, 186, 102]);
+    assert.ok(isTintedFoliage(grass));
+    const GAME = [82, 105, 51]; // retail Android 26.70, plains, tod 1300, L 15, the top face (CAP sk-020 and 091: 5,763 cells)
+    assert.deepEqual(codeColor(one(grass, HEADERS.noon, "color")), GAME.map((v) => codeColor(rgbCode(v / 255, v / 255, v / 255))[0]),
+        "the game's grass on the 16 levels");
+    assert.deepEqual(codeColor(one(grass, HEADERS.noon, "color")), [81, 99, 49]);
+    const c = color(grass);
+    assert.ok(c.every((v, k) => Math.abs(v * 255 - ALBEDO_V1[86][k] * 0.55) < 1e-9), "× 0.55 before the quantization");
+    // v0.2 before the calibration (tintTexture 1): the tint itself, the pale khaki the walk saw (160, 182, 99)
+    const ctx1 = prepareDevelop({ ...HEADERS.noon }, "color", { tintTexture: 1 });
+    assert.deepEqual(codeColor(developPixel(ctx1, grass, 0, 0, [0, 0, 0])), [160, 182, 99]);
+    // leaves (the biomeTints rule's entry 88 for the plains oak) on a north face: within a level of the game's (39, 56, 16)
+    const oak = nearBlock({ albedo: 88, heat: 3, face: FACE_NS, flags: FLAG_FOLIAGE });
+    const got = color(oak).map((v) => v * 255);
+    assert.ok(got.every((v, k) => Math.abs(v - [39, 56, 16][k]) <= 6), `oak leaves ${got.map(Math.round)}`);
+});
+
+test("TINT_TEXTURE reaches only biome tints: no foliage flag, an albedo outside the tint ramp, entities, sky and haze develop as before; light, shade, warm tint and haze still apply on top; B/W and negative follow the colour, night its luma; IR not at all", () => {
+    const base = { L: 15, S: 15, heat: 3, face: FACE_UP, depth: 0 };
+    const cases = [
+        [nearBlock({ ...base, albedo: 86, flags: 0 }), false, "a tint-ramp entry without the flag (the add-on's own blocks use some as plain colours)"],
+        [nearBlock({ ...base, albedo: 7, flags: FLAG_FOLIAGE }), false, "foliage in a map colour (flowers, crops: PLANT)"],
+        [nearBlock({ ...base, albedo: 63, flags: FLAG_FOLIAGE }), false, "just below the ramp"],
+        [nearBlock({ ...base, albedo: 128, flags: FLAG_FOLIAGE | FLAG_WATER }), false, "the water ramp, just above it"],
+        [packPixel({ kind: KIND_ENTITY, ...base, albedo: 86, flags: FLAG_FOLIAGE }), false, "an entity"],
+        [nearBlock({ ...base, albedo: 64, flags: FLAG_FOLIAGE }), true, "the ramp's first entry"],
+        [nearBlock({ ...base, albedo: 127, flags: FLAG_FOLIAGE | FLAG_WATER | FLAG_GLASS }), true, "its last, seen through water and glass"],
+    ];
+    for (const [w, tinted, what] of cases) {
+        assert.equal(isTintedFoliage(w), tinted, what);
+        for (const p of ["color", "bw", "negative", "night", "ir"]) {
+            const plain = developPixel(prepareDevelop(HEADERS.noon, p, { tintTexture: 1 }), w, 0, 0, [0, 0, 0]);
+            const now = one(w, HEADERS.noon, p);
+            if (!tinted || p === "ir") assert.equal(now, plain, `${what}: ${p} as before`);
+            else assert.notEqual(now, plain, `${what}: ${p} darker`);
+        }
+    }
+    assert.equal(isTintedFoliage(0), false, "sky");
+    assert.equal(isTintedFoliage(hazeWord(20)), false, "haze");
+    // on top of the factor: brightness, face shade, the block-lit tint and the haze — the same pipeline
+    const tinted = (p) => nearBlock({ albedo: 100, heat: 3, flags: FLAG_FOLIAGE, ...p });
+    const k = (p) => color(tinted(p));
+    const ref = k({});
+    const dim = k({ L: 6, S: 6 }), side = k({ face: FACE_EW }), warm = k({ L: 15, S: 5 });
+    for (let c = 0; c < 3; c++) {
+        assert.ok(Math.abs(dim[c] - ref[c] * brightness(6, false)) < 1e-9);
+        assert.ok(Math.abs(side[c] - ref[c] * FACE_SHADE[2]) < 1e-9);
+    }
+    assert.ok(warm[2] < ref[2] && warm[0] === ref[0], "the warm tint where L > S");
+    const env = skyEnv(HEADERS.noon), far = k({ depth: depthCode((env.fogStart + env.fogEnd) / 2) });
+    assert.ok(Math.abs(far[0] - (ref[0] + (env.fog[0] / 255 - ref[0]) * fogFraction(env, depthDistance(depthCode((env.fogStart + env.fogEnd) / 2))))) < 1e-9, "haze over the darkened colour");
+    // night: the luma × the factor
+    const nctx = prepareDevelop(HEADERS.noon, "night"), nctx1 = prepareDevelop(HEADERS.noon, "night", { tintTexture: 1 });
+    assert.ok(Math.abs(nightLevel(nctx, tinted({}), 0, 0, [0, 0, 0]) - TINT_TEXTURE * nightLevel(nctx1, tinted({}), 0, 0, [0, 0, 0])) < 1e-9);
+    // the factor is per context: a bad option reads the default
+    assert.equal(prepareDevelop(HEADERS.noon, "color", { tintTexture: Number.NaN }).tint, TINT_TEXTURE);
+    assert.equal(prepareDevelop(HEADERS.noon, "color").tint, TINT_TEXTURE);
 });
 
 // ── true-colour codes ────────────────────────────────────────────────────────────────────────────────────────────────
