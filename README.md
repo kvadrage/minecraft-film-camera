@@ -1,13 +1,14 @@
 # Film Camera
 
-A Minecraft Bedrock Edition add-on: a hand-held analog photo camera. Stand still, raise the camera and look through
-its viewfinder — zoom in, switch to night vision or a thermal view — then press the shutter. The pictures go onto a
-film roll you craft from paper. Develop the film at a Darkroom Table with dyes (black & white, full colour, night
-enhancement, infrared) and get snapshots: real pixel pictures of what was in the frame, 160×120 in true colour. (The
-game gives add-ons no screenshots: the camera works the picture out itself, block by block, from what the lens saw.) Give them away, keep them
-in chests, or hang them on a wall in a Photo Frame — anyone can tap it to see the snapshot (in this version the frame
-shows a picture of the process, not the photo itself). Without film the camera still works as
-binoculars, a night-vision device or a thermal viewer.
+A Minecraft Bedrock Edition add-on: a hand-held analog photo camera. Stand still (in Creative you may also hover in
+flight), raise the camera and look through its viewfinder — zoom in, switch to night vision or a thermal view — then
+press the shutter. The pictures go onto a film roll you craft from paper. Develop the film at a Darkroom Table with
+dyes (black & white, full colour, night enhancement, infrared) and get snapshots: real pixel pictures of what was in
+the frame, 160×120 in true colour, with grass, leaves and the sky in the game's own colours. (The game gives add-ons no
+screenshots: the camera works the picture out itself, block by block, from what the lens saw.) Give them away, keep
+them in chests, or hang them on a wall in a Photo Frame — anyone can tap it to see the snapshot (in this version the
+frame shows a picture of the process, not the photo itself). Without film the camera still works as binoculars, a
+night-vision device or a thermal viewer.
 
 > **NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**
 > Free add-on. Contact: kvadrage@gmail.com · [Issues](https://github.com/kvadrage/minecraft-film-camera/issues)
@@ -26,8 +27,9 @@ binoculars, a night-vision device or a thermal viewer.
 
 - **Film Camera** — raise it while standing still (in Creative also while hovering in flight): a 4:3 viewfinder, zoom
   1×, 1.5×, 2×, plain view, night view and a thermal view in which living creatures glow — also through walls up to
-  3 blocks thick, within 28 blocks. The shutter is instant, with the click of a real shutter and the film winder: the
-  frame is finished in the background while you keep shooting. The camera menu (Sneak + Aim) shows the frames shot so
+  3 blocks thick within 28 blocks, and under shallow water (deep water hides them) — and so do fire, lava, magma,
+  torches and lanterns. The shutter is instant, with the click of a real shutter and the film winder: the frame is
+  finished in the background while you keep shooting. The camera menu (Sneak + Aim) shows the frames shot so
   far as negatives, ejects the film and switches mode, zoom and the picture style.
 - **Film Roll** (3 paper + an iron nugget): 12 frames, loaded automatically on the first shot. A finished roll becomes
   **Exposed Film** — look at its negatives any time.
