@@ -131,30 +131,30 @@ function color(word, header = HEADERS.noon) {
  * TINT_TEXTURE moves none: the scene's grass is the GRASS map colour, no tint-ramp entry.
  * Re-recorded 2026-12-18 (v0.2.1: core/sky.js re-fitted to 310 retail poses — the sky by Minecraft's brightness, the sky
  * plane, the view offset, the sunrise tint by the view, rain and thunder greys, the 9.66° sun with its halo table, the
- * textured moon): every Overworld sky moved in colour, B/W and negative, and so did rainNight's night picture (its sky
- * is darker now); IR, the Nether and the night pictures of the day skies kept theirs (the night curve saturates them).
+ * textured moon — and FOG_RANGES.overworld 76…112 instead of 48…104): every Overworld picture moved in colour, B/W and
+ * negative; the night pictures too (the far hills of the scene left the haze); IR and the Nether kept theirs.
  */
 const GOLDEN = {
     noon: {
-        color: "440e6223d539fb3764a0a1ede68a6b5008c4c38a99b3538a123e57d76da2e5a6",
-        bw: "c264e613646c3f21424f5b46b90fc33c5f69dbe0066c3a89695cf7fad31a0fda",
-        night: "0ea72594aa20f26b3e045bb2e03c26a8438ff68dcd745838311601485113745c",
+        color: "ca12e4515db6b9c5b64e629196901486e6f391168f9ba85f8c8b02d343a352f4",
+        bw: "2e76befb4ccefe9790958f25ad81975e6de34e12b7cb9fefbec63be6b05aaa89",
+        night: "ce54d3e5b4b056897eb62b2cb34357a9d1ddc363f43414b9f42f97d102c6fa80",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "77b0a19b446c127f0f7012f3715bcd82ea4e6425868b2965dda7133e553f346b",
+        negative: "c4bb6443c03ac51d4ea080a55deb98501c66eceaadf512ec403b6844a3eedae6",
     },
     sunset: {
-        color: "f20ac00b173c51d789120efd1a9c064e42946b69d6968a2d3c961bf40b4a3042",
-        bw: "a296f2f2da9164672d7a4a2ae59f00b5dedf1cd0714edfc95fd47378eb16bf12",
-        night: "0ea72594aa20f26b3e045bb2e03c26a8438ff68dcd745838311601485113745c",
+        color: "74d36b3a2b5b36ce8d95c08f67db17d3ec625badfd0a86caeb4ed5d94d558200",
+        bw: "ea39c2658f7dccea8d06af09b34ba510c0b9ca9ae649ea09c5120b04afeae67b",
+        night: "ce54d3e5b4b056897eb62b2cb34357a9d1ddc363f43414b9f42f97d102c6fa80",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "ce51e3787b598c349c7265921a8036dd01bc4b8c5fd97aff829d7e7a814f6bdf",
+        negative: "38c0093bd569f8d5114b8c946f4cf04926c62e1976c30a00fe8866ddadba7dee",
     },
     rainNight: {
-        color: "655b48abf0103982616e075aef452b3ef04950ea05127c17abea6609ac3f0eb2",
-        bw: "5f7ad358a3b1f7481393249a82bd38f520ec6dec6c354e3590f5c2a4108a1d6a",
-        night: "44afcc5fc61aec852c75afb61816f2f7f0c785298f06204aaa92a3d75d5b40c4",
+        color: "15527c1d5ff88d71015f3467d524e4e017b981c7a7e658b05862f069760cf391",
+        bw: "706fe202516078cb4d7d54f4bac19c1f27d421cf9828b4e32ff94161041aeef0",
+        night: "fa723b448bf4fdb85e11fd790596938568d2b7750057363ab0c65203a6884309",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "55b87f533365c789b6093c44ec0a5a721a60c9212c53cae9ad357ed9e28069ef",
+        negative: "c24f9d77a833793a49d2c6f92c651302544900715eace179e9e0d2d59ba1b675",
     },
     nether: {
         color: "7964903165250e9a433e2ff2687871e1bd56459ec3f9f82dc4a77a37f9004026",
@@ -164,11 +164,11 @@ const GOLDEN = {
         negative: "d1783678221cb519844a7d7ebdeb49f8ee056b539c90114c1857c977d58e2db1",
     },
     underwater: {
-        color: "3ac3b2f18840144d2cd161cd10c6d0ade13fcc8d25927d7fbbbd2d3b2933194e",
-        bw: "f78b9d0e206c86c87a72291acaf39622b474798bfe562a97191dec86a8020411",
-        night: "aa95fa61aebfc2ea8883792db1eb05da6da25f787a2887565a57b170de542410",
+        color: "6721ba15c14669f47e44a65b96a1fcc928511e489876fa80e7ce8061a22ff8d6",
+        bw: "4628f757a9f946ee9853e09eea6efee35a6fceb166d74a455fc932e2ff3f5714",
+        night: "69d565665284f6780ee7c8703e48f778a3f916ad56288df5a3db6b4ee93fa65f",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "e4469420a68f95af24881990c133e1aa63b3d24b4a01ef71a67a89dba44516cb",
+        negative: "29555dabf587ee127a6124e265cc8139620493799f56b71ef3616fce87981d13",
     },
 };
 

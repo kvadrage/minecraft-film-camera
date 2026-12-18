@@ -29,8 +29,8 @@
 //    Stars (sparse points) are not drawn.
 //  * Nether: one uniform colour per biome = its fog colour (no sky); End: #0B080C.
 //  * Haze (fog): the frame's horizon colour less the view offset (the far terrain on the game's screen fades into exactly
-//    that colour, F100), with a start/end distance per dimension (FOG_RANGES). Underwater (uw) the haze colour is a blue
-//    water fog (what haze words show), but the range stays the
+//    that colour, F100), with a start/end distance per dimension (FOG_RANGES; the Overworld's from the game's own fog,
+//    F106). Underwater (uw) the haze colour is a blue water fog (what haze words show), but the range stays the
 //    dimension's: the capture already mixed the water into every block and entity albedo by its distance (§6,
 //    capture_plan.js waterMix), so a second, short water fog here would tint them twice. Light is NOT here: L already
 //    holds time and weather (F21) — this is only the sky's own colour and the haze it blends toward.
@@ -169,11 +169,15 @@ export const MOON_HALO_END_DEG = 9;
 /** @typedef {{ readonly start: number, readonly end: number }} FogRange */
 /**
  * Fog ranges in blocks: no haze before start, full fog colour at end (haze blend, §9). The same in any weather and
- * under water (see the header).
+ * under water (see the header). The Overworld's is the retail game's own fog (F106): terrain unchanged out to 76 blocks,
+ * then linear to the horizon colour at 112 = the client's render distance of 7 chunks. A host at simulation distance 4
+ * (the iPad) lets the capture resolve terrain out to 64–80 blocks (the ticking chunks, F46; depth code 28 = 73.7
+ * blocks): it stays clear, as on the game's screen (v0.2.0 hazed it from 48 blocks); the far pixels the capture cannot
+ * resolve (haze words) keep the haze colour.
  * @type {Readonly<Record<"overworld" | "nether" | "end", FogRange>>}
  */
 export const FOG_RANGES = Object.freeze({
-    overworld: Object.freeze({ start: 48, end: 104 }),
+    overworld: Object.freeze({ start: 76, end: 112 }),
     nether: Object.freeze({ start: 12, end: 64 }),
     end: Object.freeze({ start: 64, end: 160 }),
 });

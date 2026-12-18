@@ -194,16 +194,19 @@ Added by the second fix round (2026-12-17/18; the same terms):
   From the second fix round: water in front of a mob on land (a waterfall, an aquarium wall) is not seen, and a block
   before the water (a window, leaves) counts the air between as wall — each fix costs rays; the water reads are not in
   the 3 → 6 → 9 backoff; colours still off the game (F80: water bluer, flowers dark green, wool and concrete 1.2–1.3×
-  bright, grass-block sides tinted, the haze from 48 blocks); 16 levels and no dither keep the sky's contour bands and
-  2–3 rings in the sun's halo (the owner disliked grain) — since v0.2.1 the sky's model follows the game at every
-  measured pose (F100–F108) and those 16 levels are its whole remaining error, CIELAB ΔE76 4–7 by clear day (F107;
-  finer sky codes would be a new picture format).
+  bright, grass-block sides tinted); 16 levels and no dither keep the sky's contour bands and 2–3 rings in the sun's
+  halo (the owner disliked grain) — since v0.2.1 the sky's model follows the game at every measured pose (F100–F108)
+  and those 16 levels are its whole remaining error, CIELAB ΔE76 4–7 by clear day (F107; finer sky codes would be a new
+  picture format).
 Added by the sky calibration (v0.2.1, 2026-12-18; the same terms):
 - **The sky re-fitted to the retail game** (`core/sky.js`, calib-sky's 310 poses, F100–F108): every frame developed
   from now on gets it — the beta's undeveloped 0.1.2 and 0.2.0 frames too; developed snapshots never change (decision
   21). The model is the emulator's software renderer's (Android 26.70); the iPad's Metal is not measured.
 - **A level view's sky is flat** (`FLAT_SKY_AT_LEVEL_VIEW`, F102): at a header pitch of exactly 0 the picture draws the
   game's flat sky (seen on the emulator at pitch 0.000; false = the gradient at every pitch).
+- **The Overworld's haze from 76 to 112 blocks** (`FOG_RANGES.overworld`, the game's own fog at render distance 7,
+  F106; was 48 … 104): the terrain a host at simulation distance 4 lets the capture resolve (64–80 blocks) stays clear;
+  past 76 blocks (only a host with more ticking chunks resolves it) it hazes as at render distance 7.
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
@@ -394,8 +397,8 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   moon a 4.9° square (MOON_HALF_DEG 2.45, shrinking alike) of the game's 8×8 texels (MOON_FACE, MOON_TEXELS; other
   phases mixed into the sky by moonIllumination) with MOON_HALO_ADD (16,23,40) fading to MOON_HALO_END_DEG 9°; no stars;
   the haze (env.fog) = the frame's horizon colour less the offset (under water the blue water fog), from FOG_RANGES
-  (Overworld 48 → 104 blocks); the 16 levels leave a few contour bands, on purpose — and are the sky's whole remaining
-  error, F107),
+  (Overworld 76 → 112 blocks, F106); the 16 levels leave a few contour bands, on purpose — and are the sky's whole
+  remaining error, F107),
   `glyphs` (a picture = glyphs U+E200 + code on pages E2–F1, greys on F2; PICTURE_SCALES by width — every picture is
   192 GUI px wide; tiers **fine and text**, a stored 'simple' reads as fine), `caption` (caption lines, lore, biome
   keys).
@@ -1095,7 +1098,7 @@ tests/unit/sky.test.mjs RETAIL holds the game's colours with their poses):
   the camera raised; after a join a copied scene world can still be fading its weather for about 30 s.
 
 ## Testing
-- `npm test` (unit: 1321 tests on fix/v0.2-sky, 2026-12-18 (2 skipped); 1323 on the 0.2.0 tree with the green leaves; 1320 after the second fix round; 1271 after the first;
+- `npm test` (unit: 1322 tests on fix/v0.2-sky, 2026-12-18 (2 skipped); 1323 on the 0.2.0 tree with the green leaves; 1320 after the second fix round; 1271 after the first;
   1209 at the integration; 966 at the beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
   `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose; `tests/unit/lang_args.mjs` checks the
@@ -1190,4 +1193,4 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   `GLOW` drawn on the side of the sun (the sunrise tint by the view), the horizon band and exponential gradient
   `HORIZON_BAND_DEG` / `GRADIENT_DEG` / `zenithShare` (the sky plane: SKY_PLANE_DEG, planeShare), the linear additive
   halo `SUN_HALO_ADD` / `haloWeight` (the SUN_HALO table), the flat moon `MOON_RGB` and v0.1's moon halo `MOON_HALO_A`
-  (MOON_TEXELS / MOON_FACE, MOON_HALO_ADD).
+  (MOON_TEXELS / MOON_FACE, MOON_HALO_ADD); the Overworld haze from 48 blocks (FOG_RANGES 76 … 112).

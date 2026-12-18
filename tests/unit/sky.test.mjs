@@ -15,6 +15,7 @@ import {
     skyColorAt, mixRgb, luma,
 } from "../../src/behavior_pack/scripts/core/sky.js";
 import { forwardFromRotation } from "../../src/behavior_pack/scripts/core/raymath.js";
+import { depthCode, depthDistance } from "../../src/behavior_pack/scripts/core/pixel.js";
 
 /**
  * What the retail game showed (v0.2.1 calibration, 2026-12-18): Android 26.70 in the emulator (software GLES — not the
@@ -445,6 +446,25 @@ test("RETAIL: the level view — at a pitch of exactly 0 the game draws no gradi
     assert.equal(skyEnv({ tod: 1300 }).flat, true, "a header without a pitch develops at pitch 0 (develop.js's default)");
     assert.equal(skyEnv({ tod: 1300, pitch: 0.01 }).flat, false);
     assert.equal(skyEnv({ tod: 1300, pitch: -0.01 }).flat, false);
+});
+
+test("FOG_RANGES: the Overworld's haze from the game's own fog — none to 76 blocks, linear to the horizon colour at 112 (retail, radial: 80–88 0.22, 88–96 0.44, 96–104 0.67, 104–112 0.93); weather never moves it; Nether and End as before", () => {
+    assert.deepEqual({ ...FOG_RANGES.overworld }, { start: 76, end: 112 });
+    const env = skyEnv({ tod: 1300 });
+    for (const [d, f] of [[72, 0], [84, 0.22], [92, 0.44], [100, 0.67], [108, 0.93], [120, 1]]) {
+        assert.ok(Math.abs(fogFraction(env, d) - f) <= 0.06, `${d} blocks: ${fogFraction(env, d)} vs ${f}`);
+    }
+    // the terrain a host at simulation distance 4 lets the capture resolve (its ticking chunks: 64–80 blocks, F46) is not
+    // hazed: every depth code up to 79 blocks (code 28 = 73.7) stands for a distance before the haze
+    assert.equal(depthCode(79), 28);
+    for (let dc = 0; dc <= 28; dc++) assert.equal(fogFraction(env, depthDistance(dc)), 0, `depth code ${dc}`);
+    assert.ok(fogFraction(env, depthDistance(29)) > 0, "code 29 (86 blocks) is a little hazed, as at render distance 7");
+    for (const wx of ["rain", "thunder"]) {
+        const e = skyEnv({ tod: 6000, wx });
+        assert.deepEqual([e.fogStart, e.fogEnd], [76, 112], `${wx}: the same range`);
+    }
+    assert.deepEqual([skyEnv({ dim: "nether" }).fogStart, skyEnv({ dim: "nether" }).fogEnd], [12, 64]);
+    assert.deepEqual([skyEnv({ dim: "the_end" }).fogStart, skyEnv({ dim: "the_end" }).fogEnd], [64, 160]);
 });
 
 test("fog: none before fogStart, all fog colour from fogEnd, linear between; underwater a blue haze colour, same range", () => {
