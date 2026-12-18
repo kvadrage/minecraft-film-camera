@@ -952,6 +952,38 @@ marked, never the iPad; each in a committed test, re-checked by its round's revi
   until the open sky's light at the world's top holds 80 ticks — 120–200 ticks seen) and checks the light again at the
   end; doWeatherCycle stays on (F60). (e) A module-level console.warn collector also collects the harness's
   FILMCAM_E2E lines (a check's detail can quote the log): filter them out before counting.
+Stage R part 1, 2026-12-17/18 (Codex's plan for real client photos; `spikes/screenshot-research/` on the local branches
+`spikes/research-bds` and `spikes/research-client`, each lane re-checked by a skeptic who re-measured the frames and
+re-scanned the worlds; BDS 1.26.30.5 / 1.26.66.1 / 1.26.70.3, cheats off unless said; the client = retail Android 26.70
+in the emulator against BDS 1.26.70.3):
+- F83 **No add-on path keeps a real client frame.** The pixels never leave the photographer's device; in an ordinary
+  world an image reaches another player only through the world's resource packs or the add-on's own drawn data.
+- F84 (the Education items) In an ordinary world `minecraft:camera`, `minecraft:item.camera`, `minecraft:portfolio` and
+  `minecraft:photo_item` are no registered item types (ItemTypes.get undefined, getAll has none, `/give` 'Syntax error:
+  Unexpected'), but `new ItemStack('minecraft:camera')` works on all three builds (portfolio and photo_item from
+  1.26.66.1; 1.26.30.5: 'Invalid item identifier'); `BlockPermutation.resolve('minecraft:camera').getItemStack(1)` gives
+  minecraft:item.camera (back as minecraft:camera after a reload). The script-made camera behaves as vanilla: a charged
+  use of 100000 ticks, used on a block it spawns minecraft:tripod_camera. On the retail client it plays the Education
+  shot — letterbox bars (43 of 540 rows), a black frame, then for ~1 s a polaroid holding a real 1:1 crop of the screen
+  — and keeps NOTHING: no Photo item, the Portfolio says 'You currently have no photos…', [Add Photo] does not count a
+  script-made photo_item, no gallery item, no file on shared storage, no record in the world's LevelDB. The tripod's
+  'Take Picture' draws nothing. The world's Education flag (level.dat `educationFeaturesEnabled`, throwaway copies; on
+  the device the cheat option 'Minecraft Education features', greyed until cheats are on) adds chemistry only (+172
+  item types, +2 entities on every build) — no camera, no portfolio, `/takepicture` 'Unknown command'.
+- F85 (item JSON) A format-1.10 item with `minecraft:use_duration` + the `minecraft:camera` component gets the charged
+  use on BDS (itemStartUse 90000); in format 1.21.120 the component is ignored. BDS writes NO content-log line even for
+  an unknown item component — an empty content log proves nothing about item components.
+- F86 (the game's screenshot, retail) The pause menu's screenshot keeps a clean central 16:9 crop at screen scale (no
+  HUD, held item or RP controls) in Profile → Screenshot gallery (1/100) of that device only. Two buttons inserted at the
+  end of hud_screen's root_panel get no touch; `button.screenshot` as a server form's button does nothing.
+- F87 (JSON UI, retail) Form image controls draw the game's own textures by path (`textures/blocks/diamond_block`,
+  grass, leaves, glass; uv / uv_size crop; a missing path draws the checker) with no texel in our pack; 1,000 static
+  tiles add ~0.1–0.17 s to a form's content. A form draws axis-aligned images only — no perspective, so not a photo.
+  Choosing the texture from the form's text: binding_name_override and a literal '#form_text' fail; a view binding and
+  button icons are untried.
+- F88 (StructureManager) createFromWorld of 64³: 8–17 ms; place of 64³: 158–299 ms in one tick; 65×1×1 throws; a placed
+  copy is alive — copied mobs are new entities that walk and the originals stay (every placement duplicates them); 16³
+  ≈ 20 KB raw (~1 KB deflated), 64³ ≈ 1.05 MB raw (~56 KB deflated) in LevelDB.
 
 ## Testing
 - `npm test` (unit: 1320 tests on the merged 0.2.0 tree after the second fix round, 2026-12-18; 1271 after the first;
