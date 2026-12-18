@@ -1113,7 +1113,7 @@ test("P2 decoder: prefix, size, palette, entries, indices, pixel count, the proc
     }
 });
 
-test("P2 on real captures (the stage-2 spike's frames): every process round-trips exactly; 160×120 ≤ 3.4 K chars in colour, ≤ 7 K with the trials", () => {
+test("P2 on real captures (the stage-2 spike's frames): every process round-trips exactly; 160×120 ≤ 3.6 K chars in colour, ≤ 7 K with the trials", () => {
     const caps = captures();
     assert.equal(caps.length, 12);
     for (const c of caps) {
@@ -1126,7 +1126,9 @@ test("P2 on real captures (the stage-2 spike's frames): every process round-trip
             assert.equal(d.ok, true, `${c.key} ${p}`);
             assert.deepEqual(d.codes, codes);
             if (p === "color") {
-                const limit = c.trials ? 7000 : c.w === 160 ? 3400 : c.w === 120 ? 2600 : 1800;
+                // 3.4 / 2.6 / 1.8 K until v0.2.1's sky: the night capture (tod 14000) now has the game's night gradient and
+                // the full moon's 8×8 texels with its halo — 3,481 / 2,709 / 1,851 chars (core/sky.js; CLAUDE.md F101, F108)
+                const limit = c.trials ? 7000 : c.w === 160 ? 3600 : c.w === 120 ? 2800 : 1900;
                 assert.ok(pic.length <= limit, `${c.key}: ${pic.length} chars`);
             }
             assert.ok(pic.length < 8000, `${c.key} ${p}: under v0.1's cap`);

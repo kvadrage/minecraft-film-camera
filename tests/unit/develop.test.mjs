@@ -20,6 +20,7 @@ import {
 import { PROCESS_RANGES } from "../../src/behavior_pack/scripts/core/codec.js";
 import { skyEnv, fogFraction } from "../../src/behavior_pack/scripts/core/sky.js";
 import { kindOf } from "../../src/behavior_pack/scripts/core/pixel.js";
+import { rayDir } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { captures } from "./captures.mjs";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -129,28 +130,35 @@ function color(word, header = HEADERS.noon) {
  * sunset, rainNight and underwater in colour, B/W and negative, rainNight's night too; IR (no sky) and the Nether (a
  * uniform sky) kept theirs, and so did the night pictures of the two day skies (the night curve saturates them).
  * TINT_TEXTURE moves none: the scene's grass is the GRASS map colour, no tint-ramp entry.
+ * Re-recorded 2026-12-18 (v0.2.1: core/sky.js re-fitted to 310 retail poses — the sky by Minecraft's brightness, the sky
+ * plane, the view offset, the sunrise tint by the view, rain and thunder greys, the 9.66° sun with its halo table, the
+ * textured moon — and FOG_RANGES.overworld 76…112 instead of 48…104): every Overworld picture moved in colour, B/W and
+ * negative; the night pictures too (the far hills of the scene left the haze); IR and the Nether kept theirs.
+ * Re-recorded 2026-12-18 (the sky's fix pass: rain and thunder haze from 26 to 80 blocks, the game's rain fog, F106):
+ * rainNight's colour, B/W, night and negative (its field at 26–80 blocks greys toward the rain horizon); the clear and
+ * underwater pictures kept theirs (the additive moon and the underwater haze by the weather's light change none of them).
  */
 const GOLDEN = {
     noon: {
-        color: "bb7a5bce9a73c04b4aec58c22b11b2b12739826cfc9dff28f125429c0f4bf566",
-        bw: "0e8cbb1b58202b5a05ba0f93f2518fae337023cbb27ab2227c83987c01c68ea8",
-        night: "0ea72594aa20f26b3e045bb2e03c26a8438ff68dcd745838311601485113745c",
+        color: "ca12e4515db6b9c5b64e629196901486e6f391168f9ba85f8c8b02d343a352f4",
+        bw: "2e76befb4ccefe9790958f25ad81975e6de34e12b7cb9fefbec63be6b05aaa89",
+        night: "ce54d3e5b4b056897eb62b2cb34357a9d1ddc363f43414b9f42f97d102c6fa80",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "a17d2b9ab4ee005a4d8cb6da5eae8ae0fd8eaa74d866950a105382ad6932249d",
+        negative: "c4bb6443c03ac51d4ea080a55deb98501c66eceaadf512ec403b6844a3eedae6",
     },
     sunset: {
-        color: "e400ff2dcec00ba729020a12d39b5b3d22ecbca93d4e3da0871a9a737db45fb6",
-        bw: "0cef834931f7025685894faf02b3814a9074282f03b097614ae4a55cbb01fcd1",
-        night: "0ea72594aa20f26b3e045bb2e03c26a8438ff68dcd745838311601485113745c",
+        color: "74d36b3a2b5b36ce8d95c08f67db17d3ec625badfd0a86caeb4ed5d94d558200",
+        bw: "ea39c2658f7dccea8d06af09b34ba510c0b9ca9ae649ea09c5120b04afeae67b",
+        night: "ce54d3e5b4b056897eb62b2cb34357a9d1ddc363f43414b9f42f97d102c6fa80",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "b5411c04c669816a5bca6f148e57f941b190700fb61f4fc2171f2a22fad89a41",
+        negative: "38c0093bd569f8d5114b8c946f4cf04926c62e1976c30a00fe8866ddadba7dee",
     },
     rainNight: {
-        color: "229d32ee99482cc50088825401e8a49b497b0bda2c78686db66a659fc3e4f858",
-        bw: "e49b85e474ba63d61a1f122eb37f1d906083acbb823da03db5ffb2e7b18e255c",
-        night: "d9e460b56f8288bac1cdb845c5ae1d96d7b084f6ad134a99951d17e5c45578de",
+        color: "98e051d3b18709252ee39f3d567fd0c29e0a2bab50187144dad0f8bb04790e0c",
+        bw: "08ce26d42f712b2eb3c5af27e765867c96f312cd58a8ae95a243c61f89155693",
+        night: "c959058f3bd8b60bd48f6b34a2e1f42717fc6d05c3eb956c8897159b3a324e8d",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "ad0302e23bef00923419b65acb5a71098434f7857335729c0f3b09ccf06c1352",
+        negative: "8afb91285bbd7cc16b54be9270bdf2a2a8d09b43eb726d5031ddb84edd50c90f",
     },
     nether: {
         color: "7964903165250e9a433e2ff2687871e1bd56459ec3f9f82dc4a77a37f9004026",
@@ -160,11 +168,11 @@ const GOLDEN = {
         negative: "d1783678221cb519844a7d7ebdeb49f8ee056b539c90114c1857c977d58e2db1",
     },
     underwater: {
-        color: "4ca9d6b1f9e4aa6ee8a97652fbf0e1a3981f2d3f264e61df0641f333bed715ce",
-        bw: "bca27b643e56988406661dca9312255bdd4642ad80de748ba69745e7ff8fa66b",
-        night: "aa95fa61aebfc2ea8883792db1eb05da6da25f787a2887565a57b170de542410",
+        color: "6721ba15c14669f47e44a65b96a1fcc928511e489876fa80e7ce8061a22ff8d6",
+        bw: "4628f757a9f946ee9853e09eea6efee35a6fceb166d74a455fc932e2ff3f5714",
+        night: "69d565665284f6780ee7c8703e48f778a3f916ad56288df5a3db6b4ee93fa65f",
         ir: "3c2ce439ab1c834ef3d866924b76d44993cdf1dc1f820cc88329f0682796cf8d",
-        negative: "2a5b2cc9b4cb9b8e0982108c3f0d8b5d09134cd25597b401b482c0d72e33e88e",
+        negative: "29555dabf587ee127a6124e265cc8139620493799f56b71ef3616fce87981d13",
     },
 };
 
@@ -491,18 +499,68 @@ test("haze: the colour moves toward the fog colour with depth, reaching it past 
     assert.equal(one(hazeWord(31), HEADERS.noon, "color"), rgbCode(fog[0], fog[1], fog[2]));
 });
 
-test("weather never moves the haze: a lit block short of the Overworld haze range develops the same in rain and thunder", () => {
-    const start = skyEnv(HEADERS.noon).fogStart;
-    const codes = [];
-    for (let dc = 0; dc <= 31; dc++) if (depthDistance(dc) <= start) codes.push(dc);
-    assert.ok(codes.some((dc) => depthDistance(dc) > 29), "covers the distances rain fog used to reach (> 29 blocks)");
-    for (const dc of codes) {
+test("rain and thunder bring the haze nearer, as the game's rain fog (F106): a lit block short of 26 blocks develops the same in clear weather, rain and thunder (L holds the light); from 26 blocks it moves toward the grey rain horizon, linearly, all of it from 80; at 26–76 blocks clear weather leaves it alone; under water the clear range in any weather", () => {
+    const rain = { ...HEADERS.noon, wx: "rain" }, thunder = { ...HEADERS.noon, wx: "thunder" };
+    const env = skyEnv(rain);
+    assert.deepEqual([env.fogStart, env.fogEnd, skyEnv(thunder).fogStart, skyEnv(thunder).fogEnd], [26, 80, 26, 80]);
+    const before = [], within = [];
+    for (let dc = 0; dc <= 31; dc++) (depthDistance(dc) <= env.fogStart ? before : within).push(dc);
+    assert.ok(before.some((dc) => depthDistance(dc) > 24) && within.length >= 7, "covers both sides of 26 blocks");
+    for (const dc of before) {
         const w = nearBlock({ albedo: 1, L: 15, S: 15, depth: dc, flags: FLAG_FOLIAGE });
         for (const p of PROCESSES) {
             const ref = one(w, HEADERS.noon, p);
-            assert.equal(one(w, { ...HEADERS.noon, wx: "rain" }, p), ref, `${p} dc ${dc} rain`);
-            assert.equal(one(w, { ...HEADERS.noon, wx: "thunder" }, p), ref, `${p} dc ${dc} thunder`);
+            assert.equal(one(w, rain, p), ref, `${p} dc ${dc} rain`);
+            assert.equal(one(w, thunder, p), ref, `${p} dc ${dc} thunder`);
         }
+    }
+    // farther: the near colour moved toward the rain's haze colour (its grey horizon) by the fog fraction
+    const fog = env.fog.map((c) => c / 255), base = color(nearBlock({ albedo: 29, L: 12, S: 12, depth: 0 }), rain);
+    assert.ok(fog[0] === fog[1] && fog[1] === fog[2] && Math.abs(fog[0] * 255 - 102) < 1e-9, `the rain's grey: ${env.fog}`);
+    let prev = 0;
+    for (const dc of within) {
+        const f = fogFraction(env, depthDistance(dc)), got = color(nearBlock({ albedo: 29, L: 12, S: 12, depth: dc }), rain);
+        assert.ok(got.every((v, k) => Math.abs(v - (base[k] + (fog[k] - base[k]) * f)) < 1e-12), `dc ${dc}: ${got}`);
+        assert.ok(f > prev || f === 1, `dc ${dc}: hazier with the distance`);
+        prev = f;
+        if (depthDistance(dc) >= 80) assert.deepEqual(got, fog, `dc ${dc}: all grey from 80 blocks`);
+        // clear weather leaves it alone out to 76 blocks (the game's clear fog)
+        if (depthDistance(dc) <= 76) assert.equal(one(nearBlock({ albedo: 29, L: 15, S: 15, depth: dc }), HEADERS.noon, "color"), one(nearBlock({ albedo: 29, L: 15, S: 15, depth: 0 }), HEADERS.noon, "color"), `clear dc ${dc}`);
+    }
+    assert.ok(Math.abs(fogFraction(env, depthDistance(25)) - (depthDistance(25) - 26) / 54) < 1e-12, "46 blocks: 37 % of the way");
+    // under water (the capture mixed the water in, §6): the clear range in rain and thunder too — 28–74 blocks unhazed
+    for (const wx of ["rain", "thunder"]) {
+        for (const dc of [22, 25, 28]) {
+            const w = packPixel({ kind: KIND_BLOCK, albedo: 2, L: 12, S: 12, heat: 2, face: FACE_UP, depth: dc, flags: FLAG_WATER });
+            for (const p of PROCESSES) assert.equal(one(w, { ...HEADERS.noon, uw: 1, wx }, p), one(w, HEADERS.noon, p), `${wx} under water dc ${dc} ${p}`);
+            assert.notEqual(one(w, { ...HEADERS.noon, wx }, "color"), one(w, HEADERS.noon, "color"), `${wx} with a dry eye dc ${dc}: hazed`);
+        }
+    }
+});
+
+test("sky pixels are cast at the header's vfov (the zoom): facing the sun (tod 1300, θ 0) the white square spans 2·f·tan 4.83° rows and columns of a 160×120 picture, f = 60/tan(vfov/2) — 18 at 1×, 26 at 1.5×, 36 at 2×; a sun 10° above the view's centre lies f·tan 10° rows up; the top row looks vfov/2 above the view, less half a row", () => {
+    const W = 160, H = 120, DEG = Math.PI / 180, words = new Uint32Array(W * H); // every pixel sky
+    /** How many pixel centres lie within ±s of the picture's middle along a side of n pixels. */
+    const span = (n, s) => Array.from({ length: n }, (_, j) => j).filter((j) => Math.abs(n / 2 - 0.5 - j) <= s).length;
+    for (const [vfov, rows] of [[60, 18], [42.1, 26], [32.2, 36]]) {
+        const f = H / 2 / Math.tan((vfov / 2) * DEG);
+        assert.equal(span(H, f * Math.tan(4.83 * DEG)), rows, `vfov ${vfov}: the expected count`);
+        const hd = { v: 1, w: W, h: H, dim: "minecraft:overworld", tod: 1300, wx: "clear", moon: 0, uw: 0, yaw: -90, pitch: -31.998, vfov };
+        const codes = develop(words, hd, "color");
+        const white = (x, y) => codes[y * W + x] === 0xfff;
+        const col = Array.from({ length: H }, (_, y) => y).filter((y) => white(80, y));
+        const row = Array.from({ length: W }, (_, x) => x).filter((x) => white(x, 60));
+        assert.deepEqual([col.length, row.length], [rows, rows], `vfov ${vfov}: the sun's square, rows × columns`);
+        assert.equal(codes.filter((c) => c === 0xfff).length, rows * rows, `vfov ${vfov}: a square, nothing else white`);
+        // 10° under the sun: its square's middle f·tan 10° rows above the picture's middle (half a row for the perspective)
+        const up = develop(words, { ...hd, pitch: -21.998 }, "color");
+        const ys = Array.from({ length: H }, (_, y) => y).filter((y) => up[y * W + 80] === 0xfff);
+        const mid = (ys[0] + ys[ys.length - 1]) / 2;
+        assert.ok(Math.abs(mid - (H / 2 - 0.5 - f * Math.tan(10 * DEG))) <= 1, `vfov ${vfov}: the sun's middle row ${mid} vs ${(H / 2 - 0.5 - f * Math.tan(10 * DEG)).toFixed(2)}`);
+        // the top row's ray: vfov/2 above the view, less half a row
+        const ctx = prepareDevelop(hd, "color"), v = ctx.env.view, top = rayDir(ctx.cam, 80, 0);
+        const angle = Math.acos(top.x * v.x + top.y * v.y + top.z * v.z) / DEG;
+        assert.ok(Math.abs(angle - Math.atan(Math.hypot(H / 2 - 0.5, 0.5) / f) / DEG) < 1e-6 && top.y > v.y, `vfov ${vfov}: the top row ${angle}° above the view`);
     }
 });
 

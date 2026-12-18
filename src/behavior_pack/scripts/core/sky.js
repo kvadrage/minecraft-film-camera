@@ -1,39 +1,52 @@
 // Sky and fog colours for developing photos (spec §9) — pure (no Minecraft imports), deterministic.
 // Tests: tests/unit/sky.test.mjs.
 //
-//  * Overworld: zenith / horizon / sunset-glow keyframes over the time of day (getTimeOfDay 0..24000: 0 = 06:00,
-//    6000 noon, 12000 sunset, 18000 midnight, 23000 sunrise), interpolated linearly with a wrap at 24000.
-//    Calibrated against the retail game (2026-12-17, the first retail walk of v0.2: Android 26.70 against BDS 1.26.70.3,
-//    the same pose photographed and seen on screen, the screen's sky sampled by the elevation of its rays): the clear day
-//    (tod 1300) is a zenith (101, 146, 226) over a horizon band (142, 181, 226) that holds up to 8° above the horizon and
-//    gives way to the zenith colour as 1 − e^−(elevation − 8°)/8° (within ±2 per channel from 2° to 34°); midnight (tod
-//    18000) is one colour (10, 13, 23) from the zenith to the horizon. The keyframes without a retail sample keep their
-//    proportions: sunrise and sunset are their v0.1 colours scaled per channel like the day key (the day key's new / old),
-//    dusk and dawn are left as they were (v0.1's colours followed the classic Bedrock sky: biome sky 0x78A7FF, day fog
-//    0xC0D8FF — the screen shows them darker, the zenith ×0.84–0.89, the horizon ×0.74–0.89).
-//    No dither (the owner disliked the grain): the 16 levels per channel leave a few contour lines in a smooth sky — the
-//    retuned day sky spans one level of blue and three of red and green (v0.1's: four of red, the lavender came from
-//    red and green stepping apart under a full blue).
-//  * Sun and moon from tod on Minecraft's celestial curve (celestialAngle: the game's own easing, which puts the morning
-//    sun higher than a linear angle — tod 1300: 32° on the curve, 32.3° measured on the retail screen, 19.5° linear); the
-//    sun moves in the east–west plane (rises at +X, noon at the zenith, sets at −X), the moon is opposite and dims with
-//    its phase (0 full … 4 new). Both are SQUARES as the game draws them (the sun 8.6° across, measured; the moon in
-//    v0.1's proportion to it), with their sides along north–south and along their path. Around the sun the sky brightens
-//    as in the game: up to SUN_HALO_ADD added at its edge, fading linearly to nothing SUN_HALO_END_DEG from its centre
-//    (measured: +64 red and green, +26 blue at the edge, gone by 15.5°). Rain and thunder hide both.
-//  * Rain desaturates and darkens, the zenith nearly to a grey, the horizon less (retail, rain at tod 1300: zenith
-//    (124, 126, 129), horizon (123, 138, 154)); thunder keeps v0.1's proportion to rain. Weather renders only in the
-//    Overworld. Weather only colours the sky (§6 step 2, F21): it never changes the haze range, so a lit block before
-//    fogStart develops the same in any weather; beyond it the haze colour (the desaturated horizon) follows the sky.
+// Calibrated against the retail game (v0.2.1, 2026-12-18: Android 26.70 in the emulator, software GLES — not the iPad's
+// Metal; 310 poses on open plains from tod 22000 round to 14000, clear, rain and thunder, 1× and 2×, the sun anywhere in
+// or out of the frame; CLAUDE.md F100–F109). The game's sky follows Minecraft's own formulas, and so does this module:
+//  * The sky by the time of day: the sky brightness b = clamp(2·sunY + 0.5, 0, 1) (sunY = sunDirection(tod).y on the
+//    celestial curve); the zenith colour = SKY_COLOURS[weather].zenith × b, the horizon colour = …horizon ×
+//    (HORIZON_FLOOR + (1 − HORIZON_FLOOR)·b) per channel — so the clear day is one sky from tod 250 to 11750, the night
+//    (b = 0) a horizon (10, 12.5, 23) over a black zenith, dusk and dawn the same formula in between, and morning tod t
+//    mirrors evening (36000 − t) mod 24000 exactly (F101). Rain and thunder are neutral greys by the same formula (F105).
+//  * The gradient by the ray's elevation e is a sky plane: the horizon colour up to SKY_PLANE_DEG, then toward the zenith
+//    colour by s = 1 − tan(SKY_PLANE_DEG)/tan(e) (F102).
+//  * The sunrise and sunset tint: the horizon colour is mixed toward Minecraft's sunrise colour with its alpha ×
+//    cos⁴(θ/2), θ = the angle between the VIEW (the picture's centre ray) and the sun — once per frame, the same in every
+//    column of it (F103). It fades out with the sun SUNRISE_FADE_Y under the horizon. Clear weather only.
+//  * The view offset: the game subtracts one amount from R, G and B over the whole sky AND the haze —
+//    VIEW_OFFSET_SCALE·max(0, cos θ − VIEW_OFFSET_COS), 51 facing the sun, nothing from θ 36.9° on — while the sun is up
+//    (it fades between VIEW_OFFSET_SUN_DEG), in clear weather only; terrain never changes (F100). θ again from the
+//    picture's centre ray: the header's yaw and pitch, the basis develop.js casts the sky's rays with; neither the 4:3
+//    window, the zoom (1× and 2×; the telephoto was not measured) nor where the sun lies in the frame matter (the data
+//    rules all three out).
+//  * The sun: a white square SUN_HALF_DEG·2 = 9.66° across facing the view, smaller the farther it is from the view's
+//    centre (× cos^BODY_SHRINK_POW θ, F104); around it the halo, which takes back part of the offset and adds a glow:
+//    per channel add = c(ψ) + m(ψ)·offset by the angle ψ from the sun's centre (SUN_HALO, out to 21.5°), the same at
+//    every time of day — at sunset too, and with the sun just under the horizon (F104).
+//  * The moon: a textured square MOON_HALF_DEG·2 = 4.9° across (shrinking off the centre like the sun), the full moon's
+//    8×8 texels (MOON_FACE) along its sides, ADDED to the sky as the game blends it (F108: at midnight, over a black sky,
+//    the screen shows the texels themselves; at dusk and dawn the light ones clip to white and the dark ones show the sky
+//    under them), with a bluish halo added (MOON_HALO_ADD at its edge, gone at MOON_HALO_END_DEG). Rain and thunder hide
+//    sun and moon. Stars (sparse points) are not drawn.
 //  * Nether: one uniform colour per biome = its fog colour (no sky); End: #0B080C.
-//  * Haze (fog): the horizon colour without the glow, with a start/end distance per dimension. Underwater (uw) the
-//    haze colour is a blue water fog (what haze words show), but the range stays the dimension's: the capture
-//    already mixed the water into every block and entity albedo by its distance (§6, capture_plan.js waterMix), so
-//    a second, short water fog here would tint them twice. Light is NOT here: L already holds time and weather
-//    (F21) — this is only the sky's own colour and the haze it blends toward.
+//  * Haze (fog): the frame's horizon colour less the view offset (the far terrain on the game's screen fades into exactly
+//    that colour, F100; in rain and thunder the grey rain horizon), with a start/end distance per dimension and, in the
+//    Overworld, per weather (FOG_RANGES: the game's own fog, radial from the eye — clear 76 … 112 blocks, rain and
+//    thunder 26 … 80, F106). Underwater (uw) the haze colour is a blue water fog (what haze words show), but the range
+//    stays the dimension's clear one in any weather: the capture already mixed the water into every block and entity
+//    albedo by its distance (§6, capture_plan.js waterMix), so a second, short water fog here would tint them twice.
+//    Light is NOT here: L already holds time and weather (F21) — this is only the sky's own colour and the haze it
+//    blends toward.
+// The picture shows each channel on 16 levels (develop.js LEVELS): the game's own sky colours already quantize to
+// CIELAB ΔE76 4–7 by clear day (F107) — where the model fits the game (the sky bands at 1× and 2×, the sun, the moon,
+// the haze ranges; not the telephoto, other biomes or moon phases: never measured), no model can come closer within
+// today's codes.
 // Colours are [r, g, b] in 0..255 (floats allowed); directions are unit vectors (raymath.js conventions: +X east,
 // +Y up, +Z south). Pictures are developed from the raw frame, so a retune here reaches every frame developed after it,
 // v0.1 frames included; a developed snapshot keeps its picture (decision 21).
+
+import { forwardFromRotation } from "./raymath.js";
 
 export const TICKS_PER_DAY = 24000;
 
@@ -43,27 +56,147 @@ export const DIM_END = "minecraft:the_end";
 
 /** @typedef {[number, number, number]} RGB 0..255 per channel */
 /** @typedef {{x: number, y: number, z: number}} Vec3 */
+/** @typedef {{ zenith: RGB, horizon: RGB }} SkyColours */
+
+/** @param {number} r @param {number} g @param {number} b @returns {Readonly<RGB>} */
+const rgb = (r, g, b) => /** @type {Readonly<RGB>} */ (Object.freeze([r, g, b]));
+
 /**
- * One keyframe: zenith and horizon colours, and the sunset glow (colour + strength 0..1) the horizon takes on
- * toward the sun.
- * @typedef {{ t: number, zenith: RGB, horizon: RGB, glow: RGB, glowA: number }} SkyKey
+ * The Overworld's sky colours at full sky brightness (b = 1), by weather. Retail (F101, F105): the clear day's zenith
+ * (120.8, 167.3, 255) — the plains' sky colour 0x78A7FF — and horizon (170, 209, 254), measured facing away from the sun
+ * (the same at every daytime tod and azimuth); settled rain a grey zenith 127.2 and horizon 102, thunder 51 and 102.
+ * @type {Readonly<Record<"clear" | "rain" | "thunder", Readonly<{ zenith: Readonly<RGB>, horizon: Readonly<RGB> }>>>}
  */
+export const SKY_COLOURS = Object.freeze({
+    clear: Object.freeze({ zenith: rgb(120.8, 167.3, 255), horizon: rgb(170, 209, 254) }),
+    rain: Object.freeze({ zenith: rgb(127.2, 127.2, 127.2), horizon: rgb(102, 102, 102) }),
+    thunder: Object.freeze({ zenith: rgb(51, 51, 51), horizon: rgb(102, 102, 102) }),
+});
+/**
+ * The sky brightness b = clamp(SKY_BRIGHTNESS_GAIN·sunY + SKY_BRIGHTNESS_BIAS, 0, 1) (Minecraft's; retail F101: every
+ * measured tod's horizon within ±1 level): 1 from tod 250 to 11750, 0 from about 13700 to 22300.
+ */
+export const SKY_BRIGHTNESS_GAIN = 2;
+export const SKY_BRIGHTNESS_BIAS = 0.5;
+/**
+ * The share of its colour the horizon keeps at b = 0 (Minecraft's fog colour × (0.94b + 0.06) for red and green,
+ * (0.91b + 0.09) for blue; retail F101: the night horizon (10, 12, 22), dusk 13000 (71, 87, 110)).
+ */
+export const HORIZON_FLOOR = rgb(0.06, 0.06, 0.09);
+/** The horizon colour holds up to this elevation; above it the zenith's share is 1 − tan(SKY_PLANE_DEG)/tan(e) (F102). */
+export const SKY_PLANE_DEG = 7.65;
+/**
+ * At a pitch of exactly 0 the game draws no gradient: its whole sky is the frame's horizon colour, tint and view offset
+ * as usual (F102; retail: pitch 0.000 flat, ±0.5° normal; the sun's halo on top as anywhere). A header keeps the pitch to
+ * 0.01°, so a header pitch of 0 stands for |pitch| < 0.005° — in practice the exact 0 a player has after a spawn or a
+ * teleport, until the view tilts (a header without a pitch develops at pitch 0, develop.js's default, and so flat too).
+ * false = the gradient at every pitch.
+ */
+export const FLAT_SKY_AT_LEVEL_VIEW = true;
 
-const GLOW = /** @type {RGB} */ ([255, 150, 80]);
+/**
+ * Minecraft's sunrise and sunset colour while |sunY| ≤ SUNRISE_SUN_Y (F103): g = sunY/0.4·0.5 + 0.5, the colour
+ * 255·(0.3g + 0.7, 0.7g² + 0.2, 0.2), its alpha (1 − (1 − sin πg)·0.99)²; under the horizon the alpha fades by
+ * clamp(1 + sunY/SUNRISE_FADE_Y, 0, 1) — gone with the sun 3.7° under (retail: w 0.92 … 0.06 at −0.24° … −3.47°).
+ */
+export const SUNRISE_SUN_Y = 0.4;
+export const SUNRISE_FADE_Y = 0.065;
 
-/** Overworld keyframes, sorted by t (ticks of getTimeOfDay). @type {ReadonlyArray<Readonly<SkyKey>>} */
-export const OVERWORLD_KEYS = Object.freeze(/** @type {SkyKey[]} */ ([
-    // v0.1 [96, 140, 222] / [214, 186, 168] scaled like the day key
-    { t: 0, zenith: [81, 122, 197], horizon: [158, 156, 149], glow: [255, 160, 90], glowA: 0.6 }, // 06:00 sunrise
-    { t: 1000, zenith: [101, 146, 226], horizon: [142, 181, 226], glow: GLOW, glowA: 0 }, // day (retail, tod 1300)
-    { t: 11000, zenith: [101, 146, 226], horizon: [142, 181, 226], glow: GLOW, glowA: 0 }, // late afternoon
-    // v0.1 [90, 122, 204] / [214, 176, 160] scaled like the day key
-    { t: 12000, zenith: [76, 107, 181], horizon: [158, 147, 142], glow: [255, 140, 70], glowA: 0.65 }, // 18:00 sunset
-    { t: 13000, zenith: [24, 30, 64], horizon: [62, 48, 76], glow: [200, 90, 60], glowA: 0.3 }, // dusk
-    { t: 14000, zenith: [10, 13, 23], horizon: [10, 13, 23], glow: GLOW, glowA: 0 }, // night (retail, tod 18000)
-    { t: 22000, zenith: [10, 13, 23], horizon: [10, 13, 23], glow: GLOW, glowA: 0 }, // before dawn
-    { t: 23000, zenith: [28, 36, 78], horizon: [78, 60, 84], glow: [220, 110, 70], glowA: 0.3 }, // dawn
-]).map((k) => Object.freeze(k)));
+/**
+ * The view offset (F100): VIEW_OFFSET_SCALE·max(0, cos θ − VIEW_OFFSET_COS) is taken from R, G and B of the whole sky
+ * and the haze, θ = the angle between the view and the sun — retail −51 at θ 0, −45 at 12°, −29 at 24°, −12 at 32°,
+ * −2 at 36°, 0 from 37° on (rms 0.26 levels over 55 poses, at 1× and 2×, the sun inside, outside or off the window).
+ * It fades with the sun's elevation from 0 at VIEW_OFFSET_SUN_DEG[0] to full at VIEW_OFFSET_SUN_DEG[1] (degrees;
+ * retail: about half at −0.24°, none from −1° on). Clear weather only: none in rain or thunder, none toward the moon.
+ */
+export const VIEW_OFFSET_SCALE = 255;
+export const VIEW_OFFSET_COS = 0.8;
+export const VIEW_OFFSET_SUN_DEG = Object.freeze([-0.9, 0.3]);
+
+/** The sun is a square (retail: 158 px at 1×, 316 at 2× = 9.66° across, hard edges, F104); half its side, in degrees. */
+export const SUN_HALF_DEG = 4.83;
+/**
+ * The sun's square shrinks with the angle θ between the view and it: half its side = SUN_HALF_DEG·cos(θ)^BODY_SHRINK_POW
+ * (retail, measured in the sun's own plane: 4.83 at θ 0, 4.70 at 12°, 4.54 at 18°, 4.32 at 24°, 3.80 at 33.7°, 3.68 at
+ * 35.8°, within 0.02° of the law; the same at 1× and 2×, in every direction from the centre and at every tod — F104).
+ * The moon is assumed to do the same (measured near the centre only: 2.40 at 10°).
+ */
+export const BODY_SHRINK_POW = 1.28;
+/** The game draws the sun white (255 in every channel of the screen), at every time of day. */
+export const SUN_RGB = rgb(255, 255, 255);
+/**
+ * The sun's halo (F104), by ψ = the angle from the sun's centre (degrees): rows [ψ, cRG, mRG, cB, mB] — red and green
+ * get cRG + mRG·offset, blue cB + mB·offset, added to the sky (which already lost the offset): near the sun the offset is
+ * taken back and a glow added, the same at every time of day (retail, least squares over 45,000 grid samples of the
+ * clear poses within 21° of the sun, 1° rings, rms 2.2–3.4 levels on red and green — the game's halo is a blocky
+ * texture —, 0.7–1.8 on blue). Linear between the rows; the first row's values up to the sun's edge, nothing beyond the
+ * last.
+ * @type {ReadonlyArray<readonly number[]>}
+ */
+export const SUN_HALO = Object.freeze([
+    [5.5, 30.67, 0.945, 12.47, 0.37], [6.5, 25.77, 0.901, 10.04, 0.373], [7.5, 20.49, 0.879, 7.38, 0.373],
+    [8.5, 17.32, 0.765, 6.5, 0.31], [9.5, 11.81, 0.731, 4.06, 0.301], [10.5, 7.27, 0.69, 2.04, 0.286],
+    [11.5, 4.02, 0.62, 0.55, 0.263], [12.5, 1.67, 0.526, -0.31, 0.216], [13.5, 0.22, 0.427, -0.86, 0.178],
+    [14.5, -0.9, 0.335, -0.9, 0.126], [15.5, -0.93, 0.232, -0.56, 0.069], [16.5, -0.89, 0.158, -0.25, 0.033],
+    [17.5, -0.77, 0.105, -0.12, 0.016], [18.5, -0.38, 0.057, 0, 0.005], [19.5, -0.12, 0.024, 0, 0.002],
+    [20.5, 0, 0.012, 0, 0], [21.5, 0, 0, 0, 0],
+].map((r) => Object.freeze(r)));
+/** Beyond this angle from the sun's centre there is no halo (the table's last row). */
+export const SUN_HALO_END_DEG = 21.5;
+
+/** The moon is a square too (retail: the full moon's face 80 px at 1× = 4.9° across, F108); half its side, in degrees, facing the view. */
+export const MOON_HALF_DEG = 2.45;
+/**
+ * The full moon's texel colours: the screen's own values at midnight with the moon at the zenith, over a black sky — so
+ * exactly what the game adds to the sky (F108: at tod 13000 the texel (80, 86, 102) over the sky (71, 87, 110) shows
+ * (151, 173, 212), the light texels clip to white).
+ */
+export const MOON_TEXELS = Object.freeze([
+    rgb(217, 228, 255), rgb(175, 184, 204), rgb(144, 151, 165), rgb(116, 125, 147), rgb(95, 103, 122), rgb(80, 86, 102),
+]);
+/**
+ * The full moon's 8×8 face: MOON_TEXELS indices, row 0 along +v (its path's forward side: west at the zenith), column 0
+ * at −u (north) — read off the retail screen at tod 18000 (the moon at the zenith).
+ * @type {ReadonlyArray<ReadonlyArray<number>>}
+ */
+export const MOON_FACE = Object.freeze([
+    [0, 0, 0, 0, 2, 0, 5, 4],
+    [0, 2, 1, 0, 0, 0, 4, 4],
+    [0, 2, 1, 0, 1, 0, 3, 4],
+    [0, 1, 1, 2, 1, 0, 5, 5],
+    [2, 0, 0, 2, 1, 1, 4, 4],
+    [0, 1, 1, 1, 1, 0, 3, 4],
+    [3, 5, 4, 4, 4, 3, 5, 4],
+    [4, 4, 4, 5, 4, 4, 4, 4],
+].map((r) => Object.freeze(r)));
+/**
+ * The moon's halo: MOON_HALO_ADD added at its edge, fading linearly with the angle from its centre to nothing at
+ * MOON_HALO_END_DEG (retail, the full moon at tod 18000: (16, 23, 40) at its edge, (10, 15, 27) at 4.5°, gone by 9°).
+ */
+export const MOON_HALO_ADD = rgb(16, 23, 40);
+export const MOON_HALO_END_DEG = 9;
+
+/** @typedef {{ readonly start: number, readonly end: number }} FogRange */
+/**
+ * Fog ranges in blocks: no haze before start, full fog colour at end (haze blend, §9), by the distance from the eye. The
+ * Overworld's are the retail game's own fog at the client's render distance of 7 chunks (F106), radial (the same at the
+ * picture's centre and its sides):
+ *  * `overworld`, clear weather: terrain unchanged out to 76 blocks, then linear to the horizon colour (less the view
+ *    offset) at 112. A host at simulation distance 4 (the iPad) lets the capture resolve terrain out to 64–80 blocks (the
+ *    ticking chunks, F46; depth code 28 = 73.7 blocks): it stays clear, as on the game's screen (v0.2.0 hazed it from 48
+ *    blocks).
+ *  * `weather`, rain and thunder with a dry eye: linear from 26 blocks to the grey rain horizon at 80 — 102 by day, 95 at
+ *    sunset, (6, 6, 9) at night; rain and thunder alike (6 retail poses, rms 0.5–1.3 % of the way).
+ * The far pixels the capture cannot resolve (haze words) are the haze colour. Under water the dimension's clear range
+ * holds in any weather (see the header).
+ * @type {Readonly<Record<"overworld" | "weather" | "nether" | "end", FogRange>>}
+ */
+export const FOG_RANGES = Object.freeze({
+    overworld: Object.freeze({ start: 76, end: 112 }),
+    weather: Object.freeze({ start: 26, end: 80 }),
+    nether: Object.freeze({ start: 12, end: 64 }),
+    end: Object.freeze({ start: 64, end: 160 }),
+});
 
 /** Nether biome fog colours (= the whole sky there). @type {Readonly<Record<string, RGB>>} */
 export const NETHER_FOG = Object.freeze({
@@ -81,58 +214,19 @@ export const END_SKY = /** @type {RGB} */ (Object.freeze([11, 8, 12]));
 /** Underwater haze colour, by day and by night (mixed by the day level). */
 export const WATER_FOG_DAY = /** @type {RGB} */ (Object.freeze([40, 82, 160]));
 export const WATER_FOG_NIGHT = /** @type {RGB} */ (Object.freeze([8, 14, 36]));
-
-/** @typedef {{ readonly start: number, readonly end: number }} FogRange */
 /**
- * Fog ranges in blocks: no haze before start, full fog colour at end (haze blend, §9). The same in any weather and
- * under water (see the header).
- * @type {Readonly<Record<"overworld" | "nether" | "end", FogRange>>}
+ * The underwater haze's day level in the Overworld = the sky brightness b × the share of the open sky's light the weather
+ * leaves by day (F61, settled: 15 clear, 12 rain, 10 thunder of 15) — so clear water follows the time of day alone, and
+ * rain and thunder dim it like the light, not like their zenith greys (thunder's 51 would make it a third darker). Not
+ * measured on a client: no retail sample under water in rain or thunder.
+ * @type {Readonly<Record<"clear" | "rain" | "thunder", number>>}
  */
-export const FOG_RANGES = Object.freeze({
-    overworld: Object.freeze({ start: 48, end: 104 }),
-    nether: Object.freeze({ start: 12, end: 64 }),
-    end: Object.freeze({ start: 64, end: 160 }),
-});
-
-/**
- * Weather: desaturation (0..1) toward the colour's own grey and brightness factor, for the zenith (desat, dim) and for
- * the horizon and the glow (hDesat, hDim). Rain from the retail screen (tod 1300, the day key's colours → the rain's):
- * zenith 0.96 / 0.89, horizon 0.54 / 0.78. Thunder (no retail sample) keeps v0.1's proportion to rain (desat ×4/3, at
- * most 1; dim ×0.705). Unknown weather = clear (§6).
- */
-export const WEATHER = Object.freeze({
-    clear: Object.freeze({ desat: 0, dim: 1, hDesat: 0, hDim: 1 }),
-    rain: Object.freeze({ desat: 0.96, dim: 0.89, hDesat: 0.54, hDim: 0.78 }),
-    thunder: Object.freeze({ desat: 1, dim: 0.63, hDesat: 0.72, hDim: 0.55 }),
-});
-
-/**
- * The sun and the moon are squares (retail: the sun 8.6° across at tod 1300; the moon in v0.1's proportion to the sun,
- * 5.5 : 8); half their side, in degrees of angle from the centre to the middle of a side.
- */
-export const SUN_HALF_DEG = 4.3;
-export const MOON_HALF_DEG = 3;
-/** The game draws the sun white (255 in every channel of the screen); the moon pale blue-grey. */
-export const SUN_RGB = /** @type {RGB} */ (Object.freeze([255, 255, 255]));
-export const MOON_RGB = /** @type {RGB} */ (Object.freeze([214, 222, 236]));
-/**
- * The sun's halo: SUN_HALO_ADD added to the sky at the sun's edge, fading linearly with the angle from the sun's centre
- * to nothing at SUN_HALO_END_DEG (retail, tod 1300, measured along the sun's row: +64 / +64 / +26 at 4.5°, +29 / +29 /
- * +11 at 10°, gone by 15.5°).
- */
-export const SUN_HALO_ADD = /** @type {RGB} */ (Object.freeze([64, 64, 26]));
-export const SUN_HALO_END_DEG = 15.5;
-/** The moon's faint halo: at most MOON_HALO_A of the moon colour, out to MOON_HALO_END_DEG (no retail sample: v0.1's). */
-export const MOON_HALO_A = 0.18;
-export const MOON_HALO_END_DEG = 6.6;
-/**
- * The sky's gradient by the ray's elevation: the horizon colour up to HORIZON_BAND_DEG, then toward the zenith colour as
- * 1 − e^−(elevation − HORIZON_BAND_DEG)/GRADIENT_DEG (retail, clear and rain at tod 1300).
- */
-export const HORIZON_BAND_DEG = 8;
-export const GRADIENT_DEG = 8;
+export const WATER_DAY_LIGHT = Object.freeze({ clear: 1, rain: 12 / 15, thunder: 10 / 15 });
 
 const DEG = Math.PI / 180;
+const TAN_PLANE = Math.tan(SKY_PLANE_DEG * DEG);
+const COS_HALO_END = Math.cos(SUN_HALO_END_DEG * DEG);
+const COS_MOON_HALO_END = Math.cos(MOON_HALO_END_DEG * DEG);
 
 /** @param {number} v @param {number} lo @param {number} hi */
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -190,45 +284,6 @@ export function normTod(tod) {
 }
 
 /**
- * The Overworld keyframe at a time of day, interpolated between its neighbours (wrapping 23000 → 24000 = 0).
- * @param {number} tod
- * @returns {SkyKey}
- */
-export function skyKeyframe(tod) {
-    const t = normTod(tod);
-    const keys = OVERWORLD_KEYS;
-    let i = keys.length - 1;
-    for (let k = 0; k < keys.length; k++) if (keys[k].t <= t) i = k;
-    const a = keys[i];
-    const b = keys[(i + 1) % keys.length];
-    const tb = b.t > a.t ? b.t : b.t + TICKS_PER_DAY;
-    const ta = a.t <= t ? a.t : a.t - TICKS_PER_DAY;
-    const f = tb === ta ? 0 : (t - ta) / (tb - ta);
-    return {
-        t,
-        zenith: mixRgb(a.zenith, b.zenith, f),
-        horizon: mixRgb(a.horizon, b.horizon, f),
-        glow: mixRgb(a.glow, b.glow, f),
-        glowA: lerp(a.glowA, b.glowA, f),
-    };
-}
-
-/**
- * Rain desaturates toward the colour's own grey and darkens; clear returns the colour unchanged. `part` "horizon" (the
- * horizon band, the glow and so the haze) takes the weather's horizon factors, anything else the zenith's.
- * @param {ArrayLike<number>} rgb
- * @param {unknown} wx
- * @param {"zenith" | "horizon"} [part]
- * @returns {RGB}
- */
-export function applyWeather(rgb, wx, part = "zenith") {
-    const w = WEATHER[normWeather(wx)];
-    const desat = part === "horizon" ? w.hDesat : w.desat, dim = part === "horizon" ? w.hDim : w.dim;
-    const y = luma(rgb);
-    return [lerp(rgb[0], y, desat) * dim, lerp(rgb[1], y, desat) * dim, lerp(rgb[2], y, desat) * dim];
-}
-
-/**
  * Minecraft's celestial angle of a time of day, 0..1 (0 = the sun at the zenith, 0.25 = the west horizon, 0.5 = straight
  * down, 0.75 = the east horizon): f = frac(tod/24000 − 0.25), then f += (1 − (cos(f·π) + 1)/2 − f)/3 — the game's own
  * easing, which lifts the morning sun and lowers the evening one (tod 0: 12.4° above the east horizon, 1300: 32.0°,
@@ -260,7 +315,8 @@ export function moonDirection(tod) {
 }
 
 /**
- * How lit the moon disc is: 1 at phase 0 (full), 0 at phase 4 (new), by cos (MoonPhaseCount 8). Unknown → 1.
+ * How lit the moon disc is: 1 at phase 0 (full), 0 at phase 4 (new), by cos (MoonPhaseCount 8) — the full moon's texels
+ * and halo are added × this (only the full moon was measured, F108). Unknown → 1.
  * @param {unknown} phase
  * @returns {number}
  */
@@ -271,19 +327,78 @@ export function moonIllumination(phase) {
 }
 
 /**
+ * The sky brightness of a time of day: clamp(2·sunY + 0.5, 0, 1) (see SKY_BRIGHTNESS_GAIN).
+ * @param {number} tod
+ * @returns {number} 0..1
+ */
+export function skyBrightness(tod) {
+    return clamp(SKY_BRIGHTNESS_GAIN * sunDirection(tod).y + SKY_BRIGHTNESS_BIAS, 0, 1);
+}
+
+/**
+ * The Overworld's zenith and horizon colours at a time of day in a weather, before the sunrise tint and the view
+ * offset (the sky facing away from the sun): SKY_COLOURS scaled by the sky brightness (F101, F105).
+ * @param {number} tod
+ * @param {unknown} wx
+ * @returns {SkyColours}
+ */
+export function skyColours(tod, wx) {
+    const c = SKY_COLOURS[normWeather(wx)], b = skyBrightness(tod);
+    /** @type {RGB} */
+    const zenith = [c.zenith[0] * b, c.zenith[1] * b, c.zenith[2] * b];
+    /** @type {RGB} */
+    const horizon = [0, 0, 0];
+    for (let k = 0; k < 3; k++) horizon[k] = c.horizon[k] * (HORIZON_FLOOR[k] + (1 - HORIZON_FLOOR[k]) * b);
+    return { zenith, horizon };
+}
+
+/**
+ * Minecraft's sunrise / sunset colour and its alpha at a time of day (SUNRISE_SUN_Y, SUNRISE_FADE_Y); alpha 0 when the
+ * sun is more than 0.4 of its height from the horizon or SUNRISE_FADE_Y under it.
+ * @param {number} tod
+ * @returns {{ rgb: RGB, alpha: number }}
+ */
+export function sunriseColour(tod) {
+    const f = sunDirection(tod).y;
+    if (f < -SUNRISE_SUN_Y || f > SUNRISE_SUN_Y) return { rgb: [0, 0, 0], alpha: 0 };
+    const g = (f / SUNRISE_SUN_Y) * 0.5 + 0.5;
+    let alpha = (1 - (1 - Math.sin(Math.PI * g)) * 0.99) ** 2;
+    if (f < 0) alpha *= clamp(1 + f / SUNRISE_FADE_Y, 0, 1);
+    return { rgb: [255 * (0.3 * g + 0.7), 255 * (0.7 * g * g + 0.2), 255 * 0.2], alpha };
+}
+
+/**
+ * The view offset of a frame: VIEW_OFFSET_SCALE·max(0, cos θ − VIEW_OFFSET_COS), faded by the sun's elevation (F100).
+ * The caller passes 0 for weather other than clear.
+ * @param {number} cosTheta cos of the angle between the view and the sun
+ * @param {number} sunY the sun direction's y
+ * @returns {number} 0 … 51
+ */
+export function viewOffset(cosTheta, sunY) {
+    const el = Math.asin(clamp(sunY, -1, 1)) / DEG;
+    const [off, full] = VIEW_OFFSET_SUN_DEG;
+    return VIEW_OFFSET_SCALE * Math.max(0, cosTheta - VIEW_OFFSET_COS) * clamp((el - off) / (full - off), 0, 1);
+}
+
+/**
  * Everything development needs about the sky of one frame, computed once per frame.
  * @typedef {{
  *   dim: string, tod: number, wx: "clear" | "rain" | "thunder", uw: boolean,
- *   uniform: RGB | null, zenith: RGB, horizon: RGB, glow: RGB, glowA: number,
- *   sun: Vec3, moon: Vec3, moonLight: number, discs: boolean,
+ *   uniform: RGB | null, zenith: RGB, horizon: RGB, flat: boolean, view: Vec3, cosView: number, offset: number,
+ *   sun: Vec3, sunHalf: number, moon: Vec3, moonHalf: number, moonLight: number, discs: boolean,
  *   fog: RGB, fogStart: number, fogEnd: number
  * }} SkyEnv
+ *   horizon: the frame's horizon colour, the sunrise tint mixed in by the view; flat: no gradient (a level view,
+ *   FLAT_SKY_AT_LEVEL_VIEW); view: the picture's centre ray; cosView: cos of its angle to the sun; offset: the view offset
+ *   taken from the whole sky and the haze; sunHalf, moonHalf: half the side of the sun's and the moon's squares in this
+ *   frame (bodyHalf).
  */
 
 /**
- * The sky of a frame header (fields dim, biome, tod, wx, moon, uw; all optional: Overworld, noon, clear, full moon,
- * dry eye).
- * @param {{ dim?: unknown, biome?: unknown, tod?: unknown, wx?: unknown, moon?: unknown, uw?: unknown }} h
+ * The sky of a frame header (fields dim, biome, tod, wx, moon, uw, yaw, pitch; all optional: Overworld, noon, clear,
+ * full moon, dry eye, yaw 0, pitch 0 — develop.js's defaults). The view is the picture's centre ray, from the header's
+ * yaw and pitch as develop.js casts the frame's rays (the vfov does not matter at 1× and 2×, F100).
+ * @param {{ dim?: unknown, biome?: unknown, tod?: unknown, wx?: unknown, moon?: unknown, uw?: unknown, yaw?: unknown, pitch?: unknown }} h
  * @returns {SkyEnv}
  */
 export function skyEnv(h) {
@@ -293,46 +408,68 @@ export function skyEnv(h) {
     const uw = h.uw === true || h.uw === 1;
     const sun = sunDirection(tod);
     const moon = moonDirection(tod);
+    const num = (/** @type {unknown} */ v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+    const view = forwardFromRotation(num(h.yaw), num(h.pitch));
+    const cosView = clamp(view.x * sun.x + view.y * sun.y + view.z * sun.z, -1, 1);
     /** @type {RGB | null} */
     let uniform = null;
     /** @type {RGB} */
     let zenith = [0, 0, 0];
     /** @type {RGB} */
     let horizon = [0, 0, 0];
-    /** @type {RGB} */
-    let glow = [0, 0, 0];
-    let glowA = 0;
+    let offset = 0;
     /** @type {FogRange} */
     let range = FOG_RANGES.overworld;
     if (dim === DIM_NETHER) {
         const biome = typeof h.biome === "string" ? h.biome : "";
         const c = Object.prototype.hasOwnProperty.call(NETHER_FOG, biome) ? NETHER_FOG[biome] : NETHER_DEFAULT;
         uniform = [c[0], c[1], c[2]];
-        zenith = horizon = glow = uniform;
+        zenith = [c[0], c[1], c[2]];
+        horizon = [c[0], c[1], c[2]];
         range = FOG_RANGES.nether;
     } else if (dim === DIM_END) {
         uniform = [END_SKY[0], END_SKY[1], END_SKY[2]];
-        zenith = horizon = glow = uniform;
+        zenith = [END_SKY[0], END_SKY[1], END_SKY[2]];
+        horizon = [END_SKY[0], END_SKY[1], END_SKY[2]];
         range = FOG_RANGES.end;
     } else {
-        const k = skyKeyframe(tod);
-        zenith = applyWeather(k.zenith, wx, "zenith");
-        horizon = applyWeather(k.horizon, wx, "horizon");
-        glow = applyWeather(k.glow, wx, "horizon");
-        glowA = wx === "clear" ? k.glowA : k.glowA * 0.3;
+        const c = skyColours(tod, wx);
+        zenith = c.zenith;
+        horizon = c.horizon;
+        if (wx === "clear") {
+            const rise = sunriseColour(tod);
+            const w = rise.alpha * ((1 + cosView) / 2) ** 2; // cos⁴(θ/2)
+            if (w > 0) horizon = mixRgb(horizon, rise.rgb, w);
+            offset = viewOffset(cosView, sun.y);
+        } else if (!uw) {
+            range = FOG_RANGES.weather; // the game's rain fog (F106); an eye under water keeps the clear range
+        }
     }
-    let fog = horizon;
+    /** @type {RGB} */
+    let fog = [Math.max(0, horizon[0] - offset), Math.max(0, horizon[1] - offset), Math.max(0, horizon[2] - offset)];
     if (uw) {
         // only the colour: the capture already tinted blocks and entities by their water distance (§6)
-        const dayLevel = dim === DIM_OVERWORLD ? clamp(luma(zenith) / luma(OVERWORLD_KEYS[1].zenith), 0, 1) : 0.3;
+        const dayLevel = dim === DIM_OVERWORLD ? skyBrightness(tod) * WATER_DAY_LIGHT[wx] : 0.3;
         fog = mixRgb(WATER_FOG_NIGHT, WATER_FOG_DAY, dayLevel);
     }
     return {
-        dim, tod, wx, uw, uniform, zenith, horizon, glow, glowA, sun, moon,
+        dim, tod, wx, uw, uniform, zenith, horizon, flat: FLAT_SKY_AT_LEVEL_VIEW && num(h.pitch) === 0, view, cosView, offset,
+        sun, sunHalf: bodyHalf(SUN_HALF_DEG, cosView), moon, moonHalf: bodyHalf(MOON_HALF_DEG, -cosView),
         moonLight: moonIllumination(h.moon),
         discs: dim === DIM_OVERWORLD && wx === "clear",
         fog, fogStart: range.start, fogEnd: range.end,
     };
+}
+
+/**
+ * Half the side of a sky body's square in a frame: full facing the view, × cos(θ)^BODY_SHRINK_POW off its centre (F104);
+ * 0 behind the view (never in a picture).
+ * @param {number} half the body's half side facing the view (SUN_HALF_DEG, MOON_HALF_DEG)
+ * @param {number} cosTheta cos of the angle between the view and the body
+ * @returns {number}
+ */
+export function bodyHalf(half, cosTheta) {
+    return cosTheta > 0 ? half * Math.min(1, cosTheta) ** BODY_SHRINK_POW : 0;
 }
 
 /**
@@ -348,83 +485,115 @@ export function fogFraction(env, d) {
 }
 
 /**
- * Whether a ray meets a square body (the sun, the moon) of half side `halfDeg`: in the plane through the body square to
- * its direction, |u| and |v| ≤ tan(halfDeg) — u along north–south (z), v along the body's path in the east–west plane.
+ * A ray's place on a square body (the sun, the moon) of half side `halfDeg`: in the plane through the body square to its
+ * direction, u along north–south (z) and v along the body's path in the east–west plane (z × body), both as fractions
+ * of tan(halfDeg) — inside the square when |u| ≤ 1 and |v| ≤ 1; null for a ray facing away from it.
+ * @param {Vec3} dir unit ray
+ * @param {Vec3} body unit direction to the sun or moon (in the x–y plane)
+ * @param {number} halfDeg
+ * @returns {{ u: number, v: number } | null}
+ */
+export function squareUV(dir, body, halfDeg) {
+    const c = dir.x * body.x + dir.y * body.y + dir.z * body.z;
+    if (!(c > 0)) return null;
+    const lim = Math.tan(halfDeg * DEG) * c;
+    return { u: dir.z / lim, v: (-dir.x * body.y + dir.y * body.x) / lim };
+}
+
+/**
+ * Whether a ray meets a square body (the sun, the moon) of half side `halfDeg` (see squareUV).
  * @param {Vec3} dir unit ray
  * @param {Vec3} body unit direction to the sun or moon (in the x–y plane)
  * @param {number} halfDeg
  * @returns {boolean}
  */
 export function inSquare(dir, body, halfDeg) {
-    const c = dir.x * body.x + dir.y * body.y + dir.z * body.z;
-    if (!(c > 0)) return false;
-    const lim = Math.tan(halfDeg * DEG) * c;
-    // v: the axis along the path, z × body = (−body.y, body.x, 0)
-    return Math.abs(dir.z) <= lim && Math.abs(-dir.x * body.y + dir.y * body.x) <= lim;
+    const q = squareUV(dir, body, halfDeg);
+    return q !== null && Math.abs(q.u) <= 1 && Math.abs(q.v) <= 1;
 }
 
 /**
- * A halo's share along a ray: 1 at the body's edge (halfDeg from its centre), falling linearly with the angle from its
- * centre to 0 at endDeg; 1 nearer than halfDeg, 0 beyond endDeg.
- * @param {Vec3} dir unit ray
- * @param {Vec3} body unit direction to the sun or moon
- * @param {number} halfDeg
- * @param {number} endDeg
- * @returns {number} 0..1
- */
-export function haloWeight(dir, body, halfDeg, endDeg) {
-    const c = clamp(dir.x * body.x + dir.y * body.y + dir.z * body.z, -1, 1);
-    const ang = Math.acos(c) / DEG;
-    if (ang <= halfDeg) return 1;
-    if (ang >= endDeg) return 0;
-    return 1 - (ang - halfDeg) / (endDeg - halfDeg);
-}
-
-/**
- * The share of the zenith colour at a ray: 0 in the horizon band (elevation ≤ HORIZON_BAND_DEG), then
- * 1 − e^−(elevation − HORIZON_BAND_DEG)/GRADIENT_DEG (retail, see the header).
+ * The zenith's share at a ray: 0 up to SKY_PLANE_DEG of elevation, then 1 − tan(SKY_PLANE_DEG)/tan(e) (F102).
  * @param {Vec3} dir unit ray
  * @returns {number} 0..1
  */
-export function zenithShare(dir) {
-    const e = Math.asin(clamp(dir.y, -1, 1)) / DEG - HORIZON_BAND_DEG;
-    return e > 0 ? 1 - Math.exp(-e / GRADIENT_DEG) : 0;
+export function planeShare(dir) {
+    const h = Math.hypot(dir.x, dir.z);
+    if (!(dir.y > TAN_PLANE * h)) return 0;
+    return h > 0 ? 1 - (TAN_PLANE * h) / dir.y : 1;
 }
 
 /**
- * The sky colour along a unit ray: the horizon-to-zenith gradient by the ray's elevation, the sunset glow on the side
- * of the sun, then the sun's halo and the sun and moon squares (above the horizon only, clear weather only). Uniform
- * skies (Nether, End) ignore the direction.
+ * The sun's halo at ψ degrees from its centre: [cRG, mRG, cB, mB] interpolated in SUN_HALO (the first row's up to it,
+ * zeros beyond the last).
+ * @param {number} psi
+ * @returns {readonly number[]}
+ */
+export function sunHalo(psi) {
+    const t = SUN_HALO;
+    if (!(psi > t[0][0])) return t[0].slice(1);
+    for (let k = 1; k < t.length; k++) {
+        if (psi <= t[k][0]) {
+            const a = t[k - 1], b = t[k], f = (psi - a[0]) / (b[0] - a[0]);
+            return [lerp(a[1], b[1], f), lerp(a[2], b[2], f), lerp(a[3], b[3], f), lerp(a[4], b[4], f)];
+        }
+    }
+    return [0, 0, 0, 0];
+}
+
+/**
+ * The full moon's texel at a place on its square (u, v in −1…1, see squareUV).
+ * @param {number} u @param {number} v
+ * @returns {Readonly<RGB>}
+ */
+export function moonTexel(u, v) {
+    const n = MOON_FACE.length;
+    const i = clamp(Math.floor(((u + 1) / 2) * n), 0, n - 1), j = clamp(Math.floor(((1 - v) / 2) * n), 0, n - 1);
+    return MOON_TEXELS[MOON_FACE[j][i]];
+}
+
+/**
+ * The sky colour along a unit ray: the horizon-to-zenith gradient by the ray's elevation (none in a level view: env.flat),
+ * less the frame's view offset;
+ * then, in clear Overworld weather, the sun's halo (added) and square (white), the moon's halo and face (both added).
+ * Uniform skies (Nether, End) ignore the direction. Every channel 0..255.
  * @param {SkyEnv} env
  * @param {Vec3} dir
  * @returns {RGB}
  */
 export function skyColorAt(env, dir) {
     if (env.uniform) return [env.uniform[0], env.uniform[1], env.uniform[2]];
-    let horizon = env.horizon;
-    if (env.glowA > 0) {
-        const h = Math.hypot(dir.x, dir.z);
-        const sh = Math.hypot(env.sun.x, env.sun.z);
-        const toward = h > 1e-9 && sh > 1e-9 ? (dir.x * env.sun.x + dir.z * env.sun.z) / (h * sh) : 0;
-        // the glow is strongest toward the sun, a little of it all around
-        const w = env.glowA * (0.25 + 0.75 * Math.max(0, toward) ** 2);
-        horizon = mixRgb(horizon, env.glow, w);
-    }
-    let c = mixRgb(horizon, env.zenith, zenithShare(dir));
+    const s = env.flat ? 0 : planeShare(dir), off = env.offset;
+    let r = lerp(env.horizon[0], env.zenith[0], s) - off;
+    let g = lerp(env.horizon[1], env.zenith[1], s) - off;
+    let b = lerp(env.horizon[2], env.zenith[2], s) - off;
     if (env.discs) {
-        if (env.sun.y > -Math.sin(SUN_HALO_END_DEG * DEG)) {
-            if (inSquare(dir, env.sun, SUN_HALF_DEG)) return [SUN_RGB[0], SUN_RGB[1], SUN_RGB[2]];
-            const w = haloWeight(dir, env.sun, SUN_HALF_DEG, SUN_HALO_END_DEG);
-            if (w > 0) c = [Math.min(255, c[0] + SUN_HALO_ADD[0] * w), Math.min(255, c[1] + SUN_HALO_ADD[1] * w), Math.min(255, c[2] + SUN_HALO_ADD[2] * w)];
+        const sun = env.sun, cs = dir.x * sun.x + dir.y * sun.y + dir.z * sun.z;
+        if (cs > COS_HALO_END) {
+            if (inSquare(dir, sun, env.sunHalf)) return [SUN_RGB[0], SUN_RGB[1], SUN_RGB[2]];
+            const h = sunHalo(Math.acos(Math.min(1, cs)) / DEG);
+            const rg = h[0] + h[1] * off;
+            r += rg;
+            g += rg;
+            b += h[2] + h[3] * off;
         }
-        if (env.moonLight > 0 && env.moon.y > -Math.sin(MOON_HALO_END_DEG * DEG)) {
-            if (inSquare(dir, env.moon, MOON_HALF_DEG)) c = mixRgb(c, MOON_RGB, env.moonLight);
-            else {
-                // v0.1's soft halo: MOON_HALO_A × (the linear share)²
-                const f = haloWeight(dir, env.moon, MOON_HALF_DEG, MOON_HALO_END_DEG);
-                if (f > 0) c = mixRgb(c, MOON_RGB, MOON_HALO_A * f * f * env.moonLight);
+        const moon = env.moon, light = env.moonLight, cm = dir.x * moon.x + dir.y * moon.y + dir.z * moon.z;
+        if (light > 0 && cm > COS_MOON_HALO_END) {
+            const q = squareUV(dir, moon, env.moonHalf);
+            if (q && Math.abs(q.u) <= 1 && Math.abs(q.v) <= 1) {
+                // added, as the game blends it (F108): over dusk's sky the light texels clip to white
+                const t = moonTexel(q.u, q.v);
+                r += t[0] * light;
+                g += t[1] * light;
+                b += t[2] * light;
+            } else {
+                const psi = Math.acos(Math.min(1, cm)) / DEG;
+                const f = light * clamp(1 - (psi - env.moonHalf) / (MOON_HALO_END_DEG - env.moonHalf), 0, 1);
+                r += MOON_HALO_ADD[0] * f;
+                g += MOON_HALO_ADD[1] * f;
+                b += MOON_HALO_ADD[2] * f;
             }
         }
     }
-    return c;
+    return [clamp(r, 0, 255), clamp(g, 0, 255), clamp(b, 0, 255)];
 }
