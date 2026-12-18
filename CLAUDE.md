@@ -115,7 +115,7 @@ Owner decisions:
 
 ## Current version
 **v0.2.0 in the making** on `feat/v0.2` — LOCAL only: nothing is pushed since the public beta; the manifests say
-0.2.0 since the release bump (2026-12-17; `docs/v0.2.0-RN.md`). The public build is the beta **v0.1.2**
+0.2.0 since the release bump (2026-12-17; `docs/v0.2.1-RN.md`). The public build is the beta **v0.1.2**
 (pre-release `v0.1.2-beta`, 2026-12-13, on the owner's iPad + PS5; `docs/v0.1.2-RN.md`, `docs/BETA-TEST-ru.md`).
 - v0.1 (2026-12-12 … 13): scaffold on API 2.8.0 / game 1.26.30+; stage 0 (research + spikes); spec
   `docs/v0.1-SPEC.md`; stage-1 spikes S1–S16; P1 pure modules + generated data + lang (`docs/p1-notes.md`); P2 content
@@ -135,7 +135,7 @@ Owner decisions:
   calibrated to the retail game; the texts), each built, reviewed adversarially and merged, then the version bump
   (d3663aa) → the battery, the beta-flow rehearsal with the real file (incl. the upgrade of a 0.1.2 world), the
   pre-release review. The pre-release `v0.2.0-beta` and any push need the owner's yes.
-v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.0-RN.md`):
+v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.1-RN.md`):
 - **Picture size 160×120** (`engine/capture_world.js` CAPTURE_SIZE, one line; the owner asked for samples first — the
   retail walk's pictures go to him with the question); `core/codec.js` FRAME_SIZES also has 120×90, 96×43 and v0.1's
   80×60 — every reader takes the size from the frame's own header.
@@ -1022,7 +1022,7 @@ in the emulator against BDS 1.26.70.3):
   1.26.66.1 only). Checks per full run on 1.26.66.1 (about 18–20 minutes): 1316 at the integration (2026-12-17), 1460
   after the first fix round (the merged e941a91: 1460/1460 on 1.26.66.1 and 1.26.70.3, `--nocheats` 1296/1296), on the
   second round's branches 1500 (thermal), 1481 (picture) and 1467 (texts); the 0.2.0 build (2026-12-18, src 8e855d5):
-  1546/1546 on 1.26.66.1, 1.26.70.3 and 1.26.30.5, `--nocheats` 1375/1375, `--bots` 45/45 (docs/v0.2.0-RN.md
+  1546/1546 on 1.26.66.1, 1.26.70.3 and 1.26.30.5, `--nocheats` 1375/1375, `--bots` 45/45 (docs/v0.2.1-RN.md
   "Tests run"); v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data

@@ -3,7 +3,7 @@
 ## In-game checklist (only what needs a screen)
 
 The beta checklist for v0.2.0 is `docs/BETA-TEST-ru.md` (Russian: the iPad hosts a local world, a PS5 joins). What the
-automated layers already prove is listed in `docs/v0.2.0-RN.md` ("Tests run"); only what a person must see or hear is
+automated layers already prove is listed in `docs/v0.2.1-RN.md` ("Tests run"); only what a person must see or hear is
 in the checklist: the update of the 0.1.2 world on the iPad (is Film Camera still active after the import, before the
 first Play?), the pictures on both screens and their colours against the game (grass, leaves, sky, sun — calibrated
 on the Android emulator only), the shutter and winder sounds and their loudness (the emulator's audio is silent), a
