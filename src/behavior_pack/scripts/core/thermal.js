@@ -69,9 +69,9 @@
 //    found them (while the engine still reads that block there and it is in the picture) and the nearest HOT_MAX
 //    shown; each gets one particle every second emission (every 6 ticks at the base interval). Fire and soul fire are
 //    never struck by a ray (the walk: fire never glowed): the engine reads the cell in front of each hit (the one the
-//    ray crossed just before), so fire burning on a block the grid hits is found. A hot block's marker sits at the hit
-//    point pulled HOT_PULL toward the eye so the depth-tested particle is not buried in the block; fire's at its cell's
-//    centre.
+//    ray crossed just before), so fire burning on a block the grid hits is found. A hot block's marker sits over the
+//    centre of the struck face, lifted HOT_LIFT (> its disc radius HOT_SIZE) along the face's normal, so the
+//    depth-tested disc shows whole (the walk: discs half sunk into lava and magma); fire's at its cell's centre.
 //  * Budgets: at most VIEWER_BUDGET spawns per viewer per emission (one per candidate first, then the near candidates'
 //    other points, then hot blocks) and TICK_BUDGET per tick server-wide (viewers served in a rotating order, the rest
 //    dropped for that tick); at most RAY_BUDGET occlusion rays per viewer per emission (line of sight, top and reverse
@@ -126,8 +126,11 @@ export const HOT_RAY_MAX = 40;
 export const HOT_MAX = 24;
 /** Hot blocks emit on every this-many-th emission (every 6 ticks at the base interval). */
 export const HOT_EVERY_EMISSIONS = 2;
-export const HOT_PULL = 0.1;
+/** A hot block's marker: variable.size — the billboard's half-size, so the disc's radius is at most this. */
 export const HOT_SIZE = 0.4;
+/** A hot block's marker sits this far off the struck face along its normal: more than the disc's radius (HOT_SIZE), so
+ * the depth-tested disc never dips into the block, whatever way it faces (the v0.2 walk: half domes on lava and magma). */
+export const HOT_LIFT = HOT_SIZE + 0.05;
 /**
  * The hot grid's sub-cell offsets, one per grid cycle (fractions of a cell: across, down; the cycle's index mod 4): a
  * 4-rooks pattern — over four cycles every row is cast at four heights a quarter of a row apart, every column at four
@@ -577,15 +580,24 @@ export const FACE_NORMAL = Object.freeze({
     East: Object.freeze({ x: 1, y: 0, z: 0 }), West: Object.freeze({ x: -1, y: 0, z: 0 }),
 });
 
+/** @param {unknown} f @returns {Vec3 | undefined} */
+const normalOf = (f) => (typeof f === "string" && Object.prototype.hasOwnProperty.call(FACE_NORMAL, f) ? FACE_NORMAL[/** @type {Face} */ (f)] : undefined);
+
 /**
- * Where a hot block's marker sits: its hit point pulled HOT_PULL toward the eye, so the depth-tested particle is not
- * buried in the block; fire at its cell's centre (the flame fills the cell; no ray strikes it).
+ * Where a hot block's marker sits: over the centre of the struck face, HOT_LIFT along its outward normal (the disc of
+ * radius ≤ HOT_SIZE then lies wholly outside the face's plane, however the camera-facing billboard turns); fire at its
+ * cell's centre (the flame fills the cell; the disc stays inside it). A hit without a known face: its point pulled
+ * HOT_LIFT back along the ray (toward the eye).
  * @param {RayHit} h
  * @returns {Vec3}
  */
 export function hotPoint(h) {
-    if (isFire(h.typeId)) return { x: Math.floor(h.block.x) + 0.5, y: Math.floor(h.block.y) + 0.5, z: Math.floor(h.block.z) + 0.5 };
-    return { x: h.point.x - h.dir.x * HOT_PULL, y: h.point.y - h.dir.y * HOT_PULL, z: h.point.z - h.dir.z * HOT_PULL };
+    const c = { x: Math.floor(h.block.x), y: Math.floor(h.block.y), z: Math.floor(h.block.z) };
+    if (isFire(h.typeId)) return { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 };
+    const n = normalOf(h.face);
+    if (!n) return { x: h.point.x - h.dir.x * HOT_LIFT, y: h.point.y - h.dir.y * HOT_LIFT, z: h.point.z - h.dir.z * HOT_LIFT };
+    const k = 0.5 + HOT_LIFT;
+    return { x: c.x + 0.5 + n.x * k, y: c.y + 0.5 + n.y * k, z: c.z + 0.5 + n.z * k };
 }
 
 /**

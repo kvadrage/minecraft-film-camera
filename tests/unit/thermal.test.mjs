@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     PARTICLE_ID, CANDIDATE_REFRESH_TICKS, CANDIDATE_RADIUS, CANDIDATE_MAX, CONE_FACTOR, EMIT_INTERVALS, VIEWER_BUDGET,
-    TICK_BUDGET, HOT_GRID_W, HOT_GRID_H, HOT_GRID_TICKS, HOT_GRID_PERIOD, HOT_MAX, HOT_PULL, HOT_SIZE, SIZE_K, SIZE_MIN,
+    TICK_BUDGET, HOT_GRID_W, HOT_GRID_H, HOT_GRID_TICKS, HOT_GRID_PERIOD, HOT_MAX, HOT_LIFT, HOT_SIZE, SIZE_K, SIZE_MIN,
     SIZE_MAX, SURFACE_GAP, NEAR_POINTS_D, PROJECT_MAX, XRAY_RANGE, XRAY_SPAN, OCC_PULL, OCC_DIM, MIN_ANGLE, BLOB_K,
     LOS_EPS, RAY_BUDGET, SPAN_CACHE_TICKS, RAY_WEIGHT, TOP_AIM, COLD_RGB, XRAY_PLAYERS,
     coneHalfAngle, inCone, candidatesDue, heatOf, markerColor, filterCandidates, markerSize, pointCount,
@@ -11,7 +11,7 @@ import {
     hotGridRows, hotGridDone, hotGridRays, isHotBlock, collectHot,
     targetsV2, topAim, aimCount, markV2, xrayAllowed, markerColorV2, dimmed, emitV2, QUERY_MAX, PREFILTER_MAX, nearestInCone,
     WIDE_EXTENT, isWide, focusOf, pictureHalfAngle, leadAim, occluderThickness, waterWalk, XRAY_COS_MIN, SPAN_EPS,
-    WATER_WALK_MAX, HOT_JITTER, HOT_KEEP_CYCLES, FIRE_TYPES, hotCycle, hotJitter, hotPoint, isFire,
+    WATER_WALK_MAX, HOT_JITTER, HOT_KEEP_CYCLES, FIRE_TYPES, hotCycle, hotJitter, hotPoint, isFire, FACE_NORMAL,
 } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { rayBox } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { LARGE_TYPES, BOX_REACH } from "../../src/behavior_pack/scripts/engine/entities.js";
@@ -775,7 +775,7 @@ test("hot grid rays: 16 per row, unit, left-right mirrored, inside the view", ()
     for (const r of rays) assert.ok(Math.acos(r.dir.z) <= half + 1e-9, "within the half-diagonal");
 });
 
-test("collectHot: hot blocks only, one per block (nearest hit), nearest 24, pulled 0.1 toward the eye", () => {
+test("collectHot: hot blocks only, one per block (nearest hit), nearest 24, each marker over its struck face (hotPoint)", () => {
     assert.equal(isHotBlock("minecraft:lava"), true);
     assert.equal(isHotBlock("minecraft:magma"), true);
     assert.equal(isHotBlock("minecraft:lit_furnace"), true);
@@ -784,27 +784,56 @@ test("collectHot: hot blocks only, one per block (nearest hit), nearest 24, pull
     assert.equal(isHotBlock("minecraft:furnace"), false);
     assert.equal(isHotBlock("minecraft:stone"), false);
     assert.equal(isHotBlock("othermod:reactor"), false);
-    const hit = (x, z, typeId, dist) => ({ block: { x, y: 64, z }, typeId, point: { x: x + 0.5, y: 64.5, z }, dir: SOUTH, dist });
+    const hit = (x, z, typeId, dist, face = "North") => ({ block: { x, y: 64, z }, typeId, point: { x: x + 0.5, y: 64.5, z }, dir: SOUTH, dist, face });
     const hot = collectHot([
         hit(0, 5, "minecraft:stone", 5),
-        hit(1, 6, "minecraft:lava", 6.2),
+        hit(1, 6, "minecraft:lava", 6.2, "Up"),
         hit(1, 6, "minecraft:lava", 6.0),
         hit(2, 7, "minecraft:torch", 7),
     ]);
     assert.deepEqual(hot.map((h) => h.key), ["1,64,6", "2,64,7"]);
-    assert.equal(hot[0].dist, 6.0);
-    assert.ok(Math.abs(hot[0].p.z - (6 - HOT_PULL)) < 1e-12, "pulled toward the eye");
-    // fire (struck by no ray: found in the cell in front of a hit) at its cell's centre
-    assert.deepEqual(FIRE_TYPES, ["minecraft:fire", "minecraft:soul_fire"]);
-    assert.ok(isFire("minecraft:fire") && isFire("minecraft:soul_fire") && !isFire("minecraft:lava") && !isFire("minecraft:campfire"));
-    const fire = collectHot([{ block: { x: 2, y: 64, z: 7 }, typeId: "minecraft:fire", point: { x: 2.4, y: 64, z: 7.5 }, dir: SOUTH, dist: 7.4 }]);
-    assert.deepEqual(fire.map((h) => [h.key, h.p, h.typeId]), [["2,64,7", { x: 2.5, y: 64.5, z: 7.5 }, "minecraft:fire"]]);
-    assert.deepEqual(hotPoint({ block: { x: 2, y: 64, z: 7 }, typeId: "minecraft:soul_fire", point: { x: 2.3, y: 64, z: 7.9 }, dir: SOUTH, dist: 7 }), { x: 2.5, y: 64.5, z: 7.5 });
+    assert.equal(hot[0].dist, 6.0, "the nearest hit of the block (its face: North)");
+    assert.deepEqual(hot[0].p, { x: 1.5, y: 64.5, z: 6 - HOT_LIFT }, "over the centre of its North face, HOT_LIFT out");
+    assert.deepEqual([hot[0].typeId, hot[0].block, hot[0].seen], ["minecraft:lava", { x: 1, y: 64, z: 6 }, 0]);
     const many = Array.from({ length: 40 }, (_, i) => hit(i, 40 - i, "minecraft:magma", 40 - i));
     const kept = collectHot(many);
     assert.equal(kept.length, HOT_MAX);
     assert.equal(kept[0].dist, 1);
     assert.equal(kept.at(-1).dist, 24);
+});
+
+test("v0.2 hot markers sit whole outside the block (the walk: discs half sunk into lava and magma): over the struck face's centre, lifted more than the disc's radius along its normal — whatever way the camera-facing disc turns, none of it crosses the face; fire at its cell's centre", () => {
+    assert.ok(HOT_LIFT > HOT_SIZE, `lift ${HOT_LIFT} > radius ${HOT_SIZE} (variable.size is the billboard's half-size)`);
+    const cell = { x: 3, y: 63, z: 9 };
+    for (const face of ["Up", "Down", "North", "South", "East", "West"]) {
+        const n = FACE_NORMAL[face];
+        const q = hotPoint({ block: cell, typeId: "minecraft:magma", point: { x: 3.2, y: 64, z: 9.7 }, dir: SOUTH, dist: 9, face });
+        // the face's plane: through the cell's face, normal n; the marker's height above it
+        const plane = { x: cell.x + 0.5 + n.x * 0.5, y: cell.y + 0.5 + n.y * 0.5, z: cell.z + 0.5 + n.z * 0.5 };
+        const h = (q.x - plane.x) * n.x + (q.y - plane.y) * n.y + (q.z - plane.z) * n.z;
+        assert.ok(Math.abs(h - HOT_LIFT) < 1e-12, `${face}: ${h} off the face`);
+        // the disc (radius HOT_SIZE around q, any orientation) stays off the plane: its lowest point is h − HOT_SIZE > 0
+        assert.ok(h - HOT_SIZE > 0, face);
+        // over the face's centre: the other two coordinates are the face's centre
+        for (const k of ["x", "y", "z"]) if (n[k] === 0) assert.equal(q[k], cell[k] + 0.5, `${face} ${k}`);
+    }
+    // the walk's case: the eye 1.62 above a lava pool's surface 8 blocks out (a 10° look down) — before, the marker sat
+    // 0.1 toward the eye from the hit point: 0.017 above the surface, the disc's lower 0.38 under it
+    const eye = { x: 0.5, y: 65.62, z: 0 }, surf = 64, hitP = { x: 0.5, y: surf, z: 1.62 / Math.tan(10 * DEG) };
+    const u = { x: 0, y: (surf - eye.y) / Math.hypot(surf - eye.y, hitP.z), z: hitP.z / Math.hypot(surf - eye.y, hitP.z) };
+    assert.ok((hitP.y - u.y * 0.1) - surf < 0.02, "the old point: on the surface (its disc half under it)");
+    const q = hotPoint({ block: { x: 0, y: 63, z: Math.floor(hitP.z) }, typeId: "minecraft:lava", point: hitP, dir: u, dist: 9.2, face: "Up" });
+    assert.ok(q.y - surf - HOT_SIZE * Math.cos(10 * DEG) > 0, "the camera-facing disc's lowest point clears the surface");
+    // fire (struck by no ray: found in the cell in front of a hit) at its cell's centre — the disc stays in that cell
+    assert.deepEqual(FIRE_TYPES, ["minecraft:fire", "minecraft:soul_fire"]);
+    assert.ok(isFire("minecraft:fire") && isFire("minecraft:soul_fire") && !isFire("minecraft:lava") && !isFire("minecraft:campfire"));
+    assert.deepEqual(hotPoint({ block: { x: 2, y: 64, z: 7 }, typeId: "minecraft:fire", point: { x: 2.3, y: 64, z: 7.9 }, dir: SOUTH, dist: 7, face: null }), { x: 2.5, y: 64.5, z: 7.5 });
+    assert.ok(0.5 - HOT_SIZE > 0, "a disc at the centre of a fire cell never reaches its neighbours");
+    // a hit without a face (no known face): its point HOT_LIFT back toward the eye
+    assert.deepEqual(hotPoint({ block: { x: 0, y: 64, z: 6 }, typeId: "minecraft:magma", point: { x: 0.5, y: 64.5, z: 6 }, dir: SOUTH, dist: 6 }), { x: 0.5, y: 64.5, z: 6 - HOT_LIFT });
+    // collectHot uses it: fire found in front of a hit is one more hot block
+    const got = collectHot([{ block: { x: 2, y: 64, z: 7 }, typeId: "minecraft:fire", point: { x: 2.4, y: 64, z: 7.5 }, dir: SOUTH, dist: 7.4, face: null }]);
+    assert.deepEqual(got.map((h) => [h.key, h.p]), [["2,64,7", { x: 2.5, y: 64.5, z: 7.5 }]]);
 });
 
 test("v0.2 the hot grid's sub-cell jitter (the walk: 2×2 pools 8–9 blocks out under a shallow look got no marker; 5–6 out they did): the 16×12 grid shifts by a quarter of a cell each second (a 4-rooks pattern), and a hot block found stays for the jitter's four cycles — the old fixed grid never strikes such a pool, the jittered one within four seconds, with the same rays", () => {

@@ -21,7 +21,7 @@ import { fovForZoom } from "./core/zoom.js";
 import { NV_SIG } from "./core/nv_policy.js";
 import {
     PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM, SIZE_MAX, MIN_ANGLE, NEAR_POINTS_D, coneHalfAngle, targetsV2,
-    RAY_BUDGET, VIEWER_BUDGET, CANDIDATE_MAX, HOT_JITTER, HOT_GRID_PERIOD,
+    HOT_SIZE, HOT_LIFT, RAY_BUDGET, VIEWER_BUDGET, CANDIDATE_MAX, HOT_JITTER, HOT_GRID_PERIOD,
 } from "./core/thermal.js";
 import { parseCam } from "./core/item_data.js";
 import { deleteRoll } from "./core/film_store.js";
@@ -96,15 +96,16 @@ const inAir = (q) => {
     }
 };
 /**
- * A hot-block marker the viewer can see (F49): just outside the cell (≤ 0.15: the hit point pulled 0.1 toward the eye),
- * in an air cell, and the line of sight eye → marker does not pass through the block.
+ * A hot-block marker the viewer can see whole (F49; the v0.2 walk: discs half sunk into lava and magma): HOT_LIFT off
+ * the block — more than its disc's radius HOT_SIZE, over the centre of the struck face —, in an air cell, and the line
+ * of sight eye → marker does not pass through the block.
  */
 const inFrontOf = (eye, q, cell) => {
     const d = boxDist(q, cellBox(cell));
-    return d > 0 && d <= 0.15 && inAir(q) && !segmentHitsBox(eye, q, cellBox(cell));
+    return d > HOT_SIZE && d <= HOT_LIFT + 0.01 && inAir(q) && !segmentHitsBox(eye, q, cellBox(cell));
 };
-/** Markers that belong to a hot cell: within 0.25 of it. */
-const nearCell = (q, cell) => boxDist(q, cellBox(cell)) <= 0.25;
+/** Markers that belong to a hot cell: within HOT_LIFT of it (and a little more). */
+const nearCell = (q, cell) => boxDist(q, cellBox(cell)) <= HOT_LIFT + 0.05;
 /**
  * A mob that does not walk away (slowness 255, as the thermal spike pinned them) and is an ADULT (F55: 5 % of spawned
  * cows are calves; ageable_grow_up now and once more after the entity's own spawn event). Pushed onto `list`.
@@ -551,12 +552,11 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
         const th = __vf.engine?.thermal;
         const v = th?.viewer(sim.id);
         info("thermal engine", { stats: th?.stats, level: th?.level(), viewer: v && { start: v.start, cands: (v.cands ?? []).map((c) => [c.id, c.heat, Math.round(c.dist * 10) / 10]), hot: v.hot.length, demand: v.demand }, recs: recs.length, cow: cow?.isValid });
-        const magmaBox = cellBox(magma);
-        const atMagma = recs.filter((r) => r.name === sim.name && boxDist(r.loc, magmaBox) <= 0.2);
+        const atMagma = recs.filter((r) => r.name === sim.name && nearCell(r.loc, magma));
         const badMagma = atMagma.filter((r) => !inFrontOf(r.eye, r.loc, magma));
-        check("the hot-block grid: markers just outside the magma block's face on the viewer's side (pulled 0.1 toward the eye; not buried, the line of sight clear)",
+        check("the hot-block grid: markers HOT_LIFT off the magma block's face on the viewer's side (the whole disc outside the block, the line of sight clear)",
             atMagma.length >= 1 && badMagma.length === 0, { n: atMagma.length, bad: badMagma.slice(0, 3), hot: __vf.engine?.thermal?.viewer(sim.id)?.hot?.length });
-        const mine = recs.filter((r) => r.name === sim.name && r.box && boxDist(r.loc, magmaBox) > 0.2);
+        const mine = recs.filter((r) => r.name === sim.name && r.box && !nearCell(r.loc, magma));
         check("heat markers spawned for the viewer (player.spawnParticle filmcam:heat)", mine.length >= 4, mine.length);
         check("the cow is an adult (extent.y 0.65; a calf's half-size box gets fewer marker points an emission)", cow.isValid && cow.getAABB().extent.y > 0.6, cow.isValid ? cow.getAABB().extent : "gone");
         const bad = mine.filter((r) => boxDist(r.loc, r.box) === 0 || boxDist(r.loc, r.box) > SURFACE_GAP + 0.01 || segmentHitsBox(r.eye, r.loc, r.box));
@@ -590,7 +590,7 @@ test("viewfinder: the joystick — one zoom step per push with the FOV of each z
     }
 }, { nocheats: true });
 
-test("viewfinder: thermal hot blocks (F49) — markers on the side the viewer sees, just outside the block, never buried: a lava pool and a magma floor in the ground (Up face), a magma block standing on it (East / Up faces)", async () => {
+test("viewfinder: thermal hot blocks (F49; the v0.2 walk: discs half sunk) — markers on the side the viewer sees, HOT_LIFT off the face, the whole disc outside the block: a lava pool and a magma floor in the ground (Up face), a magma block standing on it (East / Up faces)", async () => {
     // the photographer at (80.5, 20.5) looks south (teleported with a 40° pitch, which a simulated player's head did not
     // keep on BDS 1.26.66.1): the hot cells lie 2.5–3.5 blocks ahead, where the 16×12 grid sees each of them at any pitch
     // 0–45° (checked offline with core hotGridRays). faceLocation is the fractional part of the hit for solid blocks
@@ -646,9 +646,9 @@ test("viewfinder: thermal hot blocks (F49) — markers on the side the viewer se
             ["the magma floor (its Up face)", floor, (q) => q.y > floor.y + 1],
             ["the standing magma block (its East / Up faces)", block, (q) => q.x > block.x + 1 || q.y > block.y + 1],
         ]) {
-            const near = recs.filter((r) => boxDist(r.loc, cellBox(c)) <= 0.25);
+            const near = recs.filter((r) => nearCell(r.loc, c));
             const bad = near.filter((r) => !inFrontOf(r.eye, r.loc, c) || !face(r.loc));
-            check(`${name}: heat markers just outside it, in the air on the face the viewer sees, the line of sight clear`, near.length >= 1 && bad.length === 0,
+            check(`${name}: heat markers ${HOT_LIFT} off it (the disc's radius ${HOT_SIZE}: none of it in the block), in the air on the face the viewer sees, the line of sight clear`, near.length >= 1 && bad.length === 0,
                 { n: near.length, bad: bad.slice(0, 3), cell: c });
         }
         check("no ray threw during this view (every grid ray hit the floor inside the ticking area)", th !== undefined && th.stats.rayThrows === throws0, { throws0, stats: th?.stats });
@@ -1011,7 +1011,7 @@ test("viewfinder: thermal v0.2 the herd (the walk's skeptic: 24 adult cows 6–1
     }
 }, { nocheats: true });
 
-test("viewfinder: thermal v0.2 hot blocks the walk missed — fire on netherrack 7 blocks out (no ray strikes fire: the cell in front of the struck netherrack is read), a 2×2 lava pool and a 2×2 magma floor 8.5–10.5 blocks out under a level look (the grid's jitter): each gets a marker within 5 s, (fire: at its cell's centre); the rays' answer at the fire is logged", async () => {
+test("viewfinder: thermal v0.2 hot blocks the walk missed — fire on netherrack 7 blocks out (no ray strikes fire: the cell in front of the struck netherrack is read), a 2×2 lava pool and a 2×2 magma floor 8.5–10.5 blocks out under a level look (the grid's jitter): each gets a marker within 5 s, HOT_LIFT over its face (fire: at its cell's centre); the rays' answer at the fire is logged", async () => {
     const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
     const recs = [];
     const origSP = Player.prototype.spawnParticle;
@@ -1067,6 +1067,10 @@ test("viewfinder: thermal v0.2 hot blocks the walk missed — fire on netherrack
         check("the lava pool 8.5–10.5 blocks out: a marker within 5 s", seen.lava >= 0 && seen.lava <= 100, seen);
         check("the magma floor 8.5–10.5 blocks out: a marker within 5 s", seen.magma >= 0 && seen.magma <= 100, seen);
         check("the fire: a marker at its cell's centre within 5 s (found in front of the netherrack's top face)", seen.fire >= 0 && seen.fire <= 100 && (T?.stats?.fire ?? 0) > fire0, seen);
+        const pools = recs.filter((r) => [...lava, ...magma].some((c) => nearCell(r.loc, c)));
+        const badPool = pools.filter((r) => !(Math.abs(r.loc.y - (F + 1 + HOT_LIFT)) < 1e-6 && inAir(r.loc) && [...lava, ...magma].some((c) => inFrontOf(r.eye, r.loc, c))));
+        check(`pool markers ${HOT_LIFT} over the top face (the disc's radius ${HOT_SIZE}: none of it under the surface), in the air, the line of sight clear`, pools.length >= 2 && badPool.length === 0,
+            { n: pools.length, bad: badPool.slice(0, 3) });
         input.jump(sim);
         await sleep(2);
         check("Jump lowers and restores", restored(sim), state(sim));

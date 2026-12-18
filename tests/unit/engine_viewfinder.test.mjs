@@ -12,7 +12,7 @@ import { parseCam, serializeCam } from "../../src/behavior_pack/scripts/core/ite
 import { VF_CODE, TITLE_CLEAR } from "../../src/behavior_pack/scripts/core/ui_codes.js";
 import { BASE_FOV, fovForZoom } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { NV_SIG } from "../../src/behavior_pack/scripts/core/nv_policy.js";
-import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_PULL, OCC_DIM, OCC_PULL, MIN_ANGLE, PROJECT_MAX, COLD_RGB, RAY_BUDGET, CANDIDATE_MAX, QUERY_MAX, VIEWER_BUDGET, SIZE_MAX, coneHalfAngle } from "../../src/behavior_pack/scripts/core/thermal.js";
+import { PARTICLE_ID, SURFACE_GAP, HOT_SIZE, HOT_LIFT, OCC_DIM, OCC_PULL, MIN_ANGLE, PROJECT_MAX, COLD_RGB, RAY_BUDGET, CANDIDATE_MAX, QUERY_MAX, VIEWER_BUDGET, SIZE_MAX, coneHalfAngle } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { LARGE_TYPES } from "../../src/behavior_pack/scripts/engine/entities.js";
 import { createActionbar } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import { checkKeyArgs, checkRaw, checkForm, assertLangArgs } from "./lang_args.mjs";
@@ -1586,7 +1586,7 @@ function f49World(cells) {
     };
 }
 
-test("thermal hot blocks (F49): the marker sits just outside the block on the side the viewer sees, never buried — a lava pool and a magma floor in the ground (Up face) and a magma block standing on it", () => {
+test("thermal hot blocks (F49; the v0.2 walk: discs half sunk): the marker sits over the struck face's centre, lifted HOT_LIFT (more than its disc's radius) on the side the viewer sees, never buried — a lava pool and a magma floor in the ground (Up face) and a magma block standing on it", () => {
     const { p, c, vf, rec } = setup();
     try {
         // the eye at (70.5, -58.38, 10.5) looks south and down at a grass floor (y -61) with the hot cells in it
@@ -1630,11 +1630,11 @@ test("thermal hot blocks (F49): the marker sits just outside the block on the si
             ["magma in the ground (the Up face read as 0)", floor, (q, cell) => q.y > cell.y + 1],
             ["a magma block on the ground (its East / Up faces read as 0)", block, (q, cell) => q.x > cell.x + 1 || q.y > cell.y + 1],
         ]) {
-            const ms = hot.filter((q) => boxDist(q, b) <= 0.25);
+            const ms = hot.filter((q) => boxDist(q, b) <= HOT_LIFT + 0.01);
             assert.ok(ms.length >= 1, `${name}: a marker (${hot.length} hot markers in all: ${JSON.stringify(hot.slice(0, 4))})`);
             for (const q of ms) {
                 const where = `${JSON.stringify(q)}, eye ${JSON.stringify(eye)}`;
-                assert.ok(boxDist(q, b) > 0 && boxDist(q, b) <= HOT_PULL + 1e-9, `${name}: just outside the block (${where})`);
+                assert.ok(Math.abs(boxDist(q, b) - HOT_LIFT) < 1e-9 && HOT_LIFT > HOT_SIZE, `${name}: HOT_LIFT off its face, the whole disc outside the block (${where})`);
                 assert.ok(!solid.has(cellOf(q)), `${name}: not buried in this or a neighbouring block (${where})`);
                 assert.ok(!crosses(eye, q, b), `${name}: on the viewer's side of the block (${where})`);
                 assert.ok(extra(q, b), `${name}: in front of a face the viewer sees (${where})`);
@@ -1711,7 +1711,7 @@ test("thermal v0.2 hot-grid jitter (the walk: 2×2 lava 8–9 blocks out under a
         assert.ok(first >= 0 && first < 4, `found within four cycles: ${shownAt}`);
         assert.ok(shownAt.slice(first).every((n) => n > 0), `kept shown: ${shownAt}`);
         const markers = p.particles.filter((x) => x.id === PARTICLE_ID && x.m.size === HOT_SIZE).map((x) => x.loc);
-        assert.ok(markers.length > 0, "markers for the pool");
+        assert.ok(markers.length > 0 && markers.every((q) => Math.abs(q.y - (-60 + HOT_LIFT)) < 1e-9), `over the lava's top face, HOT_LIFT up: ${JSON.stringify(markers.slice(0, 2))}`);
         // the lava is gone: the next cycle's check (the block read again) drops it
         lava = false;
         advance(c, 20);
