@@ -2,7 +2,8 @@
 // disagree: the manifests' headers and modules, the BP → RP dependency, main.js VERSION, package.json and its lock, and
 // (0.2.1 polish) both packs' descriptions. After importing a newer version a world's pack list shows the world's old pack
 // and the new one as two identical «Film Camera» entries — name, icon, no version anywhere (the 0.2.0 gate's beta-flow
-// rehearsal on retail Android 26.70) — and the description in their drop-downs is the one place that tells them apart.
+// rehearsal on retail Android 26.70). The description in their drop-downs is EXPECTED to tell them apart — not seen yet:
+// 0.1.2 and 0.2.0 had the same description, and the pack screen's «Технические данные» showed one stale record for both.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

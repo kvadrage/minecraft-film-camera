@@ -228,8 +228,12 @@ Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, 
   Both header descriptions name the version (0.2.1 polish): 'Film Camera <x.y.z> — Minecraft Bedrock add-on', 'Film
   Camera Resources <x.y.z> — texts and textures for Film Camera' — after importing a newer version a world's pack list
   shows the world's old pack and the new one as two identical «Film Camera» entries (name, icon, no version anywhere:
-  the 0.2.0 gate's beta-flow rehearsal, retail Android 26.70), and the description in their drop-downs is the one place
-  that tells them apart; the build refuses a description that does not name the header version.
+  the 0.2.0 gate's beta-flow rehearsal, retail Android 26.70), and the description in their drop-downs is EXPECTED to
+  tell them apart — not seen on a client yet (0.1.2 and 0.2.0 had the same description, and «Технические данные» showed
+  one stale record for every Film Camera entry, so the drop-down may read one per uuid too): until a client shows two
+  different descriptions there, the «Обновить мир?» question (the new entry asks it, the world's old copy does not)
+  and the in-world check (`/filmcam:status` 'Version: …', [View frames] first in the camera menu) stay the deciders.
+  The build refuses a description that does not name the header version.
 - Pipeline and the reasons behind it: skill `bedrock-addon-pipeline` (`references/pipeline.md`, §-numbers below).
 
 ## File structure
@@ -1052,7 +1056,9 @@ in the emulator against BDS 1.26.70.3):
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
   `.data-<v>-sN`, build `.build-sN`, bot port 19170+N, lock `/tmp/bedrock-locks/filmcam-e2e-sN`; at most three BDS at
-  once via the run tokens `/tmp/bedrock-locks/filmcam-run-1..3`); `E2E_FILTER="area:"` runs only those tests. The
+  once, one per run token `/tmp/bedrock-locks/filmcam-run-1..3` — run.sh takes NEITHER the lock nor a token: the caller
+  takes both by mkdir before it, waiting for a free token, and removes both after it, docs/agents/PROTOCOL.md);
+  `E2E_FILTER="area:"` runs only those tests. The
   weather tests wait 120 ticks after every weather change (F60: a second change within ~100 ticks fires no event —
   that, not the load, made the old check flaky), and one of them sleeps a night: the world's day counter moves on.
   `.data-1.26.13.1` / `.data-1.21.100.7` are no longer used. `tests/e2e/run-filter.sh
