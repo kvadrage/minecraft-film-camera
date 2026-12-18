@@ -12,7 +12,7 @@ import {
     targetsV2, topAim, aimCount, markV2, xrayAllowed, markerColorV2, dimmed, emitV2, QUERY_MAX, PREFILTER_MAX, nearestInCone,
     WIDE_EXTENT, isWide, focusOf, pictureHalfAngle, leadAim, occluderThickness, waterWalk, XRAY_COS_MIN, SPAN_EPS,
     WATER_WALK_MAX, HOT_JITTER, HOT_KEEP_CYCLES, FIRE_TYPES, hotCycle, hotJitter, hotPoint, isFire, FACE_NORMAL,
-    farOn,
+    WATER_READ_BUDGET, farOn,
 } from "../../src/behavior_pack/scripts/core/thermal.js";
 import { rayBox } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { LARGE_TYPES, BOX_REACH } from "../../src/behavior_pack/scripts/engine/entities.js";
@@ -414,14 +414,17 @@ test("v0.2 water counts as a wall (the walk: the line-of-sight ray passes throug
     const down = { x: 0, y: -1, z: 0 };
     const w1 = waterWalk({ x: 0.5, y: 68.5, z: 8.5 }, down, WATER_WALK_MAX, col);
     assert.ok(Math.abs(w1.back - 1.5) < 1e-12 && w1.cos === 1, `straight down: 1.5 blocks of water above the aim (${JSON.stringify(w1)})`);
-    assert.deepEqual(waterWalk({ x: 0.5, y: 61.5, z: 8.5 }, down, WATER_WALK_MAX, col), { back: Infinity, cos: 1 }, "8.5 blocks: past the walk's end");
-    assert.deepEqual(waterWalk({ x: 0.5, y: 71.5, z: 8.5 }, down, WATER_WALK_MAX, col), { back: 0, cos: 1 }, "the aim in the air");
+    const past = waterWalk({ x: 0.5, y: 61.5, z: 8.5 }, down, WATER_WALK_MAX, col);
+    assert.deepEqual([past.back, past.cos], [Infinity, 1], "8.5 blocks: past the walk's end");
+    assert.deepEqual(waterWalk({ x: 0.5, y: 71.5, z: 8.5 }, down, WATER_WALK_MAX, col), { back: 0, cos: 1, reads: 1 }, "the aim in the air: one read");
     const slant = { x: 0, y: -Math.sin(40 * DEG), z: Math.cos(40 * DEG) };
     const ws = waterWalk({ x: 0.5, y: 68, z: 8.5 }, slant, WATER_WALK_MAX, col);
     assert.ok(Math.abs(ws.back - 2 / Math.sin(40 * DEG)) < 1e-9 && Math.abs(ws.cos - Math.sin(40 * DEG)) < 1e-12, `40° down: the way through 2 blocks of water and the surface's cosine (${JSON.stringify(ws)})`);
     let reads = 0;
-    waterWalk({ x: 0.5, y: 61.5, z: 8.5 }, down, WATER_WALK_MAX, (c) => { reads++; return col(c); });
+    const counted7 = waterWalk({ x: 0.5, y: 61.5, z: 8.5 }, down, WATER_WALK_MAX, (c) => { reads++; return col(c); });
     assert.ok(reads <= WATER_WALK_MAX + 2, `bounded: ${reads} block reads`);
+    assert.equal(counted7.reads, reads, "it says how many cells it read");
+    assert.equal(w1.reads, 3, "1.5 blocks of water straight down: the aim's cell, the cell above, the air above it");
     // the tank: the eye on a tower (y 75.62), cows pinned in the water at four depths of their backs (1, 2.5, 4, 6.2)
     const eye = { x: 0, y: 75.62, z: 0 };
     const tank = (over = {}) => ({ ...env(voxelRay([]), { eye }), water: counted((q, u, max) => waterWalk(q, u, max, col)), ...over });
@@ -508,6 +511,52 @@ test("v0.2 water under a block (the review): ice or glass over the water counts 
     assert.ok(far2.spawns[0].rgb[0] === OCC_DIM && far2.spawns[0].y > 70 && far2.stats.top === 0, JSON.stringify(far2));
     const beyond = emitV2([cow(69.15, 26)], [], false, tank([], high));
     assert.deepEqual([beyond.spawns.length, beyond.stats.water > 0], [0, true], JSON.stringify(beyond.stats));
+});
+
+test("v0.2 the water walks have a budget (the review: 40 fish or guardians in deep water could walk up to 4,000 cells an emission by the bound, outside every budget): at most WATER_READ_BUDGET reads (+ one walk) per emission; a candidate whose walk does not fit waits and leads the next emission — every one is served within a few; water alone thicker than XRAY_SPAN costs no ray", () => {
+    assert.equal(WATER_READ_BUDGET, 240);
+    // a deep sea (y 40…69, surface 70) seen from a pier: 40 squids 2–8 blocks under, 8–20 blocks out
+    const sea = (c) => c.y >= 40 && c.y <= 69;
+    let reads = 0;
+    const probe = (q, u, max) => waterWalk(q, u, max, (c) => { reads++; return sea(c); });
+    const rng = lcg(9);
+    const squids = Array.from({ length: 40 }, (_, i) => ({ id: `s${i}`, heat: "warm", inWater: true,
+        box: box(-12 + rng() * 24, 69.5 - 2 - rng() * 6, 8 + rng() * 12, 0.4, 0.45, 0.4) }));
+    const eye = { x: 0, y: 72.62, z: 0 };
+    const served = new Map(), spans = new Map(), first = new Map();
+    for (let k = 0; k < 6; k++) {
+        reads = 0;
+        const ray = counted(clearRay);
+        const em = emitV2(squids, [], false, { ...env(ray, { eye, now: 100 + 3 * k, served, spans }), water: probe });
+        assert.equal(em.stats.waterReads, reads, "the stats count every read");
+        assert.ok(reads <= WATER_READ_BUDGET + 1 + 3 * (Math.ceil(WATER_WALK_MAX) + 2), `emission ${k}: ${reads} reads`);
+        assert.ok(em.rays <= RAY_BUDGET);
+        for (const s of squids) if (served.get(s.id) === 100 + 3 * k && !first.has(s.id)) first.set(s.id, k);
+        if (k === 0) assert.ok(em.stats.skipped > 0, `the first emission cannot walk for all 40 (${JSON.stringify(em.stats)})`);
+    }
+    assert.equal(first.size, 40, "every squid served");
+    assert.ok(Math.max(...first.values()) <= 3, `within four emissions: ${JSON.stringify([...first])}`);
+    // the early hide: a cow 4 blocks under, straight below a tower — 4 of water (thicker than 3, less than the walk's 6)
+    const r = counted(clearRay);
+    const col = (c) => c.y >= 60 && c.y <= 69;
+    const four = emitV2([{ id: "d4", heat: "warm", inWater: true, box: box(0.5, 65.35, 2.5, 0.45, 0.65, 0.45) }], [], false,
+        { ...env(r, { eye: { x: 0.5, y: 75.62, z: 0.5 } }), water: (q, u, max) => waterWalk(q, u, max, col) });
+    assert.deepEqual([four.spawns.length, r.calls.length], [0, 0], `hidden by the water alone, no ray (${JSON.stringify(four.stats)})`);
+});
+
+test("v0.2 a far blob whose top walk finds the water reads spent waits (the review): beyond XRAY_RANGE its top is all that could show it — not hidden, it leads the next emission and shows bright", () => {
+    // a far cow 30 out (beyond XRAY_RANGE), its centre half a block under the surface (y 70), its back above it; the
+    // first walk (its centre's) spends the whole budget
+    const col = (c) => c.y >= 60 && c.y <= 69;
+    let calls = 0;
+    const water = (q, u, max) => { calls++; const w = waterWalk(q, u, max, col); return { ...w, reads: calls === 1 ? WATER_READ_BUDGET : w.reads }; };
+    const served = new Map();
+    const cow = { id: "fc", heat: "warm", inWater: true, box: box(0.5, 69.5, 30, 0.45, 0.65, 0.45) };
+    const e = emitV2([cow], [], false, { ...env(clearRay, { eye: { x: 0, y: 75.62, z: 0 }, served }), water });
+    assert.deepEqual([e.spawns.length, e.stats.skipped, served.has("fc")], [0, 1, false], `it waits (${JSON.stringify(e.stats)})`);
+    calls = 1; // the next emission: reads as usual — its top over the water shows it bright
+    const f = emitV2([cow], [], false, { ...env(clearRay, { eye: { x: 0, y: 75.62, z: 0 }, served, now: 103 }), water });
+    assert.deepEqual([f.spawns.length, f.spawns[0]?.rgb[0], f.stats.top], [1, 1, 1], JSON.stringify(f.stats));
 });
 
 test("v0.2 farOn: a cached far surface is met on each aim's own line, never beyond the aim; without a plane (or a line along it) the cached distance", () => {

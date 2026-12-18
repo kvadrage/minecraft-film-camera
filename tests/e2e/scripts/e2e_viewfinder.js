@@ -21,7 +21,8 @@ import { fovForZoom } from "./core/zoom.js";
 import { NV_SIG } from "./core/nv_policy.js";
 import {
     PARTICLE_ID, SURFACE_GAP, PROJECT_MAX, OCC_DIM, OCC_PULL, TOP_AIM, SIZE_MAX, MIN_ANGLE, NEAR_POINTS_D, coneHalfAngle, targetsV2,
-    HOT_SIZE, HOT_LIFT, RAY_BUDGET, VIEWER_BUDGET, CANDIDATE_MAX, HOT_JITTER, HOT_GRID_PERIOD,
+    HOT_SIZE, HOT_LIFT, RAY_BUDGET, VIEWER_BUDGET, CANDIDATE_MAX, HOT_JITTER, HOT_GRID_PERIOD, WATER_READ_BUDGET, WATER_WALK_MAX,
+    waterWalk, pictureHalfAngle,
 } from "./core/thermal.js";
 import { parseCam } from "./core/item_data.js";
 import { deleteRoll } from "./core/film_store.js";
@@ -138,7 +139,7 @@ function watchEmissions(T, id) {
         } finally {
             const ms = Date.now() - t0;
             const v = T.viewer(id);
-            if (on && v && T.stats.emissions > e0) list.push({ tick: now, ms, rays: v.rays, stats: v.lastStats, spawns: v.last.map((sp) => ({ ...sp })) });
+            if (on && v && T.stats.emissions > e0) list.push({ tick: now, ms, rays: v.rays, stats: v.lastStats, spawns: v.last.map((sp) => ({ ...sp })), served: new Map(v.served) });
         }
     };
     return { list, stop: () => { if (on) { T.tick = orig; on = false; } } };
@@ -960,6 +961,97 @@ test("viewfinder: thermal v0.2 water counts as a wall (the walk: a cow under 4.6
         cmd(`fill ${X0 - 8} ${Y} ${Z0 + 5} ${X0 + 8} ${Y + 5} ${Z0 + 14} air`);
         for (const f of fills) cmd(`fill ${f[0]} ${f[1]} ${f[2]} ${f[3]} ${f[4]} ${f[5]} air`);
         clearItems({ x: X0 + 0.5, y: Y, z: Z0 + 10 }, 12);
+    }
+}, { nocheats: true });
+
+test("viewfinder: thermal v0.2 the water walks' cost (the review: 40 mobs in deep water could walk up to 4,000 cells an emission by the bound, outside every budget) — 40 squids 1–6.5 blocks under the surface of an 8-deep sea, seen from a tower: every emission reads at most WATER_READ_BUDGET cells (+ one walk), every squid is served within 6 emissions, the shallow ones show dimmed above the surface, the deep ones never; the cost of one getBlock read and of one occlusion ray, the reads every walk of one emission would take without the budget, and the script time per emission are logged", async () => {
+    const X0 = Z.x0 + 16, Z0 = Z.z0 + 1;
+    const mobs = [], fills = [];
+    const fill = filler(fills);
+    let W, hold;
+    try {
+        // the sea: x X0-10…X0+10, z Z0+6…Z0+24, y Y…Y+7 (surface Y+8) in a stone basin; the viewer on a stone tower at
+        // (X0, Z0), its feet at Y+10, looking level south
+        fill(X0, Y, Z0, X0, Y + 9, Z0, "stone");
+        fill(X0 - 11, Y, Z0 + 5, X0 + 11, Y + 7, Z0 + 25, "stone");
+        fill(X0 - 10, Y, Z0 + 6, X0 + 10, Y + 7, Z0 + 24, "water");
+        const sim = spawnSim("filmcam_vf_sea", X0, Z0 - 1, 0);
+        sim.teleport({ x: X0 + 0.5, y: Y + 10, z: Z0 + 0.5 }, { dimension: dim, rotation: { x: 0, y: 0 } });
+        camera(sim, { slot: 0, mode: "thermal" });
+        // 8 columns × 5 rows; a column's squids have their backs `deep` under the surface; held in place every tick
+        const DEEP = [1, 1.5, 2, 3.5, 4, 5, 6, 6.5];
+        const spots = [];
+        for (let i = 0; i < 40; i++) {
+            const col = i % 8, row = Math.floor(i / 8);
+            spots.push({ x: X0 - 5.5 + col * 1.6, y: Y + 8 - DEEP[col] - 0.95, z: Z0 + 10.5 + row * 3, deep: DEEP[col], row });
+        }
+        const squids = spots.map((sp) => pinnedMob(mobs, "minecraft:squid", sp));
+        hold = system.runInterval(() => {
+            for (const [i, c] of squids.entries()) try { if (c.isValid) c.teleport({ x: spots[i].x, y: spots[i].y, z: spots[i].z }); } catch { /* */ }
+        }, 1);
+        await sleep(16);
+        check("raised in the thermal view on the tower", raiseNow(sim) && vfOf(sim)?.mode === "thermal", { vf: vfOf(sim), loc: sim.location });
+        const T = __vf.engine?.thermal;
+        await sleep(12);
+        W = watchEmissions(T, sim.id);
+        await sleep(45);
+        W.stop();
+        const v = T.viewer(sim.id);
+        const eye = sim.getHeadLocation(), dir = sim.getViewDirection();
+        // the costs, measured here (emulated BDS in Docker on a Mac; Date.now: 1-ms steps — many calls each)
+        const isWater = (c) => { const b = dim.getBlock(c); return !!b && (b.isLiquid === true || b.isWaterlogged === true); };
+        const usPerRead = [0, 1, 2].map(() => {
+            const n = 3000, t0 = Date.now();
+            for (let k = 0; k < n; k++) isWater({ x: X0 - 10 + (k % 21), y: Y + (k % 8), z: Z0 + 6 + (k % 19) });
+            return ((Date.now() - t0) * 1000) / n;
+        }).sort((a, b) => a - b)[1];
+        const usPerRay = [0, 1, 2].map(() => {
+            let n = 0;
+            const t0 = Date.now();
+            for (let k = 0; k < 10; k++) for (const sq of squids) {
+                const c = sq.getAABB().center, d = { x: c.x - eye.x, y: c.y - eye.y, z: c.z - eye.z }, l = Math.hypot(d.x, d.y, d.z);
+                try { dim.getBlockFromRay(eye, { x: d.x / l, y: d.y / l, z: d.z / l }, { maxDistance: Math.ceil(l * 2), includeLiquidBlocks: true, includePassableBlocks: false }); } catch { /* */ }
+                n++;
+            }
+            return ((Date.now() - t0) * 1000) / n;
+        }).sort((a, b) => a - b)[1];
+        // every walk one emission would take without the budget (each squid's aims, as core targetsV2 makes them)
+        let allReads = 0;
+        const t1 = Date.now();
+        for (const sq of squids) {
+            for (const a of targetsV2(sq.getAABB(), eye, Math.random, dir, pictureHalfAngle(fovForZoom(1)))) allReads += waterWalk(a.q, a.u, WATER_WALK_MAX, isWater).reads;
+        }
+        const allMs = Date.now() - t1;
+        const firstServed = new Map();
+        for (const [k, e] of W.list.entries()) for (const [id, tick] of e.served) if (tick === e.tick && !firstServed.has(id)) firstServed.set(id, k);
+        const marks = (sq) => W.list.flatMap((e) => e.spawns.filter((sp) => sp.id === sq.id));
+        info("the water walks' cost (emulated BDS in Docker; Date.now: 1-ms steps)", {
+            usPerRead, usPerRay, allReads, allMs, cands: v?.cands?.length, emissions: W.list.length,
+            reads: W.list.map((e) => e.stats?.waterReads), rays: W.list.map((e) => e.rays), skipped: W.list.map((e) => e.stats?.skipped),
+            ms: W.list.map((e) => e.ms), msAvg: Math.round((W.list.reduce((a, e) => a + e.ms, 0) / Math.max(1, W.list.length)) * 100) / 100,
+            firstServed: squids.map((q) => firstServed.get(q.id) ?? null), stats: W.list.at(-1)?.stats, level: T.level(),
+        });
+        check("the scene: 40 squids in the water (isInWater), 40 candidates", squids.every((q) => q.isValid && q.isInWater === true) && v?.cands?.length === 40, { cands: v?.cands?.length, inWater: squids.filter((q) => q.isInWater).length });
+        check(`every emission reads at most WATER_READ_BUDGET ${WATER_READ_BUDGET} cells (+ one walk); ≤ ${RAY_BUDGET} rays`, W.list.length >= 10 &&
+            W.list.every((e) => (e.stats?.waterReads ?? Infinity) <= WATER_READ_BUDGET + 1 + 3 * (Math.ceil(WATER_WALK_MAX) + 2) && e.rays <= RAY_BUDGET), W.list.map((e) => [e.stats?.waterReads, e.rays]));
+        check("without the budget one emission's walks would read more than the budget (the scene is worth the test)", allReads > WATER_READ_BUDGET, allReads);
+        check("every squid is served within the first 6 emissions (the ones whose walk did not fit lead the next)", squids.every((q) => (firstServed.get(q.id) ?? 99) <= 5), squids.map((q) => firstServed.get(q.id) ?? null));
+        // shallow and near (the two nearest rows: the line 22–28° down, so ≤ 2.3 of water by the 60° rule); farther out the
+        // line grazes the surface and the same water along it counts half — 1.5 under 20 blocks out is more than XRAY_SPAN
+        const shallow = squids.filter((_, i) => spots[i].deep <= 1.5 && spots[i].row <= 1), deep = squids.filter((_, i) => spots[i].deep >= 3.5);
+        check("the shallow near ones (backs 1–1.5 under, 10–14 blocks out) show, dimmed, in front of the surface", shallow.every((q) => marks(q).length >= 1 && marks(q).every((sp) => sp.rgb[0] === OCC_DIM && sp.y > Y + 8)),
+            shallow.map((q) => marks(q).length));
+        check("the deep ones (backs 3.5–6.5 under) never", deep.every((q) => marks(q).length === 0), deep.map((q) => marks(q).length));
+        input.jump(sim);
+        await sleep(2);
+        check("Jump lowers and restores", restored(sim), state(sim));
+    } finally {
+        W?.stop();
+        if (hold !== undefined) system.clearRun(hold);
+        for (const e of mobs) try { e.remove(); } catch { /* */ }
+        cmd(`fill ${X0 - 11} ${Y} ${Z0 + 5} ${X0 + 11} ${Y + 7} ${Z0 + 25} air`); // the sea and its basin at once
+        for (const f of fills) cmd(`fill ${f[0]} ${f[1]} ${f[2]} ${f[3]} ${f[4]} ${f[5]} air`);
+        clearItems({ x: X0 + 0.5, y: Y, z: Z0 + 15 }, 16);
     }
 }, { nocheats: true });
 

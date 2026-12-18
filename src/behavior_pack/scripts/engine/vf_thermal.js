@@ -35,8 +35,8 @@
 //    the struck face is read too (getBlock): fire and soul fire, which no ray strikes, burn there; at the cycle's end
 //    core collectHot merges the hits with the hot blocks of the last cycles that are still that block (getBlock) and in
 //    the picture;
-//  * budgets: ≤ 48 spawns and ≤ 40 occlusion rays per viewer per emission, ≤ 160 spawns per tick server-wide (core),
-//    the rest dropped that tick.
+//  * budgets: ≤ 48 spawns, ≤ 40 occlusion rays and ≤ 240 water-walk block reads (a getBlock each, core
+//    WATER_READ_BUDGET) per viewer per emission, ≤ 160 spawns per tick server-wide (core), the rest dropped that tick.
 // Unloaded-chunk throws (rays, particles) are swallowed and counted; nothing here may throw into the tick loop.
 
 import {
@@ -128,9 +128,10 @@ export function createThermal(ctx, platform, viewOf) {
         // v0.2 occlusion (core emitV2 EmitStats, summed; losThrows: occlusion rays that threw — rayThrows stays the grid's;
         // unseen: wide boxes left out of an emission, no point of them in the view cone)
         losRays: 0, backRays: 0, cachedSpans: 0, clear: 0, occluded: 0, top: 0, hidden: 0, skipped: 0, unseen: 0, losThrows: 0,
-        // water: aims inside water (core waterWalk); waterThrows: water probes that threw; extra: the near candidates'
-        // other points drawn after every candidate had one; fire: fire cells found in front of a grid hit
-        water: 0, waterThrows: 0, extra: 0, fire: 0,
+        // water: aims inside water (core waterWalk); waterReads: the cells the water walks read; waterThrows: water probes
+        // that threw; extra: the near candidates' other points drawn after every candidate had one; fire: fire cells found
+        // in front of a grid hit
+        water: 0, waterReads: 0, waterThrows: 0, extra: 0, fire: 0,
     };
 
     /** @param {any} player */
@@ -392,7 +393,7 @@ export function createThermal(ctx, platform, viewOf) {
             v.lastStats = es;
             stats.losRays += es.los; stats.backRays += es.back; stats.cachedSpans += es.cached; stats.clear += es.clear;
             stats.occluded += es.occluded; stats.top += es.top; stats.hidden += es.hidden; stats.skipped += es.skipped;
-            stats.unseen += es.unseen; stats.water += es.water; stats.extra += es.extra;
+            stats.unseen += es.unseen; stats.water += es.water; stats.waterReads += es.waterReads; stats.extra += es.extra;
             left -= spawns.length;
             stats.emissions++;
             for (const sp of spawns) {

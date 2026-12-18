@@ -1720,7 +1720,7 @@ test("thermal v0.2 a wall exactly 3 thick at an angle (the review): the occlusio
     }
 });
 
-test("thermal v0.2 the water probe (the review): a waterlogged block counts as water (kelp, seagrass, a waterlogged slab), a block not loaded does not", () => {
+test("thermal v0.2 the water probe (the review): a waterlogged block counts as water (kelp, seagrass, a waterlogged slab), a block not loaded does not; every read is counted (stats.waterReads)", () => {
     // the viewer on a tower (eye y -48.38) looks south at a cow 3 blocks under a column of waterlogged cells (y -57 … -55)
     // over air: through 3 blocks of "water" at a steep angle — shown dimmed in front of the column's top (y > -54)
     const { p, c, vf, rec } = setup({ location: { x: 70.5, y: -50, z: 10.5 } });
@@ -1738,7 +1738,7 @@ test("thermal v0.2 the water probe (the review): a waterlogged block counts as w
         const heat = p.particles.filter((x) => x.id === PARTICLE_ID);
         assert.ok(heat.length >= 2, `shown (${JSON.stringify(vf.thermal.stats)})`);
         for (const h of heat) assert.ok(h.m.rgb[0] === OCC_DIM && h.loc.y > -54, `dimmed, in front of the waterlogged column's top: ${JSON.stringify(h)}`);
-        assert.ok(vf.thermal.stats.water > 0, JSON.stringify(vf.thermal.stats));
+        assert.ok(vf.thermal.stats.water > 0 && vf.thermal.stats.waterReads > 0, JSON.stringify(vf.thermal.stats));
         assert.deepEqual(c.errors, []);
     } finally {
         rec.restore();
