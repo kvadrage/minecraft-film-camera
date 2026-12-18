@@ -215,8 +215,9 @@ Added by the second fix round (2026-12-17/18; the same terms):
   each in their own entry: the hues stay close, since each is the game's), and green at every light, 0–15 and a torch
   beside it (one pick green at 15, 12 and 9 only, the rule's first build, left the night's faces (23,23,12) and the
   shade's (49,49,23): F119); cherry leaves in the game's pink (LEAF_COLORS, pink on the levels from light 3 up), pale oak
-  in its grey-green; azalea as it is (the lead's call for 0.2.1: the game's azalea, (80,102,39) on top, is ΔE76 28–34 by
-  face off the plant green it keeps, the flowering one 35–43).
+  in its grey-green; the azaleas (untinted: the path without the rule keeps their plant green) like a tinted leaf from
+  their own faces (GREEN_LEAVES, F120): per face the choice green at the word's light nearest the game's face — in
+  daylight ΔE76 28–34 → 1.5–2.1 off the game's azalea (80,102,39), the flowering one 35–43 → 4.0–4.6.
 - **Texts**: a development set aside says 'Developing… 40% ∙ paused while frames finish' / «Проявка… 40% ∙ пауза, пока
   кадры готовятся» (the owner: «пауза» or «ждёт»?).
 - **Roll records this version cannot read are kept** (`core/film_store.js` opaque rolls): never written, deleted or
@@ -228,8 +229,8 @@ Added by the second fix round (2026-12-17/18; the same terms):
   before the water (a window, leaves) counts the air between as wall — each fix costs rays; the water reads are not in
   the 3 → 6 → 9 backoff; colours still off the game (F80: water bluer, flowers dark green, wool and concrete 1.2–1.3×
   bright, grass-block sides tinted, the haze from 48 blocks — the haze brought to the game's fog by 0.2.1's sky
-  calibration (core/sky.js, F106), the rest by its materials calibration, F110–F117; still off: azalea leaves (kept),
-  the blue, purple and pastel flower heads (cornflower, allium, lilac, peony, the pink tulip: no entry near them, ΔE76
+  calibration (core/sky.js, F106), the rest by its materials calibration, F110–F117 and F120; still off: the blue,
+  purple and pastel flower heads (cornflower, allium, lilac, peony, the pink tulip: no entry near them, ΔE76
   15–23 on the head), the redstone block (ΔE76 11), orange concrete (11), clear glass's slight tint; at develop time the
   east/west faces of map colour 14 — quartz, diorite, birch bark, pale oak planks — a level yellow, (160,160,139) where
   0.2.0 drew grey, and of three measured blocks 2–5 worse on frames shot before 0.2.1: diorite, light blue concrete,
@@ -269,10 +270,10 @@ Added by 0.2.1's colour round — the sky and the materials calibrations (2026-1
   engine/capture_world.js CAPTURE_MATERIALS — F112–F117, F119): only frames shot from now on (a frame stores its
   entries; the beta's 0.1.2 frames and 0.2.0's get develop's part alone). In the calibration's own scenes: blocks ΔE76
   12.1 → 5.1, flowers and plants 40.6 → 8.4 (petals over stems: red poppies and tulips, yellow dandelions, blue orchids
-  …), tinted leaves 7–17 → 2–6 per face, water from above 24.6 → 5.4 (the floor shows through a block or two, then the
-  game's cyan-grey). Not measured, so as 0.2.0: other biomes' leaves and water (the same rules on their tints), mobs,
-  light below 15, Simple graphics (opaque leaves), the iPad's Metal renderer; the rule is off for an eye under water
-  (the probe path only — no shutter is raised in water, F116 — whose frames stay 0.2.0's).
+  …), tinted leaves 7–17 → 2–6 per face, the azaleas 28–43 → 2–5 (F120), water from above 24.6 → 5.4 (the floor shows
+  through a block or two, then the game's cyan-grey). Not measured, so as 0.2.0: other biomes' leaves and water (the
+  same rules on their tints), mobs, light below 15, Simple graphics (opaque leaves), the iPad's Metal renderer; the rule
+  is off for an eye under water (the probe path only — no shutter is raised in water, F116 — whose frames stay 0.2.0's).
 - **Open since the merge — the leaves in rain at a distance** (integrate/v0.2.1's seam check, 2026-12-18; node,
   develop's own colours, plains tints at noon): the materials' leaf picks are green at the light their word stores,
   mostly by one level (greenAt counts no haze), and the sky's rain and thunder fog starts at 26 blocks — at 28–54 blocks
@@ -473,16 +474,18 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   tint × LEAF_TEXTURE (its kind) × LEAF_SHADE (up 1, N/S 0.8, E/W 0.68, down 0.7) among those green at the light its
   word stores (`greenAt`: develop's brightness and warm tint on the levels — the word's own light read first and
   reused; kept per job by tint, kind, face and light, per cell by the face code; under a water surface or behind a
-  tinting glass its daylight pick, FULL_LIGHT, goes into the mix); cherry (kept pink) and pale oak LEAF_COLORS; azalea
-  as it is; under a water surface (a dry eye; throughLayersMat) the colour develop would give in the open, shaded as
-  struck, mixed with the game's water colour (waterColor: WATER_HSV on the map_color tint) by surfaceMix
-  (WATER_SURFACE_MIX 0.8 → 1 at WATER_DEPTH), stored as the nearest mixable entry with the water flag and the SURFACE's
-  face code and light; the water itself the nearest mixable entry to waterColor; behind a tinting glass alone the
-  [entry, code] develop draws nearest texture × glass for that kind of word (cached per job by kind, word and face code:
-  an ENTITY's own colour × FACE_SHADE_V020 among entity-drawn candidates — never a block's MAP_TEXTURE or shades); the
-  rule is off for an eye under water (createCapture: the probe path's frames are 0.2.0's, no shutter is raised in
-  water, F116). The same rays, header counters and light reads as without it. engine/capture_engine.js builds the rule's
-  candidate tables (warmMaterials) 20 ticks after its install, so no capture builds one inside a pixel's step.
+  tinting glass its daylight pick, FULL_LIGHT, goes into the mix); cherry (kept pink) and pale oak LEAF_COLORS; the
+  azaleas the same way from their own faces (GREEN_LEAVES: the game's top, N/S and E/W, the bottom 0.70 of the top —
+  `greenLeafPick`, kept per job by kind, face and light, per type by the face code); under a water surface (a dry eye;
+  throughLayersMat) the colour develop would give in the open, shaded as struck, mixed with the game's water colour
+  (waterColor: WATER_HSV on the map_color tint) by surfaceMix (WATER_SURFACE_MIX 0.8 → 1 at WATER_DEPTH), stored as the
+  nearest mixable entry with the water flag and the SURFACE's face code and light; the water itself the nearest mixable
+  entry to waterColor; behind a tinting glass alone the [entry, code] develop draws nearest texture × glass for that
+  kind of word (cached per job by kind, word and face code: an ENTITY's own colour × FACE_SHADE_V020 among entity-drawn
+  candidates — never a block's MAP_TEXTURE or shades); the rule is off for an eye under water (createCapture: the probe
+  path's frames are 0.2.0's, no shutter is raised in water, F116). The same rays, header counters and light reads as
+  without it. engine/capture_engine.js builds the rule's candidate tables (warmMaterials) 20 ticks after its install, so
+  no capture builds one inside a pixel's step.
   `queue` (job queue ≤ 16, up to 3 captures AND 1 development per player (perKind), runSlice with the ms budget, the
   pacer 20 → 10 → 5 ms; **captures before developments**: a free slot goes to the oldest waiting capture, a running
   development is set aside at a tick boundary for a waiting capture and resumed when none waits (its start() runs
@@ -1424,7 +1427,8 @@ the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured 
   an allium 58 / 18 (ΔE76 16), a lilac 58 / 42 (ΔE76 22: its pink-purple heads have no near entry), sugar cane the pick
   of its ground's tint, oak and birch leaves per face the pick green at the word's light of the engine's own tint (by
   day: oak east 94/3, north 89/1; birch east 101/2, north 89/2 — the same on both builds), cherry and pale oak
-  LEAF_COLORS, azalea untouched, a pond's floor with the water flag, the surface's code and light. A real shutter's
+  LEAF_COLORS, azalea untouched (until F120: now its GREEN_LEAVES pick at the word's light), a pond's floor with the
+  water flag, the surface's code and light. A real shutter's
   frame equals the capture of its params with the rule. The colour rules cast no extra ray and cost no measurable
   script time: a 160×120 capture of the Q scene 829 ms with materials, 826 with biomeTints alone, 837 with neither
   (medians of three, 20-ms slices, 1.26.66.1); after the review's fixes 838 / 837 / 833 ms on 1.26.66.1 and 530 / 533 /
@@ -1442,15 +1446,26 @@ the game eye feet + 1.62 against the capture's 1.52; no skeptic has re-measured 
   2–15 instead would cost the daylight ΔE76 6.90 mean, 10.37 max. On the engine (E2E 'capture: every leaf kind …',
   BDS 1.26.66.1 and 1.26.70.3: the capture's light reads set to 15, 12, 9, 10, 11 and 4) every tinted kind's top, north
   and west faces are green at their own light — at night (12,23,4) to (23,35,12), in the shade (23,35,4) to (49,65,23).
+- F120 (the azaleas, 2026-12-18; node, develop's own colours, calib-mat's faces in tests/unit/retail_calib.mjs) The game
+  does not tint azalea and flowering azalea leaves, and draws them olive: tops (80,102,39) and (89,100,54), the sides at
+  0.80 (north/south) and 0.66 (east/west) of the top — a crown's shades, as LEAF_SHADE's 0.8 / 0.68. The materials rule
+  now treats them as it treats a tinted leaf (GREEN_LEAVES = those faces, the bottom 0.70 of the top): per face struck the
+  choice green at the word's own light nearest the game's face. In daylight azalea (0,119,0) / (0,99,0) / (0,81,0) →
+  (81,99,35) / (65,81,35) / (49,65,23), ΔE76 33.6 / 31.6 / 27.5 → 2.1 / 1.8 / 1.5; flowering azalea → (81,99,49) /
+  (65,81,49) / (49,65,35), 43.2 / 38.9 / 35.1 → 4.0 / 4.6 / 4.5 (its pink flowers are in the mean). The top, north/south
+  and east/west faces of all 11 leaf kinds, captured lit 15 and developed: ΔE76 10.0 → 4.2 on average. Green on every
+  face at every light a word can store (sky 0–15 and torch light over it): at dusk (L 9) azalea (49,65,23) / (35,65,23) /
+  (35,49,12), at night (L 4) (23,35,12) / (23,35,12) / (12,23,4) where 0.2.0's plant green was (0,81,0) … (0,23,0).
+  Only frames shot from now on (capture-time); the path without the rule and an eye under water keep the plant green.
 
 ## Testing
-- `npm test` (unit: 1359 tests on the merged 0.2.1 tree, integrate/v0.2.1, 2026-12-18 — 2 of them skip without the
-  classic tests/e2e/.data-1.26.70.3 —: the polish's text rules, pack descriptions and bump tool, run-locked.sh's 7
-  (tests/unit/run_locked.test.mjs: a temp lock dir and a stub run.sh), the sky re-fit and the materials calibration with
-  their review fixes; on their branches the polish 1330 (1337 with run-locked.sh), fix/v0.2-sky 1323 (1322 before its
-  review fixes), fix/v0.2-materials 1345 (1336 before them); 1323 on the 0.2.0 tree with the green leaves; 1320 after
-  the second fix round; 1271 after the first; 1209 at the integration; 979 at the 0.1.2 beta; incl.
-  content/recipes/rp_ui/icons: the generated files equal their
+- `npm test` (unit: 1360 tests on the merged 0.2.1 tree with the azaleas' picks (F120), integrate/v0.2.1, 2026-12-18 — 2
+  of them skip without the classic tests/e2e/.data-1.26.70.3 —; 1359 at the merge: the polish's text rules, pack
+  descriptions and bump tool, run-locked.sh's 7 (tests/unit/run_locked.test.mjs: a temp lock dir and a stub run.sh), the
+  sky re-fit and the materials calibration with their review fixes; on their branches the polish 1330 (1337 with
+  run-locked.sh), fix/v0.2-sky 1323 (1322 before its review fixes), fix/v0.2-materials 1345 (1336 before them); 1323 on
+  the 0.2.0 tree with the green leaves; 1320 after the second fix round; 1271 after the first; 1209 at the integration;
+  979 at the 0.1.2 beta; incl. content/recipes/rp_ui/icons: the generated files equal their
   generators, recipe collisions with vanilla 1.26.70.3 and the sister add-ons, pixel goldens of every texture —
   `GOLDEN=1 node --test tests/unit/icons.test.mjs` re-records them on purpose; `tests/unit/lang_args.mjs` checks the
   %s count of every {translate} the engine tests build against the lang files), `npm run typecheck` (tsc against the
@@ -1585,4 +1600,5 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   (2026-12-18): one leaf pick for every light, green at 15, 12 and 9 only (`GREEN_LIGHTS`, `greenOnLevels`: the night
   and the shade grey-olive, F119 — greenAt at the word's own light now); entities behind a tinting glass picked among
   block-drawn candidates (the yellow sheep turned lemon); the materials picks for an eye under water (the rule is off
-  there).
+  there). From the touch-ups (2026-12-18): the azaleas left in the plant green with the materials rule on (GREEN_LEAVES,
+  F120).

@@ -13,7 +13,7 @@ import {
     isFoliage, MODEL_MIN_ROWS, OWN_BLOCK_COLORS, nearestGeneral, GROUND_TINTED, GRASS_SPRITES, TINTED_LEAVES, PLAINS_GRASS_TINT,
     LEAF_FACES, waterMix, MATERIAL_BLOCKS, SAND_FACES, SAND_FACE_IDS, PLANT_COLORS, LEAF_COLORS, LEAF_TEXTURE, LEAF_SHADE,
     REEDS_TEXTURE, WATER_HSV, WATER_SURFACE_MIX, WATER_DEPTH, nearestMaterial, greenAt, FULL_LIGHT, warmMaterials, waterColor,
-    surfaceMix, glassTint, cielab,
+    surfaceMix, glassTint, cielab, GREEN_LEAVES,
 } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { ALBEDO_V1, ALBEDO_ENTITY_START, nearestAlbedo, ALBEDO_TINT_START } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
 import { CAPTURE_OWN_BLOCKS, CAPTURE_RULES, CAPTURE_BIOME_TINTS, CAPTURE_MATERIALS, dimensionAdapter } from "../../src/behavior_pack/scripts/engine/capture_world.js";
@@ -1052,7 +1052,12 @@ test("materials: the rule is on in every shutter (engine/capture_world.js CAPTUR
         assert.ok(!TINTED_LEAVES.includes(id) && blockColor(`minecraft:${id}`)?.biome === undefined, `${id}: untinted`);
     }
     assert.deepEqual(Object.keys(LEAF_TEXTURE).sort(), Object.keys(TINTED_LEAF_TINTS).map((id) => id.slice(10)).sort(), "every leaf the biomeTints rule tints");
-    assert.ok(!("azalea_leaves" in LEAF_COLORS) && !("azalea_leaves_flowered" in LEAF_COLORS), "azalea as it is");
+    // the azaleas: green leaves the game does not tint, a colour per face (the picks are made per light, at capture time)
+    assert.deepEqual(Object.keys(GREEN_LEAVES).sort(), ["azalea_leaves", "azalea_leaves_flowered"]);
+    for (const [id, faces] of Object.entries(GREEN_LEAVES)) {
+        assert.ok(blockColor(`minecraft:${id}`) && isFoliage(`minecraft:${id}`) && faces.length === 4 && faces.every((c) => c.length === 3 && c.every((x) => x >= 0 && x <= 255)), id);
+        assert.ok(!TINTED_LEAVES.includes(id) && blockColor(`minecraft:${id}`)?.biome === undefined && !(id in LEAF_COLORS) && !(id in LEAF_TEXTURE), `${id}: untinted, in no other leaf table`);
+    }
 });
 
 /**
@@ -1267,7 +1272,7 @@ test("materials: a flower's hit at or above PLANT_COLORS `from` over its foot ta
     assert.deepEqual([...new Set(wr.hits.map((h) => `${h.px.albedo}/${h.px.face}`))], [`${PLANT_COLORS.wither_rose.all?.[0]}/${PLANT_COLORS.wither_rose.all?.[1]}`]);
 });
 
-test("materials: every tinted leaf kind's colour per face in daylight is the choice green at full light nearest the game's — tint × LEAF_TEXTURE × LEAF_SHADE (LEAF_TEXTURE = each kind's retail top ÷ its plains tint; LEAF_SHADE the retail sides' and the floating oak's bottom's share of the top) — and nearer the retail faces than 0.2.0's leaves on every face (ΔE76 on the levels: the tinted kinds' tops 12.4–16.2 → ≤ 5.2, their sides 2.5–17.4 → ≤ 5.3); cherry (kept pink from sky light 3 up) and pale oak from LEAF_COLORS, recomputed; azalea leaves untouched", () => {
+test("materials: every tinted leaf kind's colour per face in daylight is the choice green at full light nearest the game's — tint × LEAF_TEXTURE × LEAF_SHADE (LEAF_TEXTURE = each kind's retail top ÷ its plains tint; LEAF_SHADE the retail sides' and the floating oak's bottom's share of the top) — and nearer the retail faces than 0.2.0's leaves on every face (ΔE76 on the levels: the tinted kinds' tops 12.4–16.2 → ≤ 5.2, their sides 2.5–17.4 → ≤ 5.3); cherry (kept pink from sky light 3 up) and pale oak from LEAF_COLORS, recomputed; the azaleas' faces (GREEN_LEAVES) recomputed — their retail top, north/south and east/west faces and the bottom at LEAF_SHADE's 0.70 of the top — each face the choice green at full light nearest it: azalea ΔE76 27.5–33.6 → ≤ 2.5, flowering azalea 35.1–43.2 → ≤ 5 (0.2.0: the PLANT green)", () => {
     const TINT_OF = { oak: OAK_TINT, jungle: OAK_TINT, acacia: OAK_TINT, dark_oak: OAK_TINT, mangrove: OAK_TINT, birch: BIRCH_TINT, spruce: SPRUCE_TINT };
     for (const [kind, tint] of Object.entries(TINT_OF)) {
         const want = RETAIL_LEAF_FACES[kind].up.map((g, k) => g / rgb255(tint)[k]);
@@ -1319,8 +1324,29 @@ test("materials: every tinted leaf kind's colour per face in daylight is the cho
     }
     // cherry stays pink at every light from 3 up (night 4, the shade, dusk); at 0–2 its sides are near black
     LEAF_COLORS.cherry_leaves.forEach(([a, code], f) => assert.ok(pinkAt(developedAt(a, code, FLAG_FOLIAGE), [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]), `cherry face ${f}`));
-    for (const id of ["minecraft:azalea_leaves", "minecraft:azalea_leaves_flowered"]) for (const [name] of FACE_AIMS) {
-        assert.deepEqual(shootFaceWith(id, {}, /** @type {string} */ (name), MAT_ON).words, shootFaceWith(id, {}, /** @type {string} */ (name), MAT_OFF).words, `${id} ${name}`);
+    // the azaleas: GREEN_LEAVES recomputed from the retail faces (the bottom 0.70 of the top, LEAF_SHADE's), and in a capture
+    // each face struck the pick green at full light nearest its face — far nearer the game's than 0.2.0's PLANT green
+    for (const [id, kind, bound] of /** @type {[string, string, number][]} */ ([["azalea_leaves", "azalea", 2.5], ["azalea_leaves_flowered", "azalea_flowered", 5]])) {
+        const r = RETAIL_LEAF_FACES[kind];
+        const want = [r.up, r.ns, r.ew, r.up.map((c) => c * LEAF_SHADE[3])];
+        GREEN_LEAVES[id].forEach((c, f) => c.forEach((x, k) => assert.ok(Math.abs(x - want[f][k]) < 0.01, `${id} face ${f} channel ${k}: ${x} for ${want[f][k].toFixed(2)}`)));
+        const ns = mean([0, 1, 2].map((k) => r.ns[k] / r.up[k])), ew = mean([0, 1, 2].map((k) => r.ew[k] / r.up[k]));
+        assert.ok(Math.abs(ns - LEAF_SHADE[1]) < 0.02 && Math.abs(ew - LEAF_SHADE[2]) < 0.03, `${kind}: its sides ${ns.toFixed(3)} / ${ew.toFixed(3)} of the top, a crown's (LEAF_SHADE)`);
+        let worst = 0;
+        for (const [name, struck] of FACE_AIMS) {
+            const on = shootFaceWith(`minecraft:${id}`, {}, /** @type {string} */ (name), MAT_ON), off = shootFaceWith(`minecraft:${id}`, {}, /** @type {string} */ (name), MAT_OFF);
+            const pick = nearestMaterial(GREEN_LEAVES[id][/** @type {number} */ (struck)], FLAG_FOLIAGE, FULL_LIGHT);
+            assert.ok(on.px.every((p) => p.kind === KIND_BLOCK && p.L === 15 && p.albedo === pick[0] && p.face === pick[1] && (p.flags & FLAG_FOLIAGE)), `${id} ${name}: ${JSON.stringify(on.px[0])}, the pick ${pick}`);
+            assert.ok(off.px.every((p) => p.albedo === 7 && p.face === struck), `${id} ${name} off: 0.2.0's PLANT green as struck`);
+            const c = codeColor(developOne(on.words[0], LEAF_LIGHTS[0][2]));
+            assert.ok(isGreenLevels(levelsOf(developOne(on.words[0], LEAF_LIGHTS[0][2]))), `${id} ${name}: green (${c})`);
+            if (struck === FACE_DOWN) continue;
+            const game = want[/** @type {number} */ (struck)];
+            const dNow = dE76(game, c), d020 = dE76(game, codeColor(developOne(off.words[0], LEAF_LIGHTS[0][2], DEVELOP_V020)));
+            assert.ok(d020 > 27 && dNow <= bound, `${id} ${name}: ΔE76 ${d020.toFixed(1)} → ${dNow.toFixed(1)}`);
+            worst = Math.max(worst, dNow);
+        }
+        assert.ok(worst > 0, id);
     }
 });
 
@@ -1358,7 +1384,7 @@ const aimAt = (eye, at) => {
     return { yaw: (Math.atan2(-d.x, d.z) * 180) / Math.PI, pitch: (-Math.atan2(d.y, Math.hypot(d.x, d.z)) * 180) / Math.PI };
 };
 
-test("materials: every tinted leaf kind reads GREEN on every face at every light its word can store — sky light 0–15 (day 15, rain 12, thunder 10, dusk 9 … 5, night 4, the shade inside a crown) and block light over the sky's (a torch beside a crown: the warm tint) — each face the choice green at ITS light nearest the game's (the owner's decision: the trees green on every face; one pick for every light left the night and the shade grey-olive, (23, 23, 12) and (49, 49, 23)); greenAt is develop's colour on the levels for every candidate at every light", () => {
+test("materials: every tinted leaf kind reads GREEN on every face at every light its word can store — sky light 0–15 (day 15, rain 12, thunder 10, dusk 9 … 5, night 4, the shade inside a crown) and block light over the sky's (a torch beside a crown: the warm tint) — each face the choice green at ITS light nearest the game's (the owner's decision: the trees green on every face; one pick for every light left the night and the shade grey-olive, (23, 23, 12) and (49, 49, 23)); the azaleas too (GREEN_LEAVES); greenAt is develop's colour on the levels for every candidate at every light", () => {
     // greenAt against develop: every entry a leaf may take, every face code, every light swept
     for (const [L, S] of ALL_LIGHTS) {
         const words = [], cols = [];
@@ -1388,6 +1414,18 @@ test("materials: every tinted leaf kind reads GREEN on every face at every light
                 const key = `${kind} ${name}`;
                 (byFace.get(key) ?? byFace.set(key, new Set()).get(key))?.add(`${want}`);
             }
+        }
+    }
+    // the azaleas: every face at every light the pick green there nearest the game's face
+    for (const id of Object.keys(GREEN_LEAVES)) for (const name of ["Up", "North", "East", "Down"]) {
+        const struck = /** @type {number} */ (/** @type {any} */ (FACE_AIMS.find((f) => f[0] === name))[1]);
+        for (const [L, S] of ALL_LIGHTS) {
+            const want = nearestMaterial(GREEN_LEAVES[id][struck], FLAG_FOLIAGE, (L << 4) | S);
+            const { words, px } = shootFaceWith(`minecraft:${id}`, {}, name, MAT_ON, L, { lightFn: () => ({ L, S }) });
+            assert.ok(px.every((p) => p.kind === KIND_BLOCK && p.L === L && p.S === S && p.albedo === want[0] && p.face === want[1] && (p.flags & FLAG_FOLIAGE)),
+                `${id} ${name} L ${L} S ${S}: ${JSON.stringify(px[0])}, the pick green at its light ${want}`);
+            const c = developOne(words[0], { tod: 6000, wx: "clear" });
+            if (!isGreenLevels(levelsOf(c))) bad.push(`${id} ${name} L ${L} S ${S} (${codeColor(c)})`);
         }
     }
     assert.deepEqual(bad, [], "a face that is not green at its own light");
@@ -1463,6 +1501,79 @@ test("materials: a leaf face seen through a tinting glass takes its DAYLIGHT pic
     const u = unpackPixel(on.words[0]);
     assert.deepEqual([u.albedo, u.face, u.L, u.flags], [top(dayTop), FACE_UP, 4, FLAG_FOLIAGE | FLAG_WATER], "under the surface: the daylight pick mixed");
     assert.equal(on.stats.lightReads + on.stats.lightHits, off.stats.lightReads + off.stats.lightHits, "no extra light read");
+});
+
+test("materials: an azalea leaf as a tinted one — one block's faces in one picture each take their own face's pick (kept per job by the face code and the light), seen directly at night the pick green at night, through a tinting glass its DAYLIGHT pick tinted, under a water surface its daylight pick mixed (the surface's code and light, no extra light read); the flowering azalea the same", () => {
+    for (const id of ["minecraft:azalea_leaves", "minecraft:azalea_leaves_flowered"]) {
+        const faces = GREEN_LEAVES[id.slice(10)];
+        // its top, north and east faces in one picture, lit 15: three faces, three picks; the same picture again: the same words
+        const world = createFakeWorld();
+        world.set(8, 68, 12, id);
+        const eye = v(10.6, 69.3, 10.4);
+        const p = { origin: eye, ...aimAt(eye, v(8.5, 68.5, 12.5)), w: 32, h: 24, vfov: 30, ...MAT_ON };
+        const { res, face } = struckFaces(world, p, id);
+        const want = Object.fromEntries(["Up", "North", "East"].map((f) => [f, nearestMaterial(faces[codeOfFace(f)], FLAG_FOLIAGE, FULL_LIGHT)]));
+        const count = { Up: 0, North: 0, East: 0 };
+        for (let k = 0; k < res.words.length; k++) {
+            const f = face[k];
+            if (f === null) continue;
+            const px = unpackPixel(res.words[k]);
+            assert.deepEqual([f in want, px.albedo, px.face], [true, ...want[f]], `${id} pixel ${k}: the ${f} face's pick`);
+            /** @type {any} */ (count)[f]++;
+        }
+        assert.ok(count.Up >= 15 && count.North >= 60 && count.East >= 60, `${id} ${JSON.stringify(count)}`);
+        assert.equal(new Set(Object.values(want).map(String)).size, 3, `${id}: three faces, three picks ${JSON.stringify(want)}`);
+        assert.deepEqual([...runCapture(p, world).words], [...res.words]);
+        // at night, its north face: directly the pick green at night, through a red glass cell the daylight pick tinted
+        const nightWorld = createFakeWorld({ lightFn: () => ({ L: 4, S: 4 }) });
+        nightWorld.set(8, 68, 12, id).set(7, 68, 11, "red_stained_glass");
+        const eyeN = v(7.6, 68.5, 9.2);
+        const q = { origin: eyeN, ...aimAt(eyeN, v(8.5, 68.5, 12)), w: 16, h: 6, vfov: 22, ...MAT_ON };
+        const shot = struckFaces(nightWorld, q, id);
+        const night = nearestMaterial(faces[FACE_NS], FLAG_FOLIAGE, (4 << 4) | 4), day = nearestMaterial(faces[FACE_NS], FLAG_FOLIAGE, FULL_LIGHT);
+        const red = [.../** @type {any} */ (ALBEDO_V1[/** @type {any} */ (blockColor("minecraft:red_stained_glass")).albedo])];
+        const behind = nearestMaterial(glassTint(developedAt(day[0], day[1], FLAG_FOLIAGE), red), FLAG_FOLIAGE);
+        assert.ok(!greenAt(developedAt(day[0], day[1], FLAG_FOLIAGE), (4 << 4) | 4) || JSON.stringify(night) === JSON.stringify(day), `${id}: the night's pick is the day's only if the day's is green at night`);
+        let direct = 0, glassed = 0;
+        for (let k = 0; k < shot.res.words.length; k++) {
+            if (shot.face[k] !== "North") continue;
+            const px = unpackPixel(shot.res.words[k]);
+            assert.equal(px.L, 4);
+            if (px.flags & FLAG_GLASS) {
+                glassed++;
+                assert.deepEqual([px.albedo, px.face], behind, `${id} pixel ${k} behind the glass: the daylight pick tinted`);
+            } else {
+                direct++;
+                assert.deepEqual([px.albedo, px.face], night, `${id} pixel ${k} seen directly: the pick green at night`);
+                assert.ok(isGreenLevels(levelsOf(developOne(shot.res.words[k], { tod: 18000, wx: "clear" }))), `${id} pixel ${k}: green at night`);
+            }
+        }
+        assert.ok(direct >= 8 && glassed >= 8, `${id}: seen directly ${direct}, through the glass ${glassed}`);
+        // its top under a block of water at night: the daylight pick mixed, the word the surface's code and light
+        const pool = createFakeWorld({ tints: { "minecraft:water": PLAINS_WATER_TINT }, lightFn: () => ({ L: 4, S: 4 }) });
+        pool.fill(-4, 60, -4, 20, 60, 20, "stone").fill(-4, 61, -4, 20, 61, 20, "water").set(8, 60, 8, id);
+        const r = { origin: v(8.37, 66.5, 8.43), yaw: 0, pitch: 89, w: 1, h: 1, vfov: 3 };
+        const on = runCapture({ ...r, ...MAT_ON }, pool), off = runCapture({ ...r, ...MAT_OFF }, pool);
+        const W = waterColor(rgb255(PLAINS_WATER_TINT)), dw = 1 / Math.sin((89 * Math.PI) / 180);
+        const dayTop = nearestMaterial(faces[FACE_UP], FLAG_FOLIAGE, FULL_LIGHT);
+        const u = unpackPixel(on.words[0]);
+        assert.deepEqual([u.albedo, u.face, u.L, u.flags], [nearestGeneral(developedAt(dayTop[0], dayTop[1], FLAG_FOLIAGE).map((c, k) => c + (W[k] - c) * surfaceMix(dw))), FACE_UP, 4, FLAG_FOLIAGE | FLAG_WATER], `${id} under the surface: the daylight pick mixed`);
+        assert.equal(on.stats.lightReads + on.stats.lightHits, off.stats.lightReads + off.stats.lightHits, `${id}: no extra light read`);
+    }
+    // both kinds side by side in one picture (the same face, the same light): each its own pick — the job keeps them apart
+    const pair = createFakeWorld();
+    pair.set(8, 68, 12, "minecraft:azalea_leaves").set(9, 68, 12, "minecraft:azalea_leaves_flowered");
+    const eye2 = v(9.0, 70.9, 12.5);
+    const top = { origin: eye2, ...aimAt(eye2, v(9.0, 69, 12.5)), w: 24, h: 8, vfov: 40, ...MAT_ON };
+    const ids = ["minecraft:azalea_leaves", "minecraft:azalea_leaves_flowered"];
+    const picks = ids.map((id) => nearestMaterial(GREEN_LEAVES[id.slice(10)][FACE_UP], FLAG_FOLIAGE, FULL_LIGHT));
+    assert.notDeepEqual(picks[0], picks[1], "the two kinds' tops take different picks");
+    const got = ids.map((id) => {
+        const { res, face } = struckFaces(pair, top, id);
+        const words = [...res.words].filter((_, k) => face[k] === "Up").map(unpackPixel);
+        return { n: words.length, picks: [...new Set(words.map((u) => `${u.albedo}/${u.face}`))] };
+    });
+    got.forEach((g, k) => assert.ok(g.n >= 20 && g.picks.length === 1 && g.picks[0] === picks[k].join("/"), `${ids[k]} in the pair: ${JSON.stringify(g)} for ${picks[k]}`));
 });
 
 test("materials: sugar cane takes the grass tint of its ground × REEDS_TEXTURE (the retail cane ÷ the plains grass tint, recomputed), the [entry, face code] nearest it (read once per plant cell, as the biomeTints rule reads the ground) — the plains cane ΔE76 31 → ≤ 5 off the game's, another ground's tint moves it; the other GROUND_TINTED plants keep the ground's tint", () => {
@@ -1604,7 +1715,7 @@ test("materials: the calibration's basin in a fake world, seen from its four vie
     assert.ok(Math.abs(mean(off) - 24.4) < 0.05 && Math.abs(mean(on) - 5.47) < 0.05, `ΔE76 ${mean(off).toFixed(2)} → ${mean(on).toFixed(2)}`);
 });
 
-test("materials: in a whole scene only the pixels of what the rule names change — its blocks (MATERIAL_BLOCKS, SAND_FACE_IDS), flowers and plants (PLANT_COLORS, sugar cane), leaves (the tinted kinds, LEAF_COLORS) and what lies under water or behind a tinting glass — the same rays, the same header counters", () => {
+test("materials: in a whole scene only the pixels of what the rule names change — its blocks (MATERIAL_BLOCKS, SAND_FACE_IDS), flowers and plants (PLANT_COLORS, sugar cane), leaves (the tinted kinds, LEAF_COLORS, the azaleas' GREEN_LEAVES) and what lies under water or behind a tinting glass — the same rays, the same header counters", () => {
     const w = /** @type {any} */ (plantWorld("stone"));
     w.fill(0, 64, 22, 16, 69, 22, "stone");
     const row = ["brick_block", "hay_block", "sand", "red_sand", "white_wool", "oak_planks", "grass_block", "diorite", "netherrack", "iron_block"];
@@ -1634,7 +1745,7 @@ test("materials: in a whole scene only the pixels of what the rule names change 
     // one light read (or cache hit) per pixel either way: a word under water takes its surface's light instead of its own
     const lightCalls = (/** @type {any} */ r) => r.res.stats.lightReads + r.res.stats.lightHits;
     assert.equal(lightCalls(on), lightCalls(off), "the same number of light reads");
-    const named = new Set([...Object.keys(MATERIAL_BLOCKS), ...SAND_FACE_IDS, ...Object.keys(PLANT_COLORS), ...Object.keys(LEAF_COLORS), ...Object.keys(LEAF_TEXTURE), "reeds"].map((id) => `minecraft:${id}`));
+    const named = new Set([...Object.keys(MATERIAL_BLOCKS), ...SAND_FACE_IDS, ...Object.keys(PLANT_COLORS), ...Object.keys(LEAF_COLORS), ...Object.keys(LEAF_TEXTURE), ...Object.keys(GREEN_LEAVES), "reeds"].map((id) => `minecraft:${id}`));
     let changed = 0;
     const why = /** @type {Record<string, number>} */ ({});
     for (let k = 0; k < on.res.words.length; k++) {
@@ -1647,8 +1758,8 @@ test("materials: in a whole scene only the pixels of what the rule names change 
         why[tag] = (why[tag] ?? 0) + 1;
     }
     // (sand changes only on an east or west face — none in this view: its faces test above)
-    for (const id of ["brick_block", "hay_block", "white_wool", "grass_block", "allium", "lilac", "reeds", "oak_leaves", "birch_leaves", "spruce_leaves", "cherry_leaves", "pale_oak_leaves", "under water or glass"]) assert.ok((why[id] ?? 0) > 5, `${id} changed: ${JSON.stringify(why)}`);
-    assert.ok(!why.oak_planks && !why.azalea_leaves && !why.red_sand && !why.stone, `untouched: ${JSON.stringify(why)}`);
+    for (const id of ["brick_block", "hay_block", "white_wool", "grass_block", "allium", "lilac", "reeds", "oak_leaves", "birch_leaves", "spruce_leaves", "cherry_leaves", "pale_oak_leaves", "azalea_leaves", "under water or glass"]) assert.ok((why[id] ?? 0) > 5, `${id} changed: ${JSON.stringify(why)}`);
+    assert.ok(!why.oak_planks && !why.red_sand && !why.stone, `untouched: ${JSON.stringify(why)}`);
     assert.ok(changed > 300, `${changed} pixels changed`);
 });
 

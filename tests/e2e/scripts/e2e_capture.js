@@ -20,7 +20,7 @@ import { CAMERA_QUERY_MAX, BOX_REACH, LARGE_TYPES } from "./engine/entities.js";
 import { MC_ENV } from "./engine/capture_env.js";
 import { decodeStoreFrame, encodeStoreFrame, encodeStoreFrameW1, storeRecordParts, utf8Bytes } from "./core/codec.js";
 import { castSteps, runCapture, createCapture, stepCapture, captureDone, captureResult, OWN_BLOCK_COLORS, MID_GREY, nearestGeneral, GROUND_TINTED, TINTED_LEAVES, LEAF_FACES, PLAINS_GRASS_TINT,
-    MATERIAL_BLOCKS, PLANT_COLORS, LEAF_COLORS, LEAF_TEXTURE, LEAF_SHADE, REEDS_TEXTURE, nearestMaterial } from "./core/capture_plan.js";
+    MATERIAL_BLOCKS, PLANT_COLORS, LEAF_COLORS, LEAF_TEXTURE, LEAF_SHADE, REEDS_TEXTURE, nearestMaterial, GREEN_LEAVES } from "./core/capture_plan.js";
 import { develop, codeColor } from "./core/develop.js";
 import { ALBEDO_V1, nearestAlbedo, ALBEDO_TINT_START, ALBEDO_TINT_COUNT } from "./data/albedo_v1.js";
 import * as V01 from "./e2e_capture_plan_v01.js";
@@ -851,7 +851,7 @@ test("capture: biomeTints on this engine — tall grass, a large fern, a bush an
 // row of blocks MATERIAL_BLOCKS names, a grass block's side, flowers with a head over a stem (a double one too), tinted
 // and untinted leaves, sugar cane by a pond — each pixel the entry the rule gives what the engine says it shows; the rule
 // off is 0.2.0; the same rays; and a real shutter's frame has it (engine/capture_world.js CAPTURE_MATERIALS).
-test("capture: materials on this engine — blocks of MATERIAL_BLOCKS take their entries by the face struck (off: the table's), the grass block's side its dirt-like entry, a poppy and a lilac a head over a stem, tinted leaves the green pick of THIS engine's map_color tint per face, cherry and pale oak LEAF_COLORS, azalea untouched, sugar cane its ground's tint × REEDS_TEXTURE, a pond's floor mixed under the surface with the surface's face code and light; the same rays and counters; a real shutter's frame has it", async () => {
+test("capture: materials on this engine — blocks of MATERIAL_BLOCKS take their entries by the face struck (off: the table's), the grass block's side its dirt-like entry, a poppy and a lilac a head over a stem, tinted leaves the green pick of THIS engine's map_color tint per face, cherry and pale oak LEAF_COLORS, azalea per face the green pick of its own face (GREEN_LEAVES), sugar cane its ground's tint × REEDS_TEXTURE, a pond's floor mixed under the surface with the surface's face code and light; the same rays and counters; a real shutter's frame has it", async () => {
     const X = 3, Z = 48;
     const blocks = ["brick_block", "hay_block", "hardened_clay", "white_wool", "iron_block", "diorite"];
     const leaves = ["oak_leaves", "birch_leaves", "cherry_leaves", "pale_oak_leaves", "azalea_leaves"];
@@ -946,7 +946,13 @@ test("capture: materials on this engine — blocks of MATERIAL_BLOCKS take their
             const L = LEAF_COLORS[id];
             check(`${id}: LEAF_COLORS by the face struck`, !!seen[id] && seen[id].px > 20 && only(seen[id].on, (f, a, c) => { const q = L[f === "Up" ? 0 : f === "Down" ? 3 : f === "North" || f === "South" ? 1 : 2]; return a === q[0] && c === q[1]; }), seen[id]);
         }
-        check("azalea leaves: the same words with the rule", !!seen.azalea_leaves && JSON.stringify(seen.azalea_leaves.on) === JSON.stringify(seen.azalea_leaves.off), seen.azalea_leaves);
+        // the azalea (no tint): per face struck the pick green at its word's light nearest the game's face (GREEN_LEAVES)
+        const azaleaOk = !!seen.azalea_leaves && Object.entries(seen.azalea_leaves.lit).every(([key, n]) => {
+            const [face, rest] = key.split(":"), [ac, ls] = rest.split("@"), [a, c] = ac.split("/").map(Number), [L, S] = ls.split("/").map(Number);
+            const q = nearestMaterial(GREEN_LEAVES.azalea_leaves[face === "Up" ? 0 : face === "Down" ? 3 : face === "North" || face === "South" ? 1 : 2], FLAG_FOLIAGE, (L << 4) | S);
+            return (a === q[0] && c === q[1]) || n <= 2;
+        });
+        check("azalea leaves: per face struck the pick green at its word's light nearest its own face (GREEN_LEAVES); off the PLANT green (7)", azaleaOk && seen.azalea_leaves.px > 20 && only(seen.azalea_leaves.off, (f, a) => a === 7), seen.azalea_leaves);
         const surfaceL = dim.getLightLevel({ x: X + 9, y: Y, z: Z - 5 });
         check("the pond: its floor under the surface — the water flag, the surface's face code (Up) and the light above the surface", wet.length > 30 && wet.every(([f, L, fl]) => f === FACE_UP && L === surfaceL && (fl & FLAG_WATER)), { n: wet.length, surfaceL, first: wet.slice(0, 5) });
         // the real shutter: CAPTURE_MATERIALS goes into every shot
@@ -981,7 +987,7 @@ test("capture: materials on this engine — blocks of MATERIAL_BLOCKS take their
 // west face, developed with the light the capture stores set to full daylight, settled rain and dusk (sky light 15, 12,
 // 9; tests/unit/capture_rules.test.mjs LEAF_LIGHTS): on the 16 levels the green level at least one above the red and the
 // blue. Each leaf floats alone (persistent) and is shot from the north-west above, so no other block is in its picture.
-test("capture: every leaf kind the biomeTints rule tints reads green on this engine — oak, jungle, acacia, dark oak, mangrove, birch and spruce leaves with this engine's map_color, struck on the top, north and west faces, developed at full light, in rain and at dusk (the light the capture stores set to 15, 12, 9): the green level at least one above the red and the blue on the 16 levels; the west faces carry the north/south face code; azalea and cherry leaves (no tint) are the same words with the rule — and with the materials rule (v0.2.1) every tinted kind still green on every face, cherry pink, azalea untouched", async () => {
+test("capture: every leaf kind the biomeTints rule tints reads green on this engine — oak, jungle, acacia, dark oak, mangrove, birch and spruce leaves with this engine's map_color, struck on the top, north and west faces, developed at full light, in rain and at dusk (the light the capture stores set to 15, 12, 9): the green level at least one above the red and the blue on the 16 levels; the west faces carry the north/south face code; azalea and cherry leaves (no tint) are the same words with the rule — and with the materials rule (v0.2.1) every tinted kind still green on every face, cherry pink, azalea green on every face at the light its word stores (GREEN_LEAVES)", async () => {
     const X0 = 3, ZL = 46;
     const kinds = ["oak_leaves", "jungle_leaves", "acacia_leaves", "dark_oak_leaves", "mangrove_leaves", "birch_leaves", "spruce_leaves", "azalea_leaves", "cherry_leaves"];
     const TINTED = new Set(kinds.slice(0, 7));
@@ -1047,9 +1053,16 @@ test("capture: every leaf kind the biomeTints rule tints reads green on this eng
             const faces = ["up", "N/S", "E/W"].map((c) => e.faces[c]);
             if (!TINTED.has(id)) {
                 check(`${id} (no tint): the same words with the rule — its own colour, the face struck`, e.px > 60 && e.same === e.px, { px: e.px, same: e.same });
-                // the materials rule: cherry kept pink (LEAF_COLORS), azalea as it is
-                if (id === "azalea_leaves") check("azalea leaves: the same words with the materials rule too", e.matSame === e.px, { px: e.px, matSame: e.matSame });
-                else {
+                // the materials rule: cherry kept pink (LEAF_COLORS); azalea per face the pick green at its word's light
+                if (id === "azalea_leaves") {
+                    const badAz = [], litAz = [];
+                    for (const [cls, f] of Object.entries(e.faces)) for (const [c, { L, h, words }] of f.litWords) for (const w of words) {
+                        const px = unpackPixel(w), code = develop([w], { w: 1, h: 1, dim: "minecraft:overworld", yaw: 0, pitch: 0, vfov: 60, ...h }, "color")[0];
+                        if (px.L !== L || px.S !== L || !green(code)) badAz.push(`${cls} ${c} L ${px.L}/${px.S} (${codeColor(code)})`);
+                        litAz.push(`${cls} ${c} ${px.albedo}/${px.face} (${codeColor(code)})`);
+                    }
+                    check("azalea leaves with the materials rule: green on every face struck at the light its word stores — day, rain, dusk, thunder, the shade, the night — and not the PLANT green of 0.2.0", badAz.length === 0 && litAz.length >= 18 && e.matSame < e.px, { badAz, matSame: e.matSame, px: e.px, litAz: [...new Set(litAz)] });
+                } else {
                     const notPink = [];
                     for (const [cls, f] of Object.entries(e.faces)) for (const [c, L, h] of LIGHTS) for (const w of f.matWords) {
                         const lv = lvl(developed(w, L, h));

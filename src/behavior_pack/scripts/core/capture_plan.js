@@ -152,7 +152,9 @@
 //       the game's yellow-green on every face in daylight, and green at every light — rain, dusk, night, the shade inside
 //       a crown, a torch beside it (the owner's decision: the trees green on every face; one pick for all lights made the
 //       night and the shade grey-olive). Under a water surface or behind a tinting glass its daylight pick is mixed or
-//       tinted; cherry (kept pink) and pale oak from LEAF_COLORS; azalea as it is;
+//       tinted; cherry (kept pink) and pale oak from LEAF_COLORS; the azaleas (untinted, the game's olive greens) the same
+//       way as a tinted leaf from their own faces (GREEN_LEAVES): per face the choice green at the word's light nearest the
+//       game's face;
 //    water — under a water surface (a dry eye) the colour develop would give in the open, shaded as struck, mixed with
 //       the game's water colour (waterColor: the map_color tint moved by WATER_HSV) by surfaceMix (WATER_SURFACE_MIX 0.8 at
 //       the surface → 1 at WATER_DEPTH), the word then the surface's face code and light; the water itself the nearest
@@ -282,12 +284,15 @@ import {
  *   stateName: string | null, byState: ReadonlyArray<number> | null,
  *   groundTinted: boolean, sprite: boolean, tintedLeaf: boolean,
  *   mat: readonly (number | null)[] | null, plant: (typeof PLANT_COLORS)[string] | null, leaf: readonly (readonly number[])[] | null,
- *   leafTexture: readonly number[] | null, reeds: boolean, sandFaces: boolean }} TypeInfo
+ *   leafTexture: readonly number[] | null, reeds: boolean, sandFaces: boolean,
+ *   greenLeaf: readonly (readonly number[])[] | null, greenPicks: (readonly number[] | null)[] | null }} TypeInfo
  *   cover: the share of its cell a thin plant covers (plantPass), 1 for every other type; stateName / byState: an own
  *   block whose colour follows one of its states (OWN_BLOCK_COLORS), else null; groundTinted / sprite / tintedLeaf: the
  *   biomeTints rule's GROUND_TINTED plants, GRASS_SPRITES and biome-tinted leaves (LEAF_FACES) — all false with the
- *   rule off; mat / plant / leaf / leafTexture / reeds / sandFaces: the materials rule's MATERIAL_BLOCKS, PLANT_COLORS,
- *   LEAF_COLORS, LEAF_TEXTURE (a tinted leaf), sugar cane (REEDS_TEXTURE) and SAND_FACES — null / false with it off.
+ *   rule off; mat / plant / leaf / leafTexture / reeds / sandFaces / greenLeaf: the materials rule's MATERIAL_BLOCKS,
+ *   PLANT_COLORS, LEAF_COLORS, LEAF_TEXTURE (a tinted leaf), sugar cane (REEDS_TEXTURE), SAND_FACES and GREEN_LEAVES (an
+ *   azalea's faces) — null / false with it off; greenPicks: an azalea's last [entry, face code, light] by the code of the
+ *   face struck (greenLeafPick: kept while the light asked for is the same; the job's own, as the type info is).
  */
 /**
  * A cell's map_color reading for one block type (O2/O4), with the albedos made from it, each when first needed (−1).
@@ -577,13 +582,29 @@ export const PLANT_COLORS = Object.freeze({
  * red at least one above green, blue not below it, in daylight, rain and at dusk) — top (209,157,177), north/south
  * (163,122,138), east/west (130,98,111) → (230,160,160) / (182,119,139) / (139,99,99): ΔE76 26 / 21 / 21 → 14 / 10 / 8;
  * pale oak (104,109,102) / (79,83,77) / (60,63,58) → (99,99,99) / (81,81,81) / (65,65,65): 21 / 23 / 16 → 6 / 4 / 4.
- * Azalea leaves stay as they are (the lead's decision of 2026-12-18; the game's (80,102,39) is ΔE76 34 off their PLANT
- * green).
+ * The azaleas, green leaves the game does not tint either, take per-light picks instead (GREEN_LEAVES).
  * @type {Readonly<Record<string, readonly (readonly number[])[]>>}
  */
 export const LEAF_COLORS = Object.freeze({
     cherry_leaves: Object.freeze([Object.freeze([202, 0]), Object.freeze([166, 1]), Object.freeze([202, 2]), Object.freeze([202, 2])]),
     pale_oak_leaves: Object.freeze([Object.freeze([22, 1]), Object.freeze([22, 2]), Object.freeze([22, 3]), Object.freeze([22, 2])]),
+});
+/**
+ * materials: the green leaves the game does not tint — azalea and flowering azalea leaves — by the face struck (up,
+ * north/south, east/west, down): the game's own faces (calib-mat, plains, tod 6000, L 15; the bottom 0.70 of the top as the
+ * tinted kinds' floating cubes show). Like a tinted leaf, each face takes the choice green at the light its word stores
+ * nearest these (greenAt: the owner's decision, the trees green on every face, 2026-12-17) — in daylight azalea
+ * (80,102,39) / (64,81,32) / (53,67,26) → (81,99,35) / (65,81,35) / (49,65,23): ΔE76 33.6 / 31.6 / 27.5 → 2.1 / 1.8 / 1.5;
+ * flowering azalea (89,100,54) / (72,81,43) / (58,65,36) → (81,99,49) / (65,81,49) / (49,65,35): 43.2 / 38.9 / 35.1 →
+ * 4.0 / 4.6 / 4.5 (0.2.0: the PLANT green (0, 119, 0) on top). The flowering one's pink flowers are averaged in (its mean
+ * is a greyer green). tests/unit/capture_rules.test.mjs recomputes these from tests/unit/retail_calib.mjs.
+ * @type {Readonly<Record<string, readonly (readonly number[])[]>>}
+ */
+export const GREEN_LEAVES = Object.freeze({
+    azalea_leaves: Object.freeze([Object.freeze([79.7, 101.7, 38.8]), Object.freeze([63.7, 80.8, 31.7]), Object.freeze([52.8, 67.3, 26.3]),
+        Object.freeze([55.79, 71.19, 27.16])]),
+    azalea_leaves_flowered: Object.freeze([Object.freeze([88.9, 99.6, 53.5]), Object.freeze([71.8, 80.5, 43.3]), Object.freeze([58.3, 65.0, 36.1]),
+        Object.freeze([62.23, 69.72, 37.45])]),
 });
 /**
  * materials: the game's tinted leaves = their map_color tintedColor (F79: the leaves' map colour × the foliage tint) ×
@@ -1510,6 +1531,8 @@ function typeInfoOf(job, typeId) {
             leafTexture: mats && rule && biomeTinted && Object.prototype.hasOwnProperty.call(LEAF_TEXTURE, bare) ? LEAF_TEXTURE[bare] : null,
             reeds: mats && rule && bare === "reeds",
             sandFaces: mats && SAND_FACE_IDS.includes(bare),
+            greenLeaf: mats && Object.prototype.hasOwnProperty.call(GREEN_LEAVES, bare) ? GREEN_LEAVES[bare] : null,
+            greenPicks: null,
         };
         job.typeInfo.set(typeId, ti);
     }
@@ -1700,6 +1723,24 @@ function leafPick(job, tint, texture, fc, lv) {
     if (pick === undefined) {
         const k = LEAF_SHADE[fc];
         const [a, code] = nearestMaterial([tint[0] * texture[0] * k, tint[1] * texture[1] * k, tint[2] * texture[2] * k], FLAG_FOLIAGE, lv);
+        pick = [a, code, lv];
+        job.picks.set(key, pick);
+    }
+    return pick;
+}
+
+/**
+ * materials: an azalea leaf's [entry, face code, light] — the game's face (GREEN_LEAVES), nearest among the choices green at
+ * the light `lv` (greenAt, as a tinted leaf's: the owner's decision); once per job for a kind, face and light.
+ * @param {CaptureJob} job @param {string} typeId @param {readonly number[]} target the game's face, 0..255
+ * @param {number} fc the code of the face struck @param {number} lv the packed light the pick must be green at
+ * @returns {readonly number[]}
+ */
+function greenLeafPick(job, typeId, target, fc, lv) {
+    const key = "g|" + typeId + "|" + fc + "|" + lv;
+    let pick = job.picks.get(key);
+    if (pick === undefined) {
+        const [a, code] = nearestMaterial(target, FLAG_FOLIAGE, lv);
         pick = [a, code, lv];
         job.picks.set(key, pick);
     }
@@ -1929,7 +1970,7 @@ function tracePixel(job, k) {
         const ti = /** @type {TypeInfo} */ (infoF), entry = ti.entry;
         const n = NORMALS[faceF] ?? NORMALS.Up;
         let albedo, flags = 0, code = -1; // code: the face code a materials choice brings with its entry (−1: none)
-        let own = -1; // the hit's own light, once read (a tinted leaf's pick needs it before the word is packed)
+        let own = -1; // the hit's own light, once read (a tinted leaf's or an azalea's pick needs it before the word is packed)
         if (!entry) {
             if (!job.unknownSeen.has(typeF)) { job.unknownSeen.add(typeF); st.unknown.push(typeF); }
             const te = tintEntry(job, hitF, typeF, locF);
@@ -1947,6 +1988,17 @@ function tracePixel(job, k) {
                 code = pick[1];
             } else if (ti.leaf !== null) {
                 const pick = ti.leaf[faceCode(faceF)];
+                albedo = pick[0];
+                code = pick[1];
+            } else if (ti.greenLeaf !== null) {
+                // an azalea: as a tinted leaf, the pick green at the light the word stores (its own, read here once), or
+                // its daylight pick under a water surface or behind a tinting glass; per type by the code of the face struck
+                const mixed = (water !== null && water.t < tF) || (glass !== null && glass.tint && glass.t < tF);
+                if (!mixed) own = lightAt(job, locF.x + n.x, locF.y + n.y, locF.z + n.z, locF.x, locF.y, locF.z);
+                const lit = mixed ? FULL_LIGHT : own;
+                const f = faceCode(faceF), cache = (ti.greenPicks ??= [null, null, null, null]);
+                let pick = cache[f];
+                if (pick === null || pick[2] !== lit) pick = cache[f] = greenLeafPick(job, typeF, ti.greenLeaf[f], f, lit);
                 albedo = pick[0];
                 code = pick[1];
             } else if (ti.biomeTinted) {
