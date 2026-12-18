@@ -2,8 +2,9 @@
 
 A Minecraft Bedrock Edition add-on: a hand-held analog photo camera. Stand still, raise the camera and look through
 its viewfinder — zoom in, switch to night vision or a thermal view — then press the shutter. The pictures go onto a
-film roll you craft from paper. Develop the exposed film at a Darkroom Table with dyes (black & white, full colour,
-night enhancement, infrared) and get snapshots: real pixel pictures of what was in the frame. Give them away, keep them
+film roll you craft from paper. Develop the film at a Darkroom Table with dyes (black & white, full colour, night
+enhancement, infrared) and get snapshots: real pixel pictures of what was in the frame, 160×120 in true colour. (The
+game gives add-ons no screenshots: the camera works the picture out itself, block by block, from what the lens saw.) Give them away, keep them
 in chests, or hang them on a wall in a Photo Frame — anyone can tap it to see the snapshot (in this version the frame
 shows a picture of the process, not the photo itself). Without film the camera still works as
 binoculars, a night-vision device or a thermal viewer.
@@ -23,17 +24,20 @@ binoculars, a night-vision device or a thermal viewer.
 
 ## Features
 
-- **Film Camera** — raise it while standing still: a 4:3 viewfinder, zoom 1×, 1.5×, 2×, plain view, night view and
-  thermal view (living creatures glow). The camera menu (Sneak + Aim) ejects the film and switches mode, zoom and the
-  picture style.
+- **Film Camera** — raise it while standing still (in Creative also while hovering in flight): a 4:3 viewfinder, zoom
+  1×, 1.5×, 2×, plain view, night view and a thermal view in which living creatures glow — also through walls up to
+  3 blocks thick, within 28 blocks. The shutter is instant, with the click of a real shutter and the film winder: the
+  frame is finished in the background while you keep shooting. The camera menu (Sneak + Aim) shows the frames shot so
+  far as negatives, ejects the film and switches mode, zoom and the picture style.
 - **Film Roll** (3 paper + an iron nugget): 12 frames, loaded automatically on the first shot. A finished roll becomes
   **Exposed Film** — look at its negatives any time.
 - **Darkroom Table**: develop in **Black & White** (black dye or an ink sac), **Full colour** (red, yellow and blue dye),
   **Night enhancement** (Night Developer) or **Infrared** (Infrared Developer) — one portion per 4 frames, free in
-  creative. "As shot" picks the process that matches the mode you shot in.
-- **Snapshots**: view them in three picture styles (fine, simple, text) with the photographer, the day, the place and
-  what is in the picture. Hang them in a **Photo Frame**; anyone can look, anyone can take it down (Adventure players
-  can only look).
+  creative. "As shot" picks the process that matches the mode you shot in. Tap the table with the camera in hand to
+  develop the frames shot so far: the film stays in the camera and you go on shooting.
+- **Snapshots**: view them in two picture styles (fine, text) with the photographer, the day, the place and what is in
+  the picture. Hang them in a **Photo Frame**; anyone can look, anyone can take it down (Adventure players can only
+  look).
 - **Camera Handbook** (book + glass pane; the first operator gets one): how everything works, and the world settings for
   operators (coordinates on snapshots — off by default, capture load).
 - Works in multiplayer: everything is per player except the shutter sound; operators get `/filmcam:status`, `set`,
@@ -52,6 +56,11 @@ Requires Bedrock **1.26.30** or newer. No experiments, no cheats.
 - Then *World settings → Behavior packs → Film Camera → Activate* (its resource pack comes with it). If the import says
   *duplicate pack*, that version is already installed — just activate it. A newer version replaces the old one;
   the same version number is never replaced.
+- **Updating a world that already has photos:** copy the world first, import the new version, and before you press
+  Play check in the world's *Behavior packs* that Film Camera is still active. Never open such a world without the
+  add-on: cameras, films and snapshots in inventories and nearby chests disappear for good (snapshots hanging in Photo
+  Frames stay). Everything made with an older version keeps working in a newer one; going back to an older version is
+  not supported — it cannot read newer photos.
 - **Xbox, PlayStation, Switch:** join a world hosted on a PC, phone or tablet that has the add-on — the game downloads
   the packs when you join. Both devices need the same game version.
 
