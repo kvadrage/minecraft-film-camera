@@ -43,12 +43,15 @@ Still manual after the gate and the colour round (only the owner's devices can s
 The 0.2.1 re-walk (2026-12-18, the emulator's client, the merged tree through the real shutter) measured 0.2.1's
 colours beside the game's screen (F73 held: 41 / 41 in-game developments equal node's); what it found — the dusk and
 night light, the rain grass's olive band, the leaves grey in the far rain, the band of sky colour past the camera's
-reach, the dusk moon cut by the haze — the fix round fixed in develop and the capture (F122–F124), re-measured in node
-on the re-walk's own raw frames, not yet through the shutter on a client. The next retail walk (EN + RU) adds that,
-and what neither the gate nor the beta reaches: 0.2.1's own texts on a client (a value stays with its label: the
-darkroom's page with the camera in hand in Russian, the handbook's film 2/2, `/filmcam:inspect`, `/filmcam:status`),
-both pack descriptions with the version in the drop-down, magma discs, a school of 40 squids steady, the far ender
-dragon's single marker, a sneaking and an invisible player in the thermal view.
+reach, the dusk moon cut by the haze — the fix round fixed in develop and the capture (F122–F124). Its re-walk on the
+client (2026-12-19, 91 frames through the shutter, F73 again 91 / 91, F128) saw those fixes hold and found the land
+past the reach drawn per column (a stepped fog edge, pillars of whatever stood at a column's edge) and a low sun cut
+at the true horizon; that round's fix (F125–F127: one ground per frame, the sky past the land's edge, a set sun's glow
+without its square) is re-measured in node on that re-walk's raw frames, not yet through the shutter. The next retail
+walk (EN + RU) adds that, and what neither the gate nor the beta reaches: 0.2.1's own texts on a client (a value stays
+with its label: the darkroom's page with the camera in hand in Russian, the handbook's film 2/2, `/filmcam:inspect`,
+`/filmcam:status`), both pack descriptions with the version in the drop-down, magma discs, a school of 40 squids
+steady, the far ender dragon's single marker, a sneaking and an invisible player in the thermal view.
 
 ## Design questions — answered (the owner's decisions, with dates)
 

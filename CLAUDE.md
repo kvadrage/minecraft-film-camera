@@ -1688,6 +1688,28 @@ corrections win; their fixes measured in node on the re-walk's raw frames agains
   their centre is above the true horizon, their halos always: on those frames the changed pixels 14.2 / 12.7 → 7.6 / 5.8
   ΔE76 (sky.test.mjs RETAIL keeps the client's glow). Not seen: the sun between 0 and 1.96° under the horizon (where a
   square above 2.87° of the old model would have shown on a sky word) and the moon setting (assumed alike).
+- F128 (the fix round on the client: 91 real 160×120 frames through the touch shutter at d556c6c, retail Android 26.70
+  against BDS 1.26.70.3 scenes on copies of the calibration worlds; its skeptic re-checked them with its own masks) F73
+  holds at d556c6c: the in-game Darkroom developments equal node's, 19,200 / 19,200 each (91 by the re-walk's log, 89
+  re-checked from the frames' own dumps paired by header — the other two's dumps were overwritten by their re-shots);
+  80 of the 89 develop otherwise under the merged tree (c273324) and all under 0.2.0's, so the check tells the trees
+  apart. The fix round holds through the shutter (ΔE76 per pixel, merged → d556c6c): the dusk ground 14.0–14.4 →
+  3.0–3.3 and the dawn's the same — the morning mirrors the evening on the client (tod 23000's grass = 13000's, 23600's
+  = 12400's: the first device measure of the morning) —, night 4.8–5.2 → 3.2–3.9, sunset 8.0–8.7 → 3.4–5.4, thunder
+  near the camera 8.7–11.8 → 3.4–7.4; the near leaves at dusk 15.9 → 5.5, at night 6.5 → 3.6, none not green; the far
+  rain leaves at 34 / 42 / 50 blocks 4 / 8 / 6 → 0 / 0 / 0 words not green (4.74 → 3.83, 7.67 → 6.47, 6.47 → 5.72);
+  the dusk moon's 24 band pixels drawn as moon (inside its square 20.1 → 3.4); clear-day words unchanged (the six walls'
+  raw frames word-identical to the previous re-walk's). **The game's own leaves are not always green on the 16 levels**:
+  near the camera not green at dusk 15 / 18, at night 12 / 18, in rain 3 / 18; far in rain 3 / 9, 0 / 9, 3 / 11, 6 / 13,
+  6 / 9, 5 / 8 kind-faces at 28–66 blocks; the oak's crown in rain green to 56 blocks (69, 76, 62), grey at 74 (93, 94,
+  91) — the picture keeps them green (the owner's rule). The capture's reach on that host (simulation distance 4):
+  52.7–63.4 blocks at the ground, 53.1–56.4 from 10–30 up, by place and direction; a tree row at 58–66 blocks is partly
+  resolved, at 74 not at all (past it a forest is missing). Kit facts: the viewfinder's dark lower edge (screen y over
+  about 1030 of 1080 — picture rows 115–119 at 1× — dimmed to 10–70 %) made a night pond there look darker in the game
+  (the re-walk's "bluer pond" was that edge; in the clear window the ponds are ΔE76 5.5–7.7): sample at y ≤ 1026; clear
+  poses reproduce pixel-identically across sessions, rain and thunder differ by their streaks (13–16 % of points over 8
+  levels). Script time: a 160×120 capture 225 ms on average in the sky scene (max 265), 284 at the materials site (max
+  618); a 12-frame development 1,188 ms; no add-on or content-log error.
 
 ## Testing
 - `npm test` (unit: 1368 tests on integrate/v0.2.1 with the ground beyond the capture's reach (F124), 2026-12-18 — 2 of
