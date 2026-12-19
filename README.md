@@ -64,7 +64,7 @@ no cheats.
 - Then *World settings → Behavior packs → Film Camera → Activate* (its resource pack comes with it). If the import says
   *duplicate pack*, that version is already installed — just activate it. Importing a newer version does not replace
   the old one: both stay installed, and a world keeps the version it was made with until you switch it. With an older
-  version still installed, *Available* lists one Film Camera per version under the same name: open each one's
+  version still installed, *Available* can list one Film Camera per version under the same name: open each one's
   description (the arrow in its row) and activate the one that reads *Film Camera 0.2.1 — Minecraft Bedrock add-on* (a
   0.1 pack's description names no version); in the world, `/filmcam:status` shows the version.
 - **Updating a world that already has photos** (the steps as the Android game 26.70 shows them — other devices'
