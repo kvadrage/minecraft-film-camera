@@ -22,16 +22,19 @@ marked), how the camera menu's long line and the darkroom's lines wrap on the iP
 
 Still manual after the gates and the colour round (only the owner's devices can show them; what the checklist asks is
 marked):
-- The update steps on the iPad (item 1 asks): its game version (the steps quote Android 26.70's screens:
-  «Дублировать мир», «Подождите!», «Удалить» / «Включить»; the BDS lang of both versions has «Копировать мир», «Стой!»,
-  «Отключить» / «Активировать» — the checklist gives both); what the description of the «Film Camera» it switched on
-  said and where that entry stood in «Доступные» (on the emulator each entry's drop-down shows its own description —
-  0.2.1's names the version — and the world's old copy was the first entry, 0.2.1 the last: F129, F130); whether the
-  game asked «Обновить мир?»; with two «Film Camera Resources», which was on top (the old one each time on the emulator,
-  and the game refused to remove the one the active Film Camera needs: F131). Not asked, seen only if a step fails:
-  whether the iPad also refuses to remove a resource pack while the behavior pack that needs it is on (F91, F131).
+- The update steps on the iPad (item 1 asks): its game version (the steps quote Android 26.70's screens: «Дублировать
+  мир», «Подождите!», «Удалить» / «Включить», «Необходимая зависимость»; the BDS lang of both versions has «Копировать
+  мир», «Стой!», «Отключить» / «Активировать», «Обязательная взаимосвязь» — the checklist gives both); what the
+  description of the «Film Camera» it switched on said and where that entry stood in «Доступные» (on the emulator each
+  entry's drop-down shows its own description — 0.2.1's names the version — and the world's old copy was the first
+  entry, 0.2.1 the last: F129, F130); whether the game asked «Обновить мир?»; with two «Film Camera Resources», which
+  was on top (the old one each time on the emulator, and the game refused to remove the one the active Film Camera
+  needs: F131). Not asked, seen only if a step fails: whether the iPad also refuses to remove a resource pack while the
+  behavior pack that needs it is on (F91, F131).
 - The touch Sneak button on a raised camera (item 5 asks): does «Красться» lower it at the first tap on the iPad? On the
   emulator, with injected taps, 1 time of 4 (F133); the checklist teaches Jump and the way to the menu from any state.
+  Not asked: does a landing end Creative flight on the iPad? On the emulator it did not (the fly buttons stayed; a
+  double Jump ended it, F139), and in flight the menu does not open — the checklist switches the flight off first.
 - The PS5 joining a world that still holds two Film Camera resource packs: does it download both and draw the stripes
   (F92)? A guess, never observed. And the size its download dialog shows (the checklist says «до 0,3 МБ»: the pack's
   files are ~320 KB, ~150 KB zipped — what the dialog counts was never seen).
@@ -193,7 +196,9 @@ on a device that holds two versions, the handbook's film 2/2 and `/filmcam:inspe
   Sneak tap lowers it — on the emulator often only at the second tap — and leaves the "lowered by Sneak" mark, so the
   next Aim raises again and the menu needs stand, Sneak, Aim. (Built: the mark, 0.1.2's fix; the docs teach Jump to
   lower.) For 0.3, once the iPad has answered: find out what the touch toggle sends under the Sneak lock, and whether
-  the menu should open another way on touch (a long press, a button on the raised hint's line)?
+  the menu should open another way on touch (a long press, a button on the raised hint's line)? The same way would
+  serve a Creative flyer, whose Sneak button descends: on touch the menu does not open in flight at all, and on the
+  emulator a landing did not end the flight (F139; the checklist switches it off with a double Jump).
 - With the camera lowered, Aim on a bed, a chest or another block that takes the press itself does nothing and shows no
   hint (by design: the game's own action wins, F134) — add a hint such as 'Look away to aim'? (Built: none.)
 - An old 80×60 negative shows thin dark lines between its rows when its page is scrolled to the very bottom (F138; the
