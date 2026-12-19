@@ -32,11 +32,12 @@
 //    one the most far top faces agree on — each votes for the heights its depth code allows —, and the most common of
 //    those faces, lit and shaded as that word; never nearer than the haze's reach), hazed at that distance: the game's
 //    grass to 76 blocks and its fog to 112 where a flat band of the horizon's colour stood (the re-walk: from 30 up
-//    ΔE76 47 / 55 / 39 at 72–96 blocks, CLAUDE.md F124). The fix round took each COLUMN's last top face instead: its
-//    own depth code's height (an 8 % step: a stepped fog edge) and its own kind (a roof, a crown, a pond or a
-//    torch-lit patch at the reach's edge rose as a pillar of its colour; the review and the re-walk, F125); past the
-//    terrain's edge (TERRAIN_EDGE) the sky along its ray (F126). A haze word with no reach (depth code 0: the capture
-//    read nothing along its ray, F63) is the plain fog everywhere. IR keeps it haze;
+//    ΔE76 47 / 55 / 39 at 72–96 blocks, CLAUDE.md F124) — and where that flat ground lies past the terrain's edge
+//    (TERRAIN_EDGE) the sky along its ray, as the game draws a low sun under the true horizon (F126). The fix round took
+//    each COLUMN's last top face instead: its own depth code's height (an 8 % step: a stepped fog edge) and its own kind
+//    (a roof, a crown, a pond or a torch-lit patch at the reach's edge rose as a pillar of its colour; the review and the
+//    re-walk, F125). A haze word with no reach (depth code 0: the capture read nothing along its ray, F63) is the plain
+//    fog everywhere. IR keeps it haze;
 //  * block / entity (kinds 2, 3): albedo (ALBEDO_V1) × brightness × face shade, then the haze blend toward the fog
 //    colour by depth (the dimension's range in any weather and under water: an underwater eye's water tint is
 //    already in the albedo, mixed by the capture, §6).
