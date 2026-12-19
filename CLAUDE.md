@@ -313,8 +313,12 @@ Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its r
   openSkyLevel; F122): a lit word develops at develop's brightness of its light × the frame's light factors per channel —
   the game's ground under the open sky at that time and weather over the brightness of the light that sky reads — so the
   dusk is darker and greyer (green dims the most), sunrise and sunset dimmer at light 15, the night, rain and thunder
-  bluer, as on the game's screen; full clear daylight (tods 750–11250) is unchanged. Every frame developed from now on,
-  0.1.2's and 0.2.0's too (developed snapshots never change); `{ dayLight: false }` = develop's light alone (DEVELOP_V020).
+  bluer, as on the game's screen; full clear daylight (tods 750–11250) is unchanged. A word the sky does not reach (S = 0:
+  a cave, a closed room — or a sky light the night or a storm took to 0) keeps develop's light by its block light alone
+  at every time and weather (since the fix round's review: an unlit cave's stone went (12,12,12) → (4,4,12) at sunset,
+  white wool (23,23,23) → (23,23,35) at night; the game at sky level 0 was not measured — its minimum light by Minecraft's
+  lightmap; none of the re-walk's 89 frames changed a pixel by it). Every frame developed from now on, 0.1.2's and 0.2.0's
+  too (developed snapshots never change); `{ dayLight: false }` = develop's light alone (DEVELOP_V020).
   The materials rule's leaf picks stay green in it: the shutter passes the header's sky fields (params.sky) and greenAt
   takes the same factors. The price: frames shot WITHOUT the rule (0.2.0's words, a v0.1.2 frame's leaves) have no pick
   to move — in the game's dusk light the birch's top and bottom of the 0.2.0 path go grey ((23,23,23)), and a v0.1.2
@@ -602,7 +606,8 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   the frame's factors (DAY_LIGHT by the sun's height — the game's plains grass at 15 evening tods, the morning their
   mirror — and WEATHER_LIGHT for rain and thunder, over b(openSkyLevel): Minecraft's 15 − floor((1 − b·w)·11)), FULL_DAY
   (unchanged arithmetic) in full clear daylight, the Nether and the End; a word with block light over the sky's takes per
-  channel the brighter of its warm-tinted block light and b(S) × the factors (lightFactors); the night and IR processes
+  channel the brighter of its warm-tinted block light and b(S) × the factors, one with S = 0 its block light alone
+  (lightFactors); the night and IR processes
   keep develop's light alone; DEVELOP_V020 adds `dayLight: false`), `sky` (sky/haze
   colours by time, weather, dimension, and since v0.2.1 by the VIEW — re-fitted to 310 retail poses, F100–F108, the
   model within ~0.3 ΔE76 of the game's sky; skyEnv(header) computes everything once per frame, the view from the

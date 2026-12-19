@@ -791,6 +791,34 @@ test("the frame's light and block light (lightFactors): a word lit by more than 
     assert.ok(out.every((v, k) => Math.abs(v - b4 * night[k]) < 1e-12));
 });
 
+// The review of the fix round: the frame's light reached words the sky never lights — an unlit cave's stone (12, 12, 12)
+// went (4, 4, 12) at sunrise and sunset and (4, 4, 4) at dusk, white wool (23, 23, 23) → (23, 23, 35) at night: 92 of 180
+// block × face × time combinations (its kit/darkcave.mjs). The game's light at sky level 0 is its minimum and the time's
+// factor scales the sky's light: a word with S 0 develops by its block light alone.
+test("a word the sky does not reach (S = 0: a cave, a closed room — or a sky light the night took to 0) develops by its block light alone: unlit (L 0) and torch-lit (L 1–15) it is the same colour at every time of day and in every weather as at noon, in colour, B/W and negative — the frame's light (dayLight) scales only the sky's share", () => {
+    const out = [0, 0, 0], ref = [0, 0, 0];
+    const skies = [];
+    for (const tod of [0, 750, 6000, 11500, 12000, 12500, 13000, 13500, 18000, 23000, 23500]) for (const wx of ["clear", "rain", "thunder"]) skies.push({ tod, wx });
+    for (const sky of skies) {
+        const day = dayLight(sky);
+        for (let L = 0; L <= 15; L++) {
+            lightFactors(L, 0, false, day, out);
+            lightFactors(L, 0, false, FULL_DAY, ref);
+            assert.deepEqual(out, ref, `L ${L} S 0 at tod ${sky.tod} ${sky.wx}`);
+        }
+    }
+    let n = 0;
+    for (const sky of skies) for (const albedo of [8, 10, 11, 13, 29]) for (const face of [FACE_UP, FACE_NS, FACE_EW]) for (const L of [0, 1, 2, 7, 14]) {
+        const w = nearBlock({ albedo, L, S: 0, face });
+        for (const p of ["color", "bw", "negative"]) assert.equal(one(w, { ...HEADERS.noon, ...sky }, p), one(w, HEADERS.noon, p), `albedo ${albedo} face ${face} L ${L} at tod ${sky.tod} ${sky.wx}: ${p}`);
+        n++;
+    }
+    assert.equal(n, skies.length * 5 * 3 * 5);
+    // the sky's share still follows the frame: one level of sky light at night is bluer than at noon
+    const w1 = nearBlock({ albedo: 8, L: 1, S: 1 });
+    assert.notEqual(one(w1, { ...HEADERS.noon, tod: 18000 }, "color"), one(w1, HEADERS.noon, "color"));
+});
+
 test("S only tells sky-lit from block-lit: a warm tint only where L > S, growing with L − S", () => {
     const sky = color(nearBlock({ L: 12, S: 12 }));
     const torch = color(nearBlock({ L: 12, S: 0 }));

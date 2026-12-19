@@ -48,7 +48,8 @@
 //        the game's own light there: darker and greyer at dusk, at sunrise and sunset dimmer at the same light 15, bluer
 //        at night, in rain and in thunder (develop's integer light alone gave the dusk 0.66 of the day where the game shows
 //        0.39–0.53); a word with block light over the sky's (L > S) takes, per channel, the brighter of its block light
-//        (warm-tinted, below) and the sky's share (b of S × the factor);
+//        (warm-tinted, below) and the sky's share (b of S × the factor); a word the sky does not reach (S = 0) keeps
+//        develop's light (b of L, warm-tinted where L > 0): the frame's light scales the sky's light alone;
 //      S only tells sky-lit from block-lit: L > S → a slight warm tint (strength (L − S)/15);
 //      face shade of a BLOCK up 1.0, N/S 0.8, E/W 0.6, down 0.5 (FACE_SHADE: the retail game's, 2026-12-18; 0.2.0 had
 //        E/W 0.65, which entities keep: FACE_SHADE_V020 — no retail sample of a mob's faces); emissive → brightness 1, no
@@ -518,7 +519,10 @@ export function dayLight(h) {
 /**
  * The light of a lit (not emissive) word per channel, before its face shade, written into `out`: b(L) — × the warm tint
  * where block light is over the sky's (L > S), and then the sky's share b(S) × the frame's factors where that is brighter
- * — else b(L) × the frame's factors (a sky-lit word). With FULL_DAY exactly 0.2.0's b(L) and warm tint.
+ * — else b(L) × the frame's factors (a sky-lit word). A word the sky does not reach (S = 0: a cave, a closed room, a sky
+ * light the night took to 0) keeps b(L) and its warm tint: the frame's time and weather scale the sky's light, and at sky
+ * level 0 the game's is its minimum (the review of the fix round: an unlit cave's stone went (12, 12, 12) → (4, 4, 12) at
+ * sunset). With FULL_DAY exactly 0.2.0's b(L) and warm tint.
  * @param {number} L total light 0–15 @param {number} S sky light 0–15 @param {boolean} skyless
  * @param {readonly number[]} day the frame's factors (dayLight)
  * @param {number[]} out length 3
@@ -531,13 +535,13 @@ export function lightFactors(L, S, skyless, day, out) {
         out[0] *= 1 + (WARM_TINT[0] - 1) * t;
         out[1] *= 1 + (WARM_TINT[1] - 1) * t;
         out[2] *= 1 + (WARM_TINT[2] - 1) * t;
-        if (day !== FULL_DAY) {
+        if (day !== FULL_DAY && S > 0) {
             const ks = brightness(S, skyless);
             out[0] = Math.max(out[0], ks * day[0]);
             out[1] = Math.max(out[1], ks * day[1]);
             out[2] = Math.max(out[2], ks * day[2]);
         }
-    } else if (day !== FULL_DAY) {
+    } else if (day !== FULL_DAY && S > 0) {
         out[0] *= day[0]; out[1] *= day[1]; out[2] *= day[2];
     }
 }
