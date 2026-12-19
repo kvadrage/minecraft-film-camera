@@ -1381,8 +1381,9 @@ a gamertag):
   данные» in neither lang; pack lists «Активные» / «Доступные», buttons «Удалить» / «Включить» (the lang:
   resourcePack.selected.remove «Отключить», resourcePack.available.add «Активировать»); in-world «Сохранить и выйти».
   On the emulator's forms no '∙' started a line (EN + RU). The iPad's 26.66 screens were not seen: a checklist gives
-  both words where the langs differ. COMPLETED by F131, F132: 'Required dependency' in Russian, the full texts of
-  «Подождите!» and «Обновить мир?», the arrow that opens a pack's description, a second copy named «<name> (2)».
+  both words where the langs differ. COMPLETED by F129, F131, F132: the arrow that opens a pack's description,
+  'Required dependency' in Russian, the full texts of «Подождите!» and «Обновить мир?», a second copy named
+  «<name> (2)».
 - F95 (the local host's timings: the game hosting its own world on the emulator's software GPU, 0.2.0) tap → «Щёлк!»
   on screen 0.24–0.65 s — read from an `adb screenrecord` that delivered frames in pairs about every 0.2 s (5 Hz), so
   ±0.2 s: 'slower than BDS's 0.2–0.3 s' is NOT shown; 160×120 captures 331 ms of script on average (26, max 456); the
@@ -1392,7 +1393,8 @@ a gamertag):
   is still being exposed…' and the paused development line never showed there (8 taps ~0.75 s apart = 8 frames; the
   viewer opens at frame 1 and the newest frame was ready before it got there). On the BDS scene the paused line held
   ~0.75 s (EN) and ~1.3 s (RU) around 3 shots; a 12-frame development took 1,388 ms of script, ~10 s of wall time with
-  ~3.5 s aside (Mac load ~15).
+  ~3.5 s aside (Mac load ~15). COMPLETED by F139 (the 0.2.1 file on the local host: no pending line 2 s after a shot,
+  10 frames developed in about 2.5 s).
 - F96 (the projection; the re-walk, verified on the A5 wool wall's edges; refines F80's screen mapping) The raised 4:3
   window is a pinhole camera: vfov 60°, f = 935.3 px (= 540 / tan 30°), centred at (1200,540) on 2400×1080 — predicted
   edges 440.6 / 575.2 / 892.7 / 1029.3 / 1165.9 px, measured 441 / 575 / 892 / 1029 / 1166. A 160×120 picture maps onto
@@ -1785,7 +1787,9 @@ corrections win; their fixes measured in node on the re-walk's raw frames agains
   picture still lighter): sample at y ≤ 1026; clear poses reproduce pixel-identically across sessions, rain and thunder
   differ by their streaks (13–16 % of points over 8 levels); keep a re-shot frame's dump under a new name (two were
   overwritten). Script time: a 160×120 capture 225 ms on average in the sky scene (max 265), 284 at the materials site
-  (max 618); a 12-frame development 1,188 ms; no add-on or content-log error.
+  (max 618); a 12-frame development 1,188 ms; no add-on or content-log error. COMPLETED by F135–F137 (five frames
+  through the released build's shutter: F125's one ground per frame seen, on one frame as water; F127's rule seen from
+  height; F126's low sun under the true horizon and a set sun facing west were not shot).
 The 0.2.1 build's beta-flow rehearsal, 2026-12-18 (the real `FilmCamera-v0.2.1.mcaddon`, sha1 e5255401…, src =
 a9d82a8's, its sha1 checked on the device; retail Android 26.70 in the emulator — touch, Russian, software GLES, NOT the
 iPad —, THREE versions installed: 0.1.2, the internal 0.2.0 and 0.2.1; a LOCAL Creative world the client hosts itself,
