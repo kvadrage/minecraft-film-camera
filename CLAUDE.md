@@ -330,14 +330,21 @@ Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its r
   top (49,119,206) against the game's (34.6,135,195.9), ΔE76 19.4 (north/south 10.0, east/west 2.5). An entry of its
   own for the top would reach 14.1 (17), brown wool's top 9.8 → 4.5 (34): per-face entries for one-texture blocks are a
   recalibration of the rule, not built (QUESTIONS.md).
-- **The ground beyond the capture's reach** (`core/develop.js` groundOf, GROUND_REF_SHARE 0.5; F124): a haze word BELOW
-  the horizon — a ray that ran out of the host's ticking range (simulation distance 4, the iPad: 54–80 blocks) —
-  develops as its column's ground: the nearest top face below it in the same column (at least half as far as the haze's
-  reach), lit and shaded as that word and hazed at the distance a flat ground at that face's height puts along the
-  haze's own ray (never nearer than the reach) — the game's grass to 76 blocks and its fog to 112 where a flat band of
-  the horizon's colour stood (a hard green / sky-blue edge from height). Every frame developed from now on;
-  `{ hazeGround: false }` = the fog (DEVELOP_V020); IR keeps haze. A guess: the ground beyond is taken flat and of the
-  last resolved top face's kind (a hill, a lake or a forest past the reach shows as that ground).
+- **The ground beyond the capture's reach** (`core/develop.js` groundOf, frameGround, GROUND_REF_SHARE 0.5,
+  GROUND_MIN_REFS 16; F124, F125): a haze word BELOW the horizon — a ray that ran out of the host's ticking range
+  (simulation distance 4, the iPad: 54–80 blocks) — develops as the FRAME's ground: one flat ground for the whole frame,
+  at the height under the eye the most far top faces agree on (block words struck on their top at least half as far as
+  the median haze reach; each votes for the heights its depth code's distances allow, at most 1,024 of them, 0.4 % bins:
+  within 0.1–0.4 % of the true eye height on the re-walk's frames) and of the most common of those faces (lit and shaded
+  as that word), hazed at the distance that flat ground lies along the haze's own ray (never nearer than its depth code
+  allows) — the game's grass to 76 blocks and its fog to 112 where a flat band of the horizon's colour stood (a hard green
+  / sky-blue edge from height), all round a resolved patch in a steep or straight-down view too. Every frame developed
+  from now on; `{ hazeGround: false }` = the fog (DEVELOP_V020); IR keeps haze; fewer than 16 far top faces agreeing:
+  the fog. A guess: the ground beyond is taken flat and of the frame's far ground (a hill, a lake, a forest or a building
+  past the reach shows as that ground; trees and buildings past it are missing — above the horizon they are sky, F125).
+  The fix round's first version took each COLUMN's last top face (its own depth code's height, an 8 % step: a stepped fog
+  edge; its own kind: a roof, a crown, a pond, a torch-lit patch or a floor's patch at the reach's edge rose to the fog
+  line as a pillar of its colour) — the review and the re-walk of the fix round (F125).
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
@@ -351,7 +358,7 @@ Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, 
   whatever the reach (spec §6 said haze unless the reach was the full 96: on a host at simulation distance 4 — the
   iPad — every level shot's sky became haze). Distant terrain beyond the ticking chunks shows as sky above the
   horizon, haze below (since 0.2.1's fix round develop draws that haze as the sky along its ray in the band up to
-  SKY_MIN_DY, F123, and below the horizon as its column's ground at its flat distance, F124).
+  SKY_MIN_DY, F123, and below the horizon as the frame's ground at its flat distance, F124, F125).
 - **Hidden stores refused** (`core/press.js`, extends decision 16): decorated pots, shelves (`*_shelf`) and armor
   stands refuse an exposed film or a camera with shot frames (hint `filmcam.msg.store.refused`) — the sweep can't
   see inside them (F41/F42), so such a film would look orphaned and could be pruned at the cap.
@@ -575,9 +582,11 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   entry's blocks ÷ its map colour (tests/unit/develop.test.mjs recomputes each from tests/unit/retail_calib.mjs);
   a haze word just above the horizon (0 < dy ≤ HAZE_SKY_MAX_DY, the capture's SKY_MIN_DY band) develops as the sky
   along its ray (its sun, moon and halos over the fog's colour; developRows develops haze per pixel then, ctx.hazeSky);
-  a haze word below the horizon develops as its column's ground (groundOf: the nearest top face below it, ≥ GROUND_REF_SHARE
-  of the haze's reach away, hazed at the flat distance along its own ray, never nearer than the reach; bindFrame binds
-  the frame's columns — developRows does —; `{ hazeGround: false }` and DEVELOP_V020 keep the fog);
+  a haze word below the horizon develops as the frame's ground (groundOf: frameGround's one height — the far top faces'
+  vote, ≥ GROUND_REF_SHARE of the median haze reach away — and its most common far top face, lit once, hazed at the flat
+  distance along the haze's own ray, never nearer than its depth code allows; bindFrame finds it once per frame —
+  developRows binds, in the first row's step: node --jitless 1.0–1.7 ms —; `{ hazeGround: false }` and DEVELOP_V020 keep
+  the fog below the horizon);
   `textureColor(albedo, flags)` is that colour before light and shade, the capture's materials rule chooses entries by
   it; `DEVELOP_V020` = { faceShade: FACE_SHADE_V020, mapTexture: null } develops the blocks as 0.2.0 did (with
   tintTexture 1 as v0.1.2 did) under today's sky — core/sky.js keeps no 0.2.0 sky —: the goldens under it are
@@ -1613,6 +1622,33 @@ data unless marked — calib-sky's poses, the re-walk's raw frames; no new devic
   levels, and the reference's depth code, a step of 8 % there); from 10 up (m5-S, reach 56) 56–64 18.3 → 3.8, 64–72
   42.7 → 3.8, 72–80 68.6 → 7.2, 80–88 55.4 → 10.8, 88–96 39.3 → 13.0, 96–104 23.4 → 12.1, 104–112 5.9 → 12.6, 112–120
   3.1 → 6.1; from the ground (R-Zfar34-clear) 72–80 46.7 → 7.6, 80–88 39.7 → 13.7, 88–96 28.5 → 8.8.
+The fix round's review and re-walk, 2026-12-19 (the review in node; the re-walk through the real shutter on the
+emulator's client — Android 26.70, software GLES — against BDS 1.26.70.3 scenes, 91 frames, and its skeptic, whose
+corrections win; their fixes measured in node on the re-walk's raw frames against its screenshots, ΔE76 per pixel):
+- F125 (the ground past the reach, per column → per frame) The fix round's per-column ground made artifacts: each
+  column took its last resolved top face's height from that word's own depth code (an 8 % step at 55 blocks) — the fog
+  edge in steps where the game draws a smooth arc, 424 and 104 colour steps the true flat ground lacks on two frames
+  from height (ΔE76 to it 3.1, max 28) — and its kind and light: a roof, a tree crown, a pond, lava or a torch-lit patch
+  at the reach's edge rose to the fog line as a pillar of its colour (the review's village from 15 up: planks
+  (160,119,81) 26 rows tall), on the client the materials site's floor patches as stripes (~1,100 px) and a pool's water
+  (342 px). One ground per frame instead (core/develop.js frameGround): the far top faces' height vote finds the eye's
+  height within −0.12 … +0.4 % (31.48 for 31.52, 11.54 for 11.52, 1.52 at the eye's 1.52, the village's 16.53 for 16.52)
+  and the most common far top face is the plains grass in every re-walk frame (the floor patches, water, roofs and crowns
+  stay where they are). On the re-walk's frames, haze below the horizon, the fix round → now: from 30 up 4.85 → 3.97, from
+  11.5 up 4.96 → 4.27 and 5.70 → 4.22, the wall-A scenes 8.48 → 6.74 and 17.98 → 15.14, the basin 4.43 → 4.07, the oak at
+  80 4.97 → 4.32 (the plain fog before the fix round: 13–26); by flat distance from 30 up (A-G1300-air30-N-p+20) 72–80
+  5.74 → 5.01, 80–88 8.38 → 5.58, 88–96 10.30 → 6.19, 96–104 11.49 → 7.38, 104–112 9.70 → 7.28 (the plain fog 7.79),
+  112–120 4.74 → 3.11 (= the plain fog); the steps the true flat ground lacks 424 → 121 of its own 380 (ΔE76 to it 3.11 →
+  0.22: the rest are its own steps a column off); all 89 frames' haze below the horizon 7.11 → 6.73 on average (the plain
+  fog 13.8). **The client's terrain ends at 100–116 blocks across the ground** (render distance 7: the game's colour turns
+  the plain fog colour at once — north from z −299.5 at 102, the chunk edge z −400; south from z −99.5 at about 106; north
+  from z −95 at 110 or more): the chunks within about 100 blocks of the eye are drawn whole, nothing past them (F106's 0.93
+  at 104–112 blocks is partly that edge). So from 11.5 up the last fog step (104–112 blocks along the ray) stays 3–4 off
+  the plain fog's (9.36 and 8.65 against 5.37 and 5.86); a per-ray chunk edge was not modelled (it depends on the chunk
+  grid, the eye's place in it and the device's render distance). What stands past the reach stays a guess: on the client
+  wall A at 90 blocks, the oak, pond and builds at 80 and tree crowns at 58–74 blocks are missing (below the horizon the
+  grass, above it the sky). Develop cost, node --jitless (95 frames × 5 processes, a loaded Mac): 9.63 → 9.03 ms per
+  development, the first row's step (the bind and a row) 1.02 → 1.11 ms on average, its worst 3.22 → 2.89.
 
 ## Testing
 - `npm test` (unit: 1368 tests on integrate/v0.2.1 with the ground beyond the capture's reach (F124), 2026-12-18 — 2 of
@@ -1779,3 +1815,6 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   DEVELOP_V020); the leaf picks green in full daylight's light only (greenAt without the frame's light: picks made for it
   were grey at dusk and blue-shifted at night); TINT_TEXTURE as one factor 0.55 (its red on the 65/81 midpoint in rain:
   TINT_TEXTURE_V020 keeps it for DEVELOP_V020 and the capture's biomeTints path under water).
+- The fix round's review and re-walk (2026-12-19): the far haze's ground per COLUMN (`groundRefs`: each column's last top
+  face, its height from its own depth code and its own kind — a stepped fog edge and pillars of whatever stood at a
+  column's edge, F125; now one ground per frame, frameGround).

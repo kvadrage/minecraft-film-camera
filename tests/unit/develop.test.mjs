@@ -13,7 +13,7 @@ import {
     develop, prepareDevelop, developRows, developPixel, pixelColor, brightness, nightBrightness, irLevel, isProcess,
     levelIndex, rgbCode, greyCode, codeColor, isTcCode, rampColor, nightLevel, TINT_TEXTURE, TINT_TEXTURE_V020, isTintedFoliage,
     FACE_SHADE_V020, MAP_TEXTURE, DEVELOP_V020, isMapTextured, textureColor, DAY_LIGHT, DAYLIGHT_GRASS, WEATHER_LIGHT,
-    dayLight, openSkyLevel, lightFactors, FULL_DAY, WARM_TINT, HAZE_SKY_MAX_DY, bindFrame, groundOf, GROUND_REF_SHARE,
+    dayLight, openSkyLevel, lightFactors, FULL_DAY, WARM_TINT, HAZE_SKY_MAX_DY, bindFrame, groundOf, GROUND_REF_SHARE, GROUND_MIN_REFS,
 } from "../../src/behavior_pack/scripts/core/develop.js";
 import { ALBEDO_V1 } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
 import {
@@ -949,75 +949,204 @@ test("haze just above the horizon (0 < dy ≤ HAZE_SKY_MAX_DY = the capture's SK
 
 // The 0.2.1 re-walk: past the host's ticking range (simulation distance 4: the capture resolves 54–80 blocks) a view from
 // height painted the full horizon colour where the game still shows its grass to 76 blocks and then its fog to 112 — a
-// hard green / sky-blue edge, ΔE76 70 / 55 / 39 / 23 at 72–104 blocks from 30 up.
-test("haze below the horizon beyond the capture's reach takes its column's ground (groundOf): from 30 blocks up over flat grass resolved to 60 blocks, every haze pixel below the horizon develops as the nearest top face below it, hazed at the flat distance along its own ray (never nearer than its reach) — the grass as is to 76 blocks, then fading into the fog to 112, in rain into the grey from 26 — where it was the flat fog; a column with no top face below, a top face nearer than GROUND_REF_SHARE of the reach, DEVELOP_V020 and IR keep the fog; the night process follows the ground", () => {
-    const W = 160, H = 120, EYE = 30, REACH = 60;
-    const header = { v: 1, w: W, h: H, dim: "minecraft:overworld", biome: "minecraft:plains", tod: 6000, wx: "clear", moon: 0, uw: 0, yaw: 0, pitch: 25, vfov: 60 };
-    const cam = prepareDevelop(header, "color").cam;
-    const grass = (/** @type {number} */ t) => packPixel({ kind: KIND_BLOCK, albedo: 86, L: 15, S: 15, heat: 3, face: FACE_UP, depth: depthCode(t), flags: FLAG_FOLIAGE });
+// hard green / sky-blue edge, ΔE76 70 / 55 / 39 / 23 at 72–104 blocks from 30 up. The fix round drew each column's last
+// top face there; its review and the re-walk on the client (F125) found the seams of each column's own depth code and the
+// pillars of whatever stood at one column's edge: the frame's ground now — one height, its most common far top face.
+
+/** A plains grass top `t` blocks out, lit (L, S). */
+const grassTop = (/** @type {number} */ t, L = 15, S = L) => packPixel({ kind: KIND_BLOCK, albedo: 86, L, S, heat: 3, face: FACE_UP, depth: depthCode(t), flags: FLAG_FOLIAGE });
+/**
+ * A frame over flat ground `eye` blocks under the eye, resolved to `reach` blocks, as the capture stores it: sky above
+ * SKY_MIN_DY, haze in the band and past the reach (its depth code the reach's), `top(t, k)` within it; `truth` the flat
+ * ground's distance along every ray below the horizon (0 elsewhere).
+ * @param {Record<string, any>} header @param {number} eye @param {number} reach @param {(t: number, k: number) => number} top
+ */
+function flatFrame(header, eye, reach, top) {
+    const W = header.w, H = header.h, cam = prepareDevelop(header, "color").cam;
     const words = new Uint32Array(W * H), truth = new Float64Array(W * H);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
         const d = rayDir(cam, x, y), k = y * W + x;
         if (d.y > SKY_MIN_DY) words[k] = 0;
-        else if (d.y >= 0) words[k] = hazeWord(depthCode(REACH));
+        else if (d.y >= 0) words[k] = hazeWord(depthCode(reach));
         else {
-            const t = EYE / -d.y;
+            const t = eye / -d.y;
             truth[k] = t;
-            words[k] = t <= REACH ? grass(t) : hazeWord(depthCode(REACH));
+            words[k] = t <= reach ? top(t, k) : hazeWord(depthCode(reach));
         }
     }
-    for (const [name, h] of [["clear", header], ["rain", { ...header, wx: "rain" }]]) {
+    return { words, truth };
+}
+/** The colour code of `word` (its depth left out) hazed at the distance t under a header — as develop hazes a word. */
+function codeAt(/** @type {Record<string, any>} */ h, /** @type {number} */ word, /** @type {number} */ t) {
+    const env = skyEnv(h), near0 = prepareDevelop({ ...h, w: 1, h: 1 }, "color"), lit = [0, 0, 0];
+    pixelColor(near0, packPixel({ ...unpackPixel(word), depth: 0 }), 0, 0, lit);
+    const f = fogFraction(env, t);
+    return rgbCode(...lit.map((c, i) => c + (env.fog[i] / 255 - c) * f));
+}
+/** codeAt memoized per header and word, by the distance in 1/1000 of a block (the flat ground's true distances). */
+function codesAt(/** @type {Record<string, any>} */ h, /** @type {number} */ word) {
+    const memo = new Map();
+    return (/** @type {number} */ t) => {
+        const key = Math.round(t * 1000);
+        let c = memo.get(key);
+        if (c === undefined) memo.set(key, (c = codeAt(h, word, key / 1000)));
+        return c;
+    };
+}
+/** Distances within 1 % of a true one, in steps of 0.01 % (a level's edge can fall between coarser steps). */
+const Q_NEAR = Object.freeze(Array.from({ length: 201 }, (_, i) => 0.99 + i * 0.0001));
+const FAR_BASE = Object.freeze({ v: 1, w: 160, h: 120, dim: "minecraft:overworld", biome: "minecraft:plains", moon: 0, uw: 0, yaw: 0, pitch: 25, vfov: 60 });
+const FAR_SKIES = Object.freeze([
+    ["noon", { tod: 6000, wx: "clear" }], ["rain", { tod: 6000, wx: "rain" }], ["sunset", { tod: 12000, wx: "clear" }],
+    ["dusk", { tod: 13000, wx: "clear" }], ["night", { tod: 18000, wx: "clear" }], ["rain at night", { tod: 18000, wx: "rain" }],
+]);
+
+test("haze below the horizon beyond the capture's reach takes the FRAME's ground (groundOf): from 30 blocks up over flat grass resolved to 60 blocks, every haze pixel below the horizon develops as the grass at its TRUE flat distance — the height the far top faces agree on (each votes for the heights its depth code allows: within a few tenths of a percent) — lit in the frame's light (noon, rain, sunset, dusk, night, rain at night) and hazed there: the grass as is to 76 blocks, fading into the fog to 112, in rain into the grey from 26; along every row no more colour steps than the true flat ground's (no column's own depth code: no seams); DEVELOP_V020 and IR keep the fog, the night process follows the ground, haze above the band never takes it", () => {
+    const EYE = 30, REACH = 60, W = FAR_BASE.w, H = FAR_BASE.h;
+    for (const [name, sky] of FAR_SKIES) {
+        const h = { ...FAR_BASE, ...sky }, L = openSkyLevel(sky.tod, sky.wx), ground = grassTop(0, L);
+        const { words, truth } = flatFrame(h, EYE, REACH, (t) => grassTop(t, L));
+        // haze above the band too (a ray that threw or ran out of hops up there): never the ground
+        const above = [];
+        for (let k = 0; k < W * H && above.length < 40; k += 7) if (words[k] === 0) { words[k] = hazeWord(depthCode(REACH)); above.push(k); }
+        assert.ok(above.length === 40, `${name}: haze above the band`);
         const codes = develop(words, h, "color"), v020 = develop(words, h, "color", DEVELOP_V020), env = skyEnv(h);
-        const fogCode = rgbCode(env.fog[0] / 255, env.fog[1] / 255, env.fog[2] / 255);
-        // the grass hazed at a distance t (unquantized), as develop hazes a word of that depth
-        const near0 = prepareDevelop({ ...h, w: 1, h: 1 }, "color"), lit = [0, 0, 0];
-        pixelColor(near0, grass(1), 0, 0, lit);
-        const grassAt = (/** @type {number} */ t) => { const f = fogFraction(env, t); return rgbCode(...lit.map((c, i) => c + (env.fog[i] / 255 - c) * f)); };
-        let n = 0, same = 0, near = 0, fogBefore = 0;
+        const fogCode = rgbCode(env.fog[0] / 255, env.fog[1] / 255, env.fog[2] / 255), at = codesAt(h, ground);
+        for (const k of above) assert.equal(codes[k], fogCode, `${name} pixel ${k} above the band: the fog`);
+        let n = 0, same = 0, near = 0, fogBefore = 0, steps = 0, ideal = 0;
         for (let k = 0; k < W * H; k++) {
             if (kindOf(words[k]) !== KIND_HAZE || !(truth[k] > 0)) continue;
             n++;
             assert.equal(v020[k], fogCode, `${name} pixel ${k}: DEVELOP_V020 keeps the fog`);
-            // the grass at the true flat distance (the reference's own depth code is a step of 8 % at 50–60 blocks: within
-            // half of it either way)
-            if (codes[k] === grassAt(truth[k])) same++;
-            else if (Array.from({ length: 33 }, (_, i) => 0.92 + i * 0.005).some((q) => grassAt(truth[k] * q) === codes[k])) near++;
-            if (name === "clear" && truth[k] < 76 && codes[k] === fogCode) fogBefore++;
+            if (codes[k] === at(truth[k])) same++;
+            else if (Q_NEAR.some((q) => at(truth[k] * q) === codes[k])) near++;
+            if (name === "noon" && truth[k] < 76 && codes[k] === fogCode) fogBefore++;
+            const x = k % W;
+            if (x + 1 < W && kindOf(words[k + 1]) === KIND_HAZE && truth[k + 1] > 0) {
+                if (codes[k] !== codes[k + 1]) steps++;
+                if (at(truth[k]) !== at(truth[k + 1])) ideal++;
+            }
         }
         assert.ok(n > 1500, `${name}: ${n} haze pixels below the horizon`);
-        // (a pixel or two in a thousand falls on a level's edge between the q's tried)
-        assert.ok(same + near >= 0.999 * n && same >= 0.7 * n, `${name}: the grass at its flat distance (${same} exact, ${near} within 8 %, of ${n})`);
+        assert.ok(same + near === n && same >= 0.97 * n, `${name}: the grass at its true flat distance (${same} exact, ${near} within 1 %, of ${n})`);
         assert.equal(fogBefore, 0, "never the fog short of the clear fog's start");
+        assert.ok(steps <= ideal + 8, `${name}: ${steps} colour steps along the rows of the far band, the true flat ground ${ideal}`);
+        // the night process follows the ground; IR keeps the haze level
+        if (name === "noon") {
+            const night = develop(words, h, "night"), nightV020 = develop(words, h, "night", DEVELOP_V020);
+            let differ = 0;
+            for (let k = 0; k < W * H; k++) if (kindOf(words[k]) === KIND_HAZE && truth[k] > 0 && truth[k] < 76 && night[k] !== nightV020[k]) differ++;
+            assert.ok(differ > 300, `the night process follows the ground: ${differ}`);
+            const ir = develop(words, h, "ir");
+            assert.equal(new Set(Array.from(words).map((w, k) => (kindOf(w) === KIND_HAZE ? ir[k] : -1)).filter((c) => c >= 0)).size, 1);
+        }
     }
-    // the night process: the ground's night level
-    const night = develop(words, header, "night"), nightV020 = develop(words, header, "night", DEVELOP_V020);
-    let differ = 0;
-    for (let k = 0; k < W * H; k++) if (kindOf(words[k]) === KIND_HAZE && truth[k] > 0 && truth[k] < 76 && night[k] !== nightV020[k]) differ++;
-    assert.ok(differ > 300, `the night process follows the ground: ${differ}`);
-    // IR keeps the haze level
-    const ir = develop(words, header, "ir");
-    assert.equal(new Set(Array.from(words).map((w, k) => (kindOf(w) === KIND_HAZE ? ir[k] : -1)).filter((c) => c >= 0)).size, 1);
-    // no top face below (an all-haze column), or one nearer than GROUND_REF_SHARE of the reach: the fog
-    const lone = new Uint32Array(W * H);
-    for (let k = 0; k < W * H; k++) lone[k] = kindOf(words[k]) === KIND_BLOCK ? hazeWord(depthCode(REACH)) : words[k];
-    const env = skyEnv(header), fogCode = rgbCode(env.fog[0] / 255, env.fog[1] / 255, env.fog[2] / 255);
-    const loneCodes = develop(lone, header, "color");
-    for (let k = 0; k < W * H; k++) if (kindOf(lone[k]) === KIND_HAZE && truth[k] > 0) assert.equal(loneCodes[k], fogCode, `no ground: pixel ${k}`);
-    const nearRef = new Uint32Array(lone);
-    const tNear = GROUND_REF_SHARE * depthDistance(depthCode(REACH)) * 0.8;
-    for (let x = 0; x < W; x++) nearRef[(H - 1) * W + x] = grass(tNear);
-    const nearCodes = develop(nearRef, header, "color");
-    for (let k = 0; k < (H - 1) * W; k++) if (kindOf(nearRef[k]) === KIND_HAZE && truth[k] > 0) assert.equal(nearCodes[k], fogCode, `a near top face: pixel ${k}`);
-    // never nearer than the haze's own reach: a reference whose height under the eye puts the flat ground short of it
-    // (here the haze pixel right above the last resolved grass, that grass set to 0.6 of the reach) takes the reach
-    const ctx = prepareDevelop(header, "color"), high = new Uint32Array(words);
+});
+
+test("the frame's ground is the frame's own far ground, whatever stands at one column's edge (the review: pillars of a roof, a crown, a pond, a lava pool or a torch-lit patch at the reach's edge rose to the fog line): with them at the reach's edge every haze pixel below the horizon develops exactly as over the plain ground, by day and at night — the height only the ground's top faces agree on, the word the most common of them", () => {
+    const EYE = 15, REACH = 56, W = FAR_BASE.w, H = FAR_BASE.h;
+    for (const [name, sky] of [["noon", { tod: 6000, wx: "clear" }], ["night", { tod: 18000, wx: "clear" }]]) {
+        const h = { ...FAR_BASE, ...sky, pitch: 12 }, L = openSkyLevel(sky.tod, sky.wx);
+        const plain = flatFrame(h, EYE, REACH, (t) => grassTop(t, L));
+        const cam = prepareDevelop(h, "color").cam;
+        /** what stands at the edge of columns 10–149, by bands of 20 columns: [name, word at the ray's distance t] */
+        const things = [
+            ["roof", (t) => packPixel({ kind: KIND_BLOCK, albedo: 13, L, S: L, heat: 2, face: FACE_UP, depth: depthCode(t * (EYE - 4) / EYE) })],
+            ["crown", (t) => packPixel({ kind: KIND_BLOCK, albedo: 100, L, S: L, heat: 3, face: FACE_UP, depth: depthCode(t * (EYE - 5) / EYE), flags: FLAG_FOLIAGE })],
+            ["pond", (t) => packPixel({ kind: KIND_BLOCK, albedo: 136, L, S: L, heat: 2, face: FACE_UP, depth: depthCode(t), flags: FLAG_WATER })],
+            ["lava", (t) => packPixel({ kind: KIND_BLOCK, albedo: 4, L: 15, S: L, heat: 6, face: FACE_UP, depth: depthCode(t), flags: FLAG_EMISSIVE })],
+            ["torch-lit grass", (t) => grassTop(t, 14, L)],
+            ["cobblestone", (t) => packPixel({ kind: KIND_BLOCK, albedo: 11, L, S: L, heat: 2, face: FACE_UP, depth: depthCode(t * (EYE - 3) / EYE) })],
+            ["dark oak crown", (t) => packPixel({ kind: KIND_BLOCK, albedo: 26, L: Math.max(0, L - 2), S: Math.max(0, L - 2), heat: 3, face: FACE_UP, depth: depthCode(t * (EYE - 6) / EYE), flags: FLAG_FOLIAGE })],
+        ];
+        const edge = new Uint32Array(plain.words);
+        let placed = 0;
+        for (let k = 0; k < W * H; k++) {
+            const x = k % W, t = plain.truth[k];
+            if (x < 10 || x >= 150 || !(t > REACH - 10 && t <= REACH)) continue;
+            edge[k] = things[Math.floor((x - 10) / 20)][1](t);
+            placed++;
+        }
+        assert.ok(placed > 300, `${name}: ${placed} pixels of things at the reach's edge`);
+        const a = develop(plain.words, h, "color"), b = develop(edge, h, "color");
+        let haze = 0;
+        for (let k = 0; k < W * H; k++) {
+            if (kindOf(plain.words[k]) !== KIND_HAZE || !(plain.truth[k] > 0)) continue;
+            haze++;
+            assert.equal(b[k], a[k], `${name} pixel ${k % W},${Math.floor(k / W)} (${things[Math.min(6, Math.max(0, Math.floor((k % W - 10) / 20)))][0]}'s column): the frame's ground`);
+        }
+        assert.ok(haze > 2000, `${name}: ${haze} haze pixels below the horizon`);
+        // the frame's ground: the grass at the eye's height (within the vote's step)
+        const ctx = prepareDevelop(h, "color");
+        bindFrame(ctx, edge);
+        const g = ctx.ground;
+        assert.ok(g !== null && g.word === grassTop(0, L) && Math.abs(g.h / EYE - 1) < 0.005, `${name}: ${JSON.stringify(g && { word: unpackPixel(g.word), h: g.h })}`);
+        void cam;
+    }
+});
+
+test("steep and straight-down views from above the capture's reach (the review): the haze all round the resolved ground takes the frame's ground at its flat distance — above, beside and below it alike (a column's own ground only reached the haze above it); a straight-down picture is symmetric", () => {
+    for (const [eye, pitch] of [[85, 90], [80, 70]]) {
+        const h = { ...FAR_BASE, tod: 6000, wx: "clear", pitch }, W = h.w, H = h.h;
+        const { words, truth } = flatFrame(h, eye, 96, (t) => grassTop(t));
+        const codes = develop(words, h, "color"), at = codesAt(h, grassTop(0));
+        let n = 0, ok = 0, below = 0;
+        for (let k = 0; k < W * H; k++) {
+            if (kindOf(words[k]) !== KIND_HAZE || !(truth[k] > 0)) continue;
+            n++;
+            if (codes[k] === at(truth[k]) || Q_NEAR.some((q) => at(truth[k] * q) === codes[k])) ok++;
+            // haze beside or below resolved ground in its own column (no top face under it in the picture)
+            let under = false;
+            for (let y = Math.floor(k / W) + 1; y < H && !under; y++) under = kindOf(words[y * W + (k % W)]) === KIND_BLOCK;
+            if (!under) below++;
+        }
+        assert.ok(n > 1000 && ok === n, `${eye} up, pitch ${pitch}: ${ok} of ${n} haze pixels the ground at their flat distance`);
+        assert.ok(below > 500, `${eye} up, pitch ${pitch}: ${below} haze pixels with no resolved ground under them in their column`);
+        if (pitch === 90) for (let k = 0; k < W * H; k++) {
+            const x = k % W, y = Math.floor(k / W);
+            assert.equal(codes[k], codes[y * W + (W - 1 - x)], `pixel ${x},${y}: mirrored left-right`);
+            assert.equal(codes[k], codes[(H - 1 - y) * W + x], `pixel ${x},${y}: mirrored up-down`);
+        }
+    }
+});
+
+test("the frame's ground needs GROUND_MIN_REFS far top faces agreeing on a height: only near top faces (under GROUND_REF_SHARE of the haze's reach), only side faces at the reach's edge (a wall: never a reference), no resolved block at all, or fewer far top faces than GROUND_MIN_REFS leave the haze the fog; a haze pixel whose flat ground lies short of its reach takes the nearest distance its depth code holds", () => {
+    const EYE = 30, REACH = 60, h = { ...FAR_BASE, tod: 6000, wx: "clear" }, W = h.w, H = h.h;
+    const { words, truth } = flatFrame(h, EYE, REACH, (t) => grassTop(t));
+    const env = skyEnv(h), fogCode = rgbCode(env.fog[0] / 255, env.fog[1] / 255, env.fog[2] / 255);
+    const R = depthDistance(depthCode(REACH)), share = GROUND_REF_SHARE * R;
+    const fogAll = (/** @type {Uint32Array} */ ws, /** @type {string} */ what) => {
+        const codes = develop(ws, h, "color");
+        for (let k = 0; k < W * H; k++) if (kindOf(ws[k]) === KIND_HAZE && truth[k] > 0) assert.equal(codes[k], fogCode, `${what}: pixel ${k}`);
+    };
+    const groundsSome = (/** @type {Uint32Array} */ ws) => {
+        const codes = develop(ws, h, "color");
+        return Array.from(ws).some((w, k) => kindOf(w) === KIND_HAZE && truth[k] > 0 && codes[k] !== fogCode);
+    };
+    // the far top faces → walls (north/south faces at the same distances); the near ground stays
+    const walls = Uint32Array.from(words, (w, k) => (kindOf(w) === KIND_BLOCK && truth[k] >= share ? packPixel({ ...unpackPixel(w), face: FACE_NS, albedo: 11, flags: 0 }) : w));
+    assert.ok(Array.from(walls).some((w) => kindOf(w) === KIND_BLOCK && unpackPixel(w).face === FACE_NS), "walls at the reach's edge");
+    fogAll(walls, "only side faces far away");
+    // only the near ground: the far top faces gone (haze)
+    fogAll(Uint32Array.from(words, (w, k) => (kindOf(w) === KIND_BLOCK && truth[k] >= share ? hazeWord(depthCode(REACH)) : w)), "only near top faces");
+    fogAll(Uint32Array.from(words, (w) => (kindOf(w) === KIND_BLOCK ? hazeWord(depthCode(REACH)) : w)), "no block at all");
+    // GROUND_MIN_REFS far top faces: one fewer, the fog
+    for (const keep of [GROUND_MIN_REFS - 1, GROUND_MIN_REFS]) {
+        let kept = 0;
+        const few = Uint32Array.from(words, (w, k) => (kindOf(w) === KIND_BLOCK && truth[k] >= share && kept++ >= keep ? hazeWord(depthCode(REACH)) : w));
+        // (the near ground stays: it never counts)
+        const near = Uint32Array.from(few, (w, k) => (kindOf(w) === KIND_BLOCK && truth[k] < share ? hazeWord(depthCode(REACH)) : w));
+        if (keep < GROUND_MIN_REFS) fogAll(near, `${keep} far top faces`);
+        else assert.ok(groundsSome(near), `${keep} far top faces: a ground`);
+    }
+    // never nearer than the reach: a haze word whose depth code says its ray ran 2× farther than the flat ground
+    const ctx = prepareDevelop(h, "color");
+    bindFrame(ctx, words);
     let k0 = -1;
-    for (let k = W; k < W * H && k0 < 0; k++) if (kindOf(words[k - W]) === KIND_HAZE && kindOf(words[k]) === KIND_BLOCK && truth[k - W] > 0) k0 = k;
-    assert.ok(k0 >= 0, "a haze pixel right above the last grass of its column");
-    high[k0] = grass(0.6 * REACH);
-    bindFrame(ctx, high);
-    const g = groundOf(ctx, high[k0 - W], (k0 - W) % W, Math.floor((k0 - W) / W));
-    assert.ok(g !== null && g.word === high[k0] && g.t === depthDistance(depthCode(REACH)), `the reach, not the flat ground's shorter distance: ${JSON.stringify(g)}`);
+    for (let k = 0; k < W * H && k0 < 0; k++) if (kindOf(words[k]) === KIND_HAZE && truth[k] > 0 && truth[k] < 0.5 * REACH * 2.2) k0 = k;
+    assert.ok(k0 >= 0, "a haze pixel just past the reach");
+    const dc = depthCode(2 * truth[k0]), g = groundOf(ctx, hazeWord(dc), k0 % W, Math.floor(k0 / W));
+    assert.ok(g !== null && Math.abs(g.t - (2 ** ((dc - 0.5) / 4.5) - 1)) < 1e-9, `the nearest distance of depth code ${dc}, not the flat ground's ${truth[k0].toFixed(1)}: ${JSON.stringify(g)}`);
 });
 
 test("sky pixels are cast at the header's vfov (the zoom): facing the sun (tod 1300, θ 0) the white square spans 2·f·tan 4.83° rows and columns of a 160×120 picture, f = 60/tan(vfov/2) — 18 at 1×, 26 at 1.5×, 36 at 2×; a sun 10° above the view's centre lies f·tan 10° rows up; the top row looks vfov/2 above the view, less half a row", () => {

@@ -127,7 +127,8 @@ dragon's single marker, a sneaking and an invisible player in the thermal view.
     phases other than full, the telephoto, the iPad's Metal renderer, its brightness setting and render distance (the
     fog ranges assume 7);
   - `materials` is a constant like ownBlocks and biomeTints, not an owner switch (built) — keep?
-  - the land past the camera's reach is a guess (flat, of the last ground seen; built) — fine, or the plain fog?
+  - the land past the camera's reach is a guess (flat, at the height and of the kind of the ground seen farthest; built)
+    — fine, or the plain fog?
 - Thermal walls: a 3-block wall shows the mob for lines within 60° of square-on, a more grazing line hides it (built;
   the client showed it at 41°, F99) — fine?
 - Thermal: at most 40 mobs marked at once (built; was 24) — enough?
