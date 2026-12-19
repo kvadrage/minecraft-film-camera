@@ -121,13 +121,13 @@ Owner decisions:
 - Other agents (Codex …): `AGENTS.md` + `docs/agents/PROTOCOL.md`.
 
 ## Current version
-**v0.2.1 in the making**, merged on `integrate/v0.2.1` (the lead fast-forwards `feat/v0.2` to it) — LOCAL only:
-nothing is pushed since the public beta. **0.2.0 is the internal candidate** (`dist/FilmCamera-v0.2.0.mcaddon`, sha1
-cda6fad8…, src = 4d4a2b0's; the manifests say 0.2.0 since the bump d3663aa, and still do on the merged tree): the beta
-gate (2026-12-18, F90–F99) imported it on the test emulator, so it is never handed out (a device keeps a pack by uuid +
-version); the lead bumps to 0.2.1 at the very end (`node tools/bump-version.mjs 0.2.1`), then the 0.2.1 build's
-battery and the beta-flow rehearsal of that very file fill `docs/v0.2.1-RN.md` "The 0.2.1 build", and the beta is
-published as the owner decided on 2026-12-18 (above). 0.2.1 = the candidate + the gate's fixes + a colour round,
+**v0.2.1, the beta candidate**, on `integrate/v0.2.1` (the lead fast-forwards `feat/v0.2` to it) — LOCAL until the
+publish the owner approved: nothing is pushed since the public beta. **0.2.0 is the internal candidate**
+(`dist/FilmCamera-v0.2.0.mcaddon`, sha1 cda6fad8…, src = 4d4a2b0's; the manifests said 0.2.0 from the bump d3663aa
+until the 0.2.1 bump of 2026-12-18, `node tools/bump-version.mjs 0.2.1`): the beta gate (2026-12-18, F90–F99)
+imported it on the test emulator, so it is never handed out (a device keeps a pack by uuid + version). The 0.2.1
+build's battery and the beta-flow rehearsal of that very file fill `docs/v0.2.1-RN.md` "The 0.2.1 build", and the beta
+is published as the owner decided on 2026-12-18 (above). 0.2.1 = the candidate + the gate's fixes + a colour round,
 merged from five parallel branches on `integrate/v0.2.1`: the world switched by hand in the checklist, the release
 notes and the README (F90–F92; `docs/v0.2-gate`); U+00A0 between every label's ':' and its value in all three langs,
 the version in both pack descriptions ('Film Camera 0.2.1 — …': expected to tell a world's two identical «Film Camera»
@@ -420,7 +420,7 @@ Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, 
 ## File structure
 ```
 src/behavior_pack/
-  manifest.json            ← v0.2.0 (its description names it too); metadata (authors, license, url) — store pages
+  manifest.json            ← v0.2.1 (its description names it too); metadata (authors, license, url) — store pages
                              read it
   scripts/main.js          ← events, persistence, isAdmin, wiring; fail-closed init on worldLoad
   scripts/commands.js      ← /filmcam:… custom commands (GameDirectors, cheatsRequired:false, own isAdmin guard)

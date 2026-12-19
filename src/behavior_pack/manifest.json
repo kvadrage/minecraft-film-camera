@@ -2,12 +2,12 @@
     "format_version": 2,
     "header": {
         "name": "Film Camera",
-        "description": "Film Camera 0.2.0 \u2014 Minecraft Bedrock add-on",
+        "description": "Film Camera 0.2.1 \u2014 Minecraft Bedrock add-on",
         "uuid": "ebb0b9c0-142f-4a82-b69e-227e701bd01e",
         "version": [
             0,
             2,
-            0
+            1
         ],
         "min_engine_version": [
             1,
@@ -22,7 +22,7 @@
             "version": [
                 0,
                 2,
-                0
+                1
             ]
         },
         {
@@ -32,7 +32,7 @@
             "version": [
                 0,
                 2,
-                0
+                1
             ],
             "entry": "scripts/main.js"
         }
@@ -51,7 +51,7 @@
             "version": [
                 0,
                 2,
-                0
+                1
             ]
         }
     ],

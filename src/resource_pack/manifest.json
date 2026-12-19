@@ -2,12 +2,12 @@
     "format_version": 2,
     "header": {
         "name": "Film Camera Resources",
-        "description": "Film Camera Resources 0.2.0 \u2014 texts and textures for Film Camera",
+        "description": "Film Camera Resources 0.2.1 \u2014 texts and textures for Film Camera",
         "uuid": "f4e9991c-0edd-4194-9a69-e5c9ba2044fd",
         "version": [
             0,
             2,
-            0
+            1
         ],
         "min_engine_version": [
             1,
@@ -22,7 +22,7 @@
             "version": [
                 0,
                 2,
-                0
+                1
             ]
         }
     ],
