@@ -44,20 +44,25 @@ The 0.2.1 re-walk (2026-12-18, the emulator's client, the merged tree through th
 colours beside the game's screen (F73 held: 41 / 41 in-game developments equal node's); what it found — the dusk and
 night light, the rain grass's olive band, the leaves grey in the far rain, the band of sky colour past the camera's
 reach, the dusk moon cut by the haze — the fix round fixed in develop and the capture (F122–F124). Its re-walk on the
-client (2026-12-19, 91 frames through the shutter, F73 again 91 / 91, F128) saw those fixes hold and found the land
-past the reach drawn per column (a stepped fog edge, pillars of whatever stood at a column's edge) and a low sun cut
-at the true horizon; that round's fix (F125–F127: one ground per frame, the sky past the land's edge, a set sun's glow
-without its square) is re-measured in node on that re-walk's raw frames, not yet through the shutter. The next retail
-walk (EN + RU) adds that, and what neither the gate nor the beta reaches: 0.2.1's own texts on a client (a value stays
-with its label: the darkroom's page with the camera in hand in Russian, the handbook's film 2/2, `/filmcam:inspect`,
-`/filmcam:status`), both pack descriptions with the version in the drop-down, magma discs, a school of 40 squids
-steady, the far ender dragon's single marker, a sneaking and an invisible player in the thermal view.
+client (2026-12-18, 91 frames through the shutter; F73 again: 91 / 91 by the walk's log, 89 re-checked from their own
+dumps; F128) and its skeptic saw those fixes hold — the dusk ground 14 → 3 per pixel, the dawn mirroring the dusk,
+every leaf word green at every light and far in the rain, the low moon whole — and found the land past the reach
+drawn per column (a stepped fog edge, pillars of whatever stood at a column's edge) and a low sun cut at the true
+horizon; that round's fix (F125–F127: one ground per frame, the sky past the land's edge, a set sun's glow without its
+square) is re-measured in node on that re-walk's raw frames, not yet through the shutter. The next retail walk (EN +
+RU) adds that — the land from 30 blocks up, a low sun from the ground at tods 12500 and 23500, a set sun facing west
+at 13000 —, a sun or moon setting, a cave at dusk (sky light 0), and what neither the gate nor the beta reaches:
+0.2.1's own texts on a client (a value stays with its label: the darkroom's page with the camera in hand in Russian,
+the handbook's film 2/2, `/filmcam:inspect`, `/filmcam:status`), both pack descriptions with the version in the
+drop-down, magma discs, a school of 40 squids steady, the far ender dragon's single marker, a sneaking and an
+invisible player in the thermal view.
 
 ## Design questions — answered (the owner's decisions, with dates)
 
 - See CLAUDE.md "Owner decisions" (2026-12-12/13/17/18, decisions 1–26 and the v0.2 wishes) and docs/DESIGN.md.
 - 2026-12-17: the pictures are closer to the game («Да, стало похоже»); the trees read green on every face (since 0.2.1
-  per face in the game's yellow-green, green at every light and in the rain's haze — its open consequences below).
+  per face the green nearest the game's yellow-green, green at every light and in the rain's haze — its open
+  consequences below).
 - 2026-12-18: one beta, 0.2.1, with all the colours, published when the round passes: the GitHub pre-release
   `v0.2.1-beta` with the very file the gates tested; `feat/v0.2` is pushed and made the default branch during the beta
   (GitHub's front page then shows 0.2.1's README), `main` again after it (merge `--no-ff --signoff`); the release link
@@ -100,19 +105,22 @@ steady, the far ender dragon's single marker, a sneaking and an invisible player
   spruce leaves, flowers, water — keeps 0.1.2's colour; developed snapshots never change) — or the old way?
 - Leaves under the green rule (the owner's decision of 2026-12-17, since 0.2.1 per face: F119, F120, F122, the seam;
   the checklist asks how they look on the iPad, also through a window, under water, at dusk, at night and far away in
-  the rain, item 3). Three consequences: (1) far away in the rain the picture's leaves are a cleaner green than the
-  game's, which grey in the fog (the rule wins over the look; keep?); (2) frames shot before 0.2.1 have no per-face
-  pick — in the game's dusk light (F122) their leaves may read grey-olive, as the game's own dusk leaves do, and some
-  (birch, other biomes' tints) at night too (a develop rule that kept them green would green the grass too; keep?); (3) leaves that vary with light: each face takes, at the
+  the rain, item 3). Three consequences: (1) at dusk, at night and far away in the rain the picture's leaves are a
+  cleaner green than the game's, whose own leaves there are mostly not green on the 16 levels (on the client near the
+  camera 15 of 18 faces at dusk and 12 of 18 at night, far in the rain up to 6 of 9, F128; the rule wins over the
+  look; keep?); (2) frames shot before 0.2.1 have no per-face pick — in the game's dusk light (F122) their leaves may
+  read grey-olive, as the game's own dusk leaves do, and some (birch, other biomes' tints) at night too (a develop rule
+  that kept them green would green the grass too; keep?); (3) leaves that vary with light: each face takes, at the
   light its word stores, the green nearest the game's leaf there, so one crown's faces at different lights (sun, shade,
   dusk) can take different entries — one green per face at every light 2–15 would cost the daylight ΔE76 6.90 against
   3.61 (built: per light; fine?).
-- The 0.2.1 colour round (built; CLAUDE.md F100–F124; docs/v0.2.1-RN.md): the sky re-fitted to 310 retail views (sky ΔE
-  4–7 by clear day, on the 16 levels' floor), the haze as the game's fog, blocks, flowers, leaves and water closer to
-  the game's colours (on the emulator's client blocks ΔE 13.7 → 5.9, plants 40.6 → 8.3, water from above
-  23.8 → 6.7), and in its fix round the game's light by time and weather (the dusk ground ΔE 14 → 3), the grass per
-  channel (the rain grass on the game's levels), the land past the camera's reach continued into the fog, a low sun or
-  moon over the haze band. Open after it:
+- The 0.2.1 colour round (built; CLAUDE.md F100–F128; docs/v0.2.1-RN.md): the sky re-fitted to 310 retail views (sky ΔE
+  4–7 per pixel by clear day, on the 16 levels' floor), the haze from the game's fog ranges, blocks, flowers, leaves
+  and water closer to the game's colours (on the emulator's client, face means and the plants' and water's own pixels:
+  blocks ΔE 13.7 → 5.9, plants 40.6 → 8.3, water from above 23.8 → 6.7), and in its fix rounds the game's light by
+  time and weather (on the client the dusk ground ΔE 14 → 3 per pixel, the dawn's the same), the grass per channel
+  (the rain grass on the game's levels), the land past the camera's reach continued into the fog as one flat ground, a
+  low sun or moon whole at the horizon. Open after it:
   - a finer picture format: the 16 levels per channel are the sky's remaining error (contour steps, 2–3 halo rings, and
     bands that land on either side of a midpoint — about 15–20° from the sun a lilac horizon and a turquoise band
     above it); finer sky codes would be a new picture format and new glyph pages — worth planning, for later?
@@ -130,8 +138,14 @@ steady, the far ender dragon's single marker, a sneaking and an invisible player
     phases other than full, the telephoto, the iPad's Metal renderer, its brightness setting and render distance (the
     fog ranges assume 7);
   - `materials` is a constant like ownBlocks and biomeTints, not an owner switch (built) — keep?
-  - the land past the camera's reach is a guess (flat, at the height and of the kind of the ground seen farthest; built)
-    — fine, or the plain fog?
+  - the land past the camera's reach is a guess (flat, at the height and of the kind of the ground seen farthest; built:
+    a lake, a hill, a forest or a building there shows as that ground, trees past the reach are missing, F125) — fine,
+    or the plain fog?
+  - a low sun's yellow rim: the game draws a sun up to about 6° high with a yellow rim two picture pixels wide around
+    its white core, the picture's square is all white (on the client ΔE 18–24 per pixel over the square, F126) — draw a
+    rim? It needs the rim measured against the sun's height first.
+  - purple wool at night is bluer under 0.2.1's night light (one face on the client ΔE 5 → 14 per pixel, where other
+    wall faces at night came closer, F128) — a night factor per material, or leave it?
 - Thermal walls: a 3-block wall shows the mob for lines within 60° of square-on, a more grazing line hides it (built;
   the client showed it at 41°, F99) — fine?
 - Thermal: at most 40 mobs marked at once (built; was 24) — enough?
