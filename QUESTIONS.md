@@ -106,7 +106,7 @@ invisible player in the thermal view.
 - Leaves under the green rule (the owner's decision of 2026-12-17, since 0.2.1 per face: F119, F120, F122, the seam;
   the checklist asks how they look on the iPad, also through a window, under water, at dusk, at night and far away in
   the rain, item 3). Three consequences: (1) at dusk, at night and far away in the rain the picture's leaves are a
-  cleaner green than the game's, whose own leaves there are mostly not green on the 16 levels (on the client near the
+  cleaner green than the game's, whose own leaves there are often not green on the 16 levels (on the client near the
   camera 15 of 18 faces at dusk and 12 of 18 at night, far in the rain up to 6 of 9, F128; the rule wins over the
   look; keep?); (2) frames shot before 0.2.1 have no per-face pick — in the game's dusk light (F122) their leaves may
   read grey-olive, as the game's own dusk leaves do, and some (birch, other biomes' tints) at night too (a develop rule
@@ -115,7 +115,7 @@ invisible player in the thermal view.
   dusk) can take different entries — one green per face at every light 2–15 would cost the daylight ΔE76 6.90 against
   3.61 (built: per light; fine?).
 - The 0.2.1 colour round (built; CLAUDE.md F100–F128; docs/v0.2.1-RN.md): the sky re-fitted to 310 retail views (sky ΔE
-  4–7 per pixel by clear day, on the 16 levels' floor), the haze from the game's fog ranges, blocks, flowers, leaves
+  4–7 per view by clear day, on the 16 levels' floor), the haze from the game's fog ranges, blocks, flowers, leaves
   and water closer to the game's colours (on the emulator's client, face means and the plants' and water's own pixels:
   blocks ΔE 13.7 → 5.9, plants 40.6 → 8.3, water from above 23.8 → 6.7), and in its fix rounds the game's light by
   time and weather (on the client the dusk ground ΔE 14 → 3 per pixel, the dawn's the same), the grass per channel
