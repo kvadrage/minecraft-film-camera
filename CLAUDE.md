@@ -164,8 +164,11 @@ README, the store changelog, QUESTIONS.md, the plan's deviations); then the bump
 corrections winning: the checklist (§1 by the descriptions, the menu check and §3 without the Sneak trap of F133), the
 README, the release notes ("The 0.2.1 build"), the store changelog and QUESTIONS.md; a verifier then read them
 against the rehearsal's screenshots, ru_RU.lang, the game's lang files, the battery's logs and the review's findings
-(its two fixes in the checklist: in Creative flight the camera menu needs the flight switched off, not a landing —
-F139 —, and the refusal's title is given as the lang file has it too, F131). The public
+(its fixes in the checklist, mirrored in the other docs: before «НАЧАТЬ» a look at «Наборы параметров» → «Активные»
+— a removed behavior pack leaves its resource pack active, so step 3.4's one 0.2.1 resource pack does not prove that
+a Film Camera is on, F131 —; an entry that switched on without «Обновить мир?» is judged by its description, not
+removed outright; in Creative flight the camera menu needs the flight switched off, not a landing, F139; the
+refusal's title also as the lang file has it, F131). The public
 build is the beta **v0.1.2** (pre-release `v0.1.2-beta`, 2026-12-13, on the owner's iPad + PS5; `docs/v0.1.2-RN.md`;
 its checklist is `feat/v0.1:docs/BETA-TEST-ru.md` — the tag's copy predates the rehearsal's fixes, and this branch's is
 0.2.1's).
@@ -1839,9 +1842,14 @@ pressed. The screenshots stay outside the repo: several show a gamertag or a wor
   gives both titles, as for the other labels. It protects the resource pack whose version the ACTIVE behavior pack
   names: with 0.2.1 active «Удалить» on the 0.2.1 one is refused and nothing changes, the old one goes with no dialog
   (toast «Film Camera Resources: деактивировано») — the wrong one cannot be removed by mistake. One resource pack alone
-  with the OLD description = the old behavior pack is on (or was just removed). The world was never opened with two
-  packs: F92's columns and repeated strip were not re-seen with 0.2.1. Beside «Приобретено (N)» the resource packs'
-  «Доступные» tab holds «Marketplace Pass (100+)» and «Получить другие наборы» — only the first is the installed packs.
+  with the OLD description = the old behavior pack is on (or was just removed). By the same rule — a removed behavior
+  pack leaves its resource pack active; not walked with 0.2.1's pair — one alone with 0.2.1's description does not prove
+  that the 0.2.1 behavior pack is on: the docs look at «Наборы параметров» → «Активные» once more before the world is
+  opened (both runs read «Film Camera 0.2.1 — Minecraft Bedrock add-on» there; an empty list reads «Нет активных наборов
+  параметров», F132), and judge an entry that switched on without «Обновить мир?» by its description there instead of
+  removing it outright (a device that does not ask was not seen). The world was never opened with two packs: F92's
+  columns and repeated strip were not re-seen with 0.2.1. Beside «Приобретено (N)» the resource packs' «Доступные» tab
+  holds «Marketplace Pass (100+)» and «Получить другие наборы» — only the first is the installed packs.
 - F132 (more of the client's own texts; COMPLETES F94) A duplicate of a world that already has a «(1)» copy is named
   «<name> (2)» and listed first; after «Сохранить и выйти» the played world is first, and a visit to its edit screen
   kept the order. «Управление файлами» shows a grey «Дублировать мир» beside the red «Удалить мир» with the world's size
