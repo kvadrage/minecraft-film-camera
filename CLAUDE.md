@@ -302,7 +302,9 @@ Added by 0.2.1's colour round — the sky and the materials calibrations (2026-1
   2026-12-17: the trees green on every face): the shutter passes the header's sky (params.sky) and each pick is the
   choice green in the frame's light AND under the haze develop gives its depth code in that frame (greenAt with the fog,
   per job and depth: core/capture_plan.js hazeKey) — every tinted kind and both azaleas green on every face at 24–74
-  blocks in rain, thunder, rain at night and clear weather (capture_rules.test.mjs); on the re-walk's Z row (its raw
+  blocks in rain, thunder, rain at night and clear weather (capture_rules.test.mjs — and, since the fix round's review,
+  in ONE picture at seven depth codes and two lights each, every leaf word its own depth's and light's pick: the job's
+  caches by light and hazed depth, whose keys no single-face test could fail); on the re-walk's Z row (its raw
   frames re-picked and re-developed in node) 0/9, 0/11, 0/13 kind-faces grey at 34 / 42 / 50 blocks, and nearer the
   game's: ΔE76 (each face's mode against the game's median) 4.95 / 8.53 / 7.21 → 4.08 / 7.17 / 6.07. Where no candidate stays green (the
   fog's share near 1, past ~75 blocks in rain) the pick is the one green at its light alone and greys like the game's.

@@ -1537,6 +1537,94 @@ test("materials: the leaves stay green under the haze of their own depth — the
     for (const name of ["rain", "thunder", "rain at night"]) assert.ok(seam.filter((x) => x.startsWith(`${name} `)).length >= 20, `${name}: the merged tree's picks greyed (${seam.filter((x) => x.startsWith(`${name} `)).length})`);
 });
 
+// The review of the fix round: the rain seam's fix works only through the per-job caches keyed by light and depth code —
+// the green flags (PickLight.cache), the leaf picks (job.picks), the per-cell (te.leaf) and per-type (ti.greenPicks)
+// checks — and every test captured one face at one depth and one light per job, so a key without the depth code, the
+// light or the haze key passed them all (its mutants M39–M45; on a rain forest they greyed 38–148 leaf pixels), and so
+// did a pick with no fallback where the haze leaves no candidate green (M38).
+/**
+ * Every pixel's final hit in a capture (the fake world's cast mirrored, one pixel a step): { typeId, face, location } or
+ * null. @param {any} world @param {any} params
+ */
+function hitsOf(world, params) {
+    const job = createCapture(params, world), last = /** @type {any[]} */ ([]);
+    const cast = world.getBlockFromRay.bind(world);
+    let got = null;
+    world.getBlockFromRay = (/** @type {any} */ o, /** @type {any} */ d, /** @type {any} */ op) => (got = cast(o, d, op));
+    while (!captureDone(job)) { got = null; const k = job.next; stepCapture(job, 1); last[k] = got; }
+    world.getBlockFromRay = cast;
+    return { res: captureResult(job), hits: last.map((h) => (h ? { typeId: h.block.typeId, face: /** @type {string} */ (h.face), loc: h.block.location } : null)) };
+}
+
+test("materials: in ONE picture leaves at seven depth codes (28–74 blocks, and on the codes' edges) and at two lights each — oak, birch and azalea in rain, in thunder and in rain at night — every leaf word is the pick a lone face at ITS depth code and light gets (green in the frame's light under the haze of that depth; a fresh table for each), so the job's caches never hand one depth's or one light's pick to another; every one develops green but where no candidate stays green under its haze (rain at night in a crown's shade at 74 blocks); past the rain's fog end (86 blocks, all fog) the pick is the one green in the frame's light with no haze (the fallback)", () => {
+    const KINDS = [
+        ["minecraft:oak_leaves", (/** @type {number} */ fc) => leafTarget("oak", fc)],
+        ["minecraft:birch_leaves", (/** @type {number} */ fc) => leafTarget("birch", fc)],
+        ["minecraft:azalea_leaves", (/** @type {number} */ fc) => [...GREEN_LEAVES.azalea_leaves[fc]]],
+    ];
+    const tints = { "minecraft:oak_leaves": OAK_TINT, "minecraft:birch_leaves": BIRCH_TINT };
+    const EYE = v(0.5, 89.13, 0.5), UP = EYE.y - 69;
+    /** distances along the eye's ray to a block's top: every depth code's centre 22–28, every edge between them, 86 (dc 29) */
+    const dists = [];
+    for (let dc = 22; dc <= 28; dc++) dists.push(depthDistance(dc));
+    for (let dc = 22; dc < 28; dc++) dists.push(2 ** ((dc + 0.5) / 4.5) - 1);
+    dists.push(86);
+    for (const [name, h] of [["rain", { tod: 6000, wx: "rain" }], ["thunder", { tod: 6000, wx: "thunder" }], ["rain at night", { tod: 18000, wx: "rain" }]]) {
+        const sky = { dim: "minecraft:overworld", ...h }, open = openSkyLevel(h.tod, h.wx), lights = [open, open - 2];
+        /** each block in a lane of its own (x): its kind and light */
+        const lane = new Map();
+        // (the light of a face is read in the cell in front of it: the lane's light reaches one block to either side)
+        const world = createFakeWorld({ tints, lightFn: (/** @type {any} */ c) => { const L = (lane.get(c.x) ?? lane.get(c.x - 1) ?? lane.get(c.x + 1))?.L ?? open; return { L, S: L }; } });
+        let x = -9;
+        for (const [ki, [id]] of KINDS.entries()) for (const L of lights) {
+            for (const D of dists) {
+                const z = Math.round(Math.sqrt(Math.max(0, D * D - UP * UP - (x + 0.5 - EYE.x) ** 2)) + EYE.z - 0.5);
+                world.set(x, 68, z, id);
+            }
+            lane.set(x, { id, L, ki });
+            x += 3;
+        }
+        const params = { origin: EYE, yaw: 0, pitch: 32, w: 160, h: 120, vfov: 44, ...MAT_ON, sky };
+        const { res, hits } = hitsOf(world, params);
+        /** @type {Map<string, Set<string>>} */
+        const perCell = new Map(), byDepth = new Map(), byLight = new Map();
+        let leaves = 0, far = 0;
+        const bad = [];
+        for (let k = 0; k < res.words.length; k++) {
+            const hit = hits[k];
+            if (!hit || !lane.has(hit.loc.x)) continue;
+            const w = res.words[k] >>> 0, px = unpackPixel(w), [, target] = /** @type {any} */ (KINDS[lane.get(hit.loc.x).ki]);
+            const fc = codeOfFace(hit.face), lv = (px.L << 4) | px.S;
+            assert.equal(px.L, lane.get(hit.loc.x).L, `${name}: the lane's light`);
+            const want = nearestMaterial(target(fc), FLAG_FOLIAGE, lv, false, pickLightOf(sky), px.depth);
+            if (px.albedo !== want[0] || px.face !== want[1]) bad.push(`${name} ${hit.typeId} ${hit.face} L ${px.L} dc ${px.depth}: ${px.albedo}/${px.face}, a lone face's ${want}`);
+            // green but where no candidate stays green under that haze (the fallback, as a lone face's): past the fog's end
+            // (all fog) and, in rain at night, in a crown's shade (L 2) at 74 blocks (the review's one exception)
+            if (!isGreenLevels(levelsOf(developOne(w, sky))) && !(px.depth >= 29 || (name === "rain at night" && px.depth === 28 && px.L <= 2))) {
+                bad.push(`${name} ${hit.typeId} ${hit.face} L ${px.L} dc ${px.depth}: not green (${codeColor(developOne(w, sky))})`);
+            }
+            leaves++;
+            const cell = `${hit.loc.x},${hit.loc.z}|${fc}`, pick = String(want);
+            (perCell.get(cell) ?? perCell.set(cell, new Set()).get(cell)).add(pick);
+            const kf = `${hit.typeId}|${fc}|${px.L}`, kd = `${hit.typeId}|${fc}|${px.depth}`;
+            (byDepth.get(kf) ?? byDepth.set(kf, new Set()).get(kf)).add(pick);
+            (byLight.get(kd) ?? byLight.set(kd, new Set()).get(kd)).add(pick);
+            if (px.depth >= 29) {
+                // past the fog's end no candidate stays green under the haze: the pick green in the frame's light, unhazed
+                far++;
+                const plain = nearestMaterial(target(fc), FLAG_FOLIAGE, lv, false, pickLightOf(sky), 0);
+                if (px.albedo !== plain[0] || px.face !== plain[1]) bad.push(`${name} ${hit.typeId} ${hit.face} dc ${px.depth}: ${px.albedo}/${px.face}, the fallback ${plain}`);
+            }
+        }
+        assert.deepEqual(bad, [], `${name}: leaf words that are not their own depth's and light's pick`);
+        // the scene can tell the keys apart: one face's picks differ by depth, by light — and within one cell
+        const several = (/** @type {Map<string, Set<string>>} */ m) => [...m.values()].filter((set) => set.size > 1).length;
+        assert.ok(leaves > 1500 && far >= 10, `${name}: ${leaves} leaf pixels, ${far} past the fog's end`);
+        assert.ok(several(byDepth) >= 6 && several(byLight) >= 6 && several(perCell) >= 2, `${name}: faces whose picks differ by depth ${several(byDepth)}, by light ${several(byLight)}, within one cell ${several(perCell)}`);
+        for (const id of ["minecraft:azalea_leaves", "minecraft:oak_leaves"]) assert.ok([...byDepth].some(([key, set]) => key.startsWith(id) && set.size > 1), `${name}: ${id}'s picks differ by depth`);
+    }
+});
+
 test("materials: one leaf block's faces in one picture each take their own face's pick — the picks are kept per cell and per job by the code of the face struck (a cache that forgot the face gave a second face the first one's colour); the job's leaf picks are deterministic", () => {
     // an oak leaf at (8, 68, 12) seen from the north-east above: its top, north and east faces in one picture, lit 15
     const id = "minecraft:oak_leaves";
