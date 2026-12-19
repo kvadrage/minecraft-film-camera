@@ -162,7 +162,10 @@ picture); then every doc at the round's final state (the release notes with the 
 README, the store changelog, QUESTIONS.md, the plan's deviations); then the bump (a9d82a8), the build and its gate
 (above), and the docs at the release state — the review's findings and the rehearsal's fixes, its skeptic's
 corrections winning: the checklist (§1 by the descriptions, the menu check and §3 without the Sneak trap of F133), the
-README, the release notes ("The 0.2.1 build"), the store changelog and QUESTIONS.md. The public
+README, the release notes ("The 0.2.1 build"), the store changelog and QUESTIONS.md; a verifier then read them
+against the rehearsal's screenshots, ru_RU.lang, the game's lang files, the battery's logs and the review's findings
+(its two fixes in the checklist: in Creative flight the camera menu needs the flight switched off, not a landing —
+F139 —, and the refusal's title is given as the lang file has it too, F131). The public
 build is the beta **v0.1.2** (pre-release `v0.1.2-beta`, 2026-12-13, on the owner's iPad + PS5; `docs/v0.1.2-RN.md`;
 its checklist is `feat/v0.1:docs/BETA-TEST-ru.md` — the tag's copy predates the rehearsal's fixes, and this branch's is
 0.2.1's).
@@ -1050,8 +1053,9 @@ committed E2E or unit test of its area):
   getMovementVector reads the joystick under the Movement lock. The touch Sneak button is a TOGGLE and a script's
   `player.isSneaking = false` is re-asserted by the client within 0.5 s (so a Sneak-lower leaves the player crouched —
   touch players are taught Jump to lower; COMPLETED by F133: on a RAISED camera the first Sneak tap often does nothing
-  visible, and the menu needs the camera lowered, the player standing, then Sneak + Aim). `player.setRotation` does not
-  move a real client's view (a teleport with a
+  visible and the lower then comes at the next tap with the player STANDING — so not every Sneak-lower leaves the
+  player crouched —, and the menu needs the camera lowered, the player standing, then Sneak + Aim).
+  `player.setRotation` does not move a real client's view (a teleport with a
   rotation does). The in-world pause Settings on Android 1.26.70.3 has no Language entry (main menu → Settings →
   Language, then rejoin the same scene: no trust prompt). `scene.sh console reload` picks up an edited probe file in the
   scene's BP copy. A photo on the retail scene cost 310–338 ms of script on average (max 667 ms), ~3.4 s at 20 TPS.
@@ -1383,7 +1387,8 @@ a gamertag):
   On the emulator's forms no '∙' started a line (EN + RU). The iPad's 26.66 screens were not seen: a checklist gives
   both words where the langs differ. COMPLETED by F129, F131, F132: the arrow that opens a pack's description,
   'Required dependency' in Russian, the full texts of «Подождите!» and «Обновить мир?», a second copy named
-  «<name> (2)».
+  «<name> (2)»; and CORRECTED by F131 for 'Required dependency … in neither lang': the langs have that dialog, under
+  other words.
 - F95 (the local host's timings: the game hosting its own world on the emulator's software GPU, 0.2.0) tap → «Щёлк!»
   on screen 0.24–0.65 s — read from an `adb screenrecord` that delivered frames in pairs about every 0.2 s (5 Hz), so
   ±0.2 s: 'slower than BDS's 0.2–0.3 s' is NOT shown; 160×120 captures 331 ms of script on average (26, max 456); the
@@ -1826,13 +1831,17 @@ pressed. The screenshots stay outside the repo: several show a gamertag or a wor
   no dialog, toast «Film Camera Resources: активировано», it goes to #1) — and each time the old one was #1 above the
   new #2 under «Местн.», with the game's note «Если несколько наборов модифицируют один и тот же ресурс, будут применены
   изменения из набора с самым высоким рейтингом.» The refusal in Russian: title «Необходимая зависимость», body «Этот
-  набор необходим для работы другого используемого набора, поэтому его нельзя удалить.», one button «Назад» (and ✕). It
-  protects the resource pack whose version the ACTIVE behavior pack names: with 0.2.1 active «Удалить» on the 0.2.1 one
-  is refused and nothing changes, the old one goes with no dialog (toast «Film Camera Resources: деактивировано») — the
-  wrong one cannot be removed by mistake. One resource pack alone with the OLD description = the old behavior pack is on
-  (or was just removed). The world was never opened with two packs: F92's columns and repeated strip were not re-seen
-  with 0.2.1. Beside «Приобретено (N)» the resource packs' «Доступные» tab holds «Marketplace Pass (100+)» and
-  «Получить другие наборы» — only the first is the installed packs.
+  набор необходим для работы другого используемого набора, поэтому его нельзя удалить.», one button «Назад» (and ✕) —
+  the client's own words: the vanilla lang of 1.26.30.5, 1.26.66.1 and 1.26.70.3 has this dialog too, as
+  resourcePack.requiredDependency — 'Required Dependency' / «Обязательная взаимосвязь», 'This pack is a required
+  dependency of another pack that is currently applied.' / «Этот набор требует взаимосвязи с другим набором, который
+  сейчас используется.» (CORRECTS F94's 'in neither lang': only the screen's wording is in neither), so the checklist
+  gives both titles, as for the other labels. It protects the resource pack whose version the ACTIVE behavior pack
+  names: with 0.2.1 active «Удалить» on the 0.2.1 one is refused and nothing changes, the old one goes with no dialog
+  (toast «Film Camera Resources: деактивировано») — the wrong one cannot be removed by mistake. One resource pack alone
+  with the OLD description = the old behavior pack is on (or was just removed). The world was never opened with two
+  packs: F92's columns and repeated strip were not re-seen with 0.2.1. Beside «Приобретено (N)» the resource packs'
+  «Доступные» tab holds «Marketplace Pass (100+)» and «Получить другие наборы» — only the first is the installed packs.
 - F132 (more of the client's own texts; COMPLETES F94) A duplicate of a world that already has a «(1)» copy is named
   «<name> (2)» and listed first; after «Сохранить и выйти» the played world is first, and a visit to its edit screen
   kept the order. «Управление файлами» shows a grey «Дублировать мир» beside the red «Удалить мир» with the world's size
@@ -1907,9 +1916,13 @@ pressed. The screenshots stay outside the repo: several show a gamertag or a wor
   too long for the line), six lines end with '∙', no wrapped continuation starts with it (two setting lines begin with
   '∙' by design). Not seen in the rehearsal: «Кадр уже проявлен», «Остановитесь, чтобы навести», the handbook, B/W,
   night and IR developments, the thermal wall, herd, fire and water checks (F99 saw those with 0.2.0), sounds (F58).
-  Kit: landing does not end Creative flight on touch — a double tap of Jump does, and under load it needs overlapped
-  taps (`input swipe … 60 & sleep 0.22; input swipe … 60`); after closing a form with ✕ wait 2–2.5 s (a tap 1.5 s later
-  was swallowed twice); the local world's day cycle runs on while the game idles in the world.
+  Kit: landing does not end Creative flight on touch (descended onto the ground, the player stands there with the fly
+  buttons still shown) — a double tap of Jump does, and under load it needs overlapped taps (`input swipe … 60 & sleep
+  0.22; input swipe … 60`); in flight the Sneak button descends, so Sneak + Aim raises the camera and no menu opens
+  (the 0.2.0 gate's rehearsal, its kit note) — the checklist's §3 therefore sends a flyer out of flight before the
+  camera menu: camera lowered, a double Jump (the docs' verify pass; it had said 'land first'); after closing a form
+  with ✕ wait 2–2.5 s (a tap 1.5 s later was swallowed twice); the local world's day cycle runs on while the game idles
+  in the world.
 
 ## Testing
 - `npm test` (unit: 1377 tests on the 0.2.1 build's tree, a9d82a8, 2026-12-18 — 1375 pass + 2 skip without the classic
@@ -2009,13 +2022,17 @@ pressed. The screenshots stay outside the repo: several show a gamertag or a wor
   '∙' started a line in the gate, EN + RU; only a narrower form could wrap the handbook's «Проявка» 2/3 cost line).
   Since the gate and the 0.2.1 build's rehearsal (F129–F139; the emulator's client showed each entry's own description,
   the Russian refusal and the whole switch with the 0.2.1 file): the update steps on the iPad — its game version, its
-  labels, whether its pack lists open a description the same way, the order of the two «Film Camera» entries and of two
-  RPs, the dependency refusal (F91, F94, F129–F132; the checklist's item 1 asks) —, whether the touch Sneak button
-  lowers a raised camera at the first tap there (F133), the iPad's video settings (render distance, brightness, FOV,
-  graphics mode, Beautiful Skies: the checklist asks for them), a low sun or moon from height, water as the far ground
-  and the lines on a scrolled old negative on its screen (F136–F138), snapshots in B/W, night and IR from this build on
-  any client, two active Film Camera RPs with 0.2.1 in the world (never opened so), a new world on a device that holds
-  two versions, and the PS5 joining a world that still holds two Film Camera RPs (F92).
+  labels (the screen's or the lang's: «Дублировать мир» / «Копировать мир», «Подождите!» / «Стой!», «Необходимая
+  зависимость» / «Обязательная взаимосвязь» …), whether its pack lists open a description the same way, the order of the
+  two «Film Camera» entries and of two RPs, the dependency refusal (F91, F94, F129–F132; the checklist's item 1 asks for
+  the version, the description and place of the entry switched on, «Обновить мир?» and the order of two RPs — the other
+  labels and the refusal come back only if a step fails) —, whether the touch Sneak button lowers a raised camera at the
+  first tap there (F133; item 5 asks) and whether a landing ends Creative flight there (not on the emulator, F139), the
+  iPad's video settings (render distance, brightness, FOV, graphics mode, Beautiful Skies: the checklist asks for them),
+  a low sun or moon from height, water as the far ground and the lines on a scrolled old negative on its screen
+  (F136–F138), snapshots in B/W, night and IR from this build on any client, two active Film Camera RPs with 0.2.1 in
+  the world (never opened so), a new world on a device that holds two versions, and the PS5 joining a world that still
+  holds two Film Camera RPs (F92).
 
 ## Release (skill §18, §21)
 1. Bump the version everywhere at once: `node tools/bump-version.mjs <x.y.z>` sets the BP header + modules, the RP
@@ -2026,7 +2043,10 @@ pressed. The screenshots stay outside the repo: several show a gamertag or a wor
    line, no BP→RP dependency) — writing nothing then; the same version again only sets the places left behind (an
    empty value, the descriptions a bump by hand missed); `--root <dir>` works on another tree, and the tool runs through
    a symlinked path too (tests/unit/version.test.mjs bumps temp copies, never the repository). Then
-   `docs/vX.Y.Z-RN.md` (what changed, tests run, what is unverified).
+   `docs/vX.Y.Z-RN.md` (what changed, tests run, what is unverified) — and the README's Install by hand: it names the
+   version in the description cue (twice), in 'says x.y.z', in the dedicated server's two `[x, y, z]` and, during a
+   beta, in the pre-release tag's link. No tool or test reads the README, and a server list that names a version
+   which is not installed starts the world without the add-on (F66).
 2. All test layers above; `tests/e2e/.build/forms-*.md` reviewed; the rendering client walk with screenshots looked at.
 3. Build; the beta-flow rehearsal of the built file, including the update of a world made with the previous public
    build (F90–F92, F129–F133); GitHub pre-release `vX.Y.Z-beta` (owner's OK; ask too which branch the beta goes on —
