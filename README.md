@@ -67,19 +67,21 @@ no cheats.
   version still installed, *Available* can list one Film Camera per version under the same name: open each one's
   description (the arrow in its row) and activate the one that reads *Film Camera 0.2.1 — Minecraft Bedrock add-on* (a
   0.1 pack's description names no version); in the world, `/filmcam:status` shows the version.
-- **Updating a world that already has photos** (the steps as the Android game 26.70 shows them — other devices'
-  screens may differ): copy the world first and import the new version. Then, before you press Play, in that world's
-  settings: *Behavior packs → Active → Film Camera → Remove* (*Just continue*: the copy exists); *Resource packs →
-  Active → Film Camera Resources → Remove* (the game refuses this while the old behavior pack is on); *Behavior packs →
-  Available* shows two Film Camera entries of the same name: open each one's description (the arrow in its row) — the
-  new one reads *Film Camera 0.2.1 — Minecraft Bedrock add-on*, the old one names no version; activate the new one — it
-  asks *Update world?* → *Add the pack anyway* (one that switches on without asking is the old version: remove it and
-  take the other). Exactly one *Film Camera Resources* must be active, the one whose description says 0.2.1 (two draw
-  vertical stripes on every picture: remove the one without a version — the game refuses to remove the one the active
-  Film Camera needs). Don't open the world in between; in the world, `/filmcam:status` shows the version. Never open
-  such a world without the add-on: cameras, films and snapshots in inventories and nearby chests disappear for good
-  (snapshots hanging in Photo Frames stay). Everything made with an older version keeps working in a newer one; going
-  back to an older version is not supported — it cannot read newer photos.
+- **Updating a world that already has photos** (the steps as the Android game 26.70 shows them — other devices' screens
+  may differ): copy the world first and import the new version. Then, before you press Play, in that world's settings:
+  *Behavior packs → Active → Film Camera → Remove* (*Just continue*: the copy exists); *Resource packs → Active → Film
+  Camera Resources → Remove* (the game refuses this while the old behavior pack is on); *Behavior packs → Available*
+  shows two Film Camera entries of the same name: open each one's description (the arrow in its row) — the new one reads
+  *Film Camera 0.2.1 — Minecraft Bedrock add-on*, the old one names no version; activate the new one — it asks *Update
+  world?* → *Add the pack anyway* (one that switches on without asking, its description on the *Active* list naming no
+  version, is the old one: remove it and take the other). Exactly one *Film Camera Resources* must be active, the one
+  whose description says 0.2.1 (two draw vertical stripes on every picture: remove the one without a version — the game
+  refuses to remove the one the active Film Camera needs). Before you press Play, look at *Behavior packs → Active* once
+  more: Film Camera must be listed there — a resource pack stays active when its behavior pack is removed, so the
+  resource pack alone proves nothing. Don't open the world in between; in the world, `/filmcam:status` shows the
+  version. Never open such a world without the add-on: cameras, films and snapshots in inventories and nearby chests
+  disappear for good (snapshots hanging in Photo Frames stay). Everything made with an older version keeps working in a
+  newer one; going back to an older version is not supported — it cannot read newer photos.
 - **Dedicated server (BDS):** unzip the `.mcaddon`, put `FilmCamera_BP` into `development_behavior_packs/` and
   `FilmCamera_RP` into `resource_packs/`, and name both packs with the file's version in the world's pack lists — in
   `world_behavior_packs.json` an entry `{"pack_id": "ebb0b9c0-142f-4a82-b69e-227e701bd01e", "version": [0, 2, 1]}`, in
