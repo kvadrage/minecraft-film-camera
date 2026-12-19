@@ -101,7 +101,7 @@ import {
     kindOf, albedoOf, lightOf, skyLightOf, heatOf, faceOf, depthOf, flagsOf, depthDistance,
 } from "./pixel.js";
 import { basisFromRotation, rayCamera, rayDir } from "./raymath.js";
-import { skyEnv, skyColorAt, fogFraction, isSkyless, sunDirection, skyBrightness, normWeather } from "./sky.js";
+import { skyEnv, skyColorAt, fogFraction, isSkyless, sunDirection, skyBrightness, normWeather, FOG_RANGES } from "./sky.js";
 import { ALBEDO_V1, ALBEDO_TINT_START, ALBEDO_TINT_COUNT, ALBEDO_MAP_COUNT } from "../data/albedo_v1.js";
 import { COLOR128_START, GREY32_START, NIGHT32_START, IRONBOW32_START, AMBER32_START } from "../data/palettes_v1.js";
 
@@ -810,12 +810,23 @@ function frameGround(ctx, words) {
 }
 
 /**
+ * The terrain's edge, across the ground: the client's render distance of 7 chunks, where the clear fog ends (FOG_RANGES,
+ * F106) — past it the game draws no terrain, and a ray whose flat ground lies farther meets the sky below the true
+ * horizon: there it is the fog's colour, and a low sun's or moon's lower edge (the re-walk: the game draws a sun 4.6° up
+ * down to the far terrain's edge, about 0.8° under the true horizon at the eye's height, F126). On the emulator the
+ * terrain itself ended at 100–116 blocks (F125); every ray that far is all fog either way.
+ */
+export const TERRAIN_EDGE = FOG_RANGES.overworld.end;
+
+/**
  * The ground a haze word BELOW the horizon develops as (see the header), or null: the frame's ground (frameGround: its
  * word) at the distance a flat ground at the frame's height puts along the haze's own ray (the height over its ray's
  * −dy), never nearer than the nearest distance the haze's own depth code holds (its reach: the ground was not hit within
- * it). null above the horizon or without a bound frame's ground. The result is shared (the next call overwrites it).
+ * it) — or, where that flat ground lies TERRAIN_EDGE or farther across the ground, the sky along the ray (`sky`: past
+ * the terrain's edge). null above the horizon or without a bound frame's ground. The result is shared (the next call
+ * overwrites it).
  * @param {DevelopContext} ctx @param {number} word a haze word @param {number} x @param {number} y
- * @returns {{ word: number, t: number } | null}
+ * @returns {{ word: number, t: number, sky: boolean } | null}
  */
 export function groundOf(ctx, word, x, y) {
     return hazeGround(ctx, word, rayDir(ctx.cam, x, y));
@@ -824,12 +835,14 @@ export function groundOf(ctx, word, x, y) {
 function hazeGround(ctx, word, d) {
     const g = ctx.ground;
     if (g === null || !(d.y < 0)) return null;
+    const t = g.h / -d.y;
     GROUND.word = g.word;
-    GROUND.t = Math.max(g.h / -d.y, DEPTH_NEAR[depthOf(word)]);
+    GROUND.t = Math.max(t, DEPTH_NEAR[depthOf(word)]);
+    GROUND.sky = t * Math.sqrt(1 - d.y * d.y) >= TERRAIN_EDGE;
     return GROUND;
 }
 /** groundOf's result (one pixel at a time). */
-const GROUND = { word: 0, t: 0 };
+const GROUND = { word: 0, t: 0, sky: false };
 
 /**
  * A block or entity word's albedo as develop draws it before the light (0..1 per channel, into `out`): × the biome tint's
@@ -881,10 +894,13 @@ export function pixelColor(ctx, word, x, y, out) {
                 out[0] = c[0] / 255; out[1] = c[1] / 255; out[2] = c[2] / 255;
                 return;
             }
-            // below the horizon beyond the reach: the frame's ground at its flat distance
+            // below the horizon beyond the reach: the frame's ground at its flat distance — past the terrain's edge the sky
             const g = hazeGround(ctx, word, d);
             if (g !== null) {
-                hazed(ctx, /** @type {FrameGround} */ (ctx.ground).rgb, g.t, out);
+                if (g.sky) {
+                    const c = skyColorAt(ctx.env, d);
+                    out[0] = c[0] / 255; out[1] = c[1] / 255; out[2] = c[2] / 255;
+                } else hazed(ctx, /** @type {FrameGround} */ (ctx.ground).rgb, g.t, out);
                 return;
             }
         }
@@ -961,6 +977,10 @@ export function nightLevel(ctx, word, x, y, tmp) {
                 return nightCurve(luma01(tmp[0], tmp[1], tmp[2]));
             }
             const g = hazeGround(ctx, word, d);
+            if (g !== null && g.sky) {
+                pixelColor(ctx, word, x, y, tmp);
+                return nightCurve(luma01(tmp[0], tmp[1], tmp[2]));
+            }
             if (g !== null) return nightHazed(ctx, /** @type {FrameGround} */ (ctx.ground).night, g.t);
         }
         return ctx.fogNight;

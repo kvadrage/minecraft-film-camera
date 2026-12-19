@@ -338,7 +338,10 @@ Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its r
   within 0.1–0.4 % of the true eye height on the re-walk's frames) and of the most common of those faces (lit and shaded
   as that word), hazed at the distance that flat ground lies along the haze's own ray (never nearer than its depth code
   allows) — the game's grass to 76 blocks and its fog to 112 where a flat band of the horizon's colour stood (a hard green
-  / sky-blue edge from height), all round a resolved patch in a steep or straight-down view too. Every frame developed
+  / sky-blue edge from height), all round a resolved patch in a steep or straight-down view too; where that flat ground
+  lies past the terrain's edge (TERRAIN_EDGE, 112 blocks across the ground: the render distance) the sky along the ray
+  — the fog's colour, and a low sun's lower edge or the moon's halo under the true horizon as the game draws them
+  (F126). Every frame developed
   from now on; `{ hazeGround: false }` = the fog (DEVELOP_V020); IR keeps haze; fewer than 16 far top faces agreeing:
   the fog. A guess: the ground beyond is taken flat and of the frame's far ground (a hill, a lake, a forest or a building
   past the reach shows as that ground; trees and buildings past it are missing — above the horizon they are sky, F125).
@@ -584,7 +587,8 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   along its ray (its sun, moon and halos over the fog's colour; developRows develops haze per pixel then, ctx.hazeSky);
   a haze word below the horizon develops as the frame's ground (groundOf: frameGround's one height — the far top faces'
   vote, ≥ GROUND_REF_SHARE of the median haze reach away — and its most common far top face, lit once, hazed at the flat
-  distance along the haze's own ray, never nearer than its depth code allows; bindFrame finds it once per frame —
+  distance along the haze's own ray, never nearer than its depth code allows; past TERRAIN_EDGE across the ground the sky
+  along its ray, F126; bindFrame finds it once per frame —
   developRows binds, in the first row's step: node --jitless 1.0–1.7 ms —; `{ hazeGround: false }` and DEVELOP_V020 keep
   the fog below the horizon);
   `textureColor(albedo, flags)` is that colour before light and shade, the capture's materials rule chooses entries by
@@ -1649,6 +1653,16 @@ corrections win; their fixes measured in node on the re-walk's raw frames agains
   wall A at 90 blocks, the oak, pond and builds at 80 and tree crowns at 58–74 blocks are missing (below the horizon the
   grass, above it the sky). Develop cost, node --jitless (95 frames × 5 processes, a loaded Mac): 9.63 → 9.03 ms per
   development, the first row's step (the bind and a row) 1.02 → 1.11 ms on average, its worst 3.22 → 2.89.
+- F126 (a low sun and moon under the true horizon; the re-walk and its skeptic) With the sun 4.56° up (tods 12500 and
+  23500) the game draws its square's bottom row below the true horizon, down to the far terrain's edge (about 0.8° under
+  it at the eye's height: no terrain past the render distance), and at dusk and dawn the moon's halo there too (at −0.2°
+  and −0.8°: (78–84, 97–106, 127–142) where the fog is (65, 81, 119)); the picture drew those rays as the fogged ground.
+  Past TERRAIN_EDGE (112 blocks across the ground) a haze word below the horizon now develops as the sky along its ray:
+  the low sun's 18 pixels under the horizon drawn as the sun (its square's IoU 0.936 → 1.000 on A-S12500-W-p3 and
+  B-S23500-E-p3), the dusk moon's region 0.893 → 1.000 (O-dusk-moon-13000b, A-W23000-W-p5; the re-walk's own body test),
+  their haze below the horizon 7.8–8.8 → 4.5–4.6 and 8.2–8.4 → 8.0–8.1 ΔE76. The game's low sun also has a yellow rim
+  (255, 255, 170–204) two picture pixels wide around its white core — not drawn (the skeptic, counting the rim in full:
+  ΔE76 inside the square 22.9 → 18.2 and 38.5 → 23.5 by the fix round).
 
 ## Testing
 - `npm test` (unit: 1368 tests on integrate/v0.2.1 with the ground beyond the capture's reach (F124), 2026-12-18 — 2 of

@@ -13,7 +13,7 @@ import {
     develop, prepareDevelop, developRows, developPixel, pixelColor, brightness, nightBrightness, irLevel, isProcess,
     levelIndex, rgbCode, greyCode, codeColor, isTcCode, rampColor, nightLevel, TINT_TEXTURE, TINT_TEXTURE_V020, isTintedFoliage,
     FACE_SHADE_V020, MAP_TEXTURE, DEVELOP_V020, isMapTextured, textureColor, DAY_LIGHT, DAYLIGHT_GRASS, WEATHER_LIGHT,
-    dayLight, openSkyLevel, lightFactors, FULL_DAY, WARM_TINT, HAZE_SKY_MAX_DY, bindFrame, groundOf, GROUND_REF_SHARE, GROUND_MIN_REFS,
+    dayLight, openSkyLevel, lightFactors, FULL_DAY, WARM_TINT, HAZE_SKY_MAX_DY, bindFrame, groundOf, GROUND_REF_SHARE, GROUND_MIN_REFS, TERRAIN_EDGE,
 } from "../../src/behavior_pack/scripts/core/develop.js";
 import { ALBEDO_V1 } from "../../src/behavior_pack/scripts/data/albedo_v1.js";
 import {
@@ -21,7 +21,7 @@ import {
     FACE_UP, FACE_NS, FACE_EW, FACE_DOWN, FLAG_FOLIAGE, FLAG_EMISSIVE, FLAG_WATER, FLAG_GLASS,
 } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { PROCESS_RANGES } from "../../src/behavior_pack/scripts/core/codec.js";
-import { skyEnv, fogFraction, sunDirection, moonDirection, skyColorAt } from "../../src/behavior_pack/scripts/core/sky.js";
+import { skyEnv, fogFraction, sunDirection, moonDirection, skyColorAt, inSquare } from "../../src/behavior_pack/scripts/core/sky.js";
 import { kindOf } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { rayDir } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { captures } from "./captures.mjs";
@@ -1108,6 +1108,39 @@ test("steep and straight-down views from above the capture's reach (the review):
             assert.equal(codes[k], codes[(H - 1 - y) * W + x], `pixel ${x},${y}: mirrored up-down`);
         }
     }
+});
+
+// The re-walk of the fix round (F126): with the sun 4.6° up the game draws its square's lower edge below the true horizon,
+// down to the far terrain's edge (about 0.8° under the horizon at the eye's height) — the picture drew those rays as the
+// ground. Past the render distance the game has no terrain: the sky along the ray.
+test("past the terrain's edge (TERRAIN_EDGE, 112 blocks across the ground: the render distance) a haze pixel below the horizon is the sky along its ray: a low sun's lower edge under the true horizon, as the game draws it down to the far terrain's edge — nearer, the frame's fogged ground hides it; the fog's colour either way away from the bodies; the night process follows", () => {
+    assert.equal(TERRAIN_EDGE, 112);
+    const DEG = Math.PI / 180, elev = (/** @type {number} */ tod) => Math.asin(sunDirection(tod).y) / DEG;
+    let tod = 12400;
+    while (elev(tod) > 3) tod += 10;
+    const s = sunDirection(tod), yaw = (Math.atan2(-s.x, s.z) * 180) / Math.PI;
+    const h = { ...FAR_BASE, tod, wx: "clear", yaw, pitch: 1, vfov: 30 }, W = h.w, H = h.h, L = openSkyLevel(tod, "clear");
+    const { words, truth } = flatFrame(h, 1.52, 56, (t) => grassTop(t, L));
+    const codes = develop(words, h, "color"), night = develop(words, h, "night"), env = skyEnv(h), cam = prepareDevelop(h, "color").cam;
+    const at = codesAt(h, grassTop(0, L));
+    let sun = 0, past = 0, near = 0;
+    for (let k = 0; k < W * H; k++) {
+        if (kindOf(words[k]) !== KIND_HAZE || !(truth[k] > 0)) continue;
+        const d = rayDir(cam, k % W, Math.floor(k / W)), across = truth[k] * Math.sqrt(1 - d.y * d.y);
+        if (Math.abs(across / TERRAIN_EDGE - 1) < 0.01) continue; // the frame's height is the vote's, within its step
+        if (across > TERRAIN_EDGE) {
+            const c = skyColorAt(env, d), tmp = [0, 0, 0];
+            assert.equal(codes[k], rgbCode(c[0] / 255, c[1] / 255, c[2] / 255), `pixel ${k % W},${Math.floor(k / W)}: the sky along its ray`);
+            rampColor(NIGHT_RAMP, Math.min(1, ((0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255) ** 0.45 * 1.6), tmp);
+            assert.equal(night[k], rgbCode(tmp[0], tmp[1], tmp[2]), "the night process: the sky's level");
+            past++;
+            if (inSquare(d, env.sun, env.sunHalf)) sun++;
+        } else {
+            assert.ok(codes[k] === at(truth[k]) || Q_NEAR.some((q) => at(truth[k] * q) === codes[k]), `pixel ${k % W},${Math.floor(k / W)}: the ground at ${truth[k].toFixed(1)}`);
+            near++;
+        }
+    }
+    assert.ok(sun >= 50 && past > sun && near > 300, `the sun ${elev(tod).toFixed(2)}° up: ${sun} of its pixels below the horizon past the terrain's edge (${past} there), ${near} of the ground's`);
 });
 
 test("the frame's ground needs GROUND_MIN_REFS far top faces agreeing on a height: only near top faces (under GROUND_REF_SHARE of the haze's reach), only side faces at the reach's edge (a wall: never a reference), no resolved block at all, or fewer far top faces than GROUND_MIN_REFS leave the haze the fog; a haze pixel whose flat ground lies short of its reach takes the nearest distance its depth code holds", () => {
