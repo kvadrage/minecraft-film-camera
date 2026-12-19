@@ -48,7 +48,7 @@ function versions(root) {
     };
 }
 
-test("the version is the same in every place that carries it, and both packs' descriptions name it ('Film Camera 0.2.0 — …')", () => {
+test("the version is the same in every place that carries it, and both packs' descriptions name it ('Film Camera <x.y.z> — …')", () => {
     const all = versions(ROOT);
     const v = /** @type {string} */ (all["BP header"]);
     assert.match(v, /^\d+\.\d+\.\d+$/);
