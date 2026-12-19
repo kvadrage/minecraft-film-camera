@@ -26,13 +26,14 @@
 - Texts: numbers stay with their labels (no-break spaces after ':' and after 'up to' / 'unseen for'); both pack
   descriptions name the version.
 - Updating keeps every photo made with 0.1. The import adds the new version beside the old one, and a world keeps its
-  version until you switch it: copy the world first, then in its settings remove the old Film Camera behavior pack,
-  then its resource pack, then activate the new Film Camera. Two Film Camera entries of the same name are listed: open
-  each one's description (the arrow in its row) — the new one reads "Film Camera 0.2.1 — Minecraft Bedrock add-on", the
-  old one names no version. The new one asks "Update world?": tap the grey "Add the pack anyway", not the green
-  button; an entry that switches on without asking is the old one — remove it and activate the other. Exactly one Film
-  Camera Resources must be active, the one whose description says 0.2.1. Do all this before you open the world, and
-  never open it while Film Camera is not active in it: cameras, films and snapshots in inventories and nearby chests
-  would disappear (the steps as the Android game 26.70 shows them; other devices' screens may differ). On a dedicated
-  server, write version [0, 2, 1] for both packs into the world's world_behavior_packs.json and
-  world_resource_packs.json before starting it.
+  version until you switch it: copy the world first, then in its settings remove the old Film Camera behavior pack, then
+  its resource pack, then activate the new Film Camera. Two Film Camera entries of the same name are listed: open each
+  one's description (the arrow in its row) — the new one reads "Film Camera 0.2.1 — Minecraft Bedrock add-on", the old
+  one names no version. The new one asks "Update world?": tap the grey "Add the pack anyway", not the green button; an
+  entry that switches on without asking, its description naming no version, is the old one — remove it and activate the
+  other. Exactly one Film Camera Resources must be active, the one whose description says 0.2.1, and Film Camera itself
+  must be on the list of active behavior packs (a resource pack stays active when its behavior pack is removed). Do all
+  this before you open the world, and never open it while Film Camera is not active in it: cameras, films and snapshots
+  in inventories and nearby chests would disappear (the steps as the Android game 26.70 shows them; other devices'
+  screens may differ). On a dedicated server, write version [0, 2, 1] for both packs into the world's
+  world_behavior_packs.json and world_resource_packs.json before starting it.
