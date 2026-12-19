@@ -1660,8 +1660,10 @@ corrections win; their fixes measured in node on the re-walk's raw frames agains
   80 4.97 → 4.32 (the plain fog before the fix round: 13–26); by flat distance from 30 up (A-G1300-air30-N-p+20) 72–80
   5.74 → 5.01, 80–88 8.38 → 5.58, 88–96 10.30 → 6.19, 96–104 11.49 → 7.38, 104–112 9.70 → 7.28 (the plain fog 7.79),
   112–120 4.74 → 3.11 (= the plain fog); the steps the true flat ground lacks 424 → 121 of its own 380 (ΔE76 to it 3.11 →
-  0.22: the rest are its own steps a column off); all 89 frames' haze below the horizon 7.11 → 6.73 on average (the plain
-  fog 13.8). **The client's terrain ends at 100–116 blocks across the ground** (render distance 7: the game's colour turns
+  0.22: the rest are its own steps a column off); over the 73 frames with haze below the horizon 7.11 → 6.73 on average
+  (6.46 with F126 and F127 too; the plain fog 13.8) — a handful of eye-level frames a little worse (≤ 0.9), where the
+  game shows a wall past the reach or its terrain already ended (−0.8° at the eye's height: the plain fog there, the
+  picture's ground 94 % fogged). **The client's terrain ends at 100–116 blocks across the ground** (render distance 7: the game's colour turns
   the plain fog colour at once — north from z −299.5 at 102, the chunk edge z −400; south from z −99.5 at about 106; north
   from z −95 at 110 or more): the chunks within about 100 blocks of the eye are drawn whole, nothing past them (F106's 0.93
   at 104–112 blocks is partly that edge). So from 11.5 up the last fog step (104–112 blocks along the ray) stays 3–4 off
@@ -1712,8 +1714,10 @@ corrections win; their fixes measured in node on the re-walk's raw frames agains
   618); a 12-frame development 1,188 ms; no add-on or content-log error.
 
 ## Testing
-- `npm test` (unit: 1368 tests on integrate/v0.2.1 with the ground beyond the capture's reach (F124), 2026-12-18 — 2 of
-  them skip without the classic tests/e2e/.data-1.26.70.3 —; 1367 with the haze band's sky bodies (F123); 1366 with the
+- `npm test` (unit: 1377 tests on integrate/v0.2.1 after the fix round's review and re-walk (F125–F128: the frame's
+  ground, the sky past the land's edge, a set sun's glow, the leaf caches' test), 2026-12-19 — 2 of them skip without
+  the classic tests/e2e/.data-1.26.70.3 —; 1368 with the ground beyond the capture's reach (F124), 2026-12-18; 1367 with
+  the haze band's sky bodies (F123); 1366 with the
   leaves green under the haze of their depth; 1365 with
   TINT_TEXTURE per channel; 1364 with the frame's
   light (F122); 1361 with the review's warm-up test; 1360 with the azaleas' picks (F120); 1359
@@ -1753,7 +1757,9 @@ corrections win; their fixes measured in node on the re-walk's raw frames agains
   same as 785460d's but for a table of the same distances): the full suite 1577/1577 on 1.26.66.1 (slot 3 through
   run-locked.sh, 20 minutes; render_forms 181 pages per language, 0 missing keys) and
   `E2E_FILTER="capture:,flow:,upgrade:"` 607/607 on 1.26.70.3 (src = 785460d's; the persistence phases included,
-  render_forms 80 pages per language, 0 missing keys);
+  render_forms 80 pages per language, 0 missing keys); after the fix round's review and re-walk (F125–F128; src =
+  41a5498's): the full suite 1577/1577 on 1.26.66.1 (slot 3 through run-locked.sh, about 20 minutes; render_forms 181 pages
+  per language, 0 missing keys), and 1577/1577 with the frame's ground before the set-sun rule (src = ce7dd17's);
   v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
