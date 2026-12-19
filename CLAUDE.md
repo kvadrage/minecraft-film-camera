@@ -12,8 +12,9 @@ Problem statement, stage-0 questions and the owner's decisions: `docs/DESIGN.md`
 Owner decisions:
 - 2026-12-12: name **Film Camera**, namespace `filmcam`, items «Фотоаппарат» (Film Camera), «Фотоплёнка» (Film Roll),
   «Снимок» (Snapshot), «Проявочный стол» (Darkroom Table); repo `kvadrage/minecraft-film-camera` (created PUBLIC on
-  2026-12-13 with the owner's yes; during the beta its default branch is `feat/v0.1` — `main` holds only the scaffold
-  until the beta passes, then merge `--no-ff --signoff` and switch the default back to `main`). «Камера», «Фото», «Портфолио» are vanilla (Education Edition) — never use.
+  2026-12-13 with the owner's yes; during a beta its default branch is the beta's — `feat/v0.1` for 0.1.2, `feat/v0.2`
+  since 2026-12-18 for 0.2.1 — and `main` holds only the scaffold until a beta passes, then merge `--no-ff --signoff`
+  and switch the default back to `main`). «Камера», «Фото», «Портфолио» are vanilla (Education Edition) — never use.
 - 2026-12-12: the film remembers everything the camera saw; the process is chosen at the darkroom table (B/W — black
   dye, colour — coloured dyes, night enhancement, IR — special developers), defaulting to the mode used when shooting.
 - 2026-12-12: binoculars, night vision and thermal view are functions of the camera itself (work without film;
@@ -92,6 +93,11 @@ Owner decisions:
   repository's default branch during the beta (`main` again after it); the release link goes by email to the beta
   tester (the address lives in project memory, never in the repo). (2) **The live replay «Посмотреть с этой точки»**
   (Stage R R5, F89: the game renders the world from the shot's stored pose) **waits for 0.3**.
+- 2026-12-18 (the beta is out; 2026-12-19T07:09Z): with those approvals `feat/v0.2` was pushed and made the default
+  branch, and the pre-release **v0.2.1-beta**
+  (https://github.com/kvadrage/minecraft-film-camera/releases/tag/v0.2.1-beta) carries the very file every gate tested
+  (FilmCamera-v0.2.1.mcaddon, 630,300 B, sha1 e52554013146ad00988c0cf9ccf8df4d991e0c64 — GitHub's sha256 of the asset
+  equals the file's; tag v0.2.1-beta = 18b0ce3); the release link went by email to the beta tester's address.
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
@@ -121,8 +127,8 @@ Owner decisions:
 - Other agents (Codex …): `AGENTS.md` + `docs/agents/PROTOCOL.md`.
 
 ## Current version
-**v0.2.1, the beta candidate — built, and its gate passed (2026-12-18)**, on `integrate/v0.2.1` (the lead fast-forwards
-`feat/v0.2` to it) — LOCAL until the publish the owner approved: nothing is pushed since the public beta. **The build**
+**v0.2.1 — the public beta** (pre-release `v0.2.1-beta`, 2026-12-18; `feat/v0.2`, pushed and the repository's default
+branch during the beta; `integrate/v0.2.1` is the same commits, the local branch the round was merged on). **The build**
 is `FilmCamera-v0.2.1.mcaddon`, 630,300 B, sha1 e52554013146ad00988c0cf9ccf8df4d991e0c64, built from a9d82a8 (the bump,
 `node tools/bump-version.mjs 0.2.1`; its 159 files byte-identical to `src/` there): THE file of the pre-release — never
 rebuilt, and `src/` stays as it is under 0.2.1 (the file is imported on the test emulator, and a device keeps a pack by
@@ -131,10 +137,12 @@ uuid + version: any src change is a new version; the commits after a9d82a8 are d
 file on the retail emulator with a skeptic (F129–F139: the update passes as the checklist says, the pack descriptions
 tell the versions apart, no src problem that needs a new version) and the pre-release review (19 confirmed — 1 high, 2
 medium, 16 low —, 2 uncertain, 11 refuted; all docs but one, fixed in those commits; the one src finding, informational
-log lines written with console.warn, waits for 0.3 in QUESTIONS.md). **Left before the beta** — the steps the owner
-approved on 2026-12-18 (above), the lead's and the owner's: `feat/v0.2` fast-forwarded, pushed and made the default
-branch, the GitHub pre-release `v0.2.1-beta` with that file, the release link by email to the beta tester; then the
-beta itself on the owner's iPad + PS5 (`docs/BETA-TEST-ru.md`). **0.2.0 is the internal candidate**
+log lines written with console.warn, waits for 0.3 in QUESTIONS.md). **Published on 2026-12-18** with the owner's
+approvals (above): `feat/v0.2` fast-forwarded to the gate's head, pushed and made the default branch, the GitHub
+pre-release `v0.2.1-beta` with that file (tag = 18b0ce3: the gate's head and two comment / spelling commits, `src/`
+as built), the release link by email to the beta tester. **Now: the beta itself** on the owner's iPad + PS5
+(`docs/BETA-TEST-ru.md`; its answers and the open questions of QUESTIONS.md decide 0.2.2 or 0.3 — any fixed build is
+a NEW version). **0.2.0 is the internal candidate**
 (`dist/FilmCamera-v0.2.0.mcaddon`, sha1 cda6fad8…, src = 4d4a2b0's; the manifests said 0.2.0 from the bump d3663aa
 until the 0.2.1 bump of 2026-12-18): the beta gate (2026-12-18, F90–F99) imported it on the test emulator, so it is
 never handed out. 0.2.1 = the candidate + the gate's fixes + a colour round,
@@ -169,9 +177,9 @@ against the rehearsal's screenshots, ru_RU.lang, the game's lang files, the batt
 a Film Camera is on, F131 —; an entry that switched on without «Обновить мир?» is judged by its description, not
 removed outright; in Creative flight the camera menu needs the flight switched off, not a landing, F139; the
 refusal's title also as the lang file has it, F131). The public
-build is the beta **v0.1.2** (pre-release `v0.1.2-beta`, 2026-12-13, on the owner's iPad + PS5; `docs/v0.1.2-RN.md`;
-its checklist is `feat/v0.1:docs/BETA-TEST-ru.md` — the tag's copy predates the rehearsal's fixes, and this branch's is
-0.2.1's).
+build before it is the beta **v0.1.2** (pre-release `v0.1.2-beta`, 2026-12-13, on the owner's iPad + PS5 until they
+update; `docs/v0.1.2-RN.md`; its checklist is `feat/v0.1:docs/BETA-TEST-ru.md` — the tag's copy predates the
+rehearsal's fixes, and this branch's is 0.2.1's; the v0.2.1-beta tag's copy of the checklist is the final one).
 - v0.1 (2026-12-12 … 13): scaffold on API 2.8.0 / game 1.26.30+; stage 0 (research + spikes); spec
   `docs/v0.1-SPEC.md`; stage-1 spikes S1–S16; P1 pure modules + generated data + lang (`docs/p1-notes.md`); P2 content
   and art (`docs/p2-notes.md`, `docs/p2/looks.png`); the engine foundation (`docs/engine-plan.md`); P3–P5 as five
@@ -194,7 +202,7 @@ its checklist is `feat/v0.1:docs/BETA-TEST-ru.md` — the tag's copy predates th
   re-walk of colours, thermal and texts on a scene, a skeptic whose corrections win; F90–F99) → 0.2.1 (above). The
   owner approved the pre-release `v0.2.1-beta` and the push of `feat/v0.2` for when the round passes (2026-12-18);
   the round and the build's gate passed that day (the battery, the rehearsal of the real file with its skeptic —
-  F129–F139 —, the pre-release review); nothing is pushed until the lead publishes.
+  F129–F139 —, the pre-release review), and the beta was published (the pre-release `v0.2.1-beta`, above).
 v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.1-RN.md`):
 - **Picture size 160×120** (`engine/capture_world.js` CAPTURE_SIZE, one line; the owner asked for samples first — the
   retail walk's pictures go to him with the question); `core/codec.js` FRAME_SIZES also has 120×90, 96×43 and v0.1's

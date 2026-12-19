@@ -83,6 +83,8 @@ on a device that holds two versions, the handbook's film 2/2 and `/filmcam:inspe
   `v0.2.1-beta` with the very file the gates tested; `feat/v0.2` is pushed and made the default branch during the beta
   (GitHub's front page then shows 0.2.1's README), `main` again after it (merge `--no-ff --signoff`); the release link
   by email to the beta tester. The live replay «Посмотреть с этой точки» (Stage R R5, F89) waits for 0.3.
+- 2026-12-18: done as decided — the pre-release `v0.2.1-beta` is out with that file, `feat/v0.2` is the default
+  branch, the link went to the beta tester.
 
 ## Open questions for the owner (oldest first; the built default in each; each is one constant or a small change)
 
