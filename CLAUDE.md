@@ -323,9 +323,15 @@ Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its r
   too (developed snapshots never change); `{ dayLight: false }` = develop's light alone (DEVELOP_V020).
   The materials rule's leaf picks stay green in it: the shutter passes the header's sky fields (params.sky) and greenAt
   takes the same factors. The price: frames shot WITHOUT the rule (0.2.0's words, a v0.1.2 frame's leaves) have no pick
-  to move — in the game's dusk light the birch's top and bottom of the 0.2.0 path go grey ((23,23,23)), and a v0.1.2
-  frame's leaves may read grey-olive at dusk, as the game's own dusk leaves do (an owner question: those frames' green
-  could only come from a develop rule that would also green the grass).
+  to move — in the game's dusk light the birch's top and bottom of the 0.2.0 path go grey ((23,23,12), (12,12,4)), in its
+  night light the birch's sides ((12,12,12): its north/south code, which LEAF_FACES gives its east/west faces too), and
+  older frames' leaves of other biomes' tints may read grey-olive at dusk AND at night, as the game's own dusk leaves do
+  — over the tint ramp's 64 entries × 4 face codes the green pairs (the merged tree's development → today's) are 165 →
+  188 by day, 149 → 180 in rain, 141 → 78 at tod 13000, 137 → 71 at 13500 and 126 → 86 at night in every weather (the
+  snowy tint's entry 120 and the mangrove's 92 lose sides and tops; the plains oak's 104 keeps them; the genuine v0.1.2
+  frames' plains leaves stay green, 314–315 of 315 in the review's conditions) (the review of the fix round, which the
+  docs had as "at dusk" only; capture_rules.test.mjs LEAF_GREEN_LIGHTS pins the plains kinds) — an owner question: those
+  frames' green could only come from a develop rule that would also green the grass.
 - **A low sun or moon over the haze band** (`core/develop.js` HAZE_SKY_MAX_DY = the capture's SKY_MIN_DY; F123): a
   haze word whose ray points 0–2.87° above the horizon — where the capture stores a clean miss as haze — develops as the
   sky along its ray (dry eye, Overworld; not IR): the sky there is the fog's colour, so only the sun, the moon and their

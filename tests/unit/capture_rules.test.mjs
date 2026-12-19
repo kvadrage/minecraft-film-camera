@@ -605,6 +605,8 @@ const TINTED_LEAF_TINTS = Object.freeze({
 const LEAF_LIGHTS = Object.freeze([
     ["day", 15, { tod: 1300, wx: "clear" }], ["rain", 12, { tod: 1300, wx: "rain" }], ["dusk", 9, { tod: 13000, wx: "clear" }],
 ]);
+/** LEAF_LIGHTS and the night (sky light 4 in every weather, F61): the conditions the green-on-every-face check develops in. */
+const LEAF_GREEN_LIGHTS = Object.freeze([...LEAF_LIGHTS, ["night", 4, { tod: 18000, wx: "clear" }]]);
 /** The level indices of a TC code (0–15 per channel). @param {number} code */
 const levelsOf = (code) => [code >> 8, (code >> 4) & 15, code & 15];
 /**
@@ -803,14 +805,14 @@ test("biomeTints: a tinted leaf takes the tint-ramp entry nearest its own tinted
     }
 });
 
-test("biomeTints: every leaf kind the rule tints reads GREEN on every face — top, north/south, east/west and down — developed on the 16 levels at full daylight, in rain and at dusk (sky light 15, 12, 9) in the light develop had when the rule was made (0.2.0's: develop's integer light alone, { dayLight: false }): the green level at least one above the red and the blue, where every retail leaf sample lands (the owner's decision, 2026-12-17: the trees green on every face); in today's light (develop.js dayLight: the game's dusk dims green the most) the birch's top and bottom alone go grey at dusk — the path without the materials rule (0.2.0's words: the materials rule keeps every face green in the frame's light)", () => {
+test("biomeTints: every leaf kind the rule tints reads GREEN on every face — top, north/south, east/west and down — developed on the 16 levels at full daylight, in rain, at dusk and at night (sky light 15, 12, 9, 4) in the light develop had when the rule was made (0.2.0's: develop's integer light alone, { dayLight: false }): the green level at least one above the red and the blue, where every retail leaf sample lands (the owner's decision, 2026-12-17: the trees green on every face); in today's light (develop.js dayLight: the game's dusk dims green the most, its night is bluer) the birch alone loses it — its top and bottom at dusk, its sides at night — the path without the materials rule (0.2.0's words: the materials rule keeps every face green in the frame's light)", () => {
     // the margin: every retail sample on the levels has green exactly one level over red (three over blue)
     for (const [, samples] of RETAIL_LEAVES) for (const s of /** @type {number[][]} */ (samples)) {
         const lv = levelsOf(rgbCode(s[0] / 255, s[1] / 255, s[2] / 255));
         assert.ok(isGreenLevels(lv) && lv[1] - lv[0] === 1 && lv[1] - lv[2] === 3, `${s}: levels ${lv}`);
     }
     const bad = [], seen = [], today = [];
-    for (const [id, tint] of Object.entries(TINTED_LEAF_TINTS)) for (const [cond, L, h] of LEAF_LIGHTS) for (const [name] of FACE_AIMS) {
+    for (const [id, tint] of Object.entries(TINTED_LEAF_TINTS)) for (const [cond, L, h] of LEAF_GREEN_LIGHTS) for (const [name] of FACE_AIMS) {
         const { words, px } = shootFace(id, { [id]: tint }, /** @type {string} */ (name), true, /** @type {number} */ (L));
         assert.ok(px.every((p) => p.kind === KIND_BLOCK && p.L === L && p.S === L), `${id} ${name}: lit ${L}`);
         for (const w of new Set(words)) {
@@ -821,11 +823,14 @@ test("biomeTints: every leaf kind the rule tints reads GREEN on every face — t
         }
     }
     assert.deepEqual(bad, [], "a face that is not green");
-    assert.deepEqual(today, ["minecraft:birch_leaves dusk Up", "minecraft:birch_leaves dusk Down"], "in the game's dusk light only the birch's top and bottom lose their green");
-    assert.equal(seen.length, Object.keys(TINTED_LEAF_TINTS).length * LEAF_LIGHTS.length * FACE_AIMS.length, "one word per face and light");
+    // the accepted list (the review of the fix round: the docs said dusk only): the birch's entry 100 at the game's dusk and
+    // night light — its top and bottom at dusk, its north/south code (also its east/west faces: LEAF_FACES) at night
+    assert.deepEqual(today, ["minecraft:birch_leaves dusk Up", "minecraft:birch_leaves dusk Down", "minecraft:birch_leaves night North",
+        "minecraft:birch_leaves night South", "minecraft:birch_leaves night West", "minecraft:birch_leaves night East"], "in the game's dusk and night light only the birch loses its green");
+    assert.equal(seen.length, Object.keys(TINTED_LEAF_TINTS).length * LEAF_GREEN_LIGHTS.length * FACE_AIMS.length, "one word per face and light");
     // for the record, the leaves the rule does not tint: azalea's PLANT green is green on every face; cherry leaves stay
     // pink — their own map colour, as the game shows them (the decision is about the tinted trees)
-    for (const [cond, L, h] of LEAF_LIGHTS) for (const [name] of FACE_AIMS) {
+    for (const [cond, L, h] of LEAF_GREEN_LIGHTS) for (const [name] of FACE_AIMS) {
         const az = shootFace("minecraft:azalea_leaves", {}, /** @type {string} */ (name), true, /** @type {number} */ (L));
         assert.ok(isGreenLevels(levelsOf(developOne(az.words[0], h))), `azalea ${cond} ${name}`);
         const ch = codeColor(developOne(shootFace("minecraft:cherry_leaves", {}, /** @type {string} */ (name), true, /** @type {number} */ (L)).words[0], h));

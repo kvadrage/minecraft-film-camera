@@ -99,8 +99,8 @@ dragon's single marker, a sneaking and an invisible player in the thermal view.
   the checklist asks how they look on the iPad, also through a window, under water, at dusk, at night and far away in
   the rain, item 3). Three consequences: (1) far away in the rain the picture's leaves are a cleaner green than the
   game's, which grey in the fog (the rule wins over the look; keep?); (2) frames shot before 0.2.1 have no per-face
-  pick — in the game's dusk light (F122) their leaves may read grey-olive, as the game's own dusk leaves do (a develop
-  rule that kept them green would green the grass too; keep?); (3) leaves that vary with light: each face takes, at the
+  pick — in the game's dusk light (F122) their leaves may read grey-olive, as the game's own dusk leaves do, and some
+  (birch, other biomes' tints) at night too (a develop rule that kept them green would green the grass too; keep?); (3) leaves that vary with light: each face takes, at the
   light its word stores, the green nearest the game's leaf there, so one crown's faces at different lights (sun, shade,
   dusk) can take different entries — one green per face at every light 2–15 would cost the daylight ΔE76 6.90 against
   3.61 (built: per light; fine?).
