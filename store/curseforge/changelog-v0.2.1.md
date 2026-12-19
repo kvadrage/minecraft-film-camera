@@ -2,13 +2,13 @@
   sheep and other common mobs with heads and legs.
 - Colours closer to the game's, measured beside the game itself (on Android; other devices were not measured): the
   sky at every time of day and in rain and thunder — lighter away from the sun and darker facing it, orange sunrises
-  and sunsets, grey rain, a square sun and a spotted full moon as in the game; the haze follows the game's fog — none
-  at middle distances in clear weather, in the rain the land greys from 26 blocks, and past what the camera can see
-  the land fades into the fog instead of a band of sky colour.
+  and sunsets, grey rain, a square sun and a spotted full moon, both whole even low over the horizon; the haze follows
+  the game's fog — none at middle distances in clear weather, in the rain the land greys from 26 blocks, and past what
+  the camera can see the land fades into the fog instead of a band of sky colour.
 - Blocks, flowers, leaves and water closer to the game's colours: wool, concrete, bricks and terracotta in their own
-  colours, grass blocks with dirt sides, flowers with coloured petals, leaves in the game's yellow-green (azaleas
-  olive) and green on every side by day, at dusk, at night and in the rain, water grey-blue with the bottom showing
-  near the shore; dusk and night darker, lit by the light measured in the game. Frames shot before the update get the
+  colours, grass blocks with dirt sides, flowers with coloured petals, leaves yellow-green by day (azaleas olive) and
+  green on every side, also at dawn, at dusk, at night and in the rain, water grey-blue with the bottom showing near
+  the shore; dusk, dawn and night darker, lit by the light measured in the game. Frames shot before the update get the
   new sky, light and block colours when developed.
 - An instant shutter with the sound of a real shutter and film winder: the frame is finished in the background while
   you keep shooting — also while someone develops a film.
