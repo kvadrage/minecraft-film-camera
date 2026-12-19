@@ -4,12 +4,13 @@ A Minecraft Bedrock Edition add-on: a hand-held analog photo camera. Stand still
 flight), raise the camera and look through its viewfinder — zoom in, switch to night vision or a thermal view — then
 press the shutter. The pictures go onto a film roll you craft from paper. Develop the film at a Darkroom Table with dyes
 (black & white, full colour, night enhancement, infrared) and get snapshots: real pixel pictures of what was in the
-frame, 160×120 in true colour, in colours close to the game's own — the sky at every time of day and in rain and
-thunder, its light and fog, blocks, leaves, flowers and water, measured beside the game on Android. (The game gives
-add-ons no screenshots: the camera works the picture out itself, block by block, from what the lens saw.) Give them
-away, keep them in chests, or hang them on a wall in a Photo Frame — anyone can tap it to see the snapshot (in this
-version the frame shows a picture of the process, not the photo itself). Without film the camera still works as
-binoculars, a night-vision device or a thermal viewer.
+frame, 160×120 in true colour, in colours brought closer to the game's own by measuring them beside the game on
+Android — the sky at every time of day and in rain and thunder, its light and fog, blocks, leaves, flowers and water.
+(The game gives add-ons no screenshots: the camera works the picture out itself, block by block, from what the lens
+saw, so it stays a reconstruction, not a copy of the screen.) Give them away, keep them in chests, or hang them on a
+wall in a Photo Frame — anyone can tap it to see the snapshot (in this version the frame shows a picture of the
+process, not the photo itself). Without film the camera still works as binoculars, a night-vision device or a thermal
+viewer.
 
 > **NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**
 > Free add-on. Contact: kvadrage@gmail.com · [Issues](https://github.com/kvadrage/minecraft-film-camera/issues)
