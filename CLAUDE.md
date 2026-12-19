@@ -143,11 +143,15 @@ sides, flowers, sugar cane, leaves in the game's yellow-green and green at every
 azaleas' picks (F120); then the merged tree's review, a re-walk on the emulator's client and its skeptic, and their
 fix round on `integrate/v0.2.1` (F122–F124: the game's light by the time of day and the weather, TINT_TEXTURE per
 channel, the leaf picks green in the frame's light and under the haze of their depth, a low sun or moon over the haze
-band, the land past the camera's reach continued into the fog); then every doc at the round's final state (the release
-notes with the round's tests and an empty "The 0.2.1 build" for the lead, the checklist, the README, the store
-changelog, QUESTIONS.md, the plan's deviations). The public build is the beta **v0.1.2** (pre-release `v0.1.2-beta`,
-2026-12-13, on the owner's iPad + PS5; `docs/v0.1.2-RN.md`; its checklist is `feat/v0.1:docs/BETA-TEST-ru.md` — the
-tag's copy predates the rehearsal's fixes, and this branch's is 0.2.1's).
+band, the land past the camera's reach continued into the fog); then that fix round's review, its re-walk on the
+emulator's client (91 frames through the shutter) with a skeptic, and their fixes (F125–F128: one ground per frame for
+the land past the reach, the sky past the land's far edge, a set sun's glow without its square, words the sky does not
+light kept at their own light, a haze word with no reach kept the plain fog, the leaf picks' caches tested in one
+picture); then every doc at the round's final state (the release notes with the round's tests and an empty "The 0.2.1
+build" for the lead, the checklist, the README, the store changelog, QUESTIONS.md, the plan's deviations). The public
+build is the beta **v0.1.2** (pre-release `v0.1.2-beta`, 2026-12-13, on the owner's iPad + PS5; `docs/v0.1.2-RN.md`;
+its checklist is `feat/v0.1:docs/BETA-TEST-ru.md` — the tag's copy predates the rehearsal's fixes, and this branch's is
+0.2.1's).
 - v0.1 (2026-12-12 … 13): scaffold on API 2.8.0 / game 1.26.30+; stage 0 (research + spikes); spec
   `docs/v0.1-SPEC.md`; stage-1 spikes S1–S16; P1 pure modules + generated data + lang (`docs/p1-notes.md`); P2 content
   and art (`docs/p2-notes.md`, `docs/p2/looks.png`); the engine foundation (`docs/engine-plan.md`); P3–P5 as five
@@ -239,23 +243,24 @@ Added by the second fix round (2026-12-17/18; the same terms):
 - **Roll records this version cannot read are kept** (`core/film_store.js` opaque rolls): never written, deleted or
   pruned; their frames count in the world caps and take room until the world is opened with the newer version again.
 - **Kept as they are, each an owner question**: a frame whose scene unloaded before its rays were cast is stored as a
-  plain haze frame without a message (it develops as the plain fog: its haze has no reach, HAZE_SKY_MAX_DY); frames reserved when the world closes within seconds stay blank and counted; the
-  v0.1 own-cell bug (F56); the ender dragon is drawn as one box; at most 64 mobs per picture (the nearest in view).
-  From the second fix round: water in front of a mob on land (a waterfall, an aquarium wall) is not seen, and a block
-  before the water (a window, leaves) counts the air between as wall — each fix costs rays; the water reads are not in
-  the 3 → 6 → 9 backoff; colours still off the game (F80: water bluer, flowers dark green, wool and concrete 1.2–1.3×
-  bright, grass-block sides tinted, the haze from 48 blocks — the haze brought to the game's fog by 0.2.1's sky
-  calibration (core/sky.js, F106), the rest by its materials calibration, F110–F117 and F120; still off: the blue,
-  purple and pastel flower heads (cornflower, allium, lilac, peony, the pink tulip: no entry near them, ΔE76
-  15–23 on the head), the redstone block (ΔE76 11), orange concrete (11), clear glass's slight tint; at develop time the
-  east/west faces of map colour 14 — quartz, diorite, birch bark, pale oak planks — a level yellow, (160,160,139) where
-  0.2.0 drew grey, and of three measured blocks 2–5 worse on frames shot before 0.2.1: diorite, light blue concrete,
-  brown wool, each given an entry of its own in new frames, develop.test); 16 levels and no dither keep the sky's
-  contour bands and 2–3 rings in the sun's halo (the owner disliked grain) — since v0.2.1 the sky's model follows the
-  game where it was measured (F100–F108: the sky in clear weather, rain and thunder at 1× and 2× zoom, the sun and its
-  halo, the full moon from dusk to dawn, the haze ranges; not the telephoto, other biomes or moon phases) and there
-  those 16 levels are its remaining error, CIELAB ΔE76 4–7 by clear day (F107; finer sky codes would be a new picture
-  format).
+  plain haze frame without a message (it develops as the plain fog: its haze has no reach, HAZE_SKY_MAX_DY); frames
+  reserved when the world closes within seconds stay blank and counted; the v0.1 own-cell bug (F56); the ender dragon is
+  drawn as one box; at most 64 mobs per picture (the nearest in view). From the second fix round: water in front of a
+  mob on land (a waterfall, an aquarium wall) is not seen, and a block before the water (a window, leaves) counts the
+  air between as wall — each fix costs rays; the water reads are not in the 3 → 6 → 9 backoff; colours still off the
+  game (F80: water bluer, flowers dark green, wool and concrete 1.2–1.3× bright, grass-block sides tinted, the haze from
+  48 blocks — the haze brought to the game's fog by 0.2.1's sky calibration (core/sky.js, F106), the rest by its
+  materials calibration, F110–F117 and F120; still off: the blue, purple and pastel flower heads (cornflower, allium,
+  lilac, peony, the pink tulip: no entry near them, ΔE76 15–23 on the head), the redstone block (ΔE76 11), orange
+  concrete (11), clear glass's slight tint, a low sun's yellow rim (F126), purple wool at night bluer under the night
+  light (F128); at develop time the east/west faces of map colour 14 — quartz, diorite, birch bark, pale oak planks — a
+  level yellow, (160,160,139) where 0.2.0 drew grey, and of three measured blocks 2–5 worse on frames shot before 0.2.1:
+  diorite, light blue concrete, brown wool, each given an entry of its own in new frames, develop.test); 16 levels and
+  no dither keep the sky's contour bands and 2–3 rings in the sun's halo (the owner disliked grain) — since v0.2.1 the
+  sky's model follows the game where it was measured (F100–F108: the sky in clear weather, rain and thunder at 1× and 2×
+  zoom, the sun and its halo, the full moon from dusk to dawn, the haze ranges; not the telephoto, other biomes or moon
+  phases) and there those 16 levels are its remaining error, CIELAB ΔE76 4–7 by clear day (F107; finer sky codes would
+  be a new picture format).
 Added by 0.2.1's colour round — the sky and the materials calibrations (2026-12-18; the same terms):
 - **The sky re-fitted to the retail game** (`core/sky.js`, calib-sky's 310 poses, F100–F108): every frame developed
   from now on gets it — the beta's undeveloped 0.1.2 and 0.2.0 frames too; developed snapshots never change (decision
@@ -304,34 +309,40 @@ Added by 0.2.1's colour round — the sky and the materials calibrations (2026-1
   per job and depth: core/capture_plan.js hazeKey) — every tinted kind and both azaleas green on every face at 24–74
   blocks in rain, thunder, rain at night and clear weather (capture_rules.test.mjs — and, since the fix round's review,
   in ONE picture at seven depth codes and two lights each, every leaf word its own depth's and light's pick: the job's
-  caches by light and hazed depth, whose keys no single-face test could fail); on the re-walk's Z row (its raw
-  frames re-picked and re-developed in node) 0/9, 0/11, 0/13 kind-faces grey at 34 / 42 / 50 blocks, and nearer the
-  game's: ΔE76 (each face's mode against the game's median) 4.95 / 8.53 / 7.21 → 4.08 / 7.17 / 6.07. Where no candidate stays green (the
-  fog's share near 1, past ~75 blocks in rain) the pick is the one green at its light alone and greys like the game's.
-  The price: under the rain's fog the leaves are a cleaner green than the game's greying leaves (the game's own leaves,
-  fogged, are not green on the levels at 42–50 blocks, re-walk skeptic); a frame shot before 0.2.1 has no pick to move.
+  caches by light and hazed depth, whose keys no single-face test could fail); on the re-walk's Z row (its raw frames
+  re-picked and re-developed in node) 0/9, 0/11, 0/13 kind-faces grey at 34 / 42 / 50 blocks, and nearer the game's:
+  ΔE76 (each face's mode against the game's median) 4.95 / 8.53 / 7.21 → 4.08 / 7.17 / 6.07; through the shutter (the
+  fix round's re-walk, F128) 0 / 0 / 0 leaf words not green there (the merged tree 4 / 8 / 6), and none at 28, 58 and 66
+  blocks, in rain at night, in thunder, at dusk and at night (its skeptic's word medians against the game's 4.74 → 3.83,
+  7.67 → 6.47, 6.47 → 5.72). Where no candidate stays green (the fog's share near 1, past ~75 blocks in rain; in rain at
+  night at light 0–2 from depth code 28, 74 blocks: 36 of the 324 such picks the fix round's review tried, all at that
+  code) the pick is the one green at its light alone and greys like the game's. The capture's worst per-pixel step (node
+  --jitless, a 160×120 rain forest) 3.59 → 2.82 ms (the review). The price: under the rain's fog the leaves are a
+  cleaner green than the game's greying leaves (the game's own leaves, fogged, are not green on the levels at 42–50
+  blocks, re-walk skeptic; at 28–66 blocks 0–6 of 8–13 kind-faces, F128); a frame shot before 0.2.1 has no pick to move.
 Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its re-walk on the emulator; the same terms):
 - **The game's light by the time of day and the weather** (`core/develop.js` dayLight, DAY_LIGHT, WEATHER_LIGHT,
-  openSkyLevel; F122): a lit word develops at develop's brightness of its light × the frame's light factors per channel —
-  the game's ground under the open sky at that time and weather over the brightness of the light that sky reads — so the
-  dusk is darker and greyer (green dims the most), sunrise and sunset dimmer at light 15, the night, rain and thunder
-  bluer, as on the game's screen; full clear daylight (tods 750–11250) is unchanged. A word the sky does not reach (S = 0:
-  a cave, a closed room — or a sky light the night or a storm took to 0) keeps develop's light by its block light alone
-  at every time and weather (since the fix round's review: an unlit cave's stone went (12,12,12) → (4,4,12) at sunset,
-  white wool (23,23,23) → (23,23,35) at night; the game at sky level 0 was not measured — its minimum light by Minecraft's
-  lightmap; none of the re-walk's 89 frames changed a pixel by it). Every frame developed from now on, 0.1.2's and 0.2.0's
-  too (developed snapshots never change); `{ dayLight: false }` = develop's light alone (DEVELOP_V020).
-  The materials rule's leaf picks stay green in it: the shutter passes the header's sky fields (params.sky) and greenAt
-  takes the same factors. The price: frames shot WITHOUT the rule (0.2.0's words, a v0.1.2 frame's leaves) have no pick
-  to move — in the game's dusk light the birch's top and bottom of the 0.2.0 path go grey ((23,23,12), (12,12,4)), in its
-  night light the birch's sides ((12,12,12): its north/south code, which LEAF_FACES gives its east/west faces too), and
-  older frames' leaves of other biomes' tints may read grey-olive at dusk AND at night, as the game's own dusk leaves do
-  — over the tint ramp's 64 entries × 4 face codes the green pairs (the merged tree's development → today's) are 165 →
-  188 by day, 149 → 180 in rain, 141 → 78 at tod 13000, 137 → 71 at 13500 and 126 → 86 at night in every weather (the
-  snowy tint's entry 120 and the mangrove's 92 lose sides and tops; the plains oak's 104 keeps them; the genuine v0.1.2
-  frames' plains leaves stay green, 314–315 of 315 in the review's conditions) (the review of the fix round, which the
-  docs had as "at dusk" only; capture_rules.test.mjs LEAF_GREEN_LIGHTS pins the plains kinds) — an owner question: those
-  frames' green could only come from a develop rule that would also green the grass.
+  openSkyLevel; F122): a lit word develops at develop's brightness of its light × the frame's light factors per channel
+  — the game's ground under the open sky at that time and weather over the brightness of the light that sky reads — so
+  the dusk is darker and greyer (green dims the most), sunrise and sunset dimmer at light 15, the night, rain and
+  thunder bluer, as on the game's screen; full clear daylight (tods 750–11250) is unchanged. A word the sky does not
+  reach (S = 0: a cave, a closed room — or a sky light the night or a storm took to 0) keeps develop's light by its
+  block light alone at every time and weather (since the fix round's review: an unlit cave's stone went (12,12,12) →
+  (4,4,12) at sunset, white wool (23,23,23) → (23,23,35) at night; the game at sky level 0 was not measured — its
+  minimum light by Minecraft's lightmap; none of the re-walk's 89 frames changed a pixel by it). Every frame developed
+  from now on, 0.1.2's and 0.2.0's too (developed snapshots never change); `{ dayLight: false }` = develop's light alone
+  (DEVELOP_V020). The materials rule's leaf picks stay green in it: the shutter passes the header's sky fields
+  (params.sky) and greenAt takes the same factors. The price: frames shot WITHOUT the rule (0.2.0's words, a v0.1.2
+  frame's leaves) have no pick to move — in the game's dusk light the birch's top and bottom of the 0.2.0 path go grey
+  ((23,23,12), (12,12,4)), in its night light the birch's sides ((12,12,12): its north/south code, which LEAF_FACES
+  gives its east/west faces too), and older frames' leaves of other biomes' tints may read grey-olive at dusk AND at
+  night, as the game's own dusk leaves do — over the tint ramp's 48 green entries × 4 face codes (192 pairs, lit at the
+  open sky's level) the green pairs (the merged tree's development → today's) are 165 → 186 by day, 149 → 178 in rain,
+  141 → 78 at tod 13000, 137 → 71 at 13500 and 126 → 85 at night in every weather (the snowy tint's entry 120 and the
+  mangrove's 92 lose sides and tops; the plains oak's 104 keeps them; the genuine v0.1.2 frames' plains leaves stay
+  green, 314–315 of 315 in the review's conditions) (the review of the fix round, which the docs had as "at dusk" only;
+  capture_rules.test.mjs LEAF_GREEN_LIGHTS pins the plains kinds) — an owner question: those frames' green could only
+  come from a develop rule that would also green the grass.
 - **A low sun or moon over the haze band** (`core/develop.js` HAZE_SKY_MAX_DY = the capture's SKY_MIN_DY; F123): a
   haze word whose ray points 0–2.87° above the horizon — where the capture stores a clean miss as haze — develops as the
   sky along its ray (dry eye, Overworld; not IR): the sky there is the fog's colour, so only the sun, the moon and their
@@ -1627,13 +1638,20 @@ data unless marked — calib-sky's poses, the re-walk's raw frames; no new devic
   grass in thunder 9.1–10.5 → 4.6–5.9, the night ground (14500) (35,35,23) 6.7–9.0 → (23,35,23) 6.2–8.0, the rain grass
   at 24–40 blocks 10.0–13.9 → 7.1–10.7 (its olive band (81,81,49) gone); the leaf faces near the camera (the picks made
   again as the fixed capture makes them, in node) at dusk 15.7 → 5.6 over 34 tinted and azalea faces, at night 6.5 →
-  3.6, in rain 5.9 → 4.2, by day 3.9 → 3.4, every one green; cherry at dusk 22.5 → 10.7, pale oak 15.2 → 4.8.
+  3.6, in rain 5.9 → 4.2, by day 3.9 → 3.4, every one green; cherry at dusk 22.5 → 10.7, pale oak 15.2 → 4.8. The
+  fix round's review (node): openSkyLevel equals the API's light at all 45 conditions, and the near plains grass is on
+  the game's levels at all 45 (mean ΔE76 8.90 → 4.41, the floor of the 16 levels), mornings included; in the Nether and
+  the End not a word changed (0 of 576 in colour, B/W, negative and night). Through the shutter: F128.
 - F123 (a low moon over the haze; the re-walk's skeptic on R-D13000-E-p10 and O-dusk-moon-13000b) At tod 13000 the
   moon is 3.5° up (1.05–5.95° of elevation). The capture stores a clean miss at or below SKY_MIN_DY (2.87°) as haze, and
   develop drew haze as the flat fog colour: rows 73–77 (0.4–2.4° up) cut the moon's lower third off — over the game's
   whole moon square IoU 0.61–0.67 and ΔE76 19–21 per pixel (0.2.0: 0.46–0.51, 31–32), where counting sky words only gave
   0.92–0.95 and 2.8–3.4 (the re-walk's claim). The game draws the whole square over the horizon's sky; there the sky is
-  the fog's colour, so develop now draws the band's haze as the sky along its ray (HAZE_SKY_MAX_DY).
+  the fog's colour, so develop now draws the band's haze as the sky along its ray (HAZE_SKY_MAX_DY). On the client
+  (F128): every band pixel drawn as moon (24, 22 and 22 on three poses, the dawn's included), inside the square 20.1 →
+  3.4, IoU 0.89–1.00 by the skeptic's masks (edge-sensitive: half a pixel moves it 0.1); a sun 6.15° up whole, IoU
+  0.82 → 1.00. Since the fix round's review a haze word with no reach (depth code 0, F63's unloaded scene) keeps the
+  plain fog: the band's sky drew a strip of the sun's halo across such a frame at sunset (1 colour → 6).
 - F124 (the ground past the capture's reach; the re-walk's raw frames re-developed in node against its screenshots,
   8-block bins of the flat-ground distance, ΔE76 per pixel, merged → fixed) A host at simulation distance 4 resolves
   54–74 blocks; past that every ray below the horizon is a haze word, which develop drew as the horizon's colour where
@@ -1642,46 +1660,56 @@ data unless marked — calib-sky's poses, the re-walk's raw frames; no new devic
   88–96 38.8 → 10.3, 96–104 22.0 → 11.5, but 104–112 7.6 → 9.9 and 112–120 3.1 → 4.8 (the fog's last few % on the 16
   levels, and the reference's depth code, a step of 8 % there); from 10 up (m5-S, reach 56) 56–64 18.3 → 3.8, 64–72
   42.7 → 3.8, 72–80 68.6 → 7.2, 80–88 55.4 → 10.8, 88–96 39.3 → 13.0, 96–104 23.4 → 12.1, 104–112 5.9 → 12.6, 112–120
-  3.1 → 6.1; from the ground (R-Zfar34-clear) 72–80 46.7 → 7.6, 80–88 39.7 → 13.7, 88–96 28.5 → 8.8.
-The fix round's review and re-walk, 2026-12-19 (the review in node; the re-walk through the real shutter on the
+  3.1 → 6.1; from the ground (R-Zfar34-clear) 72–80 46.7 → 7.6, 80–88 39.7 → 13.7, 88–96 28.5 → 8.8. On the client
+  (F128; its skeptic's bins by ray length, from 30 up) 72–104 blocks 47.7 / 54.2 / 37.9 / 21.4 → 5.8 / 8.4 / 10.4 /
+  11.5 and 104–112 7.3 → 10.1 — but each column's ground made pillars and a stepped edge: replaced by one ground per
+  frame (F125).
+The fix round's review and re-walk, 2026-12-18 (the review in node; the re-walk through the real shutter on the
 emulator's client — Android 26.70, software GLES — against BDS 1.26.70.3 scenes, 91 frames, and its skeptic, whose
 corrections win; their fixes measured in node on the re-walk's raw frames against its screenshots, ΔE76 per pixel):
-- F125 (the ground past the reach, per column → per frame) The fix round's per-column ground made artifacts: each
-  column took its last resolved top face's height from that word's own depth code (an 8 % step at 55 blocks) — the fog
-  edge in steps where the game draws a smooth arc, 424 and 104 colour steps the true flat ground lacks on two frames
-  from height (ΔE76 to it 3.1, max 28) — and its kind and light: a roof, a tree crown, a pond, lava or a torch-lit patch
-  at the reach's edge rose to the fog line as a pillar of its colour (the review's village from 15 up: planks
-  (160,119,81) 26 rows tall), on the client the materials site's floor patches as stripes (~1,100 px) and a pool's water
-  (342 px). One ground per frame instead (core/develop.js frameGround): the far top faces' height vote finds the eye's
-  height within −0.12 … +0.4 % (31.48 for 31.52, 11.54 for 11.52, 1.52 at the eye's 1.52, the village's 16.53 for 16.52)
-  and the most common far top face is the plains grass in every re-walk frame (the floor patches, water, roofs and crowns
-  stay where they are). On the re-walk's frames, haze below the horizon, the fix round → now: from 30 up 4.85 → 3.97, from
-  11.5 up 4.96 → 4.27 and 5.70 → 4.22, the wall-A scenes 8.48 → 6.74 and 17.98 → 15.14, the basin 4.43 → 4.07, the oak at
-  80 4.97 → 4.32 (the plain fog before the fix round: 13–26); by flat distance from 30 up (A-G1300-air30-N-p+20) 72–80
-  5.74 → 5.01, 80–88 8.38 → 5.58, 88–96 10.30 → 6.19, 96–104 11.49 → 7.38, 104–112 9.70 → 7.28 (the plain fog 7.79),
-  112–120 4.74 → 3.11 (= the plain fog); the steps the true flat ground lacks 424 → 121 of its own 380 (ΔE76 to it 3.11 →
-  0.22: the rest are its own steps a column off); over the 73 frames with haze below the horizon 7.11 → 6.73 on average
-  (6.46 with F126 and F127 too; the plain fog 13.8) — a handful of eye-level frames a little worse (≤ 0.9), where the
-  game shows a wall past the reach or its terrain already ended (−0.8° at the eye's height: the plain fog there, the
-  picture's ground 94 % fogged). **The client's terrain ends at 100–116 blocks across the ground** (render distance 7: the game's colour turns
-  the plain fog colour at once — north from z −299.5 at 102, the chunk edge z −400; south from z −99.5 at about 106; north
-  from z −95 at 110 or more): the chunks within about 100 blocks of the eye are drawn whole, nothing past them (F106's 0.93
-  at 104–112 blocks is partly that edge). So from 11.5 up the last fog step (104–112 blocks along the ray) stays 3–4 off
-  the plain fog's (9.36 and 8.65 against 5.37 and 5.86); a per-ray chunk edge was not modelled (it depends on the chunk
-  grid, the eye's place in it and the device's render distance). What stands past the reach stays a guess: on the client
-  wall A at 90 blocks, the oak, pond and builds at 80 and tree crowns at 58–74 blocks are missing (below the horizon the
-  grass, above it the sky). Develop cost, node --jitless (95 frames × 5 processes, a loaded Mac): 9.63 → 9.03 ms per
-  development, the first row's step (the bind and a row) 1.02 → 1.11 ms on average, its worst 3.22 → 2.89.
+- F125 (the ground past the reach, per column → per frame) The fix round's per-column ground made artifacts: each column
+  took its last resolved top face's height from that word's own depth code (an 8 % step at 55 blocks) — the fog edge in
+  steps where the game draws a smooth arc, 424 and 104 colour steps the true flat ground lacks on two frames from height
+  (ΔE76 to it 3.1, max 28) — and its kind and light: a roof, a tree crown, a pond, lava or a torch-lit patch at the
+  reach's edge rose to the fog line as a pillar of its colour (the review's village from 15 up: planks (160,119,81) 26
+  rows tall), on the client the materials site's floor patches as stripes (~1,100 px) and a pool's water (342 px). One
+  ground per frame instead (core/develop.js frameGround): the far top faces' height vote finds the eye's height within
+  −0.12 … +0.4 % (31.48 for 31.52, 11.54 for 11.52, 1.52 at the eye's 1.52, the village's 16.53 for 16.52) and the most
+  common far top face is the plains grass in every re-walk frame (the floor patches, water, roofs and crowns stay where
+  they are). On the re-walk's frames, haze below the horizon, the fix round → now: from 30 up 4.85 → 3.97, from 11.5 up
+  4.96 → 4.27 and 5.70 → 4.22, the wall-A scenes 8.48 → 6.74 and 17.98 → 15.14, the basin 4.43 → 4.07, the oak at 80
+  4.97 → 4.32 (the plain fog before the fix round: 13–26); by flat distance from 30 up (A-G1300-air30-N-p+20) 72–80 5.74
+  → 5.01, 80–88 8.38 → 5.58, 88–96 10.30 → 6.19, 96–104 11.49 → 7.38, 104–112 9.70 → 7.28 (the plain fog 7.79), 112–120
+  4.74 → 3.11 (= the plain fog); the steps the true flat ground lacks 424 → 121 of its own 380 (ΔE76 to it 3.11 → 0.22:
+  the rest are its own steps a column off); over the 73 frames with haze below the horizon 7.11 → 6.73 on average (6.46
+  with F126 and F127 too; the plain fog 13.8) — a handful of eye-level frames a little worse (≤ 0.9), where the game
+  shows a wall past the reach or its terrain already ended (−0.8° at the eye's height: the plain fog there, the
+  picture's ground 94 % fogged). **The client's terrain ends at 100–116 blocks across the ground** (render distance 7:
+  the game's colour turns the plain fog colour at once — north from z −299.5 at 102, the chunk edge z −400; south from z
+  −99.5 at about 106; north from z −95 at 110 or more): the chunks within about 100 blocks of the eye are drawn whole,
+  nothing past them (F106's 0.93 at 104–112 blocks is partly that edge). So from 11.5 up the last fog step (104–112
+  blocks along the ray) stays 3–4 off the plain fog's (9.36 and 8.65 against 5.37 and 5.86); a per-ray chunk edge was
+  not modelled (it depends on the chunk grid, the eye's place in it and the device's render distance). What stands past
+  the reach stays a guess: on the client wall A at 90 blocks, the oak, pond and builds at 80 and tree crowns at 58–74
+  blocks are missing (below the horizon the grass, above it the sky). In rain from 30 up the frame's ground keeps the
+  merged tree's values (64–72 blocks 6.41 → 6.16, 72–80 3.50 → 3.35 per pixel; the per-column ground had drawn
+  (99,99,81) at the reach's edge where the game is grey (97,100,94), F128). Develop cost, node --jitless (95 frames × 5
+  processes, a loaded Mac): 9.63 → 9.03 ms per development, the first row's step (the bind and a row) 1.02 → 1.11 ms on
+  average, its worst 3.22 → 2.89; the fix round's own (the review, 93 frames × 5 processes): 6.34 → 8.37 ms per
+  development, the worst single step 2.53 → 2.54 ms, the worst 4-row viewer slice 2.48 → 3.41 ms. P2 snapshots: no
+  picture changes its reduction step (the review's 93 frames × 4 processes, worst 8,598 B, far scenes +0.9–1.9 KB; now
+  89 × 4, worst 6,868 B, the largest growth 1,948 B on frames from height), all under the 12,000-B cap.
 - F126 (a low sun and moon under the true horizon; the re-walk and its skeptic) With the sun 4.56° up (tods 12500 and
   23500) the game draws its square's bottom row below the true horizon, down to the far terrain's edge (about 0.8° under
   it at the eye's height: no terrain past the render distance), and at dusk and dawn the moon's halo there too (at −0.2°
   and −0.8°: (78–84, 97–106, 127–142) where the fog is (65, 81, 119)); the picture drew those rays as the fogged ground.
   Past TERRAIN_EDGE (112 blocks across the ground) a haze word below the horizon now develops as the sky along its ray:
   the low sun's 18 pixels under the horizon drawn as the sun (its square's IoU 0.936 → 1.000 on A-S12500-W-p3 and
-  B-S23500-E-p3), the dusk moon's region 0.893 → 1.000 (O-dusk-moon-13000b, A-W23000-W-p5; the re-walk's own body test),
-  their haze below the horizon 7.8–8.8 → 4.5–4.6 and 8.2–8.4 → 8.0–8.1 ΔE76. The game's low sun also has a yellow rim
-  (255, 255, 170–204) two picture pixels wide around its white core — not drawn (the skeptic, counting the rim in full:
-  ΔE76 inside the square 22.9 → 18.2 and 38.5 → 23.5 by the fix round).
+  B-S23500-E-p3), the dusk moon's region 0.893 → 1.000 (O-dusk-moon-13000b, A-W23000-W-p5; the re-walk's own body test —
+  by its skeptic's masks those poses were 1.00 already, F123: the IoU is edge-sensitive), their haze below the horizon
+  7.8–8.8 → 4.5–4.6 and 8.2–8.4 → 8.0–8.1 ΔE76. The game's low sun also has a yellow rim (255, 255, 170–204) two picture
+  pixels wide around its white core — not drawn (the skeptic, counting the rim in full: ΔE76 inside the square 22.9 →
+  18.2 and 38.5 → 23.5 by the fix round).
 - F127 (a set sun; the re-walk's dusk frames facing west, B-Zfar34-t13000 and B-Zfar50-t13000) At tod 13000 the sun is
   3.47° under the horizon and its square (half 4.8°) would reach 1.3° above it: the client shows there — and in the 0.6°
   under the horizon past the land's edge — only its glow ((108–115, 115–122, 118–121), the halo table's within 6 levels),
@@ -1691,31 +1719,45 @@ corrections win; their fixes measured in node on the re-walk's raw frames agains
   ΔE76 (sky.test.mjs RETAIL keeps the client's glow). Not seen: the sun between 0 and 1.96° under the horizon (where a
   square above 2.87° of the old model would have shown on a sky word) and the moon setting (assumed alike).
 - F128 (the fix round on the client: 91 real 160×120 frames through the touch shutter at d556c6c, retail Android 26.70
-  against BDS 1.26.70.3 scenes on copies of the calibration worlds; its skeptic re-checked them with its own masks) F73
-  holds at d556c6c: the in-game Darkroom developments equal node's, 19,200 / 19,200 each (91 by the re-walk's log, 89
-  re-checked from the frames' own dumps paired by header — the other two's dumps were overwritten by their re-shots);
-  80 of the 89 develop otherwise under the merged tree (c273324) and all under 0.2.0's, so the check tells the trees
-  apart. The fix round holds through the shutter (ΔE76 per pixel, merged → d556c6c): the dusk ground 14.0–14.4 →
-  3.0–3.3 and the dawn's the same — the morning mirrors the evening on the client (tod 23000's grass = 13000's, 23600's
-  = 12400's: the first device measure of the morning) —, night 4.8–5.2 → 3.2–3.9, sunset 8.0–8.7 → 3.4–5.4, thunder
-  near the camera 8.7–11.8 → 3.4–7.4; the near leaves at dusk 15.9 → 5.5, at night 6.5 → 3.6, none not green; the far
-  rain leaves at 34 / 42 / 50 blocks 4 / 8 / 6 → 0 / 0 / 0 words not green (4.74 → 3.83, 7.67 → 6.47, 6.47 → 5.72);
-  the dusk moon's 24 band pixels drawn as moon (inside its square 20.1 → 3.4); clear-day words unchanged (the six walls'
-  raw frames word-identical to the previous re-walk's). **The game's own leaves are not always green on the 16 levels**:
-  near the camera not green at dusk 15 / 18, at night 12 / 18, in rain 3 / 18; far in rain 3 / 9, 0 / 9, 3 / 11, 6 / 13,
-  6 / 9, 5 / 8 kind-faces at 28–66 blocks; the oak's crown in rain green to 56 blocks (69, 76, 62), grey at 74 (93, 94,
-  91) — the picture keeps them green (the owner's rule). The capture's reach on that host (simulation distance 4):
-  52.7–63.4 blocks at the ground, 53.1–56.4 from 10–30 up, by place and direction; a tree row at 58–66 blocks is partly
-  resolved, at 74 not at all (past it a forest is missing). Kit facts: the viewfinder's dark lower edge (screen y over
-  about 1030 of 1080 — picture rows 115–119 at 1× — dimmed to 10–70 %) made a night pond there look darker in the game
-  (the re-walk's "bluer pond" was that edge; in the clear window the ponds are ΔE76 5.5–7.7): sample at y ≤ 1026; clear
-  poses reproduce pixel-identically across sessions, rain and thunder differ by their streaks (13–16 % of points over 8
-  levels). Script time: a 160×120 capture 225 ms on average in the sky scene (max 265), 284 at the materials site (max
-  618); a 12-frame development 1,188 ms; no add-on or content-log error.
+  against BDS 1.26.70.3 scenes on copies of the calibration worlds; its skeptic re-checked them with its own masks and
+  its corrections are in) F73 holds at d556c6c: the in-game Darkroom developments equal node's, 19,200 / 19,200 each (91
+  by the re-walk's log, 89 re-checked from the frames' own dumps paired by header — the other two's dumps were
+  overwritten by their re-shots); 80 of the 89 develop otherwise under the merged tree (c273324) and all under 0.2.0's,
+  so the check tells the trees apart. The fix round holds through the shutter (merged → d556c6c; ΔE76 per pixel by
+  8-block distance bins for the ground, averaged over leaf words against the game's median for the leaves): the dusk
+  ground 14.0–14.4 → 3.0–3.3 and the dawn's the same — the morning mirrors the evening on the client (tod 23000's grass
+  = 13000's, 23600's = 12400's: the first device measure of the morning) —, night 4.8–5.2 → 3.2–3.9, sunset 8.0–8.7 →
+  3.4–5.4, thunder near the camera 8.7–11.8 → 3.4–7.4, the rain grass at 24–40 blocks (81,81,49) and (81,81,65) →
+  (65,81,49) and (81,99,65), 10.1–14.3 → 3.8–10.7 (no olive left); the near leaves at dusk 15.9 → 5.5, at night 6.5 →
+  3.6, in rain 6.2 → 5.0, by day 4.5 → 4.1, at dawn 4.5 and in thunder 4.5, none not green; the far rain leaves at 34 /
+  42 / 50 blocks 4 / 8 / 6 → 0 / 0 / 0 words not green (4.74 → 3.83, 7.67 → 6.47, 6.47 → 5.72), none at 28, 58 and 66,
+  in rain at night, in thunder, at dusk and at night either; the low moon's band pixels drawn as moon (24, 22 and 22 on
+  three poses; at dusk inside its square 20.1 → 3.4; IoU 0.89–1.00, F123); a sun 6.15° up whole (IoU 0.82 → 1.00), 4.56°
+  up 0.69 → 0.94 (its 18 pixels under the true horizon still drawn as ground, F126) and its yellow rim drawn white (ΔE76
+  per pixel inside the square 22.9 → 18.2 and 38.5 → 23.5 — the re-walk's 9.0 → 7.2 and 29.7 → 9.1 do not reproduce);
+  past the reach from 30 up 72–104 blocks 47.7 / 54.2 / 37.9 / 21.4 → 5.8 / 8.4 / 10.4 / 11.5 but 104–112 7.3 → 10.1 and
+  112–120 3.1 → 4.9 (the skeptic's bins by ray length), with the per-column ground's stripes and steps (F125), in rain
+  from 30 up nearly unchanged but for (99,99,81) at the reach's edge where the game is grey (97,100,94) (62 px 6.4 →
+  8.9), at sunset the 96–104 bin already worse (O-sunset-12000b 5.5 → 10.4); clear-day words unchanged (the six walls'
+  raw frames word-identical to the previous re-walk's; blocks 5.58 → 5.55 over 179 faces is screenshot drift). Under the
+  night light purple wool (O-night-moon-14500, 64 px) went 5.0 → 14.3, where other night wall faces came closer (e.g.
+  8.8 → 3.9, 13.5 → 4.4, 8.9 → 3.8) — the skeptic's; not fixed. **The game's own leaves are not always green on the 16
+  levels**: near the camera not green at dusk 15 / 18 faces, at night 12 / 18, in rain 3 / 18; far in rain 3 / 9, 0 / 9,
+  3 / 11, 6 / 13, 6 / 9, 5 / 8 kind-faces at 28–66 blocks (by the skeptic's word medians 0 / 7, 1 / 7, 6 / 9 at 34 / 42
+  / 50); the oak's crown in rain green to 56 blocks (69, 76, 62), grey at 74 (93, 94, 91), where the picture's is
+  (81,99,81), ΔE76 11.5 — the picture keeps them green (the owner's rule). The capture's reach on that host (simulation
+  distance 4): 52.7–63.4 blocks at the ground, 53.1–56.4 from 10–30 up, by place and direction; a tree row at 58–66
+  blocks is partly resolved, at 74 not at all (past it a forest is missing). Kit facts: the viewfinder's dark lower edge
+  (screen y over about 1030 of 1080 — picture rows 115–119 at 1× — dimmed to 10–70 %) made a night pond there look
+  darker in the game (the re-walk's "bluer pond" was that edge; in the clear window the ponds are ΔE76 5.5–7.7, the
+  picture still lighter): sample at y ≤ 1026; clear poses reproduce pixel-identically across sessions, rain and thunder
+  differ by their streaks (13–16 % of points over 8 levels); keep a re-shot frame's dump under a new name (two were
+  overwritten). Script time: a 160×120 capture 225 ms on average in the sky scene (max 265), 284 at the materials site
+  (max 618); a 12-frame development 1,188 ms; no add-on or content-log error.
 
 ## Testing
 - `npm test` (unit: 1377 tests on integrate/v0.2.1 after the fix round's review and re-walk (F125–F128: the frame's
-  ground, the sky past the land's edge, a set sun's glow, the leaf caches' test), 2026-12-19 — 2 of them skip without
+  ground, the sky past the land's edge, a set sun's glow, the leaf caches' test), 2026-12-18 — 2 of them skip without
   the classic tests/e2e/.data-1.26.70.3 —; 1368 with the ground beyond the capture's reach (F124), 2026-12-18; 1367 with
   the haze band's sky bodies (F123); 1366 with the
   leaves green under the haze of their depth; 1365 with
@@ -1757,9 +1799,12 @@ corrections win; their fixes measured in node on the re-walk's raw frames agains
   same as 785460d's but for a table of the same distances): the full suite 1577/1577 on 1.26.66.1 (slot 3 through
   run-locked.sh, 20 minutes; render_forms 181 pages per language, 0 missing keys) and
   `E2E_FILTER="capture:,flow:,upgrade:"` 607/607 on 1.26.70.3 (src = 785460d's; the persistence phases included,
-  render_forms 80 pages per language, 0 missing keys); after the fix round's review and re-walk (F125–F128; src =
-  41a5498's): the full suite 1577/1577 on 1.26.66.1 (slot 3 through run-locked.sh, about 20 minutes; render_forms 181 pages
-  per language, 0 missing keys), and 1577/1577 with the frame's ground before the set-sun rule (src = ce7dd17's);
+  render_forms 80 pages per language, 0 missing keys); the fix round's review (src = d556c6c's, its scratch clone): the
+  full suite 1577/1577 on 1.26.70.3 (slot 7 through run-locked.sh; render_forms 181 pages per language, 0 missing
+  keys); after the fix round's review and re-walk (F125–F128; src = 41a5498's — 1ff9378 changed only a comment of
+  core/develop.js after it): the full suite 1577/1577 on 1.26.66.1 (slot 3 through run-locked.sh, about 20 minutes;
+  render_forms 181 pages per language, 0 missing keys), and 1577/1577 with the frame's ground before the set-sun rule
+  (src = ce7dd17's);
   v0.1 had ~800 (docs/v0.1.2-RN.md). Test names start with
   their area: `viewfinder:`, `capture:`, `viewer:`, `darkroom:`, `frames:`, `book:`, `core:`, `flow:` (whole paths
   through the real shutter), `upgrade:` (genuine v0.1.2 data). `E2E_SLOT=N` runs a parallel slot (container filmcam-bds-sN, data
@@ -1795,15 +1840,15 @@ corrections win; their fixes measured in node on the re-walk's raw frames agains
 - Still manual (`QUESTIONS.md`): sounds and their loudness (the emulator's audio is silent, F58), fun/feel, the iPad/PS5
   layouts, a real double tap on the iPad (on the retail emulator's touch screen it is one frame, F72; sims cannot tap
   twice within 10 ticks, F68). Since the second fix round also: the colours on the iPad's screen (calibrated on the
-  emulator's software renderer at brightness 50 %, F80, F100–F124; does its renderer lower the sky near the sun too and
-  light dusk and night like the emulator's, F97, F100, F122? its render distance — the fog ranges assume 7, F106), the
-  thermal changes on the iPad's screen (the emulator's client saw them all in the beta gate, F99; not yet on any client:
-  a school of fish, magma, a sneaking or invisible player), and the no-break spaces in the iPad's form bodies (on the
-  emulator's forms no '∙' started a line in the gate, EN + RU; only a narrower form could wrap the handbook's
-  «Проявка» 2/3 cost line). Since the gate: the update steps on the iPad's 26.66 (its labels, the order of the two «Film
-  Camera» entries and of two RPs, the dependency refusal: F91, F94), whether a pack drop-down shows each version's own
-  description (0.2.1's names the version; not yet seen on a client), and the PS5 joining a world that still holds two
-  Film Camera RPs (F92).
+  emulator's software renderer at brightness 50 %, F80, F100–F128; does its renderer lower the sky near the sun too and
+  light dusk and night like the emulator's, F97, F100, F122? its render distance — the fog ranges assume 7, F106, and
+  the terrain's edge with it, F125; its host's ticking range — the camera's reach, F128), the thermal changes on the
+  iPad's screen (the emulator's client saw them all in the beta gate, F99; not yet on any client: a school of fish,
+  magma, a sneaking or invisible player), and the no-break spaces in the iPad's form bodies (on the emulator's forms no
+  '∙' started a line in the gate, EN + RU; only a narrower form could wrap the handbook's «Проявка» 2/3 cost line).
+  Since the gate: the update steps on the iPad's 26.66 (its labels, the order of the two «Film Camera» entries and of
+  two RPs, the dependency refusal: F91, F94), whether a pack drop-down shows each version's own description (0.2.1's
+  names the version; not yet seen on a client), and the PS5 joining a world that still holds two Film Camera RPs (F92).
 
 ## Release (skill §18, §21)
 1. Bump the version everywhere at once: `node tools/bump-version.mjs <x.y.z>` sets the BP header + modules, the RP
@@ -1882,6 +1927,9 @@ equal `BDS_VERSION`. Device: Play → Servers → Add Server → this Mac's LAN 
   DEVELOP_V020); the leaf picks green in full daylight's light only (greenAt without the frame's light: picks made for it
   were grey at dusk and blue-shifted at night); TINT_TEXTURE as one factor 0.55 (its red on the 65/81 midpoint in rain:
   TINT_TEXTURE_V020 keeps it for DEVELOP_V020 and the capture's biomeTints path under water).
-- The fix round's review and re-walk (2026-12-19): the far haze's ground per COLUMN (`groundRefs`: each column's last top
-  face, its height from its own depth code and its own kind — a stepped fog edge and pillars of whatever stood at a
-  column's edge, F125; now one ground per frame, frameGround).
+- The fix round's review and re-walk (2026-12-18): the far haze's ground per COLUMN (`groundRefs`: each column's last
+  top face, its height from its own depth code and its own kind — a stepped fog edge and pillars of whatever stood at a
+  column's edge, F125; now one ground per frame, frameGround); the frame's light factors on a word the sky does not
+  light (S = 0 keeps its block light at every time and weather); the band's sky for a haze word with no reach (depth
+  code 0 keeps the plain fog, F63); a sun's or moon's square drawn while its centre is under the true horizon (only its
+  halo, F127).
