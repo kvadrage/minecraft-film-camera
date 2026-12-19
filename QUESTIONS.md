@@ -28,7 +28,8 @@ marked):
   said and where that entry stood in «Доступные» (on the emulator each entry's drop-down shows its own description —
   0.2.1's names the version — and the world's old copy was the first entry, 0.2.1 the last: F129, F130); whether the
   game asked «Обновить мир?»; with two «Film Camera Resources», which was on top (the old one each time on the emulator,
-  and the game refused to remove the one the active Film Camera needs: F131).
+  and the game refused to remove the one the active Film Camera needs: F131). Not asked, seen only if a step fails:
+  whether the iPad also refuses to remove a resource pack while the behavior pack that needs it is on (F91, F131).
 - The touch Sneak button on a raised camera (item 5 asks): does «Красться» lower it at the first tap on the iPad? On the
   emulator, with injected taps, 1 time of 4 (F133); the checklist teaches Jump and the way to the menu from any state.
 - The PS5 joining a world that still holds two Film Camera resource packs: does it download both and draw the stripes
@@ -58,8 +59,8 @@ F128) and its skeptic saw those fixes hold — the dusk ground 14 → 3 per pixe
 word green at every light and far in the rain, the low moon whole — and found the land past the reach drawn per column
 (a stepped fog edge, pillars of whatever stood at a column's edge) and a low sun cut at the true horizon; that round's
 fix (F125–F127: one ground per frame, the sky past the land's edge, a set sun's glow without its square) is re-measured
-in node on that re-walk's raw frames. Through the shutter of the released build only its beta-flow rehearsal saw it
-(2026-12-18, the real file, F129–F139): five snapshots from the last roll beside the game's view — one smooth ground
+in node on that re-walk's raw frames. Through the shutter of the released build only its beta-flow rehearsal saw any of
+it (2026-12-18, the real file, F129–F139): five snapshots from the last roll beside the game's view — one smooth ground
 past the reach on three frames from height (on one of them drawn as water, F136), the sun's square whole at the game's
 place, a rising moon from height as a glow without its face (F137) — and with them the pack descriptions in the
 drop-downs (F129) and 0.2.1's texts on the darkroom's page with the camera in hand and on the status page (F139). The
