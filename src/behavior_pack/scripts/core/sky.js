@@ -122,7 +122,12 @@ export const SUN_HALF_DEG = 4.83;
  * The moon is assumed to do the same (measured near the centre only: 2.40 at 10°).
  */
 export const BODY_SHRINK_POW = 1.28;
-/** The game draws the sun white (255 in every channel of the screen), at every time of day. */
+/**
+ * The game draws the sun white (255 in every channel of the screen), at every time of day — while its centre is above the
+ * true horizon: with the sun 3.47° under it (tod 13000) the rays its square would reach above the horizon show only its
+ * glow on the client (111–115, 118–122, 119–121 facing west: the fix round's re-walk, F127), while at 4.56° up (tod 12500)
+ * its square shows whole, its bottom row under the horizon too (F126). The moon is drawn alike (not measured setting).
+ */
 export const SUN_RGB = rgb(255, 255, 255);
 /**
  * The sun's halo (F104), by ψ = the angle from the sun's centre (degrees): rows [ψ, cRG, mRG, cB, mB] — red and green
@@ -557,7 +562,8 @@ export function moonTexel(u, v) {
 /**
  * The sky colour along a unit ray: the horizon-to-zenith gradient by the ray's elevation (none in a level view: env.flat),
  * less the frame's view offset;
- * then, in clear Overworld weather, the sun's halo (added) and square (white), the moon's halo and face (both added).
+ * then, in clear Overworld weather, the sun's halo (added) and square (white), the moon's halo and face (both added) —
+ * a body's square only while its centre is above the true horizon (SUN_RGB), its halo always.
  * Uniform skies (Nether, End) ignore the direction. Every channel 0..255.
  * @param {SkyEnv} env
  * @param {Vec3} dir
@@ -572,7 +578,7 @@ export function skyColorAt(env, dir) {
     if (env.discs) {
         const sun = env.sun, cs = dir.x * sun.x + dir.y * sun.y + dir.z * sun.z;
         if (cs > COS_HALO_END) {
-            if (inSquare(dir, sun, env.sunHalf)) return [SUN_RGB[0], SUN_RGB[1], SUN_RGB[2]];
+            if (sun.y > 0 && inSquare(dir, sun, env.sunHalf)) return [SUN_RGB[0], SUN_RGB[1], SUN_RGB[2]];
             const h = sunHalo(Math.acos(Math.min(1, cs)) / DEG);
             const rg = h[0] + h[1] * off;
             r += rg;
@@ -581,7 +587,7 @@ export function skyColorAt(env, dir) {
         }
         const moon = env.moon, light = env.moonLight, cm = dir.x * moon.x + dir.y * moon.y + dir.z * moon.z;
         if (light > 0 && cm > COS_MOON_HALO_END) {
-            const q = squareUV(dir, moon, env.moonHalf);
+            const q = moon.y > 0 ? squareUV(dir, moon, env.moonHalf) : null;
             if (q && Math.abs(q.u) <= 1 && Math.abs(q.v) <= 1) {
                 // added, as the game blends it (F108): over dusk's sky the light texels clip to white
                 const t = moonTexel(q.u, q.v);

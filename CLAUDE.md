@@ -628,7 +628,7 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   VIEW_OFFSET_SCALE 255 × max(0, cos θ − VIEW_OFFSET_COS 0.8) (51 facing the sun, none from 36.9°, faded with the sun
   between VIEW_OFFSET_SUN_DEG −0.9° and +0.3°), θ = the angle between the picture's centre ray and the sun (the zoom —
   1× and 2× measured, the telephoto not — and where the sun lies in the frame do not matter); the sun a white SQUARE on
-  the celestial curve,
+  the celestial curve (drawn while its centre is above the true horizon, its halo always — the moon's alike, F127),
   SUN_HALF_DEG 4.83 (9.66° across) facing the view and × cos^BODY_SHRINK_POW 1.28 of θ off it (bodyHalf: 8.6° at θ 24),
   with the halo table SUN_HALO (per 1° of ψ from its centre: red and green add cRG + mRG·offset, blue cB + mB·offset,
   out to SUN_HALO_END_DEG 21.5°: the offset taken back near the sun and a glow added, at every time of day); the full
@@ -1680,6 +1680,14 @@ corrections win; their fixes measured in node on the re-walk's raw frames agains
   their haze below the horizon 7.8–8.8 → 4.5–4.6 and 8.2–8.4 → 8.0–8.1 ΔE76. The game's low sun also has a yellow rim
   (255, 255, 170–204) two picture pixels wide around its white core — not drawn (the skeptic, counting the rim in full:
   ΔE76 inside the square 22.9 → 18.2 and 38.5 → 23.5 by the fix round).
+- F127 (a set sun; the re-walk's dusk frames facing west, B-Zfar34-t13000 and B-Zfar50-t13000) At tod 13000 the sun is
+  3.47° under the horizon and its square (half 4.8°) would reach 1.3° above it: the client shows there — and in the 0.6°
+  under the horizon past the land's edge — only its glow ((108–115, 115–122, 118–121), the halo table's within 6 levels),
+  no white; the fix round's band rule (F123) drew the white square there (40 px on the two frames) and the sky past the
+  land's edge (F126) under the horizon too. core/sky.js skyColorAt now draws the sun's and the moon's squares only while
+  their centre is above the true horizon, their halos always: on those frames the changed pixels 14.2 / 12.7 → 7.6 / 5.8
+  ΔE76 (sky.test.mjs RETAIL keeps the client's glow). Not seen: the sun between 0 and 1.96° under the horizon (where a
+  square above 2.87° of the old model would have shown on a sky word) and the moon setting (assumed alike).
 
 ## Testing
 - `npm test` (unit: 1368 tests on integrate/v0.2.1 with the ground beyond the capture's reach (F124), 2026-12-18 — 2 of

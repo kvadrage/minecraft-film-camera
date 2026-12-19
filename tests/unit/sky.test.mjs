@@ -395,6 +395,34 @@ test("RETAIL: the sun's halo — near the sun the offset is taken back and a glo
     }
 });
 
+// The fix round's re-walk (F127): at tod 13000, facing west, the client shows the set sun's glow where its square would
+// reach above the horizon — and under it past the land's edge — never the white square the picture drew there.
+test("RETAIL: a sun whose centre is under the true horizon is not drawn, only its glow — at tod 13000 (3.47° under it) facing west the rays its square would reach just above and just under the horizon are its halo, as the client shows them (re-walk B-Zfar50-t13000: within 6 levels, none white); at 12500 (4.56° up) the square is drawn, its bottom row under the horizon too; the moon alike — at 12750 (0.56° under) none, at 13000 (3.47° up) drawn", () => {
+    const D = DEG, dir = (/** @type {number} */ el, /** @type {number} */ az) => ({ x: Math.sin(az * D) * Math.cos(el * D), y: Math.sin(el * D), z: -Math.cos(az * D) * Math.cos(el * D) });
+    const env = skyEnv({ tod: 13000, yaw: 90, pitch: 2 });
+    assert.ok(env.sun.y < 0 && Math.abs(Math.asin(env.sun.y) / D + 3.47) < 0.01, "the sun 3.47° under the horizon");
+    // [elevation, azimuth (0 north, 90 east), the client's r, g, b]
+    const glow = [[1.027, 265.88, 111, 118, 119], [1.026, 274.67, 108, 115, 118], [0.478, 265.88, 111, 118, 119], [0.478, 274.67, 108, 115, 118],
+        [-0.071, 265.87, 115, 122, 121], [-0.071, 274.67, 111, 118, 119], [-0.621, 265.87, 115, 122, 121], [-0.62, 274.68, 111, 118, 119]];
+    for (const [el, az, ...game] of glow) {
+        const d = dir(el, az), c = skyColorAt(env, d);
+        assert.ok(inSquare(d, env.sun, env.sunHalf), `el ${el} az ${az}: inside where the square would be`);
+        assert.ok(c.every((v, k) => Math.abs(v - game[k]) <= 6), `el ${el} az ${az}: ${c.map(Math.round)}, the client's glow ${game}`);
+    }
+    // the low sun 4.56° up: its square, under the horizon too
+    const low = skyEnv({ tod: 12500, yaw: 90, pitch: 2 }), s = low.sun, under = { x: s.x, y: -0.003, z: s.z };
+    assert.ok(Math.abs(Math.asin(s.y) / D - 4.56) < 0.01);
+    assert.deepEqual(skyColorAt(low, s), [255, 255, 255]);
+    assert.ok(inSquare(under, s, low.sunHalf) && skyColorAt(low, under).every((v) => v === 255), "its bottom row under the horizon");
+    // the moon: under the horizon not drawn (only its halo), above it its face
+    const m1 = skyEnv({ tod: 12750, yaw: -90, pitch: 0 }), m2 = skyEnv({ tod: 13000, yaw: -90, pitch: -2 });
+    assert.ok(m1.moon.y < 0 && m2.moon.y > 0);
+    const plain1 = skyColorAt({ ...m1, discs: false }, m1.moon), at1 = skyColorAt(m1, m1.moon);
+    for (let k = 0; k < 3; k++) assert.ok(Math.abs(at1[k] - plain1[k] - MOON_HALO_ADD[k]) < 1e-9, `the set moon's centre: its halo only (${at1} over ${plain1})`);
+    const plain2 = skyColorAt({ ...m2, discs: false }, m2.moon), at2 = skyColorAt(m2, m2.moon);
+    assert.ok(at2[0] - plain2[0] > 60, `the risen moon's face: ${at2} over ${plain2}`);
+});
+
 test("RETAIL: the sun is a white square 9.66° across facing the view — 158 px at 1× and 316 at 2× on the screen — shrinking off the view's centre (× cos^1.28 θ: 8.6° at θ 24, the A5 framing), centred on the celestial curve, its sides north–south and along its path; none in the rain", () => {
     assert.equal(SUN_HALF_DEG, 4.83);
     assert.equal(BODY_SHRINK_POW, 1.28);
