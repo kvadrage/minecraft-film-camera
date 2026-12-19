@@ -34,8 +34,9 @@
 //    grass to 76 blocks and its fog to 112 where a flat band of the horizon's colour stood (the re-walk: from 30 up
 //    ΔE76 47 / 55 / 39 at 72–96 blocks, CLAUDE.md F124). The fix round took each COLUMN's last top face instead: its
 //    own depth code's height (an 8 % step: a stepped fog edge) and its own kind (a roof, a crown, a pond or a
-//    torch-lit patch at the reach's edge rose as a pillar of its colour; the review and the re-walk, F125). IR keeps
-//    it haze;
+//    torch-lit patch at the reach's edge rose as a pillar of its colour; the review and the re-walk, F125); past the
+//    terrain's edge (TERRAIN_EDGE) the sky along its ray (F126). A haze word with no reach (depth code 0: the capture
+//    read nothing along its ray, F63) is the plain fog everywhere. IR keeps it haze;
 //  * block / entity (kinds 2, 3): albedo (ALBEDO_V1) × brightness × face shade, then the haze blend toward the fog
 //    colour by depth (the dimension's range in any weather and under water: an underwater eye's water tint is
 //    already in the albedo, mixed by the capture, §6).
@@ -391,7 +392,9 @@ export const DEFAULT_VFOV = 70;
  * The band above the horizon (ray dy, 0 … this) where a haze word develops as the sky along its ray: the capture stores a
  * clean miss there as haze (core/capture_plan.js SKY_MIN_DY: terrain beyond its reach may stand there, or none), and the
  * sky there is the fog's colour — only the sun, the moon and their halos differ (see the header). Equal to SKY_MIN_DY
- * (tests/unit/develop.test.mjs).
+ * (tests/unit/develop.test.mjs). Not a haze word of depth code 0: its ray had no reach — the capture read nothing along it
+ * (a frame whose scene unloaded before its rays were cast is all such haze, F63): it stays the plain fog, as does its
+ * ground (groundOf) — a band of the sun's halo across a plain haze frame's middle (the review) is not a picture.
  */
 export const HAZE_SKY_MAX_DY = 0.05;
 
@@ -604,7 +607,8 @@ export function rampColor(keys, t, out) {
 /**
  * The options that develop the blocks as 0.2.0 did (the block face shades with E/W 0.65, no MAP_TEXTURE, the light of
  * develop's integer light alone, one tint factor TINT_TEXTURE_V020 as since the calibration of 2026-12-17, no ground
- * under the far haze) — with { tintTexture: 1 } instead, as v0.1.2 did; the sky and the haze's colour are today's
+ * under the far haze: below the horizon the fog) — with { tintTexture: 1 } instead, as v0.1.2 did; the sky, the haze's
+ * colour and the band of sky just above the horizon (HAZE_SKY_MAX_DY: the sky's, in every development) are today's
  * (core/sky.js has no 0.2.0 sky).
  * @type {Readonly<DevelopOptions>}
  */
@@ -823,8 +827,8 @@ export const TERRAIN_EDGE = FOG_RANGES.overworld.end;
  * word) at the distance a flat ground at the frame's height puts along the haze's own ray (the height over its ray's
  * −dy), never nearer than the nearest distance the haze's own depth code holds (its reach: the ground was not hit within
  * it) — or, where that flat ground lies TERRAIN_EDGE or farther across the ground, the sky along the ray (`sky`: past
- * the terrain's edge). null above the horizon or without a bound frame's ground. The result is shared (the next call
- * overwrites it).
+ * the terrain's edge). null above the horizon, for a haze word with no reach (depth code 0: see HAZE_SKY_MAX_DY) or
+ * without a bound frame's ground. The result is shared (the next call overwrites it).
  * @param {DevelopContext} ctx @param {number} word a haze word @param {number} x @param {number} y
  * @returns {{ word: number, t: number, sky: boolean } | null}
  */
@@ -834,7 +838,7 @@ export function groundOf(ctx, word, x, y) {
 /** groundOf on a ray already cast. @param {DevelopContext} ctx @param {number} word @param {import("./raymath.js").Vec3} d */
 function hazeGround(ctx, word, d) {
     const g = ctx.ground;
-    if (g === null || !(d.y < 0)) return null;
+    if (g === null || !(d.y < 0) || depthOf(word) === 0) return null;
     const t = g.h / -d.y;
     GROUND.word = g.word;
     GROUND.t = Math.max(t, DEPTH_NEAR[depthOf(word)]);
@@ -886,7 +890,7 @@ export function pixelColor(ctx, word, x, y, out) {
     }
     const fog = ctx.env.fog;
     if (kind === KIND_HAZE) {
-        if (ctx.hazeSky) {
+        if (ctx.hazeSky && depthOf(word) > 0) {
             // the band above the horizon a clean miss is haze in: the sky along the ray (its bodies and halos)
             const d = rayDir(ctx.cam, x, y);
             if (d.y > 0 && d.y <= HAZE_SKY_MAX_DY) {
@@ -970,7 +974,7 @@ export function nightLevel(ctx, word, x, y, tmp) {
         return nightCurve(luma01(tmp[0], tmp[1], tmp[2]));
     }
     if (kind === KIND_HAZE) {
-        if (ctx.hazeSky) {
+        if (ctx.hazeSky && depthOf(word) > 0) {
             const d = rayDir(ctx.cam, x, y);
             if (d.y > 0 && d.y <= HAZE_SKY_MAX_DY) {
                 pixelColor(ctx, word, x, y, tmp);

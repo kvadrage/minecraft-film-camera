@@ -945,6 +945,47 @@ test("haze just above the horizon (0 < dy ≤ HAZE_SKY_MAX_DY = the capture's SK
         const hazeCodes = new Set(Array.from(words).map((w, k) => (kindOf(w) === KIND_HAZE ? got[k] : -1)).filter((c) => c >= 0));
         assert.equal(hazeCodes.size, 1, `${p} ${h.dim} uw ${h.uw}: ${[...hazeCodes]}`);
     }
+    // the night process: the band's level is the sky's along its ray (the moon there), not the fog's (the levels: at the
+    // ramp's top the codes of the moon and of the dusk's fog coincide)
+    const nctx = prepareDevelop(header, "night"), fogY = (0.299 * env.fog[0] + 0.587 * env.fog[1] + 0.114 * env.fog[2]) / 255;
+    const nightOf = (/** @type {number} */ y) => Math.min(1, Math.max(0, y) ** 0.45 * 1.6);
+    let nightMoon = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const d = rayDir(ctx.cam, x, y);
+        if (!(d.y > 0 && d.y <= SKY_MIN_DY)) continue;
+        const c = skyColorAt(env, d), want = nightOf((0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255);
+        const got = nightLevel(nctx, words[y * W + x], x, y, [0, 0, 0]);
+        assert.ok(Math.abs(got - want) < 1e-12, `night ${x},${y}: the sky's level along its ray (${got}, ${want})`);
+        if (Math.abs(got - nightOf(fogY)) > 1e-3) nightMoon++;
+    }
+    assert.ok(nightMoon >= 20, `the night process: ${nightMoon} band pixels of the moon`);
+});
+
+// The review of the fix round: the band drew EVERY haze word in it as the sky — also those of a frame whose scene unloaded
+// before its rays were cast (F63: reach 0, all haze), whose middle then showed a strip of the sun's halo at sunset.
+test("a haze word with no reach (depth code 0: the capture read nothing along its ray — a frame whose scene unloaded before its rays were cast, F63) stays the plain fog in the band above the horizon and below it: such a frame facing the setting sun is one colour, in colour and at night; beside resolved ground its ground does not reach it", () => {
+    const W = 160, H = 120, tod = 12000, s = sunDirection(tod);
+    const yaw = (Math.atan2(-s.x, s.z) * 180) / Math.PI, pitch = -((Math.asin(s.y) * 180) / Math.PI);
+    const header = { v: 1, w: W, h: H, dim: "minecraft:overworld", biome: "minecraft:plains", tod, wx: "clear", moon: 0, uw: 0, yaw, pitch, vfov: 60 };
+    const ctx = prepareDevelop(header, "color");
+    let band = 0;
+    for (let k = 0; k < W * H; k++) { const d = rayDir(ctx.cam, k % W, Math.floor(k / W)); if (d.y > 0 && d.y <= SKY_MIN_DY) band++; }
+    assert.ok(band > 300, `${band} pixels in the band, the sun just above it`);
+    const plain = new Uint32Array(W * H).fill(hazeWord(0));
+    for (const p of ["color", "night", "bw"]) assert.equal(new Set(develop(plain, header, /** @type {any} */ (p))).size, 1, `${p}: one colour`);
+    // the same rays with a reach (the band's sky: the sun's halo) differ
+    assert.ok(new Set(develop(new Uint32Array(W * H).fill(hazeWord(20)), header, "color")).size > 1, "with a reach the band shows the sky's halo");
+    // below the horizon beside resolved ground: a word with no reach keeps the fog where one with a reach takes the ground
+    const far = flatFrame({ ...FAR_BASE, tod: 6000, wx: "clear" }, 30, 60, (t) => grassTop(t)), env = skyEnv({ ...FAR_BASE, tod: 6000 });
+    const mixed = Uint32Array.from(far.words, (w, k) => (kindOf(w) === KIND_HAZE && far.truth[k] > 0 && k % 2 === 0 ? hazeWord(0) : w));
+    const codes = develop(mixed, { ...FAR_BASE, tod: 6000, wx: "clear" }, "color"), fogCode = rgbCode(env.fog[0] / 255, env.fog[1] / 255, env.fog[2] / 255);
+    let none = 0, grounded = 0;
+    for (let k = 0; k < W * H; k++) {
+        if (kindOf(mixed[k]) !== KIND_HAZE || !(far.truth[k] > 0)) continue;
+        if ((mixed[k] >>> 4 & 31) === 0) { assert.equal(codes[k], fogCode, `pixel ${k}: no reach, the fog`); none++; }
+        else if (codes[k] !== fogCode) grounded++;
+    }
+    assert.ok(none > 1000 && grounded > 1000, `${none} without a reach, ${grounded} grounded`);
 });
 
 // The 0.2.1 re-walk: past the host's ticking range (simulation distance 4: the capture resolves 54–80 blocks) a view from

@@ -239,7 +239,7 @@ Added by the second fix round (2026-12-17/18; the same terms):
 - **Roll records this version cannot read are kept** (`core/film_store.js` opaque rolls): never written, deleted or
   pruned; their frames count in the world caps and take room until the world is opened with the newer version again.
 - **Kept as they are, each an owner question**: a frame whose scene unloaded before its rays were cast is stored as a
-  plain haze frame without a message; frames reserved when the world closes within seconds stay blank and counted; the
+  plain haze frame without a message (it develops as the plain fog: its haze has no reach, HAZE_SKY_MAX_DY); frames reserved when the world closes within seconds stay blank and counted; the
   v0.1 own-cell bug (F56); the ender dragon is drawn as one box; at most 64 mobs per picture (the nearest in view).
   From the second fix round: water in front of a mob on land (a waterfall, an aquarium wall) is not seen, and a block
   before the water (a window, leaves) counts the air between as wall — each fix costs rays; the water reads are not in
@@ -324,7 +324,10 @@ Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its r
   haze word whose ray points 0–2.87° above the horizon — where the capture stores a clean miss as haze — develops as the
   sky along its ray (dry eye, Overworld; not IR): the sky there is the fog's colour, so only the sun, the moon and their
   halos show. A dusk moon 3.5° up was cut by a flat band (the re-walk's owner picture 05); a hill beyond the capture's
-  reach in that band would now show a body in front of it (the old rule drew neither).
+  reach in that band would now show a body in front of it (the old rule drew neither). In every development —
+  DEVELOP_V020's too (its sky is today's) — but not for a haze word of depth code 0 (no reach: the capture read nothing
+  along its ray, F63): that stays the plain fog, above and below the horizon (the review of the fix round: a frame whose
+  scene unloaded before its rays were cast showed a strip of the sun's halo across its middle at sunset).
 - **Light blue concrete's top — re-checked, kept** (the re-walk's low): MATERIAL_BLOCKS gives a block of one texture ONE
   entry for all its faces (the least mean ΔE76 over them, capture_rules.test.mjs); light blue concrete's 150 develops its
   top (49,119,206) against the game's (34.6,135,195.9), ΔE76 19.4 (north/south 10.0, east/west 2.5). An entry of its
@@ -342,8 +345,9 @@ Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its r
   lies past the terrain's edge (TERRAIN_EDGE, 112 blocks across the ground: the render distance) the sky along the ray
   — the fog's colour, and a low sun's lower edge or the moon's halo under the true horizon as the game draws them
   (F126). Every frame developed
-  from now on; `{ hazeGround: false }` = the fog (DEVELOP_V020); IR keeps haze; fewer than 16 far top faces agreeing:
-  the fog. A guess: the ground beyond is taken flat and of the frame's far ground (a hill, a lake, a forest or a building
+  from now on; `{ hazeGround: false }` = the fog below the horizon (DEVELOP_V020; the band above it is the sky's in every
+  development); IR and a haze word with no reach (depth code 0, F63) keep haze; fewer than 16 far top faces agreeing: the
+  fog. A guess: the ground beyond is taken flat and of the frame's far ground (a hill, a lake, a forest or a building
   past the reach shows as that ground; trees and buildings past it are missing — above the horizon they are sky, F125).
   The fix round's first version took each COLUMN's last top face (its own depth code's height, an 8 % step: a stepped fog
   edge; its own kind: a roof, a crown, a pond, a torch-lit patch or a floor's patch at the reach's edge rose to the fog
