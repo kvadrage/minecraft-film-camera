@@ -269,13 +269,14 @@ Added by 0.2.1's colour round — the sky and the materials calibrations (2026-1
   game's flat sky (seen on the emulator at pitch 0.000; false = the gradient at every pitch).
 - **The Overworld's haze is the game's fog** (`FOG_RANGES`, render distance 7, radial, F106; 0.2.0: 48 … 104 blocks in
   every weather): in clear weather from 76 to 112 blocks (`overworld`) — the terrain a host at simulation distance 4
-  lets the capture resolve (64–80 blocks) stays clear, past 76 blocks (only a host with more ticking chunks resolves it)
-  it hazes as at render distance 7; in rain and thunder from 26 to 80 blocks toward the grey rain horizon (`weather`,
-  a dry eye; under water the clear range in any weather). The price in the rain: by day the grass at 26–40 blocks can
-  show one level more red than the game's (the picture's rain grass is already 5 units redder, 73 against 68, on the
-  65/81 midpoint — the first few % of fog push it over; F109). Fixed in 0.2.1's fix round: TINT_TEXTURE per channel
-  with the frame's light (below; F121, F122) puts the rain grass on the game's levels at every depth, and the dusk's
-  grass with it (the dusk's price F121 saw came from develop's light, which no longer lights the dusk as the day).
+  lets the capture resolve (about 53–74 blocks measured on the scene host, F124, F128) stays clear, past 76 blocks (only
+  a host with more ticking chunks resolves it) it hazes as at render distance 7; in rain and thunder from 26 to 80
+  blocks toward the grey rain horizon (`weather`, a dry eye; under water the clear range in any weather). The price in
+  the rain: by day the grass at 26–40 blocks can show one level more red than the game's (the picture's rain grass is
+  already 5 units redder, 73 against 68, on the 65/81 midpoint — the first few % of fog push it over; F109). Fixed in
+  0.2.1's fix round: TINT_TEXTURE per channel with the frame's light (below; F121, F122) puts the rain grass on the
+  game's levels at every depth, and the dusk's grass with it (the dusk's price F121 saw came from develop's light, which
+  no longer lights the dusk as the day).
 - **The underwater haze dims with the weather's light** (`WATER_DAY_LIGHT`: its day level = the sky brightness × 15, 12
   or 10 of 15 for clear, rain and thunder, F61): not measured on a client (by the zenith's grey, thunder's 51, it came
   out a third darker than 0.2.0's; noon in thunder now (29,59,119), 0.2.0 (28,57,114)).
@@ -358,23 +359,23 @@ Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its r
   recalibration of the rule, not built (QUESTIONS.md).
 - **The ground beyond the capture's reach** (`core/develop.js` groundOf, frameGround, GROUND_REF_SHARE 0.5,
   GROUND_MIN_REFS 16; F124, F125): a haze word BELOW the horizon — a ray that ran out of the host's ticking range
-  (simulation distance 4, the iPad: 54–80 blocks) — develops as the FRAME's ground: one flat ground for the whole frame,
-  at the height under the eye the most far top faces agree on (block words struck on their top at least half as far as
-  the median haze reach; each votes for the heights its depth code's distances allow, at most 1,024 of them, 0.4 % bins:
-  within 0.1–0.4 % of the true eye height on the re-walk's frames) and of the most common of those faces (lit and shaded
-  as that word), hazed at the distance that flat ground lies along the haze's own ray (never nearer than its depth code
-  allows) — the game's grass to 76 blocks and its fog to 112 where a flat band of the horizon's colour stood (a hard green
-  / sky-blue edge from height), all round a resolved patch in a steep or straight-down view too; where that flat ground
-  lies past the terrain's edge (TERRAIN_EDGE, 112 blocks across the ground: the render distance) the sky along the ray
-  — the fog's colour, and a low sun's lower edge or the moon's halo under the true horizon as the game draws them
-  (F126). Every frame developed
-  from now on; `{ hazeGround: false }` = the fog below the horizon (DEVELOP_V020; the band above it is the sky's in every
-  development); IR and a haze word with no reach (depth code 0, F63) keep haze; fewer than 16 far top faces agreeing: the
-  fog. A guess: the ground beyond is taken flat and of the frame's far ground (a hill, a lake, a forest or a building
-  past the reach shows as that ground; trees and buildings past it are missing — above the horizon they are sky, F125).
-  The fix round's first version took each COLUMN's last top face (its own depth code's height, an 8 % step: a stepped fog
-  edge; its own kind: a roof, a crown, a pond, a torch-lit patch or a floor's patch at the reach's edge rose to the fog
-  line as a pillar of its colour) — the review and the re-walk of the fix round (F125).
+  (simulation distance 4, as on the iPad: about 53–74 blocks measured on the scene host, F124, F128) — develops as the
+  FRAME's ground: one flat ground for the whole frame, at the height under the eye the most far top faces agree on
+  (block words struck on their top at least half as far as the median haze reach; each votes for the heights its depth
+  code's distances allow, at most 1,024 of them, 0.4 % bins: within 0.1–0.4 % of the true eye height on the re-walk's
+  frames) and of the most common of those faces (lit and shaded as that word), hazed at the distance that flat ground
+  lies along the haze's own ray (never nearer than its depth code allows) — the game's grass to 76 blocks and its fog to
+  112 where a flat band of the horizon's colour stood (a hard green / sky-blue edge from height), all round a resolved
+  patch in a steep or straight-down view too; where that flat ground lies past the terrain's edge (TERRAIN_EDGE, 112
+  blocks across the ground: the render distance) the sky along the ray — the fog's colour, and a low sun's lower edge or
+  the moon's halo under the true horizon as the game draws them (F126). Every frame developed from now on;
+  `{ hazeGround: false }` = the fog below the horizon (DEVELOP_V020; the band above it is the sky's in every
+  development); IR and a haze word with no reach (depth code 0, F63) keep haze; fewer than 16 far top faces agreeing:
+  the fog. A guess: the ground beyond is taken flat and of the frame's far ground (a hill, a lake, a forest or a
+  building past the reach shows as that ground; trees and buildings past it are missing — above the horizon they are
+  sky, F125). The fix round's first version took each COLUMN's last top face (its own depth code's height, an 8 % step:
+  a stepped fog edge; its own kind: a roof, a crown, a pond, a torch-lit patch or a floor's patch at the reach's edge
+  rose to the fog line as a pillar of its colour) — the review and the re-walk of the fix round (F125).
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
@@ -1642,15 +1643,15 @@ data unless marked — calib-sky's poses, the re-walk's raw frames; no new devic
   fix round's review (node): openSkyLevel equals the API's light at all 45 conditions, and the near plains grass is on
   the game's levels at all 45 (mean ΔE76 8.90 → 4.41, the floor of the 16 levels), mornings included; in the Nether and
   the End not a word changed (0 of 576 in colour, B/W, negative and night). Through the shutter: F128.
-- F123 (a low moon over the haze; the re-walk's skeptic on R-D13000-E-p10 and O-dusk-moon-13000b) At tod 13000 the
-  moon is 3.5° up (1.05–5.95° of elevation). The capture stores a clean miss at or below SKY_MIN_DY (2.87°) as haze, and
+- F123 (a low moon over the haze; the re-walk's skeptic on R-D13000-E-p10 and O-dusk-moon-13000b) At tod 13000 the moon
+  is 3.5° up (1.05–5.95° of elevation). The capture stores a clean miss at or below SKY_MIN_DY (2.87°) as haze, and
   develop drew haze as the flat fog colour: rows 73–77 (0.4–2.4° up) cut the moon's lower third off — over the game's
   whole moon square IoU 0.61–0.67 and ΔE76 19–21 per pixel (0.2.0: 0.46–0.51, 31–32), where counting sky words only gave
   0.92–0.95 and 2.8–3.4 (the re-walk's claim). The game draws the whole square over the horizon's sky; there the sky is
   the fog's colour, so develop now draws the band's haze as the sky along its ray (HAZE_SKY_MAX_DY). On the client
-  (F128): every band pixel drawn as moon (24, 22 and 22 on three poses, the dawn's included), inside the square 20.1 →
-  3.4, IoU 0.89–1.00 by the skeptic's masks (edge-sensitive: half a pixel moves it 0.1); a sun 6.15° up whole, IoU
-  0.82 → 1.00. Since the fix round's review a haze word with no reach (depth code 0, F63's unloaded scene) keeps the
+  (F128): every band pixel drawn as moon (24, 22 and 22 on three poses, the dawn's included), at dusk inside the square
+  20.1 → 3.4, IoU 0.89–1.00 by the skeptic's masks (edge-sensitive: half a pixel moves it 0.1); a sun 6.15° up whole,
+  IoU 0.82 → 1.00. Since the fix round's review a haze word with no reach (depth code 0, F63's unloaded scene) keeps the
   plain fog: the band's sky drew a strip of the sun's halo across such a frame at sunset (1 colour → 6).
 - F124 (the ground past the capture's reach; the re-walk's raw frames re-developed in node against its screenshots,
   8-block bins of the flat-ground distance, ΔE76 per pixel, merged → fixed) A host at simulation distance 4 resolves
@@ -1691,14 +1692,15 @@ corrections win; their fixes measured in node on the re-walk's raw frames agains
   blocks along the ray) stays 3–4 off the plain fog's (9.36 and 8.65 against 5.37 and 5.86); a per-ray chunk edge was
   not modelled (it depends on the chunk grid, the eye's place in it and the device's render distance). What stands past
   the reach stays a guess: on the client wall A at 90 blocks, the oak, pond and builds at 80 and tree crowns at 58–74
-  blocks are missing (below the horizon the grass, above it the sky). In rain from 30 up the frame's ground keeps the
-  merged tree's values (64–72 blocks 6.41 → 6.16, 72–80 3.50 → 3.35 per pixel; the per-column ground had drawn
-  (99,99,81) at the reach's edge where the game is grey (97,100,94), F128). Develop cost, node --jitless (95 frames × 5
-  processes, a loaded Mac): 9.63 → 9.03 ms per development, the first row's step (the bind and a row) 1.02 → 1.11 ms on
-  average, its worst 3.22 → 2.89; the fix round's own (the review, 93 frames × 5 processes): 6.34 → 8.37 ms per
-  development, the worst single step 2.53 → 2.54 ms, the worst 4-row viewer slice 2.48 → 3.41 ms. P2 snapshots: no
-  picture changes its reduction step (the review's 93 frames × 4 processes, worst 8,598 B, far scenes +0.9–1.9 KB; now
-  89 × 4, worst 6,868 B, the largest growth 1,948 B on frames from height), all under the 12,000-B cap.
+  blocks are missing (below the horizon the grass, above it the sky). In rain from 30 up the frame's ground is back at
+  the merged tree's fog (64–72 blocks 6.41 → 6.16 per pixel, the merged 6.13; 72–80 3.50 → 3.35, the merged's; the
+  per-column ground had drawn (99,99,81) at the reach's edge where the game is grey (97,100,94), F128). Develop cost,
+  node --jitless (95 frames × 5 processes, a loaded Mac): 9.63 → 9.03 ms per development, the first row's step (the bind
+  and a row) 1.02 → 1.11 ms on average, its worst 3.22 → 2.89; the fix round's own (the review, 93 frames × 5
+  processes): 6.34 → 8.37 ms per development, the worst single step 2.53 → 2.54 ms, the worst 4-row viewer slice 2.48 →
+  3.41 ms. P2 snapshots: no picture changes its reduction step (the review's 93 frames × 4 processes, worst 8,598 B, far
+  scenes +0.9–1.9 KB; now 89 × 4, worst 6,868 B, the largest growth 1,948 B on frames from height), all under the
+  12,000-B cap.
 - F126 (a low sun and moon under the true horizon; the re-walk and its skeptic) With the sun 4.56° up (tods 12500 and
   23500) the game draws its square's bottom row below the true horizon, down to the far terrain's edge (about 0.8° under
   it at the eye's height: no terrain past the render distance), and at dusk and dawn the moon's halo there too (at −0.2°
