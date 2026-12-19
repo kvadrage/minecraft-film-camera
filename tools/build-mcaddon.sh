@@ -48,8 +48,8 @@ try:
 except FileNotFoundError:
     bad.append("package-lock.json: missing")
 # Both packs' descriptions name the version: after an import a world's pack list can show the world's old pack and the
-# new one as two identical entries (name, icon — no version anywhere); the description in their drop-downs is expected
-# to tell them apart (not yet seen on a client: 0.1.2 and 0.2.0 had the same description).
+# new one as two entries of the same name and icon; the description in each entry's drop-down tells them apart (seen in
+# the 0.2.1 build's rehearsal, CLAUDE.md F129; 0.1.2 and 0.2.0 had the same description).
 named = re.compile(r"(?<![\d.])" + re.escape(s) + r"(?!\.?\d)")
 for name, man in (("BP", bp), ("RP", rp)):
     desc = man["header"].get("description")

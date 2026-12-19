@@ -1,9 +1,9 @@
 // The add-on's version in every place that carries it — run: npm test. tools/build-mcaddon.sh refuses a build when they
 // disagree: the manifests' headers and modules, the BP → RP dependency, main.js VERSION, package.json and its lock, and
 // (0.2.1 polish) both packs' descriptions. After importing a newer version a world's pack list shows the world's old pack
-// and the new one as two identical «Film Camera» entries — name, icon, no version anywhere (the 0.2.0 gate's beta-flow
-// rehearsal on retail Android 26.70). The description in their drop-downs is EXPECTED to tell them apart — not seen yet:
-// 0.1.2 and 0.2.0 had the same description, and the pack screen's «Технические данные» showed one stale record for both.
+// and the new one as two «Film Camera» entries of the same name and icon (the 0.2.0 gate's beta-flow rehearsal on retail
+// Android 26.70). The description in each entry's drop-down tells them apart — seen in the 0.2.1 build's rehearsal
+// (CLAUDE.md F129); 0.1.2 and 0.2.0 had the same description, and «Технические данные» shows one stale record for all.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
