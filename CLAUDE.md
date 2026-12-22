@@ -108,16 +108,18 @@ Owner decisions:
   pushed; the goal — a real client picture obtained, kept and handed between the iPad and the PS5 inside the ordinary
   game. Run on 2026-12-19 … 21 in the research worktrees (branches `spikes/real-photo-r2`, `spikes/research-client`,
   `spikes/research-bds`, `spikes/research-far` — local only, never pushed).
-- 2026-12-21 (Stage R2's report): on the stand the answer is **no** — no path an add-on can follow was found to keep
-  a real client photograph (F140: 'not found', not 'impossible'; nothing ran on the iPad or the PS5); the owner: **the
-  stage's verified facts go into this file** ("Да, записывай": F140–F157 below). The research branches stay local.
-  What the stage recommends waits for the owner's decision: to keep the add-on's own picture as THE photograph and,
-  for 0.3, far chunks for that picture behind a world setting that starts OFF (F153, F154); the live replay was
-  decided for 0.3 on 2026-12-18 — the stage measured its eye height (F152). Four tests only the owner's iPad and PS5
-  can run also wait (the devices' own screenshots, the Education camera with the iPad as the host, a picture pack from
-  the iPad to the PS5; their Russian steps and two probe files went to the owner with the report), and the stage's
-  report for Codex, with the request for the next step, went to the owner the same day (`CODEX-REPORT-ru.md` beside
-  the stage's records on `spikes/real-photo-r2`).
+- 2026-12-21 (Stage R2's report): on the stand the answer is **no** — no path an add-on can follow was found to keep a
+  real client photograph (F140: 'not found', not 'impossible'; nothing ran on the iPad or the PS5); the owner: **the
+  stage's verified facts go into this file** ("Да, записывай": F140–F157 below). The research branches stay local;
+  `feat/v0.2` with these facts was pushed the same day on the owner's word ("Да, отправляй") — the brief's 'nothing
+  published or pushed' was the owner's to lift, and is lifted for this file only. What the stage recommends waits for
+  the owner's decision: to keep the add-on's own picture as THE photograph and, for 0.3, far chunks for that picture
+  behind a world setting that starts OFF (F153, F154); the live replay was decided for 0.3 on 2026-12-18 — the stage
+  measured its eye height (F152). Four tests only the owner's iPad and PS5 can run also wait (the devices' own
+  screenshots, the Education camera with the iPad as the host, a picture pack from the iPad to the PS5; their Russian
+  steps and two probe files went to the owner with the report), and the stage's report for Codex, with the request for
+  the next step, went to the owner the same day (`CODEX-REPORT-ru.md` beside the stage's records on
+  `spikes/real-photo-r2`).
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
