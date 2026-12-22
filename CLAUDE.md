@@ -144,7 +144,11 @@ Owner decisions:
   not a second one); nothing is deleted there. No way to get far land is chosen yet. Still open with the owner: the six
   questions of the 0.3 far-land draft (`docs/v0.3-DESIGN-owner-ru.md`, beside `docs/v0.3-DESIGN.md`, on the local branch
   `docs/v0.3-design`; the draft recommends reading far land asleep instead of ticking areas), the render distance of his
-  iPad and PS5 and the simulation distance of his world, and the earlier open questions.
+  iPad and PS5 and the simulation distance of his world, and the earlier open questions. That one version, FilmProbe R2
+  0.1.2, was imported into the emulator's game once on 2026-12-22 for the hosted-world check (F194), so the allowance is
+  used up and any further probe import needs a new yes of the owner. The facts measured later that day, F184–F197,
+  were recorded on the same word (the lead's reading of the permission: the same kind of fact, the same file, a local
+  commit, not pushed).
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
@@ -195,7 +199,9 @@ a NEW version). **Beside the beta, research only** (no `src/` change, nothing in
 picture as THE photograph and, for 0.3, far chunks for that picture (F153, F154) — both wait for the owner's decision;
 the live replay is already decided for 0.3 (2026-12-18), the stage measured its eye height (F152); four tests wait for
 the owner's iPad and PS5 (the owner decisions of 2026-12-19 and 2026-12-21). On 2026-12-21/22 the far-land measurements
-for 0.3 ran on the stand (F158–F162, F171–F183); the draft design waits for the owner's decisions on the local branch
+for 0.3 ran on the stand (F158–F162, F171–F197), and reading far land asleep was confirmed with the real game on the
+stand's emulator as a guest and as a host (F189–F197; the owner's own tablet and console not seen); the draft design
+waits for the owner's decisions on the local branch
 `docs/v0.3-design`, and no `src/` file changed. **0.2.0 is the internal candidate**
 (`dist/FilmCamera-v0.2.0.mcaddon`, sha1 cda6fad8…, src = 4d4a2b0's; the manifests said 0.2.0 from the bump d3663aa
 until the 0.2.1 bump of 2026-12-18): the beta gate (2026-12-18, F90–F99) imported it on the test emulator, so it is
@@ -2329,7 +2335,8 @@ pushed: `spikes/research-far` — `spikes/far-chunks/client/FINDINGS-c1-guest.md
   complete within 30 ticks (10 on flat land) at 7 and 50 at 12. No script reads the setting:
   `clientSystemInfo.maxRenderDistance` said 12 at both, the device's ceiling. Not seen: render distances 8–11 and above
   12, other simulation distances, an iPad or PS5, a guest of a world another device hosts, a second player, a moving
-  player, an odd chunk x, a server view-distance below the client's.
+  player, an odd chunk x, a server view-distance below the client's (COMPLETED by F191: odd chunks at 7, and a player
+  moved by teleports).
 - F159 (the view wedge and the far area's cost at render distance 7 and 12; COMPLETES F154; F158's stand; level views
   along the axes, a standing player, the far lane's probe — not the real shutter path) At 12 the 112-block wedge (72 or
   80 chunks) was whole in the server's memory at all four axis yaws, for host and guest; an area over it was ready in 2
@@ -2485,7 +2492,8 @@ FINDINGS-read-asleep.md):
 - F176 (loaded sets at rest by the parity of the player's chunk; COMPLETES F158; the bot) In memory only: 150–170 chunks
   at radius 7, 204–246 at 8, 284–298 at 9, 330–360 at 10, 422–440 at 11, 490–534 at 12, 682–712 at 14, 906–934 at 16; 57
   tick in all. The even/even set equals the retail Android client's (guest) chunk for chunk at 7 (207) and 12 (591). No
-  client was read at an odd chunk or at 8–11. The set at 7, even x / odd z, has 12 chunks F175's rule does not explain.
+  client was read at an odd chunk or at 8–11 (COMPLETED by F191: at 7 a game client was read at all four parities, 150 /
+  168 / 164 / 170; 8–11 still not). The set at 7, even x / odd z, has 12 chunks F175's rule does not explain.
   After a far teleport every chunk a level view crosses is there in 29–37 ticks at 7, 60–75 at 12 (four yaws; at 7 one
   yaw never: 1 of its 45 chunks is outside the set at rest).
 - F177 (script times of far tests, this Mac, 1-ms clock) 12 × 9 rays to 108 blocks: 2.2 ms in the median, 16 at worst
@@ -2503,7 +2511,8 @@ FINDINGS-read-asleep.md):
   kept from ticking days gives only the place. `getTopmostBlock` gives the height (1,024 of 1,024 on 1.26.66.1, one
   column on the other two of the first run; it skips water, plants, torches and leaves and says y 319 where nothing is
   loaded). `getLightLevel` / `getSkyLightLevel` read right (10,752 of 10,752 cells on the first three versions, one
-  built scene at noon that had ticked; never-ticked land not compared).
+  built scene at noon that had ticked; never-ticked land not compared (COMPLETED by F184: no light difference in
+  never-ticked land by day, at 13000 and at 18000)).
 - F180 (the TYPE of an asleep block, without waking it; COMPLETES F88) `world.structureManager.createFromWorld(…, {
   saveMode: Memory, includeEntities: false })` copies asleep land; `getBlockPermutation` and `getIsWaterlogged` give
   exact type, states and waterlogging: 17,600 of 17,600 cells of 1,202–1,349 block types on each of 1.26.30.5,
@@ -2516,22 +2525,154 @@ FINDINGS-read-asleep.md):
   just hit, in the same tick (12,933 such copies in flight on 1.26.66.1, none air). Nothing woke, loaded or was
   generated: on 1.26.66.1 by canary animals (8 of 8 over some 13,000 ticks, then all 8 removed by a real wake), a
   per-tick watch and the chunk grid; on the others, with no player there, by the last two only. Not run: a hosted world,
-  a game client, a device; custom blocks, block-entity contents, copies with entities, tick distances above 4.
+  a game client, a device (COMPLETED by F189 and F194: a game client reads right as a guest and in a world it hosts, on
+  one emulator; a device still not run); custom blocks, block-entity contents (F184: the add-on's own two blocks read
+  right), copies with entities, tick distances above 4.
 - F181 (what does not read asleep land; three versions unless said) `getBlock` undefined; `getBlocks` / `containsBlock`
   with `allowUnloadedChunks` true empty / false without an error, else they throw; `getBiome` throws, `containsBiomes`
-  throws UnloadedChunksError (one version) — so neither the biome nor a `map_color` tint is known there; `testforblock`,
+  throws UnloadedChunksError (one version) (F185: what a borrowed tint does to a picture) — so neither the biome nor a
+  `map_color` tint is known there; `testforblock`,
   `execute if block`, `/structure save … memory` answer 0 for right and wrong alike (`testforblocks` on 1.26.66.1).
   `includeTypes` is a rough test only: seagrass, kelp, bubble_column and a waterlogged block entered through its water
   do not answer to their own type.
 - F182 (the cost of F180, this Mac) 0.01–0.04 ms more per asleep ray; an 18-cube 0.25 ms on plain land, 0.7–0.8 on a box
   of many types; 160 × 120 with 1,335 asleep rays: 328 ms casts alone, 342 with 18-cubes, 354 with a 1 × 3 × 1 copy a
   ray (too thin, F180); 64 × 384 × 64, the largest box, 67 ms (once). 20,000 copies made and deleted: times and
-  `getWorldStructureIds` flat, process memory not read. 3 × 3 × 3 not timed; a tablet unknown.
+  `getWorldStructureIds` flat, process memory not read (F187: +14 MB over 300 frames, nearly all in the first hundred).
+  3 × 3 × 3 not timed; a tablet unknown (F187: 3 × 3 × 3 per ray timed, slower than sections).
 - F183 (kit) Food in a simulated player's hand protects cows, sheep and chickens near it from despawning: keep it away
   from any 'untouched' group. `m1.*` ops share one registry: one at a time. An answer line of about 70 KB froze the
   server's console: long answers go out in parts. After a server restart canaries are not listed until their land ticks;
   `/reload` keeps bot, frozen land and canaries, and is enough after a change of an existing probe file. After a restart
   the bot comes back at the world's spawn. The bot variant's port is 19355 on both ends.
+Reading land asleep through the shipped capture core, 2026-12-22 (the headless stand: BDS 1.26.66.1 in Docker on a busy
+Mac, a protocol bot as the one player, at rest, view radius 12 unless said, tick distance 4, peaceful, `randomTickSpeed`
+0, mob spawning off, pictures of 160 × 120; no game client; "asleep" as above; A = today's frame (to 96 blocks), B = the
+same shutter snapshot read asleep to 108, C = the same land in its first ticking tick, to 108; an independent skeptic
+re-ran the frames in a new world with a runner and a comparison of its own and summed the first run's evidence again —
+where the re-run is narrower, its wording stands here; records on the local branch `spikes/research-far`, never pushed:
+`spikes/far-chunks/FINDINGS-read-asleep-capture.md`):
+- F184 (the shipped capture core over asleep land; COMPLETES F179, F180) An adapter round the shipped `dimensionAdapter`
+  is enough, no core or engine file changed: `isChunkLoaded` (ticks or is in memory: a ray down; it opens the core's
+  light reads too), `getBlockFromRay` (a stand-in block over the section copy), `mapColor`, `tintAt`. 82 pairs, B
+  against C, raw words: 1,536,862 equal, 36,097 differ by the borrowed tint, 1,439 by its knock-on in the adaptive
+  copying, 2 by light beside a tint, 0 otherwise; every pixel traced: tint only. The re-run (19 poses of its own, a new
+  world; three met only a strip of stone): the chain of hits equal in every pixel, 1,508 of 364,800 traced words differ,
+  0 once the true tints are fed in; a scene without tinted blocks equal exactly. Controls: 16-cubes without spare cells
+  21–25 wrong pixels in a built scene, single cells 168–241. Night (13000, 18000; clear): no light difference. The
+  Darkroom Table and the Photo Frame (five pictures) read right. Nothing woke: 0 far chunks ticked in 11,292 watched
+  ticks, no chunk added, no copy left; the re-run's untouched animals (4 at each of three sites) lived through every B
+  frame and went at the first real wake. Limits: 14 pairs shot with a wet eye by mistake, 6 poses met no asleep land and
+  3 only 5–11 pixels; the built scene had ticked before; two rain views; 'air' at a hit and a refused copy never
+  happened (untested); land that changes after waking, a moving player, the real queue and shutter, other versions,
+  Nether, End, a game client, a hosted world, a device: not run (COMPLETED by F190, F195).
+- F185 (the tint of asleep land, borrowed; COMPLETES F181; F184's frames) `tintedColor` = the block's base colour × the
+  place's tint (leaves 0.541, vines 0.667, water (0.443, 0.518, 1), grass white): remember the ratio. 'The last tint
+  read, else plains' fails without a border too, since the core draws top down and asks for far land first: 25 % of the
+  borrowed tints were the plains default in 50 natural noon frames, a grey band on a sea (1,887 wrong words). Five rays
+  down per ticking chunk BEFORE the first ray and the nearest reading per cell (10–28 ms): 16,009 wrong words against
+  25,568 over those 50 frames (four of them wet-eyed), fewer in 36, more in 2; worse in the built scene (953 against 557
+  at 2×); recomputed, not run again. Neither cures a border: savanna to forest 1,612 / 1,724 wrong words (last /
+  nearest), forest to savanna 1,225 / 875, swamp to forest 1,182 / 1,257 and 735 / 356, forest to swamp 694 / 464; mean
+  RGB distance 13–21 of 441 — shapes stay, hues shift. **A wrong tint also moves the development's guessed ground**
+  (F125: the far top faces choose it): 1,117 pixels whose words are equal differ in 18 of the 82 developed pairs, up to
+  530 in one and up to 100 of 441, seen as a strip of ground where the woken picture has sky; no cure yet. Birch and
+  spruce tints were the same everywhere read; keep full precision (three digits changed 4 pixels).
+- F186 (reach without any ticking area; COMPLETES F176) Level views, the bot at rest in the middle of its chunk, 24
+  pictures each at view radius 7, 8 and 10: every ray to 108 blocks (today's mean 71). In a chunk's corner at 7 (48
+  pictures): mean 107.9–108, shortest 101.7, 97.4–100 % whole. No chunk added. 22 of the 120 met no asleep hit. Not run:
+  corners at 8 and 10, radius 9 and 11, a moving player, a game client (COMPLETED by F191, F196).
+- F187 (the cost of F184, this Mac, medians of 7 rounds, 20 ms a tick, no queue; COMPLETES F182; not repeated by the
+  re-run) Built scene at 2× / down onto land / level over a sea: A 121 / 951 / 235 ms in 6 / 48 / 12 ticks, B 727 /
+  1,277 / 754 in 36 / 64 / 37, C 689 / 1,210 / 650 (B's and C's ranges overlap). Inside B: copies 5–9 ms, block reads
+  14–32, the chunk test 6 (196–225 columns). A 3 × 3 × 3 copy per ray is slower: 913 / 1,357 / 841. Sections a picture:
+  median 23 in natural noon frames, at most 56. Longest tick 60 ms in the paired frames, 86 once in the timing rounds
+  (C: 80). 300 frames in a row: each equal to the first, time flat, no copy left (at most 34 alive); process memory
+  1,110 → 1,124 MB, nearly all in the first hundred (not in the evidence files). Boxes clamped at y 319, −63 and −64
+  read right. A tablet: unknown.
+- F188 (kit) `getWorldStructureIds()` also lists the game's own village and trial-chamber pieces and grows as land
+  generates (194 → 555): count one's own prefix. Refuse a wet eye before a comparison (14 frames were shot under water).
+  The bot falls or lands in water after a teleport: a pad first. The ops' `/locate biome` needs the `minecraft:` prefix.
+  A `/reload` forgets kept poses; 9–10 poses kept with their pixel recorders brought four high-memory warnings of the
+  script watchdog. `FAR_BLOCKS=1` builds the add-on's own blocks into the far probe's pack.
+Reading land asleep with the real game, 2026-12-22 (retail Android 1.26.71.1 in the emulator, touch, software rendering,
+render distance 7, one session each; never the iPad or the PS5; A, B, C as in the group above, S = B with the near tints
+read before the first ray; the sessions were not repeated, a verifier read each one's records again. F189–F193, the game
+as a GUEST: the one player, Creative, on BDS 1.26.71.1, server view-distance 32, tick distance 4, default terrain, seed
+20261219, peaceful, noon, clear, `randomTickSpeed` 0 unless said, the player moved and turned by teleports only; every
+count recomputed from the evidence files, the 12 frame pairs once more from their raw words. F194–F197, the game as the
+HOST of its own new world with the research probe FilmProbe R2 0.1.2: Creative, Peaceful, seed 20261219, cheats off, the
+five experiment switches seen off, simulation distance 4, one player hovering at y 115 by day, two places 19 chunks
+apart: chunk (−2, 2), then after a joystick flight (−2, −17); its render distance 7 is INFERRED from the grid, the
+setting was not opened; all 56 result pages read again from their captures, no number differs — the pages hold counts,
+no raw words. Records on local branches, never pushed: `spikes/research-far` —
+`spikes/far-chunks/client/FINDINGS-read-asleep-client.md` — and `spikes/real-photo-r2` —
+`spikes/real-photo-research/host-world/FINDINGS-read-asleep-host.md`):
+- F189 (asleep land read with a game client as the player; COMPLETES F179, F180) Twelve boxes of 32 × 64 × 32 cells (y
+  40–103), six directions at two places (sea, beach, plains; ice, sea, snow at an odd chunk x with `randomTickSpeed` 1),
+  predicted asleep, then woken: 786,432 of 786,432 cells (type, states, waterlogging) in each of the first 12 ticking
+  ticks, 12,288 of 12,288 rays down (cell, face, type). Asleep: `getBlock` undefined at both checked corners of all 192
+  tiles; `isValid` false and `typeId` throwing for every ray. Nothing woke: 0 ticks in the boxes until their wake, 0
+  changes in the 37 × 37 chunk grid, 0 far chunks ticking in 869 watched ticks of the frames; a cow, a sheep, a pig and
+  a chicken (script-spawned, untouched, 92 blocks off, their pen in one view's hits) alive after four sleeping frames,
+  all gone in the first tick of the wake. Control: 4 of 5 blocks set after a copy were reported (the fifth, a torch set
+  in the air, most likely fell off). Limits: the first six boxes were watched from before the join, the other six for
+  only 290–550 ticks; how much of a box is air was not recorded; one session, one emulated device, no second player, no
+  hosted world (COMPLETED by F194), no iPad or PS5.
+- F190 (the shipped capture core with a game client's own eye and rotation; COMPLETES F184, F185) 12 pairs of 160 × 120,
+  B against C: 225,723 words equal, 4,448 differ by the borrowed tint, 229 by its knock-on in the adaptive copying (5 of
+  these in light or depth too), 0 by light alone, 0 otherwise; every pixel traced: 5,680 tint, 0 light, 0 other; no
+  throw, no 'air', no refused copy. Eight views from a pad carry it: the four from a tree crown met 201 asleep pixels
+  together. S: 1,643 differing words against 4,677, fewer in all nine views that differ. **The guessed ground (F125)
+  moved most here:** 2,162 pixels whose words are equal develop differently in 6 of the 12 pictures, 1,878 of them in
+  one savanna view (a tenth of the picture, up to 80 of 441); with S 222 in 3 pictures, none in that one: S helps, it is
+  no cure. To the eye the shapes match; the far sea is patchy grey-green, the far savanna too green. Limits: the four
+  savanna views look at or near land that had ticked less than a minute before; at each place only the first C is the
+  land's first ticking tick, later ones overlap land woken a few ticks earlier; no night, rain, zoom, wet eye, Nether or
+  End, own blocks, real shutter, queue or viewfinder; not held beside the client's screen.
+- F191 (a game client's chunks and reach at render distance 7; COMPLETES F158, F176, F186) In memory only, by the parity
+  of the player's chunk (x, z): even/even 150 (four places), odd/even 168 (three), even/odd 164 (one), odd/odd 170 (two)
+  — inside the bot's 150–170; 57 tick; even/even equals F158's set chunk for chunk. Reach with no ticking area: 108
+  blocks for every ray in the 12 frames and in 8 level views 10 s after a 200-block teleport (today's mean 67–76); in
+  chunk corners (6 places × 6 yaws) mean 107.9–108, shortest 102.0, 95.9–100 % whole; moving 0.8 blocks a tick 39 of 40
+  samples all at 108, one at mean 107.9, shortest 102.8. For the reach outside the 12 frames the script raised the eye
+  by 15 or 30 blocks. The ring was whole 20 ticks after a 200-block teleport (sampled every 5) and 50 after 800 blocks
+  (every 10); a trail of chunks stays behind (234–283 in memory). Not read: 8–11, this reader at 12, a real flight.
+- F192 (the cost of F190, this Mac, one savanna view, medians of 7 rounds, 20 ms a tick, no queue; COMPLETES F187) A 344
+  ms in 18 ticks, B 422 (403–482) in 21, B with a 3 × 3 × 3 copy per ray 446 in 23, C 444 in 23; longest tick 64 ms (A
+  60, C 57). Inside B: 34 section copies 11 ms, block reads 10, the chunk test 3. Ten B frames shot in flight (20
+  degrees down): 604–1,027 ms in 30–52 ticks, 0 throws, not compared with woken land; the longest server tick of that
+  run 162 ms, the probe's own reach walks included. A tablet: unknown.
+- F193 (kit) The far probe's ops `rg.*` (`probe/far_client_ra.js`) and `"own": true` in a pose take a game client's own
+  rotation; with no bot there `rc.*` and `rs.guard` take the only player. The check for a world the game hosts:
+  FilmProbe R2 0.1.2 (`host-world/PLAN-ra-host.md`; RA grid, read, frames, canary), dry-run on the headless stand
+  (1.26.66.1 with the bot: 126,973 of 126,976 and 95,232 of 95,232 cells, the 3 differences water; three spoiled
+  readings reported as bad). It is the one import the owner allowed on 2026-12-22; used that day for F194-F197.
+- F194 (asleep land read in a world the game HOSTS; COMPLETES F160, F179, F180, F189) At rest at the spawn 57 ticking /
+  150 in memory / 882 not loaded within 16 chunks: F158's and F160's host grid at 7 in the sums, the axis walks and
+  every ring to 12, rings 13–16 empty. In every asleep column of five grids (150, 150, 305, 301, 365) the hit gave its
+  place, `isValid` false, `typeId` refused, `getBlock` nothing. Twelve boxes of 16 × 62 × 16 not seen ticking since the
+  probe first ran, predicted asleep, then woken: 190,461 of 190,464 cells (type, states, waterlogging; 175,145 not air)
+  right in the first ticking tick, 3,072 of 3,072 rays down; the 3 others read water and were bubble columns once awake.
+  Nothing woke: 0 in 86 watched ticks, grid equal before and after. Canaries: 8 script-spawned untouched animals at each
+  place, frozen by a 90-block teleport, 8 of 8 alive after 2,560 / 1,280 asleep rays with copies over 20 ticks, 0 of 8
+  after the wake. Limits: one emulated device, one world, one player; no iPad or PS5; other render or simulation
+  distances, Nether, End not run; spoiled readings (reported bad) ran on the headless stand only.
+- F195 (the shipped capture core in a hosted world; COMPLETES F184, F185, F190) 8 pairs of 160 × 120, four axis views at
+  each place, 10 degrees down, eye y 117, clear day, B against C: 147,371 words equal, 5,685 differ by the borrowed
+  tint, 544 by its knock-on in the adaptive copying, 0 by light, 0 otherwise; every pixel traced: 7,202 tint, 0 other;
+  no throw. Only 19,480 of the 153,600 pixels end on asleep land. 0 far chunks ticking in 514 watched ticks. S: 2,614
+  differing words by tint against 5,685 (54 % fewer), fewer in six views, 538 against 532 in one, none either way in
+  one. **Not measured: the guessed ground (F125, F190)** — the pages compare words, not developed pictures. Limits: one
+  view looks only at land that had ticked during the flight, the other seven have 1–6 such columns of their 27–32 far
+  ones; later C frames overlap land woken a few ticks earlier; no view from the ground, no night, rain, zoom, wet eye,
+  motion, own blocks, real shutter, queue or viewfinder; no picture kept, none looked at.
+- F196 (reach in a hosted world at render distance 7; COMPLETES F191) 108 blocks for every ray in the 8 views, no
+  ticking area; today's mean 69–76. Not run: chunk corners, motion.
+- F197 (the cost of F195, script time in the emulated game, one run a view, today's frame always first, 20 ms a tick;
+  COMPLETES F192) A 118–187 ms (middle 160), B 262–324 (290), C 215–331 (276, in one tick); B is 95–166 ms over A in the
+  same view. B's longest tick 20–23 ms, 20–29 section copies. Six boxes of F194 asleep: 439 and 408 ms. The number of
+  ticks was not printed. A tablet: unknown.
 
 ## Testing
 - `npm test` (unit: 1377 tests on the 0.2.1 build's tree, a9d82a8, 2026-12-18 — 1375 pass + 2 skip without the classic
