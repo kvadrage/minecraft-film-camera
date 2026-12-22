@@ -135,6 +135,16 @@ Owner decisions:
   world. Still open with the owner: who may replay a given-away snapshot (every snapshot since 0.1.2 holds its exact
   pose whatever the caption setting says), and the other questions of the brief. The account's weekly usage limit
   stood at 87 % that night, so Stage R3's side experiments wait; the far-chunks measurements go first.
+- 2026-12-22 (after the day's stand measurements: far chunks with a game client at render distance 7 and 12, F158–F162;
+  step 0 of the far-land design — waking far land removes the animals no player has handled, F171 —; land in memory can
+  be read without waking it, F179, F180): the owner allowed ("Разрешаю") (a) the new facts into this file (F158–F183
+  below; F163–F170 of them are read from sources, not run) as a LOCAL commit, not pushed, and (b) one more version of
+  the research probe add-on imported into the shared emulator's game — ONE common version, for the read-asleep check in
+  a world the game itself hosts and for Stage R3's side experiments (the same 'one more version' as in the entry above,
+  not a second one); nothing is deleted there. No way to get far land is chosen yet. Still open with the owner: the six
+  questions of the 0.3 far-land draft (`docs/v0.3-DESIGN-owner-ru.md`, beside `docs/v0.3-DESIGN.md`, on the local branch
+  `docs/v0.3-design`; the draft recommends reading far land asleep instead of ticking areas), the render distance of his
+  iPad and PS5 and the simulation distance of his world, and the earlier open questions.
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
@@ -184,7 +194,9 @@ a NEW version). **Beside the beta, research only** (no `src/` change, nothing in
 'not found', not 'impossible' — the iPad and the PS5 were not seen); the stage recommends keeping the add-on's own
 picture as THE photograph and, for 0.3, far chunks for that picture (F153, F154) — both wait for the owner's decision;
 the live replay is already decided for 0.3 (2026-12-18), the stage measured its eye height (F152); four tests wait for
-the owner's iPad and PS5 (the owner decisions of 2026-12-19 and 2026-12-21). **0.2.0 is the internal candidate**
+the owner's iPad and PS5 (the owner decisions of 2026-12-19 and 2026-12-21). On 2026-12-21/22 the far-land measurements
+for 0.3 ran on the stand (F158–F162, F171–F183); the draft design waits for the owner's decisions on the local branch
+`docs/v0.3-design`, and no `src/` file changed. **0.2.0 is the internal candidate**
 (`dist/FilmCamera-v0.2.0.mcaddon`, sha1 cda6fad8…, src = 4d4a2b0's; the manifests said 0.2.0 from the bump d3663aa
 until the 0.2.1 bump of 2026-12-18): the beta gate (2026-12-18, F90–F99) imported it on the test emulator, so it is
 never handed out. 0.2.1 = the candidate + the gate's fixes + a colour round,
@@ -1076,7 +1088,8 @@ committed E2E or unit test of its area):
   `isChunkLoaded()` is true exactly for TICKING chunks (ticking areas, and per player chunk distance² ≤ 17 at tick
   distance 4 — REFINED by F153: a clipped diamond |dx| + |dz| ≤ d + 1, |dx|, |dz| ≤ d, seen at tick distances 4, 6 and 8; a
   simulated player ticks it only where something else holds the chunks in memory); outside them chunks can still be in memory: `getBlock` → undefined, and a ray can RETURN a hit whose
-  `block.typeId` / `location` getters throw LocationInUnloadedChunkError (read them inside the try). Chaining a
+  `block.typeId` / `location` getters throw LocationInUnloadedChunkError (CORRECTED by F179: `location` does not throw,
+  only the block data do) (read them inside the try). Chaining a
   `getItem()` copy's ItemInventoryComponent container CRASHES BDS 1.26.66.1 — hold the stack in a local first.
   after.playerSpawn of a new simulated player fires later in its spawn tick (items given in that tick are seen).
 - F47 (D) A player's survival break of our frame fires before.playerBreakBlock, onBreak and after.playerBreakBlock in
@@ -1138,7 +1151,8 @@ whose corrections win; the area E2E tests on BDS 1.26.66.1 unless marked; "retai
   levels). A capture in ONE tick freezes the server 0.13–0.73 s — always slice. The same frame costs 1.5–2.1× more
   script time in 5-ms slices than in 20-ms slices (S: 264–266 ms over 12 ticks against 396–570 ms over 72–94).
 - F53 (thermal) `player.spawnParticle` THROWS beyond the ticking range; hostile mobs despawn beyond ~44–48 blocks from
-  every player (E2E scenes); uncapped occlusion rays cost 1.4× v0.1 in dense scenes (hence the ray cap and the
+  every player (E2E scenes) (F172: untouched ANIMALS too, at 44.2–45.0 blocks from the only player, tick distance 4);
+  uncapped occlusion rays cost 1.4× v0.1 in dense scenes (hence the ray cap and the
   10-tick occluder cache); under the viewfinder's locks a Creative flyer hovers with drift 0 (retail).
 - F54 (T review) **`getEntities({ closest: n })` counts EVERY direction:** 60 chickens beside the viewer filled a
   `closest: 48` query and a cow 24 blocks ahead was never returned. Ask wide, read one location each, keep the nearest
@@ -1192,7 +1206,9 @@ checks; BDS 1.26.66.1 in Docker under emulation on this Mac unless marked, never
   throw LocationOutOfWorldBoundariesError and `isChunkLoaded` is false, but light reads and `getBlockFromRay` work (gold
   at y 319 hit from y 322, the bedrock underside from y −70): a level picture there is sky above the horizon and haze
   below, the caption has no biome, nothing throws.
-- F63 (pending captures) `tickingarea remove` leaves `isChunkLoaded` true in the same tick and false one tick later. A
+- F63 (pending captures) `tickingarea remove` leaves `isChunkLoaded` true in the same tick and false one tick later
+  (F174: after the API's `removeTickingArea` still true one tick later, false from tick 2 on; the command was not
+  re-read). A
   capture whose chunks unload before its rays are cast is stored as a haze frame (reach 0) with no message (pinned by
   an E2E; an owner question). A photographer who teleports 500 blocks away, changes dimension or leaves the game with
   three frames pending gets all three: pose, FOV, dimension and mobs are the shutter tick's, blocks are read when
@@ -2013,7 +2029,9 @@ limit cut the work twice: R07 beyond its baseline, R09's other renderers, R12 an
   Screenshot gallery's counter (1/100 after the lane); 'no new file on shared storage' is the run's own account, its
   output not saved. The tripod's 'Take Picture' fires the interaction and draws nothing in 13 s (two worlds). Not looked
   at: a client-hosted world's LevelDB — retail Android 26.70's 'EDIT WORLD' file management has Duplicate and Delete
-  only, no export — and the game's private folder (a secondary source names `com.mojang/screenshots` there). The stage's
+  only, no export (COMPLETED by F164: Minecraft Help documents a copy of worlds made under File Storage Location =
+  External; not tried here) — and the game's private folder (a secondary source names `com.mojang/screenshots` there).
+  The stage's
   answer is 'not found on this stand', not 'impossible'.
 - F141 (CORRECTS F84: the polaroid is not a 1:1 crop) The Education shot's picture is the 919×796 screen px of the view
   (of 2400×1080) centred on (1200, 480) — the middle of the width, 60 px above the middle of the height — drawn at 0.80
@@ -2029,13 +2047,16 @@ limit cut the work twice: R07 beyond its baseline, R09's other renderers, R12 an
   and count, sent and received, the totals equal to the sums: an independent check with no code (not known: whether a
   packet dropped before parsing is counted). Three retail-client sessions on BDS 1.26.70.3 (a world with the Education
   flag, an ordinary world, this stage's guest scene) hold no CameraPacket 73, PhotoTransferPacket 99, CreatePhotoPacket
-  171, BookEditPacket 97 or EducationSettingsPacket 137 in either direction: by them the client uploads no photo and the
+  171, BookEditPacket 97 (CORRECTED: no book was edited in those sessions, so the absence of 97 says nothing) or
+  EducationSettingsPacket 137 in either direction: by them the client uploads no photo and the
   server asks for none. Bot (1.26.66.1, twelve sessions in five world configurations, the bot a Member standing still in
   front of the tripod): after a delivered tap on a tripod 0 packets of 73 / 99 / 171; for the hand-held camera the
   server's whole part is one `camera.take_picture` level sound 50–111 ms after the release. Mojang's protocol
-  documentation describes the whole pipeline (a photo is `[uuid].jpeg`, at most 20 MiB) and words 73, 99 and 171 as
+  documentation describes the whole pipeline (a photo is `[uuid].jpeg`, at most 20 MiB (CORRECTED by F166: the NAME is
+  `[uuid].jpeg`, the DATA is capped at 20,971,520; no page says the data are a JPEG)) and words 73, 99 and 171 as
   Education's; no command, Script API call or documented item component leads to it (a reading of the documentation, not
-  independently re-checked). server-net's packet events expose ids and sizes, no payload; their probe was run with a
+  independently re-checked (COMPLETED by F166: the packet pages were read again independently; PhotoInfoRequest is
+  removed)). server-net's packet events expose ids and sizes, no payload; their probe was run with a
   simulated player only.
 - F143 (the four ids; COMPLETES F84; BDS 1.26.66.1 / 1.26.70.3) All four are in the item table BDS 1.26.66.1 sent a
   protocol bot (on that build camera 609, legacy, with its component; item.camera 242; portfolio 608; photo_item 607 —
@@ -2114,8 +2135,11 @@ limit cut the work twice: R07 beyond its baseline, R09's other renderers, R12 an
   picture: an image whose texture comes through a view binding from the form's body text (the path) and a button icon by
   collection index are both exact; a screen-level control bound to the form's text draws nothing
   (`binding_name_override` fails, F87). A world's own `world_icon` — a real frame the game takes itself at every save,
-  one per world, host only — was not drawn through any of 12 `texture_file_system` values × 2 names (only one of the
-  values has a positive control). Cost: a 960×720 PNG screen capture 105–750 KB by scene, not compressed further in the
+  one per world, host only (COMPLETED by F165: since 1.21.50 a player can also set it from a gallery picture) — was not
+  drawn through any of 12 `texture_file_system` values × 2 names (only one of the
+  values has a positive control (CORRECTED: only `InWorldDir`, perhaps none, could resolve a bare `world_icon`, and it
+  had no positive control — read 'not drawn', open and low, not closed)). Cost: a 960×720 PNG screen capture 105–750 KB
+  by scene, not compressed further in the
   pack; the native 1440×1080 window was a smaller file than its 960×720 reduction (340 against 382 KB); packs of 0.46 MB
   (the test charts only), 2.47 MB (one screenshot) and 10.06 MB (twelve) put a guest in the world 5.8 / 6.1 / about 7.6
   s after PLAY (one LAN).
@@ -2152,12 +2176,16 @@ limit cut the work twice: R07 beyond its baseline, R09's other renderers, R12 an
   the pixels outside the mask still differ from the photographer's frame (39 of them by more than 24 levels): about
   87,000 in the pond's rows, about 74,600 in the sky's (two frames of one view: about 49,800 there), about 1,900
   elsewhere — no shift left, but not pixel for pixel; unmasked 24.8–26.1 dB. An `invisibility` effect removes the
-  viewer's veil at the pose. Far viewers, a restart, zoom FOVs and another time of day or weather were not run.
+  viewer's veil at the pose. Far viewers, a restart, zoom FOVs and another time of day or weather were not run. (LIMIT:
+  the replay used the probe's own pose record, not a snapshot header rounded to 0.01; no replay from a real 0.2.1
+  snapshot was run)
 - F153 (ticking chunks; BDS only; COMPLETES F124, F128; REFINES F46's 'chunk distance² ≤ 17'; CORRECTS F23's 'rays
   throw') `world.tickingAreaManager` exists with no experiment on BDS 1.26.30.5 / 1.26.66.1 / 1.26.70.3 (its limits and
   errors run without one on 1.26.30.5 and 1.26.66.1; on 1.26.70.3 only in a world with the Beta APIs experiment — its
   presence there without one is from the runtime-API lane's dumps): `maxChunkCount` 300, per pack by the property file's
-  comment (two packs not run; BDS's default; a local world's was not seen), overlapping chunks count ONCE,
+  comment (two packs not run; BDS's default; a local world's was not seen (COMPLETED by F160: 300 in worlds the retail
+  game hosts, no experiment)), overlapping chunks count ONCE (the documentation says they 'do count', F167: budget as
+  documented),
   `createTickingArea` throws `TickingAreaError` synchronously (reason IdentifierAlreadyExists / OverChunkLimit;
   SideLengthExceeded for a 256-chunk-long area on 1.26.30.5 only), its promise resolves one tick after the last chunk
   ticks (2 ticks when the chunks are in memory; 3–4 for flat chunks that are not — never generated, or read back from
@@ -2165,15 +2193,21 @@ limit cut the work twice: R07 beyond its baseline, R09's other renderers, R12 an
   225-chunk square nobody had loaded), the areas are transient (gone after a restart on all three, after a SIGKILL and
   `/reload` on 1.26.66.1) and separate from `/tickingarea`. On BDS 1.26.66.1 a protocol bot at tick distance d = 4, 6
   and 8 ticked the clipped diamond |dx| + |dz| ≤ d + 1, |dx|, |dz| ≤ d (57 chunks at 4 — the same set as distance² ≤ 17
-  —, 109 at 6, 177 at 8; 10 and 12 not run; no game client's or local world's ticking shape was read). A simulated
+  —, 109 at 6, 177 at 8; 10 and 12 not run; no game client's or local world's ticking shape was read (COMPLETED by F158:
+  the retail Android game, as host and as guest at tick distance 4, ticks the same 57 chunks)). A simulated
   player LOADS no chunk (it ticks only chunks something else holds in memory); the protocol bot, which builds no chunks
-  itself, had its whole chunk radius in the server's memory — for a game client this is unproven: `server.properties`
+  itself, had its whole chunk radius in the server's memory — for a game client this is unproven (SETTLED by F158 for
+  render distances 7 and 12 on one emulated Android device: the server holds the whole disc and a rim; a client that
+  really builds chunks itself was not seen): `server.properties`
   has `client-side-chunk-generation-enabled=true` and `server-build-radius-ratio=Disabled` (the server then generates
-  only a share of the player's view and leaves the rest to the client). A script tells three states apart: ticking
+  only a share of the player's view and leaves the rest to the client) (Learn's scale for the ratio: 0.0 none … 1.0 all;
+  that gloss is not in the property file BDS ships). A script tells three states apart: ticking
   (`isChunkLoaded` true); in memory (false, `getBlock` undefined, a ray returns a hit whose `typeId` / `location`
-  getters throw — no cast itself threw —, light reads real, `getEntities` returns its entities); not loaded (a ray
+  getters throw — no cast itself threw —, light reads real (CORRECTED by F179: `location` reads, only the block data
+  throw; F180: a structure copy reads the type), `getEntities` returns its entities); not loaded (a ray
   returns undefined, sky light reads 15). Every ticking area also loads a non-ticking border of 2–4 chunks and generates
-  it if need be. `tickingarea add circle … 4` ticks a 9 × 9 square.
+  it if need be. (CORRECTED by F175: 2 or 3 chunks, never 4 — 3 in x if the chunk's x is even, 3 in z if its z is odd,
+  else 2) `tickingarea add circle … 4` ticks a 9 × 9 square.
 - F154 (far chunks for the picture; BDS 1.26.66.1, with three picture pairs, the timings and the cost also on 1.26.70.3
   — no frame on 1.26.30.5, the minimum game, where only F153's API ran; the shipped capture core — its 71 script files
   byte-identical with 0.2.1's — driven by a probe with no queue engine and no commit, the record encoded in one call
@@ -2187,7 +2221,9 @@ limit cut the work twice: R07 beyond its baseline, R09's other renderers, R12 an
   %): 4–13 % in the eight views from a height, 1–4 % in the three from the ground; at dusk 7 % (one pair); at night 9 %,
   0.4 % visibly; in rain 3 % and 1 %, nearly all by one level step — faint outlines (the rain fog is complete at 80
   blocks: skip the area there). Wait: 2 ticks when the chunks are in memory — seen with a protocol bot, the borders of
-  command areas and second shots, never with a game client as the host (F153) —, 6–21 ticks when the wedge's far rows
+  command areas and second shots, never with a game client as the host (F153) (COMPLETED by F159, F160: 2 ticks with a
+  game client as host and as guest at render distance 12; 7–11 ticks as host and 3–5 as guest at 7, where the wedge was
+  short) —, 6–21 ticks when the wedge's far rows
   came from disk or generation (a whole unloaded wedge: 28–32, F153); the frame is ready later than today's by 0–13
   ticks with the chunks in memory and by 14–26 after such a wait (the probe's times); script time ×1.23 in the median
   (×0.89 … ×1.65 over 25 pairs); about +1.1 ms of server CPU per tick while held (1.26.66.1, re-measured); no tick over
@@ -2199,16 +2235,28 @@ limit cut the work twice: R07 beyond its baseline, R09's other renderers, R12 an
   three runs whose own chunks were all in memory). 300 chunks hold four separate 72-chunk wedges (a fifth is refused)
   but not two photographers with frames pending in three directions each (174 chunks each). For a build: an area made
   before the enqueue can outlive its job (four early returns in the shutter); the woken far rows are 54+ blocks from
-  every player, so a shot may remove animals that stand frozen today (F157; not followed by type); the setting stays OFF
-  until a game client has been seen to hold the wedge in the server's memory — which this stand can read before any
+  every player, so a shot may remove animals that stand frozen today (F157; not followed by type) (MEASURED by F171: it
+  does, in the first tick, every untouched animal of a despawning kind; none of 148 handled ones); the setting stays OFF
+  until a game client has been seen to hold the wedge in the server's memory (COMPLETED by F159: seen at render distance
+  12, as host and as guest, on one emulated Android device; at 7 nearly always 2 or more chunks short; 8–11, an iPad and
+  a PS5 not measured) — which this stand can read before any
   tablet (the probe's `grid` and `memcheck` with the retail Android client as a guest of BDS and as the host of a local
-  world, render distances 8–16; not run). The steps: first `maxReach` 112 with the header's clamp raised and no area
+  world, render distances 8–16; not run (COMPLETED by F158–F160: run at 7 and 12; the device's ceiling is 12)). The
+  steps: first `maxReach` 112 with the header's clamp raised and no area
   (none of these risks; next to nothing at simulation distance 4, longer rays along the axes at 6, a whole frame to
-  102–104 blocks at 8), then the area only when the wedge and four chunks round it are already in memory (one ray down
-  per chunk column: about 2 ms, 6–7 ms with the margin), skipped in rain and thunder. Not seen: an iPad host, the real
-  shutter path.
+  102–104 blocks at 8), then the area only when the wedge and four chunks round it are already in memory (CORRECTED by
+  F159: with four chunks the test failed in every pose read even at render distance 12; margin 0 fires there and bounds
+  the wait only — the border may still be generated. The margin matters only if areas are ever built: F175)
+  (one ray down
+  per chunk column: about 2 ms, 6–7 ms with the margin), skipped in rain and thunder (SUPERSEDED for the four chunks,
+  not for the rain: F175's rule per chunk created nothing in level views with the player at rest; waking costs untouched
+  animals, F171, and F180 reads the land without waking it, on servers only so far. Which way 0.3 takes is the owner's
+  open decision, decision 7 of `docs/v0.3-DESIGN.md` on the local branch `docs/v0.3-design`). Not seen: an iPad
+  host, the real
+  shutter path (still open after F158–F160).
 - F155 (the runtime API; COMPLETES the stage-0 fact 'Runtime API surface ≠ typings'; BDS only) Each build binds ONE
-  STABLE surface per major: any declared 2.x up to the build's newest stable gets that newest surface (1.26.30.5 →
+  STABLE surface per major: any declared 2.x up to the build's newest stable gets that newest surface (BDS only: the
+  rule was read on no game client) (1.26.30.5 →
   server 2.8.0 / server-ui 2.1.0; 1.26.66.1 → 2.11.0 / 2.3.0; 1.26.70.3 → 2.12.0 / 2.4.0); a 2.x above the newest stable
   is refused as an invalid version, and the beta of the same major is another surface where the build has more behind
   the toggle (server-ui's beta on 1.26.30.5 and 1.26.70.3 is its stable surface). So under the add-on's manifest (2.8.0
@@ -2224,14 +2272,18 @@ limit cut the work twice: R07 beyond its baseline, R09's other renderers, R12 an
   `BlockItemFrameComponent` exists on 1.26.70.3 only — its class is exported by beta and alpha, but a frame block hands
   the component out under the beta pins only (`setFramedItem` takes a script-made photo_item and sets
   `item_frame_photo_bit`; what a client draws then was not seen).
-- F156 (TextPrimitive limits; BDS; how it draws on a client was not seen) `setText` takes at most 128 lines of at most
+- F156 (TextPrimitive limits; BDS; how it draws on a client was not seen (COMPLETED by F161: it draws on retail Android,
+  colours exact, 8 primitives with the second layer)) `setText` takes at most 128 lines of at most
   128 UTF-8 BYTES (42 three-byte glyphs); the CONSTRUCTOR throws at nothing and silently keeps an EMPTY text beyond
   those bounds — read the text back; a 160×120 glyph picture = 4 primitives (strips of 40 glyphs × 120 lines);
-  `maxShapes` 1000 is one pool shared by ALL packs and one pack's `removeAll()` removes other packs' shapes (two packs,
+  `maxShapes` 1000 is one pool shared by ALL packs and one pack's `removeAll()` removes other packs' shapes (the
+  documentation agrees, 'Removes all text primitives from the world', and says a removed shape 'can be re-added'; the
+  re-adding was not run) (two packs,
   on 1.26.66.1 and 1.26.70.3; on 1.26.30.5 only one pack's limits were measured); in 5 of 5 two-pack sessions the second
   pack's first batch of shapes kept only ONE shape a few ticks later with no removal call (cause not found: two packs
   that draw shapes disturb each other beyond the shared count); room freed by a removal counts from the next tick;
-  shapes are gone after `/reload` and a restart (1.26.66.1, 1.26.70.3; 1.26.30.5 has no `getShapes`). A sign takes 512
+  shapes are gone after `/reload` and a restart (1.26.66.1, 1.26.70.3; 1.26.30.5 has no `getShapes` (it is 2.10.0 / game
+  1.26.50, F167: no watchdog built on it on the minimum game)). A sign takes 512
   UTF-8 bytes a side; an entity's nameTag stored a whole picture text.
 - F157 (kit) `docker compose` pulls an image whose plain tag is not local even when a digest-pinned copy is: name the
   local copy exactly and set `pull_policy: never` in every compose file that must stay offline (a lane pulled
@@ -2239,7 +2291,9 @@ limit cut the work twice: R07 beyond its baseline, R09's other renderers, R12 an
   start and exits if the lookup fails (read in its entry script, not run offline — the E2E compose uses the number);
   `VERSION: EXISTING` does neither (every session log: 'Using existing bedrock server executable'). bedrock-protocol's
   RakNet needs the server's IPv4 address, not a host name. Script-spawned cows, sheep and chickens despawn within two
-  seconds when the nearest player is 56+ blocks away, name tag or not; villagers and iron golems stay. In the client's
+  seconds when the nearest player is 56+ blocks away, name tag or not; villagers and iron golems stay (CORRECTED by
+  F171, F172: true for untouched animals and a script-set `nameTag`; a name tag ITEM keeps them; the distance is about
+  44 blocks at tick distance 4, not 56). In the client's
   chat Enter sends and closes the chat (a Back after it opens the pause menu). The measuring tools of
   `spikes/real-photo-research/tools/` (PSNR cross-checked against ffmpeg, SSIM against libvmaf; a LevelDB photo-storage
   scanner; a photo-pack builder with a one-file offline page; not independently re-checked): Pillow's `reduce(3)` and
@@ -2251,6 +2305,233 @@ with a simulated player, no client on 1.26.66 — and a one-picture resource pac
 and export; the PS5's; the Education camera with the iPad as the host, and whether the iPad exports a world; a picture
 pack from an iPad host to the PS5 guest with 'Shared packs' off and on; later, with a 0.3 beta, far chunks and the
 eye-height replay on both devices.
+The stand experiment "far chunks with a game client", 2026-12-21/22 (what the server side holds in memory for a real
+game client at render distance 7 and 12, and what an area over the view wedge costs there; the client = retail Android
+1.26.71.1 in the emulator, software GPU, as a GUEST of BDS 1.26.71.1 and as the HOST of its own local worlds — never the
+iPad or the PS5; the render distance was raised to 12 for one pass with the owner's yes and put back to 7; re-checked
+from the records, not by a second device run: the guest half's numbers recounted from the saved grids in three
+independent checks, the host half's pages read again by eye from their captures; records on local branches, never
+pushed: `spikes/research-far` — `spikes/far-chunks/client/FINDINGS-c1-guest.md` — and `spikes/real-photo-r2` —
+`spikes/real-photo-research/host-world/FINDINGS-c1-host.md`):
+- F158 (the server's memory against a GAME client's render distance; COMPLETES F153; retail Android 1.26.71.1 in the
+  emulator — memory tier Mid, simulation distance 4, one player at rest, seed 20261219 — as the host of its own world
+  and as a guest of BDS 1.26.71.1, view-distance 32; re-checked from the saved grids and the page captures) The server
+  side holds the whole disc of the render distance set in the game and a rim of up to about 2 chunks, not only the
+  ticking range and its border. Ticking / in memory beside it: 57 / 150 at render distance 7, 57 / 534 at 12 — 207 and
+  591 chunks, whole to Chebyshev radius 5 / 9 and Euclidean radius 7 / 12, the farthest chunk at 8.54 / 14.32 (disc and
+  farthest chunk read as guest); along x 7 / 13 chunks, along z 8 / 14, a stepped outline. The ticking set is F153's
+  clipped diamond of 57 at both. Host and guest agree ring by ring out to ring 12, the edge of the host's grid; the 591
+  are chunk for chunk the protocol bot's set at radius 12. On BDS the set is the same with
+  `client-side-chunk-generation-enabled` true or false — but both scenes were sent the same number of LevelChunk packets
+  (397 / 397 at 7, 1,090 / 1,090 at 12), so nothing shows that client-side generation ever took effect with this client:
+  what the server holds for a client that does build chunks itself was not seen. The rim shifts with the player's chunk:
+  at the one odd chunk row read (host, z −35, at 12) north reached 13, not 14. After an 800-block teleport the place was
+  complete within 30 ticks (10 on flat land) at 7 and 50 at 12. No script reads the setting:
+  `clientSystemInfo.maxRenderDistance` said 12 at both, the device's ceiling. Not seen: render distances 8–11 and above
+  12, other simulation distances, an iPad or PS5, a guest of a world another device hosts, a second player, a moving
+  player, an odd chunk x, a server view-distance below the client's.
+- F159 (the view wedge and the far area's cost at render distance 7 and 12; COMPLETES F154; F158's stand; level views
+  along the axes, a standing player, the far lane's probe — not the real shutter path) At 12 the 112-block wedge (72 or
+  80 chunks) was whole in the server's memory at all four axis yaws, for host and guest; an area over it was ready in 2
+  ticks (34 and 56 ms as host, 95 and 100 ms as guest) and added no chunk. At 7 it lacked 2 chunks at every axis yaw at
+  the wild spawn and 2–12 on a flat world with the player on a chunk's edge; the cheap form was skipped at each first
+  try (guest; not tried as host), the full area was ready in 5 / 5 / 3 ticks as guest and 7 / 10 / 11 as host and left
+  46 (guest) and 54 (host) chunks more in memory, most of them outside its own box and still there a minute later — a
+  second shot then passes the gate the first one failed. How many are missing depends on the place in the chunk and the
+  yaw: one wedge at 7 was whole (the host's second place, east, 72 chunks; the resting set alone covers it), and a desk
+  model over the saved sets finds 0–17 missing and a whole wedge in 4 of 240 level views at 7, in 240 of 240 at 12. The
+  gate's margin: with F154's four chunks it failed at 12 in every pose read (2 of 272 or 288 columns), and the model
+  passes it in 4 of 240 level views; margin 3 passes in 88, margin 2 in 232, margins 0 and 1 in all. Margin 0 fired at
+  12, but it bounds the WAIT only: the 2 ticks come from the area's own chunks being in memory, 'nothing added' from its
+  border being there too — where the border is not, the area still loads it, or generates it for good, behind the frame
+  (F154's three runs: 30–34 chunks). F154's condition for the setting ('until a game client has been seen to hold the
+  wedge') is therefore met at 12 on this one device; at 7 the wedge is nearly always short; it removes the doubt about
+  the mechanism and does not by itself ask for 'on by default'. Test the chunks for every shot, never a render-distance
+  number; right after a teleport the test refuses until the view has arrived. Only from the bot's sets, no game client:
+  at 8 the level wedge is whole in 86 of 240 views, at 10 in 232. The far shots here show reach (112 blocks against 58),
+  not a better picture: in the wild scenes leaves filled the view.
+- F160 (far chunks in a world the game HOSTS; COMPLETES F153, F154; retail Android 1.26.71.1, three local worlds — two
+  Survival, one Creative —, cheats off, the captured experiment switches off, Beta APIs among them; the pack asks for
+  the stable server 2.8.0) `world.tickingAreaManager` is there, `maxChunkCount` 300; areas over a 72-chunk wedge were
+  created, ready and removed in all three worlds, five times, with 0 areas left. F153's three states read as on BDS on
+  every one of the 625 columns, ray and sky light agreeing. At all five area tests 70 or all 72 of the box's chunks were
+  already ticking or in memory: the wait for a box wholly not loaded was not measured on a hosting client. The border
+  can come after the promise (373 chunks not loaded when the area was ready, 364 after its removal). A flight leaves a
+  trail behind the player — a strip 15 chunks wide at 7, still there eight minutes after the arrival —, Save & Quit and
+  a re-entry clear it and an area's leftover: the grid is a fresh spawn's again, the player's position, height and
+  flight survive. A turn of the look loads nothing. A script's console lines do not reach the device log: read the
+  probe's pages. Not seen: a frame shot through an area by a hosting client, its frame rate or tick length meanwhile,
+  how packs share the 300 there, an iPad, a PS5, Realms, older game versions.
+- F161 (a TextPrimitive picture on a real client; COMPLETES F156; retail Android 1.26.71.1 as a guest of BDS 1.26.71.1,
+  a flat world at noon, one picture on a wall) The 160×120 glyph picture (four strips of 40 × 120, scale 0.05) draws
+  whole. Rotation Y 0 faces a viewer who looks +z; turned away and with `backfaceVisible` / `textBackfaceVisible` false
+  it is not drawn. A cell is 0.267 of the scale's unit (0.0133 blocks; the picture 2.13 × 1.60); the text is centred on
+  x and its centre sits about (lines − 1) × 0.118 blocks ABOVE its location at scale 0.05 (measured with 16 and 120
+  lines at this one scale) — place it by that offset; a location below the world's floor works. Rows touch, strips meet.
+  One layer shows thin see-through vertical lines between glyphs; a second layer half a cell to the side and 0.002
+  blocks behind (8 primitives a picture) closes them, seen from 4 blocks straight on only. The colours of 72 sampled
+  patches (8 bars, 16 greys, 3 × 16 ramp steps) equal the chart. At 16 blocks fine detail aliases (0.7 px a cell); from
+  45 degrees one layer shows more gaps and single-pixel holes. `depthTest` was on, but no block stood in front:
+  occlusion is not shown apart from back-face hiding. Not seen: night, rain, fog, Vibrant Visuals, other GUI scales, the
+  double layer from the side or afar, several pictures at once, an iPad or PS5. F156's limits stand: 8 of a pool of 1000
+  shared by all packs, gone after a restart or `/reload`, never `removeAll()`.
+- F162 (kit) The Render Distance slider of the emulator's game (Settings → Video, 2400×1080): eight stops one chunk
+  apart, 5 to 12, the knob's centre at x = 900 + 200 per stop (READ: 7 at 1300, 8 at 1500, 12 at 2300, the last; the
+  others follow from the spacing); a plain tap on the track puts the knob on that stop, no dialog, from 8 up the
+  description turns into a warning; the track's y depends on the scroll — read it off a fresh capture. It is a setting
+  of the shared emulator: raised only with the owner's yes for that session. The far lane's `client/c.sh` keeps the
+  record: `rd found` → `rd raise` (refused without `FAR_RD_RAISE=yes`; writes 'RENDER DISTANCE CHANGED … as found: 7
+  chunks' into the emulator lock's owner file) → `rd raised` → `rd end`, each with its captures, and `emu unlock`
+  refuses while the found value is not back and captured. Capture EVERY row of the pane before a change, Frame pacing at
+  its end too. A settings switch under a touch highlight has a grey knob, (177,178,181) for (208,209,212): it was NOT
+  toggled. Swipe the pane from its empty margin (x 830). In a world: whole-screen OCR loses a form's lines — crop the
+  form, halve it, OCR, check the sums; two 90-ms touches 0.25 s apart on the jump button start Creative flight, one
+  joystick swipe flies 110–150 blocks in 29 s; use Creative for a second place (a Survival player drowned twice on the
+  walk).
+Checked while answering the outside review of Stage R2's report, 2026-12-22 (a claim-by-claim check against primary
+sources — Minecraft Help, Mojang's protocol pages and schemas, bedrock-samples, Learn, the makers' own pages —, the
+shipped code and the stand's earlier records: read, NOT run, unless an entry says otherwise; the check itself was not
+repeated by a skeptic):
+- F163 (the pose is in every snapshot; the shipped code and a genuine 0.1.2 fixture) `filmcam:snap.h` and a Photo Frame
+  record's `snap.h` hold eye, yaw, pitch, vfov, dim, by and byId whatever `captionCoords` says — that setting is read at
+  viewing time only. So a given-away photograph names its place as soon as a replay from the header exists. `eye` is the
+  head in every 0.2.1 shot (no origin is passed); the header holds no stance; `pictureHeaderError` does not validate the
+  pose: a replay checks it itself.
+- F164 (External storage; Minecraft Help, read 2026-12-22; nothing tried) Worlds made while File Storage Location is
+  External can be copied from `Android/data/com.mojang.minecraftpe/files/games/com.mojang/minecraftWorlds`. The switch
+  is the game's, not a world's, and changes which worlds the Play screen lists. The row is on the stand's Storage page
+  (capture of 2026-12-18, game 1.26.70.3): External | Application, Application selected, the Clear / Delete screenshot
+  buttons under it.
+- F165 (the game's screenshot gallery; Minecraft Help and the pre-look of 2026-12-21) Screenshots are local, 100 at
+  most, one store per device, deletion is final. A picture's Manage list: Go to storage settings / Delete screenshot /
+  Set World thumbnail. A world's image can be a gallery picture since 1.21.50, through an Ore UI editor (1.21.40); the
+  26.50 changelog line is a fix. The profile showcase (1.21.50, up to 4 pictures) is a second official way for others to
+  see a real screenshot, not an add-on path. The controller hotkey is L1+R1 since 1.21.30 (our injected L1+R1 took
+  none).
+- F166 (the protocol, read again independently: the portal's pages and the JSON schemas, protocols 2225 and 2259;
+  COMPLETES F142) The pages of 73, 97, 99, 137, 171, 300, 324, 68 and 121 are as F142 has them. `Photo Data` has
+  `maxLength` 20,971,520; the `[uuid].jpeg` pattern is on `Photo Name` only. PhotoInfoRequest: added at 173 (protocol
+  464), moved to 0 (471), back to 173 (475), touched in 503, deprecated and removed (582). 324 is marked Internal and is
+  absent from server-net's 243 names. 68's client pixels are at most 16,384. 121 has a 'Server Built Chunks List'
+  (empty, 9–10 B a packet, in every session recorded up to then) and StartGame a 'Server Enabled ClientSide Generation'.
+  The packet statistic lists 300 whenever a script moved a camera.
+- F167 (the Script API from Mojang's files: bedrock-samples v1.26.70.3 and v1.27.0.22-preview, and Learn; read, not run)
+  `TickingAreaManager` is stable since 2.6.0 / game 1.26.10; its documented contract: per pack, cannot touch other
+  packs' areas, overlapping chunks 'do count' (F153 measured once), not in restricted execution, 255 chunks a side.
+  `getShapes` is 2.10.0 (game 1.26.50), `lineGapHeight` 2.11.0 (game 1.26.60), `hiddenFrom` / `defaultVisibleToAll`
+  2.12.0. `chunkLoad` / `chunkUnload` are 2.14.0-beta only and follow `isChunkLoaded` ('finished loading and has begun
+  ticking'): no reading of the memory. No capture symbol through Preview 27.0.22; 83 commands. `minecraft:camera` is
+  published vanilla data: camera.json has five timing and ratio fields; the two we had measured agree (bars 0.08 of the
+  height, F84; the picture 1.0 s, F141 read 0.95–0.97). The per-version metadata is edited after the fact: only a
+  runtime test counts.
+- F168 (JSON UI from the vanilla files, v1.26.70.3; five files byte-identical from v1.26.60.5 to the preview) `photos`
+  and `book_pages` are the Portfolio's and the Book's collections; `local_worlds` belongs to the legacy Play screen; the
+  gallery has no JSON UI screen among the 201 UI files; the Book's export, reader and photo-page buttons sit under `(not
+  $education_edition)`.
+- F169 (other add-ons, by their makers' pages; not run) Camera Add-On (Gamemode One, 2026-12-01) casts rays and draws
+  stored approximations of textures ('not a screenshot') and hangs photographs on walls; its bug list names text not
+  shown below 8 chunks of render distance (F161's picture drew at 7). Vibrant Memories sells saved camera angles.
+- F170 (kit) The stand's game is 1.26.71.1 (versionCode 972607101) since 2026-12-21, with BDS 1.26.71.1 beside
+  1.26.70.3. The API surface and server-net of 1.26.71.1 were not dumped.
+Step 0 of the 0.3 far-land design and reading land asleep, 2026-12-22 (BDS 1.26.66.1 in Docker on a busy Mac, a protocol
+bot as the one player, no game client, tick distance 4, default terrain, peaceful, noon, clear, unless an entry says
+otherwise; other builds — 1.26.30.5, 1.26.70.3, 1.26.71.1 — only where named; "asleep" = in the server's memory and not
+ticking, F153's second state; each lane re-checked by a skeptic — step 0 from the raw evidence, the read-asleep probe
+also re-run with readers of its own in fresh worlds —, whose narrower wording stands here; records on the local branch
+`spikes/research-far`, never pushed: `spikes/far-chunks/` FINDINGS-step0-m1.md, FINDINGS-step0-m2.md and
+FINDINGS-read-asleep.md):
+- F171 (animals in woken far land; COMPLETES F154, CORRECTS F157; bot at radius 12, animals 73–118 blocks away in asleep
+  chunks, 58 covers of four areas / 27 chunks, a twin site without covers, every animal counted by entity id) The FIRST
+  tick of a wake removes every animal of a despawning kind that no player has handled; later covers take nothing more,
+  so a shorter hold cannot help. Script-spawned cow, sheep, pig and chicken: 12 of 12 gone on the covered side, 12 of 12
+  kept on the twin, then 12 of 12 gone there too once it was woken. The game's own later spawns: 11 of 13 gone (the 2
+  that stayed: the village's horses), the twin 0 of 12, then 10 of 12. 57–64 blocks out: 4 of 4. Handled animals: 0 of
+  148 lost (116 under covers, 32 under command areas) — fed, bred, only lured with food, leashed, name tag ITEM, tamed
+  wolves, spawn eggs, bucket fish, thrown eggs, sheared, milked (4 each for leash, tag, tamed, egg, bucket; 2 each for
+  shears, milking); `/summon`ed animals and villagers stay; the mark survives a server restart (34 of 34). A script-set
+  `nameTag` does not protect (4 of 4 gone on each side). `getEntities` lists the animals of asleep chunks (127 of 127,
+  105 of 105); no script-readable mark of a handled one was found (not searched in depth). No animal was seen in land
+  that had never ticked. Not run: difficulties above peaceful, untouched animals at night, wild fish and fenced-in wild
+  animals (their loss is an inference), tamed cats, horses and parrots, tick distances above 4, other versions, a game
+  client, how often frozen untouched animals occur in ordinary play.
+- F172 (the game's own removal at tick distance 4; F171's stand) An untouched animal in ticking land goes when the only
+  player is 44.2–45.0 blocks away (32 of 32 in 4 runs, walking and flying); frozen ones go as their chunks begin to tick
+  when the player comes back overland (16 of 16 at 55–79 blocks, 2 runs); after a teleport away and back beside them 8
+  of 8 were alive (1 run). So a cover's EXTRA loss is animals frozen because the last player near them teleported or
+  left the game (died or took a portal: reasoned). The bot moved by a teleport every tick.
+- F173 (kinds, one script-spawned untouched specimen each — wolf two —, 3 covers, by census, no twin: a first list, no
+  table to code against) Removed (25): horse, donkey, mule, llama, rabbit, goat, mooshroom, camel, cat, ocelot, parrot,
+  armadillo, wolf, panda, polar bear, turtle, frog, strider, axolotl, cod, salmon, squid, dolphin, tropical fish,
+  pufferfish. Stayed (13): villager, wandering trader, iron, snow and copper golem, bee, allay, sniffer, armor stand,
+  minecart, chest minecart, boat, chest boat. Fox: no reading.
+- F174 (several ticking areas in one tick; COMPLETES F153, F63) 2–9 areas over chunks in memory: every covered chunk
+  reads `isChunkLoaded` true at the first look, 1 tick after the call (182 of 182 covers at rest, 239 of 239 made while
+  the bot moved 0.8–1.6 blocks a tick), the last promise after at most 2 ticks (3 once), no error; 15 covers of 3–8
+  areas on 1.26.30.5 alike (emulated host). The areas of one cover do not resolve together: wait for the chunks. No ray
+  was cast at tick 1. After `removeTickingArea` `isChunkLoaded` and rays hold in the same tick and 1 tick later; both
+  are gone from tick 2 on (188 of 188, at rest).
+- F175 (the border of a ticking area; CORRECTS F153's '2–4') A ticking chunk loads 3 chunks either side in x if its x is
+  even, else 2; in z 3 if its z is odd, else 2; an area's border is the union, whatever its size and whether the land is
+  on disk. 16 of 16 border runs and all 56 covers that loaded land: 0 chunks wrong; the retail Android client's three
+  first tries at render distance 7 (F159, as guest) fit too; four borders on 1.26.30.5 are reported to fit. With the
+  area's own chunks in memory the border comes at tick 6–7, after the promise; at the edge of a player's set the new
+  chunks stay (≥ 60 s in the two runs watched), far from everybody they are gone by tick 20. A cover of chunks whose
+  whole border is in memory creates nothing: 0 new in 16 poses (radius 7 and 8), mean reach 93 blocks at 7 and 102.5 at
+  8 — by arithmetic 91–96 and 101–106, 107.8–108 at 9, 108 from 10 (today 71 at 7); at 7 the edge is uneven and no level
+  view is whole to 108. Without the test: 30 new chunks a photo at 7 (16–44), 15 at 8 (4–34); by arithmetic at most 48
+  and 42. Margin 3 is safe too but gives 73.5 at 7; margin 2 picks the rule's chunks in every set seen and is not proven
+  for land held in other ways. Level views, player at rest. The disk size of created chunks could not be read. Why the
+  engine does it is unknown; a hosted world was not checked.
+- F176 (loaded sets at rest by the parity of the player's chunk; COMPLETES F158; the bot) In memory only: 150–170 chunks
+  at radius 7, 204–246 at 8, 284–298 at 9, 330–360 at 10, 422–440 at 11, 490–534 at 12, 682–712 at 14, 906–934 at 16; 57
+  tick in all. The even/even set equals the retail Android client's (guest) chunk for chunk at 7 (207) and 12 (591). No
+  client was read at an odd chunk or at 8–11. The set at 7, even x / odd z, has 12 chunks F175's rule does not explain.
+  After a far teleport every chunk a level view crosses is there in 29–37 ticks at 7, 60–75 at 12 (four yaws; at 7 one
+  yaw never: 1 of its 45 chunks is outside the set at rest).
+- F177 (script times of far tests, this Mac, 1-ms clock) 12 × 9 rays to 108 blocks: 2.2 ms in the median, 16 at worst
+  (only 2 of 24 views met asleep land). Chunk states (`isChunkLoaded`, a ray down where it is false): 1 ms for 72
+  columns, 6–8 for 272. A plan of areas: 5–6 ms with margin 0, 9–10 with the exact rule, 10–11 with margin 3, 20 at
+  worst, at one place — the walk costs more than the reads. A tablet: unknown.
+- F178 (a far frame on the minimum game; COMPLETES F154; BDS 1.26.30.5, flat scene, emulated host, simulated player)
+  With one area of 72 chunks and `maxReach` 112 the unchanged capture core draws an 80-block tower (161 of 161 pixels)
+  and most of a 100-block one (98 of 126), 0 throws; without it neither. One pose, shot twice, pixels counted and never
+  looked at.
+- F179 (the PLACE of a ray's hit in an asleep chunk; CORRECTS F46, F153; the same on 1.26.30.5, 1.26.66.1, 1.26.70.3 and
+  1.26.71.1) `hit.block.location`, `x / y / z`, `isValid` (false: a test without an exception) and `hit.face` read right
+  and do not throw (2,390 of 2,390 picture rays on 1.26.66.1 in the re-run); `faceLocation` too (837 of 837, first run
+  only, not on 1.26.71.1). `typeId`, `permutation` and the other block data throw LocationInUnloadedChunkError; a handle
+  kept from ticking days gives only the place. `getTopmostBlock` gives the height (1,024 of 1,024 on 1.26.66.1, one
+  column on the other two of the first run; it skips water, plants, torches and leaves and says y 319 where nothing is
+  loaded). `getLightLevel` / `getSkyLightLevel` read right (10,752 of 10,752 cells on the first three versions, one
+  built scene at noon that had ticked; never-ticked land not compared).
+- F180 (the TYPE of an asleep block, without waking it; COMPLETES F88) `world.structureManager.createFromWorld(…, {
+  saveMode: Memory, includeEntities: false })` copies asleep land; `getBlockPermutation` and `getIsWaterlogged` give
+  exact type, states and waterlogging: 17,600 of 17,600 cells of 1,202–1,349 block types on each of 1.26.30.5,
+  1.26.66.1, 1.26.70.3 and 1.26.71.1; 200 of 200 blocks set in the last tick before the freeze; never-ticked natural
+  land predicted and then woken 72,704 of 72,704 on 1.26.66.1, other boxes differing only by what waking changes (bubble
+  columns grow in ticks 1–5, seen tick by tick on 1.26.30.5; water flows; one grass cell became dirt). Nether and End on
+  1.26.66.1 (11 nylium cells of 65,536 differ, most likely changed after waking). **The box needs one spare cell on
+  EVERY side** (3 × 3 × 3; 18 × 18 × 18 for a 16-cube): 1 × 3 × 1 returns air for beds and double chests, 1 × 1 × 1 also
+  for doors and two-block plants. **Land that is not loaded copies as air without an error**: copy only where a ray has
+  just hit, in the same tick (12,933 such copies in flight on 1.26.66.1, none air). Nothing woke, loaded or was
+  generated: on 1.26.66.1 by canary animals (8 of 8 over some 13,000 ticks, then all 8 removed by a real wake), a
+  per-tick watch and the chunk grid; on the others, with no player there, by the last two only. Not run: a hosted world,
+  a game client, a device; custom blocks, block-entity contents, copies with entities, tick distances above 4.
+- F181 (what does not read asleep land; three versions unless said) `getBlock` undefined; `getBlocks` / `containsBlock`
+  with `allowUnloadedChunks` true empty / false without an error, else they throw; `getBiome` throws, `containsBiomes`
+  throws UnloadedChunksError (one version) — so neither the biome nor a `map_color` tint is known there; `testforblock`,
+  `execute if block`, `/structure save … memory` answer 0 for right and wrong alike (`testforblocks` on 1.26.66.1).
+  `includeTypes` is a rough test only: seagrass, kelp, bubble_column and a waterlogged block entered through its water
+  do not answer to their own type.
+- F182 (the cost of F180, this Mac) 0.01–0.04 ms more per asleep ray; an 18-cube 0.25 ms on plain land, 0.7–0.8 on a box
+  of many types; 160 × 120 with 1,335 asleep rays: 328 ms casts alone, 342 with 18-cubes, 354 with a 1 × 3 × 1 copy a
+  ray (too thin, F180); 64 × 384 × 64, the largest box, 67 ms (once). 20,000 copies made and deleted: times and
+  `getWorldStructureIds` flat, process memory not read. 3 × 3 × 3 not timed; a tablet unknown.
+- F183 (kit) Food in a simulated player's hand protects cows, sheep and chickens near it from despawning: keep it away
+  from any 'untouched' group. `m1.*` ops share one registry: one at a time. An answer line of about 70 KB froze the
+  server's console: long answers go out in parts. After a server restart canaries are not listed until their land ticks;
+  `/reload` keeps bot, frozen land and canaries, and is enough after a change of an existing probe file. After a restart
+  the bot comes back at the world's spawn. The bot variant's port is 19355 on both ends.
 
 ## Testing
 - `npm test` (unit: 1377 tests on the 0.2.1 build's tree, a9d82a8, 2026-12-18 — 1375 pass + 2 skip without the classic
