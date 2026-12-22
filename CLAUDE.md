@@ -98,6 +98,26 @@ Owner decisions:
   (https://github.com/kvadrage/minecraft-film-camera/releases/tag/v0.2.1-beta) carries the very file every gate tested
   (FilmCamera-v0.2.1.mcaddon, 630,300 B, sha1 e52554013146ad00988c0cf9ccf8df4d991e0c64 — GitHub's sha256 of the asset
   equals the file's; tag v0.2.1-beta = 18b0ce3); the release link went by email to the beta tester's address.
+- 2026-12-19: the owner brought Codex's second brief, **Stage R2** — thirteen experiments R01–R13 (the Education photo
+  pipeline through the item registry, recipes and loot, a legacy camera component of our own, the world's Education
+  option, the native photo storage, the tripod camera; the game's own screenshot and a button of ours for it; JSON UI
+  renderers and image sources; a real picture brought back through a resource pack; the live replay; a frozen copy;
+  improving the add-on's own picture) with Mojang's network protocol documentation as its new source. The brief is a
+  local file of the owner's checkout, `docs/research/claude-code-real-photo-stage-r2-ru.md` (Russian; not committed —
+  the owner's document). Its terms: experiments on the stand only, production code untouched, nothing published or
+  pushed; the goal — a real client picture obtained, kept and handed between the iPad and the PS5 inside the ordinary
+  game. Run on 2026-12-19 … 21 in the research worktrees (branches `spikes/real-photo-r2`, `spikes/research-client`,
+  `spikes/research-bds`, `spikes/research-far` — local only, never pushed).
+- 2026-12-21 (Stage R2's report): on the stand the answer is **no** — no path an add-on can follow was found to keep
+  a real client photograph (F140: 'not found', not 'impossible'; nothing ran on the iPad or the PS5); the owner: **the
+  stage's verified facts go into this file** ("Да, записывай": F140–F157 below). The research branches stay local.
+  What the stage recommends waits for the owner's decision: to keep the add-on's own picture as THE photograph and,
+  for 0.3, far chunks for that picture behind a world setting that starts OFF (F153, F154); the live replay was
+  decided for 0.3 on 2026-12-18 — the stage measured its eye height (F152). Four tests only the owner's iPad and PS5
+  can run also wait (the devices' own screenshots, the Education camera with the iPad as the host, a picture pack from
+  the iPad to the PS5; their Russian steps and two probe files went to the owner with the report), and the stage's
+  report for Codex, with the request for the next step, went to the owner the same day (`CODEX-REPORT-ru.md` beside
+  the stage's records on `spikes/real-photo-r2`).
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
@@ -142,7 +162,12 @@ approvals (above): `feat/v0.2` fast-forwarded to the gate's head, pushed and mad
 pre-release `v0.2.1-beta` with that file (tag = 18b0ce3: the gate's head and two comment / spelling commits, `src/`
 as built), the release link by email to the beta tester. **Now: the beta itself** on the owner's iPad + PS5
 (`docs/BETA-TEST-ru.md`; its answers and the open questions of QUESTIONS.md decide 0.2.2 or 0.3 — any fixed build is
-a NEW version). **0.2.0 is the internal candidate**
+a NEW version). **Beside the beta, research only** (no `src/` change, nothing in any build): Stage R2, 2026-12-19 … 21
+— whether an add-on can obtain, keep and hand over a real client photograph. No way was found on the stand (F140–F157:
+'not found', not 'impossible' — the iPad and the PS5 were not seen); the stage recommends keeping the add-on's own
+picture as THE photograph and, for 0.3, far chunks for that picture (F153, F154) — both wait for the owner's decision;
+the live replay is already decided for 0.3 (2026-12-18), the stage measured its eye height (F152); four tests wait for
+the owner's iPad and PS5 (the owner decisions of 2026-12-19 and 2026-12-21). **0.2.0 is the internal candidate**
 (`dist/FilmCamera-v0.2.0.mcaddon`, sha1 cda6fad8…, src = 4d4a2b0's; the manifests said 0.2.0 from the bump d3663aa
 until the 0.2.1 bump of 2026-12-18): the beta gate (2026-12-18, F90–F99) imported it on the test emulator, so it is
 never handed out. 0.2.1 = the candidate + the gate's fixes + a colour round,
@@ -889,7 +914,9 @@ Stage 0, 2026-12-12 (`spikes/stage0/`, details and frames in `docs/DESIGN.md` F1
   `Player.setPropertyOverrideForEntity`, `CameraFovOptions`; on BDS 1.21.100.7 none of them, and `/camera … fov_set`
   is a syntax error there. The engine binds the newest compatible 2.x → feature-detect or raise the manifest version.
   First stable (research): setFov 2.2.0 / game 1.21.111; light levels + getBiome 2.3.0 / 1.21.120; getAABB 2.4.0 /
-  1.21.130. The E2E test build's beta gametest dependency is NOT what exposes them (checked without it).
+  1.21.130. The E2E test build's beta gametest dependency is NOT what exposes them (checked without it). (COMPLETED by
+  F155: on BDS each build binds its newest stable 2.x surface for any declared 2.x up to that one; a higher one is refused
+  as an invalid version.)
 - **FOV floor 30°:** `camera.setFov({fov})` throws below 30 ("Custom FOV must be within [30.0, 110.0]");
   `/camera @s fov_set 10` silently renders as 30. Zoom by FOV is ~2–2.3× at most (retail). No clearFov in the API —
   restore with `/camera @s fov_clear`.
@@ -907,7 +934,8 @@ Stage 0, 2026-12-12 (`spikes/stage0/`, details and frames in `docs/DESIGN.md` F1
   `getAABB()` every 3 ticks makes mobs glow for that player only (retail). Filter non-living entities (armor stands).
 - **Raycast photo:** `getBlockFromRay` ≈ 12 µs per ray (2000 rays × 64 blocks = 24 ms, BDS under emulation); a 48×27
   photo with entity boxes took 69 ms on BDS / 31–39 ms in the retail scene → spread over ticks. Rays into an unloaded
-  chunk THROW ("not in a chunk currently loaded and ticking"); glass stops a ray (re-cast behind see-through blocks).
+  chunk THROW ("not in a chunk currently loaded and ticking") (CORRECTED by F46 and F153: no cast threw — the hit's
+  getters throw; through unloaded space a ray returns undefined); glass stops a ray (re-cast behind see-through blocks).
 - **map_color:** `block.getComponent("minecraft:map_color")` exists only on tinted blocks (grass_block, short_grass,
   oak_leaves, water → `tintedColor` with the biome tint, tint Grass/DefaultFoliage/Water); stone, sand, wool, glass,
   lava, logs, dirt, snow, torch, campfire, magma have none → ship our own block colour table. (CORRECTED for BDS
@@ -958,7 +986,8 @@ Stage 1, 2026-12-12 (`spikes/stage1/FINDINGS.md`; BDS 1.26.30.5 / 1.26.66.1 / 1.
 - F23 Rays: passable shapes hit by their real shape; light_block never hit; structure_void only with passable; barrier
   always; glass full-cell, panes/bars by shape; excludeTypes SKIPS and continues (×1.5–2 cost), excludeTags ['glass']
   does nothing; water hit only air→water; maxDistance floored and inclusive (refined by F46: it counts cell steps); a ray that would hit in a non-ticking
-  chunk throws, one crossing only unloaded space returns undefined. F24 (refines F7) a ray 18–19.5 µs (1.26.30.5 /
+  chunk throws (CORRECTED by F46 and F153: the cast returns a hit whose getters throw), one crossing only unloaded space
+  returns undefined. F24 (refines F7) a ray 18–19.5 µs (1.26.30.5 /
   1.26.66.1), 7–8 µs (1.26.70.3); light pair 1.5–2.5 µs; an 80×60 photo ≈ 5,400 rays + ~300 light reads.
   F25 Scheduling: a `system.runInterval` slice of 5 ms/tick keeps 20 TPS, 1.15–1.66 s per 80×60 photo; a runJob that
   busy-yields drops the server to ~1.7 TPS; BDS default watchdog prints nothing even for 400 ms spikes.
@@ -1028,7 +1057,8 @@ committed E2E or unit test of its area):
 - F46 (B) `getBlockFromRay` maxDistance counts CELL STEPS (≈ |Δx|+|Δy|+|Δz| of the cells), inclusive: a block 67.7
   blocks out on a diagonal is missed with 70 and hit with 100 → cast with core `castSteps(from, dir, dist)`.
   `isChunkLoaded()` is true exactly for TICKING chunks (ticking areas, and per player chunk distance² ≤ 17 at tick
-  distance 4); outside them chunks can still be in memory: `getBlock` → undefined, and a ray can RETURN a hit whose
+  distance 4 — REFINED by F153: a clipped diamond |dx| + |dz| ≤ d + 1, |dx|, |dz| ≤ d, seen at tick distances 4, 6 and 8; a
+  simulated player ticks it only where something else holds the chunks in memory); outside them chunks can still be in memory: `getBlock` → undefined, and a ray can RETURN a hit whose
   `block.typeId` / `location` getters throw LocationInUnloadedChunkError (read them inside the try). Chaining a
   `getItem()` copy's ItemInventoryComponent container CRASHES BDS 1.26.66.1 — hold the stack in a local first.
   after.playerSpawn of a new simulated player fires later in its spawn tick (items given in that tick are seen).
@@ -1295,6 +1325,7 @@ re-scanned the worlds; BDS 1.26.30.5 / 1.26.66.1 / 1.26.70.3, cheats off unless 
 in the emulator against BDS 1.26.70.3):
 - F83 **No add-on path keeps a real client frame.** The pixels never leave the photographer's device; in an ordinary
   world an image reaches another player only through the world's resource packs or the add-on's own drawn data.
+  (COMPLETED by F140: also when the game itself hosts the world; 'not found on the stand', not 'impossible'.)
 - F84 (the Education items) In an ordinary world `minecraft:camera`, `minecraft:item.camera`, `minecraft:portfolio` and
   `minecraft:photo_item` are no registered item types (ItemTypes.get undefined, getAll has none, `/give` 'Syntax error:
   Unexpected'), but `new ItemStack('minecraft:camera')` works on all three builds (portfolio and photo_item from
@@ -1302,22 +1333,25 @@ in the emulator against BDS 1.26.70.3):
   minecraft:item.camera (back as minecraft:camera after a reload). The script-made camera behaves as vanilla: a charged
   use of 100000 ticks, used on a block it spawns minecraft:tripod_camera. On the retail client it plays the Education
   shot — letterbox bars (43 of 540 rows), a black frame, then for ~1 s a polaroid holding a real 1:1 crop of the screen
+  (CORRECTED by F141: 919×796 px of the view — centred in width, 60 px above the middle — drawn at 0.80, not a 1:1 crop)
   — and keeps NOTHING: no Photo item, the Portfolio says 'You currently have no photos…', [Add Photo] does not count a
   script-made photo_item, no gallery item, no file on shared storage, no record in the world's LevelDB. The tripod's
   'Take Picture' draws nothing. The world's Education flag (level.dat `educationFeaturesEnabled`, throwaway copies; on
   the device the cheat option 'Minecraft Education features', greyed until cheats are on) adds chemistry only (+172
-  item types, +2 entities on every build) — no camera, no portfolio, `/takepicture` 'Unknown command'.
+  item types, +2 entities on every build) — no camera, no portfolio, `/takepicture` 'Unknown command'. (COMPLETED by
+  F140, F143, F144 and F147.)
 - F85 (item JSON) A format-1.10 item with `minecraft:use_duration` + the `minecraft:camera` component gets the charged
   use on BDS (itemStartUse 90000); in format 1.21.120 the component is ignored. BDS writes NO content-log line even for
-  an unknown item component — an empty content log proves nothing about item components.
+  an unknown item component — an empty content log proves nothing about item components. (COMPLETED by F145.)
 - F86 (the game's screenshot, retail) The pause menu's screenshot keeps a clean central 16:9 crop at screen scale (no
   HUD, held item or RP controls) in Profile → Screenshot gallery (1/100) of that device only. Two buttons inserted at the
-  end of hud_screen's root_panel get no touch; `button.screenshot` as a server form's button does nothing.
+  end of hud_screen's root_panel get no touch; `button.screenshot` as a server form's button does nothing. (COMPLETED by
+  F148: a pause-screen button of ours does take it.)
 - F87 (JSON UI, retail) Form image controls draw the game's own textures by path (`textures/blocks/diamond_block`,
   grass, leaves, glass; uv / uv_size crop; a missing path draws the checker) with no texel in our pack; 1,000 static
   tiles add ~0.1–0.17 s to a form's content. A form draws axis-aligned images only — no perspective, so not a photo.
   Choosing the texture from the form's text: binding_name_override and a literal '#form_text' fail; a view binding and
-  button icons are untried.
+  button icons are untried. (COMPLETED by F149: both work, pixel-exact.)
 - F88 (StructureManager) createFromWorld of 64³: 8–17 ms; place of 64³: 158–299 ms in one tick; 65×1×1 throws; a placed
   copy is alive — copied mobs are new entities that walk and the originals stay (every placement duplicates them); 16³
   ≈ 20 KB raw (~1 KB deflated), 64³ ≈ 1.05 MB raw (~56 KB deflated) in LevelDB.
@@ -1333,7 +1367,8 @@ in the emulator against BDS 1.26.70.3):
   cow / pig files, not proven); a free camera loads no chunks — far from the spawn a viewer 600 blocks away saw only sky
   ('Placing the camera outside a loaded and ticking chunk is not supported'), a ticking area of radius 2 at the pose
   fixed it (scene ≤ 1.5 s, the horizon by 4–8 s). Noise floor between two frames of the same view: 32.8 dB (mobs' idle
-  motion, water animation).
+  motion, water animation). (COMPLETED by F152: the +0.10 correction was run — no parallax left for a standing
+  player.)
 Beta gate of 0.2.0, 2026-12-18 (the 0.2.0 candidate, `dist/FilmCamera-v0.2.0.mcaddon` sha1 cda6fad8…, src = 4d4a2b0's;
 retail Android 26.70 in the emulator; three lanes — the beta-flow rehearsal with the real file in a LOCAL world the
 client hosts itself (cheats off; a world made and played with the real 0.1.2 file; the Russian checklist as written),
@@ -1383,7 +1418,7 @@ a gamertag):
   extra «Доступные» entry that switches on without a question — likely, unproven). «Обновить мир?» / 'Update world?'
   (green «Не добавлять набор» / grey «Все равно добавить») is resourcePack.warning.add.*, the game's generic warning
   for any pack newly added to a world that was played — not a version check; a world's own old copy re-activates
-  without it. COMPLETED by F129, F130: the same stale 0.1.2 record for the ACTIVE 0.2.1 pack; with three versions
+  without it (REFINED by F150: a resource pack added alone to a played world switched on without the question). COMPLETED by F129, F130: the same stale 0.1.2 record for the ACTIVE 0.2.1 pack; with three versions
   installed 0.2.0 and 0.2.1 both ask «Обновить мир?» — it tells a newly added version from the world's own copy, never
   one new version from another.
 - F94 (the client's own labels ≠ BDS's vanilla lang: quote the SCREEN) Russian 26.70 on screen: main menu «Начать»
@@ -1939,6 +1974,266 @@ pressed. The screenshots stay outside the repo: several show a gamertag or a wor
   camera menu: camera lowered, a double Jump (the docs' verify pass; it had said 'land first'); after closing a form
   with ✕ wait 2–2.5 s (a tap 1.5 s later was swallowed twice); the local world's day cycle runs on while the game idles
   in the world.
+Stage R part 2 and Stage R2, 2026-12-19 … 21 (the owner's second brief from Codex, experiments R01–R13 — a local file of
+the owner's checkout, `docs/research/claude-code-real-photo-stage-r2-ru.md`, not committed; records on local branches,
+never pushed: `spikes/real-photo-r2` — `spikes/real-photo-research/` with FINDINGS.md, RESULTS.md, EXPERIMENTS.md,
+OWNER-TESTS.md and one folder per lane —, `spikes/research-client` (`spikes/screenshot-research/client2/`, `replay/`),
+`spikes/research-bds` (`api/`), `spikes/research-far` (`spikes/far-chunks/`). BDS 1.26.30.5 / 1.26.66.1 / 1.26.70.3 in
+Docker, protocol bots on 1.26.66.1; "the client" = retail Android 1.26.70.3 in the emulator, software GPU, as a GUEST of
+a BDS 1.26.70.3 scene (a flat Creative world, cheats on, the joiner an operator) or as the HOST of its own local worlds
+(Survival, Peaceful) — never the iPad or the PS5, never two rendering clients. Every world with a simulated player or a
+bot had the Beta APIs experiment on. Re-checked by independent skeptics, their corrections in: the host and guest lanes
+and the two packet claims (no device session: recordings re-cut, numbers recomputed, raw server files read), then the
+runtime-API, far-chunk, renderer and R01–R03 lanes (from their files; one server re-run each for far chunks and R02).
+Not re-checked: the reading of the protocol documentation, F146 beyond its packet claim, the measuring tools. A usage
+limit cut the work twice: R07 beyond its baseline, R09's other renderers, R12 and most of R13 were not run):
+- F140 **No real photograph is kept anywhere that was looked at, also when the game itself hosts the world (COMPLETES
+  F83, F84).** Four client-hosted worlds (cheats off / on × the Education option off / on), the script-given
+  `minecraft:camera`, a 2.5-s touch hold: the same bars, black frame and polaroid as for a guest, then nothing in the
+  inventory (the probe's own listing after each shot, with offhand, armour and cursor), the Portfolio ('You currently
+  have no photos in your portfolio…' in all four; [Add Photo] → 'You do not have any photos in your inventory' in two),
+  the Book and Quill (no photo control, two worlds), the chat, the item frames (`item_frame_photo_bit` false) or the
+  Screenshot gallery's counter (1/100 after the lane); 'no new file on shared storage' is the run's own account, its
+  output not saved. The tripod's 'Take Picture' fires the interaction and draws nothing in 13 s (two worlds). Not looked
+  at: a client-hosted world's LevelDB — retail Android 26.70's 'EDIT WORLD' file management has Duplicate and Delete
+  only, no export — and the game's private folder (a secondary source names `com.mojang/screenshots` there). The stage's
+  answer is 'not found on this stand', not 'impossible'.
+- F141 (CORRECTS F84: the polaroid is not a 1:1 crop) The Education shot's picture is the 919×796 screen px of the view
+  (of 2400×1080) centred on (1200, 480) — the middle of the width, 60 px above the middle of the height — drawn at 0.80
+  in a 735×637 px window inside a white 842×842 frame (the fit: scale 0.800, 1.07 per channel against 16.9–21.4 for any
+  1:1 crop); neither the HUD tag nor the held item is in it; on screen for about one second (0.95–0.97 s by frame scan,
+  as host and as guest). Only the shipped `hud.camera_renderer` control draws the shot (hidden: no bars and no polaroid,
+  5 of 5, while the server still logs the use); a size and an anchor set by a pack did not change its picture (one shot;
+  that the override applied is inferred); `camera_renderer` controls of ours draw nothing in the HUD or in a server form
+  (0 of 6). The game crashed twice (signal 11 in the device log) at the start of the first camera hold after a server
+  form holding a `camera_renderer` control of ours had been opened (2 of 2; the first on a recording, neither use
+  reached the server; 12 of 12 uses without such a form were fine) — never ship one.
+- F142 (the wire) BDS writes `packet-statistics.txt` into its data folder at shutdown — per packet type id, name, bytes
+  and count, sent and received, the totals equal to the sums: an independent check with no code (not known: whether a
+  packet dropped before parsing is counted). Three retail-client sessions on BDS 1.26.70.3 (a world with the Education
+  flag, an ordinary world, this stage's guest scene) hold no CameraPacket 73, PhotoTransferPacket 99, CreatePhotoPacket
+  171, BookEditPacket 97 or EducationSettingsPacket 137 in either direction: by them the client uploads no photo and the
+  server asks for none. Bot (1.26.66.1, twelve sessions in five world configurations, the bot a Member standing still in
+  front of the tripod): after a delivered tap on a tripod 0 packets of 73 / 99 / 171; for the hand-held camera the
+  server's whole part is one `camera.take_picture` level sound 50–111 ms after the release. Mojang's protocol
+  documentation describes the whole pipeline (a photo is `[uuid].jpeg`, at most 20 MiB) and words 73, 99 and 171 as
+  Education's; no command, Script API call or documented item component leads to it (a reading of the documentation, not
+  independently re-checked). server-net's packet events expose ids and sizes, no payload; their probe was run with a
+  simulated player only.
+- F143 (the four ids; COMPLETES F84; BDS 1.26.66.1 / 1.26.70.3) All four are in the item table BDS 1.26.66.1 sent a
+  protocol bot (on that build camera 609, legacy, with its component; item.camera 242; portfolio 608; photo_item 607 —
+  the ids belong to a build: the protocol library's list for 1.26.60 agrees, its list for 1.26.40 differs; the world had
+  the Beta APIs experiment on, cheats off; the table of 1.26.70.3 and of a world without the experiment was not read),
+  though none is an ItemType. `minecraft:item.camera` is the camera BLOCK's item: it places an inert `minecraft:camera`
+  block (no states, broken in 2 ticks, drops nothing, a tap does nothing), and a save and load turns an item.camera
+  stack into `minecraft:camera` — the working camera — in a chest (after a restart) and in a structure copy (at once);
+  on BDS a player's inventory was not measured — in a client-hosted world the host's own item.camera stack read
+  `minecraft:camera` after Save & Quit and re-entry (one stack; the host lane's line, not re-checked). Stacks: camera
+  and item.camera max 64, dynamic properties refused; portfolio and photo_item max 1, name, lore and dynamic properties
+  accepted (also in a world without an experiment on 1.26.66.1). `/give` and `/setblock` refuse the ids also with cheats
+  and with the Education option, `/replaceitem` with cheats (the camera, one world); `takepicture` is an unknown command
+  everywhere (console, script, an operator bot; a client-hosted Education world). Kit: on 1.26.66.1 every item stack
+  lists one script component (`get`, `set`, `totalByteCount`) with or without the Beta APIs experiment, on 1.26.70.3
+  only with it.
+- F144 (data-driven names) Recipes (shapeless, furnace) and loot tables give the four ids in a survival world with
+  cheats off and NO experiment — into containers and as dropped items: on BDS 1.26.70.3 through a crafter, a furnace,
+  `/loot` and a block's loot (`setblock … destroy`), and the camera through a mob's loot and equipment (`kill()`); on
+  1.26.66.1 the re-run's three only — the camera from a crafter recipe, a furnace recipe and `loot insert`. Seen only in
+  worlds with the Beta APIs experiment on: every other 1.26.66.1 line, a food's `using_converts_to` and a survival
+  player's own break, kill and pick-up (a simulated player needs it; a real client's craft was not run). A recipe's
+  `minecraft:camera` comes out as `minecraft:item.camera` (the block item: a working camera after a save and load); a
+  loot table and a food give `minecraft:camera` (a loot-made one was used in the same session: held use 100000). No
+  route needs a script, but `/loot` itself is a command a player cannot type with cheats off. An unknown result id:
+  content-log errors for a recipe; for loot no load error, an empty roll and '[Item] … is not a valid item name.'.
+  Product caution: such an entry hands out Education's own Camera (never use, decision 2026-12-12).
+- F145 (COMPLETES F85) The legacy `minecraft:camera` item component gives a format-1.10 (also '1.16.0') item of ours the
+  camera's behaviour on the server — the held use (as long as its `minecraft:use_duration` says: 100000 in our variant,
+  0 ticks without one), a tripod on a block's top, the `camera.take_picture` sound on release — and is in the item table
+  (`item_registry`) BDS 1.26.66.1 sent a protocol bot, with our numbers (the server adds `shutter_screen_ratio` 0.5 when
+  the JSON has none). Seven items of one namespace with two controls, all in worlds with the Beta APIs experiment on;
+  the sound and the item table on 1.26.66.1 only. `minecraft:use_duration` alone does nothing; format 1.21.120 drops the
+  component; the world's Education option changes none of it. A script can cancel the use (before.itemUse), the tripod
+  (before.playerInteractWithBlock; sneak + use on a block reaches the held use WITHOUT itemUse, so it needs the block
+  cancel) and a tap on a tripod (before.playerInteractWithEntity; a cancelled tap does not use up the tripod's one
+  accepted tap). The retail client as a guest of BDS 1.26.70.3 draws NOTHING for such an item (three variants, 0 of
+  255–260 frames each; the vanilla camera's shot in the same scene as the control) — why is not known, and what that
+  client was sent was not captured; the same items in a world the client hosts were not run.
+- F146 (the tripod; BDS; not re-checked beyond the packet claim of F142) `minecraft:tripod_camera` is a registered
+  entity type that is not summonable: `/summon` is a syntax error (also with cheats and the Education option),
+  `spawnEntity` throws 'not summonable'; a data-driven override with `is_summonable` true makes `spawnEntity` work
+  (1.26.66.1, 1.26.70.3) and keeps the built-in interaction. On hover the server sets the interact text
+  `action.interact.takepicture`; it accepts the FIRST tap only and then does nothing — no rotation toward the player, no
+  timer, no removal in 60 s; a hit removes it with no drop. A simulated player's tap fires no entity-interact event.
+- F147 (the Education option; COMPLETES F84) Retail Android 26.70's world editor: Cheats tab → 'Minecraft Education
+  features — Enables educational items like the chemistry kit'; greyed and dead while Cheats is off; no dialog; it STAYS
+  ON (greyed, handle on the on side) when Cheats is switched off again, so a world with cheats off and the option on can
+  be created (its content read in the world: 1833 item types and 133 entity types against 1661 and 131 in the probe's
+  worlds without the option — the probe add-on's own item types included, plain BDS 1.26.70.3 has 1651; its cheat state
+  is the editor's word); no '[EDU]' copy; nothing on the Multiplayer tab changes. It adds chemistry and, on BDS's
+  command lists, `ability`, `immutableworld`, `worldbuilder` — nothing photographic; on the wire only StartGame's
+  'Education features enabled' changes, no EducationSettings packet (bot, 1.26.66.1). The same editor's Resource packs
+  tab: 'Shared packs — Players are asked to download all local packs in order to join the game' is OFF by default (what
+  it changes for a guest was not seen); an external behavior pack alone disables achievements.
+- F148 (the game's screenshot from our own UI; COMPLETES F86; seen as a guest of BDS 1.26.70.3 in a Creative scene with
+  cheats on) A button that a resource pack inserts into `pause_screen.json` and maps to `button.screenshot` TAKES the
+  game's screenshot (flash, the toast 'Screenshot captured. You can view it in your screenshot gallery.', gallery +1);
+  so does a controller's Y in the pause menu (the vanilla mapping). The HUD screen has no handler for it: a HUD button
+  with the same mapping was pressed three times, nothing — while a cell of the same template mapped to
+  `button.hotbar_inventory_button` opened the inventory. On touch our HUD buttons got presses only inside the vanilla
+  hotbar's own strip at the bottom centre (cells and the vanilla '…' pushed 20 GUI px outside it, and a `root_panel`
+  button, were dead — a hypothesis for the rule and for F86's dead buttons). Two mappings on one press (screenshot, then
+  resume) took the screenshot and left the pause menu open (the reversed order was not tried). No route was found by
+  which a script learns of the screenshot — two were refuted with a control each (the HUD cell, the two-mapping press),
+  and no script event sees the pause screen —: tying it to an item or a film frame is EXPECTED impossible, not
+  disproved. Kit: injected keyboard keys (`input keyevent`, also digits) do not reach this client — F2 is untestable;
+  injected gamepad events do, and leave controller hints in the menus that move the Play screen's buttons (seen to the
+  session's end: look before tapping).
+- F149 (pictures as pack textures; COMPLETES F87) A screen capture shipped as a resource-pack texture is drawn exactly:
+  960×720 at 192×144 GUI px and native 1440×1080 at 288×216 GUI px (GUI scale 5) — 0 differing pixels, the native one
+  also against the original screen's central window; stretched it is nearest-neighbour; a JPEG texture works. The
+  pictures were adb screen captures, not files of the game's gallery (the guest lane's 960×720 ones are the 1336×1002
+  window under the three touch buttons, reduced; the native 1440×1080 window and the host lane's pack picture hold the
+  buttons, the host's also the hand): the chain 'game screenshot → export → pack' was not run. The server chooses the
+  picture: an image whose texture comes through a view binding from the form's body text (the path) and a button icon by
+  collection index are both exact; a screen-level control bound to the form's text draws nothing
+  (`binding_name_override` fails, F87). A world's own `world_icon` — a real frame the game takes itself at every save,
+  one per world, host only — was not drawn through any of 12 `texture_file_system` values × 2 names (only one of the
+  values has a positive control). Cost: a 960×720 PNG screen capture 105–750 KB by scene, not compressed further in the
+  pack; the native 1440×1080 window was a smaller file than its 960×720 reduction (340 against 382 KB); packs of 0.46 MB
+  (the test charts only), 2.47 MB (one screenshot) and 10.06 MB (twelve) put a guest in the world 5.8 / 6.1 / about 7.6
+  s after PLAY (one LAN).
+- F150 (pack versions; COMPLETES F90, F91) A guest of a DEDICATED server fetches a higher version of the same pack uuid
+  at the next join and sees the new texture under the old name (twice). A world the client HOSTS keeps the resource-pack
+  version it names: after importing 1.0.1 it still shows 1.0.0's picture until Remove → Available → 'Owned (n)' → the
+  new one of two same-named entries (told apart by the description) → Activate — with taking the pictures out, building
+  the pack outside the game, the import and leaving the world, seven manual steps per batch; the newly imported photo
+  pack switched on in the played world with a toast and no 'Update world?' (said for 1.0.0, none noted for 1.0.1; one
+  pack, one world) — REFINES F93's 'any pack newly added': that question was seen for behavior packs (F91, F130). Every
+  batch leaves one more installed version.
+- F151 (the structure renderer, new; the client as a guest of BDS 1.26.70.3 — a Creative scene, cheats on, the joiner an
+  operator; not run in a world the client hosts or for a Member; re-checked from the files, the form's cost excepted) A
+  custom control with the renderer `3d_structure_renderer` and a static property bag draws the WORLD's blocks in a
+  server form and in the HUD (inside `root_panel`), outside the structure-block screen: real textures, block models and
+  biome tint; the volume is [`#bottom_left_block`, `#top_right_block`) in absolute world coordinates (far corner
+  exclusive; `#block_position` is not used for the blocks); `#include_entities` / `#include_players` add mobs and the
+  viewer's avatar; 7³ … 127×15×127 all draw, scaled so the space diagonal is 0.95 of the control's height; a fixed
+  parallel projection from the west, 9.9° above and 4.9° toward north (a drag turns it, in a form only); the game's face
+  shades (top 1, north 0.80, west 0.60) but not the world's light (day = night), no sky; it shows the world as it is now
+  (a block set by a command is in the next screenshot, within 1.8 s); drawn 99–106 and 115–122 blocks from the player
+  and empty at 131–138 (the limit is the client's, between 122 and 131); a form opens in 204–248 ms against 200 ms plain
+  (one run each). The coordinates did not come from the form's text: of four bindings two fed `#block_position`, which
+  the renderer ignores; of the two into the corner the global one changed nothing and the view one replaced the corner
+  by the origin — a view binding reaches the property bag, only a text source is ruled out. The client's UI archive
+  names 44 custom renderers; this one and `camera_renderer` are the two tried. A miniature seen from outside, not the
+  player's frame.
+- F152 (the replay at eye height; COMPLETES F89; a guest of BDS 1.26.70.3, a standing player, a scene with time, weather
+  and mobs frozen) The +0.10 correction was run: a free camera at getHeadLocation() + 0.10 has no parallax against the
+  photographer's first-person frame — the 4:3 window with the mobs and the hand masked goes from 21.25 to 50.65 dB at
+  the pose (viewer invisible) and from 21.24 to 42.66 dB ten blocks behind; every patch's best shift is (0, 0); two
+  frames of one view differ by 63.51 dB masked (33.07 unmasked). What stays of a live view: no hand, the mobs' poses,
+  the animated water (two replays differ only on the pond, 42.45 dB) and frame-to-frame noise — at the pose 12.6 % of
+  the pixels outside the mask still differ from the photographer's frame (39 of them by more than 24 levels): about
+  87,000 in the pond's rows, about 74,600 in the sky's (two frames of one view: about 49,800 there), about 1,900
+  elsewhere — no shift left, but not pixel for pixel; unmasked 24.8–26.1 dB. An `invisibility` effect removes the
+  viewer's veil at the pose. Far viewers, a restart, zoom FOVs and another time of day or weather were not run.
+- F153 (ticking chunks; BDS only; COMPLETES F124, F128; REFINES F46's 'chunk distance² ≤ 17'; CORRECTS F23's 'rays
+  throw') `world.tickingAreaManager` exists with no experiment on BDS 1.26.30.5 / 1.26.66.1 / 1.26.70.3 (its limits and
+  errors run without one on 1.26.30.5 and 1.26.66.1; on 1.26.70.3 only in a world with the Beta APIs experiment — its
+  presence there without one is from the runtime-API lane's dumps): `maxChunkCount` 300, per pack by the property file's
+  comment (two packs not run; BDS's default; a local world's was not seen), overlapping chunks count ONCE,
+  `createTickingArea` throws `TickingAreaError` synchronously (reason IdentifierAlreadyExists / OverChunkLimit;
+  SideLengthExceeded for a 256-chunk-long area on 1.26.30.5 only), its promise resolves one tick after the last chunk
+  ticks (2 ticks when the chunks are in memory; 3–4 for flat chunks that are not — never generated, or read back from
+  disk; on real terrain 6–21 when a wedge's far rows were missing, 28–32 for a whole 72-chunk wedge and 42–52 for a
+  225-chunk square nobody had loaded), the areas are transient (gone after a restart on all three, after a SIGKILL and
+  `/reload` on 1.26.66.1) and separate from `/tickingarea`. On BDS 1.26.66.1 a protocol bot at tick distance d = 4, 6
+  and 8 ticked the clipped diamond |dx| + |dz| ≤ d + 1, |dx|, |dz| ≤ d (57 chunks at 4 — the same set as distance² ≤ 17
+  —, 109 at 6, 177 at 8; 10 and 12 not run; no game client's or local world's ticking shape was read). A simulated
+  player LOADS no chunk (it ticks only chunks something else holds in memory); the protocol bot, which builds no chunks
+  itself, had its whole chunk radius in the server's memory — for a game client this is unproven: `server.properties`
+  has `client-side-chunk-generation-enabled=true` and `server-build-radius-ratio=Disabled` (the server then generates
+  only a share of the player's view and leaves the rest to the client). A script tells three states apart: ticking
+  (`isChunkLoaded` true); in memory (false, `getBlock` undefined, a ray returns a hit whose `typeId` / `location`
+  getters throw — no cast itself threw —, light reads real, `getEntities` returns its entities); not loaded (a ray
+  returns undefined, sky light reads 15). Every ticking area also loads a non-ticking border of 2–4 chunks and generates
+  it if need be. `tickingarea add circle … 4` ticks a 9 × 9 square.
+- F154 (far chunks for the picture; BDS 1.26.66.1, with three picture pairs, the timings and the cost also on 1.26.70.3
+  — no frame on 1.26.30.5, the minimum game, where only F153's API ran; the shipped capture core — its 71 script files
+  byte-identical with 0.2.1's — driven by a probe with no queue engine and no commit, the record encoded in one call
+  after the last ray (its times hold no queue wait, encoding or commit): not the real shutter path; re-checked from the
+  files and by a re-run on 1.26.66.1) An area over the view wedge out to 112 blocks — 64–90 chunks in a level view at 1×
+  (72 along an axis, 64 on the diagonal from a chunk's centre), up to 100 looking 45° up or down, 48–72 at 1.5×, 40–64
+  at 2×, 225 for an all-yaw square — lets the UNCHANGED capture core resolve everything to its 96-block reach;
+  `maxReach` 112 adds the stretch from 96 to 108.7 blocks at two thirds fog (108.7–112 is depth code 31, drawn as fog;
+  the header's reach still says 96). Landmarks at 80 and 100 blocks appear, a wrongly guessed far ground (a sea where
+  the world has a lake and a forest) disappears. By clear day 1–13 % of the pixels change over eleven pairs (median 7
+  %): 4–13 % in the eight views from a height, 1–4 % in the three from the ground; at dusk 7 % (one pair); at night 9 %,
+  0.4 % visibly; in rain 3 % and 1 %, nearly all by one level step — faint outlines (the rain fog is complete at 80
+  blocks: skip the area there). Wait: 2 ticks when the chunks are in memory — seen with a protocol bot, the borders of
+  command areas and second shots, never with a game client as the host (F153) —, 6–21 ticks when the wedge's far rows
+  came from disk or generation (a whole unloaded wedge: 28–32, F153); the frame is ready later than today's by 0–13
+  ticks with the chunks in memory and by 14–26 after such a wait (the probe's times); script time ×1.23 in the median
+  (×0.89 … ×1.65 over 25 pairs); about +1.1 ms of server CPU per tick while held (1.26.66.1, re-measured); no tick over
+  60 ms while the rays of 88 shots were cast (the waiting ticks were not timed singly; 57 ms at most in the re-run on
+  flat land; outside shots an 80-ms tick reading 72 chunks from disk and 64–123-ms ticks generating a wedge). The far
+  chunks simulate while the area is held (a hopper moved items, wheat grew, redstone ran) — 1–3 s for a single frame in
+  the probe; asked for in the shutter tick, through the job's whole wait in the queue (reasoned from the queue's rules,
+  not run); never-generated chunks stay generated (about 5 KB each), the area's border too (30–34 chunks in each of
+  three runs whose own chunks were all in memory). 300 chunks hold four separate 72-chunk wedges (a fifth is refused)
+  but not two photographers with frames pending in three directions each (174 chunks each). For a build: an area made
+  before the enqueue can outlive its job (four early returns in the shutter); the woken far rows are 54+ blocks from
+  every player, so a shot may remove animals that stand frozen today (F157; not followed by type); the setting stays OFF
+  until a game client has been seen to hold the wedge in the server's memory — which this stand can read before any
+  tablet (the probe's `grid` and `memcheck` with the retail Android client as a guest of BDS and as the host of a local
+  world, render distances 8–16; not run). The steps: first `maxReach` 112 with the header's clamp raised and no area
+  (none of these risks; next to nothing at simulation distance 4, longer rays along the axes at 6, a whole frame to
+  102–104 blocks at 8), then the area only when the wedge and four chunks round it are already in memory (one ray down
+  per chunk column: about 2 ms, 6–7 ms with the margin), skipped in rain and thunder. Not seen: an iPad host, the real
+  shutter path.
+- F155 (the runtime API; COMPLETES the stage-0 fact 'Runtime API surface ≠ typings'; BDS only) Each build binds ONE
+  STABLE surface per major: any declared 2.x up to the build's newest stable gets that newest surface (1.26.30.5 →
+  server 2.8.0 / server-ui 2.1.0; 1.26.66.1 → 2.11.0 / 2.3.0; 1.26.70.3 → 2.12.0 / 2.4.0); a 2.x above the newest stable
+  is refused as an invalid version, and the beta of the same major is another surface where the build has more behind
+  the toggle (server-ui's beta on 1.26.30.5 and 1.26.70.3 is its stable surface). So under the add-on's manifest (2.8.0
+  / 2.0.0) BDS 1.26.66.1 — the iPad's game version — already has `Camera.addShake`, `Dimension.cloneBlocks`,
+  `TextPrimitive.lineGapHeight`, `CustomForm.image(src, pack)`, `Player.fogSettings`, the sneak events (none of them on
+  1.26.30.5): adopt by feature test, not by a manifest change (`addShake`, `fogSettings`, `CustomForm.image` and
+  `lineGapHeight` were called — the player ones in a world with the Beta APIs experiment; `cloneBlocks` and the sneak
+  events were only seen to exist). A `3.0.0-alpha` track of server and server-ui loads WITHOUT the Beta APIs experiment
+  on all three BDS builds (no client was asked; not for production). No surface — 46 by module and hash, 41 by content,
+  of 12 modules, stable, beta, alpha and editor — has a screenshot, pixel, buffer, picture or bitmap symbol (the
+  nearest: `CustomForm.image`, a texture path; the vanilla item frame's component; two packet names in server-net); the
+  only FOV symbol is the setter. `Block.getMapColor` and `Dimension.getWeather` are beta / alpha everywhere;
+  `BlockItemFrameComponent` exists on 1.26.70.3 only — its class is exported by beta and alpha, but a frame block hands
+  the component out under the beta pins only (`setFramedItem` takes a script-made photo_item and sets
+  `item_frame_photo_bit`; what a client draws then was not seen).
+- F156 (TextPrimitive limits; BDS; how it draws on a client was not seen) `setText` takes at most 128 lines of at most
+  128 UTF-8 BYTES (42 three-byte glyphs); the CONSTRUCTOR throws at nothing and silently keeps an EMPTY text beyond
+  those bounds — read the text back; a 160×120 glyph picture = 4 primitives (strips of 40 glyphs × 120 lines);
+  `maxShapes` 1000 is one pool shared by ALL packs and one pack's `removeAll()` removes other packs' shapes (two packs,
+  on 1.26.66.1 and 1.26.70.3; on 1.26.30.5 only one pack's limits were measured); in 5 of 5 two-pack sessions the second
+  pack's first batch of shapes kept only ONE shape a few ticks later with no removal call (cause not found: two packs
+  that draw shapes disturb each other beyond the shared count); room freed by a removal counts from the next tick;
+  shapes are gone after `/reload` and a restart (1.26.66.1, 1.26.70.3; 1.26.30.5 has no `getShapes`). A sign takes 512
+  UTF-8 bytes a side; an entity's nameTag stored a whole picture text.
+- F157 (kit) `docker compose` pulls an image whose plain tag is not local even when a digest-pinned copy is: name the
+  local copy exactly and set `pull_policy: never` in every compose file that must stay offline (a lane pulled
+  `node:22-slim` by mistake); the itzg image with `VERSION: <number>` asks Mojang's download service for a link at every
+  start and exits if the lookup fails (read in its entry script, not run offline — the E2E compose uses the number);
+  `VERSION: EXISTING` does neither (every session log: 'Using existing bedrock server executable'). bedrock-protocol's
+  RakNet needs the server's IPv4 address, not a host name. Script-spawned cows, sheep and chickens despawn within two
+  seconds when the nearest player is 56+ blocks away, name tag or not; villagers and iron golems stay. In the client's
+  chat Enter sends and closes the chat (a Back after it opens the pause menu). The measuring tools of
+  `spikes/real-photo-research/tools/` (PSNR cross-checked against ffmpeg, SSIM against libvmaf; a LevelDB photo-storage
+  scanner; a photo-pack builder with a one-file offline page; not independently re-checked): Pillow's `reduce(3)` and
+  BOX resize are no reference for area averaging; two JPEG decoders differ by up to 67 levels on one file; a 960×720
+  reduction of a screenshot can be a larger PNG than the native window; 2732×2048 is not exactly 4:3 (2728×2046 is).
+Still manual after this stage (`spikes/real-photo-research/OWNER-TESTS.md`, its Russian steps `OWNER-TESTS-ru.md`;
+handed to the owner on 2026-12-21 with the probe add-on FilmProbe R2 0.1.0 — its debug build checked on BDS 1.26.66.1
+with a simulated player, no client on 1.26.66 — and a one-picture resource pack): the iPad's own screenshot, its gallery
+and export; the PS5's; the Education camera with the iPad as the host, and whether the iPad exports a world; a picture
+pack from an iPad host to the PS5 guest with 'Shared packs' off and on; later, with a 0.3 beta, far chunks and the
+eye-height replay on both devices.
 
 ## Testing
 - `npm test` (unit: 1377 tests on the 0.2.1 build's tree, a9d82a8, 2026-12-18 — 1375 pass + 2 skip without the classic
