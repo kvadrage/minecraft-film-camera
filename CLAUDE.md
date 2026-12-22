@@ -128,10 +128,13 @@ Owner decisions:
   after a claim-by-claim check against the sources, `docs/research/codex-stage-r2-answer-brief-ru.md` — local files
   of the owner's checkout, not committed). It agrees with 'no way found', proposes a short Stage R3 and an order of
   work for 0.3 that puts the live replay first. The owner: **0.3 starts with far chunks** ("Б": our own order — far
-  chunks, then the live replay, pictures on the wall, colours). Still open with the owner: a one-session switch of
-  the emulator game's file storage location (the documented way to a copy of a world the game hosts), new traces in
-  the emulator for Stage R3's side experiments, who may replay a given-away snapshot (every snapshot since 0.1.2
-  holds its exact pose whatever the caption setting says), and the other questions of the brief.
+  chunks, then the live replay, pictures on the wall, colours). The owner also allowed ("Да"), for Stage R3's side
+  experiments on the shared emulator: ONE session with the game's file storage location on External (the documented
+  way to a copy of a world the game hosts), put back to Application at its end; up to four new pictures in the
+  game's screenshot gallery; one more version of the probe add-on; a gallery picture as the image of one new test
+  world. Still open with the owner: who may replay a given-away snapshot (every snapshot since 0.1.2 holds its exact
+  pose whatever the caption setting says), and the other questions of the brief. The account's weekly usage limit
+  stood at 87 % that night, so Stage R3's side experiments wait; the far-chunks measurements go first.
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
