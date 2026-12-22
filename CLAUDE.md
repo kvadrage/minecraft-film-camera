@@ -120,6 +120,18 @@ Owner decisions:
   steps and two probe files went to the owner with the report), and the stage's report for Codex, with the request for
   the next step, went to the owner the same day (`CODEX-REPORT-ru.md` beside the stage's records on
   `spikes/real-photo-r2`).
+- 2026-12-21 (night; the stand experiment "far chunks with a game client" — the item the Stage R2 report listed as
+  not run): the owner allowed ONE change of the shared emulator's game for it — the render distance raised from 7 to
+  12 chunks for one pass and put back to 7 when the pass ends; nothing else of its settings is touched — and gave the
+  emulator to the Realm checks of Prank Chest and V-Cams first.
+- 2026-12-22: Codex answered the Stage R2 report (`docs/research/codex-stage-r2-answer-ru.md`, and our brief of it
+  after a claim-by-claim check against the sources, `docs/research/codex-stage-r2-answer-brief-ru.md` — local files
+  of the owner's checkout, not committed). It agrees with 'no way found', proposes a short Stage R3 and an order of
+  work for 0.3 that puts the live replay first. The owner: **0.3 starts with far chunks** ("Б": our own order — far
+  chunks, then the live replay, pictures on the wall, colours). Still open with the owner: a one-session switch of
+  the emulator game's file storage location (the documented way to a copy of a world the game hosts), new traces in
+  the emulator for Stage R3's side experiments, who may replay a given-away snapshot (every snapshot since 0.1.2
+  holds its exact pose whatever the caption setting says), and the other questions of the brief.
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
