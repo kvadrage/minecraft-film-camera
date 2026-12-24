@@ -51,7 +51,8 @@
 //    a hit (foliage flag for plants, by id: isFoliage); leaves count as opaque (foliage). Solid / emissive → a hit.
 //  * No hit (a clean miss): sky if d.y > SKY_MIN_DY, whatever the reach (integration 2026-12-13: a host at
 //    simulation distance 4 — the iPad — keeps only ~4 chunks ticking, and the old rule "sky only with the full reach
-//    or above the build height" turned the whole sky of a level shot into haze); otherwise haze at depth(reach).
+//    or above the build height" turned the whole sky of a level shot into haze); otherwise haze at depth(reach) — far
+//    haze, the last depth code, when the ray was read past HAZE_FAR_PAST blocks.
 //    A throw is haze too (counted), so is a pixel that ran out of hops or whose castSteps is below 1 — except below
 //    a water surface, where all of these show the water itself.
 //  * Entities: slab tests against the snapshotted boxes from the job origin (core/raymath.js rayBox); the nearer of
@@ -162,12 +163,19 @@
 //       glass for that kind of word (an entity: its own colour, 0.2.0's shades — never a block's MAP_TEXTURE or shades).
 //    The rule is off for an eye under water (the probe path's frames are 0.2.0's: no shutter is raised in water,
 //    core/standing.js canRaise, F116, and nothing under water was calibrated).
+//  * A seventh rule, off = 0.2.1 bit-exact: rayLight — where the cell across the struck face reads 0/0 but the ray came
+//    through a lit cell, a block word takes that cell's light (hitLight). The cell across is then closed, not dark: a
+//    thin shape struck inside its own cell beside a solid block (a door against a wall, a plant at the foot of a step),
+//    or a face its neighbour covers, which the engine names when a ray enters the ground about a thousandth of a block
+//    from a block's edge — black cells in daylight. The side by which a ray enters water can be covered by the bank in
+//    the same way: the light of the surface (surfaceLight) follows the rule too. A dark place stays dark: the ray's own
+//    cell is dark there too, and a glass between the two cells switches the rule off (tinted glass keeps the light out).
 
 import { rayCamera, rayDir, rayBox, rayExitCell, along, basisFromRotation, hitDistance, faceExitT } from "./raymath.js";
 import { reach, chunkCache, chunkOf, CHUNK_SIZE, REACH_MAX } from "./reach.js";
 import { skyEnv, fogFraction } from "./sky.js";
 import {
-    packPixel, hazeWord, depthCode, depthDistance, faceFromDirection, SKY_WORD, KIND_BLOCK, KIND_ENTITY,
+    packPixel, hazeWord, depthCode, depthDistance, faceFromDirection, SKY_WORD, KIND_BLOCK, KIND_ENTITY, DEPTH_MAX,
     HEAT_COLD, HEAT_AMBIENT, HEAT_ORGANIC, HEAT_LIGHT, HEAT_HOT, FLAG_WATER, FLAG_GLASS, FLAG_EMISSIVE, FLAG_FOLIAGE,
 } from "./pixel.js";
 import { blockColor, blockIdsV1 } from "../data/block_colors_v1.js";
@@ -251,6 +259,7 @@ import {
  *   ownBlocks?: boolean,
  *   biomeTints?: boolean,
  *   materials?: boolean,
+ *   rayLight?: boolean,
  *   sky?: { dim?: string, biome?: string, tod?: number, wx?: string, uw?: number | boolean, yaw?: number, pitch?: number },
  * }} CaptureParams
  *   origin: the eye or the telephoto location; basis (core/raymath.js), else yaw/pitch from getRotation();
@@ -258,7 +267,8 @@ import {
  *   heightRange: the dimension's build height (max exclusive) for the sky rule and the chunk probe's y;
  *   uw: the eye block is water; waterTint: the eye block's map_color (default: the water map colour);
  *   plantPass / mobModels / adaptive / ownBlocks / biomeTints / materials: the v0.2 capture rules (header), each off
- *   (absent) = v0.1 (materials off = 0.2.0); sky: the frame header's fields develop's light reads (engine/capture_world.js
+ *   (absent) = v0.1 (materials off = 0.2.0); rayLight: the light beside a closed cell (header), off (absent) = 0.2.1;
+ *   sky: the frame header's fields develop's light reads (engine/capture_world.js
  *   readSnapshot: dim, tod, wx, the view …) — the materials rule keeps its leaf picks green in THAT light (core/develop.js
  *   dayLight) and under the haze of their own depth (core/sky.js: the fog colour and range develop gives that frame);
  *   absent: full daylight, no haze.
@@ -324,7 +334,7 @@ import {
  *   optsPlain: CastOptions, optsEx: CastOptions,
  *   plantPass: boolean, alongZ: boolean, order: Int32Array | null, src: Int32Array | null, ownBlocks: boolean,
  *   biomeTints: boolean, materials: boolean, picks: Map<string, readonly number[]>, upper: Map<string, boolean>,
- *   pickLight: PickLight | null,
+ *   pickLight: PickLight | null, rayLight: boolean,
  * }} CaptureJob
  *   allLoaded: O1; boxRows: per picture row, the boxes whose screen rectangle covers it (O5); ox/oy/oz: the origin's
  *   cell (the numeric cache keys); counts: the top-list entries by sid; alongZ: the camera heads more along z than along x
@@ -351,6 +361,15 @@ export const WATER_MIX_MIN = 0.3;
 export const GLASS_DARKEN = 0.4;
 /** A ray with no hit is sky only when it points up more than this (§6). */
 export const SKY_MIN_DY = 0.05;
+/**
+ * A ray read past this many blocks that met nothing is FAR haze: its word holds the last depth code (DEPTH_MAX), and
+ * develop guesses no ground behind it (core/develop.js hazeGround). 96 blocks is the reach of every frame shot before the
+ * far reach, and its depth code is 30: none of those frames holds such a word, so each develops as it always did. It must
+ * not grow with REACH_MAX (no ray would be far any more); at 96 a shutter that reads 96 blocks stores the words it always
+ * stored.
+ */
+export const HAZE_FAR_PAST = 96;
+const FAR_HAZE_WORD = hazeWord(DEPTH_MAX);
 /** Step past an exit face or into the water when re-casting (§6). */
 export const EXIT_STEP = 0.01;
 /** plantPass: a thin plant struck closer than this to the eye (blocks) is always passed — the grass one stands in or beside. */
@@ -369,6 +388,8 @@ export const TOP_BLOCKS = 6;
 export const PLAYER_MIN_PX = 4;
 /** Light for a cell no loaded chunk can answer: what the engine itself returns there (F21). */
 const DEFAULT_LIGHT = (15 << 4) | 15;
+/** rayLight: how far before the hit (blocks, along the ray) the cell the ray came through is taken. */
+const RAY_LIGHT_STEP = 0.1;
 
 const WATER_RAMP_END = ALBEDO_WATER_START + ALBEDO_WATER_COUNT - 1;
 const TINT_RAMP_END = ALBEDO_TINT_START + ALBEDO_TINT_COUNT - 1;
@@ -1151,6 +1172,7 @@ export function createCapture(params, world) {
         // colours were not calibrated: the probe path's frames are 0.2.0's
         ownBlocks: params.ownBlocks === true, biomeTints: params.biomeTints === true,
         materials: params.materials === true && !params.uw,
+        rayLight: params.rayLight === true,
         picks: new Map(), upper: new Map(),
         pickLight: pickLight(params),
     };
@@ -1301,12 +1323,32 @@ function lightAt(job, x, y, z, fx, fy, fz) {
 }
 
 /**
- * materials: the light of a water surface — the cell in front of the face the ray entered it through (the light a word
- * seen through that surface takes). @param {CaptureJob} job @param {WaterLayer} water
+ * The packed light of a struck block face: the cell across it. rayLight: where that cell reads 0/0, the light of the cell
+ * the ray was in RAY_LIGHT_STEP before the hit — but only if it reads more than the cell steps between the two: light
+ * falls by one a step, so an open cell across would not be at 0 then. The other one is closed. Not where the ray entered
+ * a glass within that step: tinted glass is open to the eye and closed to light.
+ * @param {CaptureJob} job @param {Vec3} d @param {number} t @param {GlassLayer | null} glass @param {Vec3} loc
+ * @param {Vec3} n the struck face's normal
  */
-function surfaceLight(job, water) {
-    const loc = water.loc, n = NORMALS[water.face] ?? NORMALS.Up;
-    return lightAt(job, loc.x + n.x, loc.y + n.y, loc.z + n.z, loc.x, loc.y, loc.z);
+function hitLight(job, d, t, glass, loc, n) {
+    const x = loc.x + n.x, y = loc.y + n.y, z = loc.z + n.z;
+    const v = lightAt(job, x, y, z, loc.x, loc.y, loc.z);
+    if (v !== 0 || !job.rayLight || (glass !== null && t - glass.t < RAY_LIGHT_STEP)) return v;
+    const o = job.origin, b = Math.max(0, t - RAY_LIGHT_STEP);
+    const bx = Math.floor(o.x + d.x * b), by = Math.floor(o.y + d.y * b), bz = Math.floor(o.z + d.z * b);
+    const steps = Math.abs(bx - x) + Math.abs(by - y) + Math.abs(bz - z);
+    if (steps === 0) return v;
+    const w = lightAt(job, bx, by, bz, loc.x, loc.y, loc.z);
+    return w >> 4 > steps ? w : v;
+}
+
+/**
+ * The light of a water surface — the cell in front of the face the ray entered it through (materials: the light a word
+ * seen through that surface takes; the water itself takes it always); rayLight: as at any struck face (hitLight), a bank
+ * can cover that side. @param {CaptureJob} job @param {Vec3} d @param {GlassLayer | null} glass @param {WaterLayer} water
+ */
+function surfaceLight(job, d, glass, water) {
+    return hitLight(job, d, water.t, glass !== null && glass.t < water.t ? glass : null, water.loc, NORMALS[water.face] ?? NORMALS.Up);
 }
 
 /**
@@ -2063,7 +2105,7 @@ function tracePixel(job, k) {
             }
         }
         const c = box.center;
-        const lv = surface ? surfaceLight(job, /** @type {WaterLayer} */ (water)) : lightAt(job, Math.floor(c.x), Math.floor(c.y), Math.floor(c.z),
+        const lv = surface ? surfaceLight(job, d, glass, /** @type {WaterLayer} */ (water)) : lightAt(job, Math.floor(c.x), Math.floor(c.y), Math.floor(c.z),
             Math.floor(o.x + d.x * bestT), Math.floor(o.y + d.y * bestT), Math.floor(o.z + d.z * bestT));
         word = packWord(KIND_ENTITY, albedo, lv, box.heat, fc, depthCode(bestT), box.flags | fl);
         box.px++;
@@ -2098,7 +2140,7 @@ function tracePixel(job, k) {
                 // an azalea: as a tinted leaf, the pick green at the light the word stores (its own, read here once), or
                 // its daylight pick under a water surface or behind a tinting glass; per type by the code of the face struck
                 const mixed = (water !== null && water.t < tF) || (glass !== null && glass.tint && glass.t < tF);
-                if (!mixed) own = lightAt(job, locF.x + n.x, locF.y + n.y, locF.z + n.z, locF.x, locF.y, locF.z);
+                if (!mixed) own = hitLight(job, d, tF, glass, locF, n);
                 const lit = mixed ? DAYLIGHT_PICK : own, hz = mixed ? -1 : hazeKey(job, depthCode(tF));
                 const f = faceCode(faceF), cache = (ti.greenPicks ??= [null, null, null, null]);
                 let pick = cache[f];
@@ -2113,7 +2155,7 @@ function tracePixel(job, k) {
                         // takes it); a leaf under a water surface or behind a tinting glass is mixed or tinted into
                         // another entry — its daylight pick goes in (DAYLIGHT_PICK)
                         const mixed = (water !== null && water.t < tF) || (glass !== null && glass.tint && glass.t < tF);
-                        if (!mixed) own = lightAt(job, locF.x + n.x, locF.y + n.y, locF.z + n.z, locF.x, locF.y, locF.z);
+                        if (!mixed) own = hitLight(job, d, tF, glass, locF, n);
                         const lit = mixed ? DAYLIGHT_PICK : own, hz = mixed ? -1 : hazeKey(job, depthCode(tF));
                         // per cell by the code of the face struck (the job's map is keyed by tint, kind, face and light)
                         const f = faceCode(faceF), cell = (te.leaf ??= [null, null, null, null]);
@@ -2158,8 +2200,8 @@ function tracePixel(job, k) {
                 fl = seen.flags;
             }
         }
-        const lv = surface ? surfaceLight(job, /** @type {WaterLayer} */ (water))
-            : own >= 0 ? own : lightAt(job, locF.x + n.x, locF.y + n.y, locF.z + n.z, locF.x, locF.y, locF.z);
+        const lv = surface ? surfaceLight(job, d, glass, /** @type {WaterLayer} */ (water))
+            : own >= 0 ? own : hitLight(job, d, tF, glass, locF, n);
         word = packWord(KIND_BLOCK, albedo, lv, ti.heat, fc, depthCode(tF), flags | fl);
         st.blocks++;
         // a water-path pixel counts as water
@@ -2167,7 +2209,7 @@ function tracePixel(job, k) {
         s = counted.sid + 1;
     } else if (water) {
         // the water itself: no bottom within WATER_DEPTH (or the re-cast threw)
-        const loc = water.loc, n = NORMALS[water.face] ?? NORMALS.Up, te = water.te;
+        const te = water.te;
         let deepAlbedo, seen;
         if (job.materials) {
             // materials: the game's water colour (waterColor), stored as the nearest mixable entry; a tinting glass above
@@ -2185,7 +2227,7 @@ function tracePixel(job, k) {
             }
             seen = throughLayers(job, deepAlbedo, water.t, glass, water, true);
         }
-        const lv = lightAt(job, loc.x + n.x, loc.y + n.y, loc.z + n.z, loc.x, loc.y, loc.z);
+        const lv = surfaceLight(job, d, glass, water);
         word = packWord(KIND_BLOCK, seen.albedo, lv, HEAT_AMBIENT, faceCode(water.face), depthCode(water.t), seen.flags);
         st.blocks++;
         s = countBlock(job, water.typeId, water.hit, k).sid + 1;
@@ -2193,7 +2235,7 @@ function tracePixel(job, k) {
         word = SKY_WORD;
         st.sky++;
     } else {
-        word = hazeWord(depthCode(reachD));
+        word = missed && reachD > HAZE_FAR_PAST ? FAR_HAZE_WORD : hazeWord(depthCode(reachD));
         st.haze++;
     }
     job.words[k] = word;

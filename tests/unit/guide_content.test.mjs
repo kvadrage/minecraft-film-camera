@@ -469,6 +469,7 @@ test("v0.2 camera chapter: controls, then raising it (standing still — or flyi
             "∙ <filmcam.guide.camera.instant>",
             "∙ <filmcam.guide.camera.pending|3>",
             "∙ <filmcam.guide.camera.shutter>",
+            "∙ <filmcam.guide.camera.far>",
             "∙ <filmcam.book.menu_zoom>",
             "∙ <filmcam.book.menu_keeps>",
         ], kind);

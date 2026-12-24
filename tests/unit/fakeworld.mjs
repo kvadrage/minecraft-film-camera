@@ -15,6 +15,10 @@
 //    and South faces too: 0, not 1) and a face inside the cell reads its offset; liquids (water, lava) read (0, 0, 0);
 //  * chunks: `unloaded` columns hold nothing the ray can see (a ray crossing only unloaded space returns undefined)
 //    and isChunkLoaded is false there; `notTicking` columns report loaded but a hit there THROWS;
+//  * `asleep` columns are in memory without ticking (F153, F179): isChunkLoaded is false, a ray returns its hit, the hit's
+//    place and face read, isValid is false, everything else of the block throws; light reads right;
+//  * blocks may have states and a partner cell (set(x, y, z, id, { states, partner })): the other half of a bed, a chest, a
+//    door, a tall plant — fakeStructures below copies a half whose partner is outside the box as air (F180);
 //  * light: lightFn(cell) → {L, S} (default 15/15), every read recorded; unloaded reads return 15/15 (F21).
 // Every call is recorded in world.calls for the tests.
 
@@ -65,11 +69,23 @@ function slab(o, d, min, max) {
     return { t: t0, face };
 }
 
+/** A block handle in a chunk that is in memory but does not tick (F179). @param {Vec3} location */
+function sleepingHandle(location) {
+    const asleep = () => { throw new Error("LocationInUnloadedChunkError: Trying to access location (…) which is not in a chunk currently loaded and ticking"); };
+    return {
+        location, isValid: false, getComponent: asleep,
+        get typeId() { return asleep(); },
+        get permutation() { return asleep(); },
+        get localizationKey() { return asleep(); },
+        get isWaterlogged() { return asleep(); },
+    };
+}
+
 /**
  * @param {{
- *   unloaded?: Iterable<string>, notTicking?: Iterable<string>,
+ *   unloaded?: Iterable<string>, notTicking?: Iterable<string>, asleep?: Iterable<string>,
  *   lightFn?: (cell: Vec3) => {L: number, S: number},
- *   tints?: Record<string, {red: number, green: number, blue: number}>,
+ *   tints?: Record<string, {red: number, green: number, blue: number} | ((cell: Vec3) => {red: number, green: number, blue: number})>,
  *   names?: Record<string, string>,
  *   shapes?: Record<string, any>,
  * }} [opt]
@@ -79,6 +95,9 @@ export function createFakeWorld(opt = {}) {
     const blocks = new Map();
     const unloaded = new Set(opt.unloaded ?? []);
     const notTicking = new Set(opt.notTicking ?? []);
+    const asleep = new Set(opt.asleep ?? []);
+    /** @type {Map<string, { states?: Record<string, any>, partner?: Vec3 }>} */
+    const details = new Map();
     const lightFn = opt.lightFn ?? (() => ({ L: 15, S: 15 }));
     const tints = opt.tints ?? {};
     const names = opt.names ?? {};
@@ -91,9 +110,15 @@ export function createFakeWorld(opt = {}) {
     const full = (id) => !id.includes(":") ? `minecraft:${id}` : id;
 
     const world = {
-        blocks, calls, unloaded, notTicking,
-        /** @param {number} x @param {number} y @param {number} z @param {string} id */
-        set(x, y, z, id) { blocks.set(key(x, y, z), full(id)); return world; },
+        blocks, calls, unloaded, notTicking, asleep, details, tints,
+        /** @param {number} x @param {number} y @param {number} z @param {string} id @param {{ states?: Record<string, any>, partner?: Vec3 }} [detail] */
+        set(x, y, z, id, detail) {
+            blocks.set(key(x, y, z), full(id));
+            if (detail) details.set(key(x, y, z), detail);
+            else details.delete(key(x, y, z));
+            return world;
+        },
+        detail(x, y, z) { return details.get(key(x, y, z)); },
         /** Inclusive box fill. */
         fill(x0, y0, z0, x1, y1, z1, id) {
             for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++)
@@ -104,6 +129,7 @@ export function createFakeWorld(opt = {}) {
         get(x, y, z) { return blocks.get(key(x, y, z)); },
         /** @param {number} x @param {number} z */
         loadedAt(x, z) { return !unloaded.has(chunkKey(x, z)); },
+        asleepAt(x, z) { return asleep.has(chunkKey(x, z)); },
 
         // ── the adapter ──
         getBlockFromRay(origin, direction, options = {}) {
@@ -138,7 +164,7 @@ export function createFakeWorld(opt = {}) {
                     const [a, corner] = FACE_PLANE[face];
                     faceLocation[a] = frac(box[corner][a]);
                 }
-                return { hit: { block: { typeId: id, location: { ...cell } }, face, faceLocation } };
+                return { hit: { block: world.asleepAt(cell.x, cell.z) ? sleepingHandle({ ...cell }) : { typeId: id, location: { ...cell } }, face, faceLocation } };
             };
             const cellBox = (cell) => ({ min: { ...cell }, max: { x: cell.x + 1, y: cell.y + 1, z: cell.z + 1 } });
             for (let guard = 0; guard < 4096; guard++) {
@@ -183,7 +209,7 @@ export function createFakeWorld(opt = {}) {
         },
         isChunkLoaded(location) {
             calls.chunks.push({ ...location });
-            return world.loadedAt(location.x, location.z);
+            return world.loadedAt(location.x, location.z) && !world.asleepAt(location.x, location.z);
         },
         getLightLevel(location) {
             calls.light.push({ ...location });
@@ -195,7 +221,8 @@ export function createFakeWorld(opt = {}) {
         },
         mapColor(hit) {
             calls.mapColor++;
-            return tints[hit.block.typeId];
+            const t = tints[hit.block.typeId];
+            return typeof t === "function" ? t(hit.block.location) : t;
         },
         blockName(hit) {
             calls.blockName++;
@@ -203,4 +230,67 @@ export function createFakeWorld(opt = {}) {
         },
     };
     return world;
+}
+
+/**
+ * world.structureManager over a fake world, as far as engine/far_reader.js uses it, with the traps of F180: a cell of a
+ * chunk that is not loaded copies as air without an error, and so does half a bed, chest, door or tall plant whose partner
+ * lies outside the box. A structure void is left out: the copy has no permutation there (undefined; BDS 1.26.30.5, 1.26.66.1
+ * and 1.26.70.3). Copies are independent of later changes of the world.
+ * @param {ReturnType<typeof createFakeWorld>} world
+ */
+export function fakeStructures(world) {
+    /** @type {Map<string, Map<string, any>>} the copies that exist */
+    const alive = new Map();
+    const fake = {
+        alive,
+        /** Every copy made, in order. @type {{ name: string, from: Vec3, to: Vec3, options: any }[]} */
+        made: [],
+        /** Set: createFromWorld asks it before copying (throw = the game refuses). @type {((name: string, n: number) => void) | null} */
+        refuse: null,
+        /** Set: the cells it returns true for read as air. @type {((cell: Vec3, n: number) => boolean) | null} */
+        air: null,
+        /** Set: delete throws while it returns true. @type {(() => boolean) | null} */
+        stuck: null,
+        /** Pieces of the game itself (F188). @type {string[]} */
+        vanilla: ["minecraft:village/plains/houses/plains_small_house_1"],
+        saveMode: "Memory",
+        manager: {
+            createFromWorld(name, dim, from, to, options) {
+                if (!/^[a-z0-9_]+:[a-z0-9_]+$/.test(name) || alive.has(name)) throw new Error(`InvalidArgumentError: ${name}`);
+                if (from.y < -64 || to.y > 319) throw new Error("the box is outside the world");
+                fake.refuse?.(name, fake.made.length);
+                const n = fake.made.length, cells = new Map();
+                fake.made.push({ name, from: { ...from }, to: { ...to }, options });
+                const inBox = (c) => ["x", "y", "z"].every((a) => c[a] >= from[a] && c[a] <= to[a]);
+                for (let x = from.x; x <= to.x; x++) for (let y = from.y; y <= to.y; y++) for (let z = from.z; z <= to.z; z++) {
+                    const id = world.get(x, y, z), d = world.detail(x, y, z);
+                    if (id === undefined || !world.loadedAt(x, z) || (d?.partner && !inBox(d.partner)) || fake.air?.({ x, y, z }, n)) continue;
+                    cells.set(`${x - from.x},${y - from.y},${z - from.z}`, { id, states: d?.states ?? {} });
+                }
+                alive.set(name, cells);
+                const size = { x: to.x - from.x + 1, y: to.y - from.y + 1, z: to.z - from.z + 1 };
+                const at = (l) => {
+                    if (!alive.has(name)) throw new Error("InvalidStructureError");
+                    for (const a of ["x", "y", "z"]) if (!(l[a] >= 0 && l[a] < size[a])) throw new Error("outside the structure");
+                    return cells.get(`${l.x},${l.y},${l.z}`) ?? { id: "minecraft:air", states: {} };
+                };
+                return {
+                    id: name, size,
+                    getBlockPermutation: (l) => {
+                        const c = at(l);
+                        if (c.id === "minecraft:structure_void") return undefined;
+                        return { type: { id: c.id }, localizationKey: `tile.${c.id.replace("minecraft:", "")}.name`, getState: (k) => c.states[k], getAllStates: () => ({ ...c.states }) };
+                    },
+                    getIsWaterlogged: (l) => at(l).states.waterlogged === true,
+                };
+            },
+            delete(s) {
+                if (fake.stuck?.()) throw new Error("cannot delete");
+                return alive.delete(typeof s === "string" ? s : s.id);
+            },
+            getWorldStructureIds: () => [...fake.vanilla, ...alive.keys()],
+        },
+    };
+    return fake;
 }

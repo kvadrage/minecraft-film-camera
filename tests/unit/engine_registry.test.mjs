@@ -26,6 +26,7 @@ const SAFE = {
     "viewer.openCameraFrames": false,
     "frames.take": false,
     "frames.adminTake": { ok: false, outcome: "gone" },
+    "capture.farStatus": null,
 };
 
 test("every planned function is in ENGINE, and ENGINE holds nothing the plan doesn't list", () => {
@@ -34,7 +35,7 @@ test("every planned function is in ENGINE, and ENGINE holds nothing the plan doe
         assert.deepEqual(Object.keys(ENGINE[area]).sort(), Object.keys(fns).sort(), area);
         for (const name of Object.keys(fns)) assert.equal(typeof ENGINE[area][name], "function", `${area}.${name}`);
     }
-    assert.equal(planStatus().length, 25, "the plan covers the cross-area calls (25 functions)");
+    assert.equal(planStatus().length, 26, "the plan covers the cross-area calls (26 functions)");
 });
 
 test("every plan entry names an owner A–E, an existing file of that area, and known callers", () => {

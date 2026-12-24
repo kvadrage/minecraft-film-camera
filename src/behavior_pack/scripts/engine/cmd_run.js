@@ -211,8 +211,12 @@ export function createCommands(ctx, deps) {
         for (const e of ctx.store.rolls.values()) for (const i of e.frames) if (!e.bytes?.has(i)) estimated++;
         return { ...st, estimated };
     }
-    /** Everything the status shows, read now (reads only: safe inside the callback). */
-    function statusData() {
+    /**
+     * Everything the status shows, read now (reads only: safe inside the callback; with a `player`, only in the deferred page:
+     * the far land in their direction is looked for with rays).
+     * @param {any} [player]
+     */
+    function statusData(player) {
         const now = ctx.now();
         const queue = read("queue", () => ctx.queue.status());
         const active = queue?.active;
@@ -234,6 +238,7 @@ export function createCommands(ctx, deps) {
             store: read("store", () => storeData(now)),
             unseenAge: ORPHAN_AGE,
             frames: read("frames", () => frameStatus(ctx.frames)),
+            far: read("far land", () => ENGINE.capture.farStatus(player)),
             worldBytes: read("world bytes", () => ctx.kv.totalBytes()),
             settings,
             features: ctx.settings.features,
@@ -366,7 +371,8 @@ export function createCommands(ctx, deps) {
             const refusal = guard(src);
             if (refusal) return refusal;
             if (src.player) {
-                page(src, tr("filmcam.status.title"), () => statusLines(statusData()));
+                const p = src.player;
+                page(src, tr("filmcam.status.title"), () => statusLines(statusData(p)));
                 return ok();
             }
             return ok(statusLine(statusData()));

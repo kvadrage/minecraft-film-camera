@@ -2,7 +2,8 @@
 // Owner: the capture-and-film agent (docs/engine-plan.md §2, §11 B). The logic is engine/capture_area.js and
 // engine/capture_world.js (no game import, unit-tested); this file wires it into the engine:
 //
-//   implement("capture", { shutter })   A's reducer effect while raised: §6 steps 0–4, the job on ctx.queue, the commit
+//   implement("capture", …)             shutter: A's reducer effect while raised (§6 steps 0–4, the job on ctx.queue, the
+//                                       commit); farStatus: far land in the pictures, for the status page (E)
 //   after.weatherChange                 the overworld's weather into the world DP filmcam:wx (the frame header's wx)
 //   20 ticks after the install          the materials rule's candidate tables (engine/capture_world.js scheduleWarmup:
 //                                       core/capture_plan.js warmMaterials), so no capture builds one inside a pixel's step
@@ -21,7 +22,7 @@ let area = null;
 export function install(ctx) {
     const cap = createCaptureArea(ctx, MC_ENV, filmArea(ctx));
     area = cap;
-    implement("capture", { shutter: (player, shot) => cap.shutter(player, shot) });
+    implement("capture", { shutter: (player, shot) => cap.shutter(player, shot), farStatus: (player) => cap.farStatus(player) });
     ctx.on("after.weatherChange", (/** @type {any} */ ev) => cap.onWeather(ev), "B");
     scheduleWarmup(ctx);
 }

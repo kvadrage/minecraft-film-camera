@@ -528,7 +528,7 @@ src/behavior_pack/
   scripts/forms.js         ← server-ui layer: title+body+buttons, UserBusy retry, swappable classes for tests
   scripts/engine/          ← the engine glue (docs/engine-plan.md; most modules have no @minecraft/server import and are
                              unit-tested with fakes, tests/unit/engine_*.test.mjs):
-    foundation: registry.js (ENGINE: the 25 cross-area functions, stubs until implement()), ctx.js (shared services:
+    foundation: registry.js (ENGINE: the 26 cross-area functions, stubs until implement()), ctx.js (shared services:
       ctx.on dispatcher, sessions, items, KV, store, frames, settings, actionbar, prefs, rights, visibleEntities),
       dispatch.js, kv.js, press_engine.js (every press over core/press.js, the shot gap), queue_engine.js (THE work
       queue), entities.js (THE camera's entity query: the nearest in view, F59; no game import), blocks.js
@@ -540,7 +540,8 @@ src/behavior_pack/
       API), capture_area.js (the instant shutter, sounds, job, commit, the weather handler), capture_world.js (the
       CaptureWorld adapter, CAPTURE_SIZE, CAPTURE_OWN_BLOCKS, CAPTURE_BIOME_TINTS + tintAt, CAPTURE_MATERIALS +
       scheduleWarmup,
-      readSnapshot: pose + entities + the weather from the sky, F61),
+      readSnapshot: pose + entities + the weather from the sky, F61; farOutlook), far_reader.js (0.3, no game import: the
+      adapter that also reads land in memory without ticking; Architecture, "Far land"),
       film_area.js (load, rewind — waits for pending captures and a development —, eject, sweep incl. cursor / ender
       chest / bundles, prune)
     C viewers + darkroom: viewer_engine.js, viewer_flow.js, viewer_pages.js (negatives — also of the film in the
@@ -581,13 +582,18 @@ tests/unit/                ← node:test (npm test): one file per core module, f
                              and world_v012_developed.json (GENUINE v0.1.2 strings and v0.1.2's own development of
                              them: never regenerated with newer code; upgrade.test.mjs); retail_calib.mjs — the
                              retail colours of the materials calibration (blocks, leaves, plants, water, the basin)
-                             and calib-sky's ground by light and in rain by depth (RETAIL_GROUND, RETAIL_RAIN_GROUND)
+                             and calib-sky's ground by light and in rain by depth (RETAIL_GROUND, RETAIL_RAIN_GROUND);
+                             0.3: far_read / far_reader.test (far land through the real shutter over fakeworld's sleeping
+                             chunks and fakeStructures, which has the engine's traps), dark_cells / false_ground.test
+                             (the two cures; developed_v021.json and the V021 hashes in the tests = 0.2.1's own output,
+                             never re-recorded with newer code)
 tests/e2e/                 ← headless BDS 1.26.66.1 by default (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
                              render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs),
                              run-locked.sh (run.sh under the slot lock and a run token, both released at the end)
 tests/e2e/scripts/         ← the in-server suite: e2e_entry.js (the test pack's entry: one import per file;
                              e2e_tests.js is only a shim for old spike builds), e2e_harness.js, one e2e_<area>.js per
-                             area (viewfinder, capture, viewer, darkroom, frames, book), e2e_flow.js (whole paths at
+                             area (viewfinder, capture, viewer, darkroom, frames, book), e2e_far.js (0.3: far land; its
+                             tests are named "capture: far land …"), e2e_flow.js (whole paths at
                              160×120 through the real shutter), e2e_upgrade.js (genuine v0.1.2 data, generated from the
                              fixture — never edit its V012 line), e2e_core / e2e_picture / e2e_fixtures,
                              e2e_capture_plan_v01.js (the v0.1 capture core, FROZEN: the bit-exactness reference)
@@ -808,6 +814,30 @@ and the frame records. Measured on emulated BDS 1.26.66.1 in v0.2 (160×120): a 
 of script time over 19–22 ticks at 20 TPS (v0.1, 80×60 at 5 ms: 0.35–0.66 s over 62–94 ticks); developing one
 160×120 picture 28–56 ms by process (IR 2), P2 encode 8–11 ms, decode 2–3, glyph body 4–6; negatives are developed
 outside the queue at 5 ms a tick per viewer (2.5 at light).
+**Far land (0.3; `docs/v0.3-DESIGN.md`, decision 7 D; facts F158–F197):** in a clear Overworld with a dry eye and 'Capture
+load' not Light (`core/far_read.js` farRefusal) a picture's rays go to FAR_REACH 108 (`core/reach.js`; every other picture
+and every other caller keeps REACH_MAX 96), and `engine/far_reader.js` createFarLand stands around the shipped CaptureWorld
+adapter: a chunk column that does not tick is in memory if one ray down it hits (F190), a hit there names its cell and
+nothing else, and type, states (`hit.block.permutation`), name and waterlogging come from an in-memory copy of its chunk
+section with ONE SPARE CELL on every side (F180: half a bed at the edge of a box copies as air, and so does land that is
+not loaded), at most FAR_SECTIONS_MAX 64 a picture. No ticking area, nothing woken, nothing written into the world, no
+setting, no mark in the frame. The core (`capture_plan`) knows none of it. The rules that keep it safe: "air" where a ray
+hit is never believed (one more copy, then a throw = haze; `undefined` is no doubt but a structure void, the one block a copy
+leaves out: a stand-in the core looks through, neither read nor lost); the first refused copy ends the copying; nothing read at all
+(farVerdict "error") = the picture starts again as before 0.3 (nearCapture); no far call in the shutter's tick; the copies
+are deleted before the frame is encoded and in `released` (done, error, cancel, watchdog), a 6000-tick timer and the first
+far picture of a script instance take what is left (only names under FAR_COPY_PREFIX). A copy has no map_color: the biome
+tint is borrowed (createTintMemory: the nearest reading in ticking land, taken before the first ray; else the last a ray
+brought; else the plains'; its constants are the game's bytes / 255, compared on the server by e2e_far.js), and so is the
+map_color of a block outside the colour table (another add-on's: the last reading of its type, kept in the capture area from
+picture to picture, one answer a picture; a type never read awake is the core's mid-grey). Two cures
+came with it: a clean miss read past HAZE_FAR_PAST 96 is stored as FAR_HAZE_WORD (depth code 31) and develops as the sky
+along its ray or the fog, never as the frame's guessed ground (develop.js), and `rayLight` (CAPTURE_RAY_LIGHT): a face
+whose own light cell reads 0 / 0 takes the light of the cell the ray came through. Words of a picture without far land are
+0.2.1's but for the second cure; frames of 0.2.1 and before hold no code 31 and develop as they did. The status page and
+the console line (`capture.farStatus`) say with / without / the last one's word (farVerdict; where no ray met sleeping land
+and none ended early the picture's words decide: far with a block at depth code 28 or deeper, 68 blocks, else "nothing far in
+view"), and for the reader how far land is in memory in the direction they face.
 **v0.2 rules (2026-12-17; the plan `docs/v0.2-PLAN.md`, measurements `spikes/stage2/FINDINGS.md`):** the shutter is
 instant — the frame is RESERVED on the film in the shutter tick (the camera counts it, 'Click!' and
 `filmcam.camera.shutter` at once: the photographer by player.playSound, others within 16 blocks at the
@@ -2686,6 +2716,16 @@ no raw words. Records on local branches, never pushed: `spikes/research-far` —
   ticks was not printed. A tablet: unknown.
 
 ## Testing
+- Far land (0.3, 2026-12-24): `node --test tests/unit/far_read.test.mjs tests/unit/far_reader.test.mjs
+  tests/unit/dark_cells.test.mjs tests/unit/false_ground.test.mjs`; on a server
+  `E2E_SLOT=<n> E2E_FILTER="capture: far land" tests/e2e/run-locked.sh` (two minutes; land asleep is made with the borders
+  of ticking areas, F175: a simulated player loads no chunk). The branch after the review's fixes: `npm test` 1449 (2 skip
+  without the classic `.data-*` folders); "capture:" with the persistence phases 379/379 on 1.26.66.1 and 1.26.70.3,
+  "capture: far land" 88/88 on 1.26.30.5; before those fixes `"capture:,flow:,upgrade:"` 628/628 on 1.26.66.1. Not run
+  yet: the emulator, any device. Read on these servers: a copy has no permutation (`undefined`) for a structure void and
+  gives minecraft:air for air and for land that is not loaded; scripts never read flowing_water, water on its way is
+  minecraft:water with a liquid_depth (1.26.66.1). A slot's first boot of a new world needs its old container removed
+  (`docker rm filmcam-bds-s<N>`): run.sh finds "Server started" in the old log and stops the server before the world exists.
 - `npm test` (unit: 1377 tests on the 0.2.1 build's tree, a9d82a8, 2026-12-18 — 1375 pass + 2 skip without the classic
   tests/e2e/.data-1.26.70.3, 1377/1377 with it; the same 1377 since the fix round's review and re-walk (F125–F128: the
   frame's ground, the sky past the land's edge, a set sun's glow, the leaf caches' test); 1368 with the ground beyond

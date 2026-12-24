@@ -29,6 +29,7 @@ import { dimensionName, modeName, processName, zoomText } from "../core/caption.
  *   store?: { frames: number, max: number, rolls: number, unseen: number, bytes?: number, budgetBytes?: number, bytesMax?: number, estimated?: number },
  *   unseenAge: number,
  *   frames?: { frames: number, max: number, bytes: number },
+ *   far?: import("./capture_area.js").FarStatus | null,
  *   worldBytes?: number,
  *   settings: Record<string, any>,
  *   features: Readonly<Features>,
@@ -70,6 +71,32 @@ export const bytesRaw = (bytes) => tr("filmcam.status.bytes", num(bytes));
 export const KIND_KEYS = Object.freeze({ capture: "filmcam.status.kind.capture", develop: "filmcam.status.kind.develop" });
 /** @param {string} kind */
 const kindRaw = (kind) => (Object.prototype.hasOwnProperty.call(KIND_KEYS, kind) ? tr(KIND_KEYS[kind]) : { text: kind });
+/** Far land in a picture (core/far_read.js FarWord): the page's word and the console's. @type {Readonly<Record<string, string>>} */
+export const FAR_KEYS = Object.freeze({
+    far: "filmcam.status.far.yes", missing: "filmcam.status.far.missing", near: "filmcam.status.far.near", weather: "filmcam.status.far.weather",
+    place: "filmcam.status.far.place", light: "filmcam.status.far.light", error: "filmcam.status.far.error",
+});
+/** @type {Readonly<Record<string, string>>} */
+const FAR_WORDS = Object.freeze({
+    far: "far", missing: "not loaded", near: "nothing far in view", weather: "bad weather", place: "not in this place", light: "capture load is light", error: "failed",
+});
+/**
+ * 'Photos with far land: 3 ∙ without: 1 ∙ last one: not loaded' (v0.3; '—' before the first photo) and, for a player, what a
+ * photo in the direction they face would find: 'Far land this way: 108 (in blocks)', or why it would not look.
+ * @param {StatusData["far"]} f
+ */
+export function farRaw(f) {
+    const out = [tr("filmcam.status.far", num(f?.with), num(f?.without), f?.last ? tr(FAR_KEYS[f.last]) : f ? "—" : "?")];
+    if (f?.ahead !== undefined) out.push(tr("filmcam.status.far_ahead", typeof f.ahead === "number" ? tr("filmcam.status.far.blocks", num(f.ahead)) : tr(FAR_KEYS[f.ahead])));
+    return out;
+}
+/** The console's part: the counts, the last photo's numbers and the copies alive now. @param {StatusData["far"]} f */
+function farText(f) {
+    if (!f) return "far land ?";
+    const s = f.stats;
+    const numbers = s ? ` (sleeping rays ${num(s.drawn)}, unread ${num(s.lost)}, copies ${num(s.copies)}, "air" answers ${num(s.air)}, shortest reach ${num(f.reach)})` : "";
+    return `photos with far land ${num(f.with)}, without ${num(f.without)}, last ${f.last ? FAR_WORDS[f.last] : "none"}${numbers}, copies now ${num(f.open)}`;
+}
 /** On / Off in the reader's language (the settings' own words). @param {boolean} on */
 export const onOffRaw = (on) => tr(on ? "filmcam.settings.on" : "filmcam.settings.off");
 /** Frames are being exposed now (a readable count above zero): only then is a capture's time per tick a live number. @param {StatusData} d */
@@ -122,6 +149,7 @@ export function statusLines(d) {
     out.push(exposingRaw(d));
     const cap = kindNumbers(q?.stats?.capture), dev = kindNumbers(q?.stats?.develop);
     out.push(tr("filmcam.status.captures", num(cap.jobs), msRaw(cap.avg), msRaw(cap.max)));
+    out.push(...farRaw(d.far));
     out.push(tr("filmcam.status.developments", num(dev.jobs), msRaw(dev.avg), msRaw(dev.max)));
     out.push(tr("filmcam.status.rays", num(q?.lastTickRays), msRaw(q?.lastTickMs)));
     out.push(tr("filmcam.status.particles", d.vf ? num(d.vf.particlesPerSecond) : "?"));
@@ -154,6 +182,7 @@ export function statusLine(d) {
         `queue ${q ? num(q.size) : "?"} (waiting ${q ? num(q.waiting) : "?"}, parked ${q ? num(q.parked) : "?"}), active ${active}${aside}`,
         `frames being exposed ${num(d.exposing)}${exposingNow(d) ? ` at ${num(d.captureMs)} ms per tick` : ""}`,
         `captures ${num(cap.jobs)} avg ${num(Math.round(cap.avg))} ms max ${num(Math.round(cap.max))} ms`,
+        farText(d.far),
         `developments ${num(dev.jobs)} avg ${num(Math.round(dev.avg))} ms max ${num(Math.round(dev.max))} ms`,
         `last tick ${num(q?.lastTickRays)} rays ${num(q?.lastTickMs)} ms`,
         `particles/s ${d.vf ? num(d.vf.particlesPerSecond) : "?"}`,

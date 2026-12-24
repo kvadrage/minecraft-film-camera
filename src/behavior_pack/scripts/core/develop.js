@@ -37,7 +37,10 @@
 //    each COLUMN's last top face instead: its own depth code's height (an 8 % step: a stepped fog edge) and its own kind
 //    (a roof, a crown, a pond or a torch-lit patch at the reach's edge rose as a pillar of its colour; the review and the
 //    re-walk, F125). A haze word with no reach (depth code 0: the capture read nothing along its ray, F63) is the plain
-//    fog everywhere. IR keeps it haze;
+//    fog everywhere. A FAR haze word (the last depth code, DEPTH_MAX: capture_plan.js wrote it for a ray read past 96
+//    blocks, to where the land ends, that met nothing) needs no guess: it develops as the sky along its ray, a steep one
+//    (FAR_SKY_ACROSS) as the plain fog — never as the frame's ground, whose height and look hang on shades that a far
+//    frame may have borrowed (a strip of false ground stood at the horizon). IR keeps it haze;
 //  * block / entity (kinds 2, 3): albedo (ALBEDO_V1) × brightness × face shade, then the haze blend toward the fog
 //    colour by depth (the dimension's range in any weather and under water: an underwater eye's water tint is
 //    already in the albedo, mixed by the capture, §6).
@@ -721,8 +724,8 @@ const voteDiff = new Int32Array(VOTE_BINS + 1);
  * VOTE_MAX of them, evenly spread), the height the most of them agree on is the ground's (the middle of that run of bins),
  * and of the faces that agree on it the most common word (its depth left out; ties to the first in the frame) is what the
  * ground is made of — the frame's own far ground, not whatever stands at one column's edge (a roof, a crown, a pond, a
- * torch-lit patch, F125). null: no haze word with a reach (the capture read nothing past the eye, F63), or fewer than
- * GROUND_MIN_REFS far top faces agree.
+ * torch-lit patch, F125). null: no haze word that ran out of reach (the capture read nothing past the eye, F63, or read
+ * every ray to where the land ends: far haze), or fewer than GROUND_MIN_REFS far top faces agree.
  * @param {DevelopContext} ctx @param {ArrayLike<number>} words the frame's w·h words
  * @returns {FrameGround | null}
  */
@@ -747,7 +750,11 @@ function frameGround(ctx, words) {
             }
         } else if (kind === KIND_BLOCK && faceOf(word) === FACE_UP) voteAt[tops++] = k;
     }
-    if (hazes === 0) return null;
+    // far haze (DEPTH_MAX) asks for no ground: only such haze, no vote. Beside rays that did run out it counts as the code
+    // before, the one it had before there was far haze, so that those rays keep the guess they had
+    const farHazes = byDc[DEPTH_MAX];
+    if (hazes === farHazes) return null;
+    byDc[DEPTH_MAX - 1] += farHazes;
     let mid = 1;
     for (let acc = byDc[1]; 2 * acc < hazes && mid < DEPTH_MAX; ) acc += byDc[++mid];
     const near = GROUND_REF_SHARE * DEPTH_DIST[mid];
@@ -826,14 +833,23 @@ function frameGround(ctx, words) {
  * terrain itself ended at 100–116 blocks (F125); every ray that far is all fog either way.
  */
 export const TERRAIN_EDGE = FOG_RANGES.overworld.end;
+/**
+ * A far haze word (depth code DEPTH_MAX) is the sky along its ray only where the ray, read to the code's nearest distance
+ * (108.7 blocks), has come within one chunk of the terrain's edge across the ground: up to 28° under the horizon. A
+ * steeper one still has land under it, all fog at that distance: the plain fog, or the halo of a sun or moon under the
+ * horizon would shine through the ground (at noon the moon's, straight down from more than 108 blocks up).
+ */
+export const FAR_SKY_ACROSS = TERRAIN_EDGE - 16;
 
 /**
  * The ground a haze word BELOW the horizon develops as (see the header), or null: the frame's ground (frameGround: its
  * word) at the distance a flat ground at the frame's height puts along the haze's own ray (the height over its ray's
  * −dy), never nearer than the nearest distance the haze's own depth code holds (its reach: the ground was not hit within
  * it) — or, where that flat ground lies TERRAIN_EDGE or farther across the ground, the sky along the ray (`sky`: past
- * the terrain's edge). null above the horizon, for a haze word with no reach (depth code 0: see HAZE_SKY_MAX_DY) or
- * without a bound frame's ground. The result is shared (the next call overwrites it).
+ * the terrain's edge). A far haze word (depth code DEPTH_MAX: read to where the land ends, nothing met) asks no frame's
+ * ground: the sky along its ray, or null (the fog) for a steep one (FAR_SKY_ACROSS) and with hazeGround off. null above
+ * the horizon, for a haze word with no reach (depth code 0: see HAZE_SKY_MAX_DY) or without a bound frame's ground. The
+ * result is shared (the next call overwrites it).
  * @param {DevelopContext} ctx @param {number} word a haze word @param {number} x @param {number} y
  * @returns {{ word: number, t: number, sky: boolean } | null}
  */
@@ -842,11 +858,17 @@ export function groundOf(ctx, word, x, y) {
 }
 /** groundOf on a ray already cast. @param {DevelopContext} ctx @param {number} word @param {import("./raymath.js").Vec3} d */
 function hazeGround(ctx, word, d) {
-    const g = ctx.ground;
-    if (g === null || !(d.y < 0) || depthOf(word) === 0) return null;
+    const g = ctx.ground, dc = depthOf(word);
+    if (dc === DEPTH_MAX && ctx.hazeGround && d.y < 0) {
+        GROUND.word = 0;
+        GROUND.t = DEPTH_NEAR[DEPTH_MAX];
+        GROUND.sky = GROUND.t * Math.sqrt(1 - d.y * d.y) >= FAR_SKY_ACROSS;
+        return GROUND.sky ? GROUND : null;
+    }
+    if (g === null || !(d.y < 0) || dc === 0) return null;
     const t = g.h / -d.y;
     GROUND.word = g.word;
-    GROUND.t = Math.max(t, DEPTH_NEAR[depthOf(word)]);
+    GROUND.t = Math.max(t, DEPTH_NEAR[dc]);
     GROUND.sky = t * Math.sqrt(1 - d.y * d.y) >= TERRAIN_EDGE;
     return GROUND;
 }

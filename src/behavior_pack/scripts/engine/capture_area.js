@@ -30,6 +30,8 @@
 //      player, whatever else they have queued), keepOnLeave (the job needs nothing of the player after this tick).
 //      The shot is ACCEPTED now: its tick goes onto the player's session (session.shotAt) — the press router ignores
 //      every shutter press of the next SHOT_GAP_TICKS (core/press.js: a double tap takes one frame, not two).
+//   Far land (v0.3): the shutter only decides whether the picture may look for it (core/far_read.js farRefusal: a clear
+//      Overworld, a dry eye, "Capture load" not Light → rays to 108 blocks); nothing of it is read in this tick.
 //   'Camera busy, try again' is an actionbar alert; the next press the camera takes ends it (ctx.actionbar.endAlert),
 //   so that press's 'Click!' shows at once.
 // The job, in the shared slice (docs/engine-plan.md §8; the queue takes a capture before any development and sets a
@@ -38,7 +40,10 @@
 // backing off to 10 / 5): start() = createCapture on the stored reads; step() =
 // one pixel (its rays), then the store record a few rows at a time; finish() = the commit — the store frame at the reserved index (core commitStoreFrame: i = max(i,
 // roll.next), so a copy of the camera that took the index meanwhile never loses its frame to ours), then the roll
-// record. The commit needs neither the camera nor the player: the camera counted the frame at the shutter, so a
+// record. A picture that may look for far land gets an adapter that reads land asleep (engine/far_reader.js): start()
+// opens it, the first steps read the tints near the eye, the last ray deletes its copies (before the encoding), released()
+// deletes them on every other way out, a slow timer what a mistake forgets. Not one sleeping block could be read: the
+// picture starts again as it was before 0.3. The commit needs neither the camera nor the player: the camera counted the frame at the shutter, so a
 // camera on the cursor or in a chest, or a photographer who left, still gets the frame. A copy that took the index:
 // the frame goes to the next index and the camera, when it is in the inventory, counts it there (the reserved index
 // reads '--'). A lost frame (the store full at the commit, an error, the watchdog, a copy filled the roll) gives its
@@ -47,9 +52,12 @@
 // more, the rewind (engine/film_area.js; no room → the hint and the pending set).
 
 import { ENGINE } from "./registry.js";
-import { readSnapshot, dimensionAdapter, frameHeader, createFrameEncoder, shotCode, weatherOfEvent, WX_PROPERTY } from "./capture_world.js";
+import { readSnapshot, dimensionAdapter, frameHeader, createFrameEncoder, shotCode, weatherOfEvent, farOutlook, WX_PROPERTY } from "./capture_world.js";
+import { createFarLand, sweepCopies } from "./far_reader.js";
 import { FILM_MSG, FILM_SOUND, findCameraOf, pendingCaptures } from "./film_area.js";
 import { createCapture, stepCapture, captureDone, captureResult } from "../core/capture_plan.js";
+import { farVerdict } from "../core/far_read.js";
+import { REACH_MAX, FAR_REACH } from "../core/reach.js";
 import { QUEUE_CAP, PLAYER_CAPTURES_MAX } from "../core/queue.js";
 import { ensureRoom, commitStoreFrame, newRollId, rollInfo, setCode, FILM_CAP, SKIPPED_CODE } from "../core/film_store.js";
 import { ITEM_CAMERA, ITEM_FILM } from "../core/item_data.js";
@@ -84,6 +92,9 @@ export const SHUTTER_FADE = Object.freeze({ fadeInTime: 0.1, holdTime: 0.05, fad
  */
 export const CLICK_HOLD_TICKS = 20;
 
+/** The copies of far land whose picture is gone are looked for this often while a picture's land is open (nothing should leave one). */
+export const FAR_SWEEP_TICKS = 6000;
+
 /** Lang keys (spec §13). */
 export const CAPTURE_MSG = Object.freeze({
     done: "filmcam.msg.shot.done",
@@ -101,6 +112,8 @@ export const CAPTURE_MSG = Object.freeze({
  * @typedef {import("./film_area.js").FilmArea} FilmArea
  * @typedef {import("./registry.js").ShotRequest} ShotRequest
  * @typedef {import("../core/queue.js").Job} Job
+ * @typedef {import("../core/far_read.js").FarWord} FarWord
+ * @typedef {import("./far_reader.js").FarLand} FarLand
  * @typedef {import("../core/capture_plan.js").CaptureJob} CaptureJob
  * @typedef {import("../core/capture_plan.js").CaptureStats} CaptureStats
  * @typedef {Object} CaptureData  job.data of a capture job (everything read at the shutter, plus the job's state)
@@ -115,6 +128,10 @@ export const CAPTURE_MSG = Object.freeze({
  * @property {import("./capture_world.js").HeaderBase} base
  * @property {import("../core/capture_plan.js").CaptureParams} params
  * @property {any} dim the Dimension of the shot
+ * @property {FarWord | null} farWord why the picture does not look for far land; null: it does — after its last pixel, what
+ *   became of it
+ * @property {FarLand | null} far its far land while the rays are cast (engine/far_reader.js)
+ * @property {import("./far_reader.js").FarStats} [farStats]
  * @property {number} shutterTick
  * @property {CaptureJob | null} cj
  * @property {ReturnType<typeof createFrameEncoder> | null} enc
@@ -129,7 +146,8 @@ export const CAPTURE_MSG = Object.freeze({
 /**
  * The last finished capture (diagnostics: /filmcam:debug lines and the E2E checks).
  * @typedef {{ roll: string, i: number, outcome: string, stats: CaptureStats | undefined, ms: number, ticks: number,
- *   startTick: number, endTick: number, shutterTick: number, header: Record<string, any> | undefined }} LastCapture
+ *   startTick: number, endTick: number, shutterTick: number, header: Record<string, any> | undefined,
+ *   far: FarWord | null, farStats: import("./far_reader.js").FarStats | undefined }} LastCapture
  */
 
 /**
@@ -152,6 +170,13 @@ export function createCaptureArea(ctx, env, film) {
     /** @type {LastCapture | null} */
     let last = null;
     let commits = 0, lost = 0;
+    /** The pictures stored since the start with far land in them and without, and the last one's word. */
+    const farSeen = { with: 0, without: 0, last: /** @type {FarWord | null} */ (null) };
+    /** The far land whose copies may still exist, and the job each belongs to. @type {Map<FarLand, string>} */
+    const lands = new Map();
+    let farSwept = false, farTimer = false;
+    /** The colours of blocks outside the table, read awake by any picture so far (core/far_read.js createTintMemory). */
+    const foreignColors = new Map();
 
     /** @param {any} player */
     const refresh = (player) => {
@@ -173,11 +198,14 @@ export function createCaptureArea(ctx, env, film) {
         const endTick = ctx.now();
         last = {
             roll: d.roll, i, outcome, stats: d.stats, ms: d.ms, ticks: endTick - d.startTick, startTick: d.startTick, endTick,
-            shutterTick: d.shutterTick, header: d.header,
+            shutterTick: d.shutterTick, header: d.header, far: d.farWord, farStats: d.farStats,
         };
-        if (outcome === "stored") commits++;
-        else lost++;
-        ctx.dbg(`capture ${outcome}: roll ${d.roll} frame ${i} (reserved ${d.i}) for ${player?.name ?? d.playerName} — ${d.ms} ms, ${last.ticks} ticks, ${d.stats?.casts ?? 0} rays, ${d.stats?.throws ?? 0} throws`);
+        if (outcome === "stored") {
+            commits++;
+            farSeen.last = d.farWord;
+            farSeen[d.farWord === "far" ? "with" : "without"]++;
+        } else lost++;
+        ctx.dbg(`capture ${outcome}: roll ${d.roll} frame ${i} (reserved ${d.i}) for ${player?.name ?? d.playerName} — ${d.ms} ms, ${last.ticks} ticks, ${d.stats?.casts ?? 0} rays, ${d.stats?.throws ?? 0} throws; far land: ${d.farWord ?? "not finished"}${d.farStats ? ` ${JSON.stringify(d.farStats)}` : ""}`);
     }
     /** The player is online (a capture outlives its photographer's leave). @param {any} p */
     const online = (p) => !!p && ctx.valid(p);
@@ -235,24 +263,95 @@ export function createCaptureArea(ctx, env, film) {
         if (c && c.film && c.film.n >= c.film.cap) rewindFull(player, { camId: d.camId, index: found.index, roll: d.roll });
     }
 
+    // ── far land (docs/v0.3-DESIGN.md; engine/far_reader.js) ──
+    /** @param {FarLand} land */
+    function closeLand(land) {
+        if (land.close() === 0) lands.delete(land);
+    }
+    /** Closes the land of a picture that left the queue without doing so, and tries a failed deletion again. */
+    function sweepLands() {
+        farTimer = false;
+        const alive = new Set(ctx.queue.jobs().map((/** @type {Job} */ j) => j.jobId));
+        for (const [land, jobId] of [...lands]) if (!alive.has(jobId)) closeLand(land);
+        if (lands.size) watchLands();
+    }
+    function watchLands() {
+        if (farTimer) return;
+        farTimer = true;
+        ctx.later(FAR_SWEEP_TICKS, sweepLands, "B far copies");
+    }
+    /**
+     * The far land of a picture that may look for it, or null: this game gives no copies. No copy is made yet.
+     * @param {Job} job @param {CaptureData} d
+     */
+    function openLand(job, d) {
+        const structures = env.structures?.(), height = d.params.heightRange;
+        if (!structures || !height) return null;
+        if (!farSwept) {
+            farSwept = true;
+            try {
+                const n = sweepCopies(structures);
+                if (n) ctx.dbg(`${n} copies of far land left by an earlier start deleted`);
+            } catch (e) {
+                ctx.error("B far sweep", e);
+            }
+        }
+        const land = createFarLand({ dim: d.dim, base: dimensionAdapter(d.dim, env), eye: d.params.origin, height, structures, name: `${ctx.now()}_${job.jobId}`, foreign: foreignColors });
+        lands.set(land, job.jobId);
+        watchLands();
+        return land;
+    }
+    /** The capture core over the ticking land alone, as before 0.3. @param {CaptureData} d */
+    const nearCapture = (d) => createCapture({ ...d.params, maxReach: REACH_MAX }, dimensionAdapter(d.dim, env));
+    /**
+     * The last ray is cast, or far land is given up (no words): its copies go at once.
+     * @param {CaptureData} d @param {number} reachMin @param {ArrayLike<number>} [words]
+     */
+    function endLand(d, reachMin, words) {
+        const land = d.far;
+        if (!land) return;
+        d.far = null;
+        d.farStats = land.stats;
+        d.farWord = farVerdict({ ...land.stats, failed: land.failed, reachMin, maxReach: d.params.maxReach ?? FAR_REACH, words });
+        closeLand(land);
+    }
+
     /** The job handlers (one object for every job: they close over nothing but the area). */
     const handlers = {
-        /** O(1): the capture core on the reads of the shutter tick (docs/engine-plan.md §8). @param {Job} job */
+        /**
+         * The capture core on the reads of the shutter tick (docs/engine-plan.md §8), over an adapter that also reads far land
+         * where the picture may look for it. O(1) but for the chunk test (F187: some 200 columns).
+         * @param {Job} job
+         */
         start(job) {
             const d = /** @type {CaptureData} */ (job.data);
-            d.cj = createCapture(d.params, dimensionAdapter(d.dim, env));
+            if (d.farWord === null) {
+                d.far = openLand(job, d);
+                if (!d.far) d.farWord = "error";
+            }
+            d.cj = d.far ? createCapture(d.params, d.far.adapter) : nearCapture(d);
+            if (d.far && d.cj.allLoaded && d.far.stats.asleepColumns === 0) d.far.skipPrepare();
             d.startMs = ctx.clock();
             d.startTick = ctx.now();
         },
-        /** One pixel (its rays); after the last pixel, the record ENCODE_POSITIONS plane bytes per step (0 rays). @param {Job} job */
+        /**
+         * With far land first one chunk column's tints; then one pixel (its rays); after the last pixel, the record
+         * ENCODE_POSITIONS plane bytes per step (0 rays). @param {Job} job
+         */
         step(job) {
             const d = /** @type {CaptureData} */ (job.data);
             if (d.cj && !captureDone(d.cj)) {
+                if (d.far?.preparing) return d.far.prepare();
                 const cj = d.cj;
                 const rays = stepCapture(cj, 1);
-                if (captureDone(cj)) {
+                if (d.far?.failed) {
+                    // not one sleeping block could be read: the whole picture again, the one of before 0.3
+                    endLand(d, 0);
+                    d.cj = nearCapture(d);
+                } else if (captureDone(cj)) {
                     d.ms = ctx.clock() - d.startMs;
                     const res = captureResult(cj);
+                    endLand(d, res.stats.reachMin, res.words);
                     d.stats = res.stats;
                     const fresh = res.stats.unknown.filter((id) => !unknownLogged.has(id));
                     if (fresh.length) {
@@ -290,6 +389,7 @@ export function createCaptureArea(ctx, env, film) {
         released(job, reason) {
             const d = /** @type {CaptureData} */ (job.data);
             const p = ctx.playerById(job.playerId);
+            if (d.far) closeLand(d.far); // an error, the watchdog, a cancel: the last ray never came
             if (reason !== "done") {
                 remember(p, d, reason, -1);
                 unreserve(p, d);
@@ -512,7 +612,7 @@ export function createCaptureArea(ctx, env, film) {
         /** @type {CaptureData} */
         const data = {
             roll: f.roll, i, cap: f.cap, by: f.by, byId: f.byId, playerName: String(player.name), camId, code,
-            base: snap.base, params: snap.params, dim: snap.dim, shutterTick: now, cj: null, enc: null, record: undefined,
+            base: snap.base, params: snap.params, dim: snap.dim, farWord: snap.far, far: null, shutterTick: now, cj: null, enc: null, record: undefined,
             startMs: 0, startTick: now, ms: 0,
         };
         const q = ctx.queue.enqueue({
@@ -546,7 +646,24 @@ export function createCaptureArea(ctx, env, film) {
             return last;
         },
         stats: () => ({ commits, lost }),
+        /**
+         * Far land for the status page: the pictures stored since the start with it and without, the last one's word and
+         * numbers, the copies that exist now — and for a player what a picture in their direction would find (farOutlook).
+         * @param {any} [player] @returns {FarStatus}
+         */
+        farStatus(player) {
+            let open = 0;
+            for (const land of lands.keys()) open += land.open;
+            return {
+                ...farSeen, stats: last?.farStats, reach: last?.header?.reach, open,
+                ahead: player ? farOutlook(ctx, env, player) : undefined,
+            };
+        },
     };
 }
 
+/**
+ * @typedef {{ with: number, without: number, last: FarWord | null, stats?: import("./far_reader.js").FarStats, reach?: number, open: number,
+ *   ahead?: number | FarWord }} FarStatus
+ */
 /** @typedef {ReturnType<typeof createCaptureArea>} CaptureArea */
