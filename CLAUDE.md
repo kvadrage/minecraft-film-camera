@@ -149,6 +149,17 @@ Owner decisions:
   used up and any further probe import needs a new yes of the owner. The facts measured later that day, F184–F197,
   were recorded on the same word (the lead's reading of the permission: the same kind of fact, the same file, a local
   commit, not pushed).
+- 2026-12-24: **0.3 is started, with the new drawing of the photo and far land** (the owner: "Да", to "Делаем 0.3 с новой
+  отрисовкой и дальним планом?", after ten comparison pictures of the prototype: game / photo now / new). The day before he had
+  found the textures bad — sugar cane awful, water so-so, the trees' textures bad —, so these four (cane, water, trees, block
+  patterns) are the acceptance points, judged by eye beside the game. The yes covers: the new drawing as shown (the prototype
+  `spikes/photo-quality/` on the local branch `spikes/research-far`, its middle setting: 120×90 rays drawn as 240×180) and land to
+  108 blocks, built on a branch of its own (`feat/v0.3`, from `feat/v0.2`). The beta 0.2.1 does not change; nothing is pushed
+  or published without a new yes. The details of far land follow the draft's recommendations as the lead's choices, reversible
+  (`docs/v0.3-DESIGN.md`: decision 7 D — land in memory is read asleep, no ticking areas; far tints as the near ones; no
+  world setting; no marks; the haze's start unchanged; both cures, of the black cells and of the false ground). Still the
+  owner's: how negatives look in the new drawing, stars and rain streaks, leaves fading deep in the haze, savanna oaks' green,
+  the other questions of the drafts.
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
