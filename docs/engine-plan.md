@@ -132,6 +132,7 @@ here: don't add it — report it.
 | `viewfinder.status()` | `{raised, names, particlesPerSecond}` (zeros) | A | E | `/filmcam:status` |
 | `capture.shutter(player, shot)` | void | B | A | the reducer's shutter effect: spec §6 steps 0–4 (B does all the feedback) |
 | `capture.farStatus(player?)` | `FarStatus` (null) | B | E | `/filmcam:status` (v0.3): the photos with far land and without, the last one's word and numbers; for a player what one in their direction would find |
+| `capture.status()` | `{last: {shotMs, shotTicks, filmMs}}` (`{last: null}`) | B | E | `/filmcam:status` (v0.3): what the last shot cost; a stub until the new drawing is wired |
 | `film.eject(player)` | void | B | A | the camera menu's [Eject film]: B's confirmation (`eject.*` keys) and the eject / rewind |
 | `film.rewindRetry(player)` | void | B | A, press | every lower (A), every counted camera press (the press engine, spec §7 "retried on every press") |
 | `film.prune(hours)` | `PruneResult` (an empty dry run) | B | E | `/filmcam:prune [hours]` (null = dry run): a fresh scan of online players, then core `prune` |
@@ -142,6 +143,7 @@ here: don't add it — report it.
 | `viewer.cycleTier(player)` | `Tier` (`"text"`) | C | A | the camera menu's [Picture: …] button: store and return the next tier |
 | `viewer.openCameraFrames(player)` | `false` | C | A | v0.2: the camera menu's [View frames]: the negatives of the film loaded in the held camera (docs/v0.2-PLAN.md) |
 | `darkroom.open(player, press)` | void | C | press | a press on a Darkroom Table (any item or none, §10 of this file) |
+| `darkroom.status()` | `{last: {developMs, developTicks}}` (`{last: null}`) | C | E | `/filmcam:status` (v0.3): what the last developed frame cost; a stub until the new drawing is wired |
 | `frames.tap(player, press)` | void | D | press | a press on a Photo Frame (any item or none): commitFrame tap |
 | `frames.onBreak(e)` | void | D | main | the frame component's onBreak (deferred by the engine, every removal path, F29) |
 | `frames.take(player, key, ident)` | boolean (false) | D | C | the frame viewer's [Take the snapshot] (the identity the viewer showed) |

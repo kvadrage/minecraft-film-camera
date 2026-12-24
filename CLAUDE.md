@@ -528,7 +528,7 @@ src/behavior_pack/
   scripts/forms.js         ← server-ui layer: title+body+buttons, UserBusy retry, swappable classes for tests
   scripts/engine/          ← the engine glue (docs/engine-plan.md; most modules have no @minecraft/server import and are
                              unit-tested with fakes, tests/unit/engine_*.test.mjs):
-    foundation: registry.js (ENGINE: the 26 cross-area functions, stubs until implement()), ctx.js (shared services:
+    foundation: registry.js (ENGINE: the 28 cross-area functions, stubs until implement()), ctx.js (shared services:
       ctx.on dispatcher, sessions, items, KV, store, frames, settings, actionbar, prefs, rights, visibleEntities),
       dispatch.js, kv.js, press_engine.js (every press over core/press.js, the shot gap), queue_engine.js (THE work
       queue), entities.js (THE camera's entity query: the nearest in view, F59; no game import), blocks.js
@@ -557,9 +557,19 @@ src/behavior_pack/
   scripts/core/            ← the pure modules (no Minecraft imports; engine state comes in through adapters), one
                              tests/unit/<name>.test.mjs each — see Architecture (v0.2 added mobmodels.js and
                              entity_view.js)
+  scripts/core/photo/      ← 0.3's new drawing of the photo (docs/v0.3-PLAN.md: module map, formats, contract). NOT WIRED
+                             YET: nothing in engine/ imports it. settings (three sizes; middle, 120×90 rays → 240×180, is
+                             PHOTO_SETTING), looks / families (shared names and tables), surface, hit, thin, corner_light,
+                             capture (the shot) → film (its text, `F1:`) → draw (developSteps: picture, tiles, grounds,
+                             patterns, raster, plants, blocks, mobs, compose, air, enlarge) → palette, picture_text (`P3:`).
+                             Import direction: photo_imports.test (outside: engine/ and main.js the facade, core/glyphs the
+                             palette, nobody else). Append-only lists: photo_frozen.test. A film's check covers every header
+                             field the picture is computed from (film.js posed; a new one joins it: photo_damage.test)
   scripts/data/            ← GENERATED, FROZEN tables (`node tools/gen-data.mjs`, byte-identical on rerun; never edit):
                              block_colors_v1 (1466 ids → albedo/kind/hot/biome), interactive_v1 (223 ids), albedo_v1
-                             (ALBEDO_V1 ×256), palettes_v1 (DISPLAY256, PAL16), entity_colors_v1 (+ engine-only ids)
+                             (ALBEDO_V1 ×256), palettes_v1 (DISPLAY256, PAL16), entity_colors_v1 (+ engine-only ids);
+                             0.3: photo_palette_v1 (1,280 added colours: glyph pages F3, F4, F6–F8, no page left free) and
+                             photo_skies_v1, both by `node tools/build-photo-palette.mjs`
 src/resource_pack/
   manifest.json, texts/{languages.json, en_US, en_GB (= en_US through the spelling map color→colour, gray→grey,
   armor→armour),
@@ -586,7 +596,12 @@ tests/unit/                ← node:test (npm test): one file per core module, f
                              0.3: far_read / far_reader.test (far land through the real shutter over fakeworld's sleeping
                              chunks and fakeStructures, which has the engine's traps), dark_cells / false_ground.test
                              (the two cures; developed_v021.json and the V021 hashes in the tests = 0.2.1's own output,
-                             never re-recorded with newer code)
+                             never re-recorded with newer code); photo_golden.test + photo_golden.mjs (what
+                             fixtures/photo_v03.json holds: 25 films — 22 recorded views and three made-up shots, which guard
+                             the capture —, their parts and pictures, eight P3 texts; re-recorded only by the lead, for a
+                             written format decision, and never after 0.3's freeze), photo_frozen / photo_looks /
+                             photo_imports / photo_damage.test (append-only lists, copied tables, who may import what,
+                             damaged texts: none is read as another picture, none that opens throws when drawn)
 tests/e2e/                 ← headless BDS 1.26.66.1 by default (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
                              render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs),
                              run-locked.sh (run.sh under the slot lock and a run token, both released at the end)
@@ -602,6 +617,8 @@ tools/gen-data.mjs         ← generates scripts/data/* and tools/data/palettes_
                              @minecraft/vanilla-data (transitive dependency of @minecraft/server) and
                              tools/data/vanilla_entity_families.json (`--extract-entities <BDS behavior_packs dir>`
                              refreshes it via tools/brarchive.mjs, the BDS vanilla .brarchive reader)
+tools/build-photo-palette.mjs ← 0.3's added colours and skies (scripts/data/photo_*_v1.js); `--check` (about 11 s, not in
+                             npm test) fails if a committed file differs, `--stats` prints the colour errors
 tools/blockcolors/         ← the block colour source table (all 1466 ids; README; `node tools/blockcolors/build.cjs`)
 tools/gen-content.mjs      ← generates the BP items/blocks/recipes, the frame geometry and RP blocks.json from its tables
                              (`--check`: fails if a committed file differs)
@@ -2716,6 +2733,10 @@ no raw words. Records on local branches, never pushed: `spikes/research-far` —
   ticks was not printed. A tablet: unknown.
 
 ## Testing
+- The new drawing (0.3, step 0 of docs/v0.3-PLAN.md, 2026-12-24; not wired into the game yet): `node --test
+  tests/unit/photo_*.test.mjs` (4 s) and, after a change of the palette or the skies, `node tools/build-photo-palette.mjs
+  --check`. The copied modules drew the prototype's 22 views without one differing pixel in all three settings. `npm test`
+  1486: 1479 pass, 7 skip (6 as before, one waits for the trial merge). Not run: any server, the emulator, any device.
 - Far land (0.3, 2026-12-24): `node --test tests/unit/far_read.test.mjs tests/unit/far_reader.test.mjs
   tests/unit/dark_cells.test.mjs tests/unit/false_ground.test.mjs`; on a server
   `E2E_SLOT=<n> E2E_FILTER="capture: far land" tests/e2e/run-locked.sh` (two minutes; land asleep is made with the borders

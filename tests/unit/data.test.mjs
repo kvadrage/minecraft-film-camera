@@ -24,6 +24,9 @@ import {
     ALBEDO_ARMOR, ALBEDO_PLAYER_START, ALBEDO_PLAYER_COUNT, MOB_COLOR_KEYS, ALBEDO_MOB_START,
 } from "../../src/behavior_pack/scripts/data/entity_colors_v1.js";
 import { OUTPUTS, FAMILIES_FILE } from "../../tools/gen-data.mjs";
+import { EXTRA_HEX } from "../../src/behavior_pack/scripts/data/photo_palette_v1.js";
+import { SKIES } from "../../src/behavior_pack/scripts/data/photo_skies_v1.js";
+import { codeRgb, EXTRA_COUNT, extraCode } from "../../src/behavior_pack/scripts/core/photo/palette.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), "utf8"));
@@ -379,6 +382,21 @@ test("entities: heat words follow the pixel word (§6) and marker colours follow
     assert.ok(cold[2] > cold[1] && cold[0] > cold[1] && Math.max(...cold) < 0.8, "cold is a dim violet");
     // IR develops monotonic in heat: cold < none (ambient) < warm = player (body) < hot
     assert.ok(HEAT_WORD.cold < HEAT_WORD.none && HEAT_WORD.none < HEAT_WORD.warm && HEAT_WORD.warm < HEAT_WORD.hot);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// 0.3's photo: the added colours and the ready-made skies (their own generator: `node tools/build-photo-palette.mjs --check`, about 11 s, not run here)
+
+test("photo palette: the 1,280 added colours frozen: SHA-256 pinned; five whole pages, all different, none a colour of 0.2's codes", () => {
+    assert.equal(createHash("sha256").update(EXTRA_HEX).digest("hex"), "d44a797082b4281f72391de0a71563c5363737c909bc178bb9f3aababa2f20cc");
+    assert.match(EXTRA_HEX, /^([0-9a-f]{6})+$/); assert.equal(EXTRA_COUNT, 1280); assert.equal(EXTRA_COUNT % 256, 0);
+    const old = new Set(Array.from({ length: 4352 }, (_, c) => codeRgb(c).join())), added = Array.from({ length: EXTRA_COUNT }, (_, i) => codeRgb(extraCode(i)).join());
+    assert.equal(new Set(added).size, EXTRA_COUNT); for (const c of added) assert.ok(!old.has(c), c);
+});
+
+test("photo skies: frozen: SHA-256 pinned; [horizon r g b, zenith r g b, offset toward the sun]", () => {
+    assert.equal(createHash("sha256").update(JSON.stringify(SKIES)).digest("hex"), "94111d8071650dc013544b35ed18f0f70ea478b8973e16b87d58c930d186e29f");
+    for (const s of SKIES) assert.ok(s.length === 7 && s.every((x) => Number.isFinite(x) && x >= 0 && x <= 255), s.join());
 });
 
 // ---------------------------------------------------------------------------------------------------------------

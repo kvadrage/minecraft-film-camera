@@ -1,0 +1,127 @@
+// The finer picture codes. 0.2.1 has 4,096 colours (16 levels a channel) and 256 greys on the font pages E2-F2; five pages are free (F3, F4, F6, F7, F8:
+// 1,280 glyphs of any exact colour each). They stand where a photo needs small steps: the sky at every hour and in rain, land fading into it, plain ground
+// colours, leaves and water (tools/build-photo-palette.mjs, from our own sky model and light, round ground tones and the biomes' water colours as commonly
+// published; no picture and no game file was used). A code is still U+E200 +
+// code, so page F5 (v0.1's pictures) is left out. A picture with these codes needs a new picture version: an older add-on has no glyph for them.
+// The code is chosen by how near it LOOKS (CIELAB) over all three groups: rounding every channel by itself, as 0.2.1 does, is what turns a smooth dusk into
+// purple and teal bands.
+import { EXTRA_HEX } from "../../data/photo_palette_v1.js";
+import { LEVELS } from "../develop.js";
+
+const PAGES = [4352, 4608, 5120, 5376, 5632];   // F3 F4 F6 F7 F8
+export const CODE_COUNT = 5888, EXTRA_COUNT = EXTRA_HEX.length / 6;
+export const extraCode = (n) => PAGES[n >> 8] + (n & 255);
+const isExtra = (c) => (c >= 4352 && c < 4864) || (c >= 5120 && c < 5888);
+const EXTRA = Uint8Array.from({ length: 3 * EXTRA_COUNT }, (_, i) => parseInt(EXTRA_HEX.slice(2 * i, 2 * i + 2), 16));
+/** The colour a code shows, 0..255 per channel. @param {number} c */
+export function codeRgb(c) {
+    if (c < 4096) return [LEVELS[c >> 8], LEVELS[(c >> 4) & 15], LEVELS[c & 15]];
+    if (c < 4352) return [c - 4096, c - 4096, c - 4096];
+    if (!isExtra(c)) throw new RangeError("no glyph for code " + c);
+    const n = 3 * (c < 4864 ? c - 4352 : c - 4608);
+    return [EXTRA[n], EXTRA[n + 1], EXTRA[n + 2]];
+}
+
+// CIELAB of an 8-bit colour, by tables
+const LIN = Float64Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+const f3 = (t) => (t > 0.008856452 ? Math.cbrt(t) : (903.2962963 * t + 16) / 116);
+export function lab(r, g, b, o = [0, 0, 0]) {
+    const R = LIN[r], G = LIN[g], B = LIN[b], y = f3(0.2126729 * R + 0.7151522 * G + 0.072175 * B);
+    o[0] = 116 * y - 16; o[1] = 500 * (f3((0.4124564 * R + 0.3575761 * G + 0.1804375 * B) / 0.95047) - y); o[2] = 200 * (y - f3((0.0193339 * R + 0.119192 * G + 0.9503041 * B) / 1.08883));
+    return o;
+}
+
+// The extra codes and the greys lie in cells of CELL units, cell after cell (FROM: where each begins in PLACE, L a b, and WHO, the code), so that three
+// neighbours along b* are one run; of the 4,096 only the eight around a colour count (LAB444: their places)
+const CELL = 4, SPAN = 80, HALF = 40, COUNT = EXTRA_COUNT + 256, PLACE = new Float64Array(3 * COUNT), WHO = new Uint16Array(COUNT), FROM = new Uint16Array(27 * SPAN * SPAN + 1), t0 = [0, 0, 0], LAB444 = new Float64Array(3 * 4096);
+const cellOf = (l, a, b) => (Math.floor(l / CELL) * SPAN + Math.floor(a / CELL) + HALF) * SPAN + Math.floor(b / CELL) + HALF;
+{
+    const all = []; const put = (code, r, g, b) => { lab(r, g, b, t0); all.push([cellOf(t0[0], t0[1], t0[2]), code, t0[0], t0[1], t0[2]]); };
+    for (let n = 0; n < EXTRA_COUNT; n++) put(extraCode(n), EXTRA[3 * n], EXTRA[3 * n + 1], EXTRA[3 * n + 2]);
+    for (let v = 0; v < 256; v++) put(4096 + v, v, v, v);
+    all.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+    for (let n = 0, c = 0; c < FROM.length; c++) { while (n < COUNT && all[n][0] < c) n++; FROM[c] = n; }
+    all.forEach((x, n) => { WHO[n] = x[1]; PLACE.set(x.slice(2), 3 * n); });
+    for (let c = 0; c < 4096; c++) LAB444.set(lab(LEVELS[c >> 8], LEVELS[(c >> 4) & 15], LEVELS[c & 15], t0), 3 * c);
+}
+const DOWN = Uint8Array.from({ length: 256 }, (_, v) => { let k = 0; while (k < 14 && LEVELS[k + 1] <= v) k++; return k; });
+
+/** Calls f(L, a, b, code) for every code near the 8-bit colour. */
+export function codesNear(R, G, B, f) {
+    lab(R, G, B, t0); const r = DOWN[R], g = DOWN[G], b = DOWN[B], home = cellOf(t0[0], t0[1], t0[2]);
+    for (let n = 0; n < 8; n++) { const c = ((r + (n >> 2)) << 8) | ((g + ((n >> 1) & 1)) << 4) | (b + (n & 1)); f(LAB444[3 * c], LAB444[3 * c + 1], LAB444[3 * c + 2], c); }
+    for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) { const k = home + (x * SPAN + y) * SPAN; if (k > 0 && k < FROM.length - 2) for (let i = FROM[k - 1]; i < FROM[k + 2]; i++) f(PLACE[3 * i], PLACE[3 * i + 1], PLACE[3 * i + 2], WHO[i]); }
+}
+const byte = (v) => (v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0), memo = new Map(), q = [0, 0, 0], MEMO_MAX = 60000;
+/**
+ * The codes a colour can have are looked up by its 8 bits a channel. Where that rounding (at most SLACK in CIELAB) could decide between two codes, all of them
+ * are kept and the exact colour decides: else a slow gradient, such as a dusk sky or the light around a torch, flips to and fro between two codes, a row at a time.
+ */
+const SLACK = 0.7, some = new Uint16Array(COUNT + 8), far = new Float64Array(COUNT + 8);
+function lookUp(R, G, B) {
+    lab(R, G, B, q); const L = q[0], A = q[1], E = q[2], r = DOWN[R], g = DOWN[G], b = DOWN[B], home = cellOf(L, A, E); let best = 1e9, limit = 1e9, count = 0, at = 0;
+    // a place below 4,096 is one of the 4,096, the others stand 4,096 higher; a code farther than the best by twice SLACK can never win
+    for (let n = 0; n < 8; n++) {
+        const c = ((r + (n >> 2)) << 8) | ((g + ((n >> 1) & 1)) << 4) | (b + (n & 1)), x = LAB444[3 * c] - L, y = LAB444[3 * c + 1] - A, z = LAB444[3 * c + 2] - E, d = x * x + y * y + z * z;
+        if (d < limit) { some[count] = c; far[count++] = d; if (d < best) { best = d; at = c; limit = (Math.sqrt(d) + 2 * SLACK) ** 2; } }
+    }
+    for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) {
+        const k = home + (u * SPAN + v) * SPAN; if (k < 1 || k > FROM.length - 3) continue;
+        for (let i = FROM[k - 1], end = FROM[k + 2]; i < end; i++) {
+            const x = PLACE[3 * i] - L, d0 = x * x; if (d0 >= limit) continue; const y = PLACE[3 * i + 1] - A, z = PLACE[3 * i + 2] - E, d = d0 + y * y + z * z;
+            if (d < limit) { some[count] = 4096 + i; far[count++] = d; if (d < best) { best = d; at = 4096 + i; limit = (Math.sqrt(d) + 2 * SLACK) ** 2; } }
+        }
+    }
+    const p = at < 4096 ? LAB444 : PLACE, o = 3 * (at & 4095), x = p[o], y = p[o + 1], z = p[o + 2], own = at < 4096 ? at : WHO[at - 4096]; let l = null;
+    for (let n = 0; n < count; n++) {
+        const c = some[n]; if (c === at || far[n] >= limit) continue; const s = c < 4096 ? LAB444 : PLACE, i = 3 * (c & 4095), D = Math.sqrt((s[i] - x) ** 2 + (s[i + 1] - y) ** 2 + (s[i + 2] - z) ** 2);
+        if (D > 0 && far[n] - best < 2 * D * SLACK) (l ??= [x, y, z, own]).push(s[i], s[i + 1], s[i + 2], c < 4096 ? c : WHO[c - 4096]);   // (far - best) / 2D: how far the plane between the two is
+    }
+    return l ?? own;
+}
+/**
+ * The owner's rule for trees, as 0.2.1 tests it: a code is green when its green lies at least one of the 16 levels above its red and its blue. The nearest such code
+ * for a colour whose own code is not: among the finer codes near it and the 4,096 with the green up to two levels higher or one lower.
+ */
+const levelOf = (v) => { let k = 0; while (k < 15 && 2 * v >= LEVELS[k] + LEVELS[k + 1]) k++; return k; }, LEVEL = Uint8Array.from({ length: 256 }, (_, v) => levelOf(v)), greens = new Map();
+export function isGreen(code) { const c = codeRgb(code), g = LEVEL[c[1]]; return g > LEVEL[c[0]] && g > LEVEL[c[2]]; }
+const GREEN = new Int8Array(6400).fill(-1), greenAt = (c) => (GREEN[c] < 0 ? (GREEN[c] = isGreen(c) ? 1 : 0) : GREEN[c]) === 1;
+export function greenCodeOf(rgb) {
+    const own = codeOf(rgb); if (greenAt(own)) return own;
+    const R = byte(rgb[0]), G = byte(rgb[1]), B = byte(rgb[2]), m = (R << 16) | (G << 8) | B; let c = greens.get(m); if (c !== undefined) return c;
+    lab(R, G, B, q); const L = q[0], A = q[1], E = q[2], r = LEVEL[R], g = LEVEL[G], b = LEVEL[B]; let best = 1e9;
+    for (let y = Math.max(1, g - 1); y <= Math.min(15, g + 2); y++) for (let u = 0; u < 2; u++) for (let v = 0; v < 2; v++) {
+        const x = Math.min(r, y - 1) - u, z = Math.min(b, y - 1) - v; if (x < 0 || z < 0) continue;
+        const k = (x << 8) | (y << 4) | z, i = 3 * k, d = (LAB444[i] - L) ** 2 + (LAB444[i + 1] - A) ** 2 + (LAB444[i + 2] - E) ** 2; if (d < best) { best = d; c = k; }
+    }
+    const home = cellOf(L, A, E);
+    for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) {
+        const k = home + (u * SPAN + v) * SPAN; if (k < 1 || k > FROM.length - 3) continue;
+        for (let i = FROM[k - 1], end = FROM[k + 2]; i < end; i++) { const d = (PLACE[3 * i] - L) ** 2 + (PLACE[3 * i + 1] - A) ** 2 + (PLACE[3 * i + 2] - E) ** 2; if (d < best && greenAt(WHO[i])) { best = d; c = WHO[i]; } }
+    }
+    if (greens.size > MEMO_MAX) greens.clear(); greens.set(m, c); return c;
+}
+const lin = (v) => { const x = v <= 0 ? 0 : v >= 1 ? 255 : v * 255, n = x | 0; return n === 255 ? 1 : LIN[n] + (LIN[n + 1] - LIN[n]) * (x - n); };
+let r0 = -1, g0 = -1, b0 = -1, c0 = 0;
+/** Empties the table of colours seen (for timing a first photo). */
+export function forget() { memo.clear(); r0 = -1; }
+/** CIELAB of a colour 0..255 that is no whole number. */
+export function labOf(r, g, b) {
+    const x = lin(r / 255), y = lin(g / 255), z = lin(b / 255), w = f3(0.2126729 * x + 0.7151522 * y + 0.072175 * z);
+    return [116 * w - 16, 500 * (f3((0.4124564 * x + 0.3575761 * y + 0.1804375 * z) / 0.95047) - w), 200 * (w - f3((0.0193339 * x + 0.119192 * y + 0.9503041 * z) / 1.08883))];
+}
+/** The code whose colour looks nearest to (r, g, b), 0..1 per channel. */
+export function nearestCode(r, g, b) { one[0] = r; one[1] = g; one[2] = b; return codeOf(one); }
+const one = [0, 0, 0];
+/** The same for the colour in an array (a call less for every pixel). */
+export function codeOf(rgb) {
+    const r = rgb[0], g = rgb[1], b = rgb[2];
+    if (r === r0 && g === g0 && b === b0) return c0;
+    r0 = r; g0 = g; b0 = b;
+    const R = r <= 0 ? 0 : r >= 1 ? 255 : (r * 255 + 0.5) | 0, G = g <= 0 ? 0 : g >= 1 ? 255 : (g * 255 + 0.5) | 0, B = b <= 0 ? 0 : b >= 1 ? 255 : (b * 255 + 0.5) | 0, m = (R << 16) | (G << 8) | B; let l = memo.get(m);
+    if (l === undefined) { if (memo.size > MEMO_MAX) memo.clear(); memo.set(m, l = lookUp(R, G, B)); }
+    if (typeof l === "number") return c0 = l;
+    const x = lin(r), y = lin(g), z = lin(b), w = f3(0.2126729 * x + 0.7151522 * y + 0.072175 * z), L = 116 * w - 16, a = 500 * (f3((0.4124564 * x + 0.3575761 * y + 0.1804375 * z) / 0.95047) - w), e = 200 * (w - f3((0.0193339 * x + 0.119192 * y + 0.9503041 * z) / 1.08883));
+    let best = 1e9; for (let i = 0; i < l.length; i += 4) { const d = (l[i] - L) ** 2 + (l[i + 1] - a) ** 2 + (l[i + 2] - e) ** 2; if (d < best) { best = d; c0 = l[i + 3]; } }
+    return c0;
+}

@@ -71,6 +71,8 @@
 /** @typedef {"session" | "marker" | "title"} FixResult  /filmcam:fix: a live session lowered, a stored marker restored, or only the title code cleared */
 /** @typedef {{ raised: number, names: string[], particlesPerSecond: number }} ViewfinderStatus */
 /** @typedef {import("./capture_area.js").FarStatus} FarStatus */
+/** @typedef {{ last: { shotMs: number, shotTicks: number, filmMs: number } | null }} CaptureStatus  script ms of the shot and of its film text, ticks from the shutter to the stored frame */
+/** @typedef {{ last: { developMs: number, developTicks: number } | null }} DarkroomStatus  one frame, from its record to its picture text */
 /**
  * @typedef {{ ok: true, dryRun: boolean, minAge: number, rolls: PruneEntry[], frames: number } | { ok: false, reason: "hours" }} PruneResult
  *   core/film_store.js prune(): a dry run (hours null) lists, otherwise the rolls deleted.
@@ -131,6 +133,8 @@ export const ENGINE = {
         shutter: stub("capture.shutter"),
         /** /filmcam:status: far land in the pictures since the start (v0.3) and, for a player, what one in their direction would find. @type {(player?: Player) => FarStatus | null} */
         farStatus: stub("capture.farStatus", () => null),
+        /** /filmcam:status (v0.3): what the last shot cost. @type {() => CaptureStatus} */
+        status: stub("capture.status", () => ({ last: null })),
     }),
     /** B — engine/film_engine.js (spec §7, P4) */
     film: Object.seal({
@@ -160,6 +164,8 @@ export const ENGINE = {
     darkroom: Object.seal({
         /** press on a Darkroom Table: page D1 (or the handbook's darkroom chapter without a film). @type {(player: Player, press: PressInfo) => void} */
         open: stub("darkroom.open"),
+        /** /filmcam:status (v0.3): what the last developed frame cost. @type {() => DarkroomStatus} */
+        status: stub("darkroom.status", () => ({ last: null })),
     }),
     /** D — engine/frame_engine.js (spec §10, P5) */
     frames: Object.seal({
@@ -206,6 +212,7 @@ export const PLAN = deepFreeze({
     capture: {
         shutter: { owner: "B", file: "engine/capture_engine.js", callers: ["A"] },
         farStatus: { owner: "B", file: "engine/capture_engine.js", callers: ["E"] },
+        status: { owner: "B", file: "engine/capture_engine.js", callers: ["E"] },
     },
     film: {
         eject: { owner: "B", file: "engine/film_engine.js", callers: ["A"] },
@@ -222,6 +229,7 @@ export const PLAN = deepFreeze({
     },
     darkroom: {
         open: { owner: "C", file: "engine/darkroom_engine.js", callers: ["press"] },
+        status: { owner: "C", file: "engine/darkroom_engine.js", callers: ["E"] },
     },
     frames: {
         tap: { owner: "D", file: "engine/frame_engine.js", callers: ["press"] },

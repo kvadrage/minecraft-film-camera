@@ -881,7 +881,7 @@ const GROUND = { word: 0, t: 0, sky: false };
  * (blocks only).
  * @param {DevelopContext} ctx @param {number} word @param {number[]} out length 3
  */
-function albedoColor(ctx, word, out) {
+export function albedoColor(ctx, word, out) {
     const albedo = albedoOf(word);
     const a = ALBEDO_V1[albedo];
     out[0] = a[0] / 255; out[1] = a[1] / 255; out[2] = a[2] / 255;
@@ -897,7 +897,7 @@ function albedoColor(ctx, word, out) {
 }
 
 /** The face shade of a word: a block's by the context's shades, an entity's by 0.2.0's (FACE_SHADE_V020). @param {DevelopContext} ctx @param {number} word */
-const shadeOf = (ctx, word) => (kindOf(word) === KIND_BLOCK ? ctx.faceShade : FACE_SHADE_V020)[faceOf(word)];
+export const shadeOf = (ctx, word) => (kindOf(word) === KIND_BLOCK ? ctx.faceShade : FACE_SHADE_V020)[faceOf(word)];
 /** Scratch for lightFactors in pixelColor (one pixel at a time). */
 const LIGHT = [0, 0, 0];
 
@@ -976,7 +976,7 @@ function litRaw(ctx, word, out) {
  * channel, into `out` (it may be `c` itself).
  * @param {DevelopContext} ctx @param {ArrayLike<number>} c @param {number} t blocks @param {number[]} out length 3
  */
-function hazed(ctx, c, t, out) {
+export function hazed(ctx, c, t, out) {
     const fog = ctx.env.fog, f = fogFraction(ctx.env, t);
     let r = c[0], g = c[1], b = c[2];
     if (f > 0) {
