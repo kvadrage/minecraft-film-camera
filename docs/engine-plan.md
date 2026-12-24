@@ -131,6 +131,7 @@ here: don't add it — report it.
 | `viewfinder.fix(player)` | `"session"` \| `"marker"` \| `"title"` (`"title"`) | A | E | `/filmcam:fix`: exactly restore(marker) for the caller; E rate-limits (20 ticks) and answers |
 | `viewfinder.status()` | `{raised, names, particlesPerSecond}` (zeros) | A | E | `/filmcam:status` |
 | `capture.shutter(player, shot)` | void | B | A | the reducer's shutter effect: spec §6 steps 0–4 (B does all the feedback) |
+| `capture.farStatus(player?)` | `FarStatus` (null) | B | E | `/filmcam:status` (v0.3): the photos with far land and without, the last one's word and numbers; for a player what one in their direction would find |
 | `film.eject(player)` | void | B | A | the camera menu's [Eject film]: B's confirmation (`eject.*` keys) and the eject / rewind |
 | `film.rewindRetry(player)` | void | B | A, press | every lower (A), every counted camera press (the press engine, spec §7 "retried on every press") |
 | `film.prune(hours)` | `PruneResult` (an empty dry run) | B | E | `/filmcam:prune [hours]` (null = dry run): a fresh scan of online players, then core `prune` |

@@ -18,6 +18,7 @@ import { SHUTTER_SOUND, WINDER_SOUND, WINDER_DELAY_TICKS, SHUTTER_NEAR_VOLUME, C
 import { WX_PROPERTY, headerOf, dimensionAdapter, cameraEntities, entitySnap, readSnapshot, weatherOfEvent, openSkyLight, skyWeather, CAPTURE_W, CAPTURE_H, ENTITY_MAX, ENTITY_RADIUS } from "./engine/capture_world.js";
 import { CAMERA_QUERY_MAX, BOX_REACH, LARGE_TYPES } from "./engine/entities.js";
 import { MC_ENV } from "./engine/capture_env.js";
+import { createFarLand } from "./engine/far_reader.js";
 import { decodeStoreFrame, encodeStoreFrame, encodeStoreFrameW1, storeRecordParts, utf8Bytes } from "./core/codec.js";
 import { castSteps, runCapture, createCapture, stepCapture, captureDone, captureResult, OWN_BLOCK_COLORS, MID_GREY, nearestGeneral, GROUND_TINTED, TINTED_LEAVES, LEAF_FACES, PLAINS_GRASS_TINT,
     MATERIAL_BLOCKS, PLANT_COLORS, LEAF_COLORS, LEAF_TEXTURE, LEAF_SHADE, REEDS_TEXTURE, nearestMaterial, GREEN_LEAVES } from "./core/capture_plan.js";
@@ -56,6 +57,19 @@ async function settled(sim, timeout = 900) {
 async function shoot(sim, o = {}, timeout = 900) {
     M.ENGINE.capture.shutter(sim, shot(o));
     return settled(sim, timeout);
+}
+/**
+ * The capture of a shutter's own params, all at once and read as the queue's job reads it: with the land that is in memory
+ * without ticking (0.3, engine/far_reader.js), its copies deleted at the end.
+ */
+function captureLikeShutter(params, adapter) {
+    const land = createFarLand({ dim, base: adapter, eye: params.origin, height: params.heightRange ?? dim.heightRange, structures: MC_ENV.structures(), name: "again" });
+    try {
+        while (land.preparing) land.prepare();
+        return runCapture(params, land.adapter);
+    } finally {
+        land.close();
+    }
 }
 /** Rolls created by a test (deleted in its finally; the harness deletes leftovers too). */
 function dropRolls(...rolls) {
@@ -183,7 +197,7 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
         check("the sheep shows as entity pixels and is counted in the header's mobs", sheepPx > 0 && (h.mobs ?? []).some(([k, n]) => k === "entity.sheep.name" && n === 1), { sheepPx, mobs: h.mobs });
         check("the barrier is invisible: never counted in the header's blocks", !(h.top ?? []).some(([k]) => /barrier/.test(k)), h.top);
         check("the header's top list names the wall and the wool", (h.top ?? []).some(([k]) => /stone/.test(k)) && (h.top ?? []).some(([k]) => /wool/.test(k)), h.top);
-        info("an unloaded edge: the shortest reach of a ray (96 = every chunk column within 96 blocks loaded; reach() stops 0.01 before an unloaded one)", h.reach);
+        info("an unloaded edge: the shortest reach of a ray (108 = every chunk column within 108 blocks in memory; reach() stops 0.01 before one that is not)", h.reach);
         check("v0.2: the shutter never goes through dimension.playSound (the photographer would hear it twice)", sounds.length === 0, sounds);
         const winders = captured(from, sim.name, "sound").filter((c) => c.value === WINDER_SOUND);
         check(`v0.2: the winder ${WINDER_DELAY_TICKS} ticks after the shutter, to the photographer (volume 0.7)`, winders.length === 1 && winders[0].tick - t0 >= WINDER_DELAY_TICKS &&
@@ -833,7 +847,7 @@ test("capture: biomeTints on this engine — tall grass, a large fern, a bush an
         await settled(sim);
         const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, 0));
         check("the shutter's capture params carry biomeTints (engine/capture_world.js readSnapshot)", params?.biomeTints === true, params && { biomeTints: params.biomeTints, ownBlocks: params.ownBlocks, plantPass: params.plantPass });
-        const withRule = runCapture({ ...params, biomeTints: true }, adapter), without = runCapture({ ...params, biomeTints: false }, adapter);
+        const withRule = captureLikeShutter({ ...params, biomeTints: true }, adapter), without = captureLikeShutter({ ...params, biomeTints: false }, adapter);
         const differ = (a, b) => { let n = 0; for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) n++; return n; };
         const vsRule = dec.ok === true ? differ(dec.words, withRule.words) : -1, vsNone = dec.ok === true ? differ(dec.words, without.words) : -1;
         check("a real shutter's frame is, pixel for pixel, the capture of its own params with biomeTints — not the one without it (the plants' pixels apart)", vsRule === 0 && vsNone > 50, { vsRule, vsNone, ok: dec.ok });
@@ -968,7 +982,7 @@ test("capture: materials on this engine — blocks of MATERIAL_BLOCKS take their
         await settled(sim);
         const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, 0));
         check("the shutter's capture params carry materials (engine/capture_world.js readSnapshot)", params?.materials === true && params?.biomeTints === true, params && { materials: params.materials, biomeTints: params.biomeTints });
-        const withRule = runCapture({ ...params, materials: true }, adapter), without = runCapture({ ...params, materials: false }, adapter);
+        const withRule = captureLikeShutter({ ...params, materials: true }, adapter), without = captureLikeShutter({ ...params, materials: false }, adapter);
         const differ = (a, b) => { let n = 0; for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) n++; return n; };
         const vsRule = dec.ok === true ? differ(dec.words, withRule.words) : -1, vsNone = dec.ok === true ? differ(dec.words, without.words) : -1;
         check("a real shutter's frame is, pixel for pixel, the capture of its own params with materials — not the one without it", vsRule === 0 && vsNone > 200, { vsRule, vsNone, ok: dec.ok });

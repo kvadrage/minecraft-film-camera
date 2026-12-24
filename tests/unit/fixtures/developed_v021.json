@@ -1,0 +1,122 @@
+{
+ "captures_v02.jsonl|1.26.66.1 frame:plains:80x60:core": {
+  "color": "40be8257c6c43db0",
+  "bw": "2903b711872aa18f",
+  "night": "80d5fc05aae1dc28",
+  "ir": "6afcb18f301181ce",
+  "negative": "113419617596d97f",
+  "as020": "8e4d12cc3ab55813"
+ },
+ "captures_v02.jsonl|1.26.66.1 frame:plains:120x90:core": {
+  "color": "cc74c6bcc7f79935",
+  "bw": "41a423c51900b467",
+  "night": "81ce97316d9d1859",
+  "ir": "1902f1015ec77402",
+  "negative": "80d3138883ef2f53",
+  "as020": "532e8240174a59df"
+ },
+ "captures_v02.jsonl|1.26.66.1 frame:plains:160x120:core": {
+  "color": "b436febb4302802a",
+  "bw": "241dfa23b80aa744",
+  "night": "5d25ec2f523d6d62",
+  "ir": "25a52b35441f35bf",
+  "negative": "21f555c502edc3a8",
+  "as020": "be78c30c0f3bdd8f"
+ },
+ "captures_v02.jsonl|1.26.66.1 frame:house:80x60:core": {
+  "color": "0ad95c2a8bec3a22",
+  "bw": "6200b5e6fbf2bf38",
+  "night": "78c3b47c9ed9d0ef",
+  "ir": "8ae76f42f2a0303a",
+  "negative": "5c2cff1d51bb39f9",
+  "as020": "a1327960e1833135"
+ },
+ "captures_v02.jsonl|1.26.66.1 frame:house:120x90:core": {
+  "color": "9cbfe7a6bab70275",
+  "bw": "effc8d786046636c",
+  "night": "d6b8a6724ae4019b",
+  "ir": "074d2904682cacbf",
+  "negative": "bd097c4eba5f7f56",
+  "as020": "8ab5f3f09f998d33"
+ },
+ "captures_v02.jsonl|1.26.66.1 frame:house:160x120:core": {
+  "color": "a9d949a2427b6fd2",
+  "bw": "c6c23c3a10382d0e",
+  "night": "557c65b3aca0870c",
+  "ir": "52498534c8797f12",
+  "negative": "34d0b61203a4561e",
+  "as020": "bbd5ca6e89018261"
+ },
+ "captures_v02.jsonl|1.26.66.1 frame:night:80x60:core": {
+  "color": "4e23a7989f7a4760",
+  "bw": "de8b82fe1f6fcf24",
+  "night": "a5cf2063eef49a69",
+  "ir": "18c407236ef6538f",
+  "negative": "5e7649fd59f05710",
+  "as020": "ebf7c709c10f588c"
+ },
+ "captures_v02.jsonl|1.26.66.1 frame:night:120x90:core": {
+  "color": "bbc7c8a205349554",
+  "bw": "5c49984dee21296f",
+  "night": "79a6a2aee43dc7a6",
+  "ir": "954d270ef67030fd",
+  "negative": "9df7b16bfa4add36",
+  "as020": "9f0ad67f651435b4"
+ },
+ "captures_v02.jsonl|1.26.66.1 frame:night:160x120:core": {
+  "color": "cd50c4ef59732963",
+  "bw": "b6d3b36faed0ca3c",
+  "night": "4a9104e960628246",
+  "ir": "79e4745dc8e36e98",
+  "negative": "242aed56e08a2a1b",
+  "as020": "c3fdd9d334ed5954"
+ },
+ "captures_v02.jsonl|1.26.70.3 frame:plains:160x120:q": {
+  "color": "f6373b3abbed4dcd",
+  "bw": "a14a033b0220eee8",
+  "night": "9ebc3aaebf311c9c",
+  "ir": "cb857615fa427860",
+  "negative": "c50a39df0f67b272",
+  "as020": "e7cb59a3c87dd6c1"
+ },
+ "captures_v02.jsonl|1.26.70.3 frame:house:160x120:q": {
+  "color": "3b09bea5221b80de",
+  "bw": "2b41668099ce7bed",
+  "night": "22238662cfb738fc",
+  "ir": "9adffb5d211d5cff",
+  "negative": "a17b3d1311aa4db1",
+  "as020": "c8923daf8b310f6c"
+ },
+ "captures_v02.jsonl|1.26.70.3 frame:night:160x120:q": {
+  "color": "a9a2935e12690f76",
+  "bw": "1d573da0695bb545",
+  "night": "1f975cf3ba5f8681",
+  "ir": "0c18acb019683351",
+  "negative": "e164d1732446f240",
+  "as020": "97ac4da7634dcaf7"
+ },
+ "world_v012.json|filmcam:fr|kubolnpo|0": {
+  "color": "bc51b0dbfece0506",
+  "bw": "e7634bb56e6db0f3",
+  "night": "ea2021638fee2e30",
+  "ir": "d73f15aca51a79f4",
+  "negative": "447a70da90d056d7",
+  "as020": "767bda7a17f96e0b"
+ },
+ "world_v012.json|filmcam:fr|pd2rss8q|5": {
+  "color": "626c6801a6bba258",
+  "bw": "097f5518d1872ea6",
+  "night": "cb1cc5ba7c2ee3a2",
+  "ir": "a6093f72ebfb0e52",
+  "negative": "c85767632bb55b0f",
+  "as020": "0025bfbce1eadb7d"
+ },
+ "world_v012.json|filmcam:fr|pd2rss8q|9": {
+  "color": "afdd7d86950fad79",
+  "bw": "4c0a6126d7395fac",
+  "night": "ba4b9a4489683cf4",
+  "ir": "8e1462e0855ef04f",
+  "negative": "8ccfcf241dfb24ff",
+  "as020": "8743def771a8c8c6"
+ }
+}

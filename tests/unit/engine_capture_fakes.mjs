@@ -167,6 +167,15 @@ export function itemEntity(stack, location) {
  * @param {{ msPerRay?: number, biome?: string, id?: string, waterAtEye?: boolean }} [o]
  */
 export function fakeDimension(c, world = createFakeWorld(), o = {}) {
+    /** A block that ticks: its map_color is the fake world's tint of its type there. @param {string} id @param {any} location */
+    const tickingBlock = (id, location) => ({
+        typeId: id, location, isWaterlogged: false, localizationKey: `tile.${id.replace("minecraft:", "")}.name`,
+        permutation: { type: { id }, getState: (/** @type {string} */ k) => world.detail(location.x, location.y, location.z)?.states?.[k] },
+        getComponent: (/** @type {string} */ k) => {
+            const tintedColor = k === "minecraft:map_color" ? world.mapColor({ block: { typeId: id, location } }) : undefined;
+            return tintedColor ? { tintedColor } : undefined;
+        },
+    });
     const dim = {
         id: o.id ?? "minecraft:overworld",
         heightRange: { min: -64, max: 320 },
@@ -180,21 +189,20 @@ export function fakeDimension(c, world = createFakeWorld(), o = {}) {
             dim.rayOptions.push(opt);
             const h = world.getBlockFromRay(l, d, opt);
             if (!h) return h;
-            const id = h.block.typeId;
-            return {
-                face: h.face, faceLocation: h.faceLocation,
-                block: { typeId: id, location: h.block.location, localizationKey: `tile.${id.replace("minecraft:", "")}.name`, getComponent: () => undefined },
-            };
+            if (h.block.isValid === false) return h; // a chunk that is asleep (fakeworld.mjs)
+            return { face: h.face, faceLocation: h.faceLocation, block: tickingBlock(h.block.typeId, h.block.location) };
         },
         isChunkLoaded: (/** @type {any} */ l) => world.isChunkLoaded(l),
         getLightLevel: (/** @type {any} */ l) => world.getLightLevel(l),
         getSkyLightLevel: (/** @type {any} */ l) => world.getSkyLightLevel(l),
         getBiome: () => ({ id: o.biome ?? "minecraft:plains" }),
         getBlock: (/** @type {any} */ l) => {
+            if (world.asleepAt(l.x, l.z) || !world.loadedAt(l.x, l.z)) return undefined;
             const id = world.get(Math.floor(l.x), Math.floor(l.y), Math.floor(l.z)) ?? "minecraft:air";
+            if (!o.waterAtEye) return tickingBlock(id, { x: Math.floor(l.x), y: Math.floor(l.y), z: Math.floor(l.z) });
             return {
-                typeId: o.waterAtEye ? "minecraft:water" : id, isWaterlogged: false,
-                getComponent: (/** @type {string} */ k) => (k === "minecraft:map_color" && o.waterAtEye ? { tintedColor: { red: 0.2, green: 0.3, blue: 0.9, alpha: 1 } } : undefined),
+                typeId: "minecraft:water", isWaterlogged: false,
+                getComponent: (/** @type {string} */ k) => (k === "minecraft:map_color" ? { tintedColor: { red: 0.2, green: 0.3, blue: 0.9, alpha: 1 } } : undefined),
             };
         },
         /** EntityQueryOptions subset: type, excludeTypes, location + maxDistance, closest. */

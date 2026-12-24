@@ -6,6 +6,7 @@ import "./e2e_harness.js";
 import "./e2e_core.js";
 import "./e2e_viewfinder.js";
 import "./e2e_capture.js";
+import "./e2e_far.js"; // far land: more of the capture area's tests
 import "./e2e_viewer.js";
 import "./e2e_darkroom.js";
 import "./e2e_frames.js";

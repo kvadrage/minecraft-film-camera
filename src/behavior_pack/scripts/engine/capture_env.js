@@ -10,9 +10,10 @@
 //  * the forms layer (scripts/forms.js: the eject confirmation, swappable by the E2E's scripted player);
 //  * the entity types a camera never sees (ctx.js NOT_VISIBLE_TYPES) for capture_world.js cameraEntities (the query of
 //    engine/entities.js, shared with ctx.visibleEntities; spectators filtered in JavaScript: excludeGameModes drops
-//    every mob, F45).
+//    every mob, F45);
+//  * the StructureManager and its save mode "Memory": copies of far land that is loaded but asleep (engine/far_reader.js).
 
-import { world, ItemStack, BlockTypes } from "@minecraft/server";
+import { world, ItemStack, BlockTypes, StructureSaveMode } from "@minecraft/server";
 import { show, messageForm } from "../forms.js";
 import { NOT_VISIBLE_TYPES } from "./ctx.js";
 
@@ -28,6 +29,8 @@ import { NOT_VISIBLE_TYPES } from "./ctx.js";
  * @property {(title: any, body: any, b1: any, b2: any) => any} messageForm scripts/forms.js messageForm
  * @property {() => number} rng values in [0, 1) (roll and camera ids)
  * @property {readonly string[]} [hiddenEntityTypes] entity types a photo never shows (items, orbs, projectiles …)
+ * @property {() => import("./far_reader.js").FarStructures | undefined} [structures] what far land is read with; undefined:
+ *   this game has none (every picture is then taken without far land)
  */
 
 /** @type {CaptureEnv} */
@@ -48,4 +51,5 @@ export const MC_ENV = Object.freeze({
     messageForm,
     rng: () => Math.random(),
     hiddenEntityTypes: NOT_VISIBLE_TYPES,
+    structures: () => (world.structureManager ? { manager: world.structureManager, saveMode: StructureSaveMode.Memory } : undefined),
 });

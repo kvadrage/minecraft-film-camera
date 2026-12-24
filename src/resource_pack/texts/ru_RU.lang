@@ -444,3 +444,15 @@ filmcam.cmd.frames.cleared=Запись фоторамки %s, которая н
 ## texts v0.2b
 filmcam.cmd.inspect.data=Данные: %s — %s
 filmcam.dark.developing_paused=Проявка… %s ∙ пауза, пока кадры готовятся
+## far land v0.3
+filmcam.guide.camera.far=Дальний план зависит от дальности прорисовки и загрузки мира: сначала постойте на месте
+filmcam.status.far=Снимков с дальним планом: %s ∙ без него: %s ∙ последний: %s
+filmcam.status.far_ahead=Дальний план в эту сторону: %s
+filmcam.status.far.blocks=%s (в блоках)
+filmcam.status.far.yes=с дальним планом
+filmcam.status.far.missing=мир там не загружен
+filmcam.status.far.weather=непогода
+filmcam.status.far.place=не в этом месте
+filmcam.status.far.near=вдали ничего не видно
+filmcam.status.far.light=нагрузка съёмки — Лёгкая
+filmcam.status.far.error=сбой

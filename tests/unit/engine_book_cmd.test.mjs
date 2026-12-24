@@ -969,3 +969,42 @@ test("v0.2 texts round: the command pages as read — the separators the code bu
     // the deliberate lists keep their bullets at the line start: the settings on the status page, the rolls of a prune
     assert.ok(status.some((l) => l?.rawtext?.[0] === "∙ " || l?.rawtext?.[0]?.text === "∙ "), "the settings list");
 });
+
+test("status, far land (docs/v0.3-DESIGN.md): one line of counts and the last picture's word, one line of the look ahead for the page's reader; the console gets the copies too and never the word 'Error'", async () => {
+    const { renderLine } = await import("./actionbar_width.mjs");
+    const base = { version: "0.3.0", uptime: 0, unseenAge: ORPHAN_AGE, settings: defaults(), features: FEATURES, debug: false, failures: 0, stubs: [] };
+    const stats = { asleepColumns: 45, drawn: 431, lost: 2, copies: 12, air: 1, refused: 0, capped: 0 };
+    const far = (o) => ({ ...base, far: { with: 3, without: 5, last: "far", stats, reach: 108, open: 0, ...o } });
+    const shown = (d, lang) => statusLines(/** @type {any} */ (d)).filter((l) => hasKey(l, "filmcam.status.far") || hasKey(l, "filmcam.status.far_ahead")).map((l) => renderLine(l, lang));
+    assert.deepEqual(shown(far({ ahead: 108 }), "en_US"), ["Photos with far land:\u00a03\u00a0∙ without:\u00a05\u00a0∙ last one:\u00a0far", "Far land this way:\u00a0108 (in blocks)"]);
+    assert.deepEqual(shown(far({ ahead: 72 }), "ru_RU"), ["Снимков с дальним планом:\u00a03\u00a0∙ без него:\u00a05\u00a0∙ последний:\u00a0с дальним планом", "Дальний план в эту сторону:\u00a072 (в блоках)"]);
+    const words = { far: "far", missing: "not loaded", near: "nothing far in view", weather: "bad weather", place: "not in this place", light: "Capture load is Light", error: "error" };
+    for (const [word, text] of Object.entries(words)) {
+        const lines = shown(far({ last: word, ahead: word }), "en_US");
+        assert.ok(lines[0].endsWith(`:\u00a0${text}`) && lines[1].endsWith(`:\u00a0${text}`), JSON.stringify(lines));
+        assert.ok(!/Error/i.test(statusLine(/** @type {any} */ (far({ last: word })))), word);
+    }
+    assert.deepEqual(shown(far({ last: null }), "en_US"), ["Photos with far land:\u00a03\u00a0∙ without:\u00a05\u00a0∙ last one:\u00a0—"], "no picture yet, nobody to look for");
+    assert.deepEqual(shown(base, "en_US"), ["Photos with far land:\u00a0?\u00a0∙ without:\u00a0?\u00a0∙ last one:\u00a0?"], "the capture area did not answer");
+    const line = statusLine(/** @type {any} */ (far({ open: 4 })));
+    assert.match(line, /photos with far land 3, without 5, last far/);
+    assert.match(line, /copies now 4/);
+    for (const n of ["108", "431", "12"]) assert.ok(line.includes(n), `${n} in: ${line}`);
+    statusLine(/** @type {any} */ (base));
+});
+
+test("/filmcam:status looks for far land in the reader's direction, after the command and never in its callback; the console's line asks for nobody", async () => {
+    const op = player("op");
+    const { c, h, flush } = fakeCtx({ admins: ["op"], players: [op] });
+    const rec = engine({ "capture.farStatus": (p) => ({ with: 0, without: 0, last: null, open: 0, ahead: p ? 88 : undefined }) });
+    try {
+        h.status(asPlayer(op));
+        assert.ok(!rec.calls.some((k) => k.args[0]), "no ray in the command's callback");
+        await flush();
+        assert.equal(rec.calls.filter((k) => k.args[0]).length, 1);
+        assert.equal(arg(c.shown[0].body, "filmcam.status.far.blocks", 0), "88");
+        rec.calls.length = 0;
+        assert.match(h.status(CONSOLE).message ?? "", /photos with far land 0, without 0, last none/);
+        assert.ok(rec.calls.length === 1 && rec.calls[0].args[0] === undefined);
+    } finally { rec.restore(); }
+});

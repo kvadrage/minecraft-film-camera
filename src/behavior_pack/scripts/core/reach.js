@@ -5,7 +5,7 @@
 // unloaded space returns undefined (F7, F23). So every capture ray (and the telephoto's centre ray) is first clamped to
 // the loaded area: an exact 2D DDA over the 16×16 chunk columns (x>>4, z>>4) the ray crosses, against an injected
 // isLoaded(cx, cz) (a per-job cache of Dimension.isChunkLoaded, see chunkCache()). It stops REACH_MARGIN (0.01) before
-// the first unloaded column and is capped (96 for the capture, 64 for the telephoto). Because getBlockFromRay's
+// the first unloaded column and is capped (96 for the capture — 108, FAR_REACH, for one that may read far land —, 64 for the telephoto). Because getBlockFromRay's
 // maxDistance is floored and inclusive (F23), the caster's floor(reach) never reaches into that column.
 //
 // Distances are along the 3D ray (the direction is normalized here), the chunk test is 2D (columns span all heights).
@@ -15,6 +15,11 @@
 /** @typedef {(cx: number, cz: number) => boolean} ChunkTest */
 
 export const REACH_MAX = 96;
+/**
+ * v0.3: how far the rays of a picture go in a clear Overworld with a dry eye (docs/v0.3-DESIGN.md decision 1). Not 112:
+ * the last depth code starts at 108.7 blocks and develops as pure fog, so more would show nothing.
+ */
+export const FAR_REACH = 108;
 export const REACH_MARGIN = 0.01;
 export const CHUNK_SIZE = 16;
 /** Two boundary distances closer than this count as one corner crossing. */
@@ -32,7 +37,7 @@ export const chunkOf = (v) => Math.floor(v / CHUNK_SIZE);
  * @param {Vec3} origin
  * @param {Vec3} dir any length > 0
  * @param {ChunkTest} isLoaded
- * @param {number} [max] REACH_MAX (96) for the capture; the telephoto passes 64
+ * @param {number} [max] REACH_MAX (96) for the capture, FAR_REACH for one that may read far land; the telephoto passes 64
  * @returns {number}
  */
 export function reach(origin, dir, isLoaded, max = REACH_MAX) {

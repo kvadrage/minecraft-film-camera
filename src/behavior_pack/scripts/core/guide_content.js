@@ -90,6 +90,7 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.camera.menu": 0,     // The camera menu: view frames, eject the film, the mode, the picture, help
     "filmcam.guide.camera.instant": 0,  // The shutter is instant: the frame finishes by itself while you keep shooting
     "filmcam.guide.camera.pending": 1,  // Frames finishing at a time: up to %s ∙ with more the camera is busy for a moment
+    "filmcam.guide.camera.far": 0,      // Far land depends on the render distance and on what has loaded: stand still for a moment first
     "filmcam.guide.camera.shutter": 0,  // After a click the film winds on ∙ players nearby hear the shutter
     // the thermal view (GuideRules.thermal: core/thermal.js XRAY_SPAN, XRAY_RANGE, XRAY_PLAYERS)
     "filmcam.guide.camera.thermal": 0,  // Thermal view: mobs and players glow, far ones as one spot
@@ -556,6 +557,7 @@ export function chapterLines(chapter, ctx) {
             item(tr("filmcam.guide.camera.instant")),
             positive(r.captures) ? item(tr("filmcam.guide.camera.pending", String(r.captures))) : undefined,
             item(tr("filmcam.guide.camera.shutter")),
+            item(tr("filmcam.guide.camera.far")), // v0.3
             item(tr(menuZoom ? "filmcam.book.menu_zoom" : "filmcam.guide.camera.menu")),
             menuZoom ? item(tr("filmcam.book.menu_keeps")) : undefined,
         ]);

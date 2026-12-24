@@ -70,6 +70,7 @@
  */
 /** @typedef {"session" | "marker" | "title"} FixResult  /filmcam:fix: a live session lowered, a stored marker restored, or only the title code cleared */
 /** @typedef {{ raised: number, names: string[], particlesPerSecond: number }} ViewfinderStatus */
+/** @typedef {import("./capture_area.js").FarStatus} FarStatus */
 /**
  * @typedef {{ ok: true, dryRun: boolean, minAge: number, rolls: PruneEntry[], frames: number } | { ok: false, reason: "hours" }} PruneResult
  *   core/film_store.js prune(): a dry run (hours null) lists, otherwise the rolls deleted.
@@ -128,6 +129,8 @@ export const ENGINE = {
     capture: Object.seal({
         /** A's shutter effect: §6 steps 0–4 (room, film, snapshot reads, feedback, the capture job). @type {(player: Player, shot: ShotRequest) => void} */
         shutter: stub("capture.shutter"),
+        /** /filmcam:status: far land in the pictures since the start (v0.3) and, for a player, what one in their direction would find. @type {(player?: Player) => FarStatus | null} */
+        farStatus: stub("capture.farStatus", () => null),
     }),
     /** B — engine/film_engine.js (spec §7, P4) */
     film: Object.seal({
@@ -202,6 +205,7 @@ export const PLAN = deepFreeze({
     },
     capture: {
         shutter: { owner: "B", file: "engine/capture_engine.js", callers: ["A"] },
+        farStatus: { owner: "B", file: "engine/capture_engine.js", callers: ["E"] },
     },
     film: {
         eject: { owner: "B", file: "engine/film_engine.js", callers: ["A"] },

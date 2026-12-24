@@ -10,9 +10,11 @@
 //  * cameraEntities(…, view)      the entities of a picture: the nearest ENTITY_MAX IN VIEW (engine/entities.js — the
 //                                 engine's `closest` cut counts every direction, so the query is wide and the picture's
 //                                 cone picks; a crowd beside or behind the photographer never hides a mob in the frame).
+//  * farOutlook(ctx, env, player) the far land a picture in the player's direction would find now (the status page).
 //  * readSnapshot(ctx, env, p, s) EVERY read of the shutter tick (spec §6 step 2, §4): pose, FOV, clock, weather, biome,
 //                                 underwater eye, build height, entities → { base (header fields), params (createCapture,
-//                                 with the v0.2 capture rules CAPTURE_RULES) }.
+//                                 with the v0.2 capture rules CAPTURE_RULES; maxReach: FAR_REACH where far land may be
+//                                 read, core/far_read.js farRefusal), far (why it may not, or null) }.
 //  * frameHeader(base, res, x)    the frame header v1 (spec §6), trimmed to 1 KB by core/codec.js fitHeader.
 //  * createFrameEncoder(h, words) the v0.2 store record {"v":1,"h":…,"px":"R1:…"} (with "n" past one property) built a
 //                                 few hundred plane bytes per step (so the capture job's last steps stay small units of
@@ -27,7 +29,9 @@
 
 import { FRAME_SIZES, createStoreFrameEncoder, fitHeader } from "../core/codec.js";
 import { warmMaterials } from "../core/capture_plan.js";
-import { REACH_MAX } from "../core/reach.js";
+import { REACH_MAX, FAR_REACH } from "../core/reach.js";
+import { farRefusal } from "../core/far_read.js";
+import { farAhead } from "./far_reader.js";
 import { forwardFromRotation } from "../core/raymath.js";
 import { visibleEntities, SPECTATOR } from "./entities.js";
 import { zoomCode, zoomFov } from "../core/zoom.js";
@@ -99,6 +103,12 @@ export const CAPTURE_BIOME_TINTS = true;
  * leaves and sugar cane follow the tints that rule reads).
  */
 export const CAPTURE_MATERIALS = true;
+/**
+ * A struck face whose cell in front is closed takes the light of the cell the ray came through (core/capture_plan.js
+ * `rayLight`): no black cells on doors beside a wall, on plants at the foot of a step and on the edges of ground and water. A fix,
+ * no owner question: no CAPTURE_RULES entry; off = the 0.2.1 result, bit-exact, like those.
+ */
+export const CAPTURE_RAY_LIGHT = true;
 /** Ticks after the capture area's install before the materials rule's tables are built (out of the load's busy ticks). */
 export const WARM_DELAY_TICKS = 20;
 /**
@@ -420,11 +430,12 @@ function isWaterAt(block) {
  * createCapture on what this returns, however late it starts. Entities: cameraEntities with the picture's view (the
  * ctx.visibleEntities query; spectators filtered in JavaScript, F45).
  * The weather is shutterWeather's: the sky's own by day, else the stored word.
- * @param {{ now(): number, version: string, kv: { get(key: string): unknown, set?(key: string, value: any): unknown } }} ctx
+ * Whether the picture may look for far land is decided here too (`far`: why not, or null); reading it is the job's.
+ * @param {{ now(): number, version: string, kv: { get(key: string): unknown, set?(key: string, value: any): unknown }, settings?: { get(): any } }} ctx
  * @param {CaptureEnv} env
  * @param {any} player
  * @param {ShotRequest} shot
- * @returns {{ base: HeaderBase, params: CaptureParams, dim: any, head: Vec3 }}
+ * @returns {{ base: HeaderBase, params: CaptureParams, dim: any, head: Vec3, far: import("../core/far_read.js").FarRefusal | null }}
  */
 export function readSnapshot(ctx, env, player, shot) {
     const dim = player.dimension;
@@ -483,24 +494,43 @@ export function readSnapshot(ctx, env, player, shot) {
         uw: uw ? 1 : 0, eye: [round(origin.x), round(origin.y), round(origin.z)], yaw: round(yaw), pitch: round(pitch),
         by: String(player.name), byId: String(player.id), at: clock(env.absoluteTime, tick), tick, av: String(ctx.version),
     };
+    const far = farRefusal({ dim: base.dim, wx: base.wx, uw, captureLoad: ctx.settings?.get().captureLoad });
     /** @type {CaptureParams} */
     const params = {
-        origin, yaw, pitch, w: CAPTURE_W, h: CAPTURE_H, vfov, maxReach: REACH_MAX, uw, entities,
+        origin, yaw, pitch, w: CAPTURE_W, h: CAPTURE_H, vfov, maxReach: far ? REACH_MAX : FAR_REACH, uw, entities,
         plantPass: CAPTURE_RULES.plantPass, mobModels: CAPTURE_RULES.mobModels, adaptive: CAPTURE_RULES.adaptive && CAPTURE_W >= ADAPTIVE_MIN_W,
         ownBlocks: CAPTURE_OWN_BLOCKS, biomeTints: CAPTURE_BIOME_TINTS, materials: CAPTURE_MATERIALS,
+        rayLight: CAPTURE_RAY_LIGHT,
     };
     if (heightRange) params.heightRange = heightRange;
     if (waterTint) params.waterTint = waterTint;
     // the header's fields develop's light and haze read: the materials rule keeps its leaf picks green in them
     params.sky = { dim: base.dim, biome: base.biome, tod: base.tod, wx: base.wx, uw: base.uw, yaw: base.yaw, pitch: base.pitch };
-    return { base, params, dim, head };
+    return { base, params, dim, head, far };
+}
+
+/**
+ * What a picture in the player's direction would find now: how many blocks of land that way are in the host's memory (level,
+ * at most FAR_REACH; the chunk test alone, no copy), or why it would not look. For the status page.
+ * @param {{ kv: { get(key: string): unknown }, settings?: { get(): any } }} ctx @param {CaptureEnv} env @param {any} player
+ * @returns {number | import("../core/far_read.js").FarRefusal}
+ */
+export function farOutlook(ctx, env, player) {
+    const dim = player.dimension, eye = player.getHeadLocation(), height = dim.heightRange;
+    let eyeBlock;
+    try {
+        eyeBlock = dim.getBlock(eye);
+    } catch { /* unloaded: dry */ }
+    const wx = skyWeather(env.timeOfDay(), openSkyLight(dim, eye, height)) ?? readWeather(ctx.kv);
+    return farRefusal({ dim: String(dim.id), wx, uw: isWaterAt(eyeBlock), captureLoad: ctx.settings?.get().captureLoad })
+        ?? farAhead(dimensionAdapter(dim, env), height, eye, player.getRotation().y);
 }
 
 // ── the header and the store record ────────────────────────────────────────────
 
 /**
  * The frame header v1 (spec §6): the shutter's fields, the capture's counters (top, mobs, who), the shortest reach a
- * ray had (96 = all of the scene within loaded chunks) and the capture's wall time; lists trimmed to 1 KB (fitHeader).
+ * ray had (108, or 96 where far land is not read = all of the scene within reach was there) and the capture's wall time; lists trimmed to 1 KB (fitHeader).
  * @param {HeaderBase} base
  * @param {{ top: [string, number][], mobs: [string, number][], who: [string, number][] }} counters
  * @param {{ reach: number, ms: number }} extra
@@ -511,7 +541,7 @@ export function frameHeader(base, counters, extra) {
         v: 1, w: base.w, h: base.h, pal: HEADER_PAL, mode: base.mode, zoom: base.zoom, vfov: base.vfov, tele: base.tele,
         dim: base.dim, biome: base.biome, tod: base.tod, day: base.day, moon: base.moon, wx: base.wx, uw: base.uw,
         eye: base.eye, yaw: base.yaw, pitch: base.pitch, by: base.by, byId: base.byId, at: base.at, tick: base.tick,
-        reach: finite(extra.reach) ? round(Math.max(0, Math.min(REACH_MAX, extra.reach)), 10) : REACH_MAX,
+        reach: finite(extra.reach) ? round(Math.max(0, Math.min(FAR_REACH, extra.reach)), 10) : REACH_MAX,
         top: counters.top, mobs: counters.mobs, who: counters.who,
         ms: finite(extra.ms) ? Math.max(0, Math.round(extra.ms)) : 0, av: base.av,
     });

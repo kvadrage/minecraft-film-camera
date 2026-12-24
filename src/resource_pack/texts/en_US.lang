@@ -445,3 +445,15 @@ filmcam.cmd.frames.cleared=Deleted the record of Photo Frame %s that could not b
 ## texts v0.2b
 filmcam.cmd.inspect.data=Data: %s — %s
 filmcam.dark.developing_paused=Developing… %s ∙ paused while frames finish
+## far land v0.3
+filmcam.guide.camera.far=Far land depends on the render distance and on what has loaded: stand still for a moment first
+filmcam.status.far=Photos with far land: %s ∙ without: %s ∙ last one: %s
+filmcam.status.far_ahead=Far land this way: %s
+filmcam.status.far.blocks=%s (in blocks)
+filmcam.status.far.yes=far
+filmcam.status.far.missing=not loaded
+filmcam.status.far.weather=bad weather
+filmcam.status.far.place=not in this place
+filmcam.status.far.near=nothing far in view
+filmcam.status.far.light=Capture load is Light
+filmcam.status.far.error=error
