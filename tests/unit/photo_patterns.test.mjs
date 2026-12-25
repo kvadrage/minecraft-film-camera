@@ -240,14 +240,14 @@ test("patterns: while a brick is two pixels high it is lighter above than below;
         assert.ok(joint[0] <= brick[0] && joint[1] > brick[1] && joint[2] > brick[2], `at ${foot}: ${brick}, joint ${joint}`);
     }
 });
-test("patterns: beyond its courses a brick wall is quiet: every second joint is one faint level line, all over the wall alike, then it is plain; its mean stays", () => {
-    // whole bricks that differed a little were blotches on a roof at dusk and in rain
+test("patterns: beyond its courses a brick wall is quiet: every second joint is one level line, all over the wall alike, then it is plain; its mean stays", () => {
+    // whole bricks that differed a little were blotches on a roof at dusk and in rain; lines of a twentieth were gone there, on one code of the palette with the bricks
     const plain = paint("brick_block", 2, { foot: 2 });
     for (const foot of [0.18, 0.23, 0.29, 0.33, 0.37, 0.41]) {
         const w = wallOf("brick_block", foot, 72), rows = w.map((row) => row[0][1]), most = Math.max(...rows), lines = rows.flatMap((v, y) => (v === most ? [y] : [])), pitch = 0.5 / foot;
         w.forEach((row, y) => assert.ok(row.every((c) => c[1] === rows[y]), `at ${foot}: row ${y} is broken`));
         assert.ok(Math.abs(lines.length - 72 / pitch) <= 1, `at ${foot}: ${lines.length} lines for ${72 / pitch}`); for (let k = 1; k < lines.length; k++) assert.ok(Math.abs(lines[k] - lines[k - 1] - pitch) < 1, `at ${foot}: ${lines[k] - lines[k - 1]} pixels between two lines, not ${pitch}`);
-        assert.ok(most / Math.min(...rows) - 1 < 0.06, `at ${foot}: ${most} against ${Math.min(...rows)}`); for (let n = 0; n < 3; n++) { const m = w.flat().reduce((q, c) => q + c[n], 0) / 72 ** 2; assert.ok(Math.abs(m / plain[n] - 1) < 0.01, `at ${foot}: a mean of ${m}, not ${plain[n]}`); }
+        const line = most / Math.min(...rows) - 1; assert.ok(line < 0.18 && line > (foot < 0.31 ? 0.14 : 0.02), `at ${foot}: ${most} against ${Math.min(...rows)}`); for (let n = 0; n < 3; n++) { const m = w.flat().reduce((q, c) => q + c[n], 0) / 72 ** 2; assert.ok(Math.abs(m / plain[n] - 1) < 0.01, `at ${foot}: a mean of ${m}, not ${plain[n]}`); }
     }
     for (const foot of [0.44, 0.6]) assert.equal(new Set(wallOf("brick_block", foot, 72).flat().map(String)).size, 1, `at ${foot}`);
 });
@@ -419,19 +419,24 @@ test("patterns: a crown a dozen blocks off and more is drawn in three tones, and
         const plain = Math.max(...tones.values()) / (144 * 256); assert.ok(tones.size === 3, `${type} at ${foot}: ${[...tones.keys()]}`); assert.ok(plain < 0.92, `${type} at ${foot}: ${plain} in one tone`);
     }
 });
-test("patterns: a crown at a middle distance is soft marks, light and dark ones alike, two pixels wide: no single dots on a flat tone; far off it is plain", () => {
-    // tones in even steps left the ladybird: at 0.25, 35 blocks away, one pixel in six stood on the flat tone, four of five of them alone
-    for (const type of ["oak_leaves", "birch_leaves", "acacia_leaves"]) {
-        for (const foot of [0.16, 0.17, 0.2, 0.22, 0.27, 0.31]) {
+test("patterns: a crown at a middle distance is a grain of single pixels, as many light as dark, each unlike the one beside it; far off it is plain", () => {
+    // marks two pixels wide looked like camouflage, and an average over the leaves is one flat tone there
+    for (const type of ["oak_leaves", "birch_leaves", "acacia_leaves", "spruce_leaves"]) {
+        for (const foot of [0.16, 0.2, 0.25, 0.31, 0.45, 0.6]) {
             const n = 72, w = wallOf(type, foot, n, FOLIAGE).map((row) => row.map((c) => c[1])), tones = [...new Set(w.flat().map((v) => v.toFixed(5)))].map(Number).sort((a, b) => a - b); assert.equal(tones.length, 3, `${type} at ${foot}: ${tones}`);
             const kind = w.map((row) => row.map((v) => (v < (tones[0] + tones[1]) / 2 ? -1 : v > (tones[1] + tones[2]) / 2 ? 1 : 0))), share = (/** @type {number} */ s) => kind.flat().filter((v) => v === s).length / (n * n);
-            assert.ok(share(1) > 0.1 && share(-1) > 0.1 && share(0) > 0.3, `${type} at ${foot}: ${share(1)} light, ${share(-1)} dark`);
-            let alone = 0, marks = 0; for (let y = 1; y < n - 1; y++) for (let x = 1; x < n - 1; x++) if (kind[y][x] !== 0) { marks++; if (kind[y][x - 1] !== kind[y][x] && kind[y][x + 1] !== kind[y][x] && kind[y - 1][x] !== kind[y][x] && kind[y + 1][x] !== kind[y][x]) alone++; }
-            assert.ok(alone < 0.3 * marks, `${type} at ${foot}: ${alone} of ${marks} marks are single dots`);
+            assert.ok(Math.abs(share(1) - 0.31) < 0.06 && Math.abs(share(-1) - 0.31) < 0.06, `${type} at ${foot}: ${share(1)} light, ${share(-1)} dark`);
+            const across = alike(kind.flatMap((row) => row.slice(1)), kind.flatMap((row) => row.slice(0, -1))), down = alike(kind.slice(1).flat(), kind.slice(0, -1).flat()); assert.ok(across < 0.5 && down < 0.5, `${type} at ${foot}: ${across} across, ${down} down`);
         }
-        assert.ok(contrast(type, 2, 0.61, FOLIAGE) < 1e-6, `${type}: plain`);
-        // no ring where the drawn leaves give way to marks
-        const near = contrast(type, 2, 0.156, FOLIAGE), far = contrast(type, 2, 0.1565, FOLIAGE); assert.ok(far > 0.85 * near && far < 1.1 * near, `${type}: ${near}, then ${far}`);
+        assert.ok(contrast(type, 2, 0.7, FOLIAGE) < 1e-6, `${type}: plain`);
+    }
+    // no ring where the drawn leaves give way to it
+    for (const type of ["oak_leaves", "birch_leaves", "acacia_leaves"]) { const near = contrast(type, 2, 0.156, FOLIAGE), far = contrast(type, 2, 0.1565, FOLIAGE); assert.ok(far > 0.8 * near && far < 1.25 * near, `${type}: ${near}, then ${far}`); }
+});
+test("patterns: a crown's side seen almost from its edge has the grain too: averaged over so many texels along it was a flat patch beside the textured front", () => {
+    for (const type of ["oak_leaves", "spruce_leaves"]) {
+        const tones = new Set(); for (let n = 0; n < 256; n++) tones.add(paint(type, 4, { cz: n >> 4, cy: 64 + (n & 3), u: ((n * 7) % 16 + 0.5) / 16, v: ((n >> 2) % 4 + 0.5) / 4, foot: 0.1, slant: 0.2, d: { x: 0.2, y: 0, z: 0.98 } }, { tint: FOLIAGE })[1].toFixed(5));
+        assert.equal(tones.size, 3, `${type}: ${[...tones]}`);
     }
 });
 test("patterns: a crown nearer than two and a half texels a pixel has the fine grain of its leaves, no wide marks: those look like camouflage there", () => {
