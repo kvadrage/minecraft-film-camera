@@ -4,14 +4,16 @@
 // again — except the unloaded-edge test's wall, x 0..31 at z 100 straight south of the zone (in its photographer's own
 // ticking circle, removed while the photographer still stands). The tests call ENGINE.capture.shutter / ENGINE.film.*
 // exactly as the viewfinder's reducer and camera menu do, with a ShotRequest of the pose (spec §4: the FOV of the zoom,
-// tele false). Size-agnostic: the capture size is CAPTURE_W×CAPTURE_H (160×120 once the codec stores it, area Q).
+// tele false). Since 0.3 a shot is a film of the new drawing (engine/capture_world.js PHOTO_CORE; e2e_photo.js): the tests
+// that judge pixel words by 0.2.1's rules run on its core (onPlan: CAPTURE_W×CAPTURE_H words, today's far land and shutter
+// around it), all others read whichever form the shutter stores (e2e_fixtures.js openFrame).
 import { world, system, ItemStack, Direction, GameMode } from "@minecraft/server";
 import {
     M, test, check, info, waitFor, sleep, dim, cmd, Y, ZONES, spawnSim, captureStart, captureEnd, proveCapture, captured,
     actionbarWith, CAPTURE, scriptedStart, scriptedEnd, drive, confirmYes, confirmNo, proveChat, chatWith, CHAT, forms as recordedForms,
     persist, hasKey, chats, engineErrorCount, engineErrorsSince,
 } from "./e2e_harness.js";
-import { camera, loadedCamera, filmRolls, exposedFilm, fillInventory, give } from "./e2e_fixtures.js";
+import { camera, loadedCamera, filmRolls, exposedFilm, fillInventory, give, openFrame, listedMobs } from "./e2e_fixtures.js";
 import { __captureTest } from "./engine/capture_engine.js";
 import { __filmTest } from "./engine/film_engine.js";
 import { SHUTTER_SOUND, WINDER_SOUND, WINDER_DELAY_TICKS, SHUTTER_NEAR_VOLUME, CLICK_HOLD_TICKS } from "./engine/capture_area.js";
@@ -71,6 +73,11 @@ function captureLikeShutter(params, adapter) {
         land.close();
     }
 }
+/** A test whose shots 0.2.1's core takes (the capture area's tests-only useCore), the core of before given back at its end. */
+const onPlan = (fn) => async () => {
+    const area = __captureTest.area(), was = area.useCore("plan");
+    try { await fn(); } finally { area.useCore(was); }
+};
 /** Rolls created by a test (deleted in its finally; the harness deletes leftovers too). */
 function dropRolls(...rolls) {
     for (const r of rolls) {
@@ -109,7 +116,7 @@ function pinned(e, ticks = 2400) {
 }
 
 // ── the stage scene ────────────────────────────────────────────────────────────
-test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone, a barrier, a torch and a sheep in front of a wall — decodes as expected, no ray throws, TPS ≥ 19; v0.2: the shot is taken at once (the camera counts it, the shutter sound to the photographer, the winder 9 ticks later), the frame exposes in slices of the 20-ms budget, nothing via dimension.playSound, no 'Exposing…' line", async () => {
+test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone, a barrier, a torch and a sheep in front of a wall — decodes as expected, no ray throws, TPS ≥ 19; v0.2: the shot is taken at once (the camera counts it, the shutter sound to the photographer, the winder 9 ticks later), the frame exposes in slices of the 20-ms budget, nothing via dimension.playSound, no 'Exposing…' line", onPlan(async () => {
     // the photographer at (16, 36) looks south at a wall 12 blocks away; the wall fills the whole 4:3 frame, so no ray
     // can reach beyond z 48 (outside the ticking area a hit would throw, F23)
     const W0 = { x: 4, z: 48 };
@@ -221,7 +228,7 @@ test("capture: a shot of the stage scene — wool, glass, water, lava, glowstone
         fill(10, FLOOR, 39, 21, FLOOR, 41, "grass_block");
         dropRolls(roll);
     }
-}, { nocheats: true });
+}), { nocheats: true });
 
 // ── F49: BlockRaycastHit.faceLocation, and depths that never use it ────────────────
 // The retail walk (BDS 1.26.70.3, 2026-12-13) found faceLocation is NOT the typings' offset from the block's corner: for
@@ -324,7 +331,7 @@ test("capture: F49 probe — what BlockRaycastHit.faceLocation holds on this bui
     }
 }, { nocheats: true });
 
-test("capture: depths from the ray, never block.location + faceLocation (F49) — every pixel of a flat floor has the depth of the floor plane along its ray (face Up), and a 1-deep pond shows its bottom (the water flag, the bottom's depth)", async () => {
+test("capture: depths from the ray, never block.location + faceLocation (F49) — every pixel of a flat floor has the depth of the floor plane along its ray (face Up), and a 1-deep pond shows its bottom (the water flag, the bottom's depth)", onPlan(async () => {
     // the photographer at (16, 38) looks south, pitch 45: at 1× every ray meets the floor within ~6 blocks (z ≤ 45); the
     // pond (x 12..17, z 41..45) replaces the grass, its bottom is the dirt one block lower (the dirt block at y −62, its top face at y −61)
     const POND = Object.freeze({ x0: 12, x1: 17, z0: 41, z1: 45 });
@@ -385,7 +392,7 @@ test("capture: depths from the ray, never block.location + faceLocation (F49) �
         fill(POND.x0, FLOOR, POND.z0, POND.x1, FLOOR, POND.z1, "grass_block");
         dropRolls(roll);
     }
-}, { nocheats: true });
+}), { nocheats: true });
 
 // ── F49: plants hit from outside, from every side ───────────────────────────────
 // A plant's hit lies inside its cell, where faceLocation (the fraction of the hit point, F49) IS the offset from the
@@ -538,7 +545,7 @@ test("capture: F23 probe — a ray starting inside leaves gets them back at the 
 // middle passes it, a grazing ray hits the plate's edge at 1/16; with includePassableBlocks off it is not hit at all.
 // And the engine DOES report a custom block's minecraft:map_color (color = tintedColor = the JSON's #7A2A2A / #8B6A3E,
 // tintMethod None), so with the rule off the table was drawn in entry 50 and the frame in entry 13 — not mid-grey.
-test("capture: the add-on's own blocks in a photo (v0.2) — a ray probe of the Photo Frame (is it hit, by which shape, with and without passable blocks) and of the blocks' map colour; then a real shot of a Darkroom Table and two Photo Frames on walls: their pixels carry the override's albedos (the table's sides and top apart, each frame by its look), none is mid-grey, the header counts them, and no 'block ids without a colour' line is logged", async () => {
+test("capture: the add-on's own blocks in a photo (v0.2) — a ray probe of the Photo Frame (is it hit, by which shape, with and without passable blocks) and of the blocks' map colour; then a real shot of a Darkroom Table and two Photo Frames on walls: their pixels carry the override's albedos (the table's sides and top apart, each frame by its look), none is mid-grey, the header counts them, and no 'block ids without a colour' line is logged", onPlan(async () => {
     const TABLE = "filmcam:darkroom_table", FRAME = "filmcam:photo_frame";
     const WOOL = "minecraft:white_wool";
     const T = { x: 16, y: Y, z: 44 };               // the table, 8 blocks south of the photographer
@@ -658,7 +665,7 @@ test("capture: the add-on's own blocks in a photo (v0.2) — a ray probe of the 
         await sleep(3);
         for (const e of dim.getEntities({ type: "minecraft:item", location: { x: 16, y: Y, z: 42 }, maxDistance: 16 })) { try { e.remove(); } catch { /* gone */ } }
     }
-}, { nocheats: true });
+}), { nocheats: true });
 
 // ── the tinted plants: what minecraft:map_color says (v0.2 picture fix, 2026-12-17) ────────────────────────────────
 // The retail walk found tall grass, large ferns, bushes and sugar cane drawn untinted (the PLANT map colour) while the
@@ -734,7 +741,7 @@ test("capture: map_color probe — the tinted blocks and plants (grass, short an
 // and spruce leaves in theirs, a tinted leaf's east/west faces shaded like north/south, the grass sprites lit like the
 // ground — the same rays, only those pixels; and the real shutter's frame carries it (engine/capture_world.js
 // CAPTURE_BIOME_TINTS).
-test("capture: biomeTints on this engine — tall grass, a large fern, a bush and sugar cane take the grass block's map_color tint, birch leaves their own map_color tint, the oak's and the birch's west faces the north/south face code, the grass sprites face Up; the rule off is v0.1 (PLANT, unread); the same rays; a real shutter's frame has it", async () => {
+test("capture: biomeTints on this engine — tall grass, a large fern, a bush and sugar cane take the grass block's map_color tint, birch leaves their own map_color tint, the oak's and the birch's west faces the north/south face code, the grass sprites face Up; the rule off is v0.1 (PLANT, unread); the same rays; a real shutter's frame has it", onPlan(async () => {
     const X = 4, Z = 44;
     const row = ["tall_grass", "large_fern", "bush", "reeds", "short_grass", "fern", "birch_leaves", "oak_leaves", "poppy"];
     // a small pond in front of the row: water in the floor over a grass block (the walk's pond had grass under its water)
@@ -859,13 +866,13 @@ test("capture: biomeTints on this engine — tall grass, a large fern, a bush an
         for (const [c, id] of under) cmd(`setblock ${c.x} ${FLOOR - 1} ${c.z} ${id.replace("minecraft:", "")}`);
         dropRolls(roll);
     }
-}, { nocheats: true });
+}), { nocheats: true });
 
 // The materials rule on this engine (2026-12-18, v0.2.1: the retail calibration of blocks, leaves, plants and water): a
 // row of blocks MATERIAL_BLOCKS names, a grass block's side, flowers with a head over a stem (a double one too), tinted
 // and untinted leaves, sugar cane by a pond — each pixel the entry the rule gives what the engine says it shows; the rule
 // off is 0.2.0; the same rays; and a real shutter's frame has it (engine/capture_world.js CAPTURE_MATERIALS).
-test("capture: materials on this engine — blocks of MATERIAL_BLOCKS take their entries by the face struck (off: the table's), the grass block's side its dirt-like entry, a poppy and a lilac a head over a stem, tinted leaves the green pick of THIS engine's map_color tint per face, cherry and pale oak LEAF_COLORS, azalea per face the green pick of its own face (GREEN_LEAVES), sugar cane its ground's tint × REEDS_TEXTURE, a pond's floor mixed under the surface with the surface's face code and light; the same rays and counters; a real shutter's frame has it", async () => {
+test("capture: materials on this engine — blocks of MATERIAL_BLOCKS take their entries by the face struck (off: the table's), the grass block's side its dirt-like entry, a poppy and a lilac a head over a stem, tinted leaves the green pick of THIS engine's map_color tint per face, cherry and pale oak LEAF_COLORS, azalea per face the green pick of its own face (GREEN_LEAVES), sugar cane its ground's tint × REEDS_TEXTURE, a pond's floor mixed under the surface with the surface's face code and light; the same rays and counters; a real shutter's frame has it", onPlan(async () => {
     const X = 3, Z = 48;
     const blocks = ["brick_block", "hay_block", "hardened_clay", "white_wool", "iron_block", "diorite"];
     const leaves = ["oak_leaves", "birch_leaves", "cherry_leaves", "pale_oak_leaves", "azalea_leaves"];
@@ -994,7 +1001,7 @@ test("capture: materials on this engine — blocks of MATERIAL_BLOCKS take their
         for (const [c, id] of under) cmd(`setblock ${c.x} ${FLOOR - 1} ${c.z} ${id.replace("minecraft:", "")}`);
         dropRolls(roll);
     }
-}, { nocheats: true });
+}), { nocheats: true });
 
 // The owner's decision (2026-12-17): the trees read GREEN on every face. Every leaf kind the biomeTints rule tints, with
 // THIS engine's map_color (the unit tests take the probe's plains readings), struck on its top, its north face and its
@@ -1199,7 +1206,7 @@ function clearQScene() {
  * fades (F60). Returns what it saw.
  * @param {{ x: number, y: number, z: number }} at
  */
-async function settledClearSky(at) {
+export async function settledClearSky(at) {
     const t0 = system.currentTick;
     const light = () => openSkyLight(dim, at, dim.heightRange);
     const steady = async () => {
@@ -1462,7 +1469,7 @@ const staleBeyond = (d, zStale) => ({
     getLightLevel: (l) => d.getLightLevel(l),
     getSkyLightLevel: (l) => d.getSkyLightLevel(l),
 });
-test("capture: an unloaded edge — reach() keeps every ray out of the columns isChunkLoaded() calls unloaded (no throw, haze at the edge); hits in a chunk that is loaded but not ticking (unreadable blocks) are counted throws and haze words — no ctx.error, TPS ≥ 19, the job within its ticks for the frame's size (never lost to the watchdog), also at captureLoad light", async () => {
+test("capture: an unloaded edge — reach() keeps every ray out of the columns isChunkLoaded() calls unloaded (no throw, haze at the edge); hits in a chunk that is loaded but not ticking (unreadable blocks) are counted throws and haze words — no ctx.error, TPS ≥ 19, the job within its ticks for the frame's size (never lost to the watchdog), also at captureLoad light", onPlan(async () => {
     let roll;
     const shots = [];
     try {
@@ -1543,7 +1550,7 @@ test("capture: an unloaded edge — reach() keeps every ray out of the columns i
         fill(EDGE.x0, Y, EDGE.z, EDGE.x1, EDGE.y1, EDGE.z, "air");
         dropRolls(roll);
     }
-}, { nocheats: true });
+}), { nocheats: true });
 
 // ── film loading ─────────────────────────────────────────────────────────────────
 test("capture: film loading — no Film Roll → 'No film …' and nothing queued; the first shot takes one roll (a new roll id) and reserves frame 0; v0.2: two more shots at once are taken too ('Click! Frames left: 10', 9), a fourth while three expose → 'Camera busy'; the three commit in order; creative loads without consuming", async () => {
@@ -2171,7 +2178,7 @@ test("capture: sightings beyond the 36 slots (F41) — a film in the player's en
 // never read: no entity pixels, not in the header's mob list. engine/entities.js asks wide (CAMERA_QUERY_MAX), reads one
 // location each and keeps the nearest inside the picture's cone (core/entity_view.js).
 const CROWD = Object.freeze({ x0: 2, x1: 30, z0: 32, z1: 35, wallZ: 60, sim: { x: 16, z: 37 }, cowZ: 55.5, n: 150 });
-test(`capture: a crowd beside the photographer (v0.2) — ${CROWD.n} chickens in a pen beside and behind, every one nearer than a cow 18 blocks ahead: the engine's closest-128 cut never returns the cow, the picture's query does; a real shutter picture has the cow in its header's mob list and entity pixels where the cow stands, no chicken; ctx.visibleEntities with the view agrees; the cost of the shutter tick's reads in the crowd — beside, and AROUND the photographer (the query's worst case), where the picture with the query's entities is, pixel for pixel, the picture with every entity`, async () => {
+test(`capture: a crowd beside the photographer (v0.2) — ${CROWD.n} chickens in a pen beside and behind, every one nearer than a cow 18 blocks ahead: the engine's closest-128 cut never returns the cow, the picture's query does; a real shutter picture has the cow in its header's mob list and entity pixels where the cow stands, no chicken; ctx.visibleEntities with the view agrees; the cost of the shutter tick's reads in the crowd — beside, and AROUND the photographer (the query's worst case), where the picture with the query's entities is, pixel for pixel, the picture with every entity`, onPlan(async () => {
     const mobs = [];
     let roll;
     const addChickens = async (n) => {
@@ -2285,7 +2292,7 @@ test(`capture: a crowd beside the photographer (v0.2) — ${CROWD.n} chickens in
             await sleep(1);
             const oldRead = timeIt(() => oldSnapshot().length, 30);
             await sleep(1);
-            const snap = timeIt(() => readSnapshot(M.ctx, MC_ENV, sim, shot()).params.entities.length, 30);
+            const snap = timeIt(() => readSnapshot(M.ctx, MC_ENV, sim, shot(), "plan").params.entities.length, 30);
             await sleep(1);
             const r = { mobs: n, returned: query.r, wideQueryUs: query.us, entitiesNewUs: newRead.us, entitiesNew: newRead.r, entitiesOldUs: oldRead.us, entitiesOld: oldRead.r, readSnapshotUs: snap.us, snapshotEntities: snap.r };
             info(`the shutter tick's entity reads, ${label} (µs, the mean of 30 calls; emulated BDS)`, r);
@@ -2347,7 +2354,7 @@ test(`capture: a crowd beside the photographer (v0.2) — ${CROWD.n} chickens in
         fill(0, Y, CROWD.wallZ, 31, Y + 14, CROWD.wallZ, "air");
         dropRolls(roll);
     }
-}, { nocheats: true });
+}), { nocheats: true });
 
 // The ender dragon's box (13 × 4 × 13) reaches 10 blocks from its feet — twice BOX_REACH, the margin the query's location
 // test gives every other mob. With that margin alone a dragon beside the photographer was dropped while a part of its box
@@ -2363,7 +2370,7 @@ test("capture: an ender dragon beside the photographer (v0.2) — its feet are f
         dragon = dim.spawnEntity("minecraft:ender_dragon", { x: eye.x + 13, y: Y, z: eye.z + 4 });
         const box = dragon.getAABB(), loc = dragon.location, id = dragon.id;
         const count = (list) => list.filter((e) => e.id === id).length;
-        const snap = readSnapshot(M.ctx, MC_ENV, sim, shot());
+        const snap = readSnapshot(M.ctx, MC_ENV, sim, shot(), "plan");
         const res = runCapture({ ...snap.params, w: 80, h: 60, adaptive: false }, dimensionAdapter(dim, MC_ENV));
         r = {
             box, loc,
@@ -2445,7 +2452,7 @@ test("capture: above the build limit and below the world (creative flight) — t
             roll = roll ?? job?.data?.roll;
             const ok = await settled(sim, 1200);
             const last = __captureTest.area()?.last;
-            const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, n));
+            const dec = await openFrame(readFrame(M.ctx.store, roll, n));
             n++;
             const W = dec.ok ? dec.header.w : 1, H = dec.ok ? dec.header.h : 1;
             const px = (fx, fy) => (dec.ok ? dec.words[Math.min(H - 1, Math.floor(fy * H)) * W + Math.min(W - 1, Math.floor(fx * W))] : 0);
@@ -2519,22 +2526,22 @@ test("capture: the photographer goes away while three frames expose (the scene's
             await sleep(12);
             const frames = [];
             for (let k = 0; k < 3; k++) {
-                const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, n0 + k));
-                frames.push(dec.ok ? { ok: true, ...kindCounts(dec.words), eye: dec.header.eye, dim: dec.header.dim, mobs: dec.header.mobs, gold: topPx(dec.header, goldKey), reach: dec.header.reach, total: dec.words.length } : { ok: false });
+                const dec = await openFrame(readFrame(M.ctx.store, roll, n0 + k));
+                frames.push(dec.ok ? { ok: true, ...kindCounts(dec.words), listed: listedMobs(dec), eye: dec.header.eye, dim: dec.header.dim, mobs: dec.header.mobs, gold: topPx(dec.header, goldKey), reach: dec.header.reach, total: dec.words.length } : { ok: false });
             }
             const r = { label, pending, snapMobs, done: !!done, frames, cam: camAt(sim)?.film?.n, errors: engineErrorsSince(e0), said: chats.slice(ch0).filter((c) => c.player === sim.name).map((c) => JSON.stringify(c.message).slice(0, 90)), now: { dim: sim.dimension.id, x: Math.round(sim.location.x) } };
             info(`three frames, ${label}`, r);
             return r;
         };
         const sameEye = (f) => Math.abs(f.eye[0] - eye.x) < 0.02 && Math.abs(f.eye[1] - eye.y) < 0.02 && Math.abs(f.eye[2] - eye.z) < 0.02;
-        const cowIn = (f) => f.ok && f.entity > 0 && (f.mobs ?? []).some(([k, c]) => k === "entity.cow.name" && c === 1);
+        const cowIn = (f) => f.ok && f.entity + f.listed > 0 && (f.mobs ?? []).some(([k, c]) => k === "entity.cow.name" && c === 1);
         // 1: 500 blocks away in the shutter tick; a tick later the cow is gone and a gold wall stands behind its place
         const a = await three("teleported 500 blocks away",
             () => sim.teleport({ x: 516.5, y: Y, z: 36.5 }, { dimension: dim }),
             async () => { try { cow.remove(); } catch { /* */ } fill(AWAY.gold.x0, Y, AWAY.gold.z, AWAY.gold.x1, AWAY.gold.y1, AWAY.gold.z, "gold_block"); });
         check("three captures were pending at the shutter, each with the cow in its snapshot; the photographer is 500 blocks away, the cow removed", a.pending === 3 && a.snapMobs.every((m) => m.length === 1 && m[0] === "minecraft:cow") && a.now.x > 500 && !cow.isValid, a);
         check("all three frames are stored (the film counts 3), no engine error, nothing said to the photographer", a.done && a.frames.every((f) => f.ok) && a.cam === 3 && a.errors.length === 0 && a.said.length === 0, { cam: a.cam, errors: a.errors, said: a.said });
-        check("each frame has the pose and the dimension of the shutter tick, and the cow of the shutter tick (entity pixels, the header's mob list) although it is gone",
+        check("each frame has the pose and the dimension of the shutter tick, and the cow of the shutter tick (in the picture, in the header's mob list) although it is gone",
             a.frames.every((f) => f.ok && sameEye(f) && f.dim === "minecraft:overworld" && cowIn(f)), a.frames);
         check("…and the blocks as they are when their rays are cast: the gold wall built a tick after the shutter is in the second and third frame (and in most of the first)",
             a.frames[1].gold > 0.01 * a.frames[1].total && a.frames[2].gold === a.frames[1].gold && a.frames[0].gold > 0 && a.frames[0].gold <= a.frames[1].gold, a.frames.map((f) => f.gold));
@@ -2595,7 +2602,7 @@ test("capture: frames whose scene is gone — shot outside the suite's ticking a
             await sleep(12);
             const frames = [];
             for (let i = 0; i < k; i++) {
-                const dec = decodeStoreFrame(readFrame(M.ctx.store, roll, n0 + i));
+                const dec = await openFrame(readFrame(M.ctx.store, roll, n0 + i));
                 frames.push(dec.ok ? { ok: true, ...kindCounts(dec.words), reach: dec.header.reach, total: dec.words.length, stone: topPx(dec.header, "tile.stone.stone.name") } : { ok: false });
             }
             const r = { label, pending, unloaded, done: !!done, frames, cam: camAt(sim)?.film?.n, lost: (__captureTest.area()?.stats().lost ?? 0) - (lost0 ?? 0), errors: engineErrorsSince(e0),

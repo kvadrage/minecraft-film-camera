@@ -15,12 +15,12 @@ function ok(r) {
     return r.job;
 }
 
-test("the numbers: cap 16 (v0.2: 3 captures and one development per player), a starving development's patience 120 ticks and its turn 20, watchdog 400 ticks without work (20 s) and 2400 of holding the slot (2 min), relock 10, floor 32 rays, clock every 16 rays, develop 5 / 2.5 ms, captures 20 → 10 → 5 ms (light 5) after ticks over 60 ms, 20 fast ticks to step back", () => {
+test("the numbers: cap 16 (v0.2: 3 captures and one development per player), a starving development's patience 240 ticks and its turn 60 (0.3), watchdog 400 ticks without work (20 s) and 2400 of holding the slot (2 min a unit), relock 10, floor 32 rays, clock every 16 rays, captures and developments 20 → 10 → 5 ms (light 5) after ticks over 60 ms, 20 fast ticks to step back", () => {
     assert.equal(QUEUE_CAP, 16);
     assert.equal(PLAYER_CAPTURES_MAX, 3);
     assert.equal(PLAYER_DEVELOPS_MAX, 1);
-    assert.equal(DEVELOP_PATIENCE_TICKS, 120);
-    assert.equal(DEVELOP_TURN_TICKS, 20);
+    assert.equal(DEVELOP_PATIENCE_TICKS, 240);
+    assert.equal(DEVELOP_TURN_TICKS, 60);
     assert.deepEqual([...CAPTURE_RAY_MS], [20, 10, 5]);
     assert.equal(CAPTURE_RAY_MS_LIGHT, 5);
     assert.equal(SLOW_TICK_MS, 60);
@@ -172,21 +172,23 @@ test("v0.2 THE INVARIANT: a development never starts or continues while a captur
     // …and a capture enqueued after it that PARKS does not hold it back (its frame was not in the development's plan)
     const c5 = ok(enqueue(q, { playerId: "B", kind: "capture", reserve: 1, perKind: 3 }, 546));
     assert.equal(startNext(q, 547), d, "its turn");
-    assert.equal(startNext(q, 566), c5, "the turn is over: the capture");
+    const over = 546 + DEVELOP_TURN_TICKS;
+    assert.equal(startNext(q, over - 1), d, "to its last tick");
+    assert.equal(startNext(q, over), c5, "the turn is over: the capture");
     assert.ok(isAside(d));
     park(q, c5.jobId);
-    assert.equal(startNext(q, 567), d, "resumed while the later capture's commit waits");
-    release(q, d.jobId, 570);
-    release(q, c5.jobId, 571);
+    assert.equal(startNext(q, over + 1), d, "resumed while the later capture's commit waits");
+    release(q, d.jobId, over + 4);
+    release(q, c5.jobId, over + 5);
     // a development never holds back a capture, parked or not
-    const d2 = ok(enqueue(q, { playerId: "C", kind: "develop" }, 581));
-    startNext(q, 582);
+    const d2 = ok(enqueue(q, { playerId: "C", kind: "develop" }, over + 15));
+    startNext(q, over + 16);
     park(q, d2.jobId);
-    const c6 = ok(enqueue(q, { playerId: "C", kind: "capture", perKind: 3 }, 583));
-    assert.equal(startNext(q, 584), c6);
+    const c6 = ok(enqueue(q, { playerId: "C", kind: "capture", perKind: 3 }, over + 17));
+    assert.equal(startNext(q, over + 18), c6);
 });
 
-test("v0.2 no starving: a development that stood aside for captures 120 ticks in all gets the slot for a turn of 20 ticks before the next capture (enqueued after it), then the captures go first again — an endless stream of shots slows it down but never stops it, and a frame waits at most one turn longer; two bursts of three frames pass without a turn", () => {
+test("v0.2 no starving: a development that stood aside for captures DEVELOP_PATIENCE_TICKS in all gets the slot for a turn of DEVELOP_TURN_TICKS before the next capture (enqueued after it), then the captures go first again — an endless stream of shots slows it down but never stops it, and a frame waits at most one turn longer; two bursts of three frames pass without a turn", () => {
     const q = createQueue();
     const d = ok(enqueue(q, { playerId: "A", kind: "develop", perKind: 1 }, 0));
     assert.equal(startNext(q, 1), d);
@@ -202,7 +204,8 @@ test("v0.2 no starving: a development that stood aside for captures 120 ticks in
     const feed = () => {
         while (jobs(q).filter((j) => j.kind === "capture").length < 2) ok(enqueue(q, { playerId: `P${n++ % 3}`, kind: "capture", reserve: 1, perKind: 3 }, t));
     };
-    for (t = 2; t <= 1000; t++) {
+    const TICKS = 2000;
+    for (t = 2; t <= TICKS; t++) {
         feed();
         if (active && active.kind === "capture" && t - since >= 10) {
             lateBy.push(since - active.enqueuedTick);
@@ -228,22 +231,23 @@ test("v0.2 no starving: a development that stood aside for captures 120 ticks in
         const gap = runs[k].start - runs[k - 1].end - 1;
         assert.ok(gap >= DEVELOP_PATIENCE_TICKS && gap < DEVELOP_PATIENCE_TICKS + 10, `between two turns it waits its patience, then for the active capture to end (${gap})`);
     }
-    assert.ok(devTicks.length / 1000 > 0.1 && devTicks.length / 1000 < 0.2, `about a seventh of the ticks (${devTicks.length} of 1000)`);
+    const share = DEVELOP_TURN_TICKS / (DEVELOP_PATIENCE_TICKS + DEVELOP_TURN_TICKS);
+    assert.ok(Math.abs(devTicks.length / TICKS - share) < 0.03, `about a fifth of the ticks (${devTicks.length} of ${TICKS})`);
     assert.ok(Math.max(...lateBy) <= 10 + DEVELOP_TURN_TICKS, `no capture waits more than the one ahead of it and one turn (${Math.max(...lateBy)})`);
     assert.equal(d.startedTick, 1, "one start");
-    // a development that gets stretches of its own between the shots needs no turn: 20 ticks of work clear its account
+    // a development that gets stretches of its own between the shots needs no turn: DEVELOP_TURN_TICKS of work clear its account
     const q2 = createQueue();
     const e = ok(enqueue(q2, { playerId: "A", kind: "develop", perKind: 1 }, 0));
     startNext(q2, 1);
     for (let k = 0; k < 20; k++) {
-        const base = 10 + k * 50;
+        const base = 10 + k * (DEVELOP_TURN_TICKS + 30);
         const c = ok(enqueue(q2, { playerId: "B", kind: "capture", perKind: 3 }, base));
         assert.equal(startNext(q2, base + 1), c);
         release(q2, c.jobId, base + 21); // 20 ticks aside …
-        assert.equal(startNext(q2, base + 22), e); // … then 29 ticks of its own
+        assert.equal(startNext(q2, base + 22), e); // … then nine ticks more than a turn of its own
         assert.equal(e.turnUntil, undefined, `stretch ${k}: no turn needed`);
     }
-    // short stretches do not clear it: aside 20, work 5, aside 20, work 5 … → 120 waited at the sixth resumption → a turn
+    // short stretches do not clear it: aside 20, work 5, aside 20, work 5 … → its patience waited at the last resumption → a turn
     const q3 = createQueue();
     const f = ok(enqueue(q3, { playerId: "A", kind: "develop", perKind: 1 }, 0));
     startNext(q3, 1);
@@ -257,7 +261,7 @@ test("v0.2 no starving: a development that stood aside for captures 120 ticks in
         assert.equal(f.turnUntil !== undefined, k === cycles - 1, `resumption ${k + 1}: ${20 * (k + 1)} ticks waited`);
         at += 25;
     }
-    assert.equal(f.turnUntil, at - 4 + DEVELOP_TURN_TICKS, "the sixth resumption comes with a turn");
+    assert.equal(f.turnUntil, at - 4 + DEVELOP_TURN_TICKS, "the last resumption comes with a turn");
     const late = ok(enqueue(q3, { playerId: "B", kind: "capture", perKind: 3 }, at));
     assert.equal(startNext(q3, at + 1), f, "its turn: the waiting capture does not set it aside");
     assert.equal(startNext(q3, f.turnUntil - 1), f);
@@ -267,24 +271,77 @@ test("v0.2 no starving: a development that stood aside for captures 120 ticks in
     const g1 = ok(enqueue(q4, { playerId: "A", kind: "develop", perKind: 1 }, 0));
     const g2 = ok(enqueue(q4, { playerId: "B", kind: "develop", perKind: 1 }, 0));
     startNext(q4, 1);
-    release(q4, g1.jobId, 200);
-    const cap = ok(enqueue(q4, { playerId: "C", kind: "capture", perKind: 3 }, 200));
-    assert.equal(startNext(q4, 201), g2);
-    assert.equal(g2.turnUntil, 201 + DEVELOP_TURN_TICKS);
-    assert.equal(startNext(q4, 221), cap);
-    // two players' bursts of three frames each (six captures of 19 ticks, all waiting at once): no turn in their middle
-    const q5 = createQueue();
-    const h = ok(enqueue(q5, { playerId: "A", kind: "develop", perKind: 1 }, 0));
-    startNext(q5, 1);
-    const burst = [];
-    for (let k = 0; k < 6; k++) burst.push(ok(enqueue(q5, { playerId: k % 2 ? "B" : "C", kind: "capture", perKind: 3 }, 10)));
-    let t5 = 11;
-    for (const c of burst) {
-        assert.equal(startNext(q5, t5), c, "the six frames one after the other");
-        release(q5, c.jobId, t5 + 18);
-        t5 += 19;
+    const free = DEVELOP_PATIENCE_TICKS + 80;
+    release(q4, g1.jobId, free);
+    const cap = ok(enqueue(q4, { playerId: "C", kind: "capture", perKind: 3 }, free));
+    assert.equal(startNext(q4, free + 1), g2);
+    assert.equal(g2.turnUntil, free + 1 + DEVELOP_TURN_TICKS);
+    assert.equal(startNext(q4, free + 1 + DEVELOP_TURN_TICKS), cap);
+});
+
+/**
+ * The model behind DEVELOP_PATIENCE_TICKS and DEVELOP_TURN_TICKS (docs/v0.3-PLAN.md section 3): the real queue, a capture that
+ * needs CAPTURE ticks of the slot, a development FRAME ticks a frame. `shots(t, pending)` says who shoots at tick t.
+ */
+const CAPTURE = 35, FRAME = 50, SECOND = 20;
+/** @param {{ frames: number, until: number, shots: (t: number, pending: (id: string) => number) => string[] }} o */
+function model(o) {
+    const q = createQueue();
+    const dev = ok(enqueue(q, { playerId: "A", kind: "develop", perKind: 1, units: o.frames }, 0));
+    startNext(q, 0);
+    let left = o.frames * FRAME, ready, turns = 0, onTurn = false;
+    /** @type {Map<string, number>} */
+    const need = new Map();
+    /** @type {number[]} */
+    const stored = [];
+    for (let t = 1; t <= o.until; t++) {
+        const pending = (/** @type {string} */ id) => jobs(q).filter((j) => j.kind === "capture" && j.playerId === id).length;
+        for (const id of o.shots(t, pending)) need.set(ok(enqueue(q, { playerId: id, kind: "capture", reserve: 1, perKind: 3 }, t)).jobId, CAPTURE);
+        assert.deepEqual(watchdog(q, t), []);
+        const a = startNext(q, t);
+        if (!a) continue;
+        markWork(a, t);
+        const turn = a === dev && a.turnUntil !== undefined && jobs(q).length > 1;
+        if (turn && !onTurn) turns += 1;
+        onTurn = turn;
+        if (a === dev) {
+            if (--left === 0) {
+                ready = t;
+                release(q, a.jobId, t);
+            }
+        } else {
+            const n = /** @type {number} */ (need.get(a.jobId)) - 1;
+            need.set(a.jobId, n);
+            if (n === 0) {
+                stored.push(t - a.enqueuedTick);
+                release(q, a.jobId, t);
+            }
+        }
     }
-    assert.equal(startNext(q5, t5), h, "then the development goes on");
+    return { ready, turns, stored };
+}
+
+test("0.3 the model of patience and turn: while one player shoots without a pause one frame's development is ready within 16 s and a film of twelve within 3,300 ticks (165 s); two players' bursts of three beside a development are stored with no turn between them, the last within 190 ticks of its shutter", () => {
+    /** One player who shoots again as soon as the camera takes it (the shot gap of 12 ticks, three frames pending at most). */
+    const nonstop = () => {
+        let last = -100;
+        return (/** @type {number} */ t, /** @type {(id: string) => number} */ pending) => {
+            if (t - last < 12 || pending("B") >= PLAYER_CAPTURES_MAX) return [];
+            last = t;
+            return ["B"];
+        };
+    };
+    const one = model({ frames: 1, until: 1000, shots: nonstop() });
+    assert.ok(one.ready && one.ready <= 16 * SECOND, `one frame after ${one.ready} ticks`);
+    const film = model({ frames: 12, until: 4000, shots: nonstop() });
+    assert.ok(film.ready && film.ready <= 3300, `twelve frames after ${film.ready} ticks`);
+    assert.ok(Math.max(...film.stored) <= 3 * CAPTURE + DEVELOP_TURN_TICKS + 2, `a frame waits for the two before it and at most one turn (${Math.max(...film.stored)})`);
+    const bursts = model({ frames: 12, until: 1200, shots: (t) => (t === 10 || t === 22 || t === 34 ? ["B", "C"] : []) });
+    assert.equal(bursts.stored.length, 6);
+    assert.equal(bursts.turns, 0, "no turn inside two bursts of three");
+    assert.ok(Math.min(...bursts.stored) >= CAPTURE - 1 && Math.max(...bursts.stored) <= 190, `stored ${JSON.stringify(bursts.stored)} ticks after their shutters`);
+    // the figures the constants' comments name (core/queue.js)
+    assert.deepEqual([Math.round(/** @type {number} */ (one.ready) / SECOND), Math.round(/** @type {number} */ (film.ready) / SECOND)], [15, 153]);
 });
 
 test("job ids are unique and data is carried untouched", () => {
@@ -622,6 +679,20 @@ test("v0.2 watchdog: a job that keeps working is not stuck — it is aged from i
     assert.deepEqual(watchdog(q, 2000 + JOB_MAX_TICKS), [], "exactly 2400 ticks after its activation: not yet");
     markWork(b, 2000 + JOB_MAX_TICKS + 1);
     assert.equal(watchdog(q, 2000 + JOB_MAX_TICKS + 1)[0].job, b, "still working, but its two minutes are over");
+    // …for each of its units: a development of three frames has three times the ticks, and what is no count is one
+    const u = ok(enqueue(q, { playerId: "U", kind: "develop", units: 3 }, 10000));
+    startNext(q, 10000);
+    for (const t of [10000 + JOB_MAX_TICKS + 1, 10000 + 3 * JOB_MAX_TICKS]) {
+        markWork(u, t);
+        assert.deepEqual(watchdog(q, t), [], `tick ${t}: within its three times 2400`);
+    }
+    markWork(u, 10001 + 3 * JOB_MAX_TICKS);
+    assert.equal(watchdog(q, 10001 + 3 * JOB_MAX_TICKS)[0].job, u);
+    for (const units of [undefined, 0, -2, Number.NaN, Infinity, "4", null, 0.5]) {
+        const j = ok(enqueue(q, { playerId: "V", kind: "develop", perKind: 1, units: /** @type {any} */ (units) }, 20000));
+        assert.equal(j.units, 1, `units ${String(units)}`);
+        release(q, j.jobId, 20000);
+    }
     // a parked job is aged from its last work too
     const c = ok(enqueue(q, { playerId: "C", kind: "develop" }, 5000));
     startNext(q, 5000);
@@ -710,7 +781,7 @@ test("v0.2 watchdog and a development set aside AGAIN AND AGAIN (frame after fra
     assert.equal(d.asideTicks, aside, "every stretch aside is counted, not only the last");
     assert.ok(d.asideTicks > JOB_MAX_TICKS, `more ticks aside (${d.asideTicks}) than a job may hold the slot`);
     assert.equal(jobAge(d, t), held, "its age: the ticks it held the slot");
-    assert.ok(jobAge(d, t) < JOB_MAX_TICKS / 4);
+    assert.ok(jobAge(d, t) < JOB_MAX_TICKS / 2);
     assert.equal(d.startedTick, 1, "started once");
     assert.deepEqual(jobs(q), [d], "still in the queue, working");
 });
@@ -844,7 +915,7 @@ test("v0.2 property: over random interleavings of enqueue / tick / park / releas
 
 // ── Slice budget ──────────────────────────────────────────────────────────────
 
-test("v0.2 capture budget: 20 ms; a tick over 60 ms backs off one level at once (10, then 5); 20 fast ticks in a row step back up one level; light load 5 ms whatever the level", () => {
+test("the budget of both kinds: 20 ms; a tick over 60 ms backs off one level at once (10, then 5); 20 fast ticks in a row step back up one level; light load 5 ms whatever the level", () => {
     const p = createPacer();
     assert.deepEqual(p, { level: 0, fast: 0 });
     assert.equal(captureBudgetMs("normal", pace(p, 50)), 20, "20 TPS: 20 ms");
@@ -868,7 +939,7 @@ test("v0.2 capture budget: 20 ms; a tick over 60 ms backs off one level at once 
     assert.equal(captureBudgetMs("normal", /** @type {any} */ (undefined)), 5);
 });
 
-test("rayBudgetMs (develop jobs) follows captureLoad (unknown → normal)", () => {
+test("rayBudgetMs (outside the pacer) follows captureLoad (unknown → normal)", () => {
     assert.equal(rayBudgetMs("normal"), 5);
     assert.equal(rayBudgetMs("light"), 2.5);
     assert.equal(rayBudgetMs(undefined), 5);
@@ -961,6 +1032,21 @@ test("runSlice: ray-less units still count, so they can't spin past the budget",
     assert.equal(r.rays, 0);
     assert.equal(r.units, 64, "5 ms / 0.1 ms = 50 units → the next check at 64");
     assert.equal(r.work, 64);
+});
+
+test("0.3 runSlice: a step may say what it weighs — { rays: 0, work: 16 }, a step of a film's text: the clock is read after each (the floor of 32 is two of them), the ray count stays true, and a slice ends within its budget and one step", () => {
+    for (const [budgetMs, stepMs, units] of [[20, 6, 4], [5, 6, 2], [10, 0.5, 20]]) {
+        let t = 0, left = 1000;
+        const r = runSlice({ budgetMs, clock: () => t, step: () => { left--; t += stepMs; return { rays: 0, work: 16 }; }, done: () => left <= 0 });
+        assert.deepEqual([r.rays, r.units, r.work], [0, units, 16 * units], `${budgetMs} ms, steps of ${stepMs} ms`);
+        assert.ok(r.ms <= Math.max(budgetMs + stepMs, 2 * stepMs) + 1e-9, `${r.ms} ms`);
+    }
+    // a number is as before, and an answer that says nothing sane counts one
+    const seen = [];
+    let k = 0;
+    const answers = [7, { rays: 3, work: 1 }, { rays: 2, work: 9 }, 0, NaN, null, undefined, {}, { rays: -1, work: "x" }];
+    const r = runSlice({ budgetMs: 5, clock: () => 0, step: () => { seen.push(k); return /** @type {any} */ (answers[k++]); }, done: () => k >= answers.length });
+    assert.deepEqual([r.rays, r.work, r.units, r.done, r.error], [12, 7 + 3 + 9 + 6, 9, true, undefined]);
 });
 
 test("runSlice: a frozen clock still ends when the job is done (no infinite loop)", () => {

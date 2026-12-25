@@ -14,25 +14,32 @@
 //   farAhead(…)        how far the land in one direction is in memory: the chunk test alone, no copy.
 //
 // Every doubt ends in haze or in the picture of before: an "air" answer where a ray hit is never believed (land that has
-// just left memory copies as air without an error), the first refused copy ends the copying, and where not one sleeping
-// block could be read `failed` tells the capture area to start again without far land. No doubt is a cell a copy has no
-// permutation for: a structure void, the one block a structure leaves out (air and land that is not there read as air).
+// just left memory copies as air without an error), the first copy refused for a struck block ends the copying, and where not
+// one sleeping block could be read `failed` tells the capture area to start again without far land. No doubt is a cell a copy
+// has no permutation for: a structure void, the one block a structure leaves out (air and land that is not there read as air).
+//
+// The blocks BESIDE a struck one (blockAt: does this fence go on, is there air behind this leaf's hole) are worth less: they
+// start no copy past FAR_NEIGHBOUR_MAX, a copy refused for one marks its section only, and where nothing is known the answer
+// is undefined, never air. Air itself is an answer: the column is asked about in the same tick, so its land is there.
 
 import {
-    sectionKey, sectionBox, sectionOf, createTintMemory, tintKind, isForeign, SECTION, SEED_COLUMNS, SEED_SPOTS, FAR_SECTIONS_MAX, FAR_COPY_PREFIX,
+    sectionKey, sectionBox, sectionOf, createTintMemory, tintKind, isForeign, SECTION, SEED_COLUMNS, SEED_SPOTS, FAR_SECTIONS_MAX,
+    FAR_NEIGHBOUR_MAX, FAR_COPY_PREFIX,
 } from "../core/far_read.js";
 import { reach, FAR_REACH } from "../core/reach.js";
 import { forwardFromRotation } from "../core/raymath.js";
 
 /**
  * @typedef {import("../core/raymath.js").Vec3} Vec3
- * @typedef {import("../core/capture_plan.js").CaptureWorld} CaptureWorld
+ * @typedef {import("../core/photo/capture.js").CaptureWorld} CaptureWorld
  * @typedef {{ manager: any, saveMode: any }} FarStructures  world.structureManager and StructureSaveMode.Memory
  * @typedef {{ min: number, max: number }} HeightRange
- * @typedef {{ asleepColumns: number, drawn: number, lost: number, copies: number, air: number, refused: number, capped: number }} FarStats
+ * @typedef {{ asleepColumns: number, drawn: number, lost: number, copies: number, air: number, refused: number, capped: number,
+ *   neighbourRefused: number, neighbourCapped: number }} FarStats
  *   asleepColumns: chunk columns in memory that do not tick; drawn / lost: sleeping hits read / left as haze (a structure
  *   void, which nobody sees, is neither); copies made; air: "air" answers where a ray hit; refused: copies the game
- *   refused; capped: reads past FAR_SECTIONS_MAX sections
+ *   refused; capped: reads past FAR_SECTIONS_MAX sections; neighbourRefused / neighbourCapped: the same for blocks beside
+ *   the struck ones (FAR_NEIGHBOUR_MAX), which cost the picture nothing but a connection or a leaf's hole
  */
 
 /** What a chunk column is to a picture. */
@@ -61,29 +68,27 @@ const lookDown = (base, height, x, z) => base.getBlockFromRay({ x: x + 0.5, y: h
 
 /**
  * The state of the chunk columns (COLUMN), each asked once: it ticks; or a ray down meets land in it, so it is in memory;
- * or nothing is there. A ray that throws tells nothing: missing, the picture ends before it as it always did.
- * @param {CaptureWorld} base @param {HeightRange} height @param {() => void} [onAsleep]
- * @returns {(cx: number, cz: number) => number}
+ * or nothing is there. A ray that throws tells nothing: missing, the picture ends before it as it always did. `fresh`: the
+ * answer must be of this very tick (`now`), or the column is asked again.
+ * @param {CaptureWorld} base @param {HeightRange} height @param {() => number} [now] @param {() => void} [onAsleep]
+ * @returns {(cx: number, cz: number, fresh?: boolean) => number}
  */
-function columnStates(base, height, onAsleep) {
-    /** @type {Map<string, number>} */
+function columnStates(base, height, now = () => 0, onAsleep) {
+    /** @type {Map<string, { state: number, tick: number }>} */
     const known = new Map();
-    return (cx, cz) => {
-        const key = cx + "," + cz;
-        let v = known.get(key);
-        if (v === undefined) {
-            const x = cx * SECTION + SECTION / 2, z = cz * SECTION + SECTION / 2;
-            v = COLUMN.missing;
-            try {
-                if (base.isChunkLoaded({ x, y: 64, z }) === true) v = COLUMN.ticks;
-                else if (lookDown(base, height, x, z)) {
-                    v = COLUMN.asleep;
-                    onAsleep?.();
-                }
-            } catch { /* missing */ }
-            known.set(key, v);
-        }
-        return v;
+    return (cx, cz, fresh = false) => {
+        const key = cx + "," + cz, old = known.get(key), tick = now();
+        if (old && (!fresh || old.tick === tick)) return old.state;
+        const x = cx * SECTION + SECTION / 2, z = cz * SECTION + SECTION / 2;
+        /** @type {number} */
+        let state = COLUMN.missing;
+        try {
+            if (base.isChunkLoaded({ x, y: 64, z }) === true) state = COLUMN.ticks;
+            else if (lookDown(base, height, x, z)) state = COLUMN.asleep;
+        } catch { /* missing */ }
+        if (state === COLUMN.asleep && old?.state !== COLUMN.asleep) onAsleep?.();
+        known.set(key, { state, tick });
+        return state;
     };
 }
 
@@ -111,21 +116,24 @@ class SleepingBlock {
 
 /**
  * @param {{ dim: any, base: CaptureWorld, eye: Vec3, height: HeightRange, structures: FarStructures, name: string,
- *   foreign?: Map<string, import("../core/far_read.js").RGB01> }} o
+ *   now?: () => number, foreign?: Map<string, import("../core/far_read.js").RGB01> }} o
  *   base: dimensionAdapter(dim, env); eye: the picture's origin; name: this picture's part of its copies' names (unique);
+ *   now: the current tick;
  *   foreign: the colours of blocks outside the table read so far (createTintMemory), kept from picture to picture
  */
 export function createFarLand(o) {
     const { dim, base, height } = o, { manager, saveMode } = o.structures;
     /** @type {FarStats} */
-    const stats = { asleepColumns: 0, drawn: 0, lost: 0, copies: 0, air: 0, refused: 0, capped: 0 };
+    const stats = { asleepColumns: 0, drawn: 0, lost: 0, copies: 0, air: 0, refused: 0, capped: 0, neighbourRefused: 0, neighbourCapped: 0 };
     const tints = createTintMemory(o.foreign);
-    const column = columnStates(base, height, () => { stats.asleepColumns++; });
+    const column = columnStates(base, height, o.now, () => { stats.asleepColumns++; });
     /** @typedef {{ structure: any, name: string, from: Vec3, again: boolean }} Copy */
     /** One copy per chunk section. @type {Map<string, Copy>} */
     const copies = new Map();
     /** The names of the copies that exist (deleted by name: that needs no handle). @type {Set<string>} */
     const names = new Set();
+    /** Sections whose copy was refused for a neighbour: no neighbour asks for them again. @type {Set<string>} */
+    const denied = new Set();
     let copying = true, closed = false, serial = 0, seeded = 0;
 
     /** @param {string} name */
@@ -136,15 +144,16 @@ export function createFarLand(o) {
         } catch { /* it stays in `names`: the next close() tries again */ }
     }
     /**
-     * The copy that holds a cell; `again`: a fresh one in its place (once per section). undefined: none may be made.
-     * @param {Vec3} l @param {boolean} again @returns {Copy | undefined}
+     * The copy that holds a cell; `again`: a fresh one in its place (once per section); `forNeighbour`: for a block beside a
+     * struck one. undefined: none may be made.
+     * @param {Vec3} l @param {{ again?: boolean, forNeighbour?: boolean }} [how] @returns {Copy | undefined}
      */
-    function copyOf(l, again) {
+    function copyOf(l, { again = false, forNeighbour = false } = {}) {
         const key = sectionKey(l), old = copies.get(key);
         if (old && (!again || old.again)) return old;
-        if (closed || !copying) return undefined;
-        if (!old && copies.size >= FAR_SECTIONS_MAX) {
-            stats.capped++;
+        if (closed || !copying || (forNeighbour && denied.has(key))) return undefined;
+        if (!old && copies.size >= (forNeighbour ? FAR_NEIGHBOUR_MAX : FAR_SECTIONS_MAX)) {
+            stats[forNeighbour ? "neighbourCapped" : "capped"]++;
             return undefined;
         }
         const box = sectionBox(l, height), name = `${FAR_COPY_PREFIX}${o.name}_${serial++}`;
@@ -153,8 +162,9 @@ export function createFarLand(o) {
         try {
             structure = manager.createFromWorld(name, dim, box.from, box.to, { saveMode, includeEntities: false });
         } catch {
-            stats.refused++;
-            copying = false;
+            stats[forNeighbour ? "neighbourRefused" : "refused"]++;
+            if (forNeighbour) denied.add(key);
+            else copying = false;
             return undefined;
         }
         stats.copies++;
@@ -165,12 +175,12 @@ export function createFarLand(o) {
     }
     /** @param {Copy} c @param {Vec3} l */
     const inside = (c, l) => ({ x: l.x - c.from.x, y: l.y - c.from.y, z: l.z - c.from.z });
-    /** @param {Copy | undefined} c @param {Vec3} l the block's permutation, or null for air and without a copy */
-    function permutationIn(c, l) {
-        if (!c) return null;
-        const p = c.structure.getBlockPermutation(inside(c, l)) ?? VOID;
-        return p.type.id !== AIR ? p : null;
-    }
+    /** The block's permutation in a copy, air's too; undefined without a copy. @param {Copy | undefined} c @param {Vec3} l */
+    const permutationIn = (c, l) => (c ? c.structure.getBlockPermutation(inside(c, l)) ?? VOID : undefined);
+    /** @param {any} p */
+    const isAir = (p) => p !== undefined && p.type.id === AIR;
+    /** @param {Vec3} l */
+    const inWorld = (l) => l.y >= height.min && l.y < height.max;
     /**
      * The permutation of a sleeping cell, or null for air (and where nothing can be read). Only for a cell in a chunk
      * column a ray has met land in in this very tick. `struck`: a ray hit this cell, so "air" is wrong: the land is copied
@@ -178,22 +188,22 @@ export function createFarLand(o) {
      * @param {Vec3} l @param {boolean} struck
      */
     function read(l, struck) {
-        if (closed || l.y < height.min || l.y >= height.max) return null;
+        if (closed || !inWorld(l)) return null;
         try {
-            const c = copyOf(l, false);
+            const c = copyOf(l);
             let p = permutationIn(c, l);
-            if (!p && c && struck) {
+            if (isAir(p) && struck) {
                 stats.air++;
-                if (!c.again) p = permutationIn(copyOf(l, true), l);
+                if (!c?.again) p = permutationIn(copyOf(l, { again: true }), l);
             }
-            return p;
+            return isAir(p) ? null : p ?? null;
         } catch {
             return null;
         }
     }
     /** @param {Vec3} l @param {any} permutation */
     const standIn = (l, permutation) => new SleepingBlock(l, permutation, () => tints.tinted(String(permutation.type.id), l), () => {
-        const c = copyOf(l, false);
+        const c = copyOf(l);
         return c?.structure.getIsWaterlogged(inside(c, l)) === true;
     });
 
@@ -216,6 +226,24 @@ export function createFarLand(o) {
             const c = base.mapColor?.(hit);
             if (!(/** @type {any} */ (hit.block) instanceof SleepingBlock)) tints.learn(hit.block.typeId, c);
             return c;
+        },
+        /**
+         * The block beside a struck one: where its land ticks, the world's; where it sleeps, its section's copy — one there
+         * is already is as good as when it was made, for a new one the column must be in memory in this very tick, or land
+         * that has just gone would come as air. Air is an answer, undefined is "not known".
+         */
+        blockAt(l) {
+            if (closed || !inWorld(l)) return undefined;
+            try {
+                if (!copies.has(sectionKey(l))) {
+                    const state = column(sectionOf(l.x), sectionOf(l.z), true);
+                    if (state !== COLUMN.asleep) return state === COLUMN.ticks ? base.blockAt?.(l) : undefined;
+                }
+                const p = permutationIn(copyOf(l, { forNeighbour: true }), l);
+                return p && { typeId: String(p.type.id), getState: (name) => p.getState(name) };
+            } catch {
+                return undefined;
+            }
         },
         /** The ground under a plant a ray has just met: the same chunk column, so it may be copied. */
         tintAt(l) {

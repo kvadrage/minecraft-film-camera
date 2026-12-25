@@ -4,6 +4,7 @@
 // Bot protocol: bedrock-protocol 3.61.0 knows up to 1.26.60 — BDS 1.26.13.x and 1.26.66.x are verified, 1.26.70.x isn't.
 import { Bot, hook, consoleCmd, serverLog, check, out, setTest, results, sleep, hasKey } from "./lib.mjs";
 import { bookBots } from "./bots_book.mjs"; // area E: every command as a real Member / Operator, the handbook
+import { photoBots } from "./bots_photo.mjs"; // v0.3: the bytes a client receives of the photos
 
 /** Log a received form in the renderer's format (tests/e2e/render_forms.mjs). */
 function logForm(test, player, f) {
@@ -38,6 +39,7 @@ async function main() {
         check("the engine refuses a Member's /filmcam:status", !r.ok && r.ids.includes("commands.generic.error.permissions"), r.ids);
         check("…and the Member gets no form", await guest.noForm(), guest.forms.length);
         await bookBots({ host, guest });
+        await photoBots({ guest });
     } catch (e) {
         check("no exception", false, `${e}\n${e?.stack ?? ""}`);
     } finally {

@@ -11,9 +11,9 @@ import { createFarLand, sweepCopies, farAhead, GIVE_UP_AFTER } from "../../src/b
 import { dimensionAdapter, frameHeader, readSnapshot, CAPTURE_W, CAPTURE_H } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import { createFilmArea } from "../../src/behavior_pack/scripts/engine/film_area.js";
 import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
-import { FAR_SECTIONS_MAX, FAR_COPY_PREFIX, SECTION } from "../../src/behavior_pack/scripts/core/far_read.js";
+import { FAR_SECTIONS_MAX, FAR_NEIGHBOUR_MAX, FAR_COPY_PREFIX, SECTION } from "../../src/behavior_pack/scripts/core/far_read.js";
 import { FAR_REACH, REACH_MAX } from "../../src/behavior_pack/scripts/core/reach.js";
-import { decodeStoreFrame } from "../../src/behavior_pack/scripts/core/codec.js";
+import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
 import { frameKey } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { runCapture, nearestGeneral, MID_GREY } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { unpackPixel, KIND_BLOCK, KIND_HAZE } from "../../src/behavior_pack/scripts/core/pixel.js";
@@ -21,6 +21,7 @@ import { zoomFov } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { parseCam, CAM_DP } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { fakeCtx, fakeEnv, fakeDimension, fakePlayer, cameraStack, FakeStack, tick, tickUntil } from "./engine_capture_fakes.mjs";
 import { createFakeWorld, fakeStructures } from "./fakeworld.mjs";
+import { filmCodec } from "./film_codec.mjs";
 
 const SHOT = Object.freeze({ tick: 0, mode: "plain", zoom: 1, vfov: zoomFov(1), tele: false });
 const HEIGHT = { min: -64, max: 320 };
@@ -45,9 +46,12 @@ function meadow({ state = (cx, cz) => (ticks57(cx, cz) ? "ticks" : "asleep"), ti
     add?.(w);
     return w;
 }
-/** A photographer with a camera and film over a world; structures: world.structureManager's fake (null: this game has none). */
-function setup(world, { structures = fakeStructures(world), dim: dimO, load = "normal", rolls = 3, weather } = {}) {
-    const f = fakeCtx(), env = fakeEnv(), dim = fakeDimension(f.c, world, { msPerRay: 0.005, ...dimO });
+/**
+ * A photographer with a camera and film over a world; structures: world.structureManager's fake (null: this game has none);
+ * core "plan": 0.2.1's core shoots.
+ */
+function setup(world, { structures = fakeStructures(world), dim: dimO, load = "normal", rolls = 3, weather, core } = {}) {
+    const f = fakeCtx(), env = fakeEnv({ photoCore: core }), dim = fakeDimension(f.c, world, { msPerRay: 0.005, ...dimO });
     let asked = 0;
     if (structures) env.structures = () => { asked++; return { manager: structures.manager, saveMode: structures.saveMode }; };
     f.ctx.settings.get = () => ({ captureLoad: load });
@@ -67,13 +71,17 @@ function run(s, see = () => {}) {
     return n;
 }
 const shutter = (s) => s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
-/** The frame i of the film in the camera as the store holds it: header (without the time it took) and words. */
+/** The frame i of the film in the camera as the store holds it: header (without the time it took), 0.2.1's words of it, the new core's film. */
 function frame(s, i = 0) {
     const roll = parseCam(s.p.inv.items[0].getDynamicProperty(CAM_DP)).film.roll, record = s.kv.get(frameKey(roll, i));
-    const f = decodeStoreFrame(record);
+    const f = filmCodec.decodeStoreFrame(record);
     assert.equal(f.ok, true);
     const { ms, ...header } = f.header;
-    return { header, words: f.words };
+    if (f.film === undefined) return { header, words: f.words };
+    let film;
+    for (const g = openFilmSteps(f.film, f.header); film === undefined;) { const s = g.next(); if (s.done) film = s.value; }
+    assert.ok(film, "the film opens");
+    return { header, words: film.words, film: f.film };
 }
 function shoot(s, see) {
     shutter(s);
@@ -97,7 +105,7 @@ test("towers in sleeping land at 67, 84 and 106 blocks are in the picture, its r
     s.cap.handlers.step = (job) => {
         const n = step(job);
         alive = Math.max(alive, s.structures.alive.size);
-        if (job.data.enc) copiesAtEncoding ??= s.structures.alive.size;
+        if (job.data.text) copiesAtEncoding ??= s.structures.alive.size;
         return n;
     };
     run(s);
@@ -166,27 +174,32 @@ test("the header keeps a reach of 108 and clamps more; one that is no number is 
 
 /** The frames of these scenes as the scripts of 0.2.1 stored them (header without its time, words). */
 const V021 = Object.freeze({ clear: "899c85fc96319773", nether: "6aa2e07a0fc59522", end: "e48ac7c605a8c3d2", rain: "f0bba8c2f6645ddd", thunder: "c97010a5e2be623b", light: "899c85fc96319773", wet: "9072b19342474d91" });
+const old = { core: "plan" };
 const plain = { nether: { dim: { id: "minecraft:nether" } }, end: { dim: { id: "minecraft:the_end" } }, rain: { weather: "rain" }, thunder: { weather: "thunder" }, light: { load: "light" }, wet: { dim: { waterAtEye: true } } };
 for (const [name, o] of Object.entries(plain)) {
     test(`${name}: no question about far land, no copy, the frame of 0.2.1 bit for bit`, () => {
-        const s = setup(meadow(), o), f = shoot(s);
+        const s = setup(meadow(), { ...o, ...old }), f = shoot(s);
         assert.equal(hash(f), V021[name]);
         assert.deepEqual([s.asked, s.structures.made.length], [0, 0]);
         assert.ok(s.dim.rayOptions.every((r) => !(r.maxDistance > 300)), "no ray down a chunk");
         assert.deepEqual([s.cap.farStatus().last, s.cap.farStatus().without], [{ rain: "weather", thunder: "weather", light: "light" }[name] ?? "place", 1]);
         assert.ok(f.header.reach < REACH_MAX && px(f, "diamond_block") === 0);
+        // v0.3's core the same way: what it shoots where nothing sleeps
+        const t = setup(meadow(), o), g = shoot(t), awake = shoot(setup(meadow({ state: (cx, cz) => (ticks57(cx, cz) ? "ticks" : "missing") }), o));
+        assert.deepEqual([t.asked, t.structures.made.length, g.film === awake.film, g.header], [0, 0, true, awake.header]);
+        assert.ok(t.dim.rayOptions.every((r) => !(r.maxDistance > 300)), "no ray down a chunk");
     });
 }
 
 test("a game without a StructureManager, one that refuses the first copy and one whose copies hold nothing but air: the frame of 0.2.1 bit for bit, 'error' for the status page", () => {
+    assert.equal(hash(shoot(setup(meadow(), { structures: null, ...old }))), V021.clear);
     const today = shoot(setup(meadow(), { structures: null }));
-    assert.equal(hash(today), V021.clear);
-    const refusing = meadow(), r = fakeStructures(refusing);
-    r.refuse = () => { throw new Error("not in this version"); };
-    const airy = meadow(), a = fakeStructures(airy);
-    a.air = () => true;
-    for (const [name, s, made] of [["refused", setup(refusing, { structures: r }), 0], ["air", setup(airy, { structures: a }), null]]) {
-        assert.equal(hash(shoot(s)), V021.clear, name);
+    assert.ok(today.film && today.header.reach < REACH_MAX);
+    const refuse = () => { throw new Error("not in this version"); }, air = () => true;
+    for (const core of ["plan", "photo"]) for (const [name, traps, made] of [["refused", { refuse }, 0], ["air", { air }, null]]) {
+        const w = meadow(), s = setup(w, { structures: Object.assign(fakeStructures(w), traps), core }), f = shoot(s);
+        if (core === "plan") assert.equal(hash(f), V021.clear, name);
+        else assert.deepEqual([f.film === today.film, f.header], [true, today.header], name);
         const st = s.cap.farStatus();
         assert.deepEqual([st.with, st.without, st.last, st.open, st.stats.drawn], [0, 1, "error", 0, 0], name);
         if (made === null) assert.ok(st.stats.lost === GIVE_UP_AFTER && st.stats.air >= GIVE_UP_AFTER, JSON.stringify(st.stats));
@@ -198,13 +211,13 @@ test("a game without a StructureManager, one that refuses the first copy and one
 // ── the reader ──
 
 /** One picture's far land over a world, all of it asleep but the eye's chunk; the chunk (50, 0) is not in memory. */
-function reader(build, { structures, tints } = {}) {
+function reader(build, { structures, tints, now } = {}) {
     const asleep = [];
     for (let cx = -40; cx <= 40; cx++) for (let cz = -2; cz <= 2; cz++) if (cx || cz) asleep.push(`${cx},${cz}`);
     const w = createFakeWorld({ asleep, unloaded: ["50,0"], tints, shapes: Object.fromEntries(["bed", "chest", "wooden_door", "sunflower"].map((t) => [`minecraft:${t}`, "full"])) });
     build(w);
     const st = structures?.(w) ?? fakeStructures(w), dim = fakeDimension({ ms: 0 }, w);
-    const base = dimensionAdapter(dim, fakeEnv()), land = createFarLand({ dim, base, eye: at(8, 70, 8), height: HEIGHT, structures: st, name: "t" });
+    const base = dimensionAdapter(dim, fakeEnv()), land = createFarLand({ dim, base, eye: at(8, 70, 8), height: HEIGHT, structures: st, name: "t", now });
     /** The hit straight down on a cell. */
     const look = (x, y, z) => land.adapter.getBlockFromRay({ x: x + 0.5, y: y + 1.5, z: z + 0.5 }, at(0, -1, 0), { maxDistance: 2, includeLiquidBlocks: true, includePassableBlocks: true });
     return { w, st, dim, land, look };
@@ -293,14 +306,107 @@ test("the first refused copy ends the copying: what was copied still reads, the 
     assert.equal(st.alive.size, 0);
 });
 
-test("a picture copies at most 64 sections: further ones stay haze, those copied go on reading", () => {
-    const { land, look, st } = reader((w) => { for (let cx = -40; cx <= 40; cx++) w.set(cx * 16 + 4, 64, 3, "stone"); });
+test("a picture copies at most FAR_SECTIONS_MAX sections: further ones stay haze, those copied go on reading", () => {
+    const { land, look, st } = reader((w) => { for (let cx = -40; cx <= 40; cx++) for (const z of [3, 19]) w.set(cx * 16 + 4, 64, z, "stone"); });
     let read = 0, haze = 0;
-    for (let cx = 1; cx <= 40; cx++) for (const s of [1, -1]) try { look(s * cx * 16 + 4, 64, 3); read++; } catch { haze++; }
-    assert.deepEqual([read, haze, st.alive.size, land.stats.capped], [FAR_SECTIONS_MAX, 80 - FAR_SECTIONS_MAX, FAR_SECTIONS_MAX, 80 - FAR_SECTIONS_MAX]);
+    for (const z of [3, 19]) for (let cx = 1; cx <= 40; cx++) for (const s of [1, -1]) try { look(s * cx * 16 + 4, 64, z); read++; } catch { haze++; }
+    assert.deepEqual([read, haze, st.alive.size, land.stats.capped], [FAR_SECTIONS_MAX, 160 - FAR_SECTIONS_MAX, FAR_SECTIONS_MAX, 160 - FAR_SECTIONS_MAX]);
+    assert.deepEqual([land.stats.neighbourCapped, land.stats.neighbourRefused], [0, 0], "counted apart");
     assert.equal(look(20, 64, 3).block.typeId, "minecraft:stone");
     assert.equal(land.close(), 0);
     assert.equal(st.alive.size, 0);
+});
+
+// ── the blocks beside a struck one (blockAt) ──
+
+/** What the core may ask of a cell's answer: its type, and a state. */
+/** Bedrock under the middle of every column, but `not`: what the chunk test's ray meets (the land it stands for). */
+const bedrock = (w, not = []) => { for (let cx = -40; cx <= 40; cx++) for (const cz of [0, 1]) if (!not.includes(cx)) w.set(cx * 16 + 8, -64, cz * 16 + 8, "bedrock"); return w; };
+const said = (b, state) => b && [b.typeId, state === undefined ? undefined : b.getState(state)];
+
+test("blockAt: a block, its states and air of ticking land and of sleeping land alike; undefined for land that is not in memory, outside the build height and after close() — and a ticking cell costs no copy", () => {
+    const build = (w) => { bedrock(w); for (const x of [3, 20]) w.set(x, 64, 3, "stone").set(x, 65, 3, "oak_stairs", { states: { weirdo_direction: 2 } }).set(x, 66, 3, "structure_void"); };
+    const { land, st } = reader(build);
+    const { blockAt } = land.adapter;
+    assert.deepEqual([said(blockAt(at(3, 64, 3))), said(blockAt(at(3, 65, 3)), "weirdo_direction"), said(blockAt(at(3, 67, 3)))], [["minecraft:stone", undefined], ["minecraft:oak_stairs", 2], ["minecraft:air", undefined]], "ticking");
+    assert.equal(st.made.length, 0);
+    assert.deepEqual([said(blockAt(at(20, 64, 3))), said(blockAt(at(20, 65, 3)), "weirdo_direction"), said(blockAt(at(20, 67, 3)))], [["minecraft:stone", undefined], ["minecraft:oak_stairs", 2], ["minecraft:air", undefined]], "asleep");
+    assert.equal(blockAt(at(20, 66, 3)).typeId, "minecraft:structure_void");
+    assert.equal(st.made.length, 1, "one copy for the section");
+    for (const c of [at(50 * 16, 64, 3), at(3, -65, 3), at(3, 320, 3), at(20, -65, 3), at(20, 320, 3)]) assert.equal(blockAt(c), undefined, JSON.stringify(c));
+    assert.deepEqual([st.made.length, land.stats.neighbourCapped, land.stats.neighbourRefused, land.stats.air, land.stats.lost], [1, 0, 0, 0, 0], "air beside a block is no doubt");
+    land.close();
+    assert.equal(blockAt(at(20, 64, 3)), undefined);
+    // the shipped adapter alone, as a picture without far land uses it: air too, and never a throw
+    const base = dimensionAdapter(fakeDimension({ ms: 0 }, reader(build).w), fakeEnv());
+    assert.deepEqual([said(base.blockAt(at(3, 65, 3)), "weirdo_direction"), said(base.blockAt(at(3, 67, 3)))], [["minecraft:oak_stairs", 2], ["minecraft:air", undefined]]);
+    for (const c of [at(20, 64, 3), at(50 * 16, 64, 3), at(3, -65, 3), at(3, 320, 3)]) assert.equal(base.blockAt(c), undefined, JSON.stringify(c));
+});
+
+test("blockAt: a fence across the border of ticking and sleeping land joins on both sides; a column that has gone to sleep, woken or left memory since is asked again on a later tick, land that has gone is never copied as air", () => {
+    let tick = 1;
+    const { land, st, w } = reader((x) => { bedrock(x, [4]).fill(12, 64, 3, 19, 64, 3, "oak_fence"); }, { now: () => tick });
+    const { blockAt } = land.adapter, line = () => [14, 15, 16, 17].map((x) => blockAt(at(x, 64, 3))?.typeId ?? null), fence = "minecraft:oak_fence";
+    assert.deepEqual(line(), [fence, fence, fence, fence]);
+    assert.equal(st.made.length, 1, "the sleeping side's section");
+    const asked = w.calls.chunks.length;
+    line();
+    assert.equal(w.calls.chunks.length, asked, "one tick, one question a column");
+    // the photographer walks away: his own chunk falls asleep, another wakes, a third leaves memory
+    tick = 2;
+    w.asleep.add("0,0");
+    w.asleep.delete("2,0");
+    w.asleep.delete("3,0");
+    w.unloaded.add("3,0");
+    w.set(36, 64, 3, "stone").set(52, 64, 3, "stone");
+    assert.deepEqual(line(), [fence, fence, fence, fence], "read asleep now");
+    assert.equal(st.made.length, 2);
+    assert.equal(blockAt(at(36, 64, 3)).typeId, "minecraft:stone");
+    assert.equal(blockAt(at(52, 64, 3)), undefined, "not air: nothing is known there");
+    assert.equal(st.made.length, 2);
+    // known asleep on one tick, gone on the next: its copy would be all air
+    assert.equal(land.adapter.isChunkLoaded(at(72, 64, 3)), false, "nothing stands there");
+    w.set(72, 64, 3, "stone").set(72, -64, 8, "bedrock").set(88, 64, 3, "stone");
+    assert.equal(land.adapter.isChunkLoaded(at(88, 64, 3)), true);
+    tick = 3;
+    w.unloaded.add("5,0");
+    assert.equal(blockAt(at(88, 65, 3)), undefined);
+    assert.equal(st.made.length, 2);
+    assert.equal(blockAt(at(72, 64, 3)).typeId, "minecraft:stone", "missing on an earlier tick, there now");
+});
+
+test("blockAt: a copy refused for a neighbour marks its own section alone — no neighbour asks for it again, a struck block there may once more; one refused for a struck block ends all copying", () => {
+    let no = [0], asked = 0;
+    const { land, look, st } = reader((w) => { bedrock(w); for (let cx = 1; cx <= 5; cx++) w.fill(cx * 16 + 4, 64, 3, cx * 16 + 6, 64, 3, "stone"); }, { structures: (w) => { const f = fakeStructures(w); f.refuse = () => { if (no.includes(asked++)) throw new Error("no"); }; return f; } });
+    const { blockAt } = land.adapter, s = () => { const { refused, neighbourRefused, copies } = land.stats; return [refused, neighbourRefused, copies]; };
+    assert.equal(blockAt(at(20, 64, 3)), undefined, "refused: not known, never air");
+    assert.equal(blockAt(at(21, 65, 3)), undefined);
+    assert.deepEqual([asked, ...s()], [1, 0, 1, 0], "asked once");
+    assert.equal(blockAt(at(36, 64, 3)).typeId, "minecraft:stone", "the next section is copied");
+    assert.equal(look(20, 64, 3).block.typeId, "minecraft:stone", "a struck block asks once more, and gets it");
+    assert.equal(blockAt(at(21, 64, 3)).typeId, "minecraft:stone", "then its neighbours read too");
+    assert.deepEqual([asked, ...s()], [3, 0, 1, 2]);
+    no = [3];
+    assert.throws(() => look(52, 64, 3), /could not be read/);
+    assert.equal(blockAt(at(68, 64, 3)), undefined);
+    assert.throws(() => look(68, 64, 3), /could not be read/);
+    assert.deepEqual([asked, ...s()], [4, 1, 1, 2], "after the struck block's refusal nothing is asked for");
+    assert.equal(blockAt(at(37, 64, 3)).typeId, "minecraft:stone", "what was copied reads on");
+    assert.equal(land.close(), 0);
+    assert.equal(st.alive.size, 0);
+});
+
+test("blockAt: neighbours start no copy past FAR_NEIGHBOUR_MAX, struck blocks go on to FAR_SECTIONS_MAX; the two are counted apart", () => {
+    const { land, look, st } = reader((w) => { bedrock(w); for (let cx = -40; cx <= 40; cx++) for (const z of [3, 19]) w.set(cx * 16 + 4, 64, z, "stone"); });
+    const cells = [];
+    for (const z of [3, 19]) for (let cx = 1; cx <= 40; cx++) for (const s of [1, -1]) cells.push(at(s * cx * 16 + 4, 64, z));
+    const known = cells.map((c) => land.adapter.blockAt(c) !== undefined);
+    assert.deepEqual([known.lastIndexOf(true), known.filter(Boolean).length, st.made.length], [FAR_NEIGHBOUR_MAX - 1, FAR_NEIGHBOUR_MAX, FAR_NEIGHBOUR_MAX]);
+    assert.deepEqual([land.stats.neighbourCapped, land.stats.capped], [160 - FAR_NEIGHBOUR_MAX, 0]);
+    let read = 0;
+    for (const c of cells.slice(FAR_NEIGHBOUR_MAX)) try { look(c.x, c.y, c.z); read++; } catch { /* haze */ }
+    assert.deepEqual([read, st.made.length, land.stats.capped], [FAR_SECTIONS_MAX - FAR_NEIGHBOUR_MAX, FAR_SECTIONS_MAX, 160 - FAR_SECTIONS_MAX]);
+    assert.equal(land.adapter.blockAt(cells[FAR_NEIGHBOUR_MAX]).typeId, "minecraft:stone", "a copy made for a struck block serves its neighbours");
 });
 
 test("the chunk test is one question a column, and light is asked for in sleeping land; after close() nothing is copied any more", () => {
@@ -332,7 +438,7 @@ test("the ground under a tall plant is read asleep too, with the borrowed tint; 
     assert.deepEqual(land.adapter.tintAt(at(3, 63, 3)), { typeId: "minecraft:grass_block", tinted: GRASS }, "ticking: the shipped read");
     assert.equal(st.made.length, 1);
     assert.equal(land.adapter.tintAt(at(50 * 16, 63, 3)), undefined);
-    assert.deepEqual([st.made.length, land.stats.copies], [1, 1], "a useless copy would take one of the picture's 64");
+    assert.deepEqual([st.made.length, land.stats.copies], [1, 1], "a useless copy would take one of the picture's");
     assert.equal(land.adapter.tintAt(at(20, -65, 3)), undefined, "below the world");
 });
 
@@ -392,7 +498,7 @@ test("where everything ticks no tint is looked for: the picture's rays alone", (
 
 /** A picture stopped while its copies exist. */
 function midway(o) {
-    const s = setup(meadow(), o);
+    const s = setup(meadow(), { dim: { msPerRay: 0.04 }, ...o });
     shutter(s);
     assert.ok(tickUntil(s.c, () => s.structures.alive.size > 2, 500) >= 0, "copies exist");
     return { s, job: s.ctx.queue.jobOf(s.p.id) };
@@ -402,7 +508,7 @@ test("every way out of the queue ends with no copy: done, an error in a step, an
     const ways = {
         done: () => {},
         error: (_s, job) => { Object.defineProperty(job.data.cj, "next", { get() { throw new Error("a bug"); } }); },
-        encoding: (_s, job) => { job.data.base = { ...job.data.base, w: 7 }; },
+        encoding: (_s, job) => { job.data.base = { ...job.data.base, biome: 7n }; },
         cancel: (s, job) => { s.ctx.queue.cancel(job.jobId); },
         watchdog: (_s, job) => { job.data.holdUntil = Number.POSITIVE_INFINITY; },
         left: (s) => { s.p.isValid = false; s.ctx.queue.leave?.(s.p.id); },
@@ -434,7 +540,7 @@ test("three pictures at once: far land in each, one picture's copies at a time, 
 });
 
 test("the timer that looks for forgotten copies spares the picture being exposed when it goes off: that picture keeps its copies and is the same as the one before it", () => {
-    const s = setup(meadow(), { dim: { msPerRay: 0.02 } }), first = shoot(s), due = s.c.timers.find((t) => t.at > s.c.tick + 100).at;
+    const s = setup(meadow(), { dim: { msPerRay: 0.04 } }), first = shoot(s), due = s.c.timers.find((t) => t.at > s.c.tick + 100).at;
     // the second shutter so shortly before the timer that it goes off while the far land is drawn
     tick(s.c, due - s.c.tick - 6);
     shutter(s);
@@ -461,7 +567,7 @@ test("nothing in the scripts asks the game to keep a structure in the world: the
 });
 
 test("a copy the game will not delete is tried again by the timer; what an earlier script instance left goes at the first far picture, and nothing else", () => {
-    const world = meadow(), st = fakeStructures(world), s = setup(world, { structures: st });
+    const world = meadow(), st = fakeStructures(world), s = setup(world, { structures: st, dim: { msPerRay: 0.04 } });
     st.manager.createFromWorld(`${FAR_COPY_PREFIX}12_j3_0`, null, at(0, 0, 0), at(1, 1, 1), {});
     st.manager.createFromWorld("other:house", null, at(0, 0, 0), at(1, 1, 1), {});
     let stuck = false;

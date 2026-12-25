@@ -8,6 +8,7 @@ import {
 } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { createQueueEngine } from "../../src/behavior_pack/scripts/engine/queue_engine.js";
 import { createFakeWorld } from "./fakeworld.mjs";
+import { filmCodec } from "./film_codec.mjs";
 import { checkKeyArgs, checkRaw, checkForm } from "./lang_args.mjs";
 
 /** A seeded rng (mulberry32). @param {number} seed */
@@ -197,6 +198,7 @@ export function fakeDimension(c, world = createFakeWorld(), o = {}) {
         getSkyLightLevel: (/** @type {any} */ l) => world.getSkyLightLevel(l),
         getBiome: () => ({ id: o.biome ?? "minecraft:plains" }),
         getBlock: (/** @type {any} */ l) => {
+            if (l.y < dim.heightRange.min || l.y >= dim.heightRange.max) throw new Error("LocationOutOfWorldBoundariesError"); // F62
             if (world.asleepAt(l.x, l.z) || !world.loadedAt(l.x, l.z)) return undefined;
             const id = world.get(Math.floor(l.x), Math.floor(l.y), Math.floor(l.z)) ?? "minecraft:air";
             if (!o.waterAtEye) return tickingBlock(id, { x: Math.floor(l.x), y: Math.floor(l.y), z: Math.floor(l.z) });
@@ -251,8 +253,9 @@ export function fakePlayer(o) {
 }
 
 /**
- * A CaptureEnv; `answers` are the eject confirmation's answers in order (undefined = closed).
- * @param {{ answers?: any[], known?: (id: string) => boolean }} [o]
+ * A CaptureEnv; `answers` are the eject confirmation's answers in order (undefined = closed). It shoots with v0.3's core;
+ * photoCore "plan": with 0.2.1's.
+ * @param {{ answers?: any[], known?: (id: string) => boolean, photoCore?: "photo" | "plan" }} [o]
  */
 export function fakeEnv(o = {}) {
     const answers = o.answers ?? [];
@@ -269,6 +272,8 @@ export function fakeEnv(o = {}) {
             return Promise.resolve(answers.shift());
         },
         rng: rng(7),
+        photoCore: o.photoCore ?? /** @type {const} */ ("photo"),
+        codec: filmCodec,
     };
     return env;
 }
@@ -324,7 +329,7 @@ export function fakeCtx(o = {}) {
         /** @type {any[]} */ entities: [],
         /** @type {Map<string, any>} */ sessions: new Map(),
     };
-    const base = memoryKV();
+    const base = memoryKV(o.kv); // o.kv: the world properties an earlier session left
     const kv = {
         map: base.map,
         get: (/** @type {string} */ k) => base.get(k),
