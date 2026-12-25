@@ -2985,7 +2985,7 @@ skeptic. No device seen):
   The look of 0.3.2 (2026-12-25, three parts joined, then a second round for water, far trees and the roof in rain): `npm test` 1812 (1810 pass, 2 skip); the goldens recorded again (no film text moved). The merged tree
   (173d660, `src/` as in FilmCamera-v0.3.2.mcaddon, 893,084 B, sha1 d591defce4bda79112d9537c075371ace07350d4): the full suite 1690/1690 on each of 1.26.66.1, 1.26.70.3 and
   1.26.30.5, `--nocheats` 1516/1516 and `--bots` 55/55 on 1.26.66.1; the upgrade from 0.2.1 and back 155/155 with the bot on 1.26.66.1, 121/121 on 1.26.70.3; endurance
-  101/101 (504 photos, the script's memory level); not seen in the real game yet.
+  101/101 on 1.26.66.1 and on 1.26.70.3 (504 photos each, the script's memory level); not seen in the real game yet.
   0.3.2's far land (F201's rule): `"capture: far land"` 92/92 on 1.26.66.1; the test now waits for a clear sky itself (a slot's world
   may still have rain from its last run, and in rain no far land is read).
 - A world of 0.2.1 taken to 0.3, back and forward again (0.3, 2026-12-25): `E2E_SLOT=<n> UPGRADE_OUT=<dir>
