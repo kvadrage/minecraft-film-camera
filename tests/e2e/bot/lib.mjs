@@ -137,8 +137,10 @@ function raw(v) {
 
 // ── the bot ──────────────────────────────────────────────────────────────────
 export class Bot {
-    constructor(name) {
+    /** @param {string} name @param {object} [options] more createClient options (skinData with fixed ids: a player whose data persists, F69) */
+    constructor(name, options = {}) {
         this.name = name;
+        this.options = options;
         this.forms = []; // received, not yet answered
         this.formWaiters = [];
         this.allForms = [];
@@ -166,7 +168,7 @@ export class Bot {
         return new Promise((resolve, reject) => {
             const c = (this.client = createClient({
                 host: SERVER.host, port: SERVER.port, username: this.name, offline: true, version: SERVER.version,
-                raknetBackend: "jsp-raknet", skipPing: true, connectTimeout: ms,
+                raknetBackend: "jsp-raknet", skipPing: true, connectTimeout: ms, ...this.options,
             }));
             const t = setTimeout(() => reject(new Error(`${this.name}: no spawn within ${ms} ms`)), ms + 5000);
             c.on("error", (e) => { this.error = String(e); });

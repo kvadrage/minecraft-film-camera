@@ -166,6 +166,10 @@ Owner decisions:
   in the game, the oaks green; (4) no stars and no rain streaks in the first 0.3 beta: sugar cane, water, trees and block
   patterns first. All four were built so already: no code changed. The answer covers these four only: no push, no publishing,
   no import into the emulator's game, no build for the iPad.
+- 2026-12-25 (later, after the news of the lost-snapshot fault and "before the new build goes into the emulator's game I will ask
+  you separately"): **"Делай все без подтверждения"**. The lead's reading: the work on the stand goes on without asking, the import
+  of 0.3 builds into the shared emulator's game (under its lock) and the build of the file included. Still asked first, each
+  time: a push, anything public, a message to another person, a deletion, a change of the emulator game's settings or account.
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
@@ -620,7 +624,8 @@ tests/unit/                ← node:test (npm test): one file per core module, f
                              0.3: far_read / far_reader.test (far land through the real shutter over fakeworld's sleeping
                              chunks and fakeStructures, which has the engine's traps), dark_cells / false_ground.test
                              (the two cures; developed_v021.json and the V021 hashes in the tests = 0.2.1's own output,
-                             never re-recorded with newer code); photo_golden.test + photo_golden.mjs (what
+                             never re-recorded with newer code); upgrade_v021.test (world_v021.json: GENUINE 0.2.1 strings and
+                             0.2.1's own development of its frames, never regenerated); photo_golden.test + photo_golden.mjs (what
                              fixtures/photo_v03.json holds: 25 films — 22 recorded views and three made-up shots, which guard
                              the capture —, their parts and pictures, eight P3 texts; photo_v03_stored.json: whole store
                              records, a snapshot a process, a hung one; both re-recorded only by the lead, for a
@@ -638,7 +643,9 @@ tests/unit/                ← node:test (npm test): one file per core module, f
                              object lead back to itself)
 tests/e2e/                 ← headless BDS 1.26.66.1 by default (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
                              render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs),
-                             run-locked.sh (run.sh under the slot lock and a run token, both released at the end)
+                             run-locked.sh (run.sh under the slot lock and a run token, both released at the end),
+                             run-upgrade.sh + upgrade_report.mjs (0.3: one world under genuine 0.2.1 → this version → 0.2.1 →
+                             this version, dumps and pixels compared; scripts/e2e_upgrade_walk.js, bot/upgrade_bot.mjs)
 tests/e2e/scripts/         ← the in-server suite: e2e_entry.js (the test pack's entry: one import per file;
                              e2e_tests.js is only a shim for old spike builds), e2e_harness.js, one e2e_<area>.js per
                              area (viewfinder, capture, viewer, darkroom, frames, book), e2e_far.js (0.3: far land; its
@@ -2854,6 +2861,11 @@ The test kit, 2026-12-25 (BDS 1.26.66.1 and 1.26.70.3 logs of run-upgrade.sh):
   pixels, not for ticks; the forms helper (e2e_harness.js drive) does not count the time a picture for a page is being made
   (a negative at captureLoad light took longer than the 2 s the test gave it on 1.26.30.5); a bot must have seen a block's update_block before it taps the
   block (bots_photo.mjs): a tap that names a guessed network id is dropped by the server without a word.
+- A world of 0.2.1 taken to 0.3, back and forward again (0.3, 2026-12-25): `E2E_SLOT=<n> UPGRADE_OUT=<dir>
+  E2E_RUN_SH=tests/e2e/run-upgrade.sh tests/e2e/run-locked.sh [--bot]` (about 20 minutes; the bot on 1.26.66.1 only; it takes the
+  genuine 0.2.1 from its tag). It found the lost snapshot (Architecture, "A Photo Frame's snapshot waits for a player"): 148
+  passed, 2 failed before the fix, 155/155 with it on 1.26.66.1 with the bot; `E2E_FILTER="frames"` 622/622 on 1.26.70.3;
+  `npm test` 1676 (1674 pass, 2 skip). 0.3 rewrites nothing in such a world, and every old picture equals 0.2.1's own.
 - Far land (0.3, 2026-12-24): `node --test tests/unit/far_read.test.mjs tests/unit/far_reader.test.mjs
   tests/unit/dark_cells.test.mjs tests/unit/false_ground.test.mjs`; on a server
   `E2E_SLOT=<n> E2E_FILTER="capture: far land" tests/e2e/run-locked.sh` (two minutes; land asleep is made with the borders

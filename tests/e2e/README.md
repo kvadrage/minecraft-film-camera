@@ -11,6 +11,7 @@ tests/e2e/run.sh --keep                   # leave the server running afterwards
 tests/e2e/run-filter.sh "core:,book:"    # hot-reload + run only matching tests (server must be running)
 E2E_SLOT=2 tests/e2e/run.sh               # a parallel slot (container filmcam-bds-s2, its own data clone and build dir)
 E2E_FILTER="capture:" tests/e2e/run.sh    # only the tests whose names contain one of the comma-separated words
+E2E_RUN_SH=$PWD/tests/e2e/run-upgrade.sh tests/e2e/run-locked.sh --bot   # a world of 0.2.1 (tag v0.2.1-beta) → this version → 0.2.1 → this version
 ```
 
 Exit code `0` means every check passed and the content log had no errors while loading.
@@ -43,6 +44,7 @@ Every `filmcam_test:run` starts from an empty film store and Photo Frame index (
 | `scripts/e2e_entry.js` | The test build's entry: `main.js`, then the harness, then the test files in run order |
 | `bds-cmd.sh` | Sends a console command to the server |
 | `run.sh` | Builds, boots, runs the suite, restarts the server for the persistence test, prints a report |
+| `run-upgrade.sh` | The upgrade and the way back: four sessions of one world under the released pack and this one (`scripts/e2e_upgrade_walk.js`; with `--bot` also `bot/upgrade_bot.mjs`, BDS 1.26.66.1), each kept in `$UPGRADE_OUT`; `upgrade_report.mjs` compares the dumps and every pixel with the released version's own code |
 
 The tests live **inside a test build of the addon's own pack** because simulated players
 only appear as real `Player` objects in packs that bind `@minecraft/server-gametest`, and
