@@ -38,10 +38,11 @@ const night = {
     },
     sky(/** @type {any} */ P, /** @type {any} */ d, /** @type {number} */ word, /** @type {number} */ i, /** @type {number} */ j, /** @type {number[]} */ out) {
         const { ctx, state: A } = P;
+        const far = air.landAt(P, i, j); if (far > 0) { A.n[0] = A.n[1] = A.n[2] = A.levels[A.open] * luma(air.LAND_TONE[0], air.LAND_TONE[1], air.LAND_TONE[2]); night.haze(P, A.n, far, d, out); return; }
         if (kindOf(word) === KIND_HAZE && ctx.hazeSky && depthOf(word) > 0) {   // the frame's ground past the land that was read: it fades as that land does
             const g = groundOf(ctx, word, i, j); if (g !== null && !g.sky) { A.n[0] = A.n[1] = A.n[2] = ctx.ground.night; night.haze(P, A.n, g.t, d, out); return; }
         }
-        pixelColor(ctx, word, i, j, A.T); out[0] = out[1] = out[2] = nightOf(luma(A.T[0], A.T[1], A.T[2]));
+        pixelColor(air.skyOf(P, i, j), word, i, j, A.T); out[0] = out[1] = out[2] = nightOf(luma(A.T[0], A.T[1], A.T[2]));
     },
     haze(/** @type {any} */ P, /** @type {number[]} */ c, /** @type {number} */ t, /** @type {{x: number, y: number, z: number}} */ d, /** @type {number[]} */ out) {
         const A = P.state; let y = luma(c[0], c[1], c[2]);

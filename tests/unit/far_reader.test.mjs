@@ -12,8 +12,9 @@ import { dimensionAdapter, frameHeader, readSnapshot, CAPTURE_W, CAPTURE_H } fro
 import { createFilmArea } from "../../src/behavior_pack/scripts/engine/film_area.js";
 import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { FAR_SECTIONS_MAX, FAR_NEIGHBOUR_MAX, FAR_COPY_PREFIX, SECTION } from "../../src/behavior_pack/scripts/core/far_read.js";
-import { FAR_REACH, REACH_MAX } from "../../src/behavior_pack/scripts/core/reach.js";
+import { FAR_REACH, LAND_REACH, REACH_MAX } from "../../src/behavior_pack/scripts/core/reach.js";
 import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
+import { LAND } from "../../src/behavior_pack/scripts/core/photo/surface.js";
 import { decodeStoreFrame } from "../../src/behavior_pack/scripts/core/codec.js";
 import { frameKey } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { runCapture, nearestGeneral, MID_GREY } from "../../src/behavior_pack/scripts/core/capture_plan.js";
@@ -82,7 +83,7 @@ function frame(s, i = 0) {
     let film;
     for (const g = openFilmSteps(f.film, f.header); film === undefined;) { const s = g.next(); if (s.done) film = s.value; }
     assert.ok(film, "the film opens");
-    return { header, words: film.words, film: f.film };
+    return { header, words: film.words, rec: film.rec, film: f.film };
 }
 function shoot(s, see) {
     shutter(s);
@@ -90,6 +91,8 @@ function shoot(s, see) {
     assert.deepEqual(s.c.errors, []);
     return frame(s);
 }
+/** The pixels whose ray only learned that land is there (0.3.1). */
+const landIn = (f) => [...f.rec.sid].flatMap((id, k) => (f.rec.surfaces[id].tag === LAND && f.rec.surfaces[id].kind === KIND_HAZE ? [k] : []));
 const px = (f, id) => f.header.top.find(([k]) => k === `tile.${id}.name`)?.[1] ?? 0;
 const hash = (f) => createHash("sha1").update(JSON.stringify(f.header)).update(Buffer.from(f.words.buffer, f.words.byteOffset, f.words.byteLength)).digest("hex").slice(0, 16);
 /** Words without a look at how the haze counts: pixels that hold a block. */
@@ -142,6 +145,14 @@ test("sleeping land gives the words the same land gives awake: every one of them
     assert.equal(s.cap.farStatus().last, "far", "all of it within reach ticks");
 });
 
+test("land past the reach is met and marked, asleep or awake alike, and no copy is made for it", () => {
+    const behind = (w) => w.fill(-90, -61, 126, 130, -20, 126, "stone"), far = setup(meadow({ add: behind })), g = shoot(far), plain = setup(meadow()), was = shoot(plain);
+    const land = landIn(g); assert.ok(land.length > 300, `${land.length}`); assert.ok(landIn(was).length < 5, "a tower's last edge");
+    assert.deepEqual([far.structures.made.map((m) => m.from), far.cap.farStatus().stats.lost, far.cap.last.stats.throws], [plain.structures.made.map((m) => m.from), 0, 0]);
+    assert.deepEqual([px(g, "stone"), g.header.reach], [0, FAR_REACH], "it is no block of the picture");
+    const awake = shoot(setup(meadow({ add: behind, state: () => "ticks" }))); assert.deepEqual(landIn(awake), land);
+});
+
 test("a ray ends before the first chunk that is not in memory, and a hole hides what lies behind it", () => {
     const s = setup(meadow({ state: (cx, cz) => (cx === 0 && cz === 5 ? "missing" : ticks57(cx, cz) ? "ticks" : "asleep") })), f = shoot(s);
     assert.equal(px(f, "diamond_block"), 0, "the tower in the hole");
@@ -185,10 +196,12 @@ for (const [name, o] of Object.entries(plain)) {
         assert.ok(s.dim.rayOptions.every((r) => !(r.maxDistance > 300)), "no ray down a chunk");
         assert.deepEqual([s.cap.farStatus().last, s.cap.farStatus().without], [{ rain: "weather", thunder: "weather", light: "light" }[name] ?? "place", 1]);
         assert.ok(f.header.reach < REACH_MAX && px(f, "diamond_block") === 0);
-        // v0.3's core the same way: what it shoots where nothing sleeps
-        const t = setup(meadow(), o), g = shoot(t), awake = shoot(setup(meadow({ state: (cx, cz) => (ticks57(cx, cz) ? "ticks" : "missing") }), o));
-        assert.deepEqual([t.asked, t.structures.made.length, g.film === awake.film, g.header], [0, 0, true, awake.header]);
+        // v0.3's core the same way: what it shoots where nothing sleeps — in rain and thunder but for the towers it met behind the land that ticks: that they are there, and how far
+        const t = setup(meadow(), o), g = shoot(t), awake = shoot(setup(meadow({ state: (cx, cz) => (ticks57(cx, cz) ? "ticks" : "missing") }), o)), asks = name === "rain" || name === "thunder";
+        assert.deepEqual([t.asked, t.structures.made.length, g.film === awake.film, g.header], [0, 0, !asks, awake.header]);
         assert.ok(t.dim.rayOptions.every((r) => !(r.maxDistance > 300)), "no ray down a chunk");
+        const land = landIn(g); assert.equal(land.length > 40, asks, `${land.length}`); assert.deepEqual(landIn(awake), []);
+        if (asks) { const met = new Set(land.map((k) => k)); g.words.forEach((w, k) => { if (!met.has(k)) assert.equal(w, awake.words[k]); else { assert.equal(unpackPixel(w).kind, KIND_HAZE); assert.ok(k < g.words.length / 2, "above the horizon"); } }); }
     });
 }
 
@@ -207,6 +220,11 @@ test("a game without a StructureManager, one that refuses the first copy and one
         else assert.deepEqual([st.stats.refused, st.stats.copies], [1, 0], "one attempt");
         assert.equal(s.structures.alive.size, 0);
     }
+});
+
+test("where the copies fail nothing is asked past the ticking land in clear weather: drawn as fog, land that near would be a ghost", () => {
+    const refuse = () => { throw new Error("not in this version"); }, w = meadow(), s = setup(w, { structures: Object.assign(fakeStructures(w), { refuse }) }), f = shoot(s);
+    assert.deepEqual([landIn(f), s.cap.farStatus().last], [[], "error"]); assert.ok(f.header.reach < REACH_MAX);
 });
 
 test("a picture begun again without far land lets go of the job it began with, too", () => {
@@ -237,7 +255,7 @@ function reader(build, { structures, tints, now } = {}) {
 
 test("a sleeping hit gives its cell's type, its states, its name and its waterlogging, and the hit's own place and face; a ticking one comes through untouched", () => {
     const { land, look, dim } = reader((w) => {
-        w.set(20, 64, 3, "oak_stairs", { states: { weirdo_direction: 2, waterlogged: true } }).set(3, 64, 3, "gold_block").set(21, 64, 3, "filmcam:photo_frame", { states: { "filmcam:pic": 3 } });
+        w.set(20, 64, 3, "oak_stairs", { states: { weirdo_direction: 2, waterlogged: true } }).set(3, 64, 3, "gold_block").set(21, 64, 3, "filmcam:photo_frame", { states: { "filmcam:pic": 3 } }).set(60, 60, 3, "stone");
     });
     const hit = look(20, 64, 3);
     assert.deepEqual([hit.block.typeId, hit.block.location, hit.face, hit.faceLocation], ["minecraft:oak_stairs", at(20, 64, 3), "Up", { x: 0.5, y: 0, z: 0.5 }]);
@@ -246,6 +264,8 @@ test("a sleeping hit gives its cell's type, its states, its name and its waterlo
     assert.equal(land.adapter.blockState(look(21, 64, 3), "filmcam:pic"), 3, "the shipped adapter's reads work on it");
     assert.equal(land.adapter.blockName(look(21, 64, 3)), "tile.filmcam:photo_frame.name");
     assert.throws(() => dim.getBlockFromRay({ x: 20.5, y: 65.5, z: 3.5 }, at(0, -1, 0), { maxDistance: 2 }).block.typeId, /LocationInUnloadedChunk/, "what the game says itself");
+    const past = land.stats.copies, only = land.adapter.getBlockFromRay({ x: 60.5, y: 65.5, z: 3.5 }, at(0, -1, 0), { maxDistance: 9, includeLiquidBlocks: true, includePassableBlocks: true }, 3);
+    assert.deepEqual([only.block.location, land.stats.copies, land.stats.lost], [at(60, 60, 3), past, 0], "past `near` only the place is told, and nothing copied"); assert.throws(() => only.block.typeId);
     const before = land.stats.drawn, ticking = look(3, 64, 3);
     assert.deepEqual([ticking.block.typeId, land.stats.drawn], ["minecraft:gold_block", before]);
     assert.equal(look(25, 64, 3), undefined, "a miss stays a miss");
@@ -503,7 +523,7 @@ test("a block of another add-on keeps its colour in sleeping land once a picture
 test("where everything ticks no tint is looked for: the picture's rays alone", () => {
     const s = setup(meadow({ state: () => "ticks" }));
     shoot(s);
-    assert.ok(s.dim.rayOptions.every((o) => o.maxDistance <= FAR_REACH * 2), "no ray down the world");
+    assert.ok(s.dim.rayOptions.every((o) => o.maxDistance <= LAND_REACH * 2), "no ray down the world");
 });
 
 // ── the life of the copies ──

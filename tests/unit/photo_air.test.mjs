@@ -5,8 +5,10 @@ import fs from "node:fs";
 import { litWorld, run, shot } from "./photo_golden.mjs";
 import * as air from "../../src/behavior_pack/scripts/core/photo/air.js";
 import { CLONE, OWNER } from "../../src/behavior_pack/scripts/core/photo/compose.js";
+import { enlarge, HOLE } from "../../src/behavior_pack/scripts/core/photo/enlarge.js";
 import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
 import { LEAF_SHADE, LEAF_TEXTURE, OWN_TINT } from "../../src/behavior_pack/scripts/core/photo/looks.js";
+import { openSkyLevel } from "../../src/behavior_pack/scripts/core/develop.js";
 import { codeOf, isGreen } from "../../src/behavior_pack/scripts/core/photo/palette.js";
 import * as patterns from "../../src/behavior_pack/scripts/core/photo/patterns.js";
 import { infoOf, picturePixel, preparePicture } from "../../src/behavior_pack/scripts/core/photo/picture.js";
@@ -117,4 +119,163 @@ test("air: another add-on's water plant is lit as any block, and its grass block
         assert.ok(asked.has(type)); return asked.has("minecraft:dirt");
     };
     assert.equal(dirt("minecraft:grass_block"), true); assert.equal(dirt("otheraddo:grass_block"), false); assert.equal(dirt("minecraft:stone"), false);
+});
+
+// ── land past the reach ──
+/** A mountain 125 blocks away (or `z`), shot with or without the question whether land is there, and its sky's record. */
+function mountain(/** @type {Record<string, any>} */ how, z = 125, unloaded = /** @type {string[]} */ ([])) {
+    const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), {}); for (const c of unloaded) w.unloaded.add(c); w.fill(-60, 60, z, 60, 100, z, "stone");
+    return shot("mountain", adapter, 3, { yaw: 0, pitch: -6, reach: 108, land: 144, tod: 12600, ...how });
+}
+const at = (/** @type {number} */ k) => [k % 120, Math.floor(k / 120)];
+test("air: land met past the reach is one wall in the fog's colour up to its top, at sunset too; without the question the film is the sky's and develops as it did", () => {
+    for (const tod of [6000, 12600]) {
+        const f = mountain({ tod }), P = prepared(f), was = prepared(mountain({ tod, land: 0 })), out = [0, 0, 0], old = [0, 0, 0], fog = P.ctx.env.fog.map((/** @type {number} */ v) => v / 255); let land = 0, moved = 0;
+        for (let k = 0; k < 10800; k++) {
+            const [i, j] = at(k), far = air.landAt(P, i, j); assert.equal(air.landAt(was, i, j), 0); picturePixel(P, i, j, out); picturePixel(was, i, j, old);
+            if (far === 0) { assert.deepEqual(out, old); continue; }
+            land++; assert.ok(far >= 108); for (let c = 0; c < 3; c++) assert.ok(Math.abs(out[c] - fog[c]) < 1e-9, `${tod} ${i},${j}: ${out} fog ${fog}`); if (Math.hypot(...out.map((v, c) => v - old[c])) > 0.05) moved++;
+        }
+        assert.ok(land > 800, `${land}`); assert.ok(moved > 300, `${tod}: ${moved} of ${land} were another colour, the sky's`);
+    }
+});
+test("air: land met where the chunks end early lies under the fog of its own distance: darker than the sky in rain, and no ghost of the far fog", () => {
+    const gone = Array.from({ length: 21 }, (_, n) => `${n - 10},3`), f = mountain({ tod: 6000, wx: "rain" }, 66, gone), P = prepared(f), out = [0, 0, 0], fog = P.ctx.env.fog.map((/** @type {number} */ v) => v / 255), q = P.state.sky[P.state.open]; let n = 0;
+    for (let k = 0; k < 10800; k++) {
+        const [i, j] = at(k), t = air.landAt(P, i, j); if (t === 0) continue; n++; assert.ok(t > 55 && t < 95, `${t}`); picturePixel(P, i, j, out); const m = Math.min(1, (t - P.state.fog0) / (P.state.fog1 - P.state.fog0));
+        for (let c = 0; c < 3; c++) assert.ok(Math.abs(out[c] - (air.LAND_TONE[c] * q[c] * (1 - m) + fog[c] * m)) < 1e-9); if (m < 0.9) assert.ok(out[1] < fog[1] - 0.005, `${out} ${fog}`);
+    }
+    assert.ok(n > 1000, `${n}`);
+});
+
+// ── torch light under a dim sky ──
+/** A wall 14 blocks away with a torch before it: the engine tells the brighter of the two lights and which it is. */
+function torchWall(/** @type {Record<string, any>} */ how, /** @type {number} */ S, torch = true, half = 24) {
+    const block = (/** @type {any} */ c) => (torch ? 14 - Math.abs(c.x) - Math.abs(c.y - 66) - Math.abs(c.z - 13) : 0), { world: w, adapter } = litWorld((c) => ({ L: Math.max(S, block(c)), S }), {});
+    w.fill(-24, 63, -2, 24, 63, 40, "stone").fill(-half, 64, 14, half, 80, 14, "stone"); if (torch) w.set(0, 66, 13, "torch");
+    return shot("lamp", adapter, 3, { yaw: 0, pitch: 0, reach: 108, ...how });
+}
+/** The light on the wall `x` blocks beside the torch and `y` above it, with the lamps of the picture or without. */
+function wallLight(/** @type {any} */ P, /** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ S, block = 14 - Math.abs(x) - Math.abs(y - 66)) {
+    const c = [0, 0, 0], L = Math.max(S, block); P.plane = null; air.factors(P, { kind: 2, type: "minecraft:stone", dir: 2, plane: 14, part: 0, tint: null }, { i: 0, j: 0, u: 0.5, v: 0.5, foot: 0, t: 14, x: x + 0.5, y: y + 0.5, z: 14, cx: x, cy: y, cz: 14 }, (L << 4) | S, c); return c;
+}
+const lamped = (/** @type {{ h: any, px: string }} */ f) => { const P = prepared(f), open = run(openFilmSteps(f.px, f.h)); let steps = 0; for (const g = air.lampSteps(P, open.cells); !g.next().done;) steps++; return { P, steps }; };
+test("air: a torch lights a wall at dusk as far as its light goes, not only where it is brighter than the sky", () => {
+    const S = openSkyLevel(12800, "clear"); assert.ok(S > 5 && S < 14, `${S}`); const f = torchWall({ tod: 12800 }, S), { P, steps } = lamped(f), plain = prepared(f); assert.ok(P.state.lamps !== null); assert.ok(steps > 8, `${steps} steps`);
+    let last = Infinity; for (const x of [1, 2, 4, 6, 8, 10]) {
+        const block = 14 - x, a = wallLight(P, x, 66, S), b = wallLight(plain, x, 66, S), q = P.state.sky[S];
+        if (block <= S) { assert.deepEqual(b, [...q], "without the lamps the sky's light alone"); assert.ok(a[0] > b[0] + 0.01, `${x}: ${a} ${b}`); }
+        // the sky's and a part of the torch's own light: all of it by night, less the lighter the sky
+        for (let c = 0; c < 3; c++) assert.ok(Math.abs(a[c] - Math.min(1, q[c] + air.BLOCK_LIGHT[block][c] * Math.min(1, 1.5 * (1 - q[c])))) < 1e-9, `${x}: ${a}`);
+        assert.ok(a[0] < last || a[0] === 1); last = a[0]; assert.ok(a[0] - q[0] > a[2] - q[2], "warm");
+    }
+    assert.deepEqual(wallLight(P, 20, 66, S), wallLight(plain, 20, 66, S), "past fourteen blocks nothing changes");
+});
+test("air: a cell whose level was read gets no more torch light than that, and a full block lets none through", () => {
+    // the torch stands at the wall's end; the cells before the wall read the sky's level alone: something unseen holds the light back
+    const S = openSkyLevel(12800, "clear"), { world: w, adapter } = litWorld((c) => ({ L: c.z > 13 ? Math.max(S, 14 - Math.abs(c.x - 9) - Math.abs(c.y - 66) - Math.abs(c.z - 14)) : S, S }), {});
+    w.fill(-24, 63, -2, 24, 63, 40, "stone").fill(-24, 64, 14, 8, 72, 14, "stone").set(9, 66, 14, "torch"); const { P } = lamped(shot("behind", adapter, 3, { tod: 12800, yaw: 0, pitch: 0, reach: 108 })); assert.ok(P.state.lamps !== null);
+    const { level, at: cell } = P.state.lamps; let dark = 0; for (let x = -10; x < 8; x++) for (let y = 65; y < 71; y++) { const q = cell(x, y, 14); assert.equal(level[q], 0, "inside the wall"); dark++; } assert.ok(dark > 100);
+    assert.equal(level[cell(9, 66, 14)], 14); assert.equal(level[cell(8, 66, 13)], S, "two steps from the torch 12 would be left"); assert.equal(level[cell(5, 66, 13)], S - 3);
+    // a pixel that looks through a hole in leaves has a neighbour's surface: it tells nothing of a cell
+    const f = shot("behind", adapter, 3, { tod: 12800, yaw: 0, pitch: 0, reach: 108 }), H = prepared(f); H.rec.edge = new Uint8Array(H.w * H.h).fill(HOLE); run(air.lampSteps(H, run(openFilmSteps(f.px, f.h)).cells)); assert.equal(H.state.lamps.level[H.state.lamps.at(5, 66, 13)], 9);
+    const dim = torchWall({ tod: 12800 }, S), D = lamped(dim).P, r = D.state.lamps; assert.equal(r.level[r.at(3, 66, 13)], 11); assert.equal(r.level[r.at(9, 66, 13)], 5);
+});
+test("air: by day, by night and without a torch no light is looked for, and the picture is what it was", () => {
+    for (const [how, S, torch] of /** @type {const} */ ([[{ tod: 6000 }, 15, true], [{ tod: 6000 }, 7, true], [{ tod: 18000 }, 4, true], [{ tod: 12800 }, 9, false], [{ tod: 6000, wx: "rain" }, 12, false]])) assert.equal(lamped(torchWall(how, S, torch)).P.state.lamps, null, JSON.stringify(how));
+    assert.notEqual(lamped(torchWall({ tod: 6000, wx: "rain" }, openSkyLevel(6000, "rain"))).P.state.lamps, null, "in rain by day it is");
+});
+test("air: land keeps its steps to seventy blocks and is a third of the way to soft at the reach", () => {
+    const wide = (/** @type {number} */ t) => (2 * Math.tan(Math.PI / 6) * t) / 180, part = (/** @type {number} */ t) => (wide(t) - air.soft[0]) / (air.soft[1] - air.soft[0]);
+    assert.ok(part(69) < 0 && part(72) > 0, `${part(70)}`); assert.ok(part(108) > 0.2 && part(108) < 0.45, `${part(108)}`);
+});
+
+// ---- water near by ----
+const DAY = () => ({ L: 15, S: 15 });
+/** A pool in ground of one block, its floor `deep` blocks down, `size` blocks to each side and `size` * 2 long. */
+function pool(/** @type {string} */ ground, /** @type {number} */ deep, /** @type {number} */ size, yaw = 0, pitch = 30, /** @type {(w: any) => void} */ more = () => {}) {
+    const { world: w, adapter } = litWorld(DAY, {}); w.fill(-60, 50, -60, 60, 63, 60, ground).fill(-size, 64 - deep, -size, size, 63, size, "water"); more(w);
+    return shot("pool", adapter, 3, { tod: 6000, yaw, pitch, reach: 96 });
+}
+/** The picture's state with other settings of the air, and the colours of its pixels. */
+const aired = (/** @type {any} */ f, /** @type {any} */ change = {}) => { const film = /** @type {any} */ (run(openFilmSteps(f.px, f.h))), e = enlarge(film, f.h, 240, 180); return preparePicture(e.frame, e.header, { surfaces: { ...patterns }, air: { ...air } }, { ground: e.ground, air: { .../** @type {any} */ (settingOf(3)).air, ...change } }); };
+const colours = (/** @type {any} */ P) => { const o = new Float64Array(P.w * P.h * 3), c = [0, 0, 0]; for (let k = 0; k < P.w * P.h; k++) { picturePixel(P, k % P.w, (k / P.w) | 0, c); o.set(c, 3 * k); } return o; };
+const watery = (/** @type {any} */ P, /** @type {number} */ k) => { const v = P.rec.over[k]; return v !== 0 && P.rec.overs[v].water !== 0; };
+
+test("air: the ripple is thin light streaks that lie east to west and keep the water's mean colour; none without the setting", () => {
+    // how much lighter a pixel is than without the ripple, over a pool of 24 blocks; looking south, then east
+    const seen = [0, -90].map((yaw) => {
+        const f = pool("stone", 3, 12, yaw), P = aired(f), a = colours(P), b = colours(aired(f, { ripple: 0 })), r = new Map(); for (let k = 0; k < P.w * P.h; k++) if (watery(P, k)) r.set(k, a[3 * k + 2] / b[3 * k + 2] - 1); else assert.equal(a[3 * k + 2], b[3 * k + 2]);
+        const v = [...r.values()], mean = v.reduce((x, y) => x + y, 0) / v.length, light = v.filter((x) => x > 0.08).length / v.length; assert.ok(v.length > 15000); assert.ok(v.filter((x) => x > 0.2).length > 0.02 * v.length, "the strongest stand out");
+        assert.ok(Math.abs(mean) < 0.01, `the mean moves by ${mean}`); assert.ok(light > 0.02 && light < 0.15, `streaks on ${light}`); assert.ok(Math.min(...v) > -0.05, "nothing dark between them");
+        // how alike a pixel and its neighbour are, to the side and up
+        const like = (/** @type {number} */ by) => { let n = 0, d = 0; for (const [k, x] of r) if (r.has(k + by) && Math.max(x, r.get(k + by)) > 0.08) { n++; d += Math.abs(x - r.get(k + by)); } return d / n; };
+        return like(1) / like(P.w);
+    });
+    assert.ok(seen[0] < 0.75, `looking south they lie across: ${seen[0]}`); assert.ok(seen[1] > seen[0] * 1.3, `looking east they lie along the view: ${seen}`);
+});
+
+test("air: a streak is long to the east and thin to the north: looking along it, it is seen farther away than from its side", () => {
+    // on water 7 to 12 blocks away
+    const [south, east] = [0, -90].map((yaw) => {
+        const f = pool("stone", 3, 40, yaw, 14), P = aired(f), a = colours(P), b = colours(aired(f, { ripple: 0 })); let n = 0, light = 0;
+        for (let k = 0; k < P.w * P.h; k++) { const t = 1.62 / Math.sin(((14 + ((((k / P.w) | 0) + 0.5) / 90 - 1) * 29) * Math.PI) / 180); if (watery(P, k) && t > 7 && t < 12) { n++; if (a[3 * k + 2] / b[3 * k + 2] > 1.08) light++; } }
+        assert.ok(n > 3000); return light / n;
+    });
+    assert.ok(east > 1.3 * south && south > 0.02, `${east} ${south}`);
+});
+
+test("air: far water has no streaks, and no colour but the one it had", () => {
+    const f = pool("stone", 3, 50, 0, 3), P = aired(f), a = colours(P), b = colours(aired(f, { ripple: 0 })); let far = 0;
+    for (let k = 0; k < P.w * P.h; k++) if (watery(P, k)) { const s = P.rec.surfaces[P.rec.overs[P.rec.over[k]].water], j = (k / P.w) | 0, down = Math.tan(((3 + ((j + 0.5) / 90 - 1) * 30) * Math.PI) / 180), t = (P.eye.y - s.plane) / down; if (t > 42) { far++; assert.equal(a[3 * k], b[3 * k]); } }
+    assert.ok(far > 200, `${far}`);
+});
+
+/** What a bed of one colour looks like through water: `t` blocks to the surface, `way` more to the bed. */
+function under(/** @type {any} */ P, /** @type {string} */ type, /** @type {number} */ dir, /** @type {number} */ t, /** @type {number} */ way, c = [0.5, 0.5, 0.5], base = /** @type {any} */ (null)) {
+    const out = [0, 0, 0], s = { kind: 2, type, dir, plane: 60.5, part: 0, tint: null, cell: null }, water = P.rec.surfaces.find((/** @type {any} */ v) => v?.type === "minecraft:water" && v.dir === 0); assert.ok(water);
+    air.through(P, { k: 100 * P.w + 120, d: { x: 0, y: -0.6, z: 0.8 }, glass: null, water, waterPoint: { t }, behind: s, point: { t: t + way, seen: true, u: 0.5, v: 0.5, cx: 0, cy: 0, cz: 0 }, color: c.slice(), base, light: 0xffff }, out); return out;
+}
+test("air: the bed of near water keeps its faces and its pattern and darkens with the water over it; far water is as it was", () => {
+    const P = aired(pool("stone", 3, 12), { ripple: 0 }), sum = (/** @type {number[]} */ c) => c[0] + c[1] + c[2];
+    for (const type of ["minecraft:dirt", "minecraft:sand"]) {
+        const at = (/** @type {number} */ dir, /** @type {number} */ t, way = 2) => sum(under(P, type, dir, t, way));
+        assert.ok(at(0, 5) > at(2, 5) * 1.01 && at(2, 5) > at(4, 5) * 1.01, `${type}: a top, a north and an east side`);
+        for (let way = 1; way < 12; way++) assert.ok(at(0, 5, way) > at(0, 5, way + 1), `${type}: ${way} blocks of water`);
+        for (const t of [24, 40, 60]) for (let dir = 1; dir < 6; dir++) assert.equal(at(dir, t), at(0, t), "far away the faces are the painter's alone");
+        // between near and far nothing jumps
+        for (let t = 2; t < 30; t += 0.25) assert.ok(Math.abs(at(4, t) - at(4, t + 0.25)) < 0.03, `${type}: ${t}`);
+        // the pattern: how far a light texel stands from the mean one
+        const mark = (/** @type {number} */ t) => sum(under(P, type, 0, t, 2, [0.6, 0.6, 0.6], [0.5, 0.5, 0.5])) - sum(under(P, type, 0, t, 2, [0.5, 0.5, 0.5], [0.5, 0.5, 0.5])); assert.ok(mark(5) > 1.5 * mark(30) && mark(30) > 0, `${type}: ${mark(5)} ${mark(30)}`);
+    }
+    // earth's pattern is drawn crisp as it is: made as strong as sand's it hid the steps of the bed and took the picture's bytes
+    const [earth, sand] = ["minecraft:dirt", "minecraft:sand"].map((type) => sum(under(P, type, 0, 5, 2, [0.6, 0.6, 0.6], [0.5, 0.5, 0.5])) - sum(under(P, type, 0, 5, 2, [0.5, 0.5, 0.5], [0.5, 0.5, 0.5]))); assert.ok(sand > 1.2 * earth, `${earth} ${sand}`);
+});
+
+test("air: corners of the near bed are darker, only there, and only where the blocks that make them are in the picture", () => {
+    const f = pool("stone", 3, 5, 0, 40), P = aired(f, { ripple: 0 }), before = colours(P); let steps = 0; for (const _ of air.bedSteps(P)) steps++; const after = colours(P); let same = 0, dark = 0;
+    for (let k = 0; k < P.w * P.h; k++) { const a = before[3 * k + 1], b = after[3 * k + 1]; if (a === b) same++; else { assert.ok(b < a && b > a * 0.75, `${k}: ${a} ${b}`); assert.ok(watery(P, k)); dark++; } }
+    assert.ok(dark > 1000 && same > 1000, `${dark} darker, ${same} not`); assert.ok(steps > 20, `${steps} steps`);
+    // a face's corners are its own, whichever pixel was drawn before it
+    const c = [0, 0, 0]; for (let i = 0; i < P.w; i++) for (let j = 0; j < P.h; j++) { picturePixel(P, i, j, c); assert.equal(c[1], after[3 * (j * P.w + i) + 1], `${i} ${j}`); }
+    // seen through holes in leaves the bed tells of no block
+    const T = aired(f, { ripple: 0 }); T.rec.edge = new Uint8Array(T.w * T.h).fill(HOLE); run(air.bedSteps(T)); assert.deepEqual(colours(T), before);
+    // an even floor without walls has no corners
+    const Q = aired(pool("stone", 3, 40, 0, 60), { ripple: 0 }), flat = colours(Q); run(air.bedSteps(Q)); assert.deepEqual(colours(Q), flat);
+});
+
+test("air: the strip of bank over low water is drawn whole and where it is, or not at all: no pale line of mixed pixels along a shore", () => {
+    let banks = 0, all = 0, right = 0;
+    for (const [size, pitch] of [[8, 20], [11, 16], [14, 14], [25, 9], [40, 5]]) {
+        const P = aired(pool("stone", 4, size, 0, pitch), { ripple: 0 }), a = colours(P), p = (pitch * Math.PI) / 180;
+        // stone is grey, water is blue: how blue a pixel is beside one eight rows below it
+        const blue = (/** @type {number} */ q) => (a[3 * q + 2] - a[3 * q]) / a[3 * q + 1];
+        for (let i = 0; i < P.w; i += 3) for (let j = 1, n = 0; j < P.h - 9 && n < 4; j++) {
+            const k = j * P.w + i; if (!watery(P, k)) continue; n++; const share = blue(k) / blue(k + 8 * P.w); assert.ok(share < 0.2 || share > 0.85, `${size}: ${i} ${j} is ${share} water`);
+            // the ray through the pixel's middle: how high it is where the pool ends, against the water a ninth of a block down
+            const y = (1 - (j + 0.5) / 90) * Math.tan(Math.PI / 6), high = 65.62 + ((y * Math.cos(p) - Math.sin(p)) / (Math.cos(p) + y * Math.sin(p))) * (size + 0.5) - (64 - 1 / 9);
+            if (size > 14) assert.ok(share > 0.85, "a strip thinner than half a pixel is not drawn"); else { all++; if (share < 0.2 === high > 0) right++; if (share < 0.2) banks++; }
+        }
+    }
+    assert.ok(banks > 200, `${banks} pixels of bank`); assert.ok(right > 0.95 * all, `${right} of ${all} where they belong`);
 });

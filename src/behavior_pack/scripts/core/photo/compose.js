@@ -3,11 +3,11 @@
 // its cell's light, its distance), one covered a little or in a mob's shadow a copy of the surface behind it (part CLONE) painted through that surface's
 // own painter. Work in small steps: one cell, one mob or a few hundred pixels each. Pure, deterministic, no Minecraft imports.
 import { depthCode, KIND_BLOCK, KIND_ENTITY, FLAG_EMISSIVE, FLAG_GLASS, FLAG_WATER, HEAT_BODY } from "../pixel.js";
-import { shapeOf, typeColour, albedoOf, thinHeat, SHADE } from "./blocks.js";
+import { shapeOf, padTurn, typeColour, albedoOf, thinHeat, SHADE } from "./blocks.js";
 import { bare } from "./looks.js";
 import { mobModel, boxModel } from "./mobs.js";
 import { infoOf, picturePixel, today } from "./picture.js";
-import { plantOf, CANE_FAR, PLAINS } from "./plants.js";
+import { plantOf, PLAINS } from "./plants.js";
 import { createCanvas, moreCanvas, drawQuad, drawPending, drawShadow, surfaceDepth, backDepth, rayLength, sunk, cellHash } from "./raster.js";
 import { pointOn, createPoint, overId, UP, DOWN, NORTH, SOUTH, EAST, WEST } from "./surface.js";
 import { kindOf, statesOf, THIN_FAR } from "./thin.js";
@@ -21,8 +21,6 @@ const LIGHT = 255 << 14;
 export const OWNER = 1, CLONE = 2;
 /** The grass ground of the plains in full light (develop.js TINT_TEXTURE over its table's entry), 0..1. */
 const GROUND = [82 / 255, 105.5 / 255, 51 / 255];
-/** From this many texels a pixel on a plant is one sheet turned to the eye. */
-const FLAT_FROM = 3.4;
 /** Built things and mobs are drawn from a sharper level of their pictures than one texel a pixel: their thin lines count more than their smoothness. */
 const SHARP = 0.75;
 /** A mob or a cell drawn with fewer texels a pixel than this is large in the picture: each of its faces is a step of its own. */
@@ -38,17 +36,6 @@ const COPIES = 0, CANVAS = 1, GRASS = 2, CELLS = 3, CHOOSE = 4, DRAW = 5, TONES 
 
 /** What a photo is composed with. far: the farthest plant or thin thing drawn, in blocks; mobs, shadows: whether mobs and their shadows are. */
 export const BEST = Object.freeze({ far: THIN_FAR, mobs: true, shadows: true, deep: Infinity });
-
-/** The same picture with the cover of two sheets behind each other: a crossed plant seen as one sheet. */
-const doubled = new WeakMap();
-function twice(tex) {
-    let t = doubled.get(tex);
-    if (t === undefined) {
-        t = { w: tex.w, h: tex.h, fine: tex.fine, levels: tex.levels.map((l) => { const px = Float32Array.from(l.px); for (let q = 0; q < px.length; q += 5) { const a = px[q + 3]; if (a > 0 && a < 1) { const b = 1 - (1 - a) * (1 - a), k = b / a; px[q] *= k; px[q + 1] *= k; px[q + 2] *= k; px[q + 3] = b; } } return { w: l.w, h: l.h, px }; }) };
-        doubled.set(tex, t);
-    }
-    return t;
-}
 
 /** @param {any} P picture.js preparePicture's, its tables still the frame's own @param {any[]} cells the thin things, settled @param {any[]} beasts the mobs, placed: both as film.js openFilmSteps gives them @param {Readonly<{ far: number, mobs: boolean, shadows: boolean, deep: number }>} [options] */
 export function createCompose(P, cells, beasts, options = BEST) {
@@ -90,7 +77,6 @@ function chooseCells(S, from, to) {
         const x = q.x + 0.5 - C.ex, y = q.y + 0.5 - C.ey, z = q.z + 0.5 - C.ez, d = x * x + y * y + z * z, k = kindOf(q.type);
         if (k === null || d > far || (k.fam === "plant" && x * x + z * z < 0.45 && Math.abs(y) < 2)) continue;
         todo.push({ d, q, e: null });
-        if (bare(q.type) === "reeds") S.cane.add(q.x + "," + q.y + "," + q.z);
     }
 }
 /** The mobs, and all in order: near things first, what is behind them is then skipped a pixel at a time. */
@@ -130,7 +116,7 @@ export function stepCompose(S) {
     if (S.stage === COPIES) return copies(S) || next(S, CANVAS);
     if (S.stage === CANVAS) {
         if (S.C !== null) return moreCanvas(S.C) || next(S, GRASS);
-        S.C = createCanvas({ ...S.P, rec: S.rec0, words: S.words0, deep: S.options.deep }); S.found = []; S.cane = new Set();
+        S.C = createCanvas({ ...S.P, rec: S.rec0, words: S.words0, deep: S.options.deep }); S.found = [];
         return true;
     }
     if (S.stage === GRASS) return some(S, Math.ceil((S.rec0.sid.length - (SAMPLE >> 1)) / SAMPLE), 900, sampleGrass) || next(S, CELLS);
@@ -203,7 +189,7 @@ function drawCell(S, q, d2) {
     const depth = Math.max(0.3, (x + 0.5) * C.f.x + (y + 0.5) * C.f.y + (z + 0.5) * C.f.z);
     if (k.fam === "plant") { drawPlant(S, q, k, x + q.ox, y - q.sink, z + q.oz, 16 * C.pix * depth); return; }
     const px = 16 * C.pix * depth * SHARP;
-    const s = shapeOf(k.fam, k.name, q.v); if (s === null) return;
+    const s = shapeOf(k.fam, k.name, k.fam === "lily" ? padTurn(q.x, q.y, q.z) : q.v); if (s === null) return;
     const o = owner(S, q.type, q.x + 0.5, q.y + 0.5, q.z + 0.5, q.light, s.emissive === true, false, thinHeat(k.fam, k.name));
     if (o === 0) return;
     const tint = s.colour ? [s.colour[0] / 255, s.colour[1] / 255, s.colour[2] / 255] : s.tinted ? tintAt(S, q, x + 0.5, y, z + 0.5) : null, bias = s.keep ? 1 + 0.1 / Math.sqrt(d2) : 1;
@@ -236,39 +222,42 @@ function billboard(C, tex, x, y, z, w, h, px, k, tint, o, off = 0) {
 }
 /** Crossed sheets span 0.9 of the cell each way; four-sheet crops stand a quarter in from each side. */
 const X0 = 0.05, X1 = 0.95;
-/** With fewer texels a pixel than this a tuft stands right before the lens (a texel covers three pixels or more: 2 blocks at 160 x 120, 3 at 240 x 180). */
-const CLOSE = 0.3;
+/** From this many texels a pixel across on a stalk of cane is drawn without its leaves. */
+const LEAFY = 1.3;
+/** From this many texels a pixel on a stalk is thinner than a pixel, and samples of its sheets would miss most of them: a block of cane is one sheet of whole pixels. */
+const THREADS = 2.4, CANE_WIDE = 1.15;
+/** One of cane's two sheets (side 1 or -1), seen from the side the eye is on: a stalk's light half is always on the left. */
+function upright(C, p, x, y, z, side, texels, tint, o) {
+    const W = X1 - X0, mx = x + 0.5, mz = z + 0.5, turn = side * mx - mz, f = turn > 0 ? 1 : -1, ax = f * W, az = f * side * W;
+    const c = Math.abs(turn) / (Math.SQRT2 * Math.hypot(mx, mz) + 1e-9), across = texels / (W * Math.SQRT2 * Math.max(c, 0.02));
+    drawQuad(C, mx - ax / 2, y, mz - az / 2, ax, 0, az, 0, 1, 0, across < LEAFY ? p.tex : p.far(), 1, 1, tint, o, 1);
+}
 function drawPlant(S, q, k, x, y, z, texels) {
-    const C = S.C, sheet = texels > FLAT_FROM, hash = cellHash(q.x, q.y, q.z), cane = k.name === "reeds", p = plantOf(k.name, cane ? { top: !S.cane.has(q.x + "," + (q.y + 1) + "," + q.z) } : statesOf(k.name, q.v), cane ? cellHash(q.x, 0, q.z) + q.y : hash);
+    const C = S.C, p = plantOf(k.name, statesOf(k.name, q.v), cellHash(q.x, q.y, q.z));
     if (p === null) return;
-    const h = p.tall ?? 1, tex = p.close !== undefined && texels < CLOSE ? p.close() : p.tex, o = owner(S, q.type, q.x + 0.5 + q.ox, q.y + h / 2, q.z + 0.5 + q.oz, q.light, false, false, thinHeat(k.fam, k.name));
+    const h = p.tall ?? 1, o = owner(S, q.type, q.x + 0.5 + q.ox, q.y + h / 2, q.z + 0.5 + q.oz, q.light, false, false, thinHeat(k.fam, k.name));
     if (o === 0) return;
     let tint = p.own || p.dry ? null : tintAt(S, q, x + 0.5, y, z + 0.5);
     if (p.green) S.owners[o].green = true;
     if (p.own) { const c = typeColour(k.name); tint = [c[0] / 255, c[1] / 255, c[2] / 255]; }
-    const per = texels * (16 / 14.4) * 0.8;   // sixteen texels over 0.9 x sqrt 2 blocks, seen slanted
-    if (p.shape === "|" && texels > CANE_FAR) {
-        drawQuad(C, x + X0, y, z + X0, X1 - X0, 0, X1 - X0, 0, h, 0, p.far(), per * 1.25, 1, tint, o, 1);
-        drawQuad(C, x + X1, y, z + X0, X0 - X1, 0, X1 - X0, 0, h, 0, p.far(), per * 1.25, 1, tint, o, 1);
+    if (p.shape === "|") {
+        const across = 16 * C.pix * Math.hypot(x + 0.5, z + 0.5), n = Math.max(2, Math.round((16 * CANE_WIDE) / across));   // the same for a whole column
+        if (across > THREADS) { billboard(C, p.threads(n), x + 0.5, y, z + 0.5, (n * across) / 16, 1, 1, 1, tint, o); return; }
+        upright(C, p, x, y, z, 1, texels, tint, o); upright(C, p, x, y, z, -1, texels, tint, o);
         return;
     }
-    if (p.shape === "|") { billboard(C, p.tex, x + 0.5, y, z + 0.5, p.wide, h, texels, 1, tint, o); return; }
     if (p.shape === "#") {
-        if (sheet) { billboard(C, twice(p.tex), x + 0.5, y, z + 0.5, 1, h, texels, 1, tint, o); return; }
         for (const e of [0.25, 0.75]) {
-            drawQuad(C, x, y, z + e, 1, 0, 0, 0, h, 0, p.tex, texels, 1, tint, o, 1);
-            drawQuad(C, x + e, y, z, 0, 0, 1, 0, h, 0, p.tex, texels, 1, tint, o, 1);
+            drawQuad(C, x, y, z + e, 1, 0, 0, 0, h, 0, p.tex, 1, 1, tint, o, 1);
+            drawQuad(C, x + e, y, z, 0, 0, 1, 0, h, 0, p.tex, 1, 1, tint, o, 1);
         }
         return;
     }
-    if (sheet) billboard(C, twice(p.tex), x + 0.5, y, z + 0.5, 0.95, h, texels, 1, tint, o);
-    else {
-        drawQuad(C, x + X0, y, z + X0, X1 - X0, 0, X1 - X0, 0, h, 0, tex, per, 1, tint, o, 1);
-        drawQuad(C, x + X1, y, z + X0, X0 - X1, 0, X1 - X0, 0, h, 0, tex, per, 1, tint, o, 1);
-    }
+    drawQuad(C, x + X0, y, z + X0, X1 - X0, 0, X1 - X0, 0, h, 0, p.tex, 1, 1, tint, o, 1);
+    drawQuad(C, x + X1, y, z + X0, X0 - X1, 0, X1 - X0, 0, h, 0, p.tex, 1, 1, tint, o, 1);
     if (p.face) {   // the sunflower's head looks east and a little up
         const fx = x + 0.62, fy = y + 0.98, front = -fx * 0.94 - (fy + 0.45) * 0.34 > 0;
-        drawQuad(C, fx, fy, z + 0.98, 0, 0, -0.96, -0.32, 0.9, 0, p.face[front ? 0 : 1], texels, 1, null, o, 1);
+        drawQuad(C, fx, fy, z + 0.98, 0, 0, -0.96, -0.32, 0.9, 0, p.face[front ? 0 : 1], 1, 1, null, o, 1);
     }
 }
 

@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { fnv, litWorld, pictureOf, run, shot } from "./photo_golden.mjs";
 import { wayBack, wayTo } from "./rings.mjs";
 import { developSteps } from "../../src/behavior_pack/scripts/core/photo/draw.js";
-import { enlarge } from "../../src/behavior_pack/scripts/core/photo/enlarge.js";
+import { enlarge, enlargeRows, HOLE, holeSteps, moreTables, startEnlarge } from "../../src/behavior_pack/scripts/core/photo/enlarge.js";
 import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
 import { codeRgb } from "../../src/behavior_pack/scripts/core/photo/palette.js";
 import { OWNER } from "../../src/behavior_pack/scripts/core/photo/compose.js";
@@ -169,4 +169,101 @@ test("draw: every step is small: 60 pixels are painted in one, 240 words read; t
         for (let round = 0; round < 5; round++) { const steps = developSteps(f.px, f.h, p); for (let k = 0, t = performance.now(); ; k++) { const q = steps.next(), now = performance.now(); best[k] = Math.min(best[k] ?? Infinity, now - t); t = now; if (q.done) break; } }
         const longest = Math.max(...best); assert.ok(best.length >= least, `${p}: ${best.length} steps`); assert.ok(longest < 10, `${p}: step ${best.indexOf(longest)} took ${longest.toFixed(1)} ms`);   // 0.1 ... 0.4 ms measured, about 1 without the compiler
     }
+});
+
+// ---- holes in near leaves, and the edges of a pool's bed ----
+/** The leaves' own tint: any, so that they are drawn as the game's. */
+const LEAFY = Object.fromEntries(["oak", "birch", "spruce", "acacia"].map((t) => [`minecraft:${t}_leaves`, { red: 0.25, green: 0.361, blue: 0.098 }]));
+/** A flat crown of leaves, 9 blocks wide and 7 high, its near side `z` blocks away; and what else stands there. */
+function crown(/** @type {string} */ type, /** @type {number} */ z, /** @type {(w: any) => void} */ more = () => {}, thick = 2) {
+    const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), LEAFY); w.fill(-4, 63, z, 4, 69, z + thick - 1, type); more(w);
+    const f = shot("crown", adapter, 3, { tod: 6000, yaw: 0, pitch: 0, reach: 96 }), open = /** @type {any} */ (run(openFilmSteps(f.px, f.h))), E = startEnlarge(open, f.h, 240, 180); while (moreTables(E)); enlargeRows(E, 0, 180);
+    const e = enlarge(open, f.h, 240, 180), S = open.rec.surfaces, name = (/** @type {any} */ s) => (s.kind === 2 ? s.type.slice(10) : "sky"), solid = Array.from(E.out.rec.sid, (id) => S[id]), shown = Array.from(e.frame.rec.sid, (id) => S[id]);
+    /** the pixels where a leaf stood and something else shows, by what shows */ const holes = new Map(); let leaves = 0, closed = 0;
+    solid.forEach((s, k) => { if (name(s).endsWith("leaves")) leaves++; if (name(s).endsWith("leaves") && name(shown[k]) !== name(s)) { const q = name(shown[k]); if (!holes.has(q)) holes.set(q, []); holes.get(q).push(k); } else if (!name(s).endsWith("leaves")) { assert.ok(name(shown[k]) === name(s) || name(shown[k]).endsWith("leaves"), `${k}`); if (name(shown[k]) !== name(s)) closed++; } });
+    // where the pixel's ray meets the crown's near side: [x, y] in blocks
+    const at = (/** @type {number} */ k) => { const a = Math.tan(Math.PI / 6), i = k % 240, j = (k / 240) | 0; return [0.5 - ((i + 0.5) / 120 - 1) * a * (4 / 3) * (z - 0.5), 65.62 + (1 - (j + 0.5) / 90) * a * (z - 0.5)]; };
+    return { f, e, E, holes, leaves, /** what the capture saw through a leaf's gap, two pixels wide, and the leaf took back */ closed, at, share: (holes.get("sky") ?? []).length / leaves, words: e.frame.words };
+}
+/** Blocks from a place on the crown's side to its rim. */
+const toRim = (/** @type {number[]} */ [x, y]) => Math.min(x + 4, 5 - x, y - 63, 70 - y);
+
+test("draw: near leaves have holes where the sky shows, many at the crown's rim, fewer inside, none deep in it", () => {
+    for (const type of ["oak_leaves", "birch_leaves", "spruce_leaves", "acacia_leaves"]) {
+        const c = crown(type, 10), near = [0, 0], inner = [0, 0], deep = [0, 0], sky = new Set(c.holes.get("sky")); assert.deepEqual([...c.holes.keys()], ["sky"], type);
+        for (let k = 0; k < 43200; k++) { const r = toRim(c.at(k)); if (r < 0.1) continue; const q = r < 0.5 ? near : r < 1.5 ? inner : r > 2 ? deep : null; if (q !== null) { q[0]++; if (sky.has(k)) q[1]++; } }
+        const [a, b, d] = [near, inner, deep].map(([n, h]) => h / n); assert.ok(deep[0] > 2000);
+        assert.ok(a > 0.08 && a < 0.25, `${type}: ${a} at the rim`); assert.ok(b > 0.002 && b < a / 2, `${type}: ${b} further in`); assert.equal(d, 0, `${type}: deep in the crown`);
+    }
+});
+
+test("draw: every kind of tree has holes of its own, the same in every development", () => {
+    const set = (/** @type {string} */ t) => crown(t, 10).holes.get("sky").join(), oak = set("oak_leaves"), birch = set("birch_leaves"), spruce = set("spruce_leaves");
+    assert.equal(oak, set("oak_leaves")); assert.ok(oak !== birch && birch !== spruce && oak !== spruce);
+    // spruce: slits, higher than wide; so more of its holes have one above than one beside
+    const [side, up] = [1, 240].map((by) => { const q = new Set(crown("spruce_leaves", 6).holes.get("sky")); return [...q].filter((k) => q.has(k + by)).length; }); assert.ok(up > side, `${up} ${side}`);
+});
+
+test("draw: leaves are solid from about 27 blocks on, the nearer the more holes; at twice the zoom twice as far", () => {
+    const share = [10, 20, 24, 30, 45].map((z) => crown("oak_leaves", z).share); assert.ok(share[1] > share[2] && share[2] > 0, `${share}`); assert.deepEqual(share.slice(3), [0, 0]);
+    const c = crown("oak_leaves", 30), open = /** @type {any} */ (run(openFilmSteps(c.f.px, c.f.h))), E = startEnlarge(open, { ...c.f.h, vfov: 32.2 }, 240, 180); while (moreTables(E)); run(holeSteps(E)); assert.notEqual(E.holes, null);
+});
+
+test("draw: through a hole only what stands farther away shows, with its own light; a trunk behind the crown goes on behind it", () => {
+    const wall = crown("oak_leaves", 8, (w) => w.fill(-20, 50, 14, 20, 66, 14, "stone")); assert.ok(wall.holes.get("stone").length > 20 && wall.holes.get("sky").length > 100);
+    for (const [k, y] of wall.holes.get("stone").map((/** @type {number} */ k) => [k, wall.at(k)[1]])) assert.ok(y < 68, `${k}: stone up at ${y}`);
+    // what stands before the crown shows through none of it
+    const post = crown("oak_leaves", 12, (w) => w.fill(0, 60, 8, 0, 66, 8, "stone")); assert.equal(post.holes.get("stone"), undefined); assert.ok(post.holes.get("sky").length > 50);
+    // a trunk just behind the leaves, seen under them: through their holes it is seen higher up than a wall far behind would be
+    const high = (/** @type {number} */ z) => { const c = crown("oak_leaves", 8, (w) => w.fill(0, 55, z, 0, 69, z, "oak_log")); return Math.max(63, ...(c.holes.get("oak_log") ?? []).map((/** @type {number} */ k) => c.at(k)[1])); }; assert.ok(high(10) > high(16) + 0.5, `${high(10)} ${high(16)}`);
+    // farther off the trunk behind a crown shows no more than what else is there: its bark was single brown pixels in the leaves
+    const bark = (/** @type {number} */ z) => { const c = crown("oak_leaves", z, (w) => w.fill(-1, 55, z + 2, 0, 69, z + 2, "oak_log"), 1), n = (c.holes.get("oak_log") ?? []).length; return n / c.leaves; }; assert.ok(bark(7) > 4 * bark(16), `${bark(7)} ${bark(16)}`);
+    // the whole record of what shows: its word, light and glass
+    const { e, E, holes } = wall, r = e.frame.rec, seen = new Set(Array.from(E.frame.words, (w, k) => [w, E.frame.rec.sid[k], E.frame.rec.over[k], E.frame.rec.light[k]].join())); for (const list of holes.values()) for (const k of list) assert.ok(seen.has([e.frame.words[k], r.sid[k], r.over[k], r.light[k]].join()), `${k}`);
+});
+
+test("draw: a pixel that looks through a hole is marked, and only it; the sun behind a crown is its glow there, not a white dot", () => {
+    for (const thick of [1, 2]) { const c = crown("oak_leaves", thick === 1 ? 4 : 10, undefined, thick), open = new Set(c.holes.get("sky")), S = c.e.frame.rec.surfaces; assert.ok(open.size > 100);
+        for (let k = 0; k < 43200; k++) { const leaf = /leaves$/.test(S[c.e.frame.rec.sid[k]].type ?? ""); if (leaf) assert.notEqual(c.e.frame.rec.edge[k], HOLE, `${k}`); else if (open.has(k)) assert.equal(c.e.frame.rec.edge[k], HOLE, `${k}`); } }
+    // a crown before the low sun, its rim across the disc
+    const { adapter, world: w } = litWorld(() => ({ L: 15, S: 15 }), LEAFY), at = { tod: 12000, yaw: 90, pitch: 0, reach: 96 }, rgb = () => { const f = shot("sun", adapter, 3, at); return { f, c: Array.from(pictureOf(f, [240, 180], "color").codes, codeRgb) }; };
+    const disc = new Set(rgb().c.flatMap((c, k) => (Math.min(...c) > 235 ? [k] : []))); assert.ok(disc.size > 100, `${disc.size}`);
+    w.fill(-10, 58, -6, -10, 66, 7, "oak_leaves"); const { f, c } = rgb(), edge = enlarge(/** @type {any} */ (run(openFilmSteps(f.px, f.h))), f.h, 240, 180).frame.rec.edge, there = [...disc].filter((k) => edge[k] === HOLE);
+    assert.ok(there.length > 5, `${there.length} holes before the disc`); for (const k of there) assert.ok(c[k][2] < 200 && c[k][0] > 150, `${k}: ${c[k]}`);
+    assert.ok([...disc].some((k) => edge[k] !== HOLE && Math.min(...c[k]) > 235), "past the rim the disc is white");
+});
+
+test("draw: a picture without near leaves is enlarged as before, and holes are looked for a few rows at a time", () => {
+    for (const v of ["n", "cave"]) { const f = film(v), open = /** @type {any} */ (run(openFilmSteps(f.px, f.h))), E = startEnlarge(open, f.h, 240, 180); while (moreTables(E)); enlargeRows(E, 0, 180); const e = enlarge(open, f.h, 240, 180); assert.ok(!open.rec.surfaces.some((/** @type {any} */ s) => /leaves/.test(s.type)), v); assert.deepEqual([e.frame.rec.sid, e.frame.words], [E.out.rec.sid, E.out.words], v); }
+    const c = crown("oak_leaves", 10), E = startEnlarge(run(openFilmSteps(c.f.px, c.f.h)), c.f.h, 240, 180); while (moreTables(E)); let n = 0; for (const _ of holeSteps(E)) n++; assert.ok(n >= 25, `${n} steps`);
+});
+
+test("draw: the steps of a pool's bed have the finer pixels' edges, not the capture's", () => {
+    const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), {}); w.fill(-30, 50, -10, 30, 63, 40, "stone").fill(-8, 60, 2, 8, 63, 16, "water").fill(-8, 60, 9, 0, 61, 16, "stone").fill(-8, 60, 12, 8, 62, 16, "stone");
+    const f = shot("bed", adapter, 3, { tod: 6000, yaw: 0, pitch: 28, reach: 96 }), open = /** @type {any} */ (run(openFilmSteps(f.px, f.h))), { frame, header } = enlarge(open, f.h, 240, 180), R = frame.rec, th = Math.tan(Math.PI / 6), p = (28 * Math.PI) / 180, solid = (/** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ z) => !/water|air/.test(String(w.get(x, y, z) ?? "air"));
+    let all = 0, right = 0;
+    for (let k = 0; k < 43200; k++) {
+        const v = R.over[k]; if (v === 0 || R.overs[v].water === 0) continue; const s = R.surfaces[R.sid[k]]; if (s.kind !== 2) continue;
+        const X = ((k % 240 + 0.5) / 120 - 1) * th * (4 / 3), Y = (1 - (((k / 240) | 0) + 0.5) / 90) * th, d = [-X, Y * Math.cos(p) - Math.sin(p), Math.cos(p) + Y * Math.sin(p)], o = header.eye, t = (s.plane - o[[1, 1, 2, 2, 0, 0][s.dir]]) / d[[1, 1, 2, 2, 0, 0][s.dir]];
+        // just behind the surface the record names there must be a block, and just before it none
+        const at = (/** @type {number} */ e) => solid(...(/** @type {[number, number, number]} */ (d.map((q, n) => Math.floor(o[n] + q * (t + e)))))); all++; if (at(0.002) && !at(-0.002)) right++;
+    }
+    assert.ok(all > 8000 && right / all > 0.985, `${right} of ${all}`);
+});
+
+test("draw: a development draws the holes and the dark corners of a pool's bed", () => {
+    const c = crown("oak_leaves", 10), rgb = Array.from(pictureOf(c.f, [240, 180], "color").codes, codeRgb), sky = c.holes.get("sky"); assert.ok(sky.length > 200);
+    for (const k of sky) assert.ok(rgb[k][2] > 200, `${k}: ${rgb[k]}`);
+    // the floor of a pool three blocks deep, of a block with next to no pattern: beside its walls it is darker than half a block away from them
+    const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), {}); w.fill(-40, 50, -40, 40, 63, 40, "white_concrete").fill(-3, 61, -3, 3, 63, 5, "water");
+    const f = shot("floor", adapter, 3, { tod: 6000, yaw: 0, pitch: 55, reach: 96 }), codes = pictureOf(f, [240, 180], "color").codes, R = enlarge(/** @type {any} */ (run(openFilmSteps(f.px, f.h))), f.h, 240, 180).frame.rec, th = Math.tan(Math.PI / 6), p = (55 * Math.PI) / 180, sum = [0, 0], n = [0, 0];
+    for (let k = 0; k < 43200; k++) {
+        const v = R.over[k], s = R.surfaces[R.sid[k]]; if (v === 0 || s.dir !== 0 || s.plane !== 61) continue; const X = ((k % 240 + 0.5) / 120 - 1) * th * (4 / 3), Y = (1 - (((k / 240) | 0) + 0.5) / 90) * th, t = (61 - 65.62) / (Y * Math.cos(p) - Math.sin(p)), z = 0.5 + (Math.cos(p) + Y * Math.sin(p)) * t, x = 0.5 - X * t;
+        const wall = Math.min(6 - z, x + 3, 4 - x), q = wall < 0.2 ? 0 : wall > 0.6 && wall < 1 ? 1 : -1; if (q >= 0) { n[q]++; sum[q] += codeRgb(codes[k])[1]; }
+    }
+    assert.ok(n[0] > 300 && n[1] > 300, `${n}`); const by = sum[0] / n[0] / (sum[1] / n[1]); assert.ok(by < 0.95 && by > 0.8, `${by}`);
+});
+
+test("draw: the capture's own gaps in the nearest leaves, two pixels wide, are drawn as fine as the other holes", () => {
+    const [near, far] = [4, 10].map((z) => crown("oak_leaves", z, undefined, 1)); assert.ok(near.closed > 1000, `${near.closed}`); assert.equal(far.closed, 0);
 });

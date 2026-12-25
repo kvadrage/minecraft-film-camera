@@ -35,10 +35,10 @@ export const OTHERS = Object.freeze({ bw: SIZES.slice(0, 2), night: SIZES.slice(
 export const othersOf = (film) => Object.fromEntries(Object.entries(OTHERS).map(([p, sizes]) => [p, sizes.map((size) => fnv(pictureOf(film, size, /** @type {any} */ (p)).codes))]));
 
 const plain = (/** @type {readonly number[]} */ [w, h], /** @type {(x: number, y: number) => number} */ of) => ({ w, h, codes: Uint16Array.from({ length: w * h }, (_, k) => of(k % w, Math.floor(k / w))) });
-/** The stored pictures: of which film, or which made-up codes, how large, how much room its text had. The made-up ones hold what no film's picture does: greys, the last code there is (a gap of thirteen bits). */
+/** The stored pictures: of which film, or which made-up codes, how large, how much room its text had. The made-up ones hold what no film's picture does, whatever it looks like: as many colours as there may be, greys, the last code there is (a gap of thirteen bits). */
 export const TEXTS = Object.freeze([
     { name: "240x180, as drawn", view: "c", size: SIZES[0], room: 11400 }, { name: "160x120", view: "c", size: SIZES[1], room: 11400 }, { name: "120x90", view: "c", size: SIZES[2], room: 11400 },
-    { name: "made simpler by the ladder", view: "d", size: SIZES[0], room: 11400 }, { name: "512 colours", view: "n", size: SIZES[1], room: 11400 },
+    { name: "made simpler by the ladder", view: "d", size: SIZES[0], /** what a snapshot with a long header leaves (codec.test keeps it in one) */ room: 11200 }, { name: "512 colours", codes: (/** @type {number} */ x, /** @type {number} */ y) => ((((x * y) >> 5) + 5 * (y >> 3)) & 511) * 8 + 3, size: SIZES[1], room: 11400 },
     { name: "greys, as black and white has them", codes: (/** @type {number} */ x, /** @type {number} */ y) => 4096 + ((((x * x) >> 7) + y * 3) & 255), size: SIZES[1], room: 11400 },
     { name: "one grey", codes: () => 4351, size: SIZES[0], room: 11400 }, { name: "one colour, the last code", codes: () => 5887, size: SIZES[0], room: 11400 },
 ]);
@@ -98,11 +98,11 @@ function pondWorld() {
     return adapter;
 }
 /** One made-up shot. @returns {{ view: string, h: Record<string, any>, px: string }} */
-export function shot(/** @type {string} */ view, /** @type {any} */ world, /** @type {number} */ setting, /** @type {{ tod: number, yaw: number, pitch: number, reach: number, entities?: any[] }} */ { tod, yaw, pitch, reach, entities = [] }) {
+export function shot(/** @type {string} */ view, /** @type {any} */ world, /** @type {number} */ setting, /** @type {{ tod: number, yaw: number, pitch: number, reach: number, land?: number, wx?: string, entities?: any[] }} */ { tod, yaw, pitch, reach, land = 0, wx = "clear", entities = [] }) {
     const set = /** @type {NonNullable<ReturnType<typeof settingOf>>} */ (settingOf(setting)), [w, h] = set.rays;
-    const sky = { dim: "minecraft:overworld", biome: "minecraft:plains", tod, wx: "clear", uw: 0 }, eye = [0.5, 65.62, 0.5], vfov = 60;
+    const sky = { dim: "minecraft:overworld", biome: "minecraft:plains", tod, wx, uw: 0 }, eye = [0.5, 65.62, 0.5], vfov = 60;
     const job = createCapture({
-        origin: v(eye[0], eye[1], eye[2]), yaw, pitch, vfov, w, h, air: set.air, maxReach: reach, heightRange: { min: -64, max: 320 }, sky: { ...sky, yaw, pitch }, entities,
+        origin: v(eye[0], eye[1], eye[2]), yaw, pitch, vfov, w, h, air: set.air, maxReach: reach, landReach: land, heightRange: { min: -64, max: 320 }, sky: { ...sky, yaw, pitch }, entities,
         plantPass: true, mobModels: true, adaptive: true, ownBlocks: true, biomeTints: true, materials: true,
     }, world);
     while (!captureDone(job)) stepCapture(job, 1);

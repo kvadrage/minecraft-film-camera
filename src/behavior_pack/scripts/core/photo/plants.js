@@ -153,25 +153,30 @@ function spike(from, to, seed) {
     for (let y = 0; y < 16; y++) { const q = from + ((to - from) * (y + 0.5)) / 16; for (let x = 0; x < 16; x++) if (Math.abs(x - 7.5) < q) a.set(x, y, dim([255, 255, 255], (x < 7.5 ? 1.08 : 0.86) * (0.9 + r() * 0.2) * (y % 5 === 0 ? 0.9 : 1)), 1); }
     return a;
 }
-/** Near by, where its stalks can be told apart, cane is one sheet always turned to the eye, this many blocks wide. */
-const CANE_WIDE = 1.2;
+/** Its tones on the game's screen in full light: a stalk's light and dark half, the same two just above a joint and in the joint, a leaf's upper and lower square. */
+const CANE = { stalk: [[96, 160, 40], [74, 122, 30]], above: [[130, 174, 74], [85, 141, 34]], joint: [[74, 122, 30], [59, 98, 24]], leaf: [[82, 174, 17], [66, 141, 14]] };
+/** Stalks a sheet, texels from one to the next, rows from joint to joint. */
+const STALKS = 4, APART = 4, JOINTS = 8;
 /**
- * With more texels a pixel than this a stalk is narrower than one and a half pixels, and cane is what it is in the world, two crossed sheets. On the game's screen such a
- * clump is a closed green wall as wide as its wider sheet, with a level top: so out here the stalks stand side by side (stalks apart, only the middle, where both sheets are
- * seen, closed: a stand looked like a cone).
+ * One sheet of cane: four flat stalks, a light and a dark texel wide, two texels of room between them. Every eighth row a dark joint with a light band above it, each
+ * stalk's at a height of its own; at a joint a leaf two texels high on one side, at the next one on the other. The rows repeat with the block, and every block has the
+ * same drawing: so a stalk goes on through a whole column, and all canes end at one height. far: for a sheet with less than a pixel a texel: no leaves, they would be
+ * loose dots, a joint dark on both halves, its light band half as strong.
  */
-export const CANE_FAR = 2;
-/**
- * Cane: four thin upright stalks with room between them, each light on one side and dark on the other, a darker ring at every joint, a short leaf at one of them.
- * `top`: the uppermost block, whose stalks end at their own heights. `far`: six stalks side by side (see CANE_FAR).
- */
-function cane(seed, top, far = false) {
-    const a = new Art(20, 16), r = rng(seed), light = [106, 170, 47], mid = [94, 154, 41], dark = [62, 110, 26], ring = [60, 106, 26], leaf = [72, 130, 31];
-    for (let q = 0; q < (far ? 6 : 4); q++) {
-        const x = far ? Math.round((10 * q) / 3) : 5 * q + 1 + (r() < 0.4 ? 1 : 0), off = Math.floor(r() * 6), h = top ? 16 - Math.floor(r() * (far ? 2 : 4)) : 16, side = r() < 0.5 ? -1 : 1;
-        for (let y = 0; y < h; y++) { const joint = (y + off) % 6 === 0; a.set(x, y, joint ? ring : light, 1).set(x + 1, y, joint ? ring : mid, 1).set(x + 2, y, joint ? dim(ring, 0.8) : dark, 1); }
-        const y = 6 - off + (r() < 0.5 ? 6 : 0), e = side > 0 ? x + 3 : x - 1; if (y + 2 < h) a.set(e, y, leaf, 1).set(e, y + 1, leaf, 1).set(e + side, y + 2, dim(leaf, 1.15), 1);
+function cane(far) {
+    const a = new Art(STALKS * APART, 16), { stalk, joint, above, leaf } = CANE;
+    for (let q = 0; q < STALKS; q++) {
+        const x = APART * q + 1, off = (3 * q + 2) % JOINTS;
+        for (let y = 0; y < 16; y++) for (const e of [0, 1]) { const k = (y - off + 16) % JOINTS; a.set(x + e, y, k === 0 ? joint[far ? 1 : e] : k === 1 ? mix(stalk[e], above[e], far ? 0.5 : 1) : stalk[e], 1); }
+        if (!far) for (const n of [0, 1]) { const e = (q + n) % 2 ? x + 2 : x - 1, y = off + (JOINTS - 2) * n; a.set(e, y, leaf[1], 1).set(e, y + 1, leaf[0], 1); }
     }
+    return a;
+}
+
+/** A block of cane as wide as n pixels, too far for its texels: one column a pixel, light, dark and open in turn, a joint a stalk. */
+function threads(n) {
+    const a = new Art(n, 4), { stalk, joint } = CANE;
+    for (let x = 0; x < n; x++) if (x % 3 < 2) for (let y = 0; y < 4; y++) a.set(x, y, n > 3 && y === (x - (x % 3)) % 4 ? joint[x % 3] : stalk[x % 3], 1);
     return a;
 }
 
@@ -180,22 +185,17 @@ const shortTuft = (v) => bake(blades(new Art(16, 16), rng(11 + v), 13, 7, 15, 0.
 const tallTuft = (v) => bake(blades(new Art(16, 32), rng(23 + v), 17, 13, 31, 0.22, TALL[0], TALL[1], 1, rng(223 + v)));
 
 /**
- * The drawing for a plant. shape: "x" two crossed sheets, "#" four sheets, "|" cane; tex: its picture, sampled six times a pixel (raster.js drawFine); close: the same
- * for right before the lens, where a texel covers several pixels, sampled once; far: cane from CANE_FAR on, sampled once; green: it shares the lawn's hue; dry, own:
- * its colours are its own, not tinted by the biome, or shares of its block's colour.
+ * The drawing for a plant. shape: "x" two crossed sheets, "#" four sheets, "|" cane; tex: its picture, sampled once a pixel at every distance: blades and petals keep
+ * their own tones, as on the game's screen (a mean of six samples washed them out); far, threads: cane without its leaves, and too far for its texels; green: it
+ * shares the lawn's hue; dry, own: its colours are its own, not tinted by the biome, or shares of its block's colour.
  * @param {string} name without "minecraft:" @param {Record<string, any>} st its states (thin.js statesOf) @param {number} hash of its place: which of its drawings
  * @returns {{ tex: any, shape: string, tall?: number, [more: string]: any } | null}
  */
 export function plantOf(name, st, hash) {
-    const p = drawingOf(name, st, hash);
-    if (p !== null) p.tex.fine = true;
-    return p;
-}
-function drawingOf(name, st, hash) {
     const v = hash & 1;
     switch (name) {
-        case "short_grass": return { shape: "x", green: true, tex: kept("g" + v, () => shortTuft(v)), close: () => kept("gc" + v, () => shortTuft(v)) };
-        case "tall_grass": return { shape: "x", green: true, tall: 2, tex: kept("tg" + v, () => tallTuft(v)), close: () => kept("tgc" + v, () => tallTuft(v)) };
+        case "short_grass": return { shape: "x", green: true, tex: kept("g" + v, () => shortTuft(v)) };
+        case "tall_grass": return { shape: "x", green: true, tall: 2, tex: kept("tg" + v, () => tallTuft(v)) };
         case "short_dry_grass": case "tall_dry_grass": return { shape: "x", dry: true, tex: kept(name, () => bake(blades(new Art(16, 16), rng(5), name[0] === "t" ? 11 : 9, 5, name[0] === "t" ? 15 : 9, 0.5, [140, 112, 62], [186, 154, 92]))) };
         case "fern": return { shape: "x", green: true, tex: kept("fern", () => { const a = new Art(16, 16); frond(a, 7, 0, -0.55, 11, FERN[0], FERN[1]); frond(a, 8, 0, 0.55, 11, FERN[0], FERN[1]); frond(a, 7.5, 0, 0, 14, dim(FERN[0], 1.1), FERN[1]); return bake(a); }) };
         case "large_fern": return { shape: "x", green: true, tall: 2, tex: kept("lfern", () => { const a = new Art(16, 32); for (const [l, n] of [[-0.42, 17], [0.42, 17], [-0.2, 24], [0.2, 23], [0, 29]]) frond(a, 7.5 + Math.sign(l), 0, l, n, FERN[0], FERN[1]); return bake(a); }) };
@@ -203,7 +203,7 @@ function drawingOf(name, st, hash) {
         case "firefly_bush": return { shape: "x", tex: kept("ffb", () => { const a = heap(new Art(16, 16), rng(43), 7.5, 4, 8, 9, 0.7, [52, 74, 40], [92, 110, 58], 0); for (const [x, y] of [[4, 9], [10, 11], [12, 6], [7, 7]]) a.set(x, y, [236, 220, 120]); return bake(a); }) };
         case "deadbush": return { shape: "x", tex: kept("dead", () => bake(twigs())) };
         case "sweet_berry_bush": return { shape: "x", tex: kept("sbb" + st.growth, () => { const g = st.growth ?? 3, a = heap(new Art(16, 16), rng(47), 7.5, 4, g ? 8 : 4, g ? 9 : 6, 0.72, [40, 80, 48], [62, 112, 70], 0); if (g > 1) for (const [x, y] of [[3, 6], [7, 9], [11, 7], [9, 4], [5, 3], [13, 4]]) a.set(x, y, [160, 26, 28]).set(x, y - 1, [120, 18, 22]); return bake(a); }) };
-        case "reeds": { const u = hash & 7, top = st.top !== false; return { shape: "|", wide: CANE_WIDE, tex: kept("cane" + u + top, () => bake(cane(61 + u, top))), far: () => kept("canf" + u + top, () => bake(cane(61 + u, top, true))) }; }
+        case "reeds": return { shape: "|", tex: kept("cane", () => bake(cane(false))), far: () => kept("canf", () => bake(cane(true))), threads: (n) => kept("cant" + n, () => bake(threads(n))) };
         case "wheat": { const g = st.growth ?? 7, k = g / 7; return { shape: "#", tex: kept("wheat" + g, () => bake(rows(rng(71), 2 + g * 1.9, mix([40, 120, 20], [150, 122, 46], k), mix([80, 160, 40], [196, 164, 72], k), g > 5 ? [[214, 180, 84], [178, 140, 56]] : null))) }; }
         case "carrots": { const g = Math.min(3, (st.growth ?? 7) >> 1); return { shape: "#", tex: kept("car" + g, () => bake(leafy(rng(73), 4 + g * 2.6, [34, 104, 18], [76, 164, 40], g > 2 ? [214, 122, 34] : null))) }; }
         case "potatoes": { const g = Math.min(3, (st.growth ?? 7) >> 1); return { shape: "#", tex: kept("pot" + g, () => bake(leafy(rng(79), 4 + g * 2.4, [52, 116, 34], [96, 160, 62], g > 2 ? [198, 178, 96] : null))) }; }

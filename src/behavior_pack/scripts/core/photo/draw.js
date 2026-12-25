@@ -5,10 +5,10 @@
 import { settingOf } from "./settings.js";
 import { openFilmSteps } from "./film.js";
 import { frameGround, moreSoft, picturePixels, preparePicture, softPixels } from "./picture.js";
-import { enlargeRows, moreTables, startEnlarge } from "./enlarge.js";
+import { enlargeRows, holeSteps, moreTables, startEnlarge } from "./enlarge.js";
 import { BEST, createCompose, endCompose, painterOf, stepCompose } from "./compose.js";
 import * as patterns from "./patterns.js";
-import { blendSteps } from "./air.js";
+import { bedSteps, blendSteps, lampSteps } from "./air.js";
 import { PROCESSES } from "./processes.js";
 
 /** What picture.js asks for a colour, by process. Plain objects: an engine without JIT reads them faster than a module's namespace. */
@@ -32,7 +32,7 @@ export function* developSteps(px, header, process, size) {
     yield; const ground = how.heat ? null : frameGround(film, header); yield;
     let frame = film, hd = header;
     if (w !== header.w) {
-        const E = startEnlarge(film, header, w, h); do yield; while (moreTables(E));
+        const E = startEnlarge(film, header, w, h); do yield; while (moreTables(E)); yield* holeSteps(E);
         for (let y = 0; y < h; y += ENLARGE_ROWS) { enlargeRows(E, y, Math.min(h, y + ENLARGE_ROWS)); yield; }
         frame = E.out; hd = E.header;
     }
@@ -40,7 +40,7 @@ export function* developSteps(px, header, process, size) {
     /** @type {any} */ let S = null;
     try {
         yield;
-        if (!how.heat) { while (moreSoft(P)) yield; yield* blendSteps(P); yield; }
+        if (!how.heat) { while (moreSoft(P)) yield; yield* blendSteps(P); yield; yield* bedSteps(P); yield; yield* lampSteps(P, film.cells); yield; }
         S = createCompose(P, film.cells, film.beasts, how.deep === undefined ? BEST : { ...BEST, deep: how.deep }); do yield; while (stepCompose(S));
         const codes = new Uint16Array(w * h);
         if (how.heat) yield* how.heat(P, codes);

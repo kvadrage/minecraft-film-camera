@@ -88,6 +88,56 @@ function stones(seed, n, seam, shade, tone) {
         return edge < 0.9 ? -seam : q[2] - (oy / 3) * shade * (edge < 2.4 ? 1 : 0.4);
     });
 }
+/**
+ * Rows of short dashes: every row is filled with runs of the given lengths, each in one of the given tones and never in the tone of the run before it. Of a few drawings
+ * of a row the one least like the row above is taken, so dashes neither stack up nor line up; the last row minds the first one too, which lies under it in the next block.
+ */
+function dashes(seed, lens, tones, tries = 6) {
+    const r = random(seed), t = blank(), row = new Float32Array(16);
+    for (let y = 0; y < 16; y++) {
+        let least = Infinity;
+        for (let n = 0; n < tries; n++) {
+            const from = (r() * 16) | 0; let x = 0, tone = NaN, first = NaN;
+            while (x < 16) {
+                const l = lens[(r() * lens.length) | 0]; let v = tones[(r() * tones.length) | 0];
+                for (let k = 0; k < 9 && (v === tone || (x + l >= 16 && v === first)); k++) v = tones[(r() * tones.length) | 0];
+                if (x === 0) first = v; tone = v;
+                for (let k = 0; k < l && x < 16; k++, x++) row[(from + x) & 15] = v;
+            }
+            let like = 0; for (let q = 0; q < 16; q++) like += row[q] * ((y > 0 ? t[at(q, y - 1)] : 0) + (y === 15 ? t[q] : 0));
+            if (like < least) { least = like; t.set(row, y << 4); }
+        }
+    }
+    return t;
+}
+/** The same tile with rows and columns changed: dashes that stand upright. */
+const upright = (t) => each(blank(), (x, y) => t[(x << 4) | y]);
+/**
+ * Rough stones set close, three or four texels each: a light crown up on the left, a middling body, a dark foot; black where they part. n: how many. Every stone is a
+ * little blot grown texel by texel from its place, so none has the round outline of stones().
+ */
+function knobs(seed, n) {
+    const r = random(seed), own = new Int8Array(256).fill(-1), c = [];
+    for (let i = 0; i < n; i++) {
+        let best = [0, 0], bd = -1;
+        for (let k = 0; k < 14; k++) {
+            const x = (r() * 16) | 0, y = (r() * 16) | 0; let d = 99;
+            for (const q of c) { const dx = Math.abs(q[0] - x), dy = Math.abs(q[1] - y); d = Math.min(d, Math.hypot(Math.min(dx, 16 - dx), Math.min(dy, 16 - dy))); }
+            if (d > bd) { bd = d; best = [x, y]; }
+        }
+        c.push(best);
+    }
+    const put = blank(-1.15), size = c.map(() => 3 + ((r() * 2) | 0));
+    c.forEach(([x0, y0], i) => {
+        const w = size[i], h = r() < 0.6 ? 3 : 4, tone = (r() - 0.5) * 0.5;
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+            const corner = (x === 0 || x === w - 1) && (y === 0 || y === h - 1); if (corner && (x + y > 0 || r() < 0.5) && r() < 0.8) continue;
+            const q = at(x0 + x, y0 + y); if (own[q] >= 0) continue;
+            own[q] = i; put[q] = (x + y < 2 ? 1.5 : y === h - 1 || x === w - 1 ? -0.55 : x + y < 4 ? 0.65 : 0.05) + tone;
+        }
+    });
+    return put;
+}
 /** A frame of one texel round the tile. */
 const frame = (t, v, w = 1) => each(t, (x, y, o) => (x < w || y < w || x > 15 - w || y > 15 - w ? v : o));
 
@@ -95,11 +145,17 @@ const frame = (t, v, w = 1) => each(t, (x, y, o) => (x < w || y < w || x > 15 - 
 
 // Lawn, earth and sand: nearly every texel is a blade, a crumb, a grain of its own. Measured on the game's screens (tools/blotch.mjs): the brightness of two texels
 // side by side is all but independent there (correlation 0.02 to 0.11). Larger blotches look like waves in cloth as soon as the ground is seen at a slant.
-/** A lawn: single blades, lighter and darker, some of two texels. */
-const lawn = () => strokes(mix(soft(11, 4, 4), 0.12, soft(12, 1, 1), 1), 13, 14, 2, [[0, 1], [1, 1], [-1, 1]], 0.8);
-/** Earth: crumbs of one texel, some of two, on a hint of blotches. */
-const earth = () => strokes(mix(soft(21, 4, 4), 0.12, soft(22, 2, 2), 0.25, soft(24, 1, 1), 1), 23, 10, 2, [[1, 0], [0, 1]], 1);
-const fine = () => mix(soft(31, 1, 1), 1, soft(32, 2, 2), 0.2, soft(33, 8, 4), 0.1);
+/** A lawn: single blades, some of two texels, in five plain greens. */
+const lawn = () => dashes(11, [1, 1, 1, 1, 2], [-1.7, -1.2, -0.75, -0.75, -0.15, -0.15, 0.75, 0.75, 1.35, 2.4], 3);
+const crumbs = () => dashes(21, [1, 1, 1, 2, 2], [-1.2, -1.2, -0.6, -0.6, -0.6, 0.5, 0.5, 0.9, 2.1], 3);
+/** Earth: crumbs of one or two texels in four browns, each plain, and a few grey grits among them. */
+function earth() {
+    const t = each(crumbs(), (x, y, v) => 1 + 0.23 * v), r = random(22), p = [t, t.slice(), t.slice()];
+    for (let i = 0; i < 8; i++) { const q = at(((i & 3) * 4 + r() * 4) | 0, ((i >> 1) * 4 + r() * 4) | 0), f = 0.85 + 0.35 * r(); p[0][q] = 0.97 * f; p[1][q] = 1.33 * f; p[2][q] = 1.97 * f; }
+    return p;
+}
+/** Sand: grains of a texel or two, most of them alike, a few pale. */
+const fine = () => dashes(31, [1, 1, 2], [-1.3, -0.8, -0.8, 0, 0, 0, 0.9, 0.9, 2.4], 3);
 const pebbles = () => mix(stones(41, 24, 0.8, 0.5, 1), 1, soft(42, 1, 1), 0.2);
 /** Furrows of a tilled field. */
 const furrows = () => each(mix(soft(51, 2, 2), 0.35), (x, y, o) => o + [0.9, 0.4, -1.3, -0.3][y & 3]);
@@ -112,9 +168,9 @@ const fringe = () => { const d = [3, 4, 3, 2, 3, 5, 4, 3, 3, 2, 4, 3, 5, 3, 2, 4
 
 // ── stone ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Rock: long flat blotches and a few cracks. */
-const rock = () => strokes(mix(soft(71, 8, 2), 0.9, soft(72, 4, 4), 0.5, soft(73, 2, 2), 0.25), 74, 13, 5, [[1, 0]], 0.75);
-const cobbles = () => mix(stones(81, 10, 1.5, 0.75, 0.55), 1, soft(82, 1, 1), 0.14);
+/** Rock: level dashes of one texel's height in a few close greys. */
+const rock = () => dashes(71, [1, 2, 2, 3, 3, 4], [-2, -0.95, -0.95, -0.95, 0.15, 0.15, 0.15, 0.15, 1.6, 1.6], 5);
+const cobbles = () => knobs(81, 26);
 const rubble = () => mix(stones(83, 13, 1.25, 0.6, 0.7), 1, soft(84, 2, 1), 0.2);
 /** Grains of two minerals. */
 const speckle = () => mix(soft(91, 1, 1), 0.6, soft(92, 2, 2), 0.85, soft(93, 4, 4), 0.3);
@@ -122,8 +178,11 @@ const polished = () => { const t = mix(speckle(), 0.8); add(t, 0, 0, 15, 0, 0.7)
 const slate = () => mix(soft(101, 4, 1), 1, soft(102, 8, 2), 0.5, soft(103, 2, 2), 0.25);
 const veins = () => strokes(mix(soft(111, 4, 4), 0.8, soft(112, 2, 2), 0.35), 113, 11, 6, [[1, 1], [1, -1], [1, 0]], 0.9);
 const columns = () => mix(soft(121, 2, 16), 1, soft(122, 1, 8), 0.7, soft(123, 2, 2), 0.2);
-/** Sandstone's side: a smooth cap, courses below, a line at the foot. */
-const courses = () => each(mix(soft(131, 8, 1), 0.5, soft(132, 2, 2), 0.25), (x, y, o) => o + (y < 3 ? 0.55 : y === 3 ? -1.2 : y === 8 ? -0.8 : y === 12 ? -0.9 : y === 15 ? -1.2 : 0.2));
+/** Sandstone's side: a pale cap of two rows, a brown line under it, and a crumbly body: pale lumps with broken brown cracks between them. */
+const courses = () => {
+    const s = stones(131, 15, 9, 0, 0.4), r = random(132);
+    return each(blank(), (x, y) => { const o = s[(y << 4) | x]; return y === 0 ? 1.35 + (r() - 0.5) * 0.3 : y === 1 ? 0.3 + (r() - 0.5) * 0.7 : y === 2 ? -1.5 + (r() - 0.5) * 0.3 : o < -5 ? (r() < 0.62 ? -1.45 + r() * 0.5 : 0.1) : r() < 0.35 ? 1.1 : 0.45 + o * 0.6; });
+};
 const slabEdge = () => frame(mix(soft(141, 4, 4), 0.35, soft(142, 1, 1), 0.2), -1.4);
 
 // ── masonry ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -143,11 +202,11 @@ function bond(seed, w, h, joint, tone, bevel) {
  * roof in f, three places, brick and mortar told apart by their share of red): brick 1.00 / 0.88 / 0.83 of the wall's mean with a spread of 0.15, mortar 1.01 / 1.32 / 1.47
  * with 0.09. The first drawing let two bricks of eight stray to orange instead: from ten blocks on they were single red dashes on a plain wall.
  */
-function bricks() {
+function bricks(calm = false) {
     const r = random(151), p = [blank(), blank(), blank()], brick = [1, 0.88, 0.83], mortar = [1.01, 1.32, 1.47], own = Array.from({ length: 8 }, (_, i) => 1 + ((i * 5) % 8 - 3.5) * 0.022);
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-        const row = y >> 2, sx = (x + (row & 1) * 4) & 15, iy = y & 3, ix = sx & 7, joint = iy === 3 || ix === 7, c = joint ? mortar : brick;
-        const f = (1 + (r() * 2 - 1) * 0.08) * (joint ? (iy === 3 ? 0.96 : 1.1) : own[row * 2 + (sx >> 3)] * (1.17 - iy * 0.14 - ix * 0.02));
+        const row = y >> 2, sx = (x + (row & 1) * 4) & 15, iy = y & 3, ix = sx & 7, joint = iy === 3 || ix === 7, c = !joint ? brick : calm && iy !== 3 ? [1, 1.17, 1.27] : mortar;   // seen far the courses count: an upright joint is weaker
+        const f = calm ? (joint ? 1 : (row * 2 + (sx >> 3)) % 3 === 0 ? 0.95 : 1.02) : (1 + (r() * 2 - 1) * 0.08) * (joint ? (iy === 3 ? 0.96 : 1.1) : own[row * 2 + (sx >> 3)] * (1.17 - iy * 0.14 - ix * 0.02));
         for (let i = 0; i < 3; i++) p[i][at(x, y)] = c[i] * f;
     }
     return p;
@@ -169,14 +228,17 @@ function boards(seed, soften) {
     });
 }
 const planks = () => boards(191, 1);
-/** Bark: ridges and dark furrows that run up the trunk. */
-const bark = () => {
-    const t = mix(soft(201, 1, 8), 0.75, soft(202, 2, 8), 0.8, soft(203, 1, 4), 0.35), r = random(204);
-    for (const x0 of [1, 5, 8, 12]) { let x = x0; for (let y = 0; y < 16; y++) { if (r() < 0.18) x += r() < 0.5 ? 1 : -1; t[at(x, y)] = -1.7 + 0.5 * r(); } }
+/** Bark: narrow upright dashes, dark, middling and light ones side by side. */
+const bark = () => upright(dashes(201, [2, 3, 3, 4, 5, 7], [-2, -1.25, -1.25, -0.55, 0.2, 0.2, 0.45, 0.45, 1.4, 1.6], 3));
+/** Birch bark: pale and a little uneven, with dark dashes across, four to a block. Measured on the game's screens (four faces of three trunks): a tenth to a sixth of it dark, that at a quarter to a half of the mean. */
+const birch = () => {
+    const t = mix(dashes(211, [2, 3, 3, 4], [-0.35, 0, 0, 0.3, 0.3, 0.5]), 1);
+    for (const [x, y, w, lean] of [[2, 1, 4, 1], [10, 5, 3, 1], [4, 9, 4, -1], [12, 13, 3, -1]]) {
+        rect(t, x, y, x + w - 1, y, -3); const x1 = lean > 0 ? x + (w >> 1) : x - 1; rect(t, x1, y + 1, x1 + (w >> 1), y + 1, -2.6);
+        t[at(x - 1, y)] = -1.3; t[at(x + w, y)] = -1.3; t[at(lean > 0 ? x1 + (w >> 1) + 1 : x1 - 1, y + 1)] = -1.3;
+    }
     return t;
 };
-/** Birch bark: pale and a little uneven, with dark dashes across, four to a block. Measured on the game's screens (four faces of three trunks): a tenth to a sixth of it dark, that at a quarter to a half of the mean. */
-const birch = () => { const t = mix(soft(211, 4, 2), 0.7), r = random(212); for (let i = 0; i < 4; i++) { const x = (i * 7 + 1 + ((r() * 3) | 0)) % 16, y = 4 * i + ((r() * 2) | 0); add(t, x, y, x + 4 + (i & 1), y, -2.7); add(t, x + 1, y + 1, x + 3 + (i & 1), y + 1, -2.3); } return t; };
 const stripped = () => mix(soft(221, 1, 16), 0.9, soft(222, 2, 8), 0.6, soft(223, 1, 4), 0.25);
 /** The end of a log: rings round the middle, the bark as a rim. */
 const rings = () => each(mix(soft(231, 2, 2), 0.18), (x, y, o) => { const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5)); return d > 7 ? -2.1 : o + (((d + 0.5) | 0) % 2 ? 0.55 : -0.35); });
@@ -204,15 +266,8 @@ const staves = () => each(mix(soft(271, 1, 8), 0.4), (x, y, o) => (y === 3 || y 
 
 // The picture has few codes for a strong colour (a step of red is about 15 %): a weak pattern of soft clouds comes out as stains with hard outlines there. So cloth, clay
 // and the mild pattern of the rest are a flat ground with a few small marks, each about one step of the codes.
-/** Wool: rows of short stitches, set off from row to row like bricks, a dark row and a light one by turns, some stitches longer. Every row is whole: with stitches left out the few that stayed read as stray dashes. */
-function cloth() {
-    const r = random(284), t = blank();
-    for (let y = 1; y < 16; y += 2) for (let k = 0; k < 4; k++) {
-        const light = (y >> 1) & 1, x = 4 * k + ((y >> 2) & 1) * 2 + (light ? 1 : 0), v = (light ? 0.8 : -1) * (0.9 + 0.2 * r());
-        for (let q = 0, l = r() < 0.7 ? 3 : 2; q < l; q++) t[at(x + q, y)] = v;
-    }
-    return t;
-}
+/** Wool: every row knitted of short stitches in a few close tones, light under dark and dark under light, none in line with the next row's. */
+const cloth = () => dashes(281, [1, 2, 2, 2, 2, 3], [-1.5, -1, -0.8, -0.1, 0.1, 0.9, 0.9, 1.4], 12);
 /** A nearly smooth face: some twenty flecks of one to three texels, two of three darker. */
 function flecks() {
     const r = random(292), t = blank(), c = [];
@@ -321,9 +376,83 @@ function patched(under, k, colour, seed, share) {
     for (let q = 0; q < 256; q++) for (let i = 0; i < 3; i++) p[i][q] = (1 + under[q] * k) * (m[q] > cut ? colour[i] : 1);
     return p;
 }
+/** Cobbles with moss in small tufts over half of them. Moss takes the stones' light and dark, but less of it; its colours and the share are measured as means of the game's near face. */
+function mossCobbles() {
+    const u = knobs(85, 26), m = mix(soft(471, 2, 2), 1, soft(472, 4, 4), 0.35, soft(473, 1, 1), 0.25), cut = Array.from(m).sort((a, b) => b - a)[133], stone = [75, 75, 75], moss = [56, 65, 39];
+    return stone.map((v, i) => each(blank(), (x, y) => { const q = (y << 4) | x; return m[q] > cut ? moss[i] * (1 + 0.15 * u[q]) : v * (1 + 0.21 * u[q]); }));
+}
 const gourd = () => { const t = ribs(); for (const [x0, y0, x1, y1] of [[2, 4, 5, 6], [10, 4, 13, 6], [3, 10, 12, 12], [5, 9, 6, 9], [9, 9, 10, 9]]) rect(t, x0, y0, x1, y1, -4.2); return t; };
 const powderKeg = () => letters({ r: [186, 58, 40], d: [132, 36, 26], w: [214, 208, 200], k: [60, 56, 54] }, ["rrdrrrdrrrdrrrdr", "rrdrrrdrrrdrrrdr", "rrdrrrdrrrdrrrdr", "rrdrrrdrrrdrrrdr", "dddddddddddddddd", "wwwwwwwwwwwwwwww", "wkkkwkwwkwkkkwww", "wwkwwkkwkwwkwwww", "wwkwwkwkkwwkwwww", "wwkwwkwwkwwkwwww", "wwwwwwwwwwwwwwww", "dddddddddddddddd", "rrdrrrdrrrdrrrdr", "rrdrrrdrrrdrrrdr", "rrdrrrdrrrdrrrdr", "rrdrrrdrrrdrrrdr"], 0.06, 461);
 
+// ── our own two blocks ──────────────────────────────────────────────────────────────────────────────────────────────
+
+// Their textures are the add-on's own (tools/assets/icons.py), so a photo shows them as they are: these tiles hold the colours themselves (OWN).
+/** Boxes of colour laid over each other: [x0, y0, x1, y1, [r, g, b]], the first one the whole face. */
+function boxes(list) {
+    const p = [blank(), blank(), blank()];
+    for (const [x0, y0, x1, y1, c] of list) for (let i = 0; i < 3; i++) rect(p[i], x0, y0, x1, y1, c[i] / 255);
+    return p;
+}
+const all4 = (c) => [0, 0, 15, 15, c], W1 = [172, 124, 74], W2 = [142, 100, 58], W3 = [112, 76, 42], W4 = [84, 56, 30], W5 = [58, 38, 20];
+/** The Darkroom Table's side: the bench's lit edge, a cabinet, the red window with its lamp, a drawer with a pale knob. */
+const benchSide = () => boxes([all4(W4), [1, 3, 14, 13, W3], [0, 0, 15, 0, W1], [0, 1, 15, 1, W2], [0, 2, 15, 2, W5], [2, 4, 13, 14, W5], [3, 5, 12, 10, [120, 18, 16]],
+    [4, 6, 11, 9, [196, 36, 30]], [5, 7, 10, 8, [240, 92, 70]], [7, 6, 8, 9, [240, 92, 70]], [7, 7, 8, 8, [255, 168, 140]], [3, 12, 12, 12, W2], [3, 13, 12, 13, W3], [7, 12, 8, 12, [206, 196, 176]]]);
+/** Its top: three white trays with their baths, a print in the first, another one drying. */
+const benchTop = () => {
+    const tray = (x0, y0, x1, y1, bath) => [[x0, y0, x1, y1, [238, 238, 234]], [x0, y1, x1, y1, [176, 176, 174]], [x1, y0 + 1, x1, y1, [176, 176, 174]], [x0 + 1, y0 + 1, x1 - 1, y1 - 1, bath]];
+    return boxes([all4(W2), [0, 3, 15, 4, W3], [0, 11, 15, 12, W3], [0, 8, 15, 8, W4], [0, 15, 15, 15, W4], ...tray(1, 1, 7, 7, [168, 106, 38]), [3, 3, 5, 5, [220, 214, 200]], [3, 4, 4, 5, [160, 158, 152]],
+        ...tray(9, 1, 14, 7, [152, 134, 54]), ...tray(1, 9, 9, 14, [73, 89, 107]), ...tray(11, 9, 14, 13, [84, 160, 210]), [12, 12, 13, 12, [50, 150, 40]], [13, 10, 13, 10, [240, 216, 69]]]);
+};
+const benchFoot = () => boxes([all4(W3), ...[3, 7, 11, 15].map((y) => [0, y, 15, y, W5]), ...[[3, 1], [12, 1], [6, 4], [1, 5], [9, 6], [12, 9], [3, 9], [6, 10], [9, 12], [2, 13], [13, 14]].map(([x, y], i) => [x, y, x, y, i % 3 ? W4 : W2])]);
+/** The Photo Frame's back and edges: walnut boards with four nails. */
+const frameWood = () => boxes([all4([112, 70, 38]), [1, 1, 14, 14, [96, 60, 32]], ...[4, 9, 13].map((x) => [x, 1, x, 14, [84, 52, 28]]), ...[[2, 3], [12, 3], [2, 12], [12, 12]].map(([x, y]) => [x, y, x, y, [150, 150, 158]])]);
+/** The little landscape a hung photo stands for, by its process: sky, low sky, the sun and its rim, crown and its shade, trunk, hill, ground, the ground's shade. */
+const SCENES = [
+    [[173, 173, 173], [148, 148, 148], [255, 255, 255], [239, 239, 239], [33, 33, 33], [8, 8, 8], [16, 16, 16], [107, 107, 107], [74, 74, 74], [41, 41, 41]],
+    [[74, 162, 227], [157, 169, 241], [240, 216, 69], [230, 218, 166], [29, 105, 35], [14, 85, 24], [95, 54, 27], [84, 189, 79], [34, 155, 28], [29, 118, 19]],
+    [[3, 23, 4], [6, 49, 10], [215, 255, 190], [174, 246, 156], [17, 118, 25], [12, 84, 17], [10, 75, 15], [98, 214, 93], [61, 179, 63], [25, 144, 34]],
+];
+/** Its front by what hangs in it (filmcam:pic): 0 nothing, 1 black and white, 2 colour, 3 night, 4 infrared: a dark edge, a walnut rim lit from the upper left, a white mat, the picture. */
+function frameFront(pic) {
+    const list = [all4([112, 70, 38]), [1, 1, 14, 14, [46, 28, 16]], [2, 2, 13, 13, [78, 48, 26]], [2, 2, 12, 2, [150, 98, 54]], [2, 2, 2, 12, [150, 98, 54]]];
+    if (pic === 0) {
+        list.push([3, 3, 12, 12, [44, 48, 62]], [4, 4, 12, 12, [62, 68, 86]]);   // dark felt, a paper corner in each of its corners
+        for (const [x, y, dx, dy] of [[4, 4, 1, 1], [11, 4, -1, 1], [4, 11, 1, -1], [11, 11, -1, -1]]) for (const [a, b] of [[0, 0], [1, 0], [0, 1]]) list.push([x + a * dx, y + b * dy, x + a * dx, y + b * dy, [232, 226, 210]]);
+        return boxes(list);
+    }
+    list.push([3, 3, 12, 12, [250, 250, 246]]);
+    if (pic === 4) {   // a warm figure before the cold dark
+        const cold = [13, 0, 47], rim = [213, 49, 84], warm = [252, 148, 5], hot = [255, 227, 102];
+        list.push([4, 4, 11, 11, cold], [4, 8, 11, 10, [68, 0, 127]], [6, 4, 9, 7, rim], [5, 7, 10, 9, rim], [7, 5, 8, 6, hot], [6, 7, 9, 10, warm], [5, 8, 10, 9, warm], [7, 8, 8, 9, hot], [6, 11, 6, 11, warm], [9, 11, 9, 11, warm]);
+        return boxes(list);
+    }
+    const [sky, low, sun, rim, crown, shade, trunk, hill, ground, dark] = SCENES[pic - 1];
+    list.push([4, 4, 11, 11, ground], [4, 4, 11, 7, sky], [8, 7, 11, 7, low], [9, 8, 10, 8, low], [10, 4, 11, 5, sun], [10, 4, 10, 4, rim], [5, 5, 6, 5, crown], [4, 6, 7, 7, crown], [5, 6, 5, 6, shade], [4, 7, 4, 7, shade], [6, 7, 6, 7, shade],
+        [4, 8, 8, 8, hill], [8, 9, 9, 9, hill], [5, 8, 5, 9, trunk], [6, 11, 6, 11, dark], [10, 11, 11, 11, dark]);
+    if (pic === 2) list.push([7, 9, 7, 9, [201, 15, 13]], [10, 9, 10, 9, [201, 15, 13]]);
+    return boxes(list);
+}
+
+/** The same pattern in three tones: the darkest quarter, the lightest quarter, what lies between. */
+function calm(t) {
+    const s = Array.from(t).sort((a, b) => a - b), lo = s[64], hi = s[191], sum = [0, 0, 0], n = [0, 0, 0], k = (v) => (v < lo ? 0 : v > hi ? 2 : 1);
+    t.forEach((v) => { sum[k(v)] += v; n[k(v)]++; });
+    return t.map((v) => sum[k(v)] / n[k(v)]);
+}
+/**
+ * The versions patterns.js reads where a tile is spread over more than its block: the same material in fewer tones, so that its marks last in a snapshot's few bytes.
+ * @type {Record<string, () => any>}
+ */
+const FAR = {
+    lawn: () => dashes(13, [1, 2, 2, 3], [-1.3, -1.3, 0, 0, 0, 1.4, 1.4], 6),
+    earth: () => { const t = each(calm(crumbs()), (x, y, v) => 1 + 0.23 * v); return [t, t, t]; },
+    bricks: () => bricks(true),
+    planks: () => each(boards(191, 0), (x, y, v) => ((y & 3) === 3 ? -2 : v < -0.5 ? -0.7 : 0.3)),
+    rock: () => calm(rock()), cobbles: () => calm(cobbles()), bark: () => calm(bark()),
+    foliage: () => calm(foliage()),
+};
+/** The name of a tile's far version, or null. @param {string} name */
+export const farOf = (name) => (FAR[name] === undefined ? null : name + "Far");
 /** Every tile by name. */
 const DRAW = {
     lawn, earth, fine, pebbles, furrows, trodden, rock, cobbles, rubble, speckle, polished, slate, veins, columns, courses, slabEdge, bricks, ashlar, setts, slabs,
@@ -333,16 +462,20 @@ const DRAW = {
     oven: () => oven(false), ovenLit: () => oven(true), powderKeg,
     coal: () => ore([0.36, 0.36, 0.37], 1), iron: () => ore([1.55, 1.25, 1.02], 2), gold: () => ore([1.95, 1.66, 0.6], 3), diamond: () => ore([0.75, 1.75, 1.8], 4), redstone: () => ore([1.7, 0.25, 0.22], 5),
     lapis: () => ore([0.35, 0.6, 1.6], 6), emerald: () => ore([0.35, 1.7, 0.75], 7), copper: () => ore([1.5, 0.95, 0.65], 8), quartz: () => ore([1.9, 2.2, 2.6], 9),
-    mossCobbles: () => patched(cobbles(), 0.17, [0.72, 0.98, 0.5], 471, 0.42), mossAshlar: () => patched(ashlar(), 0.12, [0.72, 0.98, 0.5], 473, 0.3), magma: () => patched(rubble(), 0.22, [3.2, 2, 1], 475, 0.2),
-    litter: () => patched(earth(), 0.13, [0.75, 0.92, 0.7], 477, 0.4), sculk: () => patched(mottled(), 0.25, [1, 2.6, 2.7], 479, 0.12),
+    mossCobbles, mossAshlar: () => patched(ashlar(), 0.12, [0.72, 0.98, 0.5], 473, 0.3), magma: () => patched(rubble(), 0.22, [3.2, 2, 1], 475, 0.2),
+    litter: () => patched(crumbs(), 0.13, [0.75, 0.92, 0.7], 477, 0.4), sculk: () => patched(mottled(), 0.25, [1, 2.6, 2.7], 479, 0.12),
     fringe, window,
+    benchSide, benchTop, benchFoot, frameWood, ...Object.fromEntries([0, 1, 2, 3, 4].map((pic) => ["frame" + pic, () => frameFront(pic)])),
+    ...Object.fromEntries(Object.entries(FAR).map(([name, draw]) => [name + "Far", draw])),
 };
 /** The names of all tiles. */
 export const TILE_NAMES = Object.keys(DRAW);
 /** Tiles that hold a share 0..1 and not a brightness: kept as drawn. */
 const SHARES = new Set(["fringe", "window"]);
+/** Tiles that hold colours 0..1 of their own and are laid on no other: kept as drawn. */
+const OWN = new Set(["benchSide", "benchTop", "benchFoot", "frameWood", "frame0", "frame1", "frame2", "frame3", "frame4"]);
 /** Paint whose channels are all divided by the mean brightness (see above). */
-const LUMPS = new Set(["coal", "iron", "gold", "diamond", "redstone", "lapis", "emerald", "copper", "quartz", "mossCobbles", "mossAshlar", "magma", "litter", "sculk", "ovenLit"]);
+const LUMPS = new Set(["coal", "iron", "gold", "diamond", "redstone", "lapis", "emerald", "copper", "quartz", "mossAshlar", "magma", "litter", "sculk", "ovenLit"]);
 /** @type {Map<string, { planes: Float32Array[], deviation: number, mean: number }>} */
 const READY = new Map();
 
@@ -358,9 +491,10 @@ function prefix(t) {
     }
     return S;
 }
-/** The texels of a tile before the prefix sums: 1 plane (mean 0, deviation 1; of SHARES as drawn) or 3 (mean 1 per channel). @param {string} name */
+/** The texels of a tile before the prefix sums: 1 plane (mean 0, deviation 1; of SHARES as drawn) or 3 (mean 1 per channel; of OWN as drawn). @param {string} name */
 export function texels(name) {
     const drawn = DRAW[name]();
+    if (OWN.has(name)) return drawn;
     if (Array.isArray(drawn)) {
         const m = drawn.map((p) => { let s = 0; for (let k = 0; k < 256; k++) s += p[k]; return s / 256; }), y = 0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2];
         return drawn.map((p, i) => p.map((v) => v / (LUMPS.has(name) ? y : m[i])));
@@ -378,9 +512,9 @@ function* build(name) {
     const p = texels(name);
     yield;
     // paint is kept as deviation from 1, so that a box average is added like a tone
-    let d = 1; const planes = [];
-    if (p.length === 3) { d = 0; for (let k = 0; k < 256; k++) d += (0.299 * p[0][k] + 0.587 * p[1][k] + 0.114 * p[2][k] - 1) ** 2; d = Math.sqrt(d / 256); }
-    for (const q of p) { planes.push(prefix(p.length === 3 ? q.map((v) => v - 1) : q)); yield; }
+    let d = 1; const planes = [], own = OWN.has(name);
+    if (p.length === 3 && !own) { d = 0; for (let k = 0; k < 256; k++) d += (0.299 * p[0][k] + 0.587 * p[1][k] + 0.114 * p[2][k] - 1) ** 2; d = Math.sqrt(d / 256); }
+    for (const q of p) { planes.push(prefix(p.length === 3 && !own ? q.map((v) => v - 1) : q)); yield; }
     READY.set(name, { planes, deviation: d, mean: SHARES.has(name) ? p[0].reduce((a, b) => a + b, 0) / 256 : 0 });
 }
 /** A tile ready for the filter: planes of prefix sums and its brightness' standard deviation; built on first use, kept for good. @param {string} name */

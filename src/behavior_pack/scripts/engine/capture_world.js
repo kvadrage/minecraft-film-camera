@@ -38,8 +38,8 @@ import { warmCapture } from "../core/photo/capture.js";
 import { filmSteps } from "../core/photo/film.js";
 import { PHOTO_SETTING } from "../core/photo/settings.js";
 import { warmSteps } from "../core/photo/tiles.js";
-import { REACH_MAX, FAR_REACH } from "../core/reach.js";
-import { farRefusal } from "../core/far_read.js";
+import { REACH_MAX, FAR_REACH, LAND_REACH } from "../core/reach.js";
+import { farRefusal, asksForLand } from "../core/far_read.js";
 import { farAhead } from "./far_reader.js";
 import { forwardFromRotation } from "../core/raymath.js";
 import { visibleEntities, SPECTATOR } from "./entities.js";
@@ -181,7 +181,7 @@ const PLAYER = "minecraft:player";
 /**
  * @typedef {import("../core/raymath.js").Vec3} Vec3
  * @typedef {import("../core/photo/capture.js").CaptureWorld} CaptureWorld
- * @typedef {import("../core/capture_plan.js").CaptureParams & { air?: any }} CaptureParams  both cores'; air: the new core's setting
+ * @typedef {import("../core/capture_plan.js").CaptureParams & { air?: any, landReach?: number }} CaptureParams  both cores'; air, landReach: the new core's
  * @typedef {import("../core/capture_plan.js").EntitySnap} EntitySnap
  * @typedef {import("./capture_env.js").CaptureEnv} CaptureEnv
  * @typedef {import("./registry.js").ShotRequest} ShotRequest
@@ -572,6 +572,7 @@ export function readSnapshot(ctx, env, player, shot, core = PHOTO_CORE) {
     };
     /** @type {CaptureParams} */
     const params = { origin, yaw, pitch, w: W, h: H, vfov, maxReach: far ? REACH_MAX : FAR_REACH, uw, entities, ...rules };
+    if (photo && asksForLand({ dim: base.dim, uw, captureLoad: ctx.settings?.get().captureLoad })) params.landReach = LAND_REACH;
     if (heightRange) params.heightRange = heightRange;
     if (waterTint) params.waterTint = waterTint;
     // the header's fields the frame's light and haze come from: the old core keeps its leaf picks green in them, the new one asks

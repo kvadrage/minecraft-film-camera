@@ -1,14 +1,15 @@
 // The patterns on block faces, our own, filtered by what a pixel covers. The drawing is in tiles.js, which block wears what in families.js, the colour it lies on in
 // grounds.js where the block's was measured (else 0.2.1's own colour of it: a pattern is a factor of mean 1).
 //
-// A pixel's cover on a face is a box: its width at that distance (p.foot), drawn out along each of the face's axes by how slantwise the ray meets it. The
-// pattern's mean over that box comes from prefix sums: four reads, whatever the size. So a near face shows its texels, a far one fades to its calibrated
-// colour, and nothing in between flickers: the average is of the whole box, never of one point in it.
+// A pixel's cover on a face is a box: its width at that distance (p.foot), drawn out along each of the face's axes by how slantwise the ray meets it. A pattern that
+// belongs to its block (a window's frame, a barrel's hoops: FIXED) is averaged over that box from prefix sums: four reads, whatever the size. All others grow with the
+// distance instead (STEPS), so that a texel never falls under a pixel: averaged, the marks of a wall were gone from ten blocks on, and the in-between tones cost the
+// snapshot's few bytes more than the marks do. Every pixel then takes the one texel under its centre, at full contrast.
 import { familyOf } from "./families.js";
 import { groundOf, lying } from "./grounds.js";
 import { LEAF_TEXTURE, LEAF_SHADE, OWN_TINT, bare } from "./looks.js";
 import { today } from "./picture.js";
-import { tile, SUB, STRIDE } from "./tiles.js";
+import { tile, farOf, SUB, STRIDE } from "./tiles.js";
 
 /** The biome tint as the game draws it on grass (0.2.1's TINT_TEXTURE), and the shade of a north / south and an east / west side. */
 const TINT_TEXTURE = [0.519, 0.567, 0.5], SIDE = [0, 0, 0.8, 0.8, 0.6, 0.6, 0.8, 0.8];
@@ -21,29 +22,25 @@ export function prepare(P) { P.p.green = new Float32Array(512); P.p.frame = P; }
 
 // ── the box of a pixel ──────────────────────────────────────────────────────────────────────────────────────────────
 // Kept in module variables: one call finds it, the planes of a tile are then read at the same place.
-let A = 0, B = 0, C = 0, D = 0, AREA = 1, OVER_U = false, OVER_V = false, E0 = 0, E1 = 0;
+let A = 0, B = 0, C = 0, D = 0, AREA = 1, OVER_U = false, OVER_V = false, GROWN = false, E0 = 0, E1 = 0;
 /**
- * Patterns without a direction (turned from block to block: earth, stone, sand) are looked at through a wider box as soon as a texel shrinks to a pixel: from 0.35
- * texels a pixel on, twice as wide at one texel. Such blotches cannot lie where the game's lie, so at the size of a pixel they are only noise. Near faces stay
- * crisp; boards, bricks and other joints, which do lie where they should, and leaves, whose crowns must stay mottled, are not widened.
+ * How much smaller than drawn a growing pattern is read: at 1/2 a tile lies over two blocks each way, at 1/8 over eight, and it runs on over the blocks' borders.
+ * LEAST: the pixels a texel must keep, by the coat's `loose`: ground wants more than a wall, or it turns to dust that the picture's text can't hold; courses less.
  */
-const LOOSE_FROM = 0.35 / 16, LOOSE_MOST = 1.5, LOOSE_RISE = (LOOSE_MOST - 1) / (1 / 16 - LOOSE_FROM);
-/**
- * Far away. Bricks and boards lie in courses of four texels: where a pixel covers more than one texel, the joint between two neighbours is lost and leaves dashes, while the
- * courses still show at two texels a pixel. So from ROWS_FROM on the box grows along the course, and at ROWS_WHOLE it is all of it: what is left is rows.
- * Squared stones, twice as long and twice as high as a brick (WIDE), do so at twice the distance.
- * And every pattern goes at last: averaged over many texels it is a step or two of colour, and the nearest codes of two such colours may differ in hue: dots on a far roof.
- * FADE: where a pattern begins to go and where it is gone, in blocks a pixel (at 240 x 180 a block is 0.0064 x its distance: 0.08 ... 0.16 = 12 ... 25 blocks), by what its marks are:
- * texels, courses and frames round the whole block (FRAMED), marks as large as half a block.
- * (Tried on the exam: 0.11 ... 0.22 and 0.16 ... 0.32 for all: the same colour error, a little more grain.)
- */
-const ROWS_FROM = 1 / 16, ROWS_WHOLE = 0.11, FADE = [[0.08, 0.16], [0.14, 0.24], [0.24, 0.4]];
-const COURSES = new Set(["bricks", "setts", "slabs", "planks", "courses"]), WIDE = new Set(["ashlar", "mossAshlar"]), FRAMED = new Set(["polished", "slabEdge", "crate"]), LARGE = new Set(["birch", ...WIDE]);
+const TEXEL = SUB / 16, STEPS = [1, 3 / 4, 1 / 2, 3 / 8, 1 / 4, 3 / 16, 1 / 8], LEAST = [0, 1.5, 1, 1.25, 0.9, 0.55];
+/** From which cosine between the ray and the face's normal on a face counts as seen square-on. */
+const SQUARE_ON = 0.62;
+/** From and to which cover, in blocks a pixel, a pattern gives way to its mean, by the coat's `far`: fixed ones, ground, walls (0.11 is about 17 blocks away, 0.25 about 39). */
+const FADE = [[0.11, 0.22], [0.11, 0.2], [0.25, 0.45]];
+/** Tiles with level joints: read as rows, averaged upwards where a pixel covers more than a texel and a half of them. */
+const COURSES = new Set(["bricks", "setts", "slabs", "planks", "courses", "ashlar", "mossAshlar"]);
+/** Tiles that are a picture of their one block, not a material: they keep their size. */
+const FIXED = new Set("polished slabEdge crate plates4 tableTop tableSide books ribs gourd spikes powderKeg holes lattice rings lamp plate sheets staves oven ovenLit chestTop chestSide chestFront doorUp doorLow straw strawEnd".split(" "));
 function fadeOf(foot, far) { const f = FADE[far], a = f[0]; return foot <= a ? 1 : foot >= f[1] ? 0 : (f[1] - foot) / (f[1] - a); }
 
 /**
- * The box of quarter texels pixel p covers on its block face. false: the whole block or more, only the mean is left.
- * @param {any} p @param {number} dir @param {number} turn 1 = the pattern's upright runs along u @param {number} loose 0 fixed, 1 turned and mirrored by the cell, 2 mirrored, 3 as 1 but never widened (leaves), 4 courses: rows where the pixel is wide, 5 the same of twice the size
+ * The box of quarter texels pixel p covers on its block face. false: the whole block or more, only the mean is left. GROWN: the pattern is read larger than drawn.
+ * @param {any} p @param {number} dir @param {number} turn 1 = the pattern's upright runs along u @param {number} loose 0 fixed, 1 ground (turned and mirrored by the cell), 2 a wall, 3 leaves (turned too), 4 courses, 5 birch bark
  */
 function box(p, dir, turn, loose) {
     const foot = p.foot;
@@ -52,19 +49,31 @@ function box(p, dir, turn, loose) {
     let u = p.u, v = p.v, a, b;
     if (dir < 2) { a = d.x; b = d.z; } else if (dir < 4) { a = d.x; b = d.y; } else if (dir < 6) { a = d.z; b = d.y; } else { a = 0.7071 * (dir === 6 ? d.x + d.z : d.x - d.z); b = d.y; }
     a /= sl; b /= sl;
-    let Q = foot * SUB;
-    if ((loose === 1 || loose === 2) && foot > LOOSE_FROM) Q *= foot < 1 / 16 ? 1 + (foot - LOOSE_FROM) * LOOSE_RISE : LOOSE_MOST;
-    let w = (Q * Math.sqrt(1 + a * a)) | 0, h = (Q * Math.sqrt(1 + b * b)) | 0;
-    if (w >= SUB) { if (h >= SUB) return false; w = SUB; } else if (w < 1) w = 1;
-    if (h > SUB) h = SUB; else if (h < 1) h = 1;
-    if (loose !== 0 && loose < 4) {
+    if (loose === 1 || loose === 3) {
         const q = (Math.imul(p.cx, 73856093) ^ Math.imul(p.cy, 19349663) ^ Math.imul(p.cz, 83492791)) >>> 11;
         if ((q & 1) !== 0) u = 1 - u;
         if ((q & 2) !== 0) v = 1 - v;
-        if (loose !== 2 && (q & 4) !== 0) turn = 1;
+        if ((q & 4) !== 0) turn = 1;
     }
+    let m = 1;
+    // on a face seen nearly square-on one size for all of it, by how far its plane is: by the pixel's own distance the change of size drew a ring on a wall
+    const most = loose === 0 ? 1 : 1 / (16 * (sl > SQUARE_ON ? 1.1 * sl : 1) * foot * LEAST[loose]);
+    if ((GROWN = most < 1)) {
+        let n = 1;
+        while (n < STEPS.length - 1 && STEPS[n] > most) n++;
+        m = STEPS[n];
+        // the cell's place among its sixteen neighbours, counted the way u and v run on this face
+        const cu = dir === 2 ? -p.cx : dir === 4 ? -p.cz : dir === 5 ? p.cz : p.cx, cv = dir === 0 ? -p.cz : dir === 1 ? p.cz : p.cy;
+        u = (u + (cu & 15)) * m; v = (v + (cv & 15)) * m;
+        u -= Math.floor(u); v -= Math.floor(v);
+    }
+    const Q = foot * SUB * m;
+    let w = (Q * Math.sqrt(1 + a * a)) | 0, h = (Q * Math.sqrt(1 + b * b)) | 0;
+    if ((loose !== 0 && loose !== 5) || w < TEXEL) w = 1;
+    if ((loose !== 0 && loose < 4) || h < 1.5 * TEXEL) h = 1;
+    if (w >= SUB) { if (h >= SUB) return false; w = SUB; }
+    if (h > SUB) h = SUB;
     if (turn === 1) { const t = u; u = v; v = t; const s = w; w = h; h = s; }
-    if (loose > 3) { const f = loose === 5 ? foot / 2 : foot; if (f > ROWS_FROM) w = f >= ROWS_WHOLE ? SUB : (w + ((SUB - w) * (f - ROWS_FROM)) / (ROWS_WHOLE - ROWS_FROM)) | 0; }
     // over the block's edge the box goes on at the other side, as in the next block: so the mean of all pixels stays the tile's
     let x = Math.floor(u * SUB - w * 0.5 + 0.5), y = Math.floor(v * SUB - h * 0.5 + 0.5);
     if (x < 0) x += SUB;
@@ -90,17 +99,27 @@ function mean(S) {
 /** @param {import("./families.js").Coat | null} c @param {number} [turn] */
 function dress(c, turn = 0) {
     if (c === null) return null;
-    const t = tile(c.tile);
-    return { S: t.planes[0], G: t.planes.length === 3 ? t.planes[1] : null, B: t.planes.length === 3 ? t.planes[2] : null, k: c.contrast / t.deviation, turn, loose: c.spin ? 1 : c.flip ? 2 : COURSES.has(c.tile) ? 4 : WIDE.has(c.tile) ? 5 : 0, far: LARGE.has(c.tile) ? 2 : COURSES.has(c.tile) || FRAMED.has(c.tile) ? 1 : 0 };
+    const t = tile(c.tile), name = farOf(c.tile), F = name === null ? t.planes : tile(name).planes, fixed = FIXED.has(c.tile);
+    return {
+        near: t.planes, grown: F, paint: t.planes.length === 3, k: c.contrast / t.deviation, hue: c.hue, turn,
+        loose: c.spin ? 1 : fixed ? 0 : COURSES.has(c.tile) ? 4 : c.tile === "birch" ? 5 : 2, far: c.spin ? 1 : fixed ? 0 : 2, soft: name === null ? 1 : COURSES.has(c.tile) ? 0.92 : FAR_SOFT,
+    };
 }
+/** A far version in three tones has more of its texels at the ends than the near one: at the same deviation it looks harder. */
+const FAR_SOFT = 0.85;
 /** Paints one coat over the calibrated colour b. */
 function lay(c, s, p, b, out) {
-    const fade = c === null ? 0 : fadeOf(p.foot, c.far); if (fade === 0 || !box(p, s.dir, c.turn, c.loose)) return;
-    const k = c.k * fade, x = 1 + k * mean(c.S);
-    out[0] = b[0] * x;
-    if (c.G === null) { out[1] = b[1] * x; out[2] = b[2] * x; return; }
+    const fade = c === null ? 0 : fadeOf(p.foot, c.far);
+    if (fade === 0 || !box(p, s.dir, c.turn, c.loose)) return;
+    const S = GROWN ? c.grown : c.near, k = c.k * fade * (GROWN ? c.soft : 1), x = k * mean(S[0]);
+    if (!c.paint) {
+        if (x > 0 || c.hue === null) { const y = 1 + x; out[0] = b[0] * y; out[1] = b[1] * y; out[2] = b[2] * y; return; }
+        const h = c.hue; out[0] = b[0] * (1 + h[0] * x); out[1] = b[1] * (1 + h[1] * x); out[2] = b[2] * (1 + h[2] * x);
+        return;
+    }
+    out[0] = b[0] * (1 + x);
     // a strong lump of one colour (redstone in deepslate) would take the other two channels a little under nothing
-    const g = 1 + k * mean(c.G), e = 1 + k * mean(c.B);
+    const g = 1 + k * mean(S[1]), e = 1 + k * mean(S[2]);
     out[1] = g > 0 ? b[1] * g : 0; out[2] = e > 0 ? b[2] * e : 0;
 }
 const sides = (up, side, down) => [up, down, side, side, side, side, side, side];
@@ -124,6 +143,8 @@ function redMost(p, s, q) {
     const lit = q * T[256 + l];
     return T[l] * (lit >= 1 ? GREEN_GIVEN : 0.45 + (GREEN_GIVEN - 0.45) * lit);
 }
+/** How much of its pattern a crown keeps where the leaves are read larger: less and less, as its many leaves run into one tone, but never nothing. */
+const farLeaf = (foot) => (foot <= 0.1 ? 0.75 : foot >= 0.3 ? 0.45 : 0.9 - 1.5 * foot);
 const KINDS = {
     plain(f) {
         const c = sides(dress(f.up), dress(f.side), dress(f.down));
@@ -149,10 +170,10 @@ const KINDS = {
      * At a point that is not the picture's own (prepare) the ground of the pattern is 0.2.1's calibrated product, tint x LEAF_TEXTURE x LEAF_SHADE.
      */
     leaf(f, typeId) {
-        const c = dress(f.up), k = c.k, name = bare(typeId), T = LEAF_TEXTURE[name] ?? null, red = k * LEAF_RED, olive = OWN_TINT.has(name);
+        const c = dress(f.up), k = c.k, name = bare(typeId), T = LEAF_TEXTURE[name] ?? null, olive = OWN_TINT.has(name), red = olive ? k : k * LEAF_RED;
         return {
             color(s, p, b, out) {
-                const t = s.tint, x = box(p, s.dir, 0, 3) ? mean(c.S) : 0, y = 1 + k * x, g = LEAF_FACE[s.dir] / 255;
+                const t = s.tint, x = box(p, s.dir, 0, 3) ? (GROWN ? farLeaf(p.foot) * mean(c.grown[0]) : mean(c.near[0])) : 0, y = 1 + k * x, g = LEAF_FACE[s.dir] / 255;
                 if (t === null || T === null) { out[0] = b[0] * y; out[1] = b[1] * y; out[2] = b[2] * y; return; }
                 const own = p.green === undefined, r = (own ? t[0] * T[0] * g : b[0]) * (1 + red * x), q = (own ? t[1] * T[1] * g : b[1]) * y;
                 out[2] = (own ? t[2] * T[2] * g : b[2]) * y;
@@ -163,6 +184,15 @@ const KINDS = {
             },
         };
     },
+    bench(f) {
+        const c = sides(tile(f.up.tile), tile(f.side.tile), tile(f.down.tile));
+        return { color(s, p, b, out) { show(c[s.dir], s, p, out); } };
+    },
+    /** Tag 0: a film that did not ask, the plain colour. */
+    frame(f) {
+        const c = [null, tile(f.side.tile), ...[0, 1, 2, 3, 4].map((pic) => tile("frame" + pic))];
+        return { color(s, p, b, out) { const t = c[s.tag] ?? null; if (t !== null) show(t, s, p, out); } };
+    },
     grass(f) {
         const top = dress(f.up), earth = dress(f.side), down = dress(f.down), edge = tile("fringe").planes[0], share = tile("fringe").mean, G = groundOf("dirt");   // under the green edge lies earth, of the same colour as the block of earth below
         return {
@@ -170,16 +200,24 @@ const KINDS = {
                 const dir = s.dir;
                 if (dir > 0) { b = G[dir]; out[0] = b[0]; out[1] = b[1]; out[2] = b[2]; }
                 if (dir < 2) { lay(dir === 0 ? top : down, s, p, b, out); return; }
-                let m = share, x = 0;
-                if (box(p, dir, 0, 0)) { m = mean(edge); x = earth.k * fadeOf(p.foot, 0) * mean(earth.S); }
+                let m = share, x = 0, y = 0, z = 0;
+                if (box(p, dir, 0, 0)) m = mean(edge);
+                const k = earth.k * fadeOf(p.foot, 1);
+                if (k > 0 && box(p, dir, 0, 2)) { const S = GROWN ? earth.grown : earth.near; x = k * mean(S[0]); y = k * mean(S[1]); z = k * mean(S[2]); }
                 const t = s.tint, q = 1 - m;
-                if (t === null) { const g = 1 + x * q; out[0] = b[0] * g; out[1] = b[1] * g; out[2] = b[2] * g; return; }
-                const e = (1 + x) * q, g = (m * SIDE[dir] * (1 + 0.5 * x)) / 255;
-                out[0] = b[0] * e + t[0] * TINT_TEXTURE[0] * g; out[1] = b[1] * e + t[1] * TINT_TEXTURE[1] * g; out[2] = b[2] * e + t[2] * TINT_TEXTURE[2] * g;
+                if (t === null) { out[0] = b[0] * (1 + x * q); out[1] = b[1] * (1 + y * q); out[2] = b[2] * (1 + z * q); return; }
+                const g = (m * SIDE[dir] * (1 + 0.5 * x)) / 255;
+                out[0] = b[0] * (1 + x) * q + t[0] * TINT_TEXTURE[0] * g; out[1] = b[1] * (1 + y) * q + t[1] * TINT_TEXTURE[1] * g; out[2] = b[2] * (1 + z) * q + t[2] * TINT_TEXTURE[2] * g;
             },
         };
     },
 };
+/** A face of our own blocks: the tile is its colour, but for the shade of the side it is on. */
+const OWN_SHADE = [1, 0.5, 0.8, 0.8, 0.6, 0.6, 0.8, 0.8];
+function show(t, s, p, out) {
+    const k = OWN_SHADE[s.dir], S = t.planes, on = box(p, s.dir, 0, 0), last = S[0].length - 1;
+    for (let i = 0; i < 3; i++) out[i] = k * (on ? mean(S[i]) : S[i][last] / (SUB * SUB));
+}
 let PANE = null;
 /** The share of frame, 0..1, in pixel p on a glass face s: for whoever lays glass over what is behind it (air.js through). */
 export function frameOf(s, p) { PANE ??= tile("window"); return s.dir < 6 && box(p, s.dir, 0, 0) ? mean(PANE.planes[0]) : PANE.mean; }

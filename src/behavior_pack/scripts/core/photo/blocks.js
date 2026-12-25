@@ -208,11 +208,27 @@ const scatter = (name, n) => kept("sc" + name + n, () => {
     }
     return bake(a);
 });
+/** A picture lying in its cell, its upper edge to the north, east, south, west. */
+const LYING = [[[0, 16], [16, 0, 0], [0, 0, -16]], [[0, 0], [0, 0, 16], [16, 0, 0]], [[16, 0], [-16, 0, 0], [0, 0, 16]], [[16, 16], [0, 0, -16], [-16, 0, 0]]];
+const lying = (turn, y, tex) => { const [q, a, b] = LYING[turn]; return sheet([q[0], y, q[1]], a, b, tex, 1); };
 function litter(v, name) {
-    const t = scatter(name, (v & 3) + 1), y = name === "leaf_litter" ? 0.3 : 2.6, turn = v >> 2, Q = [[[0, y, 16], [16, 0, 0], [0, 0, -16]], [[0, y, 0], [0, 0, 16], [16, 0, 0]], [[16, y, 0], [-16, 0, 0], [0, 0, 16]], [[16, y, 16], [0, 0, -16], [-16, 0, 0]]][turn];
-    return { near: [sheet(Q[0], Q[1], Q[2], t, 1)], far: null, farAt: 99, colour: name === "leaf_litter" ? typeColour(name) : null };
+    const t = scatter(name, (v & 3) + 1);
+    return { near: [lying(v >> 2, name === "leaf_litter" ? 0.3 : 2.6, t)], far: null, farAt: 99, colour: name === "leaf_litter" ? typeColour(name) : null };
 }
-const lily = () => ({ near: [sheet([0, 0.3, 16], [16, 0, 0], [0, 0, -16], kept("lily", () => { const a = new Art(16, 16); for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const u = x - 7.5, w = y - 7.5, q = Math.hypot(u, w), g = Math.atan2(w, u); if (q > 7.4 || (g > 0.5 && g < 1.0 && q > 1.5)) continue; a.set(x, y, dim([36, 96, 34], q > 6.4 ? 0.8 : Math.abs(Math.sin(g * 4)) < 0.22 ? 1.22 : 1 + ((x * 3 + y * 5) % 4) * 0.03)); } return bake(a); }), 1)], far: null, farAt: 99, colour: null });
+/** A lily pad on the game's screen in full light: the leaf and its rim. */
+const PAD = [18, 74, 28], PAD_RIM = [11, 45, 17];
+/** A round leaf with a rim a texel wide and a notch from the middle to its upper edge, wider outwards. */
+function pad() {
+    const a = new Art(16, 16), leaf = (x, y) => { const u = x - 7.5, w = y - 7.5; return Math.hypot(u, w) < 7.8 && !(w > 1 && Math.abs(u) < 0.6 + (w - 1) * 0.42); };
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (leaf(x, y)) a.set(x, y, leaf(x - 1, y) && leaf(x + 1, y) && leaf(x, y - 1) && leaf(x, y + 1) ? PAD : PAD_RIM);
+    return a;
+}
+const lily = (v) => ({ near: [lying(v, 0.3, kept("lily", () => bake(pad())))], far: null, farAt: 99, colour: null });
+/** Where the game turns a lily pad's notch (0 north, 1 east, 2 south, 3 west): by its place. Checked on two pads of one pond only. */
+export function padTurn(x, y, z) {
+    const l = Math.imul(x, 3129871) ^ Math.imul(z, 116129781) ^ y;
+    return (2 - (((Math.imul(Math.imul(l, l), 42317861) + Math.imul(l, 11)) >> 16) & 3)) & 3;
+}
 
 // ---- furniture ----
 /** Boards for furniture: each row a few long pieces of near tones, a darker joint every fifth row; the mean stays the body's. Its unevenness is that of the
@@ -291,7 +307,7 @@ function bamboo(v) {
 }
 
 /** The largest state number of each family (thin.js gives them); any other, from a damaged list or a later game, draws the plain form. */
-const MOST = { fence: 15, gate: 15, wall: 511, pane: 15, glass: 63, bars: 15, torch: 4, lantern: 1, chain: 2, ladder: 5, vine: 15, film: 63, rail: 9, litter: 15, lily: 0, chest: 3, bed: 7, door: 31, trap: 31, bell: 15, bamboo: 2 };
+const MOST = { fence: 15, gate: 15, wall: 511, pane: 15, glass: 63, bars: 15, torch: 4, lantern: 1, chain: 2, ladder: 5, vine: 15, film: 63, rail: 9, litter: 15, lily: 3, chest: 3, bed: 7, door: 31, trap: 31, bell: 15, bamboo: 2 };
 const MAKE = { fence, gate, wall, pane, glass, bars, torch, lantern, chain, ladder, vine, film, rail, litter, lily, chest, bed, door: leaf, trap: leaf, bell, bamboo };
 /**
  * The pictures of one cell: near (and far, a coarser set from `farAt` texels a pixel on: sheets, or one picture turned to the eye), colour: the block's

@@ -48,6 +48,12 @@ export function farRefusal(shot) {
     return shot.captureLoad === "light" ? "light" : null;
 }
 
+/**
+ * Whether a photo asks past its reach if land is there at all (core/reach.js LAND_REACH). That takes no copy, so rain is no reason against it: there the
+ * mountain behind the rain is the fog's colour before a lighter sky. @param {{ dim: string, uw: unknown, captureLoad: unknown }} shot
+ */
+export const asksForLand = (shot) => farRefusal({ ...shot, wx: "clear" }) === null;
+
 /** A block at this depth code or a deeper one is far land, awake or asleep: 68 blocks, past the four chunks that tick at any simulation distance. */
 export const FAR_SEEN_CODE = 28;
 /** @param {ArrayLike<number>} words */

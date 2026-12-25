@@ -18,7 +18,10 @@ const FACES = {
     oak_log: "152 122 73  86 67 40  65 51 30",
     // The next two are weaker evidence: not from the calibration's own scenes but the ratio of the recorded game screens to our picture over the bark's inner pixels (birch in views
     // d and h, acacia in c and e), the shade under the trees taken out by the oak beside it. 0.2.1 has birch at quartz's white and acacia at stone's grey. Tops: 0.2.1's.
-    birch_log: "215 203 157  180 177 172  135 133 129",
+    birch_log: "215 203 157  174 173 171  131 130 128",
+    // The next two: the mean of the block's own near face on a recorded day screen each (east / west), the others by the usual shades; the log's top is spruce planks'.
+    spruce_log: "113 84 48  47 30 13  35 22 10",
+    mossy_cobblestone: "110 118 94  88 94 75  66 71 56",
     acacia_log: "216 127 51  79 73 67  59 55 50",
     sand: "216 204 160  190 180 141  162 153 120",
     // Not measured (no recorded screen shows one): a pale sea green, from its description. 0.2.1 has it at quartz's white, which leaves a white hole in the picture.
@@ -37,7 +40,8 @@ const FACES = {
     orange_wool: "237 116 19  189 93 15  142 70 11",
     magenta_wool: "186 67 177  149 54 141  112 40 106",
     light_blue_wool: "57 172 214  46 138 171  34 103 128",
-    yellow_wool: "245 195 39  196 156 31  147 117 23",
+    // East / west measured (147, 117, 23): nearest to it the palette has only olive codes. This one stays golden, light and dark weave too.
+    yellow_wool: "245 195 39  196 156 31  153 117 20",
     lime_wool: "110 182 26  88 146 20  66 109 15",
     pink_wool: "234 139 169  187 111 135  140 83 102",
     gray_wool: "62 67 71  49 54 56  37 40 42",

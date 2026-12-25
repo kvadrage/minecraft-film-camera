@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    farRefusal, farVerdict, sectionBox, sectionKey, sectionOf, createTintMemory, tintKind, isForeign, FAR_SEEN_CODE, TINT_BASE, PLAINS_TINT, FIXED_TINT,
+    farRefusal, asksForLand, farVerdict, sectionBox, sectionKey, sectionOf, createTintMemory, tintKind, isForeign, FAR_SEEN_CODE, TINT_BASE, PLAINS_TINT, FIXED_TINT,
     SEED_COLUMNS, SEED_SPOTS, SECTION, FAR_SECTIONS_MAX, FAR_NEIGHBOUR_MAX, FAR_COPY_PREFIX,
 } from "../../src/behavior_pack/scripts/core/far_read.js";
 import { FAR_REACH, REACH_MAX, reach } from "../../src/behavior_pack/scripts/core/reach.js";
@@ -127,4 +127,10 @@ test("the word for a finished picture: far, not loaded, nothing far in view, err
     assert.ok(depthCode(67) < FAR_SEEN_CODE && depthCode(FAR_REACH) >= FAR_SEEN_CODE);
     assert.equal(farVerdict({ ...r, failed: true }), "error");
     assert.equal(farVerdict({ ...r, lost: 3 }), "error", "it was met and could not be read");
+});
+
+test("land past the reach is asked for in any weather, but in no other dimension, not from under water, and not at the light setting", () => {
+    const shot = { dim: "minecraft:overworld", wx: "clear", uw: 0, captureLoad: "normal" };
+    for (const wx of ["clear", "rain", "thunder"]) assert.equal(asksForLand({ ...shot, wx }), true, wx);
+    for (const o of [{ dim: "minecraft:nether" }, { dim: "minecraft:the_end" }, { uw: 1 }, { captureLoad: "light" }]) assert.equal(asksForLand({ ...shot, ...o }), false, JSON.stringify(o));
 });

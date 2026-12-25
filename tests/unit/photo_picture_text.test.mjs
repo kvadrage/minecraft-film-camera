@@ -45,7 +45,7 @@ test("picture text: whatever the picture, the ladder ends inside the room, and w
 });
 
 test("picture text: no film's picture is cut into cells, in no process, with the room real names leave it", () => {
-    // a snapshot's record with long names; "forest" (near leaves all over) is the hardest: 20.9 KB as drawn
+    // a snapshot's record with long names; "a" (grass and dirt all over) is the hardest: 20.9 KB as drawn
     const who = { by: "Photographer12", byId: "-4294967291" }, by = { by: "Developer1234", byId: "-4294967290" }, last = /** @type {string[]} */ ([]);
     for (const f of FIXTURE.films) for (const process of /** @type {const} */ (["color", "bw", "night", "ir"])) {
         const room = P3_ROOM - utf8Bytes(JSON.stringify(snapshotSnap(/** @type {any} */ ({ process, roll: "k3f9x2ab7c", i: 11, header: { ...f.h, ...who }, ...by, day: 125 }))));
@@ -55,7 +55,7 @@ test("picture text: no film's picture is cut into cells, in no process, with the
         let whole = 0; for (let y = 0; y < p.h; y += 2) for (let x = 0; x < p.w; x += 2) { const k = y * p.w + x; if (o[k] === o[k + 1] && o[k] === o[k + p.w] && o[k] === o[k + p.w + 1]) whole++; }
         if (q.step > 0) assert.ok(whole < (p.w * p.h) / 4, `${f.view} ${process}: step ${q.step} is cells`);
     }
-    assert.deepEqual(last, ["forest color"], "the one that needs the ladder's last steps");
+    assert.deepEqual(last, ["d color"], "the one that needs the ladder's last steps");
 });
 
 test("picture text: noise of every code there is, at every size, fits too", () => {

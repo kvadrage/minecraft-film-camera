@@ -284,7 +284,8 @@ rehearsal's fixes, and this branch's is 0.2.1's; the v0.2.1-beta tag's copy of t
   owner approved the pre-release `v0.2.1-beta` and the push of `feat/v0.2` for when the round passes (2026-12-18);
   the round and the build's gate passed that day (the battery, the rehearsal of the real file with its skeptic —
   F129–F139 —, the pre-release review), and the beta was published (the pre-release `v0.2.1-beta`, above).
-- v0.3 (in the making since 2026-12-24, `feat/v0.3`, local; 0.3.0 in the manifests, no file built, nothing pushed): far land
+- v0.3 (in the making since 2026-12-24, `feat/v0.3`, local; 0.3.1 in the manifests since the change of the look on
+  2026-12-25: 0.3.0 had been imported into a game, and a device keeps a pack by uuid + version; nothing pushed): far land
   read asleep (`docs/v0.3-DESIGN.md`), then the new drawing (`docs/v0.3-PLAN.md`): its modules and formats, five areas in
   worktrees — **A** shot and film text, **B** patterns and shapes, **C** air and processes, **D** colours, picture text and
   screen, **E** engine —, merged and joined the same day. Not yet: the retail client, any device, the plan's gates.
@@ -547,7 +548,7 @@ Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, 
 ## File structure
 ```
 src/behavior_pack/
-  manifest.json            ← v0.3.0 (its description names it too); metadata (authors, license, url) — store pages
+  manifest.json            ← v0.3.1 (its description names it too); metadata (authors, license, url) — store pages
                              read it
   scripts/main.js          ← events, persistence, isAdmin, wiring; fail-closed init on worldLoad
   scripts/commands.js      ← /filmcam:… custom commands (GameDirectors, cheatsRequired:false, own isAdmin guard)
@@ -587,7 +588,8 @@ src/behavior_pack/
                              "The new drawing"). settings (three sizes; middle, 120×90 rays → 240×180, is PHOTO_SETTING),
                              looks / families (shared names and tables), surface, hit, thin, corner_light, capture (the
                              shot) → film (its text, `F1:`) → draw (developSteps: picture, tiles, grounds, patterns, raster,
-                             plants, blocks, mobs, compose, air, enlarge; processes: the five processes) → palette,
+                             plants, blocks, mobs, compose, air (light, haze, water and its bed), enlarge (edges, holes in near
+                             leaves); processes: the five processes) → palette,
                              picture_text (`P3:`).
                              Import direction: photo_imports.test (outside: engine/ and main.js the facade, core/glyphs the
                              palette, nobody else). Append-only lists: photo_frozen.test. A film's check covers every header
@@ -887,7 +889,7 @@ of script time over 19–22 ticks at 20 TPS (v0.1, 80×60 at 5 ms: 0.35–0.66 s
 160×120 picture 28–56 ms by process (IR 2), P2 encode 8–11 ms, decode 2–3, glyph body 4–6. **The viewers' lane** (0.3;
 viewer_flow.js, outside the queue): negatives and P3 pictures are made in ONE list for all players, first come first served,
 one job at a time, LANE_MS 20 ms a tick while the work queue is idle, 10 while it works, 5 at captureLoad light; after 10
-ticks the waiting player reads a percentage (NEGATIVE_STEPS 1720, OPENING_STEPS 105: just over the most steps any of the
+ticks the waiting player reads a percentage (NEGATIVE_STEPS 1735, OPENING_STEPS 105: just over the most steps any of the
 fixture's 25 films takes, engine_viewer.test); one negative a player is made ahead, only while the queue is idle and after
 every picture somebody waits for; the cache holds glyph texts only, 32 entries and at most 8 × 43,200 pixels.
 **The new drawing (0.3; `docs/v0.3-PLAN.md`):** `engine/capture_world.js` PHOTO_CORE "photo" shoots films with `core/photo`;
@@ -947,6 +949,31 @@ whose own light cell reads 0 / 0 takes the light of the cell the ray came throug
 the console line (`capture.farStatus`) say with / without / the last one's word (farVerdict; where no ray met sleeping land
 and none ended early the picture's words decide: far with a block at depth code 28 or deeper, 68 blocks, else "nothing far in
 view"), and for the reader how far land is in memory in the direction they face.
+**The look (0.3.1; judged by eye in 22 pairs of game and photo).** Patterns are our own procedural painters with the character of the game's (size,
+direction, contrast, rhythm of the marks): never a texel grid copied from a game file or a screenshot (photo_patterns.test guards it). 88 tiles.
+A tile is not averaged with the distance: it is spread over more than its block in fixed steps (`patterns.js` STEPS), so that a texel keeps at least
+LEAST pixels, from a version in fewer tones (`tiles.js` FAR). Our own table and frame have pictures of their own (the films of 0.3.0 do not know which
+picture hangs: 0). Plants are read once a pixel at every distance; sugar cane is two crossed sheets of four flat stalks (`plants.js`), in the distance
+whole pixels (`threads`); a lily pad's notch turns by its place (checked on two pads only). **Holes in near leaves** (`enlarge.js` holeSteps): up to about
+27 blocks a leaf near the crown's rim shows what the nearest pixel beside the crown saw farther away; such a pixel carries `rec.edge` HOLE: its surface
+is a neighbour's, so bedSteps and lampSteps take no cell from it, and the sun behind it is its glow, never the white disc. A trunk close behind
+shows more, up to BARK. **Near water** (`air.js`, BED_NEAR 8–24 blocks): the bed keeps its faces, its pattern and its dark corners (bedSteps), the ripple
+is thin streaks that lie east to west. Earth's pattern goes HALF as strong there (EARTHEN bold 0.5): its tile is crisp now, and at full strength
+the noise hid the bed's steps and took the snapshot's bytes. **The snapshot's 12,000 bytes decide the look**: judge the PACKED picture; finer marks everywhere make
+the ladder merge more. Share of pixels the ladder changed, mean of the 22 poses: 0.3.0 22 %, now 14 %. A development costs what 0.3.0's did on average (node
+--jitless, 18 colour poses: −1 %), near water under trees up to 21 % more; the longest step 1–2 ms; on emulated BDS 1.26.66.1,
+the E2E stage: a shot 281–289 ms, a colour development 529 ms and its text 44.
+**Land past the reach (0.3.1).** The game draws land past 108 blocks wholly in the fog's colour; at sunset the photo showed purple sky in its
+place. A ray that finds nothing within its reach goes on to LAND_REACH 144 (`core/reach.js`) in the SAME cast, only to learn THAT land is
+there: the capture hands the adapter `near` (the cell steps of the reach), a hit past it is asked for its place alone (`cellSteps`; no type, no copy,
+nothing woken), and the pixel becomes a haze surface with `tag` LAND (`core/photo/surface.js` landId; no new format: older films have tag 0
+there). `air.js` landAt draws it as LAND_TONE under its own fog, night vision under the night's. Asked in the Overworld with a dry eye and a full
+'Capture load' (`asksForLand`; rain and thunder too: no copy is needed), above the horizon, or below it where the reach was past 96; not where
+the copies failed in clear weather (nearCapture: land that near would be a ghost). **Torch light under a dim sky** (`air.js` lampSteps): the engine
+tells max(block, sky), the game adds the two, so at dusk and in rain a house with torches stood too dark. The light is spread again from the cells that show more
+than the sky, one level a step, never above a level that was read; not by full daylight, not at night (corner_light.js looks for it at the shot).
+Crops are drawn no farther than flowers (`thin.js` CROPS, 55 blocks: the game shows none of a village's 63–93 blocks away). Measured on
+1.26.70.3 beside 0.3.0: a shot 5–8 % longer; a development by day the same, with torches at dusk or in rain about 10 % longer (node --jitless).
 **A Photo Frame's snapshot waits for a player (0.3, 2026-12-25; found by run-upgrade.sh, widened after its review).** Under
 0.2.1 a broken frame keeps a 0.3 snapshot's record (it can't read it); back under 0.3 the poll found no frame there and dropped
 the snapshot on the ground with nobody near, where an item is gone after five minutes. The same loss waited wherever no player's
@@ -2861,6 +2888,8 @@ The test kit, 2026-12-25 (BDS 1.26.66.1 and 1.26.70.3 logs of run-upgrade.sh):
   pixels, not for ticks; the forms helper (e2e_harness.js drive) does not count the time a picture for a page is being made
   (a negative at captureLoad light took longer than the 2 s the test gave it on 1.26.30.5); a bot must have seen a block's update_block before it taps the
   block (bots_photo.mjs): a tap that names a guessed network id is dropped by the server without a word.
+  The look of 0.3.1 (2026-12-25, four parts joined): `npm test` 1722 (1720 pass, 2 skip), `E2E_FILTER="photo:"` 96/96 and
+  `"capture:"` 381/381 on 1.26.66.1; the goldens recorded again (no film text moved). Not run on the joined tree: the full suite, the emulator's game.
 - A world of 0.2.1 taken to 0.3, back and forward again (0.3, 2026-12-25): `E2E_SLOT=<n> UPGRADE_OUT=<dir>
   E2E_RUN_SH=tests/e2e/run-upgrade.sh tests/e2e/run-locked.sh [--bot]` (about 20 minutes; the bot on 1.26.66.1 only; it takes the
   genuine 0.2.1 from its tag). It found the lost snapshot (Architecture, "A Photo Frame's snapshot waits for a player"): 148
