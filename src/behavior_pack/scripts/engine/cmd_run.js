@@ -31,15 +31,25 @@
 //    the record — the one deliberate way to clear one (D: ENGINE.frames.adminTake answers "cleared").
 
 import { ENGINE, planStatus } from "./registry.js";
-import { storeStatus, rollStatus, ORPHAN_AGE, PRUNE_MIN_HOURS } from "../core/film_store.js";
+import { storeStatus, rollStatus, readFrame, ORPHAN_AGE, PRUNE_MIN_HOURS } from "../core/film_store.js";
 import { frameStatus, frameList, FRAME_MAX } from "../core/frames.js";
 import { matchSetting, matchValue, valueKey, valueWord, settingsText } from "../core/settings.js";
 import { parseCam, parseFilmData, camUndeveloped, devList, CAM_DP, FILM_DP, SNAP_DP, PIC_DP, ITEM_CAMERA, ITEM_EXPOSED } from "../core/item_data.js";
-import { decodeSnapshot, utf8Bytes } from "../core/codec.js";
+import { decodeSnapshot, frameFormat, p3Size, pictureFormat, utf8Bytes } from "../core/codec.js";
+import { openPictureSteps } from "../core/photo/picture_text.js";
 import { CAPTURE_RAY_MS_LIGHT } from "../core/queue.js";
 import { tr, lines, durationRaw } from "../text.js";
 import { createSettingsWriter } from "./settings_engine.js";
 import { statusLines, statusLine, inspectLines, framesLines, framesLine, pruneLines, pruneLine, hoursTicks } from "./cmd_text.js";
+
+/** A P3 picture opened at once (tens of ms: for one operator's page, never a viewer's), or null. @param {string} pic */
+function opened(pic) {
+    const job = openPictureSteps(pic);
+    for (;;) {
+        const r = job.next();
+        if (r.done) return r.value;
+    }
+}
 
 /**
  * The answer to ENGINE.frames.adminTake's FrameResult (area D; core/frames.js commitFrame "take" with admin), mapped
@@ -239,6 +249,9 @@ export function createCommands(ctx, deps) {
             unseenAge: ORPHAN_AGE,
             frames: read("frames", () => frameStatus(ctx.frames)),
             far: read("far land", () => ENGINE.capture.farStatus(player)),
+            // v0.3: what the last photo cost since the start (null: none yet)
+            lastShot: read("last shot", () => ENGINE.capture.status().last),
+            lastDevelop: read("last development", () => ENGINE.darkroom.status().last),
             worldBytes: read("world bytes", () => ctx.kv.totalBytes()),
             settings,
             features: ctx.settings.features,
@@ -321,8 +334,9 @@ export function createCommands(ctx, deps) {
             const holder = r.hold ? (online ? String(online.name) : r.holdName) : "";
             const noRecord = new Set(r.blank);
             const jobs = exposingOf(roll);
+            const kept = listed.filter((i) => !noRecord.has(i));
             return {
-                roll, known: r.known, stored: r.stored, kept: listed.filter((i) => !noRecord.has(i)), dev,
+                roll, known: r.known, stored: r.stored, kept, dev, formats: kept.map((i) => read("frame", () => frameFormat(readFrame(ctx.store, roll, i))) ?? null),
                 exposing: r.blank.filter((i) => jobs.has(i)), blank: r.blank.filter((i) => !jobs.has(i)),
                 seenAge: r.seenAge, holder, offline: !!r.hold && !online,
             };
@@ -346,19 +360,23 @@ export function createCommands(ctx, deps) {
             const snapRaw = ctx.items.readDP(slot, SNAP_DP), picRaw = ctx.items.readDP(slot, PIC_DP);
             if (typeof snapRaw === "string" || typeof picRaw === "string") {
                 const dec = read("snapshot", () => decodeSnapshot(snapRaw, picRaw));
+                // a P3 is only looked over by the codec: opened here, so that 'readable' is true of it as of the others
+                const opens = dec?.ok === true && (dec.format !== "P3" || !!read("picture", () => opened(dec.pic)));
+                const size = p3Size(picRaw);
                 /** @type {Record<string, any> | null} */
                 let snap = null;
                 try {
                     snap = typeof snapRaw === "string" ? JSON.parse(snapRaw) : null;
                 } catch { /* damaged */ }
                 d.snap = {
-                    ok: !!dec && dec.ok === true,
+                    ok: opens,
                     p: typeof snap?.p === "string" ? snap.p : undefined,
                     roll: typeof snap?.roll === "string" ? snap.roll : undefined,
                     fr: Number.isInteger(snap?.fr) ? snap?.fr : undefined,
                     devBy: typeof snap?.dev?.by === "string" ? snap.dev.by : undefined,
                     day: typeof snap?.dev?.day === "number" ? snap.dev.day : undefined,
-                    w: snap?.h?.w, h: snap?.h?.h,
+                    format: pictureFormat(picRaw), // null: not one this version knows
+                    w: size ? size.w : snap?.h?.w, h: size ? size.h : snap?.h?.h,
                 };
             }
         }

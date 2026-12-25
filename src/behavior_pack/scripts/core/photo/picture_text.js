@@ -21,56 +21,69 @@ const HEAD = PICTURE_PREFIX.length + 1;
 const LIST = 8, HITS = 6 * 64 * 8, FOLLOW = HITS, TREE = FOLLOW + 32, GAPS = TREE + 1024, CONTEXTS = GAPS + 16;
 /** How far an answer moves its probability, by how often the question was put before (2048ths). */
 const RATE = Int16Array.from({ length: 16 }, (_, n) => Math.floor(20480 / (10 * n + 16)));
-const chance = new Uint16Array(CONTEXTS), asked = new Uint8Array(CONTEXTS);
 
 // ── the range coder ──
-let low = 0, range = 0, bytes = null, at = 0, code = 0, step = null;
-function write(ctx, bit) {
-    const p = chance[ctx], n = asked[ctx], bound = ((range >>> 8) * (p >> 3)) >>> 4;
-    if (bit) { range = bound; chance[ctx] = p + (((32768 - p) * RATE[n]) >> 11); } else { low += bound; range -= bound; chance[ctx] = p - ((p * RATE[n]) >> 11); }
-    if (n < 15) asked[ctx] = n + 1;
-    while (range < 65536) { shift(); range <<= 8; }
-    return bit;
-}
-function shift() {
-    if (low >= 16777216) { let k = at - 1; while (bytes[k] === 255) bytes[k--] = 0; bytes[k]++; low -= 16777216; }
-    if (at === bytes.length) { const more = new Uint8Array(2 * at); more.set(bytes); bytes = more; }
-    bytes[at++] = low >>> 16; low = (low & 65535) << 8;
-}
-function read(ctx) {
-    const p = chance[ctx], n = asked[ctx], bound = ((range >>> 8) * (p >> 3)) >>> 4; let bit = true;
-    if (code < bound) { range = bound; chance[ctx] = p + (((32768 - p) * RATE[n]) >> 11); } else { bit = false; code -= bound; range -= bound; chance[ctx] = p - ((p * RATE[n]) >> 11); }
-    if (n < 15) asked[ctx] = n + 1;
-    while (range < 65536) { code = (code << 8) | (at < bytes.length ? bytes[at] : 0); at++; range <<= 8; }
-    return bit;
-}
-/** `bits` plain bits, no model. */
-function plain(value, bits) {
-    let v = 0;
-    for (let b = bits - 1; b >= 0; b--) {
-        const half = range >>> 1; let bit;
-        if (step === write) { bit = (value >> b) & 1; if (bit) range = half; else { low += half; range -= half; } while (range < 65536) { shift(); range <<= 8; } }
-        else { if (code < half) { bit = 1; range = half; } else { bit = 0; code -= half; range -= half; } while (range < 65536) { code = (code << 8) | (at < bytes.length ? bytes[at] : 0); at++; range <<= 8; } }
-        v = (v << 1) | bit;
+/**
+ * The coder of ONE job, writing (input null) or reading `input`: its numbers and its probabilities are this object's own, so any number of pictures may be under
+ * way at once and the work can be cut anywhere. step(question, answer): the answer, told or found. gap: the way to the next code of the palette (1 or more), how
+ * many bits it has, then those bits. end: closes the stream. whole: the reader stands where that writer ended.
+ * @param {Uint8Array | null} input
+ */
+function createCoder(input) {
+    const chance = new Uint16Array(CONTEXTS).fill(16384), asked = new Uint8Array(CONTEXTS), writing = input === null;
+    let low = 0, range = 16777215, bytes = input ?? new Uint8Array(4096), at = 0, code = 0;
+    function shift() {
+        if (low >= 16777216) { let k = at - 1; while (bytes[k] === 255) bytes[k--] = 0; bytes[k]++; low -= 16777216; }
+        if (at === bytes.length) { const more = new Uint8Array(2 * at); more.set(bytes); bytes = more; }
+        bytes[at++] = low >>> 16; low = (low & 65535) << 8;
     }
-    return v;
+    const next = () => { code = (code << 8) | (at < bytes.length ? bytes[at] : 0); at++; };
+    function write(/** @type {number} */ ctx, /** @type {boolean} */ bit) {
+        const p = chance[ctx], n = asked[ctx], bound = ((range >>> 8) * (p >> 3)) >>> 4;
+        if (bit) { range = bound; chance[ctx] = p + (((32768 - p) * RATE[n]) >> 11); } else { low += bound; range -= bound; chance[ctx] = p - ((p * RATE[n]) >> 11); }
+        if (n < 15) asked[ctx] = n + 1;
+        while (range < 65536) { shift(); range <<= 8; }
+        return bit;
+    }
+    function read(/** @type {number} */ ctx) {
+        const p = chance[ctx], n = asked[ctx], bound = ((range >>> 8) * (p >> 3)) >>> 4; let bit = true;
+        if (code < bound) { range = bound; chance[ctx] = p + (((32768 - p) * RATE[n]) >> 11); } else { bit = false; code -= bound; range -= bound; chance[ctx] = p - ((p * RATE[n]) >> 11); }
+        if (n < 15) asked[ctx] = n + 1;
+        while (range < 65536) { next(); range <<= 8; }
+        return bit;
+    }
+    /** `bits` plain bits, no model. */
+    function plain(/** @type {number} */ value, /** @type {number} */ bits) {
+        let v = 0;
+        for (let b = bits - 1; b >= 0; b--) {
+            const half = range >>> 1; let bit;
+            if (writing) { bit = (value >> b) & 1; if (bit) range = half; else { low += half; range -= half; } while (range < 65536) { shift(); range <<= 8; } }
+            else { if (code < half) { bit = 1; range = half; } else { bit = 0; code -= half; range -= half; } while (range < 65536) { next(); range <<= 8; } }
+            v = (v << 1) | bit;
+        }
+        return v;
+    }
+    const step = writing ? write : /** @type {typeof write} */ (read);
+    if (!writing) for (let n = 0; n < 3; n++) next();
+    return {
+        writing, step, plain,
+        gap(/** @type {number} */ d) { let n = 0; while (step(GAPS + Math.min(n, 15), d >> (n + 1) > 0) && n < 13) n++; return (1 << n) | plain(d & ((1 << n) - 1), n); },
+        /** The first number of the interval that ends in sixteen zero bits: one byte tells it. */
+        end() { low = (low + 65535) & ~65535; shift(); return { data: bytes, length: at }; },
+        /** The reader is two bytes ahead of the end, and of the numbers the interval holds the stream's is the first that end() takes. */
+        whole: () => at === bytes.length + 2 && code < 65536,
+    };
 }
-function begin(input) {
-    chance.fill(16384); asked.fill(0); low = 0; range = 16777215; at = 0;
-    if (input) { step = read; bytes = input; code = 0; for (let n = 0; n < 3; n++) code = (code << 8) | (at < bytes.length ? bytes[at] : 0), at++; } else { step = write; bytes = new Uint8Array(4096); }
-}
-/** The gap to the next code of the palette (1 or more): how many bits it has, then those bits. */
-function gap(d) { let n = 0; while (step(GAPS + Math.min(n, 15), d >> (n + 1) > 0) && n < 13) n++; return (1 << n) | plain(d & ((1 << n) - 1), n); }
 
 // ── the model: which colour a pixel has ──
-/** A picture under way. rows: three rows with a margin (two pixels before, one after) that holds `none`, no colour. */
-function state(w, h, count) {
+/** A picture under way, with its own coder. rows: three rows with a margin (two pixels before, one after) that holds `none`, no colour. */
+function state(coder, w, h, count) {
     const none = count, W = w + 3, rows = [new Uint16Array(W).fill(none), new Uint16Array(W).fill(none), new Uint16Array(W).fill(none)]; let bits = 0; while ((1 << bits) < count) bits++;
-    return { w, h, count, none, rows, list: new Uint16Array((count + 1) * LIST), many: new Uint8Array(count + 1), bits, hist: 0, sum: 2166136261 | 0, row: 0 };
+    return { coder, w, h, count, none, rows, list: new Uint16Array((count + 1) * LIST), many: new Uint8Array(count + 1), bits, hist: 0, sum: 2166136261 | 0, row: 0 };
 }
 /** One row: tells the colours of `line`, or finds them. The questions are the same either way. place: writing, a code's place in the palette; reading, the code at a place. */
 function codeRow(P, line, from) {
-    const { w, none, list, many, bits, count, place } = P, [cur, up, over] = P.rows, writing = step === write; let hist = P.hist, sum = P.sum;
+    const { w, none, list, many, bits, count, place } = P, { step, writing } = P.coder, [cur, up, over] = P.rows; let hist = P.hist, sum = P.sum;
     let WW = none, W = none, NW = none, N = up[2];
     for (let x = 0; x < w; x++) {
         const c = writing ? place[line[from + x]] : -1, NE = up[x + 3], NN = over[x + 2]; let v = -1;
@@ -106,7 +119,8 @@ const folded = (sum) => (sum ^ (sum >>> 16)) & 65535;
 function ordered(set) { const y = new Map(set.map((c) => { const [r, g, b] = codeRgb(c); return [c, 299 * r + 587 * g + 114 * b]; })); return set.sort((a, b) => y.get(a) - y.get(b) || a - b); }
 
 // ── text: 13 bits in two characters of 91 (base64: 12) ──
-const SIGNS = "!#$%&()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~", VALUE = new Int16Array(128).fill(-1); for (let n = 0; n < 91; n++) VALUE[SIGNS.charCodeAt(n)] = n;
+export const SIGNS = "!#$%&()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+const VALUE = new Int16Array(128).fill(-1); for (let n = 0; n < 91; n++) VALUE[SIGNS.charCodeAt(n)] = n;
 /** How many signs so many bytes take: a last sign alone holds up to six bits. */
 const signsOf = (bytes) => { const pairs = Math.floor((bytes * 8) / 13), rest = bytes * 8 - pairs * 13; return 2 * pairs + (rest === 0 ? 0 : rest <= 6 ? 1 : 2); };
 /** The text of data[from .. length); parts that begin at a multiple of 13 bytes join to the whole. */
@@ -129,31 +143,28 @@ function* textSteps(text, most = 3000) {
 }
 
 // ── the two ways ──
-// One picture at a time is under way in the coder's own variables: a caller that cuts the work between ticks keeps them with hold() and brings them back.
-const hold = (P) => { P.coder = [low, range, bytes, at, code, step, chance.slice(), asked.slice()]; }, back = (P) => { [low, range, bytes, at, code, step] = P.coder; chance.set(P.coder[6]); asked.set(P.coder[7]); };
-
 /** Begins to pack w x h codes of at most COLOURS_MAX colours. colours: each of them once. */
 function startPack(codes, w, h, colours) {
-    const set = ordered([...colours]);
-    const P = state(w, h, set.length); P.codes = codes; P.place = new Uint16Array(CODE_COUNT); set.forEach((c, n) => { P.place[c] = n; });
-    begin(null); plain(set.length - 1, 9); let last = -1; for (const c of [...set].sort((a, b) => a - b)) { gap(c - last); last = c; } hold(P); return P;
+    const set = ordered([...colours]), coder = createCoder(null);
+    const P = state(coder, w, h, set.length); P.codes = codes; P.place = new Uint16Array(CODE_COUNT); set.forEach((c, n) => { P.place[c] = n; });
+    coder.plain(set.length - 1, 9); let last = -1; for (const c of [...set].sort((a, b) => a - b)) { coder.gap(c - last); last = c; } return P;
 }
-function packRows(P, rows) { back(P); for (; rows > 0 && P.row < P.h; rows--) codeRow(P, P.codes, P.row * P.w); hold(P); return P.row < P.h; }
+function packRows(P, rows) { for (; rows > 0 && P.row < P.h; rows--) codeRow(P, P.codes, P.row * P.w); return P.row < P.h; }
 /** Ends it: P.data[0 .. P.length) are the bytes. @returns {number} how long the text is */
 function closePack(P) {
-    back(P); plain(folded(P.sum), 16); low = (low + 65535) & ~65535; shift(); P.data = bytes; P.length = at;   // the first number of the interval that ends in sixteen zero bits: one byte tells it
-    return HEAD + signsOf(at);
+    P.coder.plain(folded(P.sum), 16); const { data, length } = P.coder.end(); P.data = data; P.length = length;
+    return HEAD + signsOf(length);
 }
 /** Begins to read the stream of a w x h picture. null: it is none. @param {Uint8Array} data @returns {any} */
 function startOpen(data, w, h) {
     if (data.length < 3) return null;
-    begin(data); const count = plain(0, 9) + 1, set = []; let last = -1;
-    try { for (let n = 0; n < count; n++) { last += gap(0); codeRgb(last); set.push(last); } } catch { return null; }
-    const P = state(w, h, count); P.place = Uint16Array.from(ordered(set)); P.codes = new Uint16Array(w * h); P.bad = false; hold(P); return P;
+    const coder = createCoder(data), count = coder.plain(0, 9) + 1, set = []; let last = -1;
+    try { for (let n = 0; n < count; n++) { last += coder.gap(0); codeRgb(last); set.push(last); } } catch { return null; }
+    const P = state(coder, w, h, count); P.place = Uint16Array.from(ordered(set)); P.codes = new Uint16Array(w * h); P.bad = false; return P;
 }
-function openRows(P, rows) { back(P); for (; rows > 0 && P.row < P.h && !P.bad; rows--) P.bad = !codeRow(P, P.codes, P.row * P.w); hold(P); return P.row < P.h && !P.bad; }
-/** The codes, or null: damaged (a check of sixteen bits), or not the end the writer makes: the reader is two bytes ahead of it, and of the numbers the interval holds it is the first that closePack takes. */
-function endOpen(P) { if (P.bad) return null; back(P); return plain(0, 16) === folded(P.sum) && at === bytes.length + 2 && code < 65536 ? P.codes : null; }
+function openRows(P, rows) { for (; rows > 0 && P.row < P.h && !P.bad; rows--) P.bad = !codeRow(P, P.codes, P.row * P.w); return P.row < P.h && !P.bad; }
+/** The codes, or null: damaged (a check of sixteen bits), or not the end the writer makes. */
+function endOpen(P) { return !P.bad && P.coder.plain(0, 16) === folded(P.sum) && P.coder.whole() ? P.codes : null; }
 
 // ── the ladder ──
 /** How much of the contrast around a pixel it may give up. */

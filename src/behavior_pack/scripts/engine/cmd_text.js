@@ -30,6 +30,8 @@ import { dimensionName, modeName, processName, zoomText } from "../core/caption.
  *   unseenAge: number,
  *   frames?: { frames: number, max: number, bytes: number },
  *   far?: import("./capture_area.js").FarStatus | null,
+ *   lastShot?: import("./registry.js").CaptureStatus["last"],
+ *   lastDevelop?: import("./registry.js").DarkroomStatus["last"],
  *   worldBytes?: number,
  *   settings: Record<string, any>,
  *   features: Readonly<Features>,
@@ -46,6 +48,7 @@ import { dimensionName, modeName, processName, zoomText } from "../core/caption.
  *   time per tick a capture job that starts now gets (the pacer's 20 / 10 / 5 ms, 5 with captureLoad light) — shown
  *   only while exposing > 0: with no capture in the queue it is no live number (idle, the queue reports what the next
  *   capture will get: 20 ms, 5 at light — engine/queue_engine.js status()).
+ *   lastShot, lastDevelop (v0.3): what the last photo and the last developed frame cost since the start; null: none yet.
  *   store (core storeStatus; v0.2): budgetBytes of bytesMax is the film store's BYTE BUDGET beside the frame caps — what
  *   the shutter's room check counts (F36 bytes of the frame records: exact for frames committed or measured in this
  *   session, the rest by estimate) against FILM_STORE_BYTES_MAX; estimated: how many stored frames still count by
@@ -96,6 +99,21 @@ function farText(f) {
     const s = f.stats;
     const numbers = s ? ` (sleeping rays ${num(s.drawn)}, unread ${num(s.lost)}, copies ${num(s.copies)}, "air" answers ${num(s.air)}, shortest reach ${num(f.reach)})` : "";
     return `photos with far land ${num(f.with)}, without ${num(f.without)}, last ${f.last ? FAR_WORDS[f.last] : "none"}${numbers}, copies now ${num(f.open)}`;
+}
+/**
+ * 'Last photo: shot 1210 ms, development 1650 ms' (v0.3; the script time of each — the one way to time a tablet): '—' for
+ * one that has not happened since the start, '?' for one that could not be read.
+ * @param {StatusData} d
+ */
+export function lastPhotoRaw(d) {
+    const part = (/** @type {number | null | undefined} */ ms) => (ms === null ? "—" : msRaw(ms));
+    return tr("filmcam.status.last_photo", part(d.lastShot === null ? null : d.lastShot?.shotMs), part(d.lastDevelop === null ? null : d.lastDevelop?.developMs));
+}
+/** The console's part, with the ticks and the film text's own share. @param {StatusData} d */
+function lastPhotoText(d) {
+    const s = d.lastShot, v = d.lastDevelop, ms = (/** @type {number} */ n) => num(Math.round(n));
+    const shot = s ? `${ms(s.shotMs)} ms in ${num(s.shotTicks)} ticks (film text ${ms(s.filmMs)} ms)` : s === null ? "none" : "?";
+    return `last photo: shot ${shot}, development ${v ? `${ms(v.developMs)} ms in ${num(v.developTicks)} ticks` : v === null ? "none" : "?"}`;
 }
 /** On / Off in the reader's language (the settings' own words). @param {boolean} on */
 export const onOffRaw = (on) => tr(on ? "filmcam.settings.on" : "filmcam.settings.off");
@@ -151,6 +169,7 @@ export function statusLines(d) {
     out.push(tr("filmcam.status.captures", num(cap.jobs), msRaw(cap.avg), msRaw(cap.max)));
     out.push(...farRaw(d.far));
     out.push(tr("filmcam.status.developments", num(dev.jobs), msRaw(dev.avg), msRaw(dev.max)));
+    out.push(lastPhotoRaw(d));
     out.push(tr("filmcam.status.rays", num(q?.lastTickRays), msRaw(q?.lastTickMs)));
     out.push(tr("filmcam.status.particles", d.vf ? num(d.vf.particlesPerSecond) : "?"));
     const f = d.frames;
@@ -184,6 +203,7 @@ export function statusLine(d) {
         `captures ${num(cap.jobs)} avg ${num(Math.round(cap.avg))} ms max ${num(Math.round(cap.max))} ms`,
         farText(d.far),
         `developments ${num(dev.jobs)} avg ${num(Math.round(dev.avg))} ms max ${num(Math.round(dev.max))} ms`,
+        lastPhotoText(d),
         `last tick ${num(q?.lastTickRays)} rays ${num(q?.lastTickMs)} ms`,
         `particles/s ${d.vf ? num(d.vf.particlesPerSecond) : "?"}`,
         `photo frames ${d.frames ? `${num(d.frames.frames)}/${num(d.frames.max)}` : "?"} (${kbText(d.frames?.bytes)} KB)`,
@@ -212,8 +232,8 @@ function settingsLine(values, features) {
  *   kind: "camera" | "exposed" | "snapshot" | "other",
  *   cam?: import("../core/item_data.js").CamData | null,
  *   film?: import("../core/item_data.js").FilmData | null,
- *   snap?: { ok: boolean, p?: string, roll?: string, fr?: number, devBy?: string, day?: number, w?: number, h?: number } | null,
- *   roll?: { roll: string, known: boolean, stored: number, kept?: number[], dev?: number[], exposing?: number[], blank: number[],
+ *   snap?: { ok: boolean, p?: string, roll?: string, fr?: number, devBy?: string, day?: number, w?: number, h?: number, format?: string | null } | null,
+ *   roll?: { roll: string, known: boolean, stored: number, kept?: number[], dev?: number[], exposing?: number[], blank: number[], formats?: (string | null)[],
  *     seenAge: number | null, holder: string, offline?: boolean },
  * } | null} InspectData
  *   null = an empty hand; props: every dynamic property with its UTF-8 bytes and its schema version (a JSON "v");
@@ -225,6 +245,8 @@ function settingsLine(values, features) {
  *   record and no job: lost (a failed or unfinished capture, pruned, or developed from a copy). A camera's four lists
  *   cover its frames 0 … n − 1; an Exposed Film's cover fr and dev — a frame that left fr at the table (developed
  *   there, or dropped as blank) is in none. roll.stored counts every record of the roll (a copy's frames too).
+ *   snap.format (v0.3): "P1", "P2", "P3", or null for one this version does not know; w and h are the picture's own (a
+ *   P3's is larger than the header's, the size it was shot at). roll.formats: the kept frames' ("W1", "R1", "F1", null).
  */
 
 /**
@@ -236,6 +258,14 @@ function settingsLine(values, features) {
 function holderRaw(r) {
     if (r.offline === true) return tr("filmcam.cmd.inspect.offline", r.holder || "—");
     return r.holder ? r.holder : tr("filmcam.cmd.inspect.nobody");
+}
+
+/** 'F1 ×4, R1 ×1' — how many of each, in the order met; "?" for one this version does not know. @param {(string | null)[]} formats */
+function formatList(formats) {
+    /** @type {Map<string, number>} */
+    const counts = new Map();
+    for (const f of formats) counts.set(f ?? "?", (counts.get(f ?? "?") ?? 0) + 1);
+    return [...counts].map(([f, n]) => `${f}${NBSP}×${n}`).join(", ");
 }
 
 /** Frame indices as people count them (1-based), or "—". @param {number[]} ix */
@@ -275,7 +305,7 @@ export function inspectLines(d) {
         if (s && s.p !== undefined) {
             out.push(tr("filmcam.cmd.inspect.snapshot", processName(s.p) ?? s.p, s.roll ?? "—", s.fr === undefined ? "—" : String(s.fr + 1)));
             out.push(tr("filmcam.cmd.inspect.developed", s.devBy || "—", s.day === undefined ? "—" : String(s.day)));
-            if (s.ok) out.push(tr("filmcam.cmd.inspect.picture", num(s.w), num(s.h), tr("filmcam.cmd.inspect.readable")));
+            if (s.ok) out.push(tr("filmcam.cmd.inspect.picture", num(s.w), num(s.h), s.format ?? "?", tr("filmcam.cmd.inspect.readable")));
         }
     }
     const r = d.roll;
@@ -286,6 +316,7 @@ export function inspectLines(d) {
         out.push(tr("filmcam.cmd.inspect.dev", indexList(r.dev ?? [])));
         out.push(tr("filmcam.cmd.inspect.exposing", indexList(r.exposing ?? [])));
         out.push(tr("filmcam.cmd.inspect.blank", indexList(r.blank)));
+        if (r.formats?.length) out.push(tr("filmcam.cmd.inspect.formats", formatList(r.formats)));
         if (r.known) out.push(tr("filmcam.cmd.inspect.seen", durationRaw(r.seenAge ?? 0), holderRaw(r)));
     }
     return out;

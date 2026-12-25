@@ -15,8 +15,8 @@ test("the codes are exactly the spec's (§2 raise step 7, §9 fine tier)", () =>
     assert.equal(CODE_PREFIX, "§f§c");
     assert.equal(TITLE_CLEAR, "§r");
     assert.deepEqual([...VF_MODES], ["plain", "night", "thermal"]);
-    assert.deepEqual({ ...PICTURE_MARKERS }, { 80: "§f§c§p§0", 96: "§f§c§p§1", 120: "§f§c§p§2", 160: "§f§c§p§3" });
-    assert.deepEqual([...ALL_CODES], ["§f§c§1", "§f§c§2", "§f§c§3", "§f§c§p", "§f§c§p§0", "§f§c§p§1", "§f§c§p§2", "§f§c§p§3"]);
+    assert.deepEqual({ ...PICTURE_MARKERS }, { 80: "§f§c§p§0", 96: "§f§c§p§1", 120: "§f§c§p§2", 160: "§f§c§p§3", 240: "§f§c§p§4" });
+    assert.deepEqual([...ALL_CODES], ["§f§c§1", "§f§c§2", "§f§c§3", "§f§c§p", "§f§c§p§0", "§f§c§p§1", "§f§c§p§2", "§f§c§p§3", "§f§c§p§4"]);
     assert.equal(FINE_TITLE_EXACT, false, "the prefix form ships until R3 says otherwise");
     assert.deepEqual(Object.keys(PICTURE_MARKERS), Object.keys(PICTURE_SCALES), "one marker per picture scale");
 });
@@ -99,6 +99,7 @@ test("fineTitle: the picture width's marker first, a reset, then the caption; ex
     assert.deepEqual(fineTitle("Frame 3/12"), { rawtext: [{ text: "§f§c§p§0§r" }, { text: "Frame 3/12" }] }, "80 wide by default");
     const raw = { translate: "filmcam.viewer.title", with: { rawtext: [{ text: "3" }] } };
     assert.deepEqual(fineTitle(raw, false, 160), { rawtext: [{ text: "§f§c§p§3§r" }, raw] });
+    assert.deepEqual(fineTitle(raw, false, 240), { rawtext: [{ text: "§f§c§p§4§r" }, raw] });
     assert.deepEqual(fineTitle(raw, false, 120), { rawtext: [{ text: "§f§c§p§2§r" }, raw] });
     assert.equal(fineTitle(raw, true, 160), "§f§c§p§3");
     assert.equal(fineTitle(undefined), "§f§c§p§0");

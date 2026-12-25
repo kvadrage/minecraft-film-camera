@@ -4,37 +4,45 @@
 // Font pages of the add-on RP (font/glyph_<page>.png; tools/assets/sheets.py draws them):
 //  * true colour (v0.2) — U+E200 + a TC code (core/develop.js): pages E2–F1 hold the 4096 rgb444 colours on the
 //    perceptual levels, page F2 the 256 greys (U+F200 = U+E200 + 4096): a developed picture and a P2 snapshot;
+//  * the added colours (v0.3) — U+E200 + a code of core/photo/palette.js: pages F3, F4, F6, F7 and F8, 1,280 colours of
+//    a P3 picture. Codes 4864–5119 would be page F5 and are no codes (palette.js never gives one, tcChar refuses it);
 //  * v0.1 — page F5, U+F500 + a DISPLAY256 index: the P1 pictures of v0.1 snapshots (their v0.1 simple tier, page F6,
-//    is retired: they are drawn like this, "fine").
+//    is retired: they are drawn like this, "fine"; since v0.3 that page number holds added colours).
 // Every glyph is a 9×10 ink square in a 16×16 cell. Geometry (F10, retail 1.26.70.3): 1 sheet texel ≈ 1 GUI px; line
 // pitch 10 texels; a 1-texel gap after every glyph: advance = trimmed opaque width + 1 = 10. A picture is h lines of w
 // glyphs, shown by the server_form picture labels at the scale of its width (PICTURE_SCALES): every picture is
-// 192 GUI px wide (80 × 10 × 0.24 = 120 × 10 × 0.16 = 160 × 10 × 0.12), inside the ~200 GUI px form body (a longer
+// 192 GUI px wide (80 × 10 × 0.24 = 120 × 10 × 0.16 = 160 × 10 × 0.12 = 240 × 10 × 0.08), inside the ~200 GUI px form body (a longer
 // line would wrap with a hyphen). Ink fills the whole 10-texel pitch, and content taller than a line is covered by the
 // next one, so nothing may sit above or below a picture row on its line. The 1-texel gaps are closed by a second label
 // shifted by half an advance (stage-2 render spike; ui_codes.js / tools/assets/ui.py).
-// No '§' ever appears inside a picture: every glyph is in U+E200–U+F2FF or U+F500–U+F5FF, and rows are joined with a
+// No '§' ever appears inside a picture: every glyph is in U+E200–U+F8FF, and rows are joined with a
 // bare "\n" (a colour code would carry across lines, and '§' + a glyph would be eaten as a formatting code).
 // The trailing line: a picture text ends with "\n " (a last line holding one space), as the R3 render probe
 // (spikes/stage0/render, op view) does, so the last picture row is never the last line of the label — a body's final
 // line can be cut at the label's bottom edge and a bare trailing "\n" may be trimmed.
 
-/** U+E200 + TC code: the true-colour pages E2–F1 and the grey page F2 (core/develop.js TC_GLYPH_BASE). */
+import { CODE_COUNT } from "./photo/palette.js";
+
+/** U+E200 + TC code: the true-colour pages E2–F1, the grey page F2 (core/develop.js TC_GLYPH_BASE) and v0.3's added pages. */
 export const TC_BASE = 0xe200;
-/** How many true-colour glyphs exist (core/develop.js TC_COUNT). */
+/** How many true-colour glyphs v0.2 has (core/develop.js TC_COUNT): the codes from here on are v0.3's added colours. */
 export const TC_GLYPHS = 4352;
 /** U+F500 + DISPLAY256 index: v0.1's P1 pictures. */
 export const FINE_BASE = 0xf500;
+/** The code that would be the first glyph of page F5: it and the 255 after it are no codes. */
+const P1_PAGE = FINE_BASE - TC_BASE;
+/** Whether a whole number is a code with a glyph of its own. @param {number} c */
+const isCode = (c) => c >= 0 && c < CODE_COUNT && (c < P1_PAGE || c > P1_PAGE + 255);
 /** F10: advance = trimmed ink width + 1 (every picture glyph is 9 wide). */
 export const FINE_ADVANCE = 10;
 /** F10: line pitch in texels (= GUI px at scale 1). */
 export const LINE_PITCH = 10;
 /**
  * The picture label's font_scale_factor by the picture's width (the RP ui/server_form.json has one label pair per
- * entry): each picture 192 GUI px wide, ≈ 960×720 screen px on a phone (render spike: 12 / 8 / 6 px per pixel).
+ * entry): each picture 192 GUI px wide, ≈ 960×720 screen px on a phone (render spike: 12 / 8 / 6 px per pixel, 4 at 240).
  * @type {Readonly<Record<number, number>>}
  */
-export const PICTURE_SCALES = Object.freeze({ 80: 0.24, 96: 0.2, 120: 0.16, 160: 0.12 });
+export const PICTURE_SCALES = Object.freeze({ 80: 0.24, 96: 0.2, 120: 0.16, 160: 0.12, 240: 0.08 });
 /** The scale of an 80-wide picture (v0.1's only one). */
 export const FINE_SCALE = PICTURE_SCALES[80];
 /** A picture's width on screen in GUI px (w × advance × its scale). */
@@ -65,11 +73,11 @@ export function fineChar(idx) {
 
 /**
  * The glyph of a TC code (a true-colour picture).
- * @param {number} code 0 … TC_GLYPHS − 1
+ * @param {number} code 0 … CODE_COUNT − 1 without page F5's 4864–5119
  * @returns {string}
  */
 export function tcChar(code) {
-    if (!Number.isInteger(code) || code < 0 || code >= TC_GLYPHS) throw new RangeError(`true-colour glyph: code ${String(code)}`);
+    if (!Number.isInteger(code) || !isCode(code)) throw new RangeError(`true-colour glyph: code ${String(code)}`);
     return String.fromCharCode(TC_BASE + code);
 }
 
@@ -78,10 +86,10 @@ export function tcChar(code) {
  * @param {ArrayLike<number>} values
  * @param {number} perLine
  * @param {number} base FINE_BASE or TC_BASE
- * @param {number} max values must be below this
+ * @param {(v: number) => boolean} known whether a whole number has a glyph
  * @returns {string[]}
  */
-function rowsOf(values, perLine, base, max) {
+function rowsOf(values, perLine, base, known) {
     if (!Number.isInteger(perLine) || perLine <= 0) throw new RangeError(`glyph rows: ${String(perLine)} per line`);
     if (!values || values.length % perLine !== 0) throw new RangeError(`glyph rows: ${values ? values.length : 0} values is not whole lines of ${perLine}`);
     /** @type {string[]} */
@@ -90,7 +98,7 @@ function rowsOf(values, perLine, base, max) {
     for (let o = 0; o < values.length; o += perLine) {
         for (let x = 0; x < perLine; x++) {
             const v = values[o + x];
-            if (!Number.isInteger(v) || v < 0 || v >= max) throw new RangeError(`glyph rows: value ${String(v)} at ${o + x}`);
+            if (!Number.isInteger(v) || !known(v)) throw new RangeError(`glyph rows: value ${String(v)} at ${o + x}`);
             codes[x] = base + v;
         }
         out.push(String.fromCharCode(...codes));
@@ -106,7 +114,7 @@ function rowsOf(values, perLine, base, max) {
  */
 export function fineRows(indices, w, h) {
     if (!indices || indices.length !== w * h) throw new RangeError(`fine rows: ${indices ? indices.length : 0} indices, expected ${w}×${h}`);
-    return rowsOf(indices, w, FINE_BASE, 256);
+    return rowsOf(indices, w, FINE_BASE, (v) => v >= 0 && v < 256);
 }
 
 /**
@@ -117,7 +125,7 @@ export function fineRows(indices, w, h) {
  */
 export function tcRows(codes, w, h) {
     if (!codes || codes.length !== w * h) throw new RangeError(`true-colour rows: ${codes ? codes.length : 0} codes, expected ${w}×${h}`);
-    return rowsOf(codes, w, TC_BASE, TC_GLYPHS);
+    return rowsOf(codes, w, TC_BASE, isCode);
 }
 
 /**
@@ -140,7 +148,7 @@ export function tcText(codes, w, h) {
 }
 
 /**
- * Advance of one glyph in sheet texels (F10): 10 on the picture pages (E2–F2, F5), undefined for any other character
+ * Advance of one glyph in sheet texels (F10): 10 on the picture pages (E2–F8), undefined for any other character
  * (the game's own font: not measured here).
  * @param {string} ch one character
  * @returns {number | undefined}
@@ -183,8 +191,8 @@ export function textHeight(text, scale = 1) {
  */
 export function glyphValue(ch) {
     const c = typeof ch === "string" ? ch.charCodeAt(0) : NaN;
-    if (c >= TC_BASE && c < TC_BASE + TC_GLYPHS) return { page: "tc", value: c - TC_BASE };
     if (c >= FINE_BASE && c <= FINE_BASE + 255) return { page: "fine", value: c - FINE_BASE };
+    if (isCode(c - TC_BASE)) return { page: "tc", value: c - TC_BASE };
     return undefined;
 }
 

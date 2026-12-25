@@ -14,8 +14,9 @@ import {
 } from "./e2e_harness.js";
 import { snapshot, exposedFilm, loadedCamera, camera, give, fillInventory, header } from "./e2e_fixtures.js";
 import { FRAME_BLOCK, SOUND, MSG, POLL_EVERY_TICKS, frameKey, readRecord, identityOf, frameList, frameCount, unreadableCount } from "./core/frames.js";
-import { SNAPSHOT_IDS, PROCESS_RANGES, encodeSnapshot, encodePhotoFrameRecord, decodePhotoFrameRecord, utf8Bytes } from "./core/codec.js";
+import { SNAPSHOT_IDS, PROCESS_RANGES, SNAPSHOT_P2_MAX, encodeSnapshot, encodeSnapshotP3, encodePhotoFrameRecord, decodePhotoFrameRecord, photoFrameRecordMax, utf8Bytes } from "./core/codec.js";
 import { snapshotSnap } from "./core/darkroom.js";
+import { P3_TEXTS } from "./e2e_photo_texts.js";
 import { frameInternals, RECHECK_TICKS } from "./engine/frame_logic.js";
 
 const Z = ZONES.frames;
@@ -224,6 +225,53 @@ test("frames: hang a snapshot, view it, take it back — the record is the truth
             CAPTURE.calls.slice(from).filter((c) => c.kind === "actionbar").map((c) => [c.player, JSON.stringify(c.value).slice(0, 80)]));
     } finally {
         view.restore(); sounds.restore(); captureEnd();
+        await clear(s);
+    }
+}, { nocheats: true });
+
+test("frames: a 0.3 snapshot (P3) — hung, viewed, taken back byte for byte: a stored 240×180 picture, and a text that fills the snapshot's room (12,000 bytes with a Cyrillic photographer's name) in a record under its 12,288", async () => {
+    const s = spot(6, 4);
+    const view = spy("viewer", "openFrame");
+    try {
+        build(s);
+        const a = spawnSim("fr_p3_a", s.pos.x - Z.x0, s.pos.z - Z.z0 - 2, 0);
+        await sleep(10);
+        const snapObj = (by) => snapshotSnap({ process: "color", roll: "e2ephoto", i: 0, header: header({ w: 120, h: 90, by, byId: a.id }), by, byId: a.id, day: 5 });
+        // the second is no picture (nobody packs one to the byte): hanging looks at the text's signs only, opening it is the viewer's
+        const wide = snapObj("Фотограф"), room = SNAPSHOT_P2_MAX - utf8Bytes(JSON.stringify(wide));
+        const items = { "a stored picture": encodeSnapshotP3(snapObj(a.name), P3_TEXTS[0].pic), "the largest text": encodeSnapshotP3(wide, "P3:1" + "aB3".repeat(room).slice(0, room - 4)) };
+        check("the largest snapshot is exactly 12,000 bytes", utf8Bytes(items["the largest text"].snap) + items["the largest text"].pic.length === 12000, items["the largest text"].pic.length);
+        for (const [label, it] of Object.entries(items)) {
+            a.getComponent("minecraft:inventory").container.setItem(0, M.ctx.items.newSnapshot({ typeId: SNAPSHOT_IDS.color, ...it, name: "Море" }));
+            a.selectedSlotIndex = 0;
+            await sleep(12);
+            tapFrame(a, s, 0);
+            await waitFor(() => M.ctx.frames.index.has(s.key), 20, 1);
+            const raw = M.ctx.kv.get(s.key), rec = readRecord(raw);
+            check(`${label}: hung — the record holds the snapshot byte for byte, within its limit; the slot is empty`, !!rec && JSON.stringify(rec.snap) === it.snap && rec.pic === it.pic && rec.name === "Море" &&
+                utf8Bytes(raw) <= photoFrameRecordMax(it.pic) && slotOf(a, 0) === undefined && picAt(s.pos) !== 0, { bytes: raw && utf8Bytes(raw), limit: photoFrameRecordMax(it.pic), slot: slotOf(a, 0)?.typeId });
+            const d = decodePhotoFrameRecord(raw);
+            check(`${label}: the record decodes as P3, its text as it was`, d.ok === true && d.format === "P3" && d.pic === it.pic, d.ok === true ? d.format : d);
+            // the poll reads it like any other
+            await sleep(POLL_WAIT);
+            check(`${label}: after two poll periods the record and the look are unchanged`, M.ctx.kv.get(s.key) === raw && picAt(s.pos) !== 0);
+            const n = view.calls.length;
+            give(a, "minecraft:stick", 1, 1);
+            a.selectedSlotIndex = 1;
+            await sleep(12);
+            tapFrame(a, s, 1);
+            await waitFor(() => view.calls.length > n, 20, 1);
+            const v = view.calls.at(-1)?.args[1];
+            check(`${label}: a tap opens the frame viewer with that text`, view.calls.length === n + 1 && v?.record?.pic === it.pic && v?.canTake === true, view.calls.length - n);
+            const taken = M.ENGINE.frames.take(a, s.key, identityOf(v?.record?.snap));
+            await sleep(2);
+            const got = invItems(a).find((x) => x.typeId === SNAPSHOT_IDS.color);
+            check(`${label}: taken back — the same snapshot, the frame empty`, taken === true && snapOf(got) === it.snap && picOfItem(got) === it.pic && got?.nameTag === "Море" && M.ctx.kv.get(s.key) === undefined && picAt(s.pos) === 0, { taken, got: got?.typeId });
+            a.getComponent("minecraft:inventory").container.clearAll();
+            await sleep(12);
+        }
+    } finally {
+        view.restore();
         await clear(s);
     }
 }, { nocheats: true });

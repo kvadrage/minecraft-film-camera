@@ -36,10 +36,10 @@ export const FINE_MARKER = "§f§c§p";
 /**
  * The picture marker per picture width (v0.2): FINE_MARKER + one code. The title of a viewer page whose body is a
  * w-glyph-wide picture starts with it, so the RP shows the label pair of that width's scale (core/glyphs.js
- * PICTURE_SCALES: 80 → 0.24, 96 → 0.2, 120 → 0.16, 160 → 0.12) and hides the body label (its FINE_MARKER prefix).
+ * PICTURE_SCALES: 80 → 0.24, 96 → 0.2, 120 → 0.16, 160 → 0.12, 240 → 0.08) and hides the body label (its FINE_MARKER prefix).
  * @type {Readonly<Record<number, string>>}
  */
-export const PICTURE_MARKERS = Object.freeze({ 80: `${FINE_MARKER}§0`, 96: `${FINE_MARKER}§1`, 120: `${FINE_MARKER}§2`, 160: `${FINE_MARKER}§3` });
+export const PICTURE_MARKERS = Object.freeze({ 80: `${FINE_MARKER}§0`, 96: `${FINE_MARKER}§1`, 120: `${FINE_MARKER}§2`, 160: `${FINE_MARKER}§3`, 240: `${FINE_MARKER}§4` });
 
 /**
  * R3 fallback (a build constant): if the client counts '§' differently in '%.Ns', the fine-viewer title is

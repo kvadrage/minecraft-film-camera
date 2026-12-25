@@ -17,6 +17,9 @@
           },
           {
             "filmcam_pic_160@server_form.filmcam_pic_160": {}
+          },
+          {
+            "filmcam_pic_240@server_form.filmcam_pic_240": {}
           }
         ]
       }
@@ -419,6 +422,102 @@
     ],
     "offset": [
       0.6,
+      0
+    ],
+    "anchor_from": "top_left",
+    "anchor_to": "top_left"
+  },
+  "filmcam_pic_240": {
+    "type": "image",
+    "texture": "textures/ui/filmcam/pic_back",
+    "keep_ratio": false,
+    "size": [
+      "100%",
+      "100%c"
+    ],
+    "offset": [
+      2,
+      2
+    ],
+    "controls": [
+      {
+        "filmcam_pic_240_a@server_form.filmcam_pic_240_a": {}
+      },
+      {
+        "filmcam_pic_240_hold@server_form.filmcam_pic_240_hold": {}
+      }
+    ],
+    "bindings": [
+      {
+        "binding_name": "#title_text"
+      },
+      {
+        "binding_type": "view",
+        "source_property_name": "((('%.8s' * #title_text) = '§f§c§p§4') or (('%.12s' * #title_text) = '§f§c§p§4'))",
+        "target_property_name": "#visible"
+      }
+    ]
+  },
+  "filmcam_pic_240_a": {
+    "type": "label",
+    "text": "#form_text",
+    "font_scale_factor": 0.08,
+    "shadow": false,
+    "size": [
+      "100%",
+      "default"
+    ],
+    "color": [
+      1,
+      1,
+      1
+    ],
+    "text_alignment": "center",
+    "layer": 1,
+    "bindings": [
+      {
+        "binding_name": "#form_text"
+      }
+    ]
+  },
+  "filmcam_pic_240_hold": {
+    "type": "panel",
+    "size": [
+      "100%",
+      0
+    ],
+    "layer": 2,
+    "anchor_from": "top_left",
+    "anchor_to": "top_left",
+    "controls": [
+      {
+        "filmcam_pic_240_b@server_form.filmcam_pic_240_b": {}
+      }
+    ]
+  },
+  "filmcam_pic_240_b": {
+    "type": "label",
+    "text": "#form_text",
+    "font_scale_factor": 0.08,
+    "shadow": false,
+    "size": [
+      "100%",
+      "default"
+    ],
+    "color": [
+      1,
+      1,
+      1
+    ],
+    "text_alignment": "center",
+    "layer": 1,
+    "bindings": [
+      {
+        "binding_name": "#form_text"
+      }
+    ],
+    "offset": [
+      0.4,
       0
     ],
     "anchor_from": "top_left",

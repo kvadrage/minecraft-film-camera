@@ -10,8 +10,8 @@
 //   filmcam:film  exposed film  {"v":1,"roll","cap","shot","by","byId","t0","t1","fr":[indices not developed yet],"m",
 //                                "dev"?:[indices developed in the camera]}
 //                                ≤ FILM_DATA_MAX bytes (spec §14: exposed film ≤ 400 B)
-//   filmcam:snap + filmcam:pic  snapshot (codec.encodeSnapshotP2 / decodeSnapshot; P2 ≤ 12,000 bytes together, v0.1's
-//                                P1 ≤ 8,000)
+//   filmcam:snap + filmcam:pic  snapshot (codec.encodeSnapshotP2, 0.3: encodeSnapshotP3 / decodeSnapshot; P2 and P3
+//                                ≤ 12,000 bytes together, v0.1's P1 ≤ 8,000)
 // dev (v0.2, owner 2026-12-13: a film still in the camera can be developed at the Darkroom Table and STAYS in the
 // camera): the frames already developed — sorted, each once, below cap; absent when empty (a camera or film without it
 // is byte-identical to v0.1). Every camera writer round-trips it (read-modify-write keeps the film object whole:
@@ -42,7 +42,7 @@ export const PIC_DP = "filmcam:pic";
 /**
  * UTF-8 byte caps per property (spec §14 item data sizes; v0.2: the camera's 300 B grew by the dev list, ≤ 34 B for 12
  * frames — the worst case, a 32-code-point name of 4-byte characters, is ≈ 325 B); the snapshot pair uses the codec's
- * cap of its picture format (SNAPSHOT_P2_MAX for P2, SNAPSHOT_DATA_MAX for v0.1's P1).
+ * cap of its picture format (SNAPSHOT_P2_MAX for P2 and P3, SNAPSHOT_DATA_MAX for v0.1's P1).
  */
 export const CAM_DATA_MAX = 340;
 export const FILM_DATA_MAX = 400;
@@ -265,9 +265,9 @@ export function filmLore(film) {
 
 /**
  * Checks a snapshot item's two properties before they are written: a known snapshot id that matches snap.p, and
- * snap + pic within the cap of the picture's format (codec.snapshotMax: 12,000 bytes for P2, 8,000 for v0.1's P1).
+ * snap + pic within the cap of the picture's format (codec.snapshotMax: 12,000 bytes for P2 and P3, 8,000 for v0.1's P1).
  * Returns the parsed snap (for the lore) or throws RangeError. It does not decode the picture (codec.decodeSnapshot
- * does; the darkroom and the frames call it where it matters).
+ * does, a P3 is opened by the viewer; the darkroom and the frames call it where it matters).
  * @param {SnapshotItem} item
  * @returns {Record<string, any>} the parsed snap
  */

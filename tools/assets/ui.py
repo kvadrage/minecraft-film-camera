@@ -8,9 +8,9 @@
                          a codes-only title, stage-0 frame docs/stage0/01; restore step 4 sends '§r' for 1 tick at
                          every lower, so without it the box would flicker each time the camera goes down).
     ui/server_form.json  long_form_scrolling_content gets one picture control per picture width in front (v0.2:
-                         filmcam_pic_<w> for w = 80, 96, 120, 160 — core/glyphs.js PICTURE_SCALES): an opaque dark
+                         filmcam_pic_<w> for w = 80, 96, 120, 160 and since v0.3 240 — core/glyphs.js PICTURE_SCALES): an opaque dark
                          image (PIC_BACK, the size of its first child) holding TWO labels of the form body
-                         (#form_text) at that width's font_scale_factor (0.24, 0.2, 0.16, 0.12: every picture 192 GUI
+                         (#form_text) at that width's font_scale_factor (0.24, 0.2, 0.16, 0.12, 0.08: every picture 192 GUI
                          px wide), no shadow, white, centred (text_alignment center: every row is w glyphs of advance
                          10, so centring moves the whole picture as one block). Label A sits in the image; label B in
                          a zero-height holder panel (size [100%, 0], anchored top-left) shifted right by half an
@@ -50,14 +50,15 @@ from png import Img, write_json
 CODE_PREFIX = "§f§c"
 VF_CODE = {"plain": "§f§c§1", "night": "§f§c§2", "thermal": "§f§c§3"}
 FINE_MARKER = "§f§c§p"
-PICTURE_MARKERS = {80: FINE_MARKER + "§0", 96: FINE_MARKER + "§1", 120: FINE_MARKER + "§2", 160: FINE_MARKER + "§3"}
+PICTURE_MARKERS = {80: FINE_MARKER + "§0", 96: FINE_MARKER + "§1", 120: FINE_MARKER + "§2", 160: FINE_MARKER + "§3",
+                   240: FINE_MARKER + "§4"}
 TITLE_CLEAR = "§r"
 HUD_TITLE_BINDING = "#hud_title_text_string"
 FORM_TITLE_BINDING = "#title_text"
 assert all(c.startswith(CODE_PREFIX) for c in (*VF_CODE.values(), *PICTURE_MARKERS.values()))
 assert tuple(VF_CODE) == overlay.MODES
 # -- core/glyphs.js --------------------------------------------------------------------------------------
-PICTURE_SCALES = {80: 0.24, 96: 0.2, 120: 0.16, 160: 0.12}
+PICTURE_SCALES = {80: 0.24, 96: 0.2, 120: 0.16, 160: 0.12, 240: 0.08}
 FINE_ADVANCE = 10
 assert sorted(PICTURE_SCALES) == sorted(PICTURE_MARKERS)
 assert all(round(w * FINE_ADVANCE * k, 6) == 192 for w, k in PICTURE_SCALES.items())

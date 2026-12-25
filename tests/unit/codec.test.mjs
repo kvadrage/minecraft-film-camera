@@ -14,8 +14,13 @@ import {
     P2_PREFIX, PICTURE_SIZES, SNAPSHOT_P2_MAX, PHOTO_FRAME_RECORD_P2_MAX, P2_PALETTE_MAX, P2_LADDER, isPictureSize,
     p2Palette, encodeP2, decodeP2, coarsenCode, reduceCodes, fitP2, pictureFormat, snapshotMax, photoFrameRecordMax,
     decodePicture, encodeSnapshotP2, decodePictureHeader, P1_SIZES, isP1Size,
+    F1_PREFIX, P3_PREFIX, P3_ROOM, P3_SIZES, P3_SIGNS, p3Size, encodeFilmRecord, encodeSnapshotP3, frameFormat,
 } from "../../src/behavior_pack/scripts/core/codec.js";
 import { develop, codeColor, TC_GREY, TC_COUNT } from "../../src/behavior_pack/scripts/core/develop.js";
+import { FILM_PREFIX } from "../../src/behavior_pack/scripts/core/photo/film.js";
+import { PICTURE_PREFIX, SIZES as TEXT_SIZES, SIGNS as TEXT_SIGNS, packSteps, openPictureSteps } from "../../src/behavior_pack/scripts/core/photo/picture_text.js";
+import { readFileSync } from "node:fs";
+import { run } from "./photo_golden.mjs";
 import { captures } from "./captures.mjs";
 import {
     packPixel, hazeWord, depthCode, SKY_WORD, KIND_BLOCK, KIND_ENTITY, FACE_UP, FACE_NS, FACE_EW,
@@ -1243,7 +1248,7 @@ test("snapshots of both formats decode: P1 (v0.1, format P1, DISPLAY256 indices)
     const big = encodeSnapshotP2(snapOf("ir", typicalHeader(120, 90)), new Uint16Array(10800).fill(0xf00));
     assert.equal(decodeSnapshot(big.snap, big.pic).ok, true);
     failsWith(decodeSnapshot(big.snap, "P1:" + big.pic.slice(3)), /P1: unsupported size 120×90/, "P1 at 120×90");
-    failsWith(decodeSnapshot(p2.snap, "P3:" + p2.pic.slice(3)), /unknown format "P3:"/, "an unknown picture format");
+    failsWith(decodeSnapshot(p2.snap, "P9:" + p2.pic.slice(3)), /unknown format "P9:"/, "an unknown picture format");
     assert.equal(decodePicture(p2.pic, 80, 60, "night").ok, true);
     failsWith(decodePicture(p2.pic, 80, 60, "bw"), /bw picture/, "the process kind");
 });
@@ -1318,4 +1323,127 @@ test("P1 is v0.1's picture: 80×60 and 96×43 only, whatever raw sizes the codec
     }
     // the rule does not follow the raw sizes: a raw frame size reads as a P1 picture only if it is one of v0.1's
     for (const { w, h } of FRAME_SIZES) assert.equal(decodeP1(zeros(w, h), w, h).ok, isP1Size(w, h), `${w}×${h}`);
+});
+
+// ── 0.3: the films (F1) and pictures (P3) of core/photo/, as this module carries them ───────────────────────────────
+const PHOTO = JSON.parse(readFileSync(new URL("./fixtures/photo_v03.json", import.meta.url), "utf8"));
+/** A text of `length` signs that passes for a P3 here (prefix, size sign, signs); it does not open. */
+const p3OfLength = (/** @type {number} */ length) => "P3:1" + "a".repeat(length - 4);
+const CYRILLIC = { by: "Ж".repeat(32), byId: "-12345678901234567" };
+
+test("F1 and P3: this module's own prefixes, size signs and alphabet are core/photo's (it imports nothing of it)", () => {
+    assert.equal(F1_PREFIX, FILM_PREFIX);
+    assert.equal(P3_PREFIX, PICTURE_PREFIX);
+    assert.equal(P3_SIGNS, TEXT_SIGNS);
+    assert.equal(new Set(P3_SIGNS).size, 91);
+    assert.deepEqual(Object.fromEntries(Object.entries(P3_SIZES).map(([z, s]) => [z, [s.w, s.h]])), Object.fromEntries(Object.entries(TEXT_SIZES).map(([z, s]) => [z, [...s]])));
+    assert.ok(P3_ROOM <= snapshotMax("P3:1a"), "what is written is never over what is carried");
+    // what the two agree on, sign by sign: a text the opener's alphabet refuses is refused here, and no other
+    for (let c = 0; c < 256; c++) {
+        const s = String.fromCharCode(c), ok = TEXT_SIGNS.includes(s);
+        assert.equal(decodeSnapshot(JSON.stringify(snapOf("color", typicalHeader(120, 90))), `P3:1a${s}a`).ok, ok, `sign ${c}`);
+        if (ok) assert.equal(JSON.stringify(s), `"${s}"`, "no sign of the alphabet is escaped in JSON");
+    }
+});
+
+test("P3 snapshots: the text goes in and comes out undecoded whatever size the header has; its size is its own sign's (p3Size)", () => {
+    for (const t of PHOTO.texts) {
+        for (const [w, h] of [[120, 90], [160, 120]]) {
+            const snap = snapOf("color", typicalHeader(w, h)), data = encodeSnapshotP3(snap, t.pic);
+            assert.deepEqual(data, { snap: JSON.stringify(snap), pic: t.pic });
+            assert.deepEqual(decodeSnapshot(data.snap, data.pic), { ok: true, snap, format: "P3", pic: t.pic }, t.name);
+        }
+        const o = run(openPictureSteps(t.pic));
+        assert.ok(o);
+        assert.deepEqual({ ...p3Size(t.pic) }, { w: o.w, h: o.h }, t.name);
+    }
+    assert.deepEqual([pictureFormat("P3:1a"), snapshotMax("P3:1a"), photoFrameRecordMax("P3:1a")], ["P3", 12000, 12288]);
+    for (const x of ["P3:", "P3:0a", "P3:4a", "P2:1a", "P3", "", null, undefined, 7]) assert.equal(p3Size(x), null, String(x));
+    // refused, by the encoder with a throw and by the decoder with a reason
+    const snap = snapOf("color", typicalHeader(120, 90)), json = JSON.stringify(snap);
+    for (const [bad, re] of [["P3:4abc", /unknown size sign "4"/], ["P3:", /unknown size sign/], ["P3:1", /no picture after/], ["P3:1ab cd", /foreign sign at 6/], ['P3:1a"', /foreign sign at 5/], ["P3:1aЖ", /foreign sign at 5/]]) {
+        failsWith(decodeSnapshot(json, bad), re, bad);
+        assert.throws(() => encodeSnapshotP3(snap, bad), (e) => e instanceof RangeError && re.test(e.message), bad);
+    }
+    for (const bad of ["P2:1abc", "W1:1abc", undefined, 5]) assert.throws(() => encodeSnapshotP3(snap, /** @type {any} */ (bad)), RangeError);
+    assert.throws(() => encodeSnapshotP3(snapOf("negative", typicalHeader(120, 90)), "P3:1ab"), /unknown process/);
+    failsWith(decodePicture(PHOTO.texts[0].pic, 120, 90, "color"), /opened in steps/, "never decoded at once");
+});
+
+test("P3 snapshots at the cap: 12,000 BYTES with the snap — a Cyrillic photographer and developer count double —, one more is refused; packed into P3_ROOM less the JSON's bytes a real picture always fits", () => {
+    for (const names of [{ by: "Alex", byId: "-1" }, CYRILLIC]) {
+        const snap = snapOf("color", { ...typicalHeader(120, 90), ...names }, { ...names, day: 1234567 });
+        const bytes = utf8Bytes(JSON.stringify(snap)), room = SNAPSHOT_P2_MAX - bytes;
+        const full = encodeSnapshotP3(snap, p3OfLength(room));
+        assert.equal(utf8Bytes(full.snap) + utf8Bytes(full.pic), 12000);
+        assert.throws(() => encodeSnapshotP3(snap, p3OfLength(room + 1)), /12001 bytes, more than 12000/);
+        // the picture with the most to tell: one of the fixture's with its pixels in disorder, which nothing predicts
+        const o = run(openPictureSteps(PHOTO.texts[0].pic)), r = rng(5);
+        assert.ok(o);
+        for (let i = o.codes.length - 1; i > 0; i--) { const k = Math.floor(r() * (i + 1)), c = o.codes[i]; o.codes[i] = o.codes[k]; o.codes[k] = c; }
+        const packed = run(packSteps(o.codes, o.w, o.h, P3_ROOM - bytes));
+        assert.ok(packed.step > 0 && packed.pic.length <= P3_ROOM - bytes, `${packed.pic.length} of ${P3_ROOM - bytes}`);
+        const data = encodeSnapshotP3(snap, packed.pic);
+        assert.ok(run(openPictureSteps(decodeSnapshot(data.snap, data.pic).pic)), "and opens");
+    }
+    assert.ok(utf8Bytes(JSON.stringify(CYRILLIC)) - JSON.stringify(CYRILLIC).length === 32, "the names' bytes are not their characters");
+});
+
+test("a Photo Frame record with a P3 picture: ≤ 12,288 B with any P3 snapshot and long names, one byte more refused; the text comes back undecoded; bad signs refused, a damaged stream not (it is kept, and shown as damaged)", () => {
+    const snap = snapOf("color", { ...typicalHeader(120, 90), ...CYRILLIC }, { ...CYRILLIC, day: 1234567 });
+    const pic = p3OfLength(SNAPSHOT_P2_MAX - utf8Bytes(JSON.stringify(snap)));
+    const rec = { id: SNAPSHOT_IDS.color, snap, pic, ...CYRILLIC };
+    const json = encodePhotoFrameRecord(rec);
+    assert.ok(utf8Bytes(json) <= PHOTO_FRAME_RECORD_P2_MAX, `${utf8Bytes(json)} B`);
+    assert.deepEqual(decodePhotoFrameRecord(json), { ok: true, record: { v: 1, ...rec }, format: "P3", pic });
+    const room = PHOTO_FRAME_RECORD_P2_MAX - utf8Bytes(json) - 10; // ,"name":"" is ten bytes
+    const named = encodePhotoFrameRecord({ ...rec, name: "n".repeat(room) });
+    assert.equal(utf8Bytes(named), PHOTO_FRAME_RECORD_P2_MAX);
+    assert.throws(() => encodePhotoFrameRecord({ ...rec, name: "n".repeat(room + 1) }), /more than 12288/);
+    assert.throws(() => encodePhotoFrameRecord({ ...rec, name: "n".repeat(room - 1) + "Ж" }), /more than 12288/, "a Cyrillic letter is two bytes");
+    for (const [bad, re] of [["P3:7abc", /size sign/], ["P3:1a b", /foreign sign/]]) {
+        assert.throws(() => encodePhotoFrameRecord({ ...rec, pic: bad }), re);
+        failsWith(decodePhotoFrameRecord(JSON.stringify({ v: 1, ...rec, pic: bad })), re, bad);
+    }
+    const t = PHOTO.texts[0].pic, damaged = t.slice(0, 50) + (t[50] === "a" ? "b" : "a") + t.slice(51);
+    assert.equal(run(openPictureSteps(damaged)), null);
+    assert.equal(decodePhotoFrameRecord(encodePhotoFrameRecord({ ...rec, pic: damaged })).pic, damaged);
+});
+
+test("the film records (F1): header and text as given, back undecoded; in as many parts as they need, up to four; the header's lists give way, no field of the film's own does", () => {
+    for (const f of PHOTO.films) {
+        const record = encodeFilmRecord(f.h, f.px), d = decodeStoreFrame(record);
+        assert.deepEqual(d, { ok: true, header: f.h, film: f.px }, f.view);
+        assert.deepEqual([storeRecordParts(record).length, frameFormat(record)], [1, "F1"], f.view);
+    }
+    const { h, px } = PHOTO.films[0];
+    // several parts
+    for (const [signs, parts] of [[26000, 1], [30000, 2], [60000, 3], [100000, 4]]) {
+        const film = px + "a".repeat(signs - px.length), list = storeRecordParts(encodeFilmRecord(h, film));
+        assert.equal(list.length, parts, `${signs} signs`);
+        for (const p of list) assert.ok(utf8Bytes(p) <= STORE_FRAME_MAX);
+        assert.equal(decodeStoreFrame(list).film, film);
+        assert.equal(decodeStoreFrame(list.join("")).film, film);
+        if (parts > 1) assert.equal(decodeStoreFrame(list[0]).ok, false, "a part alone");
+    }
+    assert.throws(() => encodeFilmRecord(h, px + "a".repeat(STORE_RECORD_MAX)), /parts, more than 4/);
+    // a header with long lists and a Cyrillic photographer: shortened to fit, everything the film is checked by kept
+    const long = { ...h, ...CYRILLIC, biome: "minecraft:old_growth_spruce_taiga", top: Array.from({ length: 6 }, (_, i) => [`tile.a_very_long_block_name_of_another_add_on_${i}.name`, 100 - i]),
+        mobs: Array.from({ length: 6 }, (_, i) => [`entity.a_very_long_mob_name_${i}.name`, 1]), who: Array.from({ length: 6 }, (_, i) => [`${"Я".repeat(20)}${i}`, 3]) };
+    assert.ok(utf8Bytes(JSON.stringify(long)) > HEADER_MAX);
+    const d = decodeStoreFrame(encodeFilmRecord(long, px));
+    assert.equal(d.ok, true);
+    assert.ok(utf8Bytes(JSON.stringify(d.header)) <= HEADER_MAX);
+    for (const k of Object.keys(long)) if (!["top", "mobs", "who"].includes(k)) assert.deepEqual(d.header[k], long[k], k);
+    // refused
+    for (const bad of ["R1:abc", "", undefined, `${px}"`, `${px}\\`, `${px}\n`, `${px}Ж`]) assert.throws(() => encodeFilmRecord(h, /** @type {any} */ (bad)), RangeError, String(bad).slice(-3));
+    assert.throws(() => encodeFilmRecord({ ...h, v: 2 }, px), RangeError);
+    assert.throws(() => encodeFilmRecord({ ...h, w: 121 }, px), RangeError);
+    failsWith(decodeStoreFrame(JSON.stringify({ v: 1, h: { ...h, w: 121 }, px })), /size/, "a header of another size");
+});
+
+test("frameFormat names a stored frame's format by its prefix: W1, R1, F1; anything else null, never a throw", () => {
+    const hd = typicalHeader(), words = new Uint32Array(4800).fill(SKY_WORD);
+    assert.deepEqual([encodeStoreFrameW1(hd, words), encodeStoreFrame(hd, words), encodeFilmRecord(PHOTO.films[0].h, PHOTO.films[0].px)].map(frameFormat), ["W1", "R1", "F1"]);
+    for (const x of ['{"v":1,"px":"F2:abc"}', '{"v":1}', '{"v":1,"px":5}', "null", "5", "{", "", undefined, null]) assert.equal(frameFormat(x), null, String(x));
 });

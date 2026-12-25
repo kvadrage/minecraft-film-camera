@@ -6,13 +6,17 @@ import assert from "node:assert/strict";
 import {
     DEFAULT_TIER, TIERS, RENDER_GAP_TICKS, effectiveTier, nextTier, pictureButton, snapshotCaption, negativeCaption,
     blankCaption, mainPage, detailsPage, pictureText, snapshotKey, negativeKey, createLru, zoomOf, KEYS, shortName, TITLE_NAME_MAX,
-    filmPages,
+    filmPages, textOnly, pixelsOf, CACHE_SIZE, CACHE_PIXELS,
 } from "../../src/behavior_pack/scripts/engine/viewer_pages.js";
-import { createViewer, frameHeader, NEG_MIN_ROWS, NEG_SLICE_MS, SOUND_PAGE } from "../../src/behavior_pack/scripts/engine/viewer_flow.js";
+import {
+    createViewer, createLane, frameHeader, bodySteps, oldNegativeSteps, SOUND_PAGE, NEGATIVE_SIZE, LANE_MS, LANE_LINE_TICKS, NEGATIVE_STEPS, OPENING_STEPS,
+} from "../../src/behavior_pack/scripts/engine/viewer_flow.js";
 import { createDamageLog } from "../../src/behavior_pack/scripts/engine/darkroom_job.js";
 import { ENGINE, implement, setStubLogger } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { memoryKV, loadStore, newRollId, commitStoreFrame, FILM_CAP, deleteFrames, rollInfo, frameKey } from "../../src/behavior_pack/scripts/core/film_store.js";
-import { encodeStoreFrame, decodeStoreFrame, encodeSnapshot, encodeSnapshotP2, SNAPSHOT_IDS, decodeSnapshot } from "../../src/behavior_pack/scripts/core/codec.js";
+import {
+    encodeStoreFrame, decodeStoreFrame, encodeFilmRecord, encodeSnapshot, encodeSnapshotP2, encodeSnapshotP3, SNAPSHOT_IDS, decodeSnapshot,
+} from "../../src/behavior_pack/scripts/core/codec.js";
 import { develop, TC_GREY } from "../../src/behavior_pack/scripts/core/develop.js";
 import { fineText, tcText, parsePicture } from "../../src/behavior_pack/scripts/core/glyphs.js";
 import { PICTURE_MARKERS } from "../../src/behavior_pack/scripts/core/ui_codes.js";
@@ -23,7 +27,13 @@ import {
     parseCam, serializeCam,
 } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { zoomCode } from "../../src/behavior_pack/scripts/core/zoom.js";
+import { openPictureSteps, packSteps } from "../../src/behavior_pack/scripts/core/photo/picture_text.js";
+import { developSteps } from "../../src/behavior_pack/scripts/core/photo/draw.js";
 import { checkForm, assertLangArgs } from "./lang_args.mjs";
+import { run as finish } from "./photo_golden.mjs";
+import { readFileSync } from "node:fs";
+import v8 from "node:v8";
+import vm from "node:vm";
 
 afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
 
@@ -59,6 +69,8 @@ function fakeWorld() {
     const timers = [];
     const sessions = new Map(), prefs = new Map(), players = new Map();
     const errors = [], sounds = [];
+    /** What the actionbar's progress line was told, in order (null: cleared). @type {{ p: string, tick: number, content: any }[]} */
+    const lines = [];
     /** The work queue's jobs (pending captures: 'Being exposed…'). @type {{ kind: string, data?: any }[]} */
     const jobs = [];
     let settings = Object.freeze({ captionCoords: false, telephoto: true, captureLoad: "normal" });
@@ -96,6 +108,7 @@ function fakeWorld() {
         settings: { get: () => settings },
         prefs: { get: (p, n) => prefs.get(`${p.id}|${n}`), set: (p, n, v) => prefs.set(`${p.id}|${n}`, v) },
         playerById: (id) => players.get(id),
+        actionbar: { progress: (p, content) => lines.push({ p: p.id, tick: t.now, content }) },
         queue: { jobs: () => jobs.slice() },
         items: {
             selected: (p) => p.selected,
@@ -114,7 +127,7 @@ function fakeWorld() {
         },
     };
     const w = {
-        ctx, store, t, errors, sounds, prefs, players, jobs,
+        ctx, store, t, errors, sounds, prefs, players, jobs, lines,
         setSettings: (o) => { settings = Object.freeze({ ...settings, ...o }); },
         player(name = "Alex") {
             const p = { id: `id-${name}`, name, inv: Array(36).fill(null), selected: 0, isValid: true };
@@ -371,7 +384,7 @@ test("details: the caption card (coordinates only while captionCoords is on) and
 
 test("pictureText builds the fine glyphs once; filmPages; cache keys tell data apart; the LRU evicts the oldest", () => {
     const pic = { process: "bw", codes: develop(sceneWords(0), header(), "bw"), w: W, h: H };
-    const a = pictureText(pic, "fine");
+    const codes = pic.codes, a = pictureText(pic, "fine");
     assert.equal(pictureText(pic, "fine"), a);
     assert.equal(a, tcText(pic.codes, W, H));
     assert.equal(pic.texts.fine, a);
@@ -388,6 +401,22 @@ test("pictureText builds the fine glyphs once; filmPages; cache keys tell data a
     assert.equal(lru.get("b"), undefined, "b was the least recent");
     assert.equal(lru.get("a"), 1);
     assert.equal(lru.size, 2);
+    lru.delete("a");
+    assert.ok(lru.size === 1 && lru.get("c") === 3);
+    // what the render cache keeps: the body, without what it was built from; weighed by its pixels
+    assert.equal(pixelsOf(pic), W * H);
+    assert.equal(pixelsOf({ process: "bw", w: W, h: H }), 0, "a header alone weighs nothing");
+    assert.deepEqual(Object.keys(textOnly(pic)).sort(), ["h", "process", "texts", "w"]);
+    assert.equal(pictureText(pic, "fine"), tcText(codes, W, H), "the body stays");
+    const heavy = createLru(4, 10, (/** @type {number} */ v) => v);
+    heavy.set("a", 4); heavy.set("b", 4); heavy.set("c", 4);
+    assert.ok(heavy.get("a") === undefined && heavy.size === 2 && heavy.weight === 8, "the room is in weight, not only in entries");
+    heavy.set("c", 1);
+    assert.equal(heavy.weight, 5, "an entry set again is weighed again");
+    heavy.set("d", 99);
+    assert.ok(heavy.size === 1 && heavy.get("d") === 99, "one heavier than the room stays alone: it was just asked for");
+    heavy.clear();
+    assert.ok(heavy.size === 0 && heavy.weight === 0);
     assert.equal(frameHeader("{bad"), undefined);
     assert.equal(frameHeader(JSON.stringify({ v: 2, h: header() })), undefined);
     assert.equal(frameHeader(JSON.stringify({ v: 1, h: header(), px: "W1:x" }))?.w, 80);
@@ -493,7 +522,7 @@ test("negatives: a record that does not decode ({v:9,…}) — 'This frame is da
     assert.deepEqual(ui.shown[3].body, bad.body, "still damaged on the next visit");
     assert.equal(parsePicture(ui.shown[2].body)?.page, "tc", "frame 1 is unaffected");
     const st = v.stats();
-    assert.equal(st.renders, 2, "frame 1 developed once, frame 2 decoded once: the revisits are cache hits");
+    assert.deepEqual([st.renders, st.ahead], [1, 1], "frame 1 developed once, frame 2 looked at once (ahead, within the render gap): the revisits are cache hits");
     assert.ok(st.hits >= 2, `hits ${st.hits}`);
     assert.ok(damaged.has(roll, 1) && !damaged.has(roll, 0), "the damage log names frame 2 only (the darkroom reads it)");
     assert.equal(w.store.kv.get(frameKey(roll, 1)), future, "viewing never deletes a record (it may be a newer version's)");
@@ -544,6 +573,7 @@ test("the render cache and the rate limit: the same frame twice is one render; a
     const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
     const p = w.player();
     giveFilm(w, p, { frames: 3 });
+    w.jobs.push({ kind: "capture", data: { roll: "other", i: 0 } }); // the work queue has a job: nothing is prepared ahead
     ui.answers.push(press(KEYS.next), press(KEYS.prev), press(KEYS.next));
     v.openNegatives(p, press0());
     await w.tick(100);
@@ -556,29 +586,31 @@ test("the render cache and the rate limit: the same frame twice is one render; a
     assert.ok(st.waits >= 1, "the second render waited");
 });
 
-test("a negative's development is sliced over ticks (NEG_MIN_ROWS rows at least, NEG_SLICE_MS = 5 ms per tick; half of it while captureLoad is light)", async () => {
-    assert.equal(NEG_SLICE_MS, 5, "the work queue's develop budget (core/queue.js RAY_MS_BY_LOAD.normal)");
-    assert.equal(NEG_MIN_ROWS, 4);
-    /** The slices one 60-row negative takes when every clock read costs 1 ms. @param {string} [load] */
-    const run = async (load) => {
+test("the lane's budget: 20 ms a tick while the work queue is idle, 10 while it runs, 5 at captureLoad light, and at least one step a tick", async () => {
+    assert.deepEqual(LANE_MS, { idle: 20, busy: 10, light: 5 });
+    /** The slices one 80×60 negative takes when every clock read costs `ms` (a read after each step). @param {number} ms @param {(w: any) => void} [set] */
+    const run = async (ms, set) => {
         const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
-        if (load) w.setSettings({ captureLoad: load });
-        w.t.msPerCall = 1;
+        set?.(w);
         const p = w.player();
         giveFilm(w, p, { frames: 1 });
+        w.t.msPerCall = ms;
         v.openNegatives(p, press0());
-        await w.tick(3);
+        await w.tick(2);
         assert.equal(ui.shown.length, 0, "not shown before the development finished");
-        await w.tick(40);
+        await w.tick(120);
         assert.equal(ui.shown.length, 1);
-        return v.stats().slices;
+        assert.deepEqual(w.errors, []);
+        return v.stats();
     };
-    // 1 ms per clock read: the minimum 4 rows unread, then a row per read until the budget is spent — 5 ms: 4 more rows
-    // (8 a tick → 8 slices for 60 rows); light, 2.5 ms: 2 more (6 a tick → 10 slices, v0.1's 3 ms pace)
-    const normal = await run(), light = await run("light");
-    assert.equal(normal, Math.ceil(H / (NEG_MIN_ROWS + 4)));
-    assert.equal(light, Math.ceil(H / (NEG_MIN_ROWS + 2)));
-    assert.ok(normal > 1 && light <= Math.ceil(H / NEG_MIN_ROWS), `slices ${normal}, ${light}`);
+    // the record, the estimate, 60 rows, 3 pieces of the body, the end
+    const steps = 1 + 1 + H + Math.ceil(H / 20) + 1;
+    const idle = await run(1), busy = await run(1, (w) => w.jobs.push({ kind: "capture", data: { roll: "other", i: 0 } })), light = await run(1, (w) => w.setSettings({ captureLoad: "light" }));
+    assert.deepEqual([idle.slices, busy.slices, light.slices], [20, 10, 5].map((n) => Math.ceil(steps / n)));
+    assert.deepEqual([idle.sliceMsMax, busy.sliceMsMax, light.sliceMsMax], [20, 10, 5]);
+    assert.equal(idle.sliceMs, steps);
+    const slow = await run(30);
+    assert.equal(slow.slices, steps, "steps of 30 ms: one a tick, never none");
 });
 
 test("snapshots: the fine body is the decoded picture; Details; a damaged picture falls back to the text tier with 'This snapshot is damaged'", async () => {
@@ -982,4 +1014,351 @@ test("a Photo Frame's viewer over a record whose picture does not decode (it pas
     } finally {
         ENGINE.frames.take = orig;
     }
+});
+
+// ── v0.3: the new films (F1) and pictures (P3) in the lane ───────────────────────────────────────────────────────────
+const PHOTO = JSON.parse(readFileSync(new URL("./fixtures/photo_v03.json", import.meta.url), "utf8"));
+const TEXT = Object.fromEntries(PHOTO.texts.map((/** @type {any} */ t) => [t.name, t.pic]));
+const P240 = TEXT["240x180, as drawn"];
+/** One sign of a P3's body changed for another of its signs. @param {string} pic */
+const spoil = (pic) => `${pic.slice(0, 30)}${pic[30] === "a" ? "b" : "a"}${pic.slice(31)}`;
+
+/** An Exposed Film of `n` new frames (F1), as the camera of 0.3 stores them. */
+function giveNewFilm(w, p, n = 3, o = {}) {
+    const roll = newRollId(w.store, () => 0.71 + 0.01 * w.store.rolls.size), films = [];
+    for (let i = 0; i < n; i++) {
+        const f = PHOTO.films[i], h = { ...f.h, by: p.name, byId: p.id };
+        assert.ok(commitStoreFrame(w.store, { roll, itemN: i, frame: encodeFilmRecord(h, f.px), by: p.name, byId: p.id, playerId: p.id, playerName: p.name, now: w.t.now }).ok);
+        films.push({ h, px: f.px });
+    }
+    const film = { v: 1, roll, cap: FILM_CAP, shot: n, by: p.name, byId: p.id, t0: 1, t1: 2, fr: [...Array(n).keys()], m: ("p" + zoomCode(1)).repeat(n) };
+    p.inv[o.slot ?? 0] = { typeId: ITEM_EXPOSED, amount: 1, dp: { [FILM_DP]: serializeFilm(film) }, lore: filmLore(film) };
+    return { roll, films };
+}
+/** A snapshot item of a stored P3 text; its header says the size it was shot at (120×90), not the picture's. */
+function giveP3(w, p, pic = P240, o = {}) {
+    const h = { ...PHOTO.films[0].h, by: p.name, byId: p.id };
+    const snap = snapshotSnap({ process: "color", roll: "abcd1234", i: o.fr ?? 2, header: h, by: p.name, byId: p.id, day: 7 });
+    const s = encodeSnapshotP3(snap, pic);
+    p.inv[o.slot ?? 0] = { typeId: SNAPSHOT_IDS.color, amount: 1, dp: { [SNAP_DP]: s.snap, [PIC_DP]: s.pic }, lore: snapLore(snap) };
+    return s;
+}
+/**
+ * core/photo as the lane sees it: a development of `steps` steps whose picture tells its film apart, an opening likewise.
+ * @param {{ steps?: number, answer?: (px: string) => any, step?: (px: string) => void }} [o]
+ */
+function fakePhoto(o = {}) {
+    const calls = [], opened = [], ended = [];
+    const picture = (/** @type {string} */ px, w, h) => ({ w, h, codes: new Uint16Array(w * h).fill(256 + (px.length % 3000)) });
+    return {
+        calls, opened, ended, picture,
+        *developSteps(px, h, process, size) {
+            calls.push({ px, h, process, size });
+            try {
+                for (let i = 0; i < (o.steps ?? 3); i++) { o.step?.(px); yield; }
+                return o.answer ? o.answer(px) : picture(px, size[0], size[1]);
+            } finally { ended.push(px); }
+        },
+        *openPictureSteps(pic) {
+            opened.push(pic);
+            for (let i = 0; i < (o.steps ?? 3); i++) { o.step?.(pic); yield; }
+            return o.answer ? o.answer(pic) : picture(pic, 240, 180);
+        },
+    };
+}
+const titleOf = (form) => render(form.title).replace(/§./g, "");
+const lineText = (/** @type {any} */ c) => (c === null ? null : `${c.translate} ${c.with.rawtext.map(render).join()}`);
+
+test("a new film's frame (F1): developed as a 'negative' at 160×120 whatever size it was shot at, its text as it is stored; Details keeps its caption; the header alone in the text tier", async () => {
+    const w = fakeWorld(), ui = fakeUi(), photo = fakePhoto(), v = createViewer(w.ctx, ui, { photo });
+    const p = w.player();
+    const { films } = giveNewFilm(w, p, 1);
+    ui.answers.push(press(KEYS.details), press(KEYS.back), press(KEYS.picture));
+    v.openNegatives(p, press0());
+    await w.tick(20);
+    assert.equal(ui.shown.length, 4);
+    assert.deepEqual(NEGATIVE_SIZE, [160, 120]);
+    assert.equal(photo.calls.length, 1, "once: Details, the way back and the text tier develop nothing");
+    assert.equal(photo.calls[0].px, films[0].px);
+    assert.deepEqual([photo.calls[0].process, photo.calls[0].size, photo.calls[0].h.w, photo.calls[0].h.set], ["negative", NEGATIVE_SIZE, 120, films[0].h.set]);
+    assert.ok(render(ui.shown[0].title).startsWith(`${PICTURE_MARKERS[160]}§r`));
+    assert.equal(ui.shown[0].body, tcText(photo.picture(films[0].px, 160, 120).codes, 160, 120));
+    assert.equal(ui.shown[2].body, ui.shown[0].body);
+    for (const k of [1, 3]) assert.ok(hasKey(ui.shown[k].body, "filmcam.msg.caption.by"), "the caption card");
+    assert.deepEqual(w.errors, []);
+});
+
+test("a new film that does not open: 'This frame is damaged' with its caption card, noted for the darkroom, looked at once, its record kept as it is; a failure of our own is an error, not a damaged film, and the next look tries again", async () => {
+    const w = fakeWorld(), ui = fakeUi(), damaged = createDamageLog(), photo = fakePhoto({ answer: () => null }), v = createViewer(w.ctx, ui, { photo, damaged });
+    const p = w.player();
+    const { roll } = giveNewFilm(w, p, 1), kept = w.store.kv.get(frameKey(roll, 0));
+    for (let k = 0; k < 2; k++) { v.openNegatives(p, press0()); await w.tick(20); }
+    assert.equal(ui.shown.length, 2);
+    for (const form of ui.shown) assert.ok(hasKey(form.body, KEYS.frameDamaged) && hasKey(form.body, "filmcam.msg.caption.by"), JSON.stringify(form.body).slice(0, 200));
+    assert.equal(photo.calls.length, 1);
+    assert.ok(damaged.has(roll, 0));
+    assert.equal(w.store.kv.get(frameKey(roll, 0)), kept);
+    assert.deepEqual(w.errors, []);
+
+    const w2 = fakeWorld(), ui2 = fakeUi(), log2 = createDamageLog();
+    let broken = true;
+    const photo2 = fakePhoto({ step: () => { if (broken) throw new RangeError("the drawing broke"); } }), v2 = createViewer(w2.ctx, ui2, { photo: photo2, damaged: log2 });
+    const q = w2.player();
+    const f = giveNewFilm(w2, q, 1);
+    v2.openNegatives(q, press0());
+    await w2.tick(20);
+    assert.ok(ui2.shown.length === 1 && hasKey(ui2.shown[0].body, KEYS.frameDamaged));
+    assert.equal(w2.errors.length, 1);
+    assert.ok(!log2.has(f.roll, 0), "the darkroom may still develop it");
+    broken = false;
+    v2.openNegatives(q, press0());
+    await w2.tick(20);
+    assert.ok(parsePicture(ui2.shown[1].body)?.w === 160, "drawn the next time");
+});
+
+test("a P3 snapshot: its stored text opened in the lane and drawn at its own size — 240×180 under the 240-wide marker, though its header says 120×90 —, each of the fixture's texts exactly", async () => {
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
+    const p = w.player();
+    let n = 0;
+    for (const t of PHOTO.texts) {
+        const want = finish(openPictureSteps(t.pic));
+        assert.ok(want);
+        giveP3(w, p, t.pic, { fr: n });
+        v.openSnapshot(p, { slot: 0 });
+        await w.tick(60);
+        const form = ui.shown[n++];
+        assert.equal(ui.shown.length, n, t.name);
+        assert.ok(render(form.title).startsWith(`${PICTURE_MARKERS[want.w]}§r`), t.name);
+        assert.equal(form.body, tcText(want.codes, want.w, want.h), t.name);
+    }
+    assert.equal(v.stats().cachedPixels, PHOTO.texts.reduce((/** @type {number} */ sum, /** @type {any} */ t) => { const q = finish(openPictureSteps(t.pic)); return sum + (q ? q.w * q.h : 0); }, 0));
+    assert.deepEqual(w.errors, []);
+});
+
+test("a P3 snapshot in the text tier and on its Details page is not opened; in the fine tier once", async () => {
+    const w = fakeWorld(), ui = fakeUi(), photo = fakePhoto(), v = createViewer(w.ctx, ui, { photo });
+    const p = w.player();
+    giveP3(w, p);
+    w.prefs.set(`${p.id}|tier`, "text");
+    v.openSnapshot(p, { slot: 0 });
+    await w.tick(30);
+    assert.deepEqual([ui.shown.length, photo.opened.length, v.stats().renders], [1, 0, 0], "the caption card alone");
+    ui.answers.push(press(KEYS.picture), press(KEYS.details), press(KEYS.back), press(KEYS.picture));
+    v.openSnapshot(p, { slot: 0 });
+    await w.tick(30);
+    assert.equal(ui.shown.length, 6);
+    assert.deepEqual(photo.opened, [P240]);
+    for (const k of [2, 4]) assert.equal(parsePicture(ui.shown[k].body)?.w, 240);
+    for (const k of [0, 1, 3, 5]) assert.ok(hasKey(ui.shown[k].body, "filmcam.msg.caption.by"));
+});
+
+test("a damaged P3 (one sign of it changed: the codec's look passes, the opening does not): 'This snapshot is damaged' with its caption card, the item and a Photo Frame's record left as they are, and nothing in the films' damage log", async () => {
+    const w = fakeWorld(), ui = fakeUi(), damaged = createDamageLog(), v = createViewer(w.ctx, ui, { damaged });
+    const p = w.player();
+    const s = giveP3(w, p, spoil(P240));
+    assert.equal(decodeSnapshot(s.snap, s.pic).ok, true, "only the opening finds it");
+    ui.answers.push(undefined);
+    v.openSnapshot(p, { slot: 0 });
+    await w.tick(20);
+    const record = { v: 1, id: SNAPSHOT_IDS.color, snap: JSON.parse(s.snap), pic: s.pic, by: "Blake", byId: "-3" };
+    v.openFrame(p, { key: "k", pos: { dim: "minecraft:overworld", x: 1, y: 2, z: 3 }, record, canTake: true });
+    await w.tick(20);
+    assert.equal(ui.shown.length, 2);
+    for (const form of ui.shown) for (const key of [KEYS.damaged, KEYS.newer, "filmcam.msg.caption.by", "filmcam.msg.caption.where"]) assert.ok(hasKey(form.body, key), key);
+    assert.deepEqual(buttonKeys(ui.shown[1]), [KEYS.take, KEYS.picture], "it can still be taken down");
+    assert.deepEqual([p.inv[0].dp[SNAP_DP], p.inv[0].dp[PIC_DP]], [s.snap, s.pic]);
+    assert.equal(damaged.size, 0);
+    assert.deepEqual(w.errors, []);
+});
+
+test("the next negative is prepared while one is open — one, only while the work queue is idle, let go when the view closes or the pictures are switched off; [Next] then shows it at once", async () => {
+    const w = fakeWorld(), ui = fakeUi(), photo = fakePhoto({ steps: 30 }), v = createViewer(w.ctx, ui, { photo });
+    w.t.msPerCall = 5; // four steps a tick
+    const p = w.player();
+    const { films } = giveNewFilm(w, p, 3);
+    /** @type {(a: any) => void} */
+    let answer = () => {};
+    const wait = () => new Promise((resolve) => { answer = resolve; });
+    ui.answers.push(wait, wait, wait, wait, wait);
+    const developed = () => photo.calls.map((c) => films.findIndex((f) => f.px === c.px));
+    v.openNegatives(p, press0());
+    await w.tick(15);
+    assert.deepEqual([ui.shown.length, developed(), v.stats().ahead], [1, [0, 1], 1], "frame 1 shown, frame 2 begun");
+    await w.tick(60);
+    assert.deepEqual([developed(), v.stats().lane, v.stats().cached], [[0, 1], 0, 2], "frame 2 ready, frame 3 not begun");
+    answer(press(KEYS.next)(ui.shown[0]));
+    await settle();
+    assert.equal(ui.shown.length, 2, "shown in the tick of the press");
+    assert.equal(titleOf(ui.shown[1]), "Frame 2/12 ∙ 1×");
+    assert.deepEqual([v.stats().renders, v.stats().ahead], [1, 1]);
+    // the queue has work: the next one waits; idle again, it goes on
+    w.jobs.push({ kind: "capture", data: { roll: "other", i: 0 } });
+    await w.tick(20);
+    assert.deepEqual([developed(), v.stats().lane], [[0, 1], 1]);
+    w.jobs.length = 0;
+    await w.tick(3);
+    assert.deepEqual(developed(), [0, 1, 2]);
+    // closed: it is let go, half done
+    const ended = photo.ended.length;
+    answer({ canceled: true });
+    await w.tick(3);
+    assert.deepEqual([v.stats().lane, v.stats().cached, photo.ended.length], [0, 2, ended + 1]);
+    assert.equal(w.pending(), 0, "nothing ticks on");
+    // the text tier prepares nothing
+    v.openNegatives(p, { ...press0(), slot: 0 });
+    await settle();
+    answer(press(KEYS.next)(ui.shown.at(-1)));
+    await settle();
+    await w.tick(2);
+    assert.equal(developed().length, 4, "frame 3 again, ahead");
+    v.cycleTier(p);
+    await w.tick(3);
+    assert.deepEqual([v.stats().lane, v.stats().cached], [0, 2]);
+    assert.deepEqual(w.errors, []);
+});
+
+test("[Next] before the next negative is ready joins the work begun: developed once, no render gap to wait out", async () => {
+    const w = fakeWorld(), ui = fakeUi(), photo = fakePhoto({ steps: 30 }), v = createViewer(w.ctx, ui, { photo });
+    const p = w.player();
+    giveNewFilm(w, p, 2);
+    w.t.msPerCall = 0;
+    ui.answers.push(async (/** @type {any} */ form) => { w.t.msPerCall = 10; await new Promise((r) => w.ctx.later(3, r)); return press(KEYS.next)(form); });
+    v.openNegatives(p, press0());
+    await w.tick(6);
+    assert.deepEqual([ui.shown.length, photo.calls.length, v.stats().lane], [1, 2, 1], "frame 2 under way, asked for");
+    await w.tick(40);
+    assert.equal(ui.shown.length, 2);
+    assert.deepEqual([photo.calls.length, v.stats().renders, v.stats().ahead, v.stats().waits], [2, 1, 1, 0]);
+});
+
+test("one list for all players, first come first served, one job at a time: a waiting player goes before a picture prepared ahead, two players at one picture share its work, and one who opened something else is not waited for", async () => {
+    const w = fakeWorld(), ui = fakeUi(), order = [];
+    const photo = fakePhoto({ steps: 20, step: (px) => { if (order.at(-1) !== px) order.push(px); } }), v = createViewer(w.ctx, ui, { photo });
+    w.t.msPerCall = 5;
+    const a = w.player("Ann"), b = w.player("Bob"), c = w.player("Cid");
+    const A = giveNewFilm(w, a, 2), pics = [P240, TEXT["160x120"]];
+    c.inv[0] = structuredClone(a.inv[0]); // a copy of Ann's film
+    giveP3(w, b, pics[0], { slot: 0 });
+    giveP3(w, b, pics[1], { slot: 1 });
+    ui.answers.push(() => new Promise(() => {})); // Ann's page stays open
+    v.openNegatives(a, press0());
+    await w.tick(1);
+    v.openNegatives(c, press0());
+    v.openSnapshot(b, { slot: 0 });
+    await w.tick(1);
+    assert.equal(photo.opened.length, 0, "Bob waits for Ann's");
+    v.openSnapshot(b, { slot: 1 }); // the first is not waited for any more
+    await w.tick(80);
+    const names = () => order.map((x) => ({ [A.films[0].px]: "frame 1", [A.films[1].px]: "frame 2", [pics[0]]: "large", [pics[1]]: "small" })[x]);
+    assert.deepEqual(names(), ["frame 1", "frame 2", "small", "frame 2"], "Ann's (and Cid's) frame 1; frame 2 ahead for Ann while Bob waits out his render gap; Bob's second snapshot; frame 2 again");
+    assert.equal(ui.shown.length, 3, "Ann's page, Cid's, Bob's");
+    assert.ok(v.stats().dropped >= 1);
+    // work ahead gives way: begun, it stops for a waiting player and begins again after them
+    order.length = 0;
+    v.clearCache();
+    ui.answers.push(() => new Promise(() => {}));
+    v.openNegatives(a, press0());
+    await w.tick(9);
+    assert.equal(names().at(-1), "frame 2", "is being prepared");
+    v.openSnapshot(b, { slot: 0 });
+    await w.tick(80);
+    assert.deepEqual(names(), ["frame 1", "frame 2", "large", "frame 2"]);
+    assert.deepEqual(w.errors, []);
+});
+
+test("a wait of more than ten ticks shows on the actionbar — 'Preparing the negative… N%', 'Opening the snapshot… N%' — and goes with the picture; a shorter one shows nothing, and the player's own development at the table keeps the line", async () => {
+    const w = fakeWorld(), ui = fakeUi(), photo = fakePhoto({ steps: NEGATIVE_STEPS }), v = createViewer(w.ctx, ui, { photo });
+    const a = w.player("Ann"), b = w.player("Bob");
+    giveNewFilm(w, a, 1);
+    giveP3(w, b);
+    w.t.msPerCall = 20 / 85; // 85 steps a tick: twenty ticks
+    v.openNegatives(a, press0());
+    v.openSnapshot(b, { slot: 0 });
+    await w.tick(LANE_LINE_TICKS);
+    assert.deepEqual(w.lines, [], "ten ticks: nothing yet");
+    await w.tick(1);
+    const at = (/** @type {any} */ p) => w.lines.filter((l) => l.p === p.id).map((l) => lineText(l.content));
+    assert.match(at(a)[0] ?? "", /^filmcam\.viewer\.preparing 5\d%$/);
+    assert.equal(at(b)[0], "filmcam.viewer.opening 0%", "Bob's own words, though it is Ann's negative he waits for");
+    await w.tick(60);
+    const seen = at(a).slice(0, -1).map((t) => Number(/ (\d+)%$/.exec(String(t))?.[1]));
+    assert.ok(seen.every((n, i) => n <= 99 && (!i || n >= seen[i - 1])) && (seen.at(-1) ?? 0) > 90, seen.join());
+    for (const p of [a, b]) assert.ok(at(p).at(-1) === null && at(p).filter((x) => x === null).length === 1, "cleared once, at its end");
+    assert.equal(ui.shown.length, 2);
+    // the table's own line stays alone
+    v.clearCache();
+    w.lines.length = 0;
+    w.jobs.push({ kind: "develop", playerId: a.id });
+    v.openNegatives(a, press0());
+    await w.tick(80);
+    assert.deepEqual([w.lines, ui.shown.length], [[], 3]);
+    // a player who leaves: the line is not written to them, the work goes
+    w.jobs.length = 0;
+    v.clearCache();
+    v.openNegatives(a, press0());
+    await w.tick(12);
+    a.isValid = false;
+    const told = w.lines.length;
+    await w.tick(3);
+    assert.deepEqual([w.lines.length, v.stats().lane, ui.shown.length], [told, 0, 3]);
+    assert.ok(OPENING_STEPS >= 90);
+    assert.deepEqual(w.errors, []);
+});
+
+test("thirty-two openings of large pictures: the cache keeps at most eight 240×180's worth of text, and none of the pictures' codes stay in memory", async () => {
+    v8.setFlagsFromString("--expose-gc");
+    const gc = vm.runInNewContext("gc"), held = [];
+    const photo = fakePhoto({ answer: () => { const codes = new Uint16Array(240 * 180).fill(held.length); held.push(new WeakRef(codes)); return { codes, w: 240, h: 180 }; } });
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui, { photo });
+    const p = w.player();
+    for (let i = 0; i < 32; i++) {
+        giveP3(w, p, P240, { fr: i });
+        v.openSnapshot(p, { slot: 0 });
+        await w.tick(12);
+        assert.ok(v.stats().cachedPixels <= CACHE_PIXELS && v.stats().cached <= CACHE_SIZE, `after ${i + 1}`);
+    }
+    assert.equal(ui.shown.length, 32);
+    assert.deepEqual([held.length, v.stats().cached, v.stats().cachedPixels], [32, 8, CACHE_PIXELS]);
+    await settle();
+    gc();
+    assert.equal(held.filter((x) => x.deref()).length, 0, "no codes are held");
+});
+
+test("the lane alone: a job that throws fails its waiters and not the next one; put away, a job gives its tables back; bodySteps and an old frame's negative in steps equal the whole", async () => {
+    const w = fakeWorld(), stats = { slices: 0, sliceMs: 0, sliceMsMax: 0, ahead: 0, dropped: 0 }, lane = createLane(/** @type {any} */ (w.ctx), /** @type {any} */ (stats));
+    const p = w.player(), log = [];
+    const job = (/** @type {string} */ key, /** @type {any} */ what) => ({ key, steps: 2, line: KEYS.preparing, *run() { try { yield; if (what instanceof Error) throw what; return what; } finally { log.push(key); } } });
+    const all = Promise.allSettled([lane.wait(job("bad", new Error("no")), p, () => true, 0), lane.wait(job("good", 7), p, () => true, 0), lane.wait(job("gone", 8), p, () => false, 0)]);
+    await w.tick(3);
+    assert.deepEqual((await all).map((x) => (x.status === "fulfilled" ? x.value : String(x.reason))), ["Error: no", 7, undefined]);
+    assert.deepEqual([log, lane.size, w.errors], [["bad", "good"], 0, []]);
+    lane.ahead(job("odd", new Error("ahead")), p, () => true);
+    await w.tick(3);
+    assert.ok(w.errors.length === 1 && lane.size === 0, "nobody waits: an error of the engine, and gone");
+
+    const h = header(), words = sceneWords(1), whole = develop(words, h, "negative");
+    const old = finish(/** @type {any} */ (oldNegativeSteps(h, words)));
+    assert.deepEqual(old, { codes: whole, w: W, h: H });
+    for (const [bw, bh] of [[W, H], [96, 43]]) { const codes = Uint16Array.from({ length: bw * bh }, (_, i) => (i * 7) % 4096); assert.equal(finish(bodySteps(codes, bw, bh)), tcText(codes, bw, bh)); }
+});
+
+test("the lane with the real drawing: a film of the fixture through the store and the lane (its colour development stands in for the negative while that one is not built)", async () => {
+    const photo = { openPictureSteps, developSteps: (/** @type {any} */ px, /** @type {any} */ h, /** @type {any} */ _process, /** @type {any} */ size) => developSteps(px, h, "color", size) };
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui, { photo });
+    const p = w.player();
+    const { films } = giveNewFilm(w, p, 1);
+    v.openNegatives(p, press0());
+    await w.tick(5);
+    const want = finish(developSteps(films[0].px, films[0].h, "color", [160, 120]));
+    assert.ok(want && ui.shown.length === 1);
+    assert.equal(ui.shown[0].body, tcText(want.codes, 160, 120));
+    assert.deepEqual(w.errors, []);
+    // a snapshot of it, packed as the darkroom will, opens to the picture that was packed
+    const packed = finish(packSteps(want.codes, 160, 120, 11_000));
+    const back = finish(openPictureSteps(packed.pic));
+    assert.ok(back);
+    giveP3(w, p, packed.pic);
+    v.openSnapshot(p, { slot: 0 });
+    await w.tick(20);
+    assert.equal(ui.shown[1].body, tcText(back.codes, 160, 120));
 });

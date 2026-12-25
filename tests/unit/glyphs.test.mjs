@@ -1,7 +1,8 @@
 // src/behavior_pack/scripts/core/glyphs.js — run: node --test tests/unit/glyphs.test.mjs
 // Spec §9 (fine: one glyph per pixel, w per line, no § inside), F10 (advance = trimmed width + 1, pitch 10), §14 (line
 // widths inside the body, no §), the trailing line; v0.2 (docs/v0.2-PLAN.md "P"): true-colour glyphs U+E200 + TC code
-// (pages E2–F2), v0.1 pictures on page F5, a label scale per picture width (every picture 192 GUI px wide).
+// (pages E2–F2), v0.1 pictures on page F5, a label scale per picture width (every picture 192 GUI px wide); v0.3
+// (docs/v0.3-PLAN.md, area D): the added colours on pages F3, F4, F6, F7, F8 and the 240-wide picture.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -11,8 +12,9 @@ import {
 } from "../../src/behavior_pack/scripts/core/glyphs.js";
 import { develop, TC_COUNT, TC_GLYPH_BASE } from "../../src/behavior_pack/scripts/core/develop.js";
 import { packPixel, KIND_BLOCK } from "../../src/behavior_pack/scripts/core/pixel.js";
-import { PICTURE_SIZES, FRAME_SIZES } from "../../src/behavior_pack/scripts/core/codec.js";
+import { PICTURE_SIZES, FRAME_SIZES, P3_SIZES } from "../../src/behavior_pack/scripts/core/codec.js";
 import { pictureMarker } from "../../src/behavior_pack/scripts/core/ui_codes.js";
+import { CODE_COUNT, EXTRA_COUNT, codeRgb, extraCode } from "../../src/behavior_pack/scripts/core/photo/palette.js";
 
 /** Every DISPLAY256 index, repeated over an 80×60 picture. */
 const allIndices = (w = 80, h = 60) => Uint8Array.from({ length: w * h }, (_, i) => (i * 37 + (i >> 8)) & 255);
@@ -36,11 +38,45 @@ test("pages and geometry: true colour at U+E200 + code (E2–F2), v0.1 pictures 
     assert.equal(tcChar(4096), "", "grey 0");
     assert.equal(tcChar(TC_COUNT - 1), "", "grey 255");
     for (const bad of [-1, 256, 1.5, NaN, "3"]) assert.throws(() => fineChar(/** @type {any} */ (bad)), RangeError);
-    for (const bad of [-1, TC_COUNT, 1.5, NaN, "3"]) assert.throws(() => tcChar(/** @type {any} */ (bad)), RangeError);
+    for (const bad of [-1, CODE_COUNT, 4864, 5119, 1.5, NaN, "3"]) assert.throws(() => tcChar(/** @type {any} */ (bad)), RangeError);
 });
 
-test("a label scale per picture width: 80 → 0.24, 96 → 0.2, 120 → 0.16, 160 → 0.12 — every picture 192 GUI px wide", () => {
-    assert.deepEqual({ ...PICTURE_SCALES }, { 80: 0.24, 96: 0.2, 120: 0.16, 160: 0.12 });
+test("the added colours (v0.3): U+E200 + code on pages F3, F4, F6, F7, F8, each read back; page F5 is v0.1's alone and no code", () => {
+    assert.equal(CODE_COUNT, 0xf900 - 0xe200, "the last page is F8: the client's own pages begin at F9");
+    const added = Array.from({ length: EXTRA_COUNT }, (_, n) => extraCode(n));
+    assert.deepEqual([...new Set(added.map((c) => tcChar(c).charCodeAt(0) >> 8))], [0xf3, 0xf4, 0xf6, 0xf7, 0xf8]);
+    for (const c of added) assert.deepEqual(glyphValue(tcChar(c)), { page: "tc", value: c });
+    // a number has a glyph exactly when the palette has a colour for it
+    for (let c = 0; c < CODE_COUNT + 300; c++) {
+        let known = true;
+        try { codeRgb(c); } catch { known = false; }
+        const ch = String.fromCharCode(0xe200 + c), g = glyphValue(ch);
+        if (known && c < CODE_COUNT) {
+            assert.equal(tcChar(c), ch);
+            assert.equal(g?.page, "tc", `${c}`);
+        } else {
+            assert.throws(() => tcChar(c), RangeError, `${c}`);
+            assert.deepEqual(g, c >= 4864 && c < 5120 ? { page: "fine", value: c - 4864 } : undefined, `${c}`);
+        }
+    }
+    assert.throws(() => tcRows(Uint16Array.from([5120, 4864]), 2, 1), RangeError, "a picture never draws from page F5");
+});
+
+test("a 240×180 picture of every code: 180 lines of 240 glyphs, 192 GUI px wide, read back exactly", () => {
+    const known = Array.from({ length: CODE_COUNT }, (_, c) => c).filter((c) => c < 4864 || c >= 5120);
+    const codes = Uint16Array.from({ length: 240 * 180 }, (_, i) => known[(i * 97 + (i >> 6)) % known.length]);
+    assert.equal(new Set(codes).size, known.length);
+    const text = tcText(codes, 240, 180), back = parsePicture(text);
+    assert.ok(back);
+    assert.deepEqual([back.page, back.w, back.lines], ["tc", 240, 180]);
+    assert.deepEqual(back.values, codes);
+    assert.equal(Buffer.byteLength(text, "utf8"), 3 * 240 * 180 + 179 + 2, "129,781 B: a form body takes up to 1 MiB (F31)");
+    assert.ok(Math.abs(lineWidth(text.split("\n")[0], pictureScale(240)) - 192) < 1e-9);
+    assert.ok(textHeight(text, /** @type {number} */ (pictureScale(240))) <= BODY_HEIGHT);
+});
+
+test("a label scale per picture width: 80 → 0.24, 96 → 0.2, 120 → 0.16, 160 → 0.12, 240 → 0.08 — every picture 192 GUI px wide", () => {
+    assert.deepEqual({ ...PICTURE_SCALES }, { 80: 0.24, 96: 0.2, 120: 0.16, 160: 0.12, 240: 0.08 });
     assert.equal(FINE_SCALE, 0.24);
     assert.equal(PICTURE_WIDTH, 192);
     for (const [w, k] of Object.entries(PICTURE_SCALES)) {
@@ -56,7 +92,7 @@ test("every size the codec lets a picture or a raw frame have can be drawn: its 
     // a size added to codec.js (FRAME_SIZES is area Q's list, PICTURE_SIZES this area's) without a label pair would
     // show its pictures as the caption card only (viewer_pages.js pictureText): add the width to PICTURE_SCALES,
     // ui_codes.js PICTURE_MARKERS and tools/assets/ui.py together
-    for (const { w, h } of [...PICTURE_SIZES, ...FRAME_SIZES]) {
+    for (const { w, h } of [...PICTURE_SIZES, ...FRAME_SIZES, ...Object.values(P3_SIZES)]) {
         assert.equal(typeof pictureScale(w), "number", `${w}×${h}: no label scale`);
         assert.equal(typeof pictureMarker(w), "string", `${w}×${h}: no picture marker`);
         assert.ok(textHeight(tcText(new Uint16Array(w * h), w, h), /** @type {number} */ (pictureScale(w))) <= BODY_HEIGHT, `${w}×${h} fits the body's height`);
@@ -112,20 +148,23 @@ test("advances and widths: every picture glyph advances 10; mixed pages add up; 
     assert.equal(lineWidth("", 0.12), 2.4);
     assert.throws(() => lineWidth("§"), RangeError);
     assert.throws(() => lineWidth("a"), RangeError);
-    assert.throws(() => lineWidth(""), RangeError, "page F6 (v0.1's simple tier) is retired");
+    assert.equal(lineWidth("\uf600"), 10, "page F6 (v0.1's simple tier, retired) holds added colours since v0.3");
+    assert.throws(() => lineWidth("\uf900"), RangeError, "a page of the client's own font");
     assert.equal(glyphAdvance("a"), undefined);
     assert.equal(glyphAdvance(""), undefined, "vanilla PUA page E0");
-    assert.equal(glyphAdvance(""), undefined);
+    assert.equal(glyphAdvance("\uf300"), 10, "an added colour");
     assert.equal(glyphAdvance(""), undefined);
     assert.equal(glyphAdvance(""), 10);
 });
 
-test("heights: 61 lines × 10 × the scale — 146 GUI px for 80×60 at 0.24, 145 for 120×90 at 0.16, 145 for 160×120 at 0.12", () => {
+test("heights: 61 lines × 10 × the scale — 146 GUI px for 80×60 at 0.24, 145 for 120×90 at 0.16, 145 for 160×120 at 0.12, 145 for 240×180 at 0.08", () => {
     const fine = fineText(allIndices(), 80, 60);
     assert.ok(Math.abs(textHeight(fine, FINE_SCALE) - 146.4) < 1e-9);
     assert.ok(Math.abs(textHeight(tcText(allCodes(120, 90), 120, 90), 0.16) - 145.6) < 1e-9);
     assert.ok(Math.abs(textHeight(tcText(allCodes(), 160, 120), 0.12) - 145.2) < 1e-9);
-    for (const [t, k] of [[fine, 0.24], [tcText(allCodes(), 160, 120), 0.12]]) assert.ok(textHeight(t, k) <= BODY_HEIGHT);
+    const large = tcText(allCodes(240, 180), 240, 180);
+    assert.ok(Math.abs(textHeight(large, 0.08) - 144.8) < 1e-9);
+    for (const [t, k] of [[fine, 0.24], [tcText(allCodes(), 160, 120), 0.12], [large, 0.08]]) assert.ok(textHeight(t, k) <= BODY_HEIGHT);
 });
 
 test("the trailing line: every picture ends with one line holding a space, right after the last row; no empty lines inside", () => {
@@ -154,7 +193,9 @@ test("glyphValue and parsePicture reject what isn't one page family's glyphs in 
     assert.deepEqual(glyphValue(""), { page: "fine", value: 0xab });
     assert.deepEqual(glyphValue(""), { page: "tc", value: 0x112 });
     assert.deepEqual(glyphValue(""), { page: "tc", value: TC_COUNT - 1 });
-    assert.equal(glyphValue(""), undefined, "F6 retired");
+    assert.deepEqual(glyphValue("\uf612"), { page: "tc", value: 5120 + 0x12 });
+    assert.equal(glyphValue("\uf900"), undefined);
+    assert.equal(parsePicture("\uf300\uf500\n "), null, "page F5 beside an added colour: mixed families");
     assert.equal(glyphValue("x"), undefined);
     assert.equal(glyphValue(/** @type {any} */ (5)), undefined);
     assert.equal(parsePicture("\n"), null, "no trailing line");
@@ -169,7 +210,7 @@ test("glyphValue and parsePicture reject what isn't one page family's glyphs in 
 test("rows refuse partial lines, bad sizes and out-of-range values", () => {
     assert.throws(() => fineRows(new Uint8Array(10), 80, 60), RangeError);
     assert.throws(() => tcRows(new Uint16Array(10), 160, 120), RangeError);
-    assert.throws(() => tcRows(Uint16Array.from([0, TC_COUNT]), 2, 1), RangeError);
+    assert.throws(() => tcRows(Uint16Array.from([0, CODE_COUNT]), 2, 1), RangeError);
     assert.throws(() => tcRows([0, 1.5], 2, 1), RangeError);
     assert.throws(() => fineRows([0, 256], 2, 1), RangeError);
     assert.throws(() => tcRows([], 0, 0), RangeError, "zero glyphs per line");

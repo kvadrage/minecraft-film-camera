@@ -15,6 +15,8 @@ import { createQueueEngine } from "../../src/behavior_pack/scripts/engine/queue_
 import { loadFrames, FRAME_MAX } from "../../src/behavior_pack/scripts/core/frames.js";
 import { serializeCam, serializeFilm } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { isPixelGlyph } from "../../src/behavior_pack/scripts/text.js";
+import { encodeFilmRecord, encodeSnapshot, encodeSnapshotP2, encodeSnapshotP3, encodeStoreFrame, encodeStoreFrameW1 } from "../../src/behavior_pack/scripts/core/codec.js";
+import { readFileSync } from "node:fs";
 import { checkKeyArgs, checkForm, assertLangArgs } from "./lang_args.mjs";
 
 afterEach(assertLangArgs); // every engine-built {translate} has its %s count of arguments (lang_args.mjs, review R8)
@@ -1007,4 +1009,75 @@ test("/filmcam:status looks for far land in the reader's direction, after the co
         assert.match(h.status(CONSOLE).message ?? "", /photos with far land 0, without 0, last none/);
         assert.ok(rec.calls.length === 1 && rec.calls[0].args[0] === undefined);
     } finally { rec.restore(); }
+});
+
+// ── v0.3: the new drawing of the photo ────────────────────────────────────────────────────────────────────────────────
+const PHOTO = JSON.parse(readFileSync(new URL("./fixtures/photo_v03.json", import.meta.url), "utf8"));
+
+test("v0.3 /filmcam:status: 'Last photo: shot … ms, development … ms' from the two areas' own status — '—' for one that has not happened, '?' for one that cannot be read; the console adds ticks and the film text's share", async () => {
+    const { renderLine } = await import("./actionbar_width.mjs");
+    const op = player("op"), { c, h, flush } = fakeCtx({ admins: ["op"], players: [op] });
+    const shot = { shotMs: 1210.4, shotTicks: 64, filmMs: 95.5 }, dev = { developMs: 1650, developTicks: 331 };
+    for (const [last, done, en, ru, line] of /** @type {[any, any, string, string, RegExp][]} */ ([
+        [shot, dev, "Last photo: shot 1210 ms, development 1650 ms", "Последний снимок: съёмка 1210 мс, проявка 1650 мс", /; last photo: shot 1210 ms in 64 ticks \(film text 96 ms\), development 1650 ms in 331 ticks;/],
+        [shot, null, "Last photo: shot 1210 ms, development —", "Последний снимок: съёмка 1210 мс, проявка —", /; last photo: shot 1210 ms in 64 ticks \(film text 96 ms\), development none;/],
+        [null, null, "Last photo: shot —, development —", "Последний снимок: съёмка —, проявка —", /; last photo: shot none, development none;/],
+    ])) {
+        const rec = engine({ "capture.status": { last }, "darkroom.status": { last: done } });
+        try {
+            h.status(asPlayer(op));
+            await flush();
+            const l = findKey(c.shown.at(-1).body, "filmcam.status.last_photo");
+            assert.deepEqual([renderLine(l, "en_US"), renderLine(l, "ru_RU")].map((x) => x.replace(/\u00a0/g, " ")), [en, ru]);
+            assert.match(h.status(CONSOLE).message ?? "", line);
+        } finally { rec.restore(); }
+    }
+    const broken = engine({ "capture.status": () => { throw new Error("no"); }, "darkroom.status": { last: dev } });
+    try {
+        h.status(asPlayer(op));
+        await flush();
+        assert.match(renderLine(findKey(c.shown.at(-1).body, "filmcam.status.last_photo"), "en_US"), /shot\s\?.*, development\s1650\sms/);
+        assert.match(h.status(CONSOLE).message ?? "", /last photo: shot \?, development 1650 ms/);
+        assert.ok(c.errors.length >= 1, "recorded");
+    } finally { broken.restore(); }
+});
+
+test("v0.3 /filmcam:inspect, a snapshot: the format and the picture's OWN size — a P3 240×180 shot at 120×90 —, 'readable' only if it opens", async () => {
+    const op = player("op"), { c, h, flush } = fakeCtx({ admins: ["op"], players: [op] });
+    const snapOf = (/** @type {number} */ w, /** @type {number} */ hh) => ({ v: 1, p: "color", roll: "abcd1234", fr: 1, dev: { by: "Ann", byId: "1", day: 3 }, h: { ...PHOTO.films[0].h, w, h: hh } });
+    const show = async (/** @type {{ snap: string, pic: string }} */ s) => {
+        c.slot = heldSlot("filmcam:snapshot_color", { "filmcam:snap": s.snap, "filmcam:pic": s.pic });
+        h.inspect(asPlayer(op));
+        await flush();
+        return c.shown.at(-1).body;
+    };
+    const [large, middle] = PHOTO.texts.map((/** @type {any} */ t) => t.pic);
+    for (const [s, w, hh, format] of /** @type {[any, string, string, string][]} */ ([
+        [encodeSnapshotP3(/** @type {any} */ (snapOf(120, 90)), large), "240", "180", "P3"], [encodeSnapshotP3(/** @type {any} */ (snapOf(120, 90)), middle), "160", "120", "P3"],
+        [encodeSnapshotP2(/** @type {any} */ (snapOf(160, 120)), new Uint16Array(19200)), "160", "120", "P2"], [encodeSnapshot(/** @type {any} */ (snapOf(80, 60)), new Uint8Array(4800)), "80", "60", "P1"],
+    ])) {
+        const b = await show(s);
+        assert.deepEqual([0, 1, 2].map((i) => arg(b, "filmcam.cmd.inspect.picture", i)), [w, hh, format]);
+        assert.ok(hasKey(b, "filmcam.cmd.inspect.readable") && !hasKey(b, "filmcam.cmd.inspect.damaged"), format);
+    }
+    const b = await show({ ...encodeSnapshotP3(/** @type {any} */ (snapOf(120, 90)), large), pic: large.slice(0, 60) + (large[60] === "a" ? "b" : "a") + large.slice(61) });
+    assert.ok(hasKey(b, "filmcam.cmd.inspect.damaged") && !hasKey(b, "filmcam.cmd.inspect.readable"), "the codec's look passes it, the opening does not");
+    assert.deepEqual(c.errors, []);
+});
+
+test("v0.3 /filmcam:inspect, a roll: how many stored frames of each format — a film begun before 0.3 goes on with new frames —, '?' for one this version does not know; no line without frames", async () => {
+    const op = player("op"), { c, h, flush, ctx } = fakeCtx({ admins: ["op"], players: [op] });
+    const { h: head, px } = PHOTO.films[0], old = { ...head, w: 80, h: 60 }, words = new Uint32Array(4800);
+    const frames = [encodeStoreFrameW1(old, words), encodeStoreFrame(old, words), encodeFilmRecord(head, px), encodeFilmRecord(head, px + "a".repeat(40000)), '{"v":1,"h":{},"px":"F7:abc"}'];
+    frames.forEach((frame, itemN) => assert.ok(commitStoreFrame(ctx.store, { roll: "abcd1234", itemN, frame, by: "op", byId: "op", playerId: "op", playerName: "op", now: 0 }).ok, String(itemN)));
+    const cam = (/** @type {string} */ roll) => heldSlot("filmcam:camera", { "filmcam:cam": serializeCam({ v: 1, id: "cam00001", mode: "plain", zoom: 1, film: { roll, n: 6, cap: 12, by: "op", byId: "op", m: "p1".repeat(6) } }) });
+    c.slot = cam("abcd1234");
+    h.inspect(asPlayer(op));
+    await flush();
+    assert.equal(arg(c.shown.at(-1).body, "filmcam.cmd.inspect.formats", 0), "W1\u00a0×1, R1\u00a0×1, F1\u00a0×2, ?\u00a0×1", "a record in two parts counts once");
+    c.slot = cam("zzzz9999");
+    h.inspect(asPlayer(op));
+    await flush();
+    assert.ok(!hasKey(c.shown.at(-1).body, "filmcam.cmd.inspect.formats"));
+    assert.deepEqual(c.errors, []);
 });
