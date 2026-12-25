@@ -158,8 +158,14 @@ Owner decisions:
   or published without a new yes. The details of far land follow the draft's recommendations as the lead's choices, reversible
   (`docs/v0.3-DESIGN.md`: decision 7 D — land in memory is read asleep, no ticking areas; far tints as the near ones; no
   world setting; no marks; the haze's start unchanged; both cures, of the black cells and of the false ground). Still the
-  owner's: how negatives look in the new drawing, stars and rain streaks, leaves fading deep in the haze, savanna oaks' green,
-  the other questions of the drafts.
+  owner's: how negatives look in the new drawing, stars and rain streaks, leaves fading deep in the haze, savanna oaks' green
+  (all four decided on 2026-12-25, next entry), the other questions of the drafts.
+- 2026-12-25: **the look of 0.3's photo, four questions** (asked with example pictures; the owner: "Делай как советуешь", every
+  recommendation accepted): (1) undeveloped negatives a little coarser than the snapshot (160×120) and quicker; (2) far leaves fade
+  into the haze as in the game — the exception to "green on every face" of 2026-12-17; (3) in a savanna the acacias are olive as
+  in the game, the oaks green; (4) no stars and no rain streaks in the first 0.3 beta: sugar cane, water, trees and block
+  patterns first. All four were built so already: no code changed. The answer covers these four only: no push, no publishing,
+  no import into the emulator's game, no build for the iPad.
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
@@ -480,7 +486,8 @@ Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its r
   sky, F125). The fix round's first version took each COLUMN's last top face (its own depth code's height, an 8 % step:
   a stepped fog edge; its own kind: a roof, a crown, a pond, a torch-lit patch or a floor's patch at the reach's edge
   rose to the fog line as a pillar of its colour) — the review and the re-walk of the fix round (F125).
-Added by 0.3's new drawing (2026-12-24, the lead's; reversible, each one constant in `core/photo/`; open to the owner):
+Added by 0.3's new drawing (2026-12-24, the lead's, each one constant in `core/photo/`; the first four accepted by the owner on
+2026-12-25, infrared's bound still the lead's, reversible):
 - **Acacias olive, as in the game** (`looks.js` OWN_TINT: leaves that keep the engine's own tint, near and far); every other
   tree keeps the owner's green on every face (`air.js` LEAF_GREEN 1.15).
 - **Oaks under a savanna's tint green** (`air.js` SAVANNA_OAK { below 1.3, green 1.6 }): the engine reports that tint, or one
@@ -2824,7 +2831,7 @@ no raw words. Records on local branches, never pushed: `spikes/research-far` —
   1652: 1645 pass, 7 skip; `E2E_FILTER="capture:,darkroom:,flow:,upgrade:,photo:,viewer:,book:"` with the persistence phases
   1074/1074 (22 minutes) and `--bots` 55/55 on 1.26.66.1. After the review of the joined tree, its fixes and its re-check:
   `npm test` 1664 (1662 pass, 2 skip); the full suite 1682/1682 on each of 1.26.66.1, 1.26.70.3 and 1.26.30.5 (24–33 minutes,
-  all three at once), `--nocheats` 1508/1508 (before the last fixes) and `--bots` 55/55 on 1.26.66.1. Not run: the emulator's game, any device.
+  all three at once), `--nocheats` 1508/1508 and `--bots` 55/55 on 1.26.66.1. Not run: the emulator's game, any device.
   Three tests failed by their own timing on a loaded Mac and were rewritten; what they teach: wait for a share of a job's
   pixels, not for ticks; the forms helper (e2e_harness.js drive) does not count the time a picture for a page is being made
   (a negative at captureLoad light took longer than the 2 s the test gave it on 1.26.30.5); a bot must have seen a block's update_block before it taps the
