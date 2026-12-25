@@ -1,0 +1,157 @@
+// Far hills in 0.3's photo: the faces between the rays (core/photo/enlarge.js hillSteps), the haze (air.js fogShare), the calm codes (palette.js calmCode) and the outline
+// (picture.js softPixels). The truth is the made-up world itself: every ray of the finer picture is walked through it.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { litWorld, run, shot } from "./photo_golden.mjs";
+import * as air from "../../src/behavior_pack/scripts/core/photo/air.js";
+import { enlarge, enlargeRows, hillSteps, holeSteps, moreTables, startEnlarge } from "../../src/behavior_pack/scripts/core/photo/enlarge.js";
+import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
+import { calmCode, codeOf, codeRgb, labOf } from "../../src/behavior_pack/scripts/core/photo/palette.js";
+import * as patterns from "../../src/behavior_pack/scripts/core/photo/patterns.js";
+import { frameGround, moreSoft, picturePixel, picturePixels, preparePicture, raysOf, rayInto, softPixels } from "../../src/behavior_pack/scripts/core/photo/picture.js";
+import { PROCESSES } from "../../src/behavior_pack/scripts/core/photo/processes.js";
+import { settingOf } from "../../src/behavior_pack/scripts/core/photo/settings.js";
+import { basisFromRotation, rayCamera } from "../../src/behavior_pack/scripts/core/raymath.js";
+
+const W = 240, H = 180, TINT = { "minecraft:grass_block": { red: 0.573, green: 0.737, blue: 0.345 } };
+/** A hill that begins `z0` blocks away and rises by a block or two a step, its columns uneven as a mountain's are. */
+function hill(z0 = 58, top = "grass_block", under = "dirt", pitch = -12, reach = 108) {
+    const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), TINT);
+    for (let x = -70; x <= 70; x++) for (let z = z0; z < z0 + 46; z++) {
+        const n = (Math.imul(x * 57 + z, 0x9e3779b1) >>> 24) / 256, y = 60 + Math.floor((z - z0) * 1.5 + 3 * Math.sin(x / 4) + 1.6 * n); w.fill(x, Math.max(50, y - 8), z, x, y - 1, z, under); w.set(x, y, z, top);
+    }
+    return { w, f: shot("hill", adapter, 3, { tod: 6000, yaw: 0, pitch, reach }) };
+}
+const open = (/** @type {any} */ f) => /** @type {any} */ (run(openFilmSteps(f.px, f.h)));
+/** The enlargement as it was, by the squares alone. */
+function bySquares(/** @type {any} */ film, /** @type {any} */ h) { const E = startEnlarge(film, h, W, H); while (moreTables(E)); run(holeSteps(E)); enlargeRows(E, 0, H); return E.out; }
+/** What each ray of the finer picture meets in the world: "x,y,z,direction", or null. */
+function truth(/** @type {any} */ w, /** @type {any} */ h) {
+    const R = raysOf(rayCamera(basisFromRotation(h.yaw, h.pitch), W, H, h.vfov)), d = { x: 0, y: 0, z: 1 }, [ex, ey, ez] = h.eye;
+    return Array.from({ length: W * H }, (_, k) => {
+        rayInto(R, k % W, (k / W) | 0, d); const p = [Math.floor(ex), Math.floor(ey), Math.floor(ez)], v = [d.x, d.y, d.z], e = [ex, ey, ez], s = v.map(Math.sign), t = v.map((q, n) => (q === 0 ? Infinity : ((q > 0 ? p[n] + 1 : p[n]) - e[n]) / q)), dt = v.map((q) => Math.abs(1 / q));
+        for (;;) { const n = t[0] < t[1] ? (t[0] < t[2] ? 0 : 2) : t[1] < t[2] ? 1 : 2; if (t[n] > 108) return null; p[n] += s[n]; const u = t[n]; t[n] += dt[n]; if (w.get(p[0], p[1], p[2]) !== undefined) return { face: `${p},${[s[0] > 0 ? 5 : 4, s[1] > 0 ? 1 : 0, s[2] > 0 ? 2 : 3][n]}`, t: u }; }
+    });
+}
+/** The same of an enlarged record: where its ray meets the plane of the surface it was given. */
+function shown(/** @type {any} */ frame, /** @type {any} */ h, /** @type {number} */ k) {
+    const s = frame.rec.surfaces[frame.rec.sid[k]]; if (s.kind !== 2) return null; const d = rayInto(raysOf_(h), k % W, (k / W) | 0, { x: 0, y: 0, z: 1 }), a = s.dir < 2 ? 1 : s.dir < 4 ? 2 : 0, v = [d.x, d.y, d.z], t = (s.plane - h.eye[a]) / v[a], p = v.map((q, n) => Math.floor(h.eye[n] + q * t)); p[a] = s.plane - (s.dir === 0 || s.dir === 3 || s.dir === 4 ? 1 : 0);
+    return { face: `${p},${s.dir}`, type: s.type, cell: p };
+}
+/** @type {Map<any, any>} */ const RAYS = new Map(), raysOf_ = (/** @type {any} */ h) => { let r = RAYS.get(h); if (r === undefined) RAYS.set(h, r = raysOf(rayCamera(basisFromRotation(h.yaw, h.pitch), W, H, h.vfov))); return r; };
+/** Of the pixels that see the hill, the share that shows the very face the game has there. */
+function right(/** @type {any} */ frame, /** @type {any} */ h, /** @type {any[]} */ T) { let n = 0, m = 0; T.forEach((q, k) => { if (q === null) return; n++; if (shown(frame, h, k)?.face === q.face) m++; }); assert.ok(n > 5000, `${n}`); return m / n; }
+
+test("hills: far away the finer picture shows the faces that stand there, far more of them than the squares the rays met tell", () => {
+    const { w, f } = hill(), film = open(f), T = truth(w, f.h), was = right(bySquares(film, f.h), f.h, T), e = enlarge(film, f.h, W, H), now = right(e.frame, f.h, T);
+    assert.ok(1 - now < 0.7 * (1 - was), `${now} of the faces are right, by the squares ${was}`); assert.ok(now > 0.91, `${now}`);
+    // a face no ray met is a face of a block that is there, of its kind
+    const met = film.rec.surfaces.length; let made = 0, there = 0, kind = 0; assert.ok(e.frame.rec.surfaces.length > met); assert.equal(film.rec.surfaces.length, met, "the film's own table is left alone");
+    for (let k = 0; k < W * H; k++) if (e.frame.rec.sid[k] >= met) { const q = /** @type {any} */ (shown(e.frame, f.h, k)), b = w.get(q.cell[0], q.cell[1], q.cell[2]); made++; if (b !== undefined) there++; if (b === q.type) kind++; }
+    assert.ok(made > 300, `${made}`); assert.ok(there > 0.97 * made && kind > 0.9 * made, `${made} pixels: ${there} on a block, ${kind} on one of that kind`);
+});
+
+/** The columns of earth hillSteps finds in a made-up world: from which height, up to which. */
+function columns(/** @type {(w: any) => void} */ build, pitch = 0) {
+    const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), TINT); build(w); const f = shot("columns", adapter, 3, { tod: 6000, yaw: 0, pitch, reach: 108 }), E = startEnlarge(open(f), f.h, W, H); while (moreTables(E)); run(hillSteps(E)); const q = /** @type {any} */ (E.hills); assert.ok(q !== null);
+    return (/** @type {number} */ x, /** @type {number} */ z) => { const c = (x - q.X) * 240 + z - q.Z; return q.hi[c] === 0 ? null : [q.lo[c] + q.floor, q.hi[c] + q.floor]; };
+}
+test("hills: a wall met at a slant has the blocks between two rays too, but no more than a few: past them it may be another wall", () => {
+    // it runs away from the camera: neighbouring rays meet it two to six blocks apart up to z = 82, farther apart behind
+    const at = columns((w) => w.fill(14, 55, 45, 14, 80, 100, "stone")), z = Array.from({ length: 36 }, (_, n) => 47 + n), found = z.filter((n) => at(14, n) !== null); assert.equal(found.length, 36, `${found}`); assert.ok(Array.from({ length: 10 }, (_, n) => at(14, 88 + n)).some((c) => c === null), "and stops");
+    // two walls in one plane, 12 blocks of air between them
+    const two = columns((w) => w.fill(14, 55, 45, 14, 80, 58, "stone").fill(14, 55, 71, 14, 80, 100, "stone")); for (let n = 60; n < 70; n++) assert.equal(two(14, n), null, `${n}: nothing stands there`);
+});
+test("hills: under what was met one block more is earth, no more: a ledge does not grow a cliff", () => {
+    const at = columns((w) => w.fill(-30, 70, 60, 30, 70, 66, "stone")); let n = 0; for (let x = -25; x <= 25; x++) { const c = at(x, 60); if (c === null) continue; n++; assert.ok(c[0] >= 69 && c[1] === 71, `${x}: ${c}`); } assert.ok(n > 40, `${n}`);
+});
+test("hills: the tops of a slope seen flat keep their thin light lines", () => {
+    const { w, f } = hill(58, "grass_block", "dirt", -4), T = truth(w, f.h), e = enlarge(open(f), f.h, W, H).frame; let n = 0, m = 0; T.forEach((q, k) => { if (q === null || !q.face.endsWith(",0")) return; n++; if (shown(e, f.h, k)?.face === q.face) m++; }); assert.ok(n > 80 && m > 0.2 * n, `${m} of ${n}`);
+});
+
+test("hills: near ground, far walls and slabs are enlarged as before; so is a hill that is not there", () => {
+    for (const [what, f] of /** @type {[string, any][]} */ ([["near", hill(12, "grass_block", "dirt", -30).f], ["bricks", hill(58, "brick_block", "brick_block").f], ["cobble", hill(58, "cobblestone", "smooth_stone").f], ["another add-on's", hill(58, "otheraddo:dirt", "otheraddo:dirt").f]])) {
+        const film = open(f), E = startEnlarge(film, f.h, W, H); while (moreTables(E)); run(hillSteps(E));
+        if (what !== "near") assert.ok(E.hills === null, what); else for (let k = 0; k < E.hills?.t.length; k++) assert.ok(E.hills.t[k] === 0 || Math.abs(E.hills.t[k]) > 38);
+        const a = enlarge(film, f.h, W, H).frame.rec, b = bySquares(film, f.h).rec; if (what === "near") continue; assert.ok(a.sid.every((/** @type {number} */ v, /** @type {number} */ k) => v === b.sid[k] && a.light[k] === b.light[k]), what); assert.equal(a.surfaces.length, film.rec.surfaces.length);
+    }
+});
+
+test("hills: a hill of bare dirt, whose tops the shot never saw, has no face made of nothing", () => {
+    for (const pitch of [-12, -4]) {
+        const { f } = hill(58, "dirt", "dirt", pitch), film = open(f), R = enlarge(film, f.h, W, H).frame.rec, met = film.rec.surfaces.length; assert.ok(R.surfaces.length > met);
+        for (const s of R.surfaces.slice(met)) assert.deepEqual([s.kind, s.type], [2, "minecraft:dirt"], `${pitch}: a face made of nothing`);
+    }
+});
+
+test("hills: far from the world's middle a hill is the same hill", () => {
+    const { f } = hill(), film = open(f), by = [3000000, 0, -4100000], h = { ...f.h, eye: f.h.eye.map((/** @type {number} */ v, /** @type {number} */ n) => v + by[n]) };
+    const moved = { ...film, rec: { ...film.rec, surfaces: film.rec.surfaces.map((/** @type {any} */ s) => (s.kind === 2 ? { ...s, plane: s.plane + by[s.dir < 2 ? 1 : s.dir < 4 ? 2 : 0] } : s)) } };
+    const a = enlarge(film, f.h, W, H).frame.rec, b = enlarge(moved, h, W, H).frame.rec; let same = 0; assert.equal(b.surfaces.length, a.surfaces.length);
+    for (let k = 0; k < W * H; k++) { const s = a.surfaces[a.sid[k]], q = b.surfaces[b.sid[k]]; if (s.kind === q.kind && s.type === q.type && s.dir === q.dir && (s.kind !== 2 || q.plane - s.plane === by[s.dir < 2 ? 1 : s.dir < 4 ? 2 : 0])) same++; } assert.ok(same > 0.999 * W * H, `${same}`);
+});
+
+test("hills: the columns are found in small steps: a few rows, or less than 200 KB of tables", () => {
+    const { f } = hill(), E = startEnlarge(open(f), f.h, W, H); while (moreTables(E)); let n = 0; for (const _ of hillSteps(E)) n++; assert.ok(n >= 12, `${n}`); assert.ok(E.hills !== null);
+});
+
+// ── haze ──
+test("air: the haze begins at 76 blocks and is whole at 112, as measured; where the photo's reach ends sooner it closes over the last blocks only", () => {
+    const far = { fog0: 76, fog1: 112, reach: Infinity, closing: 0.05 }; for (const [t, s] of [[40, 0], [76, 0], [85, 0.25], [94, 0.5], [103, 0.75], [112, 1], [140, 1]]) assert.ok(Math.abs(air.fogShare(far, t) - s) < 1e-9, `${t}`);
+    for (const reach of [92, 102.9, 108]) {
+        const A = { fog0: 76, fog1: 112, reach, closing: Math.max(0.05, 1 / (reach - 76)) }; assert.equal(air.fogShare(A, reach), 1, "no edge where the photo ends"); assert.equal(air.fogShare(A, 70), 0); let last = 0;
+        for (let t = 76; t <= reach; t += 0.5) { const s = air.fogShare(A, t); assert.ok(s >= last && s >= air.fogShare(far, t) && s - last < 0.04, `${t}`); last = s; }
+    }
+    assert.equal(air.fogShare({ fog0: 76, fog1: 112, reach: 108, closing: 0.05 }, 95), air.fogShare(far, 95), "farther in it is the game's");
+    // and the picture asks it: the reach is the film's own
+    const { f } = hill(), P = prepared(f, air); assert.deepEqual([P.state.fog0, P.state.fog1, P.state.reach, P.state.closing], [76, 112, 108, 0.05]);
+    // a reach only a little past the haze's start: it closes sooner, but begins with nothing
+    const near = prepared(hill(58, "grass_block", "dirt", -12, 92).f, air).state; assert.equal(near.reach, 92); assert.ok(air.fogShare(near, 76.1) < 0.01, `${air.fogShare(near, 76.1)}`); assert.equal(air.fogShare(near, 92), 1);
+});
+
+// ── codes ──
+const labs = (/** @type {number} */ c) => { const q = codeRgb(c); return labOf(q[0], q[1], q[2]); }, away = (/** @type {number[]} */ a, /** @type {number[]} */ b) => Math.hypot(2 * (a[0] - b[0]), a[1] - b[1], a[2] - b[2]);
+test("palette: a hillside that slides from brown to haze changes its code seldom and never strays: light and dark count double", () => {
+    let calm = 0, plain = 0, n = 0;
+    for (let j = 0; j < 8; j++) {
+        let before = codeOf([0.3, 0.25, 0.17]), last = before; const over = before;
+        for (let i = 0; i < 400; i++) {
+            const s = i / 400, w = 0.008 * Math.sin(i * 2.4 + j), c = [0.3 + 0.37 * s + w, 0.25 + 0.57 * s + w, 0.17 + 0.82 * s + w], code = calmCode(c, before, over), near = codeOf(c); n++;
+            if (code !== before) calm++; if (near !== last) plain++; before = code; last = near;
+            const L = labOf(c[0] * 255, c[1] * 255, c[2] * 255); assert.ok(away(labs(code), L) < Math.max(4.5, away(labs(near), L)) + 0.8, `${i}: ${away(labs(code), L)}`);
+        }
+    }
+    assert.ok(calm < 0.5 * plain, `${calm} changes of ${n}, by the nearest code ${plain}`);
+});
+test("palette: a calm code gives way at once where the light changes: a dark side beside a lit one, a neighbour of another colour", () => {
+    const lit = [0.5, 0.42, 0.33], dark = [0.4, 0.33, 0.26], sky = codeOf([0.5, 0.7, 1]), a = calmCode(lit, sky, sky); assert.notEqual(a, sky); assert.notEqual(calmCode(dark, a, a), a); assert.equal(calmCode(lit, a, sky), a); assert.equal(calmCode(lit, sky, a), a, "of the two before it the nearer");
+    // 1.5 of light is nothing, 3 of light is a step; 3 of hue is not
+    const grey = codeOf([0.5, 0.5, 0.5]), at = labs(grey), rgb = (/** @type {number} */ d) => { const v = codeRgb(grey)[0] / 255 + d; return [v, v, v]; };
+    for (const [d, keeps] of /** @type {[number, boolean][]} */ ([[0.01, true], [0.05, false]])) { const L = labOf(...(/** @type {[number, number, number]} */ (rgb(d).map((v) => v * 255)))); assert.equal(calmCode(rgb(d), grey, grey) === grey, keeps, `${2 * Math.abs(L[0] - at[0])}`); }
+});
+test("palette: by night a hill's light and dark sides stay two tones, though they lie closer together than a calm code reaches by day", () => {
+    // the lit and the dark side of far earth at three depths of night
+    for (const k of [0.11, 0.09, 0.075]) { const lit = [0.75 * k, 0.6 * k, 0.55 * k], dark = [0.55 * k, 0.44 * k, 0.4 * k], a = codeOf(lit), b = calmCode(dark, a, a); assert.notEqual(b, a, `${k}: ${codeRgb(a)}`); assert.equal(calmCode(dark, b, b), b); assert.ok(labs(b)[0] < labs(a)[0]); }
+});
+const prepared = (/** @type {any} */ f, /** @type {any} */ sky) => { const film = open(f), e = enlarge(film, f.h, W, H), P = preparePicture(e.frame, e.header, { surfaces: { ...patterns }, air: { ...sky } }, { ground: frameGround(film, f.h), air: /** @type {any} */ (settingOf(f.h.set)).air }); while (moreSoft(P)); return P; };
+test("air: only far land takes calm codes: near ground, the sky and every pixel of another kind have their nearest", () => {
+    const { f } = hill(), P = prepared(f, air), codes = new Uint16Array(W * H), out = [0, 0, 0]; let near = 0; picturePixels(P, codes, 0, codes.length); softPixels(P, codes, 0, codes.length);
+    for (let k = 0; k < codes.length; k += 7) { P.t = 0; picturePixel(P, k % W, (k / W) | 0, out); if (P.t >= P.soft.from) continue; near++; assert.equal(codes[k], codeOf(out), `${k}: ${P.t} blocks`); } assert.ok(near > 1500, `${near}`);
+});
+
+// ── the outline ──
+test("picture: a far hill's outline takes its share of the sky beside it; the sky stays the sky's", () => {
+    const { f } = hill(), P = prepared(f, air), codes = new Uint16Array(W * H), raw = [0, 0, 0], sky = [0, 0, 0], got = new Map(); picturePixels(P, codes, 0, codes.length); const before = codes.slice();
+    P.air = { ...P.air, code: (/** @type {any} */ _, /** @type {number[]} */ c, /** @type {number} */ i, /** @type {number} */ j) => { got.set(j * W + i, c.slice()); return 0; } }; softPixels(P, codes, 0, codes.length); let n = 0, bluer = 0;
+    for (let k = W; k < W * (H - 1); k++) {
+        const s = P.words[k] >>> 30 === 0; if (s) { assert.equal(codes[k], before[k]); continue; } if (P.words[k - W] >>> 30 !== 0 || !got.has(k) || k % W === 0 || k % W === W - 1) continue;
+        picturePixel(P, k % W, (k / W) | 0, raw); picturePixel(P, k % W, ((k / W) | 0) - 1, sky); const c = got.get(k); n++; const d = (/** @type {number[]} */ a, /** @type {number[]} */ b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); if (d(c, sky) < d(raw, sky) - 0.01) bluer++;
+    }
+    assert.ok(n > 100 && bluer > 0.9 * n, `${bluer} of ${n}`);
+});
+test("night: a hill that ends in the sky from within the haze keeps its own green: one plane holds steps of the whole hill, and they lit up far inside it", () => {
+    const { f } = hill(62), P = prepared(f, PROCESSES.night.air); let rim = 0; run(/** @type {any} */ (PROCESSES.night).ahead(P));
+    for (let k = W; k < W * H; k++) if (P.words[k] >>> 30 === 2 && P.words[k - W] >>> 30 === 0) rim++; assert.ok(rim > 100, `${rim}`); assert.ok(P.state.sides.every((/** @type {number} */ v) => v === 0));
+    // near by the rule holds: a chimney keeps clear of the sky's green
+    const near = prepared(hill(14, "grass_block", "dirt", -30).f, PROCESSES.night.air); run(/** @type {any} */ (PROCESSES.night).ahead(near)); assert.ok(near.state.sides.some((/** @type {number} */ v) => v !== 0));
+});

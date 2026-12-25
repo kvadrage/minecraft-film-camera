@@ -14,7 +14,7 @@ import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.j
 import { codeOf, codeRgb, labOf } from "../../src/behavior_pack/scripts/core/photo/palette.js";
 import * as patterns from "../../src/behavior_pack/scripts/core/photo/patterns.js";
 import { frameGround, picturePixel, preparePicture } from "../../src/behavior_pack/scripts/core/photo/picture.js";
-import { GREENS, NEGATIVE, onGreens, PROCESSES } from "../../src/behavior_pack/scripts/core/photo/processes.js";
+import { GREENS, NEGATIVE, offSky, onGreens, PROCESSES } from "../../src/behavior_pack/scripts/core/photo/processes.js";
 import { SETTINGS, settingOf } from "../../src/behavior_pack/scripts/core/photo/settings.js";
 
 /** @type {{ films: { view: string, h: any, px: string }[] }} */
@@ -84,19 +84,35 @@ test("night: one green for every step of lightness the eye sees, each beginning 
     assert.equal(GREENS[0][0], 0); for (let n = 1; n < GREENS.length; n++) { const step = L[n] - L[n - 1]; assert.ok(step > 3 && step < 12, `${n}: ${step}`); assert.ok(Math.abs(light(GREENS[n][0]) - (L[n] + L[n - 1]) / 2) < 1.5, `${n} begins at ${light(GREENS[n][0])}, between ${L[n - 1]} and ${L[n]}`); }
     for (const v of ["j", "torches"]) { const own = new Set(GREENS.map((g) => g[1])); for (const c of new Set(pictureOf(film(v), [240, 180], "night").codes)) assert.ok(own.has(c), `${v} ${c}`); }
 });
-test("night: a mark that is hardly there turns no part of a face to another green, a strong one still does; no face and no mark takes the green of the sky it ends in", () => {
-    const step = (/** @type {number} */ y) => { let n = 0; while (n < GREENS.length - 1 && y >= GREENS[n + 1][0]) n++; return n; }; let turned = 0, all = 0;
+/** The number of the green a brightness takes. */
+const step = (/** @type {number} */ y) => { let n = 0; while (n < GREENS.length - 1 && y >= GREENS[n + 1][0]) n++; return n; }, wide = (/** @type {number} */ n) => (GREENS[n + 1]?.[0] ?? 1) - GREENS[n][0];
+test("night: a mark that is hardly there turns no part of a face to another green, a strong one still does", () => {
+    let turned = 0, all = 0;
     for (let m = 0.03; m < 0.97; m += 0.0017) {
-        const n = step(m), wide = (GREENS[n + 1]?.[0] ?? 1) - GREENS[n][0]; for (const y of [m - 0.2 * wide, m + 0.2 * wide]) { all++; if (step(y) !== n) turned++; assert.equal(step(onGreens(m, y, 0, 0.5)), n, `${m} ${y}`); }
-        assert.ok(step(onGreens(m, m + 1.6 * wide, 0, 0.5)) > n || n === GREENS.length - 1, `a strong mark on ${m}`);
-        for (const sky of [0.3, 0.43, 0.6]) for (const side of [-1, 1]) for (const y of [m - 0.1, m, m + 0.1]) { const v = onGreens(m, y, side, sky), at = step(v); assert.notEqual(at, step(sky), `${m} ${y} before ${sky}`); if (n !== step(sky)) assert.equal(at > step(sky), n > step(sky), `${m} ${y}: on its own side of ${sky}`); else assert.equal(Math.sign(at - step(sky)), side); }
+        const n = step(m); for (const y of [m - 0.2 * wide(n), m + 0.2 * wide(n)]) { all++; if (step(y) !== n) turned++; assert.equal(step(onGreens(m, y)), n, `${m} ${y}`); }
+        assert.ok(step(onGreens(m, m + 1.6 * wide(n))) > n || n === GREENS.length - 1, `a strong mark on ${m}`);
     }
     assert.ok(turned > 0.15 * all, `without the rule ${turned} of ${all} did`);
 });
+test("night: a face that is moved is moved whole: its mean and every mark by as many greens, and a dark mark stays the darker one", () => {
+    const last = GREENS.length - 1;
+    for (let m = 0.03; m < 0.97; m += 0.0117) for (const by of [-2, -1, 1, 2]) {
+        let before = -1; for (let y = Math.max(0, m - 0.15); y < Math.min(1, m + 0.15); y += 0.003) { const n = step(onGreens(m, y)) + by, v = onGreens(m, y, by); assert.equal(step(v), Math.min(last, Math.max(0, n)), `${m} ${y} by ${by}`); if (n >= 0 && n <= last) { assert.ok(v >= before, `${m} ${y} by ${by}`); before = v; } }
+    }
+});
+test("night: a pixel at the sky never has a green of the sky beside it, and leaves it on its face's side; farther in only a mark gives way, never the face", () => {
+    const last = GREENS.length - 1, mid = (/** @type {number} */ n) => GREENS[n][0] + wide(n) / 2;
+    for (let lo = 0; lo <= last; lo++) for (let hi = lo; hi <= Math.min(last, lo + 2); hi++) for (let n = 0; n <= last; n++) for (let q = 0; q <= last; q++) for (const side of [-1, 1]) {
+        if (lo === 0 && hi === last) continue; const what = `a pixel of ${n} on a face of ${q}, ${side}, before ${lo} to ${hi}`, v = offSky(mid(n), mid(q), side, lo, hi, true), at = step(v), own = q > hi ? 1 : q < lo ? -1 : side;
+        if (n < lo || n > hi) { assert.equal(v, mid(n), what); assert.equal(offSky(mid(n), mid(q), side, lo, hi, false), mid(n), what); continue; }
+        assert.ok(at === lo - 1 || at === hi + 1, what); if (lo > 0 && hi < last) assert.equal(at, own > 0 ? hi + 1 : lo - 1, what);
+        assert.equal(offSky(mid(n), mid(q), side, lo, hi, false), q >= lo && q <= hi ? mid(n) : v, `${what}, farther in`);
+    }
+});
 test("night: a lawn keeps its marks: one of nearly half a green's width shows on most faces, or a meadow is one plain green", () => {
-    const step = (/** @type {number} */ y) => { let n = 0; while (n < GREENS.length - 1 && y >= GREENS[n + 1][0]) n++; return n; }; let shown = 0, all = 0;
+    let shown = 0, all = 0;
     for (let m = 0.03; m < 0.97; m += 0.0017) {
-        const n = step(m), wide = (GREENS[n + 1]?.[0] ?? 1) - GREENS[n][0], at = [-0.45, 0, 0.45].map((k) => step(onGreens(m, m + k * wide, 0, 0.5))); all++;
+        const n = step(m), at = [-0.45, 0, 0.45].map((k) => step(onGreens(m, m + k * wide(n)))); all++;
         assert.ok(at[0] <= at[1] && at[1] <= at[2], `${m}: a dark mark is never lighter`); if (at[0] !== at[2]) shown++;
     }
     // with 0.6 of the way and marks at 0.8 of their strength: 0.3 of the faces
@@ -113,6 +129,59 @@ test("night: a chimney keeps its whole outline before the sky, whatever it is bu
         assert.ok(edges > 150, `${type}: ${edges}`);
     }
     assert.ok(without > 60, `without the look ahead ${without} pixels of the outlines are the sky's green`);
+});
+/**
+ * A made-up scene by night: every pixel's green without the look ahead (raw) and with it (seen), and by pixel of the wall that faces the camera how far the nearest sky
+ * is along its row and column (4: farther than 3) and which greens it has there (of a pixel that touches the sky: only where it does).
+ */
+function before(/** @type {(w: any) => void} */ build, { L = 4, pitch = -5, wx = "clear" } = {}) {
+    const { world: w, adapter } = litWorld(() => ({ L, S: 4 }), {}); build(w); const f = shot("before", adapter, 3, { tod: 18000, yaw: 0, pitch, wx, reach: 108 }), at = new Map(GREENS.map((g, n) => [g[1], n])), c = [0, 0, 0];
+    const drawn = (/** @type {any} */ P) => Int8Array.from({ length: P.w * P.h }, (_, k) => { picturePixel(P, k % P.w, Math.floor(k / P.w), c); return /** @type {number} */ (at.get(PROCESSES.night.air.code(P, c))); });
+    const { P } = prepared(f, [240, 180], "night"), raw = drawn(P), Q = prepared(f, [240, 180], "night").P; run(/** @type {any} */ (PROCESSES.night.ahead)(Q)); const seen = drawn(Q), front = [];
+    for (let k = 0; k < raw.length; k++) {
+        const s = P.rec.surfaces[P.rec.sid[k]]; if (px.kindOf(P.words[k] >>> 0) !== px.KIND_BLOCK || s.dir !== 2) continue; let far = 4; const greens = new Set(), x = k % P.w, y = Math.floor(k / P.w);
+        for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let r = 1; r < 4; r++) { const i = x + a * r, j = y + b * r; if (i < 0 || j < 0 || i >= P.w || j >= P.h) break; const q = j * P.w + i; if (px.kindOf(P.words[q] >>> 0) === px.KIND_SKY) { if (r === 1 && far > 1) greens.clear(); if (r === 1 || far > 1) greens.add(seen[q]); far = Math.min(far, r); break; } }
+        front.push({ k, id: P.rec.sid[k], type: s.type, far, greens });
+    }
+    return { raw, seen, front };
+}
+/** By how many greens the look ahead moved the pixels of a face that lie farther than RIM from the sky. */
+const moves = (/** @type {ReturnType<typeof before>} */ { raw, seen, front }, type = "") => new Set(front.filter((q) => q.far > 3 && q.type.endsWith(type)).map((q) => seen[q.k] - raw[q.k]));
+const STONES = ["cobblestone", "stone", "brick_block", "oak_planks", "white_wool"], floor = (/** @type {any} */ w) => w.fill(-24, 63, -2, 24, 63, 40, "stone");
+/** Its outline is told from the sky pixel by pixel; how many of it are not without the look ahead. */
+function whole(/** @type {ReturnType<typeof before>} */ { raw, seen, front }, /** @type {string} */ what) {
+    let lost = 0; for (const q of front) if (q.far === 1) { if (q.greens.has(raw[q.k])) lost++; assert.ok(!q.greens.has(seen[q.k]), `${what}: pixel ${q.k} runs into the sky`); } return lost;
+}
+test("night: a flat wall that ends in the night sky is drawn in one shift, without bands, and its outline is still told from the sky", () => {
+    let lost = 0; for (const wx of ["clear", "rain"]) for (const type of STONES) {
+        const S = before((w) => floor(w).fill(-5, 64, 9, 5, 70, 9, type), { pitch: -12, wx }); assert.equal(moves(S).size, 1, `${type} in ${wx}: moved by ${[...moves(S)]} greens`); lost += whole(S, type);
+    }
+    assert.ok(lost > 300, `${lost} pixels of the outlines had the sky's green`);
+});
+test("night: a brick wall shows its courses from twenty blocks off too, not a plain green with dots", () => {
+    for (const z of [18, 24]) for (const L of [4, 9, 14]) {
+        const { seen, front } = before((w) => floor(w).fill(-9, 64, z, 9, 74, z, "brick_block"), { L, pitch: 0 }), of = front.filter((q) => q.type.endsWith("brick_block")).map((q) => seen[q.k]), many = [...new Set(of)].map((g) => of.filter((v) => v === g).length);
+        assert.ok(of.length > 2000 && Math.max(...many) < 0.8 * of.length, `at ${z} blocks, light ${L}: ${Math.max(...many)} of ${of.length} pixels in one green`);
+    }
+});
+test("night: a pillar so tall that the sky behind it has several greens keeps its whole outline, and no border crosses its face", () => {
+    let most = 0; for (const type of STONES) {
+        const S = before((w) => w.fill(-3, 40, 14, 3, 100, 14, type), { pitch: -25 }); most = Math.max(most, new Set(S.front.flatMap((q) => [...q.greens])).size); assert.equal(moves(S).size, 1, `${type}: moved by ${[...moves(S)]} greens`); whole(S, type);
+    }
+    assert.ok(most >= 3, `${most} greens of the sky beside it`);
+});
+test("night: a low chimney in the sky's green is moved as a whole, away from it; no mark near its rim takes the sky's green, or it looks pierced", () => {
+    const by = new Set(); let pierced = 0; /** @type {[string, number, number, number, number][]} */ const chimneys = [2, 4, 7].flatMap((L) => [...STONES, "sandstone"].map((type) => /** @type {[string, number, number, number, number]} */ ([type, L, 12, 68, -5])));
+    for (const [type, L, z, top, pitch] of [...chimneys, ["birch_log", 5, 16, 72, -8], ["birch_log", 9, 16, 72, -8], ["nether_brick", 2, 16, 72, -8]]) {   // (the last: dark marks of their own, that reach the sky's green)
+        const S = before((w) => floor(w).fill(-2, 64, z, 1, top, z, type), { L, pitch }), m = [...moves(S)], inside = S.front.filter((q) => q.far > 3).map((q) => S.seen[q.k]); assert.equal(m.length, 1, `${type}, ${L}: ${m}`); by.add(m[0]); whole(S, type);
+        const mark = (/** @type {number} */ green) => inside.filter((n) => n === green).length < 0.2 * inside.length;   // (a green that much of the face has is its own)
+        for (const q of S.front) if (q.far > 1 && q.far < 4 && q.greens.size === 1 && mark([...q.greens][0])) { if (q.greens.has(S.raw[q.k])) pierced++; assert.ok(!q.greens.has(S.seen[q.k]), `${type}, ${L}: the sky shows through at ${q.k}`); }
+    }
+    assert.deepEqual([...by].sort(), [-1, 0, 1]); assert.ok(pierced > 50, `without the look ahead ${pierced} pixels near the rims had the sky's green`);
+});
+test("night: a hill's step that looks out into the sky at one end only stays as its neighbours are", () => {
+    const S = before((w) => floor(w).fill(-40, 64, 13, 8, 90, 13, "stone").fill(-30, 64, 12, 8, 66, 12, "cobblestone"), { L: 7 }); assert.ok(S.front.some((q) => q.far === 1 && q.type.endsWith("cobblestone")), "it touches the sky");
+    assert.deepEqual([...moves(S, "cobblestone")], [0]); whole(S, "a step");
 });
 test("night: a far mountain sinks into the sky behind it: no rim along its outline is brighter than that sky", () => {
     // 0.2.1's rule, the haze in the horizon's colour, gave 90 of 144 (j, twilight) and 150 of 158 (k, midnight), up to 42 of 255 brighter. The sky itself goes in steps, up to 18 each:

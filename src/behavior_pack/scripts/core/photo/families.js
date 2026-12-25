@@ -2,7 +2,7 @@
 //
 // A coat is written "tile contrast how": the tile (tiles.js); the contrast it has near the camera, the standard deviation of the brightness against the mean;
 //   spin   turned and mirrored by the cell's hash (ground seen from above: a lawn does not repeat from block to block). Walls are the same in every block, as in the game
-//   pale, tan   the dark marks have a hue of their own (HUES)
+//   pale, tan, bark   the dark marks have a hue of their own (HUES)
 // MEASURED contrasts are the game's own (14 recorded screens, near faces, slow slopes taken off; at half the screen's size, which reads up to 15 % less than at
 // full size: kept, for with the full values the pictures came out a little farther from the screens); the others are ASSUMED from the description of the material
 // and marked by a tilde. `kind` says what the block's states change: log (its axis), front (the side it faces), door (its half), frame
@@ -12,9 +12,10 @@
 /** @typedef {{ kind: "plain" | "log" | "front" | "door" | "grass" | "leaf" | "bench" | "frame", up: Coat | null, side: Coat | null, down: Coat | null, front: Coat | null }} Family */
 
 /**
- * How much of a coat's contrast each channel of its dark marks takes. Measured on the game's near faces: the cracks of sand and sandstone are browner than their lumps.
+ * How much of a coat's contrast each channel of its dark marks takes. Measured on the game's near faces: the cracks of sand and sandstone are browner than their lumps, a birch's
+ * marks a trace colder than its bark: without it the palette's nearest dark tone is brown.
  */
-const HUES = { pale: Object.freeze([0.62, 1.08, 1.75]), tan: Object.freeze([0.8, 1.05, 1.6]) };
+const HUES = { pale: Object.freeze([0.62, 1.08, 1.75]), tan: Object.freeze([0.8, 1.05, 1.6]), bark: Object.freeze([0.985, 1, 1.04]) };
 const coats = new Map();
 /** @param {string | null} s @returns {Coat | null} */
 function coat(s) {
@@ -111,21 +112,21 @@ const RULES = [
     [/purpur/, all("slabs ~.08")],
     [/^smooth_(red_)?sandstone/, all("fine ~.025 spin")],
     [/^(cut|chiseled)_(red_)?sandstone/, all("fine ~.03 spin", "slabEdge ~.06")],
-    [/sandstone/, all("fine ~.03 spin", "courses .088 pale", "flecks ~.05 spin")],
+    [/sandstone/, all("fine ~.03 spin", "courses .075 pale", "flecks ~.05 spin")],
     [/^dark_prismarine/, all("plates4 ~.13")],
     [/^prismarine/, all("pebbles ~.1 spin")],
     [/quartz_pillar/, log("rings ~.03", "columns ~.035")],
     [/quartz/, all("plate ~.02")],
     // leaves, logs, boards
     [/^spruce_leaves/, all("needles .3", undefined, undefined, "leaf")],
-    [/^birch_leaves/, all("sprigs .42 spin", undefined, undefined, "leaf")],
-    [/leaves/, all("foliage .38 spin", undefined, undefined, "leaf")],
+    [/^birch_leaves/, all("sprigs .357 spin", undefined, undefined, "leaf")],
+    [/leaves/, all("foliage .323 spin", undefined, undefined, "leaf")],
     [/^(vine|cave_vines.*|weeping_vines|twisting_vines|glow_lichen|sculk_vein|azalea|flowering_azalea|.*hanging_moss|hanging_roots)$/, all("foliage ~.24")],
     [/mushroom_stem/, all("flecks ~.04")],
     [/^stripped_.*(wood|hyphae)$/, all("stripped ~.07", "stripped ~.07", "stripped ~.07", "log")],
     [/^stripped_/, log("rings ~.15", "stripped ~.07")],
-    [/^birch_wood$/, all("birch .254", "birch .254", "birch .254", "log")],
-    [/^birch_log$/, log("rings ~.17", "birch .254")],
+    [/^birch_wood$/, all("birch .2 bark", "birch .2 bark", "birch .2 bark", "log")],
+    [/^birch_log$/, log("rings ~.17", "birch .2 bark")],
     [/^acacia_log$/, log("rings ~.17", "bark .14")],
     [/_(wood|hyphae)$/, all("bark .243", "bark .243", "bark .243", "log")],
     [/_log$|^(crimson|warped)_stem$|^bamboo_block$|^creaking_heart$/, log("rings ~.17", "bark .243")],
@@ -179,17 +180,17 @@ const RULES = [
     [/concrete_powder/, all("fine ~.05 spin")],
     [/concrete/, NONE],
     // white, yellow, red and blue measured: a dark dye's stitches stand out more (of a tile in three colours the number counts them all alike, the eye the green most)
-    [/^yellow_(wool|carpet)/, all("clothYellow .06")],
-    [/^red_(wool|carpet)/, all("clothRed .215")],
+    [/^yellow_(wool|carpet)/, all("clothYellow .045")],
+    [/^red_(wool|carpet)/, all("clothRed .051")],
     [/^(green|brown|purple|cyan|magenta)_(wool|carpet)/, all("cloth .075")],
-    [/^blue_(wool|carpet)/, all("clothBlue .097")],
+    [/^blue_(wool|carpet)/, all("clothBlue .065")],
     [/^(gray|black)_(wool|carpet)/, all("cloth .1")],
     [new RegExp(`^(${DYES})_(wool|carpet)|^wool|^carpet|bed$|shulker_box|banner`), all("cloth .054")],
     // plants: upright blades; flowers and what else is small stay plain
     [/^(short_grass|tall_grass|fern|large_fern|bush|firefly_bush|short_dry_grass|tall_dry_grass|deadbush|reeds|seagrass|kelp|nether_sprouts|wheat|carrots|potatoes|beetroot|nether_wart|melon_stem|pumpkin_stem|sweet_berry_bush)$/, all("blades .12")],
     [/^leaf_litter$|petals$|^wildflowers$/, all("mottled ~.15 spin")],
     // whatever else is made of a wood
-    [/(^|_)birch(_|$)/, all("planks .13")],   // measured: oak .18, birch .11; a little more, or its boards fall into two of the palette's hues
+    [/(^|_)birch(_|$)/, all("planks .1")],   // measured: oak .18, birch .1
     [new RegExp(`(^|_)(${WOODS})(_|$)|^(fence_gate|standing_sign|wall_sign|trapped_chest)$`), all(BOARDS)],
     [/flower|orchid|allium|bluet|tulip|daisy|poppy|dandelion|lily|rose|peony|lilac|blossom|coral|cocoa|dripleaf|pickle|chorus|pitcher|mushroom$/, NONE],
 ];
