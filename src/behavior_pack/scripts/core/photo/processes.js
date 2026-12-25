@@ -62,6 +62,8 @@ const night = {
  * lie in a coarse grid over the picture, HEAT_CELLS squares wide, and over the distance, HEAT_BAND depth codes deep (a third farther each); between their middles they run evenly.
  * What tells itself apart by its heat keeps it, at any distance, and warms nothing round it: animals and players, light, fire; and things seen through glass.
  */
+/** Heat has no water colour to fade into, so a mob would glow from the bottom of the sea: it shows through as much water as in 0.2.1's infrared, 8 blocks along the ray. */
+export const IR_WATER = 8;
 const LAND_FROM = 0.15, LAND_WHOLE = 0.4, HEAT_CELLS = 18, HEAT_BAND = 2;
 /** Two levels nearer than this look the same: the pixel keeps the code of its own. */
 const HEAT_SAME = 0.004;
@@ -95,14 +97,15 @@ function* heatSteps(P, codes) {
 }
 
 /**
- * How each process is made. air: what picture.js asks for light, haze and codes; size, light: where they are not the film's own setting's; heat: the picture comes from its words.
+ * How each process is made. air: what picture.js asks for light, haze and codes; size, light: where they are not the film's own setting's; heat: the picture comes from its words;
+ * deep: how much water, in blocks along the ray, a thing in it shows through at most (without it the water's own colour hides it).
  * Plain objects: an engine without JIT reads them faster than a module's namespace.
- * @type {Readonly<Record<string, Readonly<{ air: any, size?: readonly [number, number], light?: import("./settings.js").AirOptions, heat?: (P: any, codes: Uint16Array) => Generator<undefined, void> }>>>}
+ * @type {Readonly<Record<string, Readonly<{ air: any, size?: readonly [number, number], light?: import("./settings.js").AirOptions, heat?: (P: any, codes: Uint16Array) => Generator<undefined, void>, deep?: number }>>>}
  */
 export const PROCESSES = Object.freeze({
     color: Object.freeze({ air: { ...air } }),
     bw: Object.freeze({ air: { ...air, code: greyCode } }),
     night: Object.freeze({ air: night }),
-    ir: Object.freeze({ air: { ...air }, heat: heatSteps }),
+    ir: Object.freeze({ air: { ...air }, heat: heatSteps, deep: IR_WATER }),
     negative: Object.freeze({ air: { ...air, code: inverseCode }, size: NEGATIVE.size, light: NEGATIVE.air }),
 });

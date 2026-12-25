@@ -20,6 +20,7 @@ import { FRAME_KEY_PREFIX as STORE_FRAME_PREFIX, ROLL_KEY_PREFIX } from "./core/
 import { FRAME_KEY_PREFIX as PHOTO_FRAME_PREFIX } from "./core/frames.js";
 import { cleanupFixtures } from "./e2e_fixtures.js";
 import { digestPictures } from "./e2e_picture.js";
+import { getViewer } from "./engine/viewer_engine.js";
 
 /** main.js __internals: VERSION, ctx, ENGINE, planStatus, inject, isReady, isAdmin. */
 export const M = __internals;
@@ -300,12 +301,14 @@ export const confirmYes = (rec) => (rec.kind === "message" ? { canceled: false, 
 export const confirmNo = (rec) => (rec.kind === "message" ? { canceled: false, selection: 0 } : undefined); // button1
 export const close = (rec) => ({ canceled: true, cancelationReason: "UserClosed", _for: rec.kind });
 export const busy = () => ({ canceled: true, cancelationReason: "UserBusy" });
-/** Start something that opens forms, answer them in order, return what was shown; left = answers not used. */
+/** Whether a picture is being made for a page now: how long that takes is the server's matter (a negative at captureLoad light: over 2 s on 1.26.30.5). A lane that stands aside for the work queue does not count. */
+const drawing = () => (getViewer()?.stats().lane ?? 0) > 0 && M.ctx.queue.status().size === 0;
+/** Start something that opens forms, answer them in order, return what was shown; left = answers not used. An answer has 80 ticks, a page made for it not counted. */
 export async function drive(start, script, settle = 10) {
     answers = [...script];
     const from = forms.length, errs = formErrors.length, missed0 = missedAnswers;
     await start();
-    await waitFor(() => answers.length === 0, 80, 1);
+    for (let n = 0, idle = 0; n < 1200 && idle < 80 && (answers.length > 0 || drawing()); n++) { if (!drawing()) idle++; await sleep(1); }
     await sleep(settle);
     const left = answers.length + (missedAnswers - missed0);
     answers = [];

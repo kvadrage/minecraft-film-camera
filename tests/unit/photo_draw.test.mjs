@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { fnv, litWorld, pictureOf, run, shot } from "./photo_golden.mjs";
-import { wayBack } from "./rings.mjs";
+import { wayBack, wayTo } from "./rings.mjs";
 import { developSteps } from "../../src/behavior_pack/scripts/core/photo/draw.js";
 import { enlarge } from "../../src/behavior_pack/scripts/core/photo/enlarge.js";
 import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
@@ -109,7 +109,7 @@ test("draw: a mob in the water shows through it, as the floor does, in every pro
         /** How far the pixels a mob's heat shows at are from the empty pond's, a channel's mean. */
         const seen = (/** @type {any} */ f) => { const hot = of(f, "ir"), c = of(f, "color"); let sum = 0, n = 0; for (let k = 0; k < 43200; k++) if (hot.codes[k] !== cold.codes[k]) { const a = codeRgb(bare.codes[k]), b = codeRgb(c.codes[k]); sum += (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])) / 3; n++; } assert.ok(n > 200, `${n}`); return sum / n; };
         const near = seen(sunk), swim = seen(pond(floor, cow(63.9))); assert.ok(swim > 2 * near, `half out of the water ${swim}, in it ${near}`);
-        if (floor === 20) assert.ok(seen(pond(floor, cow(58, 10.5))) < near, "deeper, fainter");
+        if (floor === 20) assert.ok(seen(pond(floor, cow(60, 8))) < near, "deeper, fainter");
     }
     // the way to it through the water ends at the thing itself, not at the plane it is painted on: at the distance in its pixel's word, within half a step of that (9 % here)
     const air = /** @type {any} */ (PROCESSES.color.air), { through } = air, off = /** @type {number[]} */ ([]);
@@ -117,8 +117,9 @@ test("draw: a mob in the water shows through it, as the floor does, in every pro
     try { of(pond(20, cow(61.65)), "color"); } finally { air.through = through; }
     assert.ok(off.length > 200 && Math.max(...off) < 0.095, `${off.length} pixels, ${Math.max(...off)}`);
     assert.equal(differ(of(pond(61, []), "ir"), of(pond(61, cow(59.6)), "ir")), 0, "under the floor");
-    // on one line of sight, 20 blocks away and 32: the capture looks 24 blocks into the water
-    assert.ok(differ(of(pond(20, []), "ir"), of(pond(20, cow(52, 15)), "ir")) > 20); assert.equal(differ(of(pond(20, []), "ir"), of(pond(20, cow(44, 24)), "ir")), 0, "farther down than the capture looks");
+    const deeper = (/** @type {any} */ p, /** @type {number} */ y, /** @type {number} */ z) => differ(of(pond(20, []), p), of(pond(20, cow(y, z)), p));
+    // the water's colour takes a deep thing in; heat does not fade, so infrared has a bound of its own (IR_WATER, 8 blocks along the ray)
+    assert.ok(deeper("ir", 59, 9) > 100); assert.ok(deeper("color", 58, 10.5) > 20); assert.equal(deeper("ir", 58, 10.5), 0, "too deep for heat"); assert.equal(deeper("color", 44, 24), 0);
 });
 
 test("draw: any number of mobs as far away as a film can hold them", () => {
@@ -141,7 +142,11 @@ test("draw: however a development ends, done, given up at any step or by an erro
         const air = /** @type {any} */ (PROCESSES[p].air), { prepare } = air; /** @type {any} */ let P = null;
         air.prepare = (/** @type {any[]} */ ...a) => { P = a[0]; return prepare(...a); };
         try {
-            let all = 0; for (const steps = developSteps(f.px, f.h, p); !steps.next().done;) all++; assert.equal(wayBack(P), null, `${p}: done`);
+            /** @type {any} */ let S = null;
+            let all = 0; for (const steps = developSteps(f.px, f.h, p); !steps.next().done;) { all++; S ??= P?.rec.surfaces.find((/** @type {any} */ s) => s.S)?.S ?? null; }
+            assert.equal(wayBack(P), null, `${p}: done`);
+            // the painters compose makes hold its drawing S in a function, and the picture's P.info holds the painters: S must not lead there
+            assert.ok(S !== null && (p === "ir" || P.info.some(Boolean)), p); assert.equal(wayTo(S, [P, P.info]), null, `${p}: the drawing`);
             for (const part of [0.45, 0.6, 0.8, 0.97]) {
                 P = null; const steps = developSteps(f.px, f.h, p); for (let n = 0; n < all * part; n++) steps.next(); if (P === null) continue;
                 assert.notEqual(wayBack(P), null, `${p} ${part}: in work`); steps.return(/** @type {any} */ (null)); assert.equal(wayBack(P), null, `${p} ${part}: given up`);
@@ -150,6 +155,11 @@ test("draw: however a development ends, done, given up at any step or by an erro
             assert.throws(() => steps.throw(new Error("a bug")), /a bug/); assert.equal(wayBack(P), null, `${p}: an error`);
         } finally { air.prepare = prepare; }
     }
+    // a lantern before a block: the drawing keeps a second state for its light (S.lamp)
+    const lit = film("g"), air = /** @type {any} */ (PROCESSES.color.air), { prepare } = air; /** @type {any} */ let P = null, S = null, lamp = false;
+    air.prepare = (/** @type {any[]} */ ...a) => { P = a[0]; return prepare(...a); };
+    try { for (const steps = developSteps(lit.px, lit.h, "color"); !steps.next().done; lamp ||= !!S?.lamp) S ??= P?.rec.surfaces.find((/** @type {any} */ s) => s.S)?.S ?? null; } finally { air.prepare = prepare; }
+    assert.ok(lamp); assert.equal(wayTo(S, [P, P.info]), null, "with a light");
 });
 
 test("draw: every step is small: 60 pixels are painted in one, 240 words read; the longest is far from a tick", () => {

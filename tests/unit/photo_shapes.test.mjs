@@ -136,7 +136,7 @@ test("compose: the frame's own tables stay as they were; the picture works on co
     }
 });
 test("compose: options: nothing farther than `far`, no mobs, no shadows", () => {
-    assert.deepEqual({ ...BEST }, { far: 96, mobs: true, shadows: true });
+    assert.deepEqual({ ...BEST }, { far: 96, mobs: true, shadows: true, deep: Infinity });
     const kinds = (/** @type {any} */ o) => {
         const { P, S } = picture(filmOf("made"), o), of = (/** @type {number} */ part, /** @type {number} */ kind) => P.rec.surfaces.slice(S.n0).filter((/** @type {any} */ s) => s.part === part && (kind === 0 || s.kind === kind)).length;
         return { things: of(OWNER, 2), mobs: of(OWNER, 3), clones: of(CLONE, 0), shade: S.C.shade ? S.C.shade.filter((/** @type {number} */ v) => v > 0).length : 0 };

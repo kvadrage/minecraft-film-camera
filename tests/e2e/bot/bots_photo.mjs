@@ -51,14 +51,19 @@ export async function photoBots({ guest }) {
     try {
         for (const kind of ["old", "film"]) {
             const rec = await photo("records", { kind }, 120000);
-            const at = (await photo("load", { name: guest.name, kind })).table;
+            // the client learns the table's network id from its update_block, which it gets only once it has the chunk: without it the tap names a guessed block and the server drops it
+            let at, known = false;
+            for (let n = 0; n < 3 && !known; n++) {
+                at = (await photo("load", { name: guest.name, kind })).table;
+                for (let i = 0; i < 10 && !known; i++) { await sleep(500); known = guest.blocks.has(`${at.x},${at.y},${at.z}`); }
+            }
             await sleep(3000);
             const held = await selectSlot(guest, 0);
             m.start();
             await useItemOn(guest, at, 2);
             const f = await guest.nextForm();
             const pressed = guest.press(f, "filmcam.msg.dark.btn.develop");
-            if (!check(`${kind}: the table opens for a real client with the camera in hand, [Develop] is there`, held && hasKey(f?.title, "DarkroomTable") && pressed >= 0, { held, title: f?.title, buttons: f?.buttons })) continue;
+            if (!check(`${kind}: the table opens for a real client with the camera in hand, [Develop] is there`, held && hasKey(f?.title, "DarkroomTable") && pressed >= 0, { held, known, title: f?.title, buttons: f?.buttons })) continue;
             let st = { jobs: 1, snapshots: 0 };
             for (let i = 0; i < 180 && !(st.snapshots === 12 && st.jobs === 0); i++) { await sleep(1000); st = await photo("state", { name: guest.name, keep: kind }); }
             await sleep(1500);

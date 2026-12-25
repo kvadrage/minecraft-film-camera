@@ -6,7 +6,7 @@ import { settingOf } from "./settings.js";
 import { openFilmSteps } from "./film.js";
 import { frameGround, moreSoft, picturePixels, preparePicture, softPixels } from "./picture.js";
 import { enlargeRows, moreTables, startEnlarge } from "./enlarge.js";
-import { createCompose, endCompose, painterOf, stepCompose } from "./compose.js";
+import { BEST, createCompose, endCompose, painterOf, stepCompose } from "./compose.js";
 import * as patterns from "./patterns.js";
 import { blendSteps } from "./air.js";
 import { PROCESSES } from "./processes.js";
@@ -41,7 +41,7 @@ export function* developSteps(px, header, process, size) {
     try {
         yield;
         if (!how.heat) { while (moreSoft(P)) yield; yield* blendSteps(P); yield; }
-        S = createCompose(P, film.cells, film.beasts); do yield; while (stepCompose(S));
+        S = createCompose(P, film.cells, film.beasts, how.deep === undefined ? BEST : { ...BEST, deep: how.deep }); do yield; while (stepCompose(S));
         const codes = new Uint16Array(w * h);
         if (how.heat) yield* how.heat(P, codes);
         else {

@@ -488,6 +488,9 @@ Added by 0.3's new drawing (2026-12-24, the lead's; reversible, each one constan
   where the game's is olive.
 - **Far leaves fade into the haze** (`air.js` GREEN_HAZE 0): no green rescue once the haze starts, in rain from 26 blocks on.
 - **Negatives 160×120 with the cheaper light** (`processes.js` NEGATIVE), whatever setting the film was shot with.
+- **Infrared sees a mob through at most 8 blocks of water** (`processes.js` IR_WATER; 0.2.1 looked as deep, WATER_DEPTH 8): heat does
+  not fade into the water's colour, so without a bound a fish 20 blocks down glows as one at the surface. The live thermal view
+  hides behind more than 3; the other processes show things down to the bed, fainter with depth.
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
@@ -612,7 +615,8 @@ tests/unit/                ← node:test (npm test): one file per core module, f
                              (the two cures; developed_v021.json and the V021 hashes in the tests = 0.2.1's own output,
                              never re-recorded with newer code); photo_golden.test + photo_golden.mjs (what
                              fixtures/photo_v03.json holds: 25 films — 22 recorded views and three made-up shots, which guard
-                             the capture —, their parts and pictures, eight P3 texts; re-recorded only by the lead, for a
+                             the capture —, their parts and pictures, eight P3 texts; photo_v03_stored.json: whole store
+                             records, a snapshot a process, a hung one; both re-recorded only by the lead, for a
                              written format decision, and never after 0.3's freeze; until then on 2026-12-24 for the leaves,
                              for birch bark, acacias and thin heat, and for the sky's edge, copies of far faces and things in
                              water: no film text moved), photo_frozen / photo_looks /
@@ -623,8 +627,8 @@ tests/unit/                ← node:test (npm test): one file per core module, f
                              71 tiles by hash; no picture data in the sources; trees green, acacias olive over the 25 films),
                              photo_shapes.test (kinds, quads, plant and mob drawings, the owner's heat, which the goldens do not
                              see; all 1,466 blocks photographed), photo_processes / photo_draw / photo_air.test,
-                             photo_picture_text.test (`P3:`, the ladder, the palette); rings.mjs (wayBack: does an object lead
-                             back to itself)
+                             photo_picture_text.test (`P3:`, the ladder, the palette); rings.mjs (wayBack, wayTo: does an
+                             object lead back to itself)
 tests/e2e/                 ← headless BDS 1.26.66.1 by default (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
                              render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs),
                              run-locked.sh (run.sh under the slot lock and a run token, both released at the end)
@@ -885,12 +889,14 @@ are computed again from it. `draw.js` developSteps yields small steps; compose g
 the 256 greys (GREY_STEP 4); night, whose land fades into the sky behind it; infrared, whose far land takes the mean heat
 around it (LAND_FROM 0.15, LAND_WHOLE 0.4 block a pixel, HEAT_CELLS 18, HEAT_BAND 2); the negative. Behind the water
 stands what the capture struck there, a mob or a thin thing in it too: `raster.js` lets them show down to the bed (24 blocks,
-PHOTO_WATER, where none was found), and `compose.js` paints them through the water's surface. `enlarge.js` knows the sky by its
+PHOTO_WATER, where none was found), and `compose.js` paints them through the water's surface; infrared shows them through at
+most 8 blocks of water along the ray (`processes.js` IR_WATER, handed on as `deep`). `enlarge.js` knows the sky by its
 kind, never by its number: a film read from its text has it anywhere in its list. The ladder of `picture_text.js` gives the
 last steps more of the room (SHARE 0.8, then 0.9 and 1) before it cuts a picture into cells: no film of the fixture is cut, in
 no process. **Nothing finished points at itself** (an engine that counts references keeps a ring until its collector for them runs):
 `endCapture` when a shot is done, begun again without far land or let go; `draw.js` ends compose in a `finally`, so whoever drops a
-development half way must `return()` its generator (the table's released(), the lane's putAway). The warm-up (tables, then
+development half way must `return()` its generator (the table's released(), the lane's putAway). A ring may close in a function:
+the painters hold compose's drawing, so endCompose also drops the two states it made for itself (`under`, `lamp`). The warm-up (tables, then
 pattern tiles) starts 20 ticks after the install, 5 ms a tick, never in a tick with a job queued. A development's
 percentage is 90 % drawing and 10 % text; the snapshot items are made before the dyes are taken; a damaged film is logged and
 kept. `/filmcam:status` 'Last photo' reads `ENGINE.capture.status()` { shotMs, shotTicks, filmMs } and
@@ -2816,9 +2822,13 @@ no raw words. Records on local branches, never pushed: `spikes/research-far` —
   (tests/unit/photo_golden.mjs) from its own films, after a count of what moved and why, then e2e_photo_texts.js again. The
   copied modules drew the prototype's 22 views without one differing pixel (step 0). The five areas joined: `npm test`
   1652: 1645 pass, 7 skip; `E2E_FILTER="capture:,darkroom:,flow:,upgrade:,photo:,viewer:,book:"` with the persistence phases
-  1074/1074 (22 minutes) and `--bots` 55/55 on 1.26.66.1. After the fixes of the joined tree's review: `npm test` 1663 (1660
-  pass, 3 skip), the full suite 1682/1682, `--nocheats` 1508/1508 and `--bots` 55/55 on 1.26.66.1. Not run with the fixes: the other BDS
-  versions, the emulator, any device.
+  1074/1074 (22 minutes) and `--bots` 55/55 on 1.26.66.1. After the review of the joined tree, its fixes and its re-check:
+  `npm test` 1664 (1662 pass, 2 skip); the full suite 1682/1682 on each of 1.26.66.1, 1.26.70.3 and 1.26.30.5 (24–33 minutes,
+  all three at once), `--nocheats` 1508/1508 (before the last fixes) and `--bots` 55/55 on 1.26.66.1. Not run: the emulator's game, any device.
+  Three tests failed by their own timing on a loaded Mac and were rewritten; what they teach: wait for a share of a job's
+  pixels, not for ticks; the forms helper (e2e_harness.js drive) does not count the time a picture for a page is being made
+  (a negative at captureLoad light took longer than the 2 s the test gave it on 1.26.30.5); a bot must have seen a block's update_block before it taps the
+  block (bots_photo.mjs): a tap that names a guessed network id is dropped by the server without a word.
 - Far land (0.3, 2026-12-24): `node --test tests/unit/far_read.test.mjs tests/unit/far_reader.test.mjs
   tests/unit/dark_cells.test.mjs tests/unit/false_ground.test.mjs`; on a server
   `E2E_SLOT=<n> E2E_FILTER="capture: far land" tests/e2e/run-locked.sh` (two minutes; land asleep is made with the borders

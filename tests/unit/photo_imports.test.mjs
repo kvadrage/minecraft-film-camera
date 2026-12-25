@@ -8,8 +8,6 @@ import { dirname, join, normalize, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src/behavior_pack/scripts"), PHOTO = join(SCRIPTS, "core/photo");
-/** From the trial merge on (section 7) no module of core/photo/ may switch the type check off; until then an area may, for a while. */
-const TRIAL_MERGED = false;
 
 const LEAVES = ["looks", "surface", "settings"];
 const PICTURE = [...LEAVES, "thin", "palette"];
@@ -92,6 +90,6 @@ test("photo: the engine and main.js import the facade modules and nothing deeper
     assert.deepEqual(photoOf(`import { a } from "./photo/film.js"; import "../core/photo/hit.js";\nconst q = await import('../core/photo/patterns.js'); // from "./photo/air.js"`), ["film", "hit", "patterns", "air"], "the forms it reads");
 });
 
-test("photo: no module switches the type check off", { skip: TRIAL_MERGED ? false : "from the trial merge on" }, () => {
+test("photo: no module switches the type check off", () => {
     for (const [m, s] of sources) assert.ok(!s.includes("@ts-nocheck"), `${m}.js`);
 });

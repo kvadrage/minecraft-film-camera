@@ -10,6 +10,7 @@ import { filmSteps, openFilmSteps } from "../../src/behavior_pack/scripts/core/p
 import { developSteps } from "../../src/behavior_pack/scripts/core/photo/draw.js";
 import { packSteps, openPictureSteps } from "../../src/behavior_pack/scripts/core/photo/picture_text.js";
 import { settingOf } from "../../src/behavior_pack/scripts/core/photo/settings.js";
+import { decodeStoreFrame, encodeFilmRecord, encodePhotoFrameRecord, encodeSnapshotP3, P3_ROOM, SNAPSHOT_IDS, utf8Bytes } from "../../src/behavior_pack/scripts/core/codec.js";
 
 /** Runs a generator of steps to its end. @template T @param {Generator<undefined, T>} steps @returns {T} */
 export function run(steps) { for (;;) { const q = steps.next(); if (q.done) return q.value; } }
@@ -134,3 +135,20 @@ export function recordFixture(films) {
 }
 /** The fixture as its file: a line a film, a line a picture. @param {ReturnType<typeof recordFixture>} fixture */
 export const fixtureText = (fixture) => `{"films":[\n${fixture.films.map((f) => JSON.stringify(f)).join(",\n")}\n],"texts":[\n${fixture.texts.map((t) => JSON.stringify(t)).join(",\n")}\n]}\n`;
+
+/**
+ * fixtures/photo_v03_stored.json: what 0.3 leaves in a world, whole: a film's store record a setting, a snapshot's two values a process, one Photo Frame
+ * record. photo_v03.json holds the texts alone; this one also holds the envelopes round them. The same rule: the lead alone may record it anew, until the freeze.
+ * @param {{ view: string, h: any, px: string }[]} films photo_v03.json's
+ */
+export function recordStored(films) {
+    const of = (/** @type {string} */ view) => /** @type {any} */ (films.find((f) => f.view === view)), frames = ["torches", "pond", "made"].map((view) => ({ view, json: encodeFilmRecord(of(view).h, of(view).px) }));
+    const kept = decodeStoreFrame(frames[2].json); if (!kept.ok || kept.film === undefined) throw new Error("no film record");
+    const { header, film } = kept, snapshots = /** @type {const} */ (["color", "bw", "night", "ir"]).map((p) => {
+        const snap = /** @type {any} */ ({ v: 1, p, roll: "k3x9q2zp", fr: 3, dev: { by: "Photographer", byId: "-1", day: 42 }, h: header }), d = run(developSteps(film, header, p)), { pic } = run(packSteps(d.codes, d.w, d.h, P3_ROOM - utf8Bytes(JSON.stringify(snap))));
+        return { p, ...encodeSnapshotP3(snap, pic), codes: fnv(/** @type {any} */ (run(openPictureSteps(pic))).codes) };
+    });
+    return { frames, snapshots, hung: encodePhotoFrameRecord({ id: SNAPSHOT_IDS.color, snap: JSON.parse(snapshots[0].snap), pic: snapshots[0].pic, name: "Мой пруд", by: "Photographer", byId: "-1" }) };
+}
+/** It as its file. @param {ReturnType<typeof recordStored>} stored */
+export const storedText = (stored) => `{"frames":[\n${stored.frames.map((f) => JSON.stringify(f)).join(",\n")}\n],"snapshots":[\n${stored.snapshots.map((s) => JSON.stringify(s)).join(",\n")}\n],"hung":\n${JSON.stringify(stored.hung)}\n}\n`;

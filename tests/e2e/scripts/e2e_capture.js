@@ -2584,14 +2584,18 @@ test("capture: frames whose scene is gone — shot outside the suite's ticking a
         filmRolls(sim, 1, 1);
         fill(FAR.x0, Y, FAR.wallZ, FAR.x1, Y + 14, FAR.wallZ, "stone");
         await sleep(30);
-        /** k shutters in one tick; `delay` ticks later the photographer goes home and the area is removed; the frames. */
-        const shoot = async (label, k, leave, delay = 0) => {
+        /** k shutters in one tick; once the first shot has done `share` of its pixels (a server's speed does not matter then) the photographer goes home and the area is removed; the frames. */
+        const shoot = async (label, k, leave, share = 0) => {
             const e0 = engineErrorCount(), ch0 = chats.length, lost0 = __captureTest.area()?.stats().lost;
             const n0 = camAt(sim)?.film?.n ?? 0;
             for (let i = 0; i < k; i++) M.ENGINE.capture.shutter(sim, shot());
             roll = roll ?? M.ctx.queue.jobsOf(String(sim.id))[0]?.data?.roll;
             const pending = M.ctx.queue.jobsOf(String(sim.id)).length;
-            if (delay) await sleep(delay);
+            if (share) {
+                const first = M.ctx.queue.jobsOf(String(sim.id))[0]?.data, done = () => (first?.cj ? first.cj.next / first.cj.total : 0);
+                await waitFor(() => done() >= share, 200, 1);
+                info(`${label}: of its pixels were done`, done());
+            }
             if (leave) {
                 sim.teleport(home, { dimension: dim });
                 cmd(`tickingarea remove ${FAR.name}`);
@@ -2624,7 +2628,7 @@ test("capture: frames whose scene is gone — shot outside the suite's ticking a
         if (!check("the area loads again", await addArea())) return;
         sim.teleport({ x: FAR.sim.x + 0.5, y: Y, z: FAR.sim.z + 0.5 }, { dimension: dim, rotation: { x: 0, y: 0 } });
         await sleep(40);
-        const b = await shoot("(b) away and unloaded 6 ticks after the shutter", 3, true, 6);
+        const b = await shoot("(b) away and unloaded once a little of the first shot is done", 3, true, 0.06);   // the first quarter is the grid; the rest mostly copies it
         check("(b) unloaded while the first frame exposes: no error, no job hangs, nothing said, all three stored (the film counts 7)", b.pending === 3 && b.unloaded && quiet(b) && b.cam === 7, { ...b, frames: undefined });
         check("…the first frame keeps the part exposed before (blocks) and the rest is haze or sky (more of both than the control); the two behind it are haze alone",
             b.frames[0].block > 0.01 * b.frames[0].total && b.frames[0].block < c.frames[0].block && b.frames[0].haze + b.frames[0].sky > c.frames[0].haze + c.frames[0].sky + 0.05 * c.frames[0].total &&

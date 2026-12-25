@@ -66,11 +66,11 @@ function bedDepth(C, k, zb) {
 }
 /**
  * Whether a thing at the depth s is hidden at a pixel with glass or water in front. Water is seen through as glass is, down to the bed; but only what is in it
- * is painted through it (compose.js), so what is drawn before the water hides it.
+ * is painted through it (compose.js), so what is drawn before the water hides it. P.deep: the most water, in blocks along the ray, a thing shows through at all.
  */
 function hiddenThere(C, k, s, zb, bias) {
     if (C.P.rec.overs[C.P.rec.over[k]].water === 0) return s > zb * bias;
-    return s > zb && (s > bedDepth(C, k, zb) * bias || C.own[k] !== 0 && C.Z[k] <= zb);
+    return s > zb && (s > bedDepth(C, k, zb) * bias || C.own[k] !== 0 && C.Z[k] <= zb || C.P.deep !== Infinity && (s - zb) * rayLength(C, k) > C.P.deep);
 }
 
 /** The level of a picture whose texels are about as large as a pixel `per` texels wide. */

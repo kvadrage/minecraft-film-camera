@@ -37,7 +37,7 @@ const FARTHEST = 131071;
 const COPIES = 0, CANVAS = 1, GRASS = 2, CELLS = 3, CHOOSE = 4, DRAW = 5, TONES = 6, CALM = 7, SETTLE = 8, SHADE_ONLY = 9, DONE = 10;
 
 /** What a photo is composed with. far: the farthest plant or thin thing drawn, in blocks; mobs, shadows: whether mobs and their shadows are. */
-export const BEST = Object.freeze({ far: THIN_FAR, mobs: true, shadows: true });
+export const BEST = Object.freeze({ far: THIN_FAR, mobs: true, shadows: true, deep: Infinity });
 
 /** The same picture with the cover of two sheets behind each other: a crossed plant seen as one sheet. */
 const doubled = new WeakMap();
@@ -50,7 +50,7 @@ function twice(tex) {
     return t;
 }
 
-/** @param {any} P picture.js preparePicture's, its tables still the frame's own @param {any[]} cells the thin things, settled @param {any[]} beasts the mobs, placed: both as film.js openFilmSteps gives them @param {Readonly<{ far: number, mobs: boolean, shadows: boolean }>} [options] */
+/** @param {any} P picture.js preparePicture's, its tables still the frame's own @param {any[]} cells the thin things, settled @param {any[]} beasts the mobs, placed: both as film.js openFilmSteps gives them @param {Readonly<{ far: number, mobs: boolean, shadows: boolean, deep: number }>} [options] */
 export function createCompose(P, cells, beasts, options = BEST) {
     const rec = P.rec;
     return {
@@ -59,7 +59,7 @@ export function createCompose(P, cells, beasts, options = BEST) {
     };
 }
 /** Lets go of the drawing once the picture is done. It and the picture's state point at each other: left so, 3.4 MB of tables stay after every development until the engine's collector looks for such rings. @param {any} S */
-export function endCompose(S) { const R = S.P.rec.surfaces; for (let id = S.n0; id < R.length; id++) if (R[id].S) R[id].S = null; S.P = S.C = null; }
+export function endCompose(S) { const R = S.P.rec.surfaces; for (let id = S.n0; id < R.length; id++) if (R[id].S) R[id].S = null; S.P = S.C = S.under = S.lamp = null; }
 
 /** Copies, a table or two in a step: what the frame holds stays as it was. @returns {boolean} whether there are more to make */
 function copies(S) {
@@ -130,7 +130,7 @@ export function stepCompose(S) {
     if (S.stage === COPIES) return copies(S) || next(S, CANVAS);
     if (S.stage === CANVAS) {
         if (S.C !== null) return moreCanvas(S.C) || next(S, GRASS);
-        S.C = createCanvas({ ...S.P, rec: S.rec0, words: S.words0 }); S.found = []; S.cane = new Set();
+        S.C = createCanvas({ ...S.P, rec: S.rec0, words: S.words0, deep: S.options.deep }); S.found = []; S.cane = new Set();
         return true;
     }
     if (S.stage === GRASS) return some(S, Math.ceil((S.rec0.sid.length - (SAMPLE >> 1)) / SAMPLE), 900, sampleGrass) || next(S, CELLS);

@@ -4,11 +4,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { run, fnv, partsOf, pictureOf, othersOf, madeFilms, textCodes, recordFixture, fixtureText, OTHERS, SIZES, TEXTS } from "./photo_golden.mjs";
+import { run, fnv, partsOf, pictureOf, othersOf, madeFilms, textCodes, recordFixture, fixtureText, recordStored, storedText, OTHERS, SIZES, TEXTS } from "./photo_golden.mjs";
 import { filmSteps, openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
 import { settingOf } from "../../src/behavior_pack/scripts/core/photo/settings.js";
 import { packSteps, openPictureSteps } from "../../src/behavior_pack/scripts/core/photo/picture_text.js";
-import { utf8Bytes } from "../../src/behavior_pack/scripts/core/codec.js";
+import { decodePhotoFrameRecord, decodeSnapshot, decodeStoreFrame, utf8Bytes } from "../../src/behavior_pack/scripts/core/codec.js";
 
 const FILE = new URL("./fixtures/photo_v03.json", import.meta.url), TEXT = fs.readFileSync(FILE, "utf8");
 /** @type {ReturnType<typeof recordFixture>} */
@@ -63,4 +63,19 @@ test("golden: the stored pictures: each opens to the recorded codes, packs again
 
 test("golden: the fixture recorded from its own films is the file, byte for byte", () => {
     assert.equal(fixtureText(recordFixture(FIXTURE.films.map(({ view, h, px }) => ({ view, h, px })))), TEXT);
+});
+
+test("golden: what 0.3 leaves in a world is read as it was written: film records, snapshots of every process, a hung one", () => {
+    const text = fs.readFileSync(new URL("./fixtures/photo_v03_stored.json", import.meta.url), "utf8"), /** @type {ReturnType<typeof recordStored>} */ stored = JSON.parse(text);
+    assert.deepEqual([stored.frames.map((f) => f.view), stored.snapshots.map((s) => s.p)], [["torches", "pond", "made"], ["color", "bw", "night", "ir"]]);
+    for (const { view, json } of stored.frames) {
+        const d = decodeStoreFrame(json), golden = /** @type {any} */ (FIXTURE.films.find((f) => f.view === view)); assert.ok(d.ok && d.film !== undefined, view); assert.equal(d.film, golden.px, view);
+        assert.deepEqual(partsOf(run(openFilmSteps(d.film, d.header))), golden.parts, view); assert.deepEqual([d.header.set, d.header.yaw, d.header.tod], [golden.h.set, golden.h.yaw, golden.h.tod], view);
+    }
+    for (const { p, snap, pic, codes } of stored.snapshots) {
+        const d = decodeSnapshot(snap, pic); assert.ok(d.ok && d.format === "P3", p); assert.deepEqual([d.snap.p, d.snap.roll, d.snap.fr], [p, "k3x9q2zp", 3]); assert.equal(fnv(/** @type {any} */ (run(openPictureSteps(d.pic))).codes), codes, p);
+    }
+    const hung = decodePhotoFrameRecord(stored.hung); assert.ok(hung.ok && hung.format === "P3"); assert.deepEqual([hung.pic, hung.record.name, hung.record.by], [stored.snapshots[0].pic, "Мой пруд", "Photographer"]);
+    // and written again it is the same file
+    assert.equal(storedText(recordStored(FIXTURE.films)), text);
 });
