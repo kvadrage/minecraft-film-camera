@@ -2963,7 +2963,7 @@ skeptic. No device seen):
   The look of 0.3.1 (2026-12-25, its fourth round joined): `npm test` 1792 (1790 pass, 2 skip), `E2E_FILTER="photo:"` 96/96 and
   `"flow:"` 264/264 on 1.26.66.1; the goldens recorded again (no film text moved). The merged tree (1984f56): the full suite 1688/1688 on each of 1.26.66.1,
   1.26.70.3 and 1.26.30.5, `--nocheats` 1514/1514 and `--bots` 55/55 on 1.26.66.1; the upgrade from 0.2.1 and back 155/155 with the
-  bot on 1.26.66.1, 121/121 on 1.26.70.3; the real game: F201–F203.
+  bot on 1.26.66.1, 121/121 on 1.26.70.3; endurance (504 photos on 1.26.66.1) 101/101; the real game: F201–F203.
   0.3.2's far land (F201's rule): `"capture: far land"` 92/92 on 1.26.66.1; the test now waits for a clear sky itself (a slot's world
   may still have rain from its last run, and in rain no far land is read).
 - A world of 0.2.1 taken to 0.3, back and forward again (0.3, 2026-12-25): `E2E_SLOT=<n> UPGRADE_OUT=<dir>
