@@ -38,9 +38,10 @@ const wideOf = (/** @type {number} */ n) => (n === LAST ? 1 : START[n + 1]) - ST
 const SNAP = 0.45;
 /**
  * Mortar and brick differ in hue more than in light: of a roof's courses nothing was left here but dots. So their marks are so much stronger. It belongs to RULED
- * (patterns.js), change both together: a tenth more or less and they are two greens apart in one light, one in the next, and a roof under a torch has patches.
+ * and RULED_RED (patterns.js; less red in a joint takes from its light), change them together: a tenth more or less and they are two greens apart in one light, one in the next,
+ * and a roof under a torch has patches.
  */
-const BRICKS = 2.3;
+const BRICKS = 2.9;
 /**
  * A lit face on the few greens. A pattern swings round its face's mean: where that lies near the border of two greens, a mark that is hardly there turned whole bricks to
  * another green, and a roof came out in patches. So the mean goes toward the middle of its green first, and the marks from there, at their own strength: weaker, and a lawn is one plain green.

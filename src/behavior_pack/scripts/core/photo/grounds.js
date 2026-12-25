@@ -18,7 +18,8 @@ const FACES = {
     oak_log: "152 122 73  86 67 40  65 51 30",
     // The next two are weaker evidence: not from the calibration's own scenes but the ratio of the recorded game screens to our picture over the bark's inner pixels (birch in views
     // d and h, acacia in c and e), the shade under the trees taken out by the oak beside it. 0.2.1 has birch at quartz's white and acacia at stone's grey. Tops: 0.2.1's.
-    birch_log: "215 203 157  174 173 171  131 130 128",
+    // Birch's sides were measured again over the whole bark, dashes too, in seven views beside 1.26.70: they had been a tenth too light.
+    birch_log: "215 203 157  160 159 157  120 119 117",
     // The next two: the mean of the block's own near face on a recorded day screen each (east / west), the others by the usual shades; the log's top is spruce planks'.
     spruce_log: "113 84 48  47 30 13  35 22 10",
     mossy_cobblestone: "110 118 94  88 94 75  66 71 56",

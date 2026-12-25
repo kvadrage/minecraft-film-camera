@@ -25,6 +25,12 @@ export const FAR_REACH = 108;
  * fog's colour: against a low sun a mountain is one orange wall, and without its last blocks it stood torn open to the sky.
  */
 export const LAND_REACH = 144;
+/**
+ * v0.3.2: which of that land the game draws: what lies within a circle of chunks about the player's own, not within a length along the ray. Farther
+ * land is there, but on the game's screen its place is sky (0.3.1 set pale hills into clear skies). Nearer than 7 chunks: with 7 itself in it one
+ * chunk straight ahead would stand out as a tower. Measured at render distance 7, the only one seen (F201).
+ */
+export const LAND_CHUNKS = 7;
 export const REACH_MARGIN = 0.01;
 export const CHUNK_SIZE = 16;
 /** Two boundary distances closer than this count as one corner crossing. */
@@ -36,6 +42,12 @@ export const cellSteps = (from, cell) => Math.abs(cell.x - Math.floor(from.x)) +
 
 /** Chunk column coordinate of a world coordinate (= Math.floor(v) >> 4). @param {number} v @returns {number} */
 export const chunkOf = (v) => Math.floor(v / CHUNK_SIZE);
+
+/** Whether the game draws land in the chunk of `cell` for an eye at `eye` (LAND_CHUNKS). @param {Vec3} eye @param {Vec3} cell @returns {boolean} */
+export function landDrawn(eye, cell) {
+    const x = chunkOf(cell.x) - chunkOf(eye.x), z = chunkOf(cell.z) - chunkOf(eye.z);
+    return x * x + z * z < LAND_CHUNKS * LAND_CHUNKS;
+}
 
 /**
  * Distance along the ray to REACH_MARGIN before the first chunk column that isLoaded() reports unloaded, capped at

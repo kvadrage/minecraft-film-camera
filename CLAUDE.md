@@ -290,7 +290,10 @@ rehearsal's fixes, and this branch's is 0.2.1's; the v0.2.1-beta tag's copy of t
   worktrees — **A** shot and film text, **B** patterns and shapes, **C** air and processes, **D** colours, picture text and
   screen, **E** engine —, merged and joined the same day. The plan's gates on 0.3.0 (2026-12-25): unit, E2E, endurance and
   upgrade pass; the real game (F199, F200) passes technically and FAILS by eye on the owner's four points, so a fix round of the
-  drawing makes 0.3.1. Not yet: any device.
+  drawing makes 0.3.1. That build passed every server gate and was imported into the emulator's game the same day (F202); by eye the cane,
+  the near trees and the block patterns hold, far trees and the water's floor do not yet, and it set pale hills into clear skies (F201,
+  F203): 0.3.2, in the manifests since then; its second look round (trees, water, blocks, in three worktrees) was joined the same day. Not yet: a server or the
+  real game with that look, any device.
 v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.1-RN.md`):
 - **Picture size 160×120** (`engine/capture_world.js` CAPTURE_SIZE, one line; the owner asked for samples first — the
   retail walk's pictures go to him with the question); `core/codec.js` FRAME_SIZES also has 120×90, 96×43 and v0.1's
@@ -550,7 +553,7 @@ Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, 
 ## File structure
 ```
 src/behavior_pack/
-  manifest.json            ← v0.3.1 (its description names it too); metadata (authors, license, url) — store pages
+  manifest.json            ← v0.3.2 (its description names it too); metadata (authors, license, url) — store pages
                              read it
   scripts/main.js          ← events, persistence, isAdmin, wiring; fail-closed init on worldLoad
   scripts/commands.js      ← /filmcam:… custom commands (GameDirectors, cheatsRequired:false, own isAdmin guard)
@@ -951,31 +954,40 @@ whose own light cell reads 0 / 0 takes the light of the cell the ray came throug
 the console line (`capture.farStatus`) say with / without / the last one's word (farVerdict; where no ray met sleeping land
 and none ended early the picture's words decide: far with a block at depth code 28 or deeper, 68 blocks, else "nothing far in
 view"), and for the reader how far land is in memory in the direction they face.
-**The look (0.3.1; judged by eye in 22 pairs of game and photo).** Patterns are our own procedural painters with the character of the game's (size,
+**The look (0.3.1 and 0.3.2, both 2026-12-25; judged by eye in 22 pairs of game and photo).** Patterns are our own procedural painters with the character of the game's (size,
 direction, contrast, rhythm of the marks): never a texel grid copied from a game file or a screenshot (photo_patterns.test guards it). 86 tiles.
 **Marks are never larger than on the real block**, and a tile is read in one of three ways (`tiles.js`, `patterns.js`). Walls and boards, bark, lawn and broad leaves
 (AVERAGED: one cell a pixel lost their upright joints, halved their dashes, drew streaks or salt and pepper) are averaged over exactly what the pixel covers (`over`), near by one
 crisp texel; GRAINS gives lawn, bark, planks and leaves some contrast back and puts their tones in steps, for the snapshot's length: a crown a dozen blocks off has three tones, with
-five the woods of water-low took a tenth of the picture. From MARKS_FROM 2.5 texels a pixel on (about 24 blocks) a crown has soft marks two pixels wide instead, of one strength, about as many
-light as dark, and from 9.5 on it is plain: in steps most of it lay on the middle tone, with a dot here and there. Nearer, such marks look like camouflage. A birch's tufts are too small
-for them: its marks are the other crowns'. A picture of one block (FIXED: a table, a chest, our own two blocks) is averaged too, but gives way to its mean from 14 blocks
-on. Any other material (earth, stone, wool, needles) is kept in 25 sizes (1 to 16 texels a cell each way; five tones as drawn, three in the coarser ones) and a pixel takes ONE cell of
+five the woods of water-low took a tenth of the picture. What is given back goes by the texels really read, and a box as long as the block gets none, or stripes run over a lawn to the horizon (lawn 1.5 / 1.7:
+at 1.9 it is too strong at night and in forests). From MARKS_FROM 2.5 texels a pixel on (the mean of the pixel's two sides: about 24 blocks, nearer on a face seen from its edge) a crown has a grain instead (`grain`): cells about a pixel wide on the
+block's own rows, 5/16 light, 5/16 dark, strewn by a hash of their place, weaker with distance (MARK), gone at MARK_END 11. In the game's picture made as small, a far leaf is no more like its neighbour than any
+other: marks two pixels wide were camouflage, an average over so many texels is one flat tone (on a side seen almost from its edge a flat patch beside the textured front: the oak in farm-rain). A picture of one block (FIXED: a table, a chest, our own two blocks) is averaged too, but gives way to its mean from 14 blocks
+on, a birch's dashes from about 45 (FADE_BIRCH). Any other material (earth, stone, wool, needles) is kept in 25 sizes (1 to 16 texels a cell each way; five tones as drawn, three in the coarser ones) and a pixel takes ONE cell of
 the size nearest to what it covers (`seek`): marks about a pixel wide on the block's own rows, which also packs well. A brick wall is ruled from one texel a pixel on (`wall`): a pixel is
-joint or brick, and a joint is one unbroken level row of pixels, up to 8/3 texels a pixel; averaged, the courses came apart into salt and pepper. Past SHADED its blue rises with its green (RULED_MORTAR): in the mortar's own hue joints fell on a grey code, bricks on an orange one. It takes the texels a pixel goes on from the
-rays beside it (`pitch`): by its width alone lines doubled or were lost. Upright joints stand while a course is two pixels high and a brick three long; farther off whole bricks differ faintly,
-from 7 on none. While a brick is two pixels high its lower half is darker (SHADE), or a roof close by is a flat red with cracks in it. A lawn's cells are mirrored and turned by a hash mixed twice
+joint or brick, and a joint is one unbroken level row of pixels, up to 8/3 texels a pixel; averaged, the courses came apart into salt and pepper. Past SHADED a joint also has less red (RULED_RED 0.4): with as much as the brick's, bricks fell on a dark brown code and joints on an orange one. It takes the texels a pixel goes on from the
+rays beside it (`pitch`): by its width alone lines doubled or were lost. Upright joints stand while a course is two pixels high and a brick three long; farther off every second joint alone is left, a
+level line (FAINT 0.15, with FAINT_RED 0.2 less red), from 7 on none. At 0.05 line and brick fell on one brown code in rain and at dusk, and a roof lost its courses and its red; up to 0.12 only a part of the roof had lines; from 0.16 on they are two greens apart in
+night vision; whole bricks in two tones were blotches. Check farm-rain and farm-sunset, and both films developed in night vision. While a brick is two pixels high its lower half is darker (SHADE), or a roof close by is a flat red with cracks in it. A lawn's cells are mirrored and turned by a hash mixed twice
 (`lies`): mixed once, streaks ran to the horizon. Cloth and stone lie, some posts stand (SHAPES: name a new tile there if its marks have a direction). The contrast falls with the
 texels a pixel covers, by tables measured on the game's screens: FALL, FALL_GROUND (sand), FALL_LUMPS (cobble), FALL_HILL (earth and stone: gone at four texels a pixel, there a hill's
 steps are what the eye reads), FALL_LEAF (spruce close by no stronger than 0.75). The palette is coarse: a mark weaker than its step vanishes, a stronger one falls on another hue (yellow, red and blue wool and birch planks have
 their own tiles or strengths for that; yellow's stitches differ almost only in green and blue, as the game's do; blue's go down to the next blue one after the other, or a shaded wall has
 a hard edge across the block; a board is two tones that share a colour and a few streaks, with every texel of its joint darker than those, or the line breaks), and a dark blue takes no added code of another hue (`palette.js`: blue wool in shade turned to the water's teal).
-**Leaves**: oak and the like `foliage`, birch `sprigs`: round tufts of three or four texels, lit in their hearts, over dark gaps (an even weave of single leaves reads as
-cloth); spruce a weave, `needles`; a middling green, not dark with light leaves on it; a seed is picked so that no level run is longer than five texels, or bars stand in the crown. Plants are read once a pixel at every distance; sugar cane is two crossed sheets of four
-flat stalks (`plants.js`), in the distance whole pixels (`threads`); a lily pad's notch turns by its place (checked on two pads only). Our own table and frame have pictures
+**Leaves**: oak and the like `foliage`, birch `sprigs` (contrast .32: at .357 black and bright blotches near by, at .26 brownish): clumps lit on top and shaded at the foot, over dark gaps (`tiles.js` CLUMPS; an even weave of single leaves reads as
+cloth), averaged over LEAF_WIDE 1.8 pixels and never turned upside down (GROWN): in the game a crown's pixel is like the one over it (0.3 to 0.4), and round tufts were salt and pepper; spruce a weave, `needles`;
+a middling green, not dark with light leaves on it; a seed is picked so that no level run is longer than five texels, or bars stand in the crown (search with the `random` of tiles.js, screen with
+photo_patterns.test: with another generator the seed is of a tile nobody draws). LEAVES_LIT and NEEDLES_LIT (`air.js`) correct a leaf's light by direction, measured beside the game; they sit in `factors`, not in the
+base colour, which tests pin to the calibration. **Far crowns**: beyond `A.far` (about 35 blocks) the shot reads no corners, so `air.js` crownSteps gathers the leaf cells the picture saw and they shade each other
+(cornersOf, shared with the bed); that shade is a crown's layers. Of a wide tier only the rim is seen, so a cell over or under a side face counts as leaf too if a seen leaf stands before it, up to CROWN_DEEP 3 cells toward the eye, along x and along z
+(`within`; for a crown nearly straight ahead, CROWN_AHEAD, the front alone is enough): without it a spruce has no dark gaps under its tiers. Not asked for tops: it darkened what lies open (lake-air). Up to pixels of CROWN_MEAN 0.6 blocks the shade runs over the face, dark at the foot,
+beyond that the face has its mean. A darker rim where a far crown meets a nearer one was tried and is not visible. FAR_LEAVES is the fallback for the cheaper light and for negatives: these have no step to spare (NEGATIVE_STEPS in the tests). Plants are read once a pixel at every distance; sugar cane is two crossed sheets of four
+flat stalks (`plants.js`), the one seen more from its edge darker from 0.7 to 1.1 texels a pixel on (`compose.js` GAPS: a clump's dark gaps), in the distance whole pixels (`threads`); a lily pad's notch turns by its place (checked on two pads only). Our own table and frame have pictures
 of their own (the films of 0.3.0 do not know which picture hangs: 0). **Holes in near leaves** (`enlarge.js` holeSteps): up to about 27 blocks a leaf near the
 crown's rim shows what the nearest pixel beside the crown saw farther away, none farther in than LONELY; what a ray saw through a crown and no pixel beside it did becomes
 leaf again (one orange speck in a dark crown). Such a pixel carries `rec.edge` HOLE: its surface is a neighbour's, so bedSteps and lampSteps take no cell from it, and the
-sun behind it is its glow, never the white disc. A trunk close behind shows more, up to BARK. **Far hills** (from a pixel of
+sun behind it is its glow, never the white disc. A trunk close behind shows more, up to BARK. **Stairs and slabs** are enlarged by the half square seen (squaresOf), or a roof's risers are two and
+four pixels high in turn. Not in `wholes`: `air.js` asks that which cells are closed to light, and roofs went purple at sunset. **Far hills** (from a pixel of
 0.25 block on, about 39 blocks away): a ray met one face of several, and a mountain was specks. `enlarge.js` hillSteps keeps the earth that was met by columns (EARTH; not BUILT) and
 hillOf walks each finer ray through them, so upright steps have their lit and their dark side; pixels beside a far top keep to the squares met. What is built of the same
 blocks has what a hill has not, so a column gives way to what was seen: a hole that one of the four rays went through stays open (`holed`), a block one of them met stays (`struck`), an
@@ -985,14 +997,19 @@ neighbours at its own distance (`air.js` soft, `picture.js` softPixels, from 47 
 keeps the code of the pixel before or over it while that is near enough: a hazy slope of nearest codes is mottled grey, pink and green. By night that way shrinks with the light (DIM),
 or a mountain is one flat patch. The clear fog is the game's: none to 76 blocks, all at 112 (`fogShare`, one rule for day, night and negative); where the photo's own reach ends sooner
 it closes over the last blocks (CLOSING). Infrared takes the new outlines too. **Near water** (`air.js`, BED_NEAR 8–24 blocks): the bed's steps are what shows,
-by the tones of its faces. Natural ground (CRUMBS) has no tile there but faint marks a pixel wide (markUnder; `picture.js` then skips the painter: drawsBed), what was built
-keeps its tile, corner shade is a quarter of that in the open. The strip of bank over the water is the wall of the bed that the same pixel sees behind it (wallUnder), not a
-block looked for up the column. Where all four pixels round a new one look through one water, `enlarge.js` lets the beds alone decide. The ripple is thin
-streaks that lie east to west, none weaker than 0.6 of the strongest. Sand has no marks under water (the palette's tones there are too far apart: they stood as specks and made a
-wall's foot ragged). A fall's steps show their tops (onLedge): a side of water whose upper neighbour lies further back. **Night** (`processes.js`): 14 GREENS, one for each step of
+by the tones of its faces. The tone goes by the MIDDLE of the block's face (`middle`: its depth, the way to the surface and through the water), not by the pixel, or the palette's steps cut slanting across it. The bed darkens with its DEPTH under the surface (BED_DARK 0.15 a block; hardly in
+the first block, SHALLOW; no more from DARKEST 5 blocks on, or a deep bed is darker than the water without one). A mob or thing in the water, and any bed seen through the water's SIDE (its depth is not known), darkens with the ray's way (THING_DARK).
+Three kinds of bed (`kindUnder`): EARTHEN and SANDY by the game's faces, BUILT (not measured beside the game) with its tile, its own hues, faces further apart and corners twice as dark: with earth's numbers the steps in a white pool could not be told from its floor. Light and dark faces of an earthen bed
+differ in lightness alone, as in the game: `oneHue` gives them one hue and more or less grey light (mixing hues by a share still drifted between navy, teal and grey). A river's bed leans to blue by the water's own colour (blue less red, `lean`), a pond's does not; sand always by a hair (tint 0.025: with
+less the streaks turn teal, with more they turn violet). Natural ground (CRUMBS) has no tile but crumbs: one place in four, a pixel or two long (markUnder; `picture.js` then skips the painter: drawsBed). They only LIGHTEN (with the mean kept, faces crossed a palette step) and fade from 4 to CRUMB_DEEP 7 blocks of depth
+(on a 7-deep floor they drew a dark figure with a hard edge). Corner shade is on floors of earth and built blocks only: on walls it was a slanting edge, on sand violet. The strip of bank over the water is the wall of the bed that the same pixel sees behind it (wallUnder), not a
+block looked for up the column. Where all four pixels round a new one look through one water, `enlarge.js` lets the beds alone decide. The ripple is thin light streaks that lie east to west, none weaker than 0.6 of the strongest; where a pixel is wider than a streak it has the streak wholly or not at all
+(`streakAt`): a one-pixel line without gaps. Over sand near by it is 1.4 times as strong (`streak`): weaker, most streaks stayed on the sand's own tone; so strong everywhere, a river's bed is confetti. Sand has no crumbs and no second faint layer (the veil of 0.3.2's first round): the palette has only L* 48, 56
+and 63 there, so anything faint is dark dashes or a dot lattice. A fall's steps show their tops (onLedge): a side of water whose upper neighbour lies further back; from 70 to 90 blocks on as light as open
+water (LEDGE_FAR), or the line falls on the side's own code. A lone sky or haze pixel with water on all four sides slipped between the steps and is not enlarged (`slipped`). **Night** (`processes.js`): 14 GREENS, one for each step of
 lightness the eye sees. A face's mean goes SNAP of the way to the middle of its green and its marks swing from there (onGreens), or a mark hardly there turns whole bricks green in
-patches; SNAP under 0.4 breaks that. A brick wall's marks (a coat with `mortar`) are BRICKS 2.3 times as strong here: mortar and brick differ in hue more than in light, and a roof's
-courses were gone; it belongs to `patterns.js` RULED, change both together: a tenth more or less and they are clear in one light and faint in another, and a roof under a torch has dark patches. A face that ends in the sky is moved by whole greens until its outline is told from it, ONE shift for the whole face (edgeSteps, run by draw.js
+patches; SNAP under 0.4 breaks that. A brick wall's marks (a coat with `mortar`) are BRICKS 2.9 times as strong here: mortar and brick differ in hue more than in light, and a roof's
+courses were gone; it belongs to `patterns.js` RULED and RULED_RED, change them together: a tenth more or less and they are clear in one light and faint in another, and a roof under a torch has dark patches. A face that ends in the sky is moved by whole greens until its outline is told from it, ONE shift for the whole face (edgeSteps, run by draw.js
 through `how.ahead` before the first pixel: the least shift that serves most of the outline, none for a face that touches the sky with a few pixels, LONG): a shift by the pixel drew bands on
 a flat wall. No face is moved where the haze has more than HAZED 0.35 of it (one plane there holds the steps of a whole hill): by the haze's share, not by its
 start, or in rain and thunder no house past 26 blocks has an outline. Where a tall face crosses the sky's greens and no one shift serves, only the pixels of the outline step off the
@@ -1001,17 +1018,20 @@ sky** (the Nether, the End) is lit as at clear noon, whatever the hour and the w
 land is read there past 96).
 **The snapshot's bytes decide the look**: judge the PACKED picture; more tones or marks off the block's rows make it longer. The cap is 18,000 bytes since 2026-12-25
 (lead's choice, reversible: `P3_ROOM`; the engine's limit is 32,767 a property): in 12,000 a tenth of all pixels gave way (0.3.0: 22 %), first the steps of hills and the courses
-of walls. The 22 scenes take 2 to 17 thousand signs, 11.8 on average; only water-low is made simpler (5.4 %: woods and bed both want room there, so try a stronger leaf or bark on it
-first). A development costs what it did before the ruled walls and the far marks (node --jitless, the 22 poses: 3.94 s against 3.93), its steps stay about 1 ms but for one of 2 to 4 ms the first time; the tiles' warm-up
-after a start takes about 60 ms in steps under 2 ms; on emulated BDS 1.26.66.1, the E2E stage, a colour development is 449 ms and its text 38.
+of walls. The 22 scenes take 2 to 17 thousand signs, 11.8 on average, and since 0.3.2 none is made simpler (the longest is far-hills, 16,779; water-low, 5.4 % simpler in 0.3.1, has 16,075: woods and bed both want room
+there, so try a stronger leaf or bark on it first). Corner shade on leaves goes in whole steps: not visible, and 150 to 220 signs less. A development of 0.3.2 takes 2 % longer than 0.3.1's (node --jitless, the 22 poses, three runs in turn: 4.33 s against 4.24; the second round of the look added nothing, water-low alone 4 %), its steps stay about 1 ms but for one of 2 to 4 ms the first time; the tiles' warm-up
+after a start takes about 60 ms in steps under 2 ms; on emulated BDS 1.26.66.1, the E2E stage, a colour development of 0.3.1 is 449 ms and its text 38.
 Still short of the game: hills are a little darker and browner, with less light on their lit sides, and terraces under a far top stay rough;
 a far bridge one block thick loses about half its underside to the sky, and dirt walls two blocks high in a terrace get some grass; in rain a few outlines still melt into the night's
-sky; near crowns look tiled, single leaves are squares, a crown's holes full squares; far crowns are evenly mottled, without the game's layers; spruce is too dark; birch marks are the same in every block; brick courses are
-more regular than the game's, in rain a far roof is blotchier, and past the courses it has faint waves; stitches in wool are single dashes; a pond's sand floor is plain; the night lawn close by is a little too rough.
+sky; near crowns look tiled, single leaves are squares, a crown's holes full squares; far crowns of one kind still run together a little, far birches have less grain than the game's, and a big far spruce is a tenth too light in rain; dark greens jump
+in hue here and there (olive patches); birch marks are the same in every block; brick courses are more regular than the game's, in rain a far roof is more plainly striped, and the dark line under an eave has a few short gaps; stitches
+in wool are single dashes; a pond has fewer streaks than the game's and its lit sand walls are about 3 L* too light, a river's bed (water-low) lacks its fine grain, and at dusk a flat sand floor can change its tone at the edges of blocks; the night lawn close by is a little too rough. Not to be cured in the drawing: the palette's steps (the teal
+in dark beds, the bands in the open sea and in the sunset's glow), and what no ray met (the block on the village's signpost).
 **Land past the reach (0.3.1).** The game draws land past 108 blocks wholly in the fog's colour; at sunset the photo showed purple sky in its
 place. A ray that finds nothing within its reach goes on to LAND_REACH 144 (`core/reach.js`) in the SAME cast, only to learn THAT land is
 there: the capture hands the adapter `near` (the cell steps of the reach), a hit past it is asked for its place alone (`cellSteps`; no type, no copy,
-nothing woken), and the pixel becomes a haze surface with `tag` LAND (`core/photo/surface.js` landId; no new format: older films have tag 0
+nothing woken), and, where the game draws it (0.3.2: `landDrawn`, a chunk nearer than LAND_CHUNKS 7 to the eye's own; farther land is there, but its
+place on the game's screen is sky, F201), the pixel becomes a haze surface with `tag` LAND (`core/photo/surface.js` landId; no new format: older films have tag 0
 there). `air.js` landAt draws it as LAND_TONE under its own fog, night vision under the night's. Asked in the Overworld with a dry eye and a full
 'Capture load' (`asksForLand`; rain and thunder too: no copy is needed), above the horizon, or below it where the reach was past 96; not where
 the copies failed in clear weather (nearCapture: land that near would be a ghost). **Torch light under a dim sky** (`air.js` lampSteps): the engine
@@ -2931,6 +2951,18 @@ poses, and the very file imported into a new local world; re-checked by a skepti
   spruce logs too light and red, birch marks, stone, sandstone, wool and mossy cobblestone patterns, roofs and walls plain from 15–25
   blocks on, our own two blocks flat. Good: water from above, leaf colours, bricks, stone bricks, planks, cobblestone.
 
+The real game again, 2026-12-25 (0.3.1, the same client and the same 22 poses; the very file imported into a new local world; re-checked by a
+skeptic. No device seen):
+- F201 (which far land the client draws, render distance 7) By chunks, not by blocks: over 3,328 cells of seven clear views whose distance the
+  server told, land in a chunk with dx² + dz² < 49 from the eye's own is on the game's screen in 954 cells of 1,002, farther land in 356 of 2,326. No
+  rule tried (circles of chunks, of blocks, of chunk centres) parts them wholly: land 117–118 blocks away was drawn in two views and not in others,
+  and one pose shot four times showed it once. 144 blocks along the ray (0.3.1) set 2,018 cells of false hill into the sky.
+- F202 (what holds) 24 snapshots developed at the table equal node's development, no pixel of 691,200 each wrong; one of 17,794 signs opens and
+  went twice through a Photo Frame unchanged; first opening 1.2–1.8 s; a development 1.34–1.81 s; the world left and opened again kept every
+  picture; 20 TPS, no script error; 22 shots 8.2 s of script time in all (0.3.0: 8.0).
+- F203 (what does not, by eye) Far trees are dark lumps that run together, spruce is too dark; a pond's floor and its light walls are plain; a far
+  brick roof and the lawn are blurred; at sunset the glow has bands. Nearer the game than 0.3.0: cane, the crowns' holes, logs, wool, the lake's bed.
+
 ## Testing
 - The new drawing (0.3, 2026-12-24): `node --test tests/unit/photo_*.test.mjs` and, after a change of the palette or the
   skies, `node tools/build-photo-palette.mjs --check`; on a server
@@ -2946,7 +2978,12 @@ poses, and the very file imported into a new local world; re-checked by a skepti
   (a negative at captureLoad light took longer than the 2 s the test gave it on 1.26.30.5); a bot must have seen a block's update_block before it taps the
   block (bots_photo.mjs): a tap that names a guessed network id is dropped by the server without a word.
   The look of 0.3.1 (2026-12-25, its fourth round joined): `npm test` 1792 (1790 pass, 2 skip), `E2E_FILTER="photo:"` 96/96 and
-  `"flow:"` 264/264 on 1.26.66.1; the goldens recorded again (no film text moved). Not run on this tree: the full suite, the emulator's game.
+  `"flow:"` 264/264 on 1.26.66.1; the goldens recorded again (no film text moved). The merged tree (1984f56): the full suite 1688/1688 on each of 1.26.66.1,
+  1.26.70.3 and 1.26.30.5, `--nocheats` 1514/1514 and `--bots` 55/55 on 1.26.66.1; the upgrade from 0.2.1 and back 155/155 with the
+  bot on 1.26.66.1, 121/121 on 1.26.70.3; endurance (504 photos on 1.26.66.1) 101/101; the real game: F201–F203.
+  The look of 0.3.2 (2026-12-25, three parts joined, then a second round for water, far trees and the roof in rain): `npm test` 1812 (1810 pass, 2 skip); the goldens recorded again (no film text moved); not run on a server yet.
+  0.3.2's far land (F201's rule): `"capture: far land"` 92/92 on 1.26.66.1; the test now waits for a clear sky itself (a slot's world
+  may still have rain from its last run, and in rain no far land is read).
 - A world of 0.2.1 taken to 0.3, back and forward again (0.3, 2026-12-25): `E2E_SLOT=<n> UPGRADE_OUT=<dir>
   E2E_RUN_SH=tests/e2e/run-upgrade.sh tests/e2e/run-locked.sh [--bot]` (about 20 minutes; the bot on 1.26.66.1 only; it takes the
   genuine 0.2.1 from its tag). It found the lost snapshot (Architecture, "A Photo Frame's snapshot waits for a player"): 148

@@ -252,18 +252,21 @@ const birch = () => {
 const stripped = () => mix(soft(221, 1, 16), 0.9, soft(222, 2, 8), 0.6, soft(223, 1, 4), 0.25);
 /** The end of a log: rings round the middle, the bark as a rim. */
 const rings = () => each(mix(soft(231, 2, 2), 0.18), (x, y, o) => { const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5)); return d > 7 ? -2.1 : o + (((d + 0.5) | 0) % 2 ? 0.55 : -0.35); });
-/** A tuft of leaves, by rows of texels: # its lit heart, + the leaves round it, . a gap at its foot. */
-const TUFTS = [["_++_", "+##+", "+##+", ".++."], ["++_", "+##", "+#+", "_+."], ["_+++", "+##+", "++._"], ["_+_", "+#+", "##+", "+._"], ["++_", "##+", "++."], ["_++", "+##", "_++", "_.."]];
+/** Clumps of leaves, by rows of texels: # lit on top, + the leaves under it, - its shaded foot. */
+const CLUMPS = [["_+#_", "+##+", "+#++", "-++-"], ["_##_", "###+", "++++", "-+-_"], ["_+#", "+##", "+++", "-+-"], ["_#+", "##+", "+++", "_--"]];
 /**
- * A crown of broad leaves near by: round tufts of three or four texels, each lit in its heart and with a tone of its own, over the dark inside of the tree. rows, across: how many
- * stand on a block, every other row moved by half a tuft. An even weave of single leaves, as it was, reads as cloth. The seed is picked: no light and no dark run of more than five texels.
+ * A crown of broad leaves near by: clumps higher than wide, each with a tone of its own, lit on top and in shade at its foot, over the dark inside of the tree. Round tufts lit in their hearts, as
+ * before, were salt and pepper from a texel a pixel on: in the game a pixel is like the one over it (0.4) and those aslant of it (0.15), with them it was 0.2 and nothing. rows, across: how many
+ * stand on a block, every other row moved by half a clump. The seeds are picked for that and for no level run of light or dark longer than five texels; the oak's, which draws every far crown, for
+ * columns and rows that are alike in the mean, too: else upright or level bars stand there. dark: the inside of the tree; a birch's
+ * clumps stand close and leave few gaps, and as dark as the oak's those were black squares.
  */
-function tufts(seed, rows, across) {
-    const r = random(seed), dark = -1.5, t = blank(dark), order = Array.from({ length: rows * across }, (_, i) => i);
+function tufts(seed, rows, across, dark) {
+    const r = random(seed), t = blank(dark), order = Array.from({ length: rows * across }, (_, i) => i);
     for (let i = order.length - 1; i > 0; i--) { const q = (r() * (i + 1)) | 0, o = order[i]; order[i] = order[q]; order[q] = o; }
     for (const i of order) {
-        const row = (i / across) | 0, x0 = Math.round(((i % across) * 16 + (row & 1) * 8) / across + (r() - 0.5) * 1.6), y0 = Math.round((row * 16) / rows + (r() - 0.5) * 1.4), tuft = TUFTS[(r() * TUFTS.length) | 0], own = (r() - 0.5) * 0.7, turned = r() < 0.5;
-        tuft.forEach((line, y) => [...line].forEach((c, x) => { if (c !== "_") t[at(x0 + (turned ? line.length - 1 - x : x), y0 + y)] = c === "." ? dark : (c === "#" ? 1.35 : 0.05) + own; }));
+        const row = (i / across) | 0, x0 = Math.round(((i % across) * 16 + (row & 1) * 8) / across + (r() - 0.5) * 1.6), y0 = Math.round((row * 16) / rows + (r() - 0.5) * 1.4), clump = CLUMPS[(r() * CLUMPS.length) | 0], own = (r() - 0.5) * 0.7, turned = r() < 0.5;
+        clump.forEach((line, y) => [...line].forEach((c, x) => { if (c !== "_") t[at(x0 + (turned ? line.length - 1 - x : x), y0 + y)] = c === "-" ? -0.7 : (c === "#" ? 1.2 : 0.2) + own; }));
     }
     return t;
 }
@@ -480,7 +483,7 @@ function frameFront(pic) {
 /** Every tile by name. */
 const DRAW = {
     lawn, earth, fine, pebbles, furrows, trodden, rock, cobbles, rubble, speckle, polished, slate, veins, columns, courses, slabEdge, bricks, ashlar, setts, slabs,
-    planks: () => plank(0.13, [-2.25, -1.7, -1.2], 2), planksPale: () => plank(-0.2, [-2.3, -2, -1.6], 3), bark, birch, stripped, rings, foliage: () => tufts(1054, 5, 4), sprigs: () => tufts(4, 5, 5), needles, blades, crate, staves, cloth, clothYellow: () => dyed([-0.4, 1.2, 4], [-0.24, 0.72, 2.4]), clothRed: () => dyed([1, 0.3, 0.3]), clothBlue: () => dyed([2.28, 0.2, 1.04], [0.53, 0.4, 1.27]), flecks, lamp, mottled, plate, plates4, sheets, streaks, ribs, spikes, holes, straw, strawEnd, lattice, gourd,
+    planks: () => plank(0.13, [-2.25, -1.7, -1.2], 2), planksPale: () => plank(-0.2, [-2.3, -2, -1.6], 3), bark, birch, stripped, rings, foliage: () => tufts(3790, 5, 4, -1.5), sprigs: () => tufts(11405, 5, 5, -1), needles, blades, crate, staves, cloth, clothYellow: () => dyed([-0.4, 1.2, 4], [-0.24, 0.72, 2.4]), clothRed: () => dyed([1, 0.3, 0.3]), clothBlue: () => dyed([2.28, 0.2, 1.04], [0.53, 0.4, 1.27]), flecks, lamp, mottled, plate, plates4, sheets, streaks, ribs, spikes, holes, straw, strawEnd, lattice, gourd,
     doorUp: () => door(true), doorLow: () => door(false),
     books, chestTop: () => chest("top"), chestSide: () => chest("side"), chestFront: () => chest("front"), tableTop: () => table("top"), tableSide: () => table("side"),
     oven: () => oven(false), ovenLit: () => oven(true), powderKeg,

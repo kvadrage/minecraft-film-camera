@@ -253,3 +253,19 @@ test("night: a hill that ends in the sky from within the haze keeps its own gree
     // near by the rule holds: a chimney keeps clear of the sky's green
     const near = prepared(hill(14, "grass_block", "dirt", -30).f, PROCESSES.night.air); run(/** @type {any} */ (PROCESSES.night).ahead(near)); assert.ok(near.state.sides.some((/** @type {number} */ v) => v !== 0));
 });
+
+test("edges: a stair's and a slab's faces are tried by the half square seen, so every riser of a roof is as high as it is, not two and four pixels in turn", () => {
+    const { f } = hill(), film = open(f), { w, h, vfov, eye, yaw, pitch } = f.h, N = 8, from = Math.ceil(eye[1]), away = 14;
+    /** Which riser of a roof over the eye a ray meets, each half a block high and half a block behind the one below; -1: none. */
+    const riser = (/** @type {any} */ d) => { for (let n = 0; n < N; n++) { const y = eye[1] + (d.y * (away + n / 2)) / d.z; if (y >= from + n / 2 && y < from + n / 2 + 0.5) return n; } return -1; };
+    const risers = (/** @type {number} */ a, /** @type {number} */ b) => { const R = raysOf(rayCamera(basisFromRotation(yaw, pitch), a, b, vfov)); return Array.from({ length: a * b }, (_, k) => riser(rayInto(R, k % a, (k / a) | 0, { x: 0, y: 0, z: 1 }))); };
+    const T = risers(W, H), sid = Uint16Array.from(risers(w, h), (n) => n + 1), sky = film.rec.surfaces.find((/** @type {any} */ s) => s.kind !== 2), one = film.rec.surfaces.find((/** @type {any} */ s) => s.kind === 2);
+    /** The share of the roof's finer pixels that show the riser that is there. */
+    const roof = (/** @type {string} */ type) => {
+        const surfaces = [sky, ...Array.from({ length: N }, (_, n) => ({ ...one, type: `minecraft:${type}`, dir: 2, part: 0, plane: eye[2] + away + n / 2 }))];
+        const E = startEnlarge({ ...film, rec: { ...film.rec, surfaces, sid, over: new Uint8Array(w * h) } }, f.h, W, H); while (moreTables(E)); enlargeRows(E, 0, H);
+        let n = 0, m = 0; T.forEach((q, k) => { if (q < 0) return; n++; if (E.out.rec.sid[k] === q + 1) m++; }); assert.ok(n > 5000, `${n}`); return m / n;
+    };
+    for (const type of ["brick_stairs", "oak_slab"]) assert.ok(roof(type) > 0.99, `${type}: ${roof(type)}`);
+    assert.ok(roof("oak_fence") < 0.95, `by the nearest pixel: ${roof("oak_fence")}`);
+});

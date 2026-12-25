@@ -1,7 +1,7 @@
 // src/behavior_pack/scripts/core/reach.js — run: node --test tests/unit/reach.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reach, chunkCache, chunkOf, cellSteps, REACH_MAX, FAR_REACH, LAND_REACH, REACH_MARGIN, CHUNK_SIZE } from "../../src/behavior_pack/scripts/core/reach.js";
+import { reach, chunkCache, chunkOf, cellSteps, landDrawn, REACH_MAX, FAR_REACH, LAND_REACH, LAND_CHUNKS, REACH_MARGIN, CHUNK_SIZE } from "../../src/behavior_pack/scripts/core/reach.js";
 
 const E = 1e-9;
 /** @param {number} a @param {number} b @param {number} [e] @param {string} [msg] */
@@ -145,4 +145,12 @@ test("cellSteps counts the cells a ray crosses, as the engine's maxDistance does
     assert.equal(cellSteps(v(0.9, 64.1, -0.1), v(0, 64, -1)), 0);
     assert.equal(cellSteps(v(-0.5, 64.5, 0.5), v(3, 60, -7)), 4 + 4 + 7);
     assert.equal(LAND_REACH, 144); assert.ok(LAND_REACH > FAR_REACH);
+});
+
+test("land the game draws lies nearer than seven chunks, counted from the eye's own chunk, not from the eye; no chunk stands out of the circle", () => {
+    assert.equal(LAND_CHUNKS, 7);
+    const eye = v(-3.5, 70, 15.9), at = (dx, dz) => v((-1 + dx) * 16 + 5, 90, dz * 16 + 15), row = (dz) => { let n = 0; for (let dx = -9; dx <= 9; dx++) if (landDrawn(eye, at(dx, dz))) n++; return n; };
+    assert.deepEqual([-7, -6, -5, -4, -3, 0, 3, 4, 5, 6, 7].map(row), [0, 7, 9, 11, 13, 13, 13, 11, 9, 7, 0]);
+    for (const x of [-16, -0.1]) for (const z of [0, 15.9]) assert.equal(landDrawn(v(x, 70, z), v(-1, 0, 16 * 6 + 15)), true, "the same from every corner of the chunk");
+    assert.equal(landDrawn(eye, v(-1, 0, 16 * 7)), false); assert.equal(landDrawn(eye, v(-1, 300, 16)), true, "however high");
 });

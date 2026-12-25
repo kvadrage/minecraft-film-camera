@@ -225,8 +225,8 @@ test("night: the ground past the land that was read goes on from it: no edge whe
 });
 
 test("night and negative: land met past the reach goes on from the land that was read before it, in rain too", () => {
-    // two walls side by side: the left one was read, the other one is 8 blocks farther and was only met
-    const { adapter, world: w } = litWorld(() => ({ L: 15, S: 15 }), {}); w.fill(0, 40, 106, 90, 100, 106, "stone").fill(-90, 40, 114, -1, 100, 114, "stone"); let seen = 0;
+    // two walls side by side: the left one was read, the other one is 5 blocks farther and was only met
+    const { adapter, world: w } = litWorld(() => ({ L: 15, S: 15 }), {}); w.fill(0, 40, 106, 90, 100, 106, "stone").fill(-48, 40, 111, -1, 100, 111, "stone"); let seen = 0;
     for (const wx of ["clear", "rain"]) for (const process of ["night", "negative"]) {
         const f = shot("two", adapter, 3, { tod: 6000, wx, yaw: 0, pitch: -6, reach: 108, land: 144 }), { frame, open } = prepared(f, [120, 90], process), codes = pictureOf(f, [120, 90], /** @type {any} */ (process)).codes;
         assert.ok([...open.rec.sid].some((/** @type {number} */ id) => open.rec.surfaces[id].tag === 1), "the film tells it");
