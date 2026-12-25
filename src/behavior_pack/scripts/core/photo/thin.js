@@ -66,7 +66,7 @@ const FAMILIES = [
     { name: "glass", re: /(^|_)glass$/, act: KEEP, v: () => 0 },
     { name: "bed", re: /^bed$/, act: PASS, v: (h) => (h.state("direction") ?? 0) | (flag(h.state("head_piece_bit")) ? 4 : 0) },
     { name: "chest", re: /(^|_)chest$/, act: PASS, v: (h) => { const c = h.state("minecraft:cardinal_direction"); return c !== undefined ? FACING[c] ?? 0 : ({ 2: 2, 3: 0, 4: 1, 5: 3 })[h.state("facing_direction")] ?? 0; } },
-    // the leaf's place comes from the engine's hit (struck()): its states tell it only together with the other half's
+    // the leaf's place comes from the engine's hit (learn()): its states tell it only together with the other half's
     { name: "door", re: /_door$/, act: KEEP, leaf: true, v: (h) => (flag(h.state("upper_block_bit")) ? 16 : 0) },
     { name: "trap", re: /trapdoor$/, act: KEEP, leaf: true, v: () => 0 },
 ];
@@ -112,14 +112,16 @@ export function kindOf(typeId) {
 const PUSH = 0.25, OWN_NEAR = 0.35;
 
 /** The list of one photo. cells: { type, k, x, y, z, v, light, ox, oz, oy } with the plant's place as the intervals the hits allow (x0..x1, z0..z1). */
-export const createList = (limit, once = false) => ({ cells: [], at: new Map(), last: null, limit, once, struck: 0 });
+/** @param {number} limit nothing farther than this is listed (THIN_FAR) */
+export const createList = (limit) => ({ cells: [], at: new Map(), last: null, limit });
 
-/** The handler's work for one struck cell. once: a ray notes only the first cell of a type (cheaper: a row of fences costs it one cast).
- * @returns KEEP, PASS or SKIP */
+/**
+ * One struck cell goes into the list, once.
+ * @param {any} list createList()'s @param {any} k its kind (kindOf) @param {any} h the place (hit.js) @returns {number} KEEP, PASS or SKIP (looks.js)
+ */
 export function strike(list, k, h) {
-    list.struck++;
     const c = h.cell; let q = list.last, y = c.y;
-    if (h.t < OWN_NEAR && k.act !== KEEP) return list.once && k.act === PASS ? SKIP : k.act;
+    if (h.t < OWN_NEAR && k.act !== KEEP) return k.act;
     if (h.t > list.limit || h.t > k.far) return k.act === KEEP ? KEEP : SKIP;
     if (k.tall && q !== null && q.type === h.typeId && q.x === c.x && q.z === c.z && (q.y === y || q.y === y - 1)) y = q.y;
     else if (k.tall && flag(h.state("upper_block_bit"))) y--;
@@ -135,7 +137,7 @@ export function strike(list, k, h) {
     }
     if (k.fam === "glass") q.v |= 1 << h.dir;
     else if (!q.done && h.t < 32) learn(q, k, h);
-    return list.once && k.act === PASS ? SKIP : k.act;
+    return k.act;
 }
 /**
  * Bamboo stands in columns: the cell first struck brings the whole one, up and down, by a block read a cell (a fifth of a cast's price). A photo in a grove runs out
@@ -257,6 +259,31 @@ export function* encodeSteps(cells, eye, mobs = []) {
     }
     // (quotes of the other kind: the text stands inside a stored JSON record, where " takes two bytes; no id has one)
     return JSON.stringify({ t: names.slice(0, 256).map(bare), n, l: text.map((q) => q.length), m: packMobs(mobs, ex, ey, ez) }).replace(/"/g, "'") + "|" + text.join("");
+}
+/**
+ * The same in at most `room` signs: over it the farthest things go, plants, fences and mobs alike, until the rest fits (nothing at all always does). Rare: a
+ * photo whose text does not fit into its store record. Each try is a whole text, so the first is made where the full one's length says it should fit.
+ * @param {any[]} cells @param {readonly number[]} eye @param {any[]} mobs @param {number} room >= 0 @returns {Generator<undefined, string>}
+ */
+export function* encodeWithin(cells, eye, mobs, room) {
+    const whole = yield* encodeSteps(cells, eye, mobs); if (whole.length <= room) return whole;
+    const total = cells.length + mobs.length, keys = new Float64Array(total);
+    // (a number's bits: the distance's square in 1/64, then which one: cells, then mobs)
+    const far = (x, y, z) => Math.floor(((x - eye[0]) ** 2 + (y - eye[1]) ** 2 + (z - eye[2]) ** 2) * 64) * INDEX;
+    for (let i = 0; i < total; i++) {
+        const c = cells[i], e = mobs[i - cells.length];
+        keys[i] = i + (c !== undefined ? far(c.x + 0.5, c.y + 0.5, c.z + 0.5) : far((e.min.x + e.max.x) / 2, (e.min.y + e.max.y) / 2, (e.min.z + e.max.z) / 2));
+        if (i % LOOKED === LOOKED - 1) yield;
+    }
+    keys.sort(); yield;
+    let best = "", fits = 0, over = total, n = Math.floor((total * room) / whole.length);
+    while (over - fits > 1) {
+        n = Math.max(fits + 1, Math.min(over - 1, n));
+        const near = [], some = []; for (let i = 0; i < n; i++) { const k = keys[i] % INDEX; if (k < cells.length) near.push(cells[k]); else some.push(mobs[k - cells.length]); }
+        const text = yield* encodeSteps(near, eye, some); if (text.length <= room) { fits = n; best = text; } else over = n;
+        n = (fits + over) >> 1;
+    }
+    return best;
 }
 /** @returns {Generator<undefined, { cells: any[], mobs: any[] }>} throws on damage */
 export function* decodeSteps(text, eye) {

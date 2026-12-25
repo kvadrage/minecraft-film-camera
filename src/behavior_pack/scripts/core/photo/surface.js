@@ -33,7 +33,7 @@ export function planeOf(dir, x, y, z) {
  * @typedef {{ kind: number, type: string, dir: number, plane: number, part: number, tag: number, tint: readonly number[] | null, albedo: number,
  *   fc: number, flags: number, heat: number, cell: readonly number[] | null, ent: number, mp: number, dc: number }} Surface
  *   kind: KIND_SKY (entry 0), KIND_HAZE (dc its depth code), KIND_BLOCK, KIND_ENTITY; type: the block's or entity's type id; dir, plane: above (an
- *   entity's: in its model's own frame); part: 0, or what the shapes plug-in called the part it hit; tag: the surfaces plug-in's own number; tint: the
+ *   entity's: in its model's own frame); part: 0, or which part of a thing (blocks.js, mobs.js); tag: its family's own number (families.js); tint: the
  *   biome tint the capture read, 0..255, or null; albedo, fc, flags, heat: 0.2.1's palette entry, face code, flags and heat of this surface (its
  *   calibrated colour); cell: the cell, only where a shape asked for it; ent, mp: the entity (frame.entities) and its model part (-1: its plain box).
  */
