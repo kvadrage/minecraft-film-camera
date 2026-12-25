@@ -10,7 +10,7 @@ import {
 import { NullWallRenderer, setWallRenderer, wallRenderer } from "../../src/behavior_pack/scripts/engine/frame_wall.js";
 import { ENGINE, isStub } from "../../src/behavior_pack/scripts/engine/registry.js";
 import {
-    FRAME_BLOCK, MSG, SOUND, POLL_EVERY_TICKS, frameKey, loadFrames, frameCount, identityOf, readRecord, frameList, unreadableCount,
+    commitFrame, TAKER_NEAR, FRAME_BLOCK, MSG, SOUND, POLL_EVERY_TICKS, frameKey, loadFrames, frameCount, identityOf, readRecord, frameList, unreadableCount,
 } from "../../src/behavior_pack/scripts/core/frames.js";
 import { memoryKV } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { SNAPSHOT_IDS, PROCESS_RANGES, encodeSnapshot, encodePhotoFrameRecord } from "../../src/behavior_pack/scripts/core/codec.js";
@@ -124,11 +124,12 @@ function rig(o = {}) {
         newItem: (/** @type {string} */ typeId, /** @type {number} */ amount) => ({ typeId, amount }),
     };
 
-    /** @param {string} id @param {{ gameMode?: string, permissionLevel?: number, slots?: any[], admin?: boolean }} [p] */
+    /** @param {string} id @param {{ gameMode?: string, permissionLevel?: number, slots?: any[], admin?: boolean, at?: { x: number, y: number, z: number }, dim?: string, health?: number }} [p] at: by default 3 blocks from the frame */
     function addPlayer(id, p = {}) {
         const inv = new Array(36).fill(undefined);
         (p.slots ?? []).forEach((s, i) => { inv[i] = s; });
         const pl = { id, name: `name-${id}`, isValid: true, gameMode: p.gameMode ?? "Survival", permissionLevel: p.permissionLevel ?? 1, inv, leftover: false, giveThrows: false, admin: p.admin === true };
+        Object.assign(pl, { location: p.at ?? { x: POS.x + 3, y: POS.y, z: POS.z }, dimension: { id: p.dim ?? DIM }, getComponent: () => ({ currentValue: p.health ?? 20 }) });
         players.set(id, pl);
         return pl;
     }
@@ -172,6 +173,8 @@ function rig(o = {}) {
         dbg: (/** @type {string} */ m) => dbgs.push(m),
         error: (/** @type {string} */ w, /** @type {unknown} */ e) => errors.push([w, String(e)]),
         playerById: (/** @type {string} */ id) => players.get(id),
+        players: () => [...players.values()],
+        isSpectator: (/** @type {any} */ p) => p.gameMode === "Spectator",
         valid: (/** @type {any} */ p) => !!p && p.isValid,
         isAdmin: (/** @type {any} */ p) => p.admin === true,
         playerReading: (/** @type {any} */ p) => ({ id: p.id, name: p.name, gameMode: p.gameMode, permissionLevel: p.permissionLevel }),
@@ -482,6 +485,7 @@ test("onBreak by a player: the snapshot goes into the breaker's inventory (entit
 
 test("onBreak with no player (commands, scripts) drops the snapshot at the frame centre and logs it; a full breaker too", () => {
     let r = rig({ record: recordJson("bw") });
+    r.addPlayer("near");
     r.dimension.setBlockType(POS, AIR);
     r.flush();
     assert.deepEqual(r.spawned.map((x) => [x.stack.typeId, x.loc]), [[SNAPSHOT_IDS.bw, centreOf(POS)]]);
@@ -489,12 +493,14 @@ test("onBreak with no player (commands, scripts) drops the snapshot at the frame
     assert.ok(r.logs.some((l) => l.includes("snapshot dropped")), r.logs.join("\n"));
     assert.ok(!r.logs.some((l) => /error/i.test(l)), "run.sh greps the word");
     r = rig({ record: recordJson("ir") });
+    r.addPlayer("near");
     const full = r.addPlayer("F1", { slots: new Array(36).fill({ typeId: "minecraft:dirt" }) });
     r.blocks.delete(pk(POS));
     r.eng.onBreak({ block: r.dimension.getBlock(POS), dimension: r.dimension, entitySource: { typeId: "minecraft:player", id: full.id } });
     assert.deepEqual(r.spawned.map((x) => x.stack.typeId), [SNAPSHOT_IDS.ir], "the leftover drops (decision 19)");
     // a mob as the source counts as no player
     r = rig({ record: recordJson("ir") });
+    r.addPlayer("near");
     r.blocks.delete(pk(POS));
     r.eng.onBreak({ block: r.dimension.getBlock(POS), dimension: r.dimension, entitySource: { typeId: "minecraft:wither", id: "-5" } });
     assert.equal(r.spawned.length, 1);
@@ -515,8 +521,9 @@ test("onBreak when the frame was replaced by itself keeps the record and repairs
     assert.deepEqual(r.errors, []);
 });
 
-test("dup over loss: a removal whose snapshot can't be spawned keeps the record (no ctx.error, one log line); the poll drops it later", () => {
+test("dup over loss: a removal whose snapshot can't be spawned keeps the record (no ctx.error, one log line); the poll hands it over later", () => {
     const r = rig({ record: recordJson("night"), pic: 3 });
+    r.addPlayer("near");
     r.fail.spawn = true; // spawnItem refused (an unloaded or not ticking chunk)
     r.dimension.setBlockType(POS, AIR); // a command or a script: onBreak with no player
     r.flush();
@@ -529,23 +536,26 @@ test("dup over loss: a removal whose snapshot can't be spawned keeps the record 
     assert.ok(!r.logs.some((l) => /error/i.test(l)), "run.sh greps the word");
     assert.deepEqual([r.eng.stats.kept, r.eng.stats.deferred], [1, 1]);
     assert.ok(r.dbgs.some((m) => m.includes("snapshot drop deferred")), r.dbgs.join("\n"));
-    // the poll: a wrong reading, its re-read → the removal, still refused → kept again (no second log line)
+    // the poll: a wrong reading, its re-read → a full inventory near: it waits
+    const near = /** @type {any} */ (r.ctx.playerById("near"));
+    near.inv.fill({ typeId: "minecraft:dirt" });
     assert.equal(r.eng.pollKey(KEY, r.tick), "wrong_once");
     r.advance(RECHECK_TICKS);
     assert.ok(r.kv.get(KEY));
-    assert.equal(r.eng.stats.kept, 2);
+    assert.deepEqual([r.eng.stats.kept, r.eng.stats.waiting], [1, 1]);
     assert.equal(r.logs.filter((l) => l.includes("could not be dropped yet")).length, 1, "logged once per record");
-    // the chunk ticks again: the next visit drops the snapshot at the frame and ends the record
-    r.fail.spawn = false;
+    // room again: the next visit hands the snapshot over and ends the record; nothing was ever spawned
+    near.inv[7] = undefined;
     assert.equal(r.eng.pollKey(KEY, r.tick + POLL_EVERY_TICKS), "removed");
     assert.equal(r.kv.get(KEY), undefined);
-    assert.deepEqual(r.spawned.map((x) => [x.stack.typeId, x.loc]), [[SNAPSHOT_IDS.night, centreOf(POS)]]);
-    assert.ok(r.logs.some((l) => l.includes("is gone (no onBreak): snapshot dropped")));
+    assert.deepEqual([near.inv[7]?.typeId, r.spawned.length], [SNAPSHOT_IDS.night, 0]);
+    assert.ok(r.logs.some((l) => l.includes("is gone: snapshot handed to a player")));
     assert.deepEqual(r.errors, []);
 });
 
 test("dup over loss: a record whose snapshot item can't be built is kept as well (that one is a ctx.error)", () => {
     const r = rig({ record: recordJson("bw") });
+    r.addPlayer("near");
     r.ctx.items.newSnapshot = () => { throw new RangeError("no such item"); };
     r.blocks.delete(pk(POS));
     r.eng.onBreak({ block: r.dimension.getBlock(POS), dimension: r.dimension });
@@ -558,6 +568,7 @@ test("dup over loss: a record whose snapshot item can't be built is kept as well
 test("a loaded chunk that is not ticking: the poll's pop and repair and the support check's pop are 'unknown' — no ctx.error, retried", () => {
     // the poll pops a floating full frame
     let r = rig({ record: recordJson("color"), pic: 2 });
+    r.addPlayer("near");
     r.blocks.delete(pk(WALL));
     r.fail.setBlockType = true;
     assert.equal(r.eng.pollKey(KEY, 100), "unknown");
@@ -568,9 +579,11 @@ test("a loaded chunk that is not ticking: the poll's pop and repair and the supp
     r.fail.setBlockType = false;
     assert.equal(r.eng.pollKey(KEY, 180), "popped");
     r.flush();
-    assert.deepEqual(r.spawned.map((x) => x.stack.typeId).sort(), [FRAME_BLOCK, SNAPSHOT_IDS.color].sort());
+    assert.deepEqual(r.spawned.map((x) => x.stack.typeId), [FRAME_BLOCK], "the frame drops, the snapshot is handed over");
+    assert.equal(r.ctx.playerById("near").inv[0]?.typeId, SNAPSHOT_IDS.color);
     // the poll repairs a picture
     r = rig({ record: recordJson("ir"), pic: 0 });
+    r.addPlayer("near");
     r.fail.setPermutation = true;
     assert.equal(r.eng.pollKey(KEY, 100), "unknown");
     assert.deepEqual(r.errors, []);
@@ -579,6 +592,7 @@ test("a loaded chunk that is not ticking: the poll's pop and repair and the supp
     assert.equal(r.frame()?.states[PIC_STATE], 4);
     // the support check after an explosion
     r = rig();
+    r.addPlayer("near");
     r.blocks.delete(pk(WALL));
     r.fail.setBlockType = true;
     r.eng.queueSupport({ location: WALL }, r.dimension);
@@ -683,6 +697,7 @@ test("break guard: a full frame + no free slot → cancel and 'Make room…' (de
 
 test("support: a player breaks the wall → 1 tick later the frame pops (frame item, break sound) and onBreak drops its snapshot", () => {
     const r = rig({ record: recordJson("color"), pic: 2 });
+    r.addPlayer("near");
     install(/** @type {any} */ (r.ctx), r.mc, { renderer: NullWallRenderer });
     r.blocks.delete(pk(WALL));
     const h = r.handlers.get("after.playerBreakBlock")?.[0];
@@ -728,6 +743,7 @@ test("support: a cell next to two removed blocks is checked once and still pops 
 
 test("support: an explosion's removed blocks are checked in one deferred pass, spread over ticks by the read budget", () => {
     const r = rig({ record: recordJson("bw"), pic: 1 });
+    r.addPlayer("near");
     r.blocks.delete(pk(WALL));
     for (let i = 0; i < 100; i++) r.eng.queueSupport({ location: { x: 200 + i, y: 64, z: 200 } }, r.dimension);
     r.eng.queueSupport({ location: WALL }, r.dimension);
@@ -743,8 +759,9 @@ test("support: an explosion's removed blocks are checked in one deferred pass, s
 
 // ── the poll ───────────────────────────────────────────────────────────────────
 
-test("poll: a foreign setPermutation (no onBreak) is read again 5 ticks later and removed by the no-player path", () => {
+test("poll: a foreign setPermutation (no onBreak) is read again 5 ticks later and its snapshot goes to the player near", () => {
     const r = rig({ record: recordJson("color"), pic: 2 });
+    r.addPlayer("near");
     install(/** @type {any} */ (r.ctx), r.mc, { renderer: NullWallRenderer });
     r.blocks.set(pk(POS), { typeId: "minecraft:stone", states: {} });
     r.setTick(40 * 100 + POLL_OFFSET - 1);
@@ -755,12 +772,121 @@ test("poll: a foreign setPermutation (no onBreak) is read again 5 ticks later an
     assert.ok(r.kv.get(KEY));
     r.advance(1);
     assert.equal(r.kv.get(KEY), undefined, "the second wrong reading removed it");
-    assert.deepEqual(r.spawned.map((x) => x.stack.typeId), [SNAPSHOT_IDS.color]);
-    assert.ok(r.logs.some((l) => l.includes("is gone (no onBreak)")));
+    assert.deepEqual([r.ctx.playerById("near").inv[0]?.typeId, r.spawned.length], [SNAPSHOT_IDS.color, 0]);
+    assert.ok(r.logs.some((l) => l.includes("is gone: snapshot handed")));
+});
+
+test("poll: the snapshot of a frame that is gone waits for a player who can take it, who is told; nobody, a far one, a spectator, another dimension, a full inventory, view-only, dead: it stays", () => {
+    const r = rig({ record: recordJson("color"), pic: 2 });
+    r.blocks.set(pk(POS), { typeId: "minecraft:air", states: {} }); // broken under an older version, which kept the record
+    assert.equal(r.eng.pollKey(KEY, 100), "wrong_once");
+    assert.equal(r.eng.pollKey(KEY, 140), "waiting", "nobody online");
+    const c = centreOf(POS);
+    const far = r.addPlayer("far", { at: { x: c.x + TAKER_NEAR + 0.1, y: c.y, z: c.z } });
+    r.addPlayer("ghost", { gameMode: "Spectator", at: c });
+    r.addPlayer("nether", { at: c, dim: "minecraft:nether" });
+    r.addPlayer("gone", { at: c }).isValid = false;
+    const full = r.addPlayer("full", { at: c, slots: new Array(36).fill({ typeId: "minecraft:dirt" }) });
+    r.addPlayer("adventure", { at: c, gameMode: "Adventure" });
+    r.addPlayer("visitor", { at: c, permissionLevel: 0 });
+    r.addPlayer("dead", { at: c, health: 0 });
+    Object.defineProperty(r.addPlayer("leaving", { at: c }), "location", { get() { throw new Error("left"); } });
+    for (let t = 180; t < 180 + 40 * 200; t += 40) assert.equal(r.eng.pollKey(KEY, t), "waiting");
+    assert.ok(r.kv.get(KEY) && r.ctx.frames.index.has(KEY), "the record is there after all that time");
+    assert.deepEqual([r.spawned.length, r.msgs.length, r.eng.stats.waiting], [0, 0, 201]);
+    assert.equal(r.logs.filter((l) => l.includes("waits for a player who can take it")).length, 1, "logged once");
+    // every round looks at the waiting ones: whoever comes gets it at the next round, the nearest of two
+    far.location = { x: c.x + TAKER_NEAR, y: c.y, z: c.z };
+    const second = r.addPlayer("second", { at: { x: c.x, y: c.y - TAKER_NEAR + 1, z: c.z } });
+    r.addPlayer("third", { at: { x: c.x, y: c.y + TAKER_NEAR - 0.5, z: c.z } });
+    assert.equal(TAKER_NEAR, 8);
+    r.eng.pollBatch(9000);
+    assert.equal(r.kv.get(KEY), undefined);
+    assert.deepEqual([second.inv[0]?.typeId, far.inv[0], full.inv[0].typeId, r.spawned.length], [SNAPSHOT_IDS.color, undefined, "minecraft:dirt", 0]);
+    assert.deepEqual(r.msgs.map((m) => [m.p, m.key]), [["second", MSG.handed]], "the one who got it is told, once");
+    assert.deepEqual(r.errors, []);
+});
+
+test("nobody near: a frame removed by a command, one without its wall, an explosion: the record waits and nothing lies on the ground; a passer-by gets it although 40 records are polled in turn", () => {
+    const r = rig({ record: recordJson("night"), pic: 3 });
+    for (let i = 0; i < 40; i++) {
+        const pos = { dim: DIM, x: 100 + 2 * i, y: 64, z: 10 };
+        r.kv.set(frameKey(pos), recordJson("bw"));
+        r.blocks.set(pk(pos), { typeId: FRAME_BLOCK, states: { [PIC_STATE]: 1, [FACE_STATE]: "north" } });
+        r.blocks.set(pk({ ...pos, z: 11 }), { typeId: "minecraft:stone", states: {} });
+    }
+    r.ctx.frames = loadFrames(r.kv).frames;
+    const wall = r.blocks.get(pk(WALL));
+    r.blocks.delete(pk(WALL));
+    assert.equal(r.eng.pollKey(KEY, 100), "waiting");
+    assert.ok(r.frame() && r.kv.get(KEY), "the frame stays up without its wall");
+    r.blocks.set(pk(WALL), /** @type {any} */ (wall));
+    assert.equal(r.eng.pollKey(KEY, 140), "ok", "the wall is back");
+    r.blocks.delete(pk(WALL));
+    r.eng.queueSupport({ location: WALL }, r.dimension);
+    r.advance(1);
+    assert.ok(r.frame() && r.kv.get(KEY), "an explosion with nobody near: the full frame stays up too");
+    assert.equal(r.logs.filter((l) => l.includes("waits for a player who can take it")).length, 2, "said again for the second loss, once each");
+    r.blocks.set(pk(WALL), /** @type {any} */ (wall));
+    r.dimension.setBlockType(POS, AIR);
+    r.flush();
+    assert.ok(r.kv.get(KEY));
+    assert.deepEqual([r.spawned.length, r.eng.stats.waiting], [0, 3]);
+    r.ctx.frames.cursor = 8; // the round's own eight are others
+    const polled = r.eng.stats.polled;
+    r.addPlayer("far", { at: { x: 0, y: 200, z: 0 } });
+    r.eng.pollBatch(r.tick);
+    assert.equal(r.eng.stats.polled - polled, 8, "nobody near: no reads for the waiting one");
+    r.ctx.frames.cursor = 8;
+    const p = r.addPlayer("walker");
+    r.eng.pollBatch(r.tick);
+    r.advance(RECHECK_TICKS);
+    assert.deepEqual([p.inv[0]?.typeId, r.kv.get(KEY)], [SNAPSHOT_IDS.night, undefined]);
+    assert.deepEqual([r.spawned.length, r.errors.length], [0, 0]);
+});
+
+test("a full frame without its wall: a player with no room or in Adventure looks at it and it stays up; with room it comes off; the poll hands its snapshot to a player on the floor below", () => {
+    for (const [who, over] of /** @type {[string, any][]} */ ([["full", { slots: new Array(36).fill({ typeId: "minecraft:dirt" }) }], ["adventure", { gameMode: "Adventure" }]])) {
+        const r = rig({ record: recordJson("ir"), pic: 4 });
+        r.addPlayer(who, over);
+        r.blocks.delete(pk(WALL));
+        assert.equal(commitFrame(r.ctx.frames, { type: "tap", pos: POS, playerId: who }, r.eng.env, r.tick).outcome, "view", who);
+        assert.equal(r.eng.pollKey(KEY, 100), "waiting", who);
+        assert.ok(r.frame() && r.kv.get(KEY), who);
+        assert.equal(r.spawned.length, 0, who);
+    }
+    const r = rig({ record: recordJson("ir"), pic: 4 });
+    r.blocks.delete(pk(WALL));
+    const c = centreOf(POS), below = r.addPlayer("below", { at: { x: c.x, y: c.y - 7, z: c.z } });
+    assert.equal(r.eng.pollKey(KEY, 100), "popped");
+    r.flush();
+    assert.deepEqual([below.inv[0]?.typeId, below.inv[1], r.kv.get(KEY), r.frame()], [SNAPSHOT_IDS.ir, undefined, undefined, undefined]);
+    assert.deepEqual(r.spawned.map((x) => x.stack.typeId), [FRAME_BLOCK]);
+    assert.deepEqual(r.msgs.map((m) => [m.p, m.key]), [["below", MSG.handed]]);
+    const t = rig({ record: recordJson("ir"), pic: 4 });
+    t.addPlayer("tapper");
+    t.blocks.delete(pk(WALL));
+    assert.equal(commitFrame(t.ctx.frames, { type: "tap", pos: POS, playerId: "tapper" }, t.eng.env, t.tick).outcome, "popped");
+    t.flush();
+    assert.deepEqual(t.spawned.map((x) => x.stack.typeId).sort(), [FRAME_BLOCK, SNAPSHOT_IDS.ir].sort(), "a tap: at the frame, as before");
+    assert.equal(t.kv.get(KEY), undefined);
+});
+
+test("a breaker who has left before the break is worked off, nobody near: the snapshot waits; an index entry without a record comes off its missing wall", () => {
+    const r = rig({ record: recordJson("ir"), pic: 4 });
+    r.blocks.delete(pk(POS));
+    r.eng.onBreak({ block: r.dimension.getBlock(POS), dimension: r.dimension, entitySource: { typeId: "minecraft:player", id: "gone" } });
+    assert.ok(r.kv.get(KEY));
+    assert.equal(r.spawned.length, 0);
+    const e = rig({ record: recordJson("ir"), pic: 4 });
+    e.kv.set(KEY, undefined);
+    e.blocks.delete(pk(WALL));
+    assert.equal(e.eng.pollKey(KEY, 100), "popped");
 });
 
 test("poll: our frame back in time cancels the removal; an unloaded chunk is unknown; a wrong pic is repaired; lost support pops", () => {
     const r = rig({ record: recordJson("night"), pic: 1 });
+    r.addPlayer("near");
     assert.equal(r.eng.pollKey(KEY, 100), "repaired");
     assert.equal(r.frame()?.states[PIC_STATE], 3);
     r.blocks.set(pk(POS), { typeId: "minecraft:stone", states: {} });

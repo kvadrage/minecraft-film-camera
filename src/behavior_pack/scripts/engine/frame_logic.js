@@ -8,7 +8,7 @@
 // decision-14 leftover rule: nothing is dropped), ctx.items.clearSlot for a hang, ctx.items.newSnapshot to turn a record
 // back into an item, and dimension.spawnItem ONLY for the two drop exceptions (decision 19: removed with no player or a
 // leftover at the break; decision 22: lost support) plus the frame item of a pop. A snapshot that can't be spawned
-// keeps its record ("kept": the poll retries the drop) — never a lost snapshot.
+// keeps its record ("kept"), and so does one nobody near could take ("waiting"): the poll hands it to a player who comes.
 //
 // ENGINE.frames (registry.js):
 //   tap(player, press)       the press engine (a press on our frame, any item or none): commitFrame tap → hang, the
@@ -31,7 +31,8 @@
 // after.playerBreakBlock / after.blockExplode (1 tick later: the side neighbours of each removed block — a frame that
 // hung on it pops), after.playerPlaceBlock (a frame placed where a record outlived its block adopts it at once).
 // Periodic: the poll, 8 records per 40 ticks round-robin (loaded chunks only; a wrong reading is re-read 5 ticks later,
-// the second one ≥ 3 ticks apart removes the record by the no-player path). The poll and the support check act with no
+// the second one ≥ 3 ticks apart removes the record by the no-player path, once a player who can take it is within
+// TAKER_NEAR blocks; a record known to wait is looked at every round while somebody is near). The poll and the support check act with no
 // player nearby: a write the engine refuses there (a loaded chunk that is not ticking, S16) makes the frame "unknown"
 // for that round (counted in stats.deferred, no ctx.error), like an unloaded chunk.
 // Fail safe: every handler is isolated (the dispatcher, ctx.every, ctx.run and this module's own try/catch); one frame's
@@ -39,8 +40,8 @@
 
 import { ENGINE, implement } from "./registry.js";
 import {
-    FRAME_BLOCK, MSG, POLL_EVERY_TICKS, WRONG_READING_GAP, breakGuard, clampPic, commitFrame, frameKey, identityOf,
-    isSnapshotType, neighbourFrames, nextPollKeys, parseFrameKey,
+    FRAME_BLOCK, MSG, TAKER_NEAR, POLL_EVERY_TICKS, WRONG_READING_GAP, breakGuard, clampPic, commitFrame, frameKey, identityOf,
+    isSnapshotType, isViewOnly, neighbourFrames, nextPollKeys, parseFrameKey,
 } from "../core/frames.js";
 import { wallRenderer } from "./frame_wall.js";
 
@@ -73,6 +74,8 @@ import { wallRenderer } from "./frame_wall.js";
  * @property {(m: string) => void} [dbg] only while /filmcam:debug is on
  * @property {(where: string, err: unknown) => void} error
  * @property {(id: string) => any} playerById
+ * @property {() => any[]} players
+ * @property {(p: any) => boolean} isSpectator
  * @property {(p: any) => boolean} valid
  * @property {(p: any) => boolean} isAdmin
  * @property {(p: any) => PlayerReading} playerReading
@@ -232,6 +235,24 @@ export function createFrameEnv(ctx, mc, hooks = {}) {
             const p = player(id);
             return p ? ctx.playerReading(p) : undefined;
         },
+        taker(pos) {
+            const c = centreOf(pos), dim = dimOf(pos)?.id;
+            /** @type {string | undefined} */
+            let id;
+            let best = TAKER_NEAR * TAKER_NEAR;
+            for (const p of ctx.players()) {
+                try {
+                    if (!ctx.valid(p) || ctx.isSpectator(p) || p.dimension.id !== dim) continue;
+                    const l = p.location, d = (l.x - c.x) ** 2 + (l.y - c.y) ** 2 + (l.z - c.z) ** 2;
+                    if (d > best || isViewOnly(ctx.playerReading(p)) || !ctx.items.hasFreeSlot(p)) continue;
+                    const health = p.getComponent("minecraft:health");
+                    if (health && !(health.currentValue > 0)) continue; // on the death screen
+                    best = d;
+                    id = p.id;
+                } catch { /* leaving: not near */ }
+            }
+            return id;
+        },
         readSlot(id, slot) {
             const p = player(id);
             if (!p) return undefined;
@@ -318,11 +339,12 @@ export function createFrameEnv(ctx, mc, hooks = {}) {
 export function createFrameEngine(ctx, mc, o = {}) {
     /**
      * Counters for diagnostics and the E2E. kept: removals whose snapshot could not be dropped yet (the record stays);
+     * waiting: records whose frame or wall was found gone with nobody near who can take the snapshot;
      * deferred: writes or drops the engine refused with no player nearby (the frame was "unknown" that round);
      * unreadable: commits that met a record this version cannot read and left it alone; cleared: such records an
      * operator deleted.
      */
-    const stats = { taps: 0, hung: 0, taken: 0, breaks: 0, popped: 0, removed: 0, polled: 0, adopted: 0, guarded: 0, supportChecks: 0, kept: 0, deferred: 0, unreadable: 0, cleared: 0 };
+    const stats = { taps: 0, hung: 0, taken: 0, breaks: 0, popped: 0, removed: 0, polled: 0, adopted: 0, guarded: 0, supportChecks: 0, kept: 0, waiting: 0, deferred: 0, unreadable: 0, cleared: 0 };
     const env = createFrameEnv(ctx, mc, {
         deferred(what, pos, err) {
             stats.deferred++;
@@ -338,6 +360,8 @@ export function createFrameEngine(ctx, mc, o = {}) {
     const renderer = () => o.renderer ?? wallRenderer();
     /** Keys whose "kept" line was logged: once per record until a commit settles it. @type {Set<string>} */
     const keptLogged = new Set();
+    /** Keys whose snapshot waits for a player: logged once, looked at in every round of the poll. @type {Set<string>} */
+    const waiting = new Set();
 
     /** @param {string} key @param {FrameRecord} record @param {FramePos} pos */
     function show(key, record, pos) {
@@ -361,7 +385,7 @@ export function createFrameEngine(ctx, mc, o = {}) {
     }
     /**
      * Book-keeping after any commit: the renderer (show for a hang, an adoption or repair with its record, a frame
-     * replaced by itself; hide when the record is gone), the counters, the once-per-record "kept" line.
+     * replaced by itself; hide when the record is gone), the counters, the once-per-record "kept" and "waiting" lines.
      * @param {string} key @param {FramePos} pos @param {FrameResult} r
      */
     function settle(key, pos, r) {
@@ -379,9 +403,17 @@ export function createFrameEngine(ctx, mc, o = {}) {
                     ctx.log(`photo frame ${key}: its snapshot could not be dropped yet — the record stays and the poll tries again`);
                 }
                 break;
+            case "waiting":
+                stats.waiting++;
+                if (!waiting.has(key)) {
+                    waiting.add(key);
+                    ctx.log(`photo frame ${key} has lost its place: the snapshot waits for a player who can take it`);
+                }
+                break;
             default: break;
         }
         if (r.ok && keptLogged.has(key)) keptLogged.delete(key);
+        if (r.ok || r.outcome === "unreadable") waiting.delete(key);
         if (r.ok && r.record && (r.outcome === "hung" || r.outcome === "replaced" || r.outcome === "repaired")) show(key, r.record, pos);
         else if (GONE_OUTCOMES.has(r.outcome)) hide(key);
     }
@@ -579,8 +611,8 @@ export function createFrameEngine(ctx, mc, o = {}) {
     const rechecks = new Set();
     /**
      * One record of the poll (core commitFrame poll): unloaded → unknown; not our frame → a wrong reading (re-read
-     * RECHECK_TICKS later; the second one removes the record by the no-player path — "kept" when its snapshot could not
-     * be dropped: the next visit retries); lost support → pop; pic repaired (a write the engine refuses → unknown).
+     * RECHECK_TICKS later; the second one removes the record by the no-player path: into the inventory of a
+     * player near, "waiting" while there is none: the next visit retries); lost support → pop; pic repaired (a write the engine refuses → unknown).
      * @param {string} key @param {number} now @returns {string} the outcome
      */
     function pollKey(key, now) {
@@ -592,11 +624,21 @@ export function createFrameEngine(ctx, mc, o = {}) {
             const r = commitFrame(ctx.frames, { type: "poll", pos }, env, now);
             if (r.outcome === "wrong_once") scheduleRecheck(key);
             settle(key, pos, r);
+            const near = r.msg && r.playerId ? env.player(r.playerId) : undefined;
+            if (near && r.msg) say(near, r.msg);
             return r.outcome;
         } catch (e) {
             ctx.error("frames: poll", e);
             return "error";
         }
+    }
+    /** Where the players are, in any dimension: read once a round, however many records wait. */
+    function whereabouts() {
+        const at = [];
+        for (const p of ctx.players()) {
+            try { at.push(p.location); } catch { /* leaving */ }
+        }
+        return at;
     }
     /** @param {string} key */
     function scheduleRecheck(key) {
@@ -610,7 +652,15 @@ export function createFrameEngine(ctx, mc, o = {}) {
     /** The periodic poll: POLL_BATCH records round-robin (ctx.every, every POLL_EVERY_TICKS). @param {number} now */
     function pollBatch(now) {
         if (!ctx.ready) return;
-        for (const key of nextPollKeys(ctx.frames)) pollKey(key, now);
+        const keys = new Set(nextPollKeys(ctx.frames));
+        const at = waiting.size ? whereabouts() : [];
+        for (const key of waiting) {
+            const pos = parseFrameKey(key);
+            if (!pos || !ctx.frames.index.has(key)) { waiting.delete(key); continue; }
+            const c = centreOf(pos);
+            if (at.some((l) => (l.x - c.x) ** 2 + (l.y - c.y) ** 2 + (l.z - c.z) ** 2 <= TAKER_NEAR * TAKER_NEAR)) keys.add(key);
+        }
+        for (const key of keys) pollKey(key, now);
     }
 
     /**

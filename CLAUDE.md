@@ -940,6 +940,19 @@ whose own light cell reads 0 / 0 takes the light of the cell the ray came throug
 the console line (`capture.farStatus`) say with / without / the last one's word (farVerdict; where no ray met sleeping land
 and none ended early the picture's words decide: far with a block at depth code 28 or deeper, 68 blocks, else "nothing far in
 view"), and for the reader how far land is in memory in the direction they face.
+**A Photo Frame's snapshot waits for a player (0.3, 2026-12-25; found by run-upgrade.sh, widened after its review).** Under
+0.2.1 a broken frame keeps a 0.3 snapshot's record (it can't read it); back under 0.3 the poll found no frame there and dropped
+the snapshot on the ground with nobody near, where an item is gone after five minutes. The same loss waited wherever no player's
+hand is in it: a command or another add-on takes the frame, fire or an explosion takes its wall. The rule now: with no breaker a
+snapshot leaves its record only while a player who can take it is within TAKER_NEAR 8 blocks (`core/frames.js`; `env.taker` in
+`engine/frame_logic.js`: the nearest one alive, with a free slot, not view-only, no spectator); else the outcome is "waiting".
+A full frame whose wall is gone stays up until then (`popsNow`: tap, hang, take, support check and poll alike) and is looked at,
+taken from and broken like any other: so a player with a full inventory, or in Adventure, does not bring it down. The poll puts
+the snapshot into that player's inventory and tells them ('You got the snapshot from a broken Photo Frame'); what a player or a
+command does beside it (the wall broken, a tap, /setblock) drops frame and snapshot at the frame as before (decisions 19 and
+22; the waiting is the lead's refinement of them, reversible). A waiting record counts in the caps, is looked at in every round
+of the poll while somebody is near (`waiting` in frame_logic.js; after a world load it is found by the ordinary round, at worst
+about 32 s with 128 records), and a new frame placed there still adopts it. A breaker with a full inventory: as before.
 **v0.2 rules (2026-12-17; the plan `docs/v0.2-PLAN.md`, measurements `spikes/stage2/FINDINGS.md`):** the shutter is
 instant — the frame is RESERVED on the film in the shutter tick (the camera counts it, 'Click!' and
 `filmcam.camera.shutter` at once: the photographer by player.playSound, others within 16 blocks at the

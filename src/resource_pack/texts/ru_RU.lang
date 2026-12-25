@@ -82,6 +82,7 @@ filmcam.msg.frame.empty=Фоторамка пуста
 filmcam.msg.frame.hold=Возьмите снимок, чтобы повесить его сюда
 filmcam.msg.frame.view_only=Здесь можно только смотреть
 filmcam.msg.frame.limit=Достигнут предел фоторамок: %s
+filmcam.msg.frame.handed=Вы получили снимок из сломанной фоторамки
 ## Darkroom Table (counts as 'Label: N' or 'Name ×N', so Russian needs no plural forms)
 filmcam.msg.dark.film=Отснятая плёнка ∙ кадров: %s ∙ %s
 filmcam.msg.dark.process=Процесс: %s

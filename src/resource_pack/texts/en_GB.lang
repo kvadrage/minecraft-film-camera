@@ -79,6 +79,7 @@ filmcam.msg.frame.empty=This frame is empty
 filmcam.msg.frame.hold=Hold a Snapshot to hang it here
 filmcam.msg.frame.view_only=You can only look here
 filmcam.msg.frame.limit=Photo Frame limit reached: %s
+filmcam.msg.frame.handed=You got the snapshot from a broken Photo Frame
 ## Darkroom Table (counts as 'Label: N' or 'Name ×N', so Russian needs no plural forms)
 filmcam.msg.dark.film=Exposed Film ∙ frames: %s ∙ %s
 filmcam.msg.dark.process=Process: %s

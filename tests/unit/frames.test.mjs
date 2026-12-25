@@ -52,6 +52,8 @@ function world(o = {}) {
     /** @type {any[]} */
     const log = [];
     const fail = { drop: false, setAir: false, setPic: false };
+    /** Who is near and can take a snapshot. @type {{ id: string | undefined }} */
+    const near = { id: "N1" };
     /** @type {[string, string][]} */
     const deferred = [];
     const kv0 = memoryKV();
@@ -97,6 +99,7 @@ function world(o = {}) {
             p.items.push(item);
             return true;
         },
+        taker: () => near.id,
         drop: (_pos, item) => {
             if (fail.drop) return false;
             log.push(["drop", item.typeId]);
@@ -113,7 +116,8 @@ function world(o = {}) {
         deferred: (what, _pos, err) => deferred.push([what, String(err)]),
     };
     const fs = loadFrames(kv).frames;
-    return { fs, env, kv: kv0, log, blocks, supports, players, addPlayer, fail, deferred, block: () => blocks.get(pk(POS)) };
+    addPlayer("N1");
+    return { fs, near, env, kv: kv0, log, blocks, supports, players, addPlayer, fail, deferred, block: () => blocks.get(pk(POS)) };
 }
 
 /** The tap/hang `held` for a slot holding a snapshot. @param {ReturnType<typeof snapshot>} s */
@@ -559,7 +563,7 @@ test("onBreak drops the snapshot at the frame with no player (decision 19) or wh
     assert.equal(w.kv.map.has(KEY), false);
 });
 
-test("dup over loss: a snapshot that could not be dropped keeps its record ('kept'); the poll's removal retries until it drops", () => {
+test("dup over loss: a snapshot that could not be dropped keeps its record ('kept'); the poll hands it to a player near, 'waiting' while nobody can take it", () => {
     // onBreak with no player (or a full breaker): nothing could be spawned → the record and the index entry stay
     let w = world({ record: recordJson("bw") });
     w.fail.drop = true;
@@ -574,20 +578,36 @@ test("dup over loss: a snapshot that could not be dropped keeps its record ('kep
     assert.equal(r.outcome, "kept", "a full breaker and no drop");
     assert.deepEqual(w.log, [["give", "P1", SNAPSHOT_IDS.ir]]);
     assert.ok(w.kv.map.has(KEY));
-    // the block is not our frame any more: the poll's removal after two wrong readings — kept while the drop fails …
+    // the block is not our frame any more: the poll's removal after two wrong readings — nobody near, or the item does not go in: waiting …
+    w.near.id = undefined;
     const b = /** @type {any} */ (w.block());
     b.typeId = "minecraft:stone";
     assert.equal(commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 100).outcome, "wrong_once");
     r = commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 105);
-    assert.deepEqual([r.ok, r.outcome], [false, "kept"]);
+    assert.deepEqual([r.ok, r.outcome], [false, "waiting"]);
+    w.near.id = "P1"; // full
+    assert.equal(commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 110).outcome, "waiting");
     assert.ok(w.kv.map.has(KEY) && w.fs.wrong.has(KEY), "the record and its first wrong reading stay");
-    // … and the next visit (no new first reading needed) drops it and deletes the record
-    w.fail.drop = false;
+    // … and the next visit (no new first reading needed) hands it over and deletes the record; nothing is dropped
+    w.near.id = "N1";
     w.log.length = 0;
     r = commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 145);
     assert.deepEqual([r.ok, r.outcome], [true, "removed"]);
-    assert.deepEqual(w.log.map((c) => c[0]), ["drop", "kv", "log"]);
+    assert.deepEqual(w.log.map((c) => c[0]), ["give", "kv", "log"]);
     assert.ok(!w.kv.map.has(KEY) && !w.fs.index.has(KEY) && !w.fs.wrong.has(KEY));
+    // nobody near: a break with no player, a frame without its wall (up it stays), the record in both; a full breaker's drops
+    w = world({ record: recordJson("bw"), pic: 1 });
+    w.near.id = undefined;
+    assert.equal(commitFrame(w.fs, { type: "break", pos: POS, newTypeId: "minecraft:air" }, w.env, 0).outcome, "waiting");
+    w.supports.set(pk(WALL), "air");
+    assert.equal(commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 40).outcome, "waiting");
+    assert.ok(w.log.length === 0 && w.kv.map.has(KEY) && w.block()?.typeId === FRAME_BLOCK);
+    w.near.id = "N1";
+    assert.equal(commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 80).outcome, "popped");
+    w = world({ record: recordJson("bw") });
+    w.near.id = undefined;
+    w.addPlayer("P1", { free: 0 });
+    assert.equal(commitFrame(w.fs, { type: "break", pos: POS, newTypeId: "minecraft:air", breakerId: "P1" }, w.env, 0).outcome, "dropped");
     // a frame placed there before the poll's removal adopts the kept record instead
     w = world({ record: recordJson("color"), pic: 0 });
     w.fail.drop = true;
@@ -714,7 +734,8 @@ test("poll: a foreign setPermutation is removed only after two wrong readings �
     assert.deepEqual(w.log, []);
     const r = commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 103);
     assert.deepEqual([r.ok, r.outcome], [true, "removed"]);
-    assert.deepEqual(w.log.map((c) => c[0]), ["drop", "kv", "log"], "the no-player removal: drop, delete, log");
+    assert.deepEqual(w.log.map((c) => c[0]), ["give", "kv", "log"], "handed to the player near, the record deleted, a log line");
+    assert.deepEqual([r.msg?.key, r.playerId], [MSG.handed, "N1"]);
     assert.equal(frameCount(w.fs), 0);
     assert.equal(commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 200).outcome, "no_record");
 });
@@ -738,7 +759,7 @@ test("poll: our frame again resets the wrong reading; an unloaded chunk is unkno
     w.supports.set(pk(WALL), "air");
     w.log.length = 0;
     assert.equal(commitFrame(w.fs, { type: "poll", pos: POS }, w.env, 210).outcome, "popped");
-    assert.deepEqual(w.log, [["setAir"], ["dropFrameItem"], ["sound", SOUND.pop]]);
+    assert.deepEqual(w.log.map((c) => c[0]), ["setAir", "dropFrameItem", "sound", "give", "kv", "log"], "the snapshot goes to the player near");
 });
 
 test("nextPollKeys: 8 records per pass, round-robin", () => {

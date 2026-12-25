@@ -91,6 +91,10 @@ function spySounds() {
 const near = (a, b, d = 0.01) => !!a && !!b && Math.abs(a.x - b.x) < d && Math.abs(a.y - b.y) < d && Math.abs(a.z - b.z) < d;
 /** Tap the frame with whatever the player holds in `slot` (a filmcam item or anything else). */
 const tapFrame = (sim, s, slot = 0) => sim.useItemInSlotOnBlock(slot, s.pos, Direction.North, FACE);
+/** The player 6 blocks from a frame: near enough for the add-on to count them (TAKER_NEAR 8), too far to pick an item up. */
+const standBy = (sim, s) => sim.teleport({ x: s.pos.x + 0.5, y: Y, z: s.pos.z - 5.5 });
+/** How many items with this snapshot the player carries. */
+const carried = (sim, snap) => { const c = sim.getComponent("minecraft:inventory").container; return [...Array(c.size).keys()].filter((i) => snapOf(c.getItem(i)) === snap.snap).length; };
 /**
  * A player with a snapshot in slot 0 taps the frame; resolves when the record exists (or after 20 ticks). It waits
  * out the press debounce first (DEBOUNCE_TICKS 10: a simulated player's isFirstEvent is not always true, so a tap
@@ -476,7 +480,7 @@ test("frames: a player breaks a full frame — the snapshot goes into their inve
     }
 }, { nocheats: true });
 
-test("frames: removed with no player — /setblock destroy and /fill drop the snapshot at the frame (decision 19); a frame replaced by a frame keeps its record", async () => {
+test("frames: removed by a command with a player near — /setblock destroy and /fill drop the snapshot at the frame (decision 19); a frame replaced by a frame keeps its record", async () => {
     const s = spot(2, 14), s2 = spot(6, 14), s3 = spot(10, 14), s4 = spot(13, 14);
     const breaks = spyBreaks();
     let paused = null;
@@ -492,7 +496,7 @@ test("frames: removed with no player — /setblock destroy and /fill drop the sn
         }
         const [snap, snap2, snap3, snap4] = snaps;
         check("four snapshots hung", [s, s2, s3, s4].every((sp) => !!M.ctx.kv.get(sp.key)), [s, s2, s3, s4].map((sp) => !!M.ctx.kv.get(sp.key)));
-        a.teleport({ x: Z.x0 + 30.5, y: Y, z: Z.z0 + 2.5 }); // far away: nobody picks the drops up
+        standBy(a, s);
         await sleep(5);
         cmd(`setblock ${s.pos.x} ${s.pos.y} ${s.pos.z} air destroy`);
         await waitFor(() => M.ctx.kv.get(s.key) === undefined, 20, 1);
@@ -503,6 +507,8 @@ test("frames: removed with no player — /setblock destroy and /fill drop the sn
             d1.snap === snap.snap && d1.pic === snap.pic && d1.name === "Field", drops.map((d) => [d.typeId, d.name]));
         check("…next to the frame's centre", !!d1 && Math.abs(d1.loc.x - s.centre.x) < 1.5 && Math.abs(d1.loc.z - s.centre.z) < 1.5, d1?.loc);
         check("…and destroy mode drops the frame item too (its loot)", drops.some((d) => d.typeId === FRAME_BLOCK), drops.map((d) => d.typeId));
+        standBy(a, s2);
+        await sleep(3);
         cmd(`fill ${s2.pos.x} ${s2.pos.y} ${s2.pos.z} ${s2.pos.x} ${s2.pos.y} ${s2.pos.z} air`);
         await waitFor(() => M.ctx.kv.get(s2.key) === undefined, 20, 1);
         await sleep(3);
@@ -536,7 +542,7 @@ test("frames: removed with no player — /setblock destroy and /fill drop the sn
     }
 }, { nocheats: true });
 
-test("frames: a foreign setPermutation (no onBreak) — the poll's second wrong reading drops the snapshot by the no-player path", async () => {
+test("frames: a foreign setPermutation (no onBreak) — the snapshot stays while nobody is near, then the poll hands it to the player who comes", async () => {
     const s = spot(14, 14);
     try {
         build(s);
@@ -547,15 +553,23 @@ test("frames: a foreign setPermutation (no onBreak) — the poll's second wrong 
         blockAt(s.pos)?.setPermutation(BlockPermutation.resolve("minecraft:stone"));
         await sleep(2);
         check("the record outlives the block for now (no onBreak for setPermutation, F29)", !!M.ctx.kv.get(s.key));
+        await sleep(POLL_WAIT);
+        check("nobody within 8 blocks: the record stays, nothing lies on the ground", !!M.ctx.kv.get(s.key) && M.ctx.frames.index.has(s.key) && itemsNear(s.centre, 3).length === 0);
         const t0 = system.currentTick;
+        const obs = observe(a);
+        const from = CAPTURE.calls.length;
+        a.teleport({ x: s.pos.x + 0.5, y: Y, z: s.pos.z - 4.5 });
         await waitFor(() => M.ctx.kv.get(s.key) === undefined, POLL_WAIT, 2);
         const took = system.currentTick - t0;
         await sleep(3);
         const drops = itemsNear(s.centre, 3);
+        const got = carried(a, snap);
         check("the poll removed the record (two wrong readings, re-read 5 ticks apart)", M.ctx.kv.get(s.key) === undefined && !M.ctx.frames.index.has(s.key), { took });
-        check("…and dropped the snapshot at the frame", drops.some((d) => d.snap === snap.snap), drops.map((d) => d.typeId));
-        info("ticks from the setPermutation to the removal", took);
+        check("…and the snapshot is in that player's inventory, once, nothing on the ground", got === 1 && !drops.some((d) => d.snap === snap.snap), { got, drops: drops.map((d) => d.typeId) });
+        if (obs) check("…and tells that player: 'You got the snapshot from a broken Photo Frame'", said(from, a, MSG.handed), CAPTURE.calls.slice(from).filter((c) => c.kind === "actionbar").map((c) => JSON.stringify(c.value).slice(0, 80)));
+        info("ticks from the player's coming to the removal", took);
     } finally {
+        captureEnd();
         await clear(s);
     }
 }, { nocheats: true });
@@ -608,11 +622,17 @@ test("frames: lost support pops the frame (decision 22) — a player breaks the 
             { frame: typeAt(sD.pos), wall: typeAt(sD.wall), pollSkipped: paused.skipped });
         paused.restore();
         paused = null;
+        const polls0 = frameInternals.engine?.stats.waiting ?? 0;
+        await waitFor(() => (frameInternals.engine?.stats.waiting ?? 0) > polls0, POLL_WAIT, 2);
+        await sleep(POLL_WAIT);
+        check("…and it stays up with its snapshot while nobody is near", typeAt(sD.pos) === FRAME_BLOCK && M.ctx.kv.get(sD.key) !== undefined && !itemsNear(sD.centre, 3).length,
+            { frame: typeAt(sD.pos), waiting: (frameInternals.engine?.stats.waiting ?? 0) - polls0, drops: itemsNear(sD.centre, 3).map((d) => d.typeId) });
+        standBy(c, sD);
         await waitFor(() => typeAt(sD.pos) === AIR, POLL_WAIT, 2);
         await sleep(3);
         drops = itemsNear(sD.centre, 2.5);
-        check("…the poll pops it: the frame item and the snapshot drop, the record is deleted", typeAt(sD.pos) === AIR && drops.some((d) => d.typeId === FRAME_BLOCK) &&
-            drops.some((d) => d.snap === snapD.snap) && M.ctx.kv.get(sD.key) === undefined, drops.map((d) => d.typeId));
+        check("…a player comes: the poll pops it, the frame item drops, the snapshot is in their inventory, once, the record is deleted", typeAt(sD.pos) === AIR && drops.some((d) => d.typeId === FRAME_BLOCK) &&
+            carried(c, snapD) === 1 && !drops.some((d) => d.snap === snapD.snap) && M.ctx.kv.get(sD.key) === undefined, { carried: carried(c, snapD), drops: drops.map((d) => d.typeId) });
         killItems();
         // E: an empty frame left floating by a command pops when tapped
         cmd(`setblock ${sE.wall.x} ${sE.wall.y} ${sE.wall.z} air`);
@@ -642,17 +662,21 @@ test("frames: lost support pops the frame (decision 22) — a player breaks the 
         await sleep(2);
         const pops0 = frameInternals.engine?.stats.popped ?? 0;
         dim.createExplosion({ x: sC.wall.x + 1, y: Y + 0.5, z: sC.wall.z + 1.5 }, 2, { breaksBlocks: true });
-        await waitFor(() => typeAt(sC.pos) === AIR && typeAt(sC2.pos) === AIR, 20, 1);
+        await waitFor(() => typeAt(sC2.pos) === AIR, 20, 1);
         await sleep(3);
         drops = itemsNear(sC.centre, 3);
-        check("an explosion breaks the wall: the frame pops (blockExplode → 1 tick later)", typeAt(sC.wall) !== "minecraft:dirt" && typeAt(sC.pos) === AIR,
+        check("an explosion breaks the wall, nobody near: the full frame stays up with its snapshot", typeAt(sC.wall) !== "minecraft:dirt" && typeAt(sC.pos) === FRAME_BLOCK && M.ctx.kv.get(sC.key) !== undefined,
             { wall: typeAt(sC.wall), frame: typeAt(sC.pos) });
-        check("…the frame item and the snapshot drop, the record is deleted", drops.some((d) => d.typeId === FRAME_BLOCK) && drops.some((d) => d.snap === snapC.snap) &&
-            M.ctx.kv.get(sC.key) === undefined, drops.map((d) => d.typeId));
-        check("…and the empty frame next to it pops as well (both frame items drop)", typeAt(sC2.wall) !== "minecraft:dirt" && typeAt(sC2.pos) === AIR &&
-            itemsNear({ x: sC.centre.x + 0.5, y: sC.centre.y, z: sC.centre.z }, 3).filter((d) => d.typeId === FRAME_BLOCK).length === 2 &&
-            (frameInternals.engine?.stats.popped ?? 0) - pops0 === 2,
+        check("…and no snapshot lies there", !drops.some((d) => d.snap === snapC.snap), drops.map((d) => d.typeId));
+        check("…the empty frame next to it pops (blockExplode → 1 tick later) and its item drops", typeAt(sC2.wall) !== "minecraft:dirt" && typeAt(sC2.pos) === AIR &&
+            itemsNear({ x: sC.centre.x + 0.5, y: sC.centre.y, z: sC.centre.z }, 3).filter((d) => d.typeId === FRAME_BLOCK).length === 1 &&
+            (frameInternals.engine?.stats.popped ?? 0) - pops0 === 1,
             { wall: typeAt(sC2.wall), frame: typeAt(sC2.pos), pops: (frameInternals.engine?.stats.popped ?? 0) - pops0, drops: drops.map((d) => d.typeId) });
+        standBy(c, sC);
+        await waitFor(() => M.ctx.kv.get(sC.key) === undefined, POLL_WAIT, 2);
+        await sleep(3);
+        check("…a player comes: the full frame pops and its snapshot is in their inventory, once", typeAt(sC.pos) === AIR && M.ctx.kv.get(sC.key) === undefined && carried(c, snapC) === 1 && !itemsNear(sC.centre, 6).some((d) => d.snap === snapC.snap),
+            { carried: carried(c, snapC), drops: itemsNear(sC.centre, 6).map((d) => d.typeId) });
     } finally {
         paused?.restore();
         sounds.restore();
@@ -937,8 +961,10 @@ test("frames: dup over loss — a snapshot that can't be dropped keeps its recor
         a.teleport({ x: s2.pos.x + 0.5, y: Y, z: s2.pos.z - 1.5 });
         await sleep(2);
         const snap2 = await hang(a, s2, "night");
-        a.teleport({ x: Z.x0 + 30.5, y: Y, z: Z.z0 + 2.5 }); // far away: nobody picks a drop up
+        standBy(a, s);
         await sleep(3);
+        const paused = pausePoll(); // the poll hands the snapshot over without a drop: not before the check
+        restores.push(paused.restore);
         // 1. nothing can be spawned (as in a chunk that does not tick): the removal keeps the record
         const kept0 = frameInternals.engine?.stats.kept ?? 0;
         restores.push(swapEnv("drop", () => false));
@@ -949,11 +975,12 @@ test("frames: dup over loss — a snapshot that can't be dropped keeps its recor
             { type: typeAt(s.pos), kept: (frameInternals.engine?.stats.kept ?? 0) - kept0 });
         check("…and no snapshot lies there", !itemsNear(s.centre, 3).some((d) => d.snap === snap.snap), itemsNear(s.centre, 3).map((d) => d.typeId));
         (restores.pop())();
-        // the poll's wrong readings remove it now: the snapshot drops at the frame, the record ends
+        (restores.pop())();
+        // the poll's wrong readings remove it now: the snapshot goes to the player near, the record ends
         await waitFor(() => M.ctx.kv.get(s.key) === undefined, POLL_WAIT, 2);
         await sleep(3);
-        check("once a drop works again, the poll drops it at the frame and the record ends", M.ctx.kv.get(s.key) === undefined &&
-            itemsNear(s.centre, 3).some((d) => d.snap === snap.snap), itemsNear(s.centre, 3).map((d) => d.typeId));
+        check("the poll hands it to the player near and the record ends", M.ctx.kv.get(s.key) === undefined && carried(a, snap) === 1 &&
+            !itemsNear(s.centre, 3).some((d) => d.snap === snap.snap), { carried: carried(a, snap), drops: itemsNear(s.centre, 3).map((d) => d.typeId) });
         killItems(); // the first spot's drops lie 3 blocks from the second
         // 2. the poll's pop refused (setBlockType throws in a loaded chunk that is not ticking): unknown, no ctx.error
         const deferred0 = frameInternals.engine?.stats.deferred ?? 0;
@@ -969,8 +996,8 @@ test("frames: dup over loss — a snapshot that can't be dropped keeps its recor
         await waitFor(() => typeAt(s2.pos) === AIR, POLL_WAIT, 2);
         await sleep(3);
         const drops2 = itemsNear(s2.centre, 2.5);
-        check("…and the next round pops it (frame item, snapshot, record deleted)", typeAt(s2.pos) === AIR && M.ctx.kv.get(s2.key) === undefined &&
-            drops2.some((d) => d.typeId === FRAME_BLOCK) && drops2.some((d) => d.snap === snap2.snap), drops2.map((d) => d.typeId));
+        check("…and the next round pops it (the frame item drops, the snapshot goes to the player near, record deleted)", typeAt(s2.pos) === AIR && M.ctx.kv.get(s2.key) === undefined &&
+            drops2.some((d) => d.typeId === FRAME_BLOCK) && carried(a, snap2) === 1 && !drops2.some((d) => d.snap === snap2.snap), { carried: carried(a, snap2), drops: drops2.map((d) => d.typeId) });
     } finally {
         while (restores.length) (restores.pop())();
         await clear(s, s2);

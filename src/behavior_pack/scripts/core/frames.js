@@ -27,7 +27,7 @@
 // the caps, not polled, not listed) but remembered in Frames.unreadable; a tap, a hang and a take answer "unreadable"
 // ('This frame needs a newer Film Camera version') and change nothing — not the record, not the block's look; a break,
 // a pop and the poll's removal leave the record where it is (the frame item drops as usual), so the version that wrote it
-// finds it again — its own poll drops the snapshot there, or a frame placed there adopts it. The only way to delete one
+// finds it again — its own poll hands the snapshot to a player who comes near, or a frame placed there adopts it. The only way to delete one
 // is an operator's own choice: commitFrame "clear" (/filmcam:frames lists them with frameList's `unreadable` option).
 
 import { SNAPSHOT_IDS, encodePhotoFrameRecord, photoFrameRecordMax, pictureFormat, utf8Bytes } from "./codec.js";
@@ -45,6 +45,11 @@ export const PIC_OF_PROCESS = Object.freeze(/** @type {Readonly<Record<string, n
 /** The poll: this many records per POLL_EVERY_TICKS, round-robin. */
 export const POLL_BATCH = 8;
 export const POLL_EVERY_TICKS = 40;
+/**
+ * With no player's hand in it a snapshot leaves its record only while a player who can take it is this near, in blocks: an
+ * item on the ground is gone after five minutes, and a chunk ticks with its nearest player dozens of blocks away.
+ */
+export const TAKER_NEAR = 8;
 /** The poll removes a record only after two wrong readings at least this many ticks apart. */
 export const WRONG_READING_GAP = 3;
 export const VANILLA_FRAMES = Object.freeze(["minecraft:frame", "minecraft:glow_frame"]);
@@ -58,6 +63,7 @@ export const MSG = Object.freeze({
     damaged: "filmcam.msg.viewer.damaged",          // This snapshot is damaged
     unreadable: "filmcam.msg.frame.unreadable",     // This frame needs a newer Film Camera version (a record this version can't read)
     kept: "filmcam.msg.frame.kept",                 // The snapshot stays here for a newer version (its frame was broken)
+    handed: "filmcam.msg.frame.handed",             // You got the snapshot from a broken Photo Frame (the poll)
     vframeRefused: "filmcam.msg.vframe.refused",    // Item frames don't take exposed film or a camera with frames
     vframeSnapshot: "filmcam.msg.vframe.snapshot",  // Hang it in a Photo Frame to see the picture
 });
@@ -97,6 +103,7 @@ const INT_RE = /^-?(0|[1-9][0-9]*)$/;
  *   hasFreeSlot(playerId: string): boolean,
  *   setPic(pos: FramePos, pic: number): void,
  *   clearSlot(playerId: string, slot: number): void,
+ *   taker(pos: FramePos): string | undefined,
  *   give(playerId: string, item: SnapshotItem): boolean,
  *   drop(pos: FramePos, item: SnapshotItem): boolean,
  *   setAir(pos: FramePos): void,
@@ -106,7 +113,8 @@ const INT_RE = /^-?(0|[1-9][0-9]*)$/;
  *   deferred?(what: string, pos: FramePos, err: unknown): void,
  * }} FrameEnv
  *   readBlock: undefined in an unloaded chunk (unknown); readSupport: block.isAir → 'air', isLiquid → 'liquid';
- *   readPlayer: undefined when the player left; give: addItem → true when all was added (F18), false = a leftover
+ *   readPlayer: undefined when the player left; taker: the nearest player within TAKER_NEAR who can take
+ *   a snapshot (alive, a free slot, not view-only, no spectator); give: addItem → true when all was added (F18), false = a leftover
  *   (discarded, nothing dropped); drop: spawnItem at the frame centre → true when the item entity exists, false when
  *   nothing could be spawned (never throws; the record then stays); setAir: setBlockType('minecraft:air') (onBreak
  *   follows, deferred, and delivers the snapshot by the no-player path); dropFrameItem: one filmcam:photo_frame;
@@ -122,13 +130,15 @@ const INT_RE = /^-?(0|[1-9][0-9]*)$/;
  *   tap/hang held: the selected slot and the held item captured at the tap (typeId and snapshot identity);
  *   take ident: the snapshot the viewer showed (absent with admin: /filmcam:frames n); break: onBreak's e.block type
  *   (the new block) and entitySource's player id; clear: the operator's deletion of a record this version cannot read.
- * @typedef {{ ok: boolean, outcome: string, msg?: { key: string, args?: string[] }, record?: FrameRecord, canTake?: boolean }} FrameResult
+ * @typedef {{ ok: boolean, outcome: string, msg?: { key: string, args?: string[] }, record?: FrameRecord, canTake?: boolean, playerId?: string }} FrameResult
  *   outcome: view | hung | taken | delivered | dropped | replaced | popped | removed | repaired | ok | cleared and the
  *   refusals gone | stale | occupied | empty | hint | view_only | limit | damaged | inv_full | supported | unknown |
  *   wrong_once | kept (the snapshot had to drop but nothing could be spawned: the record stays, the poll retries) |
+ *   waiting (the frame or its wall is gone and nobody near can take the snapshot: the record stays, the poll tries again) |
  *   rights (the engine's adminTake for a caller who is no operator) | unreadable (a record this version cannot read
  *   lies at the frame's place: nothing was changed — ok false for a tap, a hang, a take and the poll, ok true for a
  *   break, whose frame is gone while the record stays) | readable (clear: the record reads, nothing was deleted).
+ *   playerId: who gets msg when the operation names no player (the poll).
  */
 
 // ── Keys, records, small rules ─────────────────────────────────────────────────
@@ -555,6 +565,15 @@ function softWrite(env, what, pos, write) {
 }
 
 /**
+ * May a frame come off its missing wall now? A full one stays up until somebody near can take its snapshot: until then it
+ * is looked at, taken from and broken like any other.
+ * @param {Frames} fs @param {string} key @param {FrameEnv} env @param {FramePos} pos @param {NonNullable<ReturnType<typeof ourBlock>>} b
+ */
+function popsNow(fs, key, env, pos, b) {
+    return supportGone(env, pos, b) && (!recordAt(fs, key) || env.taker(pos) !== undefined);
+}
+
+/**
  * The pop (decision 22): setAir (onBreak then drops the snapshot), the frame item, the break sound.
  * @param {FrameEnv} env @param {FramePos} pos
  * @param {boolean} [soft] the poll / the support check: a refused setAir → "unknown", nothing else happens
@@ -583,13 +602,16 @@ function doPop(env, pos, soft = false) {
  *   leftover or no room → 'Make room in your inventory' and nothing changes (decision 14).
  * - break (onBreak; e.block is already the new block): replaced by itself → the record stays, pic repaired; else the
  *   snapshot goes to the breaker (entitySource), or drops at the frame (no player, or a leftover: decision 19), then
- *   the record is deleted — unless nothing could be spawned: "kept", the record stays and the poll retries the drop.
+ *   the record is deleted — unless nothing could be spawned: "kept", or nobody is near who could take it (a
+ *   break with no player): "waiting"; the record stays and the poll hands the snapshot over.
  *   A record this version cannot read STAYS where it is ("unreadable", ok: the frame is gone, with 'The snapshot stays
  *   here for a newer version' for a breaker): no snapshot can be made of it, and deleting it would lose the picture.
  * - pop (decision 22, the support check): our frame whose support is air or liquid → setAir (onBreak then drops the
  *   snapshot) + the frame item + block.itemframe.break; a refused setAir → unknown.
  * - poll: unloaded → unknown; not our frame → the no-player removal after two wrong readings ≥ 3 ticks apart (a
- *   foreign setPermutation; a drop that fails keeps the record: "kept", retried at the next reading); support gone →
+ *   foreign setPermutation; a frame an older version broke, which kept the record it could not read; a break nobody
+ *   was near): the snapshot goes into the inventory of the nearest player who can take it, who is told; nobody:
+ *   "waiting", retried at the next reading; support gone → the same wait for a full frame, then
  *   pop; else pic repaired (refused writes → unknown). A frame placed over an orphan record adopts it ("repaired" with
  *   the record). An indexed record that no longer reads leaves the index and stays ("unreadable"); one that is gone
  *   leaves the index.
@@ -612,7 +634,9 @@ export function commitFrame(fs, op, env, now) {
         case "pop": {
             const b = ourBlock(env, op.pos);
             if (!b) return { ok: false, outcome: "gone" };
-            return supportGone(env, op.pos, b) ? doPop(env, op.pos, true) : { ok: false, outcome: "supported" };
+            if (!supportGone(env, op.pos, b)) return { ok: false, outcome: "supported" };
+            if (popsNow(fs, key, env, op.pos, b)) return doPop(env, op.pos, true);
+            return { ok: false, outcome: "waiting", record: recordAt(fs, key) ?? undefined };
         }
         case "poll": return poll(fs, key, op.pos, env, now);
         case "clear": return clear(fs, key, op.pos, env);
@@ -627,7 +651,7 @@ export function commitFrame(fs, op, env, now) {
 function tap(fs, key, op, env) {
     const b = ourBlock(env, op.pos);
     if (!b) return { ok: false, outcome: "gone" };
-    if (supportGone(env, op.pos, b)) return doPop(env, op.pos);
+    if (popsNow(fs, key, env, op.pos, b)) return doPop(env, op.pos);
     const p = env.readPlayer(op.playerId);
     if (!p) return { ok: false, outcome: "gone" };
     const rec = recordAt(fs, key);
@@ -650,7 +674,7 @@ function tap(fs, key, op, env) {
 function hang(fs, key, op, env) {
     const b = ourBlock(env, op.pos);
     if (!b) return { ok: false, outcome: "gone" };
-    if (supportGone(env, op.pos, b)) return doPop(env, op.pos);
+    if (popsNow(fs, key, env, op.pos, b)) return doPop(env, op.pos);
     const p = env.readPlayer(op.playerId);
     if (!p) return { ok: false, outcome: "gone" };
     if (isViewOnly(p)) return { ok: false, outcome: "view_only", msg: msg(MSG.viewOnly) };
@@ -703,7 +727,7 @@ function take(fs, key, op, env) {
     const admin = !!op.admin;
     const b = ourBlock(env, op.pos);
     if (!b && !admin) return { ok: false, outcome: "gone" };
-    if (b && !admin && supportGone(env, op.pos, b)) return doPop(env, op.pos);
+    if (b && !admin && popsNow(fs, key, env, op.pos, b)) return doPop(env, op.pos);
     const p = env.readPlayer(op.playerId);
     if (!p) return { ok: false, outcome: "gone" };
     if (!admin && isViewOnly(p)) return { ok: false, outcome: "view_only", msg: msg(MSG.viewOnly) };
@@ -750,7 +774,8 @@ function onBreak(fs, key, op, env) {
     }
     // no player, or a leftover (decision 19): the snapshot drops at the frame — and only a snapshot that really dropped
     // ends the record (dup over loss: if nothing could be spawned, the record stays and the poll's wrong reading of the
-    // block that replaced the frame retries the drop)
+    // block that replaced the frame hands it to a player near)
+    if (!(op.breakerId && env.readPlayer(op.breakerId)) && env.taker(op.pos) === undefined) return { ok: false, outcome: "waiting", record: rec };
     if (!env.drop(op.pos, item)) return { ok: false, outcome: "kept", record: rec };
     env.log?.(`photo frame ${key} removed ${op.breakerId ? "by a player with a full inventory" : "with no player"}: snapshot dropped (${rec.snap.roll}/${rec.snap.fr}, hung by ${rec.by})`);
     deleteRecord(fs, key);
@@ -778,15 +803,24 @@ function poll(fs, key, pos, env, now) {
             env.log?.(`photo frame ${key} is gone (no onBreak): its record can't be read by this version and stays`);
             return { ok: false, outcome: "unreadable" };
         }
-        // dup over loss: a snapshot that could not be dropped keeps its record (and the first wrong reading): the next
-        // visit retries
-        if (rec && !env.drop(pos, snapshotItem(rec))) return { ok: false, outcome: "kept", record: rec };
+        const taker = rec ? env.taker(pos) : undefined;
+        // nobody near, or the item did not go in whole: the record (and the first wrong reading) stays, the next visit retries
+        if (rec && (taker === undefined || !env.give(taker, snapshotItem(rec)))) return { ok: false, outcome: "waiting", record: rec };
         deleteRecord(fs, key);
-        env.log?.(`photo frame ${key} is gone (no onBreak): ${rec ? "snapshot dropped" : "no record was left"}`);
-        return rec ? { ok: true, outcome: "removed", record: rec } : { ok: true, outcome: "removed" };
+        env.log?.(`photo frame ${key} is gone: ${rec ? "snapshot handed to a player" : "no record was left"}`);
+        return rec ? { ok: true, outcome: "removed", record: rec, msg: msg(MSG.handed), playerId: taker } : { ok: true, outcome: "removed" };
     }
     fs.wrong.delete(key);
-    if (supportGone(env, pos, b)) return doPop(env, pos, true);
+    if (supportGone(env, pos, b)) {
+        const rec = recordAt(fs, key), taker = rec ? env.taker(pos) : undefined;
+        if (rec && taker === undefined) return { ok: false, outcome: "waiting", record: rec }; // stays up, as popsNow
+        const r = doPop(env, pos, true);
+        // the block's onBreak comes later and finds no record; an item that did not go in whole is left to it
+        if (!r.ok || !rec || taker === undefined || !recordAt(fs, key) || !env.give(taker, snapshotItem(rec))) return r;
+        deleteRecord(fs, key);
+        env.log?.(`photo frame ${key} has lost its wall: snapshot handed to a player`);
+        return { ...r, record: rec, msg: msg(MSG.handed), playerId: taker };
+    }
     if (entry.pic === b.pic) return { ok: true, outcome: "ok" }; // the index knows the pic: no 3–8 KB record parse
     const rec = recordAt(fs, key);
     if (!rec) {
