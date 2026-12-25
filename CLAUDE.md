@@ -2821,6 +2821,11 @@ no raw words. Records on local branches, never pushed: `spikes/research-far` —
   COMPLETES F192) A 118–187 ms (middle 160), B 262–324 (290), C 215–331 (276, in one tick); B is 95–166 ms over A in the
   same view. B's longest tick 20–23 ms, 20–29 section copies. Six boxes of F194 asleep: 439 and 408 ms. The number of
   ticks was not printed. A tablet: unknown.
+The test kit, 2026-12-25 (BDS 1.26.66.1 and 1.26.70.3 logs of run-upgrade.sh):
+- F198 BDS writes an error line as '[<date> <time> ERROR] [<area>] …': the bracket does not open right before ERROR, so
+  run.sh's old search for '[ERROR]' never met one (its LOAD_ERRORS now does; tests/unit/e2e_scripts.test.mjs holds real
+  lines). With `transport=raknet` (the bots) every start writes a six-line ERROR banner of its own, 'TRANSPORT TYPE ERROR',
+  which is not the add-on's and is left out.
 
 ## Testing
 - The new drawing (0.3, 2026-12-24): `node --test tests/unit/photo_*.test.mjs` and, after a change of the palette or the

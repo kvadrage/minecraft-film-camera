@@ -124,7 +124,8 @@ dc up -d >/dev/null
 S=$(( $(log_lines) + 1 ))
 dc restart >/dev/null   # always pick up the freshly built pack
 wait_for "$S" "FilmCamera\] v[0-9.]+ loaded" 600
-LOAD_ERRORS=$(since "$S" | grep -aE "\[(ERROR)\]|\]\[error\]|-error|Error" | grep -av "FILMCAM_E2E" || true)
+# BDS writes "[<date> <time> ERROR] [Blocks] …"; its own banner about the NetherNet transport is not ours
+LOAD_ERRORS=$(since "$S" | grep -aE "ERROR\]|\]\[error\]|-error|Error" | grep -avE "FILMCAM_E2E|ERROR\][[:space:]]*(=|$)|NetherNet|transport=nethernet|bedrock_server_how_to" || true)
 
 run_event() { # <scriptevent id> <done-regex> <timeout>
   local s

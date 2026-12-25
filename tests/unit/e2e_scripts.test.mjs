@@ -71,6 +71,16 @@ test("run.sh: since() strips the NUL; the LOAD_ERRORS line lists the error line,
         assert.ok(raw.length > 100 && !raw.includes(0), "since() output has no NUL byte");
         const out = bash(dir, `set -euo pipefail\nC=fake\n${since}\nS=1\n${loadErrors}\nprintf '%s' "$LOAD_ERRORS"`).toString();
         assert.equal(out, "[2026-12-13 05:00:02:000 ERROR] [Scripting] TypeError: a load error");
+        // a block that fails to load says no "Error"; BDS's own banner about the transport is no error of ours
+        const real = "[2026-12-25 07:21:15:018 ERROR] [Blocks] block_definitions | development_behavior_packs/filmcam_bp | blocks/x.json | Block definition parsing failed";
+        writeFileSync(join(dir, "load.log"), [
+            "[2026-12-25 07:21:14:100 INFO] Server started.", real,
+            "[2026-12-25 07:21:17:773 ERROR] ================ TRANSPORT TYPE ERROR  ===================",
+            "[2026-12-25 07:21:17:773 ERROR] Your current connection type is not set to NetherNet. In this release, NetherNet is the only supported transport type.",
+            "[2026-12-25 07:21:17:773 ERROR] ", "[2026-12-25 07:21:17:773 ERROR]",
+            "[2026-12-25 07:21:17:773 ERROR] To switch, set 'transport=nethernet' in server.properties.", "",
+        ].join("\n"));
+        assert.equal(bash(dir, `set -euo pipefail\nsince() { cat '${join(dir, "load.log")}'; }\nS=1\n${loadErrors}\nprintf '%s' "$LOAD_ERRORS"`).toString(), real);
         const done = lineOf(RUN, /^\s*grep -[A-Za-z]* 'FILMCAM_E2E \\\{"done"' "\$LOG_OUT".*$/m, "the --bots done line");
         writeFileSync(join(dir, "bots.log"), Buffer.concat([Buffer.from("x"), Buffer.from([0]), Buffer.from('\nFILMCAM_E2E {"done":true,"passed":7,"failed":0}\n')]));
         const botsDone = bash(dir, `set -euo pipefail\nLOG_OUT='${join(dir, "bots.log")}'\n${done}`).toString();
