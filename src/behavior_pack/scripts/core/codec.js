@@ -37,8 +37,8 @@
 //          store keeps it as N parts of ≤ 27,000 B cut at character boundaries (storeRecordParts): part 0 under
 //          filmcam:fr|<roll>|<i>, part k under filmcam:fr|<roll>|<i>|<k> (core/film_store.js), written and deleted
 //          together; readers join the parts (film_store readFrame) and decodeStoreFrame checks N against them.
-//          Snapshot snap JSON + pic ≤ 8,000 B with a P1 picture (§1), ≤ 12,000 B with a P2 or P3 picture (the v0.2 hard
-//          cap); Photo Frame record ≤ 8,000 B with P1 (§10), ≤ 12,288 B with P2 or P3 (room for the hanger's names around
+//          Snapshot snap JSON + pic ≤ 8,000 B with a P1 picture (§1), ≤ 12,000 B with P2, ≤ 18,000 B with P3; Photo
+//          Frame record ≤ 8,000 B with P1 (§10), ≤ 12,288 B with P2, ≤ 18,432 B with P3 (room for the hanger's names around
 //          any such snapshot); frame header JSON ≤ 1 KB (1,024 B) (§6). Sizes are UTF-8 bytes (F17): names may be Cyrillic.
 // Encoders assert (throw RangeError: a bug, never written). Decoders validate everything and return
 // {ok:false, reason} — they never throw, so damaged data falls back to the text tier ('This snapshot is damaged').
@@ -85,16 +85,20 @@ export const STORE_PARTS_MAX = 4;
 export const STORE_RECORD_MAX = STORE_PARTS_MAX * STORE_FRAME_MAX;
 export const SNAPSHOT_DATA_MAX = 8000;
 export const PHOTO_FRAME_RECORD_MAX = 8000;
-/** snap JSON + a P2 or P3 picture: the hard cap of what is written and carried (item_data checkSnapshotItem); fitP2() and
+/** snap JSON + a P2 picture: the hard cap of what is written and carried (item_data checkSnapshotItem); fitP2() and, for P3,
  *  picture_text packSteps() make a picture simpler until it fits (F19: item data rides in every inventory packet, so a
  *  snapshot stays small). */
 export const SNAPSHOT_P2_MAX = 12000;
+/** snap JSON + a P3 picture: the hard cap of what is written and carried. A 240x180 picture of a busy scene takes 13 to 17 KB as
+ *  it was drawn; in 12,000 bytes a tenth of its pixels gave way, first the steps of hills and the courses of walls. */
+export const SNAPSHOT_P3_MAX = 18000;
 /** What a NEW 0.3 snapshot may take, snap JSON and P3 picture together: the darkroom packs the picture into P3_ROOM less the
- *  JSON's UTF-8 bytes. Lowering it (snapshots too heavy to carry) touches no reader: the hard cap stays SNAPSHOT_P2_MAX. */
-export const P3_ROOM = 12000;
-/** A Photo Frame record carrying a P2 or P3 picture: every such snapshot fits with its hanger's names (≤ 288 B of keys,
+ *  JSON's UTF-8 bytes. Lowering it (snapshots too heavy to carry) touches no reader: the hard cap stays SNAPSHOT_P3_MAX. */
+export const P3_ROOM = 18000;
+/** A Photo Frame record carrying a P2 picture (P3: the next): every such snapshot fits with its hanger's names (≤ 288 B of keys,
  *  id, by and byId); a name tag that doesn't fit is shortened (core/frames.js encodeHangRecord). */
 export const PHOTO_FRAME_RECORD_P2_MAX = 12288;
+export const PHOTO_FRAME_RECORD_P3_MAX = 18432;
 /** The sizes a P3 picture may have, by its size sign (picture_text.js SIZES; append only).
  *  @type {Readonly<Record<string, Readonly<{ w: number, h: number }>>>} */
 export const P3_SIZES = Object.freeze({
@@ -935,19 +939,19 @@ export function pictureFormat(pic) {
 }
 
 /** true for the pictures of the larger caps (P2 and P3). @param {unknown} pic */
-const isLarge = (pic) => {
+const capOf = (pic, p3, p2, p1) => {
     const f = pictureFormat(pic);
-    return f === "P2" || f === "P3";
+    return f === "P3" ? p3 : f === "P2" ? p2 : p1;
 };
 
-/** The snapshot cap for a picture: 12,000 bytes with P2 and P3, else v0.1's 8,000. @param {unknown} pic */
+/** The snapshot cap for a picture: 18,000 bytes with P3, 12,000 with P2, else v0.1's 8,000. @param {unknown} pic */
 export function snapshotMax(pic) {
-    return isLarge(pic) ? SNAPSHOT_P2_MAX : SNAPSHOT_DATA_MAX;
+    return capOf(pic, SNAPSHOT_P3_MAX, SNAPSHOT_P2_MAX, SNAPSHOT_DATA_MAX);
 }
 
-/** The Photo Frame record cap for a picture: 12,288 bytes with P2 and P3, else v0.1's 8,000. @param {unknown} pic */
+/** The Photo Frame record cap for a picture: 18,432 bytes with P3, 12,288 with P2, else v0.1's 8,000. @param {unknown} pic */
 export function photoFrameRecordMax(pic) {
-    return isLarge(pic) ? PHOTO_FRAME_RECORD_P2_MAX : PHOTO_FRAME_RECORD_MAX;
+    return capOf(pic, PHOTO_FRAME_RECORD_P3_MAX, PHOTO_FRAME_RECORD_P2_MAX, PHOTO_FRAME_RECORD_MAX);
 }
 
 /**
@@ -1338,7 +1342,7 @@ export function encodeSnapshotP2(snap, codes) {
 /**
  * The two property values of a 0.3 snapshot: the snap and the P3 text packSteps() made of the picture, checked, not
  * decoded. Throws RangeError on a bad snap or header, a text that is no P3 (prefix, size sign, signs), or snap + pic over
- * 12,000 bytes (UTF-8: a name in the header may be Cyrillic).
+ * 18,000 bytes (UTF-8: a name in the header may be Cyrillic).
  * @param {Snap} snap {v:1, p, roll, fr, dev, h}
  * @param {string} pic "P3:…"
  * @returns {{ snap: string, pic: string }}
@@ -1348,7 +1352,7 @@ export function encodeSnapshotP3(snap, pic) {
     if (err) throw new RangeError(err);
     const json = JSON.stringify(snap);
     const bytes = utf8Bytes(json) + pic.length;
-    if (bytes > SNAPSHOT_P2_MAX) throw new RangeError(`snapshot: ${bytes} bytes, more than ${SNAPSHOT_P2_MAX}`);
+    if (bytes > SNAPSHOT_P3_MAX) throw new RangeError(`snapshot: ${bytes} bytes, more than ${SNAPSHOT_P3_MAX}`);
     return { snap: json, pic };
 }
 
@@ -1389,7 +1393,7 @@ export function decodeSnapshot(snapJson, pic) {
  * process, ≈ 1 ms), a P3 whose prefix, size sign or signs are wrong (opening one takes tens of ms and this runs up to
  * three times for a long name: a P3 with a damaged stream is hung like any other, kept, and shown as damaged) — the
  * encoder never writes a record decodePhotoFrameRecord() rejects —, or a record over its format's cap (8,000 bytes with P1,
- * 12,288 with P2 and P3). name is left out when undefined.
+ * 12,288 with P2, 18,432 with P3). name is left out when undefined.
  * @param {{ id: string, snap: Snap, pic: string, name?: string, by: string, byId: string }} rec
  * @returns {string}
  */

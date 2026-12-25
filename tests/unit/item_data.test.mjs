@@ -6,7 +6,7 @@ import {
     serializeCam, camFilmShot, camLore, parseFilmData, serializeFilm, filmLore, checkSnapshotItem, snapLore, dpMax,
     devList, camUndeveloped, withDev,
 } from "../../src/behavior_pack/scripts/core/item_data.js";
-import { utf8Bytes, encodeSnapshot, encodeSnapshotP2, SNAPSHOT_DATA_MAX, SNAPSHOT_P2_MAX, SNAPSHOT_IDS } from "../../src/behavior_pack/scripts/core/codec.js";
+import { utf8Bytes, encodeSnapshot, encodeSnapshotP2, SNAPSHOT_DATA_MAX, SNAPSHOT_P2_MAX, SNAPSHOT_P3_MAX, SNAPSHOT_IDS } from "../../src/behavior_pack/scripts/core/codec.js";
 import { TC_GREY } from "../../src/behavior_pack/scripts/core/develop.js";
 import { CAMERA_DP } from "../../src/behavior_pack/scripts/core/viewfinder.js";
 
@@ -25,8 +25,8 @@ test("keys and caps: the §14 item data sizes, the property names the spec uses"
     assert.equal(FILM_DATA_MAX, 400);
     assert.equal(dpMax(CAM_DP), 340);
     assert.equal(dpMax(FILM_DP), 400);
-    assert.equal(dpMax(SNAP_DP), SNAPSHOT_P2_MAX, "a single property is capped by the larger (P2) snapshot cap");
-    assert.equal(dpMax(PIC_DP), SNAPSHOT_P2_MAX);
+    assert.equal(dpMax(SNAP_DP), SNAPSHOT_P3_MAX, "a single property is capped by the largest (P3) snapshot cap");
+    assert.equal(dpMax(PIC_DP), SNAPSHOT_P3_MAX);
     assert.equal(dpMax("filmcam:other"), undefined);
     assert.equal(CAMERA_DP, CAM_DP, "core/viewfinder.js CAMERA_DP is the same property");
 });
@@ -195,14 +195,14 @@ test("checkSnapshotItem with a P2 picture (v0.2): 160×120, the cap is 12,000 B 
     assert.throws(() => checkSnapshotItem({ typeId: SNAPSHOT_IDS.bw, snap, pic: "P2:" + "A".repeat(SNAPSHOT_P2_MAX) }), /more than 12000/);
 });
 
-test("checkSnapshotItem with a P3 picture (0.3): 12,000 B together with the snap is the last that passes — bytes, not characters: the names are Cyrillic", () => {
+test("checkSnapshotItem with a P3 picture (0.3): 18,000 B together with the snap is the last that passes — bytes, not characters: the names are Cyrillic", () => {
     const h = { v: 1, w: 120, h: 90, set: 3, mode: "plain", zoom: 1, by: "Ж", byId: "-1" }, dev = { by: "Ж", byId: "-1", day: 4 };
     const short = { v: 1, p: "color", roll: "r0ll0001", fr: 2, dev, h: { v: 1, w: 120, h: 90 } };
     const item = (/** @type {any} */ snap, /** @type {number} */ signs) => ({ typeId: SNAPSHOT_IDS.color, snap: JSON.stringify(snap), pic: "P3:1" + "a".repeat(signs - 4) });
-    assert.throws(() => checkSnapshotItem(item(short, 11900)), /more than 12000/, "the snap has its share");
-    const snap = { ...short, h: { ...h, by: "Ж".repeat(32) }, dev: { ...dev, by: "Ж".repeat(32) } }, room = SNAPSHOT_P2_MAX - utf8Bytes(JSON.stringify(snap));
+    assert.throws(() => checkSnapshotItem(item(short, 17900)), /more than 18000/, "the snap has its share");
+    const snap = { ...short, h: { ...h, by: "Ж".repeat(32) }, dev: { ...dev, by: "Ж".repeat(32) } }, room = SNAPSHOT_P3_MAX - utf8Bytes(JSON.stringify(snap));
     const parsed = checkSnapshotItem(item(snap, room));
     assert.equal(parsed.p, "color");
-    assert.throws(() => checkSnapshotItem(item(snap, room + 1)), /12001 bytes, more than 12000/);
+    assert.throws(() => checkSnapshotItem(item(snap, room + 1)), /18001 bytes, more than 18000/);
     assert.equal(JSON.stringify(snapLore(parsed)).includes("filmcam.process.color"), true);
 });

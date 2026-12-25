@@ -10,7 +10,7 @@ import {
 } from "../../src/behavior_pack/scripts/core/frames.js";
 import { memoryKV } from "../../src/behavior_pack/scripts/core/film_store.js";
 import {
-    SNAPSHOT_IDS, PROCESS_RANGES, PHOTO_FRAME_RECORD_MAX, PHOTO_FRAME_RECORD_P2_MAX, encodeSnapshot, encodeSnapshotP2, encodeSnapshotP3, encodePhotoFrameRecord,
+    SNAPSHOT_IDS, PROCESS_RANGES, PHOTO_FRAME_RECORD_MAX, PHOTO_FRAME_RECORD_P2_MAX, PHOTO_FRAME_RECORD_P3_MAX, encodeSnapshot, encodeSnapshotP2, encodeSnapshotP3, encodePhotoFrameRecord,
     decodePhotoFrameRecord, utf8Bytes,
 } from "../../src/behavior_pack/scripts/core/codec.js";
 import { TC_GREY } from "../../src/behavior_pack/scripts/core/develop.js";
@@ -850,22 +850,22 @@ test("encodeHangRecord with a P2 picture: the cap is 12,288 B — any P2 snapsho
     assert.deepEqual(encodeHangRecord({ ...base, name: "Н".repeat(255) }), { json: encodePhotoFrameRecord({ ...base, name: "Н".repeat(255) }), name: "Н".repeat(255) }, "a typical P2 picture keeps a 255-character name");
 });
 
-/** A 0.3 snapshot item at the hard cap, 12,000 bytes; its P3 text has the alphabet's signs only (nothing here opens one). */
+/** A 0.3 snapshot item at the hard cap, 18,000 bytes; its P3 text has the alphabet's signs only (nothing here opens one). */
 function p3Snapshot(day = 1234567) {
     const h = { v: 1, w: 120, h: 90, set: 3, mode: "plain", zoom: 1, dim: DIM, biome: "", by: "Ж".repeat(32), byId: "-12345678901234567", av: "0.3.0" };
     const snap = { v: 1, p: "color", roll: "k3x9q2zp", fr: 7, dev: { by: "Ж".repeat(32), byId: "-12345678901234567", day }, h };
-    const enc = encodeSnapshotP3(/** @type {any} */ (snap), "P3:1" + "aZ9~{".repeat(3000).slice(0, 12000 - utf8Bytes(JSON.stringify(snap)) - 4));
+    const enc = encodeSnapshotP3(/** @type {any} */ (snap), "P3:1" + "aZ9~{".repeat(4000).slice(0, 18000 - utf8Bytes(JSON.stringify(snap)) - 4));
     return { typeId: SNAPSHOT_IDS.color, snap: enc.snap, pic: enc.pic, ident: { roll: "k3x9q2zp", fr: 7, day } };
 }
 
-test("hang and take a 0.3 snapshot (P3) at the 12,000-byte cap, Cyrillic names on it and on its hanger: the record carries it whole, a 255-letter name is cut by bytes; the item comes back byte for byte", () => {
+test("hang and take a 0.3 snapshot (P3) at the 18,000-byte cap, Cyrillic names on it and on its hanger: the record carries it whole, a 255-letter name is cut by bytes; the item comes back byte for byte", () => {
     const w = world(), s = p3Snapshot();
-    assert.equal(utf8Bytes(s.snap) + utf8Bytes(s.pic), 12000);
+    assert.equal(utf8Bytes(s.snap) + utf8Bytes(s.pic), 18000);
     w.addPlayer("P1", { name: "Ж".repeat(32), slots: [{ ...s, name: "Н".repeat(255) }] });
     const r = commitFrame(w.fs, { type: "hang", pos: POS, playerId: "P1", held: { ...heldOf(s, 0), name: "Н".repeat(255) } }, w.env, 0);
     assert.equal(r.ok, true);
     const raw = w.kv.map.get(KEY), rec = readRecord(raw);
-    assert.ok(raw && rec && utf8Bytes(raw) <= PHOTO_FRAME_RECORD_P2_MAX, `${utf8Bytes(raw ?? "")} B`);
+    assert.ok(raw && rec && utf8Bytes(raw) <= PHOTO_FRAME_RECORD_P3_MAX, `${utf8Bytes(raw ?? "")} B`);
     assert.equal(rec.pic, s.pic);
     assert.equal(expectedPic(rec), PIC_OF_PROCESS.color);
     const dec = decodePhotoFrameRecord(raw);
@@ -877,8 +877,8 @@ test("hang and take a 0.3 snapshot (P3) at the 12,000-byte cap, Cyrillic names o
     // the longest start of a name that fits, in bytes
     const base = { id: s.typeId, snap: JSON.parse(s.snap), pic: s.pic, by: "Ж".repeat(32), byId: "-12345678901234567" };
     const cut = encodeHangRecord({ ...base, name: "Н".repeat(255) });
-    assert.ok(cut?.name && cut.name.length < 255 && utf8Bytes(cut.json) <= PHOTO_FRAME_RECORD_P2_MAX);
-    assert.throws(() => encodePhotoFrameRecord({ ...base, name: cut.name + "Н" }), /more than 12288/);
+    assert.ok(cut?.name && cut.name.length < 255 && utf8Bytes(cut.json) <= PHOTO_FRAME_RECORD_P3_MAX);
+    assert.throws(() => encodePhotoFrameRecord({ ...base, name: cut.name + "Н" }), /more than 18432/);
     // a size sign this version does not know, a foreign sign: no record holds it, the snapshot stays in the hand
     for (const pic of ["P3:8abc", "P3:1a b"]) assert.equal(encodeHangRecord({ ...base, pic }), null, pic);
 });

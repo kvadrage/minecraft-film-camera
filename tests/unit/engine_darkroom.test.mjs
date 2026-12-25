@@ -1635,7 +1635,7 @@ test("v0.3 a film of the new drawing: a step of its drawing or of its text at a 
         assert.deepEqual([drawn.w, drawn.h], [...size]);
         const room = P3_ROOM - utf8Bytes(r.snap);
         assert.equal(r.pic, runSteps(packSteps(drawn.codes, drawn.w, drawn.h, room)).pic, "that picture, packed into that room");
-        assert.ok(utf8Bytes(r.snap) + r.pic.length <= 12000);
+        assert.ok(utf8Bytes(r.snap) + r.pic.length <= P3_ROOM);
         assert.equal(runSteps(openPictureSteps(r.pic)).w, size[0]);
     }
     assert.equal(costs.length, 2, "what each picture cost, for the status page");

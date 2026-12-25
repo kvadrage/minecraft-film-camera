@@ -714,7 +714,7 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   `core/photo/picture_text.js`, 240×180 with the added colours; packed and opened in steps — packSteps with a ladder that
   makes a picture simpler until it fits, openPictureSteps —, never decoded by the codec; its size is its own first sign, never
   the header's); headers ≤ 1,024 B (`decodeHeader` for raw frames, `decodePictureHeader` for snapshots); snapshot ≤ 8,000 B
-  with P1, ≤ 12,000 B with P2 and P3 (P3_ROOM: snap JSON and picture together); Photo Frame record ≤ 8,000 / 12,288 B — all
+  with P1, ≤ 12,000 B with P2, ≤ 18,000 B with P3 (P3_ROOM: snap JSON and picture together); Photo Frame record ≤ 8,000 / 12,288 / 18,432 B — all
   UTF-8 bytes; the `data/*_v1` tables.
 - Capture: `raymath` (vectors, rayBox, cell exits), `reach` (ray length before an unloaded chunk), `capture_plan` (0.2.1's
   core; since 0.3 it shoots only with PHOTO_CORE "plan"; createCapture/stepCapture over a Dimension-shaped adapter: F23
@@ -975,8 +975,9 @@ streaks that lie east to west. **Night** (`processes.js`): 14 GREENS, one for ea
 green and its marks swing from there (onGreens), or a mark hardly there turns whole bricks green in patches; SNAP under 0.4 breaks that, marks weaker than MARKS 1 leave a lawn
 plain. A face that ends in the sky never takes the sky's green (edgeSteps, run by draw.js through `how.ahead` before the first pixel), or chimneys and roofs lose their
 outline. **A world without a sky** (the Nether, the End) is lit as at clear noon, whatever the hour and the weather up in the Overworld.
-**The snapshot's 12,000 bytes decide the look**: judge the PACKED picture; more tones or marks off the block's rows make the ladder merge more. Share of pixels the ladder
-changed, mean of the 22 poses: 0.3.0 22 %, now 9.7 % (five of hills and woods 23 to 30 %, ten none). A development costs no more than 0.3.0's (node --jitless, the 22
+**The snapshot's bytes decide the look**: judge the PACKED picture; more tones or marks off the block's rows make it longer. The cap is 18,000 bytes since 2026-12-25
+(lead's choice, reversible: `P3_ROOM`; the engine's limit is 32,767 a property): in 12,000 a tenth of all pixels gave way (0.3.0: 22 %), first the steps of hills and the courses
+of walls. The 22 scenes take 2 to 18 KB as drawn, 12 on average; only water-low is still made simpler (5 %). A development costs no more than 0.3.0's (node --jitless, the 22
 poses: 6 % less than the first round of 0.3.1, itself 1 % under 0.3.0; compiled 3 % less), its steps stay under 1 ms but for one of 2 to 4 ms the first time; the tiles' warm-up after a
 start takes about 60 ms in steps under 2 ms (before 43); on emulated BDS 1.26.66.1, the E2E stage, a colour development is 466 ms and its text 41. Still short of the game: hills lose their steps in a brown mass, spruce is too dark, lawn is too calm from 12
 blocks on and at night, birch marks are hard and alike in every block, a crown's holes are full squares, a pond's floor is almost plain.
