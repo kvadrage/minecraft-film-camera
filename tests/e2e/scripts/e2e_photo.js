@@ -75,28 +75,29 @@ photoTest("photo: the stage through the real shutter — a film of 120×90 rays 
 
 // ── thin things in land asleep ───────────────────────────────────────────────
 
-const C = -31, D = -30, AT = Object.freeze({ x: C * 16 + 8, z: D * 16 + 15 });
-const STRIPS = [C - 3, C + 3], ROWS = [D - 1, D + 5];
+const C = -31, D = -30;
+export const AT = Object.freeze({ x: C * 16 + 8, z: D * 16 + 15 });
+export const STRIPS = [C - 3, C + 3], ROWS = [D - 1, D + 5];
 const VIEW = Object.freeze({ x0: (C - 5) * 16, x1: (C + 5) * 16 + 15, z0: (D - 1) * 16, z1: (D + 7) * 16 + 15 });
 /**
  * Rows of thin things, 8 blocks wide: type, states, blocks to the right of and ahead of the photographer, height. A player's own land ticks
  * four chunks around (F153: |dx| + |dz| <= 5), so it sleeps from 65 blocks ahead on, and two chunks to a side from 49: hence ZOOM.
  */
-const THIN = Object.freeze([
+export const THIN = Object.freeze([
     ["reeds", {}, -33, 64, 3], ["oak_fence", {}, 24, 62, 2], ["bamboo", { bamboo_leaf_size: "large_leaves" }, -9, 66, 6], ["glass_pane", {}, 13, 66, 3],
     ["tall_grass", {}, -20, 66, 1], ["poppy", {}, 2, 66, 1], ["oak_fence", {}, -20, 88, 3], ["reeds", {}, 2, 86, 3], ["glass_pane", {}, 24, 84, 3],
 ]);
 const ZOOM = 1.5;
-const ticks = (x, z) => { try { return dim.isChunkLoaded({ x, y: Y, z }) === true; } catch { return false; } };
+export const ticks = (x, z) => { try { return dim.isChunkLoaded({ x, y: Y, z }) === true; } catch { return false; } };
 const asleep = (x, z) => { try { return !ticks(x, z) && !!dim.getBlockFromRay({ x: x + 0.5, y: 319, z: z + 0.5 }, { x: 0, y: -1, z: 0 }, { maxDistance: 400 }); } catch { return false; } };
-const noArea = (/** @type {string} */ name) => cmd(`tickingarea remove e2e_ph_${name}`);
-async function area(name, x0, z0, x1, z1) {
+export const noArea = (/** @type {string} */ name) => cmd(`tickingarea remove e2e_ph_${name}`);
+export async function area(name, x0, z0, x1, z1) {
     cmd(`tickingarea add ${x0} -64 ${z0} ${x1} -40 ${z1} e2e_ph_${name} true`);
     return !!await waitFor(() => ticks(x0 + 1, z0 + 1) && ticks(x1 - 1, z1 - 1) && ticks(x0 + 1, z1 - 1) && ticks(x1 - 1, z0 + 1), 900, 5);
 }
-const view = () => area("view", VIEW.x0, VIEW.z0, VIEW.x1, VIEW.z1);
+export const view = () => area("view", VIEW.x0, VIEW.z0, VIEW.x1, VIEW.z1);
 const columns = () => THIN.flatMap(([, , r, a]) => [[AT.x + r, AT.z + a], [AT.x + r + 7, AT.z + a]]);
-const clearThin = () => { for (const [, , r, a, h] of THIN) { fill(AT.x + r, Y, AT.z + a, AT.x + r + 7, Y + h - 1, AT.z + a, "air"); fill(AT.x + r, Y - 1, AT.z + a + 1, AT.x + r + 7, Y - 1, AT.z + a + 1, "grass_block"); } };
+export const clearThin = () => { for (const [, , r, a, h] of THIN) { fill(AT.x + r, Y, AT.z + a, AT.x + r + 7, Y + h - 1, AT.z + a, "air"); fill(AT.x + r, Y - 1, AT.z + a + 1, AT.x + r + 7, Y - 1, AT.z + a + 1, "grass_block"); } };
 
 photoTest("photo: thin things 60 to 90 blocks away in land asleep — sugar cane, bamboo, fences and panes stand in the film with the places and states the same land gives awake; what both shots cost", async () => {
     /** @type {any[]} */ const rolls = [];

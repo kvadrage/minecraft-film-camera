@@ -284,11 +284,13 @@ rehearsal's fixes, and this branch's is 0.2.1's; the v0.2.1-beta tag's copy of t
   owner approved the pre-release `v0.2.1-beta` and the push of `feat/v0.2` for when the round passes (2026-12-18);
   the round and the build's gate passed that day (the battery, the rehearsal of the real file with its skeptic —
   F129–F139 —, the pre-release review), and the beta was published (the pre-release `v0.2.1-beta`, above).
-- v0.3 (in the making since 2026-12-24, `feat/v0.3`, local; 0.3.1 in the manifests since the change of the look on
-  2026-12-25: 0.3.0 had been imported into a game, and a device keeps a pack by uuid + version; nothing pushed): far land
+- v0.3 (in the making since 2026-12-24, `feat/v0.3`, local, nothing pushed; 0.3.0 was built and imported into the test
+  emulator's game on 2026-12-25, so the look's fix round is 0.3.1, in the manifests since that day): far land
   read asleep (`docs/v0.3-DESIGN.md`), then the new drawing (`docs/v0.3-PLAN.md`): its modules and formats, five areas in
   worktrees — **A** shot and film text, **B** patterns and shapes, **C** air and processes, **D** colours, picture text and
-  screen, **E** engine —, merged and joined the same day. Not yet: the retail client, any device, the plan's gates.
+  screen, **E** engine —, merged and joined the same day. The plan's gates on 0.3.0 (2026-12-25): unit, E2E, endurance and
+  upgrade pass; the real game (F199, F200) passes technically and FAILS by eye on the owner's four points, so a fix round of the
+  drawing makes 0.3.1. Not yet: any device.
 v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.1-RN.md`):
 - **Picture size 160×120** (`engine/capture_world.js` CAPTURE_SIZE, one line; the owner asked for samples first — the
   retail walk's pictures go to him with the question); `core/codec.js` FRAME_SIZES also has 120×90, 96×43 and v0.1's
@@ -647,7 +649,8 @@ tests/e2e/                 ← headless BDS 1.26.66.1 by default (Docker): run.s
                              render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs),
                              run-locked.sh (run.sh under the slot lock and a run token, both released at the end),
                              run-upgrade.sh + upgrade_report.mjs (0.3: one world under genuine 0.2.1 → this version → 0.2.1 →
-                             this version, dumps and pixels compared; scripts/e2e_upgrade_walk.js, bot/upgrade_bot.mjs)
+                             this version, dumps and pixels compared; scripts/e2e_upgrade_walk.js, bot/upgrade_bot.mjs),
+                             endurance_report.mjs + scripts/e2e_endurance.js (0.3: `run.sh --endurance`, 504 photos in one session)
 tests/e2e/scripts/         ← the in-server suite: e2e_entry.js (the test pack's entry: one import per file;
                              e2e_tests.js is only a shim for old spike builds), e2e_harness.js, one e2e_<area>.js per
                              area (viewfinder, capture, viewer, darkroom, frames, book), e2e_far.js (0.3: far land; its
@@ -2874,6 +2877,18 @@ The test kit, 2026-12-25 (BDS 1.26.66.1 and 1.26.70.3 logs of run-upgrade.sh):
   lines). With `transport=raknet` (the bots) every start writes a six-line ERROR banner of its own, 'TRANSPORT TYPE ERROR',
   which is not the add-on's and is left out.
 
+The real game, 2026-12-25 (0.3.0 on the emulator's client, Android 1.26.71.1, English, software GPU: as a guest of a BDS scene at 22
+poses, and the very file imported into a new local world; re-checked by a skeptic. No device seen):
+- F199 (what holds) The five added font pages and the 240-pixel control draw every pixel (0 wrong); 27 snapshots, 24 negatives and
+  4 Photo Frame views equal node's development of the server's film text. A film of 12 developed in 605 ticks at 20 TPS, longest
+  gap 55 ms. A colour snapshot opens in 1.7–1.96 s, a negative in 2.35–2.39 s, a B/W one in 1.05 s. In the imported world one
+  development took 1.83–3.21 s, and a hung snapshot, leaving and reopening kept every picture. Not seen: Russian texts, sounds, 1.5× zoom.
+- F200 (what does not) By average colour near the game (mean ΔE76 1.4–4.7), by eye not: sugar cane jumps sideways at its joints and
+  ends uneven (compose.js seeds each block of a column by itself); close or low water loses its bed's steps and texture; near tree
+  crowns are solid where the game's are full of holes; at sunset a far mountain is cut off by the 108-block reach (ΔE76 61). Also
+  spruce logs too light and red, birch marks, stone, sandstone, wool and mossy cobblestone patterns, roofs and walls plain from 15–25
+  blocks on, our own two blocks flat. Good: water from above, leaf colours, bricks, stone bricks, planks, cobblestone.
+
 ## Testing
 - The new drawing (0.3, 2026-12-24): `node --test tests/unit/photo_*.test.mjs` and, after a change of the palette or the
   skies, `node tools/build-photo-palette.mjs --check`; on a server
@@ -2897,6 +2912,13 @@ The test kit, 2026-12-25 (BDS 1.26.66.1 and 1.26.70.3 logs of run-upgrade.sh):
   `npm test` 1676 (1674 pass, 2 skip). 0.3 rewrites nothing in such a world, and every old picture equals 0.2.1's own.
 - The tree with that fix (3118060, 958d608; 2026-12-25), before the emulator's game: the full suite 1686/1686 on each of
   1.26.66.1, 1.26.70.3 and 1.26.30.5, `--nocheats` 1512/1512 and `--bots` 55/55 on 1.26.66.1.
+- Endurance (0.3, 2026-12-25): `E2E_SLOT=<n> tests/e2e/run-locked.sh --endurance` (504 photos, each developed, about 30 minutes;
+  `E2E_ENDURANCE=1008` about an hour, `"504 nodevelop"`, `"504 noview"`; not loaded without the flag). On 0.3.0's src before the Photo
+  Frame fix: 504/504 developed and 101/101 checks on 1.26.66.1 and 1.26.70.3 (two sessions each) and 1.26.71.1, 1008/1008 on
+  1.26.66.1; no error, 20 TPS, the script keeps 0.03–0.06 MB more per 100 photos. BDS's own memory takes steps of 12 to 24 MB, in an
+  idle server too: the report judges the smaller slope of the last 250 photos' two halves. The report's last rules (halves, TPS, queue,
+  ticks) were tried on those runs' logs and made-up ones; on the merged tree only 84 photos ran (20/20, 1.26.66.1). `npm test` 1678 (1676
+  pass, 2 skip).
 - Far land (0.3, 2026-12-24): `node --test tests/unit/far_read.test.mjs tests/unit/far_reader.test.mjs
   tests/unit/dark_cells.test.mjs tests/unit/false_ground.test.mjs`; on a server
   `E2E_SLOT=<n> E2E_FILTER="capture: far land" tests/e2e/run-locked.sh` (two minutes; land asleep is made with the borders
