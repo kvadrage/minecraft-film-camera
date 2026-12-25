@@ -2964,6 +2964,8 @@ skeptic. No device seen):
   `"flow:"` 264/264 on 1.26.66.1; the goldens recorded again (no film text moved). The merged tree (1984f56): the full suite 1688/1688 on each of 1.26.66.1,
   1.26.70.3 and 1.26.30.5, `--nocheats` 1514/1514 and `--bots` 55/55 on 1.26.66.1; the upgrade from 0.2.1 and back 155/155 with the
   bot on 1.26.66.1, 121/121 on 1.26.70.3; the real game: F201–F203.
+  0.3.2's far land (F201's rule): `"capture: far land"` 92/92 on 1.26.66.1; the test now waits for a clear sky itself (a slot's world
+  may still have rain from its last run, and in rain no far land is read).
 - A world of 0.2.1 taken to 0.3, back and forward again (0.3, 2026-12-25): `E2E_SLOT=<n> UPGRADE_OUT=<dir>
   E2E_RUN_SH=tests/e2e/run-upgrade.sh tests/e2e/run-locked.sh [--bot]` (about 20 minutes; the bot on 1.26.66.1 only; it takes the
   genuine 0.2.1 from its tag). It found the lost snapshot (Architecture, "A Photo Frame's snapshot waits for a player"): 148

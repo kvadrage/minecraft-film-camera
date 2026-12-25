@@ -9,6 +9,7 @@
 import { world, system, BlockPermutation, GameMode } from "@minecraft/server";
 import { M, test, check, info, waitFor, sleep, dim, cmd, Y, ZONES, spawnSim, persist, engineErrorCount, engineErrorsSince } from "./e2e_harness.js";
 import { camera, filmRolls, openFrame } from "./e2e_fixtures.js";
+import { settledClearSky } from "./e2e_capture.js";
 import { __captureTest } from "./engine/capture_engine.js";
 import { MC_ENV } from "./engine/capture_env.js";
 import { dimensionAdapter } from "./engine/capture_world.js";
@@ -24,6 +25,7 @@ import { zoomFov } from "./core/zoom.js";
 
 /** The photographer's chunk: x odd and z even, so that the strips three chunks beside it have an even x and end in an odd z. */
 const C = -31, D = -30, AT = Object.freeze({ x: C * 16 + 8, z: D * 16 + 15 });
+const AT_FEET = Object.freeze({ x: AT.x, y: Y, z: AT.z });
 const STRIPS = [C - 3, C + 3];
 /** The strips' rows; they hold three rows more, D + 8 the last. */
 const ROWS = Object.freeze([D - 1, D + 5]);
@@ -181,7 +183,8 @@ test("capture: far land — towers 60, 80 and 100 blocks away in chunks that are
         const awake = await sleepingScene();
         if (!awake) return;
         const sim = await photographer("filmcam_far");
-        await sleep(20);
+        const sky = await settledClearSky(AT_FEET); // no far land in the rain, and a world may still have some from its last run
+        check("a settled clear sky first", sky.ok === true, sky);
         noArea("view");
         await sleep(60);
         const g0 = grid();
