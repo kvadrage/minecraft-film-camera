@@ -60,7 +60,7 @@ export function preparePicture(frame, header, plug = {}, opt = {}) {
         surfaces: plug.surfaces ?? null, shapes: plug.shapes ?? null, air: plug.air ?? {}, taps: opt.taps ?? 1,
         /** per surface: its base colour and its painter, made when first met */ info: new Array(rec.surfaces.length), overBase: new Array(rec.overs.length * 2),
         rays: raysOf(ctx.cam), d: { x: 0, y: 0, z: 1 }, p: createPoint(), pw: createPoint(), pg: createPoint(), ps: createPoint(), c: [0, 0, 0], tmp: [0, 0, 0], f: [0, 0, 0], stats: { painted: 0, unseen: 0, through: 0 },
-        /** for the air plug-in */ plane: rec.extra, state: null, /** how far the block just drawn in the open lies; 0: anything else */ t: 0, soft: softOf(plug.air?.soft, (2 * ctx.cam.tv) / header.h),
+        /** for the air plug-in */ plane: rec.extra, state: null, /** how far the block just drawn in the open lies; 0: anything else */ t: 0, /** the codes found so far (softPixels) */ codes: null, soft: softOf(plug.air?.soft, (2 * ctx.cam.tv) / header.h),
         // today's light factors by L << 4 | S and today's haze share by depth code, each worked out once
         lit: new Float64Array(768).fill(-1), fog: Float64Array.from({ length: 32 }, (_, dc) => fogFraction(ctx.env, depthDistance(dc))),
     };
@@ -126,7 +126,10 @@ export function picturePixel(P, i, j, out) {
         // behind water or glass: the air plug-in puts it together; it answers with the distance to haze at (or -1: as 0.2.1 does)
         const q = P.over ??= { behind: null, point: p, color: [0, 0, 0], water: null, waterPoint: P.pw, glass: null, glassPoint: P.pg, over: null, light: 0, d: null, k: 0, base: null };
         q.over = ov; q.light = light; q.d = d; q.k = k; q.behind = s.kind >= KIND_BLOCK ? s : null; p.seen = false;
-        if (q.behind !== null) { seen = paint(P, id, o, d, i, j, p, q.color); q.base = infoOf(P, id).base; }
+        if (q.behind !== null) {
+            const r = infoOf(P, id), b = q.base = r.base;
+            if (ov.water !== 0 && air.drawsBed?.(P, s)) { q.color[0] = b[0]; q.color[1] = b[1]; q.color[2] = b[2]; seen = pointOn(r.s, o, d, P.pix, p, null); } else seen = paint(P, id, o, d, i, j, p, q.color);
+        }
         // (a finer pixel's own ray may pass the edge-on side of falling water it was given: that lies as far as what is behind it)
         q.water = ov.water ? rec.surfaces[ov.water] : null; if (q.water && !pointOn(q.water, o, d, P.pix, P.pw, rec.entities)) P.pw.t = seen ? p.t : depthDistance(depthOf(word));
         q.glass = ov.glass ? rec.surfaces[ov.glass] : null; if (q.glass) pointOn(q.glass, o, d, P.pix, P.pg, rec.entities);
@@ -161,7 +164,8 @@ function overBase(P, ov, kind, n, out) {
 /**
  * Far land, softened. A pixel is one ray; where it covers half a block and more, that ray meets one step of a slope out of several, a lit one or a dark one, and a hillside
  * comes out as specks where the game's screen, much finer, reads as a slope. So there a pixel takes from its four neighbours, half as much from each as from itself, as far as they are land at about
- * its own distance (SOFT_NEAR of it): the more the farther, nothing up to `from` blocks a pixel, wholly from `whole` on. Outlines against the sky, water, animals and nearer land stay.
+ * its own distance (SOFT_NEAR of it): the more the farther, nothing up to `from` blocks a pixel, wholly from `whole` on. Outlines against water, animals and nearer land stay. The sky beside it
+ * and over it gives half a share: a hill's edge ends softly instead of in teeth of a pixel; the sky's own pixels stay as they are.
  */
 const SOFT_NEAR = 0.25, HALF = 0.5;
 const softOf = (o, pix) => (o ? { from: o[0] / pix, whole: o[1] / pix, /** distance, red, green, blue of the far pixels: made one by one (moreSoft), or by the first pixels drawn */ t: null, r: null, g: null, b: null } : null);
@@ -169,16 +173,17 @@ const softOf = (o, pix) => (o ? { from: o[0] / pix, whole: o[1] / pix, /** dista
 export function moreSoft(P) { const s = P.soft; if (s === null) return false; for (const k of ["t", "r", "g", "b"]) if (s[k] === null) { s[k] = new Float32Array(P.w * P.h); return k !== "b"; } return false; }
 /** The pixels [k0, k1) of far land, once all are drawn: softened, then their codes. @param {any} P @param {Uint16Array} out @param {number} k0 @param {number} k1 */
 export function softPixels(P, out, k0, k1) {
-    const { soft, w, h, air } = P, rgb = P.rgb ??= [0, 0, 0]; if (soft === null) return; const { t: T, r: R, g: G, b: B, from, whole } = soft;
+    const { soft, w, h, air, words } = P, rgb = P.rgb ??= [0, 0, 0]; P.codes = out; if (soft === null) return; const { t: T, r: R, g: G, b: B, from, whole } = soft;
     for (let k = k0; k < k1; k++) {
         const t = T[k]; if (t < from) continue;
         const j = (k / w) | 0, i = k - j * w; let r = R[k], g = G[k], b = B[k];
         if (i > 0 && j > 0 && i < w - 1 && j < h - 1) {
-            const lo = t * (1 - SOFT_NEAR), hi = t * (1 + SOFT_NEAR); let x = r, y = g, z = b, m = 1, q = k - 1, u = T[q];
-            if (u >= lo && u <= hi) { x += HALF * R[q]; y += HALF * G[q]; z += HALF * B[q]; m += HALF; }
-            q = k + 1; u = T[q]; if (u >= lo && u <= hi) { x += HALF * R[q]; y += HALF * G[q]; z += HALF * B[q]; m += HALF; }
-            q = k - w; u = T[q]; if (u >= lo && u <= hi) { x += HALF * R[q]; y += HALF * G[q]; z += HALF * B[q]; m += HALF; }
+            const lo = t * (1 - SOFT_NEAR), hi = t * (1 + SOFT_NEAR); let x = r, y = g, z = b, m = 1, q = k - 1, u = T[q], sky = 0;
+            if (u >= lo && u <= hi) { x += HALF * R[q]; y += HALF * G[q]; z += HALF * B[q]; m += HALF; } else if (u === 0 && words[q] >>> 30 < KIND_BLOCK) sky = 1;
+            q = k + 1; u = T[q]; if (u >= lo && u <= hi) { x += HALF * R[q]; y += HALF * G[q]; z += HALF * B[q]; m += HALF; } else if (u === 0 && words[q] >>> 30 < KIND_BLOCK) sky |= 2;
+            q = k - w; u = T[q]; if (u >= lo && u <= hi) { x += HALF * R[q]; y += HALF * G[q]; z += HALF * B[q]; m += HALF; } else if (u === 0 && words[q] >>> 30 < KIND_BLOCK) sky |= 4;
             q = k + w; u = T[q]; if (u >= lo && u <= hi) { x += HALF * R[q]; y += HALF * G[q]; z += HALF * B[q]; m += HALF; }
+            if (sky !== 0) for (let n = 0; n < 3; n++) if (sky & (1 << n)) { picturePixel(P, n === 0 ? i - 1 : n === 1 ? i + 1 : i, n === 2 ? j - 1 : j, rgb); x += HALF * rgb[0]; y += HALF * rgb[1]; z += HALF * rgb[2]; m += HALF; }
             const s = t >= whole ? 1 : (t - from) / (whole - from); r += (x / m - r) * s; g += (y / m - g) * s; b += (z / m - b) * s;
         }
         rgb[0] = r; rgb[1] = g; rgb[2] = b; P.t = t; out[k] = air.code(P, rgb, i, j);

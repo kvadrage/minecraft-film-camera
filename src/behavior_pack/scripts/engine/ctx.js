@@ -435,7 +435,7 @@ const items = {
     },
     /**
      * A new snapshot item from its two properties (the darkroom's result, a frame record's frames.snapshotItem()):
-     * the id must match snap.p, snap + pic ≤ 12,000 bytes with a v0.2 P2 picture and ≤ 8,000 with v0.1's P1
+     * the id must match snap.p, snap + pic ≤ 18,000 bytes with a P3 picture, ≤ 12,000 with P2, ≤ 8,000 with P1
      * (item_data.checkSnapshotItem → codec.snapshotMax, RangeError), lore from the snap, the name tag if any. The
      * picture itself is not decoded here.
      * @param {SnapshotItem} item

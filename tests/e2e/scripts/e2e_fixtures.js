@@ -282,7 +282,7 @@ export async function pictureOf(item) {
 
 /**
  * Is this snapshot item the development of the store record it was made from — an old frame's as a P2 picture of the
- * frame's size, a film's as the P3 text of the setting's picture in the room its own fields leave —, within the item's 12,000 bytes?
+ * frame's size, a film's as the P3 text of the setting's picture in the room its own fields leave —, within the cap of its format (codec.snapshotMax)?
  * @param {{ typeId: string, snap: string, pic: string }} item @param {(fr: number) => unknown} rawOf the record of a frame's index @param {string} [process]
  */
 export async function checkSnapshot(item, rawOf, process = "color") {
@@ -295,7 +295,7 @@ export async function checkSnapshot(item, rawOf, process = "color") {
         size = [...settingOf(d.snap.h.set)?.picture ?? []];
     } else if (want) same = d.format === "P2" && d.snap.h.w === want.w && d.snap.h.h === want.h && d.codes.length === want.codes.length && d.codes.every((/** @type {number} */ c, /** @type {number} */ i) => c === want.codes[i]);
     return {
-        fr, ok: same && !!want && size?.[0] === want.w && SNAPSHOT_IDS[/** @type {"color"} */ (d.snap.p)] === item.typeId && bytes <= 12000,
+        fr, ok: same && !!want && size?.[0] === want.w && SNAPSHOT_IDS[/** @type {"color"} */ (d.snap.p)] === item.typeId && bytes <= codec.snapshotMax(item.pic),
         detail: { fr, format: d.format, frame: [d.snap.h.w, d.snap.h.h], picture: size, bytes, same },
     };
 }

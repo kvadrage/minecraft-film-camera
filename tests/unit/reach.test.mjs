@@ -1,7 +1,7 @@
 // src/behavior_pack/scripts/core/reach.js — run: node --test tests/unit/reach.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reach, chunkCache, chunkOf, REACH_MAX, REACH_MARGIN, CHUNK_SIZE } from "../../src/behavior_pack/scripts/core/reach.js";
+import { reach, chunkCache, chunkOf, cellSteps, REACH_MAX, FAR_REACH, LAND_REACH, REACH_MARGIN, CHUNK_SIZE } from "../../src/behavior_pack/scripts/core/reach.js";
 
 const E = 1e-9;
 /** @param {number} a @param {number} b @param {number} [e] @param {string} [msg] */
@@ -139,4 +139,10 @@ test("chunkCache: each column is probed once per job; non-true answers count as 
     assert.deepEqual(probes, ["0,0", "1,0", "2,0", "3,0"]);
     const odd = chunkCache(() => /** @type {any} */ (1));
     assert.equal(odd(0, 0), false);
+});
+
+test("cellSteps counts the cells a ray crosses, as the engine's maxDistance does; land is asked for past the far reach, within what a game keeps in memory", () => {
+    assert.equal(cellSteps(v(0.9, 64.1, -0.1), v(0, 64, -1)), 0);
+    assert.equal(cellSteps(v(-0.5, 64.5, 0.5), v(3, 60, -7)), 4 + 4 + 7);
+    assert.equal(LAND_REACH, 144); assert.ok(LAND_REACH > FAR_REACH);
 });

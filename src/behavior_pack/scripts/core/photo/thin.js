@@ -93,8 +93,10 @@ const GRASSY = /^(short_grass|tall_grass|fern|large_fern|bush|leaf_litter|short_
 /**
  * The game itself draws no flower farther than about 55 blocks, zoomed in or not (the recorded screens at 60 degrees and at 2x zoom: poppies 40-50 blocks away 15 of 15 there,
  * at 57 blocks and more 1 of 17), and a pixel of pure red or yellow on a far wall is the first thing one sees there. Cane is drawn at any distance. Double flowers are taken to go with them.
+ * Nor crops: a village's 19, 63-93 blocks away, are none of them on the game's screen, and in the photo they were a bright green strip behind the houses.
  */
-const FLOWER_FAR = 55, farOf = (name) => (GRASSY.test(name) ? GRASS_FAR : BLOOMS.has(name) ? FLOWER_FAR : 999);
+const FLOWER_FAR = 55, CROPS = /^(wheat|carrots|potatoes|beetroot|nether_wart|torchflower_crop|pitcher_crop|(melon|pumpkin)_stem)$/;
+const farOf = (name) => (GRASSY.test(name) ? GRASS_FAR : BLOOMS.has(name) || CROPS.test(name) ? FLOWER_FAR : 999);
 
 const kinds = new Map();
 /** What to do with a block type: null (the engine's box with 0.2.1's rules) or its family. Kept for good: names do not change. */

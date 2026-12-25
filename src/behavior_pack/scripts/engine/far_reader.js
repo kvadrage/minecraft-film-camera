@@ -26,7 +26,7 @@ import {
     sectionKey, sectionBox, sectionOf, createTintMemory, tintKind, isForeign, SECTION, SEED_COLUMNS, SEED_SPOTS, FAR_SECTIONS_MAX,
     FAR_NEIGHBOUR_MAX, FAR_COPY_PREFIX,
 } from "../core/far_read.js";
-import { reach, FAR_REACH } from "../core/reach.js";
+import { reach, cellSteps, FAR_REACH } from "../core/reach.js";
 import { forwardFromRotation } from "../core/raymath.js";
 
 /**
@@ -211,10 +211,12 @@ export function createFarLand(o) {
     const adapter = {
         ...base,
         isChunkLoaded: (l) => column(sectionOf(l.x), sectionOf(l.z)) !== COLUMN.missing,
-        getBlockFromRay(from, dir, options) {
-            const hit = base.getBlockFromRay(from, dir, options);
+        getBlockFromRay(from, dir, options, near = Infinity) {
+            const hit = base.getBlockFromRay(from, dir, options, near);
             if (!hit || /** @type {any} */ (hit.block).isValid !== false) return hit;
-            const l = hit.block.location, permutation = read(l, true);
+            const l = hit.block.location;
+            if (cellSteps(from, l) > near) return hit;   // asked only whether land is there: no copy for it
+            const permutation = read(l, true);
             if (!permutation) {
                 stats.lost++;
                 throw new Error("a sleeping block could not be read"); // the capture core: a haze pixel, counted in its throws

@@ -1,19 +1,21 @@
 // The air of a photo: soft light, haze by the exact distance, a sky without bands, better water. What the capture keeps for it: corner_light.js.
 import { SKIES } from "../../data/photo_skies_v1.js";
-import { lightFactors, openSkyLevel } from "../develop.js";
+import { lightFactors, openSkyLevel, pixelColor } from "../develop.js";
 import { depthDistance, depthOf, FLAG_EMISSIVE } from "../pixel.js";
-import { skyColorAt } from "../sky.js";
 import { LEAF_TEXTURE, LEAF_SHADE, MAP_WATER, PLAINS_WATER, NIGHT, OWN_TINT, bare, leaves } from "./looks.js";
-import { codeOf, greenCodeOf, labOf } from "./palette.js";
+import { calmCode, codeOf, greenCodeOf, labOf } from "./palette.js";
 import { OWNER } from "./compose.js";
+import { HOLE, wholes } from "./enlarge.js";
 import { frameOf } from "./patterns.js";
 import { today, baseColor, rayInto } from "./picture.js";
-import { pointOn, createPoint } from "./surface.js";
+import { pointOn, createPoint, DIR_NORMAL, KIND_HAZE, LAND } from "./surface.js";
 
 // ── while it is developed ──
 /** What block light adds to the sky's, by its level 0 ... 15 (parts of full daylight; levels 1 ... 12 measured on the game's night screen against the same view by day). */
 export const BLOCK_LIGHT = [[0, 0, 0], [0.066, 0.045, 0.019], [0.106, 0.073, 0.03], [0.145, 0.103, 0.045], [0.19, 0.14, 0.063], [0.248, 0.19, 0.09], [0.302, 0.243, 0.12], [0.362, 0.303, 0.157], [0.42, 0.36, 0.2],
     [0.475, 0.42, 0.25], [0.545, 0.505, 0.33], [0.6, 0.57, 0.39], [0.67, 0.655, 0.485], [0.76, 0.75, 0.6], [0.88, 0.875, 0.78], [1, 1, 1]];
+/** Under a sky of brightness q a torch adds min(1, TORCH_LEFT x (1 - q)) of its light (torch()). */
+const TORCH_LEFT = 1.5;
 /** How much of its light a corner loses per solid cell beside it (measured: 0.2; 0.135 among leaves). */
 const CORNER = 0.2, CORNER_LEAVES = 0.135;
 /**
@@ -21,13 +23,19 @@ const CORNER = 0.2, CORNER_LEAVES = 0.135;
  * views read at any distance. It sets in slowly, over the next doubling of the distance: a wide lawn has no edge there. Sides: see roughly.
  */
 const FAR = [0.965, 0.9, 1, 1, 1, 1], FAR_LEAVES = [0.936, 0.946, 0.928, 0.928, 0.928, 0.928];
-const FOG_END = 110;
+/** No fog ends farther away than the clear Overworld's. That shortens one, the End's (sky.js: 64 to 160 blocks): a photo reads no land there past 96. */
+const FOG_END = 112;
 /**
- * The last blocks before the photo's own reach melt halfway into the sky behind them (the fog has the horizon's colour, the sky higher up is bluer): no hill stands
- * cut off in the air. Two recorded screens show no land past 104 blocks where the photo has some, four show it going on; melting it whole costs dE .04 on the exam, half .02.
+ * The game's clear fog: none up to 76 blocks, all of it at 112 (measured again on six views: .20 of it at 82 blocks, .47 at 92, .74 at 102, .85 at 107). Where the photo's own reach ends sooner land must
+ * not end in an edge: there the fog closes over the last blocks, so much of it a block (more only where it would begin before the fog itself does: that was an edge of its own).
  */
-const MELT = 8, MELT_SKY = 0.5;
-/** Land is softened from a pixel of so many blocks on, and wholly from the second (core/picture.js softPixels): at 240 x 180 from 47 blocks on. */
+const CLOSING = 0.05;
+/** The fog's share at the distance t. */
+export function fogShare(A, t) { if (t <= A.fog0) return 0; const s = (t - A.fog0) / (A.fog1 - A.fog0), e = 1 - (A.reach - t) * A.closing, m = s > e ? s : e; return m < 1 ? m : 1; }
+/**
+ * Land is softened from a pixel of so many blocks on, and wholly from the second (picture.js softPixels): at 240 x 180 from 47 blocks on, three quarters of the way at 108. With that a hill differs from
+ * pixel to pixel about as much as in the game's own picture made as small (measured on three views); less, and its steps run into one mush.
+ */
 export const soft = [0.3, 0.8];
 /**
  * The frame's sky is the nearest of SKIES, a few dozen ready-made ones (the colour over the head, the colour at the horizon, the offset toward the sun: sky.js), and the
@@ -47,11 +55,12 @@ export function snapSky(env) {
 /** @param {any} P picture.js preparePicture's @param {{ softFoot: number, ripple: number }} options settings.js air */
 export function prepare(P, options) {
     P.ctx.env = snapSky(P.ctx.env);
+    // a world without a sky (the Nether, the End) has no hour and no weather: always as at the Overworld's clear noon
+    const open = P.ctx.skyless ? 15 : openSkyLevel(P.header.tod, P.header.wx);
     /** @type {any} */
-    const A = P.state = { opt: options, sky: [], levels: null, fog0: P.ctx.env.fogStart, fog1: P.ctx.env.fogEnd, fog: P.ctx.env.fog.map((v) => v / 255), open: openSkyLevel(P.header.tod, P.header.wx), night: openSkyLevel(P.header.tod, P.header.wx) < NIGHT, banks: new Map(), d: { x: 0, y: 0, z: 0 }, p: createPoint(), c: [0, 0, 0], green: new Map(), greenTo: 0, marks: new Map(), f: [0, 0, 0], T: [0, 0, 0] };
+    const A = P.state = { opt: options, sky: [], levels: null, fog0: P.ctx.env.fogStart, fog1: P.ctx.env.fogEnd, fog: P.ctx.env.fog.map((v) => v / 255), open, night: open < NIGHT, banks: new Map(), /** lampSteps */ lamps: null, d: { x: 0, y: 0, z: 0 }, p: createPoint(), c: [0, 0, 0], /** by surface, greenOr's answer (compose.js adds surfaces later) */ green: new Array(P.rec.surfaces.length).fill(0), greenTo: 0, marks: new Map(), f: [0, 0, 0], T: [0, 0, 0], /** bedSteps */ beds: null, under: new Map(), /** skyOf */ glow: null };
     for (let S = 0; S < 16; S++) { const o = [0, 0, 0]; lightFactors(S, S, P.ctx.skyless, P.ctx.day, o); A.sky[S] = o; }
     A.far = (options.softFoot * (P.header.shot ?? P.header.h)) / P.header.h;   // the rows it was shot with: an enlarged picture has smaller pixels than the shot
-    // the game's clear fog is whole at 110 blocks; where the photo's own reach ends a little earlier it is whole there, so that the reach leaves no edge
     if (A.fog1 > FOG_END) A.fog1 = FOG_END;
     // the frame's most common water colour (every seventh pixel), for the plants that stand in the water's top cell
     const seen = new Map(), rec = P.rec, mean = [0, 0, 0, 0]; let most = 0; A.water = PLAINS_WATER.map((v, n) => v / MAP_WATER[n]);
@@ -62,9 +71,8 @@ export function prepare(P, options) {
     }
     A.mixed = seen.size > 1; A.even = null;
     A.mean = mean[3] > 0 ? [mean[0] / mean[3], mean[1] / mean[3], mean[2] / mean[3]] : A.water;   // and the mean of them all (see WATER_SPREAD)
-    const reach = P.header.reach; if (reach >= 90 && reach < A.fog1) A.fog1 = reach;
+    const reach = P.header.reach; A.reach = reach >= 90 && reach < A.fog1 ? reach : Infinity; A.closing = Math.max(CLOSING, 1 / (A.reach - A.fog0));
     A.greenTo = A.fog0 + GREEN_HAZE * (A.fog1 - A.fog0);
-    A.melt = reach >= 90 && !P.ctx.env.uw ? A.fog1 - MELT : Infinity;
 }
 /**
  * The daylight colour of leaves and of the grass block's top from the tint itself. 0.2.1 kept them as the nearest of its 223 entries on 16 levels: three or
@@ -92,25 +100,96 @@ export function base(P, s, c) {
         c[0] = r; c[1] = g; c[2] = b;
     } else if (name === "grass_block" && s.dir === 0) for (let n = 0; n < 3; n++) c[n] = (t[n] * GRASS_TEXTURE[n]) / 255;
 }
-export function sky(P, d, word, i, j, out) { today.sky(P, d, word, i, j, out); }
+/**
+ * How far away the land is that pixel (i, j) only met, past the photo's reach (capture.js), or 0. Of that land nothing is known but the place: it is drawn as LAND_TONE
+ * (grass, earth and stone, between them) in the frame's light under the fog of its distance: past 108 blocks the fog alone, whatever the sky is behind it.
+ */
+export const LAND_TONE = [0.33, 0.33, 0.23];
+export function landAt(P, i, j) { const s = P.rec.surfaces[P.rec.sid[j * P.w + i]]; return s.kind === KIND_HAZE && s.tag === LAND ? depthDistance(s.dc) : 0; }
+/**
+ * What the sky at pixel (i, j) is drawn with. Through a hole in leaves the sun and the moon are their glow alone: two pixels of the white disc stood in a dark crown
+ * like a fault, where the game has a few thin yellow glints.
+ */
+export function skyOf(P, i, j) { const e = P.rec.edge; return e && e[j * P.w + i] === HOLE ? (P.state.glow ??= { ...P.ctx, env: { ...P.ctx.env, sunHalf: 0, moonHalf: 0 } }) : P.ctx; }
+export function sky(P, d, word, i, j, out) {
+    const t = landAt(P, i, j); if (t === 0) { pixelColor(skyOf(P, i, j), word, i, j, out); return; }
+    const A = P.state, q = A.sky[A.open]; for (let c = 0; c < 3; c++) out[c] = LAND_TONE[c] * q[c]; haze(P, out, t, d, out);
+}
 function lightOf(A, S, level, glow, out) {
     if (A.levels !== null) {
         const n = level | 0, a = A.levels[n], v = a + (A.levels[n < 15 ? n + 1 : 15] - a) * (level - n); out[0] = out[1] = out[2] = glow && A.levels[S] > v ? A.levels[S] : v; return;
     }
     if (!glow) { const n = level | 0, x = level - n, a = A.sky[n], b = A.sky[n < 15 ? n + 1 : 15]; out[0] = a[0] + (b[0] - a[0]) * x; out[1] = a[1] + (b[1] - a[1]) * x; out[2] = a[2] + (b[2] - a[2]) * x; return; }
-    const n = level | 0, x = level - n, a = BLOCK_LIGHT[n], b = BLOCK_LIGHT[n < 15 ? n + 1 : 15], q = A.sky[S];
-    for (let c = 0; c < 3; c++) { const v = q[c] + a[c] + (b[c] - a[c]) * x; out[c] = v > 1 ? 1 : v; }
+    out[0] = A.sky[S][0]; out[1] = A.sky[S][1]; out[2] = A.sky[S][2]; torch(A, level, out);
+}
+/** Adds a torch's light to the sky's in `out`. At night it is their sum; the lighter the sky, the less a torch still adds (the game's roof and walls at dusk and in rain, by level). */
+function torch(A, level, out) {
+    const n = level | 0, x = level - n, a = BLOCK_LIGHT[n], b = BLOCK_LIGHT[n < 15 ? n + 1 : 15];
+    for (let c = 0; c < 3; c++) { const q = out[c], part = A.night ? 1 : TORCH_LEFT * (1 - q), v = q + (a[c] + (b[c] - a[c]) * x) * (part < 1 ? part : 1); out[c] = v > 1 ? 1 : v; }
+}
+/**
+ * Torch light under a dim sky. The engine tells max(block, sky): at dusk and in rain a torch's light is hidden wherever the sky's level is the higher, while the game adds the
+ * two: a house with torches stood dark round the one bright patch of wall. Light falls by one a step, so it is spread again from the cells that show more than the sky
+ * (the torches' own among them), through every cell not seen to be a full block; a cell whose level was read never gets more than that. By full daylight the sum is full
+ * anyway, at night the capture looked for it itself (corner_light.js): neither asks for this. Nor does a place no sky reaches (S 0): there nothing hides the torch's light, and
+ * a picture from the Nether, the End or a closed cave may not depend on the hour and the weather up in the Overworld (factors).
+ */
+const LAMP_SIDE = 96, LAMP_HIGH = 64, LAMP_AHEAD = 24, LAMP_PIXELS = 240, LAMP_CELLS = 700, UNKNOWN = 31, STEPS = [1, -1, LAMP_SIDE, -LAMP_SIDE, LAMP_SIDE * LAMP_SIDE, -LAMP_SIDE * LAMP_SIDE];
+/** @param {any} P after preparePicture @param {readonly any[]} cells the film's thin things @returns {Generator<undefined, void>} */
+export function* lampSteps(P, cells) {
+    const A = P.state, rec = P.rec, w = P.w; if (A.night || A.open === 15 || A.levels !== null) return;
+    // every second pixel each way: at 240 x 180 one for each ray
+    const lit = (/** @type {number} */ v) => ((v >> 4) & 15) > (v & 15) && ((v >> 4) & 15) < 15; let any = cells.some((c) => lit(c.light));
+    for (let j = 0; j < P.h && !any; j += 2) { for (let k = j * w; k < (j + 1) * w; k += 2) if (lit(rec.light[k]) && rec.surfaces[rec.sid[k]].kind === 2) { any = true; break; } if (j % 16 === 14) yield; }
+    if (!any) return;
+    const e = P.eye, f = P.ctx.cam.f, l = Math.hypot(f.x, f.z) || 1, X = Math.floor(e.x + (f.x / l) * LAMP_AHEAD) - LAMP_SIDE / 2, Y = Math.floor(e.y) - LAMP_HIGH / 2, Z = Math.floor(e.z + (f.z / l) * LAMP_AHEAD) - LAMP_SIDE / 2;
+    // most: the level read there, 0 a full block, UNKNOWN; level: the light found
+    const most = new Uint8Array(LAMP_SIDE * LAMP_SIDE * LAMP_HIGH).fill(UNKNOWN), level = new Uint8Array(most.length), at = (/** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ z, rim = 1) => (x - X < rim || x - X >= LAMP_SIDE - rim || z - Z < rim || z - Z >= LAMP_SIDE - rim || y - Y < 1 || y - Y > LAMP_HIGH - 2 ? -1 : ((y - Y) * LAMP_SIDE + z - Z) * LAMP_SIDE + x - X);
+    /** @type {number[][]} */ const queue = Array.from({ length: 16 }, () => []), whole = wholes(rec.surfaces), p = A.p;
+    // (light that starts 14 cells inside the box never comes to its sides: no walk leaves a row for the next one)
+    const tell = (/** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ z, /** @type {number} */ v) => { const L = (v >> 4) & 15, q = at(x, y, z, 14); if (q < 0 || most[q] === 0) return; most[q] = L; if (lit(v) && level[q] < L) { level[q] = L; queue[L].push(q); } };
+    yield; for (const c of cells) tell(c.x, c.y, c.z, c.light);
+    for (let j = 0, n = 0; j < P.h; j += 2) for (let i = 0; i < w; i += 2) {
+        if (++n % LAMP_PIXELS === 0) yield;
+        const k = j * w + i, s = rec.surfaces[rec.sid[k]]; if (s.kind !== 2 || s.dir > 5 || (rec.over[k] !== 0 && rec.overs[rec.over[k]].water !== 0) || (rec.edge && rec.edge[k] === HOLE)) continue;
+        if (!pointOn(s, e, rayInto(P.rays, i, j, P.d), P.pix, p, rec.entities) || p.t > LAMP_SIDE) continue;
+        if (whole[rec.sid[k]] && !leaves(s.type)) { const q = at(p.cx, p.cy, p.cz); if (q >= 0) most[q] = 0; }
+        const m = DIR_NORMAL[s.dir]; tell(p.cx + m[0], p.cy + m[1], p.cz + m[2], rec.light[k]);
+    }
+    // the box round all that is lit: most pixels stand outside it and ask no further (lampAt)
+    const box = [LAMP_SIDE, LAMP_HIGH, LAMP_SIDE, -1, -1, -1], S = LAMP_SIDE;
+    for (let L = 14, n = 0; L > 0; L--) for (const q of queue[L]) {
+        if (++n % LAMP_CELLS === 0) yield; if (level[q] !== L) continue;
+        const x = q % S, z = ((q / S) | 0) % S, y = (q / (S * S)) | 0; if (x < box[0]) box[0] = x; if (y < box[1]) box[1] = y; if (z < box[2]) box[2] = z; if (x > box[3]) box[3] = x; if (y > box[4]) box[4] = y; if (z > box[5]) box[5] = z;
+        if (L > 1) for (const d of STEPS) { const r = q + d, v = Math.min(L - 1, most[r]); if (v > level[r]) { level[r] = v; queue[v].push(r); } }
+    }
+    A.lamps = { level, at, x0: X + box[0] - 1, y0: Y + box[1] - 1, z0: Z + box[2] - 1, x1: X + box[3] + 2, y1: Y + box[4] + 2, z1: Z + box[5] + 2 };
+}
+/** The torch light before a face, evenly between the cells' middles; of a thing drawn by us, its own cell's. @returns {number} 0 ... 14 */
+function lampAt(A, s, p) {
+    const B = A.lamps; if (p.x < B.x0 || p.x > B.x1 || p.z < B.z0 || p.z > B.z1 || p.y < B.y0 || p.y > B.y1) return 0;
+    const { level, at } = B, own = s.part === OWNER || s.dir > 5, n = DIR_NORMAL[s.dir], x = own ? p.x : p.cx + n[0] + 0.5, y = own ? p.y : p.cy + n[1] + 0.5, z = own ? p.z : p.cz + n[2] + 0.5;
+    const q = at(Math.floor(x), Math.floor(y), Math.floor(z)); if (q < 0) return 0; if (own) return level[q];
+    const flat = s.dir < 2, a = (s.dir < 4 ? p.x - x : p.z - z), b = (flat ? p.z - z : p.y - y), u = (s.dir < 4 ? 1 : LAMP_SIDE) * (a < 0 ? -1 : 1), v = (flat ? LAMP_SIDE : LAMP_SIDE * LAMP_SIDE) * (b < 0 ? -1 : 1), f = Math.min(1, Math.abs(a)), g = Math.min(1, Math.abs(b)), me = level[q];
+    const none = me > 1 ? me : 0, side = level[q + u] || none, over = level[q + v] || none, far = level[q + u + v] || (side + over) / 2;   // (a full block beside it holds no light)
+    return (me * (1 - f) + side * f) * (1 - g) + (over * (1 - f) + far * f) * g;
+}
+/** The found torch light joins the light of a face: beside the sky's, or in the place of what the capture kept of it where that is less. */
+function lampOn(A, S, level, glow, lamp, out) {
+    if (glow) { if (lamp > level) lightOf(A, S, lamp, true, out); return; }
+    torch(A, lamp, out);
 }
 /** What a surface is to the light, asked once a picture: 1 leaves, 2 a plant that stands in water, 0 any other. */
 function markOf(A, s) { const m = s.kind !== 2 ? 0 : WATER_PLANTS.has(bare(s.type)) ? 2 : leaves(s.type) ? 1 : 0; A.marks.set(s, m); return m; }
 export function factors(P, s, p, light, out) {
     const A = P.state, L = (light >> 4) & 15, S = light & 15, glow = A.night || L > S, k = p.j * P.w + p.i, mark = A.marks.get(s) ?? markOf(A, s);
     if (mark === 2 && P.rec.over[k] === 0) { waterPlant(A, S, L, glow, p.t, out); return; }
-    const own = L > S ? L : glow ? 0 : S; if (s.kind !== 2) { lightOf(A, S, own, glow, out); return; }
+    const own = L > S ? L : glow ? 0 : S, lamp = A.lamps === null || S === 0 ? 0 : lampAt(A, s, p); if (s.kind !== 2) { lightOf(A, S, own, glow, out); if (lamp > 0) lampOn(A, S, own, glow, lamp, out); return; }
     // no plane: a stored frame leaves out one that is all 0 (the cheaper form without water in view); the corners' shade is in the light's high byte
     const m = (P.plane === null ? 0 : P.plane[k]) || 0x1111 * own, c = light >> 8, e = P.rec.ends ? P.rec.ends[k] : 0, a = m & 15; let u = p.u < 0 ? 0 : p.u > 1 ? 1 : p.u, v = p.v < 0 ? 0 : p.v > 1 ? 1 : p.v;
     if (e !== 0) { if ((e & 3) !== 0) u = (e & 3) - 1; if (e > 3) v = (e >> 2) - 1; }   // a finer pixel beside the face the capture saw (core/enlarge.js endsOf)
-    lightOf(A, S, m === a * 0x1111 ? a : (a * (1 - u) + ((m >> 4) & 15) * u) * (1 - v) + (((m >> 8) & 15) * (1 - u) + (m >> 12) * u) * v, glow, out);
+    const level = m === a * 0x1111 ? a : (a * (1 - u) + ((m >> 4) & 15) * u) * (1 - v) + (((m >> 8) & 15) * (1 - u) + (m >> 12) * u) * v;
+    lightOf(A, S, level, glow, out); if (lamp > 0) lampOn(A, S, level, glow, lamp, out);
     if (c === 0) {
         if (p.foot < A.far || s.part === OWNER || s.dir > 5 || s.plane % 1 !== 0) return;
         const g = mark === 1 ? FAR_LEAVES[s.dir] : 1 - (1 - FAR[s.dir]) * Math.min(1, p.foot / A.far - 1); if (g < 1) { out[0] *= g; out[1] *= g; out[2] *= g; } return;
@@ -121,11 +200,7 @@ export function factors(P, s, p, light, out) {
 }
 export function haze(P, c, t, d, out) {
     const A = P.state, g = A.fog; let x = c[0], y = c[1], z = c[2];
-    if (t > A.fog0) { const s = t >= A.fog1 ? 1 : (t - A.fog0) / (A.fog1 - A.fog0); x += (g[0] - x) * s; y += (g[1] - y) * s; z += (g[2] - z) * s; }
-    if (t > A.melt && d.y > 0) {
-        const q = skyColorAt(P.ctx.env, d); let m = (t - A.melt) / MELT; m = m >= 1 ? 1 : m * m * (3 - 2 * m);
-        x += (g[0] + (q[0] / 255 - g[0]) * MELT_SKY - x) * m; y += (g[1] + (q[1] / 255 - g[1]) * MELT_SKY - y) * m; z += (g[2] + (q[2] / 255 - g[2]) * MELT_SKY - z) * m;
-    }
+    if (t > A.fog0) { const s = fogShare(A, t); x += (g[0] - x) * s; y += (g[1] - y) * s; z += (g[2] - z) * s; }
     out[0] = x < 0 ? 0 : x > 1 ? 1 : x; out[1] = y < 0 ? 0 : y > 1 ? 1 : y; out[2] = z < 0 ? 0 : z > 1 ? 1 : z;
 }
 /**
@@ -169,10 +244,39 @@ function evenWater(A, x, z, T) {
     }
     if (c === null) return false; T[0] = c[0]; T[1] = c[1]; T[2] = c[2]; return true;
 }
-/** How fast the pattern of the bed (not its colour and shade) goes with the way through the water, per block: seen through waves it is only unrest. */
-const BED_CALM = 0.35;
+/** How fast the pattern of the bed (not its colour and shade) goes with the way through the water, per block, from afar and near by: far away it is only unrest. */
+const BED_CALM = 0.35, BED_CALM_NEAR = 0.05;
+/**
+ * The bed of near water, wholly up to the first distance and no more from the second on: measured on a pond and a river 2 to 12 blocks away, it is the bed's own colour, darker by so
+ * much a block of the way through the water (red, green, blue), and only past NEAR_DEEP blocks of it does it go to DEEP_FLOOR. Its faces keep their shades and its corners their dark.
+ */
+const BED_NEAR = [8, 24], BED_DARK = [0.062, 0.062, 0.066], NEAR_DEEP = 8;
+/**
+ * The faces of the bed under water, by direction: a little further apart than in the open (sand's sides, alike there, are not alike here). Natural ground (CRUMBS) has none of its
+ * tile's pattern under water but faint marks a pixel wide (markUnder; mark: how strong): a bed's steps are what shows there, and the tile hid them. What was built keeps its tile, at BOLD.
+ * Sand has no marks at all: the palette has no two tones near enough to each other there, and where a corner's shade begins the darker marks crossed its next step first: the foot of a wall was ragged.
+ * lean: from how many blocks of water on the bed's colour leans to blue (LEAN).
+ */
+const EARTHEN = { face: [1.16, 1, 1.12, 1.12, 0.97, 0.97], mark: 0.22, lean: 4 }, SANDY = { face: [1.17, 1, 1.28, 1.28, 0.98, 0.98], mark: 0, lean: -2 }, SAND = /^(red_)?sand$/, BOLD = 0.5;
+const CRUMBS = /^(red_sand|sand|suspicious_sand|gravel|suspicious_gravel|clay|mud|grass_block|dirt|coarse_dirt|dirt_with_roots|podzol|mycelium|stone|andesite|diorite|granite|deepslate|tuff)$/;
+/** A bed's faces and pattern. Its name is asked once a surface, not once a pixel. */
+function kindUnder(A, s) { let u = A.under.get(s); if (u === undefined) { const name = bare(s.type); A.under.set(s, u = { ...(SAND.test(name) ? SANDY : EARTHEN), whole: whole(s), own: whole(s) && CRUMBS.test(name) }); } return u; }
+/** The strength of a mark by how often its place was widened to cover the pixel, across and up together: one that covers more of the bed is fainter. */
+const FAINTER = [1, 0.8, 0.6, 0.5, 0.4];
+/** Whether the air draws the pattern of this surface when it lies behind water: then nobody has to paint it. */
+export const drawsBed = (P, s) => s.kind === 2 && kindUnder(P.state, s).own;
+/** How much lighter or darker than its mean the crumb of the bed is that a pixel shows, -1, 0 or 1 by the place, weaker where a pixel covers several. */
+function markUnder(s, p) {
+    const e = p.foot * 16, long = e / Math.max(p.slant, 0.05); let a = e, b = e;   // the pixel on the face in sixteenths of a block: to its side (u) and up (v)
+    if (s.dir < 2) { const l = Math.sqrt(1 - p.d.y * p.d.y) || 1, X = Math.abs(p.d.x) / l, Z = Math.abs(p.d.z) / l; a = X * long + Z * e; b = Z * long + X * e; } else a = long;
+    if (a * b > 40) return 0; const i = a > 2.8 ? 2 : a > 1.4 ? 1 : 0, j = b > 2.8 ? 2 : b > 1.4 ? 1 : 0;
+    const U = ((p.cx - p.cz) * 16 + ((p.u * 16) | 0)) >> i, V = (p.cy * 16 + ((p.v * 16) | 0)) >> j, h = mixed(U, V + p.cz * 4096, p.cx * 8 + s.dir) & 7;
+    return h < 2 ? -FAINTER[i + j] : h > 5 ? FAINTER[i + j] : 0;
+}
 /** Distance to the surface -> the share of the water's colour; WATER_FULL is where nothing shines through any more. */
 const WATER_SHARE = [[0, 0.4], [8, 0.42], [20, 0.49], [36, 0.54], [47, 0.575], [60, 0.61], [76, WATER_FULL]];
+/** The game's deeper beds are a little bluer than bed and water mixed; without it earth fell among the palette's teal codes and pale sand among its grey ones. Red loses this share, blue gains it. */
+const LEAN = 0.03;
 /** What shines through where no bed was met within eight blocks of water (measured: a sea (0.28, 0.245, 0.146), a river (0.13, 0.09, 0.115)). The mean of the beds the photo does see was tried in its place: worse. */
 const DEEP_FLOOR = [0.21, 0.165, 0.12];
 /** Plants that stand in water. 0.2.1 keeps them as the map's blue. In the top cell of the water the ray meets the plant and no surface before it: such a pixel is water too, over the plant. */
@@ -183,30 +287,79 @@ function waterPlant(A, S, L, glow, t, out) {
     for (let n = 0; n < 3; n++) out[n] = (T[n] * m) / WATER_PLANT[n] * f[n] + k * f[n];
 }
 /**
- * The ripple: soft crests, about three quarters of a block apart and longer than wide, drawn by two crossing waves of our own over the whole world (every four
- * blocks the same). It fades out before a pixel is half a crest wide, and its mean is nothing: the water keeps its colour.
+ * The ripple: thin light streaks that all lie east to west, three to six sixteenths of a block long and one wide, strewn over the whole world by a hash of their place (no two
+ * blocks alike). A pixel gets the part of it that a streak covers, so they pale by themselves where pixels grow wider than they are; one that reaches over STREAK_FAR sixteenths
+ * from north to south shows none. Their mean is taken off: the water keeps its colour. STREAK: how much more of the water's own colour a streak has, in parts of the setting's ripple.
+ * None is weaker than 0.6 of the strongest: the palette's steps swallowed those, and a pond stood nearly empty where the game's is full of them.
  */
-const RIPPLE_MEAN = 0.1526, CREST_K = 1.35, TAU = 2 * Math.PI;
-function crest(x, z) {
-    const a = Math.sin(TAU * (0.5 * x + 1.25 * z + 0.2 * Math.sin(TAU * (0.75 * x - 0.25 * z)))), b = Math.sin(TAU * (z - 0.75 * x + 0.2 * Math.sin(TAU * (0.25 * x + 0.5 * z)))), s = (0.6 * a + 0.4 * b - 0.2) / 0.8;
-    return s <= 0 ? 0 : s * s * (3 - 2 * s);
-}
-/** The swell under the crests: longer waves (two to three blocks), so they stay where a pixel is too wide for a crest; as strong as SWELL of the ripple. */
-const SWELL = 0.35, SWELL_K = 0.4;
-const swell = (x, z) => 0.6 * Math.sin(TAU * (0.125 * x + 0.375 * z + 0.25 * Math.sin(TAU * (0.25 * x - 0.0625 * z)))) + 0.4 * Math.sin(TAU * (0.3125 * z - 0.25 * x + 0.25 * Math.sin(TAU * (0.125 * x + 0.1875 * z))));
+const STREAK = 1.8, STREAK_MEAN = 0.0825, STREAK_W = 10, STREAK_H = 3, STREAK_FAR = 4;
+const mixed = (a, b, c) => { let h = Math.imul(a, 0x27d4eb2d) ^ Math.imul(b, 0x165667b1) ^ Math.imul(c, 0x9e3779b1); h = Math.imul(h ^ (h >>> 15), 0x85ebca6b); return (h ^ (h >>> 13)) >>> 0; };
+/** How much of a pixel `a` wide around x lies between `from` and `to`. */
+const covered = (x, a, from, to) => { const l = Math.max(x - a / 2, from), r = Math.min(x + a / 2, to); return r > l ? (r - l) / a : 0; };
 function ripple(P, q, t) {
-    const dy = Math.abs(q.d.y), strength = P.state.opt.ripple; if (strength === 0 || q.water.dir > 1 || dy < 0.02) return 0;
-    const wide = (P.pix * t) / dy, a = (0.5 - CREST_K * wide) / 0.3, b = (0.5 - SWELL_K * wide) / 0.3; if (b <= 0) return 0;
-    const x = P.eye.x + q.d.x * t, z = P.eye.z + q.d.z * t, long = SWELL * (b > 1 ? 1 : b) * swell(x, z);
-    return strength * (a <= 0 ? long : long + (a > 1 ? 1 : a) * (crest(x, z) - RIPPLE_MEAN));
+    const d = q.d, dy = Math.abs(d.y), strength = P.state.opt.ripple; if (strength === 0 || q.water.dir > 1 || dy < 0.02) return 0;
+    // the pixel on the water, in sixteenths of a block: its reach to the east (a) and to the north (b)
+    const e = P.pix * t * 16, l = Math.sqrt(1 - dy * dy) || 1, X = Math.abs(d.x) / l, Z = Math.abs(d.z) / l, a = Z * e + (X * e) / dy, b = X * e + (Z * e) / dy; if (b >= STREAK_FAR) return 0;
+    const x = (P.eye.x + d.x * t) * 16, z = (P.eye.z + d.z * t) * 16, row = Math.floor(z / STREAK_H), X0 = x + (mixed(row, 0, 5) & 15), col = Math.floor(X0 / STREAK_W), h = mixed(col, row, 0); let v = 0;
+    if ((h & 15) <= 10) {
+        const long = 3 + ((h >>> 4) & 3), from = col * STREAK_W + 1 + (((h >>> 6) & 255) % (STREAK_W - 1 - long)), lane = row * STREAK_H + ((h >>> 14) % STREAK_H);
+        v = covered(z, b, lane, lane + 1); if (v > 0) v *= covered(X0, a, from, from + long) * (0.6 + ((h >>> 18) & 7) / 17.5);
+    }
+    return strength * STREAK * (b > STREAK_FAR / 2 ? 2 - (2 * b) / STREAK_FAR : 1) * (v - STREAK_MEAN);
 }
 function waterShare(t) {
     let n = 1; while (n < WATER_SHARE.length - 1 && t > WATER_SHARE[n][0]) n++;
     const a = WATER_SHARE[n - 1], b = WATER_SHARE[n], x = (t - a[0]) / (b[0] - a[0]);
     return a[1] + (b[1] - a[1]) * (x < 0 ? 0 : x > 1 ? 1 : x);
 }
+const smooth = (x) => x * x * (3 - 2 * x);
+/**
+ * A pixel of water keeps the water's light and colour, nothing is left to say which corners of the bed are dark. But the picture sees the bed's other blocks: every cell a pixel of near
+ * water met is solid, and a face's corners are shaded by those beside it, as in the open (corner_light.js). A block nobody sees shades nothing.
+ */
+const RIGHT = [[1, 0, 0], [1, 0, 0], [-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]], OVER = [[0, 0, -1], [0, 0, 1], [0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0]], OUT = [[0, 1, 0], [0, -1, 0], [0, 0, -1], [0, 0, 1], [1, 0, 0], [-1, 0, 0]];
+const whole = (s) => s.kind === 2 && s.dir < 6 && s.part === 0 && s.cell === null && Math.abs(s.plane - Math.round(s.plane)) < 1e-3;
+const cellOf = (o, x, y, z) => ((x - Math.floor(o.x) + 512) * 1024 + (y - Math.floor(o.y) + 512)) * 1024 + (z - Math.floor(o.z) + 512);
+/** Gathers the cells of the near bed: every third pixel of every third row (the smallest of its blocks is six wide), so many to a step. */
+const BEDS_A_STEP = 120, BEDS_EVERY = 3;
+export function* bedSteps(P) {
+    const A = P.state, rec = P.rec, o = P.eye, p = A.p, beds = { solid: new Set(), faces: new Map(), x: NaN, y: 0, z: 0, dir: 0, face: 0 }; let n = 0;
+    for (let j = 1; j < P.h; j += BEDS_EVERY) for (let i = j % 2; i < P.w; i += BEDS_EVERY) {
+        const k = j * P.w + i, v = rec.over[k]; if (v === 0 || rec.overs[v].water === 0 || (rec.edge && rec.edge[k] === HOLE)) continue; const s = rec.surfaces[rec.sid[k]]; if (!whole(s)) continue;
+        if (++n % BEDS_A_STEP === 0) yield;
+        if (pointOn(s, o, rayInto(P.rays, i, j, P.d), P.pix, p, null) && p.t < BED_NEAR[1] * 2) beds.solid.add(cellOf(o, p.cx, p.cy, p.cz));
+    }
+    A.beds = beds;
+}
+/** A corner's shade under water, by direction: a quarter of that in the open on a floor, less on the walls, where it crossed a step of the palette as a fan of fringes. */
+const CORNER_UNDER = [0.05, 0.05, 0.02, 0.02, 0.02, 0.02];
+function underShade(P, s, kind, p) {
+    const B = P.state.beds, side = kind.face[s.dir] ?? 1; if (B === null || !p.seen || !kind.whole) return side;
+    if (p.cx !== B.x || p.cz !== B.z || p.cy !== B.y || s.dir !== B.dir) {   // (the pixel beside it mostly shows the same face)
+        B.x = p.cx; B.y = p.cy; B.z = p.cz; B.dir = s.dir;
+        const key = cellOf(P.eye, p.cx, p.cy, p.cz) * 6 + s.dir; let c = B.faces.get(key);
+        if (c === undefined) {
+            const a = RIGHT[s.dir], b = OVER[s.dir], n = OUT[s.dir], x = p.cx + n[0], y = p.cy + n[1], z = p.cz + n[2], has = (u, v) => (B.solid.has(cellOf(P.eye, x + a[0] * u + b[0] * v, y + a[1] * u + b[1] * v, z + a[2] * u + b[2] * v)) ? 1 : 0);
+            const l = has(-1, 0), r = has(1, 0), d = has(0, -1), t = has(0, 1), at = (h, v, u, w) => (h + v === 2 ? 3 : h + v + has(u, w));
+            c = at(l, d, -1, -1) | (at(r, d, 1, -1) << 2) | (at(l, t, -1, 1) << 4) | (at(r, t, 1, 1) << 6); B.faces.set(key, c);
+        }
+        B.face = c;
+    }
+    const c = B.face; if (c === 0) return side; const u = p.u, v = p.v;
+    return side * (1 - CORNER_UNDER[s.dir] * (((c & 3) * (1 - u) + ((c >> 2) & 3) * u) * (1 - v) + (((c >> 4) & 3) * (1 - u) + (c >> 6) * u) * v));
+}
+/** A colour on the way (through). */
+const T1 = [0, 0, 0];
 /** The sides of falling water are shaded as a block's are; what shines through has its own shade (measured on two falls, a and b). */
-const FALL = [1, 1, 0.8, 0.8, 0.6, 0.6];
+const FALL = [1, 1, 0.8, 0.8, 0.6, 0.6], LEDGE = 0.85;
+/**
+ * A fall runs down a slope in steps, and each step shows its lit top as a light line across it. The rays pass between those tops, but they know the sides: where the side one pixel up lies
+ * further back than this one, a step's top is between the two. It is lower than a pixel there: LEDGE lies between its shade and the side's.
+ */
+function onLedge(P, q) {
+    const s = q.water, { rec } = P, up = q.k - P.w; if (s.dir < 2 || s.dir > 5 || up < 0) return false; const v = rec.over[up], o = v === 0 ? 0 : rec.overs[v].water; if (o === 0) return false;
+    const a = rec.surfaces[o]; return a.dir === s.dir && (a.plane - s.plane) * (s.dir < 4 ? q.d.z : q.d.x) > 0;
+}
 export function through(P, q, out) {
     const A = P.state, f = A.f, T = A.T, L = (q.light >> 4) & 15, S = q.light & 15, glow = A.night || L > S, g = q.glass !== null && q.glass.tint ? q.glass : null;
     if (q.water === null) {
@@ -220,53 +373,47 @@ export function through(P, q, out) {
     if (A.even !== null && v !== 0 && evenWater(A, P.eye.x + q.d.x * t, P.eye.z + q.d.z * t, T)) { /* T is filled */ } else if (v !== 0) { T[0] = (v >> 11) / 31; T[1] = ((v >> 5) & 63) / 63; T[2] = (v & 31) / 31; } else { const c = q.water.tint?.map(Math.round) ?? PLAINS_WATER; for (let n = 0; n < 3; n++) T[n] = c[n] / MAP_WATER[n]; }
     lightOf(A, S, glow ? q.light >> 12 : S, glow, f);
     const floor = q.behind !== null && q.point.t > t, k = 1 - m / WATER_FULL, c = floor ? q.color : DEEP_FLOOR, M = A.mean; for (let n = 0; n < 3; n++) T[n] = M[n] + (T[n] - M[n]) * WATER_SPREAD;
-    if (floor && q.base && q.behind.part !== OWNER) { const e = Math.exp(-BED_CALM * (q.point.t - t)); for (let n = 0; n < 3; n++) c[n] = q.base[n] + (c[n] - q.base[n]) * e; }   // the bed's pattern goes first, its faces stay (a thing in the water has no mean to go to)
-    if (floor) { const e = Math.exp(-WATER_FADE * (q.point.t - t)); for (let n = 0; n < 3; n++) c[n] = DEEP_FLOOR[n] + (c[n] - DEEP_FLOOR[n]) * e; }
-    const w = (1 + ripple(P, q, t)) * (FALL[q.water.dir] ?? 1);
-    for (let n = 0; n < 3; n++) out[n] = (T[n] * m * w + c[n] * k) * f[n];
+    const way = floor ? q.point.t - t : 0, thing = floor && q.behind.part === OWNER, near = !floor || t >= BED_NEAR[1] ? 0 : t <= BED_NEAR[0] ? 1 : smooth((BED_NEAR[1] - t) / (BED_NEAR[1] - BED_NEAR[0])), kind = near > 0 ? kindUnder(A, q.behind) : null;
+    if (floor && drawsBed(P, q.behind)) {
+        const { mark } = kind ?? kindUnder(A, q.behind); if (mark > 0) { const e = 1 + markUnder(q.behind, q.point) * mark; c[0] *= e; c[1] *= e; c[2] *= e; }
+    } else if (floor && q.base && !thing) {   // the bed's pattern goes first, its faces stay (a thing in the water has no mean to go to)
+        const B = q.base, e = Math.exp(-(BED_CALM + (BED_CALM_NEAR - BED_CALM) * near) * way) * (1 + (BOLD - 1) * near); c[0] = B[0] + (c[0] - B[0]) * e; c[1] = B[1] + (c[1] - B[1]) * e; c[2] = B[2] + (c[2] - B[2]) * e;
+    }
+    if (floor && near < 1) { const e = Math.exp(-WATER_FADE * way); for (let n = 0; n < 3; n++) T1[n] = DEEP_FLOOR[n] + (c[n] - DEEP_FLOOR[n]) * e; }
+    if (kind !== null) {
+        const g = way > NEAR_DEEP ? Math.exp(-WATER_FADE * (way - NEAR_DEEP)) : 1, s = thing ? 1 : 1 + (underShade(P, q.behind, kind, q.point) - 1) * near;   // (a thing in the water has the shades of its own sides)
+        for (let n = 0; n < 3; n++) { const D = DEEP_FLOOR[n], b = D + (c[n] * s * Math.exp(-BED_DARK[n] * way) - D) * g; c[n] = near < 1 ? T1[n] + (b - T1[n]) * near : b; }
+    } else if (floor) { c[0] = T1[0]; c[1] = T1[1]; c[2] = T1[2]; }
+    const w = (1 + ripple(P, q, t)) * (onLedge(P, q) ? LEDGE : FALL[q.water.dir] ?? 1), lean = kind === null || way <= kind.lean || thing ? 0 : LEAN * near * Math.min(1, (way - kind.lean) / 2);
+    for (let n = 0; n < 3; n++) out[n] = (T[n] * m * w + c[n] * k) * f[n] * (1 + (n - 1) * lean);
     bank(P, q, f, out);
     if (g !== null && q.glassPoint.t < t) stain(g, q.glassPoint, f, out);
     return t;
 }
 /**
  * Water stands a ninth of a block lower than the ground round it, and over it a strip of the far bank's side shows; the capture meets the water's cell at its top. So a pixel whose ray would pass the
- * bank before it is down at the water shows that side, by the share of the pixel the strip has. Which bank, the picture knows: it is the first pixel up the column that is no water (a block's top at the
- * water's height, or a wall that rises from it: under a wall of grass lies earth).
+ * bank before it is down at the water shows that side, where the strip has half of the pixel and more (a mixed pixel stood out as a pale line: every other edge is sharp).
+ * The bank is the wall of the bed that this very pixel sees behind the water. (Looked for up the column instead it was, in the pool's corners, a block that touches the corner only: green notches in a rim of sand.)
  */
-const LOW = 1 / 9, BANK_LEAST = 0.25, EARTH_UNDER = /^(grass_block|podzol|mycelium|grass_path|dirt_path|farmland)$/, FACE_CODE = [0, 3, 1, 1, 2, 2];
+const LOW = 1 / 9, BANK_LEAST = 0.6;
 function bank(P, q, f, out) {
     const d = q.d, s = q.water, dy = -d.y, t = q.waterPoint.t; if (s.dir !== 0 || dy < 0.02) return;
     const run = LOW / dy, step = Math.max(1e-6, (P.pix * t * Math.sqrt(1 - dy * dy)) / dy), far = run + step / 2; if (run < BANK_LEAST * step) return;   // along the ray: over the strip, and from row to row
-    const o = P.eye, x = o.x + d.x * t, z = o.z + d.z * t;
-    if (Math.min(d.x === 0 ? 9 : ((d.x > 0 ? Math.floor(x) + 1 : Math.ceil(x) - 1) - x) / d.x, d.z === 0 ? 9 : ((d.z > 0 ? Math.floor(z) + 1 : Math.ceil(z) - 1) - z) / d.z) > far) return;
-    const A = P.state, rec = P.rec, W = P.w; let k = q.k, r = null;
-    for (let n = Math.ceil(run / step) + 2; n > 0; n--) {
-        k -= W; if (k < 0) return;
-        if (rec.over[k] !== 0 && rec.overs[rec.over[k]].water !== 0) continue;
-        r = rec.surfaces[rec.sid[k]]; if (r.kind === 2 && r.part === 0 && r.dir < 6) break;
-        r = null;   // a plant, an animal: look past it
-    }
-    if (r === null) return;
-    let dir = r.dir, plane = r.plane, to = 0;
-    if (dir === 0) {
-        if (Math.abs(plane - s.plane) > 0.13) return;
-        const e = rayInto(P.rays, k % W, (k / W) | 0, A.d), u = (plane - o.y) / e.y, X = Math.floor(o.x + e.x * u) + (d.x > 0 ? 0 : 1), Z = Math.floor(o.z + e.z * u) + (d.z > 0 ? 0 : 1);
-        const a = d.x === 0 ? -9 : (X - x) / d.x, b = d.z === 0 ? -9 : (Z - z) / d.z;
-        if (a > b) { dir = d.x > 0 ? 5 : 4; plane = X; to = a; } else { dir = d.z > 0 ? 2 : 3; plane = Z; to = b; }
-    } else if (dir === 1) return; else to = dir < 4 ? (plane - z) / d.z : (plane - x) / d.x;
-    if (!(to > -step && to < far)) return;
-    const a = Math.max(0, to - step / 2), m = (Math.min(run, to + step / 2) - a) / (to + step / 2 - a); if (!(m > 0)) return;
-    let by = A.banks.get(r); if (by === undefined) A.banks.set(r, by = []);
-    const b = by[dir] ??= bankOf(P, r, dir), p = A.p, c = A.c; b.s.plane = plane;
-    if (!pointOn(b.s, o, d, P.pix, p, null)) return;
-    p.i = q.k % W; p.j = (q.k / W) | 0; p.cy = Math.ceil(s.plane) - 1; p.v = Math.min(0.99, Math.max(1 - LOW, p.y - p.cy)); p.y = p.cy + p.v;
-    c[0] = b.base[0]; c[1] = b.base[1]; c[2] = b.base[2]; if (b.painter !== null) b.painter.color(b.s, p, b.base, c);
-    for (let n = 0; n < 3; n++) out[n] += (c[n] * f[n] - out[n]) * m;
+    // where the capture struck nothing behind the water, the pixel below may know the wall
+    const rec = P.rec, under = q.k + P.w; let r = wallUnder(q.behind); if (q.behind === null && under < rec.sid.length && rec.over[under] !== 0) r = wallUnder(rec.surfaces[rec.sid[under]]);
+    if (r === null) return; const o = P.eye, to = r.dir < 4 ? (r.plane - o.z) / d.z - t : (r.plane - o.x) / d.x - t; if (!(to < far)) return;
+    const a = Math.max(0, to - step / 2), m = (Math.min(run, to + step / 2) - a) / (to + step / 2 - a); if (!(m >= 0.5)) return;
+    const A = P.state, p = A.p, c = A.c; let b = A.banks.get(r); if (b === undefined) A.banks.set(r, b = bankOf(P, r));
+    if (!pointOn(r, o, d, P.pix, p, null)) return;
+    p.i = q.k % P.w; p.j = (q.k / P.w) | 0; p.cy = Math.ceil(s.plane) - 1; p.v = Math.min(0.99, Math.max(1 - LOW, p.y - p.cy)); p.y = p.cy + p.v;
+    c[0] = b.base[0]; c[1] = b.base[1]; c[2] = b.base[2]; if (b.painter !== null) b.painter.color(r, p, b.base, c);
+    for (let n = 0; n < 3; n++) out[n] = c[n] * f[n];
 }
-function bankOf(P, r, dir) {
-    const s = { ...r, dir, fc: FACE_CODE[dir], cell: null }; if (r.dir !== 0 && EARTH_UNDER.test(bare(r.type))) s.type = "minecraft:dirt";
-    const c = baseColor(P.ctx, s.kind, s.albedo, s.fc, s.flags, [0, 0, 0]); base(P, s, c); const o = P.surfaces?.of ? P.surfaces.of(s.type, false) ?? null : null;
-    return { s, base: c, painter: o !== null && o.color ? o : null };
+/** The side of a block that a pixel sees under water, or null. */
+const wallUnder = (s) => (s !== null && s.kind === 2 && s.dir > 1 && whole(s) ? s : null);
+function bankOf(P, r) {
+    const c = baseColor(P.ctx, r.kind, r.albedo, r.fc, r.flags, [0, 0, 0]); base(P, r, c); const o = P.surfaces?.of ? P.surfaces.of(r.type, false) ?? null : null;
+    return { base: c, painter: o !== null && o.color ? o : null };
 }
 /**
  * Stained glass: its dye's colour laid evenly over what is behind it, thicker along the frame and the glints. Measured on one recorded screen: light blue and red panes, each before
@@ -288,8 +435,10 @@ export const GREEN_HAZE = 0;
 const NOT_GREEN = /^(cherry|pale_oak)_leaves$/;
 const greenLeaf = (/** @type {string} */ name) => !name.includes(":") && !NOT_GREEN.test(name) && !OWN_TINT.has(name);
 export function code(P, rgb, i, j) {
-    const A = P.state, k = j * P.w + i, s = P.rec.surfaces[P.rec.sid[k]];
-    if (s === undefined || s.kind !== 2 || P.rec.over[k] !== 0 || A.marks.get(s) !== 1 || P.t > A.greenTo) return codeOf(rgb);
-    let g = A.green.get(s); if (g === undefined) A.green.set(s, g = greenLeaf(bare(s.type)));
-    return g ? greenCodeOf(rgb) : codeOf(rgb);
+    const t = P.t; if (t === 0) return codeOf(rgb);   // (no block, or one behind something)
+    const A = P.state, k = j * P.w + i;
+    if (t <= A.greenTo) { const id = P.rec.sid[k]; if ((A.green[id] || greenOr(P, id)) === 2) return greenCodeOf(rgb); }
+    return P.soft !== null && t >= P.soft.from && i > 0 && j > 0 ? calmCode(rgb, P.codes[k - 1], P.codes[k - P.w]) : codeOf(rgb);
 }
+/** By surface, asked once: 2 a green tree's leaves (its mark comes from its light, factors), 1 any other. */
+function greenOr(P, id) { const s = P.rec.surfaces[id], A = P.state; return (A.green[id] = A.marks.get(s) === 1 && greenLeaf(bare(s.type)) ? 2 : 1); }

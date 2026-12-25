@@ -11,8 +11,8 @@ import { DIR_NORMAL, planeOf } from "./surface.js";
 /** Numbers per texel of a picture's level: red, green, blue (0..1, already times the cover), cover 0..1, the share that takes the biome's tint. */
 const CH = 5;
 const FAR = 1e9;
-/** The most pixels one step draws, and how many of them a pixel of drawFine counts for. */
-const BAND = 1200, FINE_COST = 5;
+/** The most pixels one step draws. */
+const BAND = 1200;
 
 /** The canvas over one photo. @param {{ w: number, h: number, words: Uint32Array, rec: any, eye: {x: number, y: number, z: number}, pix: number, ctx: any }} P */
 export function createCanvas(P) {
@@ -26,7 +26,7 @@ export function createCanvas(P) {
         /** what is drawn: cover, colour times cover, depth, the owner's number */ A: null, R: null, G: null, B: null, Z: null, own: null,
         /** a shadow's strength 0..1 */ shade: null,
         /** the pixels drawn on, in order */ touched: [],
-        /** quads and bands of large ones that wait for a step of their own */ pending: [], pendingAt: 0, /** pixels drawn on in this step, a fine one as FINE_COST */ load: 0,
+        /** quads and bands of large ones that wait for a step of their own */ pending: [], pendingAt: 0, /** pixels drawn on in this step */ load: 0,
     };
 }
 const TABLES = ["back", "A", "R", "G", "B", "Z", "own"];
@@ -89,7 +89,7 @@ export function drawQuad(C, qx, qy, qz, ax, ay, az, bx, by, bz, tex, per, k0, ti
     let ux = by * qz - bz * qy, uy = bz * qx - bx * qz, uz = bx * qy - by * qx, wx = qy * az - qz * ay, wy = qz * ax - qx * az, wz = qx * ay - qy * ax;
     if (qn < 0) { qn = -qn; nx = -nx; ny = -ny; nz = -nz; ux = -ux; uy = -uy; uz = -uz; wx = -wx; wy = -wy; wz = -wz; }
     // the rows it can reach
-    const { w, h, f, u, r, tv, th } = C, fine = tex.fine === true;
+    const { w, h, f, u, r, tv, th } = C;
     let lo = Infinity, hi = -Infinity, le = Infinity, ri = -Infinity, all = false;
     for (let c = 0; c < 4; c++) {
         const e = c & 1, g = c >> 1, x = qx + e * ax + g * bx, y = qy + e * ay + g * by, z = qz + e * az + g * bz, d = x * f.x + y * f.y + z * f.z;
@@ -101,19 +101,17 @@ export function drawQuad(C, qx, qy, qz, ax, ay, az, bx, by, bz, tex, per, k0, ti
     if (!all) {
         if (le > th || ri < -th || lo > tv || hi < -tv) return;
         j0 = Math.max(0, Math.ceil((1 - hi / tv) * h / 2 - 0.5)); j1 = Math.min(h - 1, Math.floor((1 - lo / tv) * h / 2 - 0.5));
-        if (fine) { if (j0 > 0) j0--; if (j1 < h - 1) j1++; }   // a row it covers in part
         if (j0 > j1) return;
     }
     if (to >= 0) { if (from > j0) j0 = from; if (to < j1) j1 = to; }
     else {   // a large one is drawn a band at a time: the rest waits for the next steps
-        const cols = all ? w : Math.max(1, Math.min(w, ((Math.min(ri, th) - Math.max(le, -th)) / th) * w / 2 + 1)), cost = fine ? FINE_COST * cols : cols, band = Math.max(1, Math.floor(BAND / cost));
-        const first = cost * Math.min(band, j1 - j0 + 1), waits = C.load > 0 && C.load + first > BAND;   // a cell of several quads: the next one may have to wait whole
+        const cols = all ? w : Math.max(1, Math.min(w, ((Math.min(ri, th) - Math.max(le, -th)) / th) * w / 2 + 1)), band = Math.max(1, Math.floor(BAND / cols));
+        const first = cols * Math.min(band, j1 - j0 + 1), waits = C.load > 0 && C.load + first > BAND;   // a cell of several quads: the next one may have to wait whole
         for (let j = waits ? j0 : j0 + band; j <= j1; j += band) C.pending.push([qx, qy, qz, ax, ay, az, bx, by, bz, tex, per, k0, tint, owner, bias, j, Math.min(j1, j + band - 1)]);
         if (waits) return;
         C.load += first; if (j0 + band - 1 < j1) j1 = j0 + band - 1;
     }
-    const lv = tex.levels[levelFor(fine ? per * FINE_PER : per, tex.levels.length)], px = lv.px, lw = lv.w, lh = lv.h;
-    if (fine) { drawFine(C, nx, ny, nz, ux, uy, uz, wx, wy, wz, qn, lv, k0, tint, owner, bias, j0, j1); return; }
+    const lv = tex.levels[levelFor(per, tex.levels.length)], px = lv.px, lw = lv.w, lh = lv.h;
     const dd = nx * C.ix + ny * C.iy + nz * C.iz, da = ux * C.ix + uy * C.iy + uz * C.iz, db = wx * C.ix + wy * C.iy + wz * C.iz, dA = dd - da, dB = dd - db;
     const ia = da !== 0 ? -1 / da : 0, ib = db !== 0 ? -1 / db : 0, iA = dA !== 0 ? -1 / dA : 0, iB = dB !== 0 ? -1 / dB : 0, id = dd !== 0 ? -1 / dd : 0, dmin = qn / 400;
     const { back, A, R, G, B, Z, own, touched } = C, over = C.P.rec.over, t0 = tint ? tint[0] - 1 : 0, t1 = tint ? tint[1] - 1 : 0, t2 = tint ? tint[2] - 1 : 0;
@@ -133,7 +131,7 @@ export function drawQuad(C, qx, qy, qz, ax, ay, az, bx, by, bz, tex, per, k0, ti
             const inv = 1 / (cd + i * dd);
             let tx = ((ca + i * da) * inv * lw) | 0, ty = ((cb + i * db) * inv * lh) | 0;
             if (tx >= lw) tx = lw - 1; if (ty >= lh) ty = lh - 1;
-            const q = (ty * lw + tx) * 5, al = px[q + 3];   // CH as a number here and in drawFine: an engine without a JIT looks a module's constant up for every pixel
+            const q = (ty * lw + tx) * 5, al = px[q + 3];   // CH as a number: an engine without a JIT looks a module's constant up for every pixel
             if (al === 0) continue;
             const s = qn * inv, k = row + i, A0 = A[k];
             if (A0 > 0.996 && s >= Z[k]) continue;
@@ -150,46 +148,6 @@ export function drawQuad(C, qx, qy, qz, ax, ay, az, bx, by, bz, tex, per, k0, ti
                 const m = 1 - al; A[k] = al + A0 * m; R[k] = cr + R[k] * m; G[k] = cg + G[k] * m; B[k] = cb2 + B[k] * m;
                 if (al >= A0 * m) { own[k] = owner; Z[k] = s; }
             }
-        }
-    }
-}
-
-/** Texels per pixel at which drawFine reads, against one sample a pixel. */
-const FINE_PER = 0.45, SUB_X = [-1 / 3, 0, 1 / 3], SUB_Y = [-0.25, 0.25];
-/**
- * The same quad with six samples a pixel (three across, two up), their mean: for thin upright things. The place in the picture changes evenly within a pixel, so there
- * is still one division a pixel. The numerators and rows come from drawQuad.
- */
-function drawFine(C, nx, ny, nz, ux, uy, uz, wx, wy, wz, qn, lv, k0, tint, owner, bias, j0, j1) {
-    const { w, h, back, A, R, G, B, Z, own, touched } = C, over = C.P.rec.over, { px, w: lw, h: lh } = lv, t0 = tint ? tint[0] - 1 : 0, t1 = tint ? tint[1] - 1 : 0, t2 = tint ? tint[2] - 1 : 0;
-    const dd = nx * C.ix + ny * C.iy + nz * C.iz, da = ux * C.ix + uy * C.iy + uz * C.iz, db = wx * C.ix + wy * C.iy + wz * C.iz, ed = nx * C.jx + ny * C.jy + nz * C.jz, ea = ux * C.jx + uy * C.jy + uz * C.jz, eb = wx * C.jx + wy * C.jy + wz * C.jz, dmin = qn / 400;
-    for (let j = j0; j <= j1; j++) {
-        const x = C.vx + j * C.jx, y = C.vy + j * C.jy, z = C.vz + j * C.jz, cd = nx * x + ny * y + nz * z, ca = ux * x + uy * y + uz * z, cb = wx * x + wy * y + wz * z;
-        // the columns drawQuad would take, one more on each side
-        let i0 = 0, i1 = w - 1; const cut = (c, d) => { if (d > 0) { const e = -c / d; if (e > i0) i0 = e; } else if (d < 0) { const e = -c / d; if (e < i1) i1 = e; } else if (c < 0) i1 = -9; };
-        cut(ca, da); cut(cb, db); cut(cd - ca, dd - da); cut(cd - cb, dd - db); cut(cd - dmin, dd);
-        i0 = Math.max(0, Math.ceil(i0) - 1); i1 = Math.min(w - 1, Math.floor(i1) + 1);
-        const row = j * w;
-        for (let i = i0; i <= i1; i++) {
-            const den = cd + i * dd; if (den < dmin) continue;
-            const k = row + i, inv = 1 / den, s = qn * inv, A0 = A[k];
-            if (A0 > 0.996 && s >= Z[k]) continue;
-            let zb = back[k]; if (zb === 0) zb = backDepth(C, k);
-            if (over[k] === 0 ? s > zb * bias : hiddenThere(C, k, s, zb, bias)) continue;
-            const a = (ca + i * da) * inv, b = (cb + i * db) * inv, ax = (da - a * dd) * inv, bx = (db - b * dd) * inv, ay = (ea - a * ed) * inv, by = (eb - b * ed) * inv;
-            let al = 0, cr = 0, cg = 0, cb2 = 0;
-            for (let v = 0; v < 2; v++) for (let u = 0; u < 3; u++) {
-                const p = a + SUB_X[u] * ax + SUB_Y[v] * ay, q = b + SUB_X[u] * bx + SUB_Y[v] * by;
-                if (p < 0 || p >= 1 || q < 0 || q >= 1) continue;
-                const o = (((q * lh) | 0) * lw + ((p * lw) | 0)) * 5, l = px[o + 3]; if (l === 0) continue;
-                const g = px[o + 4], r1 = px[o], g1 = px[o + 1], b1 = px[o + 2]; al += l;
-                if (g !== 0 && tint !== null) { cr += r1 * (1 + g * t0); cg += g1 * (1 + g * t1); cb2 += b1 * (1 + g * t2); } else { cr += r1; cg += g1; cb2 += b1; }
-            }
-            if (al === 0) continue;
-            al /= 6; const m1 = k0 / 6; cr *= m1; cg *= m1; cb2 *= m1;
-            if (A0 === 0) { A[k] = al; R[k] = cr; G[k] = cg; B[k] = cb2; Z[k] = s; own[k] = owner; touched.push(k); }
-            else if (s >= Z[k]) { const m = 1 - A0; A[k] = A0 + m * al; R[k] += m * cr; G[k] += m * cg; B[k] += m * cb2; if (m * al > A0) { own[k] = owner; Z[k] = s; } }
-            else { const m = 1 - al; A[k] = al + A0 * m; R[k] = cr + R[k] * m; G[k] = cg + G[k] * m; B[k] = cb2 + B[k] * m; if (al >= A0 * m) { own[k] = owner; Z[k] = s; } }
         }
     }
 }

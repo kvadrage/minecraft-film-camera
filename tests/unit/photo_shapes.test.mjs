@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createFakeWorld } from "./fakeworld.mjs";
-import { run } from "./photo_golden.mjs";
+import { litWorld, run, shot } from "./photo_golden.mjs";
 import { blockColor, blockIdsV1 } from "../../src/behavior_pack/scripts/data/block_colors_v1.js";
 import { entityIdsV1 } from "../../src/behavior_pack/scripts/data/entity_colors_v1.js";
 import { heatOf } from "../../src/behavior_pack/scripts/core/pixel.js";
@@ -15,8 +15,8 @@ import { developSteps } from "../../src/behavior_pack/scripts/core/photo/draw.js
 import { frameGround, moreSoft, picturePixels, preparePicture, softPixels } from "../../src/behavior_pack/scripts/core/photo/picture.js";
 import { enlargeRows, moreTables, startEnlarge } from "../../src/behavior_pack/scripts/core/photo/enlarge.js";
 import { kindOf, statesOf } from "../../src/behavior_pack/scripts/core/photo/thin.js";
-import { shapeOf, thinHeat } from "../../src/behavior_pack/scripts/core/photo/blocks.js";
-import { CANE_FAR, kept, plantOf } from "../../src/behavior_pack/scripts/core/photo/plants.js";
+import { padTurn, shapeOf, thinHeat } from "../../src/behavior_pack/scripts/core/photo/blocks.js";
+import { kept, plantOf } from "../../src/behavior_pack/scripts/core/photo/plants.js";
 import { boxModel, mobModel } from "../../src/behavior_pack/scripts/core/photo/mobs.js";
 import { BEST, CLONE, OWNER, calmed, createCompose, endCompose, painterOf, stepCompose } from "../../src/behavior_pack/scripts/core/photo/compose.js";
 import * as patterns from "../../src/behavior_pack/scripts/core/photo/patterns.js";
@@ -51,7 +51,7 @@ test("shapes: every thin block in every state it can be given: finite places in 
 test("shapes: every plant in every state has something on its picture", () => {
     let n = 0;
     for (const id of THIN) { const k = /** @type {any} */ (kindOf(id)); if (k.fam !== "plant") continue; let some = 0;
-        for (let v = 0; v < 16; v++) { const p = plantOf(k.name, statesOf(k.name, v), 12345 + v); if (p === null) continue; n++; some++; assert.ok(good(p.tex) && p.tex.fine && p.tex.levels[0].px.some((/** @type {number} */ x) => x > 0), `${id} ${v}`); }
+        for (let v = 0; v < 16; v++) { const p = plantOf(k.name, statesOf(k.name, v), 12345 + v); if (p === null) continue; n++; some++; assert.ok(good(p.tex) && p.tex.levels[0].px.some((/** @type {number} */ x) => x > 0), `${id} ${v}`); }
         assert.ok(some > 0, `${id}: never drawn`);
     }
     assert.equal(n, 848);
@@ -73,16 +73,34 @@ test("shapes: a drawing is made once and kept, the oldest ones forgotten past a 
 });
 
 // ---- cane ----
-/** Of a picture's columns the share with a stalk, and how many stalks stand apart. */
-function stalks(/** @type {any} */ tex, y = 8) { const { w, px } = tex.levels[0]; let n = 0, runs = 0, was = false; for (let x = 0; x < w; x++) { const is = px[(y * w + x) * 5 + 3] > 0.5; if (is) n++; if (is && !was) runs++; was = is; } return { share: n / w, runs }; }
-test("cane: thin stalks with room between them near by, a closed stand from two texels a pixel on, wider than its block", () => {
-    assert.equal(CANE_FAR, 2);
-    for (let hash = 0; hash < 8; hash++) for (const top of [true, false]) {
-        const p = plantOf("reeds", { top }, hash); assert.ok(p); assert.equal(p.shape, "|"); assert.equal(p.wide, 1.2, "six fifths of a block: the game's clump leans over its cell");
-        const rows = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((y) => stalks(p.tex, y)), far = rows.map((_, y) => stalks(p.far(), y)); assert.equal(p.tex.w, 20); assert.equal(p.far().w, 20);
-        // a leaf at a joint may close a gap in a row or two
-        assert.ok(rows.some((r) => r.runs === 4 && r.share === 12 / 20) && rows.every((r) => r.runs >= 3 && r.share <= 0.75), `near, drawing ${hash}: ${JSON.stringify(rows)}`); assert.ok(far.every((r) => r.share > 0.7), `far, drawing ${hash}: ${JSON.stringify(far)}`);
+/** A texel of a picture as [red, green, blue] 0 .. 255, null where it is open. */
+const texel = (/** @type {any} */ tex, /** @type {number} */ x, /** @type {number} */ y) => { const { w, px } = tex.levels[0], q = (y * w + x) * 5; return px[q + 3] > 0.5 ? [0, 1, 2].map((n) => Math.round(px[q + n] * 255)) : null; };
+const line = (/** @type {any} */ tex, /** @type {number} */ y) => Array.from({ length: tex.w }, (_, x) => texel(tex, x, y));
+/** How many stalks stand apart in a row, and the share of it they cover. */
+function stalks(/** @type {any[]} */ row) { let n = 0, runs = 0; row.forEach((c, x) => { if (c === null) return; n++; if (x === 0 || row[x - 1] === null) runs++; }); return { share: n / row.length, runs }; }
+const green = (/** @type {any} */ c) => (c === null ? 0 : c[1]);
+test("cane: one drawing for every block of a column, whose stalks go on from its top row into the next block's bottom row", () => {
+    const p = /** @type {any} */ (plantOf("reeds", {}, 0)); for (let hash = 0; hash < 16; hash++) for (const top of [true, false]) assert.equal(plantOf("reeds", { top, age: hash }, hash * 977)?.tex, p.tex);
+    for (const tex of [p.tex, p.far()]) {
+        assert.deepEqual([tex.w, tex.h], [16, 16]);
+        // the stalks: the columns closed in every row, the uppermost too, so all canes end at one height
+        const all = [...Array(16).keys()], shut = all.filter((x) => all.every((y) => texel(tex, x, y) !== null)); assert.deepEqual(shut, [1, 2, 5, 6, 9, 10, 13, 14]);
+        // the joints come every eight rows, over the block's edge too
+        for (const x of shut) for (let y = 0; y < 16; y++) assert.deepEqual(texel(tex, x, y), texel(tex, x, (y + 8) % 16), `${x} ${y}`);
     }
+});
+test("cane: near by a stalk is flat, its left half light and its right half dark; a light band over each dark joint, leaves at the joints", () => {
+    const { tex } = /** @type {any} */ (plantOf("reeds", {}, 0)); const heights = new Set(); let leaves = 0;
+    for (let y = 0; y < 16; y++) { const r = line(tex, y), q = stalks(r); assert.equal(q.runs, 4, `row ${y}: a leaf closes no gap`); for (const x of [0, 3, 4, 7, 8, 11, 12, 15]) if (r[x] !== null) leaves++; for (const x of [1, 5, 9, 13]) assert.ok(green(r[x]) > 1.2 * green(r[x + 1]), `row ${y}, stalk ${x}`); }
+    assert.equal(leaves, 16, "a leaf two texels high at each of the eight joints");
+    for (const x of [1, 5, 9, 13]) for (const e of [0, 1]) {
+        const g = [...Array(8).keys()].map((y) => green(texel(tex, x + e, y))), joint = g.indexOf(Math.min(...g)), above = g.indexOf(Math.max(...g)); assert.equal(above, (joint + 1) % 8, `stalk ${x}`); assert.equal(new Set(g).size, 3); heights.add(joint);
+    }
+    assert.equal(heights.size, 4, "each stalk has its joints at a height of its own");
+});
+test("cane: from afar no leaves, and never a closed wall: half of each row is open, and of a block of a few pixels every third column", () => {
+    const p = /** @type {any} */ (plantOf("reeds", {}, 0)), far = p.far(); for (let y = 0; y < 16; y++) assert.deepEqual(stalks(line(far, y)), { share: 0.5, runs: 4 });
+    for (let n = 2; n <= 8; n++) { const t = p.threads(n); assert.equal(t.w, n); for (let y = 0; y < t.h; y++) { const r = line(t, y); r.forEach((c, x) => assert.equal(c === null, x % 3 === 2, `${n}: ${x}`)); for (let x = 0; x + 1 < n; x += 3) assert.ok(green(r[x]) > 1.2 * green(r[x + 1])); } }
 });
 
 // ---- grass on grass ----
@@ -109,6 +127,61 @@ function picture(/** @type {any} */ f, /** @type {any} */ options = BEST, /** @t
     const codes = new Uint16Array(P.w * P.h); picturePixels(P, codes, 0, codes.length); softPixels(P, codes, 0, codes.length);
     return { film, frame, P, S, codes, steps };
 }
+
+// ---- plants in a picture ----
+const GRASS_TINT = { "minecraft:grass_block": { red: 0.573, green: 0.737, blue: 0.345 }, "minecraft:reeds": undefined };
+/** A lawn with things on it, looked at from (0.5, 65.62, 0.5): the picture's drawing. */
+function lawn(/** @type {[string, number, number, number][]} */ things, /** @type {number} */ yaw, pitch = 0, ground = 63) {
+    const { world, adapter } = litWorld(() => ({ L: 15, S: 15 }), GRASS_TINT); world.fill(-60, ground, -60, 60, ground, 60, "grass_block"); for (const [id, x, y, z] of things) world.set(x, y, z, id);
+    return picture(shot("lawn", adapter, 3, { tod: 6000, yaw, pitch, reach: 108 }));
+}
+/** What the pixels of one type of things show: per row a list of [column, red, green, depth]. */
+function drawn(/** @type {any} */ S, /** @type {string} */ type) {
+    const { A, R, G, Z, own, w, touched } = S.C, rows = new Map();
+    for (const k of new Set(touched)) { if (A[k] === 0 || S.owners[own[k]]?.type !== type) continue; assert.equal(A[k], 1, "a pixel shows one texel or none"); const j = Math.floor(k / w); if (!rows.has(j)) rows.set(j, []); rows.get(j).push([k % w, R[k], G[k], Z[k]]); }
+    for (const r of rows.values()) r.sort((/** @type {number[]} */ a, /** @type {number[]} */ b) => a[0] - b[0]); return rows;
+}
+test("cane in a picture: from every side the light half of a stalk is on the left, and a stalk keeps its place through a column", () => {
+    for (const [x, z, yaw] of [[0, 5, 0], [-5, 0, 90], [0, -5, 180], [5, 0, -90], [3, 4, -40], [-4, 3, 50]]) {
+        const { S } = lawn([64, 65, 66].map((y) => /** @type {[string, number, number, number]} */ (["minecraft:reeds", x, y, z])), yaw), rows = drawn(S, "minecraft:reeds"); let right = 0, wrong = 0; assert.ok(rows.size > 60);
+        const at = new Map();
+        for (const r of rows.values()) for (let n = 0; n < r.length; n++) {
+            const [i, red, g, d] = r[n]; if (red < 0.53 * g) continue;   // a leaf
+            at.set(i, (at.get(i) ?? 0) + 1); if (n === 0 || r[n - 1][0] !== i - 1 || r[n - 1][1] < 0.53 * r[n - 1][2] || Math.abs(r[n - 1][3] - d) > 0.06) continue;   // the other sheet
+            if (r[n - 1][2] > 1.15 * g) right++; else if (g > 1.15 * r[n - 1][2]) wrong++;
+        }
+        assert.ok(right > 100 && wrong <= 0.05 * right, `${x} ${z}: ${right} light-dark, ${wrong} dark-light`);
+        // a column of pixels is stalk nearly all the way down or not at all
+        const part = [...at.values()].filter((n) => n < 0.8 * rows.size).length; assert.ok(part <= 0.34 * at.size, `${x} ${z}: ${part} of ${at.size} columns with a part of a stalk`);
+        endCompose(S);
+    }
+});
+test("cane in a picture: a far stand is stripes with room between them, as high as it is, not one green block", () => {
+    const { S } = lawn([-2, -1, 0, 1, 2].flatMap((x) => [64, 65, 66].map((y) => /** @type {[string, number, number, number]} */ (["minecraft:reeds", x, y, 30]))), 0), rows = [...drawn(S, "minecraft:reeds").values()]; endCompose(S); assert.ok(rows.length >= 14);
+    for (const r of rows) { const across = r[r.length - 1][0] - r[0][0] + 1; assert.ok(across >= 24 && r.length <= 0.8 * across, `${r.length} of ${across}`); assert.ok(r.filter((q, n) => n > 0 && r[n - 1][0] === q[0] - 1 && r[n - 1][2] === q[2]).length <= 0.2 * r.length, "one tone beside itself"); }
+});
+test("plants in a picture: far ones too show their own texels, none mixed with the open ones beside it", () => {
+    const { S } = lawn([["minecraft:poppy", 0, 64, 20], ["minecraft:short_grass", -3, 64, 14], ["minecraft:tall_grass", 3, 64, 30], ["minecraft:wheat", 5, 64, 24]], 0); let n = 0;
+    for (const t of ["poppy", "short_grass", "tall_grass", "wheat"]) { const r = drawn(S, "minecraft:" + t); assert.ok(r.size > 0, t); n += r.size; } endCompose(S); assert.ok(n > 20);
+});
+test("lily pad: dark green with a darker rim, its notch turned by its place", () => {
+    const { tex } = /** @type {any} */ (shapeOf("lily", "waterlily", 0)).near[0], rim = texel(tex, 0, 7), leaf = texel(tex, 7, 5); assert.ok(rim && leaf && leaf[1] < 80 && leaf[1] > 2 * leaf[0] && rim[1] < 0.7 * leaf[1], `${leaf} ${rim}`);
+    assert.equal(new Set(Array.from({ length: 256 }, (_, k) => (texel(tex, k % 16, k >> 4) ?? []).join())).size, 3, "one tone, its rim, nothing");
+    // the two pads of the recorded pond, as the game's screen shows them
+    assert.deepEqual([padTurn(-691, 64, 544), padTurn(-689, 64, 542)], [3, 0]);
+    const n = [0, 0, 0, 0]; for (let x = -20; x < 20; x++) for (let z = -20; z < 20; z++) n[padTurn(x, 62, z)]++; assert.ok(Math.min(...n) > 300, `${n}`);
+    // from above: of four places around its middle the one its notch is turned to is open
+    const pads = [-1, 0, 1].flatMap((x) => [-1, 0, 1].map((z) => /** @type {[string, number, number, number]} */ (["minecraft:waterlily", x, 60, z]))), { S } = lawn(pads, 0, 89.9, 59), C = S.C, seen = new Set();
+    for (const [, x, y, z] of pads) {
+        const open = [[0, -0.3], [0.3, 0], [0, 0.3], [-0.3, 0]].map(([dx, dz]) => {
+            const X = x + 0.5 + dx - C.ex, Y = y + 0.02 - C.ey, Z = z + 0.5 + dz - C.ez; let best = 9, at = 0;
+            for (let k = 0; k < C.n; k++) { const i = k % C.w, j = (k - i) / C.w, t = Y / (C.vy + i * C.iy + j * C.jy), d = Math.abs(t * (C.vx + i * C.ix + j * C.jx) - X) + Math.abs(t * (C.vz + i * C.iz + j * C.jz) - Z); if (d < best) { best = d; at = k; } }
+            return C.A[at] === 0;
+        });
+        assert.deepEqual(open, [0, 1, 2, 3].map((d) => d === padTurn(x, y, z)), `${x} ${z}`); seen.add(padTurn(x, y, z));
+    }
+    endCompose(S); assert.equal(seen.size, 4, "every turn was looked at");
+});
 
 test("heat: a thin thing has the heat the capture gives a block of its type, for every one there is", () => {
     /** @type {Record<number, number>} */ const n = {};

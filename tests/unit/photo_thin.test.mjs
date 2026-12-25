@@ -94,8 +94,8 @@ test("a double plant is one thing, from whichever half; bamboo brings its whole 
 });
 
 test("things too far or too near: past 96 blocks, past their own limit, and a plant the lens stands in", () => {
-    assert.equal(THIN_FAR, 96); const far = (id, z) => { const w = createFakeWorld({ shapes: { "minecraft:oak_fence": box(0, 0, 0, 1, 1, 1), "minecraft:poppy": box(0, 0, 0, 1, 1, 1, true), "minecraft:short_grass": box(0, 0, 0, 1, 1, 1, true) } }).fill(-3, 62, z, 3, 68, z, id).fill(-60, 20, 107, 60, 110, 107, "stone"); return shoot(photoWorld(w), { pitch: 0, vfov: 30 }); };
-    for (const [id, near, away] of [["oak_fence", 90, 100], ["poppy", 50, 60], ["short_grass", 40, 50]]) {
+    assert.equal(THIN_FAR, 96); const far = (id, z) => { const w = createFakeWorld({ shapes: { "minecraft:oak_fence": box(0, 0, 0, 1, 1, 1), "minecraft:poppy": box(0, 0, 0, 1, 1, 1, true), "minecraft:short_grass": box(0, 0, 0, 1, 1, 1, true), "minecraft:carrots": box(0, 0, 0, 1, 1, 1, true) } }).fill(-3, 62, z, 3, 68, z, id).fill(-60, 20, 107, 60, 110, 107, "stone"); return shoot(photoWorld(w), { pitch: 0, vfov: 30 }); };
+    for (const [id, near, away] of [["oak_fence", 90, 100], ["poppy", 50, 60], ["short_grass", 40, 50], ["carrots", 50, 60]]) {
         assert.ok(far(id, near).rec.shapes.cells.length > 0, id); const r = far(id, away); assert.equal(r.rec.shapes.cells.length, 0, id); assert.ok(!types(r).has("minecraft:" + id), `${id}: the ray goes on`); assert.ok(types(r).has("minecraft:stone"));
     }
     const inside = createFakeWorld({ shapes: { "minecraft:tall_grass": box(0, 0, 0, 1, 1, 1, true) } }).fill(-20, 60, 6, 20, 80, 6, "stone").set(0, 65, 0, "tall_grass"), r = shoot(photoWorld(inside), { pitch: 0 }); assert.ok([...r.rec.sid].every((id) => r.rec.surfaces[id].type === "minecraft:stone"));

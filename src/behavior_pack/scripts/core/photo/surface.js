@@ -80,6 +80,13 @@ export function hazeId(rec, dc) {
     if (id === undefined) { id = rec.surfaces.length; rec.surfaces.push(entry({ kind: KIND_HAZE, dc })); rec.hazes.set(dc, id); }
     return id;
 }
+/** The tag of a haze behind which land was met too far away to be read: the fog has all of it (air.js). A haze without it may be open sky. */
+export const LAND = 1;
+export function landId(rec, dc) {
+    let id = rec.hazes.get(~dc);
+    if (id === undefined) { id = rec.surfaces.length; rec.surfaces.push(entry({ kind: KIND_HAZE, dc, tag: LAND })); rec.hazes.set(~dc, id); }
+    return id;
+}
 /** The number of what is in front: a glass surface and a water surface (0: none) and 0.2.1's mixed colour, face code and flags of the pixel. */
 export function overId(rec, glass, water, albedo, fc, flags) {
     const key = ((((glass * 65536 + water) * 256) + albedo) * 4 + fc) * 16 + flags;   // < 2^46

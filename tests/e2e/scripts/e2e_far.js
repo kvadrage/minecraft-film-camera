@@ -16,7 +16,8 @@ import { createFarLand } from "./engine/far_reader.js";
 import { FAR_COPY_PREFIX, TINT_BASE, PLAINS_TINT, FIXED_TINT, tintKind } from "./core/far_read.js";
 import { FAR_REACH } from "./core/reach.js";
 import { readFrame, deleteRoll } from "./core/film_store.js";
-import { kindOf, depthOf, depthCode, unpackPixel, KIND_BLOCK } from "./core/pixel.js";
+import { kindOf, depthOf, depthCode, unpackPixel, KIND_BLOCK, KIND_HAZE } from "./core/pixel.js";
+import { LAND } from "./core/photo/surface.js";
 import { blockIdsV1 } from "./data/block_colors_v1.js";
 import { basisFromRotation, rayCamera, rayDir } from "./core/raymath.js";
 import { zoomFov } from "./core/zoom.js";
@@ -30,6 +31,8 @@ const ROWS = Object.freeze([D - 1, D + 5]);
 const VIEW = Object.freeze({ x0: (C - 5) * 16, x1: (C + 5) * 16 + 15, z0: (D - 1) * 16, z1: (D + 7) * 16 + 15 });
 /** Wool towers 5 × 5 × 16 round their middle: colour, blocks to the right of and ahead of the photographer (it looks along +z). */
 const TOWERS = Object.freeze([["red", -30, 52], ["yellow", 5, 80], ["blue", -12, 99]]);
+/** One more, 113 blocks out: past FAR_REACH a ray only learns that land is there (0.3.1). */
+const PAST = Object.freeze({ colour: "white", r: 30, a: 109 });
 const areaName = (/** @type {string} */ n) => `e2e_fl_${n}`;
 const fill = (x0, y0, z0, x1, y1, z1, id) => cmd(`fill ${x0} ${y0} ${z0} ${x1} ${y1} ${z1} ${id}`);
 /**
@@ -81,7 +84,7 @@ async function sleepingScene() {
     for (const [i, cx] of STRIPS.entries()) ok = await area(`strip${i}`, cx * 16, ROWS[0] * 16, cx * 16 + 15, ROWS[1] * 16 + 15) && ok;
     ok = await area("view", VIEW.x0, VIEW.z0, VIEW.x1, VIEW.z1) && ok;
     if (!check("the strips and the view load and tick", ok, grid())) return undefined;
-    for (const [colour, r, a] of TOWERS) fill(AT.x + r - 2, Y, AT.z + a - 2, AT.x + r + 2, Y + 15, AT.z + a + 2, `${colour}_wool`);
+    for (const [colour, r, a] of [...TOWERS, [PAST.colour, PAST.r, PAST.a]]) fill(AT.x + r - 2, Y, AT.z + a - 2, AT.x + r + 2, Y + 15, AT.z + a + 2, `${colour}_wool`);
     for (const [, at, id, states] of CELLS) dim.getBlock(cellAt(at))?.setPermutation(BlockPermutation.resolve(fullId(id), states));
     dim.getBlock(NEAR_TABLE)?.setType(CELLS[11][2]);
     await sleep(10);
@@ -103,7 +106,7 @@ function hitOn(adapter, l) {
 }
 async function cleanScene() {
     if (await area("view", VIEW.x0, VIEW.z0, VIEW.x1, VIEW.z1)) {
-        for (const [, r, a] of TOWERS) fill(AT.x + r - 2, Y, AT.z + a - 2, AT.x + r + 2, Y + 15, AT.z + a + 2, "air");
+        for (const [, r, a] of [...TOWERS, ["", PAST.r, PAST.a]]) fill(AT.x + r - 2, Y, AT.z + a - 2, AT.x + r + 2, Y + 15, AT.z + a + 2, "air");
         cmd(`setblock ${NEAR_TABLE.x} ${NEAR_TABLE.y} ${NEAR_TABLE.z} air`);
         for (const [name, at] of [...CELLS].reverse()) { const l = cellAt(at); cmd(`setblock ${l.x} ${l.y} ${l.z} ${name === "water" ? "grass_block" : "air"}`); }
         await sleep(5);
@@ -158,6 +161,8 @@ function towerWord(f, [, r, a]) {
     return { word: words[at], len };
 }
 const showsTowers = (f) => !!f && TOWERS.every((t) => { const { word, len } = towerWord(f, t); return kindOf(word) === KIND_BLOCK && Math.abs(depthOf(word) - depthCode(len)) <= 1; });
+/** The pixels whose ray only learned that land is there. */
+const landPixels = (f) => (f?.film ? [...f.film.rec.sid].flatMap((id, k) => (f.film.rec.surfaces[id].tag === LAND && kindOf(f.words[k]) === KIND_HAZE ? [k] : [])) : []);
 const brief = (r) => ({ ...r, frames: undefined, errors: r.errors, last: r.last && { ticks: r.last.ticks, outcome: r.last.outcome, stats: r.last.stats, farStats: r.last.farStats, far: r.last.far } });
 
 test("capture: far land — towers 60, 80 and 100 blocks away in chunks that are in memory without ticking are in the picture (their chunks tick in no tick of it, the same chunks are in memory before and after, no copy is left); the same land awake gives the same words; a burst of three, six pictures of two photographers, a stop in the middle", async () => {
@@ -202,6 +207,9 @@ test("capture: far land — towers 60, 80 and 100 blocks away in chunks that are
         info("one picture", brief(a));
         check("one picture: stored, no engine error, no ray threw; no copy in the shutter's tick, some while it exposes, none after", a.done && !!fa && a.errors.length === 0 && a.last?.stats?.throws === 0 && a.inShutter === 0 && a.most > 0 && a.left === 0, brief(a));
         check(`…it shows the three towers, each at its own depth, and its reach is ${FAR_REACH}`, showsTowers(fa) && fa.header.reach === FAR_REACH, fa && { reach: fa.header.reach, top: fa.header.top, at: TOWERS.map((t) => { const { word, len } = towerWord(fa, t); return [t[0], len, unpackPixel(word)]; }) });
+        const past = landPixels(fa), p = towerWord(fa, ["", PAST.r, PAST.a]);
+        info("the tower past the reach", { pixels: past.length, word: unpackPixel(p.word), len: p.len, land: a.last?.stats?.land, casts: a.last?.stats?.casts });
+        check("…of the tower 113 blocks away it knows that land is there and how far, and nothing else", past.length > 20 && kindOf(p.word) === KIND_HAZE && depthOf(p.word) === 31 && past.every((k) => depthOf(fa.words[k]) >= 30), { past: past.length, p: unpackPixel(p.word), len: p.len });
         check("…'air' never stood where a ray had hit, no copy was refused, the status page's word is far", a.far?.last === "far" && a.last?.farStats?.air === 0 && a.last.farStats.refused === 0 && a.last.farStats.lost === 0 && a.last.farStats.drawn > 0, a.far);
         check(`…the status page's look ahead: ${FAR_REACH} blocks this way`, a.far?.ahead === FAR_REACH, a.far?.ahead);
         check("…the towers' chunks ticked in no tick of it", a.woke === 0 && a.seen > 1, { woke: a.woke, of: a.seen });
@@ -239,6 +247,7 @@ test("capture: far land — towers 60, 80 and 100 blocks away in chunks that are
         for (let i = 0; i < (fw?.words.length ?? 0); i++) if (fw.words[i] !== fa?.words[i]) { differ++; if (some.length < 6) some.push([i % fw.header.w, Math.floor(i / fw.header.w), unpackPixel(fa.words[i]), unpackPixel(fw.words[i])]); }
         info("the same view awake", { ...brief(w), differ, some });
         check("…it shows the towers in land that ticks and no ray met land asleep: the status page counts it with far land", w.far?.last === "far" && w.last?.farStats?.drawn === 0 && w.far.with === before.with + 1 && w.far.without === before.without, { before, after: w.far });
+        check("…and it met the same land past the reach as asleep", JSON.stringify(landPixels(fw)) === JSON.stringify(landPixels(fa)) && landPixels(fw).length > 20, { asleep: landPixels(fa).length, awake: landPixels(fw).length });
         check(`the same land awake: the towers, reach ${FAR_REACH}, no copy made — and every word of the picture is the one it had asleep`, showsTowers(fw) && fw.header.reach === FAR_REACH && w.most === 0 && differ === 0 && JSON.stringify(fw.header.top) === JSON.stringify(fa?.header.top), { differ, some, reach: fw?.header.reach });
     } finally {
         for (const r of new Set(rolls)) try { if (r) deleteRoll(M.ctx.store, r); } catch { /* gone */ }

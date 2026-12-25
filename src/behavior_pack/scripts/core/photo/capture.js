@@ -4,7 +4,7 @@
 // (tests/unit/photo_capture.test.mjs holds the tables against each other). One path, no options: a change here is a change of every new photo. The world
 // comes in as an adapter (CaptureWorld); no Minecraft imports.
 import { rayCamera, rayDir, rayBox, rayExitCell, along, basisFromRotation, hitDistance, faceExitT, cellSpan } from "../raymath.js";
-import { reach, chunkOf, CHUNK_SIZE, REACH_MAX } from "../reach.js";
+import { reach, cellSteps, chunkOf, CHUNK_SIZE, REACH_MAX } from "../reach.js";
 import {
     hazeWord, depthCode, faceFromDirection, SKY_WORD, KIND_BLOCK, DEPTH_MAX,
     HEAT_COLD, HEAT_AMBIENT, HEAT_ORGANIC, HEAT_LIGHT, HEAT_HOT, FLAG_WATER, FLAG_GLASS, FLAG_EMISSIVE, FLAG_FOLIAGE,
@@ -18,7 +18,7 @@ import {
     ALBEDO_WATER_COUNT,
 } from "../../data/albedo_v1.js";
 import { entityColor, DEFAULT_ENTITY_COLOR, ALBEDO_DYE_START, ALBEDO_ARMOR, ALBEDO_PLAYER_START, ALBEDO_PLAYER_COUNT } from "../../data/entity_colors_v1.js";
-import { createRecord, surfaceId, hazeId, overId, pointOn, createPoint, rayModelPart, planeOf, snapPlane, UP, DOWN, EAST, WEST, DIR_OF, DIR_NORMAL } from "./surface.js";
+import { createRecord, surfaceId, hazeId, landId, overId, pointOn, createPoint, rayModelPart, planeOf, snapPlane, UP, DOWN, EAST, WEST, DIR_OF, DIR_NORMAL } from "./surface.js";
 import { createHit } from "./hit.js";
 import { KEEP, PASS, SKIP, rng, GLASS_DARKEN, MATERIAL_BLOCKS, LEAF_TEXTURE, LEAF_SHADE, PHOTO_WATER } from "./looks.js";
 import { kindOf, createList, strike, THIN_FAR } from "./thin.js";
@@ -38,7 +38,7 @@ import * as cornerLight from "./corner_light.js";
 /** @typedef {{ block: { typeId: string, location: Vec3 }, face: string, faceLocation: Vec3 }} RayHit  BlockRaycastHit */
 /**
  * @typedef {{
- *   getBlockFromRay: (location: Vec3, direction: Vec3, options: CastOptions) => RayHit | undefined,
+ *   getBlockFromRay: (location: Vec3, direction: Vec3, options: CastOptions, near?: number) => RayHit | undefined,
  *   isChunkLoaded: (location: Vec3) => boolean,
  *   getLightLevel: (location: Vec3) => number,
  *   getSkyLightLevel: (location: Vec3) => number,
@@ -74,14 +74,15 @@ import * as cornerLight from "./corner_light.js";
 /**
  * @typedef {{
  *   origin: Vec3, basis?: Basis, yaw?: number, pitch?: number,
- *   w: number, h: number, vfov: number, aspect?: number, maxReach?: number,
+ *   w: number, h: number, vfov: number, aspect?: number, maxReach?: number, landReach?: number,
  *   heightRange?: { min: number, max: number },
  *   entities?: EntitySnap[],
  *   air: { softFoot: number, levels: boolean, guess: boolean },
  *   sky?: { tod?: number, wx?: string },
  * }} CaptureParams
  *   origin: the eye or the telephoto location; basis (core/raymath.js), else yaw/pitch from getRotation(); w, h: the setting's rays (settings.js);
- *   vfov: the FOV actually set (degrees); aspect: tan(h/2)/tan(v/2), default w/h; maxReach: 96; heightRange: the dimension's build height (max
+ *   vfov: the FOV actually set (degrees); aspect: tan(h/2)/tan(v/2), default w/h; maxReach: 96; landReach: how far a ray goes on only to learn
+ *   whether land is there (core/reach.js LAND_REACH), default not at all; heightRange: the dimension's build height (max
  *   exclusive) for the sky rule and the chunk probe's y; air: the setting's (corner_light.js); sky: the header's hour and weather, for the light
  *   that hides under the sky's at night. Other fields are not read: the old core's rule flags, uw and waterTint (no shutter is raised in water, F116).
  */
@@ -97,13 +98,13 @@ import * as cornerLight from "./corner_light.js";
 /**
  * @typedef {{
  *   pixels: number, casts: number, hops: number, throws: number, hopLimit: number,
- *   sky: number, haze: number, blocks: number, entities: number, copied: number, forced: number,
+ *   sky: number, haze: number, land: number, blocks: number, entities: number, copied: number, forced: number,
  *   lightReads: number, lightHits: number, lightErrors: number, nearReads: number, stateReads: number,
  *   passes: number, passLimit: number, thinCut: number,
  *   reachMin: number, reachMax: number, unknown: string[],
  * }} CaptureStats
  *   casts: getBlockFromRay calls; hops: casts after a pixel's first; hopLimit: pixels that ran out of casts; entities: pixels that show a mob;
- *   copied: pixels copied from their neighbours, forced: those copied only because the casts were spent (allowance); lightReads: adapter light reads
+ *   land: rays that met land past their reach (its pixels count as haze); copied: pixels copied from their neighbours, forced: those copied only because the casts were spent (allowance); lightReads: adapter light reads
  *   (one getLightLevel + one getSkyLightLevel each); lightHits: cache hits; nearReads: blockAt calls, stateReads: states read; passes: thin things a
  *   ray went on through, passLimit: pixels that were let through no more of them, thinCut: pixels let through few, their thin things' share spent;
  *   unknown: block ids outside block_colors_v1, once each (the engine logs them once).
@@ -134,7 +135,7 @@ import * as cornerLight from "./corner_light.js";
 /**
  * @typedef {{
  *   w: number, h: number, total: number, next: number,
- *   origin: Vec3, cam: RayCamera, maxReach: number,
+ *   origin: Vec3, cam: RayCamera, maxReach: number, landReach: number,
  *   world: CaptureWorld, isLoaded: (cx: number, cz: number) => boolean, allLoaded: boolean,
  *   boxes: EntityBox[], boxRows: number[][], words: Uint32Array,
  *   ox: number, oy: number, oz: number,
@@ -172,6 +173,8 @@ export const SKY_MIN_DY = 0.05;
  * stored.
  */
 export const HAZE_FAR_PAST = 96;
+/** No land grows higher: a ray that is above it at its reach asks for none past it. */
+const LAND_TOP = 256;
 const FAR_HAZE_WORD = hazeWord(DEPTH_MAX);
 /** Step past an exit face or into the water when re-casting (§6). */
 export const EXIT_STEP = 0.01;
@@ -706,6 +709,7 @@ export function createCapture(params, world) {
     if (!(aspect > 0)) throw new RangeError(`capture: aspect ${aspect}: expected > 0`);
     const origin = finiteVec(params.origin, "origin");
     const maxReach = params.maxReach === undefined ? REACH_MAX : finite(params.maxReach, "maxReach");
+    const landReach = params.landReach === undefined ? 0 : finite(params.landReach, "landReach");
     const basis = params.basis ?? basisFromRotation(finite(params.yaw ?? 0, "yaw"), finite(params.pitch ?? 0, "pitch"));
     const cam = rayCamera(basis, w, h, vfov, aspect);
     const hr = params.heightRange;
@@ -780,12 +784,12 @@ export function createCapture(params, world) {
     /** @type {CaptureJob} */
     const job = {
         w, h, total: w * h, next: 0,
-        origin, cam, maxReach, world, isLoaded, allLoaded, boxes, boxRows,
+        origin, cam, maxReach, landReach, world, isLoaded, allLoaded, boxes, boxRows,
         words: new Uint32Array(w * h),
         ox: Math.floor(origin.x), oy: Math.floor(origin.y), oz: Math.floor(origin.z),
         light: new Map(), tints: new Map(), typeInfo: new Map(), blocks: new Map(), counts: [], unknownSeen: new Set(),
         stats: {
-            pixels: 0, casts: 0, hops: 0, throws: 0, hopLimit: 0, sky: 0, haze: 0, blocks: 0, entities: 0, copied: 0, forced: 0,
+            pixels: 0, casts: 0, hops: 0, throws: 0, hopLimit: 0, sky: 0, haze: 0, land: 0, blocks: 0, entities: 0, copied: 0, forced: 0,
             lightReads: 0, lightHits: 0, lightErrors: 0, nearReads: 0, stateReads: 0, passes: 0, passLimit: 0, thinCut: 0,
             reachMin: Infinity, reachMax: 0, unknown: [],
         },
@@ -1547,12 +1551,16 @@ function tracePixel(job, k) {
     let infoF = null;
     let passed = false; // this cast starts just behind the cell of a thin thing the ray went on through
     let missed = false; // a clean miss (undefined): may be sky; anything else unresolved is haze
+    // past its reach a ray goes on only to learn whether land is there; below the horizon of a short reach the frame's ground says more (develop.js groundOf)
+    const landD = job.landReach > reachD && (d.y > 0 || reachD > HAZE_FAR_PAST) && o.y + d.y * reachD < LAND_TOP ? job.landReach : 0;
+    let land = 0; // how far away it was met
 
     for (;;) {
         if (casts >= PHOTO_HOPS) { st.hopLimit++; break; }
         const rest = Math.min(reachD, water ? water.end : Infinity) - at;
-        const maxD = rest > 0 ? castSteps(from, d, rest) : 0;
-        if (maxD < 1) break;
+        const near = rest > 0 ? castSteps(from, d, rest) : 0;
+        if (near < 1) break;
+        const maxD = landD > 0 && water === null ? Math.max(near, castSteps(from, d, landD - at)) : near;
         /** @type {CastOptions} */
         let opts;
         if (exclude.length) {
@@ -1568,20 +1576,21 @@ function tracePixel(job, k) {
         let loc = o;
         let typeId = "";
         try {
-            hit = world.getBlockFromRay(from, d, opts);
+            hit = world.getBlockFromRay(from, d, opts, near);
             if (hit) {
                 // a hit in a chunk that is loaded but not ticking comes back with a block whose getters throw
                 // (LocationInUnloadedChunkError, BDS 1.26.66.1): the same unknown country as a cast that throws. Read
                 // once here; the chunk can't start ticking mid-call
                 const blk = hit.block;
                 loc = blk.location;
-                typeId = blk.typeId;
+                if (maxD > near && cellSteps(from, loc) > near) land = Math.hypot(loc.x + 0.5 - o.x, loc.y + 0.5 - o.y, loc.z + 0.5 - o.z);
+                else typeId = blk.typeId;
             }
         } catch {
             st.throws++;
             break;
         }
-        if (!hit) { missed = true; break; }
+        if (!hit || land > 0) { missed = true; break; }
         // behind the first glass the whole family is left out. 0.2.1 names all its 73 types with every such ray, and the engine reads the list anew each
         // time (1.26.66.1: 100 us a ray against 20 without a list, 22 with one name). Named here are the types this photo has met: a ray that strikes another one adds it and is cast again, to the same end
         if (glassOut && inGlassFamily(typeId)) {
@@ -1756,6 +1765,12 @@ function tracePixel(job, k) {
         if (!mob) { counted(b, k); st.blocks++; }
         s = b.sid + 1;
         recordWater(job, k, i, j, flags, lv, glass, water, d);
+    } else if (land > 0) {
+        const dc = land > HAZE_FAR_PAST ? DEPTH_MAX : depthCode(land); // (the last code but one stands for 100 blocks: a band along the reach)
+        word = hazeWord(dc);
+        st.land++;
+        if (!mob) st.haze++;
+        recordNone(job, k, landId(job.rec, dc), glass, d);
     } else if (missed && d.y > SKY_MIN_DY) {
         word = SKY_WORD;
         if (!mob) st.sky++;

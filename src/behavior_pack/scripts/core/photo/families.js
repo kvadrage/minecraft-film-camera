@@ -1,15 +1,21 @@
 // Which pattern a block wears: a block id -> a family: a coat for its top, its sides and its bottom. Pure.
 //
 // A coat is written "tile contrast how": the tile (tiles.js); the contrast it has near the camera, the standard deviation of the brightness against the mean;
-//   spin   turned and mirrored by the cell's hash (patterns without a direction: a lawn does not repeat from block to block)
-//   flip   mirrored only (rock with level layers)
+//   spin   turned and mirrored by the cell's hash (ground seen from above: a lawn does not repeat from block to block). Walls are the same in every block, as in the game
+//   pale, tan, bark   the dark marks have a hue of their own (HUES)
 // MEASURED contrasts are the game's own (14 recorded screens, near faces, slow slopes taken off; at half the screen's size, which reads up to 15 % less than at
 // full size: kept, for with the full values the pictures came out a little farther from the screens); the others are ASSUMED from the description of the material
-// and marked by a tilde. `kind` says what the block's states change: log (its axis), front (the side it faces), door (its half); grass and leaf: their own tint.
+// and marked by a tilde. `kind` says what the block's states change: log (its axis), front (the side it faces), door (its half), frame
+// (what hangs in it); grass and leaf: their own tint; bench and frame: our own two blocks.
 
-/** @typedef {{ tile: string, contrast: number, spin: boolean, flip: boolean }} Coat */
-/** @typedef {{ kind: "plain" | "log" | "front" | "door" | "grass" | "leaf", up: Coat | null, side: Coat | null, down: Coat | null, front: Coat | null }} Family */
+/** @typedef {{ tile: string, contrast: number, spin: boolean, hue: readonly number[] | null }} Coat */
+/** @typedef {{ kind: "plain" | "log" | "front" | "door" | "grass" | "leaf" | "bench" | "frame", up: Coat | null, side: Coat | null, down: Coat | null, front: Coat | null }} Family */
 
+/**
+ * How much of a coat's contrast each channel of its dark marks takes. Measured on the game's near faces: the cracks of sand and sandstone are browner than their lumps, a birch's
+ * marks a trace colder than its bark: without it the palette's nearest dark tone is brown.
+ */
+const HUES = { pale: Object.freeze([0.62, 1.08, 1.75]), tan: Object.freeze([0.8, 1.05, 1.6]), bark: Object.freeze([0.985, 1, 1.04]) };
 const coats = new Map();
 /** @param {string | null} s @returns {Coat | null} */
 function coat(s) {
@@ -17,7 +23,7 @@ function coat(s) {
     let c = coats.get(s);
     if (c === undefined) {
         const [tile, k, ...how] = s.split(" ");
-        coats.set(s, (c = { tile, contrast: Number(k.replace("~", "")), spin: how.includes("spin"), flip: how.includes("flip") }));
+        coats.set(s, (c = { tile, contrast: Number(k.replace("~", "")), spin: how.includes("spin"), hue: HUES[how.find((h) => h !== "spin")] ?? null }));
     }
     return c;
 }
@@ -26,7 +32,7 @@ const all = (up, side = up, down = up, kind = "plain", front = null) => ({ kind:
 const log = (end, side) => all(end, side, end, "log");
 const facing = (up, side, front, down = up) => all(up, side, down, "front", front);
 
-const EARTH = "earth .19 spin", BOARDS = "planks .155", ROCK = "rock ~.085 flip", NONE = null;
+const EARTH = "earth .23", BOARDS = "planks .17", ROCK = "rock .087", NONE = null;
 const WOODS = "oak|spruce|birch|jungle|acacia|dark_oak|darkoak|pale_oak|mangrove|cherry|bamboo|crimson|warped|poplar|wooden";
 const DYES = "white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|silver|cyan|purple|blue|brown|green|red|black";
 
@@ -37,15 +43,15 @@ const RULES = [
     [/glass|candle|torch|button$|lantern$|chain$|_bars$|_rail$|skull$|_head$|repeater$|comparator$|lightning_rod$/, NONE],
     [/^(air|water|flowing_water|barrier|light_block.*|structure_void|bubble_column|web|fire|soul_fire|portal|end_portal|end_gateway|redstone_wire|trip.*|rail|campfire|soul_campfire|end_rod|lever|flower_pot|frame|glow_frame|bell|brewing_stand|cake|conduit|unknown|allow|deny|border_block|invisible_bedrock)$/, NONE],
     // ground
-    [/^grass_block$/, all("lawn .113 spin", EARTH, EARTH, "grass")],
+    [/^grass_block$/, all("lawn .105 spin", EARTH, EARTH, "grass")],
     [/^(podzol|dirt_podzol)$/, all("litter ~.15 spin", EARTH, EARTH)],
     [/^mycelium$/, all("lawn ~.1 spin", EARTH, EARTH)],
     [/^farmland$/, all("furrows ~.17", EARTH, EARTH)],
     [/^grass_path$|^dirt_path$/, all("trodden ~.09 spin", EARTH, EARTH)],
     [/^(coarse_dirt|dirt_with_roots|rooted_dirt)$/, all("earth ~.21 spin")],
-    [/^dirt/, all(EARTH)],
+    [/^dirt/, all("earth .23 spin", EARTH)],
     [/gravel$/, all("pebbles ~.16 spin")],
-    [/^(red_|suspicious_)?sand$/, all("fine .05 spin")],
+    [/^(red_|suspicious_)?sand$/, all("fine .048 spin tan", "fine .03 tan")],
     [/^soul_sand$/, all("pebbles ~.13 spin")],
     [/^soul_soil$|mud$|^muddy/, all("mottled ~.09 spin")],
     [/coral_block$/, all("pebbles ~.11 spin")],
@@ -68,10 +74,10 @@ const RULES = [
     [/prismarine_brick/, all("setts ~.1")],
     [/^brick/, all("bricks .18")],   // three colours, as strong as drawn: the game's near face
     // stone
-    [/^mossy_cobblestone/, all("mossCobbles ~.22")],
-    [/^cobblestone/, all("cobbles .222")],
+    [/^mossy_cobblestone/, all("mossCobbles .208")],
+    [/^cobblestone/, all("cobbles .232")],
     [/^cobbled_deepslate/, all("rubble ~.2")],
-    [/^smooth_stone/, all("rock ~.04 flip", "slabEdge ~.07")],
+    [/^smooth_stone/, all("rock ~.04", "slabEdge ~.07")],
     [/^polished_(andesite|diorite|granite|tuff|cinnabar|sulfur)/, all("polished ~.08")],
     [/^polished_(deepslate|blackstone)/, all("polished ~.12")],
     [/^(andesite)/, all("speckle ~.07 spin")],
@@ -106,21 +112,24 @@ const RULES = [
     [/purpur/, all("slabs ~.08")],
     [/^smooth_(red_)?sandstone/, all("fine ~.025 spin")],
     [/^(cut|chiseled)_(red_)?sandstone/, all("fine ~.03 spin", "slabEdge ~.06")],
-    [/sandstone/, all("fine ~.03 spin", "courses ~.06", "flecks ~.05 spin")],
+    [/sandstone/, all("fine ~.03 spin", "courses .075 pale", "flecks ~.05 spin")],
     [/^dark_prismarine/, all("plates4 ~.13")],
     [/^prismarine/, all("pebbles ~.1 spin")],
     [/quartz_pillar/, log("rings ~.03", "columns ~.035")],
     [/quartz/, all("plate ~.02")],
     // leaves, logs, boards
-    [/leaves/, all("foliage .38 spin", undefined, undefined, "leaf")],
+    [/^spruce_leaves/, all("needles .3", undefined, undefined, "leaf")],
+    [/^birch_leaves/, all("sprigs .357 spin", undefined, undefined, "leaf")],
+    [/leaves/, all("foliage .323 spin", undefined, undefined, "leaf")],
     [/^(vine|cave_vines.*|weeping_vines|twisting_vines|glow_lichen|sculk_vein|azalea|flowering_azalea|.*hanging_moss|hanging_roots)$/, all("foliage ~.24")],
     [/mushroom_stem/, all("flecks ~.04")],
     [/^stripped_.*(wood|hyphae)$/, all("stripped ~.07", "stripped ~.07", "stripped ~.07", "log")],
     [/^stripped_/, log("rings ~.15", "stripped ~.07")],
-    [/^birch_wood$/, all("birch .29", "birch .29", "birch .29", "log")],
-    [/^birch_log$/, log("rings ~.17", "birch .29")],
-    [/_(wood|hyphae)$/, all("bark .29", "bark .29", "bark .29", "log")],
-    [/_log$|^(crimson|warped)_stem$|^bamboo_block$|^creaking_heart$/, log("rings ~.17", "bark .29")],
+    [/^birch_wood$/, all("birch .2 bark", "birch .2 bark", "birch .2 bark", "log")],
+    [/^birch_log$/, log("rings ~.17", "birch .2 bark")],
+    [/^acacia_log$/, log("rings ~.17", "bark .14")],
+    [/_(wood|hyphae)$/, all("bark .243", "bark .243", "bark .243", "log")],
+    [/_log$|^(crimson|warped)_stem$|^bamboo_block$|^creaking_heart$/, log("rings ~.17", "bark .243")],
     [/^mangrove_roots/, all("lattice ~.35")],
     [/sapling|propagule|fungus|_roots$|^bamboo$/, NONE],
     [/iron_(trap)?door/, all("doorLow ~.12", "doorUp ~.12", "doorLow ~.12", "door")],
@@ -170,14 +179,23 @@ const RULES = [
     [/terracotta|hardened_clay/, all("flecks ~.03 spin")],
     [/concrete_powder/, all("fine ~.05 spin")],
     [/concrete/, NONE],
-    [new RegExp(`^(${DYES})_(wool|carpet)|^wool|^carpet|bed$|shulker_box|banner`), all("cloth ~.05")],
+    // white, yellow, red and blue measured: a dark dye's stitches stand out more (of a tile in three colours the number counts them all alike, the eye the green most)
+    [/^yellow_(wool|carpet)/, all("clothYellow .045")],
+    [/^red_(wool|carpet)/, all("clothRed .051")],
+    [/^(green|brown|purple|cyan|magenta)_(wool|carpet)/, all("cloth .075")],
+    [/^blue_(wool|carpet)/, all("clothBlue .04")],
+    [/^(gray|black)_(wool|carpet)/, all("cloth .1")],
+    [new RegExp(`^(${DYES})_(wool|carpet)|^wool|^carpet|bed$|shulker_box|banner`), all("cloth .054")],
     // plants: upright blades; flowers and what else is small stay plain
     [/^(short_grass|tall_grass|fern|large_fern|bush|firefly_bush|short_dry_grass|tall_dry_grass|deadbush|reeds|seagrass|kelp|nether_sprouts|wheat|carrots|potatoes|beetroot|nether_wart|melon_stem|pumpkin_stem|sweet_berry_bush)$/, all("blades .12")],
     [/^leaf_litter$|petals$|^wildflowers$/, all("mottled ~.15 spin")],
     // whatever else is made of a wood
+    [/(^|_)birch(_|$)/, all("planksPale .115")],   // measured: oak .18, birch .1; pale wood has streaks of its own, for the palette's sake (tiles.js plank)
     [new RegExp(`(^|_)(${WOODS})(_|$)|^(fence_gate|standing_sign|wall_sign|trapped_chest)$`), all(BOARDS)],
     [/flower|orchid|allium|bluet|tulip|daisy|poppy|dandelion|lily|rose|peony|lilac|blossom|coral|cocoa|dripleaf|pickle|chorus|pitcher|mushroom$/, NONE],
 ];
+/** Our own two blocks: whole pictures in their own colours (tiles.js OWN), so a contrast says nothing here. @type {Map<string, Family>} */
+const OURS = new Map([["filmcam:darkroom_table", all("benchTop 1", "benchSide 1", "benchFoot 1", "bench")], ["filmcam:photo_frame", all("frameWood 1", "frameWood 1", "frameWood 1", "frame")]]);
 /** The rest: something mild that cannot be wrong. */
 const REST = all("flecks ~.05 spin");
 /** @type {Map<string, Family | null>} */
@@ -189,7 +207,7 @@ export function familyOf(typeId) {
     if (f === undefined) {
         const id = typeId.slice(typeId.indexOf(":") + 1).replace(/^waxed_/, "").replace(/^(infested|petrified|double|normal)_/, "");
         f = REST;
-        if (!typeId.startsWith("minecraft:")) f = null;   // another add-on's block: nothing is known about it
+        if (!typeId.startsWith("minecraft:")) f = OURS.get(typeId) ?? null;   // another add-on's block: nothing is known about it
         else for (const [re, family] of RULES) if (re.test(id)) { f = family; break; }
         KNOWN.set(typeId, f);
     }
@@ -213,6 +231,11 @@ const TAGS = {
     front: facingOf,
     /** 1: the upper half */
     door: (h) => (h.state("upper_block_bit") ? 1 : 0),
+    /** 1: the wood of the Photo Frame's back and edges; 2 and more: its front, + what hangs in it; 0: not known (the films of 0.3.0) */
+    frame(h) {
+        const side = FACING[h.state("minecraft:block_face")], pic = h.state("filmcam:pic");
+        return side === undefined ? 0 : side !== h.dir ? 1 : typeof pic === "number" && pic >= 0 && pic <= 4 ? 2 + Math.floor(pic) : 2;
+    },
 };
-/** What the capture asks a hit block of this type for, once a cell, face and part, or null. @param {string} typeId @returns {((h: { state: (name: string) => unknown }) => number) | null} */
+/** What the capture asks a hit block of this type for, once a cell, face and part, or null. @param {string} typeId @returns {((h: { state: (name: string) => unknown, dir: number }) => number) | null} */
 export const tagger = (typeId) => TAGS[familyOf(typeId)?.kind] ?? null;

@@ -333,8 +333,11 @@ export function createCaptureArea(ctx, env, film) {
         if (d.cj && isPhoto(d)) photo.endCapture(/** @type {photo.CaptureJob} */ (d.cj));
         d.cj = null;
     }
-    /** The picture over the ticking land alone, as before 0.3. @param {CaptureData} d */
-    const nearCapture = (d) => newCapture(d, { ...d.params, maxReach: REACH_MAX }, dimensionAdapter(d.dim, env));
+    /**
+     * The picture over the ticking land alone, as before 0.3. In clear weather the sleeping land begins long before the fog has it: drawn as fog it would be
+     * a ghost, so there it is not asked for either. @param {CaptureData} d
+     */
+    const nearCapture = (d) => newCapture(d, { ...d.params, maxReach: REACH_MAX, landReach: d.base.wx === "clear" ? 0 : d.params.landReach }, dimensionAdapter(d.dim, env));
     /**
      * The last ray is cast, or far land is given up (no words): its copies go at once.
      * @param {CaptureData} d @param {number} reachMin @param {ArrayLike<number>} [words]

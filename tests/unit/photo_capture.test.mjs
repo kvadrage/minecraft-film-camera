@@ -7,7 +7,7 @@ import { wayBack } from "./rings.mjs";
 import * as P from "../../src/behavior_pack/scripts/core/photo/capture.js";
 import * as V2 from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { settingOf } from "../../src/behavior_pack/scripts/core/photo/settings.js";
-import { createPoint, pointOn, rayModelPart } from "../../src/behavior_pack/scripts/core/photo/surface.js";
+import { createPoint, LAND, pointOn, rayModelPart } from "../../src/behavior_pack/scripts/core/photo/surface.js";
 import { SKY_WORD, hazeWord, depthCode, unpackPixel, KIND_BLOCK, FLAG_WATER, FLAG_GLASS } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { rayDir, rayBox } from "../../src/behavior_pack/scripts/core/raymath.js";
 
@@ -205,6 +205,33 @@ test("haze: a miss read to the end of a far reach is far haze, one that ends at 
 test("the reach is the caller's: a wall 100 blocks away is in a photo of 108 and not in one of 96", () => {
     const w = ground(createFakeWorld()).fill(-80, 30, 100, 80, 130, 100, "oak_planks"), wall = (reach) => { const r = shoot(w, { maxReach: reach }); return pixels(r).filter((k) => typeOf(r, k) === "minecraft:oak_planks").length; };
     assert.ok(wall(108) > 150, String(wall(108))); assert.equal(wall(96), 0);
+});
+
+/** A world that tells what is asked of it: the types read, by how many cells away their block is, and how far each ray may go. */
+function told(w) {
+    const p = photoWorld(w), types = [], far = [];
+    return { ...p, types, far, getBlockFromRay: (from, d, o, near) => {
+        far.push(o.maxDistance); const hit = p.getBlockFromRay(from, d, o); if (!hit) return hit; const { location: l, typeId } = hit.block, away = Math.abs(l.x) + Math.abs(l.y - 65) + Math.abs(l.z);
+        return { ...hit, block: { location: l, get typeId() { types.push(away - near); return typeId; } } };
+    } };
+}
+test("past its reach a ray learns only that land is there: no type read, casts only for the edge it draws, and nothing else of the picture changes", () => {
+    const build = () => ground(createFakeWorld()).fill(-90, 0, 125, 90, 90, 126, "oak_planks").fill(-60, 0, 112, -15, 80, 112, "oak_planks").fill(-3, 64, 20, 3, 70, 20, "stone").fill(-9, 64, 10, -5, 75, 10, "white_stained_glass"), pose = { maxReach: 108 };
+    const with_ = told(build()), without = told(build()), a = shoot(with_, { ...pose, landReach: 144 }), b = shoot(without, pose); let land = 0;
+    assert.deepEqual([a.stats.lightReads, a.stats.throws], [b.stats.lightReads, 0]); assert.ok(a.stats.casts <= 1.05 * b.stats.casts, `${a.stats.casts} casts, ${b.stats.casts}`); assert.ok(with_.types.every((n) => n <= 0), `a type read ${Math.max(...with_.types)} cells past the reach`);
+    for (const k of pixels(a)) {
+        const s = a.rec.surfaces[a.rec.sid[k]], was = b.rec.surfaces[b.rec.sid[k]];
+        if (s.kind === was.kind && s.tag === was.tag) { assert.deepEqual([a.words[k], s, glassOf(a, k)], [b.words[k], was, glassOf(b, k)]); continue; }
+        land++; assert.deepEqual([s.kind, s.tag, s.type, s.dc], [1, LAND, "", 31]); assert.equal(a.words[k], hazeWord(31)); assert.equal(glassOf(a, k), glassOf(b, k)); assert.notEqual(was.kind, KIND_BLOCK);
+    }
+    assert.ok(land > 100, `${land}`); assert.ok(a.stats.land > 0 && b.stats.land === 0); assert.ok(pixels(a).some((k) => a.rec.surfaces[a.rec.sid[k]].tag === LAND && glassOf(a, k) !== ""), "through a pane too");
+    assert.equal(shoot(told(ground(createFakeWorld()).fill(-90, 0, 150, 90, 90, 150, "oak_planks")), { ...pose, landReach: 144 }).stats.land, 0, "farther than that nobody asks");
+});
+test("land past the reach is not asked for from high above all land, nor below the horizon where the chunks end early: there the frame's own ground says more", () => {
+    const high = told(createFakeWorld()); shoot(high, { origin: v(0.5, 250.6, 0.5), pitch: -40, maxReach: 108, landReach: 144 }); assert.ok(Math.max(...high.far) <= 108 * Math.sqrt(3) + 1, String(Math.max(...high.far)));
+    const gone = Array.from({ length: 40 }, (_, i) => [`${i - 20},2`, `${i - 20},3`]).flat(), cut = () => createFakeWorld({ unloaded: gone }).fill(-90, 0, 66, 90, 90, 66, "oak_planks"), r = shoot(cut(), { maxReach: 108, landReach: 144 }), was = shoot(cut(), { maxReach: 108 });
+    for (const k of pixels(r)) { const up = rayDir(r.job.cam, k % 40, Math.floor(k / 40)).y > 0, s = r.rec.surfaces[r.rec.sid[k]]; if (up) continue; assert.notEqual(s.tag, LAND); assert.equal(r.words[k], was.words[k]); }
+    const met = pixels(r).filter((k) => r.rec.surfaces[r.rec.sid[k]].tag === LAND); assert.ok(met.length > 100, `${met.length}`); for (const k of met) { const d = rayDir(r.job.cam, k % 40, Math.floor(k / 40)); assert.ok(Math.abs(unpackPixel(r.words[k]).depth - depthCode(66 / d.z)) <= 1, "it says how far"); }
 });
 
 // ── the ceilings ──

@@ -14,7 +14,7 @@ import {
     P2_PREFIX, PICTURE_SIZES, SNAPSHOT_P2_MAX, PHOTO_FRAME_RECORD_P2_MAX, P2_PALETTE_MAX, P2_LADDER, isPictureSize,
     p2Palette, encodeP2, decodeP2, coarsenCode, reduceCodes, fitP2, pictureFormat, snapshotMax, photoFrameRecordMax,
     decodePicture, encodeSnapshotP2, decodePictureHeader, P1_SIZES, isP1Size,
-    F1_PREFIX, P3_PREFIX, P3_ROOM, P3_SIZES, P3_SIGNS, p3Size, encodeFilmRecord, encodeSnapshotP3, frameFormat,
+    F1_PREFIX, P3_PREFIX, P3_ROOM, SNAPSHOT_P3_MAX, PHOTO_FRAME_RECORD_P3_MAX, P3_SIZES, P3_SIGNS, p3Size, encodeFilmRecord, encodeSnapshotP3, frameFormat,
 } from "../../src/behavior_pack/scripts/core/codec.js";
 import { develop, codeColor, TC_GREY, TC_COUNT } from "../../src/behavior_pack/scripts/core/develop.js";
 import { FILM_PREFIX } from "../../src/behavior_pack/scripts/core/photo/film.js";
@@ -1013,6 +1013,8 @@ test("picture sizes: v0.1's 80×60 and 96×43 and the v0.2 capture sizes 120×90
     assert.equal(SNAPSHOT_P2_MAX, 12000);
     assert.equal(PHOTO_FRAME_RECORD_P2_MAX, 12288);
     assert.equal(P2_PALETTE_MAX, 256);
+    assert.deepEqual([SNAPSHOT_P3_MAX, P3_ROOM, PHOTO_FRAME_RECORD_P3_MAX], [18000, 18000, 18432]);
+    assert.ok(SNAPSHOT_P3_MAX < PROPERTY_MAX && PHOTO_FRAME_RECORD_P3_MAX < PROPERTY_MAX && PHOTO_FRAME_RECORD_P3_MAX - SNAPSHOT_P3_MAX >= 211);
     assert.ok(PHOTO_FRAME_RECORD_P2_MAX - SNAPSHOT_P2_MAX >= 211, "the record's own keys, id, by (32 × 4 B) and byId fit around any snapshot");
     assert.ok(SNAPSHOT_P2_MAX < PROPERTY_MAX && PHOTO_FRAME_RECORD_P2_MAX < PROPERTY_MAX);
 });
@@ -1357,7 +1359,7 @@ test("P3 snapshots: the text goes in and comes out undecoded whatever size the h
         assert.ok(o);
         assert.deepEqual({ ...p3Size(t.pic) }, { w: o.w, h: o.h }, t.name);
     }
-    assert.deepEqual([pictureFormat("P3:1a"), snapshotMax("P3:1a"), photoFrameRecordMax("P3:1a")], ["P3", 12000, 12288]);
+    assert.deepEqual([pictureFormat("P3:1a"), snapshotMax("P3:1a"), photoFrameRecordMax("P3:1a")], ["P3", 18000, 18432]);
     for (const x of ["P3:", "P3:0a", "P3:4a", "P2:1a", "P3", "", null, undefined, 7]) assert.equal(p3Size(x), null, String(x));
     // refused, by the encoder with a throw and by the decoder with a reason
     const snap = snapOf("color", typicalHeader(120, 90)), json = JSON.stringify(snap);
@@ -1370,13 +1372,13 @@ test("P3 snapshots: the text goes in and comes out undecoded whatever size the h
     failsWith(decodePicture(PHOTO.texts[0].pic, 120, 90, "color"), /opened in steps/, "never decoded at once");
 });
 
-test("P3 snapshots at the cap: 12,000 BYTES with the snap — a Cyrillic photographer and developer count double —, one more is refused; packed into P3_ROOM less the JSON's bytes a real picture always fits", () => {
+test("P3 snapshots at the cap: 18,000 BYTES with the snap — a Cyrillic photographer and developer count double —, one more is refused; packed into P3_ROOM less the JSON's bytes a real picture always fits", () => {
     for (const names of [{ by: "Alex", byId: "-1" }, CYRILLIC]) {
         const snap = snapOf("color", { ...typicalHeader(120, 90), ...names }, { ...names, day: 1234567 });
-        const bytes = utf8Bytes(JSON.stringify(snap)), room = SNAPSHOT_P2_MAX - bytes;
+        const bytes = utf8Bytes(JSON.stringify(snap)), room = SNAPSHOT_P3_MAX - bytes;
         const full = encodeSnapshotP3(snap, p3OfLength(room));
-        assert.equal(utf8Bytes(full.snap) + utf8Bytes(full.pic), 12000);
-        assert.throws(() => encodeSnapshotP3(snap, p3OfLength(room + 1)), /12001 bytes, more than 12000/);
+        assert.equal(utf8Bytes(full.snap) + utf8Bytes(full.pic), 18000);
+        assert.throws(() => encodeSnapshotP3(snap, p3OfLength(room + 1)), /18001 bytes, more than 18000/);
         // the picture with the most to tell: one of the fixture's with its pixels in disorder, which nothing predicts
         const o = run(openPictureSteps(PHOTO.texts[0].pic)), r = rng(5);
         assert.ok(o);
@@ -1389,18 +1391,18 @@ test("P3 snapshots at the cap: 12,000 BYTES with the snap — a Cyrillic photogr
     assert.ok(utf8Bytes(JSON.stringify(CYRILLIC)) - JSON.stringify(CYRILLIC).length === 32, "the names' bytes are not their characters");
 });
 
-test("a Photo Frame record with a P3 picture: ≤ 12,288 B with any P3 snapshot and long names, one byte more refused; the text comes back undecoded; bad signs refused, a damaged stream not (it is kept, and shown as damaged)", () => {
+test("a Photo Frame record with a P3 picture: ≤ 18,432 B with any P3 snapshot and long names, one byte more refused; the text comes back undecoded; bad signs refused, a damaged stream not (it is kept, and shown as damaged)", () => {
     const snap = snapOf("color", { ...typicalHeader(120, 90), ...CYRILLIC }, { ...CYRILLIC, day: 1234567 });
-    const pic = p3OfLength(SNAPSHOT_P2_MAX - utf8Bytes(JSON.stringify(snap)));
+    const pic = p3OfLength(SNAPSHOT_P3_MAX - utf8Bytes(JSON.stringify(snap)));
     const rec = { id: SNAPSHOT_IDS.color, snap, pic, ...CYRILLIC };
     const json = encodePhotoFrameRecord(rec);
-    assert.ok(utf8Bytes(json) <= PHOTO_FRAME_RECORD_P2_MAX, `${utf8Bytes(json)} B`);
+    assert.ok(utf8Bytes(json) <= PHOTO_FRAME_RECORD_P3_MAX, `${utf8Bytes(json)} B`);
     assert.deepEqual(decodePhotoFrameRecord(json), { ok: true, record: { v: 1, ...rec }, format: "P3", pic });
-    const room = PHOTO_FRAME_RECORD_P2_MAX - utf8Bytes(json) - 10; // ,"name":"" is ten bytes
+    const room = PHOTO_FRAME_RECORD_P3_MAX - utf8Bytes(json) - 10; // ,"name":"" is ten bytes
     const named = encodePhotoFrameRecord({ ...rec, name: "n".repeat(room) });
-    assert.equal(utf8Bytes(named), PHOTO_FRAME_RECORD_P2_MAX);
-    assert.throws(() => encodePhotoFrameRecord({ ...rec, name: "n".repeat(room + 1) }), /more than 12288/);
-    assert.throws(() => encodePhotoFrameRecord({ ...rec, name: "n".repeat(room - 1) + "Ж" }), /more than 12288/, "a Cyrillic letter is two bytes");
+    assert.equal(utf8Bytes(named), PHOTO_FRAME_RECORD_P3_MAX);
+    assert.throws(() => encodePhotoFrameRecord({ ...rec, name: "n".repeat(room + 1) }), /more than 18432/);
+    assert.throws(() => encodePhotoFrameRecord({ ...rec, name: "n".repeat(room - 1) + "Ж" }), /more than 18432/, "a Cyrillic letter is two bytes");
     for (const [bad, re] of [["P3:7abc", /size sign/], ["P3:1a b", /foreign sign/]]) {
         assert.throws(() => encodePhotoFrameRecord({ ...rec, pic: bad }), re);
         failsWith(decodePhotoFrameRecord(JSON.stringify({ v: 1, ...rec, pic: bad })), re, bad);

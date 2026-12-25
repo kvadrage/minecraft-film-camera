@@ -20,11 +20,19 @@ export const REACH_MAX = 96;
  * the last depth code starts at 108.7 blocks and develops as pure fog, so more would show nothing.
  */
 export const FAR_REACH = 108;
+/**
+ * v0.3.1: how far the rays of a photo go on past their reach only to learn whether land is there at all. The game draws land there wholly in the
+ * fog's colour: against a low sun a mountain is one orange wall, and without its last blocks it stood torn open to the sky.
+ */
+export const LAND_REACH = 144;
 export const REACH_MARGIN = 0.01;
 export const CHUNK_SIZE = 16;
 /** Two boundary distances closer than this count as one corner crossing. */
 const TIE = 1e-9;
 const EPS = 1e-12;
+
+/** Cell steps from the cell of a point to another cell: what getBlockFromRay's maxDistance counts (F46). @param {Vec3} from @param {Vec3} cell */
+export const cellSteps = (from, cell) => Math.abs(cell.x - Math.floor(from.x)) + Math.abs(cell.y - Math.floor(from.y)) + Math.abs(cell.z - Math.floor(from.z));
 
 /** Chunk column coordinate of a world coordinate (= Math.floor(v) >> 4). @param {number} v @returns {number} */
 export const chunkOf = (v) => Math.floor(v / CHUNK_SIZE);
