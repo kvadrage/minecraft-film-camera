@@ -3,7 +3,7 @@ import { SKIES } from "../../data/photo_skies_v1.js";
 import { lightFactors, openSkyLevel } from "../develop.js";
 import { depthDistance, depthOf, FLAG_EMISSIVE } from "../pixel.js";
 import { skyColorAt } from "../sky.js";
-import { LEAF_TEXTURE, LEAF_SHADE, MAP_WATER, PLAINS_WATER, NIGHT, leaves } from "./looks.js";
+import { LEAF_TEXTURE, LEAF_SHADE, MAP_WATER, PLAINS_WATER, NIGHT, bare, leaves } from "./looks.js";
 import { codeOf, greenCodeOf, labOf } from "./palette.js";
 import { frameOf } from "./patterns.js";
 import { today, baseColor, rayInto } from "./picture.js";
@@ -47,7 +47,7 @@ export function snapSky(env) {
 export function prepare(P, options) {
     P.ctx.env = snapSky(P.ctx.env);
     /** @type {any} */
-    const A = P.state = { opt: options, sky: [], fog0: P.ctx.env.fogStart, fog1: P.ctx.env.fogEnd, fog: P.ctx.env.fog.map((v) => v / 255), open: openSkyLevel(P.header.tod, P.header.wx), night: openSkyLevel(P.header.tod, P.header.wx) < NIGHT, banks: new Map(), d: { x: 0, y: 0, z: 0 }, p: createPoint(), c: [0, 0, 0], green: new Map(), greenTo: 0, marks: new Map(), f: [0, 0, 0], T: [0, 0, 0] };
+    const A = P.state = { opt: options, sky: [], levels: null, fog0: P.ctx.env.fogStart, fog1: P.ctx.env.fogEnd, fog: P.ctx.env.fog.map((v) => v / 255), open: openSkyLevel(P.header.tod, P.header.wx), night: openSkyLevel(P.header.tod, P.header.wx) < NIGHT, banks: new Map(), d: { x: 0, y: 0, z: 0 }, p: createPoint(), c: [0, 0, 0], green: new Map(), greenTo: 0, marks: new Map(), f: [0, 0, 0], T: [0, 0, 0] };
     for (let S = 0; S < 16; S++) { const o = [0, 0, 0]; lightFactors(S, S, P.ctx.skyless, P.ctx.day, o); A.sky[S] = o; }
     A.far = (options.softFoot * (P.header.shot ?? P.header.h)) / P.header.h;   // the rows it was shot with: an enlarged picture has smaller pixels than the shot
     // the game's clear fog is whole at 110 blocks; where the photo's own reach ends a little earlier it is whole there, so that the reach leaves no edge
@@ -69,27 +69,41 @@ export function prepare(P, options) {
  * The daylight colour of leaves and of the grass block's top from the tint itself. 0.2.1 kept them as the nearest of its 223 entries on 16 levels: three or
  * four unlike greens in one crown. A crown stays green whatever the biome (the owner's rule): its green is at least LEAF_GREEN times its red.
  */
-const LEAF_GREEN = 1.15, GRASS_TEXTURE = [0.5616, 0.5585, 0.5795], SHADE_OF = [0, 3, 1, 1, 2, 2];
+const LEAF_GREEN = 1.15;
+/** Leaves that keep the engine's own tint and are not held green: the savanna's acacias, olive as in the game (green 0.95 x red). Empty: every tree is held green. */
+export const OWN_TINT = new Set(["acacia_leaves"]);
+/**
+ * Oaks under a savanna-like tint. The engine reports the savanna's tint, or one mixed with it, for oaks at a forest's edge that the game draws a bright green: where a tint
+ * has less than `below` times as much green as red (the savanna's 0.95 ... 1.05, mixed ones up to 1.28; the plains' 1.42), oak leaves get at least `green` times. green =
+ * LEAF_GREEN: as any other tree.
+ */
+export const SAVANNA_OAK = Object.freeze({ below: 1.3, green: 1.6 });
+/** How much more green than red a leaf has at least. @param {string} name without "minecraft:" @param {number[]} t its tint */
+const greenOf = (name, t) => (OWN_TINT.has(name) ? 0 : name === "oak_leaves" && t[1] < SAVANNA_OAK.below * t[0] ? SAVANNA_OAK.green : LEAF_GREEN);
+const GRASS_TEXTURE = [0.5616, 0.5585, 0.5795], SHADE_OF = [0, 3, 1, 1, 2, 2];
 export function base(P, s, c) {
     if (s.kind !== 2) return;
-    const name = s.type.slice(10), m = LEAF_TEXTURE[name];
+    const name = bare(s.type), m = LEAF_TEXTURE[name];
     if (WATER_PLANTS.has(name)) { c[0] = WATER_PLANT[0]; c[1] = WATER_PLANT[1]; c[2] = WATER_PLANT[2]; return; }
     if (s.dir > 5 || !s.tint) return;
     const t = s.tint.map(Math.round);   // a stored frame keeps whole numbers: the photo in memory must be the same one
     if (m) {
-        const k = LEAF_SHADE[SHADE_OF[s.dir]] / 255; let r = t[0] * m[0] * k, g = t[1] * m[1] * k; const b = t[2] * m[2] * k;
-        if (g < LEAF_GREEN * r) { const y = 0.3 * r + 0.59 * g; r = y / (0.3 + 0.59 * LEAF_GREEN); g = LEAF_GREEN * r; }   // as bright, turned to green
+        const k = LEAF_SHADE[SHADE_OF[s.dir]] / 255, least = greenOf(name, t); let r = t[0] * m[0] * k, g = t[1] * m[1] * k; const b = t[2] * m[2] * k;
+        if (g < least * r) { const y = 0.3 * r + 0.59 * g; r = y / (0.3 + 0.59 * least); g = least * r; }   // as bright, turned to green
         c[0] = r; c[1] = g; c[2] = b;
     } else if (name === "grass_block" && s.dir === 0) for (let n = 0; n < 3; n++) c[n] = (t[n] * GRASS_TEXTURE[n]) / 255;
 }
 export function sky(P, d, word, i, j, out) { today.sky(P, d, word, i, j, out); }
 function lightOf(A, S, level, glow, out) {
+    if (A.levels !== null) {
+        const n = level | 0, a = A.levels[n], v = a + (A.levels[n < 15 ? n + 1 : 15] - a) * (level - n); out[0] = out[1] = out[2] = glow && A.levels[S] > v ? A.levels[S] : v; return;
+    }
     if (!glow) { const n = level | 0, x = level - n, a = A.sky[n], b = A.sky[n < 15 ? n + 1 : 15]; out[0] = a[0] + (b[0] - a[0]) * x; out[1] = a[1] + (b[1] - a[1]) * x; out[2] = a[2] + (b[2] - a[2]) * x; return; }
     const n = level | 0, x = level - n, a = BLOCK_LIGHT[n], b = BLOCK_LIGHT[n < 15 ? n + 1 : 15], q = A.sky[S];
     for (let c = 0; c < 3; c++) { const v = q[c] + a[c] + (b[c] - a[c]) * x; out[c] = v > 1 ? 1 : v; }
 }
 /** What a surface is to the light, asked once a picture: 1 leaves, 2 a plant that stands in water, 0 any other. */
-function markOf(A, s) { const m = s.kind !== 2 ? 0 : WATER_PLANTS.has(s.type.slice(10)) ? 2 : leaves(s.type) ? 1 : 0; A.marks.set(s, m); return m; }
+function markOf(A, s) { const m = s.kind !== 2 ? 0 : WATER_PLANTS.has(bare(s.type)) ? 2 : leaves(s.type) ? 1 : 0; A.marks.set(s, m); return m; }
 export function factors(P, s, p, light, out) {
     const A = P.state, L = (light >> 4) & 15, S = light & 15, glow = A.night || L > S, k = p.j * P.w + p.i, mark = A.marks.get(s) ?? markOf(A, s);
     if (mark === 2 && P.rec.over[k] === 0) { waterPlant(A, S, L, glow, p.t, out); return; }
@@ -251,7 +265,7 @@ function bank(P, q, f, out) {
     for (let n = 0; n < 3; n++) out[n] += (c[n] * f[n] - out[n]) * m;
 }
 function bankOf(P, r, dir) {
-    const s = { ...r, dir, fc: FACE_CODE[dir], cell: null }; if (r.dir !== 0 && EARTH_UNDER.test(r.type.slice(10))) s.type = "minecraft:dirt";
+    const s = { ...r, dir, fc: FACE_CODE[dir], cell: null }; if (r.dir !== 0 && EARTH_UNDER.test(bare(r.type))) s.type = "minecraft:dirt";
     const c = baseColor(P.ctx, s.kind, s.albedo, s.fc, s.flags, [0, 0, 0]); base(P, s, c); const o = P.surfaces?.of ? P.surfaces.of(s.type, false) ?? null : null;
     return { s, base: c, painter: o !== null && o.color ? o : null };
 }
@@ -267,13 +281,16 @@ function stain(g, p, f, out) {
 /** The same before the sky. */
 export function glass(P, g, p, out) { const A = P.state; if (g.tint) { lightOf(A, A.open, A.open, false, A.f); stain(g, p, A.f, out); } }
 /**
- * The finished colour's code: the one that looks nearest (palette.js). A tree's pixel takes the nearest green one, as 0.2.1's leaves do at every light and through
- * the haze, until the haze has GREEN_HAZE of it: farther out it is the land's outline and no longer a tree.
+ * The finished colour's code: the one that looks nearest (palette.js). A tree's pixel takes the nearest green one, as 0.2.1's leaves do at every light, until the haze has
+ * GREEN_HAZE of it: from there on it fades as the game's trees do. 0: from the first haze on; 0.5: a far tree stays green until it is the land's outline; Infinity: always.
+ * Cherry and pale oak are no green trees, nor are those that keep their own tint; and what another add-on's leaves look like is not known.
  */
-const GREEN_HAZE = 0.5, NOT_GREEN = /^(cherry|pale_oak)_leaves$/;
+export const GREEN_HAZE = 0;
+const NOT_GREEN = /^(cherry|pale_oak)_leaves$/;
+const greenLeaf = (/** @type {string} */ name) => !name.includes(":") && !NOT_GREEN.test(name) && !OWN_TINT.has(name);
 export function code(P, rgb, i, j) {
     const A = P.state, k = j * P.w + i, s = P.rec.surfaces[P.rec.sid[k]];
     if (s === undefined || s.kind !== 2 || P.rec.over[k] !== 0 || A.marks.get(s) !== 1 || P.t > A.greenTo) return codeOf(rgb);
-    let g = A.green.get(s); if (g === undefined) A.green.set(s, g = !NOT_GREEN.test(s.type.slice(10)));
+    let g = A.green.get(s); if (g === undefined) A.green.set(s, g = greenLeaf(bare(s.type)));
     return g ? greenCodeOf(rgb) : codeOf(rgb);
 }

@@ -26,8 +26,12 @@ export function partsOf(open) {
     return { size: `${r.w}x${r.h}`, words: fnv(open.words), sid: fnv(r.sid), light: fnv(r.light), over: fnv(r.over), extra: fnv(r.extra ?? []), surfaces: json(r.surfaces), overs: json(r.overs), entities: json(r.entities), cells: json(open.cells), beasts: json(open.beasts) };
 }
 export const SIZES = Object.freeze([[240, 180], [160, 120], [120, 90]]);
-/** The colour picture of a film: { codes, w, h }. @param {{ h: any, px: string }} film @param {readonly number[]} size */
-export const pictureOf = (film, size) => run(developSteps(film.px, film.h, "color", /** @type {[number, number]} */ (size)));
+/** A film's picture: { codes, w, h }. @param {{ h: any, px: string }} film @param {readonly number[]} size @param {"color" | "bw" | "night" | "ir" | "negative"} [process] */
+export const pictureOf = (film, size, process = "color") => run(developSteps(film.px, film.h, process, /** @type {[number, number]} */ (size)));
+/** The other processes, each at the two sizes it is made at: a snapshot's at the middle and the cheaper setting, a negative's and its next smaller one. */
+export const OTHERS = Object.freeze({ bw: SIZES.slice(0, 2), night: SIZES.slice(0, 2), ir: SIZES.slice(0, 2), negative: SIZES.slice(1) });
+/** The hashes of the other processes' pictures. @param {{ h: any, px: string }} film @returns {Record<string, string[]>} */
+export const othersOf = (film) => Object.fromEntries(Object.entries(OTHERS).map(([p, sizes]) => [p, sizes.map((size) => fnv(pictureOf(film, size, /** @type {any} */ (p)).codes))]));
 
 const plain = (/** @type {readonly number[]} */ [w, h], /** @type {(x: number, y: number) => number} */ of) => ({ w, h, codes: Uint16Array.from({ length: w * h }, (_, k) => of(k % w, Math.floor(k / w))) });
 /** The stored pictures: of which film, or which made-up codes, how large, how much room its text had. The made-up ones hold what no film's picture does: greys, the last code there is (a gap of thirteen bits). */
@@ -58,7 +62,7 @@ function madeWorld() {
     };
 }
 /** The world of the two others: its cells tell their light by where they stand, its neighbours can be asked for (blockAt), as the engine's adapter does. */
-function litWorld(/** @type {(c: { x: number, y: number, z: number }) => { L: number, S: number }} */ light, /** @type {Record<string, any>} */ tints) {
+export function litWorld(/** @type {(c: { x: number, y: number, z: number }) => { L: number, S: number }} */ light, /** @type {Record<string, any>} */ tints) {
     const w = createFakeWorld({ tints, shapes: { "minecraft:smooth_stone_slab": { box: { min: v(0, 0, 0), max: v(1, 0.5, 1) }, passable: false } }, lightFn: (c) => { const t = w.get(c.x, c.y, c.z); return t === undefined || OPEN.has(t) ? light(c) : { L: 0, S: 0 }; } }), typeOf = (/** @type {any} */ l) => w.get(l.x, l.y, l.z) ?? "minecraft:air";
     return {
         world: w, adapter: {
@@ -93,7 +97,7 @@ function pondWorld() {
     return adapter;
 }
 /** One made-up shot. @returns {{ view: string, h: Record<string, any>, px: string }} */
-function shot(/** @type {string} */ view, /** @type {any} */ world, /** @type {number} */ setting, /** @type {{ tod: number, yaw: number, pitch: number, reach: number, entities?: any[] }} */ { tod, yaw, pitch, reach, entities = [] }) {
+export function shot(/** @type {string} */ view, /** @type {any} */ world, /** @type {number} */ setting, /** @type {{ tod: number, yaw: number, pitch: number, reach: number, entities?: any[] }} */ { tod, yaw, pitch, reach, entities = [] }) {
     const set = /** @type {NonNullable<ReturnType<typeof settingOf>>} */ (settingOf(setting)), [w, h] = set.rays;
     const sky = { dim: "minecraft:overworld", biome: "minecraft:plains", tod, wx: "clear", uw: 0 }, eye = [0.5, 65.62, 0.5], vfov = 60;
     const job = createCapture({
@@ -124,7 +128,7 @@ export function recordFixture(films) {
         return { name: t.name, step: s.step, colours: new Set(o.codes).size, codes: fnv(o.codes), pic: s.pic };
     });
     return {
-        films: films.map(({ view, h, px }) => ({ view, h, px, parts: partsOf(run(openFilmSteps(px, h))), pictures: SIZES.slice(0, 2).map((size) => fnv(pictureOf({ h, px }, size).codes)) })),
+        films: films.map(({ view, h, px }) => ({ view, h, px, parts: partsOf(run(openFilmSteps(px, h))), pictures: SIZES.slice(0, 2).map((size) => fnv(pictureOf({ h, px }, size).codes)), others: othersOf({ h, px }) })),
         texts,
     };
 }
