@@ -1,8 +1,10 @@
-// Film Camera — engine/capture_world.js: area B's glue between the game objects and core/capture_plan.js (spec §6).
+// Film Camera — engine/capture_world.js: area B's glue between the game objects and the capture core (spec §6). Two cores can
+// take a picture, PHOTO_CORE says which: core/photo/capture.js (v0.3's new drawing, docs/v0.3-PLAN.md) or core/capture_plan.js
+// (0.2.1's, with far land).
 // No @minecraft/server import: the Dimension, the Player and the entities come in as arguments, the world clock through
 // the CaptureEnv (engine/capture_env.js), so node:test drives everything here with fakes (tests/unit/engine_capture*.test.mjs).
 //
-//  * dimensionAdapter(dim, env)   the CaptureWorld core/capture_plan.js casts its rays through (F21–F24): rays, light,
+//  * dimensionAdapter(dim, env)   the CaptureWorld a core casts its rays through (F21–F24): rays, light,
 //                                 chunk probes, map colours and block names; a ray's excludeTypes keeps only the ids
 //                                 this server knows (an id from a newer vanilla-data must never fail a whole re-cast).
 //  * entitySnap(e)                one entity as the shutter sees it (getAABB, type, body yaw, name key, colour, chest
@@ -12,10 +14,13 @@
 //                                 cone picks; a crowd beside or behind the photographer never hides a mob in the frame).
 //  * farOutlook(ctx, env, player) the far land a picture in the player's direction would find now (the status page).
 //  * readSnapshot(ctx, env, p, s) EVERY read of the shutter tick (spec §6 step 2, §4): pose, FOV, clock, weather, biome,
-//                                 underwater eye, build height, entities → { base (header fields), params (createCapture,
-//                                 with the v0.2 capture rules CAPTURE_RULES; maxReach: FAR_REACH where far land may be
-//                                 read, core/far_read.js farRefusal), far (why it may not, or null) }.
-//  * frameHeader(base, res, x)    the frame header v1 (spec §6), trimmed to 1 KB by core/codec.js fitHeader.
+//                                 underwater eye, build height, entities → { base (header fields), params (createCapture;
+//                                 maxReach: FAR_REACH where far land may be read, core/far_read.js farRefusal), far (why it
+//                                 may not, or null) }. For the new core the pose is rounded HERE, once, to the header's 4
+//                                 decimals: the rays go out from the very numbers the film is developed with.
+//  * frameHeader(base, res, x)    the frame header v1 (spec §6), trimmed to 1 KB by core/codec.js fitHeader; `set`: the setting
+//                                 the new core shot it with.
+//  * filmRecordSteps(h, res, c)   the new core's store record {"v":1,"h":…,"px":"F1:…"} in small steps.
 //  * createFrameEncoder(h, words) the v0.2 store record {"v":1,"h":…,"px":"R1:…"} (with "n" past one property) built a
 //                                 few hundred plane bytes per step (so the capture job's last steps stay small units of
 //                                 the shared slice, docs/engine-plan.md §8); byte-identical to core/codec.js
@@ -27,8 +32,12 @@
 //    the open sky's own light tells the weather, and the shutter believes it before the stored word — the engine fires no
 //    weatherChange when a night's sleep ends the rain.
 
-import { FRAME_SIZES, createStoreFrameEncoder, fitHeader } from "../core/codec.js";
+import { FRAME_SIZES, STORE_RECORD_MAX, createStoreFrameEncoder, fitHeader, utf8Bytes } from "../core/codec.js";
 import { warmMaterials } from "../core/capture_plan.js";
+import { warmCapture } from "../core/photo/capture.js";
+import { filmSteps } from "../core/photo/film.js";
+import { PHOTO_SETTING } from "../core/photo/settings.js";
+import { warmSteps } from "../core/photo/tiles.js";
 import { REACH_MAX, FAR_REACH } from "../core/reach.js";
 import { farRefusal } from "../core/far_read.js";
 import { farAhead } from "./far_reader.js";
@@ -38,7 +47,14 @@ import { zoomCode, zoomFov } from "../core/zoom.js";
 import { MODES, ZOOMS } from "../core/item_data.js";
 
 /**
- * The capture size, 4:3 (v0.2: docs/v0.2-PLAN.md "Defaults", the owner's resolution question — 80×60 / 120×90 / 160×120
+ * The core the shutter shoots with: "photo" — v0.3's (its size and its options: core/photo/settings.js PHOTO_SETTING; the film's
+ * text is `F1:`) —, "plan" — 0.2.1's with far land (CAPTURE_SIZE, the rules below, `R1:`). The way back while the new one is
+ * tried out: the readers of both formats stay, whatever this says. A frame is developed by what its own record holds.
+ * @type {"photo" | "plan"}
+ */
+export const PHOTO_CORE = "photo";
+/**
+ * The old core's capture size, 4:3 (v0.2: docs/v0.2-PLAN.md "Defaults", the owner's resolution question — 80×60 / 120×90 / 160×120
  * — is pending; one constant to flip). Used once core/codec.js stores that size (FRAME_SIZES; area Q adds 120×90 and
  * 160×120 with the multi-part store record); a build without it captures the codec's first size (80×60), never a
  * frame it can't store.
@@ -69,7 +85,8 @@ export const SKY_WX = Object.freeze({ from: 0, to: 12000, clear: 14, rain: 11, t
 export const ENCODE_POSITIONS = 480;
 /**
  * The v0.2 capture rules (docs/v0.2-PLAN.md "Defaults while the owner decides": on; each flag off = the v0.1 result,
- * bit-exact): plantPass — thin plants (short and tall grass, ferns, flowers, saplings, crops, vines) are see-through
+ * bit-exact) — these and the flags after them are core/capture_plan.js's; the new core is always shot with all of them on, its
+ * films are not compared with v0.1's: plantPass — thin plants (short and tall grass, ferns, flowers, saplings, crops, vines) are see-through
  * where their texel columns are empty, and never drawn within a block of the lens; mobModels — the ~20 most common mobs
  * as simple box models (core/mobmodels.js), turned by their body yaw, instead of one box (a mob under 4 picture rows
  * tall stays a box: core/capture_plan.js MODEL_MIN_ROWS); adaptive — at ADAPTIVE_MIN_W
@@ -109,16 +126,49 @@ export const CAPTURE_MATERIALS = true;
  * no owner question: no CAPTURE_RULES entry; off = the 0.2.1 result, bit-exact, like those.
  */
 export const CAPTURE_RAY_LIGHT = true;
-/** Ticks after the capture area's install before the materials rule's tables are built (out of the load's busy ticks). */
+/** Ticks after the capture area's install before what a photo needs once is built (out of the load's busy ticks). */
 export const WARM_DELAY_TICKS = 20;
+/** What the warm-up may take of a tick, in ms (one step more, as every slice). */
+export const WARM_MS = 5;
+/** What the first photo of a script instance would otherwise build inside its own steps: the capture's tables, then the pattern tiles a
+ * development draws with (core/photo/tiles.js), a tile at a time. @returns {Generator<undefined, void>} */
+function* photoWarmth() {
+    warmCapture();
+    yield;
+    yield* warmSteps();
+}
 /**
- * Schedules the materials rule's candidate tables (core/capture_plan.js warmMaterials) WARM_DELAY_TICKS after the capture
- * area's install (engine/capture_engine.js), when the rule is on: so no capture builds one inside a pixel's step (a slice
- * cannot split a pixel; 1–2 ms each in node). A capture before it gives the same words — it builds what it needs then.
- * @param {{ later(ticks: number, fn: () => void, tag?: string): unknown }} ctx
+ * Builds the tables of the core in use WARM_DELAY_TICKS after the capture area's install (engine/capture_engine.js), so that no capture
+ * builds one inside a pixel's step (a slice cannot split a pixel) and the first development is no slower than the others. The new core's
+ * take about a tenth of a second in all on a slow host: WARM_MS a tick, and none of it in a tick the work queue has a job for. A photo
+ * before the end is the same photo — it builds what it needs itself.
+ * @param {{ later(ticks: number, fn: () => void, tag?: string): unknown, runInterval(fn: () => void, ticks: number, tag?: string): number,
+ *   clearRun(id: number): void, clock(): number, error(where: string, err: unknown): void, queue: { jobs(): readonly unknown[] } }} ctx
+ * @param {"photo" | "plan"} [core]
  */
-export function scheduleWarmup(ctx) {
-    if (CAPTURE_MATERIALS) ctx.later(WARM_DELAY_TICKS, () => warmMaterials(), "B warm");
+export function scheduleWarmup(ctx, core = PHOTO_CORE) {
+    ctx.later(WARM_DELAY_TICKS, () => {
+        if (core === "plan") {
+            if (CAPTURE_MATERIALS) warmMaterials();
+            return;
+        }
+        const steps = photoWarmth();
+        const id = ctx.runInterval(() => {
+            if (ctx.queue.jobs().length > 0) return;
+            const t0 = ctx.clock();
+            try {
+                do {
+                    if (steps.next().done) {
+                        ctx.clearRun(id);
+                        return;
+                    }
+                } while (ctx.clock() - t0 < WARM_MS);
+            } catch (e) {
+                ctx.clearRun(id); // an interval that throws is never taken off by the engine (F34)
+                ctx.error("B warm", e);
+            }
+        }, 1, "B warm");
+    }, "B warm");
 }
 /** Adaptive sampling only from this picture width on (the spike measured it at 120×90 and 160×120). */
 export const ADAPTIVE_MIN_W = 120;
@@ -130,9 +180,8 @@ const PLAYER = "minecraft:player";
 
 /**
  * @typedef {import("../core/raymath.js").Vec3} Vec3
- * @typedef {import("../core/capture_plan.js").CaptureWorld} CaptureWorld
- * @typedef {import("../core/capture_plan.js").CaptureParams} CaptureParams
- * @typedef {import("../core/capture_plan.js").CaptureResult} CaptureResult
+ * @typedef {import("../core/photo/capture.js").CaptureWorld} CaptureWorld
+ * @typedef {import("../core/capture_plan.js").CaptureParams & { air?: any }} CaptureParams  both cores'; air: the new core's setting
  * @typedef {import("../core/capture_plan.js").EntitySnap} EntitySnap
  * @typedef {import("./capture_env.js").CaptureEnv} CaptureEnv
  * @typedef {import("./registry.js").ShotRequest} ShotRequest
@@ -143,12 +192,15 @@ const PLAYER = "minecraft:player";
  * @typedef {{
  *   w: number, h: number, mode: string, zoom: number, vfov: number, tele: number, dim: string, biome: string,
  *   tod: number, day: number, moon: number, wx: Weather, uw: number, eye: number[], yaw: number, pitch: number,
- *   by: string, byId: string, at: number, tick: number, av: string,
+ *   by: string, byId: string, at: number, tick: number, av: string, set?: number,
  * }} HeaderBase
+ *   set: the photo setting of a frame the new core shoots (core/photo/settings.js); without it the old core does.
  */
 
 /** @param {number} v @param {number} [k] */
 const round = (v, k = 100) => Math.round(v * k) / k;
+/** The new core's pose in the header: 4 decimals (docs/v0.3-PLAN.md section 2), a tenth of a millimetre. */
+const POSE_DECIMALS = 1e4;
 /** @param {unknown} v @returns {v is number} */
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
 /** @param {unknown} v @returns {v is Vec3} */
@@ -291,9 +343,11 @@ export function knownBlockTypes(list, env) {
 /**
  * The CaptureWorld over a Dimension (F21–F24): getBlockFromRay (may throw for a hit in a not-ticking chunk: the core
  * catches it and counts a haze pixel), isChunkLoaded, the two light levels, the hit block's map_color (tinted blocks
- * only), its localizationKey (the header's top list), one of its states (the Photo Frame's filmcam:pic: the core
- * asks only for the add-on's own blocks, once per cell) and the block at a cell with its map_color (tintAt: the ground
+ * only), its localizationKey (the header's top list), one of its states (once per cell: which way a stair, a log or a
+ * fence gate looks, the Photo Frame's filmcam:pic) and the block at a cell with its map_color (tintAt: the ground
  * under a tall grass, once per plant cell; getBlock may throw in an unloaded chunk — the core catches it).
+ * blockAt: the block of a cell beside a struck one (does the fence go on there, is there air behind a leaf's hole). Air is an
+ * answer like any block; undefined = not known (land that does not tick, outside the build height, a refused read).
  * @param {any} dim a Dimension
  * @param {CaptureEnv} [env]
  * @returns {CaptureWorld}
@@ -313,6 +367,14 @@ export function dimensionAdapter(dim, env) {
         tintAt: (location) => {
             const b = dim.getBlock(location);
             return b ? { typeId: String(b.typeId), tinted: b.getComponent("minecraft:map_color")?.tintedColor } : undefined;
+        },
+        blockAt: (location) => {
+            try {
+                const b = dim.getBlock(location);
+                return b ? { typeId: String(b.typeId), getState: (name) => b.permutation.getState(name) } : undefined;
+            } catch {
+                return undefined;
+            }
         },
     };
 }
@@ -435,18 +497,24 @@ function isWaterAt(block) {
  * @param {CaptureEnv} env
  * @param {any} player
  * @param {ShotRequest} shot
+ * @param {"photo" | "plan"} [core] the core the picture is for: its size, and how fine the pose is
  * @returns {{ base: HeaderBase, params: CaptureParams, dim: any, head: Vec3, far: import("../core/far_read.js").FarRefusal | null }}
  */
-export function readSnapshot(ctx, env, player, shot) {
+export function readSnapshot(ctx, env, player, shot, core = PHOTO_CORE) {
+    const photo = core === "photo";
+    const [W, H] = photo ? PHOTO_SETTING.rays : [CAPTURE_W, CAPTURE_H];
+    // the new film's hit points are computed again from the header when it is developed: the rays take the header's own numbers
+    const kept = photo ? (/** @type {number} */ v) => round(v, POSE_DECIMALS) : (/** @type {number} */ v) => v;
     const dim = player.dimension;
     const h = player.getHeadLocation();
     const head = { x: h.x, y: h.y, z: h.z };
-    const origin = isVec(shot?.origin) ? { x: shot.origin.x, y: shot.origin.y, z: shot.origin.z } : head;
+    const from = isVec(shot?.origin) ? shot.origin : head;
+    const origin = { x: kept(from.x), y: kept(from.y), z: kept(from.z) };
     const rot = player.getRotation();
-    const yaw = finite(rot?.y) ? rot.y : 0, pitch = finite(rot?.x) ? rot.x : 0;
+    const yaw = finite(rot?.y) ? kept(rot.y) : 0, pitch = finite(rot?.x) ? kept(rot.x) : 0;
     const mode = MODES.includes(/** @type {any} */ (shot?.mode)) ? shot.mode : "plain";
     const zoom = ZOOMS.includes(shot?.zoom) ? shot.zoom : 1;
-    const vfov = shotFov(shot, zoom);
+    const vfov = kept(shotFov(shot, zoom));
     /** @param {() => number} f @param {number} d */
     const clock = (f, d) => {
         try {
@@ -479,32 +547,35 @@ export function readSnapshot(ctx, env, player, shot) {
     /** @type {EntitySnap[]} */
     const entities = [];
     // the picture's own view (the pose and FOV of this tick, the capture's aspect): its entities are the nearest IN it
-    const view = { dir: forwardFromRotation(yaw, pitch), vfov, aspect: CAPTURE_W / CAPTURE_H };
+    const view = { dir: forwardFromRotation(yaw, pitch), vfov, aspect: W / H };
     for (const e of cameraEntities(dim, origin, ENTITY_RADIUS, ENTITY_MAX, player, env.hiddenEntityTypes ?? [], view)) {
         const s = entitySnap(e);
         if (s) entities.push(s);
     }
     const tick = ctx.now();
     const tod = clock(env.timeOfDay, Number.NaN); // NaN: the time could not be read (the header then says noon)
+    const written = photo ? (/** @type {number} */ v) => v : round;
     /** @type {HeaderBase} */
     const base = {
-        w: CAPTURE_W, h: CAPTURE_H, mode, zoom, vfov: round(vfov), tele: shot?.tele ? 1 : 0, dim: String(dim.id), biome,
+        w: W, h: H, mode, zoom, vfov: written(vfov), tele: shot?.tele ? 1 : 0, dim: String(dim.id), biome,
         tod: finite(tod) ? tod : 6000, day: clock(env.day, 0), moon: clock(env.moonPhase, 0),
         wx: shutterWeather(ctx, tod, openSkyLight(dim, origin, heightRange)),
-        uw: uw ? 1 : 0, eye: [round(origin.x), round(origin.y), round(origin.z)], yaw: round(yaw), pitch: round(pitch),
+        uw: uw ? 1 : 0, eye: [written(origin.x), written(origin.y), written(origin.z)], yaw: written(yaw), pitch: written(pitch),
         by: String(player.name), byId: String(player.id), at: clock(env.absoluteTime, tick), tick, av: String(ctx.version),
     };
+    if (photo) base.set = PHOTO_SETTING.id;
     const far = farRefusal({ dim: base.dim, wx: base.wx, uw, captureLoad: ctx.settings?.get().captureLoad });
-    /** @type {CaptureParams} */
-    const params = {
-        origin, yaw, pitch, w: CAPTURE_W, h: CAPTURE_H, vfov, maxReach: far ? REACH_MAX : FAR_REACH, uw, entities,
+    const rules = photo ? { plantPass: true, mobModels: true, adaptive: true, ownBlocks: true, biomeTints: true, materials: true, air: PHOTO_SETTING.air } : {
         plantPass: CAPTURE_RULES.plantPass, mobModels: CAPTURE_RULES.mobModels, adaptive: CAPTURE_RULES.adaptive && CAPTURE_W >= ADAPTIVE_MIN_W,
         ownBlocks: CAPTURE_OWN_BLOCKS, biomeTints: CAPTURE_BIOME_TINTS, materials: CAPTURE_MATERIALS,
         rayLight: CAPTURE_RAY_LIGHT,
     };
+    /** @type {CaptureParams} */
+    const params = { origin, yaw, pitch, w: W, h: H, vfov, maxReach: far ? REACH_MAX : FAR_REACH, uw, entities, ...rules };
     if (heightRange) params.heightRange = heightRange;
     if (waterTint) params.waterTint = waterTint;
-    // the header's fields develop's light and haze read: the materials rule keeps its leaf picks green in them
+    // the header's fields the frame's light and haze come from: the old core keeps its leaf picks green in them, the new one asks
+    // where the light stands
     params.sky = { dim: base.dim, biome: base.biome, tod: base.tod, wx: base.wx, uw: base.uw, yaw: base.yaw, pitch: base.pitch };
     return { base, params, dim, head, far };
 }
@@ -538,7 +609,7 @@ export function farOutlook(ctx, env, player) {
  */
 export function frameHeader(base, counters, extra) {
     return fitHeader({
-        v: 1, w: base.w, h: base.h, pal: HEADER_PAL, mode: base.mode, zoom: base.zoom, vfov: base.vfov, tele: base.tele,
+        v: 1, w: base.w, h: base.h, ...(base.set === undefined ? {} : { set: base.set }), pal: HEADER_PAL, mode: base.mode, zoom: base.zoom, vfov: base.vfov, tele: base.tele,
         dim: base.dim, biome: base.biome, tod: base.tod, day: base.day, moon: base.moon, wx: base.wx, uw: base.uw,
         eye: base.eye, yaw: base.yaw, pitch: base.pitch, by: base.by, byId: base.byId, at: base.at, tick: base.tick,
         reach: finite(extra.reach) ? round(Math.max(0, Math.min(FAR_REACH, extra.reach)), 10) : REACH_MAX,
@@ -570,6 +641,25 @@ export function createFrameEncoder(header, words, positionsPerStep = ENCODE_POSI
             return enc.steps;
         },
     };
+}
+
+/** What a store record holds beside its header and its payload: {"v":1,"n":9,"h": , ,"px":" and "} . */
+const RECORD_SIGNS = 26;
+/**
+ * The store record of a photo the new core shot, in small steps: the film's text (core/photo/film.js filmSteps: the farthest thin things
+ * go until it fits the four parts a frame may take), then the record. Throws a RangeError where even the surfaces do not fit: such a
+ * frame is lost like any other the job cannot finish.
+ * @param {Record<string, any>} header frameHeader()'s: every field is final, the text is checked against them
+ * @param {{ rec: any }} result core/photo/capture.js captureResult's
+ * @param {(header: Record<string, any>, px: string) => string} encodeFilmRecord core/codec.js's
+ * @param {(header: Record<string, any>, result: { rec: any }, room: number) => Generator<undefined, string | null>} [text] tests only
+ * @returns {Generator<undefined, string>}
+ */
+export function* filmRecordSteps(header, result, encodeFilmRecord, text = filmSteps) {
+    const room = STORE_RECORD_MAX - utf8Bytes(JSON.stringify(header)) - RECORD_SIGNS;
+    const px = yield* text(header, result, room);
+    if (px === null) throw new RangeError(`the photo needs more than the ${room} bytes a frame may take`);
+    return encodeFilmRecord(header, px);
 }
 
 /** The start of a store record up to its header: v0.1 / single-part {"v":1,"h":…, a multi-part record {"v":1,"n":N,"h":…. */

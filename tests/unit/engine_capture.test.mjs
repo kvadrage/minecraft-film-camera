@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
     createCaptureArea, dropCode, SHUTTER_SOUND, WINDER_SOUND, SHUTTER_VOLUME, SHUTTER_NEAR_VOLUME, SHUTTER_HEAR_RADIUS,
-    SHUTTER_PITCH, WINDER_DELAY_TICKS, WINDER_VOLUME, CLICK_HOLD_TICKS,
+    SHUTTER_PITCH, WINDER_DELAY_TICKS, WINDER_VOLUME, CLICK_HOLD_TICKS, TEXT_STEP,
 } from "../../src/behavior_pack/scripts/engine/capture_area.js";
 import { createActionbar, postMessage, setProgress, setStatus, render, endAlert } from "../../src/behavior_pack/scripts/core/actionbar.js";
 import {
@@ -15,12 +15,12 @@ import {
     weatherOfEvent, readWeather, skyWeather, openSkyLight, shutterWeather, SKY_WX,
     WX_PROPERTY, frameHeader, cameraEntities, CAPTURE_W, CAPTURE_H, CAPTURE_SIZE, CAPTURE_RULES, ADAPTIVE_MIN_W,
     CAPTURE_OWN_BLOCKS, CAPTURE_BIOME_TINTS, CAPTURE_MATERIALS,
-    ENCODE_POSITIONS, WARM_DELAY_TICKS, scheduleWarmup,
+    ENCODE_POSITIONS, WARM_DELAY_TICKS, WARM_MS, scheduleWarmup, filmRecordSteps, PHOTO_CORE,
 } from "../../src/behavior_pack/scripts/engine/capture_world.js";
 import { createFilmArea } from "../../src/behavior_pack/scripts/engine/film_area.js";
 import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
 import {
-    encodeStoreFrame, decodeStoreFrame, fitHeader, STORE_FRAME_MAX, utf8Bytes, FRAME_SIZES, encodeStoreFrameW1,
+    encodeStoreFrame, decodeStoreFrame, fitHeader, STORE_FRAME_MAX, STORE_RECORD_MAX, utf8Bytes, FRAME_SIZES, encodeStoreFrameW1,
     storeRecordParts,
 } from "../../src/behavior_pack/scripts/core/codec.js";
 import {
@@ -30,6 +30,11 @@ import { CAM_DP, FILM_DP, ITEM_CAMERA, ITEM_EXPOSED, parseCam, parseFilmData } f
 import { kindOf, KIND_BLOCK, KIND_ENTITY, hasFlag, FLAG_GLASS, FLAG_FOLIAGE, FLAG_EMISSIVE } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { zoomFov } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { runCapture, __materials, FULL_LIGHT } from "../../src/behavior_pack/scripts/core/capture_plan.js";
+import * as photoCapture from "../../src/behavior_pack/scripts/core/photo/capture.js";
+import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
+import { PHOTO_SETTING } from "../../src/behavior_pack/scripts/core/photo/settings.js";
+import { warmSteps, forget } from "../../src/behavior_pack/scripts/core/photo/tiles.js";
+import { filmCodec } from "./film_codec.mjs";
 import { basisFromRotation, rayCamera, screenDir } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { QUEUE_CAP, PLAYER_CAPTURES_MAX, PLAYER_DEVELOPS_MAX } from "../../src/behavior_pack/scripts/core/queue.js";
 import {
@@ -64,6 +69,17 @@ function setup(o = {}) {
 const camOf = (p, i = 0) => parseCam(p.inv.items[i]?.getDynamicProperty(CAM_DP));
 const keys = (msgs) => msgs.map((m) => m.key);
 const shutterSounds = (s, name = "Alex") => s.c.sounds.filter((x) => x.p === name && x.id === SHUTTER_SOUND);
+/** A generator to its end. */
+const drain = (g) => { for (;;) { const s = g.next(); if (s.done) return s.value; } };
+/** The frame i of the film in the camera, as the store holds it: its header and 0.2.1's words of it, whichever core shot it. */
+function frameOf(s, i = 0) {
+    const dec = filmCodec.decodeStoreFrame(s.kv.get(frameKey(camOf(s.p).film.roll, i)));
+    assert.equal(dec.ok, true, "the stored frame decodes");
+    if (dec.film === undefined) return { header: dec.header, words: dec.words, film: null };
+    const film = drain(openFilmSteps(dec.film, dec.header));
+    assert.ok(film, "the film opens");
+    return { header: dec.header, words: film.words, film };
+}
 /** Shoot and run the queue until it is empty. */
 function shootAndRun(s, shot = SHOT) {
     s.cap.shutter(s.p, { ...shot, tick: s.c.tick });
@@ -131,10 +147,10 @@ test("the first shot is taken at once: it loads a Film Roll (a new roll id) and 
         assert.equal(after.film.n, 1);
         assert.equal(after.film.m, "p1");
         assert.equal(after.id, "cam00001");
-        const dec = decodeStoreFrame(s.kv.get(frameKey(roll, 0)));
-        assert.equal(dec.ok, true, "the stored frame decodes");
-        assert.equal(dec.header.w, CAPTURE_W);
-        assert.equal(dec.header.h, CAPTURE_H);
+        assert.equal(PHOTO_CORE, "photo", "the shutter shoots with v0.3's core");
+        const dec = frameOf(s);
+        assert.deepEqual([dec.header.w, dec.header.h, dec.header.set], [...PHOTO_SETTING.rays, PHOTO_SETTING.id]);
+        assert.ok(dec.film, "a film of v0.3");
         assert.equal(dec.header.by, "Alex");
         assert.equal(dec.header.mode, "plain");
         assert.equal(dec.header.reach, 96, "every chunk loaded: full reach");
@@ -297,21 +313,20 @@ test("v0.2 the sound: the photographer hears the shutter (volume 1, pitch 0.97�
     }
 });
 
-test("the picture: the wool block in the middle, the glass flag through glass, the floor below; the stats count the rays (any capture size)", () => {
-    const s = setup();
+for (const photoCore of /** @type {const} */ (["photo", "plan"])) test(`the picture (the ${photoCore} core): the wool block in the middle, the glass flag through glass, the floor below; the stats count the rays (any capture size)`, () => {
+    const s = setup({ env: { photoCore } });
     try {
         shootAndRun(s);
-        const roll = camOf(s.p).film.roll;
-        const dec = decodeStoreFrame(s.kv.get(frameKey(roll, 0)));
+        const dec = frameOf(s), size = photoCore === "photo" ? PHOTO_SETTING.rays : [CAPTURE_W, CAPTURE_H];
         const words = dec.words, W = dec.header.w, H = dec.header.h;
-        assert.equal(words.length, CAPTURE_W * CAPTURE_H);
+        assert.deepEqual([W, H, words.length, dec.film === null], [...size, size[0] * size[1], photoCore === "plan"]);
         const at = (i, j) => words[j * W + i];
         assert.equal(kindOf(at(W / 2, H / 2)), KIND_BLOCK);
         assert.ok(dec.header.top.some(([k]) => k === "tile.white_wool.name"), "the wool counted in top");
         assert.ok(dec.header.top.some(([k]) => k === "tile.grass_block.name"), "the floor counted");
         const glassPx = [...words].filter((w) => hasFlag(w, FLAG_GLASS)).length;
         assert.ok(glassPx > 0, "pixels seen through the glass carry the glass flag");
-        assert.ok(s.cap.last.stats.casts + (s.cap.last.stats.copied ?? 0) >= CAPTURE_W * CAPTURE_H,
+        assert.ok(s.cap.last.stats.casts + (s.cap.last.stats.copied ?? 0) >= W * H,
             "a ray per pixel at least (a pixel the adaptive pass copied casts none)");
     } finally {
         s.restore();
@@ -404,7 +419,7 @@ test("v0.2 shots while a film develops (captures before developments, the REAL q
         let steps = 0;
         const d = s.ctx.queue.enqueue({
             playerId: s.p.id, kind: "develop", perKind: PLAYER_DEVELOPS_MAX, data: { roll: "0therr0l", frames: [] },
-            handlers: { step: () => { steps += 1; s.c.ms += 5; return 0; }, done: () => steps >= 400 }, // 5 ms a step: one step a tick
+            handlers: { step: () => { steps += 1; s.c.ms += 20; return 0; }, done: () => steps >= 400 }, // 20 ms a step: one step a tick
         });
         assert.equal(d.ok, true);
         tick(s.c, 10);
@@ -909,6 +924,137 @@ test("a job released by an error or the watchdog loses the frame with 'The frame
     }
 });
 
+test("the film's text is written in small steps after the last pixel: a tick of it ends within the budget and one step more, whatever a step takes; no step counts as a ray; what the shot and its text cost is ENGINE.capture.status()'s", () => {
+    const s = setup(), { step } = s.cap.handlers;
+    try {
+        assert.deepEqual(s.cap.status(), { last: null }, "nothing shot yet");
+        const STEP_MS = 7;
+        let texts = 0, rays = 0, textMs = 0;
+        /** @type {Map<number, number>} the text's ms per tick */
+        const ticks = new Map();
+        s.cap.handlers.step = (job) => {
+            const text = job.data.text !== null, r = step(job);
+            if (!text) { rays += r; return r; }
+            texts++;
+            s.c.ms += STEP_MS;
+            textMs += STEP_MS;
+            ticks.set(s.c.tick, (ticks.get(s.c.tick) ?? 0) + STEP_MS);
+            if (job.data.record === undefined) assert.equal(r, TEXT_STEP);
+            return r;
+        };
+        const at = s.c.tick;
+        s.cap.shutter(s.p, { ...SHOT, tick: at });
+        const job = s.ctx.queue.jobOf(s.p.id);
+        while (s.ctx.queue.status().size) tick(s.c);
+        assert.ok(texts > 20, `${texts} steps of text`);
+        // the budget is 20 ms a tick: a step of 7 ms may begin at 14 and end at 21, never a second one after it
+        assert.ok(ticks.size >= texts / 3 - 1, `${texts} steps in ${ticks.size} ticks`);
+        for (const [t, ms] of ticks) assert.ok(ms <= 20 + STEP_MS, `${ms} ms of text in tick ${t}`);
+        assert.equal(s.ctx.queue.status().stats.capture.rays, rays, "the status page's rays are the shot's");
+        const { shotMs, shotTicks, filmMs } = s.cap.status().last;
+        // the step's own time is the fake clock's: the wrapper adds a step's ms after it ends, so the last one is not in filmMs yet
+        assert.ok(Math.abs(filmMs - textMs) <= STEP_MS, `${filmMs} ms of text, ${textMs} spent`);
+        assert.ok(shotMs > 0 && Math.abs(shotMs + textMs - s.ctx.queue.status().stats.capture.ms) < 1, `${shotMs} ms`);
+        assert.equal(shotTicks, s.c.tick - at, "from the shutter to the stored frame");
+        assert.equal(job.data.cj, null, "the shot's caches are gone when its text begins");
+        assert.deepEqual(s.c.errors, []);
+        // a frame that is lost says nothing about what a photo costs
+        const before = s.cap.status();
+        s.cap.handlers.step = () => { throw new Error("a bug"); };
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        while (s.ctx.queue.status().size) tick(s.c);
+        assert.deepEqual(s.cap.status(), before);
+    } finally {
+        s.restore();
+    }
+});
+
+test("filmRecordSteps: the text may take what four parts leave beside the header; one that does not fit even so is a RangeError — the frame is lost with 'The frame was lost', a line in the log and its number given back", () => {
+    const header = { v: 1, w: 120, h: 90, by: "Ünï" }, asked = [];
+    const fake = function* (h, r, room) { asked.push([h, r, room]); yield; return "F1:x"; };
+    const g = filmRecordSteps(header, { rec: 5 }, (h, px) => `${JSON.stringify(h)}|${px}`, fake);
+    assert.equal(g.next().done, false);
+    assert.deepEqual(g.next(), { done: true, value: `${JSON.stringify(header)}|F1:x` });
+    assert.deepEqual(asked, [[header, { rec: 5 }, STORE_RECORD_MAX - utf8Bytes(JSON.stringify(header)) - 26]]);
+    // the longest text there is room for makes a record the store takes, one sign more does not
+    const real = fitHeader({ v: 1, w: 120, h: 90, set: PHOTO_SETTING.id, by: "Ünïcödé", top: [], mobs: [], who: [] }), room = STORE_RECORD_MAX - utf8Bytes(JSON.stringify(real)) - 26;
+    assert.equal(utf8Bytes(filmCodec.encodeFilmRecord(real, `F1:${"!".repeat(room - 3)}`)), STORE_RECORD_MAX);
+    assert.throws(() => filmCodec.encodeFilmRecord(real, `F1:${"!".repeat(room - 2)}`), RangeError);
+    const none = filmRecordSteps(header, { rec: 5 }, () => "", function* () { return null; });
+    assert.throws(() => none.next(), /RangeError|bytes a frame may take/);
+
+    const s = setup(), encodeFilmRecord = s.env.codec.encodeFilmRecord;
+    try {
+        s.env.codec = { encodeFilmRecord };
+        const cap = createCaptureArea(s.ctx, { ...s.env, codec: { encodeFilmRecord: () => { throw new RangeError("the photo needs more"); } } }, s.film);
+        cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        const { roll } = camOf(s.p).film;
+        while (s.ctx.queue.status().size) tick(s.c);
+        tick(s.c);
+        assert.ok(s.c.chats.some((m) => m.key === "filmcam.capture.lost"));
+        assert.ok(s.c.errors.some((e) => /the photo needs more/.test(JSON.stringify(e) + String(e[1] ?? e))), JSON.stringify(s.c.errors));
+        assert.deepEqual([camOf(s.p).film.n, s.kv.get(frameKey(roll, 0)), cap.last.outcome], [0, undefined, "error"]);
+    } finally {
+        s.restore();
+    }
+});
+
+test("a codec that cannot write v0.3's film leaves the shutter with 0.2.1's core: its frame is stored and read as ever", () => {
+    const s = setup();
+    try {
+        const cap = createCaptureArea(s.ctx, { ...s.env, codec: {} }, s.film);
+        cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.equal(s.ctx.queue.jobOf(s.p.id).data.base.set, undefined);
+        while (s.ctx.queue.status().size) tick(s.c);
+        const dec = decodeStoreFrame(s.kv.get(frameKey(camOf(s.p).film.roll, 0)));
+        assert.deepEqual([dec.ok, dec.header.w, dec.words.length], [true, CAPTURE_W, CAPTURE_W * CAPTURE_H]);
+        assert.ok(cap.status().last.shotMs > 0);
+    } finally {
+        s.restore();
+    }
+});
+
+test("useCore (tests only) sets the core of the shots from now on: a job already queued keeps its own, the answer is the core before", () => {
+    const s = setup();
+    try {
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.equal(s.cap.useCore("plan"), "photo");
+        s.c.tick += 20;
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        assert.equal(s.cap.useCore("photo"), "plan");
+        while (s.ctx.queue.status().size) tick(s.c);
+        const [a, b] = [frameOf(s, 0), frameOf(s, 1)];
+        assert.deepEqual([a.film === null, a.header.w, b.film === null, b.header.w], [false, PHOTO_SETTING.rays[0], true, CAPTURE_W]);
+    } finally {
+        s.restore();
+    }
+});
+
+test("a world closed in the middle of the film's text: nothing half-written is in the store, the frame stays counted and blank, and the next session shoots on behind it", () => {
+    const s = setup();
+    try {
+        s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
+        const { roll } = camOf(s.p).film, job = s.ctx.queue.jobOf(s.p.id);
+        // slow steps, so that the text takes some ticks
+        const { step } = s.cap.handlers;
+        s.cap.handlers.step = (j) => { if (j.data.text) s.c.ms += 7; return step(j); };
+        assert.ok(tickUntil(s.c, () => job.data.text !== null, 3000) >= 0, "the text is being written");
+        assert.deepEqual([...s.kv.map.keys()].filter((k) => k.startsWith("filmcam:fr|")), []);
+        // the next session: the same world properties and items, a new queue
+        const t = fakeCtx({ kv: new Map(s.kv.map) }), env = fakeEnv(), dim = fakeDimension(t.c, stageWorld()), p = fakePlayer({ dim, id: s.p.id, name: s.p.name });
+        t.c.players.push(p);
+        p.inv.setItem(0, s.p.inv.items[0]);
+        const film = createFilmArea(t.ctx, env), cap = createCaptureArea(t.ctx, env, film);
+        cap.shutter(p, { ...SHOT, tick: t.c.tick });
+        assert.ok(tickUntil(t.c, () => t.ctx.queue.status().size === 0, 3000) >= 0);
+        assert.deepEqual([camOf(p).film.roll, camOf(p).film.n, cap.last.i], [roll, 2, 1]);
+        assert.deepEqual([t.kv.get(frameKey(roll, 0)), typeof t.kv.get(frameKey(roll, 1))], [undefined, "string"]);
+        assert.deepEqual(t.c.errors, []);
+    } finally {
+        s.restore();
+    }
+});
+
 test("no progress line at all (v0.2: no 'Exposing… N%' wait): nothing posts one while three frames expose", () => {
     const s = setup();
     try {
@@ -1199,23 +1345,29 @@ test("weatherOfEvent: the overworld's weather word whatever case the event's dim
     assert.equal(readWeather({ get: () => { throw new Error("x"); } }), "clear");
 });
 
-test("readSnapshot: every read of the shutter tick — pose, FOV (zoomFov when the request's is bad), clock, biome, the underwater eye and its tint, entities", () => {
-    const f = fakeCtx();
+for (const core of /** @type {const} */ (["photo", "plan"])) test(`readSnapshot (the ${core} core): every read of the shutter tick — pose, FOV (zoomFov when the request's is bad), clock, biome, the underwater eye and its tint, entities`, () => {
+    const f = fakeCtx(), photo = core === "photo", to = (v) => (photo ? Math.round(v * 1e4) / 1e4 : v);
     const env = fakeEnv();
     const dim = fakeDimension(f.c, stageWorld(), { waterAtEye: true, biome: "minecraft:river" });
-    const p = fakePlayer({ dim, rot: { x: 12.345, y: -33.333 } });
+    const p = fakePlayer({ dim, rot: { x: 12.345678, y: -33.333333 }, head: { x: 8.123456, y: -58.379999, z: 8.5 } });
     const ent = (o) => ({ isValid: true, getEffect: () => undefined, getGameMode: () => "Survival", ...o });
     const sheep = ent({ typeId: "minecraft:sheep", id: "7", location: { x: 9, y: -60, z: 12 }, localizationKey: "entity.sheep.name", getAABB: () => ({ center: { x: 9, y: -59.35, z: 12 }, extent: { x: 0.45, y: 0.65, z: 0.45 } }), getComponent: (k) => (k === "minecraft:color" ? { value: 14 } : undefined), getRotation: () => ({ x: 0, y: 123.5 }) });
     const other = ent({ typeId: "minecraft:player", id: "8", name: "Bob", location: { x: 10, y: -60, z: 13 }, getAABB: () => ({ center: { x: 10, y: -59.1, z: 13 }, extent: { x: 0.3, y: 0.9, z: 0.3 } }),
         getComponent: (k) => (k === "minecraft:equippable" ? { getEquipment: () => ({ typeId: "minecraft:iron_chestplate" }) } : k === "minecraft:onfire" ? {} : undefined) });
     const broken = ent({ typeId: "minecraft:cow", id: "9", location: { x: 11, y: -60, z: 14 }, getAABB: () => { throw new Error("gone"); } });
     dim.items.push(sheep, other, broken);
-    const s = readSnapshot(f.ctx, env, p, { tick: 1, mode: "night", zoom: 2, vfov: Number.NaN, tele: false });
-    assert.equal(s.base.vfov, Math.round(zoomFov(2) * 100) / 100, "the FOV of 2× when the request's is unusable");
+    const s = readSnapshot(f.ctx, env, p, { tick: 1, mode: "night", zoom: 2, vfov: Number.NaN, tele: false }, core);
+    assert.equal(s.base.vfov, photo ? to(zoomFov(2)) : Math.round(zoomFov(2) * 100) / 100, "the FOV of 2× when the request's is unusable");
     assert.equal(s.base.mode, "night");
     assert.equal(s.base.zoom, 2);
-    assert.equal(s.base.yaw, -33.33);
-    assert.equal(s.base.pitch, 12.35);
+    // the new film is developed from the header's pose: its rays go out from the header's own numbers, rounded once, to 4 decimals; the
+    // old core's go out unrounded, and its header rounds them to 2
+    assert.deepEqual([s.base.yaw, s.base.pitch, s.base.eye], photo ? [-33.3333, 12.3457, [8.1235, -58.38, 8.5]] : [-33.33, 12.35, [8.12, -58.38, 8.5]]);
+    assert.deepEqual([s.params.yaw, s.params.pitch, s.params.vfov], photo ? [s.base.yaw, s.base.pitch, s.base.vfov] : [-33.333333, 12.345678, zoomFov(2)]);
+    assert.deepEqual([s.params.origin.x, s.params.origin.y, s.params.origin.z], photo ? s.base.eye : [8.123456, -58.379999, 8.5]);
+    assert.deepEqual([s.base.w, s.base.h, s.base.set, s.params.w, s.params.h, s.params.air], photo
+        ? [...PHOTO_SETTING.rays, PHOTO_SETTING.id, ...PHOTO_SETTING.rays, PHOTO_SETTING.air] : [CAPTURE_W, CAPTURE_H, undefined, CAPTURE_W, CAPTURE_H, undefined]);
+    assert.deepEqual(s.head, p.getHeadLocation(), "the sound comes from the head itself");
     assert.equal(s.base.biome, "minecraft:river");
     assert.equal(s.base.uw, 1);
     assert.equal(s.base.tod, 6000);
@@ -1232,7 +1384,6 @@ test("readSnapshot: every read of the shutter tick — pose, FOV (zoomFov when t
     assert.equal(s.params.entities[1].onFire, true);
     assert.equal(s.params.entities[0].yaw, 123.5, "the body yaw a model turns by");
     assert.equal(s.params.entities[1].yaw, undefined, "no getRotation: no yaw (that entity stays one box)");
-    assert.equal(s.params.vfov, zoomFov(2));
     // the v0.2 capture rules (each off = v0.1): see-through plants and mob models on, adaptive only from 120 px wide
     assert.deepEqual(CAPTURE_RULES, { plantPass: true, mobModels: true, adaptive: true });
     assert.equal(s.params.plantPass, true);
@@ -1246,7 +1397,6 @@ test("readSnapshot: every read of the shutter tick — pose, FOV (zoomFov when t
     // the header's fields develop's light and haze read (core/develop.js dayLight, core/sky.js skyEnv): the materials rule
     // keeps its leaf picks green in them — exactly the header's own (rounded) values
     assert.deepEqual(s.params.sky, { dim: s.base.dim, biome: s.base.biome, tod: s.base.tod, wx: s.base.wx, uw: s.base.uw, yaw: s.base.yaw, pitch: s.base.pitch });
-    assert.deepEqual(s.params.origin, p.getHeadLocation());
     assert.equal(entitySnap({ typeId: "x", getAABB: () => ({ center: { x: 0 }, extent: {} }) }), null);
     assert.equal(shotCode("thermal", 1.5), "th");
     assert.equal(shotCode("plain", 8), "p8");
@@ -1540,8 +1690,7 @@ test("a shot into chunks that are loaded but not ticking (rays come back with bl
         assert.equal(s.cap.last.outcome, "stored");
         assert.ok(s.cap.last.stats.throws > 0, `throws ${s.cap.last.stats.throws}`);
         assert.ok(s.cap.last.stats.haze >= s.cap.last.stats.throws, "each unreadable hit is a haze pixel");
-        const dec = decodeStoreFrame(s.kv.get(frameKey(camOf(s.p).film.roll, 0)));
-        assert.equal(dec.ok, true);
+        const dec = frameOf(s);
         assert.ok(!dec.header.top.some(([k]) => /stone/.test(k)), "the unreadable wall is never counted");
         assert.deepEqual(s.c.errors, [], "no ctx.error (the job was not released with 'error')");
         assert.ok(!s.c.chats.some((m) => m.key === "filmcam.capture.lost"));
@@ -1550,18 +1699,63 @@ test("a shot into chunks that are loaded but not ticking (rays come back with bl
     }
 });
 
-// The materials rule's candidate tables are built once, out of any capture's pixel step: engine/capture_engine.js's
-// install calls scheduleWarmup (it cannot run under node: it imports the game through capture_env.js), which asks for
-// them WARM_DELAY_TICKS later. Without it the first capture of a session builds them inside one pixel's step (the same
-// words, one longer step: the review of 2026-12-18 found nothing tested this).
-test("the materials rule's tables are built WARM_DELAY_TICKS after the capture area's install, not inside a capture: scheduleWarmup asks ctx.later for one call ≥ 1 tick away that builds every candidate set (block words plain, foliage, emissive, both; entity words plain and emissive) and the foliage's green flags at full light; engine/capture_engine.js's install calls it", () => {
+/** A ctx for the warm-up: what was asked of it, and a clock every step of a generator moves on by `stepMs`. */
+function warmCtx() {
+    const w = { ms: 0, /** @type {{ ticks: number, fn: () => void }[]} */ later: [], /** @type {Map<number, () => void>} */ runs: new Map(), /** @type {any[]} */ jobs: [], /** @type {any[]} */ errors: [] };
+    const ctx = {
+        later: (ticks, fn) => { w.later.push({ ticks, fn }); }, runInterval: (fn, ticks) => { assert.equal(ticks, 1); w.runs.set(7, fn); return 7; },
+        clearRun: (id) => { w.runs.delete(id); }, clock: () => (w.ms += 1), error: (where, e) => { w.errors.push([where, String(e)]); }, queue: { jobs: () => w.jobs },
+    };
+    return { w, ctx };
+}
+
+test("what a photo needs once — the capture's tables, the tiles a development draws with — is built from WARM_DELAY_TICKS after the install on, WARM_MS a tick, not in a tick the work queue has a job for; a failure ends it with one error; engine/capture_engine.js's install calls it", () => {
+    // core/photo/capture.js shows its tables to tests while it has `__materials`; without it the tiles are what can be seen
+    const shown = /** @type {any} */ (photoCapture).__materials, tables = () => shown?.tables() ?? [];
+    shown?.reset();
+    forget();
+    const { w, ctx } = warmCtx();
+    scheduleWarmup(ctx, "photo");
+    assert.deepEqual([w.later.map((l) => l.ticks), w.runs.size], [[WARM_DELAY_TICKS], 0], "one deferred call, nothing built yet");
+    w.later[0].fn();
+    assert.deepEqual([w.runs.size, tables()], [1, []]);
+    w.jobs.push({});
+    const before = w.ms;
+    for (let t = 0; t < 5; t++) w.runs.get(7)?.();
+    assert.deepEqual([tables(), w.ms], [[], before], "a photo or a development comes first");
+    w.jobs.length = 0;
+    let ticks = 0, longest = 0;
+    while (w.runs.size && ticks < 5000) { const t0 = w.ms; w.runs.get(7)?.(); longest = Math.max(longest, w.ms - t0); ticks++; }
+    assert.ok(ticks > 5 && ticks < 5000, `${ticks} ticks`); // the fake clock takes a millisecond a reading
+    assert.ok(longest <= WARM_MS + 1, `${longest} ms in one tick`);
+    if (shown) assert.ok(tables().length >= 6, "the capture's tables");
+    assert.equal(warmSteps().next().done, true, "every tile is drawn");
+    assert.deepEqual(w.errors, []);
+    const bad = warmCtx();
+    bad.ctx.clearRun = (id) => { bad.w.runs.delete(id); };
+    bad.ctx.clock = () => { throw new Error("no clock"); };
+    scheduleWarmup(bad.ctx, "photo");
+    bad.w.later[0].fn();
+    assert.throws(() => bad.w.runs.get(7)?.(), /no clock/); // the clock is read before anything runs: ctx.runInterval's own net takes it
+    // the install (a game import keeps it out of node): it schedules the warm-up, nothing else builds the tables
+    const src = readFileSync(new URL("../../src/behavior_pack/scripts/engine/capture_engine.js", import.meta.url), "utf8");
+    const body = src.slice(src.indexOf("export function install"), src.indexOf("\n}\n", src.indexOf("export function install")));
+    assert.match(body, /\bscheduleWarmup\(ctx\);/, "install(ctx) calls scheduleWarmup(ctx)");
+    const world = readFileSync(new URL("../../src/behavior_pack/scripts/engine/capture_world.js", import.meta.url), "utf8");
+    assert.match(world.slice(world.indexOf("function* photoWarmth")), /^[^}]*\bwarmCapture\(\);/, "the capture's own tables are part of it");
+    assert.match(body, /\bstatus: \(\) => cap\.status\(\)/, "ENGINE.capture.status is the area's");
+});
+
+// The old core's candidate tables, when it is the one in use. Without the warm-up the first capture of a session builds them inside one pixel's
+// step (the same words, one longer step: the review of 2026-12-18 found nothing tested this).
+test("the materials rule's tables are built WARM_DELAY_TICKS after the capture area's install, not inside a capture (the plan core): scheduleWarmup asks ctx.later for one call ≥ 1 tick away that builds every candidate set (block words plain, foliage, emissive, both; entity words plain and emissive) and the foliage's green flags at full light", () => {
     assert.equal(CAPTURE_MATERIALS, true, "the rule is on in every shutter");
     assert.ok(Number.isInteger(WARM_DELAY_TICKS) && WARM_DELAY_TICKS >= 1, "out of the install's own tick");
     __materials.reset();
     assert.deepEqual(__materials.tables(), [], "no table before the warm-up");
     /** @type {{ ticks: number, fn: () => void }[]} */
     const later = [];
-    scheduleWarmup({ later: (ticks, fn) => { later.push({ ticks, fn }); } });
+    scheduleWarmup({ ...warmCtx().ctx, later: (ticks, fn) => { later.push({ ticks, fn }); } }, "plan");
     assert.equal(later.length, 1, "one deferred call");
     assert.equal(later[0].ticks, WARM_DELAY_TICKS);
     assert.deepEqual(__materials.tables(), [], "scheduling builds nothing yet");
@@ -1570,8 +1764,4 @@ test("the materials rule's tables are built WARM_DELAY_TICKS after the capture a
     for (const flags of [0, FLAG_FOLIAGE, FLAG_EMISSIVE, FLAG_FOLIAGE | FLAG_EMISSIVE]) assert.ok(built.has(flags), `block words, flags ${flags}`);
     for (const flags of [0, FLAG_EMISSIVE]) assert.ok(built.has(~flags), `entity words, flags ${flags}`);
     assert.ok((built.get(FLAG_FOLIAGE) ?? []).some((k) => String(k) === String(FULL_LIGHT) || String(k).startsWith(`${FULL_LIGHT}|`)), "the foliage's green flags at full light");
-    // the install (a game import keeps it out of node): it schedules the warm-up, nothing else builds the tables
-    const src = readFileSync(new URL("../../src/behavior_pack/scripts/engine/capture_engine.js", import.meta.url), "utf8");
-    const body = src.slice(src.indexOf("export function install"), src.indexOf("\n}\n", src.indexOf("export function install")));
-    assert.match(body, /\bscheduleWarmup\(ctx\);/, "install(ctx) calls scheduleWarmup(ctx)");
 });

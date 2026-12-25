@@ -8,22 +8,33 @@
 //   exposedFilm(sim, o)   an Exposed Film whose frames are written to the store → { roll, slot, film }
 //                         Both take the frames' form (v0.2 flow tests): o.w, o.h — another frame size (the store
 //                         fixtures are 80×60; a v0.2 capture is 160×120); o.w1 — v0.1 records (the W1 codec: what a
-//                         v0.1.2 beta world holds); o.records — these raw store records as they are (real captures).
+//                         v0.1.2 beta world holds); o.records — these raw store records as they are (real captures: the
+//                         only way to a v0.3 film, a fixture has none of its own).
 //   snapshot(sim, o)      a developed snapshot (v0.2: the P2 picture of core/develop.js's true colour, as the darkroom
 //                         makes it; o.p1: a v0.1 P1 snapshot; o.w, o.h: another picture size — 120×90, 160×120)
 //                         → { slot, typeId, snap, pic, codes | indices }
+//   SHOT                  what the shutter makes in this build: the form of its frame and of the picture developed from it
+//   openFrame(raw)        a store record opened, an old frame's words or a v0.3 film's → { ok, header, words, … }
+//   developedOf(raw, p)   the picture a snapshot of that record must hold (p "negative": what the viewer shows of it)
+//   pictureOf(item)       the picture a snapshot item holds; checkSnapshot(item, raw): is it that record's development?
 //   give(sim, id, n, s)   any vanilla item (darkroom ingredients)
 //   cleanupFixtures()     deletes every roll the fixtures created (the harness runs it after each test)
 import { ItemStack, system } from "@minecraft/server";
 import { __internals as M } from "./main.js";
 import { packPixel, hazeWord, depthCode, SKY_WORD, KIND_BLOCK, KIND_ENTITY, HEAT_AMBIENT, HEAT_ORGANIC, HEAT_BODY, FACE_UP, FACE_NS, FACE_EW, FLAG_FOLIAGE } from "./core/pixel.js";
-import { encodeStoreFrame, encodeStoreFrameW1, encodeSnapshot, encodeSnapshotP2, SNAPSHOT_IDS, PROCESS_RANGES } from "./core/codec.js";
+import * as codec from "./core/codec.js";
+import { developSteps } from "./core/photo/draw.js";
+import { openFilmSteps } from "./core/photo/film.js";
+import { openPictureSteps, packSteps } from "./core/photo/picture_text.js";
+import { PHOTO_SETTING, settingOf } from "./core/photo/settings.js";
+import { PHOTO_CORE } from "./engine/capture_world.js";
 import { newRollId, commitStoreFrame, deleteRoll, FILM_CAP } from "./core/film_store.js";
 import { develop } from "./core/develop.js";
 import { snapshotSnap } from "./core/darkroom.js";
 import { fovForZoom, zoomCode } from "./core/zoom.js";
 import { newCamId } from "./core/viewfinder.js";
 
+const { encodeStoreFrame, encodeStoreFrameW1, encodeSnapshot, encodeSnapshotP2, decodeSnapshot, decodeStoreFrame, utf8Bytes, SNAPSHOT_IDS, PROCESS_RANGES } = codec;
 const W = 80, H = 60;
 /** Map base colour ids (ALBEDO_V1 0–61 = tools/blockcolors/mapcolors.json). */
 const ALB = { grass: 1, wool: 3, stone: 11, wood: 13 };
@@ -207,6 +218,86 @@ export function snapshot(sim, o = {}) {
     const slot = o.slot ?? 0;
     put(sim, M.ctx.items.newSnapshot(item), slot, o.select !== false);
     return { slot, typeId: item.typeId, snap, pic, snapObj, codes, indices };
+}
+
+// ── what a shot is, and what its development must be ─────────────────────────────
+
+/**
+ * The shutter's frame in this build — px: the first signs of its record's "px", w × h: the header's size — and the
+ * picture developed from it: pw × ph under that width's marker, in the text form `format`. v0.3's film; 0.2.1's frame
+ * where core/codec.js cannot store a film (engine/capture_area.js falls back to that core) or PHOTO_CORE says "plan".
+ */
+export const SHOT = Object.freeze(PHOTO_CORE === "photo" && "encodeFilmRecord" in codec
+    ? { film: true, px: "F1:", w: PHOTO_SETTING.rays[0], h: PHOTO_SETTING.rays[1], pw: PHOTO_SETTING.picture[0], ph: PHOTO_SETTING.picture[1], format: "P3" }
+    : { film: false, px: "R1:", w: 160, h: 120, pw: 160, ph: 120, format: "P2" });
+/** A film's negative is drawn at this size (docs/v0.3-PLAN.md §5; engine/viewer_flow.js NEGATIVE_SIZE); an old frame's at its own. */
+export const NEGATIVE_SIZE = Object.freeze(/** @type {[number, number]} */ ([160, 120]));
+
+/** One of the new drawing's generators run to its end, `ms` of script a tick. @template T @param {Generator<any, T>} steps @returns {Promise<T>} */
+export async function runSteps(steps, ms = 20) {
+    for (;;) {
+        const end = Date.now() + ms;
+        do {
+            const s = steps.next();
+            if (s.done) return s.value;
+        } while (Date.now() < end);
+        await new Promise((r) => system.runTimeout(() => r(undefined), 1));
+    }
+}
+
+/**
+ * A store record opened: `words` are 0.2.1's pixel words of the frame, a film's too (core/photo/film.js derives them), and a
+ * film brings `film`, what openFilmSteps gives (thin things, mobs). @param {unknown} raw
+ * @returns {Promise<{ ok: boolean, reason?: string, header?: any, words?: Uint32Array, film?: any }>}
+ */
+export async function openFrame(raw) {
+    const dec = /** @type {any} */ (decodeStoreFrame(raw));
+    if (!dec.ok || dec.film === undefined) return dec;
+    const film = await runSteps(openFilmSteps(dec.film, dec.header));
+    return film ? { ok: true, header: dec.header, words: film.words, film } : { ok: false, reason: "film" };
+}
+/** The mobs a film lists (those with a drawn shape; any other mob, and every mob of an old frame, is in the words). @param {any} frame openFrame's */
+export const listedMobs = (frame) => frame?.film?.beasts.length ?? 0;
+
+/**
+ * The development of a store record: an old frame's at its own size, a film's at its setting's — a negative of a film at
+ * NEGATIVE_SIZE. @param {unknown} raw @param {string} [process] @returns {Promise<{ codes: Uint16Array, w: number, h: number, film: boolean } | null>}
+ */
+export async function developedOf(raw, process = "color") {
+    const dec = /** @type {any} */ (decodeStoreFrame(raw));
+    if (!dec.ok) return null;
+    if (dec.film === undefined) return { codes: develop(dec.words, dec.header, /** @type {any} */ (process)), w: dec.header.w, h: dec.header.h, film: false };
+    const p = await runSteps(developSteps(dec.film, dec.header, process, process === "negative" ? NEGATIVE_SIZE : undefined));
+    return p && { ...p, film: true };
+}
+
+/** The picture a snapshot item holds. @param {{ snap: string, pic: string }} item @returns {Promise<{ codes: Uint16Array, w: number, h: number, format: string, snap: any } | null>} */
+export async function pictureOf(item) {
+    const d = /** @type {any} */ (decodeSnapshot(item.snap, item.pic));
+    if (!d.ok) return null;
+    if (d.format !== "P3") return { codes: d.codes, w: d.snap.h.w, h: d.snap.h.h, format: d.format, snap: d.snap };
+    const p = await runSteps(openPictureSteps(d.pic));
+    return p && { ...p, format: d.format, snap: d.snap };
+}
+
+/**
+ * Is this snapshot item the development of the store record it was made from — an old frame's as a P2 picture of the
+ * frame's size, a film's as the P3 text of the setting's picture in the room its own fields leave —, within the item's 12,000 bytes?
+ * @param {{ typeId: string, snap: string, pic: string }} item @param {(fr: number) => unknown} rawOf the record of a frame's index @param {string} [process]
+ */
+export async function checkSnapshot(item, rawOf, process = "color") {
+    const d = /** @type {any} */ (decodeSnapshot(item.snap, item.pic)), bytes = utf8Bytes(item.snap) + utf8Bytes(item.pic);
+    if (!d.ok) return { fr: -1, ok: false, detail: d };
+    const fr = d.snap.fr, want = await developedOf(rawOf(fr), process);
+    let same = false, size = want && [want.w, want.h];
+    if (want?.film) {
+        same = d.format === "P3" && d.pic === (await runSteps(packSteps(want.codes, want.w, want.h, codec.P3_ROOM - utf8Bytes(item.snap)))).pic;
+        size = [...settingOf(d.snap.h.set)?.picture ?? []];
+    } else if (want) same = d.format === "P2" && d.snap.h.w === want.w && d.snap.h.h === want.h && d.codes.length === want.codes.length && d.codes.every((/** @type {number} */ c, /** @type {number} */ i) => c === want.codes[i]);
+    return {
+        fr, ok: same && !!want && size?.[0] === want.w && SNAPSHOT_IDS[/** @type {"color"} */ (d.snap.p)] === item.typeId && bytes <= 12000,
+        detail: { fr, format: d.format, frame: [d.snap.h.w, d.snap.h.h], picture: size, bytes, same },
+    };
 }
 
 /** Any item stack into a slot (darkroom ingredients, blocks). @param {any} sim @param {string} typeId @param {number} amount @param {number} slot */

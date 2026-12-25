@@ -3,8 +3,8 @@
 //
 // install(ctx) builds the darkroom (engine/darkroom_flow.js: the film choice, page D1, [Change process or frames],
 // [View negatives] through the viewers, [Discard the film]; engine/darkroom_job.js: the develop job in the shared
-// work queue — one row or one P1 encode per step — and its re-validated commit into snapshot items) and implements
-// ENGINE.darkroom.open(player, press). Without a film the handbook's darkroom chapter opens (ENGINE.book.openChapter).
+// work queue — one small step at a time — and its re-validated commit into snapshot items) and implements
+// ENGINE.darkroom.open(player, press) and .status() (what the last picture cost). Without a film the handbook's darkroom chapter opens (ENGINE.book.openChapter).
 // This file is the only one of the darkroom that touches @minecraft/server: the item names of the costs lines
 // (ItemStack.localizationKey, so every language gets the game's own word), world.getDay() for snap.dev.day, and the
 // player's inventory cursor at the commit (minecraft:cursor_inventory, F41: an item carried there comes back into
@@ -56,5 +56,5 @@ export function install(ctx) {
         damaged: damageLog,
         carried: (player) => carriedCount(player),
     });
-    implement("darkroom", { open: (player, press) => dark.open(player, press) });
+    implement("darkroom", { open: (player, press) => dark.open(player, press), status: () => dark.status() });
 }

@@ -41,19 +41,21 @@
 // The watchdog (v0.2): an active or parked job is released when it did NO WORK for JOB_WATCHDOG_TICKS (the engine marks
 // every tick whose slice did a step: markWork), and after JOB_MAX_TICKS of holding the slot whatever it does. v0.1 aged
 // a job from its activation alone; a 160×120 capture at the 5-ms budget (captureLoad light, or the pacer backed off on
-// a slow host — exactly where it matters) and a 12-frame development at 2.5 ms need more than 400 ticks of steady
-// work, and every one of them would have been lost. A development that stands aside is not aged at all — like every
+// a slow host — exactly where it matters) and a development of many frames need more than 400 ticks of steady
+// work, and every one of them would have been lost. JOB_MAX_TICKS is per FRAME (0.3): a job says how many units it has
+// (`units`: the frames of a development; 1 when it does not say). A development that stands aside is not aged at all — like every
 // waiting job, it holds nothing: the ticks it stands aside count neither as 'no work' (resumed, it is aged from that
 // tick) nor towards JOB_MAX_TICKS. What bounds its wait: every capture ahead of it is itself under the watchdog, and
 // the turn above.
 //
 // Slice: each tick the step works on the active job until the time budget is spent, reading the injected clock every
-// CLOCK_CHECK_EVERY rays and never stopping before MIN_RAYS_PER_TICK rays (F25; runJob is not used). The budget:
-// develop jobs RAY_MS_BY_LOAD (5 ms, 2.5 ms with the world setting captureLoad = light); capture jobs (v0.2, the
-// capture spike: 5-ms slices waste 25–40 % of a photo's script time on per-slice costs, 20 ms keeps 20 TPS) start at
-// CAPTURE_RAY_MS[0] = 20 ms and back off to 10, then 5 after a slow tick (the pacer: a tick longer than SLOW_TICK_MS),
-// stepping back up after RECOVER_TICKS fast ticks; captureLoad light = CAPTURE_RAY_MS_LIGHT (5). A capture is never
-// done in one tick (it would freeze every player for 0.13–0.73 s).
+// CLOCK_CHECK_EVERY rays and never stopping before MIN_RAYS_PER_TICK rays (F25; runJob is not used). A step that casts
+// no ray but is heavier than one says how much it weighs: { rays: 0, work: 16 } (a step of a film's text), and the clock is
+// read after it. The budget, one for both kinds (v0.2 for captures — the capture spike: 5-ms slices waste 25–40 % of a
+// photo's script time on per-slice costs, 20 ms keeps 20 TPS —, 0.3 for developments too: at 5 ms one new picture took
+// 9–12 s): CAPTURE_RAY_MS[0] = 20 ms, backing off to 10, then 5 after a slow tick (the pacer: a tick longer than
+// SLOW_TICK_MS), stepping back up after RECOVER_TICKS fast ticks; captureLoad light = CAPTURE_RAY_MS_LIGHT (5). Neither a
+// capture nor a development is ever done in one tick (it would freeze every player for up to a second and more).
 
 /** Jobs world-wide, the active one included (v0.2: 16 — up to PLAYER_CAPTURES_MAX captures per player; was 8). */
 export const QUEUE_CAP = 16;
@@ -62,26 +64,28 @@ export const PLAYER_CAPTURES_MAX = 3;
 /** Develop jobs one player may have queued (the darkroom hides its [Develop] button while one is there). */
 export const PLAYER_DEVELOPS_MAX = 1;
 /**
- * A development that stood aside for captures this many ticks in all (6 s) since its last stretch of DEVELOP_TURN_TICKS
- * of work is starving: it takes the slot for a turn before the next capture enqueued after it. Six seconds: two
- * players' bursts of three frames each (about 120 ticks of captures at 20 TPS) pass without a turn in their middle —
- * with 60 a turn fell between the third and the fourth frame of five shot at once, and the last two were stored 89
- * and 95 ticks after their shutters instead of 69 and 75 (E2E 'flow: shots while a development runs', emulated BDS).
+ * A development that stood aside for captures this many ticks in all (12 s) since its last stretch of DEVELOP_TURN_TICKS
+ * of work is starving: it takes the slot for a turn before the next capture enqueued after it. Twelve seconds: two
+ * players' bursts of three frames each (six captures of about 35 ticks, 0.3's) pass without a turn in their middle — with
+ * 120 one fell between them and the last frame was stored 205 ticks after its shutter instead of 185. (0.2.1: 120, for
+ * captures of 20 ticks and a frame developed in a few.) A model over this module, tests/unit/queue.test.mjs 'the model';
+ * not measured in the game.
  */
-export const DEVELOP_PATIENCE_TICKS = 120;
+export const DEVELOP_PATIENCE_TICKS = 240;
 /**
- * The turn of a starving development (1 s): this long no waiting capture sets it aside — a frame shot then is finished
- * about a second later than usual. Under an endless stream of captures a development so gets about a seventh of the
- * ticks: twelve frames (107–123 ticks of work, 193–234 at captureLoad light) end after about 45 s (85 s at light) of
- * shooting without a pause, in a node model of the real engine — not measured in the game.
+ * The turn of a starving development (3 s): this long no waiting capture sets it aside, so a frame shot then can be
+ * finished up to three seconds later than usual. In the same model (a capture 35 ticks, a frame's development 50, one
+ * player shooting without a pause) a frame is ready after about 15 s and a film of twelve after about 153 s; with 0.2.1's
+ * 120 and 20 it was 24 and 240 s.
  */
-export const DEVELOP_TURN_TICKS = 20;
+export const DEVELOP_TURN_TICKS = 60;
 /** An active or parked job that did no work for this long is released by the watchdog and its frame reported lost (20 s). */
 export const JOB_WATCHDOG_TICKS = 400;
 /**
- * Whatever it does, a job is released after holding the active slot (or being parked) this long (2 min): nothing holds
- * the one active slot for ever. Far above any real job: a 160×120 capture at the 32-ray floor needs about 700 ticks.
- * The ticks a development stands aside for captures do not count.
+ * Whatever it does, a job is released after holding the active slot (or being parked) this long PER UNIT (2 min): nothing
+ * holds the one active slot for ever. A capture is one unit, a development as many as it has frames (Job.units): a frame
+ * is about a second of script and more on a slow host, 200–450 ticks at the 5-ms budget, so twelve would not fit in one
+ * job's 2400. The ticks a development stands aside for captures do not count.
  */
 export const JOB_MAX_TICKS = 2400;
 /**
@@ -92,15 +96,18 @@ export const SHUTTER_RELOCK_TICKS = 10;
 export const MIN_RAYS_PER_TICK = 32;
 /** The clock is read once per this many rays. */
 export const CLOCK_CHECK_EVERY = 16;
-/** RAY_MS per tick by the captureLoad setting (develop jobs). */
+/**
+ * A slice outside the pacer, by the captureLoad setting: 0.2.1's budget of the developments. No job of the queue takes it
+ * since 0.3 (captureBudgetMs); `normal` is what a slice falls back to when its budget is no number.
+ */
 export const RAY_MS_BY_LOAD = Object.freeze({ normal: 5, light: 2.5 });
-/** A capture job's RAY_MS by pacer level: 20 ms while the server keeps up, 10, then 5 after slow ticks (v0.2). */
+/** A job's RAY_MS by pacer level: 20 ms while the server keeps up, 10, then 5 after slow ticks (captures v0.2, developments 0.3). */
 export const CAPTURE_RAY_MS = Object.freeze([20, 10, 5]);
-/** A capture job's RAY_MS with the world setting captureLoad = light (v0.2). */
+/** A job's RAY_MS with the world setting captureLoad = light. */
 export const CAPTURE_RAY_MS_LIGHT = 5;
-/** A tick longer than this (ms, between two slices; 50 at 20 TPS) is slow: the capture budget backs off one level. */
+/** A tick longer than this (ms, between two slices; 50 at 20 TPS) is slow: the budget backs off one level. */
 export const SLOW_TICK_MS = 60;
-/** Fast ticks in a row before the capture budget steps back up one level. */
+/** Fast ticks in a row before the budget steps back up one level. */
 export const RECOVER_TICKS = 20;
 
 /**
@@ -111,6 +118,7 @@ export const RECOVER_TICKS = 20;
  *   playerId: string,
  *   kind: JobKind,
  *   reserve: number,
+ *   units: number,
  *   enqueuedTick: number,
  *   startedTick: number | undefined,
  *   workedTick: number | undefined,
@@ -123,6 +131,7 @@ export const RECOVER_TICKS = 20;
  * }} Job
  *   seq: the order of enqueueing (jobId is "j" + seq).
  *   reserve: film-store frames this job holds until released (1 for a capture that will store a frame).
+ *   units: how many times JOB_MAX_TICKS the job may hold the slot (the frames of a development; else 1).
  *   startedTick: the tick it first got the active slot (undefined: never yet). It stays when a development is set
  *   aside: a waiting job WITH a startedTick has started, and the engine never calls its start() again.
  *   workedTick: the last tick a slice of the job did work (markWork; undefined before its first step).
@@ -229,7 +238,8 @@ export function perKindLimit(perKind) {
 /**
  * Add a job at the end of the queue.
  * @param {WorkQueue} q
- * @param {{ playerId: string, kind: JobKind, reserve?: number, data?: any, perKind?: number, perPlayer?: number }} spec
+ * @param {{ playerId: string, kind: JobKind, reserve?: number, units?: number, data?: any, perKind?: number, perPlayer?: number }} spec
+ *   units: the frames of a development (a whole number ≥ 1, anything else 1): JOB_MAX_TICKS is for each of them.
  *   perKind: how many jobs OF THIS KIND the player may have, this one included — captures pass PLAYER_CAPTURES_MAX, the
  *   darkroom's development PLAYER_DEVELOPS_MAX; the player's jobs of the other kind do not count (three captures fit
  *   beside a development of theirs) and there is no relock.
@@ -255,9 +265,10 @@ export function enqueue(q, spec, now) {
     const wasEmpty = isEmpty(q);
     q.seq += 1;
     const reserve = Number.isFinite(spec.reserve) && /** @type {number} */ (spec.reserve) > 0 ? Math.floor(/** @type {number} */ (spec.reserve)) : 0;
+    const units = Number.isFinite(spec.units) ? Math.max(1, Math.floor(/** @type {number} */ (spec.units))) : 1;
     /** @type {Job} */
     const job = {
-        jobId: `j${q.seq}`, seq: q.seq, playerId: spec.playerId, kind: spec.kind, reserve, enqueuedTick: now, startedTick: undefined, workedTick: undefined,
+        jobId: `j${q.seq}`, seq: q.seq, playerId: spec.playerId, kind: spec.kind, reserve, units, enqueuedTick: now, startedTick: undefined, workedTick: undefined,
         asideTick: undefined, asideTicks: 0, resumedTick: undefined, waitedTicks: 0, turnUntil: undefined, data: spec.data,
     };
     q.pending.push(job); // q.seq only grows: pending stays in the order of enqueueing
@@ -471,7 +482,7 @@ export function markWork(job, now) {
  * The watchdog: an active or parked job that did no work for more than JOB_WATCHDOG_TICKS — since its last marked work
  * (markWork), since its activation when it never worked, or since it got the slot back after standing aside — is
  * released (the engine reports its frame lost); so is a job that has held the slot (or been parked) for more than
- * JOB_MAX_TICKS, whatever it does. A job that keeps working is not stuck: a long capture or development on a slow host
+ * JOB_MAX_TICKS for each of its units, whatever it does. A job that keeps working is not stuck: a long capture or development on a slow host
  * is never lost for being slow. Waiting jobs are not aged: with QUEUE_CAP jobs of a few seconds each a job may
  * legitimately wait longer — and a development SET ASIDE for captures is a waiting job: however long the captures
  * ahead of it take, it is not released for 'no work', and those ticks do not count towards JOB_MAX_TICKS (jobAge).
@@ -484,7 +495,7 @@ export function watchdog(q, now) {
     const old = (/** @type {Job | null} */ j) => {
         if (!j || j.startedTick === undefined) return false;
         const alive = Math.max(j.startedTick, j.workedTick ?? j.startedTick, j.resumedTick ?? j.startedTick);
-        return now - alive > JOB_WATCHDOG_TICKS || jobAge(j, now) > JOB_MAX_TICKS;
+        return now - alive > JOB_WATCHDOG_TICKS || jobAge(j, now) > JOB_MAX_TICKS * j.units;
     };
     for (const j of [q.active, ...q.parked]) {
         if (!old(j)) continue;
@@ -534,7 +545,7 @@ export function queueStatus(q, now) {
 // ── Slice budget ───────────────────────────────────────────────────────────────
 
 /**
- * RAY_MS of a develop job for a captureLoad value (unknown values → normal).
+ * RAY_MS_BY_LOAD for a captureLoad value (unknown values → normal).
  * @param {string | undefined} load
  */
 export function rayBudgetMs(load) {
@@ -542,7 +553,7 @@ export function rayBudgetMs(load) {
 }
 
 /**
- * The capture pacer (v0.2): its level indexes CAPTURE_RAY_MS (0 = 20 ms); fast counts the fast ticks since the last
+ * The pacer (v0.2): its level indexes CAPTURE_RAY_MS (0 = 20 ms); fast counts the fast ticks since the last
  * change.
  * @typedef {{ level: number, fast: number }} Pacer
  */
@@ -553,7 +564,7 @@ export function createPacer() {
 }
 
 /**
- * One tick of the pacer: a tick longer than SLOW_TICK_MS drops the capture budget one level (20 → 10 → 5 ms), at once;
+ * One tick of the pacer: a tick longer than SLOW_TICK_MS drops the budget one level (20 → 10 → 5 ms), at once;
  * RECOVER_TICKS fast ticks in a row raise it one level. An unknown tick length (undefined, NaN: the first slice of a
  * busy period, a clock that went back) changes nothing.
  * @param {Pacer} p
@@ -573,7 +584,7 @@ export function pace(p, tickMs) {
 }
 
 /**
- * RAY_MS of a capture job: captureLoad light → CAPTURE_RAY_MS_LIGHT; otherwise the pacer's level (a bad level → the
+ * RAY_MS of a job, a capture's or (since 0.3) a development's: captureLoad light → CAPTURE_RAY_MS_LIGHT; otherwise the pacer's level (a bad level → the
  * most careful one).
  * @param {string | undefined} load
  * @param {number} level
@@ -610,10 +621,19 @@ export function ticksForJob(totalRays, budgetMs, msPerRay, minRays = MIN_RAYS_PE
 }
 
 /**
+ * What a step answers: the rays it cast, or those and what the step weighs beside a ray (runSlice).
+ * @typedef {number | { rays: number, work: number }} StepAnswer
+ */
+/** @param {unknown} v a count, or 0 @returns {number} */
+const counted = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+
+/**
  * Run one tick's slice of the active job.
  * step() does one unit of work (a pixel with its hops, a development row …) and returns the rays it cast; a
  * unit that cast none still counts as 1 for the clock cadence and the floor, so a run of ray-less units can't
- * spin past the budget. The loop ends when done() says the job has no work left, or — once at least minRays
+ * spin past the budget. A unit heavier than its rays returns { rays, work }: `work` is what it counts for there, `rays`
+ * what the status page counts — a step of a film's text is { rays: 0, work: 16 }, or 32 of them would run (up to 10 ms
+ * each on a slow host) before the clock is read twice. The loop ends when done() says the job has no work left, or — once at least minRays
  * have been counted — when a clock read (every checkEvery counted rays) shows the budget spent.
  * A missing, non-finite or non-positive budgetMs falls back to RAY_MS_BY_LOAD.normal (a bad budget must never let one
  * slice run a whole job in one tick, F25); a missing or invalid minRays falls back to MIN_RAYS_PER_TICK.
@@ -622,7 +642,7 @@ export function ticksForJob(totalRays, budgetMs, msPerRay, minRays = MIN_RAYS_PE
  * @param {{
  *   budgetMs: number,
  *   clock: () => number,
- *   step: () => number,
+ *   step: () => StepAnswer,
  *   done: () => boolean,
  *   minRays?: number,
  *   checkEvery?: number,
@@ -641,10 +661,10 @@ export function runSlice(o) {
         finished = o.done();
         while (!finished) {
             const r = o.step();
-            const cast = Number.isFinite(r) && r > 0 ? r : 0;
+            const cast = counted(typeof r === "object" ? r?.rays : r), weight = Math.max(1, cast, counted(typeof r === "object" ? r?.work : 0));
             rays += cast;
-            work += Math.max(1, cast);
-            sinceCheck += Math.max(1, cast);
+            work += weight;
+            sinceCheck += weight;
             units += 1;
             finished = o.done();
             if (finished) break;

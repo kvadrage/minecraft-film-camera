@@ -31,6 +31,8 @@ import { NOT_VISIBLE_TYPES } from "./ctx.js";
  * @property {readonly string[]} [hiddenEntityTypes] entity types a photo never shows (items, orbs, projectiles …)
  * @property {() => import("./far_reader.js").FarStructures | undefined} [structures] what far land is read with; undefined:
  *   this game has none (every picture is then taken without far land)
+ * @property {"photo" | "plan"} [photoCore] tests only: the core to shoot with in place of capture_world.js PHOTO_CORE
+ * @property {{ encodeFilmRecord?: (header: Record<string, any>, px: string) => string }} [codec] tests only, in place of core/codec.js
  */
 
 /** @type {CaptureEnv} */

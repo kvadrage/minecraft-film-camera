@@ -17,8 +17,13 @@ import { kindOf, depthOf, KIND_BLOCK } from "./pixel.js";
 /** @typedef {{ red: number, green: number, blue: number }} RGB01 */
 
 export const SECTION = 16;
-/** Chunk sections one picture may copy; what lies in further ones stays haze. No natural picture met it (F187: at most 56). */
-export const FAR_SECTIONS_MAX = 64;
+/**
+ * Chunk sections one picture may copy; what lies in further ones stays haze. No natural picture met it: 0.2.1's drawing took
+ * at most 56 (F187), 0.3's, which also asks for the blocks beside the struck ones, 60.
+ */
+export const FAR_SECTIONS_MAX = 96;
+/** So many copies made, a block BESIDE a struck one (a fence's neighbour) starts no new one: the last are for struck blocks. */
+export const FAR_NEIGHBOUR_MAX = 80;
 /** Every copy's name starts so: a script instance finds what an earlier one left behind. */
 export const FAR_COPY_PREFIX = "filmcam:far_";
 

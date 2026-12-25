@@ -31,7 +31,7 @@ import {
     M, test, check, info, waitFor, sleep, dim, Y, ZONES, spawnSim, scriptedStart, scriptedEnd, drive, press, submit, close, hasKey,
     forms as recordedForms, persist, makeOperator, runAs, input,
 } from "./e2e_harness.js";
-import { give } from "./e2e_fixtures.js";
+import { give, SHOT, developedOf as developmentOf, checkSnapshot } from "./e2e_fixtures.js";
 import { decodeStoreFrame, decodeSnapshot, decodePhotoFrameRecord, utf8Bytes } from "./core/codec.js";
 import { readFrame, rollInfo, frameKey as storeFrameKey, rollKey, storeStatus, FRAME_BYTES_EST } from "./core/film_store.js";
 import { develop } from "./core/develop.js";
@@ -39,7 +39,6 @@ import { fineText, tcText, parsePicture } from "./core/glyphs.js";
 import { PICTURE_MARKERS } from "./core/ui_codes.js";
 import { FRAME_BLOCK, POLL_EVERY_TICKS, readRecord, parseFrameKey, frameKey } from "./core/frames.js";
 import { MARKER_KEY } from "./core/marker.js";
-import { CAPTURE_W, CAPTURE_H } from "./engine/capture_world.js";
 import { getViewer, damageLog } from "./engine/viewer_engine.js";
 
 const ZC = ZONES.capture, ZF = ZONES.frames;
@@ -120,32 +119,24 @@ function slotsOf(p, pred) {
     for (let i = 0; i < c.size; i++) { const it = c.getItem(i); if (it && pred(it, i)) out.push(i); }
     return out;
 }
-function negativeBody(roll, i) {
-    const rec = decodeStoreFrame(readFrame(M.ctx.store, roll, i));
-    return rec.ok ? tcText(develop(rec.words, rec.header, "negative"), rec.header.w, rec.header.h) : `bad record: ${rec.reason}`;
+/** The body of a stored frame's negative: an old frame's at its own size, a new one's 160×120. */
+async function negativeBody(roll, i) {
+    const p = await developmentOf(readFrame(M.ctx.store, roll, i), "negative");
+    return p ? tcText(p.codes, p.w, p.h) : "bad record";
 }
-/** The developments a commit must deliver, computed before it (the commit deletes the records). */
-function expected(roll, frames) {
-    const out = new Map();
-    for (const [i, process] of frames) {
-        const rec = decodeStoreFrame(readFrame(M.ctx.store, roll, i));
-        if (rec.ok) out.set(i, { codes: develop(rec.words, rec.header, process), w: rec.header.w, h: rec.header.h });
+/** What a commit must develop, read before it (it deletes the records): frame → its record and process. */
+const expected = (roll, frames) => new Map(frames.map(([i, process]) => [i, { raw: readFrame(M.ctx.store, roll, i), process }]));
+/** The snapshots of `roll` in the inventory, each compared with the development of its frame's record. */
+async function developedOf(sim, roll, want) {
+    const out = [];
+    for (const slot of slotsOf(sim, isSnap)) {
+        const it = inv(sim).getItem(slot), item = { typeId: it.typeId, snap: it.getDynamicProperty("filmcam:snap"), pic: it.getDynamicProperty("filmcam:pic") };
+        const d = decodeSnapshot(item.snap, item.pic), exp = d.ok === true && d.snap.roll === roll ? want.get(d.snap.fr) : undefined;
+        if (d.ok !== true || !exp) continue;
+        const c = await checkSnapshot(item, () => exp.raw, exp.process), [w, h] = c.detail.picture ?? [];
+        out.push({ slot, fr: c.fr, p: d.snap.p, format: d.format, w, h, bytes: c.detail.bytes, typeId: it.typeId, exact: c.ok && d.snap.p === exp.process });
     }
     return out;
-}
-/** The snapshots of `roll` in the inventory, decoded and compared with the expected developments. */
-function developedOf(sim, roll, want) {
-    return slotsOf(sim, isSnap).map((slot) => {
-        const it = inv(sim).getItem(slot);
-        const snap = it.getDynamicProperty("filmcam:snap"), pic = it.getDynamicProperty("filmcam:pic");
-        const d = decodeSnapshot(snap, pic);
-        if (d.ok !== true || d.snap.roll !== roll || !want.has(d.snap.fr)) return null;
-        const exp = want.get(d.snap.fr);
-        return {
-            slot, fr: d.snap.fr, p: d.snap.p, format: d.format, w: d.snap.h.w, h: d.snap.h.h, bytes: utf8Bytes(snap) + utf8Bytes(pic), typeId: it.typeId,
-            exact: d.format === "P2" && d.codes.length === exp.codes.length && d.codes.every((v, k) => v === exp.codes[k]),
-        };
-    }).filter((x) => x);
 }
 /** Start something that opens forms and keep answering until `n` forms were shown (a long viewer walk). */
 async function driveLong(start, script, n, timeout = 1200) {
@@ -244,7 +235,7 @@ test("upgrade: a v0.1.2 camera with 5 of 12 frames shot (genuine item data, roll
         check("the shutter counted frame 6 on the same roll: n 6, the five old codes kept, the new one appended", cam1?.film?.roll === R.roll && cam1.film.n === 6 && cam1.film.m.startsWith("p1p1p1p1p1") && cam1.film.m.length === 12, cam1?.film);
         const rec5 = String(readFrame(M.ctx.store, R.roll, 5));
         const d5 = decodeStoreFrame(rec5);
-        check(`the new frame is a v0.2 record (R1, ${CAPTURE_W}×${CAPTURE_H}) under the old roll`, d5.ok === true && rec5.includes('"px":"R1:') && d5.header.w === CAPTURE_W && d5.header.h === CAPTURE_H, d5.ok === true ? { w: d5.header.w, h: d5.header.h } : d5);
+        check(`the new frame is a record of today's shutter (${SHOT.px} ${SHOT.w}×${SHOT.h}) under the old roll`, d5.ok === true && rec5.includes(`"px":"${SHOT.px}`) && d5.header.w === SHOT.w && d5.header.h === SHOT.h, d5.ok === true ? { w: d5.header.w, h: d5.header.h } : d5);
         check("the five v0.1.2 records are untouched, byte for byte", [0, 1, 2, 3, 4].every((i) => M.ctx.kv.get(storeFrameKey(R.roll, i)) === recordFor(R.roll, i, "p1")));
         const roll1 = JSON.parse(String(M.ctx.kv.get(rollKey(R.roll))));
         check("the roll record keeps its v0.1 fields and photographer; next 6", JSON.stringify(Object.keys(roll1)) === JSON.stringify(Object.keys(old)) && roll1.by === old.by && roll1.byId === old.byId && roll1.next === 6, roll1);
@@ -260,19 +251,21 @@ test("upgrade: a v0.1.2 camera with 5 of 12 frames shot (genuine item data, roll
         const shown = r.shown.filter((x) => x.player === sim.name).slice(1);
         check("the camera menu of the v0.1.2 camera offers [View frames]; it opens six pages, no form errors", buttonKeys(menu).includes(K.viewFrames) && shown.length === 6 && r.errors.length === 0,
             { menu: buttonKeys(menu), shown: shown.length, errors: r.errors });
+        const negatives = [];
+        for (let i = 0; i < 6; i++) negatives.push(await negativeBody(R.roll, i));
         check("frames 1–5: the true-colour negative of each v0.1 frame, 80 wide (the 80-wide picture marker)",
-            [0, 1, 2, 3, 4].every((i) => shown[i]?.body === negativeBody(R.roll, i) && titleMarker(shown[i]) === `${PICTURE_MARKERS[80]}§r`), shown.slice(0, 5).map(titleMarker));
-        check(`frame 6: the new frame's negative, ${CAPTURE_W} wide, under its own marker`, shown[5]?.body === negativeBody(R.roll, 5) && titleMarker(shown[5]) === `${PICTURE_MARKERS[CAPTURE_W]}§r`, titleMarker(shown[5]));
+            [0, 1, 2, 3, 4].every((i) => shown[i]?.body === negatives[i] && titleMarker(shown[i]) === `${PICTURE_MARKERS[80]}§r`), shown.slice(0, 5).map(titleMarker));
+        check("frame 6: the new frame's negative, 160 wide, under its own marker", shown[5]?.body === negatives[5] && titleMarker(shown[5]) === `${PICTURE_MARKERS[160]}§r`, titleMarker(shown[5]));
 
         // the Darkroom Table with the camera: frame 1 (old) and frame 6 (new), As shot
         const want = expected(R.roll, [[0, "color"], [5, PROCESS_OF[cam1.film.m.slice(10, 11)]]]);
         r = await developAt(sim, 0, pos, [press(K.change), submit([0, ...pick(6, [0, 5])]), press(K.develop)]);
         const d1 = r.shown.filter((x) => x.player === sim.name)[0];
         check("a tap on the table with the camera: 'Film in the camera ∙ frames: 6'", d1?.body?.rawtext?.[0]?.translate === K.camFilm && r.left === 0 && r.errors.length === 0, { first: d1?.body?.rawtext?.[0], left: r.left, errors: r.errors });
-        const snaps = developedOf(sim, R.roll, want);
-        check("two snapshots, each exactly its frame's development, both v0.2 pictures (P2)", snaps.length === 2 && snaps.every((s) => s.exact && s.format === "P2" && s.bytes <= 12000), snaps);
-        check(`the old frame's snapshot is 80×60 (its own size), the new frame's ${CAPTURE_W}×${CAPTURE_H}`, snaps.find((s) => s.fr === 0)?.w === 80 && snaps.find((s) => s.fr === 0)?.h === 60 &&
-            snaps.find((s) => s.fr === 5)?.w === CAPTURE_W && snaps.find((s) => s.fr === 5)?.h === CAPTURE_H, snaps);
+        const snaps = await developedOf(sim, R.roll, want);
+        check(`two snapshots, each exactly its frame's development: the old frame's a P2 picture, the new one's ${SHOT.format}`, snaps.length === 2 && snaps.every((s) => s.exact && s.format === (s.fr === 5 ? SHOT.format : "P2") && s.bytes <= 12000), snaps);
+        check(`the old frame's snapshot is 80×60 (its own size), the new frame's ${SHOT.pw}×${SHOT.ph}`, snaps.find((s) => s.fr === 0)?.w === 80 && snaps.find((s) => s.fr === 0)?.h === 60 &&
+            snaps.find((s) => s.fr === 5)?.w === SHOT.pw && snaps.find((s) => s.fr === 5)?.h === SHOT.ph, snaps);
         const cam2 = camAt(sim, 0);
         const e2 = rollInfo(M.ctx.store, R.roll);
         check("the camera keeps its film: n 6, frames 1 and 6 marked developed (dev [0,5]); their records are deleted, the other four untouched", cam2?.film?.roll === R.roll && cam2.film.n === 6 &&
@@ -315,7 +308,7 @@ test("upgrade: a v0.1.2 camera whose full roll was never rewound (12/12: the inv
             await sleep(14);
             const r = await driveLong(async () => { sim.useItemInSlot(1); }, [press(K.next), close], 2);
             const shown = r.shown.filter((x) => x.player === sim.name);
-            check("its negatives open: frames 1 and 2 as 80-wide true-colour negatives", shown.length === 2 && shown[0].body === negativeBody(R.roll, 0) && shown[1].body === negativeBody(R.roll, 1) &&
+            check("its negatives open: frames 1 and 2 as 80-wide true-colour negatives", shown.length === 2 && shown[0].body === await negativeBody(R.roll, 0) && shown[1].body === await negativeBody(R.roll, 1) &&
                 titleMarker(shown[0]) === `${PICTURE_MARKERS[80]}§r` && r.errors.length === 0, { shown: shown.length, errors: r.errors });
         }
     } finally {
@@ -345,13 +338,15 @@ test("upgrade: a v0.1.2 Exposed Film developed in part (genuine film data: eight
             f0.m === "----p1p1--nhnhnh--t2t2t2" && f0.dev === undefined && inv(sim).getItem(0)?.getDynamicProperty("filmcam:film") === raw, f0);
         let r = await driveLong(async () => { sim.useItemInSlot(0); }, [press(K.next), press(K.next), close], 3);
         let shown = r.shown.filter((x) => x.player === sim.name);
-        check("the negatives: a plain, a plain and a night frame as 80-wide true-colour negatives", shown.length === 3 && [0, 1, 2].every((k) => shown[k].body === negativeBody(R.roll, R.frames[k]) &&
+        const negs = [];
+        for (const k of [0, 1, 2]) negs.push(await negativeBody(R.roll, R.frames[k]));
+        check("the negatives: a plain, a plain and a night frame as 80-wide true-colour negatives", shown.length === 3 && [0, 1, 2].every((k) => shown[k].body === negs[k] &&
             titleMarker(shown[k]) === `${PICTURE_MARKERS[80]}§r`) && r.errors.length === 0, { shown: shown.length, errors: r.errors, markers: shown.map(titleMarker) });
         const want = expected(R.roll, R.frames.map((i) => [i, PROCESS_OF[R.m.slice(2 * i, 2 * i + 1)]]));
         r = await developAt(sim, 0, pos, [press(K.develop)]);
         shown = r.shown.filter((x) => x.player === sim.name);
         check("the darkroom offers [Develop snapshots: 8] for the rest (As shot: colour, night, infrared)", buttonKeys(shown[0])[0] === K.develop && r.left === 0 && r.errors.length === 0, { buttons: buttonKeys(shown[0]), left: r.left, errors: r.errors });
-        const snaps = developedOf(sim, R.roll, want);
+        const snaps = await developedOf(sim, R.roll, want);
         check("eight snapshots: two colour, three night, three infrared", snaps.length === 8 && snaps.filter((s) => s.p === "color").length === 2 && snaps.filter((s) => s.p === "night").length === 3 &&
             snaps.filter((s) => s.p === "ir").length === 3 && snaps.every((s) => s.typeId === `filmcam:snapshot_${s.p}`), snaps.map((s) => [s.fr, s.p]));
         check("each is a v0.2 picture (P2) at the old frame's 80×60, exactly its development", snaps.every((s) => s.format === "P2" && s.w === 80 && s.h === 60 && s.exact && s.bytes <= 12000), snaps);
@@ -419,7 +414,7 @@ test("upgrade: the next upgrade, seen from this version — a genuine v0.1.2 Exp
         check("page D1 first: no frame is blank, no [Discard the film]; [Develop snapshots: 8]", buttonKeys(shown[0])[0] === K.develop && argsOf(shown[0]?.buttons?.[0]?.text)[0] === "8" &&
             !buttonKeys(shown[0]).includes(K.discard) && !hasKey(shown[0]?.body, K.blank) && !hasKey(shown[0]?.body, K.allBlank) && r.errors.length === 0,
             { buttons: buttonKeys(shown[0]), errors: r.errors });
-        const snaps = developedOf(sim, R.roll, want);
+        const snaps = await developedOf(sim, R.roll, want);
         check("the development made the five snapshots it could, each exactly its frame's development", snaps.length === 5 && snaps.every((s) => s.exact && s.format === "P2") &&
             JSON.stringify(snaps.map((s) => s.fr).sort((a, b) => a - b)) === JSON.stringify(readable), snaps.map((s) => [s.fr, s.p, s.exact]));
         const f1 = filmAt(sim, 0);

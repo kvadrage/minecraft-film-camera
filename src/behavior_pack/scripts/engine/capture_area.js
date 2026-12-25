@@ -36,9 +36,9 @@
 //   so that press's 'Click!' shows at once.
 // The job, in the shared slice (docs/engine-plan.md §8; the queue takes a capture before any development and sets a
 // running development aside for it, so the job starts within a tick or two of the shutter unless other captures are
-// ahead or a starving development has its turn — at most DEVELOP_TURN_TICKS, a second; its budget is 20 ms per tick,
-// backing off to 10 / 5): start() = createCapture on the stored reads; step() =
-// one pixel (its rays), then the store record a few rows at a time; finish() = the commit — the store frame at the reserved index (core commitStoreFrame: i = max(i,
+// ahead or a starving development has its turn — at most DEVELOP_TURN_TICKS, three seconds; its budget is 20 ms per tick,
+// backing off to 10 / 5): start() = createCapture on the stored reads, of the core PHOTO_CORE names (engine/capture_world.js);
+// step() = one pixel (its rays), then the store record in small steps (the new core: the film's text); finish() = the commit — the store frame at the reserved index (core commitStoreFrame: i = max(i,
 // roll.next), so a copy of the camera that took the index meanwhile never loses its frame to ours), then the roll
 // record. A picture that may look for far land gets an adapter that reads land asleep (engine/far_reader.js): start()
 // opens it, the first steps read the tints near the eye, the last ray deletes its copies (before the encoding), released()
@@ -52,10 +52,14 @@
 // more, the rewind (engine/film_area.js; no room → the hint and the pending set).
 
 import { ENGINE } from "./registry.js";
-import { readSnapshot, dimensionAdapter, frameHeader, createFrameEncoder, shotCode, weatherOfEvent, farOutlook, WX_PROPERTY } from "./capture_world.js";
+import {
+    readSnapshot, dimensionAdapter, frameHeader, createFrameEncoder, filmRecordSteps, shotCode, weatherOfEvent, farOutlook, PHOTO_CORE, WX_PROPERTY,
+} from "./capture_world.js";
 import { createFarLand, sweepCopies } from "./far_reader.js";
 import { FILM_MSG, FILM_SOUND, findCameraOf, pendingCaptures } from "./film_area.js";
-import { createCapture, stepCapture, captureDone, captureResult } from "../core/capture_plan.js";
+import * as plan from "../core/capture_plan.js";
+import * as photo from "../core/photo/capture.js";
+import * as codecModule from "../core/codec.js";
 import { farVerdict } from "../core/far_read.js";
 import { REACH_MAX, FAR_REACH } from "../core/reach.js";
 import { QUEUE_CAP, PLAYER_CAPTURES_MAX } from "../core/queue.js";
@@ -92,6 +96,12 @@ export const SHUTTER_FADE = Object.freeze({ fadeInTime: 0.1, holdTime: 0.05, fad
  */
 export const CLICK_HOLD_TICKS = 20;
 
+/**
+ * What a step of the film's text answers to the queue (core/queue.js runSlice): no ray, and as much work as the clock is read after —
+ * such a step takes up to a few ms, a pixel a twentieth of one.
+ */
+export const TEXT_STEP = Object.freeze({ rays: 0, work: 16 });
+
 /** The copies of far land whose picture is gone are looked for this often while a picture's land is open (nothing should leave one). */
 export const FAR_SWEEP_TICKS = 6000;
 
@@ -114,8 +124,9 @@ export const CAPTURE_MSG = Object.freeze({
  * @typedef {import("../core/queue.js").Job} Job
  * @typedef {import("../core/far_read.js").FarWord} FarWord
  * @typedef {import("./far_reader.js").FarLand} FarLand
- * @typedef {import("../core/capture_plan.js").CaptureJob} CaptureJob
- * @typedef {import("../core/capture_plan.js").CaptureStats} CaptureStats
+ * @typedef {plan.CaptureJob | photo.CaptureJob} CaptureJob
+ * @typedef {plan.CaptureStats} CaptureStats
+ * @typedef {{ encodeFilmRecord?: (header: Record<string, any>, px: string) => string }} FilmCodec core/codec.js's part of the new film
  * @typedef {Object} CaptureData  job.data of a capture job (everything read at the shutter, plus the job's state)
  * @property {string} roll the roll the frame goes to (the prune skips it: ctx.queue.queuedRolls)
  * @property {number} i the frame index reserved on the film at the shutter (the camera's n before it)
@@ -126,7 +137,7 @@ export const CAPTURE_MSG = Object.freeze({
  * @property {string} camId the camera that took the frame
  * @property {string} code the per-frame code (mode letter + zoom character)
  * @property {import("./capture_world.js").HeaderBase} base
- * @property {import("../core/capture_plan.js").CaptureParams} params
+ * @property {import("./capture_world.js").CaptureParams} params
  * @property {any} dim the Dimension of the shot
  * @property {FarWord | null} farWord why the picture does not look for far land; null: it does — after its last pixel, what
  *   became of it
@@ -134,12 +145,15 @@ export const CAPTURE_MSG = Object.freeze({
  * @property {import("./far_reader.js").FarStats} [farStats]
  * @property {number} shutterTick
  * @property {CaptureJob | null} cj
- * @property {ReturnType<typeof createFrameEncoder> | null} enc
+ * @property {ReturnType<typeof createFrameEncoder> | null} enc the old core's store record in the making
+ * @property {Generator<undefined, string> | null} text the new core's
  * @property {Record<string, any>} [header] the frame header (after the last pixel)
  * @property {string | undefined} record the finished store record
  * @property {number} startMs
  * @property {number} startTick
  * @property {number} ms wall time of the capture (start → last pixel)
+ * @property {number} shotMs script time up to the last pixel
+ * @property {number} filmMs script time of the store record
  * @property {number} [holdUntil] E2E seam: the job waits until this tick (the watchdog test stalls a capture)
  * @property {CaptureStats} [stats]
  */
@@ -169,7 +183,14 @@ export function createCaptureArea(ctx, env, film) {
     const unknownLogged = new Set();
     /** @type {LastCapture | null} */
     let last = null;
+    /** What the last stored shot cost (/filmcam:status). @type {import("./registry.js").CaptureStatus["last"]} */
+    let cost = null;
     let commits = 0, lost = 0;
+    const codec = /** @type {FilmCodec} */ (env.codec ?? codecModule);
+    /** The core asked for (capture_world.js PHOTO_CORE; tests: useCore). @type {"photo" | "plan"} */
+    let asked = env.photoCore ?? PHOTO_CORE;
+    /** The core of the next shot; a codec that cannot write the new film leaves the old one in use. @returns {"photo" | "plan"} */
+    const coreNow = () => (asked === "photo" && codec.encodeFilmRecord ? "photo" : "plan");
     /** The pictures stored since the start with far land in them and without, and the last one's word. */
     const farSeen = { with: 0, without: 0, last: /** @type {FarWord | null} */ (null) };
     /** The far land whose copies may still exist, and the job each belongs to. @type {Map<FarLand, string>} */
@@ -202,10 +223,11 @@ export function createCaptureArea(ctx, env, film) {
         };
         if (outcome === "stored") {
             commits++;
+            cost = { shotMs: d.shotMs, shotTicks: endTick - d.shutterTick, filmMs: d.filmMs };
             farSeen.last = d.farWord;
             farSeen[d.farWord === "far" ? "with" : "without"]++;
         } else lost++;
-        ctx.dbg(`capture ${outcome}: roll ${d.roll} frame ${i} (reserved ${d.i}) for ${player?.name ?? d.playerName} — ${d.ms} ms, ${last.ticks} ticks, ${d.stats?.casts ?? 0} rays, ${d.stats?.throws ?? 0} throws; far land: ${d.farWord ?? "not finished"}${d.farStats ? ` ${JSON.stringify(d.farStats)}` : ""}`);
+        ctx.dbg(`capture ${outcome}: roll ${d.roll} frame ${i} (reserved ${d.i}) for ${player?.name ?? d.playerName} — ${d.ms} ms, ${last.ticks} ticks, script ${d.shotMs} + ${d.filmMs} ms, ${d.stats?.casts ?? 0} rays, ${d.stats?.throws ?? 0} throws; far land: ${d.farWord ?? "not finished"}${d.farStats ? ` ${JSON.stringify(d.farStats)}` : ""}`);
     }
     /** The player is online (a capture outlives its photographer's leave). @param {any} p */
     const online = (p) => !!p && ctx.valid(p);
@@ -296,13 +318,22 @@ export function createCaptureArea(ctx, env, film) {
                 ctx.error("B far sweep", e);
             }
         }
-        const land = createFarLand({ dim: d.dim, base: dimensionAdapter(d.dim, env), eye: d.params.origin, height, structures, name: `${ctx.now()}_${job.jobId}`, foreign: foreignColors });
+        const land = createFarLand({
+            dim: d.dim, base: dimensionAdapter(d.dim, env), eye: d.params.origin, height, structures, name: `${ctx.now()}_${job.jobId}`,
+            foreign: foreignColors, now: () => ctx.now(),
+        });
         lands.set(land, job.jobId);
         watchLands();
         return land;
     }
-    /** The capture core over the ticking land alone, as before 0.3. @param {CaptureData} d */
-    const nearCapture = (d) => createCapture({ ...d.params, maxReach: REACH_MAX }, dimensionAdapter(d.dim, env));
+    /** The job's own core (a shot of the new one names its setting). @param {CaptureData} d */
+    const isPhoto = (d) => d.base.set !== undefined;
+    /** @param {CaptureData} d @param {import("./capture_world.js").CaptureParams} params @param {import("./capture_world.js").CaptureWorld} world @returns {CaptureJob} */
+    const newCapture = (d, params, world) => (isPhoto(d)
+        ? photo.createCapture(/** @type {Parameters<typeof photo.createCapture>[0]} */ (params), world)
+        : plan.createCapture(params, world));
+    /** The picture over the ticking land alone, as before 0.3. @param {CaptureData} d */
+    const nearCapture = (d) => newCapture(d, { ...d.params, maxReach: REACH_MAX }, dimensionAdapter(d.dim, env));
     /**
      * The last ray is cast, or far land is given up (no words): its copies go at once.
      * @param {CaptureData} d @param {number} reachMin @param {ArrayLike<number>} [words]
@@ -329,28 +360,28 @@ export function createCaptureArea(ctx, env, film) {
                 d.far = openLand(job, d);
                 if (!d.far) d.farWord = "error";
             }
-            d.cj = d.far ? createCapture(d.params, d.far.adapter) : nearCapture(d);
+            d.cj = d.far ? newCapture(d, d.params, d.far.adapter) : nearCapture(d);
             if (d.far && d.cj.allLoaded && d.far.stats.asleepColumns === 0) d.far.skipPrepare();
             d.startMs = ctx.clock();
             d.startTick = ctx.now();
         },
         /**
-         * With far land first one chunk column's tints; then one pixel (its rays); after the last pixel, the record
-         * ENCODE_POSITIONS plane bytes per step (0 rays). @param {Job} job
+         * With far land first one chunk column's tints; then one pixel (its rays); after the last pixel, the record: a step of
+         * the film's text, or ENCODE_POSITIONS plane bytes of the old core's (0 rays). @param {Job} job
          */
         step(job) {
             const d = /** @type {CaptureData} */ (job.data);
-            if (d.cj && !captureDone(d.cj)) {
+            if (d.cj) {
                 if (d.far?.preparing) return d.far.prepare();
-                const cj = d.cj;
-                const rays = stepCapture(cj, 1);
+                const cj = d.cj, own = /** @type {typeof plan} */ (isPhoto(d) ? photo : plan);
+                const rays = own.stepCapture(/** @type {plan.CaptureJob} */ (cj), 1);
                 if (d.far?.failed) {
                     // not one sleeping block could be read: the whole picture again, the one of before 0.3
                     endLand(d, 0);
                     d.cj = nearCapture(d);
-                } else if (captureDone(cj)) {
+                } else if (own.captureDone(/** @type {plan.CaptureJob} */ (cj))) {
                     d.ms = ctx.clock() - d.startMs;
-                    const res = captureResult(cj);
+                    const shot = isPhoto(d) ? photo.captureResult(/** @type {photo.CaptureJob} */ (cj)) : null, res = shot ?? plan.captureResult(/** @type {plan.CaptureJob} */ (cj));
                     endLand(d, res.stats.reachMin, res.words);
                     d.stats = res.stats;
                     const fresh = res.stats.unknown.filter((id) => !unknownLogged.has(id));
@@ -358,13 +389,26 @@ export function createCaptureArea(ctx, env, film) {
                         for (const id of fresh) unknownLogged.add(id);
                         ctx.log(`photo: block ids without a colour (map_color or mid-grey): ${fresh.join(", ")}`);
                     }
-                    d.header = frameHeader(d.base, res, { reach: res.stats.reachMin, ms: d.ms });
-                    d.enc = createFrameEncoder(d.header, res.words);
-                    d.cj = null; // the words live on in the encoder; drop the caches
+                    d.header = frameHeader(d.base, shot ? shot.counters : /** @type {plan.CaptureResult} */ (res), { reach: res.stats.reachMin, ms: d.ms });
+                    if (shot) d.text = filmRecordSteps(d.header, shot, /** @type {Required<FilmCodec>} */ (codec).encodeFilmRecord);
+                    else d.enc = createFrameEncoder(d.header, res.words);
+                    d.cj = null; // what was shot lives on in the record's steps; drop the caches
+                    d.shotMs = ctx.queue.spent(job.jobId);
                 }
                 return rays;
             }
-            if (d.enc && d.record === undefined && d.enc.step()) d.record = d.enc.record();
+            if (d.text) {
+                const s = d.text.next();
+                if (s.done) {
+                    d.record = s.value;
+                    d.text = null;
+                }
+            } else if (d.enc?.step()) {
+                d.record = d.enc.record();
+                d.enc = null;
+            }
+            if (d.record === undefined) return isPhoto(d) ? TEXT_STEP : 0;
+            d.filmMs = ctx.queue.spent(job.jobId) - d.shotMs;
             return 0;
         },
         /** No work left: the record exists. @param {Job} job */
@@ -560,7 +604,7 @@ export function createCaptureArea(ctx, env, film) {
             return;
         }
         // 2: every read of the shutter tick (before anything is used: a read that fails costs nothing)
-        const snap = readSnapshot(ctx, env, player, shot);
+        const snap = readSnapshot(ctx, env, player, shot, coreNow());
         const code = shotCode(snap.base.mode, snap.base.zoom);
         // 1 + 2b: the frame reserved on the film (n + 1, its code) — with a film this shot loads, in the same write
         const camId = /** @type {string} */ (cam.id);
@@ -612,8 +656,8 @@ export function createCaptureArea(ctx, env, film) {
         /** @type {CaptureData} */
         const data = {
             roll: f.roll, i, cap: f.cap, by: f.by, byId: f.byId, playerName: String(player.name), camId, code,
-            base: snap.base, params: snap.params, dim: snap.dim, farWord: snap.far, far: null, shutterTick: now, cj: null, enc: null, record: undefined,
-            startMs: 0, startTick: now, ms: 0,
+            base: snap.base, params: snap.params, dim: snap.dim, farWord: snap.far, far: null, shutterTick: now, cj: null, enc: null, text: null, record: undefined,
+            startMs: 0, startTick: now, ms: 0, shotMs: 0, filmMs: 0,
         };
         const q = ctx.queue.enqueue({
             playerId: String(player.id), kind: "capture", reserve: 1, perKind: PLAYER_CAPTURES_MAX, keepOnLeave: true, data, handlers,
@@ -646,6 +690,14 @@ export function createCaptureArea(ctx, env, film) {
             return last;
         },
         stats: () => ({ commits, lost }),
+        /** Tests only: the core of the shots from now on (jobs already queued keep theirs). @param {"photo" | "plan"} core @returns {"photo" | "plan"} the one before */
+        useCore(core) {
+            const before = coreNow();
+            asked = core;
+            return before;
+        },
+        /** ENGINE.capture.status: what the last stored shot cost. @returns {import("./registry.js").CaptureStatus} */
+        status: () => ({ last: cost }),
         /**
          * Far land for the status page: the pictures stored since the start with it and without, the last one's word and
          * numbers, the copies that exist now — and for a player what a picture in their direction would find (farOutlook).

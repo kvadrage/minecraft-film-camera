@@ -1,8 +1,12 @@
-// E2E tests of the v0.2 FLOW — the four v0.2 areas together at the real capture size (160×120), through the REAL
+// E2E tests of the FLOW — the capture, viewer and darkroom areas together at the real sizes, through the REAL
 // shutter: a simulated player raises the camera with a real press (itemUse → the press router → ENGINE.viewfinder.raise)
 // and shoots with real presses (the Shoot button's itemUse, or a block tap, while raised → the press router → the
 // viewfinder's reducer → ENGINE.capture.shutter), exactly the path of a player. Each area's own file tests its part
 // (e2e_capture.js calls ENGINE.capture.shutter directly; the viewer's and the darkroom's store fixtures are 80×60).
+// What a shot is comes from the fixtures' SHOT: since v0.3 a film of 120×90 rays, developed to a 240×180 picture (P3 on the
+// snapshot) and shown as a 160×120 negative. Tests that need frames without shooting them put v0.2's 160×120 frames on
+// the roll (records of old rolls, read and developed as ever). A snapshot is checked against the development of its
+// frame's own store record, made again by the test after the darkroom deleted it.
 // Every test name starts with "flow: " (filters: run-filter.sh "flow:", E2E_FILTER="flow:"); everything is built in
 // ZONES.darkroom (area C's zone: x 32..63, z 32..63) and removed again.
 //
@@ -18,7 +22,7 @@
 // empty store); the awkward moments (the table while frames expose, the eject and the last frame's rewind while frames
 // expose, a photographer who leaves and comes back, a camera handed over, two photographers at once, a v0.1 roll shot
 // on in v0.2, a restart with a partly developed film); the shot gap; and the numbers of the notes (info lines: capture,
-// R1 decode, develop job, negatives page, a shot under another player's thermal view) — measured on an emulated BDS,
+// opening a film, develop job, negatives page, a shot under another player's thermal view) — measured on an emulated BDS,
 // never on the iPad.
 // The review round added what the first pass did not probe: shots while a development runs (none is lost; the commit
 // marks the camera as it is then); a v0.1 camera developed IN the camera and shot on; a worst-case frame (160×120 noise: a four-part store record, a P2
@@ -38,10 +42,9 @@ import {
     hasKey, findKey, captureStart, captureEnd, proveCapture, captured, actionbarWith, CAPTURE, proveChat, chatWith, chats, CHAT, persist,
     forms as recordedForms,
 } from "./e2e_harness.js";
-import { camera, loadedCamera, filmRolls, give, exposedFilm, header as frameHeader } from "./e2e_fixtures.js";
+import { camera, loadedCamera, filmRolls, give, exposedFilm, header as frameHeader, SHOT, openFrame, listedMobs, developedOf, pictureOf, checkSnapshot } from "./e2e_fixtures.js";
 import { __captureTest } from "./engine/capture_engine.js";
 import { SHUTTER_SOUND, WINDER_SOUND } from "./engine/capture_area.js";
-import { CAPTURE_W, CAPTURE_H } from "./engine/capture_world.js";
 import { getViewer } from "./engine/viewer_engine.js";
 import { __vf } from "./engine/vf_engine.js";
 import { decodeStoreFrame, decodeSnapshot, utf8Bytes, SNAPSHOT_IDS, storeRecordParts, encodeStoreFrame, encodeSnapshotP2, reduceCodes, P2_LADDER } from "./core/codec.js";
@@ -62,10 +65,10 @@ const FLOOR = FLOOR_Y;
 const TABLE = "filmcam:darkroom_table";
 const DIM = "minecraft:overworld";
 /** The stage (see the header): two photographers 4 blocks apart, the wall 13 blocks south of them. */
-const S = Object.freeze({ ax: Z.x0 + 14, bx: Z.x0 + 18, z: Z.z0 + 3, wallZ: Z.z0 + 16 });
+export const S = Object.freeze({ ax: Z.x0 + 14, bx: Z.x0 + 18, z: Z.z0 + 3, wallZ: Z.z0 + 16 });
 /** Between two presses of one player: past the press debounce (10 quiet ticks) and the shot gap (12). */
-const PRESS_GAP = SHOT_GAP_TICKS + 1;
-const K = {
+export const PRESS_GAP = SHOT_GAP_TICKS + 1;
+export const K = {
     menuTitle: "filmcam.msg.menu.title", menuExposing: "filmcam.msg.menu.exposing", menuFilm: "filmcam.msg.menu.film", menuFrames: "filmcam.vf.menu_frames",
     menuEject: "filmcam.msg.menu.btn.eject", ejectYes: "filmcam.msg.eject.yes",
     done: "filmcam.msg.shot.done", busy: "filmcam.msg.shot.busy", loaded: "filmcam.msg.film.loaded", finished: "filmcam.msg.film.finished",
@@ -81,12 +84,12 @@ const K = {
 
 // ── small helpers ──────────────────────────────────────────────────────────────
 const items = () => M.ctx.items;
-const inv = (sim) => sim.getComponent("minecraft:inventory").container;
-const camAt = (sim, slot = 0) => items().readCam(items().slot(sim, slot));
+export const inv = (sim) => sim.getComponent("minecraft:inventory").container;
+export const camAt = (sim, slot = 0) => items().readCam(items().slot(sim, slot));
 const isUp = (sim) => M.ENGINE.viewfinder.isRaised(sim);
-const jobsOf = (sim) => M.ctx.queue.jobsOf(sim.id);
+export const jobsOf = (sim) => M.ctx.queue.jobsOf(sim.id);
 const capturesOf = (roll) => M.ctx.queue.jobs().filter((j) => j.kind === "capture" && j.data?.roll === roll);
-const queueEmpty = (timeout = 1500) => waitFor(() => M.ctx.queue.status().size === 0, timeout, 1);
+export const queueEmpty = (timeout = 1500) => waitFor(() => M.ctx.queue.status().size === 0, timeout, 1);
 const area = () => __captureTest.area();
 const argsOf = (node) => (node?.with?.rawtext ?? []).map((x) => x.text ?? x.translate);
 const buttonKeys = (f) => (f?.buttons ?? []).map((b) => b.text?.translate);
@@ -97,8 +100,10 @@ const r1 = (v) => Math.round(v * 10) / 10;
 const storeKeysOf = (roll) => M.ctx.kv.ids().filter((k) => k.includes(roll));
 /** The caption node of a viewer title (inside the picture marker's rawtext, or the title itself). */
 const captionOf = (title) => (title?.rawtext ? title.rawtext[title.rawtext.length - 1] : title);
-/** A picture page drawn under the 160-wide marker (the RP's 0.12 label pair), then '§r'. */
-const is160 = (f) => f?.title?.rawtext?.[0]?.text === `${PICTURE_MARKERS[160]}§r`;
+/** A picture page drawn under the marker of a picture `w` glyphs wide (the RP's label pair of that width), then '§r'. */
+const isPic = (f, w) => f?.title?.rawtext?.[0]?.text === `${PICTURE_MARKERS[w]}§r`;
+/** A negative's page: a new frame's negative is 160×120 whichever core shot it (the fixtures' SHOT, NEGATIVE_SIZE). */
+const is160 = (f) => isPic(f, 160);
 /** The inventory: typeId → total amount. */
 function counts(sim) {
     const c = inv(sim);
@@ -110,7 +115,7 @@ function counts(sim) {
     return out;
 }
 /** The snapshot items of the inventory with their properties. */
-function snapshotsOf(sim) {
+export function snapshotsOf(sim) {
     const c = inv(sim);
     const out = [];
     for (let i = 0; i < c.size; i++) {
@@ -122,7 +127,7 @@ function snapshotsOf(sim) {
 }
 const slotOf = (sim, typeId) => items().findIndex(sim, typeId);
 /** A stored frame, decoded, with what the tests check of its record. */
-function stored(roll, i) {
+export function stored(roll, i) {
     const raw = readFrame(M.ctx.store, roll, i);
     if (typeof raw !== "string") return null;
     const dec = decodeStoreFrame(raw);
@@ -130,35 +135,29 @@ function stored(roll, i) {
     try { px = String(JSON.parse(raw).px ?? "").slice(0, 3); } catch { /* a multi-part record is one JSON once joined */ }
     return { raw, ok: dec.ok === true, header: dec.ok ? dec.header : undefined, words: dec.ok ? dec.words : undefined, reason: dec.ok ? undefined : dec.reason, px, bytes: utf8Bytes(raw), parts: storeRecordParts(raw).length };
 }
-/** A frame's store record is a v0.2 one of the capture size: R1, w 160 h 120, the photographer's. */
-const isV2Frame = (f, name) => !!f && f.ok && f.px === "R1:" && f.header.w === 160 && f.header.h === 120 && f.words.length === 160 * 120 && (name === undefined || f.header.by === name);
-/** The development of a stored frame (what a snapshot of it must hold), computed while the record exists. */
-function developed(roll, i, process) {
-    const f = stored(roll, i);
-    return f && f.ok ? develop(f.words, f.header, process) : null;
+/** A store record of today's shutter: SHOT's form and size, the photographer's. */
+export const isShotFrame = (f, name) => !!f && f.ok && f.px === SHOT.px && f.header.w === SHOT.w && f.header.h === SHOT.h && (SHOT.film ? f.header.set !== undefined : f.words.length === SHOT.w * SHOT.h) &&
+    (name === undefined || f.header.by === name);
+/** The store records of frames, as they are: what their snapshots are compared with once the development deleted them. */
+export const rawsOf = (roll, indices) => new Map(indices.map((i) => [i, readFrame(M.ctx.store, roll, i)]));
+/** The fine body of a frame's negative, from its store record. */
+async function negativeOf(raw) {
+    const p = await developedOf(raw, "negative");
+    return p ? tcText(p.codes, p.w, p.h) : "no record";
 }
-/** The fine body of a stored frame's negative. */
-function negativeBody(roll, i) {
-    const f = stored(roll, i);
-    return f && f.ok ? tcText(develop(f.words, f.header, "negative"), f.header.w, f.header.h) : "no record";
-}
+const negativeBody = (roll, i) => negativeOf(readFrame(M.ctx.store, roll, i));
 const sameCodes = (a, b) => !!a && !!b && a.length === b.length && a.every((v, k) => v === b[k]);
-/** A snapshot item decoded and compared with the development it must hold. */
-function snapshotCheck(s, want) {
-    const d = decodeSnapshot(s.snap, s.pic);
-    const fr = d.ok ? d.snap.fr : -1;
-    const exp = want.get(fr);
-    return {
-        fr, ok: d.ok === true && d.format === "P2" && d.snap.h.w === 160 && d.snap.h.h === 120 && sameCodes(d.codes, exp) && SNAPSHOT_IDS[d.snap.p] === s.typeId &&
-            utf8Bytes(s.snap) + utf8Bytes(s.pic) <= 12000,
-        detail: d.ok ? { fr, format: d.format, w: d.snap.h.w, h: d.snap.h.h, bytes: utf8Bytes(s.snap) + utf8Bytes(s.pic), same: sameCodes(d.codes, exp) } : d,
-    };
+/** Every snapshot item compared with the development of its frame's record (`want`: rawsOf, watchRecords). */
+export async function snapshotChecks(snaps, want, process) {
+    const out = [];
+    for (const s of snaps) out.push(await checkSnapshot(s, (fr) => want.get(fr), process));
+    return out;
 }
 
 // ── the stage ──────────────────────────────────────────────────────────────────
 /** @type {any[]} */
 let mobs = [];
-function buildStage() {
+export function buildStage() {
     clearStage();
     fill(Z.x0 + 2, Y, S.wallZ, Z.x1 - 1, Y + 3, S.wallZ, "stone");
     fill(S.ax, Y, S.wallZ - 4, S.ax + 1, Y + 1, S.wallZ - 4, "white_wool");
@@ -182,7 +181,7 @@ function buildStage() {
         }
     }
 }
-function clearStage() {
+export function clearStage() {
     for (const e of mobs) try { e.remove(); } catch { /* gone */ }
     mobs = [];
     fill(Z.x0, Y, Z.z0, Z.x1, Y + 4, Z.z1, "air");
@@ -197,26 +196,26 @@ function placeTable(x) {
     dim.setBlockType(pos, TABLE);
     return pos;
 }
-const removeBlock = (pos) => { try { dim.setBlockType(pos, "minecraft:air"); } catch { /* */ } };
-const tapTable = (sim, slot, pos) => sim.useItemInSlotOnBlock(slot, pos, Direction.North, { x: 0.5, y: 0.5, z: 0 });
+export const removeBlock = (pos) => { try { dim.setBlockType(pos, "minecraft:air"); } catch { /* */ } };
+export const tapTable = (sim, slot, pos) => sim.useItemInSlotOnBlock(slot, pos, Direction.North, { x: 0.5, y: 0.5, z: 0 });
 
 // ── the real shutter ───────────────────────────────────────────────────────────
 /** A simulated player that stood still long enough for the location ring (spec §2: 8 ticks of history). */
-async function photographer(name, x, mode = GameMode.Survival) {
+export async function photographer(name, x, mode = GameMode.Survival) {
     const sim = spawnSim(name, x, S.z, 0, mode);
     try { M.ctx.prefs.set(sim, "tier", undefined); } catch { /* a fresh sim has none */ }
     await sleep(14);
     return sim;
 }
 /** A real press with the lowered camera in slot 0: the raise; then past the shutter guard (10 ticks) and the debounce. */
-async function raise(sim) {
+export async function raise(sim) {
     sim.useItemInSlot(0);
     const up = !!(await waitFor(() => isUp(sim), 12, 1));
     if (up) await sleep(DEBOUNCE_TICKS + 2);
     return up;
 }
 /** Jump lowers the camera (the input seam: a simulated player has no buttons). */
-async function lower(sim) {
+export async function lower(sim) {
     input.jump(sim);
     await sleep(2);
     return !isUp(sim);
@@ -226,7 +225,7 @@ async function lower(sim) {
  * it, or -1 when no frame was taken ('Camera busy', the shot gap …) — read 2 ticks later, which belong to the caller's
  * pace.
  */
-async function shoot(sim) {
+export async function shoot(sim) {
     const before = camAt(sim)?.film;
     sim.useItemInSlot(0);
     await sleep(2);
@@ -235,7 +234,7 @@ async function shoot(sim) {
     return !before || f.roll !== before.roll || f.n === before.n + 1 ? f.n - 1 : -1;
 }
 /** n frames in a row, one press per PRESS_GAP ticks; a refused press ('Camera busy' past three pending) is repeated. */
-async function shootN(sim, n, o = {}) {
+export async function shootN(sim, n, o = {}) {
     const taken = [];
     let busy = 0;
     for (let guard = 0; taken.length < n && guard < n + 60; guard++) {
@@ -249,15 +248,15 @@ async function shootN(sim, n, o = {}) {
     return { taken, busy };
 }
 /** Hold a capture job where it is (the E2E seam of engine/capture_area.js: nothing in play holds a capture). */
-const hold = (job, ticks = 300) => { job.data.holdUntil = system.currentTick + ticks; };
-const release = (...jobs) => { for (const j of jobs) if (j?.data) j.data.holdUntil = 0; };
+export const hold = (job, ticks = 300) => { job.data.holdUntil = system.currentTick + ticks; };
+export const release = (...jobs) => { for (const j of jobs) if (j?.data) j.data.holdUntil = 0; };
 
 /**
  * A sampler of the server while captures run: one entry per tick (wall clock, the queue's last slice), and every
  * finished capture (engine/capture_area.js last) with its job's script time (the queue adds a job's slices to its
  * stats at the release: the growth of stats.capture.ms at that tick is that job's).
  */
-function startSampler() {
+export function startSampler() {
     const ticks = [];
     const captures = [];
     const q0 = M.ctx.queue.status().stats;
@@ -309,7 +308,7 @@ async function timeIt(fn, n = 5) {
 }
 
 // ── the main story ─────────────────────────────────────────────────────────────
-test("flow: the main story at 160×120 through the real shutter — three quick frames (all accepted, R1 records w 160 h 120, in order) → the camera menu's [View frames] while two still expose ('Being exposed…', [Look again], the stored one's negative under the 160-wide marker) → the Darkroom Table with the camera in hand (three P2 160×120 snapshots = develop() of the stored frames, the film stays, dev marks) → the snapshot viewer → a Photo Frame → the roll's last nine frames → the rewind (an Exposed Film carrying the dev marks) → its negatives ('Developed' for those) → the table with the film (the rest) → the film gone, nothing left in the store", async () => {
+test("flow: the main story through the real shutter — three quick frames (all accepted, records of today's shutter, in order) → the camera menu's [View frames] while two still expose ('Being exposed…', [Look again], the stored one's negative under the 160-wide marker) → the Darkroom Table with the camera in hand (three snapshots = the developments of the stored frames, the film stays, dev marks) → the snapshot viewer → a Photo Frame → the roll's last nine frames → the rewind (an Exposed Film carrying the dev marks) → its negatives ('Developed' for those) → the table with the film (the rest) → the film gone, nothing left in the store", async () => {
     const tablePos = { x: S.ax, y: Y, z: S.z + 2 };
     const framePos = { x: S.ax, y: Y, z: S.z + 2 }, wallPos = { x: S.ax, y: Y, z: S.z + 3 };
     const fkey = photoFrameKey({ dim: DIM, ...framePos });
@@ -326,7 +325,7 @@ test("flow: the main story at 160×120 through the real shutter — three quick 
         give(sim, "minecraft:yellow_dye", 4, 3);
         give(sim, "minecraft:blue_dye", 4, 4);
         await sleep(2);
-        check(`the capture size is ${CAPTURE_W}×${CAPTURE_H} (CAPTURE_SIZE 160×120 with the merged codec)`, CAPTURE_W === 160 && CAPTURE_H === 120);
+        info("a shot of this build", SHOT);
 
         // ── 1. raise, three quick frames ──
         check("a real press raises the camera", await raise(sim), M.ctx.sessionOf(sim.id)?.vf);
@@ -354,12 +353,13 @@ test("flow: the main story at 160×120 through the real shutter — three quick 
         check("no 'Camera busy' on the way", actionbarWith(from, sim.name, K.busy).length === 0);
         check("Jump lowers the camera", await lower(sim));
         const f0 = await waitFor(() => stored(roll, 0), 600, 2);
-        check("frame 1 is stored while frames 2 and 3 are still in the queue: an R1 record, w 160 h 120, the photographer's, one world property", isV2Frame(f0, sim.name) && f0.parts === 1 &&
+        check("frame 1 is stored while frames 2 and 3 are still in the queue: a record of today's form and size, the photographer's, one world property", isShotFrame(f0, sim.name) && f0.parts === 1 &&
             capturesOf(roll).length === 2 && !stored(roll, 1) && !stored(roll, 2), f0 && { px: f0.px, w: f0.header?.w, h: f0.header?.h, bytes: f0.bytes, parts: f0.parts, pending: capturesOf(roll).map((j) => j.data.i) });
         const kinds = { sky: 0, block: 0, entity: 0 };
-        if (f0?.ok) for (const w of f0.words) { const k = kindOf(w); if (k === KIND_SKY) kinds.sky++; else if (k === KIND_BLOCK) kinds.block++; else if (k === KIND_ENTITY) kinds.entity++; }
-        check("the picture has sky above the wall, blocks, and the mobs (entity pixels; the header counts them)", kinds.sky > 1000 && kinds.block > 5000 && kinds.entity > 0 && (f0?.header?.mobs ?? []).length >= 2,
-            { kinds, mobs: f0?.header?.mobs, top: (f0?.header?.top ?? []).slice(0, 4) });
+        const open0 = f0?.ok ? await openFrame(f0.raw) : undefined, all0 = SHOT.w * SHOT.h;
+        for (const w of open0?.words ?? []) { const k = kindOf(w); if (k === KIND_SKY) kinds.sky++; else if (k === KIND_BLOCK) kinds.block++; else if (k === KIND_ENTITY) kinds.entity++; }
+        check("the picture has sky above the wall, blocks, and the mobs (the header counts them)", kinds.sky > all0 / 20 && kinds.block > all0 / 4 && kinds.entity + listedMobs(open0) > 0 && (f0?.header?.mobs ?? []).length >= 2,
+            { kinds, listed: listedMobs(open0), mobs: f0?.header?.mobs, top: (f0?.header?.top ?? []).slice(0, 4) });
         info("the first frame of the story", { bytes: f0?.bytes, parts: f0?.parts, kinds, mobs: f0?.header?.mobs, reach: f0?.header?.reach, captureMs: f0?.header?.ms, last: area()?.last && { ticks: area().last.ticks, rays: area().last.stats?.casts, copied: area().last.stats?.copied, throws: area().last.stats?.throws } });
 
         // ── 2. the camera menu's [View frames] while two frames still expose ──
@@ -370,8 +370,7 @@ test("flow: the main story at 160×120 through the real shutter — three quick 
         const v = shownTo(rv, sim);
         check("Sneak + Aim: the camera menu says 'Film: 3/12 …' and 'The last frames are still being exposed …', offers [View frames] first and no [Eject film]", hasKey(v[0]?.title, K.menuTitle) && hasKey(v[0]?.body, K.menuFilm) && hasKey(v[0]?.body, K.menuExposing) &&
             buttonKeys(v[0])[0] === K.menuFrames && !buttonKeys(v[0]).includes(K.menuEject), { body: v[0]?.body, buttons: buttonKeys(v[0]) });
-        check("[View frames] → frame 1: its negative, drawn under the 160-wide picture marker ('Frame 1/12 ∙ 1×')", is160(v[1]) && JSON.stringify(argsOf(captionOf(v[1]?.title))) === '["1","12","1×"]' &&
-            v[1]?.body === negativeBody(roll, 0), { title: v[1]?.title, picture: parsePicture(typeof v[1]?.body === "string" ? v[1].body : "") && { ...parsePicture(v[1].body), values: undefined } });
+        check("[View frames] → frame 1: its negative, drawn under the 160-wide picture marker ('Frame 1/12 ∙ 1×')", is160(v[1]) && JSON.stringify(argsOf(captionOf(v[1]?.title))) === '["1","12","1×"]', { title: v[1]?.title, picture: parsePicture(typeof v[1]?.body === "string" ? v[1].body : "") && { ...parsePicture(v[1].body), values: undefined } });
         const pp = parsePicture(typeof v[1]?.body === "string" ? v[1].body : "");
         check("…120 lines of 160 true-colour glyphs and nothing else", pp?.page === "tc" && pp.w === 160 && pp.lines === 120, pp && { page: pp.page, w: pp.w, lines: pp.lines });
         check("[Next] → frame 2: 'Being exposed…' with [Next] [Previous] [Look again] [Picture: …]", hasKey(v[2]?.body, K.exposing) && JSON.stringify(buttonKeys(v[2])) === JSON.stringify([K.next, K.prev, K.again, K.picture]),
@@ -394,16 +393,18 @@ test("flow: the main story at 160×120 through the real shutter — three quick 
         await sleep(5);
         const late = mine();
         const f1 = stored(roll, 1), f2 = stored(roll, 2);
-        check("all three frames are stored in order: R1 records, w 160 h 120, indices 0 1 2, the roll's next 3", isV2Frame(f1, sim.name) && isV2Frame(f2, sim.name) &&
+        // (compared only now: making a negative again takes the test some ticks, and frames 2 and 3 were held)
+        check("…and that page was exactly the negative of the stored frame", v[1]?.body === await negativeBody(roll, 0));
+        check("all three frames are stored in order: records of today's form and size, indices 0 1 2, the roll's next 3", isShotFrame(f1, sim.name) && isShotFrame(f2, sim.name) &&
             JSON.stringify([...(rollInfo(M.ctx.store, roll)?.frames ?? [])].sort()) === "[0,1,2]" && rollInfo(M.ctx.store, roll)?.next === 3, rollInfo(M.ctx.store, roll) && { frames: [...rollInfo(M.ctx.store, roll).frames], next: rollInfo(M.ctx.store, roll).next });
         check("each header carries its own shutter tick (the pose of its press, 13 ticks apart), in order", !!f0 && !!f1 && !!f2 && f0.header.tick < f1.header.tick && f1.header.tick < f2.header.tick &&
             f2.header.tick - f1.header.tick === PRESS_GAP, { header: [f0?.header?.tick, f1?.header?.tick, f2?.header?.tick], presses: pressTicks });
         info("the three records", [f0, f1, f2].map((f) => f && { bytes: f.bytes, parts: f.parts, ms: f.header?.ms }));
         check("[Look again] once the frame is stored: 'Being exposed…' turned into its negative under the 160-wide marker", late.length >= 2 && hasKey(late[0]?.body, K.exposing) && is160(late[1]) &&
-            late[1].body === negativeBody(roll, 1) && M.ctx.queue.status().size === 0, { pages: late.length, second: late[1]?.title, queue: M.ctx.queue.status().size });
+            late[1].body === await negativeBody(roll, 1) && M.ctx.queue.status().size === 0, { pages: late.length, second: late[1]?.title, queue: M.ctx.queue.status().size });
 
         // ── 4. the Darkroom Table with the camera in hand ──
-        const want = new Map([0, 1, 2].map((i) => [i, developed(roll, i, "color")]));
+        const want = rawsOf(roll, [0, 1, 2]);
         dim.setBlockType(tablePos, TABLE);
         await sleep(PRESS_GAP);
         const chat0 = chats.length, bar0 = CAPTURE.calls.length;
@@ -415,10 +416,10 @@ test("flow: the main story at 160×120 through the real shutter — three quick 
         const dev = startSampler();
         await queueEmpty(1200);
         await sleep(12);
-        info("developing three 160×120 frames in the camera (emulated BDS)", dev.stop());
+        info("developing three frames in the camera (emulated BDS)", { ...dev.stop(), ...M.ENGINE.darkroom.status().last });
         const snaps = snapshotsOf(sim);
-        const res = snaps.map((s) => snapshotCheck(s, want));
-        check("three snapshots: P2, 160×120, ≤ 12,000 bytes, each exactly develop() of its stored frame", snaps.length === 3 && res.every((x) => x.ok) && JSON.stringify(res.map((x) => x.fr).sort()) === "[0,1,2]", res.map((x) => x.detail));
+        const res = await snapshotChecks(snaps, want);
+        check(`three snapshots: ${SHOT.format}, ${SHOT.pw}×${SHOT.ph}, ≤ 12,000 bytes, each exactly the development of its stored frame`, snaps.length === 3 && res.every((x) => x.ok) && JSON.stringify(res.map((x) => x.fr).sort()) === "[0,1,2]", res.map((x) => x.detail));
         const camDev = camAt(sim);
         check("the film stays in the camera: n 3 (the next frame is 4), dev [0,1,2], the codes kept", camDev?.film?.roll === roll && camDev.film.n === 3 && JSON.stringify(camDev.film.dev) === "[0,1,2]" && camDev.film.m === "p1p1p1", camDev?.film);
         const rollAfter = rollInfo(M.ctx.store, roll);
@@ -430,13 +431,13 @@ test("flow: the main story at 160×120 through the real shutter — three quick 
 
         // ── 5. the snapshot viewer ──
         const s0 = snaps.find((s) => decodeSnapshot(s.snap, s.pic).snap?.fr === 0) ?? snaps[0];
-        const codes0 = want.get(0);
+        const pic0 = await pictureOf(s0), body0 = pic0 ? tcText(pic0.codes, pic0.w, pic0.h) : "no picture";
         sim.selectedSlotIndex = s0.slot;
         await sleep(PRESS_GAP);
         const rs = await drive(async () => { sim.useItemInSlot(s0.slot); }, [press(K.details)], 30);
         const sv = shownTo(rs, sim);
-        check("Look with the snapshot: titled 'Snapshot' under the 160-wide marker, the body = its 120 rows of 160 true-colour glyphs", is160(sv[0]) && captionOf(sv[0]?.title)?.translate === K.snapshot &&
-            sv[0]?.body === tcText(codes0, 160, 120), { title: sv[0]?.title, picture: parsePicture(typeof sv[0]?.body === "string" ? sv[0].body : "") && { ...parsePicture(sv[0].body), values: undefined } });
+        check(`Look with the snapshot: titled 'Snapshot' under the ${SHOT.pw}-wide marker, the body = its ${SHOT.ph} rows of ${SHOT.pw} true-colour glyphs`, isPic(sv[0], SHOT.pw) && captionOf(sv[0]?.title)?.translate === K.snapshot &&
+            pic0?.w === SHOT.pw && pic0.h === SHOT.ph && sv[0]?.body === body0, { title: sv[0]?.title, picture: parsePicture(typeof sv[0]?.body === "string" ? sv[0].body : "") && { ...parsePicture(sv[0].body), values: undefined } });
         check("[Details]: the caption card (who, where, 'Full color ∙ Plain view ∙ 1×')", hasKey(sv[1]?.body, "filmcam.msg.caption.by") && hasKey(sv[1]?.body, "filmcam.process.color") && hasKey(sv[1]?.body, "filmcam.mode.plain"), sv[1]?.body);
 
         // ── 6. a Photo Frame ──
@@ -453,7 +454,7 @@ test("flow: the main story at 160×120 through the real shutter — three quick 
         await sleep(PRESS_GAP);
         const rf = await drive(async () => { sim.useItemInSlotOnBlock(2, framePos, Direction.North, { x: 0.5, y: 0.5, z: 0.5 }); }, [press(K.take)], 30);
         const fv = shownTo(rf, sim)[0];
-        check("a tap on the full frame opens it: the same picture under the 160-wide marker, [Take the snapshot] first", is160(fv) && fv.body === tcText(codes0, 160, 120) && buttonKeys(fv)[0] === K.take, { title: fv?.title, buttons: buttonKeys(fv) });
+        check("a tap on the full frame opens it: the same picture under its width's marker, [Take the snapshot] first", isPic(fv, SHOT.pw) && fv.body === body0 && buttonKeys(fv)[0] === K.take, { title: fv?.title, buttons: buttonKeys(fv) });
         await sleep(5);
         const back = snapshotsOf(sim).find((s) => s.pic === s0.pic && s.snap === s0.snap);
         check("[Take the snapshot]: the same item is back in the inventory, the record gone", !!back && snapshotsOf(sim).length === 3 && !M.ctx.frames.index.has(fkey), { snaps: snapshotsOf(sim).length });
@@ -473,12 +474,11 @@ test("flow: the main story at 160×120 through the real shutter — three quick 
         const camFull = camAt(sim);
         check("after the 12th shutter the roll is full in the camera (n 12, dev kept) and NOT rewound while its last frames expose", exposedAtLast.startsWith("-1/") && Number(exposedAtLast.split("/")[1]) >= 1 &&
             (camFull?.film ? camFull.film.n === 12 && JSON.stringify(camFull.film.dev) === "[0,1,2]" : capturesOf(roll).length === 0), { exposedAtLast, film: camFull?.film });
-        const want2 = new Map();
         await queueEmpty(2400);
         const fillStats = fillS.stop();
-        for (let i = 3; i < 12; i++) want2.set(i, developed(roll, i, "color"));
+        const want2 = rawsOf(roll, [3, 4, 5, 6, 7, 8, 9, 10, 11]);
         const frames9 = [3, 4, 5, 6, 7, 8, 9, 10, 11].map((i) => stored(roll, i));
-        check("frames 4 … 12 are stored under the roll: nine R1 records, w 160 h 120", frames9.every((f) => isV2Frame(f, sim.name)), frames9.map((f) => f && { ok: f.ok, px: f.px, w: f.header?.w, bytes: f.bytes }));
+        check("frames 4 … 12 are stored under the roll: nine records of today's form and size", frames9.every((f) => isShotFrame(f, sim.name)), frames9.map((f) => f && { ok: f.ok, px: f.px, w: f.header?.w, bytes: f.bytes }));
         const film = await waitFor(() => { const k = slotOf(sim, ITEM_EXPOSED); return k >= 0 ? { slot: k, data: items().readFilm(items().slot(sim, k)) } : undefined; }, 100, 1);
         check("the rewind came once every frame was stored: an Exposed Film naming the roll — shot 12, fr 3 … 11, the dev marks [0,1,2] carried, the codes of all twelve", film?.data?.roll === roll && film.data.shot === 12 &&
             JSON.stringify(film.data.fr) === "[3,4,5,6,7,8,9,10,11]" && JSON.stringify(film.data.dev) === "[0,1,2]" && film.data.m === "p1".repeat(12), film?.data);
@@ -494,7 +494,7 @@ test("flow: the main story at 160×120 through the real shutter — three quick 
         const rn = await drive(async () => { sim.useItemInSlot(film.slot); }, [press(K.next), press(K.next), press(K.next), press(K.prev)], 40);
         const nv = shownTo(rn, sim);
         check("Look with the film: frames 1, 2 and 3 read 'Developed' ('Frame i/12 ∙ 1×'), frame 4 is its negative under the 160-wide marker", [0, 1, 2].every((k) => hasKey(nv[k]?.body, K.developed) &&
-            argsOf(captionOf(nv[k]?.title))[0] === String(k + 1)) && is160(nv[3]) && nv[3].body === negativeBody(roll, 3) && rn.errors.length === 0, nv.map((x) => JSON.stringify(x.title).slice(0, 90)));
+            argsOf(captionOf(nv[k]?.title))[0] === String(k + 1)) && is160(nv[3]) && nv[3].body === await negativeBody(roll, 3) && rn.errors.length === 0, nv.map((x) => JSON.stringify(x.title).slice(0, 90)));
         check("…and [Previous] goes back to a 'Developed' page", hasKey(nv[4]?.body, K.developed), nv[4]?.body);
 
         // ── 9. the Darkroom Table with the film develops the rest ──
@@ -504,12 +504,12 @@ test("flow: the main story at 160×120 through the real shutter — three quick 
         const d2 = shownTo(rd, sim)[0];
         check("a tap with the film: D1 'Exposed Film ∙ frames: 9 ∙ <name>', [Develop snapshots: 9]", JSON.stringify(argsOf(findKey(d2?.body, K.film))) === JSON.stringify(["9", sim.name]) && argsOf(d2?.buttons?.[0]?.text)[0] === "9", { body: d2?.body, buttons: buttonKeys(d2) });
         const dev9 = startSampler();
-        await queueEmpty(2400);
+        await queueEmpty(4000);
         await sleep(12);
-        info("developing nine 160×120 frames of the film (emulated BDS)", dev9.stop());
+        info("developing nine frames of the film (emulated BDS)", { ...dev9.stop(), ...M.ENGINE.darkroom.status().last });
         const all = snapshotsOf(sim);
-        const res9 = all.map((s) => snapshotCheck(s, want2)).filter((x) => x.fr >= 3);
-        check("nine more snapshots (twelve in all): each P2 160×120 = develop() of its stored frame", all.length === 12 && res9.length === 9 && res9.every((x) => x.ok), res9.filter((x) => !x.ok).map((x) => x.detail));
+        const res9 = await snapshotChecks(all.filter((s) => decodeSnapshot(s.snap, s.pic).snap?.fr >= 3), want2);
+        check("nine more snapshots (twelve in all): each exactly the development of its stored frame", all.length === 12 && res9.length === 9 && res9.every((x) => x.ok), res9.filter((x) => !x.ok).map((x) => x.detail));
         check("the empty film is gone (its slot took the last snapshot) and three colour portions were used", !counts(sim)[ITEM_EXPOSED] && !counts(sim)["minecraft:red_dye"] && !counts(sim)["minecraft:yellow_dye"] && !counts(sim)["minecraft:blue_dye"], counts(sim));
         check("nothing is left in the world film store for the roll: no roll record, no frame, no part", !rollInfo(M.ctx.store, roll) && storeKeysOf(roll).length === 0, storeKeysOf(roll));
     } finally {
@@ -524,14 +524,13 @@ test("flow: the main story at 160×120 through the real shutter — three quick 
 }, { nocheats: true });
 
 
-/** Develop each frame of a roll the moment its record appears (the darkroom deletes it at its commit): i → codes. */
-function watchDevelopments(roll, indices, process = "color") {
+/** Keep each frame's store record the moment it appears (the darkroom deletes it at its commit): i → the record. */
+function watchRecords(roll, indices) {
     const want = new Map();
     const id = system.runInterval(() => {
         for (const i of indices) {
-            if (want.has(i)) continue;
-            const c = developed(roll, i, process);
-            if (c) want.set(i, c);
+            const raw = want.has(i) ? undefined : readFrame(M.ctx.store, roll, i);
+            if (typeof raw === "string") want.set(i, raw);
         }
     }, 1);
     return { want, stop: () => system.clearRun(id) };
@@ -656,7 +655,7 @@ test("flow: the shot gap (v0.2) — a double tap on a block within reach takes O
             { ...three, ticks: system.currentTick - t0 });
         await queueEmpty();
         const frames = [0, 1, 2, 3, 4, 5, 6].map((i) => stored(roll, i));
-        check("seven frames are in the store (R1, 160×120) — one per accepted press, none for a dropped one", frames.every((f) => isV2Frame(f, sim.name)) && rollInfo(M.ctx.store, roll)?.next === 7 && camAt(sim)?.film?.n === 7,
+        check("seven frames are in the store — one per accepted press, none for a dropped one", frames.every((f) => isShotFrame(f, sim.name)) && rollInfo(M.ctx.store, roll)?.next === 7 && camAt(sim)?.film?.n === 7,
             { next: rollInfo(M.ctx.store, roll)?.next, n: camAt(sim)?.film?.n });
     } finally {
         world.beforeEvents.playerInteractWithBlock.unsubscribe(onTap);
@@ -668,7 +667,7 @@ test("flow: the shot gap (v0.2) — a double tap on a block within reach takes O
 }, { nocheats: true });
 
 // ── the awkward moments ────────────────────────────────────────────────────────
-test("flow: [Develop] at the table while the player's own three frames still expose — no 'Camera busy': D1 plans them ('frames: 3', [Develop snapshots: 3]), the job queues behind the captures ('Developing… wait for the snapshots'), nothing is consumed until it commits; then three P2 160×120 snapshots; a tap a few seconds later: 'Nothing to develop yet'", async () => {
+test("flow: [Develop] at the table while the player's own three frames still expose — no 'Camera busy': D1 plans them ('frames: 3', [Develop snapshots: 3]), the job queues behind the captures ('Developing… wait for the snapshots'), nothing is consumed until it commits; then three snapshots; a tap a few seconds later: 'Nothing to develop yet'", async () => {
     const tablePos = { x: S.ax, y: Y, z: S.z + 2 };
     let roll, watch;
     scriptedStart();
@@ -685,7 +684,7 @@ test("flow: [Develop] at the table while the player's own three frames still exp
         // the first frame's job is held (the E2E seam): all three frames are still in the queue at the table
         const shot = await shootN(sim, 3, { onShot(i, k) { if (k === 1) hold(jobsOf(sim)[0], 300); } });
         roll = camAt(sim)?.film?.roll;
-        watch = watchDevelopments(roll, [0, 1, 2]);
+        watch = watchRecords(roll, [0, 1, 2]);
         check("three frames taken, all three still exposing (no record yet)", JSON.stringify(shot.taken) === "[0,1,2]" && capturesOf(roll).length === 3 && !stored(roll, 0), { shot, pending: capturesOf(roll).length });
         check("Jump lowers the camera", await lower(sim));
         dim.setBlockType(tablePos, TABLE);
@@ -714,8 +713,8 @@ test("flow: [Develop] at the table while the player's own three frames still exp
         await sleep(12);
         watch.stop();
         const snaps = snapshotsOf(sim);
-        const res = snaps.map((s) => snapshotCheck(s, watch.want));
-        check("when the frames were stored the job developed all three: P2 160×120 snapshots = develop() of the stored frames", snaps.length === 3 && res.every((x) => x.ok) &&
+        const res = await snapshotChecks(snaps, watch.want);
+        check("when the frames were stored the job developed all three: snapshots = the developments of the stored frames", snaps.length === 3 && res.every((x) => x.ok) &&
             JSON.stringify(res.map((x) => x.fr).sort()) === "[0,1,2]", res.map((x) => x.detail));
         const cam = camAt(sim);
         check("one colour portion consumed at the commit; the camera keeps its film (n 3, dev [0,1,2]); only the roll record is left in the store", counts(sim)["minecraft:red_dye"] === 1 &&
@@ -776,7 +775,7 @@ test("flow: the eject while frames still expose — the camera menu shows 'Film:
         const film = k >= 0 ? items().readFilm(items().slot(sim, k)) : null;
         check("Eject: an Exposed Film with both frames (shot 2, fr [0,1], no dev key), the camera empty, 'Film ejected: develop it …'", film?.roll === roll && film.shot === 2 && JSON.stringify(film.fr) === "[0,1]" &&
             film.dev === undefined && camAt(sim)?.film === null && (!CHAT.ok || chatWith(chat0, sim.name, K.ejectedShot).length === 1), film);
-        check("both frames are in the store: R1, 160×120", isV2Frame(stored(roll, 0), sim.name) && isV2Frame(stored(roll, 1), sim.name));
+        check("both frames are in the store, records of today's form and size", isShotFrame(stored(roll, 0), sim.name) && isShotFrame(stored(roll, 1), sim.name));
     } finally {
         captureEnd();
         scriptedEnd();
@@ -785,7 +784,7 @@ test("flow: the eject while frames still expose — the camera menu shows 'Film:
     }
 }, { nocheats: true });
 
-test("flow: a v0.1 roll shot on in v0.2 — a camera from a 0.1.2 world (nine 80×60 W1 frames) takes its last three frames at 160×120; the rewind waits for them (a press on the full roll: 'Camera busy'); ONE Exposed Film with both kinds: each negative under its own size's marker, the darkroom develops all twelve (nine 80×60 and three 160×120 P2 snapshots), the store ends empty", async () => {
+test("flow: a v0.1 roll shot on today — a camera from a 0.1.2 world (nine 80×60 W1 frames) takes its last three frames with today's shutter; the rewind waits for them (a press on the full roll: 'Camera busy'); ONE Exposed Film with both kinds: each negative under its own size's marker, the darkroom develops all twelve (nine 80×60 and three 160×120 P2 snapshots), the store ends empty", async () => {
     const tablePos = { x: S.ax, y: Y, z: S.z + 2 };
     let roll;
     scriptedStart();
@@ -813,25 +812,24 @@ test("flow: a v0.1 roll shot on in v0.2 — a camera from a 0.1.2 world (nine 80
         const film = await waitFor(() => { const k = slotOf(sim, ITEM_EXPOSED); return k >= 0 ? { slot: k, data: items().readFilm(items().slot(sim, k)) } : undefined; }, 100, 1);
         check("the rewind came after the last frame was stored: one Exposed Film, shot 12, fr 0 … 11, no dev key (a v0.1-identical item)", film?.data?.roll === roll && film.data.shot === 12 &&
             JSON.stringify(film.data.fr) === JSON.stringify([...Array(12).keys()]) && film.data.dev === undefined && camAt(sim)?.film === null, film?.data);
-        check("the three new frames are R1 160×120 beside the nine W1 80×60 ones", [9, 10, 11].every((i) => isV2Frame(stored(roll, i), sim.name)) && [0, 4, 8].every((i) => stored(roll, i)?.px === "W1:"));
-        const want = new Map([...Array(12).keys()].map((i) => [i, developed(roll, i, "color")]));
+        check(`the three new frames are ${SHOT.px} ${SHOT.w}×${SHOT.h} beside the nine W1 80×60 ones`, [9, 10, 11].every((i) => isShotFrame(stored(roll, i), sim.name)) && [0, 4, 8].every((i) => stored(roll, i)?.px === "W1:"));
+        const want = rawsOf(roll, [...Array(12).keys()]);
         sim.selectedSlotIndex = film.slot;
         await sleep(PRESS_GAP);
         const rn = await drive(async () => { sim.useItemInSlot(film.slot); }, [press(K.prev), press(K.next)], 40);
         const nv = shownTo(rn, sim);
-        check("its negatives: frame 1 (v0.1, 80×60) under the 80-wide marker, [Previous] → frame 12 (160×120) under the 160-wide marker, each the frame's own negative", nv[0]?.title?.rawtext?.[0]?.text === `${PICTURE_MARKERS[80]}§r` &&
-            nv[0].body === negativeBody(roll, 0) && is160(nv[1]) && nv[1].body === negativeBody(roll, 11) && rn.errors.length === 0, nv.map((x) => JSON.stringify(x.title).slice(0, 90)));
+        check("its negatives: frame 1 (v0.1, 80×60) under the 80-wide marker, [Previous] → frame 12 (today's) under the 160-wide marker, each the frame's own negative", isPic(nv[0], 80) &&
+            nv[0].body === await negativeBody(roll, 0) && is160(nv[1]) && nv[1].body === await negativeBody(roll, 11) && rn.errors.length === 0, nv.map((x) => JSON.stringify(x.title).slice(0, 90)));
         dim.setBlockType(tablePos, TABLE);
         await sleep(PRESS_GAP);
         const rd = await drive(async () => { tapTable(sim, film.slot, tablePos); }, [press(K.develop)], 5);
         check("the table: 'Exposed Film ∙ frames: 12', [Develop snapshots: 12]", argsOf(findKey(shownTo(rd, sim)[0]?.body, K.film))[0] === "12" && argsOf(shownTo(rd, sim)[0]?.buttons?.[0]?.text)[0] === "12", buttonKeys(shownTo(rd, sim)[0]));
         await queueEmpty(2400);
         await sleep(12);
-        const snaps = snapshotsOf(sim).map((s) => ({ s, d: decodeSnapshot(s.snap, s.pic) }));
-        const good = (x) => x.d.ok === true && x.d.format === "P2" && sameCodes(x.d.codes, want.get(x.d.snap.fr)) && utf8Bytes(x.s.snap) + utf8Bytes(x.s.pic) <= 12000;
-        const sizes = snaps.map((x) => (x.d.ok ? `${x.d.snap.fr}:${x.d.snap.h.w}x${x.d.snap.h.h}` : "bad")).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
-        check("twelve snapshots, each develop() of its frame as a P2 picture of the frame's own size: nine 80×60, three 160×120", snaps.length === 12 && snaps.every(good) &&
-            JSON.stringify(sizes) === JSON.stringify([...Array(9).keys()].map((i) => `${i}:80x60`).concat(["9:160x120", "10:160x120", "11:160x120"])), sizes);
+        const snaps = snapshotsOf(sim), res = await snapshotChecks(snaps, want);
+        const sizes = res.map((x) => `${x.fr}:${x.detail.picture?.join("x")}`).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+        check(`twelve snapshots, each the development of its frame at that frame's own size: nine 80×60, three ${SHOT.pw}×${SHOT.ph}`, snaps.length === 12 && res.every((x) => x.ok) &&
+            JSON.stringify(sizes) === JSON.stringify([...Array(9).keys()].map((i) => `${i}:80x60`).concat([9, 10, 11].map((i) => `${i}:${SHOT.pw}x${SHOT.ph}`))), { sizes, bad: res.filter((x) => !x.ok).map((x) => x.detail) });
         check("the film is gone and nothing is left in the store for the roll", !counts(sim)[ITEM_EXPOSED] && !rollInfo(M.ctx.store, roll) && storeKeysOf(roll).length === 0, storeKeysOf(roll));
     } finally {
         captureEnd();
@@ -851,17 +849,13 @@ test("flow: the roll's last three frames, then [Develop] at the table at once �
         buildStage();
         const sim = await photographer("ff_last", S.ax);
         check("the harness observes the player's actionbar and chat", proveCapture(sim) && proveChat(sim));
-        const c = loadedCamera(sim, { shot: 9, w: 160, h: 120, slot: 0 }); // nine 160×120 frames already on the roll
+        const c = loadedCamera(sim, { shot: 9, w: 160, h: 120, slot: 0 }); // nine of v0.2's 160×120 frames already on the roll
         roll = c.roll;
         dyes(sim, 3);
-        const want = new Map();
-        for (let i = 0; i < 9; i++) { // one development a tick (≈ 35 ms each)
-            want.set(i, developed(roll, i, "color"));
-            await sleep(1);
-        }
+        const want = rawsOf(roll, [...Array(9).keys()]);
         check("a real press raises the camera", await raise(sim));
         const shot = await shootN(sim, 3, { onShot(i, k) { if (k === 1) hold(jobsOf(sim)[0], 300); } });
-        watch = watchDevelopments(roll, [9, 10, 11]);
+        watch = watchRecords(roll, [9, 10, 11]);
         check("the roll's last three frames are taken (10, 11, 12) and still exposing: the camera is full, not rewound", JSON.stringify(shot.taken) === "[9,10,11]" && capturesOf(roll).length === 3 && camAt(sim)?.film?.n === 12, shot);
         check("Jump lowers the camera", await lower(sim));
         dim.setBlockType(tablePos, TABLE);
@@ -881,10 +875,10 @@ test("flow: the roll's last three frames, then [Develop] at the table at once �
         await queueEmpty(2400);
         await sleep(12);
         watch.stop();
-        for (const [i, codes] of watch.want) want.set(i, codes);
+        for (const [i, raw] of watch.want) want.set(i, raw);
         const snaps = snapshotsOf(sim);
-        const res = snaps.map((s) => snapshotCheck(s, want));
-        check("twelve snapshots: each P2 160×120 = develop() of its frame — the three shot seconds ago included; never 'Something changed'", snaps.length === 12 && res.every((x) => x.ok) &&
+        const res = await snapshotChecks(snaps, want);
+        check("twelve snapshots: each the development of its frame — the three shot seconds ago included; never 'Something changed'", snaps.length === 12 && res.every((x) => x.ok) &&
             actionbarWith(bar0, sim.name, K.changed).length === 0 && (!CHAT.ok || chatWith(chat0, sim.name, K.darkDone).length === 1), res.filter((x) => !x.ok).map((x) => x.detail));
         // the pending retry (every 40 ticks) rewinds after the development: every frame is developed → no Exposed Film
         await waitFor(() => camAt(sim)?.film === null, 100, 2);
@@ -929,7 +923,7 @@ test("flow: the photographer leaves the world with three frames still exposing a
         await queueEmpty();
         await sleep(3);
         const frames = [0, 1, 2].map((i) => stored(roll, i));
-        check("all three frames were stored while the photographer was away: R1, 160×120, theirs, in order", frames.every((f) => isV2Frame(f, leaverName)) && frames[0].header.tick < frames[1].header.tick &&
+        check("all three frames were stored while the photographer was away: today's form and size, theirs, in order", frames.every((f) => isShotFrame(f, leaverName)) && frames[0].header.tick < frames[1].header.tick &&
             frames[1].header.tick < frames[2].header.tick && rollInfo(M.ctx.store, roll)?.next === 3, frames.map((f) => f && { ok: f.ok, tick: f.header?.tick, bytes: f.bytes }));
         check("the roll stays theirs while they are offline (hold = the leaver: never pruned automatically), no engine error", rollInfo(M.ctx.store, roll)?.hold === leaverId && M.ctx.health.errorCount === e0,
             { hold: rollInfo(M.ctx.store, roll)?.hold, errors: M.ctx.health.errorCount - e0 });
@@ -943,12 +937,14 @@ test("flow: the photographer leaves the world with three frames still exposing a
         let opened;
         const rv = await drive(async () => { opened = M.ENGINE.viewer.openCameraFrames(back); }, [press(K.next), press(K.next)], 40);
         const v = shownTo(rv, back);
-        check("[View frames]: three negatives under the 160-wide marker, none 'Being exposed…', none blank", opened === true && v.length === 3 && [0, 1, 2].every((k) => is160(v[k]) && v[k].body === negativeBody(roll, k)),
+        const negs = [];
+        for (const k of [0, 1, 2]) negs.push(await negativeBody(roll, k));
+        check("[View frames]: three negatives under the 160-wide marker, none 'Being exposed…', none blank", opened === true && v.length === 3 && [0, 1, 2].every((k) => is160(v[k]) && v[k].body === negs[k]),
             v.map((x) => JSON.stringify(x.title).slice(0, 80)));
         check("the camera raises again", await raise(back));
         const next = await shoot(back);
         await queueEmpty();
-        check("the next shot is frame 4 of the same roll (index 3), stored", next === 3 && isV2Frame(stored(roll, 3), back.name) && camAt(back)?.film?.n === 4, { next, n: camAt(back)?.film?.n });
+        check("the next shot is frame 4 of the same roll (index 3), stored", next === 3 && isShotFrame(stored(roll, 3), back.name) && camAt(back)?.film?.n === 4, { next, n: camAt(back)?.film?.n });
     } finally {
         captureEnd();
         scriptedEnd();
@@ -974,7 +970,7 @@ test("flow: the camera handed to another player with three frames still exposing
         check("a real press raises the photographer's camera", await raise(a));
         const shot = await shootN(a, 3, { onShot(i, k) { if (k === 1) hold(jobsOf(a)[0], 300); } });
         roll = camAt(a)?.film?.roll;
-        watch = watchDevelopments(roll, [0, 1, 2]);
+        watch = watchRecords(roll, [0, 1, 2]);
         check("three frames taken, all three still exposing", JSON.stringify(shot.taken) === "[0,1,2]" && capturesOf(roll).length === 3, shot);
         check("Jump lowers the camera", await lower(a));
         // the hand-over (a drop and a pick-up, a chest, a trade: the item's data is byte-exact, F40)
@@ -1003,8 +999,8 @@ test("flow: the camera handed to another player with three frames still exposing
         await sleep(12);
         watch.stop();
         const snaps = snapshotsOf(b);
-        const res = snaps.map((s) => snapshotCheck(s, watch.want));
-        check("three snapshots in the holder's inventory: P2 160×120 = develop() of the frames", snaps.length === 3 && res.every((x) => x.ok) && snapshotsOf(a).length === 0, res.map((x) => x.detail));
+        const res = await snapshotChecks(snaps, watch.want);
+        check("three snapshots in the holder's inventory: the developments of the frames", snaps.length === 3 && res.every((x) => x.ok) && snapshotsOf(a).length === 0, res.map((x) => x.detail));
         const who = snaps.map((s) => decodeSnapshot(s.snap, s.pic)).map((d) => (d.ok ? [d.snap.h.by, d.snap.dev?.by] : ["?", "?"]));
         check("each names the photographer in its header and the developer in snap.dev", who.length === 3 && who.every(([by, dev]) => by === a.name && dev === b.name), who);
         const camB = camAt(b);
@@ -1016,7 +1012,7 @@ test("flow: the camera handed to another player with three frames still exposing
         const next = await shoot(b);
         await queueEmpty();
         const f3 = stored(roll, 3);
-        check("…and shoots on: frame 4 (index 3) of the same roll, the holder's picture on the photographer's roll", next === 3 && isV2Frame(f3, b.name) && camAt(b)?.film?.n === 4 && camAt(b)?.film?.by === a.name, { next, by: f3?.header?.by, film: camAt(b)?.film });
+        check("…and shoots on: frame 4 (index 3) of the same roll, the holder's picture on the photographer's roll", next === 3 && isShotFrame(f3, b.name) && camAt(b)?.film?.n === 4 && camAt(b)?.film?.by === a.name, { next, by: f3?.header?.by, film: camAt(b)?.film });
     } finally {
         watch?.stop();
         captureEnd();
@@ -1066,7 +1062,7 @@ test("flow: two photographers (the iPad and the PS5) shoot three frames each in 
         const order = sampler.captures.map((c) => `${c.roll === rollA ? "A" : c.roll === rollB ? "B" : "?"}${c.i + 1}`);
         check("the captures ran in the order of the presses: A1 B1 A2 B2 A3 B3 — the second player's first frame before the first player's second", JSON.stringify(order) === '["A1","B1","A2","B2","A3","B3"]', order);
         const fa = [0, 1, 2].map((i) => stored(rollA, i)), fb = [0, 1, 2].map((i) => stored(rollB, i));
-        check("all six frames are stored, three on each roll, each its photographer's: R1, 160×120", fa.every((f) => isV2Frame(f, a.name)) && fb.every((f) => isV2Frame(f, b.name)) && rollInfo(M.ctx.store, rollA)?.next === 3 &&
+        check("all six frames are stored, three on each roll, each its photographer's, of today's form and size", fa.every((f) => isShotFrame(f, a.name)) && fb.every((f) => isShotFrame(f, b.name)) && rollInfo(M.ctx.store, rollA)?.next === 3 &&
             rollInfo(M.ctx.store, rollB)?.next === 3, { a: fa.map((f) => f?.ok), b: fb.map((f) => f?.ok) });
         info("two photographers, three frames each in the same ticks (emulated BDS)", { ticksFromFirstPressToLastStored: tAll, ...stats, perCapture: sampler.captures.map((c, k) => ({ frame: order[k], jobTicks: c.jobTicks, scriptMs: c.scriptMs, shutterToStored: c.shutterToStored, rays: c.rays, copied: c.copied })) });
         check("the server kept ≥ 17 TPS while six frames exposed (a sanity bound, not a budget)", stats.tps >= 17, stats);
@@ -1108,9 +1104,9 @@ const rising = (list) => list.every((v, k) => Number.isFinite(v) && (k === 0 || 
  * its shutter, or the end of the capture before it — to its job's start. Captures first: 1 (the next tick boundary),
  * or up to a turn of the development more; the FIFO queue: the rest of the development.
  */
-const startDelays = (list) => list.map((c, k) => (c.endTick - c.jobTicks) - Math.max(c.endTick - c.shutterToStored, k > 0 ? list[k - 1].endTick : 0));
+export const startDelays = (list) => list.map((c, k) => (c.endTick - c.jobTicks) - Math.max(c.endTick - c.shutterToStored, k > 0 ? list[k - 1].endTick : 0));
 /** Watch the queue every tick while a development is in it: is it set aside while a capture holds the slot? */
-function watchDevelopment(dev) {
+export function watchDevelopment(dev) {
     const seen = { ticks: 0, aside: 0, asideWhileACaptureRuns: 0, activeWhileACaptureWaits: 0 };
     const id = system.runInterval(() => {
         const st = M.ctx.queue.status();
@@ -1139,21 +1135,17 @@ test("flow: shots while a development runs (captures before developments) — th
         const b = spawnSim("ff_dev_b", S.bx, S.z, 0); // first: both have stood still long enough when A has
         const a = await photographer("ff_dev_a", S.ax);
         check("the harness observes both players' actionbar and chat", proveCapture(a) && proveCapture(b) && proveChat(a) && proveChat(b));
-        rollA = loadedCamera(a, { shot: 9, w: 160, h: 120, slot: 0 }).roll; // nine 160×120 frames on the developer's roll
+        rollA = loadedCamera(a, { shot: 9, w: 160, h: 120, slot: 0 }).roll; // nine of v0.2's 160×120 frames on the developer's roll
         dyes(a, 4);
         camera(b, { slot: 0 });
         filmRolls(b, 1, 1);
-        const want = new Map();
-        for (let i = 0; i < 9; i++) { // one development a tick
-            want.set(i, developed(rollA, i, "color"));
-            await sleep(1);
-        }
+        const want = rawsOf(rollA, [...Array(9).keys()]);
         b.useItemInSlot(0);
         await waitFor(() => isUp(b), 12, 1);
         check("the other player's camera is raised", isUp(b));
         dim.setBlockType(tablePos, TABLE);
         await sleep(PRESS_GAP);
-        // the development runs at captureLoad light (2.5 ms a tick, read when the job starts): long enough for the presses
+        // the development runs at captureLoad light (5 ms a tick, read when the job starts): long enough for the presses
         // below whatever the host's speed; the captures run at the normal budget
         M.ctx.settings.save({ ...defaults(), captureLoad: "light" });
         const chat0 = chats.length, bar0 = CAPTURE.calls.length;
@@ -1184,7 +1176,7 @@ test("flow: shots while a development runs (captures before developments) — th
         check("every press was taken at once (the instant shutter): the developer's camera counts n 11, the other player's n 3, nobody read 'Camera busy' — and the development is still in the queue (the premise of the checks below)",
             camAt(a)?.film?.n === 11 && camAt(b)?.film?.n === 3 && queued.includes("develop:A") && actionbarWith(bar0, a.name, K.busy).length === 0 && actionbarWith(bar0, b.name, K.busy).length === 0,
             { a: camAt(a)?.film?.n, b: camAt(b)?.film?.n, queued, busyA: actionbarWith(bar0, a.name, K.busy).length, busyB: actionbarWith(bar0, b.name, K.busy).length });
-        const tDevEnd = await waitFor(() => (jobsOf(a).some((j) => j.kind === "develop") ? undefined : system.currentTick), JOB_MAX_TICKS, 1);
+        const tDevEnd = await waitFor(() => (jobsOf(a).some((j) => j.kind === "develop") ? undefined : system.currentTick), JOB_MAX_TICKS * dev.data.frames.length, 1);
         await queueEmpty(2400);
         const tAll = system.currentTick;
         await sleep(12);
@@ -1205,22 +1197,22 @@ test("flow: shots while a development runs (captures before developments) — th
         check("…while it stood aside the developer read 'Developing… N% ∙ paused while frames finish' (v0.2 texts round: a number standing still read as stuck), and the running line again once it resumed",
             pausedAndResumed(seq), seq.filter((x, k) => k === 0 || x.paused !== seq[k - 1].paused || x.v !== seq[k - 1].v));
         const snaps = snapshotsOf(a);
-        const res = snaps.map((s) => snapshotCheck(s, want));
-        check("the development committed: nine P2 160×120 snapshots = develop() of the nine frames, 'Snapshots developed: 9', never 'Something changed'", snaps.length === 9 && res.every((x) => x.ok) &&
+        const res = await snapshotChecks(snaps, want);
+        check("the development committed: nine snapshots = the developments of the nine frames, 'Snapshots developed: 9', never 'Something changed'", snaps.length === 9 && res.every((x) => x.ok) &&
             (!CHAT.ok || chatWith(chat0, a.name, K.darkDone).length === 1) && actionbarWith(bar0, a.name, K.changed).length === 0, res.filter((x) => !x.ok).map((x) => x.detail));
         const camA = camAt(a);
         check("…and marked them on the camera as it was then: dev 0 … 8, n still 11 with the two new frames' codes — nothing of the shots was overwritten", camA?.film?.roll === rollA && camA.film.n === 11 &&
             JSON.stringify(camA.film.dev) === JSON.stringify([...Array(9).keys()]) && camA.film.m === "p1".repeat(11), camA?.film);
         const fa = [9, 10].map((i) => stored(rollA, i)), fb = [0, 1, 2].map((i) => stored(rollB, i));
-        check("no frame was lost while the development ran: the developer's frames 10 and 11 and the other player's three are stored (R1, 160×120), each roll in the order of its presses", fa.every((f) => isV2Frame(f, a.name)) &&
-            fb.every((f) => isV2Frame(f, b.name)) && fa[0].header.tick < fa[1].header.tick && fb[0].header.tick < fb[1].header.tick && fb[1].header.tick < fb[2].header.tick &&
+        check("no frame was lost while the development ran: the developer's frames 10 and 11 and the other player's three are stored, each roll in the order of its presses", fa.every((f) => isShotFrame(f, a.name)) &&
+            fb.every((f) => isShotFrame(f, b.name)) && fa[0].header.tick < fa[1].header.tick && fb[0].header.tick < fb[1].header.tick && fb[1].header.tick < fb[2].header.tick &&
             JSON.stringify([...(rollInfo(M.ctx.store, rollA)?.frames ?? [])].sort((x, y) => x - y)) === "[9,10]" && rollInfo(M.ctx.store, rollB)?.next === 3 &&
             chatWith(chat0, a.name, "filmcam.capture.lost").length === 0 && chatWith(chat0, b.name, "filmcam.capture.lost").length === 0,
             { a: fa.map((f) => f?.header?.tick), b: fb.map((f) => f?.header?.tick), framesA: [...(rollInfo(M.ctx.store, rollA)?.frames ?? [])] });
         check("each frame carries the pose of its own press (the shutter tick in its header)", fa[0]?.header?.tick >= pressTick.a[0] && fa[0].header.tick <= pressTick.a[0] + 2 &&
             fb[2]?.header?.tick >= pressTick.b[2] && fb[2].header.tick <= pressTick.b[2] + 2, { header: [fa[0]?.header?.tick, fb[2]?.header?.tick], presses: pressTick });
         const elapsed = tDevEnd !== undefined ? tDevEnd - devStarted : null;
-        info("SHOTS DURING A DEVELOPMENT, captures first (nine 160×120 frames in the camera, the job at captureLoad light = 2.5 ms a tick; five captures at the normal budget; emulated BDS)", {
+        info("SHOTS DURING A DEVELOPMENT, captures first (nine 160×120 frames in the camera, the job at captureLoad light = 5 ms a tick; five captures at the normal budget; emulated BDS)", {
             perCapture: sampler.captures.map((c, k) => ({ frame: order[k], ticksFromShutterToStored: c.shutterToStored, jobTicks: c.jobTicks, scriptMs: c.scriptMs })),
             development: { ownTicks: elapsed === null ? null : elapsed - dev.asideTicks, ticksSetAside: dev.asideTicks, elapsedTicks: elapsed, ticksFromThePressToItsCommit: tDevEnd !== undefined ? tDevEnd - dev.enqueuedTick : null },
             ticksFromTheDevelopPressToTheLastFrameStored: Math.max(...sampler.captures.map((c) => c.endTick)) - dev.enqueuedTick, ticksUntilTheQueueWasEmpty: tAll - dev.enqueuedTick, tps: st.tps, maxTickMs: st.maxTickMs, maxSliceMs: st.maxSliceMs, queueWatch: watch.seen,
@@ -1246,7 +1238,7 @@ test("flow: shots while a development runs (captures before developments) — th
     }
 });
 
-test("flow: a 12-frame development and the cameras (captures before developments) — while a film of twelve frames develops, the developer's own three quick shots with their camera are three frames (the FIFO queue counted the development among a player's three jobs: 'Camera busy' on the third) and the other player's five unhurried shots, one every two seconds, are all taken: nobody reads 'Camera busy' (FIFO: the other player after three, until the development ended); every frame is stored before the development ends, none waits for it longer than one turn; the development ends with the twelve snapshots develop() gives, started once; the numbers as an info line (emulated BDS, not the iPad)", async () => {
+test("flow: a 12-frame development and the cameras (captures before developments) — while a film of twelve frames develops, the developer's own three quick shots with their camera are three frames (the FIFO queue counted the development among a player's three jobs: 'Camera busy' on the third) and the other player's five unhurried shots, one every second and a half, are all taken: nobody reads 'Camera busy' (FIFO: the other player after three, until the development ended); every frame is stored before the development ends, none waits for it longer than one turn; the development ends with the twelve snapshots develop() gives, started once; the numbers as an info line (emulated BDS, not the iPad)", async () => {
     const tablePos = { x: S.ax, y: Y, z: S.z + 2 };
     const rolls = [];
     let watch;
@@ -1264,17 +1256,13 @@ test("flow: a 12-frame development and the cameras (captures before developments
         rolls.push(film.roll);
         camera(b, { slot: 0 });
         filmRolls(b, 1, 1);
-        const want = new Map();
-        for (let i = 0; i < 12; i++) { // one development a tick
-            want.set(i, developed(film.roll, i, "color"));
-            await sleep(1);
-        }
+        const want = rawsOf(film.roll, [...Array(12).keys()]);
         b.useItemInSlot(0);
         await waitFor(() => isUp(b), 12, 1);
         check("the other player's camera is raised", isUp(b));
         dim.setBlockType(tablePos, TABLE);
         await sleep(PRESS_GAP);
-        // the development at captureLoad light (2.5 ms a tick, read when the job starts): it lasts through every press
+        // the development at captureLoad light (5 ms a tick, read when the job starts): it lasts through every press
         // below whatever the host's speed; the captures run at the normal budget
         M.ctx.settings.save({ ...defaults(), captureLoad: "light" });
         const chat0 = chats.length, bar0 = CAPTURE.calls.length;
@@ -1301,28 +1289,28 @@ test("flow: a 12-frame development and the cameras (captures before developments
             JSON.stringify(own.map((x) => x.i)) === "[0,1,2]" && own.every((x) => x.developing) && camAt(a)?.film?.n === 3 && actionbarWith(bar0, a.name, K.busy).length === 0,
             { own, n: camAt(a)?.film?.n, busy: actionbarWith(bar0, a.name, K.busy).length });
         await waitFor(() => capturesOf(rollA).length === 0, 900, 1);
-        check("…and all three are stored while the development is still unfinished", [0, 1, 2].every((i) => isV2Frame(stored(rollA, i), a.name)) && developing(), { stored: [0, 1, 2].map((i) => !!stored(rollA, i)), developing: developing() });
-        // the other player, unhurried: a frame every two seconds
+        check("…and all three are stored while the development is still unfinished", [0, 1, 2].every((i) => isShotFrame(stored(rollA, i), a.name)) && developing(), { stored: [0, 1, 2].map((i) => !!stored(rollA, i)), developing: developing() });
+        // the other player, unhurried: a frame every second and a half
         const guest = [];
         for (let k = 0; k < 5; k++) {
             const t = system.currentTick;
             const i = await shoot(b);
             guest.push({ i, tick: t, developing: developing(), pending: jobsOf(b).length });
-            await sleep(38);
+            await sleep(28);
         }
         const rollB = camAt(b)?.film?.roll;
         rolls.push(rollB);
         check("the other player's five unhurried shots were all taken (n 5) and none read 'Camera busy' — the development was in the queue at every one of them (the FIFO queue: 'Camera busy' from the fourth, until the development ended)",
             JSON.stringify(guest.map((x) => x.i)) === "[0,1,2,3,4]" && guest.every((x) => x.developing) && camAt(b)?.film?.n === 5 && actionbarWith(bar0, b.name, K.busy).length === 0 &&
             Math.max(...guest.map((x) => x.pending)) < PLAYER_CAPTURES_MAX, { guest, n: camAt(b)?.film?.n, busy: actionbarWith(bar0, b.name, K.busy).length });
-        const tDevEnd = await waitFor(() => (developing() ? undefined : system.currentTick), JOB_MAX_TICKS, 1);
+        const tDevEnd = await waitFor(() => (developing() ? undefined : system.currentTick), JOB_MAX_TICKS * dev.data.frames.length, 1);
         await queueEmpty(2400);
         await sleep(12);
         watch.stop();
         const st = sampler.stop();
         const mine = sampler.captures.filter((c) => c.roll === rollA), theirs = sampler.captures.filter((c) => c.roll === rollB);
-        check("all eight frames are stored (R1, 160×120, each roll in order), every one before the development ended", mine.length === 3 && theirs.length === 5 && sampler.captures.every((c) => c.outcome === "stored") &&
-            [0, 1, 2, 3, 4].every((i) => isV2Frame(stored(rollB, i), b.name)) && tDevEnd !== undefined && sampler.captures.every((c) => c.endTick < tDevEnd) &&
+        check("all eight frames are stored (each roll in order), every one before the development ended", mine.length === 3 && theirs.length === 5 && sampler.captures.every((c) => c.outcome === "stored") &&
+            [0, 1, 2, 3, 4].every((i) => isShotFrame(stored(rollB, i), b.name)) && tDevEnd !== undefined && sampler.captures.every((c) => c.endTick < tDevEnd) &&
             chatWith(chat0, a.name, "filmcam.capture.lost").length === 0 && chatWith(chat0, b.name, "filmcam.capture.lost").length === 0,
             { developmentEnded: tDevEnd, stored: sampler.captures.map((c) => c.endTick), outcomes: sampler.captures.map((c) => c.outcome) });
         const delays = startDelays(sampler.captures);
@@ -1331,13 +1319,13 @@ test("flow: a 12-frame development and the cameras (captures before developments
         check("the development stood aside while captures held the slot — never the active job while an older capture waited (but in its turn)", watch.seen.asideWhileACaptureRuns > 0 && watch.seen.activeWhileACaptureWaits === 0 && dev.asideTicks > 0, watch.seen);
         const pct = developingPercents(bar0, a.name);
         const snaps = snapshotsOf(a);
-        const res = snaps.map((s) => snapshotCheck(s, want));
-        check("the development was resumed, never started again (one start tick, 'Developing… N%' never went back) and committed: twelve P2 160×120 snapshots = develop() of the twelve frames, 'Snapshots developed: 12', never 'Something changed', the film and its roll gone",
+        const res = await snapshotChecks(snaps, want);
+        check("the development was resumed, never started again (one start tick, 'Developing… N%' never went back) and committed: twelve snapshots = the developments of the twelve frames, 'Snapshots developed: 12', never 'Something changed', the film and its roll gone",
             dev.startedTick === devStarted && pct.length >= 3 && rising(pct) && snaps.length === 12 && res.every((x) => x.ok) && (!CHAT.ok || chatWith(chat0, a.name, K.darkDone).length === 1) &&
             actionbarWith(bar0, a.name, K.changed).length === 0 && slotOf(a, ITEM_EXPOSED) < 0 && !rollInfo(M.ctx.store, film.roll),
             { startedTick: [devStarted, dev.startedTick], percents: pct.filter((v, k) => k === 0 || v !== pct[k - 1]), snaps: snaps.length, bad: res.filter((x) => !x.ok).map((x) => x.detail) });
         const elapsed = tDevEnd !== undefined ? tDevEnd - devStarted : null;
-        info("A 12-FRAME DEVELOPMENT AND THE CAMERAS, captures first (twelve 160×120 frames, the job at captureLoad light = 2.5 ms a tick; the developer's three quick shots, then the other player's five, one every 40 ticks; emulated BDS)", {
+        info("A 12-FRAME DEVELOPMENT AND THE CAMERAS, captures first (twelve 160×120 frames, the job at captureLoad light = 5 ms a tick; the developer's three quick shots, then the other player's five, one every 30 ticks; emulated BDS)", {
             developersShots: mine.map((c) => ({ frame: c.i + 1, ticksFromShutterToStored: c.shutterToStored, jobTicks: c.jobTicks, scriptMs: c.scriptMs })),
             otherPlayersShots: theirs.map((c) => ({ frame: c.i + 1, ticksFromShutterToStored: c.shutterToStored, jobTicks: c.jobTicks, scriptMs: c.scriptMs })),
             development: { ownTicks: elapsed === null ? null : elapsed - dev.asideTicks, ticksSetAside: dev.asideTicks, elapsedTicks: elapsed }, tps: st.tps, maxTickMs: st.maxTickMs, maxSliceMs: st.maxSliceMs, queueWatch: watch.seen,
@@ -1354,7 +1342,7 @@ test("flow: a 12-frame development and the cameras (captures before developments
     }
 });
 
-test("flow: a v0.1 camera at the table — a camera from a 0.1.2 world (nine 80×60 W1 frames, item data without dev marks) is developed IN the camera: nine P2 80×60 snapshots = develop() of the W1 frames, the film stays (n 9, dev 0 … 8), [View frames] reads 'Developed'; three more frames at 160×120 on the same roll; the rewind's Exposed Film lists them (fr 9 … 11) and carries the nine marks; its negatives: 'Developed' for the v0.1 frames, the new ones under the 160-wide marker", async () => {
+test("flow: a v0.1 camera at the table — a camera from a 0.1.2 world (nine 80×60 W1 frames, item data without dev marks) is developed IN the camera: nine P2 80×60 snapshots = develop() of the W1 frames, the film stays (n 9, dev 0 … 8), [View frames] reads 'Developed'; three more frames of today's on the same roll; the rewind's Exposed Film lists them (fr 9 … 11) and carries the nine marks; its negatives: 'Developed' for the v0.1 frames, the new ones under the 160-wide marker", async () => {
     const tablePos = { x: S.ax, y: Y, z: S.z + 2 };
     let roll;
     scriptedStart();
@@ -1369,7 +1357,7 @@ test("flow: a v0.1 camera at the table — a camera from a 0.1.2 world (nine 80�
         const old0 = stored(roll, 0);
         check("a v0.1 camera: nine W1 80×60 records under its roll, no dev key in its item data", !!old0 && old0.ok && old0.px === "W1:" && old0.header.w === 80 && old0.header.h === 60 && cam0?.film?.n === 9 &&
             cam0.film.dev === undefined && !String(inv(sim).getItem(0)?.getDynamicProperty(CAM_DP)).includes('"dev"'), { px: old0?.px, film: cam0?.film });
-        const want = new Map([...Array(9).keys()].map((i) => [i, developed(roll, i, "color")]));
+        const want = rawsOf(roll, [...Array(9).keys()]);
         dim.setBlockType(tablePos, TABLE);
         await sleep(PRESS_GAP);
         const chat0 = chats.length, bar0 = CAPTURE.calls.length;
@@ -1379,11 +1367,11 @@ test("flow: a v0.1 camera at the table — a camera from a 0.1.2 world (nine 80�
             argsOf(d1?.buttons?.[0]?.text)[0] === "9" && rt.left === 0, { first: d1?.body?.rawtext?.[0], buttons: buttonKeys(d1) });
         await queueEmpty(2400);
         await sleep(12);
-        const snaps = snapshotsOf(sim).map((s) => ({ s, d: decodeSnapshot(s.snap, s.pic) }));
-        const good = (x) => x.d.ok === true && x.d.format === "P2" && x.d.snap.h.w === 80 && x.d.snap.h.h === 60 && sameCodes(x.d.codes, want.get(x.d.snap.fr)) && SNAPSHOT_IDS[x.d.snap.p] === x.s.typeId;
-        check("nine snapshots: each a P2 80×60 picture = develop() of its v0.1 frame; 'Snapshots developed: 9'", snaps.length === 9 && snaps.every(good) &&
-            JSON.stringify(snaps.map((x) => x.d.snap?.fr).sort((p, q) => p - q)) === JSON.stringify([...Array(9).keys()]) && (!CHAT.ok || chatWith(chat0, sim.name, K.darkDone).length === 1) &&
-            actionbarWith(bar0, sim.name, K.changed).length === 0, snaps.map((x) => (x.d.ok ? `${x.d.snap.fr}:${x.d.format}:${x.d.snap.h.w}x${x.d.snap.h.h}` : "bad")));
+        const snaps = snapshotsOf(sim), res = await snapshotChecks(snaps, want), good = (x) => x.ok && x.detail.format === "P2" && x.detail.picture.join() === "80,60";
+        const read = snaps.map((s) => decodeSnapshot(s.snap, s.pic));
+        check("nine snapshots: each a P2 80×60 picture = develop() of its v0.1 frame; 'Snapshots developed: 9'", snaps.length === 9 && res.every(good) &&
+            JSON.stringify(read.map((d) => d.snap?.fr).sort((p, q) => p - q)) === JSON.stringify([...Array(9).keys()]) && (!CHAT.ok || chatWith(chat0, sim.name, K.darkDone).length === 1) &&
+            actionbarWith(bar0, sim.name, K.changed).length === 0, read.map((d) => (d.ok ? `${d.snap.fr}:${d.format}:${d.snap.h.w}x${d.snap.h.h}` : "bad")));
         const cam1 = camAt(sim);
         check("the film stays in the v0.1 camera: n 9, the nine codes kept, dev 0 … 8; the W1 records are deleted, the roll record stays (next 9)", cam1?.film?.roll === roll && cam1.film.n === 9 && cam1.film.m === cam0?.film?.m &&
             JSON.stringify(cam1.film.dev) === JSON.stringify([...Array(9).keys()]) && rollInfo(M.ctx.store, roll)?.frames.size === 0 && rollInfo(M.ctx.store, roll)?.next === 9 && storeKeysOf(roll).length === 1,
@@ -1403,7 +1391,7 @@ test("flow: a v0.1 camera at the table — a camera from a 0.1.2 world (nine 80�
         const film = await waitFor(() => { const k = slotOf(sim, ITEM_EXPOSED); return k >= 0 ? { slot: k, data: items().readFilm(items().slot(sim, k)) } : undefined; }, 100, 1);
         check("the rewind: an Exposed Film of the roll with the three new frames to develop (fr 9 … 11) and the nine marks carried (dev 0 … 8), shot 12", film?.data?.roll === roll && film.data.shot === 12 &&
             JSON.stringify(film.data.fr) === "[9,10,11]" && JSON.stringify(film.data.dev) === JSON.stringify([...Array(9).keys()]) && camAt(sim)?.film === null, film?.data);
-        check("the three new frames are R1 160×120 records", [9, 10, 11].every((i) => isV2Frame(stored(roll, i), sim.name)));
+        check("the three new frames are records of today's form and size", [9, 10, 11].every((i) => isShotFrame(stored(roll, i), sim.name)));
         await lower(sim);
         // the film into the hand (the nine snapshots filled the hotbar: it landed in the inventory's second row)
         if (film.slot !== 1) inv(sim).swapItems(film.slot, 1, inv(sim));
@@ -1412,7 +1400,7 @@ test("flow: a v0.1 camera at the table — a camera from a 0.1.2 world (nine 80�
         const rn = await drive(async () => { sim.useItemInSlot(1); }, [press(K.prev)], 40);
         const nv = shownTo(rn, sim);
         check("its negatives: frame 1 (developed in the camera) reads 'Developed', [Previous] → frame 12: its negative under the 160-wide marker", hasKey(nv[0]?.body, K.developed) && is160(nv[1]) &&
-            nv[1].body === negativeBody(roll, 11) && rn.errors.length === 0, nv.map((x) => JSON.stringify(x.title).slice(0, 90)));
+            nv[1].body === await negativeBody(roll, 11) && rn.errors.length === 0, nv.map((x) => JSON.stringify(x.title).slice(0, 90)));
     } finally {
         captureEnd();
         scriptedEnd();
@@ -1433,7 +1421,7 @@ test("flow: a worst-case frame through the whole chain — 160×120 of noise: a 
         clearStage();
         const sim = await photographer("ff_noise", S.ax);
         check("the harness observes the player's actionbar and chat", proveCapture(sim) && proveChat(sim));
-        // two frames of noise (no two neighbours alike: nothing for R1's runs, more colours than a palette holds)
+        // two of v0.2's frames, of noise (no two neighbours alike: nothing for R1's runs, more colours than a palette holds)
         const hd = frameHeader({ mode: "plain", zoom: 1, by: sim.name, byId: sim.id, w: 160, h: 120 });
         const noise = (seed) => Uint32Array.from({ length: 160 * 120 }, (_, i) => Math.imul(i + seed, 2654435761) >>> 0);
         const words = [noise(1), noise(7)];
@@ -1447,7 +1435,7 @@ test("flow: a worst-case frame through the whole chain — 160×120 of noise: a 
             partBytes.every((b) => b <= 27000) && f0.header.w === 160 && f0.header.h === 120 && f0.words.every((x, i) => x === words[0][i]), f0 && { ok: f0.ok, reason: f0.reason, bytes: f0.bytes, parts: f0.parts, partBytes });
         if (!f0?.ok) return;
         // what the single big steps cost here (one run per tick; Date.now has 1-ms steps)
-        const full = [0, 1].map((i) => developed(roll, i, "color"));
+        const full = [0, 1].map((i) => { const d = decodeStoreFrame(recs[i]); return develop(d.words, d.header, "color"); });
         const tDecode = await timeIt(() => { decodeStoreFrame(recs[0]); }, 3);
         const tDevelop = await timeIt(() => { develop(f0.words, f0.header, "color"); }, 3);
         let enc;
@@ -1462,8 +1450,8 @@ test("flow: a worst-case frame through the whole chain — 160×120 of noise: a 
         const rv = await driven;
         const v = shownTo(rv, sim);
         const v1 = getViewer().stats();
-        check("[View frames]: both noise frames as their negatives under the 160-wide marker — 120 lines of 160 glyphs, exactly develop() of the joined record", opened === true && is160(v[0]) && v[0].body === negativeBody(roll, 0) &&
-            is160(v[1]) && v[1].body === negativeBody(roll, 1) && rv.errors.length === 0, v.map((x) => JSON.stringify(x.title).slice(0, 80)));
+        check("[View frames]: both noise frames as their negatives under the 160-wide marker — 120 lines of 160 glyphs, exactly develop() of the joined record", opened === true && is160(v[0]) && v[0].body === await negativeBody(roll, 0) &&
+            is160(v[1]) && v[1].body === await negativeBody(roll, 1) && rv.errors.length === 0, v.map((x) => JSON.stringify(x.title).slice(0, 80)));
         // the Darkroom Table with the camera
         dim.setBlockType(tablePos, TABLE);
         await sleep(PRESS_GAP);
@@ -1473,7 +1461,7 @@ test("flow: a worst-case frame through the whole chain — 160×120 of noise: a 
         const rt = await drive(async () => { tapTable(sim, 0, tablePos); }, [press(K.develop)], 1);
         const d1 = shownTo(rt, sim)[0];
         const job = jobsOf(sim).find((j) => j.kind === "develop");
-        await queueEmpty(JOB_MAX_TICKS);
+        await queueEmpty(JOB_MAX_TICKS * 2);
         const tEnd = system.currentTick;
         await sleep(12);
         const sdS = sd.stop();
@@ -1591,7 +1579,7 @@ persist("flow: a partly developed film in the camera survives a restart — shot
             check("phase B: the camera is in the chest with its data byte-exact (n 3, dev [0,1])", !!saved && stack?.typeId === ITEM_CAMERA && stack.getDynamicProperty(CAM_DP) === saved.raw, stack?.getDynamicProperty(CAM_DP));
             const e = saved ? rollInfo(M.ctx.store, saved.roll) : undefined;
             const f2 = saved ? stored(saved.roll, 2) : null;
-            check("phase B: the rebuilt store has the roll with frame 3 only (next 3), byte-exact, R1 160×120", !!e && JSON.stringify([...e.frames]) === "[2]" && e.next === 3 && isV2Frame(f2, saved.by) && f2.raw.length === saved.bytes,
+            check("phase B: the rebuilt store has the roll with frame 3 only (next 3), byte-exact", !!e && JSON.stringify([...e.frames]) === "[2]" && e.next === 3 && isShotFrame(f2, saved.by) && f2.raw.length === saved.bytes,
                 e && { frames: [...e.frames], next: e.next, bytes: f2?.raw.length });
             if (!saved || !stack) return;
             buildStage();
@@ -1604,23 +1592,23 @@ persist("flow: a partly developed film in the camera survives a restart — shot
             const rv = await drive(async () => { opened = M.ENGINE.viewer.openCameraFrames(sim); }, [press(K.next), press(K.next)], 40);
             const v = shownTo(rv, sim);
             check("phase B: [View frames] — frames 1 and 2 'Developed', frame 3 its negative under the 160-wide marker", opened === true && hasKey(v[0]?.body, K.developed) && hasKey(v[1]?.body, K.developed) && is160(v[2]) &&
-                v[2].body === negativeBody(saved.roll, 2), v.map((x) => JSON.stringify(x.title).slice(0, 80)));
-            const want = new Map([[2, developed(saved.roll, 2, "color")]]);
+                v[2].body === await negativeBody(saved.roll, 2), v.map((x) => JSON.stringify(x.title).slice(0, 80)));
+            const want = rawsOf(saved.roll, [2]);
             dim.setBlockType(tablePos, TABLE);
             await sleep(PRESS_GAP);
             const rt = await drive(async () => { tapTable(sim, 0, tablePos); }, [press(K.develop)], 5);
             const d1 = shownTo(rt, sim)[0];
             await queueEmpty();
             await sleep(12);
-            const snaps = snapshotsOf(sim);
-            check("phase B: the table develops the frame that was left ('Film in the camera ∙ frames: 1'): one P2 160×120 snapshot = develop() of it; dev [0,1,2], n 3", argsOf(d1?.body?.rawtext?.[0])[0] === "1" && snaps.length === 1 &&
-                snapshotCheck(snaps[0], want).ok && JSON.stringify(camAt(sim)?.film?.dev) === "[0,1,2]" && camAt(sim)?.film?.n === 3, { d1: d1?.body?.rawtext?.[0], snap: snaps[0] && snapshotCheck(snaps[0], want).detail, film: camAt(sim)?.film });
+            const snaps = snapshotsOf(sim), res = await snapshotChecks(snaps, want);
+            check("phase B: the table develops the frame that was left ('Film in the camera ∙ frames: 1'): one snapshot = the development of it; dev [0,1,2], n 3", argsOf(d1?.body?.rawtext?.[0])[0] === "1" && snaps.length === 1 &&
+                res[0].ok && JSON.stringify(camAt(sim)?.film?.dev) === "[0,1,2]" && camAt(sim)?.film?.n === 3, { d1: d1?.body?.rawtext?.[0], snap: res[0]?.detail, film: camAt(sim)?.film });
             removeBlock(tablePos);
             await sleep(PRESS_GAP);
             const up = await raise(sim);
             const next = await shoot(sim);
             await queueEmpty();
-            check("phase B: shooting goes on — the next frame is 4 (index 3), stored", up && next === 3 && isV2Frame(stored(saved.roll, 3), sim.name) && camAt(sim)?.film?.n === 4, { up, next, film: camAt(sim)?.film });
+            check("phase B: shooting goes on — the next frame is 4 (index 3), stored", up && next === 3 && isShotFrame(stored(saved.roll, 3), sim.name) && camAt(sim)?.film?.n === 4, { up, next, film: camAt(sim)?.film });
         } finally {
             scriptedEnd();
             removeBlock(tablePos);
@@ -1659,7 +1647,7 @@ persist("flow: the world closes while two frames still expose (a child shoots th
             sim.remove(); // the photographer quits; the camera goes with them (below: a chest, a simulated player keeps nothing)
             await sleep(3);
             check("phase A: three frames taken (n 3, codes p1p1p1); the first is stored, the other two are still in the queue when the world closes", JSON.stringify(shot.taken) === "[0,1,2]" && cam?.film?.n === 3 &&
-                cam.film.m === "p1p1p1" && isV2Frame(f0, cam?.film?.by) && capturesOf(roll).length === 2 && !stored(roll, 1) && !stored(roll, 2), { shot, film: cam?.film, pending: capturesOf(roll).map((j) => j.data.i) });
+                cam.film.m === "p1p1p1" && isShotFrame(f0, cam?.film?.by) && capturesOf(roll).length === 2 && !stored(roll, 1) && !stored(roll, 2), { shot, film: cam?.film, pending: capturesOf(roll).map((j) => j.data.i) });
             dim.setBlockType(BURIED, "minecraft:chest");
             dim.getBlock(BURIED).getComponent("minecraft:inventory").container.setItem(0, stack);
             M.ctx.kv.set(QUIT_KEY, JSON.stringify({ roll, by: cam?.film?.by, raw: stack.getDynamicProperty(CAM_DP) }));
@@ -1689,7 +1677,7 @@ persist("flow: the world closes while two frames still expose (a child shoots th
                 JSON.parse(saved.raw)?.film?.n === 3, stack?.getDynamicProperty(CAM_DP));
             const e = saved ? rollInfo(M.ctx.store, saved.roll) : undefined;
             check("phase B: the store has the roll with its first frame only (next 1) — the two frames in the queue were never stored, and no job survived the restart", !!e && JSON.stringify([...e.frames]) === "[0]" && e.next === 1 &&
-                isV2Frame(stored(saved.roll, 0), saved.by) && M.ctx.queue.status().size === 0, e && { frames: [...e.frames], next: e.next, queue: M.ctx.queue.status().size });
+                isShotFrame(stored(saved.roll, 0), saved.by) && M.ctx.queue.status().size === 0, e && { frames: [...e.frames], next: e.next, queue: M.ctx.queue.status().size });
             if (!saved || !stack) return;
             buildStage();
             const sim = await photographer("ff_quit2", S.ax);
@@ -1702,9 +1690,9 @@ persist("flow: the world closes while two frames still expose (a child shoots th
             const rv = await drive(async () => { opened = M.ENGINE.viewer.openCameraFrames(sim); }, [press(K.next), press(K.next)], 40);
             const v = shownTo(rv, sim);
             check("phase B: [View frames] — frame 1 its negative under the 160-wide marker; frames 2 and 3 'This frame is blank', without [Look again]: nothing exposes them any more", opened === true && is160(v[0]) &&
-                v[0].body === negativeBody(saved.roll, 0) && [1, 2].every((k) => hasKey(v[k]?.body, "filmcam.msg.viewer.blank") && !hasKey(v[k]?.body, K.exposing) && !buttonKeys(v[k]).includes(K.again)),
+                v[0].body === await negativeBody(saved.roll, 0) && [1, 2].every((k) => hasKey(v[k]?.body, "filmcam.msg.viewer.blank") && !hasKey(v[k]?.body, K.exposing) && !buttonKeys(v[k]).includes(K.again)),
                 v.map((x) => ({ title: JSON.stringify(x.title).slice(0, 70), body: typeof x.body === "string" ? "picture" : x.body, buttons: buttonKeys(x) })));
-            const want = new Map([[0, developed(saved.roll, 0, "color")]]);
+            const want = rawsOf(saved.roll, [0]);
             dim.setBlockType(tablePos, TABLE);
             await sleep(PRESS_GAP);
             const rt = await drive(async () => { tapTable(sim, 0, tablePos); }, [press(K.develop)], 5);
@@ -1714,9 +1702,9 @@ persist("flow: the world closes while two frames still expose (a child shoots th
                 { body: JSON.stringify(d1?.body).slice(0, 400), buttons: buttonKeys(d1) });
             await queueEmpty();
             await sleep(12);
-            const snaps = snapshotsOf(sim);
-            check("phase B: one snapshot = develop() of the stored frame (P2 160×120); the camera keeps the film: n 3, dev [0]", snaps.length === 1 && snapshotCheck(snaps[0], want).ok && camAt(sim)?.film?.n === 3 &&
-                JSON.stringify(camAt(sim)?.film?.dev) === "[0]", { snap: snaps[0] && snapshotCheck(snaps[0], want).detail, film: camAt(sim)?.film });
+            const snaps = snapshotsOf(sim), res = await snapshotChecks(snaps, want);
+            check("phase B: one snapshot = the development of the stored frame; the camera keeps the film: n 3, dev [0]", snaps.length === 1 && res[0].ok && camAt(sim)?.film?.n === 3 &&
+                JSON.stringify(camAt(sim)?.film?.dev) === "[0]", { snap: res[0]?.detail, film: camAt(sim)?.film });
             await sleep(PRESS_GAP);
             const bar1 = CAPTURE.calls.length;
             const r3 = await drive(async () => { tapTable(sim, 0, tablePos); }, [], 10);
@@ -1727,7 +1715,7 @@ persist("flow: the world closes while two frames still expose (a child shoots th
             const up = await raise(sim);
             const next = await shoot(sim);
             await queueEmpty();
-            check("phase B: shooting goes on — the next shot is frame 4 (index 3), stored; the blank frames keep their numbers", up && next === 3 && isV2Frame(stored(saved.roll, 3), sim.name) && camAt(sim)?.film?.n === 4 &&
+            check("phase B: shooting goes on — the next shot is frame 4 (index 3), stored; the blank frames keep their numbers", up && next === 3 && isShotFrame(stored(saved.roll, 3), sim.name) && camAt(sim)?.film?.n === 4 &&
                 rollInfo(M.ctx.store, saved.roll)?.next === 4, { up, next, film: camAt(sim)?.film, next_: rollInfo(M.ctx.store, saved.roll)?.next });
             await lower(sim);
             await sleep(PRESS_GAP);
@@ -1741,7 +1729,7 @@ persist("flow: the world closes while two frames still expose (a child shoots th
                 inv(sim).swapItems(k, 8, inv(sim));
                 k = 8;
             }
-            const want2 = new Map([[3, developed(saved.roll, 3, "color")]]);
+            const want2 = rawsOf(saved.roll, [3]);
             sim.selectedSlotIndex = k;
             dim.setBlockType(tablePos, TABLE);
             await sleep(PRESS_GAP);
@@ -1752,8 +1740,8 @@ persist("flow: the world closes while two frames still expose (a child shoots th
             await queueEmpty();
             await sleep(12);
             const all = snapshotsOf(sim);
-            const s4 = all.map((s) => snapshotCheck(s, want2)).find((x) => x.fr === 3);
-            check("phase B: frame 4's snapshot = develop() of its frame; the film is gone with its two blank frames and nothing is left in the store for the roll", all.length === 2 && !!s4?.ok && !counts(sim)[ITEM_EXPOSED] &&
+            const s4 = (await snapshotChecks(all, want2)).find((x) => x.fr === 3);
+            check("phase B: frame 4's snapshot = the development of its frame; the film is gone with its two blank frames and nothing is left in the store for the roll", all.length === 2 && !!s4?.ok && !counts(sim)[ITEM_EXPOSED] &&
                 !rollInfo(M.ctx.store, saved.roll) && storeKeysOf(saved.roll).length === 0, { snaps: all.length, s4: s4?.detail, keys: storeKeysOf(saved.roll), inv: counts(sim) });
         } finally {
             captureEnd();
@@ -1770,9 +1758,9 @@ persist("flow: the world closes while two frames still expose (a child shoots th
 
 // ── numbers for the notes (info lines; emulated BDS, never the iPad) ────────────
 /** A capture's numbers for an info line. */
-const captureLine = (c) => ({ jobTicks: c.jobTicks, scriptMs: c.scriptMs, shutterToStoredTicks: c.shutterToStored, rays: c.rays, copied: c.copied, throws: c.throws });
+export const captureLine = (c) => ({ jobTicks: c.jobTicks, scriptMs: c.scriptMs, shutterToStoredTicks: c.shutterToStored, rays: c.rays, copied: c.copied, throws: c.throws });
 
-test("flow: numbers for the notes — a 160×120 photo through the real shutter alone, with three pending and with two photographers (script ms, job ticks, TPS); the R1 decode of its record; a 12-frame develop job at captureLoad normal and light against JOB_WATCHDOG_TICKS / JOB_MAX_TICKS; a negatives page (info lines: emulated BDS, not the iPad)", async () => {
+test("flow: numbers for the notes — a photo through the real shutter alone, with three pending and with two photographers (script ms, job ticks, TPS); what opening and developing its record costs; a 12-frame develop job at captureLoad normal and light against JOB_WATCHDOG_TICKS / JOB_MAX_TICKS; a negatives page (info lines: emulated BDS, not the iPad)", async () => {
     const tablePos = { x: S.ax, y: Y, z: S.z + 2 };
     const rolls = [];
     scriptedStart();
@@ -1801,8 +1789,8 @@ test("flow: numbers for the notes — a 160×120 photo through the real shutter 
         }
         rolls.push(camAt(a)?.film?.roll);
         const rollA = rolls[0];
-        info("a 160×120 photo through the real shutter, ALONE (three single shots; emulated BDS 1.26.66.1)", alone);
-        check("three single frames were taken and stored", alone.length === 3 && alone.every((x) => x.jobTicks > 0) && [0, 1, 2].every((i) => isV2Frame(stored(rollA, i), a.name)), alone.map((x) => x.jobTicks));
+        info(`a photo (${SHOT.px} ${SHOT.w}×${SHOT.h}) through the real shutter, ALONE (three single shots; emulated BDS 1.26.66.1)`, { shots: alone, status: M.ENGINE.capture.status().last });
+        check("three single frames were taken and stored", alone.length === 3 && alone.every((x) => x.jobTicks > 0) && [0, 1, 2].every((i) => isShotFrame(stored(rollA, i), a.name)), alone.map((x) => x.jobTicks));
 
         // (1b) alone with the world setting captureLoad = light (a weak host: 5 ms a tick, read when the job starts)
         M.ctx.settings.save({ ...defaults(), captureLoad: "light" });
@@ -1814,7 +1802,7 @@ test("flow: numbers for the notes — a 160×120 photo through the real shutter 
         await sleep(Math.max(1, 60 - (system.currentTick - tl)));
         const stl = sl.stop();
         M.ctx.settings.save(defaults());
-        info("a 160×120 photo ALONE at captureLoad LIGHT (the capture budget 5 ms a tick instead of 20)", { ...(sl.captures[0] ? captureLine(sl.captures[0]) : {}), tps: stl.tps, maxTickMs: stl.maxTickMs, maxSliceMs: stl.maxSliceMs });
+        info("a photo ALONE at captureLoad LIGHT (the capture budget 5 ms a tick instead of 20)", { ...(sl.captures[0] ? captureLine(sl.captures[0]) : {}), tps: stl.tps, maxTickMs: stl.maxTickMs, maxSliceMs: stl.maxSliceMs });
         check("at captureLoad light the frame takes more ticks, is never lost to the watchdog, and is stored", sl.captures.length === 1 && sl.captures[0].outcome === "stored" && sl.captures[0].jobTicks > alone[0].jobTicks &&
             sl.captures[0].jobTicks < JOB_MAX_TICKS, sl.captures[0]);
 
@@ -1852,21 +1840,19 @@ test("flow: numbers for the notes — a 160×120 photo through the real shutter 
         await lower(a);
         await lower(b);
 
-        // (4) the R1 decode of a real 160×120 store record (one step of the develop job, the first tick of a negatives page)
+        // (4) opening and developing a real store record: a film in the drawing's own steps, an old frame in one
         const raws = [...[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => readFrame(M.ctx.store, rollA, i)), ...[0, 1, 2].map((i) => readFrame(M.ctx.store, rollB, i))];
-        check("twelve real 160×120 records for the film below (nine of the first photographer's ten + the second's three)", raws.length === 12 && raws.every((r) => typeof r === "string" && decodeStoreFrame(r).ok === true));
-        const decode = [];
-        for (const k of [0, 5, 11]) decode.push({ bytes: utf8Bytes(raws[k]), parts: storeRecordParts(raws[k]).length, ...(await timeIt(() => { decodeStoreFrame(raws[k]); })) });
-        const decAll = await timeIt(() => { for (const r of raws) decodeStoreFrame(r); }, 3);
-        const rec0 = decodeStoreFrame(raws[0]);
-        const neg = await timeIt(() => { develop(rec0.words, rec0.header, "negative"); }, 3);
-        const col = await timeIt(() => { develop(rec0.words, rec0.header, "color"); }, 3);
-        let codes;
-        const glyph = await timeIt(() => { codes = develop(rec0.words, rec0.header, "negative"); tcText(codes, 160, 120); }, 3);
-        info("the R1 DECODE of a real 160×120 store record in this engine (ms: best and mean of 5 runs, one per tick; Date.now has 1-ms steps)", { records: decode, allTwelveMs: decAll, perRecordMeanMs: r1(decAll.mean / 12),
-            bytes: { min: Math.min(...raws.map((r) => utf8Bytes(r))), max: Math.max(...raws.map((r) => utf8Bytes(r))) }, developNegativeWholeMs: neg, developColorWholeMs: col, negativePlusGlyphBodyMs: glyph });
+        check("twelve real store records for the film below (nine of the first photographer's ten + the second's three)", raws.length === 12 && raws.every((r) => typeof r === "string" && decodeStoreFrame(r).ok === true));
+        const costs = [];
+        for (const k of [0, 5, 11]) {
+            const bytes = utf8Bytes(raws[k]), parts = storeRecordParts(raws[k]).length, decodeMs = await timeIt(() => { decodeStoreFrame(raws[k]); }, 3), t = [];
+            for (const f of [() => openFrame(raws[k]), () => developedOf(raws[k]), () => developedOf(raws[k], "negative")]) { const t0 = system.currentTick; await f(); t.push(system.currentTick - t0); }
+            costs.push({ bytes, parts, decodeMs, ticksAt20msEach: { open: t[0], color: t[1], negative: t[2] } });
+        }
+        info("OPENING and DEVELOPING a real store record in this engine (decode: ms, best and mean of 3 runs; the rest: ticks of 20 ms of script each, run by the test beside an idle server)", { records: costs,
+            bytes: { min: Math.min(...raws.map((r) => utf8Bytes(r))), max: Math.max(...raws.map((r) => utf8Bytes(r))) } });
 
-        // (5) a negatives page at 160×120: an Exposed Film of the twelve real records
+        // (5) a negatives page: an Exposed Film of the twelve real records
         const f1 = exposedFilm(a, { records: raws, modes: ["plain"], zooms: [1], slot: 5, select: true });
         rolls.push(f1.roll);
         await sleep(PRESS_GAP);
@@ -1882,11 +1868,11 @@ test("flow: numbers for the notes — a 160×120 photo through the real shutter 
             await sleep(PRESS_GAP);
         }
         const v1 = getViewer().stats();
-        info("a NEGATIVES PAGE at 160×120 (the viewer's own slices: 5 ms a tick, outside the work queue)", { pages: page, renders: v1.renders - v0.renders, slices: v1.slices - v0.slices, sliceMsTotal: r1(v1.sliceMs - v0.sliceMs),
+        info("a NEGATIVES PAGE (the viewer's own slices, outside the work queue)", { pages: page, renders: v1.renders - v0.renders, slices: v1.slices - v0.slices, sliceMsTotal: r1(v1.sliceMs - v0.sliceMs),
             sliceMsMax: r1(v1.sliceMsMax), perPage: { slices: r1((v1.slices - v0.slices) / 2), ms: r1((v1.sliceMs - v0.sliceMs) / 2) } });
-        check("two negatives pages of real 160×120 frames were drawn under the 160-wide marker", page.every((p) => p.fine && p.ticksToThePage !== null) && v1.renders - v0.renders === 2, page);
+        check("two negatives pages of real frames were drawn under the 160-wide marker", page.every((p) => p.fine && p.ticksToThePage !== null) && v1.renders - v0.renders >= 2, page);
 
-        // (6) a 12-frame develop job at 160×120, captureLoad normal then light
+        // (6) a 12-frame develop job, captureLoad normal then light
         const develops = [];
         for (const load of ["normal", "light"]) {
             const film = load === "normal" ? f1 : exposedFilm(a, { records: raws, modes: ["plain"], zooms: [1], slot: 5, select: true });
@@ -1898,20 +1884,21 @@ test("flow: numbers for the notes — a 160×120 photo through the real shutter 
             const tPress = system.currentTick;
             await drive(async () => { tapTable(a, 5, tablePos); }, [press(K.develop)], 1);
             const job = jobsOf(a).find((j) => j.kind === "develop");
-            await queueEmpty(JOB_MAX_TICKS + 200);
+            await queueEmpty(JOB_MAX_TICKS * 12);
             const tEnd = system.currentTick;
             await sleep(12);
             const sdS = sd.stop();
             const snaps = snapshotsOf(a);
             develops.push({ captureLoad: load, frames: job?.data?.frames?.length, jobTicks: job?.startedTick !== undefined ? tEnd - job.startedTick : null, ticksFromThePress: tEnd - tPress, scriptMs: sdS.developMs, tps: sdS.tps,
-                maxTickMs: sdS.maxTickMs, maxSliceMs: sdS.maxSliceMs, snapshots: snaps.length, snapshotBytes: { min: Math.min(...snaps.map((s) => utf8Bytes(s.snap) + utf8Bytes(s.pic))), max: Math.max(...snaps.map((s) => utf8Bytes(s.snap) + utf8Bytes(s.pic))) } });
-            check(`a 12-frame develop job at 160×120, captureLoad ${load}: twelve P2 snapshots (160×120), never released by the watchdog, within JOB_MAX_TICKS (${JOB_MAX_TICKS})`, snaps.length === 12 &&
-                snaps.every((s) => { const d = decodeSnapshot(s.snap, s.pic); return d.ok === true && d.format === "P2" && d.snap.h.w === 160; }) && develops.at(-1).jobTicks !== null && develops.at(-1).jobTicks < JOB_MAX_TICKS, develops.at(-1));
+                maxTickMs: sdS.maxTickMs, maxSliceMs: sdS.maxSliceMs, lastFrame: M.ENGINE.darkroom.status().last, snapshots: snaps.length, snapshotBytes: { min: Math.min(...snaps.map((s) => utf8Bytes(s.snap) + utf8Bytes(s.pic))), max: Math.max(...snaps.map((s) => utf8Bytes(s.snap) + utf8Bytes(s.pic))) } });
+            const res = await snapshotChecks(snaps, new Map(raws.map((raw, i) => [i, raw])));
+            check(`a 12-frame develop job, captureLoad ${load}: twelve snapshots, each the development of its frame, never released by the watchdog, within JOB_MAX_TICKS (${JOB_MAX_TICKS}) a frame`, snaps.length === 12 && res.every((x) => x.ok) &&
+                develops.at(-1).jobTicks !== null && develops.at(-1).jobTicks < JOB_MAX_TICKS * 12, { ...develops.at(-1), bad: res.filter((x) => !x.ok).map((x) => x.detail) });
             for (const s of snaps) inv(a).setItem(s.slot, undefined);
             removeBlock(tablePos);
         }
-        info(`a 12-FRAME DEVELOP JOB at 160×120 (real captures; JOB_WATCHDOG_TICKS ${JOB_WATCHDOG_TICKS} = ticks WITHOUT work, JOB_MAX_TICKS ${JOB_MAX_TICKS} = in all)`, develops);
-        check("captureLoad light halves the develop slice: the job takes more ticks than at normal", develops.length === 2 && develops[1].jobTicks > develops[0].jobTicks, develops.map((d) => d.jobTicks));
+        info(`a 12-FRAME DEVELOP JOB (real captures; JOB_WATCHDOG_TICKS ${JOB_WATCHDOG_TICKS} = ticks WITHOUT work, JOB_MAX_TICKS ${JOB_MAX_TICKS} = in all, a frame)`, develops);
+        check("captureLoad light: 5 ms of development a tick instead of 20 — the job takes more ticks than at normal", develops.length === 2 && develops[1].jobTicks > develops[0].jobTicks, develops.map((d) => d.jobTicks));
     } finally {
         scriptedEnd();
         removeBlock(tablePos);
@@ -1921,7 +1908,7 @@ test("flow: numbers for the notes — a 160×120 photo through the real shutter 
     }
 });
 
-test("flow: a shot while another player's thermal view is on — the thermal tick and the capture slice in the same ticks: the frame is stored (R1, 160×120), the server keeps its pace; the numbers as an info line (emulated BDS, not the iPad)", async () => {
+test("flow: a shot while another player's thermal view is on — the thermal tick and the capture slice in the same ticks: the frame is stored, the server keeps its pace; the numbers as an info line (emulated BDS, not the iPad)", async () => {
     let roll, T, origTick;
     try {
         buildStage();
@@ -1971,7 +1958,7 @@ test("flow: a shot while another player's thermal view is on — the thermal tic
         T.tick = origTick;
         origTick = undefined;
         const f = stored(roll, 0);
-        check("the frame was taken and stored while the thermal view ran: R1, 160×120", i === 0 && isV2Frame(f, a.name) && sm.captures.length === 1 && sm.captures[0].outcome === "stored", sm.captures);
+        check("the frame was taken and stored while the thermal view ran", i === 0 && isShotFrame(f, a.name) && sm.captures.length === 1 && sm.captures[0].outcome === "stored", sm.captures);
         info("a shot while another player's THERMAL VIEW is on (three mobs in view; emulated BDS)", {
             thermalAlone: { msPerTick: mean(thermalAlone), maxMs: Math.max(0, ...thermalAlone), tps: idle.tps, maxTickMs: idle.maxTickMs, spawnsPerSecond: Math.round(spawnsAlone / 3) },
             withTheCapture: { capture: sm.captures[0] && captureLine(sm.captures[0]), thermalMsPerTick: mean(during), thermalMaxMs: Math.max(0, ...during), captureSliceMaxMs: busy.maxSliceMs,

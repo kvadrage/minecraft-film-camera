@@ -67,7 +67,7 @@ export const MAX_PAGES = 200;
 /**
  * How long the soft 'Developing… wait for the snapshots' line may stand while the job waits behind others (20 s; the
  * job's own progress line replaces it at once when it starts). No bound of the queue: its watchdog ages a job from its
- * last work (JOB_WATCHDOG_TICKS 400 without a step, JOB_MAX_TICKS 2400 of holding the slot, core/queue.js), so the
+ * last work (JOB_WATCHDOG_TICKS 400 without a step, JOB_MAX_TICKS 2400 of holding the slot for each of its frames, core/queue.js), so the
  * jobs ahead may together run longer than this — the actionbar is then empty until the job starts, and the table's
  * page D1 still says 'Developing… wait for the snapshots'.
  */
@@ -87,7 +87,7 @@ export const DEVELOP_PER_PLAYER = PLAYER_DEVELOPS_MAX;
  *     jobOf?(playerId: string): { jobId: string, kind: string } | undefined,
  *     jobsOf?(playerId: string): { jobId: string, kind: string }[],
  *     jobs?(): { kind: string, data?: any }[],
- *     status?(): { waiting: number, active: { jobId: string } | null },
+ *     status?(): { waiting: number, active: { jobId: string } | null }, spent?(jobId: string): number,
  *   },
  * }} FlowCtx
  * @typedef {Object} DarkroomUi  scripts/forms.js (show, actionForm, modalForm) or a fake
@@ -102,6 +102,7 @@ export const DEVELOP_PER_PLAYER = PLAYER_DEVELOPS_MAX;
  * @property {() => number} day the world's day (world.getDay) for snap.dev.day
  * @property {import("./darkroom_job.js").DamageLog} [damaged] the damage log shared with the viewers (else a private one)
  * @property {(player: any) => number} [carried] items on the player's inventory cursor (0 or 1)
+ * @property {import("./darkroom_job.js").Codec} [codec] tests only, in place of core/codec.js
  * @typedef {import("../core/darkroom.js").Choice} Choice
  * @typedef {import("../core/darkroom.js").PlanChoice} PlanChoice
  * @typedef {import("../core/darkroom.js").DarkroomPage} DarkroomPage
@@ -118,7 +119,9 @@ export const DEVELOP_PER_PLAYER = PLAYER_DEVELOPS_MAX;
 export function createDarkroom(ctx, ui, deps) {
     const log = (/** @type {string} */ m) => ctx.dbg(`darkroom: ${m}`);
     const damaged = deps.damaged ?? createDamageLog();
-    const handlers = developHandlers(ctx, { damaged, carried: deps.carried });
+    /** What the last picture cost (/filmcam:status). @type {import("./registry.js").DarkroomStatus["last"]} */
+    let cost = null;
+    const handlers = developHandlers(ctx, { damaged, carried: deps.carried, codec: deps.codec, measured: (c) => { cost = c; } });
 
     /**
      * The player's own develop job is queued, set aside for captures, running or parked (one develop job per player;
@@ -220,8 +223,8 @@ export function createDarkroom(ctx, ui, deps) {
         } catch { /* unknown: day 0 */ }
         const data = developData(r.job, { by: String(player.name), byId: String(player.id), day }, source.camId);
         // beside the player's own captures still exposing (the queue runs them first: their frames are stored when this
-        // job starts)
-        const q = ctx.queue.enqueue({ playerId: player.id, kind: "develop", perKind: DEVELOP_PER_PLAYER, data, handlers });
+        // job starts); units: the watchdog gives every frame its time
+        const q = ctx.queue.enqueue({ playerId: player.id, kind: "develop", perKind: DEVELOP_PER_PLAYER, units: data.frames.length, data, handlers });
         if (q.ok !== true) {
             ctx.msg(player, KEY_BUSY, [], { sound: "random.click" });
             return;
@@ -395,6 +398,8 @@ export function createDarkroom(ctx, ui, deps) {
         open(player, press) {
             openFlow(player, press).catch((e) => ctx.error("darkroom", e));
         },
+        /** ENGINE.darkroom.status: what the last picture of 0.3 cost. @returns {import("./registry.js").DarkroomStatus} */
+        status: () => ({ last: cost }),
         /** D1 for the film of a roll (tests; the viewer's [Darkroom Table]). */
         reopen,
     };

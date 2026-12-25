@@ -1,6 +1,7 @@
 // The E2E form report (tests/e2e/render_forms.mjs) and the picture digest it shares with the harness
 // (tests/e2e/scripts/e2e_picture.js): viewer pictures (spec §9) must pass as placeholders, in the right place only.
-// v0.2: true-colour pictures (pages E2–F2) under their width's marker; v0.1 pictures (page F5) at 80 wide.
+// True-colour pictures (v0.2's pages E2–F2, v0.3's F3, F4, F6–F8) under their width's marker; v0.1 pictures (page F5)
+// at 80 wide.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -31,8 +32,10 @@ test("collapsePictureText: a true-colour 160×120 and a v0.1 80×60 picture beco
     const mixedLine = "Frame ";
     assert.equal(collapsePictureText(mixedLine), mixedLine, "a glyph on a text line is not a picture row (render_forms reports it)");
     assert.match(collapsePictureText(""), /^\[picture mixed 2x1 /);
-    assert.ok(isPictureChar("") && isPictureChar("") && isPictureChar("") && isPictureChar(""));
-    assert.ok(!isPictureChar("") && !isPictureChar("") && !isPictureChar("") && !isPictureChar(""));
+    assert.match(collapsePictureText("\ue200\uf300\uf4ff\uf600\uf8ff"), /^\[picture tc 5x1 /, "v0.3's added colours are true colour too, on both sides of v0.1's page");
+    assert.match(collapsePictureText("\uf500\uf5ff"), /^\[picture fine 2x1 /);
+    assert.ok(["\ue200", "\uf2ff", "\uf300", "\uf4ff", "\uf500", "\uf5ff", "\uf600", "\uf8ff"].every(isPictureChar));
+    assert.ok(!["\ue1ff", "\uf900", "A", " "].some(isPictureChar));
 });
 
 test("digestPictures: a deep copy with pictures collapsed; engine objects untouched; cycles stay cycles; ~57 KB → a short line", () => {

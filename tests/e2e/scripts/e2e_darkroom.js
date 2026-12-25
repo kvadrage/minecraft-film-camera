@@ -612,8 +612,9 @@ test("darkroom: a develop job waiting behind another player's job — 'Developin
             { body: d1?.body, buttons: buttonKeys(d1) });
         check("…no 'Camera busy' anywhere", actionbarWith(from, sim.name, K.busy).length === 0);
         await jobDone(sim);
-        check("then the job ran: its progress line replaced the hint, one snapshot", actionbarWith(from, sim.name, K.developing).length >= 1 && snapshotsOf(sim).length === 1,
-            { progress: actionbarWith(from, sim.name, K.developing).length, snaps: snapshotsOf(sim).length });
+        // (one small old frame may be developed within its job's first slice, before a progress line)
+        const ran = { progress: actionbarWith(from, sim.name, K.developing).length, done: actionbarWith(from, sim.name, K.done).length, snaps: snapshotsOf(sim).length };
+        check("then the job ran: its progress line or 'Snapshots developed: 1' replaced the hint, one snapshot", ran.progress + ran.done >= 1 && ran.snaps === 1, ran);
     } finally {
         captureEnd();
         scriptedEnd();

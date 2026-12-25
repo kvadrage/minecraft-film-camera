@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     farRefusal, farVerdict, sectionBox, sectionKey, sectionOf, createTintMemory, tintKind, isForeign, FAR_SEEN_CODE, TINT_BASE, PLAINS_TINT, FIXED_TINT,
-    SEED_COLUMNS, SEED_SPOTS, SECTION, FAR_SECTIONS_MAX, FAR_COPY_PREFIX,
+    SEED_COLUMNS, SEED_SPOTS, SECTION, FAR_SECTIONS_MAX, FAR_NEIGHBOUR_MAX, FAR_COPY_PREFIX,
 } from "../../src/behavior_pack/scripts/core/far_read.js";
 import { FAR_REACH, REACH_MAX, reach } from "../../src/behavior_pack/scripts/core/reach.js";
 import { depthCode, depthDistance, packPixel, hazeWord, SKY_WORD, KIND_BLOCK, KIND_ENTITY, DEPTH_MAX } from "../../src/behavior_pack/scripts/core/pixel.js";
@@ -42,7 +42,7 @@ test("the box of a cell: its chunk section and one spare cell on every side, cut
         assert.equal(sectionKey(l), sectionKey({ x: from.x + 1, y: from.y + 1, z: from.z + 1 }), "one key a section");
     }
     assert.notEqual(sectionKey({ x: 15, y: 0, z: 0 }), sectionKey({ x: 16, y: 0, z: 0 }));
-    assert.ok(/^[a-z]+:[a-z_]+$/.test(FAR_COPY_PREFIX) && FAR_SECTIONS_MAX === 64);
+    assert.ok(/^[a-z]+:[a-z_]+$/.test(FAR_COPY_PREFIX) && FAR_SECTIONS_MAX === 96 && FAR_NEIGHBOUR_MAX === 80);
 });
 
 test("the tints are looked for in every chunk column within five of the eye, the nearest first, at five cells inside the chunk", () => {
