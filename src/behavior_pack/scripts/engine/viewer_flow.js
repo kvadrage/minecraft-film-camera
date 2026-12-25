@@ -70,10 +70,10 @@ export const LANE_LINE_TICKS = 10;
 /** Rows of a glyph body built in one step. */
 export const BODY_ROWS = 20;
 /**
- * The steps a job takes, for its percentage: a new film's development at 160×120 (1,162–1,703 over the 25 films of the
- * unit tests' fixture) and the opening of a 240×180 picture (90–93). A longer job stands at 99 % until it is done.
+ * The steps a job takes, for its percentage: a new film's negative at 160×120 with its body (1,169–1,710 over the 25 films
+ * of the unit tests' fixture) and the opening of a 240×180 picture (99–102). A longer job stands at 99 % until it is done.
  */
-export const NEGATIVE_STEPS = 1700, OPENING_STEPS = 100;
+export const NEGATIVE_STEPS = 1720, OPENING_STEPS = 105;
 /** A loop guard: pages one flow may show. */
 export const MAX_PAGES = 500;
 /** The sound of every viewer button (spec §13 viewer.btn.*: item.book.page_turn), for the presser only. */

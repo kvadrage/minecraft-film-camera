@@ -51,7 +51,6 @@ export async function photoBots({ guest }) {
     try {
         for (const kind of ["old", "film"]) {
             const rec = await photo("records", { kind }, 120000);
-            if (kind === "film" && !rec.film) { info("NOT RUN for films: core/codec.js has no encodeFilmRecord", rec); break; }
             const at = (await photo("load", { name: guest.name, kind })).table;
             await sleep(3000);
             const held = await selectSlot(guest, 0);

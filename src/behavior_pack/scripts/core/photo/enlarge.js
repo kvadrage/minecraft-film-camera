@@ -6,7 +6,7 @@
 import { basisFromRotation, rayCamera, rayDir } from "../raymath.js";
 import { frameGround, raysOf, rayInto } from "./picture.js";
 
-const KIND_BLOCK = 2, PART = /slab|stairs|fence|wall|pane|bars|door|carpet|snow_layer|torch|lantern|sign|bed$|chest|path|farmland|cactus|cake|lectern|bell|chain|anvil|hopper|campfire|candle|rail|button|lever|plate|pot$|head$|skull|amethyst|coral|egg|azalea$/;
+const KIND_SKY = 0, KIND_BLOCK = 2, PART = /slab|stairs|fence|wall|pane|bars|door|carpet|snow_layer|torch|lantern|sign|bed$|chest|path|farmland|cactus|cake|lectern|bell|chain|anvil|hopper|campfire|candle|rail|button|lever|plate|pot$|head$|skull|amethyst|coral|egg|azalea$/;
 /** By surface: whether it is a full block's face. A name is tried once per type: a frame has hundreds of surfaces and dozens of types. */
 function wholes(surfaces) {
     const parts = new Map(), part = (type) => { let p = parts.get(type); if (p === undefined) parts.set(type, p = PART.test(type)); return p; };
@@ -26,6 +26,8 @@ export function startEnlarge(frame, header, W, H) {
     const { w, h } = header, rec = frame.rec, N = W * H, basis = basisFromRotation(header.yaw, header.pitch), o = { x: header.eye[0], y: header.eye[1], z: header.eye[2] };
     return {
         frame, W, H, w, h, o, small: rayCamera(basis, w, h, header.vfov), rays: raysOf(rayCamera(basis, W, H, header.vfov)), d: { x: 0, y: 0, z: 1 }, cols: lanes(W, w), lines: lanes(H, h), whole: wholes(rec.surfaces),
+        // by its kind, not its number: 0 is the sky's in a shot's own record only, in a film read from its text it is any
+        sky: rec.surfaces.map((s) => s.kind === KIND_SKY),
         // the square a pixel of the capture saw: its two in-plane cell numbers, worked out when first asked for
         known: new Uint8Array(w * h), /* a pixel and those to its right and below: 1 all alike, 2 not */ alike: new Uint8Array(w * h), ca: null, cb: null, edge: new Uint8Array(N), beside: rec.surfaces.map(cornered),
         /** the larger picture, and how many of its tables are made (moreTables) */ out: null, made: 0, header: { ...header, shot: header.shot ?? h, w: W, h: H },
@@ -73,16 +75,16 @@ function sourceOf(E, I, J, K) {
     const d = rayInto(E.rays, I, J, E.d), other = near === a ? [a, b, c, e] : near === b ? [b, a, e, c] : near === c ? [c, e, a, b] : [e, c, b, a]; let best = 0, at = -1, sky = -1, unsure = false;
     for (let n = 0; n < 4; n++) {
         const k = other[n], id = front(rec, k);
-        if (id === 0) { if (sky < 0) sky = k; continue; }
+        if (E.sky[id]) { if (sky < 0) sky = k; continue; }
         if (!E.whole[id]) { unsure = true; continue; }
         const t = meets(E, id, k, d); if (t > 0 && (at < 0 || t < best - 1e-6)) { best = t; at = k; }
     }
     E.edge[K] = unsure || at < 0 ? 2 : 1;
-    const id = front(rec, near); if (id !== 0 && !E.whole[id]) return near;
+    const id = front(rec, near); if (!E.sky[id] && !E.whole[id]) return near;
     if (at >= 0) return at; if (sky >= 0) return sky;
     // no square met: the nearest pixel is the best guess (the square missed by the least: dE +.03 .. +.06 over the views), but for a side seen edge-on, whose plane this
     // ray meets many blocks before or behind it: one such pixel of falling water stood dark in the haze
-    if (id === 0 || missOf(E, id, near, d) <= EDGE_ON) return near;
+    if (missOf(E, id, near, d) <= EDGE_ON) return near;
     let least = Infinity, by = near; for (let n = 0; n < 4; n++) { const k = other[n], q = front(rec, k), m = E.whole[q] ? missOf(E, q, k, d) : Infinity; if (m < least - 1e-6) { least = m; by = k; } }
     return by;
 }
@@ -94,7 +96,7 @@ const cornered = (s) => s.kind === KIND_BLOCK && s.dir < 6 && s.part === 0 && s.
  * foot of a wall, dark cells on a lawn): it takes the face's nearer end. 1, 2: the end 0, 1 of u, 4, 8: of v (surface.js pointOn), 0: on the face.
  */
 function endsOf(E, k, I, J) {
-    const rec = E.frame.rec, id = rec.sid[k]; if (id === 0 || E.beside[id] === false) return 0;
+    const rec = E.frame.rec, id = rec.sid[k]; if (E.beside[id] === false) return 0;
     const m = rec.extra ? rec.extra[k] : 0, v = rec.over[k]; if (rec.light[k] < 256 && m === (m & 15) * 0x1111) return 0;
     if (v !== 0 && rec.overs[v].water !== 0) return 0;   // under water the two hold the water's own light and colour
     const s = rec.surfaces[id], a = A0[s.dir], b = A1[s.dir], n = AN[s.dir], o = E.o, e = rayDir(E.small, k % E.w, (k / E.w) | 0), d = rayInto(E.rays, I, J, E.d), t0 = (s.plane - o[n]) / e[n], t = (s.plane - o[n]) / d[n];

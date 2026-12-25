@@ -5,7 +5,7 @@
 // keep everything between them in memory, and nothing in the middle ticks.
 import { world, system, BlockPermutation, GameMode } from "@minecraft/server";
 import { M, test, check, info, waitFor, sleep, dim, cmd, Y, spawnSim, engineErrorCount, engineErrorsSince, scriptedStart, scriptedEnd, drive, press } from "./e2e_harness.js";
-import { camera, loadedCamera, filmRolls, give, SHOT, NEGATIVE_SIZE, openFrame, developedOf } from "./e2e_fixtures.js";
+import { camera, loadedCamera, filmRolls, give, NEGATIVE_SIZE, openFrame, developedOf } from "./e2e_fixtures.js";
 import {
     S, K, PRESS_GAP, buildStage, clearStage, photographer, raise, shoot, camAt, jobsOf, queueEmpty, snapshotsOf, snapshotChecks, rawsOf, startSampler, captureLine, tapTable, removeBlock,
 } from "./e2e_flow.js";
@@ -26,10 +26,8 @@ const TABLE = "filmcam:darkroom_table";
 const r1 = (/** @type {number} */ x) => Math.round(x * 10) / 10;
 const fill = (x0, y0, z0, x1, y1, z1, id) => cmd(`fill ${x0} ${y0} ${z0} ${x1} ${y1} ${z1} ${id}`);
 const drop = (/** @type {any[]} */ rolls) => { for (const r of new Set(rolls)) try { if (r) deleteRoll(M.ctx.store, r); } catch { /* gone */ } };
-/** A test of films. While core/codec.js cannot write one, the shutter stores 0.2.1's frames and there is nothing to test: the line says so. */
-const photoTest = (/** @type {string} */ name, /** @type {() => Promise<void>} */ fn) => test(name, async () => {
-    if (SHOT.film) await fn(); else info("NOT RUN: core/codec.js has no encodeFilmRecord, the shutter stores 0.2.1's frames");
-}, { nocheats: true });
+/** A test of films: with PHOTO_CORE "plan" (engine/capture_world.js) the shutter stores none and these fail. */
+const photoTest = (/** @type {string} */ name, /** @type {() => Promise<void>} */ fn) => test(name, fn, { nocheats: true });
 
 /** Run a generator in slices of about 20 ms, one a tick: its value, script ms, steps and the longest step. */
 async function timed(steps) {
@@ -337,5 +335,5 @@ system.afterEvents.scriptEventReceive.subscribe((ev) => {
     const reply = (/** @type {number} */ id, /** @type {any} */ o) => console.warn("FILMCAM_BOT " + JSON.stringify({ id, ...o }));
     let req;
     try { req = JSON.parse(ev.message ?? "{}"); } catch (e) { reply(-1, { error: String(e) }); return; }
-    photoHook(req).then((r) => reply(req.id, { film: SHOT.film, ...r })).catch((e) => reply(req.id, { error: String(e) }));
+    photoHook(req).then((r) => reply(req.id, r)).catch((e) => reply(req.id, { error: String(e) }));
 });

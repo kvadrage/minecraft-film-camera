@@ -8,6 +8,8 @@ import { packSteps, openPictureSteps, COLOURS_MAX, PICTURE_PREFIX, SIGNS } from 
 import { CODE_COUNT, EXTRA_COUNT, codeOf, codeRgb, extraCode, greenCodeOf } from "../../src/behavior_pack/scripts/core/photo/palette.js";
 import { P3_TEXTS, F1_FILMS, fnv as fnvE2E } from "../e2e/scripts/e2e_photo_texts.js";
 import { tcChar } from "../../src/behavior_pack/scripts/core/glyphs.js";
+import { P3_ROOM, utf8Bytes } from "../../src/behavior_pack/scripts/core/codec.js";
+import { snapshotSnap } from "../../src/behavior_pack/scripts/core/darkroom.js";
 
 const FIXTURE = JSON.parse(fs.readFileSync(new URL("./fixtures/photo_v03.json", import.meta.url), "utf8"));
 const FILMS = Object.fromEntries(FIXTURE.films.map((/** @type {any} */ f) => [f.view, f]));
@@ -40,6 +42,20 @@ test("picture text: whatever the picture, the ladder ends inside the room, and w
         }
     }
     assert.ok(seen.has(0) && seen.size >= 4, `the ladder's steps taken: ${[...seen].sort((a, b) => a - b).join()}`);
+});
+
+test("picture text: no film's picture is cut into cells, in no process, with the room real names leave it", () => {
+    // a snapshot's record with long names; "forest" (near leaves all over) is the hardest: 20.9 KB as drawn
+    const who = { by: "Photographer12", byId: "-4294967291" }, by = { by: "Developer1234", byId: "-4294967290" }, last = /** @type {string[]} */ ([]);
+    for (const f of FIXTURE.films) for (const process of /** @type {const} */ (["color", "bw", "night", "ir"])) {
+        const room = P3_ROOM - utf8Bytes(JSON.stringify(snapshotSnap(/** @type {any} */ ({ process, roll: "k3f9x2ab7c", i: 11, header: { ...f.h, ...who }, ...by, day: 125 }))));
+        const p = pictureOf(f, SIZES[0], process), q = run(packSteps(p.codes, p.w, p.h, room)), o = /** @type {any} */ (run(openPictureSteps(q.pic))).codes;
+        assert.ok(q.pic.length <= room, `${f.view} ${process}: ${q.pic.length} of ${room}`); if (q.step > 8) last.push(`${f.view} ${process}`);
+        // cells: every 2x2 of one colour
+        let whole = 0; for (let y = 0; y < p.h; y += 2) for (let x = 0; x < p.w; x += 2) { const k = y * p.w + x; if (o[k] === o[k + 1] && o[k] === o[k + p.w] && o[k] === o[k + p.w + 1]) whole++; }
+        if (q.step > 0) assert.ok(whole < (p.w * p.h) / 4, `${f.view} ${process}: step ${q.step} is cells`);
+    }
+    assert.deepEqual(last, ["forest color"], "the one that needs the ladder's last steps");
 });
 
 test("picture text: noise of every code there is, at every size, fits too", () => {

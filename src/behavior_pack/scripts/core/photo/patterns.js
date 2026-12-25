@@ -6,7 +6,7 @@
 // colour, and nothing in between flickers: the average is of the whole box, never of one point in it.
 import { familyOf } from "./families.js";
 import { groundOf, lying } from "./grounds.js";
-import { LEAF_TEXTURE, LEAF_SHADE } from "./looks.js";
+import { LEAF_TEXTURE, LEAF_SHADE, OWN_TINT, bare } from "./looks.js";
 import { today } from "./picture.js";
 import { tile, SUB, STRIDE } from "./tiles.js";
 
@@ -144,18 +144,19 @@ const KINDS = {
     },
     /**
      * Leaves lie on the base air.js gives them. Red moves a little more than green, so the gaps between the tufts are the greenest; and where the tint is olive
-     * (savanna) red stops at a share of green (redMost), the brightness kept: trees read green. Far out the haze takes them as it takes everything.
+     * (savanna) red stops at a share of green (redMost), the brightness kept: trees read green, but for those that keep their own tint (looks.js OWN_TINT).
+     * Far out the haze takes them as it takes everything.
      * At a point that is not the picture's own (prepare) the ground of the pattern is 0.2.1's calibrated product, tint x LEAF_TEXTURE x LEAF_SHADE.
      */
     leaf(f, typeId) {
-        const c = dress(f.up), k = c.k, T = LEAF_TEXTURE[typeId.slice(typeId.indexOf(":") + 1)] ?? null, red = k * LEAF_RED;
+        const c = dress(f.up), k = c.k, name = bare(typeId), T = LEAF_TEXTURE[name] ?? null, red = k * LEAF_RED, olive = OWN_TINT.has(name);
         return {
             color(s, p, b, out) {
                 const t = s.tint, x = box(p, s.dir, 0, 3) ? mean(c.S) : 0, y = 1 + k * x, g = LEAF_FACE[s.dir] / 255;
                 if (t === null || T === null) { out[0] = b[0] * y; out[1] = b[1] * y; out[2] = b[2] * y; return; }
                 const own = p.green === undefined, r = (own ? t[0] * T[0] * g : b[0]) * (1 + red * x), q = (own ? t[1] * T[1] * g : b[1]) * y;
                 out[2] = (own ? t[2] * T[2] * g : b[2]) * y;
-                const m = own ? GREEN_LIMIT : redMost(p, s, q);
+                const m = olive ? Infinity : own ? GREEN_LIMIT : redMost(p, s, q);
                 if (r <= q * m) { out[0] = r; out[1] = q; return; }
                 const n = (0.299 * r + 0.587 * q) / (0.299 * m + 0.587);
                 out[0] = n * m; out[1] = n;

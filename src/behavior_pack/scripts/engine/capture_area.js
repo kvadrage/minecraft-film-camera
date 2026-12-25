@@ -59,7 +59,7 @@ import { createFarLand, sweepCopies } from "./far_reader.js";
 import { FILM_MSG, FILM_SOUND, findCameraOf, pendingCaptures } from "./film_area.js";
 import * as plan from "../core/capture_plan.js";
 import * as photo from "../core/photo/capture.js";
-import * as codecModule from "../core/codec.js";
+import { encodeFilmRecord } from "../core/codec.js";
 import { farVerdict } from "../core/far_read.js";
 import { REACH_MAX, FAR_REACH } from "../core/reach.js";
 import { QUEUE_CAP, PLAYER_CAPTURES_MAX } from "../core/queue.js";
@@ -126,7 +126,6 @@ export const CAPTURE_MSG = Object.freeze({
  * @typedef {import("./far_reader.js").FarLand} FarLand
  * @typedef {plan.CaptureJob | photo.CaptureJob} CaptureJob
  * @typedef {plan.CaptureStats} CaptureStats
- * @typedef {{ encodeFilmRecord?: (header: Record<string, any>, px: string) => string }} FilmCodec core/codec.js's part of the new film
  * @typedef {Object} CaptureData  job.data of a capture job (everything read at the shutter, plus the job's state)
  * @property {string} roll the roll the frame goes to (the prune skips it: ctx.queue.queuedRolls)
  * @property {number} i the frame index reserved on the film at the shutter (the camera's n before it)
@@ -186,11 +185,8 @@ export function createCaptureArea(ctx, env, film) {
     /** What the last stored shot cost (/filmcam:status). @type {import("./registry.js").CaptureStatus["last"]} */
     let cost = null;
     let commits = 0, lost = 0;
-    const codec = /** @type {FilmCodec} */ (env.codec ?? codecModule);
-    /** The core asked for (capture_world.js PHOTO_CORE; tests: useCore). @type {"photo" | "plan"} */
-    let asked = env.photoCore ?? PHOTO_CORE;
-    /** The core of the next shot; a codec that cannot write the new film leaves the old one in use. @returns {"photo" | "plan"} */
-    const coreNow = () => (asked === "photo" && codec.encodeFilmRecord ? "photo" : "plan");
+    /** The core of the next shot (capture_world.js PHOTO_CORE; tests: useCore). @type {"photo" | "plan"} */
+    let core = env.photoCore ?? PHOTO_CORE;
     /** The pictures stored since the start with far land in them and without, and the last one's word. */
     const farSeen = { with: 0, without: 0, last: /** @type {FarWord | null} */ (null) };
     /** The far land whose copies may still exist, and the job each belongs to. @type {Map<FarLand, string>} */
@@ -332,6 +328,11 @@ export function createCaptureArea(ctx, env, film) {
     const newCapture = (d, params, world) => (isPhoto(d)
         ? photo.createCapture(/** @type {Parameters<typeof photo.createCapture>[0]} */ (params), world)
         : plan.createCapture(params, world));
+    /** Lets go of the job's core and its caches. @param {CaptureData} d */
+    function endCore(d) {
+        if (d.cj && isPhoto(d)) photo.endCapture(/** @type {photo.CaptureJob} */ (d.cj));
+        d.cj = null;
+    }
     /** The picture over the ticking land alone, as before 0.3. @param {CaptureData} d */
     const nearCapture = (d) => newCapture(d, { ...d.params, maxReach: REACH_MAX }, dimensionAdapter(d.dim, env));
     /**
@@ -378,6 +379,7 @@ export function createCaptureArea(ctx, env, film) {
                 if (d.far?.failed) {
                     // not one sleeping block could be read: the whole picture again, the one of before 0.3
                     endLand(d, 0);
+                    endCore(d);
                     d.cj = nearCapture(d);
                 } else if (own.captureDone(/** @type {plan.CaptureJob} */ (cj))) {
                     d.ms = ctx.clock() - d.startMs;
@@ -390,9 +392,9 @@ export function createCaptureArea(ctx, env, film) {
                         ctx.log(`photo: block ids without a colour (map_color or mid-grey): ${fresh.join(", ")}`);
                     }
                     d.header = frameHeader(d.base, shot ? shot.counters : /** @type {plan.CaptureResult} */ (res), { reach: res.stats.reachMin, ms: d.ms });
-                    if (shot) d.text = filmRecordSteps(d.header, shot, /** @type {Required<FilmCodec>} */ (codec).encodeFilmRecord);
+                    if (shot) d.text = filmRecordSteps(d.header, shot, env.encodeFilmRecord ?? encodeFilmRecord);
                     else d.enc = createFrameEncoder(d.header, res.words);
-                    d.cj = null; // what was shot lives on in the record's steps; drop the caches
+                    endCore(d); // what was shot lives on in the record's steps; drop the caches
                     d.shotMs = ctx.queue.spent(job.jobId);
                 }
                 return rays;
@@ -434,6 +436,7 @@ export function createCaptureArea(ctx, env, film) {
             const d = /** @type {CaptureData} */ (job.data);
             const p = ctx.playerById(job.playerId);
             if (d.far) closeLand(d.far); // an error, the watchdog, a cancel: the last ray never came
+            endCore(d);
             if (reason !== "done") {
                 remember(p, d, reason, -1);
                 unreserve(p, d);
@@ -604,7 +607,7 @@ export function createCaptureArea(ctx, env, film) {
             return;
         }
         // 2: every read of the shutter tick (before anything is used: a read that fails costs nothing)
-        const snap = readSnapshot(ctx, env, player, shot, coreNow());
+        const snap = readSnapshot(ctx, env, player, shot, core);
         const code = shotCode(snap.base.mode, snap.base.zoom);
         // 1 + 2b: the frame reserved on the film (n + 1, its code) — with a film this shot loads, in the same write
         const camId = /** @type {string} */ (cam.id);
@@ -690,10 +693,10 @@ export function createCaptureArea(ctx, env, film) {
             return last;
         },
         stats: () => ({ commits, lost }),
-        /** Tests only: the core of the shots from now on (jobs already queued keep theirs). @param {"photo" | "plan"} core @returns {"photo" | "plan"} the one before */
-        useCore(core) {
-            const before = coreNow();
-            asked = core;
+        /** Tests only: the core of the shots from now on (jobs already queued keep theirs). @param {"photo" | "plan"} next @returns {"photo" | "plan"} the one before */
+        useCore(next) {
+            const before = core;
+            core = next;
             return before;
         },
         /** ENGINE.capture.status: what the last stored shot cost. @returns {import("./registry.js").CaptureStatus} */

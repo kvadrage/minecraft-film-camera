@@ -14,14 +14,15 @@ import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { FAR_SECTIONS_MAX, FAR_NEIGHBOUR_MAX, FAR_COPY_PREFIX, SECTION } from "../../src/behavior_pack/scripts/core/far_read.js";
 import { FAR_REACH, REACH_MAX } from "../../src/behavior_pack/scripts/core/reach.js";
 import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
+import { decodeStoreFrame } from "../../src/behavior_pack/scripts/core/codec.js";
 import { frameKey } from "../../src/behavior_pack/scripts/core/film_store.js";
 import { runCapture, nearestGeneral, MID_GREY } from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { unpackPixel, KIND_BLOCK, KIND_HAZE } from "../../src/behavior_pack/scripts/core/pixel.js";
 import { zoomFov } from "../../src/behavior_pack/scripts/core/zoom.js";
 import { parseCam, CAM_DP } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { fakeCtx, fakeEnv, fakeDimension, fakePlayer, cameraStack, FakeStack, tick, tickUntil } from "./engine_capture_fakes.mjs";
+import { wayBack } from "./rings.mjs";
 import { createFakeWorld, fakeStructures } from "./fakeworld.mjs";
-import { filmCodec } from "./film_codec.mjs";
 
 const SHOT = Object.freeze({ tick: 0, mode: "plain", zoom: 1, vfov: zoomFov(1), tele: false });
 const HEIGHT = { min: -64, max: 320 };
@@ -74,7 +75,7 @@ const shutter = (s) => s.cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
 /** The frame i of the film in the camera as the store holds it: header (without the time it took), 0.2.1's words of it, the new core's film. */
 function frame(s, i = 0) {
     const roll = parseCam(s.p.inv.items[0].getDynamicProperty(CAM_DP)).film.roll, record = s.kv.get(frameKey(roll, i));
-    const f = filmCodec.decodeStoreFrame(record);
+    const f = decodeStoreFrame(record);
     assert.equal(f.ok, true);
     const { ms, ...header } = f.header;
     if (f.film === undefined) return { header, words: f.words };
@@ -206,6 +207,17 @@ test("a game without a StructureManager, one that refuses the first copy and one
         else assert.deepEqual([st.stats.refused, st.stats.copies], [1, 0], "one attempt");
         assert.equal(s.structures.alive.size, 0);
     }
+});
+
+test("a picture begun again without far land lets go of the job it began with, too", () => {
+    const w = meadow(), s = setup(w, { structures: Object.assign(fakeStructures(w), { refuse: () => { throw new Error("not in this version"); } }), core: "photo" });
+    shutter(s);
+    const { data } = s.ctx.queue.jobOf(s.p.id), jobs = [];
+    let cj = data.cj;
+    Object.defineProperty(data, "cj", { get: () => cj, set: (x) => { cj = x; if (x) jobs.push(x); } });
+    run(s);
+    assert.equal(s.cap.last.outcome, "stored");
+    assert.deepEqual([jobs.length, jobs[0].next > 0, jobs.map(wayBack)], [2, true, [null, null]]);
 });
 
 // ── the reader ──

@@ -20,7 +20,7 @@ import {
 import { createFilmArea } from "../../src/behavior_pack/scripts/engine/film_area.js";
 import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
 import {
-    encodeStoreFrame, decodeStoreFrame, fitHeader, STORE_FRAME_MAX, STORE_RECORD_MAX, utf8Bytes, FRAME_SIZES, encodeStoreFrameW1,
+    encodeStoreFrame, encodeFilmRecord, decodeStoreFrame, fitHeader, STORE_FRAME_MAX, STORE_RECORD_MAX, utf8Bytes, FRAME_SIZES, encodeStoreFrameW1,
     storeRecordParts,
 } from "../../src/behavior_pack/scripts/core/codec.js";
 import {
@@ -34,7 +34,6 @@ import * as photoCapture from "../../src/behavior_pack/scripts/core/photo/captur
 import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
 import { PHOTO_SETTING } from "../../src/behavior_pack/scripts/core/photo/settings.js";
 import { warmSteps, forget } from "../../src/behavior_pack/scripts/core/photo/tiles.js";
-import { filmCodec } from "./film_codec.mjs";
 import { basisFromRotation, rayCamera, screenDir } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { QUEUE_CAP, PLAYER_CAPTURES_MAX, PLAYER_DEVELOPS_MAX } from "../../src/behavior_pack/scripts/core/queue.js";
 import {
@@ -42,6 +41,7 @@ import {
     stageWorld, rng,
 } from "./engine_capture_fakes.mjs";
 import { createFakeWorld } from "./fakeworld.mjs";
+import { wayBack } from "./rings.mjs";
 import { assertLangArgs } from "./lang_args.mjs";
 import { lineWidth, renderLine, ACTIONBAR_MAX } from "./actionbar_width.mjs";
 
@@ -73,7 +73,7 @@ const shutterSounds = (s, name = "Alex") => s.c.sounds.filter((x) => x.p === nam
 const drain = (g) => { for (;;) { const s = g.next(); if (s.done) return s.value; } };
 /** The frame i of the film in the camera, as the store holds it: its header and 0.2.1's words of it, whichever core shot it. */
 function frameOf(s, i = 0) {
-    const dec = filmCodec.decodeStoreFrame(s.kv.get(frameKey(camOf(s.p).film.roll, i)));
+    const dec = decodeStoreFrame(s.kv.get(frameKey(camOf(s.p).film.roll, i)));
     assert.equal(dec.ok, true, "the stored frame decodes");
     if (dec.film === undefined) return { header: dec.header, words: dec.words, film: null };
     const film = drain(openFilmSteps(dec.film, dec.header));
@@ -924,6 +924,33 @@ test("a job released by an error or the watchdog loses the frame with 'The frame
     }
 });
 
+test("a photo's job is let go with the queue's: stored, broken off by an error, the watchdog or a cancel, nothing of it points back at it", () => {
+    const ways = {
+        stored: () => {},
+        error: (_s, job) => { Object.defineProperty(job.data.cj, "next", { get() { throw new Error("a bug"); }, enumerable: false }); },
+        watchdog: (_s, job) => { job.data.holdUntil = Number.POSITIVE_INFINITY; },
+        cancel: (s, job) => { s.ctx.queue.cancel(job.jobId); },
+    };
+    for (const [name, act] of Object.entries(ways)) {
+        const s = setup();
+        try {
+            s.cap.shutter(s.p, SHOT);
+            const job = s.ctx.queue.jobOf(s.p.id);
+            assert.ok(tickUntil(s.c, () => !!job.data.cj && job.data.cj.next > 100, 50) >= 0, name);
+            const cj = job.data.cj;
+            assert.equal(wayBack(cj), "hit.job", `${name}: in work`);
+            act(s, job);
+            tickUntil(s.c, () => s.ctx.queue.status().size === 0, 600);
+            flush(s.c);
+            assert.equal(s.cap.last.outcome, name);
+            assert.equal(job.data.cj, null, name);
+            assert.equal(wayBack(cj), null, name);
+        } finally {
+            s.restore();
+        }
+    }
+});
+
 test("the film's text is written in small steps after the last pixel: a tick of it ends within the budget and one step more, whatever a step takes; no step counts as a ray; what the shot and its text cost is ENGINE.capture.status()'s", () => {
     const s = setup(), { step } = s.cap.handlers;
     try {
@@ -978,15 +1005,14 @@ test("filmRecordSteps: the text may take what four parts leave beside the header
     assert.deepEqual(asked, [[header, { rec: 5 }, STORE_RECORD_MAX - utf8Bytes(JSON.stringify(header)) - 26]]);
     // the longest text there is room for makes a record the store takes, one sign more does not
     const real = fitHeader({ v: 1, w: 120, h: 90, set: PHOTO_SETTING.id, by: "Ünïcödé", top: [], mobs: [], who: [] }), room = STORE_RECORD_MAX - utf8Bytes(JSON.stringify(real)) - 26;
-    assert.equal(utf8Bytes(filmCodec.encodeFilmRecord(real, `F1:${"!".repeat(room - 3)}`)), STORE_RECORD_MAX);
-    assert.throws(() => filmCodec.encodeFilmRecord(real, `F1:${"!".repeat(room - 2)}`), RangeError);
+    assert.equal(utf8Bytes(encodeFilmRecord(real, `F1:${"!".repeat(room - 3)}`)), STORE_RECORD_MAX);
+    assert.throws(() => encodeFilmRecord(real, `F1:${"!".repeat(room - 2)}`), RangeError);
     const none = filmRecordSteps(header, { rec: 5 }, () => "", function* () { return null; });
     assert.throws(() => none.next(), /RangeError|bytes a frame may take/);
 
-    const s = setup(), encodeFilmRecord = s.env.codec.encodeFilmRecord;
+    const s = setup();
     try {
-        s.env.codec = { encodeFilmRecord };
-        const cap = createCaptureArea(s.ctx, { ...s.env, codec: { encodeFilmRecord: () => { throw new RangeError("the photo needs more"); } } }, s.film);
+        const cap = createCaptureArea(s.ctx, { ...s.env, encodeFilmRecord: () => { throw new RangeError("the photo needs more"); } }, s.film);
         cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
         const { roll } = camOf(s.p).film;
         while (s.ctx.queue.status().size) tick(s.c);
@@ -994,21 +1020,6 @@ test("filmRecordSteps: the text may take what four parts leave beside the header
         assert.ok(s.c.chats.some((m) => m.key === "filmcam.capture.lost"));
         assert.ok(s.c.errors.some((e) => /the photo needs more/.test(JSON.stringify(e) + String(e[1] ?? e))), JSON.stringify(s.c.errors));
         assert.deepEqual([camOf(s.p).film.n, s.kv.get(frameKey(roll, 0)), cap.last.outcome], [0, undefined, "error"]);
-    } finally {
-        s.restore();
-    }
-});
-
-test("a codec that cannot write v0.3's film leaves the shutter with 0.2.1's core: its frame is stored and read as ever", () => {
-    const s = setup();
-    try {
-        const cap = createCaptureArea(s.ctx, { ...s.env, codec: {} }, s.film);
-        cap.shutter(s.p, { ...SHOT, tick: s.c.tick });
-        assert.equal(s.ctx.queue.jobOf(s.p.id).data.base.set, undefined);
-        while (s.ctx.queue.status().size) tick(s.c);
-        const dec = decodeStoreFrame(s.kv.get(frameKey(camOf(s.p).film.roll, 0)));
-        assert.deepEqual([dec.ok, dec.header.w, dec.words.length], [true, CAPTURE_W, CAPTURE_W * CAPTURE_H]);
-        assert.ok(cap.status().last.shotMs > 0);
     } finally {
         s.restore();
     }

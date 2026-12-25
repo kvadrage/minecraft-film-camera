@@ -9,8 +9,8 @@
 // The order of a picture's colours follows the codes' colours, so those must never change once a picture has been stored - as with the font pages themselves.
 //
 // A picture that does not fit is made simpler where the eye loses least (packSteps): a pixel takes the colour of a neighbour when that differs from its own by
-// no more than the step's limit (CIELAB) and by no more than SHARE of the contrast that stands around it anyway - a sky, a haze, a plain wall stay as they are,
-// a busy pattern loses some of its tones. Pure, no Minecraft imports.
+// no more than the step's limit (CIELAB) and by no more than the step's share of the contrast that stands around it anyway - a sky, a haze, a plain wall stay as
+// they are, a busy pattern loses some of its tones. Pure, no Minecraft imports.
 import { CODE_COUNT, codeRgb, lab } from "./palette.js";
 
 export const PICTURE_PREFIX = "P3:", COLOURS_MAX = 512;
@@ -167,11 +167,14 @@ function openRows(P, rows) { for (; rows > 0 && P.row < P.h && !P.bad; rows--) P
 function endOpen(P) { return !P.bad && P.coder.plain(0, 16) === folded(P.sum) && P.coder.whole() ? P.codes : null; }
 
 // ── the ladder ──
-/** How much of the contrast around a pixel it may give up. */
+/** How much of the contrast around a pixel it may give up; the last steps take more. */
 const SHARE = 0.8;
-/** The steps: how far a colour may go, and which part of the bytes that saves on a patterned picture (mean of the exam's; to begin near the right step). */
-const FIT = [[3, 0.06], [3.5, 0.11], [4, 0.15], [5, 0.21], [6, 0.26], [7.5, 0.31], [10, 0.38], [14, 0.46], [20, 0.55], [40, 0.7], [1000, 0.8]];
-/** The last resort when even that is too long: cells of so many pixels in one colour. 80x60 cells of 512 colours fit whatever the picture is. No photo has come near it. */
+/** The steps: how far a colour may go, which part of the bytes that saves on a patterned picture (mean of the exam's; to begin near the right step), and the
+ * share. Past 20 a wider limit alone saves next to nothing (a wood of near leaves: 1 %), a larger share does. */
+const FIT = [[3, 0.06, SHARE], [3.5, 0.11, SHARE], [4, 0.15, SHARE], [5, 0.21, SHARE], [6, 0.26, SHARE], [7.5, 0.31, SHARE], [10, 0.38, SHARE], [14, 0.46, SHARE], [20, 0.55, SHARE],
+    [20, 0.6, 0.9], [20, 0.7, 1], [1000, 0.8, 1]];
+/** The last resort when even that is too long: cells of so many pixels in one colour. 80x60 cells of 512 colours fit whatever the picture is. No film of the
+ * fixture needs it, in any process. */
 const CELLS = [2, 3];
 
 // CIELAB of the codes, looked up once each
@@ -181,8 +184,8 @@ function know(c) { if (known[c] === 0) { const [r, g, b] = codeRgb(c); lab(r, g,
 function apart(a, b) { const l = LAB[3 * a] - LAB[3 * b], m = LAB[3 * a + 1] - LAB[3 * b + 1], n = LAB[3 * a + 2] - LAB[3 * b + 2]; return l * l + m * m + n * n; }
 
 /** One row of a simpler picture: out from codes; the row above in `out` is done. */
-function settleRow(codes, out, w, h, y, limit) {
-    const max = limit * limit, share = SHARE * SHARE;
+function settleRow(codes, out, w, h, y, limit, part) {
+    const max = limit * limit, share = part * part;
     for (let x = 0, k = y * w; x < w; x++, k++) {
         const c = codes[k], left = x > 0 ? out[k - 1] : -1, up = y > 0 ? out[k - w] : -1; out[k] = c;
         if (left === c || up === c) continue;
@@ -244,7 +247,7 @@ function stepStore(J) {
     if (J.does === "text") { const end = Math.min(J.pack.length, J.y + TEXT_BYTES); J.text += toText(J.pack.data, end, J.y); J.y = end; if (end < J.pack.length) return true; J.pack = null; return false; }
     const from = J.y;
     if (J.step > FIT.length) { const n = CELLS[J.step - FIT.length - 1]; cellRow(J.own, J.seen, w, h, J.y, n); J.y = Math.min(h, J.y + n); }
-    else for (let n = 0; n < SETTLE_ROWS && J.y < h; n++) settleRow(J.own, J.seen, w, h, J.y++, FIT[J.step - 1][0]);
+    else for (let n = 0; n < SETTLE_ROWS && J.y < h; n++) settleRow(J.own, J.seen, w, h, J.y++, FIT[J.step - 1][0], FIT[J.step - 1][2]);
     for (let k = from * w; k < J.y * w; k++) { const c = J.seen[k]; if (J.count[c]++ === 0) J.left.push(c); }   // the colours that are left, for the next packing
     if (J.y === h) J.does = "begin"; return true;
 }

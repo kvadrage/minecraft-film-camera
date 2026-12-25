@@ -79,14 +79,19 @@ test("night: it sees in the dark, and all of it lies on the green ramp", () => {
     for (const v of ["j", "k", "made", "shore"]) for (const c of new Set(pictureOf(film(v), [240, 180], "night").codes)) assert.ok(ramp.has(c), `${v} ${c}`);
 });
 test("night: a far mountain sinks into the sky behind it: no rim along its outline is brighter than that sky", () => {
-    // 0.2.1's rule, the haze in the horizon's colour, gave 90 of 144 (j, twilight) and 150 of 158 (k, midnight), up to 42 of 255 brighter. A pixel or two may take the sky's next step.
+    // 0.2.1's rule, the haze in the horizon's colour, gave 90 of 144 (j, twilight) and 150 of 158 (k, midnight), up to 42 of 255 brighter. The sky itself goes in steps, up to 18 each:
+    // it is the brightest of it within three pixels that counts.
     for (const v of ["j", "k", "f", "a", "d"]) {
         const { frame } = prepared(film(v), [240, 180], "night"), codes = pictureOf(film(v), [240, 180], "night").codes; let all = 0, over = 0;
         for (let i = 0; i < 240; i++) for (let j = 1; j < 180; j++) {
             const k = j * 240 + i, a = frame.words[k] >>> 0, b = frame.words[k - 240] >>> 0; if (px.kindOf(a) !== px.KIND_BLOCK || px.kindOf(b) !== px.KIND_SKY) continue;
-            if (px.depthDistance(px.depthOf(a)) > 85) { all++; if (bright(codes[k]) > bright(codes[k - 240]) + 3) over++; } break;
+            if (px.depthDistance(px.depthOf(a)) > 85) {
+                let sky = 0; for (let y = Math.max(0, j - 3); y <= Math.min(179, j + 3); y++) for (let x = Math.max(0, i - 3); x <= Math.min(239, i + 3); x++) if (px.kindOf(frame.words[y * 240 + x] >>> 0) === px.KIND_SKY) sky = Math.max(sky, bright(codes[y * 240 + x]));
+                all++; if (bright(codes[k]) > sky + 3) over++;
+            }
+            break;
         }
-        assert.ok(all > 100, `${v}: ${all} columns end in far land`); assert.ok(over <= 0.03 * all, `${v}: ${over} of ${all}`);
+        assert.ok(all > 100, `${v}: ${all} columns end in far land`); assert.ok(over <= 0.01 * all, `${v}: ${over} of ${all}`);
     }
 });
 test("night: the ground past the land that was read goes on from it: no edge where the chunks end", () => {

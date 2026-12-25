@@ -36,7 +36,7 @@ Every `filmcam_test:run` starts from an empty film store and Photo Frame index (
 | `enable_beta_apis.py` | Turns on the *Beta APIs* experiment in the test world's `level.dat` (needed for simulated players) |
 | `scripts/e2e_harness.js` | The harness: runner, `scriptevent filmcam_test:run` / `persist_a` / `persist_b` / `smoke` / `bot`, helpers, the scripted player, captures, input seams |
 | `scripts/e2e_fixtures.js` | Items and world-store state for simulated players (camera, films, exposed film with stored frames, snapshots) |
-| `scripts/e2e_picture.js` | Viewer pictures (glyphs U+F500–U+F6FF) as one placeholder line in the log and the form pages (shared with `render_forms.mjs`) |
+| `scripts/e2e_picture.js` | Viewer pictures (glyphs U+E200–U+F8FF, page F5 = v0.1's) as one placeholder line in the log and the form pages (shared with `render_forms.mjs`) |
 | `render_forms.mjs` | Turns the recorded forms into `forms-*.md` (RU + EN) and fails on missing keys, coloured buttons, non-pixel glyphs, misplaced pictures |
 | `scripts/e2e_core.js` | The foundation's tests (startup, content, registry, store, presses, queue, items, fixtures, seams) |
 | `scripts/e2e_<area>.js` | One file per engine area: viewfinder, capture, viewer, darkroom, frames, book (docs/engine-plan.md §9) |

@@ -20,7 +20,7 @@ import {
 import { entityColor, DEFAULT_ENTITY_COLOR, ALBEDO_DYE_START, ALBEDO_ARMOR, ALBEDO_PLAYER_START, ALBEDO_PLAYER_COUNT } from "../../data/entity_colors_v1.js";
 import { createRecord, surfaceId, hazeId, overId, pointOn, createPoint, rayModelPart, planeOf, snapPlane, UP, DOWN, EAST, WEST, DIR_OF, DIR_NORMAL } from "./surface.js";
 import { createHit } from "./hit.js";
-import { KEEP, PASS, SKIP, rng, GLASS_DARKEN, MATERIAL_BLOCKS, LEAF_TEXTURE, LEAF_SHADE } from "./looks.js";
+import { KEEP, PASS, SKIP, rng, GLASS_DARKEN, MATERIAL_BLOCKS, LEAF_TEXTURE, LEAF_SHADE, PHOTO_WATER } from "./looks.js";
 import { kindOf, createList, strike, THIN_FAR } from "./thin.js";
 import { tagger } from "./families.js";
 import * as cornerLight from "./corner_light.js";
@@ -161,7 +161,7 @@ import * as cornerLight from "./corner_light.js";
 /** Casts per pixel at most, but those that only step through a thin thing. */
 export const PHOTO_HOPS = 12;
 /** The cast behind a water surface looks at most this far below it, in blocks. */
-export const PHOTO_WATER = 24;
+export { PHOTO_WATER };
 /** A ray with no hit is sky only when it points up more than this (§6). */
 export const SKY_MIN_DY = 0.05;
 /**
@@ -904,6 +904,12 @@ export function captureResult(job) {
     job.result = { rec: job.rec, words: job.words, counters: { top, mobs, who }, stats: { ...job.stats, unknown: [...job.stats.unknown] } };
     return job.result;
 }
+
+/**
+ * Lets go of a job, finished or given up: it and what tells it about a struck block point at each other (hit.js), and left so its caches stay until the
+ * engine's collector looks for such rings. What it shot (captureResult) stays. Not to be stepped again. @param {CaptureJob} job
+ */
+export function endCapture(job) { job.hit = job.lightOf = job.isLoaded = job.world = null; }
 
 // ── Per pixel ─────────────────────────────────────────────────────────────────
 

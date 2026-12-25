@@ -2,6 +2,7 @@
 // queue, item helpers, fixtures, input seams, the harness itself). Owned by the foundation; zone ZONES.core.
 import { ItemTypes, BlockTypes, ItemStack, BlockPermutation, BlockStates, Direction, system } from "@minecraft/server";
 import { REGISTERED_BLOCK_COMPONENTS } from "./engine/blocks.js";
+import { CAPTURE_RAY_MS } from "./core/queue.js";
 import { PLAN } from "./engine/registry.js";
 import { decodeSnapshot } from "./core/codec.js";
 import { rollInfo, readFrame, storedFrames } from "./core/film_store.js";
@@ -593,8 +594,9 @@ test("core: the work queue — a develop job's slice stays near the budget; a pa
     });
     check("develop job accepted", r1.ok, r1);
     await waitFor(() => log.includes("dev:done"), 200, 1);
-    const most = Math.max(...perTick.values());
-    check("at most a budget's worth of 1–2 ms rows per tick (5 ms → ≤ 8 rows), never the old 32", log.includes("dev:done") && most <= 8, { perTick: [...perTick.values()], most });
+    // rows of 2 ms: the budget's worth, one that began just before its end, one that Date.now() counted short
+    const most = Math.max(...perTick.values()), budget = CAPTURE_RAY_MS[0], limit = budget / 2 + 2;
+    check(`at most a budget's worth of 1–2 ms rows per tick (${budget} ms → ≤ ${limit} rows), never the old 32`, log.includes("dev:done") && most <= limit, { perTick: [...perTick.values()], most });
     // parking: A's commit waits (v0.1: a camera on the cursor) for 30 ticks; B's capture runs and finishes meanwhile; the
     // development D, enqueued after A, starts only when A's frame is committed (captures enqueued before a development
     // are always finished first: the darkroom plans their frames)
@@ -630,7 +632,7 @@ test("core: the work queue — captures before developments: a capture enqueued 
         await sleep(5);
         const observed = proveCapture(sim);
         const from = CAPTURE.calls.length;
-        // a development of 60 steps of 2 ms (5 ms a tick: two or three steps a tick, about 25 ticks alone)
+        // a development of 60 steps of 2 ms (20 ms a tick: about ten steps a tick, six ticks alone)
         const d = M.ctx.queue.enqueue({
             playerId: sim.id, kind: "develop", perKind: 1, data: { roll: "e2eorder" }, handlers: {
                 start: () => { dStarts += 1; log.push(`d:start@${system.currentTick}`); },

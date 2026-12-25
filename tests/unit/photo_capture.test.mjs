@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createFakeWorld, photoWorld, defaultShape } from "./fakeworld.mjs";
+import { wayBack } from "./rings.mjs";
 import * as P from "../../src/behavior_pack/scripts/core/photo/capture.js";
 import * as V2 from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import { settingOf } from "../../src/behavior_pack/scripts/core/photo/settings.js";
@@ -49,6 +50,14 @@ test("a job: refuses what no photo is, says when it is not finished, has one res
     P.stepCapture(job, Infinity); assert.equal(P.captureDone(job), true); assert.equal(P.stepCapture(job, 5), 0);
     const r = P.captureResult(job); assert.equal(P.captureResult(job), r);
     for (const n of [1, 13]) { const o = shoot(w, {}, n); assert.deepEqual([o.words, o.rec.sid, o.rec.over, o.rec.light, o.rec.extra, o.rec.surfaces, o.counters], [r.words, r.rec.sid, r.rec.over, r.rec.light, r.rec.extra, r.rec.surfaces, r.counters]); }
+});
+
+test("a job let go, finished or half way, holds nothing that points back at it; what it shot stays", () => {
+    const w = ground(createFakeWorld()).fill(-6, 64, 9, 6, 68, 9, "glass").fill(-4, 64, 5, 4, 64, 6, "poppy").fill(-3, 64, 7, 3, 66, 7, "oak_leaves");
+    const { job, rec, words } = shoot(w); assert.equal(wayBack(job), "hit.job"); P.endCapture(job); assert.equal(wayBack(job), null);
+    for (const f of Object.values(job)) assert.notEqual(typeof f, "function", "a function made with the job knows it");
+    const r = P.captureResult(job); assert.deepEqual([r.rec === rec, r.words === words, rec.surfaces.length > 3], [true, true, true]);
+    const half = P.createCapture(BASE, photoWorld(w)); P.stepCapture(half, 300); P.endCapture(half); assert.equal(wayBack(half), null);
 });
 
 test("a job tells every cast it makes, and two photos may take turns", () => {

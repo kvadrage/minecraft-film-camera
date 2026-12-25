@@ -36,15 +36,20 @@ export function* developSteps(px, header, process, size) {
         for (let y = 0; y < h; y += ENLARGE_ROWS) { enlargeRows(E, y, Math.min(h, y + ENLARGE_ROWS)); yield; }
         frame = E.out; hd = E.header;
     }
-    const P = preparePicture(frame, hd, DRAWN[process], { ground, air: how.light ?? set.air }); yield;
-    if (!how.heat) { while (moreSoft(P)) yield; yield* blendSteps(P); yield; }
-    const S = createCompose(P, film.cells, film.beasts); do yield; while (stepCompose(S));
-    const codes = new Uint16Array(w * h);
-    if (how.heat) yield* how.heat(P, codes);
-    else {
-        for (let k = 0; k < codes.length; k += PIXELS) { picturePixels(P, codes, k, Math.min(codes.length, k + PIXELS)); yield; }
-        for (let k = 0; k < codes.length; k += PIXELS) { softPixels(P, codes, k, Math.min(codes.length, k + PIXELS)); yield; }
+    const P = preparePicture(frame, hd, DRAWN[process], { ground, air: how.light ?? set.air });
+    /** @type {any} */ let S = null;
+    try {
+        yield;
+        if (!how.heat) { while (moreSoft(P)) yield; yield* blendSteps(P); yield; }
+        S = createCompose(P, film.cells, film.beasts); do yield; while (stepCompose(S));
+        const codes = new Uint16Array(w * h);
+        if (how.heat) yield* how.heat(P, codes);
+        else {
+            for (let k = 0; k < codes.length; k += PIXELS) { picturePixels(P, codes, k, Math.min(codes.length, k + PIXELS)); yield; }
+            for (let k = 0; k < codes.length; k += PIXELS) { softPixels(P, codes, k, Math.min(codes.length, k + PIXELS)); yield; }
+        }
+        return { codes, w, h };
+    } finally {   // done, given up (the caller's return()) or broken off by an error
+        if (S !== null) endCompose(S); P.p.frame = null;   // no ring is left: the tables go as soon as the caller lets the picture's state go
     }
-    endCompose(S); P.p.frame = null;   // no ring is left: the tables go as soon as the caller lets the picture's state go
-    return { codes, w, h };
 }

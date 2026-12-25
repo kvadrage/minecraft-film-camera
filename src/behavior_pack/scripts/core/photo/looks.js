@@ -17,8 +17,13 @@ export function rng(seed) {
 
 /** Leaf blocks, all kinds (they are lit and shaded like nothing else). @param {string} t */
 export const leaves = (t) => t.endsWith("leaves") || t.endsWith("leaves_flowered");
+/** Leaves that keep the engine's own tint and are not held green, neither their base (air.js) nor their pattern (patterns.js): the savanna's acacias, olive as
+ * in the game (green 0.95 x red). Empty: every tree is held green. */
+export const OWN_TINT = new Set(["acacia_leaves"]);
 /** The map's own blue in map_color's water tint (without it the biome's water colour is left), and the plains' tint for a water that tells none. */
 export const MAP_WATER = [113, 132, 255], PLAINS_WATER = [30.1, 90.6, 245];
+/** What lies behind a water surface is read, and what stands in the water drawn, at most this far below it along the ray, in blocks. */
+export const PHOTO_WATER = 24;
 /** Below this open-sky level the corners keep the block light (torches), above it the sky's (the shade). */
 export const NIGHT = 10;
 

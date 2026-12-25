@@ -3,8 +3,9 @@ import { SKIES } from "../../data/photo_skies_v1.js";
 import { lightFactors, openSkyLevel } from "../develop.js";
 import { depthDistance, depthOf, FLAG_EMISSIVE } from "../pixel.js";
 import { skyColorAt } from "../sky.js";
-import { LEAF_TEXTURE, LEAF_SHADE, MAP_WATER, PLAINS_WATER, NIGHT, bare, leaves } from "./looks.js";
+import { LEAF_TEXTURE, LEAF_SHADE, MAP_WATER, PLAINS_WATER, NIGHT, OWN_TINT, bare, leaves } from "./looks.js";
 import { codeOf, greenCodeOf, labOf } from "./palette.js";
+import { OWNER } from "./compose.js";
 import { frameOf } from "./patterns.js";
 import { today, baseColor, rayInto } from "./picture.js";
 import { pointOn, createPoint } from "./surface.js";
@@ -70,8 +71,6 @@ export function prepare(P, options) {
  * four unlike greens in one crown. A crown stays green whatever the biome (the owner's rule): its green is at least LEAF_GREEN times its red.
  */
 const LEAF_GREEN = 1.15;
-/** Leaves that keep the engine's own tint and are not held green: the savanna's acacias, olive as in the game (green 0.95 x red). Empty: every tree is held green. */
-export const OWN_TINT = new Set(["acacia_leaves"]);
 /**
  * Oaks under a savanna-like tint. The engine reports the savanna's tint, or one mixed with it, for oaks at a forest's edge that the game draws a bright green: where a tint
  * has less than `below` times as much green as red (the savanna's 0.95 ... 1.05, mixed ones up to 1.28; the plains' 1.42), oak leaves get at least `green` times. green =
@@ -113,7 +112,7 @@ export function factors(P, s, p, light, out) {
     if (e !== 0) { if ((e & 3) !== 0) u = (e & 3) - 1; if (e > 3) v = (e >> 2) - 1; }   // a finer pixel beside the face the capture saw (core/enlarge.js endsOf)
     lightOf(A, S, m === a * 0x1111 ? a : (a * (1 - u) + ((m >> 4) & 15) * u) * (1 - v) + (((m >> 8) & 15) * (1 - u) + (m >> 12) * u) * v, glow, out);
     if (c === 0) {
-        if (p.foot < A.far || s.part > 0 || s.dir > 5 || s.plane % 1 !== 0) return;
+        if (p.foot < A.far || s.part === OWNER || s.dir > 5 || s.plane % 1 !== 0) return;
         const g = mark === 1 ? FAR_LEAVES[s.dir] : 1 - (1 - FAR[s.dir]) * Math.min(1, p.foot / A.far - 1); if (g < 1) { out[0] *= g; out[1] *= g; out[2] *= g; } return;
     }
     if (p.foot >= A.far) { u = 0.5; v = 0.5; }   // a pixel covers much of the face: its mean shade
@@ -221,7 +220,7 @@ export function through(P, q, out) {
     if (A.even !== null && v !== 0 && evenWater(A, P.eye.x + q.d.x * t, P.eye.z + q.d.z * t, T)) { /* T is filled */ } else if (v !== 0) { T[0] = (v >> 11) / 31; T[1] = ((v >> 5) & 63) / 63; T[2] = (v & 31) / 31; } else { const c = q.water.tint?.map(Math.round) ?? PLAINS_WATER; for (let n = 0; n < 3; n++) T[n] = c[n] / MAP_WATER[n]; }
     lightOf(A, S, glow ? q.light >> 12 : S, glow, f);
     const floor = q.behind !== null && q.point.t > t, k = 1 - m / WATER_FULL, c = floor ? q.color : DEEP_FLOOR, M = A.mean; for (let n = 0; n < 3; n++) T[n] = M[n] + (T[n] - M[n]) * WATER_SPREAD;
-    if (floor && q.base) { const e = Math.exp(-BED_CALM * (q.point.t - t)); for (let n = 0; n < 3; n++) c[n] = q.base[n] + (c[n] - q.base[n]) * e; }   // the bed's pattern goes first, its faces stay
+    if (floor && q.base && q.behind.part !== OWNER) { const e = Math.exp(-BED_CALM * (q.point.t - t)); for (let n = 0; n < 3; n++) c[n] = q.base[n] + (c[n] - q.base[n]) * e; }   // the bed's pattern goes first, its faces stay (a thing in the water has no mean to go to)
     if (floor) { const e = Math.exp(-WATER_FADE * (q.point.t - t)); for (let n = 0; n < 3; n++) c[n] = DEEP_FLOOR[n] + (c[n] - DEEP_FLOOR[n]) * e; }
     const w = (1 + ripple(P, q, t)) * (FALL[q.water.dir] ?? 1);
     for (let n = 0; n < 3; n++) out[n] = (T[n] * m * w + c[n] * k) * f[n];

@@ -46,10 +46,10 @@ export const OPTIONS = Object.freeze(/** @type {Option[]} */ ([
     { id: "captionCoords", type: "bool", def: false, label: "filmcam.settings.caption_coords", icon: "textures/items/paper" },
     // telephoto 4×/8× (spec §4); switching it off drops raised players at 4×/8× to 2×
     { id: "telephoto", type: "bool", def: true, label: "filmcam.settings.telephoto", icon: "textures/items/filmcam/camera", feature: "telephoto" },
-    // the script time per tick the add-on's background work may take (core/queue.js; v0.2): normal — a capture job
-    // (a frame finishing after the instant shutter) runs at 20 ms, backing off to 10 and then 5 ms after a slow tick
-    // (the pacer), a development at 5 ms; light — captures at 5 ms, developments at 2.5 ms. The viewers' negatives follow
-    // it too (engine/viewer_flow.js: 5 / 2.5 ms). Read when a job starts. v0.1: 5 / 2.5 ms for both job kinds.
+    // the script time per tick the add-on's background work may take (core/queue.js): normal — a job of the queue (a frame
+    // finishing after the instant shutter; since 0.3 a development too) runs at 20 ms, backing off to 10 and then 5 ms
+    // after a slow tick (the pacer); light — at 5 ms. The viewers' negatives follow it too (engine/viewer_flow.js LANE_MS:
+    // 20 while the queue is idle, 10 beside it, 5 at light). 0.2.1's developments: 5 / 2.5 ms.
     { id: "captureLoad", type: "choice", def: "normal", values: ["normal", "light"], label: "filmcam.settings.capture_load", icon: "textures/items/redstone_dust" },
 ]).map((o) => Object.freeze(o)));
 

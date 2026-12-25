@@ -102,7 +102,6 @@ export const DEVELOP_PER_PLAYER = PLAYER_DEVELOPS_MAX;
  * @property {() => number} day the world's day (world.getDay) for snap.dev.day
  * @property {import("./darkroom_job.js").DamageLog} [damaged] the damage log shared with the viewers (else a private one)
  * @property {(player: any) => number} [carried] items on the player's inventory cursor (0 or 1)
- * @property {import("./darkroom_job.js").Codec} [codec] tests only, in place of core/codec.js
  * @typedef {import("../core/darkroom.js").Choice} Choice
  * @typedef {import("../core/darkroom.js").PlanChoice} PlanChoice
  * @typedef {import("../core/darkroom.js").DarkroomPage} DarkroomPage
@@ -121,7 +120,7 @@ export function createDarkroom(ctx, ui, deps) {
     const damaged = deps.damaged ?? createDamageLog();
     /** What the last picture cost (/filmcam:status). @type {import("./registry.js").DarkroomStatus["last"]} */
     let cost = null;
-    const handlers = developHandlers(ctx, { damaged, carried: deps.carried, codec: deps.codec, measured: (c) => { cost = c; } });
+    const handlers = developHandlers(ctx, { damaged, carried: deps.carried, measured: (c) => { cost = c; } });
 
     /**
      * The player's own develop job is queued, set aside for captures, running or parked (one develop job per player;

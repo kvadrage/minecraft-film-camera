@@ -5,6 +5,7 @@
 // A pixel's ray is v = f + r sx + u sy (not of unit length); a point on it is eye + v s, so s is the depth along the view axis and every quantity below is
 // linear in the pixel's column and row: a quad costs one division a pixel.
 import { depthDistance, depthOf, KIND_BLOCK } from "../pixel.js";
+import { PHOTO_WATER } from "./looks.js";
 import { DIR_NORMAL, planeOf } from "./surface.js";
 
 /** Numbers per texel of a picture's level: red, green, blue (0..1, already times the cover), cover 0..1, the share that takes the biome's tint. */
@@ -32,7 +33,7 @@ const TABLES = ["back", "A", "R", "G", "B", "Z", "own"];
 /** Makes the canvas's next table: all seven in one step, a megabyte, took the server up to 12 ms. @returns {boolean} whether there are more to make */
 export function moreCanvas(C) { const k = TABLES.find((q) => C[q] === null); if (k !== undefined) C[k] = k === "own" ? new Uint16Array(C.n) : new Float32Array(C.n); return C.own === null; }
 
-/** The depth of what lies behind pixel k: the water's surface or the block; sky and haze: far away. Glass is seen through. */
+/** The depth of what lies behind pixel k: the water's surface or the block; sky and haze: far away. Glass is seen through; what is in the water: hiddenThere. */
 export function backDepth(C, k) {
     const P = C.P, rec = P.rec, over = rec.over[k], i = k % C.w, j = (k - i) / C.w;
     let s = rec.surfaces[rec.sid[k]];
@@ -52,6 +53,24 @@ export function surfaceDepth(C, s, k) {
     const i = k % C.w, j = (k - i) / C.w, x = C.vx + i * C.ix + j * C.jx, y = C.vy + i * C.iy + j * C.jy, q = C.vz + i * C.iz + j * C.jz, m = DIR_NORMAL[s.dir];
     const den = s.dir < 6 ? m[0] * m[0] * x + m[1] * m[1] * y + m[2] * m[2] * q : s.dir === 6 ? x + q : x - q;
     return den === 0 ? FAR : (s.plane - planeOf(s.dir, C.ex, C.ey, C.ez)) / den;
+}
+
+/** The length of pixel k's v: a depth times it is a distance. */
+export function rayLength(C, k) { const i = k % C.w, j = (k - i) / C.w, x = C.vx + i * C.ix + j * C.jx, y = C.vy + i * C.iy + j * C.jy, q = C.vz + i * C.iz + j * C.jz; return Math.sqrt(x * x + y * y + q * q); }
+/** Whether what is drawn at pixel k lies in the water behind its surface (whose depth is back[k]), not before it. */
+export const sunk = (C, k) => { const n = C.P.rec.over[k]; return n !== 0 && C.P.rec.overs[n].water !== 0 && C.Z[k] > C.back[k]; };
+/** The depth down to which a thing in the water shows at pixel k, whose water begins at the depth zb: the bed's; where none was found, as far as the capture looked for one. */
+function bedDepth(C, k, zb) {
+    const P = C.P, s = P.rec.surfaces[P.rec.sid[k]]; if (s.kind < KIND_BLOCK) return zb + PHOTO_WATER / rayLength(C, k);
+    const z = surfaceDepth(C, s, k); return z > 0 && z < 1000 ? z : depthDistance(depthOf(P.words[k])) / rayLength(C, k);
+}
+/**
+ * Whether a thing at the depth s is hidden at a pixel with glass or water in front. Water is seen through as glass is, down to the bed; but only what is in it
+ * is painted through it (compose.js), so what is drawn before the water hides it.
+ */
+function hiddenThere(C, k, s, zb, bias) {
+    if (C.P.rec.overs[C.P.rec.over[k]].water === 0) return s > zb * bias;
+    return s > zb && (s > bedDepth(C, k, zb) * bias || C.own[k] !== 0 && C.Z[k] <= zb);
 }
 
 /** The level of a picture whose texels are about as large as a pixel `per` texels wide. */
@@ -97,7 +116,7 @@ export function drawQuad(C, qx, qy, qz, ax, ay, az, bx, by, bz, tex, per, k0, ti
     if (fine) { drawFine(C, nx, ny, nz, ux, uy, uz, wx, wy, wz, qn, lv, k0, tint, owner, bias, j0, j1); return; }
     const dd = nx * C.ix + ny * C.iy + nz * C.iz, da = ux * C.ix + uy * C.iy + uz * C.iz, db = wx * C.ix + wy * C.iy + wz * C.iz, dA = dd - da, dB = dd - db;
     const ia = da !== 0 ? -1 / da : 0, ib = db !== 0 ? -1 / db : 0, iA = dA !== 0 ? -1 / dA : 0, iB = dB !== 0 ? -1 / dB : 0, id = dd !== 0 ? -1 / dd : 0, dmin = qn / 400;
-    const { back, A, R, G, B, Z, own, touched } = C, t0 = tint ? tint[0] - 1 : 0, t1 = tint ? tint[1] - 1 : 0, t2 = tint ? tint[2] - 1 : 0;
+    const { back, A, R, G, B, Z, own, touched } = C, over = C.P.rec.over, t0 = tint ? tint[0] - 1 : 0, t1 = tint ? tint[1] - 1 : 0, t2 = tint ? tint[2] - 1 : 0;
     for (let j = j0; j <= j1; j++) {
         const x = C.vx + j * C.jx, y = C.vy + j * C.jy, z = C.vz + j * C.jz;
         const cd = nx * x + ny * y + nz * z, ca = ux * x + uy * y + uz * z, cb = wx * x + wy * y + wz * z;
@@ -119,7 +138,7 @@ export function drawQuad(C, qx, qy, qz, ax, ay, az, bx, by, bz, tex, per, k0, ti
             const s = qn * inv, k = row + i, A0 = A[k];
             if (A0 > 0.996 && s >= Z[k]) continue;
             let zb = back[k]; if (zb === 0) zb = backDepth(C, k);
-            if (s > zb * bias) continue;
+            if (over[k] === 0 ? s > zb * bias : hiddenThere(C, k, s, zb, bias)) continue;
             let cr = px[q] * k0, cg = px[q + 1] * k0, cb2 = px[q + 2] * k0;
             const g = px[q + 4];
             if (g !== 0 && tint !== null) { cr += cr * g * t0; cg += cg * g * t1; cb2 += cb2 * g * t2; }
@@ -142,7 +161,7 @@ const FINE_PER = 0.45, SUB_X = [-1 / 3, 0, 1 / 3], SUB_Y = [-0.25, 0.25];
  * is still one division a pixel. The numerators and rows come from drawQuad.
  */
 function drawFine(C, nx, ny, nz, ux, uy, uz, wx, wy, wz, qn, lv, k0, tint, owner, bias, j0, j1) {
-    const { w, h, back, A, R, G, B, Z, own, touched } = C, { px, w: lw, h: lh } = lv, t0 = tint ? tint[0] - 1 : 0, t1 = tint ? tint[1] - 1 : 0, t2 = tint ? tint[2] - 1 : 0;
+    const { w, h, back, A, R, G, B, Z, own, touched } = C, over = C.P.rec.over, { px, w: lw, h: lh } = lv, t0 = tint ? tint[0] - 1 : 0, t1 = tint ? tint[1] - 1 : 0, t2 = tint ? tint[2] - 1 : 0;
     const dd = nx * C.ix + ny * C.iy + nz * C.iz, da = ux * C.ix + uy * C.iy + uz * C.iz, db = wx * C.ix + wy * C.iy + wz * C.iz, ed = nx * C.jx + ny * C.jy + nz * C.jz, ea = ux * C.jx + uy * C.jy + uz * C.jz, eb = wx * C.jx + wy * C.jy + wz * C.jz, dmin = qn / 400;
     for (let j = j0; j <= j1; j++) {
         const x = C.vx + j * C.jx, y = C.vy + j * C.jy, z = C.vz + j * C.jz, cd = nx * x + ny * y + nz * z, ca = ux * x + uy * y + uz * z, cb = wx * x + wy * y + wz * z;
@@ -156,7 +175,7 @@ function drawFine(C, nx, ny, nz, ux, uy, uz, wx, wy, wz, qn, lv, k0, tint, owner
             const k = row + i, inv = 1 / den, s = qn * inv, A0 = A[k];
             if (A0 > 0.996 && s >= Z[k]) continue;
             let zb = back[k]; if (zb === 0) zb = backDepth(C, k);
-            if (s > zb * bias) continue;
+            if (over[k] === 0 ? s > zb * bias : hiddenThere(C, k, s, zb, bias)) continue;
             const a = (ca + i * da) * inv, b = (cb + i * db) * inv, ax = (da - a * dd) * inv, bx = (db - b * dd) * inv, ay = (ea - a * ed) * inv, by = (eb - b * ed) * inv;
             let al = 0, cr = 0, cg = 0, cb2 = 0;
             for (let v = 0; v < 2; v++) for (let u = 0; u < 3; u++) {

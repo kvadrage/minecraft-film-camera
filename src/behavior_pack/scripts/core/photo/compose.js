@@ -2,19 +2,21 @@
 // frame's own tables, so that light, haze and the patterns go on working on them: a pixel mostly covered becomes a surface of ours (part OWNER: its colour,
 // its cell's light, its distance), one covered a little or in a mob's shadow a copy of the surface behind it (part CLONE) painted through that surface's
 // own painter. Work in small steps: one cell, one mob or a few hundred pixels each. Pure, deterministic, no Minecraft imports.
-import { depthCode, KIND_BLOCK, KIND_ENTITY, FLAG_EMISSIVE, HEAT_BODY } from "../pixel.js";
+import { depthCode, KIND_BLOCK, KIND_ENTITY, FLAG_EMISSIVE, FLAG_GLASS, FLAG_WATER, HEAT_BODY } from "../pixel.js";
 import { shapeOf, typeColour, albedoOf, thinHeat, SHADE } from "./blocks.js";
 import { bare } from "./looks.js";
 import { mobModel, boxModel } from "./mobs.js";
 import { infoOf, picturePixel, today } from "./picture.js";
 import { plantOf, CANE_FAR, PLAINS } from "./plants.js";
-import { createCanvas, moreCanvas, drawQuad, drawPending, drawShadow, surfaceDepth, backDepth, cellHash } from "./raster.js";
+import { createCanvas, moreCanvas, drawQuad, drawPending, drawShadow, surfaceDepth, backDepth, rayLength, sunk, cellHash } from "./raster.js";
 import { pointOn, createPoint, overId, UP, DOWN, NORTH, SOUTH, EAST, WEST } from "./surface.js";
 import { kindOf, statesOf, THIN_FAR } from "./thin.js";
 
 const RED = 0.299, GREEN = 0.587, BLUE = 0.114;
 const lightness = (r, g, b) => RED * r + GREEN * g + BLUE * b;
 
+/** The bits of a pixel word that hold its light. */
+const LIGHT = 255 << 14;
 /** The parts of a surface painted here. */
 export const OWNER = 1, CLONE = 2;
 /** The grass ground of the plains in full light (develop.js TINT_TEXTURE over its table's entry), 0..1. */
@@ -29,6 +31,8 @@ const NEAR = 1.2;
 const SAMPLE = 16;
 /** Rows beside the foot's own that are asked for a plant's ground too. */
 const ASIDE = [0, 1, -1, 2, -2];
+/** The square of the distance past which the order of drawing no longer counts: 362 blocks. A film may hold a mob up to 256 blocks away on each axis (thin.js). */
+const FARTHEST = 131071;
 /** The stages of the work, in their order. */
 const COPIES = 0, CANVAS = 1, GRASS = 2, CELLS = 3, CHOOSE = 4, DRAW = 5, TONES = 6, CALM = 7, SETTLE = 8, SHADE_ONLY = 9, DONE = 10;
 
@@ -98,8 +102,8 @@ function choose(S) {
         if (x > e.min.x - e.max.x && x < e.max.x - e.min.x && z > e.min.z - e.max.z && z < e.max.z - e.min.z && Math.abs(y) < e.max.y - e.min.y) continue;   // the eye inside it
         todo.push({ d: x * x + y * y + z * z, q: null, e });
     }
-    // (by numbers alone, distance and place in the list in one: the engine's own sort, without a call per pair)
-    const keys = new Float64Array(todo.length); for (let i = 0; i < keys.length; i++) keys[i] = Math.floor(todo[i].d * 65536) * 1048576 + i;
+    // (by numbers alone, distance and place in the list in one: the engine's own sort, without a call per pair. Together they must stay below 2^53, or the place is lost)
+    const keys = new Float64Array(todo.length); for (let i = 0; i < keys.length; i++) keys[i] = Math.floor(Math.min(todo[i].d, FARTHEST) * 65536) * 1048576 + i;
     S.order = keys.sort();
 }
 
@@ -333,6 +337,10 @@ function settlePixel(S, k) {
         o.ids[dir] = id;
         o.word = ((o.entity ? KIND_ENTITY : KIND_BLOCK) << 30) | (o.albedo << 22) | (((o.light >> 4) & 15) << 18) | ((o.light & 15) << 14) | (o.heat << 11) | (o.emissive ? FLAG_EMISSIVE : 0);
     }
+    if (sunk(C, k)) {   // in the water: its surface, its light and its colour stay in front (air.js through)
+        P.rec.sid[k] = id; P.words[k] = ((o.word & ~LIGHT) | (S.words0[k] & (LIGHT | FLAG_WATER | FLAG_GLASS)) | (depthCode(C.Z[k] * Math.sqrt(x * x + y * y + z * z)) << 4)) >>> 0;
+        return;
+    }
     P.rec.sid[k] = id; P.rec.light[k] = o.light; if (S.plane0 !== null) P.plane[k] = 0;
     // a window in front of the thing stays in front
     let over = 0;
@@ -373,10 +381,13 @@ const factors = (P, s, p, light, out) => { if (P.air.factors) P.air.factors(P, s
 
 const ownerPainter = (S, o) => ({
     color(s, p, base, out) {
-        const P = S.P, C = S.C, i = P.p.i, j = P.p.j, k = j * P.w + i, A = C.A[k], bg = S.bg, f = S.f;
+        const P = S.P, C = S.C, i = P.p.i, j = P.p.j, k = j * P.w + i, A = C.A[k], bg = S.bg, f = S.f, wet = sunk(C, k);
+        if (wet) p.t = C.Z[k] * rayLength(C, k);   // the water's colour deepens with the way to the thing itself, not to its plane
         if (A >= 0.996) { out[0] = C.R[k]; out[1] = C.G[k]; out[2] = C.B[k]; return; }
         const rec = S.rec0, id0 = rec.sid[k], s0 = rec.surfaces[id0], ov = rec.over[k] ? rec.overs[rec.over[k]] : null;
-        if (s0.kind >= KIND_BLOCK && clear(ov, s0)) {
+        if (wet && s0.kind < KIND_BLOCK) { bg[0] = C.R[k] / A; bg[1] = C.G[k] / A; bg[2] = C.B[k] / A; }   // no bed was found
+        else if (wet) behind(S, id0, k, p, bg);
+        else if (s0.kind >= KIND_BLOCK && clear(ov, s0)) {
             behind(S, id0, k, p, bg);
             const sh = C.shade ? 1 - C.shade[k] : 1; bg[0] *= sh; bg[1] *= sh; bg[2] *= sh;
             if (o.emissive && !(s0.flags & FLAG_EMISSIVE)) { factors(S.lamp ??= { ...P, rec, plane: S.plane0 }, s0, S.pt, rec.light[k], f); bg[0] *= f[0]; bg[1] *= f[1]; bg[2] *= f[2]; }

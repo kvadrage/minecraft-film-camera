@@ -96,11 +96,6 @@ export const SHUTTER_RELOCK_TICKS = 10;
 export const MIN_RAYS_PER_TICK = 32;
 /** The clock is read once per this many rays. */
 export const CLOCK_CHECK_EVERY = 16;
-/**
- * A slice outside the pacer, by the captureLoad setting: 0.2.1's budget of the developments. No job of the queue takes it
- * since 0.3 (captureBudgetMs); `normal` is what a slice falls back to when its budget is no number.
- */
-export const RAY_MS_BY_LOAD = Object.freeze({ normal: 5, light: 2.5 });
 /** A job's RAY_MS by pacer level: 20 ms while the server keeps up, 10, then 5 after slow ticks (captures v0.2, developments 0.3). */
 export const CAPTURE_RAY_MS = Object.freeze([20, 10, 5]);
 /** A job's RAY_MS with the world setting captureLoad = light. */
@@ -545,14 +540,6 @@ export function queueStatus(q, now) {
 // ── Slice budget ───────────────────────────────────────────────────────────────
 
 /**
- * RAY_MS_BY_LOAD for a captureLoad value (unknown values → normal).
- * @param {string | undefined} load
- */
-export function rayBudgetMs(load) {
-    return load === "light" ? RAY_MS_BY_LOAD.light : RAY_MS_BY_LOAD.normal;
-}
-
-/**
  * The pacer (v0.2): its level indexes CAPTURE_RAY_MS (0 = 20 ms); fast counts the fast ticks since the last
  * change.
  * @typedef {{ level: number, fast: number }} Pacer
@@ -584,8 +571,8 @@ export function pace(p, tickMs) {
 }
 
 /**
- * RAY_MS of a job, a capture's or (since 0.3) a development's: captureLoad light → CAPTURE_RAY_MS_LIGHT; otherwise the pacer's level (a bad level → the
- * most careful one).
+ * RAY_MS of a job, a capture's or (since 0.3) a development's: captureLoad light → CAPTURE_RAY_MS_LIGHT; otherwise the
+ * pacer's level (a bad level → the most careful one). 0.2.1's developments had 5 ms, 2.5 at light.
  * @param {string | undefined} load
  * @param {number} level
  */
@@ -635,7 +622,7 @@ const counted = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v
  * what the status page counts — a step of a film's text is { rays: 0, work: 16 }, or 32 of them would run (up to 10 ms
  * each on a slow host) before the clock is read twice. The loop ends when done() says the job has no work left, or — once at least minRays
  * have been counted — when a clock read (every checkEvery counted rays) shows the budget spent.
- * A missing, non-finite or non-positive budgetMs falls back to RAY_MS_BY_LOAD.normal (a bad budget must never let one
+ * A missing, non-finite or non-positive budgetMs falls back to CAPTURE_RAY_MS_LIGHT (a bad budget must never let one
  * slice run a whole job in one tick, F25); a missing or invalid minRays falls back to MIN_RAYS_PER_TICK.
  * A throw from step() or done() ends the slice with `error` set (the engine then releases the job: release()
  * is the only way out, and the interval keeps running for the next job).
@@ -651,7 +638,7 @@ const counted = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v
  *   rays: rays step() reported; work: the counted rays (≥ units); ms: elapsed by the clock at the end.
  */
 export function runSlice(o) {
-    const budget = typeof o.budgetMs === "number" && Number.isFinite(o.budgetMs) && o.budgetMs > 0 ? o.budgetMs : RAY_MS_BY_LOAD.normal;
+    const budget = typeof o.budgetMs === "number" && Number.isFinite(o.budgetMs) && o.budgetMs > 0 ? o.budgetMs : CAPTURE_RAY_MS_LIGHT;
     const minRays = typeof o.minRays === "number" && Number.isFinite(o.minRays) && o.minRays >= 0 ? o.minRays : MIN_RAYS_PER_TICK;
     const checkEvery = Math.max(1, o.checkEvery ?? CLOCK_CHECK_EVERY);
     const t0 = o.clock();

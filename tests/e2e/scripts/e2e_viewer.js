@@ -351,7 +351,7 @@ test("viewer: a 0.3 snapshot (P3), one of each size — the page is under the ma
             cost[`${w}x${h}`] = { ticks: s1.slices - s0.slices, ms: s1.sliceMs - s0.sliceMs };
             await sleep(12);
         }
-        info("viewer: a P3 picture opened and its body built (the lane's ticks and ms)", { ...cost, sliceMsMax: v.stats().sliceMsMax });
+        info("viewer: a P3 picture opened and its body built (the lane's ticks and ms)", { ...cost, sliceMsMaxSinceTheStart: v.stats().sliceMsMax });
         // the text tier: the caption, no work (another picture's text, from an empty cache)
         const good = snapshotP3(sim, P3_TEXTS[0].pic, { fr: 7 });
         v.clearCache();
@@ -397,13 +397,6 @@ test("viewer: a 0.3 film (F1) — the text tier shows its frames' captions witho
         const cards = r.shown.filter((x) => x.player === sim.name);
         check("text tier: the caption cards of frames 1 and 2, nothing developed", cards.length === 2 && cards.every((x) => hasKey(x.body, "filmcam.msg.caption.by") && !isFine(x)) && getViewer().stats().slices === s0.slices, cards[0]?.body);
         M.ctx.prefs.set(sim, "tier", undefined);
-        // core/photo/draw.js has the process 'negative' only since area C
-        let known = true;
-        try { developSteps(last.px, last.h, "negative", NEGATIVE_SIZE).next(); } catch { known = false; }
-        if (!known) {
-            info("viewer: F1 negatives NOT CHECKED", "core/photo/draw.js has no process 'negative' in this build");
-            return;
-        }
         const bodies = [];
         for (const rec of records.slice(0, 2)) {
             const d = decodeStoreFrame(rec);
@@ -423,7 +416,7 @@ test("viewer: a 0.3 film (F1) — the text tier shows its frames' captions witho
         check("frame 3, a sign changed: 'This frame is damaged', noted for the darkroom, its record kept", hasKey(shown[2]?.body, K.frameDamaged) && damageLog.has(f.roll, 2) && readFrame(M.ctx.store, f.roll, 2) === records[2], shown[2]?.body);
         const lines = captured(from, sim.name, "actionbar").filter((c) => hasKey(c.value, "filmcam.viewer.preparing"));
         if (obs) check("a wait of more than ten ticks shows 'Preparing the negative… N%'", s2.slices - s1.slices < 24 || lines.length > 0, { slices: s2.slices - s1.slices, lines: lines.length });
-        info("viewer: two F1 negatives at 5 ms a tick", { slices: s2.slices - s1.slices, ms: s2.sliceMs - s1.sliceMs, sliceMsMax: s2.sliceMsMax });
+        info("viewer: two F1 negatives at 5 ms a tick", { slices: s2.slices - s1.slices, ms: s2.sliceMs - s1.sliceMs, sliceMsMaxSinceTheStart: s2.sliceMsMax });
     } finally {
         M.ctx.prefs.set(sim, "tier", undefined);
         captureEnd();
@@ -557,7 +550,7 @@ test("viewer: a v0.1 snapshot (a P1 picture) still opens — drawn with page F5 
     }
 }, { nocheats: true });
 
-test("viewer: the v0.2 picture sizes in the engine — a 160×120 snapshot (the default capture size) and a 120×90 one: P2 of exactly the development, the page under that width's picture marker (the RP's 0.12 / 0.16 labels), the body = its rows of true-colour glyphs; what a 160×120 picture costs", async () => {
+test("viewer: the v0.2 picture sizes in the engine — a 160×120 snapshot (0.2's capture size) and a 120×90 one: P2 of exactly the development, the page under that width's picture marker (the RP's 0.12 / 0.16 labels), the body = its rows of true-colour glyphs; what a 160×120 picture costs", async () => {
     const sim = freshSim("fc_size", Z.x0 + 16, Z.z0 + 10);
     await sleep(10);
     scriptedStart();

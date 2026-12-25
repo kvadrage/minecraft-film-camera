@@ -32,7 +32,7 @@ import { NOT_VISIBLE_TYPES } from "./ctx.js";
  * @property {() => import("./far_reader.js").FarStructures | undefined} [structures] what far land is read with; undefined:
  *   this game has none (every picture is then taken without far land)
  * @property {"photo" | "plan"} [photoCore] tests only: the core to shoot with in place of capture_world.js PHOTO_CORE
- * @property {{ encodeFilmRecord?: (header: Record<string, any>, px: string) => string }} [codec] tests only, in place of core/codec.js
+ * @property {typeof import("../core/codec.js").encodeFilmRecord} [encodeFilmRecord] tests only: a writer of the film's record that fails
  */
 
 /** @type {CaptureEnv} */

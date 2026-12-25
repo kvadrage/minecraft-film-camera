@@ -9,7 +9,8 @@
 // was first shown; run.sh passes "-nocheats", "-bots" … so one mode never overwrites another's pages) and exits 1 if
 // any lang key on any page has no text in either language, if a button label carries a colour code, or if a page uses
 // a character the game's pixel font lacks.
-// Viewer pictures (spec §9, v0.2): rows of glyphs U+E200–U+F2FF (true colour) or U+F500–U+F5FF (v0.1 pictures) are
+// Viewer pictures (spec §9, v0.2; v0.3's added colours): rows of glyphs U+E200–U+F4FF and U+F600–U+F8FF (true colour)
+// or U+F500–U+F5FF (v0.1 pictures) are
 // rendered as one placeholder line per picture, '[picture tc 160x120 #hash]' (tests/e2e/scripts/e2e_picture.js; the
 // harness already logs them that way), and are exempt from the pixel-font check — but only as whole picture rows in a
 // form body. Checked instead: no picture glyph in a title, button or field; a picture only under the picture title

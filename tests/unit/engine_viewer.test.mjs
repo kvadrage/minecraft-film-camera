@@ -1023,11 +1023,11 @@ const P240 = TEXT["240x180, as drawn"];
 /** One sign of a P3's body changed for another of its signs. @param {string} pic */
 const spoil = (pic) => `${pic.slice(0, 30)}${pic[30] === "a" ? "b" : "a"}${pic.slice(31)}`;
 
-/** An Exposed Film of `n` new frames (F1), as the camera of 0.3 stores them. */
+/** An Exposed Film of `n` new frames (F1), as the camera of 0.3 stores them; o.films: other films than the fixture's first. */
 function giveNewFilm(w, p, n = 3, o = {}) {
     const roll = newRollId(w.store, () => 0.71 + 0.01 * w.store.rolls.size), films = [];
     for (let i = 0; i < n; i++) {
-        const f = PHOTO.films[i], h = { ...f.h, by: p.name, byId: p.id };
+        const f = (o.films ?? PHOTO.films)[i], h = { ...f.h, by: p.name, byId: p.id };
         assert.ok(commitStoreFrame(w.store, { roll, itemN: i, frame: encodeFilmRecord(h, f.px), by: p.name, byId: p.id, playerId: p.id, playerName: p.name, now: w.t.now }).ok);
         films.push({ h, px: f.px });
     }
@@ -1049,20 +1049,25 @@ function giveP3(w, p, pic = P240, o = {}) {
  */
 function fakePhoto(o = {}) {
     const calls = [], opened = [], ended = [];
+    let now = 0, most = 0; // works begun and not ended
     const picture = (/** @type {string} */ px, w, h) => ({ w, h, codes: new Uint16Array(w * h).fill(256 + (px.length % 3000)) });
     return {
-        calls, opened, ended, picture,
+        calls, opened, ended, picture, most: () => most,
         *developSteps(px, h, process, size) {
             calls.push({ px, h, process, size });
+            most = Math.max(most, ++now);
             try {
                 for (let i = 0; i < (o.steps ?? 3); i++) { o.step?.(px); yield; }
                 return o.answer ? o.answer(px) : picture(px, size[0], size[1]);
-            } finally { ended.push(px); }
+            } finally { now--; ended.push(px); }
         },
         *openPictureSteps(pic) {
             opened.push(pic);
-            for (let i = 0; i < (o.steps ?? 3); i++) { o.step?.(pic); yield; }
-            return o.answer ? o.answer(pic) : picture(pic, 240, 180);
+            most = Math.max(most, ++now);
+            try {
+                for (let i = 0; i < (o.steps ?? 3); i++) { o.step?.(pic); yield; }
+                return o.answer ? o.answer(pic) : picture(pic, 240, 180);
+            } finally { now--; }
         },
     };
 }
@@ -1263,6 +1268,7 @@ test("one list for all players, first come first served, one job at a time: a wa
     v.openSnapshot(b, { slot: 0 });
     await w.tick(80);
     assert.deepEqual(names(), ["frame 1", "frame 2", "large", "frame 2"]);
+    assert.equal(photo.most(), 1, "one picture's tables at a time: the one that gave way was ended");
     assert.deepEqual(w.errors, []);
 });
 
@@ -1301,7 +1307,6 @@ test("a wait of more than ten ticks shows on the actionbar — 'Preparing the ne
     const told = w.lines.length;
     await w.tick(3);
     assert.deepEqual([w.lines.length, v.stats().lane, ui.shown.length], [told, 0, 3]);
-    assert.ok(OPENING_STEPS >= 90);
     assert.deepEqual(w.errors, []);
 });
 
@@ -1342,14 +1347,13 @@ test("the lane alone: a job that throws fails its waiters and not the next one; 
     for (const [bw, bh] of [[W, H], [96, 43]]) { const codes = Uint16Array.from({ length: bw * bh }, (_, i) => (i * 7) % 4096); assert.equal(finish(bodySteps(codes, bw, bh)), tcText(codes, bw, bh)); }
 });
 
-test("the lane with the real drawing: a film of the fixture through the store and the lane (its colour development stands in for the negative while that one is not built)", async () => {
-    const photo = { openPictureSteps, developSteps: (/** @type {any} */ px, /** @type {any} */ h, /** @type {any} */ _process, /** @type {any} */ size) => developSteps(px, h, "color", size) };
-    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui, { photo });
+test("the lane with the real drawing: a film of the fixture through the store and the lane is its negative at 160×120", async () => {
+    const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui);
     const p = w.player();
     const { films } = giveNewFilm(w, p, 1);
     v.openNegatives(p, press0());
     await w.tick(5);
-    const want = finish(developSteps(films[0].px, films[0].h, "color", [160, 120]));
+    const want = finish(developSteps(films[0].px, films[0].h, "negative", [160, 120]));
     assert.ok(want && ui.shown.length === 1);
     assert.equal(ui.shown[0].body, tcText(want.codes, 160, 120));
     assert.deepEqual(w.errors, []);
@@ -1361,4 +1365,21 @@ test("the lane with the real drawing: a film of the fixture through the store an
     v.openSnapshot(p, { slot: 0 });
     await w.tick(20);
     assert.equal(ui.shown[1].body, tcText(back.codes, 160, 120));
+});
+
+test("the percentage's measure: the fixture's film of the most steps ends just under NEGATIVE_STEPS and the one of the fewest past two thirds of it; the largest picture's opening just under OPENING_STEPS", async () => {
+    /** The steps a job took: every clock read costs 30 ms, so a tick holds one. @param {(w: any, v: any, p: any) => void} open */
+    const steps = async (open) => {
+        const w = fakeWorld(), ui = fakeUi(), v = createViewer(w.ctx, ui), p = w.player();
+        w.t.msPerCall = 30;
+        open(w, v, p);
+        for (let k = 0; k < 40 && !ui.shown.length; k++) await w.tick(50);
+        assert.deepEqual([ui.shown.length, w.errors], [1, []]);
+        return v.stats().slices;
+    };
+    const film = (/** @type {string} */ view) => steps((w, v, p) => { giveNewFilm(w, p, 1, { films: PHOTO.films.filter((/** @type {any} */ f) => f.view === view) }); v.openNegatives(p, press0()); });
+    const most = await film("m"), least = await film("torches"), opening = await steps((w, v, p) => { giveP3(w, p, TEXT["made simpler by the ladder"]); v.openSnapshot(p, { slot: 0 }); });
+    assert.ok(most <= NEGATIVE_STEPS && most > 0.98 * NEGATIVE_STEPS, `${most} of ${NEGATIVE_STEPS}`);
+    assert.ok(least < most && least > (2 / 3) * NEGATIVE_STEPS, `${least} of ${NEGATIVE_STEPS}`);
+    assert.ok(opening <= OPENING_STEPS && opening > 0.95 * OPENING_STEPS, `${opening} of ${OPENING_STEPS}`);
 });

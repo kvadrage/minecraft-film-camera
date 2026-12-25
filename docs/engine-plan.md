@@ -132,7 +132,7 @@ here: don't add it — report it.
 | `viewfinder.status()` | `{raised, names, particlesPerSecond}` (zeros) | A | E | `/filmcam:status` |
 | `capture.shutter(player, shot)` | void | B | A | the reducer's shutter effect: spec §6 steps 0–4 (B does all the feedback) |
 | `capture.farStatus(player?)` | `FarStatus` (null) | B | E | `/filmcam:status` (v0.3): the photos with far land and without, the last one's word and numbers; for a player what one in their direction would find |
-| `capture.status()` | `{last: {shotMs, shotTicks, filmMs}}` (`{last: null}`) | B | E | `/filmcam:status` (v0.3): what the last shot cost; a stub until the new drawing is wired |
+| `capture.status()` | `{last: {shotMs, shotTicks, filmMs}}` (`{last: null}`) | B | E | `/filmcam:status` (v0.3): what the last shot cost (script ms of the shot and of its film's text, ticks from the shutter to the store) |
 | `film.eject(player)` | void | B | A | the camera menu's [Eject film]: B's confirmation (`eject.*` keys) and the eject / rewind |
 | `film.rewindRetry(player)` | void | B | A, press | every lower (A), every counted camera press (the press engine, spec §7 "retried on every press") |
 | `film.prune(hours)` | `PruneResult` (an empty dry run) | B | E | `/filmcam:prune [hours]` (null = dry run): a fresh scan of online players, then core `prune` |
@@ -143,7 +143,7 @@ here: don't add it — report it.
 | `viewer.cycleTier(player)` | `Tier` (`"text"`) | C | A | the camera menu's [Picture: …] button: store and return the next tier |
 | `viewer.openCameraFrames(player)` | `false` | C | A | v0.2: the camera menu's [View frames]: the negatives of the film loaded in the held camera (docs/v0.2-PLAN.md) |
 | `darkroom.open(player, press)` | void | C | press | a press on a Darkroom Table (any item or none, §10 of this file) |
-| `darkroom.status()` | `{last: {developMs, developTicks}}` (`{last: null}`) | C | E | `/filmcam:status` (v0.3): what the last developed frame cost; a stub until the new drawing is wired |
+| `darkroom.status()` | `{last: {developMs, developTicks}}` (`{last: null}`) | C | E | `/filmcam:status` (v0.3): what the last developed frame cost, from its record to its picture text |
 | `frames.tap(player, press)` | void | D | press | a press on a Photo Frame (any item or none): commitFrame tap |
 | `frames.onBreak(e)` | void | D | main | the frame component's onBreak (deferred by the engine, every removal path, F29) |
 | `frames.take(player, key, ident)` | boolean (false) | D | C | the frame viewer's [Take the snapshot] (the identity the viewer showed) |
@@ -283,16 +283,18 @@ Memory only: anything that must survive a rejoin or a restart lives in a player 
 captures and 1 development (`perKind`); several capture jobs of different players may wait, ONE job is active at a
 time; captures before developments (a free slot goes to the oldest waiting capture; a running development is set aside
 at a tick boundary for a waiting capture and resumed when none waits; no development starts or continues while a
-capture enqueued before it is unreleased; 120 ticks aside earn a development a 20-tick turn, only before later
-captures); capture slices 20 ms with the pacer 20 → 10 → 5 (5 at captureLoad light), develop slices 5 / 2.5 ms; the
-watchdog: 400 ticks without work or 2400 of holding the slot. `jobs()` lists the active job, then parked, then waiting
+capture enqueued before it is unreleased; 240 ticks aside earn a development a 60-tick turn, only before later
+captures — 120 and 20 in v0.2); capture and, since v0.3, develop slices 20 ms with the pacer 20 → 10 → 5 (5 at captureLoad
+light); the watchdog: 400 ticks without work or 2400 per frame of holding the slot (`units`: the frames of a development).
+v0.3: a step may answer `{ rays, work }` (work = what a step without rays weighs), and `ctx.queue.spent(jobId)` is the
+job's script time so far. The viewers' pictures do not go through the queue: one lane for all players in `engine/viewer_flow.js`. `jobs()` lists the active job, then parked, then waiting
 in enqueue order (a set-aside development among the waiting with `asideTick`); `status().aside` names it. Code and
 tests: `core/queue.js`, `engine/queue_engine.js`, `tests/unit/queue.test.mjs`, `engine_queue.test.mjs`; the rules in
 CLAUDE.md (Architecture).
 
 B's capture jobs and C's develop jobs share ONE queue: FIFO, ≤ 8 jobs, one per player, **one active job world-wide**,
-one `runInterval` slice per tick that exists only while jobs exist, the time budget `rayBudgetMs(captureLoad)` (5 ms /
-2.5 ms, read when a job starts), the 400-tick watchdog, the 10-tick shutter relock after a release.
+one `runInterval` slice per tick that exists only while jobs exist, a time budget by the captureLoad setting (v0.1: 5 ms /
+2.5 ms, gone since v0.3; today's above), the 400-tick watchdog, the 10-tick shutter relock after a release.
 
 ```js
 const r = ctx.queue.enqueue({ playerId, kind: "capture" | "develop", reserve: 1 /* capture only */, data: { roll, … },

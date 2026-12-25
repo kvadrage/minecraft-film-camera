@@ -14,6 +14,7 @@ import { createCompose, endCompose, painterOf, stepCompose } from "../../src/beh
 import { familyOf, tagger } from "../../src/behavior_pack/scripts/core/photo/families.js";
 import { groundOf, lying } from "../../src/behavior_pack/scripts/core/photo/grounds.js";
 import { SUB, STRIDE, TILE_NAMES, forget, random, texels, tile, warmSteps } from "../../src/behavior_pack/scripts/core/photo/tiles.js";
+import { LEAF_TEXTURE, OWN_TINT, bare } from "../../src/behavior_pack/scripts/core/photo/looks.js";
 import { codeRgb, isGreen } from "../../src/behavior_pack/scripts/core/photo/palette.js";
 import * as patterns from "../../src/behavior_pack/scripts/core/photo/patterns.js";
 import * as air from "../../src/behavior_pack/scripts/core/photo/air.js";
@@ -146,22 +147,33 @@ function drawn(/** @type {any} */ f) {
     const S = createCompose(P, film.cells, film.beasts); while (stepCompose(S)); const codes = new Uint16Array(P.w * P.h); picturePixels(P, codes, 0, codes.length); softPixels(P, codes, 0, codes.length); endCompose(S);
     return { P, codes };
 }
-test("patterns: the trees read green: every leaf's pixel, on every face, in every light and weather of the recorded views", () => {
-    let pixels = 0, bad = 0, faces = 0; /** @type {string[]} */ const grey = [];
+/** A tree that keeps the engine's own tint (looks.js OWN_TINT). */
+const ownTint = (/** @type {string} */ type) => OWN_TINT.has(bare(type));
+test("patterns: the trees read green: every leaf's pixel, on every face, in every light and weather of the recorded views; the acacias keep their olive", () => {
+    let pixels = 0, bad = 0, faces = 0; /** @type {string[]} */ const grey = [], /** @type {string[]} */ acacias = [];
     for (const f of FILMS) {
-        const { P, codes } = drawn(f), { sid, over, surfaces } = P.rec, leaf = surfaces.map((/** @type {any} */ s) => s.kind === 2 && s.tint !== null && /leaves$/.test(s.type)), sums = new Map();
+        const { P, codes } = drawn(f), { sid, over, surfaces } = P.rec, leaf = surfaces.map((/** @type {any} */ s) => s.kind === 2 && s.tint !== null && /leaves$/.test(s.type)), sums = new Map(), olive = [0, 0, 0, 0];
         for (let k = 0; k < codes.length; k++) {
-            const id = sid[k]; if (!leaf[id] || over[k] !== 0 || Math.max(depthDistance(depthOf(P.words[k]) + 1), P.soft.t[k]) >= P.state.greenTo) continue;   // the haze has half of it: land's outline, no tree
-            pixels++; if (!isGreen(codes[k])) bad++; const s = surfaces[id], key = `${s.type} ${s.dir} ${s.tint}`, q = sums.get(key) ?? [0, 0, 0, 0], c = codeRgb(codes[k]); for (let n = 0; n < 3; n++) q[n] += c[n]; q[3]++; sums.set(key, q);
+            const id = sid[k]; if (!leaf[id] || over[k] !== 0 || Math.max(depthDistance(depthOf(P.words[k]) + 1), P.soft.t[k]) >= P.state.greenTo) continue;   // the haze has begun: it fades as in the game
+            const s = surfaces[id], own = ownTint(s.type), key = `${s.type} ${s.dir} ${s.tint}`, q = sums.get(key) ?? [0, 0, 0, 0, own], c = codeRgb(codes[k]); for (let n = 0; n < 3; n++) q[n] += c[n]; q[3]++; sums.set(key, q);
+            if (own) { for (let n = 0; n < 3; n++) olive[n] += c[n]; olive[3]++; } else { pixels++; if (!isGreen(codes[k])) bad++; }
         }
-        for (const [key, q] of sums) if (q[3] >= 12) { faces++; if (!(q[1] > q[0] && q[1] > q[2])) grey.push(`${f.view}: ${key}`); }
+        for (const [key, q] of sums) if (q[3] >= 12) {
+            if (q[4]) { if (!(q[2] < 0.6 * Math.min(q[0], q[1]) && q[1] < 1.2 * q[0])) grey.push(`${f.view}: ${key}, not olive`); } else { faces++; if (!(q[1] > q[0] && q[1] > q[2])) grey.push(`${f.view}: ${key}`); }
+        }
+        // the savanna's tint is 0.95 times as green as red: so is a crown, whatever the light (by the evening sun a little redder)
+        if (olive[3] > 0) { acacias.push(f.view); const k = olive[1] / olive[0]; assert.ok(k > 0.88 && k < 1, `${f.view}: acacias ${k} times as green as red`); }
     }
-    assert.ok(pixels > 60000 && faces > 150, `${pixels} pixels, ${faces} faces`); assert.equal(bad, 0, `${bad} of ${pixels} not green`); assert.deepEqual(grey, []);
+    assert.ok(pixels > 50000 && faces > 150, `${pixels} pixels, ${faces} faces`); assert.equal(bad, 0, `${bad} of ${pixels} not green`); assert.deepEqual(grey, []);
+    assert.deepEqual(acacias, ["e", "c", "shore", "sunset"]);
 });
-test("patterns: a leaf is green at every place of its tuft, however olive its tint", () => {
-    // savanna's tint is olive: red stops at a share of green (LEAF_RED, GREEN_LIMIT)
-    for (const type of ["oak_leaves", "birch_leaves", "spruce_leaves", "acacia_leaves"]) for (const tint of [FOLIAGE, [174, 164, 42], [96, 161, 123], [128, 167, 85]]) for (let dir = 0; dir < 6; dir++) for (let n = 0; n < 64; n++) {
-        const id = "minecraft:" + type, u = ((n % 8) + 0.5) / 8, v = (Math.floor(n / 8) + 0.5) / 8, out = [...BASE]; patterns.of(id, false)?.color(face(id, dir, { tint }), point({ x: u, y: 65 - v, z: u, u, v, foot: 0.03 }), BASE, out);
-        assert.ok(out[1] > out[0] * 1.2 && out[1] > out[2], `${type} ${tint} dir ${dir}: ${out}`);
+test("patterns: a leaf is green at every place of its tuft, however olive its tint; an acacia's has the hue of its tint at every place", () => {
+    // savanna's tint is olive: red stops at a share of green (LEAF_RED, GREEN_LIMIT). An acacia's does not: the gaps between its tufts are a little greener, as every leaf's are
+    let worst = 0, red = 0, green = 0;
+    for (const name of Object.keys(LEAF_TEXTURE)) for (const tint of [FOLIAGE, [174, 164, 42], [96, 161, 123], [128, 167, 85]]) for (let dir = 0; dir < 6; dir++) for (let n = 0; n < 64; n++) {
+        const id = "minecraft:" + name, u = ((n % 8) + 0.5) / 8, v = (Math.floor(n / 8) + 0.5) / 8, out = [...BASE]; patterns.of(id, false)?.color(face(id, dir, { tint }), point({ x: u, y: 65 - v, z: u, u, v, foot: 0.03 }), BASE, out);
+        if (!ownTint(id)) { assert.ok(out[1] > out[0] * 1.2 && out[1] > out[2], `${name} ${tint} dir ${dir}: ${out}`); continue; }
+        const T = LEAF_TEXTURE[name], hue = (tint[1] * T[1]) / (tint[0] * T[0]); worst = Math.max(worst, Math.abs(out[1] / out[0] / hue - 1)); red += out[0]; green += out[1] / hue; assert.ok(out[2] < out[1], `${name} ${tint} dir ${dir}: ${out}`);
     }
+    assert.ok(worst > 0 && worst < 0.25, `${worst}`); assert.ok(Math.abs(red / green - 1) < 0.03, `${red / green}`);
 });

@@ -416,7 +416,7 @@ test("flow: the main story through the real shutter — three quick frames (all 
         const dev = startSampler();
         await queueEmpty(1200);
         await sleep(12);
-        info("developing three frames in the camera (emulated BDS)", { ...dev.stop(), ...M.ENGINE.darkroom.status().last });
+        info("developing three frames in the camera (emulated BDS)", { ...dev.stop(), lastFrame: M.ENGINE.darkroom.status().last });
         const snaps = snapshotsOf(sim);
         const res = await snapshotChecks(snaps, want);
         check(`three snapshots: ${SHOT.format}, ${SHOT.pw}×${SHOT.ph}, ≤ 12,000 bytes, each exactly the development of its stored frame`, snaps.length === 3 && res.every((x) => x.ok) && JSON.stringify(res.map((x) => x.fr).sort()) === "[0,1,2]", res.map((x) => x.detail));
@@ -506,7 +506,7 @@ test("flow: the main story through the real shutter — three quick frames (all 
         const dev9 = startSampler();
         await queueEmpty(4000);
         await sleep(12);
-        info("developing nine frames of the film (emulated BDS)", { ...dev9.stop(), ...M.ENGINE.darkroom.status().last });
+        info("developing nine frames of the film (emulated BDS)", { ...dev9.stop(), lastFrame: M.ENGINE.darkroom.status().last });
         const all = snapshotsOf(sim);
         const res9 = await snapshotChecks(all.filter((s) => decodeSnapshot(s.snap, s.pic).snap?.fr >= 3), want2);
         check("nine more snapshots (twelve in all): each exactly the development of its stored frame", all.length === 12 && res9.length === 9 && res9.every((x) => x.ok), res9.filter((x) => !x.ok).map((x) => x.detail));
@@ -784,7 +784,7 @@ test("flow: the eject while frames still expose — the camera menu shows 'Film:
     }
 }, { nocheats: true });
 
-test("flow: a v0.1 roll shot on today — a camera from a 0.1.2 world (nine 80×60 W1 frames) takes its last three frames with today's shutter; the rewind waits for them (a press on the full roll: 'Camera busy'); ONE Exposed Film with both kinds: each negative under its own size's marker, the darkroom develops all twelve (nine 80×60 and three 160×120 P2 snapshots), the store ends empty", async () => {
+test("flow: a v0.1 roll shot on today — a camera from a 0.1.2 world (nine 80×60 W1 frames) takes its last three frames with today's shutter; the rewind waits for them (a press on the full roll: 'Camera busy'); ONE Exposed Film with both kinds: each negative under its own size's marker, the darkroom develops all twelve (nine 80×60 and three 240×180 snapshots), the store ends empty", async () => {
     const tablePos = { x: S.ax, y: Y, z: S.z + 2 };
     let roll;
     scriptedStart();
@@ -1506,7 +1506,7 @@ test("flow: a worst-case frame through the whole chain — 160×120 of noise: a 
         info("A WORST-CASE FRAME (160×120 noise) in this engine — the single steps of the develop job and the viewer (ms: best and mean of 3 runs, one per tick; emulated BDS)", {
             record: { bytes: f0.bytes, parts: f0.parts, partBytes },
             r1DecodeOneStepMs: tDecode, developColorWholeMs: tDevelop, p2EncodeOneStepMs: { ...tEncode, ladderStep: enc?.step },
-            negativesPages: { pages: 2, renders: v1.renders - v0.renders, slices: v1.slices - v0.slices, sliceMsTotal: r1(v1.sliceMs - v0.sliceMs), sliceMsMax: r1(v1.sliceMsMax), ticksToTheFirstPage: firstAt === undefined ? null : firstAt - tp },
+            negativesPages: { pages: 2, renders: v1.renders - v0.renders, slices: v1.slices - v0.slices, sliceMsTotal: r1(v1.sliceMs - v0.sliceMs), sliceMsMaxSinceTheStart: r1(v1.sliceMsMax), ticksToTheFirstPage: firstAt === undefined ? null : firstAt - tp },
             developJob: { frames: job?.data?.frames?.length, jobTicks: job?.startedTick !== undefined ? tEnd - job.startedTick : null, ticksFromThePress: tEnd - tPress, scriptMs: sdS.developMs, maxSliceMs: sdS.maxSliceMs,
                 maxTickMs: sdS.maxTickMs, tps: sdS.tps, ladderSteps: steps, snapshotBytes: sizes },
             photoFrameRecordBytes: typeof rawRec === "string" ? utf8Bytes(rawRec) : null,
@@ -1869,7 +1869,7 @@ test("flow: numbers for the notes — a photo through the real shutter alone, wi
         }
         const v1 = getViewer().stats();
         info("a NEGATIVES PAGE (the viewer's own slices, outside the work queue)", { pages: page, renders: v1.renders - v0.renders, slices: v1.slices - v0.slices, sliceMsTotal: r1(v1.sliceMs - v0.sliceMs),
-            sliceMsMax: r1(v1.sliceMsMax), perPage: { slices: r1((v1.slices - v0.slices) / 2), ms: r1((v1.sliceMs - v0.sliceMs) / 2) } });
+            sliceMsMaxSinceTheStart: r1(v1.sliceMsMax), perPage: { slices: r1((v1.slices - v0.slices) / 2), ms: r1((v1.sliceMs - v0.sliceMs) / 2) } });
         check("two negatives pages of real frames were drawn under the 160-wide marker", page.every((p) => p.fine && p.ticksToThePage !== null) && v1.renders - v0.renders >= 2, page);
 
         // (6) a 12-frame develop job, captureLoad normal then light

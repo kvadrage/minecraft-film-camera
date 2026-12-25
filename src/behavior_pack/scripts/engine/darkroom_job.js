@@ -20,9 +20,8 @@
 //            The next frame's record is read only when the last one's tables are gone (cur = null): a picture in work
 //            holds several MB of them.
 //            A frame whose record is gone is skipped (blank now: the commit drops it); a record or a film that can't be
-//            read, or a picture that can't be made (a step that throws: also a process core/photo/draw.js does not draw
-//            yet), is skipped and logged: kept in the store and on the film — never deleted, it may be a newer version's
-//            record — and not paid for. One that can't be read also goes into the damage log
+//            read, or a picture that can't be made (a step that throws), is skipped and logged: kept in the store and on
+//            the film — never deleted, it may be a newer version's record — and not paid for. One that can't be read also goes into the damage log
 //            (createDamageLog, shared with the viewers): D1 then never plans or charges it, counts it ('Damaged
 //            frames: N') and, once nothing else is left on the film, keeps it there ([View negatives] alone).
 //   finish   the commit, in the tick of the last step (bounded writes only), spec §8 step 2:
@@ -53,8 +52,7 @@
 //   released anything but "done" ("error", "watchdog") tells the player 'Something changed: nothing was developed'
 //            ("left": nobody to tell; "cancel": never used).
 
-import * as codecModule from "../core/codec.js";
-import { utf8Bytes, SNAPSHOT_IDS } from "../core/codec.js";
+import { decodeStoreFrame, encodeSnapshotP2, encodeSnapshotP3, P3_ROOM, SNAPSHOT_IDS, utf8Bytes } from "../core/codec.js";
 import { prepareDevelop, developRows } from "../core/develop.js";
 import { developSteps } from "../core/photo/draw.js";
 import { packSteps } from "../core/photo/picture_text.js";
@@ -107,20 +105,13 @@ export function createDamageLog(cap = DAMAGE_LOG_MAX) {
 /**
  * What the develop job needs beyond ctx: the shared damage log, and the cursor (an item carried on the inventory
  * cursor comes back into the inventory: 1 keeps one slot free at the commit). The engine passes the real ones.
- * measured: told what a picture of 0.3 cost (ENGINE.darkroom.status). codec, draw, pack: tests only, in place of core/codec.js,
- * core/photo/draw.js developSteps and picture_text.js packSteps.
+ * measured: told what a picture of 0.3 cost (ENGINE.darkroom.status). draw, pack: tests only, in place of core/photo/draw.js developSteps
+ * and picture_text.js packSteps.
  * @typedef {{
  *   damaged?: DamageLog, carried?: (player: any) => number, measured?: (cost: DevelopCost) => void,
- *   codec?: Codec, draw?: typeof developSteps, pack?: typeof packSteps,
+ *   draw?: typeof developSteps, pack?: typeof packSteps,
  * }} JobDeps
  * @typedef {NonNullable<import("./registry.js").DarkroomStatus["last"]>} DevelopCost
- * @typedef {{ ok: true, header: Record<string, any>, words: Uint32Array } | { ok: true, header: Record<string, any>, film: string }
- *   | { ok: false, reason: string }} StoredFrame a store record: 0.2.1's words, or the text of a film of 0.3, which is not opened here
- * @typedef {{
- *   decodeStoreFrame: (record: any) => StoredFrame,
- *   encodeSnapshotP2: typeof codecModule.encodeSnapshotP2,
- *   encodeSnapshotP3?: (snap: Record<string, any>, pic: string) => { snap: string, pic: string }, P3_ROOM?: number,
- * }} Codec core/codec.js as the job uses it
  */
 
 /**
@@ -263,31 +254,29 @@ export function cameraOf(ctx, camId, roll) {
 
 /**
  * The picture of a frame of 0.2 and before, a row a step, as 0.2.1 made it.
- * @param {Codec} codec @param {FrameStage} at @param {Record<string, any>} header @param {Uint32Array} words
+ * @param {FrameStage} at @param {Record<string, any>} header @param {Uint32Array} words
  * @param {Process} process @param {Record<string, any>} snap the snapshot's own fields @param {(step: number) => void} reduced
  * @returns {Generator<undefined, { snap: string, pic: string }>}
  */
-function* oldPicture(codec, at, header, words, process, snap, reduced) {
+function* oldPicture(at, header, words, process, snap, reduced) {
     const dctx = prepareDevelop(header, process), out = new Uint16Array(dctx.w * dctx.h);
     at.size = dctx.h + 1;
     for (let row = 0; row < dctx.h;) {
         row = developRows(dctx, words, out, row, row + 1);
         yield;
     }
-    const enc = codec.encodeSnapshotP2(snap, out);
+    const enc = encodeSnapshotP2(snap, out);
     reduced(enc.step);
     return { snap: enc.snap, pic: enc.pic };
 }
 
 /**
  * The picture of a film of 0.3: drawn, then written into the room the snapshot's own fields leave. Null: the film can't be read.
- * @param {JobDeps} deps @param {Codec} codec @param {FrameStage} at @param {Record<string, any>} header @param {string} film
+ * @param {JobDeps} deps @param {FrameStage} at @param {Record<string, any>} header @param {string} film
  * @param {Process} process @param {Record<string, any>} snap @param {(step: number) => void} reduced
  * @returns {Generator<undefined, { snap: string, pic: string } | null>}
  */
-function* photoPicture(deps, codec, at, header, film, process, snap, reduced) {
-    const { encodeSnapshotP3, P3_ROOM } = codec;
-    if (!encodeSnapshotP3 || !P3_ROOM) throw new RangeError("this version's codec writes no P3 snapshot");
+function* photoPicture(deps, at, header, film, process, snap, reduced) {
     const picture = yield* (deps.draw ?? developSteps)(film, header, process);
     if (picture === null) return null;
     Object.assign(at, { stage: "store", n: 0, size: STORE_STEPS });
@@ -305,7 +294,7 @@ function* photoPicture(deps, codec, at, header, film, process, snap, reduced) {
 export function developStep(ctx, d, deps = {}, spent = () => 0) {
     const f = d.frames[d.k];
     if (!f) return 0;
-    const codec = deps.codec ?? /** @type {Codec} */ (codecModule), name = `${d.roll}|${f.i}`;
+    const name = `${d.roll}|${f.i}`;
     /** The frame is through. @param {FrameResult} r */
     const next = (r) => {
         d.results.set(f.i, r);
@@ -321,7 +310,7 @@ export function developStep(ctx, d, deps = {}, spent = () => 0) {
     if (!d.cur) {
         const ms = spent(), raw = readFrame(ctx.store, d.roll, f.i);
         if (raw === undefined) return next({ skip: "blank" });
-        const rec = codec.decodeStoreFrame(raw);
+        const rec = decodeStoreFrame(raw);
         if (rec.ok !== true) return unreadable(rec.reason);
         const { header } = rec, film = "film" in rec;
         const snap = snapshotSnap({ process: f.process, roll: d.roll, i: f.i, header, by: d.by, byId: d.byId, day: d.day });
@@ -330,7 +319,7 @@ export function developStep(ctx, d, deps = {}, spent = () => 0) {
         };
         /** @type {FrameStage} */
         const at = film ? { stage: "draw", n: 0, size: DRAW_STEPS } : { stage: "rows", n: 0, size: 1 };
-        const steps = film ? photoPicture(deps, codec, at, header, rec.film, f.process, snap, reduced) : oldPicture(codec, at, header, rec.words, f.process, snap, reduced);
+        const steps = film ? photoPicture(deps, at, header, rec.film, f.process, snap, reduced) : oldPicture(at, header, rec.words, f.process, snap, reduced);
         d.cur = Object.assign(at, { steps, ms, tick: ctx.now() });
         return 0;
     }
@@ -526,7 +515,9 @@ export function developHandlers(ctx, deps = {}) {
         },
         progress: (job) => developProgress(job),
         released(job, reason) {
-            /** @type {DevelopData} */ (job.data).cur = null; // whatever it ended in: a picture in work holds several MB
+            const d = /** @type {DevelopData} */ (job.data);
+            d.cur?.steps.return(null); // it may be half way: its end lets go of its tables (core/photo/draw.js)
+            d.cur = null; // whatever it ended in: a picture in work holds several MB
             if (reason !== "error" && reason !== "watchdog") return;
             const player = ctx.playerById(job.playerId);
             if (player) ctx.msg(player, DARK_MSG.changed, [], REFUSE_SOUND);

@@ -148,7 +148,7 @@ export const KEY_ARGS = Object.freeze({
     "filmcam.guide.snap.store_refused": 0,  // Decorated pots, shelves, armor stands and allays don't take them either
     // settings page (option labels and value words: settings.js)
     "filmcam.settings.only_ops": 0,     // Only operators can change these.
-    "filmcam.settings.capture_load_hint": 0, // Light: frames and snapshots are ready later, the game stays smoother   (after the value)
+    "filmcam.settings.capture_load_hint": 0, // Light: frames and snapshots are ready later and photos have no far land, the game stays smoother   (after the value)
     "filmcam.settings.reset": 0,        // Reset to defaults
     "filmcam.settings.reset_body": 0,   // Reset every Film Camera setting of this world?
     "filmcam.settings.reset_done": 0,   // Film Camera settings reset to defaults
@@ -694,10 +694,11 @@ export function chapterPage(chapter, index, ctx) {
 
 /**
  * The settings page: everyone sees the current values, what Light means in parentheses after the capture load value
- * ('Capture load: Normal (Light: frames and snapshots are ready later, the game stays smoother)': on a line of its own
- * under the bulleted values it read like another setting, re-walk 2026-12-13); operators also get a button per listed
- * option (toggle / cycle; the bare 'Capture load: Normal'), [Reset to defaults] and [Back]; everyone else reads 'Only
- * operators can change these.' and gets [Back]. book.js re-checks isAdmin before every write.
+ * ('Capture load: Normal (Light: frames and snapshots are ready later and photos have no far land, the game stays
+ * smoother)': on a line of its own under the bulleted values it read like another setting, re-walk 2026-12-13);
+ * operators also get a button per listed option (toggle / cycle; the bare 'Capture load: Normal'), [Reset to defaults]
+ * and [Back]; everyone else reads 'Only operators can change these.' and gets [Back]. book.js re-checks isAdmin before
+ * every write.
  * @param {GuideContext} ctx
  * @returns {Page}
  */

@@ -8,14 +8,13 @@
 // photographer's own circle (chunk distance² ≤ 17) ticks what of it is near. The scene stands where neither ticks.
 import { world, system, BlockPermutation, GameMode } from "@minecraft/server";
 import { M, test, check, info, waitFor, sleep, dim, cmd, Y, ZONES, spawnSim, persist, engineErrorCount, engineErrorsSince } from "./e2e_harness.js";
-import { camera, filmRolls } from "./e2e_fixtures.js";
+import { camera, filmRolls, openFrame } from "./e2e_fixtures.js";
 import { __captureTest } from "./engine/capture_engine.js";
 import { MC_ENV } from "./engine/capture_env.js";
 import { dimensionAdapter } from "./engine/capture_world.js";
 import { createFarLand } from "./engine/far_reader.js";
 import { FAR_COPY_PREFIX, TINT_BASE, PLAINS_TINT, FIXED_TINT, tintKind } from "./core/far_read.js";
 import { FAR_REACH } from "./core/reach.js";
-import { decodeStoreFrame } from "./core/codec.js";
 import { readFrame, deleteRoll } from "./core/film_store.js";
 import { kindOf, depthOf, depthCode, unpackPixel, KIND_BLOCK } from "./core/pixel.js";
 import { blockIdsV1 } from "./data/block_colors_v1.js";
@@ -141,7 +140,12 @@ async function shootAll(sims, k = 1, act = (_t) => {}) {
     }, 4000, 1);
     const t = system.currentTick - t0, ms = Date.now() - ms0, q1 = M.ctx.queue.status().stats.capture;
     await sleep(12);
-    const frames = sims.map((_s, i) => Array.from({ length: k }, (_, j) => { const d = decodeStoreFrame(readFrame(M.ctx.store, rolls[i], n0[i] + j)); return d.ok ? d : null; }));
+    /** @type {any[][]} */
+    const frames = sims.map(() => []);
+    for (let i = 0; i < sims.length; i++) for (let j = 0; j < k; j++) {
+        const d = await openFrame(readFrame(M.ctx.store, rolls[i], n0[i] + j));
+        frames[i].push(d.ok ? d : null);
+    }
     return { done: !!done, frames, rolls, pending, inShutter, woke, seen, most, left: ourCopies().length, ticks: t, tps: Math.round(t / Math.max(0.001, ms / 1000) * 10) / 10,
         cpuMs: Math.round(q1.ms - q0.ms), rays: q1.rays - q0.rays, errors: engineErrorsSince(e0), last: __captureTest.area()?.last, far: __captureTest.area()?.farStatus(sims[0]) };
 }

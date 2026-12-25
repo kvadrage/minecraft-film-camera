@@ -4,8 +4,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { litWorld, run, shot } from "./photo_golden.mjs";
 import * as air from "../../src/behavior_pack/scripts/core/photo/air.js";
+import { CLONE, OWNER } from "../../src/behavior_pack/scripts/core/photo/compose.js";
 import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
-import { LEAF_SHADE, LEAF_TEXTURE } from "../../src/behavior_pack/scripts/core/photo/looks.js";
+import { LEAF_SHADE, LEAF_TEXTURE, OWN_TINT } from "../../src/behavior_pack/scripts/core/photo/looks.js";
 import { codeOf, isGreen } from "../../src/behavior_pack/scripts/core/photo/palette.js";
 import * as patterns from "../../src/behavior_pack/scripts/core/photo/patterns.js";
 import { infoOf, picturePixel, preparePicture } from "../../src/behavior_pack/scripts/core/photo/picture.js";
@@ -26,7 +27,7 @@ test("air: acacia leaves keep the engine's own tint, olive as in the game", () =
         const c = colour("minecraft:acacia_leaves", SAVANNA, dir), m = LEAF_TEXTURE.acacia_leaves, k = LEAF_SHADE[[0, 3, 1, 1, 2, 2][dir]] / 255;
         SAVANNA.forEach((t, n) => assert.ok(Math.abs(c[n] - t * m[n] * k) < 1e-12)); assert.ok(c[1] < c[0], "more red than green");
     }
-    assert.deepEqual([...air.OWN_TINT], ["acacia_leaves"]);
+    assert.deepEqual([...OWN_TINT], ["acacia_leaves"]);
 });
 
 test("air: oak leaves under a savanna-like tint read clearly green, as bright as before; the plains' oaks are not touched", () => {
@@ -40,7 +41,7 @@ test("air: oak leaves under a savanna-like tint read clearly green, as bright as
 });
 
 test("air: every other tinted leaf is at least 1.15 times as green as red under every tint", () => {
-    let n = 0; for (const name of Object.keys(LEAF_TEXTURE)) if (!air.OWN_TINT.has(name)) for (const [what, t] of Object.entries(TINTS)) for (let dir = 0; dir < 6; dir++) { const c = colour("minecraft:" + name, t, dir); assert.ok(c[1] >= 1.15 * c[0] - 1e-9, `${name} ${what} ${dir}`); n++; }
+    let n = 0; for (const name of Object.keys(LEAF_TEXTURE)) if (!OWN_TINT.has(name)) for (const [what, t] of Object.entries(TINTS)) for (let dir = 0; dir < 6; dir++) { const c = colour("minecraft:" + name, t, dir); assert.ok(c[1] >= 1.15 * c[0] - 1e-9, `${name} ${what} ${dir}`); n++; }
     assert.ok(n > 200);
 });
 
@@ -86,6 +87,14 @@ test("air: a table of levels stands in for the sky's and the torches' light, and
     P.state.levels = Float64Array.from({ length: 16 }, (_, L) => L / 20); air.factors(P, s, at, 0x77, out); assert.deepEqual(out, [0.35, 0.35, 0.35]); air.factors(P, s, at, 0xe4, out); assert.deepEqual(out, [0.7, 0.7, 0.7]);
     P.plane = Uint16Array.from({ length: P.w * P.h }, () => 0x3377); air.factors(P, s, { ...at, u: 0, v: 0.5 }, 0x77, out); assert.ok(Math.abs(out[0] - 0.25) < 1e-12, "a corner's light runs evenly between two levels");
     air.factors(Q, s, at, 0x9f, out); assert.deepEqual(out, was);
+});
+
+test("air: far off, a copy of a face (a pixel with a little of a thing before it, or in a mob's shadow) has the face's mean corner shade; a thing painted there has none", () => {
+    const P = prepared(FIXTURE.films[0]); P.rec = { ...P.rec, sid: [1], over: [0], ends: null }; P.plane = null;
+    const of = (/** @type {number} */ part, /** @type {number} */ dir, /** @type {number} */ foot) => { const c = [0, 0, 0]; air.factors(P, { kind: 2, type: "minecraft:stone", dir, plane: 5, part, tint: null }, { i: 0, j: 0, u: 0.5, v: 0.5, foot, t: 40 }, 0xff, c); return c; };
+    let shaded = 0;
+    for (let dir = 0; dir < 6; dir++) for (const foot of [0.01, 0.6, 2]) { assert.deepEqual(of(CLONE, dir, foot), of(0, dir, foot), `${dir} ${foot}`); if (of(OWNER, dir, foot)[1] > of(0, dir, foot)[1]) shaded++; }
+    assert.ok(shaded > 3, `${shaded}`);
 });
 
 test("air: in a shot, an acacia is olive and an oak beside it green under one tint", () => {

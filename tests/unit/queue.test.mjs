@@ -3,9 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     QUEUE_CAP, PLAYER_CAPTURES_MAX, PLAYER_DEVELOPS_MAX, DEVELOP_PATIENCE_TICKS, DEVELOP_TURN_TICKS, JOB_WATCHDOG_TICKS, JOB_MAX_TICKS,
-    SHUTTER_RELOCK_TICKS, MIN_RAYS_PER_TICK, CLOCK_CHECK_EVERY, RAY_MS_BY_LOAD, CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT, SLOW_TICK_MS, RECOVER_TICKS,
+    SHUTTER_RELOCK_TICKS, MIN_RAYS_PER_TICK, CLOCK_CHECK_EVERY, CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT, SLOW_TICK_MS, RECOVER_TICKS,
     createQueue, jobs, size, isEmpty, jobOf, jobsOf, findJob, isPlayerBusy, enqueue, startNext, release, releasePlayer,
-    jobAge, watchdog, reservedFrames, queueStatus, rayBudgetMs, raysPerTick, ticksForJob, runSlice, park, parkedJobs,
+    jobAge, watchdog, reservedFrames, queueStatus, raysPerTick, ticksForJob, runSlice, park, parkedJobs,
     perPlayerLimit, perKindLimit, createPacer, pace, captureBudgetMs, markWork, nextUp, isAside, asideJobs,
 } from "../../src/behavior_pack/scripts/core/queue.js";
 
@@ -30,7 +30,6 @@ test("the numbers: cap 16 (v0.2: 3 captures and one development per player), a s
     assert.equal(SHUTTER_RELOCK_TICKS, 10);
     assert.equal(MIN_RAYS_PER_TICK, 32);
     assert.equal(CLOCK_CHECK_EVERY, 16);
-    assert.deepEqual({ ...RAY_MS_BY_LOAD }, { normal: 5, light: 2.5 });
 });
 
 test("one active job world-wide; captures and developments share the slot; each kind is FIFO among its own", () => {
@@ -939,13 +938,6 @@ test("the budget of both kinds: 20 ms; a tick over 60 ms backs off one level at 
     assert.equal(captureBudgetMs("normal", /** @type {any} */ (undefined)), 5);
 });
 
-test("rayBudgetMs (outside the pacer) follows captureLoad (unknown → normal)", () => {
-    assert.equal(rayBudgetMs("normal"), 5);
-    assert.equal(rayBudgetMs("light"), 2.5);
-    assert.equal(rayBudgetMs(undefined), 5);
-    assert.equal(rayBudgetMs("LIGHT"), 5, "the settings registry normalises words before this");
-});
-
 test("raysPerTick: budget / cost with the 32-ray floor; bad inputs give the floor", () => {
     assert.equal(raysPerTick(5, 0.0195), 256, "F24: 19.5 µs per ray on 1.26.66.1");
     assert.equal(raysPerTick(5, 0.0075), 666, "F24: 7.5 µs on 1.26.70.3");
@@ -1057,13 +1049,13 @@ test("runSlice: a frozen clock still ends when the job is done (no infinite loop
     assert.equal(r.ms, 0);
 });
 
-test("runSlice: a bad budget falls back to the normal 5 ms, never the whole job in one tick (F25)", () => {
+test("runSlice: a bad budget falls back to 5 ms, never the whole job in one tick (F25)", () => {
     for (const budgetMs of [NaN, undefined, null, Infinity, -Infinity, 0, -5, "5"]) {
         const j = fakeJob({ total: 5000, msPerRay: 0.02 });
         const r = runSlice({ budgetMs: /** @type {any} */ (budgetMs), clock: j.clock, step: j.step, done: j.done });
         assert.equal(r.done, false, `budget ${String(budgetMs)}: the slice must stop`);
-        assert.equal(r.rays, 256, `budget ${String(budgetMs)}: as RAY_MS_BY_LOAD.normal (5 ms / 0.02 ms → 256)`);
-        assert.ok(r.ms < RAY_MS_BY_LOAD.normal + CLOCK_CHECK_EVERY * 0.02 + 1e-9, `budget ${String(budgetMs)}: ${r.ms} ms`);
+        assert.equal(r.rays, 256, `budget ${String(budgetMs)}: as CAPTURE_RAY_MS_LIGHT (5 ms / 0.02 ms → 256)`);
+        assert.ok(r.ms < CAPTURE_RAY_MS_LIGHT + CLOCK_CHECK_EVERY * 0.02 + 1e-9, `budget ${String(budgetMs)}: ${r.ms} ms`);
     }
     // a bad floor falls back to MIN_RAYS_PER_TICK rather than disabling the budget check
     for (const minRays of [NaN, -1, Infinity]) {

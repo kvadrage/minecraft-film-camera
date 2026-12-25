@@ -26,7 +26,7 @@ import { snapshotSnap } from "./core/darkroom.js";
 import { F1_FILMS, P3_TEXTS } from "./e2e_photo_texts.js";
 import { frameKey, frameCount, FRAME_MAX } from "./core/frames.js";
 import { storedFrames, readFrame, deleteFrames, storeStatus, partKey, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, FRAME_BYTES_EST, rollKey, rollInfo, frameKey as storeFrameKey } from "./core/film_store.js";
-import { rayBudgetMs, PLAYER_CAPTURES_MAX, CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT } from "./core/queue.js";
+import { PLAYER_CAPTURES_MAX, CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT } from "./core/queue.js";
 import { XRAY_SPAN, XRAY_RANGE, XRAY_PLAYERS } from "./core/thermal.js";
 import {
     M, test, check, info, sleep, waitFor, cmd, ZONES, nocheats, spawnSim, removeSims, makeOperator, runAs, input, persist,
@@ -315,15 +315,16 @@ test("book: /filmcam:set validates like the book — any letter case, 'Unknown w
         check("…and nothing changed by them", M.ctx.settings.get().captionCoords === true && M.ctx.settings.get().captureLoad === "normal");
         await as(op, "filmcam:set captureLoad light");
         const light = await sliceMedianMs("light");
-        check("captureLoad light: the work queue's next job runs 2.5 ms slices (a real job on ctx.queue; median slice per tick in the detail)",
-            M.ctx.settings.get().captureLoad === "light" && light.ok && light.median >= rayBudgetMs("light") && light.median <= Math.ceil(rayBudgetMs("light")) + 1, light);
+        check(`captureLoad light: the work queue's next job runs ${CAPTURE_RAY_MS_LIGHT} ms slices (a real job on ctx.queue; median slice per tick in the detail)`,
+            M.ctx.settings.get().captureLoad === "light" && light.ok && light.median >= CAPTURE_RAY_MS_LIGHT && light.median <= CAPTURE_RAY_MS_LIGHT + 1, light);
         c0 = chats.length;
         await as(op, "filmcam:set captureLoad");
         check("one word shows that setting's value ('Capture load: Light')", said(c0, op, "filmcam.settings.capture_load").some((x) => hasKey(x.message, "filmcam.settings.light")));
         await as(op, "filmcam:set captureLoad normal");
         const normal = await sliceMedianMs("normal");
-        check("captureLoad normal again: the next job runs 5 ms slices, longer than the light ones",
-            M.ctx.settings.get().captureLoad === "normal" && normal.ok && normal.median >= rayBudgetMs("normal") && normal.median > light.median, normal);
+        // the pacer's level depends on how fast this host ticks; its most careful one equals the light budget
+        check(`captureLoad normal again: the next job's slices are the pacer's ${CAPTURE_RAY_MS.join(" / ")} ms`,
+            M.ctx.settings.get().captureLoad === "normal" && normal.ok && CAPTURE_RAY_MS.some((ms) => normal.median >= ms && normal.median <= ms + 1), normal);
         const r1 = cmd("filmcam:set captionCoords off");
         await sleep(3);
         check("the console: /filmcam:set captionCoords off works", (r1?.successCount ?? 0) > 0 && M.ctx.settings.get().captionCoords === false, { r: r1?.successCount, values: M.ctx.settings.get() });
@@ -916,7 +917,7 @@ test("book: settings page — a Member sees every value and 'Only operators can 
         check("the values and the note", hasKey(page?.body, "filmcam.settings.caption_coords") && hasKey(page?.body, "filmcam.settings.capture_load") && hasKey(page?.body, "filmcam.settings.only_ops"), page);
         const sl = bodyLines(page?.body);
         const load = sl.filter((l) => hasKey(l, "filmcam.settings.capture_load") || hasKey(l, "filmcam.settings.capture_load_hint"));
-        check("…and what Light means, in parentheses on the capture load line itself ('Capture load: Normal (Light: photos take longer, the game stays smoother)'), not a line of its own",
+        check("…and what Light means, in parentheses on the capture load line itself ('Capture load: Normal (Light: frames and snapshots are ready later and photos have no far land, the game stays smoother)'), not a line of its own",
             load.length === 1 && hasKey(load[0], "filmcam.settings.capture_load") && hasKey(load[0], "filmcam.settings.capture_load_hint"), sl);
         check("no setting buttons: only [Back]", JSON.stringify(page?.buttons?.map((b) => b.text.translate)) === JSON.stringify(["filmcam.book.back"]));
         check("telephoto is not listed (FEATURES.telephoto false)", !hasKey(page?.body, "filmcam.settings.telephoto"));

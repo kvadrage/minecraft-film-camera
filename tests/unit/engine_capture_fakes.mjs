@@ -8,7 +8,6 @@ import {
 } from "../../src/behavior_pack/scripts/core/item_data.js";
 import { createQueueEngine } from "../../src/behavior_pack/scripts/engine/queue_engine.js";
 import { createFakeWorld } from "./fakeworld.mjs";
-import { filmCodec } from "./film_codec.mjs";
 import { checkKeyArgs, checkRaw, checkForm } from "./lang_args.mjs";
 
 /** A seeded rng (mulberry32). @param {number} seed */
@@ -273,7 +272,6 @@ export function fakeEnv(o = {}) {
         },
         rng: rng(7),
         photoCore: o.photoCore ?? /** @type {const} */ ("photo"),
-        codec: filmCodec,
     };
     return env;
 }

@@ -225,9 +225,9 @@ export function snapshot(sim, o = {}) {
 /**
  * The shutter's frame in this build — px: the first signs of its record's "px", w × h: the header's size — and the
  * picture developed from it: pw × ph under that width's marker, in the text form `format`. v0.3's film; 0.2.1's frame
- * where core/codec.js cannot store a film (engine/capture_area.js falls back to that core) or PHOTO_CORE says "plan".
+ * where PHOTO_CORE says "plan" (engine/capture_world.js: the way back).
  */
-export const SHOT = Object.freeze(PHOTO_CORE === "photo" && "encodeFilmRecord" in codec
+export const SHOT = Object.freeze(PHOTO_CORE === "photo"
     ? { film: true, px: "F1:", w: PHOTO_SETTING.rays[0], h: PHOTO_SETTING.rays[1], pw: PHOTO_SETTING.picture[0], ph: PHOTO_SETTING.picture[1], format: "P3" }
     : { film: false, px: "R1:", w: 160, h: 120, pw: 160, ph: 120, format: "P2" });
 /** A film's negative is drawn at this size (docs/v0.3-PLAN.md §5; engine/viewer_flow.js NEGATIVE_SIZE); an old frame's at its own. */

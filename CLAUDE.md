@@ -274,6 +274,10 @@ rehearsal's fixes, and this branch's is 0.2.1's; the v0.2.1-beta tag's copy of t
   owner approved the pre-release `v0.2.1-beta` and the push of `feat/v0.2` for when the round passes (2026-12-18);
   the round and the build's gate passed that day (the battery, the rehearsal of the real file with its skeptic —
   F129–F139 —, the pre-release review), and the beta was published (the pre-release `v0.2.1-beta`, above).
+- v0.3 (in the making since 2026-12-24, `feat/v0.3`, local; 0.3.0 in the manifests, no file built, nothing pushed): far land
+  read asleep (`docs/v0.3-DESIGN.md`), then the new drawing (`docs/v0.3-PLAN.md`): its modules and formats, five areas in
+  worktrees — **A** shot and film text, **B** patterns and shapes, **C** air and processes, **D** colours, picture text and
+  screen, **E** engine —, merged and joined the same day. Not yet: the retail client, any device, the plan's gates.
 v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.1-RN.md`):
 - **Picture size 160×120** (`engine/capture_world.js` CAPTURE_SIZE, one line; the owner asked for samples first — the
   retail walk's pictures go to him with the question); `core/codec.js` FRAME_SIZES also has 120×90, 96×43 and v0.1's
@@ -284,14 +288,14 @@ v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owne
   device yet).
 - **Players show in the thermal view through walls unless they sneak** (`core/thermal.js` XRAY_PLAYERS notSneaking;
   the handbook's line follows the constant).
-- **Negatives are the plain inversion of each channel** (night negatives look flat).
+- **Negatives are the plain inversion of each channel** (night negatives look flat); 0.3's new films' too, at 160×120.
 - **The shot gap: 12 ticks** (`core/press.js` SHOT_GAP_TICKS — a routed shutter press within 0.6 s of the player's last
   accepted shot takes no frame and shows nothing: a double tap is one frame).
 - **Captures before developments** (`core/queue.js`): a development stands aside for every waiting capture, so a frame
   is ready about a second after the shot even while a full film develops; its N% stands still meanwhile
   ('Developing… N% ∙ paused while frames finish' since the second fix round), and under nonstop shooting a 12-frame
   development gets a 20-tick turn after every 120 ticks aside (about 40 s instead of about 6 — a node model, not
-  measured in the game).
+  measured in the game). Since 0.3 a 60-tick turn after 240 ticks aside (Architecture, "The new drawing").
 - **At the table nothing is 'busy'** for the player's own frames: frames still being exposed are planned and charged,
   one lost on the way is dropped with its cost.
 - **Data this version cannot read is kept** (a newer version's Photo Frame record, film frame or camera): a break
@@ -476,6 +480,14 @@ Added by 0.2.1's fix round (2026-12-18, after the merged tree's review and its r
   sky, F125). The fix round's first version took each COLUMN's last top face (its own depth code's height, an 8 % step:
   a stepped fog edge; its own kind: a roof, a crown, a pond, a torch-lit patch or a floor's patch at the reach's edge
   rose to the fog line as a pillar of its colour) — the review and the re-walk of the fix round (F125).
+Added by 0.3's new drawing (2026-12-24, the lead's; reversible, each one constant in `core/photo/`; open to the owner):
+- **Acacias olive, as in the game** (`looks.js` OWN_TINT: leaves that keep the engine's own tint, near and far); every other
+  tree keeps the owner's green on every face (`air.js` LEAF_GREEN 1.15).
+- **Oaks under a savanna's tint green** (`air.js` SAVANNA_OAK { below 1.3, green 1.6 }): the engine reports that tint, or one
+  mixed with it, at a forest's edge too, where the game draws a bright green. The price: an oak inside the savanna is green
+  where the game's is olive.
+- **Far leaves fade into the haze** (`air.js` GREEN_HAZE 0): no green rescue once the haze starts, in rain from 26 blocks on.
+- **Negatives 160×120 with the cheaper light** (`processes.js` NEGATIVE), whatever setting the film was shot with.
 Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, listed for the owner then):
 - `core/zoom.js` BASE_FOV **60** (the retail default FOV slider, R1 probe; spec §2 step 6 allows the measured value):
   1× 60°, 1.5× 42.10°, 2× 32.20°.
@@ -521,7 +533,7 @@ Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, 
 ## File structure
 ```
 src/behavior_pack/
-  manifest.json            ← v0.2.1 (its description names it too); metadata (authors, license, url) — store pages
+  manifest.json            ← v0.3.0 (its description names it too); metadata (authors, license, url) — store pages
                              read it
   scripts/main.js          ← events, persistence, isAdmin, wiring; fail-closed init on worldLoad
   scripts/commands.js      ← /filmcam:… custom commands (GameDirectors, cheatsRequired:false, own isAdmin guard)
@@ -538,8 +550,8 @@ src/behavior_pack/
       the water probe over getBlock)
     B capture + film: capture_engine.js / film_engine.js (installs), capture_env.js (the only B module with the game
       API), capture_area.js (the instant shutter, sounds, job, commit, the weather handler), capture_world.js (the
-      CaptureWorld adapter, CAPTURE_SIZE, CAPTURE_OWN_BLOCKS, CAPTURE_BIOME_TINTS + tintAt, CAPTURE_MATERIALS +
-      scheduleWarmup,
+      CaptureWorld adapter, PHOTO_CORE: which core shoots, scheduleWarmup; the old core's CAPTURE_SIZE, CAPTURE_OWN_BLOCKS,
+      CAPTURE_BIOME_TINTS + tintAt, CAPTURE_MATERIALS;
       readSnapshot: pose + entities + the weather from the sky, F61; farOutlook), far_reader.js (0.3, no game import: the
       adapter that also reads land in memory without ticking; Architecture, "Far land"),
       film_area.js (load, rewind — waits for pending captures and a development —, eject, sweep incl. cursor / ender
@@ -557,18 +569,19 @@ src/behavior_pack/
   scripts/core/            ← the pure modules (no Minecraft imports; engine state comes in through adapters), one
                              tests/unit/<name>.test.mjs each — see Architecture (v0.2 added mobmodels.js and
                              entity_view.js)
-  scripts/core/photo/      ← 0.3's new drawing of the photo (docs/v0.3-PLAN.md: module map, formats, contract). NOT WIRED
-                             YET: nothing in engine/ imports it. settings (three sizes; middle, 120×90 rays → 240×180, is
-                             PHOTO_SETTING), looks / families (shared names and tables), surface, hit, thin, corner_light,
-                             capture (the shot) → film (its text, `F1:`) → draw (developSteps: picture, tiles, grounds,
-                             patterns, raster, plants, blocks, mobs, compose, air, enlarge) → palette, picture_text (`P3:`).
+  scripts/core/photo/      ← 0.3's new drawing of the photo (docs/v0.3-PLAN.md: module map, formats, contract; Architecture,
+                             "The new drawing"). settings (three sizes; middle, 120×90 rays → 240×180, is PHOTO_SETTING),
+                             looks / families (shared names and tables), surface, hit, thin, corner_light, capture (the
+                             shot) → film (its text, `F1:`) → draw (developSteps: picture, tiles, grounds, patterns, raster,
+                             plants, blocks, mobs, compose, air, enlarge; processes: the five processes) → palette,
+                             picture_text (`P3:`).
                              Import direction: photo_imports.test (outside: engine/ and main.js the facade, core/glyphs the
                              palette, nobody else). Append-only lists: photo_frozen.test. A film's check covers every header
                              field the picture is computed from (film.js posed; a new one joins it: photo_damage.test)
   scripts/data/            ← GENERATED, FROZEN tables (`node tools/gen-data.mjs`, byte-identical on rerun; never edit):
                              block_colors_v1 (1466 ids → albedo/kind/hot/biome), interactive_v1 (223 ids), albedo_v1
                              (ALBEDO_V1 ×256), palettes_v1 (DISPLAY256, PAL16), entity_colors_v1 (+ engine-only ids);
-                             0.3: photo_palette_v1 (1,280 added colours: glyph pages F3, F4, F6–F8, no page left free) and
+                             0.3: photo_palette_v1 (1,280 added colours: font pages F3, F4, F6–F8, no page left free) and
                              photo_skies_v1, both by `node tools/build-photo-palette.mjs`
 src/resource_pack/
   manifest.json, texts/{languages.json, en_US, en_GB (= en_US through the spelling map color→colour, gray→grey,
@@ -577,10 +590,11 @@ src/resource_pack/
   Russian frame texts say «Фоторамка» — vanilla «Рамка» = Item Frame)
   textures/{items,blocks,particle,ui}/filmcam/*, textures/item_texture.json + terrain_texture.json (keys filmcam_*),
   font/glyph_E2…F1.png (true colour: 16 pages × 256 codes), glyph_F2.png (256 greys), glyph_F5.png (v0.1 P1
-  pictures), ui/hud_screen.json + server_form.json (modifications only; four two-label picture controls), particles/
-  filmcam_heat.json (the disc) ← GENERATED by tools/make-assets.py; the add-on's own textures only under namespaced
-  folders; the RP's files total ~320 KB (317,941 B at 0.2.0; ~150 KB zipped — what a joining console downloads; `du -sk`
-  says 480: disk blocks), 0.1.2's 101,835 B (~38 KB zipped)
+  pictures), glyph_F3, F4, F6, F7, F8.png (0.3: 1,280 added colours), ui/hud_screen.json + server_form.json (modifications
+  only; five two-label picture controls), particles/filmcam_heat.json (the disc) ← 58 files GENERATED by
+  tools/make-assets.py; the add-on's own textures only under namespaced folders; the RP's files total 337,028 B (0.2.0's
+  317,941 B, ~150 KB zipped — what a joining console downloads; `du -sk` said 480: disk blocks), 0.1.2's 101,835 B (~38 KB
+  zipped)
   sounds/sound_definitions.json + sounds/filmcam/{shutter,winder}_1..3.wav ← mono 16-bit 48 kHz PCM takes synthesized
   by the sound spike (spikes/stage2/sound; tests/unit/rp_sounds.test.mjs checks format, length, peak)
   models/blocks/filmcam/photo_frame.geo.json, blocks.json (sounds) ← GENERATED by tools/gen-content.mjs
@@ -599,20 +613,32 @@ tests/unit/                ← node:test (npm test): one file per core module, f
                              never re-recorded with newer code); photo_golden.test + photo_golden.mjs (what
                              fixtures/photo_v03.json holds: 25 films — 22 recorded views and three made-up shots, which guard
                              the capture —, their parts and pictures, eight P3 texts; re-recorded only by the lead, for a
-                             written format decision, and never after 0.3's freeze), photo_frozen / photo_looks /
+                             written format decision, and never after 0.3's freeze; until then on 2026-12-24 for the leaves,
+                             for birch bark, acacias and thin heat, and for the sky's edge, copies of far faces and things in
+                             water: no film text moved), photo_frozen / photo_looks /
                              photo_imports / photo_damage.test (append-only lists, copied tables, who may import what,
-                             damaged texts: none is read as another picture, none that opens throws when drawn)
+                             damaged texts: none is read as another picture, none that opens throws when drawn);
+                             photo_capture / photo_thin / photo_film.test (the shot over fakeworld's photoWorld, its ceilings,
+                             the film's room), photo_patterns.test (every block's painter at every face, tag, tint and width;
+                             71 tiles by hash; no picture data in the sources; trees green, acacias olive over the 25 films),
+                             photo_shapes.test (kinds, quads, plant and mob drawings, the owner's heat, which the goldens do not
+                             see; all 1,466 blocks photographed), photo_processes / photo_draw / photo_air.test,
+                             photo_picture_text.test (`P3:`, the ladder, the palette); rings.mjs (wayBack: does an object lead
+                             back to itself)
 tests/e2e/                 ← headless BDS 1.26.66.1 by default (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
                              render_forms.mjs (forms-*.md; fails on missing keys, coloured buttons, non-pixel glyphs),
                              run-locked.sh (run.sh under the slot lock and a run token, both released at the end)
 tests/e2e/scripts/         ← the in-server suite: e2e_entry.js (the test pack's entry: one import per file;
                              e2e_tests.js is only a shim for old spike builds), e2e_harness.js, one e2e_<area>.js per
                              area (viewfinder, capture, viewer, darkroom, frames, book), e2e_far.js (0.3: far land; its
-                             tests are named "capture: far land …"), e2e_flow.js (whole paths at
-                             160×120 through the real shutter), e2e_upgrade.js (genuine v0.1.2 data, generated from the
+                             tests are named "capture: far land …"), e2e_photo.js (0.3: "photo: …", the new drawing's shot,
+                             five processes, costs), e2e_photo_texts.js (three P3 texts and two films copied from
+                             photo_v03.json, made again with it: never edit its long lines, a unit test compares them),
+                             e2e_flow.js (whole paths through the real shutter), e2e_upgrade.js (genuine v0.1.2 data, generated from the
                              fixture — never edit its V012 line), e2e_core / e2e_picture / e2e_fixtures,
                              e2e_capture_plan_v01.js (the v0.1 capture core, FROZEN: the bit-exactness reference)
-tests/e2e/bot/             ← real-client bots (bedrock-protocol): setup.sh, lib.mjs, items.mjs, run_bots.mjs, bots_book.mjs
+tests/e2e/bot/             ← real-client bots (bedrock-protocol): setup.sh, lib.mjs, items.mjs, run_bots.mjs, bots_book.mjs,
+                             bots_photo.mjs (0.3: a snapshot's bytes on the wire)
 tools/gen-data.mjs         ← generates scripts/data/* and tools/data/palettes_v1.json from tools/blockcolors/blocks.json,
                              @minecraft/vanilla-data (transitive dependency of @minecraft/server) and
                              tools/data/vanilla_entity_families.json (`--extract-entities <BDS behavior_packs dir>`
@@ -624,7 +650,8 @@ tools/gen-content.mjs      ← generates the BP items/blocks/recipes, the frame 
                              (`--check`: fails if a committed file differs)
 tools/make-assets.py       ← the single art generator (pure Python, no Pillow, byte-stable, `--check`): pack icons, and via
                              tools/assets/ — png.py (PNG writer/reader), sheets.py (the glyph pages: E2–F1 on the
-                             perceptual levels, F2 greys, F5 from tools/data/palettes_v1.json),
+                             perceptual levels, F2 greys, F5 from tools/data/palettes_v1.json, F3, F4, F6–F8 from
+                             scripts/data/photo_palette_v1.js),
                              overlay.py (4:3 viewfinder windows per mode + mask), particle.py, ui.py (the JSON UI files,
                              codes mirrored from core/ui_codes.js), icons.py (item icons, block textures, atlases, the
                              contact sheet docs/p2/looks.png)
@@ -657,13 +684,19 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   v1), `codec` — raw frames W1 (v0.1) and **R1** (v0.2: the P1 token streams of the four byte planes, 7–15 % of W1),
   FRAME_SIZES 80×60, 96×43, 120×90, 160×120; store records `{"v":1,["n":N,]"h":header,"px":…}` in 1–4 world
   properties of ≤ 27,000 B (`filmcam:fr|<roll>|<i>` + `|1`…`|3`, written and deleted together — read a frame ONLY with
-  film_store `readFrame` + `decodeStoreFrame`); developed pictures P1 (v0.1: DISPLAY256 indices, P1_SIZES 80×60 / 96×43
+  film_store `readFrame` + `decodeStoreFrame`), and **F1** (0.3: `core/photo/film.js`'s film text in the same record;
+  `encodeFilmRecord` writes it, `decodeStoreFrame` gives it back unopened as { ok, header, film }: only a drawing opens it, in
+  steps); developed pictures P1 (v0.1: DISPLAY256 indices, P1_SIZES 80×60 / 96×43
   only, still read and drawn on glyph page F5) and **P2** (v0.2: a per-picture palette of ≤ 256 true-colour codes + P1
-  tokens; PICTURE_SIZES up to 160×120; `fitP2` reduces the rare picture over its cap); headers ≤ 1,024 B
-  (`decodeHeader` for raw frames, `decodePictureHeader` for snapshots); snapshot ≤ 8,000 B with P1, ≤ 12,000 B with P2;
-  Photo Frame record ≤ 8,000 / 12,288 B — all UTF-8 bytes; the `data/*_v1` tables.
-- Capture: `raymath` (vectors, rayBox, cell exits), `reach` (ray length before an unloaded chunk), `capture_plan`
-  (createCapture/stepCapture over a Dimension-shaped adapter: F23 hop rules, glass/water layers, entity boxes, light,
+  tokens; PICTURE_SIZES up to 160×120; `fitP2` reduces the rare picture over its cap) and **P3** (0.3:
+  `core/photo/picture_text.js`, 240×180 with the added colours; packed and opened in steps — packSteps with a ladder that
+  makes a picture simpler until it fits, openPictureSteps —, never decoded by the codec; its size is its own first sign, never
+  the header's); headers ≤ 1,024 B (`decodeHeader` for raw frames, `decodePictureHeader` for snapshots); snapshot ≤ 8,000 B
+  with P1, ≤ 12,000 B with P2 and P3 (P3_ROOM: snap JSON and picture together); Photo Frame record ≤ 8,000 / 12,288 B — all
+  UTF-8 bytes; the `data/*_v1` tables.
+- Capture: `raymath` (vectors, rayBox, cell exits), `reach` (ray length before an unloaded chunk), `capture_plan` (0.2.1's
+  core; since 0.3 it shoots only with PHOTO_CORE "plan"; createCapture/stepCapture over a Dimension-shaped adapter: F23
+  hop rules, glass/water layers, entity boxes, light,
   header counters; v0.2: the optimizations O1–O6, bit-exact with the v0.1 core kept frozen in
   tests/e2e/scripts/e2e_capture_plan_v01.js, and three rules that are each off = v0.1 exactly — `plantPass` (thin
   plants see-through by a hash per texel column against cover 0.3 / 0.4 / 0.55; NOT_THIN keeps bushy and flat plants
@@ -718,10 +751,13 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   pacer 20 → 10 → 5 ms; **captures before developments**: a free slot goes to the oldest waiting capture, a running
   development is set aside at a tick boundary for a waiting capture and resumed when none waits (its start() runs
   once, job.data keeps its work); the invariant: no development starts or continues while a capture enqueued BEFORE it
-  is unreleased (waiting, active or parked); the starving bound: 120 ticks aside since its last ≥ 20-tick stretch earn
-  a development a 20-tick turn, only before LATER captures; the watchdog: 400 ticks WITHOUT work or 2400 of holding the
-  slot — a set-aside development is not aged and its stretches aside are left out of its age).
-- Develop: `develop` (B/W, colour, night, IR, negative → **true-colour codes**: 0–4095 = rgb444 on 16 perceptual
+  is unreleased (waiting, active or parked); the starving bound: DEVELOP_PATIENCE_TICKS 240 aside since its last stretch
+  of DEVELOP_TURN_TICKS 60 earn a development a 60-tick turn, only before LATER captures (0.2.1: 120 and 20); the watchdog:
+  400 ticks WITHOUT work or 2400 PER FRAME of holding the slot (`units`: a development's frames, 1 for a capture) — a
+  set-aside development is not aged and its stretches aside are left out of its age; a step may answer { rays, work }: one
+  that casts nothing but weighs says how much).
+- Develop: `develop` (the W1 and R1 frames of every version, 0.3's too; a film F1 is `core/photo`'s, below. B/W, colour,
+  night, IR, negative → **true-colour codes**: 0–4095 = rgb444 on 16 perceptual
   levels round(255·(k/15)^1.5), 4096–4351 = 256 greys for B/W; no dither, no grain; a negative inverts each channel
   before quantizing; the word memo develops each distinct pixel word once; a block word with the foliage flag, an
   albedo in ALBEDO_V1's tint ramp (64–127) and NO water flag is developed at TINT_TEXTURE × its albedo per channel
@@ -775,7 +811,8 @@ Pure core (P1, 2026-12-12) — the engine glue (P3–P5, below) owns every Minec
   level the sky brightness × WATER_DAY_LIGHT of the weather), from FOG_RANGES — the game's own fog, radial: the Overworld
   in clear weather 76 → 112 blocks, in rain and thunder 26 → 80 with a dry eye (under water the clear range), F106; the
   16 levels leave a few contour bands, on purpose — and are the sky's remaining error where it was measured, F107),
-  `glyphs` (a picture = glyphs U+E200 + code on pages E2–F1, greys on F2; PICTURE_SCALES by width — every picture is
+  `glyphs` (a picture = glyphs U+E200 + code on pages E2–F1, greys on F2; since 0.3 CODE_COUNT 5,888 with the added colours
+  on F3, F4, F6, F7 and F8 — codes 4864–5119, page F5, are v0.1's and no code; PICTURE_SCALES by width — every picture is
   192 GUI px wide; tiers **fine and text**, a stored 'simple' reads as fine), `caption` (caption lines, lore, biome
   keys).
 - Viewfinder: `viewfinder` (reducer: raise/lower/zoom/mode, dueChecks), `marker` (write-ahead player marker,
@@ -824,23 +861,58 @@ Engine (P3–P5, 2026-12-13; contract `docs/engine-plan.md`): main.js installs t
 fixed order; each area fills its ENGINE functions with implement() and talks to the others only through ENGINE and
 ctx. One press router (press_engine) turns itemUse / before.playerInteractWithBlock / Entity into raise, shutter,
 menu, negatives, viewer, book, table and frame actions; one work queue (≤ 16 jobs, ≤ 3 captures + 1 development per
-player, captures first: a running development is set aside for them) runs capture jobs at 20 ms per tick — backing off to 10 / 5 after a tick over 60 ms and back up after 20 fast ticks, 5 at
-captureLoad light — and develop jobs at 5 / 2.5 ms; its watchdog releases a job after 400 ticks WITHOUT work or 2400
-ticks after activation; world data goes through the KV adapters into the film store (`filmcam:fr|<roll>|<i>[|<k>]`)
+player, captures first: a running development is set aside for them) runs every job,
+captures and since 0.3 developments too, at 20 ms per tick — backing off to 10 / 5 after a tick over 60 ms and back up after 20 fast ticks, 5 at captureLoad light —; its watchdog releases a job after 400 ticks WITHOUT work or 2400
+ticks per frame after activation; world data goes through the KV adapters into the film store (`filmcam:fr|<roll>|<i>[|<k>]`)
 and the frame records. Measured on emulated BDS 1.26.66.1 in v0.2 (160×120): a photo of the stage scene 0.40–0.46 s
 of script time over 19–22 ticks at 20 TPS (v0.1, 80×60 at 5 ms: 0.35–0.66 s over 62–94 ticks); developing one
-160×120 picture 28–56 ms by process (IR 2), P2 encode 8–11 ms, decode 2–3, glyph body 4–6; negatives are developed
-outside the queue at 5 ms a tick per viewer (2.5 at light).
+160×120 picture 28–56 ms by process (IR 2), P2 encode 8–11 ms, decode 2–3, glyph body 4–6. **The viewers' lane** (0.3;
+viewer_flow.js, outside the queue): negatives and P3 pictures are made in ONE list for all players, first come first served,
+one job at a time, LANE_MS 20 ms a tick while the work queue is idle, 10 while it works, 5 at captureLoad light; after 10
+ticks the waiting player reads a percentage (NEGATIVE_STEPS 1720, OPENING_STEPS 105: just over the most steps any of the
+fixture's 25 films takes, engine_viewer.test); one negative a player is made ahead, only while the queue is idle and after
+every picture somebody waits for; the cache holds glyph texts only, 32 entries and at most 8 × 43,200 pixels.
+**The new drawing (0.3; `docs/v0.3-PLAN.md`):** `engine/capture_world.js` PHOTO_CORE "photo" shoots films with `core/photo`;
+"plan" is the way back: 0.2.1's core and R1 frames. It switches the shutter only: a stored frame develops by its own prefix, so
+films shot before a switch stay readable. The shot (`capture.js`, one path without rule switches): mobs are counted in the
+pixel's own step and their rectangles always traced; at most 12 casts a pixel, and over the whole picture 0.5
+passes a pixel through thin things (past them a ray leaves those out) and 1.25 casts (past them only the grid and the mobs'
+rectangles are traced, the rest copied); the film's text is written in steps in the same job (`filmRecordSteps`), and a
+film over its room loses its farthest thin things and mobs. The header names its setting (`set`, append-only ids: a film is developed
+as it was shot, an unknown id is unreadable), and the rays take the header's own rounded pose (4 decimals): the hit points
+are computed again from it. `draw.js` developSteps yields small steps; compose gives every drawn thing the capture's heat
+(LIGHT for hot blocks, ORGANIC for what grows, else AMBIENT, mobs BODY; thinHeat in blocks.js). `processes.js`: colour; B/W in 65 of
+the 256 greys (GREY_STEP 4); night, whose land fades into the sky behind it; infrared, whose far land takes the mean heat
+around it (LAND_FROM 0.15, LAND_WHOLE 0.4 block a pixel, HEAT_CELLS 18, HEAT_BAND 2); the negative. Behind the water
+stands what the capture struck there, a mob or a thin thing in it too: `raster.js` lets them show down to the bed (24 blocks,
+PHOTO_WATER, where none was found), and `compose.js` paints them through the water's surface. `enlarge.js` knows the sky by its
+kind, never by its number: a film read from its text has it anywhere in its list. The ladder of `picture_text.js` gives the
+last steps more of the room (SHARE 0.8, then 0.9 and 1) before it cuts a picture into cells: no film of the fixture is cut, in
+no process. **Nothing finished points at itself** (an engine that counts references keeps a ring until its collector for them runs):
+`endCapture` when a shot is done, begun again without far land or let go; `draw.js` ends compose in a `finally`, so whoever drops a
+development half way must `return()` its generator (the table's released(), the lane's putAway). The warm-up (tables, then
+pattern tiles) starts 20 ticks after the install, 5 ms a tick, never in a tick with a job queued. A development's
+percentage is 90 % drawing and 10 % text; the snapshot items are made before the dyes are taken; a damaged film is logged and
+kept. `/filmcam:status` 'Last photo' reads `ENGINE.capture.status()` { shotMs, shotTicks, filmMs } and
+`ENGINE.darkroom.status()` { developMs, developTicks }; `/filmcam:inspect` names the formats (F1, P3). Measured in the areas'
+trial merge (emulated BDS 1.26.66.1, the E2E stage): a shot 265–308 ms over 14–16 ticks and its film text 9–14 ms; a colour
+development 543–576 ms and its text 51–53, about 30 ticks (B/W 434–479, night 579–632, IR 175–218), a negative 252–274 ms;
+twelve frames 354–362 ticks, their snapshots 244,670 B in 15 packets at the commit (0.2.1: 49,691 B). Under nonstop shooting
+(a node model) one frame is ready after about 15 s and twelve after about 153 s (0.2.1: 23.5 and 240), and a capture may
+wait up to 3 s for a development's turn.
 **Far land (0.3; `docs/v0.3-DESIGN.md`, decision 7 D; facts F158–F197):** in a clear Overworld with a dry eye and 'Capture
 load' not Light (`core/far_read.js` farRefusal) a picture's rays go to FAR_REACH 108 (`core/reach.js`; every other picture
 and every other caller keeps REACH_MAX 96), and `engine/far_reader.js` createFarLand stands around the shipped CaptureWorld
 adapter: a chunk column that does not tick is in memory if one ray down it hits (F190), a hit there names its cell and
 nothing else, and type, states (`hit.block.permutation`), name and waterlogging come from an in-memory copy of its chunk
 section with ONE SPARE CELL on every side (F180: half a bed at the edge of a box copies as air, and so does land that is
-not loaded), at most FAR_SECTIONS_MAX 64 a picture. No ticking area, nothing woken, nothing written into the world, no
+not loaded), at most FAR_SECTIONS_MAX 96 a picture. The new drawing also asks what stands beside a struck block (`blockAt`,
+in both adapters: air is an answer, `undefined` means not known): for a neighbour no copy is started past FAR_NEIGHBOUR_MAX 80,
+and a refused one marks its own section only. No ticking area, nothing woken, nothing written into the world, no
 setting, no mark in the frame. The core (`capture_plan`) knows none of it. The rules that keep it safe: "air" where a ray
 hit is never believed (one more copy, then a throw = haze; `undefined` is no doubt but a structure void, the one block a copy
-leaves out: a stand-in the core looks through, neither read nor lost); the first refused copy ends the copying; nothing read at all
+leaves out: a stand-in the core looks through, neither read nor lost); the first refused copy for a struck block ends the
+copying; nothing read at all
 (farVerdict "error") = the picture starts again as before 0.3 (nearCapture); no far call in the shutter's tick; the copies
 are deleted before the frame is encoded and in `released` (done, error, cancel, watchdog), a 6000-tick timer and the first
 far picture of a script instance take what is left (only names under FAR_COPY_PREFIX). A copy has no map_color: the biome
@@ -870,7 +942,7 @@ store records deleted, the roll and the film stay in the camera and shooting goe
 Exposed Film in the inventory is used, else 'Nothing to develop yet'. Pictures: every viewer draws the picture with
 TWO labels bound to the form text — the second in a zero-height holder shifted by half a glyph advance, which closes
 the 1-texel gaps — one hidden control per picture width (`filmcam_pic_80/96/120/160` at scale 0.24 / 0.2 / 0.16 /
-0.12, markers FINE_MARKER + §0…§3). Thermal markers use the disc texture.
+0.12, markers FINE_MARKER + §0…§3; since 0.3 `filmcam_pic_240` at 0.08, §4). Thermal markers use the disc texture.
 **v0.2 integration rules (2026-12-17):** a picture's entities are the nearest 64 IN VIEW (the picture's cone at the
 zoom used, 4:3; `engine/entities.js`, F59) — the thermal view keeps its own engine loop over the same pure helper
 (`core/entity_view.js`). The header's weather: by day what the open sky's light shows, else the word the weather
@@ -1069,7 +1141,9 @@ Stage 1, 2026-12-12 (`spikes/stage1/FINDINGS.md`; BDS 1.26.30.5 / 1.26.66.1 / 1.
   F18 `addItem` → undefined when all fits, else a NEW stack with the leftover (data kept); never throws when full.
 - F19 **Item dynamic properties travel in full in every item packet**: holding a 12-frame camera (320 KB) sends a
   320,804 B mob_equipment to neighbours; one property change ≈ 1.28 MB to the holder; any inventory change resends the
-  whole inventory; drops (add_item_entity) and joins (add_player) carry it too; idle = nothing.
+  whole inventory; drops (add_item_entity) and joins (add_player) carry it too; idle = nothing. (REFINED 2026-12-24 by
+  the bots on 1.26.66.1, bots_photo.mjs: ONE script change of an inventory reaches its player as one inventory_transaction
+  with the changed item only, 89–90 B whether 0 or 12 snapshots lie beside it.)
 - F20 Night vision: `Effect.duration` = remaining ticks; refresh/longer add is silent (no events); a shorter add of the
   same amplifier is ignored; a higher amplifier replaces the remaining time; removeEffect removes everything incl. a
   potion; `/effect infinite` = −1; milk removes it with no event; effectAdd before-event runs inside our addEffect.
@@ -1175,6 +1249,9 @@ committed E2E or unit test of its area):
   the block's corner: for solid blocks it is the FRACTIONAL part of the hit point, so on East, Up and South faces the
   coordinate along the normal reads 0 instead of 1 (West correct), and for liquids (water, lava) it is (0,0,0). Never
   compute the hit point as block.location + faceLocation — use the ray's entry into the hit cell (core/raymath.js).
+  COMPLETED 2026-12-24 (the photo bench, BDS 1.26.71.1 only, 508,316 recorded casts, 4 with the point at another place on the
+  face): it is the distance to the cell's corner modulo 1 and UNSIGNED: a pushed plant's box that begins 0.15 below its cell
+  reads 0.15 (core/photo/thin.js finds a plant's place with it).
 - F50 (B, BDS 1.26.66.1 E2E probes) F49 holds on 1.26.66.1 too (lava Up (0,0,0); magma Up (0.5,0,0.5); magma East
   (0,0.5,0.5)). A ray that STARTS inside a full-cell block (persistent leaves, a cobweb) returns that block at the face
   the ray leaves through, on all six sides (the face rayExitCell names; faceLocation 0 on its normal). Plants (tall
@@ -1207,7 +1284,7 @@ whose corrections win; the area E2E tests on BDS 1.26.66.1 unless marked; "retai
   The 1-texel gap after every glyph (F10's dark columns: 43 % of a row at scale 0.24) closes with a SECOND label bound
   to the same text, shifted right by half an advance (5 × scale GUI px) inside a zero-height holder ([100%, 0],
   top-left) — a second label in the backing itself doubles the height. No alpha trick closes the gap. The client ships
-  font pages 00–D7, E0, E1, F9–FF: E2–F8 are free. A 160×120 picture adds ≤ ~0.3 s to a form's opening (98–533 ms on
+  font pages 00–D7, E0, E1, F9–FF: E2–F8 are free (0.3 uses them all). A 160×120 picture adds ≤ ~0.3 s to a form's opening (98–533 ms on
   the software GPU); building its body costs ~3–5 ms on the server. The spike drew LINEAR levels (17·v); the shipped
   perceptual levels and the grey page F2 are generated the same way and were first seen in the v0.2 retail walk.
 - F52 (capture) The v0.1 grain and lavender sky came from the 128-colour palette + Bayer dither, not from the capture.
@@ -2733,10 +2810,15 @@ no raw words. Records on local branches, never pushed: `spikes/research-far` —
   ticks was not printed. A tablet: unknown.
 
 ## Testing
-- The new drawing (0.3, step 0 of docs/v0.3-PLAN.md, 2026-12-24; not wired into the game yet): `node --test
-  tests/unit/photo_*.test.mjs` (4 s) and, after a change of the palette or the skies, `node tools/build-photo-palette.mjs
-  --check`. The copied modules drew the prototype's 22 views without one differing pixel in all three settings. `npm test`
-  1486: 1479 pass, 7 skip (6 as before, one waits for the trial merge). Not run: any server, the emulator, any device.
+- The new drawing (0.3, 2026-12-24): `node --test tests/unit/photo_*.test.mjs` and, after a change of the palette or the
+  skies, `node tools/build-photo-palette.mjs --check`; on a server
+  `E2E_SLOT=<n> E2E_FILTER="photo:" tests/e2e/run-locked.sh`. A change that moves the fixture's pictures: `recordFixture`
+  (tests/unit/photo_golden.mjs) from its own films, after a count of what moved and why, then e2e_photo_texts.js again. The
+  copied modules drew the prototype's 22 views without one differing pixel (step 0). The five areas joined: `npm test`
+  1652: 1645 pass, 7 skip; `E2E_FILTER="capture:,darkroom:,flow:,upgrade:,photo:,viewer:,book:"` with the persistence phases
+  1074/1074 (22 minutes) and `--bots` 55/55 on 1.26.66.1. After the fixes of the joined tree's review: `npm test` 1663 (1660
+  pass, 3 skip), the full suite 1682/1682, `--nocheats` 1508/1508 and `--bots` 55/55 on 1.26.66.1. Not run with the fixes: the other BDS
+  versions, the emulator, any device.
 - Far land (0.3, 2026-12-24): `node --test tests/unit/far_read.test.mjs tests/unit/far_reader.test.mjs
   tests/unit/dark_cells.test.mjs tests/unit/false_ground.test.mjs`; on a server
   `E2E_SLOT=<n> E2E_FILTER="capture: far land" tests/e2e/run-locked.sh` (two minutes; land asleep is made with the borders
