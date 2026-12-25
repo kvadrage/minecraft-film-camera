@@ -34,7 +34,7 @@ import { SNAPSHOT_IDS, encodePhotoFrameRecord, photoFrameRecordMax, pictureForma
 
 export const FRAME_BLOCK = "filmcam:photo_frame";
 export const FRAME_KEY_PREFIX = "filmcam:pf|";
-/** Photo Frame records per world (≤ ~1 MB of records; decision 20, S14 may change it). */
+/** Photo Frame records per world (decision 20: at most about 2.4 MB of records, 18,432 bytes each with P3 pictures; F37 ran a store of 12 MB). */
 export const FRAME_MAX = 128;
 /** Photo Frame records per hanger (byId; decision 20). */
 export const FRAME_MAX_PER_HANGER = 32;

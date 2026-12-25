@@ -10,8 +10,8 @@
 //   filmcam:film  exposed film  {"v":1,"roll","cap","shot","by","byId","t0","t1","fr":[indices not developed yet],"m",
 //                                "dev"?:[indices developed in the camera]}
 //                                ≤ FILM_DATA_MAX bytes (spec §14: exposed film ≤ 400 B)
-//   filmcam:snap + filmcam:pic  snapshot (codec.encodeSnapshotP2, 0.3: encodeSnapshotP3 / decodeSnapshot; P2 and P3
-//                                P3 ≤ 18,000 bytes together, P2 12,000, P1 8,000)
+//   filmcam:snap + filmcam:pic  snapshot (codec.encodeSnapshotP2, 0.3: encodeSnapshotP3 / decodeSnapshot; the two
+//                                together ≤ 18,000 bytes with a P3 picture, 12,000 with P2, 8,000 with P1)
 // dev (v0.2, owner 2026-12-13: a film still in the camera can be developed at the Darkroom Table and STAYS in the
 // camera): the frames already developed — sorted, each once, below cap; absent when empty (a camera or film without it
 // is byte-identical to v0.1). Every camera writer round-trips it (read-modify-write keeps the film object whole:

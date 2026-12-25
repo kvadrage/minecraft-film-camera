@@ -47,7 +47,7 @@ import { __captureTest } from "./engine/capture_engine.js";
 import { SHUTTER_SOUND, WINDER_SOUND } from "./engine/capture_area.js";
 import { getViewer } from "./engine/viewer_engine.js";
 import { __vf } from "./engine/vf_engine.js";
-import { decodeStoreFrame, decodeSnapshot, utf8Bytes, SNAPSHOT_IDS, storeRecordParts, encodeStoreFrame, encodeSnapshotP2, reduceCodes, P2_LADDER } from "./core/codec.js";
+import { decodeStoreFrame, decodeSnapshot, utf8Bytes, SNAPSHOT_IDS, storeRecordParts, encodeStoreFrame, encodeSnapshotP2, reduceCodes, P2_LADDER, photoFrameRecordMax } from "./core/codec.js";
 import { snapshotSnap } from "./core/darkroom.js";
 import { readFrame, rollInfo, deleteRoll } from "./core/film_store.js";
 import { develop } from "./core/develop.js";
@@ -419,7 +419,7 @@ test("flow: the main story through the real shutter — three quick frames (all 
         info("developing three frames in the camera (emulated BDS)", { ...dev.stop(), lastFrame: M.ENGINE.darkroom.status().last });
         const snaps = snapshotsOf(sim);
         const res = await snapshotChecks(snaps, want);
-        check(`three snapshots: ${SHOT.format}, ${SHOT.pw}×${SHOT.ph}, ≤ 12,000 bytes, each exactly the development of its stored frame`, snaps.length === 3 && res.every((x) => x.ok) && JSON.stringify(res.map((x) => x.fr).sort()) === "[0,1,2]", res.map((x) => x.detail));
+        check(`three snapshots: ${SHOT.format}, ${SHOT.pw}×${SHOT.ph}, within that format's cap, each exactly the development of its stored frame`, snaps.length === 3 && res.every((x) => x.ok) && JSON.stringify(res.map((x) => x.fr).sort()) === "[0,1,2]", res.map((x) => x.detail));
         const camDev = camAt(sim);
         check("the film stays in the camera: n 3 (the next frame is 4), dev [0,1,2], the codes kept", camDev?.film?.roll === roll && camDev.film.n === 3 && JSON.stringify(camDev.film.dev) === "[0,1,2]" && camDev.film.m === "p1p1p1", camDev?.film);
         const rollAfter = rollInfo(M.ctx.store, roll);
@@ -448,7 +448,7 @@ test("flow: the main story through the real shutter — three quick frames (all 
         await waitFor(() => M.ctx.frames.index.has(fkey), 30, 1);
         const rawRec = M.ctx.kv.get(fkey);
         const rec = readRecord(rawRec);
-        check("the snapshot hangs in the Photo Frame: a record with its picture (≤ 12,288 bytes), the item left the inventory", !!rec && rec.pic === s0.pic && utf8Bytes(String(rawRec)) <= 12288 &&
+        check("the snapshot hangs in the Photo Frame: a record with its picture, within the cap of its format, the item left the inventory", !!rec && rec.pic === s0.pic && utf8Bytes(String(rawRec)) <= photoFrameRecordMax(rec.pic) &&
             snapshotsOf(sim).length === 2, { bytes: typeof rawRec === "string" ? utf8Bytes(rawRec) : rawRec, snaps: snapshotsOf(sim).length });
         sim.selectedSlotIndex = 2; // a dye: 'anything else' opens the frame
         await sleep(PRESS_GAP);

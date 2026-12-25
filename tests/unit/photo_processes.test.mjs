@@ -164,6 +164,20 @@ test("night: a brick wall shows its courses from twenty blocks off too, not a pl
         assert.ok(of.length > 2000 && Math.max(...many) < 0.8 * of.length, `at ${z} blocks, light ${L}: ${Math.max(...many)} of ${of.length} pixels in one green`);
     }
 });
+test("night: a brick wall's courses are as clear in one light as in another: a roof under a torch has no patches", () => {
+    // mortar and brick were one green apart in one light, two in the next
+    for (const z of [12, 15, 18, 21]) {
+        const by = [2, 4, 5, 6, 7, 10, 14].map((L) => {
+            const { seen, front } = before((w) => floor(w).fill(-12, 64, z, 12, 76, z, "brick_block"), { L, pitch: 0 }), v = front.filter((q) => q.type.endsWith("brick_block") && q.far > 3).map((q) => seen[q.k]), m = v.reduce((a, b) => a + b, 0) / v.length;
+            assert.ok(v.length > 2000); return Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length);
+        });
+        assert.ok(Math.min(...by) > 0.9 && Math.max(...by) < 1.2 * Math.min(...by), `at ${z} blocks its greens stray by ${by.map((q) => q.toFixed(2))} steps`);
+    }
+});
+test("night: in rain and thunder a house forty blocks off keeps its outline too, though the haze begins at 26", () => {
+    let lost = 0; for (const wx of ["rain", "thunder"]) for (const z of [30, 40]) for (const type of STONES) lost += whole(before((w) => floor(w).fill(-7, 64, z, 7, 76, z, type), { pitch: -12, wx }), `${type} at ${z} blocks in ${wx}`);
+    assert.ok(lost > 300, `without the look ahead ${lost} pixels of the outlines have the sky's green`);
+});
 test("night: a pillar so tall that the sky behind it has several greens keeps its whole outline, and no border crosses its face", () => {
     let most = 0; for (const type of STONES) {
         const S = before((w) => w.fill(-3, 40, 14, 3, 100, 14, type), { pitch: -25 }); most = Math.max(most, new Set(S.front.flatMap((q) => [...q.greens])).size); assert.equal(moves(S).size, 1, `${type}: moved by ${[...moves(S)]} greens`); whole(S, type);

@@ -94,10 +94,11 @@ function sourceOf(E, I, J, K) {
     const d = rayInto(E.rays, I, J, E.d), other = near === a ? [a, b, c, e] : near === b ? [b, a, e, c] : near === c ? [c, e, a, b] : [e, c, b, a]; let best = 0, at = -1, sky = -1, unsure = false;
     if (sea) { E.edge[K] = 1; return bedOf(E, near, other, d); }
     if (q === 3) { const k = hillOf(E, E.hills, near, other, d); if (k >= 0) { E.edge[K] = 1; return k; } }
+    const S = rec.sid, V = rec.over, sky0 = E.sky, whole = E.whole;
     for (let n = 0; n < 4; n++) {
-        const k = other[n], id = front(rec, k);
-        if (E.sky[id]) { if (sky < 0) sky = k; continue; }
-        if (!E.whole[id]) { unsure = true; continue; }
+        const k = other[n], id = V[k] === 0 ? S[k] : front(rec, k);
+        if (sky0[id]) { if (sky < 0) sky = k; continue; }
+        if (!whole[id]) { unsure = true; continue; }
         const t = meets(E, id, k, d); if (t > 0 && (at < 0 || t < best - 1e-6)) { best = t; at = k; }
     }
     E.edge[K] = unsure || at < 0 ? 2 : 1;
@@ -250,14 +251,17 @@ function through(E, k, I, J) {
  * film names the block behind every face, and earth has no holes: what lies between two blocks of a column, and a little below, is earth too. So the earth the rays met is kept by columns (x, z: from
  * which height to which), and a finer ray is walked through them: it finds the other side of a block, and blocks no ray has met.
  * Pixels beside a far top keep to the squares: a flat top shows too few of its columns, and terraces walked through came out worse (measured).
+ * Walls, bridges and floating islands are built of the same blocks, but they have what a hill has not: holes that a ray went through (holed) and undersides that a ray met (under).
  * HILL_FROM: from a finer pixel of so many blocks on (about 39 blocks away at 240 x 180). UNDER: so many blocks under one that was met are taken for earth. WALK: so far before and behind what the four
  * pixels round it met a ray is walked. THIN: a top that shows as less of a pixel's height gives way to the step behind it. GAP_MOST: the longest gap in a wall that is filled. SIDE: the columns' square,
- * the camera in its middle; FARTHEST: nothing beyond is kept, so that a walk stays inside it.
+ * the camera in its middle; FARTHEST: nothing beyond is kept, so that a walk stays inside it. UNDERS: so many undersides a step.
  */
-const HILL_FROM = 0.25, UNDER = 1, WALK = 2, THIN = 0.2, GAP_MOST = 6, SIDE = 240, FARTHEST = 114;
+const HILL_FROM = 0.25, UNDER = 1, WALK = 2, THIN = 0.2, GAP_MOST = 6, SIDE = 240, FARTHEST = 114, UNDERS = 512;
 const EARTH = /^minecraft:(?:grass_block|(?:coarse_)?dirt|podzol|mycelium|(?:\w+_)?stone|andesite|diorite|granite|(?:\w+_)?deepslate|tuff|calcite|gravel|clay|mud|(?:red_)?sand|snow|\w+_ore|(?:\w+_)?terracotta|hardened_clay)$/, BUILT = /(?:smooth|cobble|glow|red|end|chiseled|polished|cut)_?stone|glazed/;
 /** The step to the column before a face and to the one on its right, by direction. */
 const BEFORE = [0, 0, -1, 1, SIDE, -SIDE], RIGHT = [0, 0, -SIDE, SIDE, -1, 1];
+/** A column and the four round it: the front of a bridge is seen where the underside of the same blocks is not. */
+const ROUND = [0, 1, -1, SIDE, -SIDE];
 /** Finds the columns, ROWS rows of the capture a step. Nothing to do without far earth. @param {any} E startEnlarge's */
 export function* hillSteps(E) {
     const { w, h, frame, o, whole } = E, rec = frame.rec, S = rec.surfaces, wide = (2 * Math.tan((E.header.vfov * Math.PI) / 360)) / E.H, from = HILL_FROM / wide, names = new Map();
@@ -266,6 +270,7 @@ export function* hillSteps(E) {
     const n = w * h, t = new Float32Array(n), at = new Int32Array(n), y = new Int16Array(n), X = Math.floor(o.x) - SIDE / 2, Z = Math.floor(o.z) - SIDE / 2, d = { x: 0, y: 0, z: 1 }, rays = E.small, nigh = Uint8Array.from({ length: 32 }, (_, c) => (depthDistance(c) < 0.9 * from ? 1 : 0)); let any = false; yield;
     /** by column: from which height, and up to which (0: no earth known) both over FLOOR; and whether its uppermost block has grass on it */
     const lo = new Int16Array(SIDE * SIDE); yield; const hi = new Int16Array(SIDE * SIDE), green = new Uint8Array(SIDE * SIDE), floor = Math.floor(o.y) - 512; yield;
+    /** the undersides that were met: column, height, column, height … */ const low = [];
     const fill = (/** @type {number} */ c, /** @type {number} */ v, /** @type {number} */ top, /** @type {number} */ e) => {
         if (hi[c] === 0) { lo[c] = v - UNDER; hi[c] = top; green[c] = e < 3 ? 1 : 0; return; }
         if (v - UNDER < lo[c]) lo[c] = v - UNDER; if (top > hi[c]) { hi[c] = top; green[c] = e < 3 ? 1 : 0; }
@@ -276,14 +281,17 @@ export function* hillSteps(E) {
             const s = S[id], r = rayInto(rays, i, j, d), a = AN[s.dir], u = (s.plane - o[a]) / r[a]; if (!(u >= from && u < FARTHEST - WALK)) continue;
             const x = Math.floor(s.dir < 4 ? o.x + r.x * u : s.dir === 4 ? s.plane - 1 : s.plane) - X, z = Math.floor(s.dir < 2 || s.dir > 3 ? o.z + r.z * u : s.dir === 3 ? s.plane - 1 : s.plane) - Z, v = Math.floor(s.dir > 1 ? o.y + r.y * u : s.dir === 0 ? s.plane - 1 : s.plane) - floor;
             const c = x * SIDE + z, top = v + (e === 2 && s.dir !== 0 ? 2 : 1); t[k] = s.dir === 0 ? -u : u; at[k] = c; y[k] = v; any = true;   // (over dirt there is always one block more)
-            fill(c, v, top, e);
-            // the same wall met by the ray beside it: it goes on between them
-            if (i > 0 && s.dir > 1 && rec.sid[k - 1] === id && t[k - 1] > 0) { const m = at[k - 1], q = s.dir < 4 ? SIDE : 1, g = Math.abs(c - m) / q; if (g > 1 && g <= GAP_MOST) { const l = Math.min(v, y[k - 1]); for (let b = Math.min(c, m) + q, z = 1; z < g; z++, b += q) fill(b, l, l + 1, 3); } }
+            fill(c, v, top, e); if (s.dir === 1) low.push(c, v);
+            // the same wall met by the ray beside it: it goes on between them, of the same blocks
+            if (i > 0 && s.dir > 1 && rec.sid[k - 1] === id && t[k - 1] > 0) { const m = at[k - 1], q = s.dir < 4 ? SIDE : 1, g = Math.abs(c - m) / q; if (g > 1 && g <= GAP_MOST) { const l = Math.min(v, y[k - 1]); for (let b = Math.min(c, m) + q, z = 1; z < g; z++, b += q) fill(b, l, l + top - v, e); } }
         }
         if (j % ROWS === ROWS - 1) yield;
     }
-    if (!any) return; const faces = facesOf(S, earth, X, Z, floor); yield;
-    E.hills = { earth, wide, t, at, y, lo, hi, green, X, Z, floor, /** faces by material (a surface of it: like), side and plane: the shot's own, and those no ray met */ ...faces, /** the face found last: its surface (-1: the source's own) and its corners' shade */ sid: -1, shade: 0 };
+    if (!any) return;
+    /** by column: whether its lowest block's underside was met, so that nothing is under it */ const under = new Uint8Array(SIDE * SIDE); yield;
+    for (let m = 0; m < low.length; m += 2) { for (const b of ROUND) { const c = low[m] + b; if (hi[c] !== 0 && lo[c] === low[m + 1] - UNDER) { lo[c] += UNDER; under[c] = 1; } } if (m % (2 * UNDERS) === 2 * UNDERS - 2) yield; }
+    const faces = facesOf(S, earth, X, Z, floor); yield;
+    E.hills = { earth, wide, t, at, y, lo, hi, green, under, X, Z, floor, /** faces by material (a surface of it: like), side and plane: the shot's own, and those no ray met */ ...faces, /** the face found last: its surface (-1: the source's own) and its corners' shade */ sid: -1, shade: 0 };
 }
 const faceKey = (/** @type {number} */ m, /** @type {number} */ dir, /** @type {number} */ at) => (m * 6 + dir) * 2048 + at;
 /** The shot's own faces of earth by material, side and plane (counted from the columns' corner), and by surface its material. */
@@ -301,31 +309,62 @@ function facesOf(S, earth, X, Z, floor) {
 /** The surface of material m on a side, `at` from the columns' corner. */
 function madeOf(E, q, m, dir, at) {
     const k = faceKey(m, dir, at); let n = q.made.get(k);
-    if (n === undefined) { const S = E.out.rec.surfaces; n = S.length; if (n > 65535) return -1; S.push({ ...q.like[m], dir, plane: at + (dir < 2 ? q.floor : dir < 4 ? q.Z : q.X), fc: dir === 0 ? 0 : dir < 4 ? 1 : 2, tag: 0 }); q.made.set(k, n); }
+    if (n === undefined) { const S = E.out.rec.surfaces; n = S.length; if (n > 65535) return -1; S.push({ ...q.like[m], dir, plane: at + (dir < 2 ? q.floor : dir < 4 ? q.Z : q.X), fc: dir === 0 ? 0 : dir === 1 ? 3 : dir < 4 ? 1 : 2, tag: 0 }); q.made.set(k, n); }
     return n;
 }
+/** How far pixel k's ray went (E.e: that ray). A shape that is no plane has only its depth code, a step of 8 %: its near end. */
+function wayOf(E, k) {
+    const rec = E.frame.rec, s = rec.surfaces[rec.sid[k]]; if (s.kind === KIND_SKY) return Infinity;
+    return s.kind === KIND_BLOCK && s.dir < 6 ? (s.plane - E.o[AN[s.dir]]) / E.e[AN[s.dir]] : 0.92 * depthDistance(depthOf(E.frame.words[k]));
+}
+/**
+ * A finer ray meets the side of block (c, v) at distance u, by the columns. But a column knows no windows: did one of the four rays round it go through that wall?
+ * @returns {number} 0: none did, 1: one went through this very block, so there is none, 2: one went through a block beside it that the columns have
+ */
+function holed(E, q, other, dir, u, c, v) {
+    const o = E.o, x = Math.floor(c / SIDE), z = c % SIDE, across = dir < 4, plane = across ? z + q.Z + (dir === 3 ? 1 : 0) : x + q.X + (dir === 4 ? 1 : 0); let found = 0;
+    for (let n = 0; n < 4; n++) {
+        const k = other[n], far = Math.abs(q.t[k]); if (far !== 0 && far < u - 0.5) continue;
+        const e = rayInto(E.small, k % E.w, (k / E.w) | 0, E.e), t = across ? (plane - o.z) / e.z : (plane - o.x) / e.x; if (!(t > 0) || (far || wayOf(E, k)) < t + 0.01) continue;
+        const b = Math.floor(o.y + e.y * t) - q.floor, X = across ? Math.floor(o.x + e.x * t) - q.X : x, Z = across ? z : Math.floor(o.z + e.z * t) - q.Z; if (X < 0 || Z < 0 || X >= SIDE || Z >= SIDE) continue;
+        const m = X * SIDE + Z; if (m === c && b === v) return 1; if (b >= q.lo[m] && b < q.hi[m]) found = 2;
+    }
+    return found;
+}
+/** Whether one of the four rays met block (c, v) itself. */
+const struck = (q, other, c, v) => { for (let n = 0; n < 4; n++) if (q.at[other[n]] === c && q.y[other[n]] === v) return true; return false; };
 /** Walks ray d through the columns near what the four pixels round a finer one met. @returns {number} the pixel of the capture it takes its record from (q.sid, q.shade: what it sees instead of that pixel's face), -1: no earth on its way, or something else stands before it */
 function hillOf(E, q, near, other, d) {
-    const { t: T, at, y, lo, hi, wide } = q, o = E.o, rec = E.frame.rec, id0 = front(rec, near); q.sid = -1; if (T[near] === 0 && !E.sky[id0] && !E.whole[id0]) return -1;   // (a plant, a fence: the nearest pixel tells)
-    let from = Infinity, to = 0, other0 = 0; for (let n = 0; n < 4; n++) { const k = other[n], u = T[k]; if (u > 0) { if (u < from) from = u; if (u > to) to = u; } else { const id = front(rec, k); if (!E.sky[id] && E.whole[id]) { const m = meets(E, id, k, d); if (m > 0 && (other0 === 0 || m < other0)) other0 = m; } } }
+    const { t: T, at, y, lo, hi, under, wide } = q, o = E.o, rec = E.frame.rec; q.sid = -1; if (T[near] === 0) { const id = front(rec, near); if (!E.sky[id] && !E.whole[id]) return -1; }   // (a plant, a fence: the nearest pixel tells)
+    let from = Infinity, to = 0, other0 = 0; for (let n = 0; n < 4; n++) { const k = other[n], u = T[k]; if (u > 0) { if (u < from) from = u; if (u > to) to = u; } else { const id = rec.over[k] === 0 ? rec.sid[k] : front(rec, k); if (!E.sky[id] && E.whole[id]) { const m = meets(E, id, k, d); if (m > 0 && (other0 === 0 || m < other0)) other0 = m; } } }
     from -= WALK; to += WALK; if (other0 > 0 && other0 < to) to = other0; if (to <= from) return -1;
     const px = o.x + d.x * from - q.X, pz = o.z + d.z * from - q.Z; let x = Math.floor(px), z = Math.floor(pz), c = x * SIDE + z;
-    const sx = d.x > 0 ? SIDE : -SIDE, sz = d.z > 0 ? 1 : -1, ax = Math.abs(1 / d.x), az = Math.abs(1 / d.z), y0 = o.y - q.floor, dy = d.y; let tx = from + (d.x > 0 ? x + 1 - px : px - x) * ax, tz = from + (d.z > 0 ? z + 1 - pz : pz - z) * az, u = from, dir = -1, v = 0;
+    const sx = d.x > 0 ? SIDE : -SIDE, sz = d.z > 0 ? 1 : -1, ax = Math.abs(1 / d.x), az = Math.abs(1 / d.z), y0 = o.y - q.floor, dy = d.y; let tx = from + (d.x > 0 ? x + 1 - px : px - x) * ax, tz = from + (d.z > 0 ? z + 1 - pz : pz - z) * az, u = from, dir = -1, v = 0, inside = false;
     while (u < to) {
         if (tx < tz) { u = tx; tx += ax; c += sx; dir = sx > 0 ? 5 : 4; } else { u = tz; tz += az; c += sz; dir = sz > 0 ? 2 : 3; }
-        const top = hi[c]; if (top === 0) continue; const a = y0 + dy * u;
-        if (a < top) { if (a < lo[c]) continue; v = Math.floor(a); break; }
-        if (dy < 0) { const m = (top - y0) / dy, z = tx < tz ? tx : tz; if (m <= z && (z - u) * -dy > THIN * wide * u) { u = m; dir = 0; v = top - 1; break; } }
-        dir = -1;
+        const top = hi[c]; if (top === 0) continue; const a = y0 + dy * u; if (a >= top && dy >= 0) continue; const end = tx < tz ? tx : tz;
+        if (a >= top) { const m = (top - y0) / dy; if (m <= end && (end - u) * -dy > THIN * wide * u) { u = m; dir = 0; v = top - 1; break; } continue; }
+        let low = lo[c]; const met = under[c] === 1;
+        if (a >= low) {
+            v = Math.floor(a); if (struck(q, other, c, v)) break; const hole = holed(E, q, other, dir, u, c, v);
+            if (hole === 0) { if (inside) return -1; break; }   // (in a window only what was met counts: the columns beside it have the same holes)
+            // through a hole, and up under the block over it, if that one was met
+            if (hole === 1 && dy > 0) { const m = (v + 1 - y0) / dy; if (m <= end && struck(q, other, c, v + 1)) { u = m; dir = 1; v++; break; } }
+            inside = true; if (met || v > low) { if (hole === 2) return -1; continue; }   // (which of the two it is the squares know)
+            low += UNDER;   // the block under what was met was a guess, and a wrong one
+        } else if (!met) continue;
+        if (dy > 0) { const m = (low - y0) / dy; if (m <= end) { u = m; dir = 1; v = low; break; } }
     }
-    if (dir < 0 || u >= to) return -1;
+    if (!(u < to - 1e-6)) return -1;   // (the other thing's distance is worked out in another way: a window flush in a wall lies as far as the wall; no number: a ray along the blocks' edge)
     // whose record: of the pixels round it that met earth the one with the nearest block, in height above all
-    let k = -1, least = 1e9; for (let n = 0; n < 4; n++) { const m = other[n]; if (T[m] === 0) continue; const e = 2 * Math.abs(y[m] - v) + (at[m] === c ? 0 : 1); if (e < least) { least = e; k = m; } }
-    const id = rec.sid[k], s = rec.surfaces[id], own = q.earth[id], kind = own === 3 ? 3 : v === hi[c] - 1 && q.green[c] === 1 ? 1 : 2;
+    let k = -1, least = 1e9; for (let n = 0; n < 4; n++) { const m = other[n]; if (T[m] === 0) continue; const h = y[m] - v, e = (h < 0 ? -2 * h : 2 * h) + (at[m] === c ? 0 : 1); if (e < least) { least = e; k = m; } }
+    const id = rec.sid[k], s = rec.surfaces[id], own = q.earth[id];
+    // grass is on a column's uppermost block. And where the guess under it is met behind a column that no ray saw, that one is a lower step of the hill: it has grass too, not a strip of bare dirt
+    const grass = q.green[c] === 1 && (v === hi[c] - 1 || (dir > 1 && v === lo[c] && under[c] === 0 && hi[c + BEFORE[dir]] === 0)), kind = own === 3 ? 3 : grass ? 1 : 2;
     if (dir === 0 && kind !== 1 && s.dir !== 0) dir = s.dir;   // no one knows the top of this column: its side goes on
     if (at[k] === c && y[k] === v && s.dir === dir) return k;
-    const X = Math.floor(c / SIDE), Z = c % SIDE; q.sid = madeOf(E, q, kind === own ? q.of[id] : kind === 1 ? q.grass : q.dirt, dir, dir === 0 ? v + 1 : dir === 2 ? Z : dir === 3 ? Z + 1 : dir === 4 ? X + 1 : X); q.shade = 0;
-    if (dir > 1) { const f = c + BEFORE[dir], r = RIGHT[dir], solid = (/** @type {number} */ m, /** @type {number} */ b) => b < hi[m] && b >= lo[m], foot = solid(f, v - 1) ? 2 : 0, l = solid(f - r, v), g = solid(f + r, v); q.shade = (l ? 2 + foot / 2 : foot) | ((g ? 2 + foot / 2 : foot) << 2) | ((l ? 1 : 0) << 4) | ((g ? 1 : 0) << 6); }   // (corner_light.js roughly)
+    const X = Math.floor(c / SIDE), Z = c % SIDE; q.sid = madeOf(E, q, kind === own ? q.of[id] : kind === 1 ? q.grass : q.dirt, dir, dir === 0 ? v + 1 : dir === 1 ? v : dir === 2 ? Z : dir === 3 ? Z + 1 : dir === 4 ? X + 1 : X); q.shade = 0;
+    if (dir > 1) { const f = c + BEFORE[dir], l = f - RIGHT[dir], g = f + RIGHT[dir], foot = v > lo[f] && v <= hi[f] ? 2 : 0, L = v < hi[l] && v >= lo[l], G = v < hi[g] && v >= lo[g]; q.shade = (L ? 2 + foot / 2 : foot) | ((G ? 2 + foot / 2 : foot) << 2) | ((L ? 1 : 0) << 4) | ((G ? 1 : 0) << 6); }   // (corner_light.js roughly)
     return k;
 }
 export function enlargeRows(E, y0, y1) {

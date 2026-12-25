@@ -229,12 +229,13 @@ function boards(seed, soften, apart = 0.35) {
     });
 }
 /**
- * Planks: all of one wood, so the boards are alike, or the palette turns every other board to another hue; along them a grain of short level streaks. Their upper edge catches the
- * light, and the joint is no ruled line: black where it gapes, brown where the boards touch.
+ * Planks: all of one wood, so the boards are alike, or the palette turns every other board to another hue. The palette has few browns, and those between two of one hue lean to olive or
+ * to orange: so a board is two tones that share one of its colours and a few soft streaks that share the next, with nothing lighter; and every texel of a joint is well under the
+ * darkest streak, or the line breaks. It is no ruled line all the same: darker where it gapes. streak: how light the streaks are. joint: its tones.
  */
-const planks = () => {
-    const joint = dashes(193, [2, 3, 4, 4, 5], [-3.1, -2.4, -1.5]), grain = dashes(194, [2, 3, 4, 5], [0.55, 0.55, 0.2, 0.2, -0.35]), end = [5, 13, 9, 1];
-    return each(blank(), (x, y) => { const row = y & 3; return row === 3 ? joint[at(x, y)] : x === end[y >> 2] ? (row === 2 ? -0.35 : -0.9) : grain[at(x, y)] + (row === 0 ? 0.3 : 0); });
+const plank = (streak, joint, many) => {
+    const seam = dashes(193, [2, 3, 4, 4, 5], joint), grain = dashes(197, [2, 3, 4, 6], [...Array(many).fill([0.85, 0.75]).flat(), streak], 2), end = [5, 13, 9, 1];
+    return each(blank(), (x, y) => { const row = y & 3; return row === 3 ? seam[at(x, y)] : x === end[y >> 2] ? (row === 2 ? -0.3 : -0.4) : grain[at(x, y)]; });
 };
 /** Bark: narrow upright dashes, dark, middling and light ones side by side. */
 const bark = () => upright(dashes(201, [2, 3, 3, 4, 5, 7], [-2, -1.25, -1.25, -0.55, 0.2, 0.2, 0.45, 0.45, 1.4, 1.6], 3));
@@ -298,6 +299,8 @@ const CLOTH_TONE = 0.55;
  * The same in a dye: how much of a light and of a dark stitch's change each channel takes. Chosen so that every stitch stays in
  * the wool's own hue after the palette, by day and in the shade: red had a fifth of its pixels brown, a blue shade turned teal. In yellow nearly all of it is in the green and the blue,
  * as in the game, where the light stitches lean to green: the palette has no two golds near enough to each other, and dark stitches of the same gold stood on it as single dashes.
+ * Blue: the palette's blues are few there, and a wall that darkens to its foot (its corner shade) fell from one to the next in one row, a hard edge across the block. Light stitches
+ * that gain red and hardly any green, and dark ones that lose blue first, go down to the next blue one after the other: the wall's mean falls with the shade.
  * @param {number[]} light @param {number[]} [dark]
  */
 const dyed = (light, dark = light) => {
@@ -477,7 +480,7 @@ function frameFront(pic) {
 /** Every tile by name. */
 const DRAW = {
     lawn, earth, fine, pebbles, furrows, trodden, rock, cobbles, rubble, speckle, polished, slate, veins, columns, courses, slabEdge, bricks, ashlar, setts, slabs,
-    planks, bark, birch, stripped, rings, foliage: () => tufts(1054, 5, 4), sprigs: () => tufts(4, 5, 5), needles, blades, crate, staves, cloth, clothYellow: () => dyed([-0.4, 1.2, 4], [-0.24, 0.72, 2.4]), clothRed: () => dyed([1, 0.3, 0.3]), clothBlue: () => dyed([0.4, 0.7, 1], [1, 1, 1]), flecks, lamp, mottled, plate, plates4, sheets, streaks, ribs, spikes, holes, straw, strawEnd, lattice, gourd,
+    planks: () => plank(0.13, [-2.25, -1.7, -1.2], 2), planksPale: () => plank(-0.2, [-2.3, -2, -1.6], 3), bark, birch, stripped, rings, foliage: () => tufts(1054, 5, 4), sprigs: () => tufts(4, 5, 5), needles, blades, crate, staves, cloth, clothYellow: () => dyed([-0.4, 1.2, 4], [-0.24, 0.72, 2.4]), clothRed: () => dyed([1, 0.3, 0.3]), clothBlue: () => dyed([2.28, 0.2, 1.04], [0.53, 0.4, 1.27]), flecks, lamp, mottled, plate, plates4, sheets, streaks, ribs, spikes, holes, straw, strawEnd, lattice, gourd,
     doorUp: () => door(true), doorLow: () => door(false),
     books, chestTop: () => chest("top"), chestSide: () => chest("side"), chestFront: () => chest("front"), tableTop: () => table("top"), tableSide: () => table("side"),
     oven: () => oven(false), ovenLit: () => oven(true), powderKeg,
@@ -502,7 +505,7 @@ export const FIXED = new Set([..."polished slabEdge crate plates4 tableTop table
  * Materials averaged over what a pixel covers, like a picture, but as far out as anything is left of them: walls and boards, whose upright joints one cell would miss; bark, whose dashes
  * one cell cut to half their contrast; the lawn, whose cells stood in streaks; broad leaves, whose cells made level bars and salt and pepper.
  */
-export const AVERAGED = new Set(["bricks", "setts", "slabs", "ashlar", "mossAshlar", "planks", "lawn", "bark", "foliage", "sprigs"]);
+export const AVERAGED = new Set(["bricks", "setts", "slabs", "ashlar", "mossAshlar", "planks", "planksPale", "lawn", "bark", "foliage", "sprigs"]);
 /**
  * Any other tile is a material: earth, stone, wool, needles. It is kept in 25 sizes: the mean over cells of 2^i texels along and 2^j up, i and j 0..4, size i * 5 + j from FROM[i * 5 + j] on, its
  * rows from the lowest up. A pixel takes the one cell under its centre, of the size nearest to its own: so marks are about a pixel wide at any distance, stand in the

@@ -23,6 +23,7 @@ const CORNER = 0.2, CORNER_LEAVES = 0.135;
  * views read at any distance. It sets in slowly, over the next doubling of the distance: a wide lawn has no edge there. Sides: see roughly.
  */
 const FAR = [0.965, 0.9, 1, 1, 1, 1], FAR_LEAVES = [0.936, 0.946, 0.928, 0.928, 0.928, 0.928];
+/** No fog ends farther away than the clear Overworld's. That shortens one, the End's (sky.js: 64 to 160 blocks): a photo reads no land there past 96. */
 const FOG_END = 112;
 /**
  * The game's clear fog: none up to 76 blocks, all of it at 112 (measured again on six views: .20 of it at 82 blocks, .47 at 92, .74 at 102, .85 at 107). Where the photo's own reach ends sooner land must

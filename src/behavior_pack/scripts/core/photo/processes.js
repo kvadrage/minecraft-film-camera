@@ -36,8 +36,11 @@ const stepOf = (/** @type {number} */ y) => { let n = 0; while (n < LAST && y >=
 const wideOf = (/** @type {number} */ n) => (n === LAST ? 1 : START[n + 1]) - START[n];
 /** How much of the way to the middle of its step a face's mean goes (0: it stays, 1: wholly). Less than 0.4 of the way, and a mark that is hardly there turns a face near a border. */
 const SNAP = 0.45;
-/** Mortar and brick differ in hue more than in light: of a roof's courses nothing was left here but dots. So their marks are so much stronger. */
-const BRICKS = 1.5;
+/**
+ * Mortar and brick differ in hue more than in light: of a roof's courses nothing was left here but dots. So their marks are so much stronger. It belongs to RULED
+ * (patterns.js), change both together: a tenth more or less and they are two greens apart in one light, one in the next, and a roof under a torch has patches.
+ */
+const BRICKS = 2.3;
 /**
  * A lit face on the few greens. A pattern swings round its face's mean: where that lies near the border of two greens, a mark that is hardly there turned whole bricks to
  * another green, and a roof came out in patches. So the mean goes toward the middle of its green first, and the marks from there, at their own strength: weaker, and a lawn is one plain green.
@@ -88,12 +91,14 @@ const night = {
         A.face = s.part === CLONE ? s.id0 : P.rec.sid[k]; A.at = k; A.tone = toneOf(P, A.face) * out[0];
     },
     haze(/** @type {any} */ P, /** @type {number[]} */ c, /** @type {number} */ t, /** @type {{x: number, y: number, z: number}} */ d, /** @type {number[]} */ out) {
-        const A = P.state, m = A.tone; let y = luma(c[0], c[1], c[2]); A.tone = -1;
+        const A = P.state, m = A.tone; let y = luma(c[0], c[1], c[2]), mean = 0, rim = 0; A.tone = -1;
         if (m >= 0) {
-            const shift = A.shifts[A.face], rim = A.rim === null ? 0 : A.rim[A.at]; y = onGreens(m, m + (y - m) * A.marksOf[A.face], shift);
-            if (rim !== 0) y = offSky(y, onGreens(m, m, shift), A.sides[A.face], (rim & 15) - 1, ((rim >> 4) & 15) - 1, rim < INNER);
+            const shift = A.shifts[A.face]; y = onGreens(m, m + (y - m) * A.marksOf[A.face], shift);
+            if (A.rim !== null && A.rim[A.at] !== 0) { rim = A.rim[A.at]; mean = onGreens(m, m, shift); }
         }
-        if (t > A.fog0) { const s = air.fogShare(A, t); y += ((d.y > 0 ? skyAlong(A, d) : A.fogNight) - y) * s * s; }
+        if (t > A.fog0) { const s = air.fogShare(A, t), q = s * s, far = d.y > 0 ? skyAlong(A, d) : A.fogNight; y += (far - y) * q; mean += (far - mean) * q; }
+        // after the haze: a pixel put just beside the sky's green went back into it with the first of the haze
+        if (rim !== 0) y = offSky(y, mean, A.sides[A.face], (rim & 15) - 1, ((rim >> 4) & 15) - 1, rim < INNER);
         out[0] = out[1] = out[2] = y < 0 ? 0 : y > 1 ? 1 : y;
     },
     code: (/** @type {any} */ _P, /** @type {number[]} */ c) => GREENS[stepOf(c[0])][1],
@@ -113,6 +118,11 @@ const FARTHEST = 2, WORTH = 0.2;
 /** And only a face whose outline before the sky is so long beside the root of its pixels (a square's side is 1): a hill's step that looks out at its one end stays as its neighbours are. */
 const LONG = 0.5;
 /**
+ * A face so deep in the haze is left as it is: there land fades into the sky, and one plane holds the steps of a whole hill. By the haze's share, not by where it begins: in rain that is
+ * at 26 blocks, where a house is hardly hazed and lost its outline.
+ */
+const HAZED = 0.35;
+/**
  * By day a chimney stands out from the sky by its colour; here a third of it had just the sky's brightness and was gone. So a face that ends in the sky is drawn WHOLE some greens
  * lighter or darker, by its outline: the sky has several greens from the horizon up, and a wall that kept clear of the one behind each of its pixels came out in bands. What is
  * left of the outline in the sky's green, along a high tower that passes many of them, its pixels put right one by one (offSky).
@@ -127,7 +137,7 @@ function* edgeSteps(P) {
             if (words[k] >>> 30 !== KIND_SKY) { size[rec.sid[k]]++; continue; } let sky = -1, green = 0;
             for (let n = 0; n < 4; n++) {
                 if (n === 0 ? i === 0 : n === 1 ? i === w - 1 : n === 2 ? j === 0 : j === h - 1) continue; const q = n === 0 ? k - 1 : n === 1 ? k + 1 : n === 2 ? k - w : k + w;
-                if (words[q] >>> 30 !== KIND_BLOCK || rec.over[q] !== 0) continue; const id = rec.sid[q]; if (rec.surfaces[id].part !== 0 || depthDistance(depthOf(words[q])) > A.fog0) continue;   // (in the haze land fades into the sky, and one plane there holds steps of a whole hill)
+                if (words[q] >>> 30 !== KIND_BLOCK || rec.over[q] !== 0) continue; const id = rec.sid[q]; if (rec.surfaces[id].part !== 0 || air.fogShare(A, depthDistance(depthOf(words[q]))) > HAZED) continue;
                 if (sky < 0) { sky = skyAlong(A, rayInto(P.rays, i, j, d)); green = stepOf(sky); }
                 const r = rim[q]; rim[q] = r === 0 || r >= INNER ? (green + 1) * 17 : Math.min(r & 15, green + 1) | (Math.max(r >> 4, green + 1) << 4);
                 for (let a = 1, x = q % w, o = q; a < RIM; a++) {   // on into the face

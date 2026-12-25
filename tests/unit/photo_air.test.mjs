@@ -201,6 +201,7 @@ test("air: the Nether and the End know no hour and no weather, whatever the cloc
     const f = torchWall({ tod: 12800 }, 0);
     for (const dim of ["minecraft:nether", "minecraft:the_end"]) {
         const seen = hourly(f, dim).map((P) => { assert.ok(P.state.lamps === null, "no lamps looked for"); assert.equal(P.state.open, 15, `${dim}: as open as at noon`); assert.equal(P.state.night, false, `${dim}: never night`); return [P.state.open, P.state.night, ...[0, 1, 5, 9, 13, 20].flatMap((x) => wallLight(P, x, 66, 0, Math.max(0, 14 - x)))]; });
+        const A = hourly(f, dim)[0].state; assert.deepEqual([A.fog0, A.fog1], dim === "minecraft:the_end" ? [64, 112] : [12, 64], `${dim}: its own fog, but none ends past 112 blocks`);   // (sky.js has the End's to 160)
         for (const [n, q] of seen.entries()) assert.deepEqual(q, seen[0], `${dim} ${JSON.stringify(HOURS[n])}`); assert.ok(seen[0][5] > seen[0][17] + 0.2, "lit by the torch alone");
     }
 });

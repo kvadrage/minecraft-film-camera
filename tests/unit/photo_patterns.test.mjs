@@ -35,12 +35,12 @@ const COUNTS = { painted: 1160, none: 306, own: 1096, ground: 251 };
 /** Each tile's texels in thousandths, as one number. A new one stands here after somebody has looked at pictures of it, game above and drawing below. */
 const TILES = `
     ashlar:40fff631 bark:7aadd8c5 benchFoot:348a6100 benchSide:87ec751d benchTop:aba94404 birch:b2808220 blades:ee5c6a25 books:10e2946d
-    bricks:e6116191 chestFront:e5c629c9 chestSide:a7a082af chestTop:c010198b cloth:0a34f379 clothBlue:26cd81a3 clothRed:5f88f0e7 clothYellow:96da0a47
+    bricks:e6116191 chestFront:e5c629c9 chestSide:a7a082af chestTop:c010198b cloth:0a34f379 clothBlue:daaad45f clothRed:5f88f0e7 clothYellow:96da0a47
     coal:19a2031c cobbles:faf3617d columns:a7a6629e copper:93c0d89d courses:0d724e1c crate:4744a618 diamond:01b49de4 doorLow:8f404a97 doorUp:11edd026
     earth:fb510402 emerald:ff7071dc fine:cba478e7 flecks:597bdd59 foliage:ee8bbc95 frame0:186b918a frame1:5149bbed frame2:b4ae9fb4 frame3:b499b5d7
     frame4:fb038575 frameWood:12cb1359 fringe:0f921e3d furrows:5c053217 gold:ea728078 gourd:5c2ce473 holes:11c47996 iron:b99abefc lamp:350e3c78
     lapis:dd0e3f18 lattice:f695efe7 lawn:a0eaa6d5 litter:e709d3e1 magma:de83d3ae mossAshlar:3cd132a2 mossCobbles:7d1c50ae mottled:89293ba1
-    needles:ae8a1de7 oven:d275ff6d ovenLit:24850075 pebbles:2875d46b planks:5d99a2bb plate:5036d72d plates4:b487d354 polished:4d91767f
+    needles:ae8a1de7 oven:d275ff6d ovenLit:24850075 pebbles:2875d46b planks:1112fcf0 planksPale:8b554a97 plate:5036d72d plates4:b487d354 polished:4d91767f
     powderKeg:6f89ec3f quartz:8580b1e2 redstone:854bc4a4 ribs:b3aac40e rings:cddbf46d rock:090a5339 rubble:4699ed21 sculk:78af3399 setts:17af61f3
     sheets:8f2bb9a3 slabEdge:fadec98f slabs:f88bed47 slate:1cc63ad9 speckle:d7cf4b9f spikes:25754053 sprigs:21685efe staves:c708f173 straw:0c8e91de
     strawEnd:d28c14f4 streaks:2c79cab6 stripped:8beace80 tableSide:9b66e37b tableTop:cc4e0bc2 trodden:4316262e veins:80039144 window:0d6ae165
@@ -147,7 +147,7 @@ test("patterns: over a whole face it averages to the face's own colour, at every
             if (/^sand|^birch_log/.test(type)) { assert.ok(Math.abs(0.299 * k[0] + 0.587 * k[1] + 0.114 * k[2] - 1) < 0.002 && k.every((v) => Math.abs(v - 1) < 0.03), `${type} dir ${dir} foot ${foot}: ${k}`); continue; }
             // an ore's lumps have a colour of their own: there the brightness alone stays (redstone's red is so strong that the other channels are cut off at 0: not here)
             if (type === "grass_block" && dir > 1) { assert.ok(k.every((v) => Math.abs(v - 1) < 0.01), `the grass block's sides, green edge and earth: ${k}`); continue; }
-            // tones in steps (patterns.js GRAINS, WALL_LIGHT) are off by a part of a step, less than half of one of the palette's
+            // tones in steps (patterns.js GRAINS) and a brick wall's ruled lines are off by a part of a step, less than half of one of the palette's
             if (/^(brick_block|oak_planks|oak_log|grass_block|bookshelf)$/.test(type)) { assert.ok(k.every((v) => Math.abs(v - 1) < 0.03), `${type} dir ${dir} foot ${foot}: ${k}`); continue; }
             worst = Math.max(worst, ...(/_ore$/.test(type) ? [0.299 * k[0] + 0.587 * k[1] + 0.114 * k[2]] : k).map((v) => Math.abs(v - 1)));
             if (worst > 1e-4) assert.fail(`${type} dir ${dir} foot ${foot}: ${k}`);
@@ -208,18 +208,41 @@ test("patterns: a brick is as large as a real one at any distance: courses of fo
 /** How much bluer against red the upright joints of a brick wall are than the middles of its bricks, seen at pixels `foot` wide: 1 no joints. */
 function joints(/** @type {number} */ foot) {
     const q = [0, 0], places = [0.125, 0.375, 0.625, 0.875];
-    for (let y = 0; y < 16; y++) for (let n = 0; n < 8; n++) for (const k of [0, 1]) for (const du of places) for (const dv of places) {
+    for (let y = 0; y < 16; y++) for (let n = 0; n < 8; n++) for (const k of [0, 1]) for (const du of places) for (let dv = 1 / 32; dv < 1; dv += 1 / 16) {
         // half a brick of four texels further every other course; a joint is the eighth texel, the middle of a brick the fourth; dv: over the three texels of a brick's height
         const x = (n * 8 + (k === 0 ? 7 : 3) + du + 64 - (y & 1) * 4) % 64, c = paint("brick_block", 2, { cx: x >> 4, cy: 64 + (y >> 2), u: (x % 16) / 16, v: 1 - ((y & 3) * 4 + 3 * dv) / 16, foot }); q[k] += c[2] / c[0];
     }
     return q[0] / q[1];
 }
-test("patterns: bricks keep their upright joints while a brick is three pixels long; from there they fade, and are gone at a pixel and a half", () => {
-    // a brick with its joint is half a block; before, one cell was read, and from two texels a pixel on nothing upright was left of a roof
+test("patterns: bricks keep their upright joints while a course is two pixels high, a brick four long; below that they would be a dash on every other pixel, and there are none", () => {
     const near = joints(0.02); assert.ok(near > 1.5, `near by ${near}`);
-    for (const pixels of [6, 5, 4, 3]) assert.ok(joints(0.5 / pixels) > 1.15, `a brick of ${pixels} pixels: ${joints(0.5 / pixels)}`);
-    let last = near; for (let foot = 0.05; foot < 0.4; foot += 0.01) { const k = joints(foot); assert.ok(k < last + 0.06 && k > last - 0.3, `at ${foot.toFixed(2)} ${k}, before ${last}: no leap within a roof`); last = k; }
-    for (const foot of [0.36, 0.5]) assert.ok(Math.abs(joints(foot) - 1) < 0.05, `at ${foot}: ${joints(foot)}`);
+    for (const pixels of [6, 5, 4]) assert.ok(joints(0.5 / pixels) > 1.15, `a brick of ${pixels} pixels: ${joints(0.5 / pixels)}`);
+    for (const foot of [0.13, 0.17, 0.25, 0.36, 0.5]) assert.ok(Math.abs(joints(foot) - 1) < 1e-9, `at ${foot}: ${joints(foot)}`);
+    // seen along the wall a brick is shorter than its height would have it: under three pixels its joints are gone too
+    const at = (/** @type {number} */ x) => { const c = paint("brick_block", 2, { u: x, v: 0.36, foot: 0.08, slant: 0.35, d: { x: 0.937, y: 0, z: 0.35 } }); return (c[2] / c[0]).toFixed(4); };
+    assert.equal(new Set(Array.from({ length: 64 }, (_, n) => at((n + 0.5) / 64))).size, 1);
+});
+/** The pixels, n x n, of a wall seen square-on, `foot` blocks wide each. */
+const wallOf = (/** @type {string} */ type, /** @type {number} */ foot, n = 60, tint = /** @type {number[] | null} */ (null)) => Array.from({ length: n }, (_, y) => Array.from({ length: n }, (_, x) => { const a = (x + 0.5) * foot, b = (y + 0.5) * foot; return paint(type, 2, { cx: Math.floor(a), cy: 64 + Math.floor(b), u: a % 1, v: b % 1, foot }, { tint }); }));
+test("patterns: a course of bricks is one unbroken row of pixels, as many rows as there are courses, evenly apart, while a course is a pixel and a half high", () => {
+    // averaged, a joint fell into one row, into two or between them: 36 rows for 25 courses, and gaps from one to four; the courses dissolved into salt and pepper
+    for (const foot of [0.07, 0.09, 0.115, 0.13, 0.145, 0.16]) {
+        const n = 90, rows = wallOf("brick_block", foot, n).map((row) => row.map((c) => c[2] / c[0])), least = rows.map((row) => Math.min(...row)), pale = least.map((v, y) => (v > 1.08 * Math.min(...least) ? y : -1)).filter((y) => y >= 0), pitch = 0.25 / foot;
+        for (const y of pale) assert.ok(Math.max(...rows[y]) < 1.0001 * least[y], `at ${foot}: row ${y} is broken`);
+        assert.ok(Math.abs(pale.length - n / pitch) <= 1, `at ${foot}: ${pale.length} joints for ${n / pitch} courses`);
+        for (let k = 1; k < pale.length; k++) assert.ok(Math.abs(pale[k] - pale[k - 1] - pitch) < 1, `at ${foot}: ${pale[k] - pale[k - 1]} pixels between two joints, a course is ${pitch}`);
+    }
+});
+test("patterns: while a brick is two pixels high it is lighter above than below; farther off it has one tone, or the lines of the courses break", () => {
+    const at = (/** @type {number} */ v, /** @type {number} */ foot) => paint("brick_block", 2, { u: 0.45, v, foot })[0]; for (const foot of [0.065, 0.075]) assert.ok(at(0.2, foot) > 1.15 * at(0.1, foot), `at ${foot}: ${at(0.2, foot)} over ${at(0.1, foot)}`);
+    for (const foot of [0.1, 0.16]) assert.equal(new Set(wallOf("brick_block", foot, 40).flat().map((c) => c[0].toFixed(6))).size, 1, `at ${foot}`);
+});
+test("patterns: a brick wall fades all over alike: beyond its courses whole bricks differ a little in every part of it, less and less, and then it is plain; its mean stays", () => {
+    const plain = paint("brick_block", 2, { foot: 2 })[1];
+    /** The deviation of the light in each of nine parts of a wall, a course or a brick being smaller than a part. */
+    const parts = (/** @type {number} */ foot) => { const w = wallOf("brick_block", foot, 72), out = []; for (let k = 0; k < 9; k++) { const l = []; for (let y = 0; y < 24; y++) for (let x = 0; x < 24; x++) l.push(w[y + 24 * Math.floor(k / 3)][x + 24 * (k % 3)][1]); const m = l.reduce((a, b) => a + b, 0) / l.length; assert.ok(Math.abs(m / plain - 1) < 0.03, `at ${foot}: a mean of ${m}, not ${plain}`); out.push(Math.sqrt(l.reduce((a, v) => a + (v - m) ** 2, 0) / l.length) / m); } return out; };
+    let last = 1; for (const foot of [0.18, 0.23, 0.29, 0.33, 0.37, 0.41]) { const p = parts(foot); assert.ok(Math.min(...p) > 0.8 * Math.max(...p) && Math.min(...p) > 0.01, `at ${foot}: ${p.map((v) => v.toFixed(3))}`); assert.ok(p[4] < last + 0.005, `at ${foot}: ${p[4]} after ${last}`); last = p[4]; }
+    assert.ok(last < 0.045, `it goes out softly: ${last}`); for (const foot of [0.44, 0.6]) assert.ok(Math.max(...parts(foot)) < 1e-9, `at ${foot}`);
 });
 test("patterns: a brick wall far off keeps to hues between its bricks and its mortar: no pink, no orange pixel", () => {
     // near by, the first and the last of the wall's own hues, as green against red
@@ -335,6 +358,21 @@ test("patterns: no mark that shows which block it is on: mossy cobbles without a
     for (const y of joints) { const tones = every.map((x) => wood(x, y).toFixed(1)); assert.ok(new Set(tones).size >= 3, `joint ${y} has ${new Set(tones).size} tones`); assert.ok(Math.max(...every.map((x) => wood(x, y))) - Math.min(...every.map((x) => wood(x, y))) > 1, `joint ${y} is one even line`); }
     assert.equal(new Set(joints.map((y) => every.map((x) => wood(x, y).toFixed(1)).join())).size, 4, "no two alike");
 });
+test("patterns: planks are boards of one hue with unbroken joints between them, after the palette as well", () => {
+    // oak had pairs of light orange dashes in every block, birch boards of olive, tan and brown, and texels of its joints as light as the boards
+    for (const type of ["oak_planks", "birch_planks"]) for (const dir of [2, 4]) {
+        const rgb = codesOf(type, dir).map(codeRgb), light = rgb.map(([r, g, b]) => 0.299 * r + 0.587 * g + 0.114 * b), rows = Array.from({ length: 16 }, (_, y) => light.slice(16 * y, 16 * y + 16).reduce((a, v) => a + v, 0)), dark = rows.map((v, y) => [v, y]).sort((a, b) => a[0] - b[0]).slice(0, 4).map((q) => q[1]);
+        assert.equal(new Set(dark.map((y) => y & 3)).size, 1, "a joint every four texels");
+        const inJoint = light.filter((_, k) => dark.includes(k >> 4)), board = light.filter((_, k) => !dark.includes(k >> 4)), hue = rgb.filter((_, k) => !dark.includes(k >> 4)).map(([r, g]) => r / g), mean = board.reduce((a, b) => a + b, 0) / board.length;
+        assert.ok(Math.max(...inJoint) < 0.92 * Math.min(...board), `${type} ${dir}: a joint's ${Math.max(...inJoint)}, a board's ${Math.min(...board)}`);
+        assert.ok(Math.max(...board) < 1.1 * mean, `${type} ${dir}: a dash of ${Math.max(...board)} on boards of ${mean}`);
+        assert.ok(Math.max(...hue) < 1.09 * Math.min(...hue), `${type} ${dir}: red against green ${Math.min(...hue)} to ${Math.max(...hue)}`);
+    }
+});
+test("patterns: a blue wool wall that darkens to its foot has no hard edge across the block", () => {
+    // its corner shade takes the light down row by row; the drawing before lost a seventh at one place, between two of the palette's blues
+    let last = 0; for (let light = 1; light > 0.55; light *= 0.97) { const now = codesOf("blue_wool", 2, light).reduce((a, c) => { const [r, g, b] = codeRgb(c); return a + 0.299 * r + 0.587 * g + 0.114 * b; }, 0) / 256; if (last > 0) assert.ok(now > 0.9 * last, `at ${light.toFixed(2)}: ${now} after ${last}`); last = now; }
+});
 test("patterns: the bark of a spruce is the dark brown of the game, mossy cobbles are grey with moss, birch bark is a neutral white", () => {
     // near faces of the recorded screens: spruce east / west (35, 22, 10), birch north / south without a tint
     const at = (/** @type {string} */ type, /** @type {number} */ dir) => meanOf(patterns.of("minecraft:" + type, false), face("minecraft:" + type, dir), [0, 64, 0], 0.01).map((v) => v * 255);
@@ -374,6 +412,26 @@ test("patterns: a crown a dozen blocks off and more is drawn in three tones, and
         const plain = Math.max(...tones.values()) / (144 * 256); assert.ok(tones.size === 3, `${type} at ${foot}: ${[...tones.keys()]}`); assert.ok(plain < 0.92, `${type} at ${foot}: ${plain} in one tone`);
     }
 });
+test("patterns: a crown at a middle distance is soft marks, light and dark ones alike, two pixels wide: no single dots on a flat tone; far off it is plain", () => {
+    // tones in even steps left the ladybird: at 0.25, 35 blocks away, one pixel in six stood on the flat tone, four of five of them alone
+    for (const type of ["oak_leaves", "birch_leaves", "acacia_leaves"]) {
+        for (const foot of [0.16, 0.17, 0.2, 0.22, 0.27, 0.31]) {
+            const n = 72, w = wallOf(type, foot, n, FOLIAGE).map((row) => row.map((c) => c[1])), tones = [...new Set(w.flat().map((v) => v.toFixed(5)))].map(Number).sort((a, b) => a - b); assert.equal(tones.length, 3, `${type} at ${foot}: ${tones}`);
+            const kind = w.map((row) => row.map((v) => (v < (tones[0] + tones[1]) / 2 ? -1 : v > (tones[1] + tones[2]) / 2 ? 1 : 0))), share = (/** @type {number} */ s) => kind.flat().filter((v) => v === s).length / (n * n);
+            assert.ok(share(1) > 0.1 && share(-1) > 0.1 && share(0) > 0.3, `${type} at ${foot}: ${share(1)} light, ${share(-1)} dark`);
+            let alone = 0, marks = 0; for (let y = 1; y < n - 1; y++) for (let x = 1; x < n - 1; x++) if (kind[y][x] !== 0) { marks++; if (kind[y][x - 1] !== kind[y][x] && kind[y][x + 1] !== kind[y][x] && kind[y - 1][x] !== kind[y][x] && kind[y + 1][x] !== kind[y][x]) alone++; }
+            assert.ok(alone < 0.3 * marks, `${type} at ${foot}: ${alone} of ${marks} marks are single dots`);
+        }
+        assert.ok(contrast(type, 2, 0.61, FOLIAGE) < 1e-6, `${type}: plain`);
+        // no ring where the drawn leaves give way to marks
+        const near = contrast(type, 2, 0.156, FOLIAGE), far = contrast(type, 2, 0.1565, FOLIAGE); assert.ok(far > 0.85 * near && far < 1.1 * near, `${type}: ${near}, then ${far}`);
+    }
+});
+test("patterns: a crown nearer than two and a half texels a pixel has the fine grain of its leaves, no wide marks: those look like camouflage there", () => {
+    /** Of pixels beside each other, across and down, the share that differ. */
+    const grain = (/** @type {string} */ type, /** @type {number} */ foot) => { const n = 72, w = wallOf(type, foot, n, FOLIAGE).map((row) => row.map((c) => c[1].toFixed(5))); let q = 0; for (let y = 1; y < n; y++) for (let x = 1; x < n; x++) q += (w[y][x] !== w[y][x - 1] ? 1 : 0) + (w[y][x] !== w[y - 1][x] ? 1 : 0); return q / (2 * (n - 1) ** 2); };
+    for (const type of ["oak_leaves", "birch_leaves", "acacia_leaves"]) for (const foot of [0.08, 0.1, 0.13, 0.15]) assert.ok(grain(type, foot) > 0.5, `${type} at ${foot}: ${grain(type, foot)}`);
+});
 test("patterns: a crown's top and underside are calmer than its sides, near and far", () => {
     for (const type of ["oak_leaves", "birch_leaves", "spruce_leaves"]) for (const foot of [0.03, 0.13, 0.25]) for (const dir of [0, 1]) assert.ok(contrast(type, dir, foot) < 0.9 * contrast(type, 2, foot), `${type} at ${foot}, ${dir}`);
 });
@@ -410,7 +468,7 @@ test("patterns: a photo of a wall with five Photo Frames and a table shows each:
     assert.ok(seen(([r, g, b]) => r > 140 && g < 0.45 * r && b < 0.45 * r) > 20, "the red window"); assert.ok(seen(([r, g, b]) => Math.min(r, g, b) > 165 && Math.max(r, g, b) < 1.25 * Math.min(r, g, b)) > 80, "white mats");
     assert.ok(seen(([r, g, b]) => b > 1.35 * r && g > r && b > 140 && b < 200) > 10, "the colour picture's sky"); assert.ok(seen(([r, g, b]) => g > 1.6 * r && g > 1.6 * b && r < 40 && b < 40) > 10, "the night picture");
 });
-test("patterns: a brick wall's courses are as high in the packed photo as they are, at 10, 14 and 18 blocks; at 25 it is a calm wall", () => {
+test("patterns: a brick wall's courses are as high in the packed photo as they are, at 10, 14 and 18 blocks; at 25, a pixel and a half each, they are faint", () => {
     for (const z of [10, 14, 18, 25]) {
         const w = createFakeWorld({ lightFn: () => ({ L: 15, S: 15 }) }); w.fill(-24, 63, -2, 24, 63, 40, "grass_block").fill(-20, 64, z, 20, 84, z, "brick_block");
         const f = shot("wall", photoWorld(w), 2, { tod: 6000, yaw: 0, pitch: 0, reach: 96 }), p = pictureOf(f, [240, 180]), o = /** @type {any} */ (run(openPictureSteps(run(packSteps(p.codes, p.w, p.h, 11400)).pic))).codes, rows = [];
@@ -421,10 +479,21 @@ test("patterns: a brick wall's courses are as high in the packed photo as they a
         const wave = (/** @type {number} */ period) => { let c = 0, s = 0; rows.forEach((v, n) => { const a = (2 * Math.PI * n) / period; c += (v - mid) * Math.cos(a); s += (v - mid) * Math.sin(a); }); return Math.hypot(c, s); };
         let best = 0; for (let q = 2; q < 24; q *= 1.01) if (wave(q) > wave(best || 2)) best = q;
         if (z < 20) assert.ok(dev > 0.06 && Math.abs(best / course - 1) < 0.04, `${z} blocks: rows of ${best} pixels, a course is ${course}; contrast ${dev}`);
-        else assert.ok(dev > 0.02 && dev < 0.06 && best < 2.1 * course, `${z} blocks: rows of ${best} pixels, a course is ${course}; contrast ${dev}`);
+        else assert.ok(dev > 0.02 && dev < 0.07 && best < 2.1 * course, `${z} blocks: rows of ${best} pixels, a course is ${course}; contrast ${dev}`);
     }
 });
 
+test("patterns: a course's joint is one row of pixels from edge to edge of a photo, where the rays go apart as well as in the middle", () => {
+    for (const z of [21, 23]) {
+        const w = createFakeWorld({ lightFn: () => ({ L: 15, S: 15 }) }); w.fill(-40, 63, -2, 40, 63, 40, "grass_block").fill(-40, 64, z, 40, 94, z, "brick_block");
+        const f = shot("wide", photoWorld(w), 2, { tod: 6000, yaw: 0, pitch: 0, reach: 96 }), p = pictureOf(f, [240, 180]), course = 180 / (2 * Math.tan((f.h.vfov * Math.PI) / 360) * (z - 0.5)) / 4, pale = [];
+        for (let y = 4; y < 80; y++) {
+            const b = Array.from({ length: 232 }, (_, x) => { const [r, , c] = codeRgb(p.codes[y * 240 + x + 4]); return c / r; }), least = Math.min(...b), most = Math.max(...b); assert.ok(most < 1.05 * least, `${z} blocks, row ${y}: mortar and brick in one row, ${least} to ${most}`); pale.push(least);
+        }
+        const mid = (Math.min(...pale) + Math.max(...pale)) / 2, at = pale.map((v, y) => (v > mid ? y : -1)).filter((y) => y >= 0); assert.ok(Math.abs(at.length - 76 / course) <= 1.5, `${z} blocks: ${at.length} joints, ${76 / course} courses`);
+        for (let k = 1; k < at.length; k++) assert.ok(Math.abs(at[k] - at[k - 1] - course) < 1, `${z} blocks: ${at[k] - at[k - 1]} pixels between joints, a course is ${course}`);
+    }
+});
 test("patterns: a log lies as its tag says, a furnace looks where its tag says", () => {
     const at = (/** @type {string} */ type, /** @type {number} */ dir, /** @type {number} */ tag, foot = 60) => { const o = [...BASE], id = "minecraft:" + type; patterns.of(id, false)?.color(face(id, dir, { tag }), point({ u: 0.3, v: 0.6, foot }), BASE, o); return o; };
     const g = groundOf("minecraft:oak_log"); assert.ok(g); const hue = (/** @type {number[]} */ c) => Math.round((c[0] / c[2]) * 1000), rings = hue(g[0]); assert.notEqual(rings, hue(g[2]), "its rings and its bark differ");

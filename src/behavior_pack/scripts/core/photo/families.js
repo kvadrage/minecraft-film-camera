@@ -32,7 +32,7 @@ const all = (up, side = up, down = up, kind = "plain", front = null) => ({ kind:
 const log = (end, side) => all(end, side, end, "log");
 const facing = (up, side, front, down = up) => all(up, side, down, "front", front);
 
-const EARTH = "earth .23", BOARDS = "planks .175", ROCK = "rock .087", NONE = null;
+const EARTH = "earth .23", BOARDS = "planks .17", ROCK = "rock .087", NONE = null;
 const WOODS = "oak|spruce|birch|jungle|acacia|dark_oak|darkoak|pale_oak|mangrove|cherry|bamboo|crimson|warped|poplar|wooden";
 const DYES = "white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|silver|cyan|purple|blue|brown|green|red|black";
 
@@ -183,14 +183,14 @@ const RULES = [
     [/^yellow_(wool|carpet)/, all("clothYellow .045")],
     [/^red_(wool|carpet)/, all("clothRed .051")],
     [/^(green|brown|purple|cyan|magenta)_(wool|carpet)/, all("cloth .075")],
-    [/^blue_(wool|carpet)/, all("clothBlue .065")],
+    [/^blue_(wool|carpet)/, all("clothBlue .04")],
     [/^(gray|black)_(wool|carpet)/, all("cloth .1")],
     [new RegExp(`^(${DYES})_(wool|carpet)|^wool|^carpet|bed$|shulker_box|banner`), all("cloth .054")],
     // plants: upright blades; flowers and what else is small stay plain
     [/^(short_grass|tall_grass|fern|large_fern|bush|firefly_bush|short_dry_grass|tall_dry_grass|deadbush|reeds|seagrass|kelp|nether_sprouts|wheat|carrots|potatoes|beetroot|nether_wart|melon_stem|pumpkin_stem|sweet_berry_bush)$/, all("blades .12")],
     [/^leaf_litter$|petals$|^wildflowers$/, all("mottled ~.15 spin")],
     // whatever else is made of a wood
-    [/(^|_)birch(_|$)/, all("planks .1")],   // measured: oak .18, birch .1
+    [/(^|_)birch(_|$)/, all("planksPale .115")],   // measured: oak .18, birch .1; pale wood has streaks of its own, for the palette's sake (tiles.js plank)
     [new RegExp(`(^|_)(${WOODS})(_|$)|^(fence_gate|standing_sign|wall_sign|trapped_chest)$`), all(BOARDS)],
     [/flower|orchid|allium|bluet|tulip|daisy|poppy|dandelion|lily|rose|peony|lilac|blossom|coral|cocoa|dripleaf|pickle|chorus|pitcher|mushroom$/, NONE],
 ];

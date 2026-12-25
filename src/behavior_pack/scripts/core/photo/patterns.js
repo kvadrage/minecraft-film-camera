@@ -3,7 +3,7 @@
 //
 // A pixel's cover on a face is a box: its width at that distance (p.foot), drawn out along each of the face's axes by how slantwise the ray meets it. A pattern that is a
 // picture of its block (a barrel's hoops, a table: tiles.js FIXED), a wall, a lawn, bark and broad leaves (AVERAGED) are averaged over that box from prefix sums: four reads, whatever
-// the size. Any other material (earth, stone, wool) is kept in 25 sizes, and the pixel takes one cell of the size nearest to its own box (seek): one read, marks of about a pixel in few
+// the size; from a texel a pixel on brick walls are ruled (brick walls, below), and far leaves become soft marks (MARK). Any other material (earth, stone, wool) is kept in 25 sizes, and the pixel takes one cell of the size nearest to its own box (seek): one read, marks of about a pixel in few
 // tones, on the block's own rows. No pattern is ever read larger than drawn: 0.3.1's first round did that to keep the marks strong, and bricks and leaves came out three times too big.
 import { familyOf } from "./families.js";
 import { groundOf, lying } from "./grounds.js";
@@ -37,8 +37,6 @@ function lies(p) {
     const h = Math.imul((CX = p.cx), 73856093) ^ Math.imul((CY = p.cy), 19349663) ^ Math.imul((CZ = p.cz), 83492791);
     return (LIES = Math.imul(h ^ (h >>> 15), 0x5bd1e995) >>> 16);
 }
-/** v, a tone between -1 and 1, to the nearest step. */
-const inSteps = (v, step) => (((v / step + 512.5) | 0) - 512) * step;
 /** What the coat's contrast was taken times for the last pixel (over), 0: nothing is left of the pattern there but its mean. */
 let K = 0;
 /**
@@ -52,7 +50,7 @@ function over(c, dir, p) {
     // no more than a texel: the one under the pixel's centre, crisp; so it is wherever the ray's whole slant does not stretch the pixel over one
     const far = foot * 16 >= sl;
     if (far) {
-        const d = p.d, Q = foot * SUB; let a, b; if (Q * Q >= c.last * sl) return 0;   // the box is at least as large as that
+        const d = p.d, Q = foot * c.sub; let a, b; if (Q * Q >= c.last * sl) return 0;   // the box is at least as large as that
         if (dir < 2) { a = d.x; b = d.z; } else if (dir < 4) { a = d.x; b = d.y; } else if (dir < 6) { a = d.z; b = d.y; } else { a = 0.7071 * (dir === 6 ? d.x + d.z : d.x - d.z); b = d.y; }
         a /= sl; b /= sl;
         w = (Q * Math.sqrt(1 + a * a)) | 0; h = (Q * Math.sqrt(1 + b * b)) | 0;
@@ -163,39 +161,97 @@ const LEAST_DEV = 0.05;
  * texels a pixel covers on the average gets some of its contrast back, how much at most, and the step of its tones as a share of its contrast: without steps the palette's finer codes
  * make the snapshot a tenth longer, and nobody sees them. Single texels, near by, are taken as drawn; but the lawn, which fills half a picture there, in its last number's steps.
  */
-const GRAINS = new Map([["lawn", [2, 1.3, 0.8, 0.8]], ["bark", [2, 1.4, 0.62]], ["planks", [2, 1.2, 0.74]], ["foliage", [3, 1.15, 0.94]], ["sprigs", [3, 1.15, 0.94]]]), PLAIN = [Infinity, 1, 0];
+const GRAINS = new Map([["lawn", [2, 1.3, 0.8, 0.8]], ["bark", [2, 1.4, 0.62]], ["planks", [2, 1.2, 0.74]], ["planksPale", [2, 1.2, 0.74]], ["foliage", [3, 1.15, 0.94]], ["sprigs", [3, 1.15, 0.94]]]), PLAIN = [Infinity, 1, 0];
+/**
+ * A crown from where a pixel is MARKS_FROM texels wide on: soft marks (nearer, the averaged leaves are a fine grain as in the game, and marks of two pixels camouflage). Steps of a set size
+ * left most of a far crown on the middle one and a pixel here and there on the next, dots like a ladybird's, for the mean of many texels strays little. So a mark is what strays more than MARK_FROM of what is usual at that distance, and light ones are about as many as dark ones. Usual is
+ * STRAY / the box's side in texels: the second number once the side is longer than REACH. The box is MARK_WIDE pixels wide: marks of one pixel are dots again; and so are a birch's small
+ * tufts, so from there on it has the other crowns' (MARK_TILE).
+ */
+const MARKS_FROM = 2.5, MARK_TILE = "foliage", MARK_WIDE = 2.2, MARK_FROM = 0.75, STRAY = [1.1, 0.7], REACH = 10, WIDEST = REACH * REACH * TEXEL;
+/**
+ * How strong a mark is, as a share of the pattern's contrast, by how many texels a pixel is wide: at first about as strong as the averaged leaves are there, or a ring shows on the crown; and
+ * from MARK_END on a crown is plain: one tone is better than dots.
+ */
+const MARK_AT = [MARKS_FROM, 4, 9.5], MARK = [0.85, 0.62, 0], MARK_END = 9.5;
+function markOf(across) { let k = 1; while (across > MARK_AT[k]) k++; const a = MARK_AT[k - 1], x = MARK[k - 1]; return x + ((MARK[k] - x) * (across - a)) / (MARK_AT[k] - a); }
 /** In steps nothing is left of a tile averaged over a quarter of a block and more: such pixels are not asked. */
 const LAST_AREA = (SUB * SUB) / 4;
-/** @param {import("./families.js").Coat | null} c @param {number} [turn] */
-function dress(c, turn = 0) {
+/** @param {import("./families.js").Coat | null} c @param {number} [turn] @param {number} [wide] over how many pixels each way it is averaged; more than one: the bare mean, for marks */
+function dress(c, turn = 0, wide = 1) {
     if (c === null) return null;
     const t = tile(c.tile), averaged = AVERAGED.has(c.tile), fixed = averaged || FIXED.has(c.tile), planes = fixed ? t.planes : t.sizes, k = c.contrast / t.deviation, shape = SHAPES.get(c.tile) ?? SQUARE, rows = shape === ROWS;
-    const [from, most, step, single = 0] = GRAINS.get(c.tile) ?? PLAIN;
+    const [from, most, step, single = 0] = wide > 1 ? PLAIN : GRAINS.get(c.tile) ?? PLAIN;
     return {
-        fixed, tone: planes[0], near: averaged ? FADE_WALL[0] : c.tile === "birch" ? FADE_BIRCH[0] : FADE[0], fade: averaged ? FADE_WALL : c.tile === "birch" ? FADE_BIRCH : FADE, from: from * TEXEL, most, full: from * TEXEL * most * most, last: step > 0 ? LAST_AREA : Infinity, step: step * c.contrast, single: single * c.contrast, mortar: c.tile === "bricks",
+        fixed, tone: planes[0], near: wide > 1 ? 1 : averaged ? FADE_WALL[0] : c.tile === "birch" ? FADE_BIRCH[0] : FADE[0], fade: averaged ? FADE_WALL : c.tile === "birch" ? FADE_BIRCH : FADE, from: from * TEXEL, most, full: from * TEXEL * most * most, last: step > 0 ? LAST_AREA : Infinity, step: step * c.contrast, single: single * c.contrast, sub: SUB * wide, mortar: c.tile === "bricks",
         planes, paint: planes.length === 3, k, hue: c.hue, turn, spin: c.spin, shape, fall: rows ? STRAIGHT : c.spin ? FALL_GROUND : HILL.has(c.tile) ? FALL_HILL : LUMPS.has(c.tile) ? FALL_LUMPS : FALL,
         by: fixed ? null : t.fades.map((f, n) => (n === 24 ? (c.spin ? c.contrast : 0) : k * (n === 0 ? 1 : rows ? LIFT : 1 / Math.max(LEAST_DEV, f)))),
     };
 }
 /** A picture that is taken as it is: no contrast, no steps. @param {any} t a tile */
-const whole = (t) => ({ tone: t.planes[0], k: 1, near: 1, fade: [1, 1], turn: 0, spin: false, from: Infinity, most: 1, full: Infinity, last: Infinity, step: 0, single: 0 });
+const whole = (t) => ({ tone: t.planes[0], k: 1, near: 1, fade: [1, 1], turn: 0, spin: false, from: Infinity, most: 1, full: Infinity, last: Infinity, step: 0, single: 0, sub: SUB });
 /** One of our own blocks' three-coloured pictures, by its tile's name, and its mean colour. @param {string} name */
 const picture = (name) => { const t = tile(name); return { ...whole(t), planes: t.planes, rest: t.planes.map((S) => S[SINGLE - 1] / (SUB * SUB)) }; };
+// ── brick walls ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// From where a pixel is one texel on. Averaged like the other walls, a joint (one texel in four) fell into one pixel row, into two or between them, each time in a hue of its own, and the
+// courses came apart into salt and pepper. So they are ruled: a pixel is joint or brick, and a joint is one unbroken row of pixels at any distance.
+
+/** Mortar against brick: how much more green it has, as a share of the wall's, and how much more blue to one of green. Red is the same in both. */
+const JOINT = 0.36, MORTAR = 1.46;
+/** The same of a joint narrower than its pixel, times the texels a pixel: more than the joint has, or the palette's steps eat the courses. */
+const RULED = 0.46;
+/** And its blue then: with MORTAR's a joint fell on a grey of the palette and the brick on an orange, and a red roof was grey and orange streaks. */
+const RULED_MORTAR = 1;
+/** Up to this many texels a pixel up the wall it has courses, one in a pixel and a half. Beyond that its bricks differ a little as wholes, all over the wall alike, and from FAR to END no more. */
+const COURSES = 8 / 3, FAR = 5, END = 7;
+/** Upright joints stand while a course is two pixels high or higher (in lower ones they are a dash on every other pixel) and a brick, eight texels, three pixels long or longer. */
+const UPRIGHTS = 2;
+/** While a brick is two pixels high its upper half is lighter and its lower half darker, by so much; it is gone at SHADED texels a pixel. Without it a roof close by is a flat red with cracks in it. */
+const SHADE = 0.12, SHADED = 1.5;
 /**
- * A brick wall whose pixels cover more than a texel: its tones in steps too, of the light and of how much mortar is in the pixel (green and blue rise with it as MORTAR to one), so
- * that every pixel keeps a hue between brick and mortar: each channel by itself went to pink and to orange.
+ * Beyond the courses each of a block's eight bricks, two a course from the top, is paler or redder than the wall, by BRICK_FAR. No order of them may make stairs or posts. Between joints all
+ * are alike: with tones of their own the lines of the courses broke.
  */
-const WALL_LIGHT = 0.08, WALL_MORTAR = 0.12, WALL_SOFT = 0.9, MORTAR = 1.46;
+const BRICK = [1, -1, -1, -1, -1, 1, 1, 1], BRICK_FAR = 0.09;
+/** Texels a pixel goes on along the wall and up it. */
+let ALONG = 0, UP = 0;
+/** Finds them for pixel p from the rays of the pixels beside it: from its width alone they were a tenth off, enough to double a line or to lose one. A point that is no picture's own has only its width. */
+function pitch(p, dir) {
+    const u = dir < 4 ? 0 : 2, v = dir < 2 ? 2 : 1, n = dir < 2 ? 1 : dir < 4 ? 2 : 0, d = p.d, du = u === 0 ? d.x : d.z, dv = v === 2 ? d.z : d.y;
+    if (p.frame === undefined || p.frame === null) { const a = du / p.slant, b = dv / p.slant; ALONG = 16 * p.foot * Math.sqrt(1 + a * a); UP = 16 * p.foot * Math.sqrt(1 + b * b); return; }
+    const { X, Y } = p.frame.rays, dn = n === 0 ? d.x : n === 1 ? d.y : d.z, a = du / dn, b = dv / dn, k = (16 * p.t * dn) / (X[3 * p.i + n] + Y[3 * p.j + n]), xn = X[3 + n] - X[n], yn = Y[3 + n] - Y[n];
+    ALONG = Math.max(Math.abs(k * (X[3 + u] - X[u] - a * xn)), Math.abs(k * (Y[3 + u] - Y[u] - a * yn)));
+    UP = Math.max(Math.abs(k * (X[3 + v] - X[v] - b * xn)), Math.abs(k * (Y[3 + v] - Y[v] - b * yn)));
+}
+/** Is place z (in joints, one every 1) in the pixel that has the joint, if a pixel is q of the way to the next? */
+const ruled = (z, q) => { z += q / 2; return z - Math.floor(z) < q; };
+/** A brick wall in pixel p over the calibrated colour b. Its mean over many pixels is b. */
+function wall(p, dir, b, out) {
+    pitch(p, dir); if (!(UP < END)) return;   // no number: a ray along the wall
+    const row = 3 - Math.min(3, (p.v * 4) | 0), along = p.u * 16 + (row & 1) * 4; let light = 1, green;
+    if (UP > COURSES) green = BRICK_FAR * BRICK[2 * row + ((along & 15) >> 3)] * (UP < FAR ? 1 : (END - UP) / (END - FAR));
+    else {
+        const q = UP / 4; let joint = ruled((p.v * 16 - 0.5) / 4, q), share = q;
+        if (UP <= UPRIGHTS && ALONG <= 8 / 3) { const w = ALONG / 8; share += (1 - q) * w; joint ||= ruled((along - 7.5) / 8, w); }
+        // the line is a pixel wide, the joint may be less: so much paler is it
+        green = (joint ? 1 - share : -share) * Math.min(JOINT, RULED / UP);
+        if (!joint && UP < SHADED) { const up = p.v * 4 - 0.125; light += (up - Math.floor(up) > 0.5 ? SHADE : -SHADE) * Math.min(1, (SHADED - UP) / 0.3); }
+    }
+    out[0] = b[0] * light; out[1] = b[1] * light * (1 + green); out[2] = b[2] * light * (1 + (UP < SHADED ? MORTAR : RULED_MORTAR) * green);
+}
+
+// ── coats laid ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
 /** Paints one coat over the calibrated colour b. */
 function lay(c, s, p, b, out) {
     if (c === null) return;
     let k, x, y, z;
     if (c.fixed) {
+        if (c.mortar && p.foot * 16 >= p.slant) { wall(p, s.dir, b, out); return; }
         x = over(c, s.dir, p); if (K === 0 || (x === 0 && !c.paint)) return;
         if (c.paint) {
             const G = c.planes[1], E = c.planes[2];
             if (AREA === 0) { y = K * G[AT]; z = K * E[AT]; } else if (OVER_U || OVER_V) { y = K * mean(G); z = K * mean(E); } else { const q = K / AREA; y = q * (G[D] - G[C] - G[B] + G[A]); z = q * (E[D] - E[C] - E[B] + E[A]); }
-            if (c.mortar && AREA > TEXEL) { const m = inSteps(WALL_SOFT * (y - x), WALL_MORTAR); x = inSteps(WALL_SOFT * x, WALL_LIGHT); y = x + m; z = x + MORTAR * m; }
         }
     } else {
         const n = seek(p, s.dir, c.turn, c.spin, c.shape); if (n < 0) return;
@@ -267,11 +323,19 @@ const KINDS = {
      * At a point that is not the picture's own (prepare) the ground of the pattern is 0.2.1's calibrated product, tint x LEAF_TEXTURE x LEAF_SHADE.
      */
     leaf(f, typeId) {
-        const c = dress(f.up), by = c.by, S = c.planes[0], name = bare(typeId), T = LEAF_TEXTURE[name] ?? null, olive = OWN_TINT.has(name), more = olive ? 1 : LEAF_RED;
+        const c = dress(f.up), far = c.fixed ? dress({ ...f.up, tile: MARK_TILE }, 0, MARK_WIDE) : c, [usual, usualFar] = STRAY.map((q) => (MARK_FROM * q * f.up.contrast) ** 2 * TEXEL), by = c.by, S = c.planes[0], name = bare(typeId), T = LEAF_TEXTURE[name] ?? null, olive = OWN_TINT.has(name), more = olive ? 1 : LEAF_RED;
         return {
             color(s, p, b, out) {
                 const t = s.tint; let x = 0;
-                if (c.fixed) x = over(c, s.dir, p) * LEAF_CALM[s.dir];
+                if (c.fixed) {
+                    const foot = p.foot * 16;
+                    if (foot < MARKS_FROM) x = over(c, s.dir, p);
+                    else if (foot * foot < MARK_END * MARK_END * p.slant) {
+                        // all of it squared: m against what is usual for a box of AREA
+                        const m = over(far, s.dir, p); if (K !== 0 && m * m * AREA > (AREA < WIDEST ? usual : usualFar)) { x = f.up.contrast * markOf(foot / Math.sqrt(p.slant)); if (m < 0) x = -x; }
+                    }
+                    x *= LEAF_CALM[s.dir];
+                }
                 else { const n = seek(p, s.dir, 0, c.spin, SQUARE); if (n >= 0) x = by[n] * FALL_LEAF[STEP] * S[AT] * LEAF_CALM[s.dir]; }
                 const y = 1 + x;
                 if (t === null || T === null) { out[0] = b[0] * y; out[1] = b[1] * y; out[2] = b[2] * y; return; }

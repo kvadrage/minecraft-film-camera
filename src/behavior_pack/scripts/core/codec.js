@@ -938,7 +938,7 @@ export function pictureFormat(pic) {
     return pre === P1_PREFIX ? "P1" : pre === P2_PREFIX ? "P2" : pre === P3_PREFIX ? "P3" : null;
 }
 
-/** true for the pictures of the larger caps (P2 and P3). @param {unknown} pic */
+/** The cap that goes with a picture's format; what is no picture gets P1's. @param {unknown} pic @param {number} p3 @param {number} p2 @param {number} p1 */
 const capOf = (pic, p3, p2, p1) => {
     const f = pictureFormat(pic);
     return f === "P3" ? p3 : f === "P2" ? p2 : p1;
