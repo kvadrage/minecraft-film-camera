@@ -194,3 +194,15 @@ test("checkSnapshotItem with a P2 picture (v0.2): 160×120, the cap is 12,000 B 
     assert.throws(() => checkSnapshotItem({ typeId: SNAPSHOT_IDS.bw, snap, pic: "P1:" + big.slice(3) }), /more than 8000/);
     assert.throws(() => checkSnapshotItem({ typeId: SNAPSHOT_IDS.bw, snap, pic: "P2:" + "A".repeat(SNAPSHOT_P2_MAX) }), /more than 12000/);
 });
+
+test("checkSnapshotItem with a P3 picture (0.3): 12,000 B together with the snap is the last that passes — bytes, not characters: the names are Cyrillic", () => {
+    const h = { v: 1, w: 120, h: 90, set: 3, mode: "plain", zoom: 1, by: "Ж", byId: "-1" }, dev = { by: "Ж", byId: "-1", day: 4 };
+    const short = { v: 1, p: "color", roll: "r0ll0001", fr: 2, dev, h: { v: 1, w: 120, h: 90 } };
+    const item = (/** @type {any} */ snap, /** @type {number} */ signs) => ({ typeId: SNAPSHOT_IDS.color, snap: JSON.stringify(snap), pic: "P3:1" + "a".repeat(signs - 4) });
+    assert.throws(() => checkSnapshotItem(item(short, 11900)), /more than 12000/, "the snap has its share");
+    const snap = { ...short, h: { ...h, by: "Ж".repeat(32) }, dev: { ...dev, by: "Ж".repeat(32) } }, room = SNAPSHOT_P2_MAX - utf8Bytes(JSON.stringify(snap));
+    const parsed = checkSnapshotItem(item(snap, room));
+    assert.equal(parsed.p, "color");
+    assert.throws(() => checkSnapshotItem(item(snap, room + 1)), /12001 bytes, more than 12000/);
+    assert.equal(JSON.stringify(snapLore(parsed)).includes("filmcam.process.color"), true);
+});

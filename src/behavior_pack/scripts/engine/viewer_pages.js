@@ -7,8 +7,8 @@
 // Frame's snapshot (area D's FrameView):
 //   main page    the picture in the player's tier: fine (title = the picture width's marker + '§r' + caption, body = the
 //                picture's glyphs and nothing else — the RP draws the whole body with two labels at the scale of its
-//                width: core/glyphs.js PICTURE_SCALES, ui_codes.js PICTURE_MARKERS; a true-colour picture (a P2
-//                snapshot, a developed negative) on pages E2–F2, a v0.1 P1 snapshot on page F5), or text (the caption
+//                width: core/glyphs.js PICTURE_SCALES, ui_codes.js PICTURE_MARKERS; a true-colour picture (a P2 or P3
+//                snapshot, a developed negative) on pages E2–F4 and F6–F8, a v0.1 P1 snapshot on page F5), or text (the caption
 //                card); a blank frame says 'This frame is blank', a damaged picture 'This snapshot is damaged' (a
 //                negative whose store record does not decode: 'This frame is damaged') and under it 'A newer Film
 //                Camera version may show it: keep it' (data this version cannot read is most likely a later version's —
@@ -51,7 +51,7 @@ export const DEFAULT_TIER = /** @type {Tier} */ ("fine");
 export const TIERS = Object.freeze(/** @type {Tier[]} */ (["fine", "text"]));
 /** The tier preference (ctx.prefs "tier" → player property filmcam:pref.tier). */
 export const TIER_PREF = "tier";
-/** At most one new render (a P1 decode or a development) per this many ticks per player (spec §9). */
+/** At most one new render (a decode, an opening or a development) per this many ticks per player (spec §9). */
 export const RENDER_GAP_TICKS = 10;
 /**
  * A snapshot title's anvil name, in visible characters ('§' + the next character is a formatting code, not drawn): a
@@ -60,6 +60,11 @@ export const RENDER_GAP_TICKS = 10;
 export const TITLE_NAME_MAX = 18;
 /** Render cache entries (spec §9: ≥ 12 + 2 per open viewer). */
 export const CACHE_SIZE = 32;
+/**
+ * …and their pixels: eight 240×180 pictures (or eighteen 160×120 negatives). An entry keeps its glyph text only — 86 KB
+ * of string at 240×180 —, never the codes it was built from (as much again), so the cache stays under 0.7 MB.
+ */
+export const CACHE_PIXELS = 8 * 240 * 180;
 
 /** Lang keys of the viewers. */
 export const KEYS = Object.freeze({
@@ -71,6 +76,8 @@ export const KEYS = Object.freeze({
     newer: "filmcam.viewer.newer",                 // A newer Film Camera version may show it: keep it (under both 'damaged' lines)
     developed: "filmcam.viewer.developed",         // Developed (a frame developed while the film was in the camera)
     exposing: "filmcam.viewer.exposing",           // Being exposed… (a camera frame whose capture still runs)
+    preparing: "filmcam.viewer.preparing",         // Preparing the negative… %s (the actionbar, after LANE_LINE_TICKS)
+    opening: "filmcam.viewer.opening",             // Opening the snapshot… %s (the same for a snapshot's picture)
     allBlank: "filmcam.msg.dark.all_blank",        // All frames on this film are blank
     next: "filmcam.msg.viewer.btn.next",           // Next
     prev: "filmcam.msg.viewer.btn.prev",           // Previous
@@ -94,9 +101,9 @@ export const TIER_KEYS = Object.freeze({ fine: "filmcam.tier.fine", text: "filmc
  * @property {string} process the process of the picture: bw | color | night | ir | negative
  * @property {Record<string, any>} [header] the frame header (captions); absent when unreadable
  * @property {Record<string, any>} [snap] a snapshot's filmcam:snap object (no title reads it any more)
- * @property {Uint16Array} [codes] w·h TC codes (core/develop.js): a P2 snapshot or a developed negative (fine tier)
- * @property {Uint8Array} [indices] w·h DISPLAY256 indices: a v0.1 P1 snapshot (fine tier, page F5)
- * @property {number} [w]
+ * @property {Uint16Array} [codes] w·h TC codes: only until the text is built (textOnly) — a cached picture has none
+ * @property {Uint8Array} [indices] w·h DISPLAY256 indices of a v0.1 P1 snapshot (page F5): the same
+ * @property {number} [w] the picture's own width: a P3 snapshot's and a new film's negative's differ from the header's
  * @property {number} [h]
  * @property {boolean} [blank] a negative whose store record is missing (spec §7)
  * @property {boolean} [damaged] the data does not decode (spec §9: the text tier + 'This snapshot is damaged')
@@ -198,8 +205,8 @@ export function blankCaption(i, cap) {
 }
 
 /**
- * The glyph body of a picture in the fine tier (h lines of w glyphs: TC codes on pages E2–F2, v0.1 indices on page
- * F5), built once and kept on the picture. "" in the text tier, without a picture, or for a width the RP has no
+ * The glyph body of a picture in the fine tier (h lines of w glyphs: TC codes on pages E2–F4 and F6–F8, v0.1 indices
+ * on page F5), built once and kept on the picture. "" in the text tier, without a picture, or for a width the RP has no
  * label pair for (core/glyphs.js PICTURE_SCALES: the page then shows the caption card).
  * @param {Picture} pic
  * @param {Tier} tier
@@ -207,10 +214,24 @@ export function blankCaption(i, cap) {
  */
 export function pictureText(pic, tier) {
     if (tier === "text" || !pic.w || !pic.h || pictureScale(pic.w) === undefined) return "";
+    if (pic.texts?.fine !== undefined) return pic.texts.fine;
     if (!pic.codes && !pic.indices) return "";
-    const texts = (pic.texts ??= {});
-    if (texts.fine === undefined) texts.fine = pic.codes ? tcText(pic.codes, pic.w, pic.h) : fineText(/** @type {Uint8Array} */ (pic.indices), pic.w, pic.h);
-    return texts.fine;
+    const fine = pic.codes ? tcText(pic.codes, pic.w, pic.h) : fineText(/** @type {Uint8Array} */ (pic.indices), pic.w, pic.h);
+    pic.texts = { fine };
+    return fine;
+}
+
+/** The picture with its glyph text built and what the text was built from let go (what the render cache keeps). @param {Picture} pic */
+export function textOnly(pic) {
+    pictureText(pic, "fine");
+    delete pic.codes;
+    delete pic.indices;
+    return pic;
+}
+
+/** What a picture weighs in the render cache: its pixels, once its text is built (a header alone weighs nothing). @param {Picture} pic */
+export function pixelsOf(pic) {
+    return pic.texts?.fine ? (pic.w ?? 0) * (pic.h ?? 0) : 0;
 }
 
 /** @param {Picture | undefined} pic */
@@ -318,38 +339,54 @@ export function filmPages(fr, dev = []) {
 }
 
 /**
- * A small LRU map (the render cache).
+ * A small LRU map (the render cache): at most `cap` entries that weigh at most `room` together — the entry just set
+ * always stays, even one heavier than the room.
  * @template V
  * @param {number} cap
+ * @param {number} [room]
+ * @param {(v: V) => number} [weigh] an entry's weight, read once when it is set
  */
-export function createLru(cap) {
-    /** @type {Map<string, V>} */
+export function createLru(cap, room = Infinity, weigh = () => 0) {
+    /** @type {Map<string, { v: V, weight: number }>} */
     const m = new Map();
+    let sum = 0;
+    /** @param {string} k */
+    const drop = (k) => {
+        const e = m.get(k);
+        if (e === undefined) return;
+        sum -= e.weight;
+        m.delete(k);
+    };
     return {
         /** @param {string} k @returns {V | undefined} */
         get(k) {
-            const v = m.get(k);
-            if (v !== undefined) {
-                m.delete(k);
-                m.set(k, v);
-            }
-            return v;
+            const e = m.get(k);
+            if (e === undefined) return undefined;
+            m.delete(k);
+            m.set(k, e);
+            return e.v;
         },
         /** @param {string} k @param {V} v */
         set(k, v) {
-            m.delete(k);
-            m.set(k, v);
-            while (m.size > cap) m.delete(/** @type {string} */ (m.keys().next().value));
+            drop(k);
+            const weight = weigh(v);
+            m.set(k, { v, weight });
+            sum += weight;
+            while (m.size > 1 && (m.size > cap || sum > room)) drop(/** @type {string} */ (m.keys().next().value));
         },
         /** @param {string} k */
         delete(k) {
-            m.delete(k);
+            drop(k);
         },
         get size() {
             return m.size;
         },
+        get weight() {
+            return sum;
+        },
         clear() {
             m.clear();
+            sum = 0;
         },
     };
 }

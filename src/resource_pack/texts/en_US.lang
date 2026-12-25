@@ -372,7 +372,7 @@ filmcam.cmd.inspect.nobody=nobody
 filmcam.cmd.inspect.not_stored=This roll has no frames in the film store
 filmcam.cmd.inspect.snapshot=Snapshot: %s ∙ roll %s ∙ frame %s
 filmcam.cmd.inspect.developed=Developed by: %s ∙ day: %s
-filmcam.cmd.inspect.picture=Picture: %s×%s ∙ %s
+filmcam.cmd.inspect.picture=Picture: %s×%s ∙ %s ∙ %s
 filmcam.cmd.inspect.readable=readable
 filmcam.book.menu_zoom=The camera menu: view frames, eject the film, the mode, the zoom, the picture, help
 filmcam.book.menu_keeps=The mode and zoom chosen in the menu are used at the next raise
@@ -457,3 +457,8 @@ filmcam.status.far.place=not in this place
 filmcam.status.far.near=nothing far in view
 filmcam.status.far.light=Capture load is Light
 filmcam.status.far.error=error
+## photo v0.3
+filmcam.viewer.preparing=Preparing the negative… %s
+filmcam.viewer.opening=Opening the snapshot… %s
+filmcam.status.last_photo=Last photo: shot %s, development %s
+filmcam.cmd.inspect.formats=Formats of the stored frames: %s

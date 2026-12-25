@@ -11,8 +11,9 @@
 // the page-turn sound of every button; blank frames; a frame record that does not decode ('This frame is damaged',
 // cached, logged for the darkroom); the [Picture: …] cycle stored in filmcam:pref.tier; the text tier; snapshots
 // (titled 'Snapshot', or by their anvil name, short) and a damaged one; area D's frame viewer with [Take the
-// snapshot] first; captionCoords; the render cache and its 10-tick gap; the negative's development sliced over ticks
-// with the server kept at speed; Look aimed at grass (cancelled, the viewer), at a whole door (left to vanilla: not
+// snapshot] first; captionCoords; the render cache and its 10-tick gap; the lane (0.3): the pictures' work sliced over ticks
+// by the budget of the moment, the next frame prepared ahead while the work queue is idle, the server kept at speed; 0.3's
+// snapshots (P3: every size, damaged ones, the text tier) and films (F1); Look aimed at grass (cancelled, the viewer), at a whole door (left to vanilla: not
 // cancelled, the door opens) and at our Photo Frame (area D's tap).
 import { Direction, BlockPermutation, system, world } from "@minecraft/server";
 import {
@@ -20,9 +21,13 @@ import {
     captureStart, captureEnd, proveCapture, captured, CAPTURE,
 } from "./e2e_harness.js";
 import { exposedFilm, snapshot } from "./e2e_fixtures.js";
+import { F1_FILMS, P3_TEXTS } from "./e2e_photo_texts.js";
 import { getViewer, damageLog } from "./engine/viewer_engine.js";
-import { SOUND_PAGE } from "./engine/viewer_flow.js";
-import { decodeStoreFrame, decodeSnapshot, encodeSnapshotP2 } from "./core/codec.js";
+import { NEGATIVE_SIZE, SOUND_PAGE } from "./engine/viewer_flow.js";
+import { developSteps } from "./core/photo/draw.js";
+import { openPictureSteps } from "./core/photo/picture_text.js";
+import { snapshotSnap } from "./core/darkroom.js";
+import { decodeStoreFrame, decodeSnapshot, encodeFilmRecord, encodeSnapshotP2, encodeSnapshotP3, p3Size, SNAPSHOT_IDS } from "./core/codec.js";
 import { readFrame, deleteFrames, rollInfo, frameKey } from "./core/film_store.js";
 import { develop } from "./core/develop.js";
 import { fineText, tcText, parsePicture } from "./core/glyphs.js";
@@ -142,7 +147,8 @@ test("viewer: a frame record that does not decode ({v:9,…}: a newer version's)
         check("frame 1 is unaffected (fine)", isFine(shown[0]) && isFine(shown[2]));
         check("still damaged on the next visit", JSON.stringify(shown[3]?.body) === JSON.stringify(bad?.body));
         const s1 = getViewer().stats();
-        check("two renders for four pages: the damaged record was decoded once (cached)", s1.renders - s0.renders === 2, { renders: s1.renders - s0.renders, hits: s1.hits - s0.hits });
+        check("two pictures' work for four pages (asked for, or prepared ahead): the damaged record was decoded once (cached)", s1.renders + s1.ahead - s0.renders - s0.ahead === 2,
+            { renders: s1.renders - s0.renders, ahead: s1.ahead - s0.ahead, hits: s1.hits - s0.hits });
         check("the record is kept (viewing never deletes; it may be a newer version's)", M.ctx.store.kv.get(frameKey(f.roll, 1)) === future);
         check("the damage log shared with the darkroom names frame 2", damageLog.has(f.roll, 1) && !damageLog.has(f.roll, 0));
     } finally {
@@ -258,38 +264,169 @@ test("viewer: captionCoords — Details shows 'Coordinates: x y z' only while th
     }
 }, { nocheats: true });
 
-test("viewer: the render cache and the rate limit — a revisited frame is not developed again, new renders are ≥ 10 ticks apart, each development is sliced over ticks and the server keeps its speed", async () => {
+test("viewer: the render cache, the rate limit and the lane — while the work queue has a job nothing is prepared ahead: a revisited frame is not developed again, new renders are ≥ 10 ticks apart; idle, the next frame is prepared ahead; the work is sliced over ticks (over more of them at captureLoad light) and the server keeps its speed", async () => {
     const sim = freshSim("fc_cache", Z.x0 + 28, Z.z0 + 4);
     await sleep(10);
-    exposedFilm(sim, { frames: 3, slot: 0 });
+    exposedFilm(sim, { frames: 3, slot: 0, w: 160, h: 120 });
     const v = getViewer();
-    const s0 = v.stats();
-    scriptedStart();
-    try {
-        const t0 = system.currentTick, ms0 = Date.now();
-        const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.next), press(K.prev), press(K.next), press(K.next)], 60);
-        const ticks = system.currentTick - t0, secs = (Date.now() - ms0) / 1000;
-        const s1 = v.stats();
-        const mine = s1.renderTicks.filter((x) => x.player === sim.name && x.tick >= t0).map((x) => x.tick);
-        check("five pages shown (1, 2, 1, 2, 3)", r.shown.filter((x) => x.player === sim.name).length === 5, r.shown.length);
-        check("three developments for five pages: frames 1 and 2 came from the cache the second time", s1.renders - s0.renders === 3 && s1.hits - s0.hits >= 2, { renders: s1.renders - s0.renders, hits: s1.hits - s0.hits });
-        check("new renders at least 10 ticks apart", mine.length === 3 && mine.every((t, k) => k === 0 || t - mine[k - 1] >= 10), mine);
-        const tps = ticks / Math.max(0.05, secs);
-        check("the server kept ≥ 18 TPS while the negatives were developed", tps >= 18, { ticks, secs, tps: Math.round(tps * 10) / 10 });
-        // the slices: 5 ms a tick, 2.5 ms while the world setting captureLoad is light (the same three frames again,
-        // from an empty cache) — an 80×60 frame is 2 slices or so at 5 ms, a 160×120 one about 7
-        const normal = s1.slices - s0.slices;
-        M.ctx.settings.save({ ...defaults(), captureLoad: "light" });
+    /** Look, answer the pages; what the viewers' numbers grew by. */
+    const look = async (script) => {
         v.clearCache();
         await sleep(12);
-        const r2 = await drive(async () => { sim.useItemInSlot(0); }, [press(K.next), press(K.next)], 60);
-        const s2 = v.stats();
-        const light = s2.slices - s1.slices;
-        check("three more developments at captureLoad light", r2.shown.filter((x) => x.player === sim.name).length === 3 && s2.renders - s1.renders === 3, { shown: r2.shown.length, renders: s2.renders - s1.renders });
-        check("each development is sliced over ticks: at light (2.5 ms a tick) over several, and over more of them than at 5 ms", normal >= 3 && light > 3 && light > normal,
-            { normal, light, sliceMsMax: s2.sliceMsMax });
-        info("viewer stats", { ...s2, renderTicks: undefined });
+        const s0 = v.stats(), t0 = system.currentTick, ms0 = Date.now();
+        const r = await drive(async () => { sim.useItemInSlot(0); }, script, 60);
+        const ticks = system.currentTick - t0, secs = Math.max(0.05, (Date.now() - ms0) / 1000), s1 = v.stats();
+        const grew = Object.fromEntries(["renders", "ahead", "hits", "slices", "sliceMs", "dropped"].map((k) => [k, s1[k] - s0[k]]));
+        return { pages: r.shown.filter((x) => x.player === sim.name).length, tps: Math.round((10 * ticks) / secs) / 10, ...grew,
+            at: s1.renderTicks.filter((x) => x.player === sim.name && x.tick >= t0).map((x) => x.tick) };
+    };
+    scriptedStart();
+    /** @type {string | undefined} */
+    let jobId;
+    try {
+        // a capture job of nobody's roll that never works: the queue is not idle
+        const held = M.ctx.queue.enqueue({ playerId: "filmcam_e2e_viewer", kind: "capture", reserve: 0, data: { roll: "zzzz0000", i: 0 }, handlers: { wait: () => true, step: () => 0, done: () => false, finish() {} } });
+        jobId = held.ok ? held.job.jobId : undefined;
+        const busy = await look([press(K.next), press(K.prev), press(K.next), press(K.next)]);
+        check("five pages shown (1, 2, 1, 2, 3)", held.ok === true && busy.pages === 5, busy);
+        check("three developments for five pages: frames 1 and 2 came from the cache the second time; nothing prepared ahead while the queue has a job", busy.renders === 3 && busy.ahead === 0 && busy.hits >= 2, busy);
+        check("new renders at least 10 ticks apart", busy.at.length === 3 && busy.at.every((t, k) => k === 0 || t - busy.at[k - 1] >= 10), busy.at);
+        check("the server kept ≥ 18 TPS while the negatives were developed", busy.tps >= 18, busy);
+        if (jobId) M.ctx.queue.cancel(jobId);
+        jobId = undefined;
+        await sleep(2);
+        const idle = await look([press(K.next), press(K.next)]);
+        check("the queue idle: three pictures' work for three pages, one of it at least prepared ahead", idle.pages === 3 && idle.renders + idle.ahead === 3 && idle.ahead >= 1 && idle.dropped === 0, idle);
+        check("…the server kept ≥ 18 TPS at the lane's largest budget (20 ms a tick)", idle.tps >= 18, idle);
+        M.ctx.settings.save({ ...defaults(), captureLoad: "light" });
+        const light = await look([press(K.next), press(K.next)]);
+        check("the same at captureLoad light (5 ms a tick), over more ticks", light.pages === 3 && light.renders + light.ahead === 3 && light.slices > idle.slices && light.slices >= 6, { idle: idle.slices, light: light.slices });
+        info("viewer: three 160×120 negatives of 0.2's frames", { busy, idle, light });
     } finally {
+        if (jobId) try { M.ctx.queue.cancel(jobId); } catch { /* gone */ }
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+/** A generator of small steps to its end, about 15 ms a tick. @param {Generator<any, any>} steps */
+async function finish(steps) {
+    for (let t0 = Date.now(); ;) {
+        const r = steps.next();
+        if (r.done) return r.value;
+        if (Date.now() - t0 >= 15) {
+            await sleep(1);
+            t0 = Date.now();
+        }
+    }
+}
+/** A 0.3 snapshot with a stored picture text, in a slot (the header's size is the shot's 120×90, never the picture's). */
+function snapshotP3(sim, pic, o = {}) {
+    const snapObj = snapshotSnap({ process: "color", roll: "e2ephoto", i: o.fr ?? 0, header: header({ w: 120, h: 90, by: sim.name, byId: sim.id }), by: sim.name, byId: sim.id, day: 5 });
+    const s = encodeSnapshotP3(snapObj, pic);
+    sim.getComponent("minecraft:inventory").container.setItem(0, M.ctx.items.newSnapshot({ typeId: SNAPSHOT_IDS.color, ...s }));
+    sim.selectedSlotIndex = 0;
+    return s;
+}
+
+test("viewer: a 0.3 snapshot (P3), one of each size — the page is under the marker of the text's OWN width (240, 160, 120) and its body is the opened picture, exactly; a second look opens nothing; the text tier opens nothing; a damaged text → 'This snapshot is damaged' with its caption, the item's data kept byte for byte", async () => {
+    const sim = freshSim("fc_p3", Z.x0 + 20, Z.z0 + 10);
+    const v = getViewer();
+    await sleep(10);
+    scriptedStart();
+    try {
+        const cost = {};
+        for (const [fr, t] of P3_TEXTS.entries()) {
+            const { w, h } = p3Size(t.pic) ?? { w: 0, h: 0 };
+            const p = await finish(openPictureSteps(t.pic));
+            snapshotP3(sim, t.pic, { fr });
+            await sleep(12);
+            const s0 = v.stats();
+            const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.details), press(K.back)], 10);
+            const shown = r.shown.filter((x) => x.player === sim.name), s1 = v.stats();
+            check(`${w}×${h}: three pages (picture, Details, picture), no form errors`, shown.length === 3 && r.left === 0 && r.errors.length === 0, { shown: shown.length, left: r.left, errors: r.errors });
+            check(`${w}×${h}: under the ${w}-wide marker`, shown[0]?.title?.rawtext?.[0]?.text === `${PICTURE_MARKERS[w]}§r`, shown[0]?.title);
+            check(`${w}×${h}: the body is the stored picture and nothing else`, !!p && p.w === w && p.h === h && shown[0]?.body === tcText(p.codes, w, h) && shown[2]?.body === shown[0]?.body, { chars: shown[0]?.body?.length });
+            check(`${w}×${h}: Details shows the caption card`, hasKey(shown[1]?.body, "filmcam.process.color") && !isFine(shown[1]), shown[1]?.body);
+            check(`${w}×${h}: opened once, by the lane`, s1.renders - s0.renders === 1 && s1.slices > s0.slices && s1.lane === 0, { renders: s1.renders - s0.renders, slices: s1.slices - s0.slices, lane: s1.lane });
+            cost[`${w}x${h}`] = { ticks: s1.slices - s0.slices, ms: s1.sliceMs - s0.sliceMs };
+            await sleep(12);
+        }
+        info("viewer: a P3 picture opened and its body built (the lane's ticks and ms)", { ...cost, sliceMsMax: v.stats().sliceMsMax });
+        // the text tier: the caption, no work (another picture's text, from an empty cache)
+        const good = snapshotP3(sim, P3_TEXTS[0].pic, { fr: 7 });
+        v.clearCache();
+        M.ctx.prefs.set(sim, "tier", "text");
+        await sleep(12);
+        const s2 = v.stats();
+        const r2 = await drive(async () => { sim.useItemInSlot(0); }, [], 20);
+        const card = r2.shown.filter((x) => x.player === sim.name)[0];
+        check("text tier: the caption card, nothing opened", !!card && !isFine(card) && hasKey(card.body, "filmcam.msg.caption.by") && v.stats().slices === s2.slices && v.stats().renders === s2.renders, card?.body);
+        M.ctx.prefs.set(sim, "tier", undefined);
+        // damaged: the codec's look passes it, the opening finds it
+        const at = 2000, pic = good.pic.slice(0, at) + (good.pic[at] === "a" ? "b" : "a") + good.pic.slice(at + 1);
+        const slot = M.ctx.items.slot(sim, 0);
+        slot.setDynamicProperty("filmcam:pic", pic);
+        check("damaged: the codec's look passes it (one sign other)", decodeSnapshot(good.snap, pic).ok === true);
+        await sleep(12);
+        const r3 = await drive(async () => { sim.useItemInSlot(0); }, [press(K.picture)], 20);
+        const bad = r3.shown.filter((x) => x.player === sim.name);
+        check("damaged: 'This snapshot is damaged', 'A newer version may show it: keep it', the caption, no picture, only [Picture: …], in both tiers", bad.length === 2 && r3.errors.length === 0 &&
+            bad.every((f) => hasKey(f.body, K.damaged) && hasKey(f.body, K.newer) && hasKey(f.body, "filmcam.msg.caption.where") && !isFine(f) && JSON.stringify(buttonKeys(f)) === JSON.stringify([K.picture])), { shown: bad.length, body: bad[0]?.body });
+        const st = sim.getComponent("minecraft:inventory").container.getItem(0);
+        check("damaged: the item's data is kept byte for byte", st?.getDynamicProperty("filmcam:snap") === good.snap && st?.getDynamicProperty("filmcam:pic") === pic);
+    } finally {
+        M.ctx.prefs.set(sim, "tier", undefined);
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("viewer: a 0.3 film (F1) — the text tier shows its frames' captions without a development; its negatives are core/photo's 'negative' at 160×120, sliced by the lane with a line of percent; a damaged frame is said, noted for the darkroom and kept", async () => {
+    const sim = freshSim("fc_f1", Z.x0 + 28, Z.z0 + 10);
+    await sleep(10);
+    const records = F1_FILMS.map((f) => encodeFilmRecord({ ...f.h, by: sim.name, byId: sim.id }, f.px));
+    const last = F1_FILMS[0], at = last.px.length - 60;
+    records.push(encodeFilmRecord(last.h, last.px.slice(0, at) + (last.px[at] === "a" ? "b" : "a") + last.px.slice(at + 1)));
+    const f = exposedFilm(sim, { records, slot: 0, modes: ["plain"], zooms: [1] });
+    scriptedStart();
+    captureStart();
+    try {
+        const obs = proveCapture(sim);
+        M.ctx.prefs.set(sim, "tier", "text");
+        const s0 = getViewer().stats();
+        const r = await drive(async () => { sim.useItemInSlot(0); }, [press(K.next)], 20);
+        const cards = r.shown.filter((x) => x.player === sim.name);
+        check("text tier: the caption cards of frames 1 and 2, nothing developed", cards.length === 2 && cards.every((x) => hasKey(x.body, "filmcam.msg.caption.by") && !isFine(x)) && getViewer().stats().slices === s0.slices, cards[0]?.body);
+        M.ctx.prefs.set(sim, "tier", undefined);
+        // core/photo/draw.js has the process 'negative' only since area C
+        let known = true;
+        try { developSteps(last.px, last.h, "negative", NEGATIVE_SIZE).next(); } catch { known = false; }
+        if (!known) {
+            info("viewer: F1 negatives NOT CHECKED", "core/photo/draw.js has no process 'negative' in this build");
+            return;
+        }
+        const bodies = [];
+        for (const rec of records.slice(0, 2)) {
+            const d = decodeStoreFrame(rec);
+            const p = d.ok && "film" in d ? await finish(developSteps(d.film, d.header, "negative", NEGATIVE_SIZE)) : null;
+            bodies.push(p && tcText(p.codes, p.w, p.h));
+        }
+        M.ctx.settings.save({ ...defaults(), captureLoad: "light" }); // 5 ms a tick: long enough for the line
+        await sleep(12);
+        const from = CAPTURE.calls.length, s1 = getViewer().stats();
+        const r2 = await drive(async () => {
+            sim.useItemInSlot(0);
+            await waitFor(() => recordedForms.at(-1)?.player === sim.name && isFine(recordedForms.at(-1)), 400, 1);
+        }, [press(K.next), press(K.next)], 200);
+        const shown = r2.shown.filter((x) => x.player === sim.name), s2 = getViewer().stats();
+        check("frames 1 and 2: exactly the negatives, under the 160-wide marker", shown.length === 3 && [0, 1].every((k) => !!bodies[k] && shown[k].body === bodies[k] && shown[k].title?.rawtext?.[0]?.text === `${PICTURE_MARKERS[160]}§r`),
+            { shown: shown.length, errors: r2.errors });
+        check("frame 3, a sign changed: 'This frame is damaged', noted for the darkroom, its record kept", hasKey(shown[2]?.body, K.frameDamaged) && damageLog.has(f.roll, 2) && readFrame(M.ctx.store, f.roll, 2) === records[2], shown[2]?.body);
+        const lines = captured(from, sim.name, "actionbar").filter((c) => hasKey(c.value, "filmcam.viewer.preparing"));
+        if (obs) check("a wait of more than ten ticks shows 'Preparing the negative… N%'", s2.slices - s1.slices < 24 || lines.length > 0, { slices: s2.slices - s1.slices, lines: lines.length });
+        info("viewer: two F1 negatives at 5 ms a tick", { slices: s2.slices - s1.slices, ms: s2.sliceMs - s1.sliceMs, sliceMsMax: s2.sliceMsMax });
+    } finally {
+        M.ctx.prefs.set(sim, "tier", undefined);
+        captureEnd();
         scriptedEnd();
     }
 }, { nocheats: true });

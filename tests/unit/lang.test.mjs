@@ -891,3 +891,17 @@ test("v0.2 texts round: one block '## texts v0.2b' at the end of each file, the 
     });
     for (const b of blocks) assert.deepEqual(b, ["filmcam.cmd.inspect.data", "filmcam.dark.developing_paused"]);
 });
+
+test("v0.3 the photo's texts: one block '## photo v0.3' at the end of each file, the same keys in the same order; the two lines of a wait in the viewer fit the actionbar and say what is waited for", () => {
+    for (const code of LANGS) {
+        const lines = readFileSync(join(TEXTS, `${code}.lang`), "utf8").trimEnd().split("\n"), at = lines.indexOf("## photo v0.3");
+        assert.ok(at > 0 && lines.lastIndexOf("## photo v0.3") === at, `${code}: the block`);
+        const rest = lines.slice(at + 1), end = rest.findIndex((l) => l.startsWith("## "));
+        assert.deepEqual((end < 0 ? rest : rest.slice(0, end)).filter((l) => l).map((l) => l.split("=")[0]), ["filmcam.viewer.preparing", "filmcam.viewer.opening", "filmcam.status.last_photo", "filmcam.cmd.inspect.formats"], code);
+        const l = readLang(code);
+        for (const k of ["filmcam.viewer.preparing", "filmcam.viewer.opening"]) assert.ok([...l.get(k).replace("%s", "99%")].length <= 48, `${code}: "${l.get(k)}"`);
+        assert.match(l.get("filmcam.viewer.preparing"), /negative|[Нн]егатив/);
+        assert.match(l.get("filmcam.viewer.opening"), /snapshot|[Сс]нимок/);
+        assert.equal(l.get("filmcam.cmd.inspect.picture").split("%s").length, 5, "width, height, format, readable");
+    }
+});

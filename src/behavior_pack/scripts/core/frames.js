@@ -2,7 +2,8 @@
 // Spec §10, decisions 10, 14, 16, 19, 20, 21, 22.
 //
 // Record: world property 'filmcam:pf|<dim>|x|y|z' = {"v":1,"id","snap","pic","name"?,"by","byId"} ≤ 8,000 bytes with
-// a v0.1 P1 picture, ≤ 12,288 with a v0.2 P2 picture (codec.encodePhotoFrameRecord asserts it). The record is the single source of truth: the block's int state pic
+// a v0.1 P1 picture, ≤ 12,288 with a v0.2 P2 or 0.3 P3 picture (codec.encodePhotoFrameRecord asserts it). The record is
+// the single source of truth: the block's int state pic
 // (0 empty, 1 bw, 2 color, 3 night, 4 ir) only pictures it, and every tap and every poll repairs pic from the record
 // (a record → its process; none → 0). Caps (decision 20): FRAME_MAX records per world, FRAME_MAX_PER_HANGER per
 // hanger (byId). The in-memory index is built at load from the property ids.
@@ -177,7 +178,7 @@ export function isSnapshotType(typeId) {
 }
 
 /**
- * A record from its property value, checked lightly (v1, a known process, the id matching it, a P1 or P2 picture, the
+ * A record from its property value, checked lightly (v1, a known process, the id matching it, a P1, P2 or P3 picture, the
  * hanger); null when missing or unreadable. The viewer decodes the picture itself (codec.decodePhotoFrameRecord).
  * @param {unknown} raw
  * @returns {FrameRecord | null}
@@ -295,9 +296,11 @@ export function snapshotItem(rec) {
 const NAME_KEY_BYTES = 8;
 
 /**
- * The record JSON a hang writes (codec.encodePhotoFrameRecord: the full picture decode, ≈ 1 ms — a picture the viewer
- * could not show is never hung), or null for a snapshot no record can hold (a bad snap, a picture that doesn't decode).
- * A name tag that would push the record over its cap (8,000 bytes with P1, 12,288 with P2: up to 255 characters next to
+ * The record JSON a hang writes (codec.encodePhotoFrameRecord: the full decode of a P1 or P2 picture, ≈ 1 ms — one the
+ * viewer could not show is never hung; a P3 is checked by its prefix, size sign and signs only, since opening one takes
+ * tens of ms and this encodes up to three times: a damaged one hangs, stays whole and reads 'damaged' in the viewer), or
+ * null for a snapshot no record can hold (a bad snap, a picture that doesn't decode).
+ * A name tag that would push the record over its cap (8,000 bytes with P1, 12,288 with P2 and P3: up to 255 characters next to
  * a worst-case picture, p1-notes) is shortened to the longest start that fits (whole code points), or left out; the
  * snapshot itself is never refused for its name.
  * @param {{ id: string, snap: Record<string, any>, pic: string, name?: string, by: string, byId: string }} rec

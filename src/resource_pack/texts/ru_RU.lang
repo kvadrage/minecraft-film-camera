@@ -371,7 +371,7 @@ filmcam.cmd.inspect.nobody=ни у кого
 filmcam.cmd.inspect.not_stored=У этой плёнки нет кадров в хранилище
 filmcam.cmd.inspect.snapshot=Снимок: %s ∙ код плёнки %s ∙ кадр %s
 filmcam.cmd.inspect.developed=Проявил: %s ∙ день: %s
-filmcam.cmd.inspect.picture=Картинка: %s×%s ∙ %s
+filmcam.cmd.inspect.picture=Картинка: %s×%s ∙ %s ∙ %s
 filmcam.cmd.inspect.readable=читается
 filmcam.book.menu_zoom=Меню: смотреть кадры, вынуть плёнку, режим, зум, картинка, справка
 filmcam.book.menu_keeps=Режим и зум из меню действуют при следующем наведении
@@ -456,3 +456,8 @@ filmcam.status.far.place=не в этом месте
 filmcam.status.far.near=вдали ничего не видно
 filmcam.status.far.light=нагрузка съёмки — Лёгкая
 filmcam.status.far.error=сбой
+## photo v0.3
+filmcam.viewer.preparing=Негатив готовится… %s
+filmcam.viewer.opening=Снимок открывается… %s
+filmcam.status.last_photo=Последний снимок: съёмка %s, проявка %s
+filmcam.cmd.inspect.formats=Форматы кадров в хранилище: %s

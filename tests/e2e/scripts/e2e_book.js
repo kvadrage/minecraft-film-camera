@@ -21,9 +21,11 @@ import { planStatus } from "./engine/registry.js";
 import { defaults, SETTINGS_PROPERTY } from "./core/settings.js";
 import { MAX_LINES, pageCount, CHAPTERS } from "./core/guide_content.js";
 import { captionLines } from "./core/caption.js";
-import { encodePhotoFrameRecord } from "./core/codec.js";
+import { encodeFilmRecord, encodePhotoFrameRecord, encodeSnapshotP3, SNAPSHOT_IDS } from "./core/codec.js";
+import { snapshotSnap } from "./core/darkroom.js";
+import { F1_FILMS, P3_TEXTS } from "./e2e_photo_texts.js";
 import { frameKey, frameCount, FRAME_MAX } from "./core/frames.js";
-import { storedFrames, deleteFrames, storeStatus, partKey, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, FRAME_BYTES_EST, rollKey, rollInfo, frameKey as storeFrameKey } from "./core/film_store.js";
+import { storedFrames, readFrame, deleteFrames, storeStatus, partKey, FILM_STORE_MAX, FILM_STORE_BYTES_MAX, FRAME_BYTES_EST, rollKey, rollInfo, frameKey as storeFrameKey } from "./core/film_store.js";
 import { rayBudgetMs, PLAYER_CAPTURES_MAX, CAPTURE_RAY_MS, CAPTURE_RAY_MS_LIGHT } from "./core/queue.js";
 import { XRAY_SPAN, XRAY_RANGE, XRAY_PLAYERS } from "./core/thermal.js";
 import {
@@ -168,6 +170,8 @@ test("book: player V1: an operator's /filmcam:status shows the full status page 
             ["filmcam.status.queue", "filmcam.status.captures", "filmcam.status.developments", "filmcam.status.rays", "filmcam.status.store_old", "filmcam.status.world",
                 "filmcam.settings.caption_coords", "filmcam.settings.capture_load", "filmcam.status.debug", "filmcam.status.failures"].every((k) => hasKey(b, k)) &&
             (hasKey(b, "filmcam.status.active") || hasKey(b, "filmcam.status.active_none")), bodyLines(b).map((l) => l.translate ?? l.rawtext?.[1]?.translate));
+        const last = [0, 1].map((i) => argOf(b, "filmcam.status.last_photo", i));
+        check("0.3 'Last photo: shot …, development …' — each a time in ms, or '—' while there was none (never '?': both areas answer)", last.every((x) => x === "—" || /^\d+$/.test(String(argOf(x, "filmcam.status.ms", 0)))), last);
         // v0.2: the byte budget beside the frame caps (core storeStatus budgetBytes / bytesMax), and the frames still exposing
         const kb = (bytes) => String(Math.round(bytes / 102.4) / 10);
         const dataOf = (body) => argOf(findKey(body, "filmcam.status.store_old")?.with?.rawtext?.[2], "filmcam.status.kb", 0);
@@ -463,6 +467,43 @@ test("book: /filmcam:inspect shows the held item's data — a loaded camera's ro
         check("every page built without builder errors", r.errors.length === 0, r.errors);
         const c = cmd("filmcam:inspect");
         check("the console has no hand: refused", (c?.successCount ?? 0) === 0);
+    } finally {
+        scriptedEnd();
+    }
+}, { nocheats: true });
+
+test("book: 0.3 /filmcam:inspect — a P3 snapshot: the format and the picture's own size, 'readable' only if its text opens; a film with 0.2's frames, 0.3's and one of a later version: how many of each format", async () => {
+    scriptedStart();
+    try {
+        const op = spawnSim("filmcam_insp3", Z.x0 + 14, Z.z0 + 26);
+        await sleep(10);
+        makeOperator(op);
+        const inspect = async () => {
+            const r = await drive(async () => { runAs(op, "filmcam:inspect"); }, [close]);
+            check("the page was built without errors", r.errors.length === 0 && r.shown.length === 1, r.errors);
+            return r.shown[0]?.body;
+        };
+        const snapObj = snapshotSnap({ process: "color", roll: "e2ephoto", i: 0, header: header({ w: 120, h: 90, by: op.name, byId: op.id }), by: op.name, byId: op.id, day: 5 });
+        for (const [k, size] of [["240", "180"], ["160", "120"], ["120", "90"]].entries()) {
+            op.getComponent("minecraft:inventory").container.setItem(0, M.ctx.items.newSnapshot({ typeId: SNAPSHOT_IDS.color, ...encodeSnapshotP3(snapObj, P3_TEXTS[k].pic) }));
+            op.selectedSlotIndex = 0;
+            await sleep(3);
+            const b = await inspect();
+            check(`a P3 snapshot: 'Picture: ${size.join("×")} ∙ P3 ∙ readable' (shot at 120×90)`, JSON.stringify([0, 1, 2].map((i) => argOf(b, "filmcam.cmd.inspect.picture", i))) === JSON.stringify([...size, "P3"]) &&
+                hasKey(b, "filmcam.cmd.inspect.readable"), findKey(b, "filmcam.cmd.inspect.picture"));
+        }
+        const pic = P3_TEXTS[2].pic, bad = pic.slice(0, 900) + (pic[900] === "a" ? "b" : "a") + pic.slice(901);
+        M.ctx.items.slot(op, 0).setDynamicProperty("filmcam:pic", bad);
+        await sleep(3);
+        const d = await inspect();
+        check("one sign changed: 'Its data is damaged', never 'readable'; the item is as it was", hasKey(d, "filmcam.cmd.inspect.damaged") && !hasKey(d, "filmcam.cmd.inspect.readable") &&
+            M.ctx.items.slot(op, 0).getDynamicProperty("filmcam:pic") === bad, bodyLines(d));
+        const old = exposedFilm(op, { frames: 1, slot: 2, select: false });
+        const records = [readFrame(M.ctx.store, old.roll, 0), ...F1_FILMS.map((f) => encodeFilmRecord(f.h, f.px)), JSON.stringify({ v: 1, h: {}, px: "F9:abc" })];
+        exposedFilm(op, { records, slot: 1, modes: ["plain"], zooms: [1] });
+        await sleep(3);
+        const f = await inspect();
+        check("a film's frames by format: 'R1 ×1, F1 ×2, ? ×1'", String(argOf(f, "filmcam.cmd.inspect.formats", 0)).replace(/\u00a0/g, " ") === "R1 ×1, F1 ×2, ? ×1", argOf(f, "filmcam.cmd.inspect.formats", 0));
     } finally {
         scriptedEnd();
     }

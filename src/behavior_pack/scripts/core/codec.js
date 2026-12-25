@@ -22,15 +22,24 @@
 //     keeps the 256 most frequent and maps the others to the nearest of them (RGB distance). Sizes (stage-2 capture
 //     spike, 12-bit without dither): 1.0–1.7 KB at 80×60, 1.6–2.4 KB at 120×90, 2.2–3.2 KB at 160×120 (4.3–5.9 KB
 //     with the see-through plants); fitP2() reduces the palette (then the resolution) of the rare picture over its cap.
-// Records: store frame {"v":1,"h":header,"px":"W1:…" | "R1:…"} ≤ 27,000 B, one property (§7: v0.1 writes W1, v0.2 R1 —
-//          the "R1:" prefix v0.1 reserved for exactly this, so the envelope stays version 1). A v0.2 record larger than one
-//          property declares its part count — {"v":1,"n":N,"h":header,"px":"R1:…"}, N = 2…STORE_PARTS_MAX — and the
+// F1  a film of the new drawing (0.3): "F1:" + the text core/photo/film.js writes and reads — what every pixel IS, not
+//     what colour it has. This module only carries it: decodeStoreFrame gives it back undecoded (`film`), since opening it
+//     takes tens of ms and belongs in steps (openFilmSteps, developSteps). ASCII without '"' and '\', so no escaping.
+// P3  developed picture (0.3): "P3:" + a size sign (P3_SIZES: 1 240×180, 2 160×120, 3 120×90 — the picture's OWN size; the
+//     snapshot's header stays the film's, 120×90 or 160×120) + signs of a 91-sign alphabet (P3_SIGNS: 13 bits in two of
+//     them), the stream core/photo/picture_text.js packs and opens. This module checks prefix, size sign and signs only
+//     (p3Error) and gives the text back undecoded (`pic`); whether the stream is whole is found when it is opened in steps
+//     (openPictureSteps: null = damaged). This module imports nothing of core/photo/ (film.js and thin.js import it): the
+//     prefixes, size signs and alphabet stand here a second time, and codec.test.mjs compares them with core/photo's.
+// Records: store frame {"v":1,"h":header,"px":"W1:…" | "R1:…" | "F1:…"} ≤ 27,000 B, one property (§7: v0.1 writes W1,
+//          v0.2 R1, 0.3 F1 — the "R1:" prefix v0.1 reserved for exactly this, so the envelope stays version 1). A record larger than one
+//          property declares its part count — {"v":1,"n":N,"h":header,"px":…}, N = 2…STORE_PARTS_MAX — and the
 //          store keeps it as N parts of ≤ 27,000 B cut at character boundaries (storeRecordParts): part 0 under
 //          filmcam:fr|<roll>|<i>, part k under filmcam:fr|<roll>|<i>|<k> (core/film_store.js), written and deleted
 //          together; readers join the parts (film_store readFrame) and decodeStoreFrame checks N against them.
-//          Snapshot snap JSON + pic ≤ 8,000 B with a P1 picture (§1), ≤ 12,000 B with a P2 picture (the v0.2 hard cap);
-//          Photo Frame record ≤ 8,000 B with P1 (§10), ≤ 12,288 B with P2 (room for the hanger's names around any P2
-//          snapshot); frame header JSON ≤ 1 KB (1,024 B) (§6). Sizes are UTF-8 bytes (F17).
+//          Snapshot snap JSON + pic ≤ 8,000 B with a P1 picture (§1), ≤ 12,000 B with a P2 or P3 picture (the v0.2 hard
+//          cap); Photo Frame record ≤ 8,000 B with P1 (§10), ≤ 12,288 B with P2 or P3 (room for the hanger's names around
+//          any such snapshot); frame header JSON ≤ 1 KB (1,024 B) (§6). Sizes are UTF-8 bytes (F17): names may be Cyrillic.
 // Encoders assert (throw RangeError: a bug, never written). Decoders validate everything and return
 // {ok:false, reason} — they never throw, so damaged data falls back to the text tier ('This snapshot is damaged').
 // Every shipped format needs a reader forever: never change one — a new format gets a new prefix.
@@ -41,6 +50,8 @@ export const W1_PREFIX = "W1:";
 export const R1_PREFIX = "R1:";
 export const P1_PREFIX = "P1:";
 export const P2_PREFIX = "P2:";
+export const F1_PREFIX = "F1:";
+export const P3_PREFIX = "P3:";
 
 /**
  * The capture sizes that can be written and read: v0.1's 80×60 (and 96×43 if R2 shows a horizontal FOV), v0.2's 120×90
@@ -74,12 +85,23 @@ export const STORE_PARTS_MAX = 4;
 export const STORE_RECORD_MAX = STORE_PARTS_MAX * STORE_FRAME_MAX;
 export const SNAPSHOT_DATA_MAX = 8000;
 export const PHOTO_FRAME_RECORD_MAX = 8000;
-/** snap JSON + a P2 picture (v0.2): the hard cap; fitP2() reduces a picture until it fits (F19: item data rides in
- *  every inventory packet, so a snapshot stays small). */
+/** snap JSON + a P2 or P3 picture: the hard cap of what is written and carried (item_data checkSnapshotItem); fitP2() and
+ *  picture_text packSteps() make a picture simpler until it fits (F19: item data rides in every inventory packet, so a
+ *  snapshot stays small). */
 export const SNAPSHOT_P2_MAX = 12000;
-/** A Photo Frame record carrying a P2 picture: every P2 snapshot fits with its hanger's names (≤ 288 B of keys,
+/** What a NEW 0.3 snapshot may take, snap JSON and P3 picture together: the darkroom packs the picture into P3_ROOM less the
+ *  JSON's UTF-8 bytes. Lowering it (snapshots too heavy to carry) touches no reader: the hard cap stays SNAPSHOT_P2_MAX. */
+export const P3_ROOM = 12000;
+/** A Photo Frame record carrying a P2 or P3 picture: every such snapshot fits with its hanger's names (≤ 288 B of keys,
  *  id, by and byId); a name tag that doesn't fit is shortened (core/frames.js encodeHangRecord). */
 export const PHOTO_FRAME_RECORD_P2_MAX = 12288;
+/** The sizes a P3 picture may have, by its size sign (picture_text.js SIZES; append only).
+ *  @type {Readonly<Record<string, Readonly<{ w: number, h: number }>>>} */
+export const P3_SIZES = Object.freeze({
+    1: Object.freeze({ w: 240, h: 180 }), 2: Object.freeze({ w: 160, h: 120 }), 3: Object.freeze({ w: 120, h: 90 }),
+});
+/** The 91 signs of a P3 stream (picture_text.js SIGNS): printable ASCII without the space, '"', "'" and '\'. */
+export const P3_SIGNS = "!#$%&()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~";
 /** A P2 palette holds at most this many colours. */
 export const P2_PALETTE_MAX = 256;
 /** F17: a dynamic property string holds at most 32,767 UTF-8 bytes. */
@@ -857,36 +879,89 @@ export function fitP2(codes, w, h, maxChars) {
     throw new RangeError(`P2: no reduction of a ${w}×${h} picture fits ${maxChars} chars`);
 }
 
+// ── P3 and F1 as this module sees them (0.3): prefix, size sign, signs ─────────────────────────────────────────────
+
+const P3_SIGN = new Uint8Array(128);
+for (let i = 0; i < P3_SIGNS.length; i++) P3_SIGN[P3_SIGNS.charCodeAt(i)] = 1;
+
+/**
+ * The size a P3 text says it has (its size sign, P3_SIZES), or null: no P3, or a sign this version does not know.
+ * @param {unknown} pic
+ * @returns {Readonly<{ w: number, h: number }> | null}
+ */
+export function p3Size(pic) {
+    if (typeof pic !== "string" || pic.slice(0, 3) !== P3_PREFIX) return null;
+    const z = pic.charAt(P3_PREFIX.length);
+    return hasOwn(P3_SIZES, z) ? P3_SIZES[z] : null;
+}
+
+/**
+ * Why a text is not a P3 picture as far as one can tell without opening it — another prefix, an unknown size sign, no
+ * stream, a sign outside the alphabet —, or null. The stream's own check is openPictureSteps' (core/photo/picture_text.js).
+ * @param {unknown} pic
+ * @returns {string | null}
+ */
+function p3Error(pic) {
+    if (typeof pic !== "string") return "P3: no payload string";
+    const pre = prefixError(pic, P3_PREFIX);
+    if (pre) return pre;
+    if (p3Size(pic) === null) return `P3: unknown size sign ${show(pic.charAt(P3_PREFIX.length))}`;
+    if (pic.length <= P3_PREFIX.length + 1) return "P3: no picture after the size sign";
+    for (let i = P3_PREFIX.length + 1; i < pic.length; i++) {
+        const c = pic.charCodeAt(i);
+        if (c > 127 || P3_SIGN[c] === 0) return `P3: a foreign sign at ${i}`;
+    }
+    return null;
+}
+
+/** Why a text cannot stand in a store record as a film: another prefix, or a sign a JSON string would escape; or null. @param {unknown} px */
+function filmTextError(px) {
+    if (typeof px !== "string") return "F1: no payload string";
+    const pre = prefixError(px, F1_PREFIX);
+    if (pre) return pre;
+    const bad = /[^ !#-[\]-~]/.exec(px); // printable ASCII but '"' and '\': storeRecordJson counts a sign as a byte and quotes none
+    return bad ? `F1: a sign that cannot stand in a record at ${bad.index}` : null;
+}
+
 /**
  * The format of a picture payload by its prefix, or null.
  * @param {unknown} pic
- * @returns {"P1" | "P2" | null}
+ * @returns {"P1" | "P2" | "P3" | null}
  */
 export function pictureFormat(pic) {
     if (typeof pic !== "string") return null;
     const pre = pic.slice(0, 3);
-    return pre === P1_PREFIX ? "P1" : pre === P2_PREFIX ? "P2" : null;
+    return pre === P1_PREFIX ? "P1" : pre === P2_PREFIX ? "P2" : pre === P3_PREFIX ? "P3" : null;
 }
 
-/** The snapshot cap for a picture: 12,000 bytes with P2, else v0.1's 8,000. @param {unknown} pic */
+/** true for the pictures of the larger caps (P2 and P3). @param {unknown} pic */
+const isLarge = (pic) => {
+    const f = pictureFormat(pic);
+    return f === "P2" || f === "P3";
+};
+
+/** The snapshot cap for a picture: 12,000 bytes with P2 and P3, else v0.1's 8,000. @param {unknown} pic */
 export function snapshotMax(pic) {
-    return pictureFormat(pic) === "P2" ? SNAPSHOT_P2_MAX : SNAPSHOT_DATA_MAX;
+    return isLarge(pic) ? SNAPSHOT_P2_MAX : SNAPSHOT_DATA_MAX;
 }
 
-/** The Photo Frame record cap for a picture: 12,288 bytes with P2, else v0.1's 8,000. @param {unknown} pic */
+/** The Photo Frame record cap for a picture: 12,288 bytes with P2 and P3, else v0.1's 8,000. @param {unknown} pic */
 export function photoFrameRecordMax(pic) {
-    return pictureFormat(pic) === "P2" ? PHOTO_FRAME_RECORD_P2_MAX : PHOTO_FRAME_RECORD_MAX;
+    return isLarge(pic) ? PHOTO_FRAME_RECORD_P2_MAX : PHOTO_FRAME_RECORD_MAX;
 }
 
 /**
- * A snapshot picture of either format, validated against the snap's size and process.
+ * A P1 or P2 snapshot picture, validated against the snap's size and process. A P3 is a Failure here, whole or not: it is
+ * opened in steps (core/photo/picture_text.js openPictureSteps), never at once.
  * @param {unknown} pic
  * @param {number} w @param {number} h
  * @param {string} process
  * @returns {{ ok: true, format: "P1", indices: Uint8Array } | { ok: true, format: "P2", codes: Uint16Array } | Failure}
  */
 export function decodePicture(pic, w, h, process) {
-    if (pictureFormat(pic) === "P2") {
+    const format = pictureFormat(pic);
+    if (format === "P3") return fail("P3: a picture that is opened in steps (openPictureSteps), not decoded here");
+    if (format === "P2") {
         const r = decodeP2(pic, w, h, process);
         return r.ok === true ? { ok: /** @type {const} */ (true), format: /** @type {const} */ ("P2"), codes: r.codes } : r;
     }
@@ -1022,7 +1097,7 @@ export function storeRecordParts(record) {
  * fits one property, else {"v":1,"n":N,"h":…,"px":"…"} with N its part count (a one-digit N never changes the length, so
  * N is the count of the record that carries it). Throws RangeError past STORE_PARTS_MAX parts.
  * @param {string} hJson encodeHeader(header)
- * @param {string} px an ASCII payload ("W1:…" or "R1:…")
+ * @param {string} px an ASCII payload without '"' and '\\' ("W1:…", "R1:…" or "F1:…")
  * @returns {string}
  */
 export function storeRecordJson(hJson, px) {
@@ -1098,11 +1173,28 @@ export function encodeStoreFrameW1(header, words) {
 }
 
 /**
+ * The 0.3 store record of a film: {"v":1,"h":header,"px":"F1:…"}, with "n" when it needs more than one property. The
+ * header's lists are shortened until it fits (fitHeader: `who`, `mobs`, `top` — captions, none of them in the film's own
+ * check); every other field is written as given, and the film text must have been made for exactly those values (filmSteps).
+ * Throws RangeError on a bad header, a text that is no film, or a record over STORE_PARTS_MAX parts.
+ * @param {Header} header w, h, set and the pose with their final decimals
+ * @param {string} px filmSteps()' text
+ * @returns {string}
+ */
+export function encodeFilmRecord(header, px) {
+    const err = filmTextError(px);
+    if (err) throw new RangeError(err);
+    return storeRecordJson(encodeHeader(fitHeader(header)), px);
+}
+
+/**
  * A store record → its header and words: v0.1 (W1) and v0.2 (R1) records, one property or the joined parts of a larger
- * one (film_store readFrame joins them), or the parts as an array in order. The declared part count must match the
- * record: a record missing a part, or a part 0 alone, is refused with a reason (never thrown).
+ * one (film_store readFrame joins them), or the parts as an array in order — or its header and `film`, the text of a 0.3
+ * record (F1) as it is stored: undecoded, for opening it takes tens of ms and belongs in steps (developSteps: null = a damaged
+ * film, found only then — the caller adds it to the damage log). The declared part count must match the record: a record
+ * missing a part, or a part 0 alone, is refused with a reason (never thrown).
  * @param {unknown} input the property value (or the joined parts), or the parts
- * @returns {{ ok: true, header: Header, words: Uint32Array } | Failure}
+ * @returns {{ ok: true, header: Header, words: Uint32Array, film?: undefined } | { ok: true, header: Header, film: string, words?: undefined } | Failure}
  */
 export function decodeStoreFrame(input) {
     return guarded("frame", () => {
@@ -1130,9 +1222,25 @@ export function decodeStoreFrame(input) {
         if (have !== n || (given && storeRecordParts(json).length !== n)) return fail(`frame: ${n} part${n === 1 ? "" : "s"} declared, ${have} present`);
         const err = headerError(rec.h);
         if (err) return fail(err);
+        if (typeof rec.px === "string" && rec.px.slice(0, 3) === F1_PREFIX) return { ok: /** @type {const} */ (true), header: /** @type {Header} */ (rec.h), film: rec.px };
         const px = typeof rec.px === "string" && rec.px.slice(0, 3) === R1_PREFIX ? decodeR1(rec.px, rec.h.w, rec.h.h) : decodeW1(rec.px, rec.h.w, rec.h.h);
         return px.ok === true ? { ok: /** @type {const} */ (true), header: /** @type {Header} */ (rec.h), words: px.words } : px;
     });
+}
+
+/**
+ * The format of a stored frame by its payload's prefix ("W1", "R1", "F1"), or null: a record that is no JSON object, or a
+ * payload this version does not know (/filmcam:inspect: nothing is decoded).
+ * @param {unknown} record a store record, its parts joined
+ * @returns {"W1" | "R1" | "F1" | null}
+ */
+export function frameFormat(record) {
+    try {
+        const px = JSON.parse(String(record))?.px, pre = typeof px === "string" ? px.slice(0, 3) : "";
+        return pre === F1_PREFIX ? "F1" : pre === R1_PREFIX ? "R1" : pre === W1_PREFIX ? "W1" : null;
+    } catch {
+        return null;
+    }
 }
 
 // ── Snapshot item data: filmcam:snap + filmcam:pic (§1, §9) ───────────────────────────────────────────────────────
@@ -1228,12 +1336,32 @@ export function encodeSnapshotP2(snap, codes) {
 }
 
 /**
+ * The two property values of a 0.3 snapshot: the snap and the P3 text packSteps() made of the picture, checked, not
+ * decoded. Throws RangeError on a bad snap or header, a text that is no P3 (prefix, size sign, signs), or snap + pic over
+ * 12,000 bytes (UTF-8: a name in the header may be Cyrillic).
+ * @param {Snap} snap {v:1, p, roll, fr, dev, h}
+ * @param {string} pic "P3:…"
+ * @returns {{ snap: string, pic: string }}
+ */
+export function encodeSnapshotP3(snap, pic) {
+    const err = snapError(snap) ?? p3Error(pic);
+    if (err) throw new RangeError(err);
+    const json = JSON.stringify(snap);
+    const bytes = utf8Bytes(json) + pic.length;
+    if (bytes > SNAPSHOT_P2_MAX) throw new RangeError(`snapshot: ${bytes} bytes, more than ${SNAPSHOT_P2_MAX}`);
+    return { snap: json, pic };
+}
+
+/**
  * Validates both properties: v1 snap with a known process, a v1 header of a picture size, then the picture by its
- * prefix — P1 (v0.1: exactly w×h DISPLAY256 indices inside the process's range) or P2 (v0.2: exactly w×h TC codes of
- * the process's kind). The byte caps are the encoders' (asserted before writing), not checked here.
+ * prefix — P1 (v0.1: exactly w×h DISPLAY256 indices inside the process's range), P2 (v0.2: exactly w×h TC codes of
+ * the process's kind) or P3 (0.3: prefix, size sign and signs; `pic` comes back undecoded, openPictureSteps opens it and
+ * gives null for a damaged one; its size is its own, p3Size, not the header's). The byte caps are the encoders' (asserted
+ * before writing), not checked here.
  * @param {unknown} snapJson the filmcam:snap value
  * @param {unknown} pic the filmcam:pic value
- * @returns {{ ok: true, snap: Snap, format: "P1", indices: Uint8Array } | { ok: true, snap: Snap, format: "P2", codes: Uint16Array } | Failure}
+ * @returns {{ ok: true, snap: Snap, format: "P1", indices: Uint8Array } | { ok: true, snap: Snap, format: "P2", codes: Uint16Array } |
+ *   { ok: true, snap: Snap, format: "P3", pic: string } | Failure}
  */
 export function decodeSnapshot(snapJson, pic) {
     return guarded("snapshot", () => {
@@ -1241,6 +1369,10 @@ export function decodeSnapshot(snapJson, pic) {
         const snap = JSON.parse(snapJson);
         const err = snapError(snap);
         if (err) return fail(err);
+        if (pictureFormat(pic) === "P3") {
+            const bad = p3Error(pic);
+            return bad ? fail(bad) : { ok: /** @type {const} */ (true), snap: /** @type {Snap} */ (snap), format: /** @type {const} */ ("P3"), pic: /** @type {string} */ (pic) };
+        }
         const r = decodePicture(pic, snap.h.w, snap.h.h, snap.p);
         if (r.ok !== true) return r;
         return r.format === "P2"
@@ -1252,10 +1384,12 @@ export function decodeSnapshot(snapJson, pic) {
 // ── Photo Frame record filmcam:pf|<dim>|x|y|z (§10) ───────────────────────────────────────────────────────────────
 
 /**
- * {"v":1,"id","snap":{…},"pic":"P1:…" | "P2:…","name"?,"by","byId"}; throws RangeError on a bad snap, an id that isn't
- * the snap's process, a pic that doesn't decode (the full decode of its format against the snap's size and process,
- * ≈ 1 ms: the encoder never writes a record decodePhotoFrameRecord() rejects), or a record over its format's cap
- * (8,000 bytes with P1, 12,288 with P2). name is left out when undefined.
+ * {"v":1,"id","snap":{…},"pic":"P1:…" | "P2:…" | "P3:…","name"?,"by","byId"}; throws RangeError on a bad snap, an id that
+ * isn't the snap's process, a P1 or P2 pic that doesn't decode (the full decode of its format against the snap's size and
+ * process, ≈ 1 ms), a P3 whose prefix, size sign or signs are wrong (opening one takes tens of ms and this runs up to
+ * three times for a long name: a P3 with a damaged stream is hung like any other, kept, and shown as damaged) — the
+ * encoder never writes a record decodePhotoFrameRecord() rejects —, or a record over its format's cap (8,000 bytes with P1,
+ * 12,288 with P2 and P3). name is left out when undefined.
  * @param {{ id: string, snap: Snap, pic: string, name?: string, by: string, byId: string }} rec
  * @returns {string}
  */
@@ -1263,9 +1397,15 @@ export function encodePhotoFrameRecord(rec) {
     const err = snapError(rec.snap);
     if (err) throw new RangeError(err);
     if (rec.id !== SNAPSHOT_IDS[rec.snap.p]) throw new RangeError(`photo frame: id ${show(rec.id)} doesn't match process ${rec.snap.p}`);
-    if (pictureFormat(rec.pic) === null) throw new RangeError("photo frame: pic is not a P1 or P2 payload");
-    const pic = decodePicture(rec.pic, rec.snap.h.w, rec.snap.h.h, rec.snap.p);
-    if (pic.ok !== true) throw new RangeError(`photo frame: ${pic.reason}`);
+    const format = pictureFormat(rec.pic);
+    if (format === null) throw new RangeError("photo frame: pic is not a P1, P2 or P3 payload");
+    if (format === "P3") {
+        const bad = p3Error(rec.pic);
+        if (bad) throw new RangeError(`photo frame: ${bad}`);
+    } else {
+        const pic = decodePicture(rec.pic, rec.snap.h.w, rec.snap.h.h, rec.snap.p);
+        if (pic.ok !== true) throw new RangeError(`photo frame: ${pic.reason}`);
+    }
     const json = JSON.stringify({ v: 1, id: rec.id, snap: rec.snap, pic: rec.pic, name: rec.name, by: rec.by, byId: rec.byId });
     const bytes = utf8Bytes(json);
     const max = photoFrameRecordMax(rec.pic);
@@ -1274,9 +1414,11 @@ export function encodePhotoFrameRecord(rec) {
 }
 
 /**
+ * A P3 picture comes back undecoded (`pic`), as from decodeSnapshot.
  * @param {unknown} json the property value
  * @returns {{ ok: true, record: Record<string, any>, format: "P1", indices: Uint8Array } |
- *   { ok: true, record: Record<string, any>, format: "P2", codes: Uint16Array } | Failure}
+ *   { ok: true, record: Record<string, any>, format: "P2", codes: Uint16Array } |
+ *   { ok: true, record: Record<string, any>, format: "P3", pic: string } | Failure}
  */
 export function decodePhotoFrameRecord(json) {
     return guarded("photo frame", () => {
@@ -1287,6 +1429,10 @@ export function decodePhotoFrameRecord(json) {
         const err = snapError(rec.snap);
         if (err) return fail(err);
         if (rec.id !== SNAPSHOT_IDS[rec.snap.p]) return fail(`photo frame: id ${show(rec.id)} doesn't match process ${rec.snap.p}`);
+        if (pictureFormat(rec.pic) === "P3") {
+            const bad = p3Error(rec.pic);
+            return bad ? fail(bad) : { ok: /** @type {const} */ (true), record: rec, format: /** @type {const} */ ("P3"), pic: /** @type {string} */ (rec.pic) };
+        }
         const r = decodePicture(rec.pic, rec.snap.h.w, rec.snap.h.h, rec.snap.p);
         if (r.ok !== true) return r;
         return r.format === "P2"

@@ -16,6 +16,8 @@ import {
 } from "./e2e_harness.js";
 import { ITEM_HINT_DELAY_TICKS } from "./engine/press_engine.js";
 import { digestPictures, PLACEHOLDER } from "./e2e_picture.js";
+import { P3_TEXTS, fnv } from "./e2e_photo_texts.js";
+import { openPictureSteps, packSteps } from "./core/photo/picture_text.js";
 import { camera, loadedCamera, filmRolls, exposedFilm, snapshot, give, fillInventory, cleanupFixtures } from "./e2e_fixtures.js";
 
 const Z = ZONES.core;
@@ -541,6 +543,39 @@ test("core: viewer pictures — a true-colour and a v0.1 picture form are logged
     } finally {
         scriptedEnd();
     }
+}, { nocheats: true });
+
+test("core: 0.3's picture text (P3) — in this engine the three stored pictures open to the recorded codes and pack to the very same text (the ones node made), one step of the work at a time", async () => {
+    /** A generator to its end, 15 ms a tick; what it cost. */
+    const run = async (steps) => {
+        let ms = 0, ticks = 1, n = 0, longest = 0;
+        for (let from = Date.now(); ;) {
+            const t0 = Date.now(), r = steps.next(), t1 = Date.now();
+            n += 1;
+            longest = Math.max(longest, t1 - t0);
+            if (r.done) return { value: r.value, cost: { ms: ms + t1 - from, ticks, steps: n, longest } };
+            if (t1 - from >= 15) {
+                ms += t1 - from;
+                ticks += 1;
+                await sleep(1);
+                from = Date.now();
+            }
+        }
+    };
+    const cost = {};
+    for (const t of P3_TEXTS) {
+        const open = await run(openPictureSteps(t.pic)), p = open.value;
+        check(`${t.name}: opens to the recorded codes`, !!p && fnv(p.codes) === t.codes && p.codes.length === p.w * p.h, p && { w: p.w, h: p.h, fnv: fnv(p.codes), want: t.codes });
+        if (!p) continue;
+        const pack = await run(packSteps(p.codes, p.w, p.h, 11400));
+        check(`${t.name}: packs to the same ${t.pic.length} signs, ${t.colours} colours, no step of the ladder`, pack.value.pic === t.pic && pack.value.step === 0 && pack.value.colours === t.colours,
+            { signs: pack.value.pic.length, step: pack.value.step, colours: pack.value.colours });
+        cost[t.name] = { open: open.cost, pack: pack.cost };
+        await sleep(1);
+    }
+    info("P3 pictures in this engine (ms of script time at 15 ms a tick; longest: one step)", cost);
+    const bad = P3_TEXTS[2].pic, at = 700;
+    check("one sign changed: no picture", (await run(openPictureSteps(bad.slice(0, at) + (bad[at] === "a" ? "b" : "a") + bad.slice(at + 1)))).value === null);
 }, { nocheats: true });
 
 test("core: the work queue — a develop job's slice stays near the budget; a parked capture's commit waits while the next capture runs, and a development enqueued after it waits for that commit", async () => {
