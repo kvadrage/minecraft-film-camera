@@ -57,9 +57,11 @@ const byte = (v) => (v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0), memo = ne
  * The codes a colour can have are looked up by its 8 bits a channel. Where that rounding (at most SLACK in CIELAB) could decide between two codes, all of them
  * are kept and the exact colour decides: else a slow gradient, such as a dusk sky or the light around a torch, flips to and fro between two codes, a row at a time.
  */
-const SLACK = 0.7, some = new Uint16Array(COUNT + 8), far = new Float64Array(COUNT + 8);
+const SLACK = 0.7, HUE = 0.07, some = new Uint16Array(COUNT + 8), far = new Float64Array(COUNT + 8);
 function lookUp(R, G, B) {
     lab(R, G, B, q); const L = q[0], A = q[1], E = q[2], r = DOWN[R], g = DOWN[G], b = DOWN[B], home = cellOf(L, A, E); let best = 1e9, limit = 1e9, count = 0, at = 0;
+    // CIELAB calls a dark blue and a dark teal near: the added codes there are the water's, and blue wool in shade turned to sea. So there an added code has to be of the same hue
+    const blue = L < 25 && E < -15, side = HUE * Math.sqrt(A * A + E * E);
     // a place below 4,096 is one of the 4,096, the others stand 4,096 higher; a code farther than the best by twice SLACK can never win
     for (let n = 0; n < 8; n++) {
         const c = ((r + (n >> 2)) << 8) | ((g + ((n >> 1) & 1)) << 4) | (b + (n & 1)), x = LAB444[3 * c] - L, y = LAB444[3 * c + 1] - A, z = LAB444[3 * c + 2] - E, d = x * x + y * y + z * z;
@@ -68,8 +70,8 @@ function lookUp(R, G, B) {
     for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) {
         const k = home + (u * SPAN + v) * SPAN; if (k < 1 || k > FROM.length - 3) continue;
         for (let i = FROM[k - 1], end = FROM[k + 2]; i < end; i++) {
-            const x = PLACE[3 * i] - L, d0 = x * x; if (d0 >= limit) continue; const y = PLACE[3 * i + 1] - A, z = PLACE[3 * i + 2] - E, d = d0 + y * y + z * z;
-            if (d < limit) { some[count] = 4096 + i; far[count++] = d; if (d < best) { best = d; at = 4096 + i; limit = (Math.sqrt(d) + 2 * SLACK) ** 2; } }
+            const x = PLACE[3 * i] - L, d0 = x * x; if (d0 >= limit) continue; const a = PLACE[3 * i + 1], e = PLACE[3 * i + 2], y = a - A, z = e - E, d = d0 + y * y + z * z;
+            if (d < limit && !(blue && Math.abs(a * E - A * e) > side * Math.sqrt(a * a + e * e))) { some[count] = 4096 + i; far[count++] = d; if (d < best) { best = d; at = 4096 + i; limit = (Math.sqrt(d) + 2 * SLACK) ** 2; } }
         }
     }
     const p = at < 4096 ? LAB444 : PLACE, o = 3 * (at & 4095), x = p[o], y = p[o + 1], z = p[o + 2], own = at < 4096 ? at : WHO[at - 4096]; let l = null;

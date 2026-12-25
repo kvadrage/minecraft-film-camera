@@ -40,7 +40,7 @@ export function* developSteps(px, header, process, size) {
     /** @type {any} */ let S = null;
     try {
         yield;
-        if (!how.heat) { while (moreSoft(P)) yield; yield* blendSteps(P); yield; yield* bedSteps(P); yield; yield* lampSteps(P, film.cells); yield; }
+        if (!how.heat) { while (moreSoft(P)) yield; yield* blendSteps(P); yield; yield* bedSteps(P); yield; yield* lampSteps(P, film.cells); yield; if (how.ahead) { yield* how.ahead(P); yield; } }
         S = createCompose(P, film.cells, film.beasts, how.deep === undefined ? BEST : { ...BEST, deep: how.deep }); do yield; while (stepCompose(S));
         const codes = new Uint16Array(w * h);
         if (how.heat) yield* how.heat(P, codes);

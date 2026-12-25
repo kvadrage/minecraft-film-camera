@@ -84,8 +84,12 @@ function sourceOf(E, I, J, K) {
         q = s === S[b] && s === S[c] && s === S[e] && v === V[b] && v === V[c] && v === V[e] && g === G[b] && g === G[c] && g === G[e] && (!X || (x === X[b] && x === X[c] && x === X[e])) ? 1 : 2; alike[a] = q;
         if (q === 1) return near;
     }
+    // all four see through one water: its surface decides nothing, only the beds do
+    const v = rec.over[a], sea = v !== 0 && v === rec.over[b] && v === rec.over[c] && v === rec.over[e] && wet(rec, a);
+    if (sea && rec.sid[a] === rec.sid[b] && rec.sid[a] === rec.sid[c] && rec.sid[a] === rec.sid[e]) { E.edge[K] = 1; return near; }
     // edge: 1 the squares tell, 2 they do not (a shape that is no whole square beside it, or no square met): there a ray of its own would tell (fine.js)
     const d = rayInto(E.rays, I, J, E.d), other = near === a ? [a, b, c, e] : near === b ? [b, a, e, c] : near === c ? [c, e, a, b] : [e, c, b, a]; let best = 0, at = -1, sky = -1, unsure = false;
+    if (sea) { E.edge[K] = 1; return bedOf(E, near, other, d); }
     for (let n = 0; n < 4; n++) {
         const k = other[n], id = front(rec, k);
         if (E.sky[id]) { if (sky < 0) sky = k; continue; }
@@ -127,12 +131,14 @@ function endsOf(E, k, I, J) {
  * one, nowhere at RIM. HOLED is the share of a leaf's side that is hole.
  */
 const RIM = 1.7, HOLED = 0.2;
+/** Farther in than so many blocks a hole shows nothing: it would be the only one far and wide, a single bright speck in a dark crown. */
+const LONELY = 0.8;
 /** Texels a finer pixel is wide: from the first on holes get fewer, at the last (about 27 blocks at 240x180, twice as far at 2x) there are none. */
 const FADE = [1.6, 2.8];
 /** What stands at least so many blocks behind a leaf shows through it; other leaves have to be another crown's. */
 const BEHIND = 0.5, CROWN = 2.5;
 /** A trunk so close behind goes on up and down behind the crown: there the way to the rim counts this much. Of anything else but the sky nobody knows how far it goes on. */
-const CLOSE = 3, TRUNK = 0.3, UNSURE = 2;
+const CLOSE = 3, TRUNK = 0.3, UNSURE = 4;
 /** The same as FADE for that trunk (9 and 15 blocks at 240x180): farther away the game shows none of its bark, and single brown pixels in a crown were specks. */
 const BARK = [0.9, 1.5];
 /** What a pixel of the capture is here (HOLES: the bit of those two that may show something else): a leaf whose holes may show something, a leaf deep in its crown, or itself seen through a leaf's hole (capture.js lace). */
@@ -168,6 +174,27 @@ export function* holeSteps(E) {
         if (j % ROWS === 0) yield;
     }
     if (last < 0) return;
+    // the leaf round a pixel that the capture's own ray saw through a hole: two leaves of one side with it between them, at most two pixels away; -1: none
+    const lone = new Int32Array(n), leaf = (/** @type {number} */ a, /** @type {number} */ b) => near[a] === LEAF && lone[a] === 0 && rec.sid[a] === rec.sid[b];
+    const round = (/** @type {number} */ k, /** @type {number} */ i, /** @type {number} */ j) => {
+        for (let a = 1; a < 3; a++) for (let b = 1; b < 3; b++) {
+            if (i >= a && i + b < w && leaf(k - a, k + b)) return k - a;
+            if (j >= a && j + b < h && leaf(k - a * w, k + b * w)) return k - a * w;
+        }
+        return -1;
+    };
+    // such a pixel that stands alone, none beside it seeing the same thing, is one odd speck in a dark crown (a single orange pixel of evening sky, a white one of a trunk): it
+    // becomes the leaf round it, and shows what that leaf's holes would. lone: that leaf by pixel, plus 1
+    const what = (/** @type {number} */ k) => S[front(rec, k)].type ?? "", odd = [];
+    for (let j = first; j <= last; j++) {
+        for (let i = 0, k = j * w; i < w; i++, k++) if (near[k] === 0) {
+            const q = round(k, i, j); if (q < 0 || far0(k) <= t[q] + BEHIND) continue; const own = what(k); let alone = true;
+            for (let y = Math.max(0, j - 1); y <= Math.min(h - 1, j + 1) && alone; y++) for (let x = Math.max(0, i - 1); x <= Math.min(w - 1, i + 1); x++) { const o = y * w + x; if (o !== k && near[o] === 0 && what(o) === own) { alone = false; break; } }
+            if (alone) odd.push(k, q);
+        }
+        if (j % ROWS === 0) yield;
+    }
+    for (let m = 0; m < odd.length; m += 2) { const k = odd[m], q = odd[m + 1]; lone[k] = q + 1; near[k] = LEAF; t[k] = t[q]; }
     // two walks over the picture, down and up: each pixel hands its neighbour the nearest thing behind (a step aside counts 2, a slanting one 3)
     const look = (k, q, step) => {
         const u = far0(q), open = near[q] !== LEAF || u > t[k] + CROWN, c = open ? step : way[q] + step, z = open ? u : far[q];
@@ -181,45 +208,42 @@ export function* holeSteps(E) {
     for (let j = last; j >= first; j--) {
         for (let i = w - 1, k = j * w + i; i >= 0; i--, k--) if (near[k] === LEAF) {
             if (i < w - 1) look(k, k + 1, 2); if (j < h - 1) { look(k, k + w, 2); if (i < w - 1) look(k, k + w + 1, 3); if (i > 0) look(k, k + w - 1, 3); }
-            if (way[k] === 255 || (way[k] - 1) * t[k] * wide * deep * TRUNK > RIM) near[k] = DEEP;
+            if (lone[k] === 0 && (way[k] === 255 || (way[k] - 1) * t[k] * wide * deep * TRUNK > RIM)) near[k] = DEEP;
         }
         if (j % ROWS === 0) yield;
     }
     // a hole the capture's own ray went through is two finer pixels wide at least: it gets the leaf round it back, with the finer holes
     for (let j = first; j <= Math.min(h - 1, last + 2); j++) {
         for (let i = 0, k = j * w; i < w; i++, k++) if (near[k] === 0) {
-            let q = -1;
-            for (let a = 1; a < 3 && q < 0; a++) for (let b = 1; b < 3 && q < 0; b++) {
-                if (i >= a && i + b < w && near[k - a] === LEAF && rec.sid[k - a] === rec.sid[k + b]) q = k - a; else if (j >= a && j + b < h && near[k - a * w] === LEAF && rec.sid[k - a * w] === rec.sid[k + b * w]) q = k - a * w;
-            }
+            const q = round(k, i, j);
             if (q >= 0 && far0(k) > t[q] + BEHIND) { near[k] = GAP; by[k] = q; }
         }
         if (j % ROWS === 0) yield;
     }
-    E.holes = { sieves, near, by, way, far, t, wide, deep };
+    E.holes = { sieves, near, by, way, far, t, wide, deep, lone, open: false };
 }
-/** The pixel of the capture whose record the finer pixel (I, J) shows: k, or what stands behind where its ray goes through a hole in the leaf k saw. */
+/** The pixel of the capture whose record the finer pixel (I, J) shows: k, or what stands behind where its ray goes through a hole in the leaf k saw (E.holes.open: it does). */
 function through(E, k, I, J) {
-    const q = E.holes, gap = q.near[k] === GAP;
-    const leaf = gap ? q.by[k] : k, back = gap ? k : q.by[k], S = E.frame.rec.surfaces, sid = E.frame.rec.sid, s = S[sid[leaf]], d = rayInto(E.rays, I, J, E.d), a = A0[s.dir], b = A1[s.dir], n = AN[s.dir], o = E.o;
-    const z = (s.plane - o[n]) / d[n]; if (!(z > 0) || (gap && meets(E, sid[leaf], leaf, d) === 0)) return k;
+    const q = E.holes, gap = q.near[k] === GAP; q.open = gap;
+    const leaf = gap ? q.by[k] : q.lone[k] !== 0 ? q.lone[k] - 1 : k, back = gap ? k : q.by[k], S = E.frame.rec.surfaces, sid = E.frame.rec.sid, s = S[sid[leaf]], d = rayInto(E.rays, I, J, E.d), a = A0[s.dir], b = A1[s.dir], n = AN[s.dir], o = E.o;
+    const z = (s.plane - o[n]) / d[n]; if (!(z > 0) || (gap && meets(E, sid[leaf], leaf, d) === 0)) return gap ? k : leaf;
     // (by the block a hole lies elsewhere: the same notch in every block's edge looked like battlements)
     const f = z * q.wide, X = Math.floor((o[a] + d[a] * z) * 16), Y = Math.floor((o[b] + d[b] * z) * 16);
-    if (q.sieves[sid[leaf]][((Y + (X >> 4) * 11) & 15) * 16 + ((X + (Y >> 4) * 7) & 15)] >= (f < FADE[0] ? HOLED : (HOLED * (FADE[1] - f)) / (FADE[1] - FADE[0]))) return leaf;
-    if (gap) return k;
+    if (q.sieves[sid[leaf]][((Y + (X >> 4) * 11) & 15) * 16 + ((X + (Y >> 4) * 7) & 15)] >= (f < FADE[0] ? HOLED : (HOLED * (FADE[1] - f)) / (FADE[1] - FADE[0]))) { q.open = false; return leaf; }
+    if (gap) return k; if (q.way[k] === 255) return leaf;
     let r = (q.way[k] - 1) * q.t[k] * q.wide * q.deep;
     if (q.far[k] < 1e6) {
-        const id = front(E.frame.rec, back), v = S[id]; r *= UNSURE;
+        const id = front(E.frame.rec, back), v = S[id]; if (v.dir === 0) return leaf; r *= UNSURE;   // (the ground: hardly lighter than leaves, but a far flower on it was a speck)
         if (E.whole[id] && v.dir > 1 && q.far[k] < z + CLOSE) { meets(E, id, back, d); const y = (v.plane - o[AN[v.dir]]) / d[AN[v.dir]]; if (y > z && Math.floor(o[A0[v.dir]] + d[A0[v.dir]] * y) === E.ca[back]) r *= f <= BARK[0] ? TRUNK / UNSURE : f >= BARK[1] ? 1 : 1 - ((1 - TRUNK / UNSURE) * (BARK[1] - f)) / (BARK[1] - BARK[0]); }
     }
-    const c = 1 - r / RIM; return c > 0 && (Math.imul(X + Y * 57, 0x9e3779b1) >>> 24) / 256 < c * c * c ? back : k;
+    const c = r > LONELY ? 0 : 1 - r / RIM; q.open = c > 0 && (Math.imul(X + Y * 57, 0x9e3779b1) >>> 24) / 256 < c * c * c; return q.open ? back : leaf;
 }
 export function enlargeRows(E, y0, y1) {
     while (E.made < 5) moreTables(E);
     const { W, H, frame, out, edge, cols, lines } = E, rec = frame.rec, R = out.rec, near = E.holes === null ? null : E.holes.near;
     for (let J = y0; J < y1; J++) for (let I = 0; I < W; I++) {
         const K = J * W + I; let k = sourceOf(E, I, J, K);
-        if (near !== null && (near[k] & HOLES) !== 0) { const q = through(E, k, I, J); if ((q === k) === (near[k] === GAP)) edge[K] = HOLE; k = q; }
+        if (near !== null && (near[k] & HOLES) !== 0) { k = through(E, k, I, J); if (E.holes.open) edge[K] = HOLE; }
         out.words[K] = frame.words[k]; R.sid[K] = rec.sid[k]; R.over[K] = rec.over[k]; R.light[K] = rec.light[k]; if (R.extra) R.extra[K] = rec.extra[k];
         if (edge[K] !== 0 || cols.lo[I] === cols.hi[I] || lines.lo[J] === lines.hi[J] || I === 0 || J === 0) R.ends[K] = endsOf(E, k, I, J);
     }

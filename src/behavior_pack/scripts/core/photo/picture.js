@@ -126,7 +126,10 @@ export function picturePixel(P, i, j, out) {
         // behind water or glass: the air plug-in puts it together; it answers with the distance to haze at (or -1: as 0.2.1 does)
         const q = P.over ??= { behind: null, point: p, color: [0, 0, 0], water: null, waterPoint: P.pw, glass: null, glassPoint: P.pg, over: null, light: 0, d: null, k: 0, base: null };
         q.over = ov; q.light = light; q.d = d; q.k = k; q.behind = s.kind >= KIND_BLOCK ? s : null; p.seen = false;
-        if (q.behind !== null) { seen = paint(P, id, o, d, i, j, p, q.color); q.base = infoOf(P, id).base; }
+        if (q.behind !== null) {
+            const r = infoOf(P, id), b = q.base = r.base;
+            if (ov.water !== 0 && air.drawsBed?.(P, s)) { q.color[0] = b[0]; q.color[1] = b[1]; q.color[2] = b[2]; seen = pointOn(r.s, o, d, P.pix, p, null); } else seen = paint(P, id, o, d, i, j, p, q.color);
+        }
         // (a finer pixel's own ray may pass the edge-on side of falling water it was given: that lies as far as what is behind it)
         q.water = ov.water ? rec.surfaces[ov.water] : null; if (q.water && !pointOn(q.water, o, d, P.pix, P.pw, rec.entities)) P.pw.t = seen ? p.t : depthDistance(depthOf(word));
         q.glass = ov.glass ? rec.surfaces[ov.glass] : null; if (q.glass) pointOn(q.glass, o, d, P.pix, P.pg, rec.entities);

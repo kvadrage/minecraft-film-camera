@@ -31,7 +31,7 @@ const all = (up, side = up, down = up, kind = "plain", front = null) => ({ kind:
 const log = (end, side) => all(end, side, end, "log");
 const facing = (up, side, front, down = up) => all(up, side, down, "front", front);
 
-const EARTH = "earth .23", BOARDS = "planks .155", ROCK = "rock .087", NONE = null;
+const EARTH = "earth .23", BOARDS = "planks .175", ROCK = "rock .087", NONE = null;
 const WOODS = "oak|spruce|birch|jungle|acacia|dark_oak|darkoak|pale_oak|mangrove|cherry|bamboo|crimson|warped|poplar|wooden";
 const DYES = "white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|silver|cyan|purple|blue|brown|green|red|black";
 
@@ -42,7 +42,7 @@ const RULES = [
     [/glass|candle|torch|button$|lantern$|chain$|_bars$|_rail$|skull$|_head$|repeater$|comparator$|lightning_rod$/, NONE],
     [/^(air|water|flowing_water|barrier|light_block.*|structure_void|bubble_column|web|fire|soul_fire|portal|end_portal|end_gateway|redstone_wire|trip.*|rail|campfire|soul_campfire|end_rod|lever|flower_pot|frame|glow_frame|bell|brewing_stand|cake|conduit|unknown|allow|deny|border_block|invisible_bedrock)$/, NONE],
     // ground
-    [/^grass_block$/, all("lawn .12 spin", EARTH, EARTH, "grass")],
+    [/^grass_block$/, all("lawn .105 spin", EARTH, EARTH, "grass")],
     [/^(podzol|dirt_podzol)$/, all("litter ~.15 spin", EARTH, EARTH)],
     [/^mycelium$/, all("lawn ~.1 spin", EARTH, EARTH)],
     [/^farmland$/, all("furrows ~.17", EARTH, EARTH)],
@@ -117,6 +117,8 @@ const RULES = [
     [/quartz_pillar/, log("rings ~.03", "columns ~.035")],
     [/quartz/, all("plate ~.02")],
     // leaves, logs, boards
+    [/^spruce_leaves/, all("needles .3", undefined, undefined, "leaf")],
+    [/^birch_leaves/, all("sprigs .42 spin", undefined, undefined, "leaf")],
     [/leaves/, all("foliage .38 spin", undefined, undefined, "leaf")],
     [/^(vine|cave_vines.*|weeping_vines|twisting_vines|glow_lichen|sculk_vein|azalea|flowering_azalea|.*hanging_moss|hanging_roots)$/, all("foliage ~.24")],
     [/mushroom_stem/, all("flecks ~.04")],
@@ -176,15 +178,18 @@ const RULES = [
     [/terracotta|hardened_clay/, all("flecks ~.03 spin")],
     [/concrete_powder/, all("fine ~.05 spin")],
     [/concrete/, NONE],
-    // white, yellow, red and blue measured: a dark dye's stitches stand out more
-    [/^yellow_(wool|carpet)/, all("cloth .05")],
-    [/^(red|green|brown|purple|cyan|magenta)_(wool|carpet)/, all("cloth .062")],
-    [/^(blue|gray|black)_(wool|carpet)/, all("cloth .095")],
+    // white, yellow, red and blue measured: a dark dye's stitches stand out more (of a tile in three colours the number counts them all alike, the eye the green most)
+    [/^yellow_(wool|carpet)/, all("clothYellow .06")],
+    [/^red_(wool|carpet)/, all("clothRed .215")],
+    [/^(green|brown|purple|cyan|magenta)_(wool|carpet)/, all("cloth .075")],
+    [/^blue_(wool|carpet)/, all("clothBlue .097")],
+    [/^(gray|black)_(wool|carpet)/, all("cloth .1")],
     [new RegExp(`^(${DYES})_(wool|carpet)|^wool|^carpet|bed$|shulker_box|banner`), all("cloth .054")],
     // plants: upright blades; flowers and what else is small stay plain
     [/^(short_grass|tall_grass|fern|large_fern|bush|firefly_bush|short_dry_grass|tall_dry_grass|deadbush|reeds|seagrass|kelp|nether_sprouts|wheat|carrots|potatoes|beetroot|nether_wart|melon_stem|pumpkin_stem|sweet_berry_bush)$/, all("blades .12")],
     [/^leaf_litter$|petals$|^wildflowers$/, all("mottled ~.15 spin")],
     // whatever else is made of a wood
+    [/(^|_)birch(_|$)/, all("planks .13")],   // measured: oak .18, birch .11; a little more, or its boards fall into two of the palette's hues
     [new RegExp(`(^|_)(${WOODS})(_|$)|^(fence_gate|standing_sign|wall_sign|trapped_chest)$`), all(BOARDS)],
     [/flower|orchid|allium|bluet|tulip|daisy|poppy|dandelion|lily|rose|peony|lilac|blossom|coral|cocoa|dripleaf|pickle|chorus|pitcher|mushroom$/, NONE],
 ];

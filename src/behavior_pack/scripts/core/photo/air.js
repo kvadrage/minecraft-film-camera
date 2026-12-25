@@ -44,8 +44,10 @@ export function snapSky(env) {
 /** @param {any} P picture.js preparePicture's @param {{ softFoot: number, ripple: number }} options settings.js air */
 export function prepare(P, options) {
     P.ctx.env = snapSky(P.ctx.env);
+    // a world without a sky (the Nether, the End) has no hour and no weather: always as at the Overworld's clear noon
+    const open = P.ctx.skyless ? 15 : openSkyLevel(P.header.tod, P.header.wx);
     /** @type {any} */
-    const A = P.state = { opt: options, sky: [], levels: null, fog0: P.ctx.env.fogStart, fog1: P.ctx.env.fogEnd, fog: P.ctx.env.fog.map((v) => v / 255), open: openSkyLevel(P.header.tod, P.header.wx), night: openSkyLevel(P.header.tod, P.header.wx) < NIGHT, banks: new Map(), /** lampSteps */ lamps: null, d: { x: 0, y: 0, z: 0 }, p: createPoint(), c: [0, 0, 0], green: new Map(), greenTo: 0, marks: new Map(), f: [0, 0, 0], T: [0, 0, 0], /** bedSteps */ beds: null, under: new Map(), /** skyOf */ glow: null };
+    const A = P.state = { opt: options, sky: [], levels: null, fog0: P.ctx.env.fogStart, fog1: P.ctx.env.fogEnd, fog: P.ctx.env.fog.map((v) => v / 255), open, night: open < NIGHT, banks: new Map(), /** lampSteps */ lamps: null, d: { x: 0, y: 0, z: 0 }, p: createPoint(), c: [0, 0, 0], green: new Map(), greenTo: 0, marks: new Map(), f: [0, 0, 0], T: [0, 0, 0], /** bedSteps */ beds: null, under: new Map(), /** skyOf */ glow: null };
     for (let S = 0; S < 16; S++) { const o = [0, 0, 0]; lightFactors(S, S, P.ctx.skyless, P.ctx.day, o); A.sky[S] = o; }
     A.far = (options.softFoot * (P.header.shot ?? P.header.h)) / P.header.h;   // the rows it was shot with: an enlarged picture has smaller pixels than the shot
     // the game's clear fog is whole at 110 blocks; where the photo's own reach ends a little earlier it is whole there, so that the reach leaves no edge
@@ -119,7 +121,8 @@ function torch(A, level, out) {
  * Torch light under a dim sky. The engine tells max(block, sky): at dusk and in rain a torch's light is hidden wherever the sky's level is the higher, while the game adds the
  * two: a house with torches stood dark round the one bright patch of wall. Light falls by one a step, so it is spread again from the cells that show more than the sky
  * (the torches' own among them), through every cell not seen to be a full block; a cell whose level was read never gets more than that. By full daylight the sum is full
- * anyway, at night the capture looked for it itself (corner_light.js): neither asks for this.
+ * anyway, at night the capture looked for it itself (corner_light.js): neither asks for this. Nor does a place no sky reaches (S 0): there nothing hides the torch's light, and
+ * a picture from the Nether, the End or a closed cave may not depend on the hour and the weather up in the Overworld (factors).
  */
 const LAMP_SIDE = 96, LAMP_HIGH = 64, LAMP_AHEAD = 24, LAMP_PIXELS = 240, LAMP_CELLS = 700, UNKNOWN = 31, STEPS = [1, -1, LAMP_SIDE, -LAMP_SIDE, LAMP_SIDE * LAMP_SIDE, -LAMP_SIDE * LAMP_SIDE];
 /** @param {any} P after preparePicture @param {readonly any[]} cells the film's thin things @returns {Generator<undefined, void>} */
@@ -171,7 +174,7 @@ function markOf(A, s) { const m = s.kind !== 2 ? 0 : WATER_PLANTS.has(bare(s.typ
 export function factors(P, s, p, light, out) {
     const A = P.state, L = (light >> 4) & 15, S = light & 15, glow = A.night || L > S, k = p.j * P.w + p.i, mark = A.marks.get(s) ?? markOf(A, s);
     if (mark === 2 && P.rec.over[k] === 0) { waterPlant(A, S, L, glow, p.t, out); return; }
-    const own = L > S ? L : glow ? 0 : S, lamp = A.lamps === null ? 0 : lampAt(A, s, p); if (s.kind !== 2) { lightOf(A, S, own, glow, out); if (lamp > 0) lampOn(A, S, own, glow, lamp, out); return; }
+    const own = L > S ? L : glow ? 0 : S, lamp = A.lamps === null || S === 0 ? 0 : lampAt(A, s, p); if (s.kind !== 2) { lightOf(A, S, own, glow, out); if (lamp > 0) lampOn(A, S, own, glow, lamp, out); return; }
     // no plane: a stored frame leaves out one that is all 0 (the cheaper form without water in view); the corners' shade is in the light's high byte
     const m = (P.plane === null ? 0 : P.plane[k]) || 0x1111 * own, c = light >> 8, e = P.rec.ends ? P.rec.ends[k] : 0, a = m & 15; let u = p.u < 0 ? 0 : p.u > 1 ? 1 : p.u, v = p.v < 0 ? 0 : p.v > 1 ? 1 : p.v;
     if (e !== 0) { if ((e & 3) !== 0) u = (e & 3) - 1; if (e > 3) v = (e >> 2) - 1; }   // a finer pixel beside the face the capture saw (core/enlarge.js endsOf)
@@ -237,13 +240,32 @@ const BED_CALM = 0.35, BED_CALM_NEAR = 0.05;
  * The bed of near water, wholly up to the first distance and no more from the second on: measured on a pond and a river 2 to 12 blocks away, it is the bed's own colour, darker by so
  * much a block of the way through the water (red, green, blue), and only past NEAR_DEEP blocks of it does it go to DEEP_FLOOR. Its faces keep their shades and its corners their dark.
  */
-const BED_NEAR = [8, 24], BED_DARK = [0.045, 0.058, 0.072], NEAR_DEEP = 8;
-/** The faces of the bed under water, by direction: a little further apart than in the open (sand's sides, alike there, are not alike here). The pattern on them is drawn crisp (tiles.js): at full strength it hid the steps. */
-const EARTHEN = { face: [1.1, 1, 1, 1, 0.94, 0.94], bold: 0.5 }, SANDY = { face: [1.1, 1, 1.03, 1.03, 0.95, 0.95], bold: 0.9 }, SAND = /^(red_)?sand$/;
+const BED_NEAR = [8, 24], BED_DARK = [0.062, 0.062, 0.066], NEAR_DEEP = 8;
+/**
+ * The faces of the bed under water, by direction: a little further apart than in the open (sand's sides, alike there, are not alike here). Natural ground (CRUMBS) has no pattern of
+ * its own under water but faint marks a pixel wide (markUnder; mark: how strong): its tile, grown until its texels fill pixels, made blots there that hid the steps. What was built keeps its tile, at `bold`.
+ * lean: from how many blocks of water on the bed's colour leans to blue (LEAN).
+ */
+const EARTHEN = { face: [1.16, 1, 1.12, 1.12, 0.97, 0.97], bold: 0.5, mark: 0.22, lean: 4 }, SANDY = { face: [1.17, 1, 1.28, 1.28, 0.98, 0.98], bold: 0.9, mark: 0.045, lean: -2 }, SAND = /^(red_)?sand$/;
+const CRUMBS = /^(red_sand|sand|suspicious_sand|gravel|suspicious_gravel|clay|mud|grass_block|dirt|coarse_dirt|dirt_with_roots|podzol|mycelium|stone|andesite|diorite|granite|deepslate|tuff)$/;
 /** A bed's faces and pattern. Its name is asked once a surface, not once a pixel. */
-function kindUnder(A, s) { let u = A.under.get(s); if (u === undefined) A.under.set(s, u = { ...(SAND.test(bare(s.type)) ? SANDY : EARTHEN), whole: whole(s) }); return u; }
+function kindUnder(A, s) { let u = A.under.get(s); if (u === undefined) { const name = bare(s.type); A.under.set(s, u = { ...(SAND.test(name) ? SANDY : EARTHEN), whole: whole(s), own: whole(s) && CRUMBS.test(name) }); } return u; }
+/** The strength of a mark by how often it was widened, across and up together: one that covers more of the bed is fainter. */
+const MARKS = [1, 0.8, 0.6, 0.5, 0.4];
+/** Whether the air draws the pattern of this surface when it lies behind water: then nobody has to paint it. */
+export const drawsBed = (P, s) => s.kind === 2 && kindUnder(P.state, s).own;
+/** How much lighter or darker than its mean the crumb of the bed is that a pixel shows, -1, 0 or 1 by the place, weaker where a pixel covers several. */
+function markUnder(s, p) {
+    const e = p.foot * 16, long = e / Math.max(p.slant, 0.05); let a = e, b = e;   // the pixel on the face in sixteenths of a block: to its side (u) and up (v)
+    if (s.dir < 2) { const l = Math.sqrt(1 - p.d.y * p.d.y) || 1, X = Math.abs(p.d.x) / l, Z = Math.abs(p.d.z) / l; a = X * long + Z * e; b = Z * long + X * e; } else a = long;
+    if (a * b > 40) return 0; const i = a > 2.8 ? 2 : a > 1.4 ? 1 : 0, j = b > 2.8 ? 2 : b > 1.4 ? 1 : 0;
+    const U = ((p.cx - p.cz) * 16 + ((p.u * 16) | 0)) >> i, V = (p.cy * 16 + ((p.v * 16) | 0)) >> j, h = mixed(U, V + p.cz * 4096, p.cx * 8 + s.dir) & 7;
+    return h < 2 ? -MARKS[i + j] : h > 5 ? MARKS[i + j] : 0;
+}
 /** Distance to the surface -> the share of the water's colour; WATER_FULL is where nothing shines through any more. */
 const WATER_SHARE = [[0, 0.4], [8, 0.42], [20, 0.49], [36, 0.54], [47, 0.575], [60, 0.61], [76, WATER_FULL]];
+/** The game's deeper beds are a little bluer than bed and water mixed; without it earth fell among the palette's teal codes and pale sand among its grey ones. Red loses this share, blue gains it. */
+const LEAN = 0.03;
 /** What shines through where no bed was met within eight blocks of water (measured: a sea (0.28, 0.245, 0.146), a river (0.13, 0.09, 0.115)). The mean of the beds the photo does see was tried in its place: worse. */
 const DEEP_FLOOR = [0.21, 0.165, 0.12];
 /** Plants that stand in water. 0.2.1 keeps them as the map's blue. In the top cell of the water the ray meets the plant and no surface before it: such a pixel is water too, over the plant. */
@@ -255,25 +277,23 @@ function waterPlant(A, S, L, glow, t, out) {
 }
 /**
  * The ripple: thin light streaks that all lie east to west, three to six sixteenths of a block long and one wide, strewn over the whole world by a hash of their place (no two
- * blocks alike), each with a fainter rim. Where a pixel is STREAK_FINE times as wide as a streak and more, streaks of twice the size take over, weaker
- * and weaker, and from STREAK_LAST doublings on there are none. Their mean is taken off: the water keeps its colour. STREAK: how much more of the water's own colour a streak has, in parts of the setting's ripple.
+ * blocks alike). A pixel gets the part of it that a streak covers, so they pale by themselves where pixels grow wider than they are; one that reaches over STREAK_FAR sixteenths
+ * from north to south shows none. Their mean is taken off: the water keeps its colour. STREAK: how much more of the water's own colour a streak has, in parts of the setting's ripple.
  */
-const STREAK = 2.9, STREAK_MEAN = 0.075, STREAK_LAST = 4, STREAK_LOSS = 0.72, STREAK_FINE = 1.5, STREAK_W = 10, STREAK_H = 3;
+const STREAK = 1.8, STREAK_MEAN = 0.069, STREAK_W = 10, STREAK_H = 3, STREAK_FAR = 4;
 const mixed = (a, b, c) => { let h = Math.imul(a, 0x27d4eb2d) ^ Math.imul(b, 0x165667b1) ^ Math.imul(c, 0x9e3779b1); h = Math.imul(h ^ (h >>> 15), 0x85ebca6b); return (h ^ (h >>> 13)) >>> 0; };
-/** How much of a streak lies at (x, z), counted in streak widths, less the mean of them all. */
-function streak(x, z, size) {
-    const row = Math.floor(z / STREAK_H), X = x + (mixed(row, size, 5) & 15), col = Math.floor(X / STREAK_W), h = mixed(col, row, size); if ((h & 15) > 10) return -STREAK_MEAN;
-    const long = 3 + ((h >>> 4) & 3), from = 1 + ((h >>> 6) & 255) % (STREAK_W - 1 - long), at = Math.floor(X - col * STREAK_W) - from, lane = Math.floor(z - row * STREAK_H) - ((h >>> 14) % STREAK_H), k = 0.35 + ((h >>> 18) & 7) / 11;
-    if (lane === 0) return (at >= 0 && at < long ? k : at === -1 || at === long ? 0.4 * k : 0) - STREAK_MEAN;
-    return ((lane === 1 || lane === -1) && at >= 1 && at <= long && ((h >>> 21) & 3) === 0 ? 0.35 * k : 0) - STREAK_MEAN;
-}
+/** How much of a pixel `a` wide around x lies between `from` and `to`. */
+const covered = (x, a, from, to) => { const l = Math.max(x - a / 2, from), r = Math.min(x + a / 2, to); return r > l ? (r - l) / a : 0; };
 function ripple(P, q, t) {
     const d = q.d, dy = Math.abs(d.y), strength = P.state.opt.ripple; if (strength === 0 || q.water.dir > 1 || dy < 0.02) return 0;
-    // the pixel on the water, in sixteenths of a block: its reach to the north and to the east (a streak is three times as long as wide)
-    const a = P.pix * t * 16, l = Math.sqrt(1 - dy * dy) || 1, X = Math.abs(d.x) / l, Z = Math.abs(d.z) / l, wide = Math.max(Z * a / dy + X * a, (X * a / dy + Z * a) / 3) / STREAK_FINE, n = wide <= 1 ? 0 : Math.log2(wide); if (n >= STREAK_LAST) return 0;
-    const x = (P.eye.x + d.x * t) * 16, z = (P.eye.z + d.z * t) * 16, s = Math.floor(n), e = n - s, one = 1 / (1 << s); let v = (1 - e) * streak(x * one, z * one, s);
-    if (e > 0) v += e * STREAK_LOSS * streak(x * one / 2, z * one / 2, s + 1);
-    return strength * STREAK * STREAK_LOSS ** s * (n > STREAK_LAST - 1 ? STREAK_LAST - n : 1) * v;
+    // the pixel on the water, in sixteenths of a block: its reach to the east (a) and to the north (b)
+    const e = P.pix * t * 16, l = Math.sqrt(1 - dy * dy) || 1, X = Math.abs(d.x) / l, Z = Math.abs(d.z) / l, a = Z * e + (X * e) / dy, b = X * e + (Z * e) / dy; if (b >= STREAK_FAR) return 0;
+    const x = (P.eye.x + d.x * t) * 16, z = (P.eye.z + d.z * t) * 16, row = Math.floor(z / STREAK_H), X0 = x + (mixed(row, 0, 5) & 15), col = Math.floor(X0 / STREAK_W), h = mixed(col, row, 0); let v = 0;
+    if ((h & 15) <= 10) {
+        const long = 3 + ((h >>> 4) & 3), from = col * STREAK_W + 1 + (((h >>> 6) & 255) % (STREAK_W - 1 - long)), lane = row * STREAK_H + ((h >>> 14) % STREAK_H);
+        v = covered(z, b, lane, lane + 1); if (v > 0) v *= covered(X0, a, from, from + long) * (0.35 + ((h >>> 18) & 7) / 11);
+    }
+    return strength * STREAK * (b > STREAK_FAR / 2 ? 2 - (2 * b) / STREAK_FAR : 1) * (v - STREAK_MEAN);
 }
 function waterShare(t) {
     let n = 1; while (n < WATER_SHARE.length - 1 && t > WATER_SHARE[n][0]) n++;
@@ -299,8 +319,8 @@ export function* bedSteps(P) {
     }
     A.beds = beds;
 }
-/** A corner's shade under water: less than half of that in the open. */
-const CORNER_UNDER = 0.08;
+/** A corner's shade under water, by direction: a quarter of that in the open on a floor, less on the walls, where it crossed a step of the palette as a fan of fringes. */
+const CORNER_UNDER = [0.05, 0.05, 0.02, 0.02, 0.02, 0.02];
 function underShade(P, s, kind, p) {
     const B = P.state.beds, side = kind.face[s.dir] ?? 1; if (B === null || !p.seen || !kind.whole) return side;
     if (p.cx !== B.x || p.cz !== B.z || p.cy !== B.y || s.dir !== B.dir) {   // (the pixel beside it mostly shows the same face)
@@ -314,7 +334,7 @@ function underShade(P, s, kind, p) {
         B.face = c;
     }
     const c = B.face; if (c === 0) return side; const u = p.u, v = p.v;
-    return side * (1 - CORNER_UNDER * (((c & 3) * (1 - u) + ((c >> 2) & 3) * u) * (1 - v) + (((c >> 4) & 3) * (1 - u) + (c >> 6) * u) * v));
+    return side * (1 - CORNER_UNDER[s.dir] * (((c & 3) * (1 - u) + ((c >> 2) & 3) * u) * (1 - v) + (((c >> 4) & 3) * (1 - u) + (c >> 6) * u) * v));
 }
 /** A colour on the way (through). */
 const T1 = [0, 0, 0];
@@ -334,7 +354,9 @@ export function through(P, q, out) {
     lightOf(A, S, glow ? q.light >> 12 : S, glow, f);
     const floor = q.behind !== null && q.point.t > t, k = 1 - m / WATER_FULL, c = floor ? q.color : DEEP_FLOOR, M = A.mean; for (let n = 0; n < 3; n++) T[n] = M[n] + (T[n] - M[n]) * WATER_SPREAD;
     const way = floor ? q.point.t - t : 0, near = !floor || t >= BED_NEAR[1] ? 0 : t <= BED_NEAR[0] ? 1 : smooth((BED_NEAR[1] - t) / (BED_NEAR[1] - BED_NEAR[0])), kind = near > 0 ? kindUnder(A, q.behind) : null;
-    if (floor && q.base && q.behind.part !== OWNER) {   // the bed's pattern goes first, its faces stay (a thing in the water has no mean to go to)
+    if (floor && drawsBed(P, q.behind)) {
+        const u = kind ?? kindUnder(A, q.behind), e = 1 + markUnder(q.behind, q.point) * u.mark; c[0] *= e; c[1] *= e; c[2] *= e;
+    } else if (floor && q.base && q.behind.part !== OWNER) {   // the bed's pattern goes first, its faces stay (a thing in the water has no mean to go to)
         const B = q.base, e = Math.exp(-(BED_CALM + (BED_CALM_NEAR - BED_CALM) * near) * way) * (kind !== null ? 1 + (kind.bold - 1) * near : 1); c[0] = B[0] + (c[0] - B[0]) * e; c[1] = B[1] + (c[1] - B[1]) * e; c[2] = B[2] + (c[2] - B[2]) * e;
     }
     if (floor && near < 1) { const e = Math.exp(-WATER_FADE * way); for (let n = 0; n < 3; n++) T1[n] = DEEP_FLOOR[n] + (c[n] - DEEP_FLOOR[n]) * e; }
@@ -342,8 +364,8 @@ export function through(P, q, out) {
         const g = way > NEAR_DEEP ? Math.exp(-WATER_FADE * (way - NEAR_DEEP)) : 1, s = 1 + (underShade(P, q.behind, kind, q.point) - 1) * near;
         for (let n = 0; n < 3; n++) { const D = DEEP_FLOOR[n], b = D + (c[n] * s * Math.exp(-BED_DARK[n] * way) - D) * g; c[n] = near < 1 ? T1[n] + (b - T1[n]) * near : b; }
     } else if (floor) { c[0] = T1[0]; c[1] = T1[1]; c[2] = T1[2]; }
-    const w = (1 + ripple(P, q, t)) * (FALL[q.water.dir] ?? 1);
-    for (let n = 0; n < 3; n++) out[n] = (T[n] * m * w + c[n] * k) * f[n];
+    const w = (1 + ripple(P, q, t)) * (FALL[q.water.dir] ?? 1), lean = kind === null || way <= kind.lean || q.behind.part === OWNER ? 0 : LEAN * near * Math.min(1, (way - kind.lean) / 2);
+    for (let n = 0; n < 3; n++) out[n] = (T[n] * m * w + c[n] * k) * f[n] * (1 + (n - 1) * lean);
     bank(P, q, f, out);
     if (g !== null && q.glassPoint.t < t) stain(g, q.glassPoint, f, out);
     return t;
@@ -351,45 +373,27 @@ export function through(P, q, out) {
 /**
  * Water stands a ninth of a block lower than the ground round it, and over it a strip of the far bank's side shows; the capture meets the water's cell at its top. So a pixel whose ray would pass the
  * bank before it is down at the water shows that side, where the strip has half of the pixel and more (a mixed pixel stood out as a pale line: every other edge is sharp).
- * Which bank, the picture knows: it is the first pixel up the column that is no water (a block's top at the water's height, or a wall that rises from it: under a wall of grass lies earth).
+ * The bank is the wall of the bed that this very pixel sees behind the water. (Looked for up the column instead it was, in the pool's corners, a block that touches the corner only: green notches in a rim of sand.)
  */
-const LOW = 1 / 9, BANK_LEAST = 0.6, EARTH_UNDER = /^(grass_block|podzol|mycelium|grass_path|dirt_path|farmland)$/, FACE_CODE = [0, 3, 1, 1, 2, 2];
+const LOW = 1 / 9, BANK_LEAST = 0.6;
 function bank(P, q, f, out) {
     const d = q.d, s = q.water, dy = -d.y, t = q.waterPoint.t; if (s.dir !== 0 || dy < 0.02) return;
     const run = LOW / dy, step = Math.max(1e-6, (P.pix * t * Math.sqrt(1 - dy * dy)) / dy), far = run + step / 2; if (run < BANK_LEAST * step) return;   // along the ray: over the strip, and from row to row
-    const o = P.eye, x = o.x + d.x * t, z = o.z + d.z * t;
-    if (Math.min(d.x === 0 ? 9 : ((d.x > 0 ? Math.floor(x) + 1 : Math.ceil(x) - 1) - x) / d.x, d.z === 0 ? 9 : ((d.z > 0 ? Math.floor(z) + 1 : Math.ceil(z) - 1) - z) / d.z) > far) return;
-    const A = P.state, rec = P.rec, W = P.w; let k = q.k, r = null;
-    for (let n = Math.ceil(run / step) + 2; n > 0; n--) {
-        k -= W; if (k < 0) return;
-        if (rec.over[k] !== 0 && rec.overs[rec.over[k]].water !== 0) continue;
-        r = rec.surfaces[rec.sid[k]]; if (r.kind === 2 && r.part === 0 && r.dir < 6) break;
-        r = null;   // a plant, an animal: look past it
-    }
-    if (r === null) return;
-    let dir = r.dir, plane = r.plane, to = 0;
-    if (dir === 0) {
-        if (Math.abs(plane - s.plane) > 0.13) return;
-        const e = rayInto(P.rays, k % W, (k / W) | 0, A.d), u = (plane - o.y) / e.y; let gx = o.x + e.x * u, gz = o.z + e.z * u;
-        // a pixel that shows the ground though its own ray met none of it (enlarge.js edge 2) still points at the water's last block: the ground begins where that ends
-        if (rec.edge && rec.edge[k] === 2) { const on = Math.min(e.x === 0 ? 9 : (Math.floor(gx) + (e.x > 0 ? 1 : 0) - gx) / e.x, e.z === 0 ? 9 : (Math.floor(gz) + (e.z > 0 ? 1 : 0) - gz) / e.z) + 1e-6; gx += e.x * on; gz += e.z * on; }
-        const X = Math.floor(gx) + (d.x > 0 ? 0 : 1), Z = Math.floor(gz) + (d.z > 0 ? 0 : 1);
-        const a = d.x === 0 ? -9 : (X - x) / d.x, b = d.z === 0 ? -9 : (Z - z) / d.z;
-        if (a > b) { dir = d.x > 0 ? 5 : 4; plane = X; to = a; } else { dir = d.z > 0 ? 2 : 3; plane = Z; to = b; }
-    } else if (dir === 1) return; else to = dir < 4 ? (plane - z) / d.z : (plane - x) / d.x;
-    if (!(to > -step && to < far)) return;
+    // where the capture struck nothing behind the water, the pixel below may know the wall
+    const rec = P.rec, under = q.k + P.w; let r = wallUnder(q.behind); if (q.behind === null && under < rec.sid.length && rec.over[under] !== 0) r = wallUnder(rec.surfaces[rec.sid[under]]);
+    if (r === null) return; const o = P.eye, to = r.dir < 4 ? (r.plane - o.z) / d.z - t : (r.plane - o.x) / d.x - t; if (!(to < far)) return;
     const a = Math.max(0, to - step / 2), m = (Math.min(run, to + step / 2) - a) / (to + step / 2 - a); if (!(m >= 0.5)) return;
-    let by = A.banks.get(r); if (by === undefined) A.banks.set(r, by = []);
-    const b = by[dir] ??= bankOf(P, r, dir), p = A.p, c = A.c; b.s.plane = plane;
-    if (!pointOn(b.s, o, d, P.pix, p, null)) return;
-    p.i = q.k % W; p.j = (q.k / W) | 0; p.cy = Math.ceil(s.plane) - 1; p.v = Math.min(0.99, Math.max(1 - LOW, p.y - p.cy)); p.y = p.cy + p.v;
-    c[0] = b.base[0]; c[1] = b.base[1]; c[2] = b.base[2]; if (b.painter !== null) b.painter.color(b.s, p, b.base, c);
+    const A = P.state, p = A.p, c = A.c; let b = A.banks.get(r); if (b === undefined) A.banks.set(r, b = bankOf(P, r));
+    if (!pointOn(r, o, d, P.pix, p, null)) return;
+    p.i = q.k % P.w; p.j = (q.k / P.w) | 0; p.cy = Math.ceil(s.plane) - 1; p.v = Math.min(0.99, Math.max(1 - LOW, p.y - p.cy)); p.y = p.cy + p.v;
+    c[0] = b.base[0]; c[1] = b.base[1]; c[2] = b.base[2]; if (b.painter !== null) b.painter.color(r, p, b.base, c);
     for (let n = 0; n < 3; n++) out[n] = c[n] * f[n];
 }
-function bankOf(P, r, dir) {
-    const s = { ...r, dir, fc: FACE_CODE[dir], cell: null }; if (r.dir !== 0 && EARTH_UNDER.test(bare(r.type))) s.type = "minecraft:dirt";
-    const c = baseColor(P.ctx, s.kind, s.albedo, s.fc, s.flags, [0, 0, 0]); base(P, s, c); const o = P.surfaces?.of ? P.surfaces.of(s.type, false) ?? null : null;
-    return { s, base: c, painter: o !== null && o.color ? o : null };
+/** The side of a block that a pixel sees under water, or null. */
+const wallUnder = (s) => (s !== null && s.kind === 2 && s.dir > 1 && whole(s) ? s : null);
+function bankOf(P, r) {
+    const c = baseColor(P.ctx, r.kind, r.albedo, r.fc, r.flags, [0, 0, 0]); base(P, r, c); const o = P.surfaces?.of ? P.surfaces.of(r.type, false) ?? null : null;
+    return { base: c, painter: o !== null && o.color ? o : null };
 }
 /**
  * Stained glass: its dye's colour laid evenly over what is behind it, thicker along the frame and the glints. Measured on one recorded screen: light blue and red panes, each before

@@ -55,7 +55,7 @@ test("picture text: no film's picture is cut into cells, in no process, with the
         let whole = 0; for (let y = 0; y < p.h; y += 2) for (let x = 0; x < p.w; x += 2) { const k = y * p.w + x; if (o[k] === o[k + 1] && o[k] === o[k + p.w] && o[k] === o[k + p.w + 1]) whole++; }
         if (q.step > 0) assert.ok(whole < (p.w * p.h) / 4, `${f.view} ${process}: step ${q.step} is cells`);
     }
-    assert.deepEqual(last, ["d color"], "the one that needs the ladder's last steps");
+    assert.deepEqual(last, [], "none needs the ladder's last steps");
 });
 
 test("picture text: noise of every code there is, at every size, fits too", () => {

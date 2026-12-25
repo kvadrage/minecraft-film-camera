@@ -7,13 +7,14 @@ import { litWorld, pictureOf, run, shot } from "./photo_golden.mjs";
 import * as cap from "../../src/behavior_pack/scripts/core/capture_plan.js";
 import * as dev from "../../src/behavior_pack/scripts/core/develop.js";
 import * as px from "../../src/behavior_pack/scripts/core/pixel.js";
+import * as air from "../../src/behavior_pack/scripts/core/photo/air.js";
 import { createCompose, endCompose, stepCompose } from "../../src/behavior_pack/scripts/core/photo/compose.js";
 import { enlargeRows, moreTables, startEnlarge } from "../../src/behavior_pack/scripts/core/photo/enlarge.js";
 import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
-import { codeOf, codeRgb } from "../../src/behavior_pack/scripts/core/photo/palette.js";
+import { codeOf, codeRgb, labOf } from "../../src/behavior_pack/scripts/core/photo/palette.js";
 import * as patterns from "../../src/behavior_pack/scripts/core/photo/patterns.js";
-import { frameGround, preparePicture } from "../../src/behavior_pack/scripts/core/photo/picture.js";
-import { NEGATIVE, PROCESSES } from "../../src/behavior_pack/scripts/core/photo/processes.js";
+import { frameGround, picturePixel, preparePicture } from "../../src/behavior_pack/scripts/core/photo/picture.js";
+import { GREENS, NEGATIVE, onGreens, PROCESSES } from "../../src/behavior_pack/scripts/core/photo/processes.js";
 import { SETTINGS, settingOf } from "../../src/behavior_pack/scripts/core/photo/settings.js";
 
 /** @type {{ films: { view: string, h: any, px: string }[] }} */
@@ -78,6 +79,41 @@ test("night: it sees in the dark, and all of it lies on the green ramp", () => {
     const ramp = new Set(), o = [0, 0, 0]; for (let n = 0; n <= 20000; n++) { dev.rampColor(dev.NIGHT_RAMP, n / 20000, o); ramp.add(codeOf(o)); }
     for (const v of ["j", "k", "made", "shore"]) for (const c of new Set(pictureOf(film(v), [240, 180], "night").codes)) assert.ok(ramp.has(c), `${v} ${c}`);
 });
+test("night: one green for every step of lightness the eye sees, each beginning halfway from the last: no two of one lightness", () => {
+    const L = GREENS.map(([, code]) => { const [r, g, b] = codeRgb(code); return labOf(r, g, b)[0]; }), o = [0, 0, 0], light = (/** @type {number} */ y) => { dev.rampColor(dev.NIGHT_RAMP, y, o); return labOf(o[0] * 255, o[1] * 255, o[2] * 255)[0]; };
+    assert.equal(GREENS[0][0], 0); for (let n = 1; n < GREENS.length; n++) { const step = L[n] - L[n - 1]; assert.ok(step > 3 && step < 12, `${n}: ${step}`); assert.ok(Math.abs(light(GREENS[n][0]) - (L[n] + L[n - 1]) / 2) < 1.5, `${n} begins at ${light(GREENS[n][0])}, between ${L[n - 1]} and ${L[n]}`); }
+    for (const v of ["j", "torches"]) { const own = new Set(GREENS.map((g) => g[1])); for (const c of new Set(pictureOf(film(v), [240, 180], "night").codes)) assert.ok(own.has(c), `${v} ${c}`); }
+});
+test("night: a mark that is hardly there turns no part of a face to another green, a strong one still does; no face and no mark takes the green of the sky it ends in", () => {
+    const step = (/** @type {number} */ y) => { let n = 0; while (n < GREENS.length - 1 && y >= GREENS[n + 1][0]) n++; return n; }; let turned = 0, all = 0;
+    for (let m = 0.03; m < 0.97; m += 0.0017) {
+        const n = step(m), wide = (GREENS[n + 1]?.[0] ?? 1) - GREENS[n][0]; for (const y of [m - 0.2 * wide, m + 0.2 * wide]) { all++; if (step(y) !== n) turned++; assert.equal(step(onGreens(m, y, 0, 0.5)), n, `${m} ${y}`); }
+        assert.ok(step(onGreens(m, m + 1.6 * wide, 0, 0.5)) > n || n === GREENS.length - 1, `a strong mark on ${m}`);
+        for (const sky of [0.3, 0.43, 0.6]) for (const side of [-1, 1]) for (const y of [m - 0.1, m, m + 0.1]) { const v = onGreens(m, y, side, sky), at = step(v); assert.notEqual(at, step(sky), `${m} ${y} before ${sky}`); if (n !== step(sky)) assert.equal(at > step(sky), n > step(sky), `${m} ${y}: on its own side of ${sky}`); else assert.equal(Math.sign(at - step(sky)), side); }
+    }
+    assert.ok(turned > 0.15 * all, `without the rule ${turned} of ${all} did`);
+});
+test("night: a lawn keeps its marks: one of nearly half a green's width shows on most faces, or a meadow is one plain green", () => {
+    const step = (/** @type {number} */ y) => { let n = 0; while (n < GREENS.length - 1 && y >= GREENS[n + 1][0]) n++; return n; }; let shown = 0, all = 0;
+    for (let m = 0.03; m < 0.97; m += 0.0017) {
+        const n = step(m), wide = (GREENS[n + 1]?.[0] ?? 1) - GREENS[n][0], at = [-0.45, 0, 0.45].map((k) => step(onGreens(m, m + k * wide, 0, 0.5))); all++;
+        assert.ok(at[0] <= at[1] && at[1] <= at[2], `${m}: a dark mark is never lighter`); if (at[0] !== at[2]) shown++;
+    }
+    // with 0.6 of the way and marks at 0.8 of their strength: 0.3 of the faces
+    assert.ok(shown > 0.6 * all, `${shown} of ${all}`);
+});
+test("night: a chimney keeps its whole outline before the sky, whatever it is built of", () => {
+    let without = 0; const out = [0, 0, 0], code = (/** @type {any} */ P, /** @type {number} */ i, /** @type {number} */ j) => { picturePixel(P, i, j, out); return PROCESSES.night.air.code(P, out); };
+    for (const type of ["cobblestone", "stone", "brick_block", "oak_planks", "stone_bricks", "sandstone"]) {
+        const { world: w, adapter } = litWorld(() => ({ L: 4, S: 4 }), {}); w.fill(-3, 40, 14, 3, 100, 14, type); const f = shot("chimney", adapter, 3, { tod: 18000, yaw: 0, pitch: -25, reach: 108 }), { P, open } = prepared(f, [120, 90], "night"), codes = pictureOf(f, [120, 90], "night").codes; let edges = 0;
+        for (let j = 0; j < 90; j++) for (let i = 0; i < 119; i++) {
+            const k = j * 120 + i, a = px.kindOf(open.words[k] >>> 0), b = px.kindOf(open.words[k + 1] >>> 0); if (Math.min(a, b) !== px.KIND_SKY || Math.max(a, b) !== px.KIND_BLOCK) continue;
+            edges++; if (code(P, i, j) === code(P, i + 1, j)) without++; assert.notEqual(codes[k], codes[k + 1], `${type} at ${i},${j} runs into the sky`);
+        }
+        assert.ok(edges > 150, `${type}: ${edges}`);
+    }
+    assert.ok(without > 60, `without the look ahead ${without} pixels of the outlines are the sky's green`);
+});
 test("night: a far mountain sinks into the sky behind it: no rim along its outline is brighter than that sky", () => {
     // 0.2.1's rule, the haze in the horizon's colour, gave 90 of 144 (j, twilight) and 150 of 158 (k, midnight), up to 42 of 255 brighter. The sky itself goes in steps, up to 18 each:
     // it is the brightest of it within three pixels that counts.
@@ -117,6 +153,23 @@ test("night and negative: land met past the reach goes on from the land that was
         }
     }
     assert.ok(seen >= 30, `${seen}`);
+});
+
+test("night: land met past the reach is land by night and at dusk in rain as well: dark under the open sky's level, fading as land does", () => {
+    // by day (the test above) the fog hides whether it is drawn as land or as the sky: here it stands 64 blocks away, where the chunks before it are not loaded
+    for (const [tod, wx, level] of /** @type {const} */ ([[18000, "clear", 4], [12600, "rain", 9]])) {
+        const { adapter, world: w } = litWorld(() => ({ L: level, S: level }), {}); for (let n = -8; n < 8; n++) w.unloaded.add(n + ",3"); w.fill(-90, 40, 64, 90, 90, 64, "stone"); assert.equal(dev.openSkyLevel(tod, wx), level);
+        const f = shot("met", adapter, 3, { tod, wx, yaw: 0, pitch: -14, reach: 108, land: 144 }), { P } = prepared(f, [120, 90], "night"), A = P.state, out = [0, 0, 0];
+        const own = dev.nightBrightness(level, false) * (0.299 * air.LAND_TONE[0] + 0.587 * air.LAND_TONE[1] + 0.114 * air.LAND_TONE[2]); let land = 0;
+        for (let i = 42; i < 78; i++) {   // (farther to the sides rain has swallowed it)
+            let top = 0; while (top < 90 && air.landAt(P, i, top) === 0) top++; assert.ok(top > 2 && top < 85, `${wx} column ${i}: ${top}`); picturePixel(P, i, top - 1, out); const sky = out[0];
+            for (let j = top; j < Math.min(90, top + 20); j++) {
+                const t = air.landAt(P, i, j); if (t === 0) break; picturePixel(P, i, j, out); land++; const s = Math.min(1, Math.max(0, (t - A.fog0) / (A.fog1 - A.fog0))), want = own + (sky - own) * s * s;
+                assert.ok(Math.abs(out[0] - want) < 0.03 && (wx === "clear" || out[0] < sky - 0.1), `${tod} ${wx} ${i},${j}, ${t.toFixed(0)} blocks away: ${out[0].toFixed(3)}, not ${want.toFixed(3)}; the sky over it ${sky.toFixed(3)}`);
+            }
+        }
+        assert.ok(land > 300, `${land}`);
+    }
 });
 
 // ---- infrared ----

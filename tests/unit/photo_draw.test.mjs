@@ -13,6 +13,7 @@ import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.j
 import { codeRgb } from "../../src/behavior_pack/scripts/core/photo/palette.js";
 import { OWNER } from "../../src/behavior_pack/scripts/core/photo/compose.js";
 import { depthDistance, depthOf } from "../../src/behavior_pack/scripts/core/pixel.js";
+import * as px from "../../src/behavior_pack/scripts/core/pixel.js";
 import { PROCESSES } from "../../src/behavior_pack/scripts/core/photo/processes.js";
 import { PHOTO_SETTING, SETTINGS } from "../../src/behavior_pack/scripts/core/photo/settings.js";
 
@@ -182,9 +183,10 @@ function crown(/** @type {string} */ type, /** @type {number} */ z, /** @type {(
     /** the pixels where a leaf stood and something else shows, by what shows */ const holes = new Map(); let leaves = 0, closed = 0;
     solid.forEach((s, k) => { if (name(s).endsWith("leaves")) leaves++; if (name(s).endsWith("leaves") && name(shown[k]) !== name(s)) { const q = name(shown[k]); if (!holes.has(q)) holes.set(q, []); holes.get(q).push(k); } else if (!name(s).endsWith("leaves")) { assert.ok(name(shown[k]) === name(s) || name(shown[k]).endsWith("leaves"), `${k}`); if (name(shown[k]) !== name(s)) closed++; } });
     // where the pixel's ray meets the crown's near side: [x, y] in blocks
-    const at = (/** @type {number} */ k) => { const a = Math.tan(Math.PI / 6), i = k % 240, j = (k / 240) | 0; return [0.5 - ((i + 0.5) / 120 - 1) * a * (4 / 3) * (z - 0.5), 65.62 + (1 - (j + 0.5) / 90) * a * (z - 0.5)]; };
+    const at = (/** @type {number} */ k) => crownAt(k, z);
     return { f, e, E, holes, leaves, /** what the capture saw through a leaf's gap, two pixels wide, and the leaf took back */ closed, at, share: (holes.get("sky") ?? []).length / leaves, words: e.frame.words };
 }
+const crownAt = (/** @type {number} */ k, /** @type {number} */ z) => { const a = Math.tan(Math.PI / 6), i = k % 240, j = (k / 240) | 0; return [0.5 - ((i + 0.5) / 120 - 1) * a * (4 / 3) * (z - 0.5), 65.62 + (1 - (j + 0.5) / 90) * a * (z - 0.5)]; };
 /** Blocks from a place on the crown's side to its rim. */
 const toRim = (/** @type {number[]} */ [x, y]) => Math.min(x + 4, 5 - x, y - 63, 70 - y);
 
@@ -231,6 +233,22 @@ test("draw: a pixel that looks through a hole is marked, and only it; the sun be
     w.fill(-10, 58, -6, -10, 66, 7, "oak_leaves"); const { f, c } = rgb(), edge = enlarge(/** @type {any} */ (run(openFilmSteps(f.px, f.h))), f.h, 240, 180).frame.rec.edge, there = [...disc].filter((k) => edge[k] === HOLE);
     assert.ok(there.length > 5, `${there.length} holes before the disc`); for (const k of there) assert.ok(c[k][2] < 200 && c[k][0] > 150, `${k}: ${c[k]}`);
     assert.ok([...disc].some((k) => edge[k] !== HOLE && Math.min(...c[k]) > 235), "past the rim the disc is white");
+});
+
+test("draw: no single bright speck in a crown: a gap the capture saw alone is leaves again, a hole far from the rim shows nothing, and none shows the ground", () => {
+    for (const type of ["oak_leaves", "birch_leaves", "spruce_leaves"]) {
+        // a crown the capture saw no gap in, and in the middle of it, each for itself, gaps of one pixel or of two
+        const { f } = crown(type, 8), seen = (/** @type {number[]} */ gap) => {
+            const open = /** @type {any} */ (run(openFilmSteps(f.px, f.h))), { rec, words } = open, S = rec.surfaces, there = []; assert.equal(S[rec.sid[0]].kind, px.KIND_SKY);
+            for (let j = 38; j < 56; j += 6) for (let i = 46; i < 78; i += 6) for (const b of gap) { const k = j * 120 + i + b; assert.match(S[rec.sid[k]].type, /leaves$/); rec.sid[k] = rec.sid[0]; words[k] = words[0]; there.push(k); }
+            const shown = enlarge(open, f.h, 240, 180).frame.rec; let n = 0; for (const k of there) for (const K of [0, 1, 240, 241]) if (S[shown.sid[2 * ((k / 120) | 0) * 240 + 2 * (k % 120) + K]].kind === px.KIND_SKY) n++; return n / 4 / there.length;
+        };
+        assert.equal(seen([0]), 0, `${type}: gaps of one pixel`); assert.ok(seen([0, 1]) > 0.1, `${type}: gaps of two ${seen([0, 1])}`);
+    }
+    for (const type of ["oak_leaves", "birch_leaves"]) for (const k of crown(type, 10).holes.get("sky")) { const r = toRim(crownAt(k, 10)); assert.ok(r < 0.95, `${type}: ${r} blocks from the rim`); }
+    // a hill's top behind the crown's foot: its ground shows through no hole, the sky above it does
+    const hill = crown("oak_leaves", 8, (w) => w.fill(-30, 50, 11, 30, 61, 60, "grass_block").fill(-30, 62, 20, 30, 62, 60, "grass_block")), S = hill.e.frame.rec.surfaces; let ground = 0;
+    for (const k of hill.holes.get("grass_block") ?? []) if (S[hill.e.frame.rec.sid[k]].dir === 0) ground++; assert.equal(ground, 0); assert.ok(hill.holes.get("sky").length > 100);
 });
 
 test("draw: a picture without near leaves is enlarged as before, and holes are looked for a few rows at a time", () => {
