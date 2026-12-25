@@ -4,6 +4,7 @@
 // shares of it, mean 1), the rest are our own estimates from the recorded game screens (mean colours only).
 import { blockColor } from "../../data/block_colors_v1.js";
 import { textureColor } from "../develop.js";
+import { HEAT_AMBIENT, HEAT_LIGHT, HEAT_ORGANIC } from "../pixel.js";
 import { rng, MATERIAL_BLOCKS } from "./looks.js";
 import { kept } from "./plants.js";
 import { Art, bake, mix, dim } from "./raster.js";
@@ -56,7 +57,7 @@ const stones = (brick) => (d, w, h) => kept(`st${brick}${w}x${h}`, () => {
 });
 const plain = (c, g = 0) => (d, w, h) => kept(`pl${c}${w}x${h}${g}`, () => bake(new Art(Math.max(1, Math.round(w)), Math.max(1, Math.round(h))).rect(0, 0, 63, 63, c, g)));
 
-/** 0.2.1's colour of a block's top in full daylight, 0..255 */
+/** 0.2.1's colour of a block's top in full daylight, 0..255. @param {string} name without "minecraft:" */
 export function typeColour(name) {
     return kept("col" + name, () => {
         const m = MATERIAL_BLOCKS[name] ?? MATERIAL_BLOCKS["minecraft:" + name], e = blockColor("minecraft:" + name);
@@ -65,7 +66,15 @@ export function typeColour(name) {
         const c = textureColor(albedo, 0); return [c[0], c[1], c[2]];
     });
 }
+/** 0.2.1's palette entry of a block, for its pixels' words. @param {string} name without "minecraft:" */
 export const albedoOf = (name) => MATERIAL_BLOCKS[name]?.[0] ?? blockColor("minecraft:" + name)?.albedo ?? 11;
+/** The families of thin.js that grow, and what only stands like a plant. */
+const GROWS = new Set(["plant", "bamboo", "vine", "litter", "lily"]), NO_PLANT = new Set(["web", "pointed_dripstone"]);
+/**
+ * The heat of a thin thing, for the infrared picture: a light, something that grows, or neither. For every block thin.js lists it is what capture.js blockHeat gives
+ * a block of that type (photo_shapes.test.mjs); this side of the film may not import that one. @param {string} fam thin.js kindOf's @param {string} name
+ */
+export const thinHeat = (fam, name) => blockColor("minecraft:" + name)?.hot ? HEAT_LIGHT : GROWS.has(fam) && !NO_PLANT.has(name) ? HEAT_ORGANIC : HEAT_AMBIENT;
 const isStone = (name) => !/oak|spruce|birch|jungle|acacia|cherry|mangrove|bamboo|crimson|warped/.test(name);
 
 // ---- fences, gates, walls ----
@@ -129,7 +138,7 @@ function arms(v, two, k, tex, at) {
     if (z) { const a = v & N ? 0 : 8, b = v & S ? 16 : 8; if (two) out.push(sheet([8, 0, a], [0, 0, b - a], [0, 16, 0], tex(a, b), 0.6 * k)); else { out.push(face(4, at, 0, a, 16 - at, 16, b, tex(16 - b, 16 - a), 0.6 * k), face(5, at, 0, a, 16 - at, 16, b, tex(a, b), 0.6 * k)); } }
     return out;
 }
-/** Stained glass has no lines of its own here: its frame is only a thicker tint, which the air plug-in lays over what is behind it (air.js stain). */
+/** Stained glass has no lines of its own here: its frame is only a thicker tint, which air.js lays over what is behind it (stain). */
 const STAINED = /_stained_glass/;
 const pane = (v, name) => ({ near: STAINED.test(name) ? [] : arms(v, false, 1.06, glassFace, 7), far: null, farAt: 99, colour: glassColour(name), glass: true });
 /** Whole glass blocks: the faces a ray struck (v: a bit per direction). */
@@ -141,8 +150,8 @@ const bars = (v) => ({ near: arms(v, true, 1.2, barFace, 8), far: null, farAt: 9
 const FLAMES = { torch: [[255, 214, 92], [255, 250, 206], [236, 148, 48]], soul_torch: [[110, 236, 240], [220, 255, 255], [40, 160, 190]], redstone_torch: [[255, 90, 60], [255, 190, 170], [190, 20, 12]], unlit_redstone_torch: [[96, 30, 22], [120, 44, 34], [70, 20, 16]], copper_torch: [[130, 240, 150], [226, 255, 226], [60, 170, 90]] };
 const stick = (name) => kept("tk" + name, () => { const a = new Art(2, 10), f = FLAMES[name] ?? FLAMES.torch; for (let y = 0; y < 8; y++) { a.set(0, y, dim([126, 97, 58], 0.94 + (y % 3) * 0.05)); a.set(1, y, dim([96, 72, 40], 0.94 + ((y + 1) % 3) * 0.05)); } a.set(0, 8, f[0]).set(1, 8, f[2]).set(0, 9, f[1]).set(1, 9, f[0]); return bake(a); });
 const flame = (name) => kept("tf" + name, () => { const f = FLAMES[name] ?? FLAMES.torch; return bake(new Art(2, 2).rect(0, 0, 1, 1, f[1]).set(1, 0, f[0])); });
-/** Seen small: the stick with the flame a texel wider, as the eye takes it. */
-const torchFar = (name) => kept("tb" + name, () => { const a = new Art(16, 16), f = FLAMES[name] ?? FLAMES.torch; a.rect(8, 0, 9, 7, [111, 85, 49]); return bake(a); });
+/** Seen small: the stick, and the flame as a light of its own over it (torchDot), a texel wider, as the eye takes it. */
+const torchFar = (name) => kept("tb" + name, () => bake(new Art(16, 16).rect(8, 0, 9, 7, [111, 85, 49])));
 const torchDot = (name) => kept("td" + name, () => { const f = FLAMES[name] ?? FLAMES.torch; return bake(new Art(1, 1).set(0, 0, mix(f[0], f[1], 0.35))); });
 function torch(v, name) {
     const t = stick(name), near = [], q = (p, a, b, n, k) => near.push({ q: s16(p), a: s16(a), b: s16(b), n, tex: t, k });

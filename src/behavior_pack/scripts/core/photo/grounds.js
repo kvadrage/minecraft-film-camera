@@ -86,7 +86,7 @@ const FACES = {
     crafting_table: "122 74 43  103 85 57  76 61 38",
 };
 /** What a shape is made of. Bedrock names cobblestone stairs stone_stairs. */
-const MADE_OF = { stone_stairs: "cobblestone", normal_stone_stairs: "stone", normal_stone_slab: "stone", stone_slab: "smooth_stone", stone_block_slab: "smooth_stone", bricks: "brick_block", coarse_dirt: "coarse_dirt", light_gray_carpet: "light_gray_wool", silver_wool: "light_gray_wool" };
+const MADE_OF = { stone_stairs: "cobblestone", normal_stone_stairs: "stone", normal_stone_slab: "stone", stone_slab: "smooth_stone", stone_block_slab: "smooth_stone", bricks: "brick_block", light_gray_carpet: "light_gray_wool", silver_wool: "light_gray_wool" };
 const SHAPE = /^(?:double_)?(.+?)(?:_double)?_(?:slab|stairs|wall|carpet|fence|fence_gate|pressure_plate)$/;
 const READY = new Map();
 

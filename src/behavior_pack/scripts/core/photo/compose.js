@@ -1,13 +1,13 @@
-// The development's side: the listed cells and the mobs drawn over what the rays found (raster.js), and the result written into COPIES of the frame's own
-// tables, so that light, haze and the other lanes' plug-ins go on working on them: a pixel mostly covered becomes a surface of ours (part OWNER: its colour,
+// Thin things, plants and mobs join the picture: the listed cells and the mobs are drawn over what the rays found (raster.js), and the result goes into COPIES of the
+// frame's own tables, so that light, haze and the patterns go on working on them: a pixel mostly covered becomes a surface of ours (part OWNER: its colour,
 // its cell's light, its distance), one covered a little or in a mob's shadow a copy of the surface behind it (part CLONE) painted through that surface's
 // own painter. Work in small steps: one cell, one mob or a few hundred pixels each. Pure, deterministic, no Minecraft imports.
-import { depthCode, KIND_BLOCK, KIND_ENTITY, FLAG_EMISSIVE } from "../pixel.js";
-import { shapeOf, typeColour, albedoOf, SHADE } from "./blocks.js";
+import { depthCode, KIND_BLOCK, KIND_ENTITY, FLAG_EMISSIVE, HEAT_BODY } from "../pixel.js";
+import { shapeOf, typeColour, albedoOf, thinHeat, SHADE } from "./blocks.js";
 import { bare } from "./looks.js";
 import { mobModel, boxModel } from "./mobs.js";
 import { infoOf, picturePixel, today } from "./picture.js";
-import { plantOf, CANE_FAR } from "./plants.js";
+import { plantOf, CANE_FAR, PLAINS } from "./plants.js";
 import { createCanvas, moreCanvas, drawQuad, drawPending, drawShadow, surfaceDepth, backDepth, cellHash } from "./raster.js";
 import { pointOn, createPoint, overId, UP, DOWN, NORTH, SOUTH, EAST, WEST } from "./surface.js";
 import { kindOf, statesOf, THIN_FAR } from "./thin.js";
@@ -15,26 +15,25 @@ import { kindOf, statesOf, THIN_FAR } from "./thin.js";
 const RED = 0.299, GREEN = 0.587, BLUE = 0.114;
 const lightness = (r, g, b) => RED * r + GREEN * g + BLUE * b;
 
-/** The parts this plug-in paints. */
+/** The parts of a surface painted here. */
 export const OWNER = 1, CLONE = 2;
-const PLAINS = [146, 188, 88];
 /** The grass ground of the plains in full light (develop.js TINT_TEXTURE over its table's entry), 0..1. */
 const GROUND = [82 / 255, 105.5 / 255, 51 / 255];
 /** From this many texels a pixel on a plant is one sheet turned to the eye. */
 const FLAT_FROM = 3.4;
 /** Built things and mobs are drawn from a sharper level of their pictures than one texel a pixel: their thin lines count more than their smoothness. */
 const SHARP = 0.75;
-/** What grows in masses (grass, dry grass, crops) from a softer one: sampled texel by texel a meadow flickers from pixel to pixel (measured over the exam views:
- * grain 1.47 -> 1.38, dE and ssim the same). A flower, cane or a sapling stands alone and is drawn at a texel a pixel: any softer, a far poppy is a brown spot
- * and cane a green smear. */
-const MASS_SOFT = 1.5, inMass = (p) => p.green === true || p.mass === true || p.shape === "#";
-
 /** A mob or a cell drawn with fewer texels a pixel than this is large in the picture: each of its faces is a step of its own. */
 const NEAR = 1.2;
+/** Every SAMPLE-th pixel is asked for the photo's most common grass. */
+const SAMPLE = 16;
+/** Rows beside the foot's own that are asked for a plant's ground too. */
+const ASIDE = [0, 1, -1, 2, -2];
+/** The stages of the work, in their order. */
+const COPIES = 0, CANVAS = 1, GRASS = 2, CELLS = 3, CHOOSE = 4, DRAW = 5, TONES = 6, CALM = 7, SETTLE = 8, SHADE_ONLY = 9, DONE = 10;
 
-/** What the choices of a variant change: far: the farthest plant or thin thing drawn, in blocks; on or off: mobs, their shadows, keep (panes' and doors' looks on
- * the engine's box), lace (holes in near leaves, leaves.js); flat: see FLAT_FROM. */
-export const BEST = Object.freeze({ far: THIN_FAR, mobs: true, shadows: true, keep: true, lace: true, flat: FLAT_FROM, fine: true });
+/** What a photo is composed with. far: the farthest plant or thin thing drawn, in blocks; mobs, shadows: whether mobs and their shadows are. */
+export const BEST = Object.freeze({ far: THIN_FAR, mobs: true, shadows: true });
 
 /** The same picture with the cover of two sheets behind each other: a crossed plant seen as one sheet. */
 const doubled = new WeakMap();
@@ -47,16 +46,17 @@ function twice(tex) {
     return t;
 }
 
-/** @param {any} P picture.js preparePicture's, its tables still the frame's own @param {any[]} cells the thin things, settled @param {any[]} beasts the mobs, placed: both as film.js openFilmSteps gives them */
-export function createCompose(P, cells, beasts, opt = BEST) {
-    const rec = P.rec, S = {
-        P, opt, beasts, rec0: rec, words0: P.words, plane0: P.plane ?? null, n0: rec.surfaces.length, C: null, cells, found: [], order: new Float64Array(0), at: 0, stage: COPIES, k: 0, owners: [null], clones: new Map(),
-        grass: [1, 1, 1], ground: GROUND, tints: new Map(), areas: new Map(), pt: createPoint(), bg: [0, 0, 0], f: [1, 1, 1], under: null, stats: { cells: 0, mobs: 0, owned: 0, cloned: 0, mobPixels: new Map() },
+/** @param {any} P picture.js preparePicture's, its tables still the frame's own @param {any[]} cells the thin things, settled @param {any[]} beasts the mobs, placed: both as film.js openFilmSteps gives them @param {Readonly<{ far: number, mobs: boolean, shadows: boolean }>} [options] */
+export function createCompose(P, cells, beasts, options = BEST) {
+    const rec = P.rec;
+    return {
+        P, options, beasts, rec0: rec, words0: P.words, plane0: P.plane ?? null, n0: rec.surfaces.length, C: null, cells, found: [], order: new Float64Array(0), at: 0, stage: COPIES, owners: [null], clones: new Map(),
+        grass: [1, 1, 1], ground: GROUND, tints: new Map(), areas: new Map(), pt: createPoint(), bg: [0, 0, 0], f: [1, 1, 1], under: null,
     };
-    return S;
 }
-/** Lets go of the drawing once the picture is done. It and the picture's state point at each other: left so, 3.4 MB of tables stay after every development until the engine's collector looks for such rings. */
+/** Lets go of the drawing once the picture is done. It and the picture's state point at each other: left so, 3.4 MB of tables stay after every development until the engine's collector looks for such rings. @param {any} S */
 export function endCompose(S) { const R = S.P.rec.surfaces; for (let id = S.n0; id < R.length; id++) if (R[id].S) R[id].S = null; S.P = S.C = null; }
+
 /** Copies, a table or two in a step: what the frame holds stays as it was. @returns {boolean} whether there are more to make */
 function copies(S) {
     const { P, rec0: rec } = S;
@@ -64,10 +64,11 @@ function copies(S) {
         case 0: P.rec = { ...rec, surfaces: rec.surfaces.slice(), overs: rec.overs.slice(), sid: rec.sid.slice(), layers: new Map(rec.layers ?? []) }; return true;
         case 1: P.rec.over = rec.over.slice(); P.rec.light = rec.light.slice(); return true;
         case 2: P.words = P.words.slice(); return true;
-        // the air plug-in's plane (corner levels, the water's colour) tells of what the ray found: a pixel of ours gets none, what lies behind it keeps its own
+        // air.js's plane (corner levels, the water's colour) tells of what the ray found: a pixel of ours gets none, what lies behind it keeps its own
         default: if (S.plane0 !== null) P.plane = S.plane0.slice(); return false;
     }
 }
+const grown = (s) => s.tint !== null && s.tint !== undefined && s.type === "minecraft:grass_block", overPlains = (t) => t.map((v, c) => v / PLAINS[c]);
 /** The biome's tint most of the photo's grass has: for what stands where the photo shows no ground (tintAt). */
 function sampleGrass(S, from, to) {
     const rec = S.rec0, seen = (S.seen ??= new Map()); S.most ??= 0;
@@ -79,7 +80,7 @@ function sampleGrass(S, from, to) {
 }
 /** What there is to draw, some of it in a step. */
 function chooseCells(S, from, to) {
-    const { C, opt } = S, far = opt.far * opt.far, todo = S.found;
+    const { C, options } = S, far = options.far * options.far, todo = S.found;
     for (let n = from; n < to; n++) {
         const q = S.cells[n];
         const x = q.x + 0.5 - C.ex, y = q.y + 0.5 - C.ey, z = q.z + 0.5 - C.ez, d = x * x + y * y + z * z, k = kindOf(q.type);
@@ -90,9 +91,9 @@ function chooseCells(S, from, to) {
 }
 /** The mobs, and all in order: near things first, what is behind them is then skipped a pixel at a time. */
 function choose(S) {
-    const { C, opt } = S, todo = S.found;
+    const { C, options } = S, todo = S.found;
     S.ground = GROUND.map((v, c) => v * S.grass[c]);
-    if (opt.mobs) for (const e of S.beasts) {
+    if (options.mobs) for (const e of S.beasts) {
         const x = (e.min.x + e.max.x) / 2 - C.ex, y = (e.min.y + e.max.y) / 2 - C.ey, z = (e.min.z + e.max.z) / 2 - C.ez;
         if (x > e.min.x - e.max.x && x < e.max.x - e.min.x && z > e.min.z - e.max.z && z < e.max.z - e.min.z && Math.abs(y) < e.max.y - e.min.y) continue;   // the eye inside it
         todo.push({ d: x * x + y * y + z * z, q: null, e });
@@ -102,9 +103,6 @@ function choose(S) {
     S.order = keys.sort();
 }
 
-const SAMPLE = 16, grown = (s) => s.tint !== null && s.tint !== undefined && s.type === "minecraft:grass_block", overPlains = (t) => t.map((v, c) => v / PLAINS[c]);
-/** Rows beside the foot's own that are asked too. */
-const ASIDE = [0, 1, -1, 2, -2];
 /**
  * The grass tint of a plant whose foot is at (x, y, z) from the eye: of the ground the photo shows there. One mean for the whole photo gave the plains' tufts the blue of
  * the hills behind them (view m). Where its ground is hidden: that of the last plant of the same 8 x 8 blocks that showed its own, else the photo's most common one.
@@ -123,7 +121,7 @@ function tintAt(S, q, x, y, z) {
     return S.areas.get(area) ?? S.grass;
 }
 
-/** One step. @returns {boolean} whether there is more to do */
+/** One step. @param {any} S @returns {boolean} whether there is more to do */
 export function stepCompose(S) {
     if (S.stage === COPIES) return copies(S) || next(S, CANVAS);
     if (S.stage === CANVAS) {
@@ -147,7 +145,6 @@ export function stepCompose(S) {
         default: return false;
     }
 }
-const DRAW = 0, TONES = 1, CALM = 2, SETTLE = 3, SHADE_ONLY = 4, DONE = 5, COPIES = 6, CANVAS = 7, CHOOSE = 8, GRASS = 9, CELLS = 10;
 const next = (S, stage) => { S.stage = stage; S.at = 0; return true; };
 /** The next `most` of `n` things: work(S, from, to). @returns {boolean} whether some are left */
 function some(S, n, most, work) { const from = S.at, to = Math.min(n, from + most); work(S, from, to); S.at = to; return to < n; }
@@ -188,6 +185,7 @@ function calmPixels(S, from, to) {
     }
 }
 
+/** Who draws: a thing or a mob, what its surfaces and its pixels' words say of it. @returns {number} its number, 0: there are too many */
 function owner(S, type, x, y, z, light, emissive, entity, heat) {
     const id = S.owners.length;
     if (id > 65000) return 0;
@@ -199,12 +197,10 @@ function owner(S, type, x, y, z, light, emissive, entity, heat) {
 function drawCell(S, q, d2) {
     const C = S.C, k = kindOf(q.type), x = q.x - C.ex, y = q.y - C.ey, z = q.z - C.ez;
     const depth = Math.max(0.3, (x + 0.5) * C.f.x + (y + 0.5) * C.f.y + (z + 0.5) * C.f.z);
-    S.stats.cells++;
     if (k.fam === "plant") { drawPlant(S, q, k, x + q.ox, y - q.sink, z + q.oz, 16 * C.pix * depth); return; }
     const px = 16 * C.pix * depth * SHARP;
-    const s = shapeOf(k.fam, k.name, q.v);
-    if (s === null || (s.keep && !S.opt.keep)) return;
-    const o = owner(S, q.type, q.x + 0.5, q.y + 0.5, q.z + 0.5, q.light, s.emissive === true, false, 0);
+    const s = shapeOf(k.fam, k.name, q.v); if (s === null) return;
+    const o = owner(S, q.type, q.x + 0.5, q.y + 0.5, q.z + 0.5, q.light, s.emissive === true, false, thinHeat(k.fam, k.name));
     if (o === 0) return;
     const tint = s.colour ? [s.colour[0] / 255, s.colour[1] / 255, s.colour[2] / 255] : s.tinted ? tintAt(S, q, x + 0.5, y, z + 0.5) : null, bias = s.keep ? 1 + 0.1 / Math.sqrt(d2) : 1;
     if (s.far !== null && px > s.farAt) {
@@ -239,42 +235,42 @@ const X0 = 0.05, X1 = 0.95;
 /** With fewer texels a pixel than this a tuft stands right before the lens (a texel covers three pixels or more: 2 blocks at 160 x 120, 3 at 240 x 180). */
 const CLOSE = 0.3;
 function drawPlant(S, q, k, x, y, z, texels) {
-    const C = S.C, sheet = texels > S.opt.flat, hash = cellHash(q.x, q.y, q.z), cane = k.name === "reeds", p = plantOf(k.name, cane ? { top: !S.cane.has(q.x + "," + (q.y + 1) + "," + q.z) } : statesOf(k.name, q.v), cane ? cellHash(q.x, 0, q.z) + q.y : hash);
+    const C = S.C, sheet = texels > FLAT_FROM, hash = cellHash(q.x, q.y, q.z), cane = k.name === "reeds", p = plantOf(k.name, cane ? { top: !S.cane.has(q.x + "," + (q.y + 1) + "," + q.z) } : statesOf(k.name, q.v), cane ? cellHash(q.x, 0, q.z) + q.y : hash);
     if (p === null) return;
-    const px = inMass(p) && !S.opt.fine ? texels * MASS_SOFT : texels;
-    const h = p.tall ?? 1, tex = p.close !== undefined && texels < CLOSE ? p.close() : p.tex, o = owner(S, q.type, q.x + 0.5 + q.ox, q.y + h / 2, q.z + 0.5 + q.oz, q.light, false, false, 0);
+    const h = p.tall ?? 1, tex = p.close !== undefined && texels < CLOSE ? p.close() : p.tex, o = owner(S, q.type, q.x + 0.5 + q.ox, q.y + h / 2, q.z + 0.5 + q.oz, q.light, false, false, thinHeat(k.fam, k.name));
     if (o === 0) return;
     let tint = p.own || p.dry ? null : tintAt(S, q, x + 0.5, y, z + 0.5);
     if (p.green) S.owners[o].green = true;
     if (p.own) { const c = typeColour(k.name); tint = [c[0] / 255, c[1] / 255, c[2] / 255]; }
-    const per = px * (16 / 14.4) * 0.8;   // sixteen texels over 0.9 x sqrt 2 blocks, seen slanted
+    const per = texels * (16 / 14.4) * 0.8;   // sixteen texels over 0.9 x sqrt 2 blocks, seen slanted
     if (p.shape === "|" && texels > CANE_FAR) {
         drawQuad(C, x + X0, y, z + X0, X1 - X0, 0, X1 - X0, 0, h, 0, p.far(), per * 1.25, 1, tint, o, 1);
         drawQuad(C, x + X1, y, z + X0, X0 - X1, 0, X1 - X0, 0, h, 0, p.far(), per * 1.25, 1, tint, o, 1);
         return;
     }
-    if (p.shape === "|") { billboard(C, p.tex, x + 0.5, y, z + 0.5, p.wide, h, px, 1, tint, o); return; }
+    if (p.shape === "|") { billboard(C, p.tex, x + 0.5, y, z + 0.5, p.wide, h, texels, 1, tint, o); return; }
     if (p.shape === "#") {
-        if (sheet) { billboard(C, twice(p.tex), x + 0.5, y, z + 0.5, 1, h, px, 1, tint, o); return; }
+        if (sheet) { billboard(C, twice(p.tex), x + 0.5, y, z + 0.5, 1, h, texels, 1, tint, o); return; }
         for (const e of [0.25, 0.75]) {
-            drawQuad(C, x, y, z + e, 1, 0, 0, 0, h, 0, p.tex, px, 1, tint, o, 1);
-            drawQuad(C, x + e, y, z, 0, 0, 1, 0, h, 0, p.tex, px, 1, tint, o, 1);
+            drawQuad(C, x, y, z + e, 1, 0, 0, 0, h, 0, p.tex, texels, 1, tint, o, 1);
+            drawQuad(C, x + e, y, z, 0, 0, 1, 0, h, 0, p.tex, texels, 1, tint, o, 1);
         }
         return;
     }
-    if (sheet) billboard(C, twice(p.tex), x + 0.5, y, z + 0.5, 0.95, h, px, 1, tint, o);
+    if (sheet) billboard(C, twice(p.tex), x + 0.5, y, z + 0.5, 0.95, h, texels, 1, tint, o);
     else {
         drawQuad(C, x + X0, y, z + X0, X1 - X0, 0, X1 - X0, 0, h, 0, tex, per, 1, tint, o, 1);
         drawQuad(C, x + X1, y, z + X0, X0 - X1, 0, X1 - X0, 0, h, 0, tex, per, 1, tint, o, 1);
     }
     if (p.face) {   // the sunflower's head looks east and a little up
         const fx = x + 0.62, fy = y + 0.98, front = -fx * 0.94 - (fy + 0.45) * 0.34 > 0;
-        drawQuad(C, fx, fy, z + 0.98, 0, 0, -0.96, -0.32, 0.9, 0, p.face[front ? 0 : 1], px, 1, null, o, 1);
+        drawQuad(C, fx, fy, z + 0.98, 0, 0, -0.96, -0.32, 0.9, 0, p.face[front ? 0 : 1], texels, 1, null, o, 1);
     }
 }
 
 // ---- one mob ----
-const corner = (b, d) => {   // a box's face as blocks.js draws it: its lower left corner, its width and its height, in 1/16
+/** Side d (0 up, 1 down, 2 back, 3 front, 4 and 5 the flanks) of the box b, in 1/16: its lower left corner seen from outside, its width, its height, both in texels. */
+const corner = (b, d) => {
     const X = b[3] - b[0], Y = b[4] - b[1], Z = b[5] - b[2];
     switch (d) {
         case 0: return [b[0], b[4], b[5], X, 0, 0, 0, 0, -Z, X, Z];
@@ -285,13 +281,13 @@ const corner = (b, d) => {   // a box's face as blocks.js draws it: its lower le
         default: return [b[0], b[1], b[2], 0, 0, Z, 0, Y, 0, Z, Y];
     }
 };
+/** The two sides that are seen differ at least by this in brightness. */
 const MOB_EDGE = 0.11;
 function drawMob(S, e, d2) {
     const C = S.C, m = mobModel(e) ?? boxModel(e), H = e.max.y - e.min.y, cx = (e.min.x + e.max.x) / 2, cz = (e.min.z + e.max.z) / 2, fy = e.min.y;
     const depth = Math.max(0.3, (cx - C.ex) * C.f.x + (fy + H / 2 - C.ey) * C.f.y + (cz - C.ez) * C.f.z);
-    const o = owner(S, e.type, cx, fy + H / 2, cz, e.light ?? 15, false, true, 4);
+    const o = owner(S, e.type, cx, fy + H / 2, cz, e.light ?? 15, false, true, HEAT_BODY);
     if (o === 0) return;
-    S.stats.mobs++;
     let top = 0; for (const p of m.parts) if (p.b[4] > top) top = p.b[4];
     const size = m.adult > 0 ? H / m.adult : (16 * H) / top, u = size / 16, th = ((m.still ? 0 : e.yaw ?? 0) * Math.PI) / 180, cs = Math.cos(th), sn = Math.sin(th), px = (16 * C.pix * depth * SHARP) / size;
     // the eye in the model's own frame, in its 1/16
@@ -315,7 +311,7 @@ function drawMob(S, e, d2) {
             if (px < NEAR) C.pending.push(quad); else drawQuad(C, ...quad);
         }
     }
-    if (S.opt.shadows && m.shadow > 0 && px < 6) drawShadow(C, cx, fy, cz, m.shadow * Math.min(1.2, size) * 1.05, 0.5);
+    if (S.options.shadows && m.shadow > 0 && px < 6) drawShadow(C, cx, fy, cz, m.shadow * Math.min(1.2, size) * 1.05, 0.5);
 }
 
 // ---- from the canvas to the frame's tables ----
@@ -343,8 +339,6 @@ function settlePixel(S, k) {
     if (ov !== null && ov.glass !== 0 && surfaceDepth(C, rec.surfaces[ov.glass], k) < C.Z[k]) over = overId(P.rec, ov.glass, 0, o.albedo, 0, o.emissive ? FLAG_EMISSIVE : 0);
     P.rec.over[k] = over;
     P.words[k] = (o.word | (depthCode(C.Z[k] * Math.sqrt(x * x + y * y + z * z)) << 4)) >>> 0;
-    S.stats.owned++;
-    if (o.entity) S.stats.mobPixels.set(C.own[k], (S.stats.mobPixels.get(C.own[k]) ?? 0) + 1);
 }
 /** The surface behind stays, painted with a little of ours on it or in a shadow. */
 function clonePixel(S, k) {
@@ -358,7 +352,6 @@ function clonePixel(S, k) {
         S.clones.set(id0, id);
     }
     P.rec.sid[k] = id;
-    S.stats.cloned++;
 }
 
 // ---- the painters ----
@@ -378,8 +371,6 @@ function finished(S, i, j, out) {
 }
 const factors = (P, s, p, light, out) => { if (P.air.factors) P.air.factors(P, s, p, light, out); else today.factors(P, s, p, light, out); };
 
-/** The top of a grass block: the ground a tuft shares its hue with. */
-const lawn = (s) => s.dir === UP && s.type === "minecraft:grass_block";
 const ownerPainter = (S, o) => ({
     color(s, p, base, out) {
         const P = S.P, C = S.C, i = P.p.i, j = P.p.j, k = j * P.w + i, A = C.A[k], bg = S.bg, f = S.f;
@@ -404,5 +395,5 @@ const clonePainter = (S, id0) => ({
         out[0] = C.R[k] + m * out[0]; out[1] = C.G[k] + m * out[1]; out[2] = C.B[k] + m * out[2];
     },
 });
-/** @param {any} s a surface of ours, or any other's @returns the painter, or null: the surfaces plug-in's */
+/** @param {any} s a surface of ours, or any other's @returns the painter, or null: patterns.js gives it */
 export const painterOf = (s) => (s.part === OWNER && s.o ? ownerPainter(s.S, s.o) : s.part === CLONE && s.S ? clonePainter(s.S, s.id0) : null);
