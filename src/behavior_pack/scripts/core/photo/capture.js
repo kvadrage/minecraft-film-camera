@@ -4,7 +4,7 @@
 // (tests/unit/photo_capture.test.mjs holds the tables against each other). One path, no options: a change here is a change of every new photo. The world
 // comes in as an adapter (CaptureWorld); no Minecraft imports.
 import { rayCamera, rayDir, rayBox, rayExitCell, along, basisFromRotation, hitDistance, faceExitT, cellSpan } from "../raymath.js";
-import { reach, cellSteps, chunkOf, CHUNK_SIZE, REACH_MAX } from "../reach.js";
+import { reach, cellSteps, chunkOf, landDrawn, CHUNK_SIZE, REACH_MAX } from "../reach.js";
 import {
     hazeWord, depthCode, faceFromDirection, SKY_WORD, KIND_BLOCK, DEPTH_MAX,
     HEAT_COLD, HEAT_AMBIENT, HEAT_ORGANIC, HEAT_LIGHT, HEAT_HOT, FLAG_WATER, FLAG_GLASS, FLAG_EMISSIVE, FLAG_FOLIAGE,
@@ -82,7 +82,7 @@ import * as cornerLight from "./corner_light.js";
  * }} CaptureParams
  *   origin: the eye or the telephoto location; basis (core/raymath.js), else yaw/pitch from getRotation(); w, h: the setting's rays (settings.js);
  *   vfov: the FOV actually set (degrees); aspect: tan(h/2)/tan(v/2), default w/h; maxReach: 96; landReach: how far a ray goes on only to learn
- *   whether land is there (core/reach.js LAND_REACH), default not at all; heightRange: the dimension's build height (max
+ *   whether land is there (core/reach.js LAND_REACH, LAND_CHUNKS), default not at all; heightRange: the dimension's build height (max
  *   exclusive) for the sky rule and the chunk probe's y; air: the setting's (corner_light.js); sky: the header's hour and weather, for the light
  *   that hides under the sky's at night. Other fields are not read: the old core's rule flags, uw and waterTint (no shutter is raised in water, F116).
  */
@@ -1553,7 +1553,7 @@ function tracePixel(job, k) {
     let missed = false; // a clean miss (undefined): may be sky; anything else unresolved is haze
     // past its reach a ray goes on only to learn whether land is there; below the horizon of a short reach the frame's ground says more (develop.js groundOf)
     const landD = job.landReach > reachD && (d.y > 0 || reachD > HAZE_FAR_PAST) && o.y + d.y * reachD < LAND_TOP ? job.landReach : 0;
-    let land = 0; // how far away it was met
+    let land = 0; // how far away it was met, where the game draws it
 
     for (;;) {
         if (casts >= PHOTO_HOPS) { st.hopLimit++; break; }
@@ -1574,7 +1574,7 @@ function tracePixel(job, k) {
         let hit;
         /** @type {Vec3} */
         let loc = o;
-        let typeId = "";
+        let typeId = "", past = false; // past: met behind the reach
         try {
             hit = world.getBlockFromRay(from, d, opts, near);
             if (hit) {
@@ -1583,14 +1583,15 @@ function tracePixel(job, k) {
                 // once here; the chunk can't start ticking mid-call
                 const blk = hit.block;
                 loc = blk.location;
-                if (maxD > near && cellSteps(from, loc) > near) land = Math.hypot(loc.x + 0.5 - o.x, loc.y + 0.5 - o.y, loc.z + 0.5 - o.z);
-                else typeId = blk.typeId;
+                past = maxD > near && cellSteps(from, loc) > near;
+                if (!past) typeId = blk.typeId;
+                else if (landDrawn(o, loc)) land = Math.hypot(loc.x + 0.5 - o.x, loc.y + 0.5 - o.y, loc.z + 0.5 - o.z);
             }
         } catch {
             st.throws++;
             break;
         }
-        if (!hit || land > 0) { missed = true; break; }
+        if (!hit || past) { missed = true; break; }
         // behind the first glass the whole family is left out. 0.2.1 names all its 73 types with every such ray, and the engine reads the list anew each
         // time (1.26.66.1: 100 us a ray against 20 without a list, 22 with one name). Named here are the types this photo has met: a ray that strikes another one adds it and is cast again, to the same end
         if (glassOut && inGlassFamily(typeId)) {

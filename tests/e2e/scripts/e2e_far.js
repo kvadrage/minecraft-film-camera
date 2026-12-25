@@ -16,7 +16,7 @@ import { createFarLand } from "./engine/far_reader.js";
 import { FAR_COPY_PREFIX, TINT_BASE, PLAINS_TINT, FIXED_TINT, tintKind } from "./core/far_read.js";
 import { FAR_REACH } from "./core/reach.js";
 import { readFrame, deleteRoll } from "./core/film_store.js";
-import { kindOf, depthOf, depthCode, unpackPixel, KIND_BLOCK, KIND_HAZE } from "./core/pixel.js";
+import { kindOf, depthOf, depthCode, unpackPixel, KIND_BLOCK, KIND_HAZE, KIND_SKY } from "./core/pixel.js";
 import { LAND } from "./core/photo/surface.js";
 import { blockIdsV1 } from "./data/block_colors_v1.js";
 import { basisFromRotation, rayCamera, rayDir } from "./core/raymath.js";
@@ -31,8 +31,15 @@ const ROWS = Object.freeze([D - 1, D + 5]);
 const VIEW = Object.freeze({ x0: (C - 5) * 16, x1: (C + 5) * 16 + 15, z0: (D - 1) * 16, z1: (D + 7) * 16 + 15 });
 /** Wool towers 5 × 5 × 16 round their middle: colour, blocks to the right of and ahead of the photographer (it looks along +z). */
 const TOWERS = Object.freeze([["red", -30, 52], ["yellow", 5, 80], ["blue", -12, 99]]);
-/** One more, 113 blocks out: past FAR_REACH a ray only learns that land is there (0.3.1). */
-const PAST = Object.freeze({ colour: "white", r: 30, a: 109 });
+/** One more, 109 blocks out, two by two and tall: past FAR_REACH a ray only learns that land is there (0.3.1) … */
+const PAST = Object.freeze({ r: 54, a: 95 });
+/** … and one 113 blocks out, seven chunks ahead: farther than the game draws land (core/reach.js LAND_CHUNKS), so its place is sky (0.3.2). */
+const BEYOND = Object.freeze({ r: 30, a: 109 });
+/** Both, of a block or taken away. @param {string | null} id */
+function farthest(id) {
+    fill(AT.x + PAST.r, Y, AT.z + PAST.a, AT.x + PAST.r + 1, Y + 39, AT.z + PAST.a + 1, id ?? "air");
+    fill(AT.x + BEYOND.r - 2, Y, AT.z + BEYOND.a - 2, AT.x + BEYOND.r + 2, Y + 15, AT.z + BEYOND.a + 2, id ?? "air");
+}
 const areaName = (/** @type {string} */ n) => `e2e_fl_${n}`;
 const fill = (x0, y0, z0, x1, y1, z1, id) => cmd(`fill ${x0} ${y0} ${z0} ${x1} ${y1} ${z1} ${id}`);
 /**
@@ -84,7 +91,8 @@ async function sleepingScene() {
     for (const [i, cx] of STRIPS.entries()) ok = await area(`strip${i}`, cx * 16, ROWS[0] * 16, cx * 16 + 15, ROWS[1] * 16 + 15) && ok;
     ok = await area("view", VIEW.x0, VIEW.z0, VIEW.x1, VIEW.z1) && ok;
     if (!check("the strips and the view load and tick", ok, grid())) return undefined;
-    for (const [colour, r, a] of [...TOWERS, [PAST.colour, PAST.r, PAST.a]]) fill(AT.x + r - 2, Y, AT.z + a - 2, AT.x + r + 2, Y + 15, AT.z + a + 2, `${colour}_wool`);
+    for (const [colour, r, a] of TOWERS) fill(AT.x + r - 2, Y, AT.z + a - 2, AT.x + r + 2, Y + 15, AT.z + a + 2, `${colour}_wool`);
+    farthest("white_wool");
     for (const [, at, id, states] of CELLS) dim.getBlock(cellAt(at))?.setPermutation(BlockPermutation.resolve(fullId(id), states));
     dim.getBlock(NEAR_TABLE)?.setType(CELLS[11][2]);
     await sleep(10);
@@ -106,7 +114,8 @@ function hitOn(adapter, l) {
 }
 async function cleanScene() {
     if (await area("view", VIEW.x0, VIEW.z0, VIEW.x1, VIEW.z1)) {
-        for (const [, r, a] of [...TOWERS, ["", PAST.r, PAST.a]]) fill(AT.x + r - 2, Y, AT.z + a - 2, AT.x + r + 2, Y + 15, AT.z + a + 2, "air");
+        for (const [, r, a] of TOWERS) fill(AT.x + r - 2, Y, AT.z + a - 2, AT.x + r + 2, Y + 15, AT.z + a + 2, "air");
+        farthest(null);
         cmd(`setblock ${NEAR_TABLE.x} ${NEAR_TABLE.y} ${NEAR_TABLE.z} air`);
         for (const [name, at] of [...CELLS].reverse()) { const l = cellAt(at); cmd(`setblock ${l.x} ${l.y} ${l.z} ${name === "water" ? "grass_block" : "air"}`); }
         await sleep(5);
@@ -207,9 +216,10 @@ test("capture: far land — towers 60, 80 and 100 blocks away in chunks that are
         info("one picture", brief(a));
         check("one picture: stored, no engine error, no ray threw; no copy in the shutter's tick, some while it exposes, none after", a.done && !!fa && a.errors.length === 0 && a.last?.stats?.throws === 0 && a.inShutter === 0 && a.most > 0 && a.left === 0, brief(a));
         check(`…it shows the three towers, each at its own depth, and its reach is ${FAR_REACH}`, showsTowers(fa) && fa.header.reach === FAR_REACH, fa && { reach: fa.header.reach, top: fa.header.top, at: TOWERS.map((t) => { const { word, len } = towerWord(fa, t); return [t[0], len, unpackPixel(word)]; }) });
-        const past = landPixels(fa), p = towerWord(fa, ["", PAST.r, PAST.a]);
-        info("the tower past the reach", { pixels: past.length, word: unpackPixel(p.word), len: p.len, land: a.last?.stats?.land, casts: a.last?.stats?.casts });
-        check("…of the tower 113 blocks away it knows that land is there and how far, and nothing else", past.length > 20 && kindOf(p.word) === KIND_HAZE && depthOf(p.word) === 31 && past.every((k) => depthOf(fa.words[k]) >= 30), { past: past.length, p: unpackPixel(p.word), len: p.len });
+        const past = landPixels(fa), p = towerWord(fa, ["", PAST.r, PAST.a + 2]), b7 = towerWord(fa, ["", BEYOND.r, BEYOND.a]);
+        info("the towers past the reach", { pixels: past.length, word: unpackPixel(p.word), len: p.len, beyond: unpackPixel(b7.word), land: a.last?.stats?.land, casts: a.last?.stats?.casts });
+        check("…of the tower 109 blocks away it knows that land is there and how far, and nothing else", past.length > 20 && kindOf(p.word) === KIND_HAZE && depthOf(p.word) === 31 && past.every((k) => depthOf(fa.words[k]) >= 30), { past: past.length, p: unpackPixel(p.word), len: p.len });
+        check("…the tower 113 blocks away, seven chunks ahead, is sky, as on the game's screen", kindOf(b7.word) === KIND_SKY, { word: unpackPixel(b7.word), len: b7.len });
         check("…'air' never stood where a ray had hit, no copy was refused, the status page's word is far", a.far?.last === "far" && a.last?.farStats?.air === 0 && a.last.farStats.refused === 0 && a.last.farStats.lost === 0 && a.last.farStats.drawn > 0, a.far);
         check(`…the status page's look ahead: ${FAR_REACH} blocks this way`, a.far?.ahead === FAR_REACH, a.far?.ahead);
         check("…the towers' chunks ticked in no tick of it", a.woke === 0 && a.seen > 1, { woke: a.woke, of: a.seen });

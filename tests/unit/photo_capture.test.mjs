@@ -209,23 +209,28 @@ test("the reach is the caller's: a wall 100 blocks away is in a photo of 108 and
 
 /** A world that tells what is asked of it: the types read, by how many cells away their block is, and how far each ray may go. */
 function told(w) {
-    const p = photoWorld(w), types = [], far = [];
-    return { ...p, types, far, getBlockFromRay: (from, d, o, near) => {
+    const p = photoWorld(w), types = [], far = [], n = { met: 0 };
+    return { ...p, types, far, get met() { return n.met; }, getBlockFromRay: (from, d, o, near) => {
         far.push(o.maxDistance); const hit = p.getBlockFromRay(from, d, o); if (!hit) return hit; const { location: l, typeId } = hit.block, away = Math.abs(l.x) + Math.abs(l.y - 65) + Math.abs(l.z);
+        if (away > near) n.met++;
         return { ...hit, block: { location: l, get typeId() { types.push(away - near); return typeId; } } };
     } };
 }
-test("past its reach a ray learns only that land is there: no type read, casts only for the edge it draws, and nothing else of the picture changes", () => {
-    const build = () => ground(createFakeWorld()).fill(-90, 0, 125, 90, 90, 126, "oak_planks").fill(-60, 0, 112, -15, 80, 112, "oak_planks").fill(-3, 64, 20, 3, 70, 20, "stone").fill(-9, 64, 10, -5, 75, 10, "white_stained_glass"), pose = { maxReach: 108 };
+test("past its reach a ray learns only that land is there: no type read, casts only for the edge it draws, and nothing else of the picture changes; land farther than the game draws it changes nothing", () => {
+    const build = () => ground(createFakeWorld()).fill(-90, 0, 111, 90, 90, 112, "oak_planks").fill(-60, 0, 110, -15, 80, 110, "oak_planks").fill(-3, 64, 20, 3, 70, 20, "stone").fill(-9, 64, 10, -5, 75, 10, "white_stained_glass"), pose = { maxReach: 108 };
     const with_ = told(build()), without = told(build()), a = shoot(with_, { ...pose, landReach: 144 }), b = shoot(without, pose); let land = 0;
     assert.deepEqual([a.stats.lightReads, a.stats.throws], [b.stats.lightReads, 0]); assert.ok(a.stats.casts <= 1.05 * b.stats.casts, `${a.stats.casts} casts, ${b.stats.casts}`); assert.ok(with_.types.every((n) => n <= 0), `a type read ${Math.max(...with_.types)} cells past the reach`);
     for (const k of pixels(a)) {
         const s = a.rec.surfaces[a.rec.sid[k]], was = b.rec.surfaces[b.rec.sid[k]];
         if (s.kind === was.kind && s.tag === was.tag) { assert.deepEqual([a.words[k], s, glassOf(a, k)], [b.words[k], was, glassOf(b, k)]); continue; }
-        land++; assert.deepEqual([s.kind, s.tag, s.type, s.dc], [1, LAND, "", 31]); assert.equal(a.words[k], hazeWord(31)); assert.equal(glassOf(a, k), glassOf(b, k)); assert.notEqual(was.kind, KIND_BLOCK);
+        land++; const d = rayDir(a.job.cam, k % 40, Math.floor(k / 40)), x = 0.5 + d.x * 110.5 / d.z; assert.ok(x > -51 && x < 67, `at x ${x} the game draws none`); // chunks -3 … 3 of the sixth row
+        assert.deepEqual([s.kind, s.tag, s.type, s.dc], [1, LAND, "", 31]); assert.equal(a.words[k], hazeWord(31)); assert.equal(glassOf(a, k), glassOf(b, k)); assert.notEqual(was.kind, KIND_BLOCK);
     }
     assert.ok(land > 100, `${land}`); assert.ok(a.stats.land > 0 && b.stats.land === 0); assert.ok(pixels(a).some((k) => a.rec.surfaces[a.rec.sid[k]].tag === LAND && glassOf(a, k) !== ""), "through a pane too");
     assert.equal(shoot(told(ground(createFakeWorld()).fill(-90, 0, 150, 90, 90, 150, "oak_planks")), { ...pose, landReach: 144 }).stats.land, 0, "farther than that nobody asks");
+    // land seven chunks ahead is met by the same rays, but the game draws none there: sky, or the far haze under the horizon, as without the question
+    const seven = () => ground(createFakeWorld()).fill(-90, 0, 125, 90, 90, 125, "oak_planks"), met = told(seven()), c = shoot(met, { ...pose, landReach: 144 }), e = shoot(seven(), pose);
+    assert.deepEqual([c.stats.land, c.stats.throws, [...c.words], [...c.rec.sid]], [0, 0, [...e.words], [...e.rec.sid]]); assert.ok(met.met > 100, `${met.met}`);
 });
 test("land past the reach is not asked for from high above all land, nor below the horizon where the chunks end early: there the frame's own ground says more", () => {
     const high = told(createFakeWorld()); shoot(high, { origin: v(0.5, 250.6, 0.5), pitch: -40, maxReach: 108, landReach: 144 }); assert.ok(Math.max(...high.far) <= 108 * Math.sqrt(3) + 1, String(Math.max(...high.far)));

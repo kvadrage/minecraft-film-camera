@@ -146,8 +146,8 @@ test("sleeping land gives the words the same land gives awake: every one of them
 });
 
 test("land past the reach is met and marked, asleep or awake alike, and no copy is made for it", () => {
-    const behind = (w) => w.fill(-90, -61, 126, 130, -20, 126, "stone"), far = setup(meadow({ add: behind })), g = shoot(far), plain = setup(meadow()), was = shoot(plain);
-    const land = landIn(g); assert.ok(land.length > 300, `${land.length}`); assert.ok(landIn(was).length < 5, "a tower's last edge");
+    const behind = (w) => w.fill(-90, -61, 126, 130, -20, 126, "stone").fill(-48, -61, 111, -29, -10, 111, "stone").fill(46, -61, 111, 63, -10, 111, "stone"), far = setup(meadow({ add: behind })), g = shoot(far), plain = setup(meadow()), was = shoot(plain);
+    const land = landIn(g); assert.ok(land.length > 300, `${land.length}`); assert.ok(land.every((k) => { const x = k % 120; return x < 40 || x > 80; }), "the wall seven chunks ahead is not in it (core/reach.js LAND_CHUNKS)"); assert.ok(landIn(was).length < 5, "a tower's last edge");
     assert.deepEqual([far.structures.made.map((m) => m.from), far.cap.farStatus().stats.lost, far.cap.last.stats.throws], [plain.structures.made.map((m) => m.from), 0, 0]);
     assert.deepEqual([px(g, "stone"), g.header.reach], [0, FAR_REACH], "it is no block of the picture");
     const awake = shoot(setup(meadow({ add: behind, state: () => "ticks" }))); assert.deepEqual(landIn(awake), land);

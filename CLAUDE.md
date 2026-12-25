@@ -290,7 +290,9 @@ rehearsal's fixes, and this branch's is 0.2.1's; the v0.2.1-beta tag's copy of t
   worktrees — **A** shot and film text, **B** patterns and shapes, **C** air and processes, **D** colours, picture text and
   screen, **E** engine —, merged and joined the same day. The plan's gates on 0.3.0 (2026-12-25): unit, E2E, endurance and
   upgrade pass; the real game (F199, F200) passes technically and FAILS by eye on the owner's four points, so a fix round of the
-  drawing makes 0.3.1. Not yet: any device.
+  drawing makes 0.3.1. That build passed every server gate and was imported into the emulator's game the same day (F202); by eye the cane,
+  the near trees and the block patterns hold, far trees and the water's floor do not yet, and it set pale hills into clear skies (F201,
+  F203): 0.3.2, in the manifests since then. Not yet: any device.
 v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.1-RN.md`):
 - **Picture size 160×120** (`engine/capture_world.js` CAPTURE_SIZE, one line; the owner asked for samples first — the
   retail walk's pictures go to him with the question); `core/codec.js` FRAME_SIZES also has 120×90, 96×43 and v0.1's
@@ -550,7 +552,7 @@ Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, 
 ## File structure
 ```
 src/behavior_pack/
-  manifest.json            ← v0.3.1 (its description names it too); metadata (authors, license, url) — store pages
+  manifest.json            ← v0.3.2 (its description names it too); metadata (authors, license, url) — store pages
                              read it
   scripts/main.js          ← events, persistence, isAdmin, wiring; fail-closed init on worldLoad
   scripts/commands.js      ← /filmcam:… custom commands (GameDirectors, cheatsRequired:false, own isAdmin guard)
@@ -1011,7 +1013,8 @@ more regular than the game's, in rain a far roof is blotchier, and past the cour
 **Land past the reach (0.3.1).** The game draws land past 108 blocks wholly in the fog's colour; at sunset the photo showed purple sky in its
 place. A ray that finds nothing within its reach goes on to LAND_REACH 144 (`core/reach.js`) in the SAME cast, only to learn THAT land is
 there: the capture hands the adapter `near` (the cell steps of the reach), a hit past it is asked for its place alone (`cellSteps`; no type, no copy,
-nothing woken), and the pixel becomes a haze surface with `tag` LAND (`core/photo/surface.js` landId; no new format: older films have tag 0
+nothing woken), and, where the game draws it (0.3.2: `landDrawn`, a chunk nearer than LAND_CHUNKS 7 to the eye's own; farther land is there, but its
+place on the game's screen is sky, F201), the pixel becomes a haze surface with `tag` LAND (`core/photo/surface.js` landId; no new format: older films have tag 0
 there). `air.js` landAt draws it as LAND_TONE under its own fog, night vision under the night's. Asked in the Overworld with a dry eye and a full
 'Capture load' (`asksForLand`; rain and thunder too: no copy is needed), above the horizon, or below it where the reach was past 96; not where
 the copies failed in clear weather (nearCapture: land that near would be a ghost). **Torch light under a dim sky** (`air.js` lampSteps): the engine
@@ -2931,6 +2934,18 @@ poses, and the very file imported into a new local world; re-checked by a skepti
   spruce logs too light and red, birch marks, stone, sandstone, wool and mossy cobblestone patterns, roofs and walls plain from 15–25
   blocks on, our own two blocks flat. Good: water from above, leaf colours, bricks, stone bricks, planks, cobblestone.
 
+The real game again, 2026-12-25 (0.3.1, the same client and the same 22 poses; the very file imported into a new local world; re-checked by a
+skeptic. No device seen):
+- F201 (which far land the client draws, render distance 7) By chunks, not by blocks: over 3,328 cells of seven clear views whose distance the
+  server told, land in a chunk with dx² + dz² < 49 from the eye's own is on the game's screen in 954 cells of 1,002, farther land in 356 of 2,326. No
+  rule tried (circles of chunks, of blocks, of chunk centres) parts them wholly: land 117–118 blocks away was drawn in two views and not in others,
+  and one pose shot four times showed it once. 144 blocks along the ray (0.3.1) set 2,018 cells of false hill into the sky.
+- F202 (what holds) 24 snapshots developed at the table equal node's development, no pixel of 691,200 each wrong; one of 17,794 signs opens and
+  went twice through a Photo Frame unchanged; first opening 1.2–1.8 s; a development 1.34–1.81 s; the world left and opened again kept every
+  picture; 20 TPS, no script error; 22 shots 8.2 s of script time in all (0.3.0: 8.0).
+- F203 (what does not, by eye) Far trees are dark lumps that run together, spruce is too dark; a pond's floor and its light walls are plain; a far
+  brick roof and the lawn are blurred; at sunset the glow has bands. Nearer the game than 0.3.0: cane, the crowns' holes, logs, wool, the lake's bed.
+
 ## Testing
 - The new drawing (0.3, 2026-12-24): `node --test tests/unit/photo_*.test.mjs` and, after a change of the palette or the
   skies, `node tools/build-photo-palette.mjs --check`; on a server
@@ -2946,7 +2961,9 @@ poses, and the very file imported into a new local world; re-checked by a skepti
   (a negative at captureLoad light took longer than the 2 s the test gave it on 1.26.30.5); a bot must have seen a block's update_block before it taps the
   block (bots_photo.mjs): a tap that names a guessed network id is dropped by the server without a word.
   The look of 0.3.1 (2026-12-25, its fourth round joined): `npm test` 1792 (1790 pass, 2 skip), `E2E_FILTER="photo:"` 96/96 and
-  `"flow:"` 264/264 on 1.26.66.1; the goldens recorded again (no film text moved). Not run on this tree: the full suite, the emulator's game.
+  `"flow:"` 264/264 on 1.26.66.1; the goldens recorded again (no film text moved). The merged tree (1984f56): the full suite 1688/1688 on each of 1.26.66.1,
+  1.26.70.3 and 1.26.30.5, `--nocheats` 1514/1514 and `--bots` 55/55 on 1.26.66.1; the upgrade from 0.2.1 and back 155/155 with the
+  bot on 1.26.66.1, 121/121 on 1.26.70.3; the real game: F201–F203.
 - A world of 0.2.1 taken to 0.3, back and forward again (0.3, 2026-12-25): `E2E_SLOT=<n> UPGRADE_OUT=<dir>
   E2E_RUN_SH=tests/e2e/run-upgrade.sh tests/e2e/run-locked.sh [--bot]` (about 20 minutes; the bot on 1.26.66.1 only; it takes the
   genuine 0.2.1 from its tag). It found the lost snapshot (Architecture, "A Photo Frame's snapshot waits for a player"): 148
