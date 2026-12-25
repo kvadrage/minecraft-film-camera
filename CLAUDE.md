@@ -2866,6 +2866,8 @@ The test kit, 2026-12-25 (BDS 1.26.66.1 and 1.26.70.3 logs of run-upgrade.sh):
   genuine 0.2.1 from its tag). It found the lost snapshot (Architecture, "A Photo Frame's snapshot waits for a player"): 148
   passed, 2 failed before the fix, 155/155 with it on 1.26.66.1 with the bot; `E2E_FILTER="frames"` 622/622 on 1.26.70.3;
   `npm test` 1676 (1674 pass, 2 skip). 0.3 rewrites nothing in such a world, and every old picture equals 0.2.1's own.
+- The tree with that fix (3118060, 958d608; 2026-12-25), before the emulator's game: the full suite 1686/1686 on each of
+  1.26.66.1, 1.26.70.3 and 1.26.30.5, `--nocheats` 1512/1512 and `--bots` 55/55 on 1.26.66.1.
 - Far land (0.3, 2026-12-24): `node --test tests/unit/far_read.test.mjs tests/unit/far_reader.test.mjs
   tests/unit/dark_cells.test.mjs tests/unit/false_ground.test.mjs`; on a server
   `E2E_SLOT=<n> E2E_FILTER="capture: far land" tests/e2e/run-locked.sh` (two minutes; land asleep is made with the borders
