@@ -105,9 +105,9 @@ const pebbles = () => mix(stones(41, 24, 0.8, 0.5, 1), 1, soft(42, 1, 1), 0.2);
 const furrows = () => each(mix(soft(51, 2, 2), 0.35), (x, y, o) => o + [0.9, 0.4, -1.3, -0.3][y & 3]);
 /** A trodden path: flat patches with a few darker chips. */
 const trodden = () => strokes(mix(soft(61, 4, 4), 0.8, soft(62, 2, 2), 0.4), 63, 24, 3, [[1, 0], [0, 1]], 0.8);
-/** The lower edge of the grass on a block's side: 1 where grass hangs over the earth. Two to five texels deep, ragged. */
 /** A window: the share of frame. A thin line all round and two short glints, one near each of two corners. */
 const window = () => each(blank(), (x, y) => (x === 0 || y === 0 || x === 15 || y === 15 ? 1 : (x + y === 7 && x > 1 && x < 6) || (x + y === 23 && x > 9 && x < 14) ? 0.6 : 0));
+/** The lower edge of the grass on a block's side: 1 where grass hangs over the earth. Two to five texels deep, ragged. */
 const fringe = () => { const d = [3, 4, 3, 2, 3, 5, 4, 3, 3, 2, 4, 3, 5, 3, 2, 4]; return each(blank(), (x, y) => (y < d[x] ? 1 : 0)); };
 
 // ── stone ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -175,8 +175,8 @@ const bark = () => {
     for (const x0 of [1, 5, 8, 12]) { let x = x0; for (let y = 0; y < 16; y++) { if (r() < 0.18) x += r() < 0.5 ? 1 : -1; t[at(x, y)] = -1.7 + 0.5 * r(); } }
     return t;
 };
-/** Birch bark: pale and a little uneven, with dark dashes across, four to a block. Measured on the game's screens (three trunks): a twelfth of it dark, that at two fifths of the rest. */
-const birch = () => { const t = mix(soft(211, 4, 2), 0.58), r = random(212); for (let i = 0; i < 4; i++) { const x = (i * 7 + 1 + ((r() * 3) | 0)) % 16, y = 4 * i + ((r() * 2) | 0); add(t, x, y, x + 3 + (i & 1), y, -2.7); add(t, x + 1, y + 1, x + 2, y + 1, -2.3); } return t; };
+/** Birch bark: pale and a little uneven, with dark dashes across, four to a block. Measured on the game's screens (four faces of three trunks): a tenth to a sixth of it dark, that at a quarter to a half of the mean. */
+const birch = () => { const t = mix(soft(211, 4, 2), 0.7), r = random(212); for (let i = 0; i < 4; i++) { const x = (i * 7 + 1 + ((r() * 3) | 0)) % 16, y = 4 * i + ((r() * 2) | 0); add(t, x, y, x + 4 + (i & 1), y, -2.7); add(t, x + 1, y + 1, x + 3 + (i & 1), y + 1, -2.3); } return t; };
 const stripped = () => mix(soft(221, 1, 16), 0.9, soft(222, 2, 8), 0.6, soft(223, 1, 4), 0.25);
 /** The end of a log: rings round the middle, the bark as a rim. */
 const rings = () => each(mix(soft(231, 2, 2), 0.18), (x, y, o) => { const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5)); return d > 7 ? -2.1 : o + (((d + 0.5) | 0) % 2 ? 0.55 : -0.35); });
@@ -335,7 +335,13 @@ const DRAW = {
     lapis: () => ore([0.35, 0.6, 1.6], 6), emerald: () => ore([0.35, 1.7, 0.75], 7), copper: () => ore([1.5, 0.95, 0.65], 8), quartz: () => ore([1.9, 2.2, 2.6], 9),
     mossCobbles: () => patched(cobbles(), 0.17, [0.72, 0.98, 0.5], 471, 0.42), mossAshlar: () => patched(ashlar(), 0.12, [0.72, 0.98, 0.5], 473, 0.3), magma: () => patched(rubble(), 0.22, [3.2, 2, 1], 475, 0.2),
     litter: () => patched(earth(), 0.13, [0.75, 0.92, 0.7], 477, 0.4), sculk: () => patched(mottled(), 0.25, [1, 2.6, 2.7], 479, 0.12),
+    fringe, window,
 };
+/** The names of all tiles. */
+export const TILE_NAMES = Object.keys(DRAW);
+/** Tiles that hold a share 0..1 and not a brightness: kept as drawn. */
+const SHARES = new Set(["fringe", "window"]);
+/** Paint whose channels are all divided by the mean brightness (see above). */
 const LUMPS = new Set(["coal", "iron", "gold", "diamond", "redstone", "lapis", "emerald", "copper", "quartz", "mossCobbles", "mossAshlar", "magma", "litter", "sculk", "ovenLit"]);
 /** @type {Map<string, { planes: Float32Array[], deviation: number, mean: number }>} */
 const READY = new Map();
@@ -352,11 +358,7 @@ function prefix(t) {
     }
     return S;
 }
-/** The names of all tiles. */
-export const TILE_NAMES = Object.keys(DRAW);
-/** Tiles that hold a share 0..1 and not a brightness. */
-const SHARES = new Set(["fringe", "window"]);
-/** The texels of a tile before the prefix sums: 1 plane (mean 0, deviation 1) or 3 (mean 1 per channel). `raw`: as drawn. @param {string} name */
+/** The texels of a tile before the prefix sums: 1 plane (mean 0, deviation 1; of SHARES as drawn) or 3 (mean 1 per channel). @param {string} name */
 export function texels(name) {
     const drawn = DRAW[name]();
     if (Array.isArray(drawn)) {
@@ -371,8 +373,6 @@ export function texels(name) {
     s = Math.sqrt(s / 256);
     return [drawn.map((v) => (v - m) / s)];
 }
-DRAW.fringe = fringe; DRAW.window = window;
-
 /** Draws one tile and sums it up, plane by plane: a step each. */
 function* build(name) {
     const p = texels(name);
@@ -390,8 +390,8 @@ export function tile(name) {
 }
 /**
  * All tiles ahead, in steps. The game runs it once when the world has loaded (0.2.1 warms its colour tables there): a picture whose rows meet several new kinds of block
- * would otherwise draw their tiles within one step.
+ * would otherwise draw their tiles within one step. @returns {Generator<undefined, void>}
  */
 export function* warmSteps() { for (const name of TILE_NAMES) if (!READY.has(name)) yield* build(name); }
-/** For timings only. */
+/** Lets go of all tiles, as in a script that has just started: for the tests. */
 export const forget = () => READY.clear();

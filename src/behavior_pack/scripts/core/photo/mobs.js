@@ -2,12 +2,13 @@
 // udder, dark hooves). The boxes start from the project's own models (core/mobmodels.js, 1/16 block around the feet, facing +z); every picture on them is
 // drawn here from a plain description, coloured by mean colours measured on the recorded game screens (cow, pig, sheep, chicken) or estimated.
 import { ALBEDO_V1 } from "../../data/albedo_v1.js";
-import { modelOf, MODEL_PX, OWN } from "../mobmodels.js";
+import { modelOf, OWN } from "../mobmodels.js";
 import { rng, bare } from "./looks.js";
 import { kept } from "./plants.js";
-import { Art, bake, mix, dim, cellHash } from "./raster.js";
+import { Art, bake, dim } from "./raster.js";
 
-const UP = 0, DOWN = 1, BACK = 2, FRONT = 3, LEFT = 4, RIGHT = 5;   // a part's faces; FRONT looks where the mob looks
+/** A part's faces by number: 0 up, 1 down, 2 back, 3 front (where the mob looks), 4 left, 5 right. */
+const LEFT = 4;
 const WHITE = [240, 240, 240], BLACK = [16, 16, 18];
 
 /** Under this an unevenness is left out: it shows only where a tone lies near the border of two of the 16 levels, and there it flips from texel to texel. */
@@ -72,12 +73,12 @@ const pig = () => {
 /** White as measured on the game's screen in full light (a sheep's back 245; its sides 0.6 to 0.8 of it); the other dyes are estimates. */
 const WOOL = [[245, 245, 243], [226, 130, 44], [176, 84, 190], [104, 158, 214], [226, 200, 58], [120, 190, 40], [230, 150, 176], [78, 82, 86], [152, 152, 148], [40, 138, 146], [126, 62, 170], [62, 72, 166], [116, 80, 50], [92, 114, 38], [170, 50, 44], [38, 38, 42]];
 const sheep = (e) => {
-    const n = typeof e.color === "number" && e.color >= 0 && e.color < 16 ? e.color : 0, w = WOOL[n], tan = [180, 148, 122], K = "w" + n, wool = coat(w, n === 0 || n === 7 || n === 8 || n === 15 ? 0.055 : 0.07, 40);   // (the greys have codes of their own, a soft step shows there)
+    const n = typeof e.color === "number" && e.color >= 0 && e.color < 16 ? e.color : 0, w = WOOL[n], tan = [180, 148, 122], wool = coat(w, n === 0 || n === 7 || n === 8 || n === 15 ? 0.055 : 0.07, 40);   // (the greys have codes of their own, a soft step shows there)
     const legs = [[-5, -7], [1, -7], [-5, 3], [1, 3]].flatMap(([x, z]) => [part(x, 0, z, x + 4, 6, z + 4, skin("sl", cloth(tan, 0.06, 9), { all: (a) => a.rect(0, 0, 3, 0, dim(tan, 0.6)) })), part(x - 0.5, 6, z - 0.5, x + 4.5, 12, z + 4.5, wool)]);
     return { adult: 1.3, shadow: 0.7, parts: [
         part(-6, 9, -8, 6, 20, 9, wool), part(-3, 15, 9, 3, 21, 15, skin("sf", cloth(tan, 0.04, 10), { 3: also(eyes(3, 0, 5), (a) => a.rect(2, 0, 3, 0, [214, 160, 150]).rect(0, 5, 5, 5, dim(tan, 0.9))) }), { head: true }),
         part(-3.7, 15.4, 8, 3.7, 21.7, 13, wool, { head: true }), ...legs,
-    ], key: K };
+    ] };
 };
 const chicken = () => {
     const white = [226, 224, 222], W0 = lumps(white, 0.06, 11), beak = [182, 136, 62], yellow = [170, 138, 74], foot = flat(yellow, 0.04, 12);
@@ -161,4 +162,3 @@ export function boxModel(e) {
     const w = (e.max.x - e.min.x) * 8, h = (e.max.y - e.min.y) * 16, l = (e.max.z - e.min.z) * 8, c = ALBEDO_V1[e.albedo ?? 11] ?? [140, 140, 140];
     return { adult: 0, shadow: 0, still: true, parts: [{ b: [-w, 0, -l, w, h, l], art: () => kept(`solid${c}`, () => bake(new Art(1, 1).set(0, 0, c))) }] };
 }
-export { cellHash, mix, MODEL_PX, UP, DOWN, BACK, FRONT, LEFT, RIGHT };

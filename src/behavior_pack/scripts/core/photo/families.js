@@ -3,13 +3,12 @@
 // A coat is written "tile contrast how": the tile (tiles.js); the contrast it has near the camera, the standard deviation of the brightness against the mean;
 //   spin   turned and mirrored by the cell's hash (patterns without a direction: a lawn does not repeat from block to block)
 //   flip   mirrored only (rock with level layers)
-//   own    the block lies on its own measured colour (grounds.js), not on 0.2.1's nearest table colour: bricks, whose mortar needs their true red
-// MEASURED contrasts are the game's own (tools/texel-contrast.mjs, 14 recorded screens, near faces, slow slopes taken off; at half the screen's size, which reads up
-// to 15 % less than at full size: kept, for with the full values dE was .02, ssim .001 and grain .008 worse); the others are ASSUMED from the
-// description of the material and marked by a tilde. `kind` says what the block's states change: log (its axis), front (the side it faces), chest, door, grass; leaf (its own tint).
+// MEASURED contrasts are the game's own (14 recorded screens, near faces, slow slopes taken off; at half the screen's size, which reads up to 15 % less than at
+// full size: kept, for with the full values the pictures came out a little farther from the screens); the others are ASSUMED from the description of the material
+// and marked by a tilde. `kind` says what the block's states change: log (its axis), front (the side it faces), door (its half); grass and leaf: their own tint.
 
-/** @typedef {{ tile: string, contrast: number, spin: boolean, flip: boolean, own: boolean, assumed: boolean }} Coat */
-/** @typedef {{ kind: "plain" | "log" | "front" | "chest" | "door" | "grass" | "leaf", up: Coat | null, side: Coat | null, down: Coat | null, front: Coat | null }} Family */
+/** @typedef {{ tile: string, contrast: number, spin: boolean, flip: boolean }} Coat */
+/** @typedef {{ kind: "plain" | "log" | "front" | "door" | "grass" | "leaf", up: Coat | null, side: Coat | null, down: Coat | null, front: Coat | null }} Family */
 
 const coats = new Map();
 /** @param {string | null} s @returns {Coat | null} */
@@ -18,7 +17,7 @@ function coat(s) {
     let c = coats.get(s);
     if (c === undefined) {
         const [tile, k, ...how] = s.split(" ");
-        coats.set(s, (c = { tile, contrast: Number(k.replace("~", "")), spin: how.includes("spin"), flip: how.includes("flip"), own: how.includes("own"), assumed: k.startsWith("~") }));
+        coats.set(s, (c = { tile, contrast: Number(k.replace("~", "")), spin: how.includes("spin"), flip: how.includes("flip") }));
     }
     return c;
 }
@@ -67,7 +66,7 @@ const RULES = [
     [/(mud|resin|cinnabar|sulfur)_brick/, all("setts ~.13")],
     [/quartz_brick/, all("setts ~.035")],
     [/prismarine_brick/, all("setts ~.1")],
-    [/^brick/, all("bricks .18 own")],   // three colours, as strong as drawn: the game's near face
+    [/^brick/, all("bricks .18")],   // three colours, as strong as drawn: the game's near face
     // stone
     [/^mossy_cobblestone/, all("mossCobbles ~.22")],
     [/^cobblestone/, all("cobbles .222")],
@@ -118,8 +117,8 @@ const RULES = [
     [/mushroom_stem/, all("flecks ~.04")],
     [/^stripped_.*(wood|hyphae)$/, all("stripped ~.07", "stripped ~.07", "stripped ~.07", "log")],
     [/^stripped_/, log("rings ~.15", "stripped ~.07")],
-    [/^birch_wood$/, all("birch ~.23", "birch ~.23", "birch ~.23", "log")],
-    [/^birch_log$/, log("rings ~.17", "birch ~.23")],
+    [/^birch_wood$/, all("birch .29", "birch .29", "birch .29", "log")],
+    [/^birch_log$/, log("rings ~.17", "birch .29")],
     [/_(wood|hyphae)$/, all("bark .29", "bark .29", "bark .29", "log")],
     [/_log$|^(crimson|warped)_stem$|^bamboo_block$|^creaking_heart$/, log("rings ~.17", "bark .29")],
     [/^mangrove_roots/, all("lattice ~.35")],
@@ -196,8 +195,6 @@ export function familyOf(typeId) {
     }
     return f;
 }
-/** Whether an id only has the mild pattern of the rest. @param {string} typeId */
-export const isRest = (typeId) => familyOf(typeId) === REST;
 
 // ---- which way a block lies or looks: a small number kept with its surface ----
 const FACING = { down: 1, up: 0, north: 2, south: 3, west: 5, east: 4 }, FACING_INT = [1, 0, 2, 3, 5, 4], DOOR_INT = [3, 5, 2, 4];
@@ -213,7 +210,7 @@ function facingOf(h) {
 const TAGS = {
     /** a log's axis: 1 east - west, 2 north - south, 0 upright */
     log(h) { const a = h.state("pillar_axis"); return a === "x" ? 1 : a === "z" ? 2 : 0; },
-    front: facingOf, chest: facingOf,
+    front: facingOf,
     /** 1: the upper half */
     door: (h) => (h.state("upper_block_bit") ? 1 : 0),
 };

@@ -16,14 +16,13 @@ export function kept(name, make) {
     memo.set(name, t = make());
     return t;
 }
-/** How many drawings are held. */
-export const keptCount = () => memo.size;
 
 // ---- blades ----
 const PIECE = [0.87, 1, 1.12];
-/** r2: the same blades in pieces of two to five texels, each lighter or darker than the last, for a tuft right before the lens (its roots, darker towards the
- * ground, would melt into it and the blades hang in the air). Farther off the pieces are only grain (measured).
- * A fan of blades: roots close together, the outer ones lean outwards, back blades dark, front ones light with a lighter tip. */
+/**
+ * A fan of blades: roots close together, the outer ones lean outwards, back blades dark, front ones light with a lighter tip. r2: the same blades in pieces of two to
+ * five texels, each lighter or darker than the last (darker towards the ground, the roots would melt into it and the blades hang in the air).
+ */
 function blades(a, r, n, low, high, spread, dark, light, wide = 0, r2 = null) {
     const w = a.w, mid = (w - 1) / 2;
     for (let i = 0; i < n; i++) {
@@ -145,7 +144,7 @@ function sapling(kind) {
     else heap(a, r, 7.5, 9, 5.5, 5.5, 0.88, dim(c, 0.75), dim(c, 1.3), 0);
     return a;
 }
-const mushroom = (cap, spots) => { const a = new Art(16, 16); a.rect(7, 0, 8, 4, [206, 196, 176]).stamp(4, 4, ["..cccc..", ".ccscsc.", "csccccsc", "cc.ww.cc"].map((r) => r), { c: cap, s: spots, w: [206, 196, 176] }); return a; };
+const mushroom = (cap, spots) => { const a = new Art(16, 16); a.rect(7, 0, 8, 4, [206, 196, 176]).stamp(4, 4, ["..cccc..", ".ccscsc.", "csccccsc", "cc.ww.cc"], { c: cap, s: spots, w: [206, 196, 176] }); return a; };
 const web = () => { const a = new Art(16, 16), c = [226, 230, 232]; a.line(0, 0, 15, 15, c).line(0, 15, 15, 0, c).line(7, 0, 8, 15, c).line(0, 8, 15, 7, c); for (const q of [3, 6]) a.line(7.5 - q, 7.5 + q * 0.4, 7.5 - q * 0.4, 7.5 + q, dim(c, 0.9)).line(7.5 + q, 7.5 + q * 0.4, 7.5 + q * 0.4, 7.5 + q, dim(c, 0.9)).line(7.5 - q, 7.5 - q * 0.4, 7.5 - q * 0.4, 7.5 - q, dim(c, 0.9)).line(7.5 + q, 7.5 - q * 0.4, 7.5 + q * 0.4, 7.5 - q, dim(c, 0.9)); return a; };
 const twigs = () => { const a = new Art(16, 16), c = [118.6, 89.6, 42.2], d = [75.9, 64.3, 33.2]; a.line(7, 0, 7, 5, d).line(7, 4, 3, 9, c).line(4, 8, 1, 10, d).line(7, 5, 10, 11, c).line(9, 9, 13, 11, d).line(7, 3, 11, 5, d).line(11, 5, 14, 8, c).line(7, 5, 6, 12, c).line(4, 8, 4, 12, d); return a; };
 /** A spike in shares of its stone's colour; `from`, `to`: half its width at the bottom and at the top. */
@@ -155,7 +154,7 @@ function spike(from, to, seed) {
     return a;
 }
 /** Near by, where its stalks can be told apart, cane is one sheet always turned to the eye, this many blocks wide. */
-export const CANE_WIDE = 1.2;
+const CANE_WIDE = 1.2;
 /**
  * With more texels a pixel than this a stalk is narrower than one and a half pixels, and cane is what it is in the world, two crossed sheets. On the game's screen such a
  * clump is a closed green wall as wide as its wider sheet, with a level top: so out here the stalks stand side by side (stalks apart, only the middle, where both sheets are
@@ -176,20 +175,28 @@ function cane(seed, top, far = false) {
     return a;
 }
 
-/** @returns {{ tex: any, shape: string, tall?: number, tinted?: boolean, [more: string]: any } | null} the drawing for a plant; shape: "x" crossed sheets, "#" four sheets */
+/** Tufts of the two grasses, `v` 0 or 1. */
+const shortTuft = (v) => bake(blades(new Art(16, 16), rng(11 + v), 13, 7, 15, 0.5, GRASS[0], GRASS[1], 1, rng(211 + v)));
+const tallTuft = (v) => bake(blades(new Art(16, 32), rng(23 + v), 17, 13, 31, 0.22, TALL[0], TALL[1], 1, rng(223 + v)));
+
+/**
+ * The drawing for a plant. shape: "x" two crossed sheets, "#" four sheets, "|" cane; tex: its picture, sampled six times a pixel (raster.js drawFine); close: the same
+ * for right before the lens, where a texel covers several pixels, sampled once; far: cane from CANE_FAR on, sampled once; green: it shares the lawn's hue; dry, own:
+ * its colours are its own, not tinted by the biome, or shares of its block's colour.
+ * @param {string} name without "minecraft:" @param {Record<string, any>} st its states (thin.js statesOf) @param {number} hash of its place: which of its drawings
+ * @returns {{ tex: any, shape: string, tall?: number, [more: string]: any } | null}
+ */
 export function plantOf(name, st, hash) {
     const p = drawingOf(name, st, hash);
-    if (p !== null && p.tex.fine === undefined) p.tex.fine = true;   // raster.js drawFine
+    if (p !== null) p.tex.fine = true;
     return p;
 }
 function drawingOf(name, st, hash) {
     const v = hash & 1;
     switch (name) {
-        case "short_grass": return { shape: "x", green: true, tex: kept("g" + v, () => bake(blades(new Art(16, 16), rng(11 + v), 13, 7, 15, 0.5, GRASS[0], GRASS[1], 1, rng(211 + v)))),
-            close: () => kept("gc" + v, () => bake(blades(new Art(16, 16), rng(11 + v), 13, 7, 15, 0.5, GRASS[0], GRASS[1], 1, rng(211 + v)))) };
-        case "tall_grass": return { shape: "x", green: true, tall: 2, tex: kept("tg" + v, () => bake(blades(new Art(16, 32), rng(23 + v), 17, 13, 31, 0.22, TALL[0], TALL[1], 1, rng(223 + v)))),
-            close: () => kept("tgc" + v, () => bake(blades(new Art(16, 32), rng(23 + v), 17, 13, 31, 0.22, TALL[0], TALL[1], 1, rng(223 + v)))) };
-        case "short_dry_grass": case "tall_dry_grass": return { shape: "x", mass: true, tex: kept(name, () => bake(blades(new Art(16, 16), rng(5), name[0] === "t" ? 11 : 9, 5, name[0] === "t" ? 15 : 9, 0.5, [140, 112, 62], [186, 154, 92]).shade((x, y, c) => c))), dry: true };
+        case "short_grass": return { shape: "x", green: true, tex: kept("g" + v, () => shortTuft(v)), close: () => kept("gc" + v, () => shortTuft(v)) };
+        case "tall_grass": return { shape: "x", green: true, tall: 2, tex: kept("tg" + v, () => tallTuft(v)), close: () => kept("tgc" + v, () => tallTuft(v)) };
+        case "short_dry_grass": case "tall_dry_grass": return { shape: "x", dry: true, tex: kept(name, () => bake(blades(new Art(16, 16), rng(5), name[0] === "t" ? 11 : 9, 5, name[0] === "t" ? 15 : 9, 0.5, [140, 112, 62], [186, 154, 92]))) };
         case "fern": return { shape: "x", green: true, tex: kept("fern", () => { const a = new Art(16, 16); frond(a, 7, 0, -0.55, 11, FERN[0], FERN[1]); frond(a, 8, 0, 0.55, 11, FERN[0], FERN[1]); frond(a, 7.5, 0, 0, 14, dim(FERN[0], 1.1), FERN[1]); return bake(a); }) };
         case "large_fern": return { shape: "x", green: true, tall: 2, tex: kept("lfern", () => { const a = new Art(16, 32); for (const [l, n] of [[-0.42, 17], [0.42, 17], [-0.2, 24], [0.2, 23], [0, 29]]) frond(a, 7.5 + Math.sign(l), 0, l, n, FERN[0], FERN[1]); return bake(a); }) };
         case "bush": return { shape: "x", green: true, tex: kept("bush" + v, () => bake(heap(new Art(16, 16), rng(41 + v), 7.5, 4, 8.2, 8.6, 0.86, BUSH[0], BUSH[1]))) };
@@ -224,4 +231,5 @@ export const PLANTS = Object.freeze(new Set(["short_grass", "tall_grass", "short
     ...["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "cherry", "pale_oak"].map((k) => k + "_sapling")]));
 /** All flowers, single and double. */
 export const BLOOMS = Object.freeze(new Set([...Object.keys(FLOWERS), ...Object.keys(DOUBLE)]));
+/** Plants two blocks high. */
 export const TALL_PLANTS = Object.freeze(new Set(["tall_grass", "large_fern", ...Object.keys(DOUBLE)]));
