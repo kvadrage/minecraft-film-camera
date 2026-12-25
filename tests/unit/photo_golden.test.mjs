@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { run, fnv, partsOf, pictureOf, madeFilms, textCodes, recordFixture, fixtureText, SIZES, TEXTS } from "./photo_golden.mjs";
+import { run, fnv, partsOf, pictureOf, othersOf, madeFilms, textCodes, recordFixture, fixtureText, OTHERS, SIZES, TEXTS } from "./photo_golden.mjs";
 import { filmSteps, openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
 import { settingOf } from "../../src/behavior_pack/scripts/core/photo/settings.js";
 import { packSteps, openPictureSteps } from "../../src/behavior_pack/scripts/core/photo/picture_text.js";
@@ -44,6 +44,11 @@ test("golden: a shot by torchlight at the finest setting and one of a pond at th
 
 test("golden: the colour picture of every film, at 240x180 and at 160x120", () => {
     for (const f of FIXTURE.films) assert.deepEqual(SIZES.slice(0, 2).map((size) => { const p = pictureOf(f, size); assert.deepEqual([p.w, p.h], size); return fnv(p.codes); }), f.pictures, f.view);
+});
+
+test("golden: black and white, night, infrared and the negative of every film, each at its two sizes", () => {
+    assert.deepEqual(Object.entries(OTHERS).map(([p, sizes]) => [p, ...sizes.map((s) => s.join("x"))].join(" ")), ["bw 240x180 160x120", "night 240x180 160x120", "ir 240x180 160x120", "negative 160x120 120x90"]);
+    for (const f of FIXTURE.films) assert.deepEqual(othersOf(f), f.others, f.view);
 });
 
 test("golden: the stored pictures: each opens to the recorded codes, packs again to the same text, and comes out of its film or its made-up codes", () => {

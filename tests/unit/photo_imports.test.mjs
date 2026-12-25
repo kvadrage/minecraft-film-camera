@@ -31,7 +31,8 @@ const OUTSIDE = {
     codec: ["base64urlEncode", "base64urlDecode", "encodeP1Tokens", "decodeP1Tokens", "utf8Bytes"],
     develop: ["LEVELS", "levelIndex", "brightness", "dayLight", "lightFactors", "openSkyLevel", "FULL_DAY", "WARM_TINT", "FACE_SHADE",
         "FACE_SHADE_V020", "TINT_TEXTURE_V020", "textureColor", "prepareDevelop", "bindFrame", "developPixel", "pixelColor", "albedoColor",
-        "shadeOf", "hazed", "rgbCode", "greyCode"],
+        "shadeOf", "hazed", "rgbCode", "greyCode", "groundOf", "IR_HAZE", "IR_RAMP", "irLevel", "NIGHT_EXP", "NIGHT_GAIN", "NIGHT_RAMP",
+        "nightBrightness", "rampColor"],
 };
 /** What the engine and main.js may import of core/photo/. */
 const FOR_THE_ENGINE = ["settings", "capture", "film", "draw", "picture_text", "tiles"];
@@ -51,9 +52,9 @@ function importsOf(/** @type {string} */ source) {
 const photoOf = (/** @type {string} */ source) => [...uncommented(source).matchAll(/\b(?:from|import)\s*\(?\s*["'`](?:[^"'`]*\/)?photo\/(\w+)\.js["'`]/g)].map((m) => m[1]);
 const files = readdirSync(PHOTO).filter((f) => f.endsWith(".js")).sort(), sources = new Map(files.map((f) => [f.slice(0, -3), readFileSync(join(PHOTO, f), "utf8")]));
 
-test("photo: every module of core/photo/ has a place in the plan's map, and every place but processes.js is taken", () => {
+test("photo: every module of core/photo/ has a place in the plan's map, and every place is taken", () => {
     assert.deepEqual([...sources.keys()].filter((m) => !Object.hasOwn(MAY, m)), [], "a module the map does not know");
-    assert.deepEqual(Object.keys(MAY).filter((m) => !sources.has(m) && m !== "processes"), [], "a module that is gone");
+    assert.deepEqual(Object.keys(MAY).filter((m) => !sources.has(m)), [], "a module that is gone");
 });
 
 test("photo: no module names a Minecraft module", () => {
