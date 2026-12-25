@@ -8,6 +8,8 @@
 #   tests/e2e/run.sh --smoke         # load + script-only checks (for BDS builds without world-level simulated players, < 1.21.120)
 #   tests/e2e/run.sh --nocheats      # cheats OFF: the tests tagged { nocheats: true } (the players' /filmcam: commands)
 #   tests/e2e/run.sh --bots          # cheats OFF, REAL clients (bedrock-protocol bots, tests/e2e/bot/run_bots.mjs)
+#   tests/e2e/run.sh --endurance     # only the endurance part: 504 photos and their developments in one session, memory logged
+#                                    # (about 30 min); E2E_ENDURANCE="504 nodevelop" or "504 noview" leaves a part out
 #   E2E_FILTER="capture:" tests/e2e/run.sh   # only the tests whose names contain one of the comma-separated words
 #                                    # (each engine area's tests start with "<area>: "; the persistence phases still run)
 #   E2E_SLOT=2 tests/e2e/run.sh      # a parallel slot: container filmcam-bds-s2, data .data-<v>-s2 (an APFS clone,
@@ -16,8 +18,8 @@
 #
 # Requires Docker. First run downloads the itzg/minecraft-bedrock-server image and the
 # BDS build (accepts the Minecraft EULA via EULA=TRUE in docker-compose.yml).
-# Output: <build>/e2e-<version><mode>.log and <build>/forms-<lang><mode>.md, mode "" (full suite), "-nocheats", "-bots"
-# or "-smoke", plus "-filter" with E2E_FILTER — a run never overwrites another mode's evidence.
+# Output: <build>/e2e-<version><mode>.log and <build>/forms-<lang><mode>.md, mode "" (full suite), "-nocheats", "-bots",
+# "-smoke" or "-endurance", plus "-filter" with E2E_FILTER — a run never overwrites another mode's evidence.
 # Exit code 0 = every check passed.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -28,12 +30,16 @@ KEEP=0
 SMOKE=0
 NOCHEATS=0
 BOTS=0
+ENDURANCE=0
 for a in "$@"; do
   [[ "$a" == "--bots" ]] && BOTS=1 && NOCHEATS=1
   [[ "$a" == "--keep" ]] && KEEP=1
   [[ "$a" == "--smoke" ]] && SMOKE=1   # script-only checks, for BDS builds without world-level simulated players (< 1.21.120)
   [[ "$a" == "--nocheats" ]] && NOCHEATS=1
+  [[ "$a" == "--endurance" ]] && ENDURANCE=1
 done
+# read by build_test_pack.py: without the flag the endurance part is not in the test pack at all
+if [[ $ENDURANCE == 1 ]]; then export E2E_ENDURANCE="${E2E_ENDURANCE:-504}"; else unset E2E_ENDURANCE; fi
 if [[ $NOCHEATS == 1 ]]; then export ALLOW_CHEATS=false; else export ALLOW_CHEATS=true; fi
 if [[ $BOTS == 1 && -z "${BOT_PROTOCOL:-}" ]]; then
   # protocol of the bots' client (bedrock-protocol 3.61.0 knows up to 1.26.60): BDS 1.26.13.x = 1.26.10 (944), 1.26.66.x = 1.26.60
@@ -69,7 +75,7 @@ WORLD="$DATA/worlds/filmcam-e2e"
 mkdir -p "$E2E_BUILD"
 # one log (and one set of form pages) per mode, so a --nocheats or filtered run never overwrites the full suite's
 MODE=""
-if [[ $SMOKE == 1 ]]; then MODE="-smoke"; elif [[ $BOTS == 1 ]]; then MODE="-bots"; elif [[ $NOCHEATS == 1 ]]; then MODE="-nocheats"; fi
+if [[ $SMOKE == 1 ]]; then MODE="-smoke"; elif [[ $BOTS == 1 ]]; then MODE="-bots"; elif [[ $NOCHEATS == 1 ]]; then MODE="-nocheats"; elif [[ $ENDURANCE == 1 ]]; then MODE="-endurance"; fi
 if [[ -n "$FILTER" ]]; then MODE="$MODE-filter"; fi
 LOG_OUT="$(pwd)/$E2E_BUILD/e2e-$BDS_VERSION$MODE.log"
 
@@ -141,6 +147,23 @@ run_event() { # <scriptevent id> <done-regex> <timeout>
   since "$s" >> "$LOG_OUT"
 }
 
+# The server's memory from outside, a line every 15 s until the container stops: its process (resident, of that not from
+# files, swapped out) and the whole container.
+memory_log() {
+  # one failed `docker exec` (a loaded Mac) must not end the log
+  while [[ "$(docker inspect -f '{{.State.Running}}' "$C" 2>/dev/null)" == true ]]; do
+    docker exec "$C" bash -c '
+    for p in /proc/[0-9]*; do
+      c=$(tr "\0" " " < "$p/cmdline" 2>/dev/null || true)
+      [[ "$c" == ./bedrock_server-* ]] || continue
+      v() { while read -r k n _; do [[ "$k" == "$1:" ]] && echo "$n"; done < "$p/status"; }
+      echo "FILMCAM_MEM {\"t\":\"$(date -u +%FT%TZ)\",\"rssKB\":$(v VmRSS),\"anonKB\":$(v RssAnon),\"swapKB\":$(v VmSwap),\"containerKB\":$(($(cat /sys/fs/cgroup/memory.current) / 1024))}"
+    done' >> "$LOG_OUT" 2>/dev/null || true
+    sleep 15
+  done
+}
+
+ENDURANCE_OK=1
 : > "$LOG_OUT"
 if [[ $SMOKE == 1 ]]; then
   echo "== smoke test"
@@ -155,6 +178,16 @@ elif [[ $NOCHEATS == 1 ]]; then
   echo "== cheats off: the players' commands"
   # v0.2: ~1,200 checks tagged nocheats (whole flows, the upgrade); 600 s timed out on a loaded Mac (2026-12-17)
   run_event "filmcam_test:run #nocheats${FILTER:+ $FILTER}" 'FILMCAM_E2E \{"done"' 2400
+elif [[ $ENDURANCE == 1 ]]; then
+  echo "== endurance: $E2E_ENDURANCE"
+  memory_log &
+  MEMORY=$!
+  # a server that stopped, or a run that never ended, leaves its log too: the report below finds no end in it
+  run_event "filmcam_test:run endurance:" 'FILMCAM_E2E \{"done"' "${E2E_ENDURANCE_WAIT:-21600}" || true
+  kill "$MEMORY" 2>/dev/null || true
+  wait "$MEMORY" 2>/dev/null || true
+  docker inspect -f 'FILMCAM_SERVER {"running":{{.State.Running}},"exit":{{.State.ExitCode}},"oom":{{.State.OOMKilled}}}' "$C" >> "$LOG_OUT"
+  node endurance_report.mjs "$LOG_OUT" || ENDURANCE_OK=0
 else
 echo "== running suite"
 # v0.2: the full suite takes ~18 min alone on emulated BDS, longer with other servers and the emulator running
@@ -177,9 +210,9 @@ RENDER_OK=1
 node render_forms.mjs "$LOG_OUT" "$DATA/resource_packs/vanilla/texts" "$E2E_BUILD" "$MODE" || RENDER_OK=0
 
 # ── report ──
-python3 - "$LOG_OUT" "$BDS_VERSION" "$LOAD_ERRORS" "$RENDER_OK" <<'EOF'
+python3 - "$LOG_OUT" "$BDS_VERSION" "$LOAD_ERRORS" "$RENDER_OK" "$ENDURANCE_OK" <<'EOF'
 import json, re, sys
-path, version, load_errors, render_ok = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
+path, version, load_errors, render_ok, endurance_ok = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1", sys.argv[5] == "1"
 checks, bad, dones = [], [], []
 for line in open(path, encoding="utf-8", errors="replace"):
     if "FILMCAM_E2E {" not in line:
@@ -212,6 +245,8 @@ if load_errors.strip():
     print("Content-log errors while loading:\n" + load_errors)
 if not render_ok:
     print("Form pages: render_forms failed — missing lang keys, coloured button labels or characters outside the pixel font (see above)")
+if not endurance_ok:
+    print("Endurance: the report above names what failed")
 print(f"BDS {version}: {len(checks) - len(failed)}/{len(checks)} checks passed")
-sys.exit(1 if failed or load_errors.strip() or not checks or not render_ok or bad or reported != len(failed) else 0)
+sys.exit(1 if failed or load_errors.strip() or not checks or not render_ok or not endurance_ok or bad or reported != len(failed) else 0)
 EOF

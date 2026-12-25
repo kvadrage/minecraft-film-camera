@@ -12,11 +12,12 @@ tests/e2e/run-filter.sh "core:,book:"    # hot-reload + run only matching tests 
 E2E_SLOT=2 tests/e2e/run.sh               # a parallel slot (container filmcam-bds-s2, its own data clone and build dir)
 E2E_FILTER="capture:" tests/e2e/run.sh    # only the tests whose names contain one of the comma-separated words
 E2E_RUN_SH=$PWD/tests/e2e/run-upgrade.sh tests/e2e/run-locked.sh --bot   # a world of 0.2.1 (tag v0.2.1-beta) → this version → 0.2.1 → this version
+tests/e2e/run.sh --endurance              # 504 photos, each developed, in one session, memory logged (about 30 min; not in a full run)
 ```
 
 Exit code `0` means every check passed and the content log had no errors while loading.
 The log of the last run of each mode is `tests/e2e/.build[-s<N>]/e2e-<version><mode>.log` — `.build` for the classic
-slot, `.build-s<N>` with `E2E_SLOT=N`; mode `""` = the full suite, `-nocheats`, `-bots`, `-smoke`, plus `-filter` with
+slot, `.build-s<N>` with `E2E_SLOT=N`; mode `""` = the full suite, `-nocheats`, `-bots`, `-smoke`, `-endurance`, plus `-filter` with
 `E2E_FILTER` — and the form pages the scripted players and bots saw are `forms-ru_RU<mode>.md` / `forms-en_US<mode>.md`
 next to it (viewer pictures appear there as one line `[picture fine 80x60 #hash]`, see `scripts/e2e_picture.js`).
 Every `filmcam_test:run` starts from an empty film store and Photo Frame index (records of earlier runs are deleted).
@@ -41,6 +42,7 @@ Every `filmcam_test:run` starts from an empty film store and Photo Frame index (
 | `render_forms.mjs` | Turns the recorded forms into `forms-*.md` (RU + EN) and fails on missing keys, coloured buttons, non-pixel glyphs, misplaced pictures |
 | `scripts/e2e_core.js` | The foundation's tests (startup, content, registry, store, presses, queue, items, fixtures, seams) |
 | `scripts/e2e_<area>.js` | One file per engine area: viewfinder, capture, viewer, darkroom, frames, book (docs/engine-plan.md §9) |
+| `scripts/e2e_endurance.js`, `endurance_report.mjs` | `run.sh --endurance` alone: films of twelve in seven scenes and four processes through the shutter and the table, a line every 25 photos, the server's memory from outside every 15 s; the report prints the table, the slopes and what climbs. `E2E_ENDURANCE="504 nodevelop"` or `"504 noview"` leaves the developments or the viewers out |
 | `scripts/e2e_entry.js` | The test build's entry: `main.js`, then the harness, then the test files in run order |
 | `bds-cmd.sh` | Sends a console command to the server |
 | `run.sh` | Builds, boots, runs the suite, restarts the server for the persistence test, prints a report |
