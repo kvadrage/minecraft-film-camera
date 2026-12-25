@@ -700,6 +700,7 @@ docs/                      ← v0.1-SPEC.md (the implementation spec, English: d
                              (icons and textures for the owner), DESIGN.md (problem statement, stage 0, owner decisions — Russian), stage0/ (reviewed
                              frames from the retail client, no player names), release notes
                              vX.Y.Z-RN.md, the beta tester checklist (Russian)
+                             v0.3-IPAD-TEST-ru.md (gate 7: the owner's 20 minutes with 0.3 in a NEW world on the iPad; not handed out yet)
 QUESTIONS.md               ← the in-game checklist (only what needs a screen) + open questions
 ```
 
