@@ -23,7 +23,7 @@ import { depthCode, hazeWord, SKY_WORD } from "../pixel.js";
 import { createRecord, createPoint, wordOf, PLANE_UNIT } from "./surface.js";
 import { settingOf } from "./settings.js";
 import { bare, full } from "./looks.js";
-import { encodeSteps, decodeSteps, settleMobs } from "./thin.js";
+import { encodeWithin, decodeSteps, settleMobs } from "./thin.js";
 
 export const FILM_PREFIX = "F1:";
 /** Every reader below stops with this at the first thing no writer writes; openFilmSteps makes null of it. */
@@ -184,7 +184,7 @@ function* table(z, list, n, e, more, tints, ids) {
         const W = l + signed(z, B + 1600 + d * 40, whole - l); planes.set(d, W);
         const R = z.bit(B + 1920 + (p ? 1 : 0), rest === ow ? 1 : 0) ? ow : tree(z, B + 1930, 2, rest >>> 8) * 256 + tree(z, B + 2060, 8, rest & 255);
         q.rest = R; q.plane = zero + W + R / PLANE_UNIT;
-        if (q.ti > tints.length) throw damaged();
+        if (q.ti > tints.length || q.fc > 3) throw damaged();   // (a face code has two bits, its place in the text three)
         q.type = typeName(t, more, ids); q.tint = q.ti ? tints[q.ti - 1].split(",").map(Number) : null;
         kinds.set(key, q); kinds.set(t * 16 + 15, q); if (list.length <= i) list.push(q);
         if ((i & 7) === 7) yield;
@@ -260,7 +260,7 @@ export function* openSurfaceSteps(str, hd, ids) {
     // surface 0 is the sky's in a record; here the numbers start with the first surface seen, so all move up by one (row by row, below)
     r.surfaces = [r.surfaces[0], ...(yield* table(z, [], surfaces, e, more, tints, ids))]; yield;
     const layers = yield* layersOf(z, [], layersCount); yield;
-    for (const [i, [glass, water, albedo, fc, flags]] of layers.entries()) { if (glass > surfaces || water > surfaces) throw damaged(); r.overs[i + 1] = { glass, water, albedo, fc, flags }; if (i % 512 === 511) yield; }
+    for (const [i, [glass, water, albedo, fc, flags]] of layers.entries()) { if (glass > surfaces || water > surfaces || fc > 3) throw damaged(); r.overs[i + 1] = { glass, water, albedo, fc, flags }; if (i % 512 === 511) yield; }
     const words = new Uint32Array(n), build = wordsOf(hd, r);
     for (let y = 0, k = 0; y < h; y++) { for (const end = k + w; k < end; k++) { m[k]++; if (r.over[k] > layersCount) throw damaged(); } build(words, y); yield; }
     return { words, rec: r };
@@ -309,13 +309,19 @@ function* checkSteps(/** @type {Record<string, any>} */ header, /** @type {strin
     for (const text of [posed(header) + "~", body]) for (let i = 0; i < text.length;) { for (const end = Math.min(text.length, i + CHECKED); i < end; i++) x = Math.imul(x ^ text.charCodeAt(i), 16777619); yield; }
     return (x >>> 0).toString(36);
 }
+/** The two signs between the text's three parts, and the longest check there is (32 bits to the base 36). */
+const JOINTS = 2, CHECK = 7;
 /**
  * The film's text, in steps.
  * @param {Record<string, any>} header as it will be written: every field of posed() has its final value (eye, yaw, pitch, vfov with their four decimals)
- * @param {{ rec: any }} result captureResult()'s @returns {Generator<undefined, string>}
+ * @param {{ rec: any }} result captureResult()'s
+ * @param {number} [room] signs the text may take (one byte each, none is escaped in JSON). Over it the farthest thin things and mobs are left out, as many as it
+ *   takes; null: the surfaces alone do not fit
+ * @returns {Generator<undefined, string | null>}
  */
-export function* filmSteps(header, result) {
-    const body = (yield* surfaceSteps(header, result)) + "~" + (yield* encodeSteps(result.rec.shapes.cells, header.eye, settleMobs(result.rec.entities)));
+export function* filmSteps(header, result, room = Infinity) {
+    const S = yield* surfaceSteps(header, result), left = room - FILM_PREFIX.length - S.length - JOINTS - CHECK; if (left < 0) return null;
+    const body = S + "~" + (yield* encodeWithin(result.rec.shapes.cells, header.eye, settleMobs(result.rec.entities), left));
     return FILM_PREFIX + body + "~" + (yield* checkSteps(header, body));
 }
 /**

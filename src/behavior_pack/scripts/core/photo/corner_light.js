@@ -16,15 +16,14 @@ const RING = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 
 const PARTIAL = /slab|stairs|fence|wall|pane|bars|door|carpet|snow_layer|sign|chest|lantern|rail|button|lever|plate|candle|chain|bell|pot$|head$|skull|cake$|ladder/, kinds = new Map();
 function kindOf(t) { let k = kinds.get(t); if (k === undefined) kinds.set(t, k = t === "" || t === "minecraft:air" ? "air" : PARTIAL.test(t) ? "part" : blockColor(t)?.kind ?? "solid"); return k; }
 /** The state of the photo being asked about: every entry below sets it from its job, so photos may take turns. */
-let J = null, open = 15;
-/** Before the photo: the open sky's light level at this hour and weather. */
-export function aim(params) { open = openSkyLevel(params.sky?.tod ?? 6000, params.sky?.wx ?? "clear"); }
-/** @param {any} job @param {{ softFoot: number, levels: boolean, guess: boolean }} options settings.js air */
-export function begin(job, options) {
+let J = null;
+/** @param {any} job @param {{ softFoot: number, levels: boolean, guess: boolean }} options settings.js air @param {{ tod?: number, wx?: string } | undefined} sky the hour and the weather: the open sky's light level */
+export function begin(job, options, sky) {
+    const open = openSkyLevel(sky?.tod ?? 6000, sky?.wx ?? "clear");
     job.airState = { opt: { ...options }, w: job.w, plane: new Uint16Array(job.total), asked: new Uint8Array(job.total), faces: new Map(), glow: new Map(), tints: new Map(), night: open < NIGHT, occ: new Uint8Array(8), lev: new Uint8Array(8), x: NaN, y: 0, z: 0, dir: 0, face: 0 };
 }
 /** The photo is complete: the plane goes into the record. */
-export function end(job, result) { result.rec.extra = job.airState.plane; job.airState = J = null; }
+export function end(job) { job.rec.extra = job.airState.plane; job.airState = J = null; }
 /** This pixel's value in the plane. Pixels that will be copied (behind glass or water nobody asks about them) take that of their first grid neighbour, as their light: a grid pixel writes theirs too, until they are asked themselves. */
 function keep(h, v) {
     const { plane, asked, w } = J, i = h.i, k = h.j * w + i; plane[k] = v; asked[k] = 1; if (((i | h.j) & 1) !== 0) return;
@@ -65,7 +64,7 @@ function glowBefore(h, dir, n, L, S) {
 export function light(h, s) {
     J = h.job.airState; const O = J.opt; let lv = h.lv, L = lv >> 4, S = lv & 15; const dir = h.dir, rec = h.job.rec, over = rec.over[h.j * J.w + h.i];
     if (over !== 0) { const ov = rec.overs[over]; if (ov.water !== 0) return water(h, rec.surfaces[ov.water], L, S); }
-    if (dir > 5 || h.part > 0 || h.under) { keep(h, O.levels ? 0x1111 * (J.night || L > S ? (L > S ? L : 0) : S) : 0); return lv; }
+    if (h.under) { keep(h, O.levels ? 0x1111 * (J.night || L > S ? (L > S ? L : 0) : S) : 0); return lv; }
     if (s.tint !== null) ownTint(h, s);
     const c = h.cell, flush = Math.abs(h.plane - (dir === 0 ? c.y + 1 : dir === 1 ? c.y : dir === 2 ? c.z : dir === 3 ? c.z + 1 : dir === 4 ? c.x + 1 : c.x)) < 1e-3; let f = 0;
     if (!flush) {

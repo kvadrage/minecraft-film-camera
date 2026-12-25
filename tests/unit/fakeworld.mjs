@@ -21,6 +21,7 @@
 //    door, a tall plant — fakeStructures below copies a half whose partner is outside the box as air (F180);
 //  * light: lightFn(cell) → {L, S} (default 15/15), every read recorded; unloaded reads return 15/15 (F21).
 // Every call is recorded in world.calls for the tests.
+// photoWorld (below) gives such a world the rest of what the photo's capture asks (core/photo/capture.js CaptureWorld): blockAt, blockState, tintAt.
 
 /** @typedef {{x: number, y: number, z: number}} Vec3 */
 
@@ -31,6 +32,8 @@ const AXES = ["x", "y", "z"];
 const FACE_PLANE = { West: ["x", "min"], East: ["x", "max"], Down: ["y", "min"], Up: ["y", "max"], North: ["z", "min"], South: ["z", "max"] };
 /** The fractional part toward −∞. @param {number} v */
 const frac = (v) => v - Math.floor(v);
+/** A coordinate as the engine tells it (F49, completed by the photo bench's recorded casts on BDS 1.26.71.1, no other build): how far the point lies from the cell's corner, without the sign and without whole blocks — a pushed plant's box that begins 0.15 below its cell reads 0.15. @param {number} v @param {number} corner */
+const told = (v, corner) => (v < corner ? frac(corner - v) : frac(v));
 
 const POST = { min: { x: 7 / 16, y: 0, z: 7 / 16 }, max: { x: 9 / 16, y: 1, z: 9 / 16 } };
 const PLANT = { min: { x: 5 / 16, y: 0, z: 5 / 16 }, max: { x: 11 / 16, y: 10 / 16, z: 11 / 16 } };
@@ -160,9 +163,9 @@ export function createFakeWorld(opt = {}) {
                 // noise: a boundary face reads exactly 0); liquids (0, 0, 0)
                 let faceLocation = { x: 0, y: 0, z: 0 };
                 if (!liquid) {
-                    faceLocation = { x: frac(p.x), y: frac(p.y), z: frac(p.z) };
                     const [a, corner] = FACE_PLANE[face];
-                    faceLocation[a] = frac(box[corner][a]);
+                    p[a] = box[corner][a];
+                    faceLocation = { x: told(p.x, cell.x), y: told(p.y, cell.y), z: told(p.z, cell.z) };
                 }
                 return { hit: { block: world.asleepAt(cell.x, cell.z) ? sleepingHandle({ ...cell }) : { typeId: id, location: { ...cell } }, face, faceLocation } };
             };
@@ -293,4 +296,34 @@ export function fakeStructures(world) {
         },
     };
     return fake;
+}
+
+/**
+ * A fake world as core/photo/capture.js sees one: beside the casts, the light and the tints it can be asked for the block of a cell (blockAt: air is an
+ * answer, `undefined` means not known — an unloaded, sleeping or not ticking column, a cell outside the build height), for a state of a struck block and
+ * for the tint of a cell. Not a part of createFakeWorld: the recorded golden shots were taken in a world without blockAt. `asked` lists what it was asked.
+ * @param {ReturnType<typeof createFakeWorld>} w
+ */
+export function photoWorld(w) {
+    /** @type {{ blockAt: string[], states: string[] }} */
+    const asked = { blockAt: [], states: [] };
+    const chunk = (/** @type {Vec3} */ l) => `${Math.floor(l.x / 16)},${Math.floor(l.z / 16)}`;
+    const known = (/** @type {Vec3} */ l) => l.y >= -64 && l.y < 320 && ![w.unloaded, w.asleep, w.notTicking].some((s) => s.has(chunk(l)));
+    const typeOf = (/** @type {Vec3} */ l) => w.get(l.x, l.y, l.z) ?? "minecraft:air";
+    const state = (/** @type {Vec3} */ l, /** @type {string} */ name) => { asked.states.push(`${l.x},${l.y},${l.z} ${name}`); return (w.detail(l.x, l.y, l.z)?.states ?? {})[name]; };
+    return {
+        ...w, asked,
+        blockState: (/** @type {any} */ hit, /** @type {string} */ name) => state(hit.block.location, name),
+        blockAt: (/** @type {Vec3} */ l) => {
+            asked.blockAt.push(`${l.x},${l.y},${l.z}`);
+            if (!known(l)) return undefined;
+            const at = { ...l };
+            return { typeId: typeOf(at), getState: (/** @type {string} */ name) => state(at, name) };
+        },
+        tintAt: (/** @type {Vec3} */ l) => {
+            if (!known(l)) return undefined;
+            const typeId = typeOf(l), tint = w.tints[typeId];
+            return { typeId, tinted: typeof tint === "function" ? tint(l) : tint };
+        },
+    };
 }
