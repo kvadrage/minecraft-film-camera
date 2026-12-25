@@ -120,7 +120,7 @@ const RULES = [
     // leaves, logs, boards
     [/^spruce_leaves/, all("needles .3", undefined, undefined, "leaf")],
     [/^birch_leaves/, all("sprigs .357 spin", undefined, undefined, "leaf")],
-    [/leaves/, all("foliage .323 spin", undefined, undefined, "leaf")],
+    [/leaves/, all("foliage .3 spin", undefined, undefined, "leaf")],
     [/^(vine|cave_vines.*|weeping_vines|twisting_vines|glow_lichen|sculk_vein|azalea|flowering_azalea|.*hanging_moss|hanging_roots)$/, all("foliage ~.24")],
     [/mushroom_stem/, all("flecks ~.04")],
     [/^stripped_.*(wood|hyphae)$/, all("stripped ~.07", "stripped ~.07", "stripped ~.07", "log")],

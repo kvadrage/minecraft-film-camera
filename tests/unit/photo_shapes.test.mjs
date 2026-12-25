@@ -160,6 +160,12 @@ test("cane in a picture: a far stand is stripes with room between them, as high 
     const { S } = lawn([-2, -1, 0, 1, 2].flatMap((x) => [64, 65, 66].map((y) => /** @type {[string, number, number, number]} */ (["minecraft:reeds", x, y, 30]))), 0), rows = [...drawn(S, "minecraft:reeds").values()]; endCompose(S); assert.ok(rows.length >= 14);
     for (const r of rows) { const across = r[r.length - 1][0] - r[0][0] + 1; assert.ok(across >= 24 && r.length <= 0.8 * across, `${r.length} of ${across}`); assert.ok(r.filter((q, n) => n > 0 && r[n - 1][0] === q[0] - 1 && r[n - 1][2] === q[2]).length <= 0.2 * r.length, "one tone beside itself"); }
 });
+test("cane in a picture: from some seven blocks on the sheet seen more from its edge is darker, the gaps between the stalks; close by, and seen along the other sheet, there is no such tone", () => {
+    const greens = (/** @type {number} */ x, /** @type {number} */ z, /** @type {number} */ yaw) => { const { S } = lawn([64, 65, 66].map((y) => /** @type {[string, number, number, number]} */ (["minecraft:reeds", x, y, z])), yaw), g = [...drawn(S, "minecraft:reeds").values()].flat().map((q) => q[2]); endCompose(S); return g; };
+    const near = greens(1, 4, -15), least = Math.min(...near), dark = (/** @type {number[]} */ g) => g.filter((v) => v < 0.85 * least).length / g.length;
+    for (const [x, z, yaw] of [[1, 13, -5], [-1, 13, 5], [13, 2, -80]]) { const k = dark(greens(x, z, yaw)); assert.ok(k > 0.12 && k < 0.5, `${x} ${z}: ${k}`); }
+    assert.equal(dark(greens(9, 9, -45)), 0);
+});
 test("plants in a picture: far ones too show their own texels, none mixed with the open ones beside it", () => {
     const { S } = lawn([["minecraft:poppy", 0, 64, 20], ["minecraft:short_grass", -3, 64, 14], ["minecraft:tall_grass", 3, 64, 30], ["minecraft:wheat", 5, 64, 24]], 0); let n = 0;
     for (const t of ["poppy", "short_grass", "tall_grass", "wheat"]) { const r = drawn(S, "minecraft:" + t); assert.ok(r.size > 0, t); n += r.size; } endCompose(S); assert.ok(n > 20);

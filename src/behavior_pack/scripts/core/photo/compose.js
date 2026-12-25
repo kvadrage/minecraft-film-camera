@@ -226,11 +226,16 @@ const X0 = 0.05, X1 = 0.95;
 const LEAFY = 1.3;
 /** From this many texels a pixel on a stalk is thinner than a pixel, and samples of its sheets would miss most of them: a block of cane is one sheet of whole pixels. */
 const THREADS = 2.4, CANE_WIDE = 1.15;
-/** One of cane's two sheets (side 1 or -1), seen from the side the eye is on: a stalk's light half is always on the left. */
-function upright(C, p, x, y, z, side, texels, tint, o) {
+/**
+ * A clump of cane shows dark gaps between its stalks. With a stalk one or two pixels wide the other sheet's, just as bright, closed them to a green wall: so the sheet seen more from its edge is darker,
+ * by GAPS wholly from the second of these widths of a pixel in texels on, not at all up to the first.
+ */
+const GAPS = 0.4, GAPS_FROM = [0.7, 1.1];
+/** One of cane's two sheets (side 1 or -1), seen from the side the eye is on: a stalk's light half is always on the left. light: how bright it is. */
+function upright(C, p, x, y, z, side, texels, light, tint, o) {
     const W = X1 - X0, mx = x + 0.5, mz = z + 0.5, turn = side * mx - mz, f = turn > 0 ? 1 : -1, ax = f * W, az = f * side * W;
     const c = Math.abs(turn) / (Math.SQRT2 * Math.hypot(mx, mz) + 1e-9), across = texels / (W * Math.SQRT2 * Math.max(c, 0.02));
-    drawQuad(C, mx - ax / 2, y, mz - az / 2, ax, 0, az, 0, 1, 0, across < LEAFY ? p.tex : p.far(), 1, 1, tint, o, 1);
+    drawQuad(C, mx - ax / 2, y, mz - az / 2, ax, 0, az, 0, 1, 0, across < LEAFY ? p.tex : p.far(), 1, light, tint, o, 1);
 }
 function drawPlant(S, q, k, x, y, z, texels) {
     const C = S.C, p = plantOf(k.name, statesOf(k.name, q.v), cellHash(q.x, q.y, q.z));
@@ -243,7 +248,8 @@ function drawPlant(S, q, k, x, y, z, texels) {
     if (p.shape === "|") {
         const across = 16 * C.pix * Math.hypot(x + 0.5, z + 0.5), n = Math.max(2, Math.round((16 * CANE_WIDE) / across));   // the same for a whole column
         if (across > THREADS) { billboard(C, p.threads(n), x + 0.5, y, z + 0.5, (n * across) / 16, 1, 1, 1, tint, o); return; }
-        upright(C, p, x, y, z, 1, texels, tint, o); upright(C, p, x, y, z, -1, texels, tint, o);
+        const gaps = 1 - GAPS * Math.max(0, Math.min(1, (across - GAPS_FROM[0]) / (GAPS_FROM[1] - GAPS_FROM[0]))), edge = (x + 0.5) * (z + 0.5) > 0;   // (the sheet along x = z, side 1, has its edge to an eye that looks along it)
+        upright(C, p, x, y, z, 1, texels, edge ? gaps : 1, tint, o); upright(C, p, x, y, z, -1, texels, edge ? 1 : gaps, tint, o);
         return;
     }
     if (p.shape === "#") {

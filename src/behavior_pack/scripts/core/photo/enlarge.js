@@ -2,7 +2,8 @@
 // nothing new: pose, its own ray and the plane give its point. Only at an edge it has to be decided which of the neighbours' faces it belongs to. That is
 // geometry too: a full block's face is a unit square whose place is known, so the finer ray is tried against the squares its four neighbours saw, and the
 // nearest one it meets wins. Edges of blocks come out where the game has them, to the finer pixel; a thing no ray of the capture met stays missing.
-// Faces that are not whole squares (slabs, stairs, fences, plants, mobs) go to the nearest pixel of the capture.
+// Stairs and slabs are made of half blocks: theirs are tried by the half square that was seen, or a stair's risers came out two and four pixels high in turn and a
+// roof's courses with them. Any other face that is no whole square (fences, plants, mobs) goes to the nearest pixel of the capture.
 import { depthDistance, depthOf } from "../pixel.js";
 import { basisFromRotation, rayCamera } from "../raymath.js";
 import { frameGround, raysOf, rayInto } from "./picture.js";
@@ -13,6 +14,12 @@ const KIND_SKY = 0, KIND_BLOCK = 2, PART = /slab|stairs|fence|wall|pane|bars|doo
 export function wholes(surfaces) {
     const parts = new Map(), part = (type) => { let p = parts.get(type); if (p === undefined) parts.set(type, p = PART.test(type)); return p; };
     return surfaces.map((s) => s.kind === KIND_BLOCK && s.dir < 6 && s.part === 0 && Math.abs(s.plane - Math.round(s.plane)) < 1e-3 && !part(s.type));
+}
+const HALVED = /(?:stairs|slab)$/, FULL = 1, HALF = 2;
+/** By surface: how many squares its face has along a block's side: FULL a full block's, HALF a stair's or a slab's, 0: it is not made of squares. (Only for the edges: light passes a stair, air.js asks wholes.) */
+function squaresOf(surfaces) {
+    const halved = (s) => s.kind === KIND_BLOCK && s.dir < 6 && s.part === 0 && (s.plane * HALF) % 1 === 0 && HALVED.test(s.type);
+    return wholes(surfaces).map((whole, n) => (whole ? FULL : halved(surfaces[n]) ? HALF : 0));
 }
 /** In-plane axes and the plane's axis by direction: up/down x z y, north/south x y z, east/west z y x. */
 const A0 = ["x", "x", "x", "x", "z", "z"], A1 = ["z", "z", "y", "y", "y", "y"], AN = ["y", "y", "z", "z", "x", "x"];
@@ -27,7 +34,7 @@ function lanes(N, n) {
 export function startEnlarge(frame, header, W, H) {
     const { w, h } = header, rec = frame.rec, N = W * H, basis = basisFromRotation(header.yaw, header.pitch), o = { x: header.eye[0], y: header.eye[1], z: header.eye[2] };
     return {
-        frame, W, H, w, h, o, /** the rays of the capture, and of the finer picture */ small: raysOf(rayCamera(basis, w, h, header.vfov)), e: { x: 0, y: 0, z: 1 }, rays: raysOf(rayCamera(basis, W, H, header.vfov)), d: { x: 0, y: 0, z: 1 }, cols: lanes(W, w), lines: lanes(H, h), whole: wholes(rec.surfaces),
+        frame, W, H, w, h, o, /** the rays of the capture, and of the finer picture */ small: raysOf(rayCamera(basis, w, h, header.vfov)), e: { x: 0, y: 0, z: 1 }, rays: raysOf(rayCamera(basis, W, H, header.vfov)), d: { x: 0, y: 0, z: 1 }, cols: lanes(W, w), lines: lanes(H, h), whole: squaresOf(rec.surfaces),
         // by its kind, not its number: 0 is the sky's in a shot's own record only, in a film read from its text it is any
         sky: rec.surfaces.map((s) => s.kind === KIND_SKY),
         // the square a pixel of the capture saw: its two in-plane cell numbers, worked out when first asked for
@@ -49,12 +56,12 @@ export function moreTables(E) {
 }
 /** The surface in front at a pixel of the capture: water or glass before what is behind it. */
 function front(rec, k) { const v = rec.over[k]; if (v !== 0) { const ov = rec.overs[v]; return ov.water || ov.glass || rec.sid[k]; } return rec.sid[k]; }
-/** The distance at which ray d meets the very square pixel k of the capture saw, or 0. (known, ca, cb: whose squares, those in front or the beds' under water.) */
+/** The distance at which ray d meets the very square (of a stair or a slab: half square) pixel k of the capture saw, or 0. (known, ca, cb: whose squares, those in front or the beds' under water.) */
 function meets(E, id, k, d, known = E.known, ca = E.ca, cb = E.cb) {
-    const s = E.frame.rec.surfaces[id], a = A0[s.dir], b = A1[s.dir], n = AN[s.dir], o = E.o;
-    if (known[k] === 0) { const e = rayInto(E.small, k % E.w, (k / E.w) | 0, E.e), t = (s.plane - o[n]) / e[n]; ca[k] = Math.floor(o[a] + e[a] * t); cb[k] = Math.floor(o[b] + e[b] * t); known[k] = 1; }
+    const s = E.frame.rec.surfaces[id], a = A0[s.dir], b = A1[s.dir], n = AN[s.dir], o = E.o, m = E.whole[id];
+    if (known[k] === 0) { const e = rayInto(E.small, k % E.w, (k / E.w) | 0, E.e), t = (s.plane - o[n]) / e[n]; ca[k] = Math.floor((o[a] + e[a] * t) * m); cb[k] = Math.floor((o[b] + e[b] * t) * m); known[k] = 1; }
     const t = (s.plane - o[n]) / d[n]; if (!(t > 0)) return 0;
-    return Math.floor(o[a] + d[a] * t) === ca[k] && Math.floor(o[b] + d[b] * t) === cb[k] ? t : 0;
+    return Math.floor((o[a] + d[a] * t) * m) === ca[k] && Math.floor((o[b] + d[b] * t) * m) === cb[k] ? t : 0;
 }
 /** The finer pixel shows water as pixel `at` does: of the four, the one whose bed under that water its ray meets first; none met: `at`. So the steps of a bed have the finer pixel's edges too. */
 function bedOf(E, at, other, d) {
@@ -67,13 +74,15 @@ function bedOf(E, at, other, d) {
 }
 /** Whether pixel k is water without glass before it. */
 const wet = (rec, k) => rec.over[k] !== 0 && rec.overs[rec.over[k]].water !== 0 && rec.overs[rec.over[k]].glass === 0;
+/** Whether the sky or the haze at pixel k is one ray that slipped between the steps of falling water: water on all four sides of it. (It stood as a pale spot in a fall.) */
+function slipped(E, k) { const { w, h } = E, rec = E.frame.rec, i = k % w; return rec.surfaces[rec.sid[k]].kind < KIND_BLOCK && i > 0 && i < w - 1 && k >= w && k < w * (h - 1) && wet(rec, k - 1) && wet(rec, k + 1) && wet(rec, k - w) && wet(rec, k + w); }
 /** Blocks a ray may pass beside the nearest pixel's square and still take it (1: dE +.010, 2: +.003, 4 and 8: none). */
 const EDGE_ON = 4;
 /** By how many blocks, on its plane, ray d misses the square pixel k of the capture saw (after meets). */
 function missOf(E, id, k, d) {
-    const s = E.frame.rec.surfaces[id], a = A0[s.dir], b = A1[s.dir], n = AN[s.dir], o = E.o, t = (s.plane - o[n]) / d[n]; if (!(t > 0)) return Infinity;
-    const x = o[a] + d[a] * t - E.ca[k], y = o[b] + d[b] * t - E.cb[k];
-    return Math.max(-x, x - 1, -y, y - 1);
+    const s = E.frame.rec.surfaces[id], a = A0[s.dir], b = A1[s.dir], n = AN[s.dir], o = E.o, m = E.whole[id], t = (s.plane - o[n]) / d[n]; if (!(t > 0)) return Infinity;
+    const x = (o[a] + d[a] * t) * m - E.ca[k], y = (o[b] + d[b] * t) * m - E.cb[k];
+    return Math.max(-x, x - 1, -y, y - 1) / m;
 }
 /** Which pixel of the capture the finer pixel (I, J) is of. */
 function sourceOf(E, I, J, K) {
@@ -102,11 +111,11 @@ function sourceOf(E, I, J, K) {
         const t = meets(E, id, k, d); if (t > 0 && (at < 0 || t < best - 1e-6)) { best = t; at = k; }
     }
     E.edge[K] = unsure || at < 0 ? 2 : 1;
-    const id = front(rec, near); if (!E.sky[id] && !E.whole[id]) return near;
-    if (at >= 0) return wet(rec, at) ? bedOf(E, at, other, d) : at; if (sky >= 0) return sky;
+    const id = front(rec, near); if (!E.sky[id] && !E.whole[id] && !slipped(E, near)) return near;
+    if (at >= 0) return wet(rec, at) ? bedOf(E, at, other, d) : at; if (sky >= 0 && !slipped(E, sky)) return sky;
     // no square met: the nearest pixel is the best guess (the square missed by the least: dE +.03 .. +.06 over the views), but for a side seen edge-on, whose plane this
     // ray meets many blocks before or behind it: one such pixel of falling water stood dark in the haze
-    if (missOf(E, id, near, d) <= EDGE_ON) return near;
+    if (E.whole[id] && missOf(E, id, near, d) <= EDGE_ON) return near;
     let least = Infinity, by = near; for (let n = 0; n < 4; n++) { const k = other[n], q = front(rec, k), m = E.whole[q] ? missOf(E, q, k, d) : Infinity; if (m < least - 1e-6) { least = m; by = k; } }
     return by;
 }
@@ -239,7 +248,7 @@ function through(E, k, I, J) {
     let r = (q.way[k] - 1) * q.t[k] * q.wide * q.deep;
     if (q.far[k] < 1e6) {
         const id = front(E.frame.rec, back), v = S[id]; if (v.dir === 0) return leaf; r *= UNSURE;   // (the ground: hardly lighter than leaves, but a far flower on it was a speck)
-        if (E.whole[id] && v.dir > 1 && q.far[k] < z + CLOSE) { meets(E, id, back, d); const y = (v.plane - o[AN[v.dir]]) / d[AN[v.dir]]; if (y > z && Math.floor(o[A0[v.dir]] + d[A0[v.dir]] * y) === E.ca[back]) r *= f <= BARK[0] ? TRUNK / UNSURE : f >= BARK[1] ? 1 : 1 - ((1 - TRUNK / UNSURE) * (BARK[1] - f)) / (BARK[1] - BARK[0]); }
+        if (E.whole[id] === FULL && v.dir > 1 && q.far[k] < z + CLOSE) { meets(E, id, back, d); const y = (v.plane - o[AN[v.dir]]) / d[AN[v.dir]]; if (y > z && Math.floor(o[A0[v.dir]] + d[A0[v.dir]] * y) === E.ca[back]) r *= f <= BARK[0] ? TRUNK / UNSURE : f >= BARK[1] ? 1 : 1 - ((1 - TRUNK / UNSURE) * (BARK[1] - f)) / (BARK[1] - BARK[0]); }
     }
     const c = r > LONELY ? 0 : 1 - r / RIM; q.open = c > 0 && (Math.imul(X + Y * 57, 0x9e3779b1) >>> 24) / 256 < c * c * c; return q.open ? back : leaf;
 }

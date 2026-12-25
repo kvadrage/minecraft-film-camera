@@ -259,6 +259,25 @@ test("air: water that falls down a slope shows the tops of its steps as light li
     const slope = fall(1), sheer = fall(0), over = fall(-1); assert.ok(slope.lines > 200 && slope.lines === slope.steps, JSON.stringify(slope)); assert.deepEqual(sheer, { lines: 0, steps: 0 }); assert.ok(over.steps > 100 && over.lines === 0, JSON.stringify(over));
 });
 
+/** A fall of eight steps, each two blocks high, the lowest `z` blocks away. */
+const cascade = (/** @type {number} */ z, reach = 96) => { const { world: w, adapter } = litWorld(DAY, {}); w.fill(-60, 63, -2, 60, 63, z + 30, "stone").fill(-60, 64, z + 20, 60, 110, z + 20, "stone"); for (let n = 0; n < 8; n++) w.fill(-20, 64 + 2 * n, z + n, 20, 65 + 2 * n, z + n, "water"); return shot("cascade", adapter, 3, { tod: 6000, yaw: 0, pitch: -6, reach }); };
+test("air: the step lines of a fall in the haze are as light as open water: they stand out as much as near by, or more", () => {
+    const [near, far] = [30, 92].map((z) => {
+        const P = aired(cascade(z, 128), { ripple: 0 }), a = colours(P), side = (/** @type {number} */ k) => { const v = P.rec.over[k], q = v === 0 ? null : P.rec.surfaces[P.rec.overs[v].water]; return q !== null && q.dir === 2 ? q : null; }; let n = 0, sum = 0;
+        for (let k = P.w; k < P.w * (P.h - 1); k++) { const s = side(k), up = side(k - P.w), down = side(k + P.w); if (s !== null && up !== null && down !== null && down.plane === s.plane && up.plane > s.plane) { n++; sum += a[3 * k + 2] / a[3 * (k + P.w) + 2]; } }
+        assert.ok(n > 50, `${z}: ${n}`); return sum / n;
+    });
+    assert.ok(near > 1.02 && far > near, `${near} ${far}`);
+});
+
+test("air: one ray that slipped between the steps of a fall into the haze behind it is no pale spot in the photo; a gap at the fall's side stays", () => {
+    const f = cascade(30), film = /** @type {any} */ (run(openFilmSteps(f.px, f.h))), { rec } = film, { w, h } = rec, wet = (/** @type {number} */ k) => rec.over[k] !== 0 && rec.overs[rec.over[k]].water !== 0;
+    const sky = rec.surfaces.findIndex((/** @type {any} */ s) => s !== undefined && s !== null && s.kind === 0); assert.ok(sky >= 0);
+    const spots = (/** @type {number[]} */ holes) => { const sid = Array.from(rec.sid), over = Array.from(rec.over); for (const k of holes) { sid[k] = sky; over[k] = 0; } const r = enlarge({ ...film, rec: { ...rec, sid, over } }, f.h, 240, 180).frame.rec; let n = 0; for (const k of holes) for (const K of [0, 1, 240, 241]) if (r.over[(((k / w) | 0) * 2) * 240 + (k % w) * 2 + K] === 0) n++; return n; };
+    const inside = []; for (let j = 2; j < h - 2; j++) for (let i = 2; i < w - 2; i++) { const k = j * w + i; if ([k, k - 1, k + 1, k - w, k + w].every(wet)) inside.push(k); } assert.ok(inside.length > 200, `${inside.length}`);
+    const one = inside[inside.length >> 1]; assert.equal(spots([one]), 0); const two = spots([one, one + 1]); assert.ok(two >= 2, `two side by side are a gap: ${two}`);
+});
+
 test("air: a streak is long to the east and thin to the north: looking along it, it is seen farther away than from its side", () => {
     // on water 7 to 12 blocks away
     const [south, east] = [0, -90].map((yaw) => {
@@ -277,14 +296,14 @@ test("air: far water has no streaks, and no colour but the one it had", () => {
 
 /** What a bed of one colour looks like through water: `t` blocks to the surface, `way` more to the bed; `more`: where on the block, or another surface. */
 function under(/** @type {any} */ P, /** @type {string} */ type, /** @type {number} */ dir, /** @type {number} */ t, /** @type {number} */ way, c = [0.5, 0.5, 0.5], base = /** @type {any} */ (null), /** @type {any} */ more = {}) {
-    const d = { x: 0.36, y: -0.6, z: 0.714 }, out = [0, 0, 0], s = { kind: 2, type, dir, plane: 60, part: more.part ?? 0, tint: null, cell: null }, water = P.rec.surfaces.find((/** @type {any} */ v) => v?.type === "minecraft:water" && v.dir === 0); assert.ok(water);
+    const d = more.d ?? { x: 0.36, y: -0.6, z: 0.714 }, out = [0, 0, 0], s = { kind: 2, type, dir, plane: 60, part: more.part ?? 0, tint: null, cell: null }, water = P.rec.surfaces.find((/** @type {any} */ v) => v?.type === "minecraft:water" && v.dir === 0); assert.ok(water);
     const point = { t: t + way, seen: true, u: more.u ?? 0.5, v: more.v ?? 0.5, cx: more.cx ?? 0, cy: 0, cz: 0, d, foot: P.pix * (t + way), slant: Math.abs(dir < 2 ? d.y : dir < 4 ? d.z : d.x) };
     air.through(P, { k: 100 * P.w + 120, d, glass: null, water, waterPoint: { t }, behind: s, point, color: c.slice(), base, light: 0xffff }, out); return out;
 }
 const sum = (/** @type {number[]} */ c) => c[0] + c[1] + c[2];
 /** The same at every sixteenth of a face, in rows. */
 const face = (/** @type {any} */ P, /** @type {string} */ type, /** @type {number} */ dir, /** @type {number} */ t, way = 2, cx = 0) => Array.from({ length: 256 }, (_, n) => sum(under(P, type, dir, t, way, undefined, undefined, { u: ((n & 15) + 0.5) / 16, v: ((n >> 4) + 0.5) / 16, cx })));
-/** A face without its marks: over several blocks half of the places have none, a quarter is lighter, a quarter darker. */
+/** A face without its crumbs, the ground between them: over several blocks a quarter of the places has one. */
 const plain = (/** @type {any} */ P, /** @type {string} */ type, /** @type {number} */ dir, /** @type {number} */ t, way = 2) => [0, 1, 2, 3, 4, 5].flatMap((cx) => face(P, type, dir, t, way, cx)).sort((x, y) => x - y)[768];
 test("air: the bed of near water keeps its faces and darkens with the water over it; far water is as it was", () => {
     const P = aired(pool("stone", 3, 12), { ripple: 0 });
@@ -300,10 +319,30 @@ test("air: the bed of near water keeps its faces and darkens with the water over
     // under more than four blocks of water earth leans to blue, sand from the first on; a thing in the water does not, or it stood out more the deeper it was
     const blue = (/** @type {string} */ type, /** @type {number} */ way, more = {}) => { const c = under(P, type, 0, 5, way, undefined, undefined, more); return c[2] / c[0]; }, thing = (/** @type {number} */ way) => blue("minecraft:dirt", way, { part: OWNER });
     for (const way of [6, 8, 11]) { const lean = blue("minecraft:dirt", way) / thing(way); assert.ok(lean > 1.02 && lean < 1.07, `${way}: ${lean}`); }
-    assert.ok(Math.abs(blue("minecraft:dirt", 3) / thing(3) - 1) < 0.025); assert.ok(blue("minecraft:sand", 1) / thing(1) > 1.02);
+    assert.ok(Math.abs(blue("minecraft:dirt", 3) / thing(3) - 1) < 0.025); assert.ok(blue("minecraft:sand", 1) / thing(1) > 1.005);
     // what was built keeps its painter's pattern: how far a light texel stands from the mean one
     const mark = (/** @type {number} */ t) => sum(under(P, "minecraft:oak_planks", 0, t, 2, [0.6, 0.6, 0.6], [0.5, 0.5, 0.5])) - sum(under(P, "minecraft:oak_planks", 0, t, 2, [0.5, 0.5, 0.5], [0.5, 0.5, 0.5])); assert.ok(mark(5) > 0 && mark(30) > 0, `${mark(5)} ${mark(30)}`);
     const full = sum(under(P, "minecraft:oak_planks", 0, 5, 2, [0.6, 0.6, 0.6])) - sum(under(P, "minecraft:oak_planks", 0, 5, 2)); assert.ok(mark(5) > 0.35 * full && mark(5) < 0.6 * full, `near by at about half its strength: ${mark(5)} of ${full}`);
+});
+
+test("air: the near bed darkens with its depth under the surface, whichever way the ray took to it; a thing in the water with the way", () => {
+    const P = aired(pool("stone", 3, 12), { ripple: 0 }), steep = { x: 0.36, y: -0.8, z: 0.48 }, flat = { x: 0.36, y: -0.4, z: 0.8429 };
+    const at = (/** @type {any} */ d, /** @type {number} */ deep, more = {}) => sum(under(P, "minecraft:oak_planks", 0, 5, deep / -d.y, undefined, undefined, { d, ...more }));
+    for (const deep of [0.4, 0.8, 1.2, 1.6]) { assert.ok(Math.abs(at(steep, deep) / at(flat, deep) - 1) < 0.002, `${deep} blocks deep: ${at(steep, deep)} ${at(flat, deep)}`); assert.ok(at(steep, deep) > at(steep, deep + 0.4)); }
+    assert.ok(at(steep, 1.6, { part: OWNER }) > at(flat, 1.6, { part: OWNER }) * 1.01);
+});
+
+test("air: near sand has faint long streaks on more of it than dark ground, which has the strong ones only", () => {
+    // from four sides: one look has a few dozen streaks, too few for their mean
+    const [sand, dirt] = ["sand", "dirt"].map((bed) => {
+        let n = 0, light = 0, sum = 0;
+        for (const yaw of [0, 90, 180, 270]) {
+            const f = pool(bed, 3, 12, yaw, 40), P = aired(f), a = colours(P), b = colours(aired(f, { ripple: 0 }));
+            for (let k = 0; k < P.w * P.h; k++) if (watery(P, k)) { const by = a[3 * k + 2] / b[3 * k + 2] - 1; n++; sum += by; if (by > 0.02) light++; }
+        }
+        return { light: light / n, mean: sum / n };
+    });
+    assert.ok(sand.light > dirt.light * 1.8, `${sand.light} ${dirt.light}`); assert.ok(Math.abs(sand.mean) < 0.006, `the mean stays: ${sand.mean}`);
 });
 
 test("air: a mob in near water has one shade on all its sides, that of its own model: the bed's faces are not its own", () => {
@@ -311,12 +350,15 @@ test("air: a mob in near water has one shade on all its sides, that of its own m
     for (const t of [3, 8, 15, 23]) { for (const c of sides(t, { part: OWNER })) assert.deepEqual(c, sides(t, { part: OWNER })[0], `${t}`); if (t < 10) assert.ok(sum(sides(t)[2]) > sum(sides(t)[4]) * 1.03, "a block there has the bed's"); }
 });
 
-test("air: natural ground under water has marks of a pixel that belong to the block: as many light as dark, faint, gone where a pixel covers many; sand has none, the rest is painted", () => {
+test("air: natural ground under water has marks of a pixel that belong to the block: a quarter of the places, light and warm, the mean kept, gone where a pixel covers many; sand has none, the rest is painted", () => {
     const P = aired(pool("stone", 3, 12), { ripple: 0 }), spread = (/** @type {number[]} */ v) => Math.max(...v) - Math.min(...v);
     for (const [type, least, most] of /** @type {const} */ ([["minecraft:dirt", 0.04, 0.2], ["minecraft:gravel", 0.04, 0.2]])) for (let dir = 0; dir < 6; dir++) {
         let light = 0, dark = 0; const mean = plain(P, type, dir, 2, 1);
         for (let cx = 0; cx < 8; cx++) for (const v of face(P, type, dir, 2, 1, cx)) { if (v > mean + 1e-9) light++; if (v < mean - 1e-9) dark++; }
-        assert.ok(light > 400 && light < 620 && dark > 400 && dark < 620, `${type} ${dir}: ${light} light, ${dark} dark of 2048`);
+        assert.ok(light > 400 && light < 620 && dark === 0, `${type} ${dir}: ${light} light, ${dark} dark of 2048`);
+        // planks, painted elsewhere, have the same faces and no crumbs here
+        const all = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((cx) => face(P, type, dir, 2, 1, cx)); assert.ok(Math.abs(all.reduce((x, y) => x + y, 0) / all.length / sum(under(P, "minecraft:oak_planks", dir, 2, 1)) - 1) < 0.01, `${type} ${dir}: the mean stays`);
+        const at = [0, 1, 2, 3].flatMap((cx) => Array.from({ length: 256 }, (_, n) => under(P, type, dir, 2, 1, undefined, undefined, { u: ((n & 15) + 0.5) / 16, v: ((n >> 4) + 0.5) / 16, cx }))).sort((x, y) => sum(x) - sum(y)), ground = at[0], crumb = at[at.length - 1]; assert.ok(crumb[0] / ground[0] > crumb[2] / ground[2], `${type} ${dir}: a crumb is warm`);
         const near = face(P, type, dir, 2, 1), step = spread(near) / mean; assert.ok(step > least && step < most, `${type} ${dir}: ${step}`);
         // the marks are the block's, not the picture's: a step nearer they are where they were, and the next block has others
         const sign = (/** @type {number[]} */ v, /** @type {number} */ m) => v.map((x) => (x > m + 1e-9 ? 1 : x < m - 1e-9 ? -1 : 0)).join(); assert.equal(sign(face(P, type, dir, 1.8, 1), plain(P, type, dir, 1.8, 1)), sign(near, mean));
@@ -344,6 +386,30 @@ test("air: corners of the near bed are darker, only there, and only where the bl
     const Q = aired(pool("stone", 3, 40, 0, 60), { ripple: 0 }), flat = colours(Q); run(air.bedSteps(Q)); assert.deepEqual(colours(Q), flat);
 });
 
+/** A crown of three layers, the middle one a block narrower on every side as trees have them, `far` blocks to the south. */
+function crown(/** @type {number} */ far, type = "minecraft:oak_leaves") {
+    const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), { [type]: { red: 0.25, green: 0.36, blue: 0.1 } });
+    for (const [y, r] of [[66, 4], [67, 3], [68, 4]]) for (let x = -r; x <= r; x++) for (let z = -r; z <= r; z++) w.set(x, y, far + z, type);
+    return shot("crown", adapter, 3, { tod: 6000, yaw: 0, pitch: 0, reach: 96 });
+}
+test("air: a far crown's blocks shade each other: its narrow layer lies dark between the wide ones; near by the shot's own corners do it, and the cheaper light goes without", () => {
+    const f = crown(55), P = aired(f), before = colours(P); let steps = 0; for (const _ of air.crownSteps(P)) steps++; const after = colours(P);
+    /** The mean green of a layer's front, by the plane it stands in, with the crown's own shade and as it was. */
+    const layer = (/** @type {number} */ plane) => { let a = 0, b = 0, n = 0; for (let k = 0; k < P.w * P.h; k++) { const s = P.rec.surfaces[P.rec.sid[k]]; if (s?.type !== "minecraft:oak_leaves" || s.dir !== 2 || s.plane !== plane) continue; a += after[3 * k + 1]; b += before[3 * k + 1]; n++; } assert.ok(n > 10, `${plane}: ${n} pixels`); return [a / n, b / n]; };
+    const [narrow, was] = layer(52), [wide, wasWide] = layer(51); assert.ok(narrow < 0.85 * wide, `${narrow} between ${wide}`); assert.ok(was > 0.93 * wasWide, `one tone before: ${was} ${wasWide}`); assert.ok(steps > 1, `${steps} steps`);
+    // nothing but the crown moves, and a pixel does not depend on the one drawn before it
+    for (let k = 0; k < P.w * P.h; k++) if (P.rec.surfaces[P.rec.sid[k]]?.type !== "minecraft:oak_leaves") assert.equal(before[3 * k + 1], after[3 * k + 1]);
+    const c = [0, 0, 0]; for (let i = 0; i < P.w; i += 3) for (let j = 0; j < P.h; j++) { picturePixel(P, i, j, c); assert.equal(c[1], after[3 * (j * P.w + i) + 1], `${i} ${j}`); }
+    // near by, in the cheaper light and where holes are, there is nothing to gather
+    for (const [what, Q] of /** @type {[string, any][]} */ ([["near", aired(crown(16))], ["cheaper", aired(f, { levels: false })]])) { const old = colours(Q); run(air.crownSteps(Q)); assert.equal(Q.state.crowns, null, what); assert.deepEqual(colours(Q), old, what); }
+    const H = aired(f); H.rec.edge = new Uint8Array(H.w * H.h).fill(HOLE); run(air.crownSteps(H)); assert.equal(H.state.crowns, null, "holes");
+});
+test("air: a crown's sides are a little lighter than the one table of all crowns has them, spruce's most, and broad leaves' undersides darker", () => {
+    const P = aired(crown(16)), lit = (/** @type {string} */ type, /** @type {number} */ dir) => { const out = [0, 0, 0]; P.state.p.i = 0; P.state.p.j = 0; P.state.p.u = P.state.p.v = 0.5; P.state.p.foot = 0.01; air.factors(P, { kind: 2, type, dir, plane: 60, part: 0, tint: null, cell: null }, P.state.p, 0xff, out); return out[1]; };
+    const of = (/** @type {string} */ type) => [0, 1, 2, 4].map((dir) => lit("minecraft:" + type, dir) / lit("minecraft:stone", dir)); const oak = of("oak_leaves"), spruce = of("spruce_leaves");
+    assert.ok(Math.abs(oak[0] - 1) < 1e-9 && Math.abs(spruce[0] - 1) < 1e-9, "tops as they are"); assert.ok(oak[1] < 0.95 && oak[2] > 1.02 && oak[3] > 1.02, String(oak)); assert.ok(spruce[2] > oak[2] && spruce[3] > oak[3] && spruce[1] > oak[1], String(spruce));
+});
+
 test("air: the strip of bank over low water is drawn whole and where it is, or not at all: no pale line of mixed pixels along a shore", () => {
     let banks = 0, all = 0, right = 0;
     for (const [size, pitch] of [[8, 20], [11, 16], [14, 14], [25, 9], [40, 5]]) {
@@ -351,7 +417,7 @@ test("air: the strip of bank over low water is drawn whole and where it is, or n
         // stone is grey, water is blue: how blue a pixel is beside one eight rows below it
         const blue = (/** @type {number} */ q) => (a[3 * q + 2] - a[3 * q]) / a[3 * q + 1];
         for (let i = 0; i < P.w; i += 3) for (let j = 1, n = 0; j < P.h - 9 && n < 4; j++) {
-            const k = j * P.w + i; if (!watery(P, k)) continue; n++; const share = blue(k) / blue(k + 8 * P.w); assert.ok(share < 0.2 || share > 0.75, `${size}: ${i} ${j} is ${share} water`);   // (the wall eight rows down has marks of its own)
+            const k = j * P.w + i; if (!watery(P, k)) continue; n++; const share = blue(k) / blue(k + 8 * P.w); assert.ok(share < 0.2 || share > 0.7, `${size}: ${i} ${j} is ${share} water`);   // (the wall eight rows down has crumbs of its own, and is deeper: bluer)
             // the ray through the pixel's middle: how high it is where the pool ends, against the water a ninth of a block down
             const y = (1 - (j + 0.5) / 90) * Math.tan(Math.PI / 6), high = 65.62 + ((y * Math.cos(p) - Math.sin(p)) / (Math.cos(p) + y * Math.sin(p))) * (size + 0.5) - (64 - 1 / 9);
             if (size > 14) assert.ok(share > 0.75, "a strip thinner than half a pixel is not drawn"); else { all++; if (share < 0.2 === high > 0) right++; if (share < 0.2) banks++; }

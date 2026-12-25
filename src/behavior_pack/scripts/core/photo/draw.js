@@ -8,7 +8,7 @@ import { frameGround, moreSoft, picturePixels, preparePicture, softPixels } from
 import { enlargeRows, hillSteps, holeSteps, moreTables, startEnlarge } from "./enlarge.js";
 import { BEST, createCompose, endCompose, painterOf, stepCompose } from "./compose.js";
 import * as patterns from "./patterns.js";
-import { bedSteps, blendSteps, lampSteps } from "./air.js";
+import { bedSteps, blendSteps, crownSteps, lampSteps } from "./air.js";
 import { PROCESSES } from "./processes.js";
 
 /** What picture.js asks for a colour, by process. Plain objects: an engine without JIT reads them faster than a module's namespace. */
@@ -40,7 +40,7 @@ export function* developSteps(px, header, process, size) {
     /** @type {any} */ let S = null;
     try {
         yield;
-        if (!how.heat) { while (moreSoft(P)) yield; yield* blendSteps(P); yield; yield* bedSteps(P); yield; yield* lampSteps(P, film.cells); yield; if (how.ahead) { yield* how.ahead(P); yield; } }
+        if (!how.heat) { while (moreSoft(P)) yield; yield* blendSteps(P); yield; yield* bedSteps(P); yield; yield* crownSteps(P); yield* lampSteps(P, film.cells); yield; if (how.ahead) { yield* how.ahead(P); yield; } }
         S = createCompose(P, film.cells, film.beasts, how.deep === undefined ? BEST : { ...BEST, deep: how.deep }); do yield; while (stepCompose(S));
         const codes = new Uint16Array(w * h);
         if (how.heat) yield* how.heat(P, codes);
