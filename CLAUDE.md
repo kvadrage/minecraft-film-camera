@@ -292,8 +292,9 @@ rehearsal's fixes, and this branch's is 0.2.1's; the v0.2.1-beta tag's copy of t
   upgrade pass; the real game (F199, F200) passes technically and FAILS by eye on the owner's four points, so a fix round of the
   drawing makes 0.3.1. That build passed every server gate and was imported into the emulator's game the same day (F202); by eye the cane,
   the near trees and the block patterns hold, far trees and the water's floor do not yet, and it set pale hills into clear skies (F201,
-  F203): 0.3.2, in the manifests since then; its second look round (trees, water, blocks, in three worktrees) was joined the same day. Not yet: a server or the
-  real game with that look, any device.
+  F203): 0.3.2, in the manifests since then; its second look round (trees, water, blocks, in three worktrees) was joined the same day. It passed every
+  server gate and was seen in the real game that day (F204–F206): better than 0.3.1, but in rain a far mountain is cut into three peaks: 0.3.3
+  (src is fixed under 0.3.2: it is imported). Not yet: any device.
 v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.1-RN.md`):
 - **Picture size 160×120** (`engine/capture_world.js` CAPTURE_SIZE, one line; the owner asked for samples first — the
   retail walk's pictures go to him with the question); `core/codec.js` FRAME_SIZES also has 120×90, 96×43 and v0.1's
@@ -2963,6 +2964,17 @@ skeptic. No device seen):
   picture; 20 TPS, no script error; 22 shots 8.2 s of script time in all (0.3.0: 8.0).
 - F203 (what does not, by eye) Far trees are dark lumps that run together, spruce is too dark; a pond's floor and its light walls are plain; a far
   brick roof and the lawn are blurred; at sunset the glow has bands. Nearer the game than 0.3.0: cane, the crowns' holes, logs, wool, the lake's bed.
+- F204 (0.3.2 in the real game, 2026-12-25: Android 26.71.1, the same 22 poses, re-checked by a skeptic; loaded Mac) False hills in clear skies are gone:
+  2,223 cells -> 98. NEW FAULT, rain: the far mountain is three peaks, the game's is one flat top. 275-294 of its cells are missing in three game views;
+  283 of 294 lie in chunks with dx2 + dz2 = 50 or 52, just past LAND_CHUNKS' 49. Untried idea: up to 52 in rain only (about 61 false cells more there); in clear
+  weather those chunks are 34 real cells against 190 false, so leave the limit there. It rests on ONE rain pose: shoot a second one. Beside
+  trees and a wall a thin strip of real pale mountain is missing (trees-2x, walls-side, trees-near): left so.
+- F205 (what holds) Five snapshots on the screen equal node's, 0 of 691,200 pixels wrong; one went through a Photo Frame unchanged; in a world the game hosts
+  everything was the same after leaving and reopening; a development 1.60, 2.01, 2.73 s; two first openings took 3.3 and 5.0 s (the emulator stalled; time again). Beside
+  Secret Doors' pack a colour snapshot is whole in both pack orders (their report).
+- F206 (by eye) Hold: cane, water from above, block patterns, hills by day, night. Borderline: low and near water (flat bed), near trees (birch at 2x softer than
+  0.3.1's), sunset. Not yet: far trees (crowns run together, a spruce is a thin spike), rain. In four game views the GAME's own mountain had see-through holes (cause
+  unknown): compare with the 0.3.1 walk's views there.
 
 ## Testing
 - The new drawing (0.3, 2026-12-24): `node --test tests/unit/photo_*.test.mjs` and, after a change of the palette or the
