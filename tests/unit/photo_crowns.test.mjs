@@ -136,12 +136,14 @@ test("crowns: from about 33 blocks on, and never a leaf with holes: nearer the c
 });
 
 test("crowns: finding the cells takes a few steps, each short, and none without leaves", () => {
-    const steps = (/** @type {any} */ S) => { const E = startEnlarge(S.film, S.h, W, H); while (moreTables(E)); let n = 0, longest = 0; for (let g = leafSteps(E), t = performance.now(); ; n++) { const q = g.next(), now = performance.now(); longest = Math.max(longest, now - t); t = now; if (q.done) break; } return { n, longest, L: /** @type {any} */ (E.leaves) }; };
+    const steps = (/** @type {any} */ S) => { const E = startEnlarge(S.film, S.h, W, H); while (moreTables(E)); run(holeSteps(E)); let n = 0, longest = 0; for (let g = leafSteps(E), t = performance.now(); ; n++) { const q = g.next(), now = performance.now(); longest = Math.max(longest, now - t); t = now; if (q.done) break; } return { n, longest, L: /** @type {any} */ (E.leaves) }; };
     const none = steps(scene((w) => w.fill(-5, 64, 40, 5, 70, 40, "stone"))); assert.deepEqual([none.n, none.L], [0, null]);
-    // near leaves alone: looked through in one step, and no state is left
-    const near = steps(scene((w) => w.fill(-4, 63, 12, 4, 69, 13, "oak_leaves"))); assert.deepEqual([near.n, near.L], [0, null]);
+    // near leaves alone, the picture full of them: the holes' pixels are passed over, so one step and no state is left
+    const near = steps(scene((w) => w.fill(-30, 50, 12, 30, 90, 13, "oak_leaves"))); assert.deepEqual([near.n, near.L], [0, null]);
+    // far leaves over half the picture, a flat wall of them (every other pixel a guess): a step for every 1,024 leaves of the shot looked at, every 512 put in their cells and every 64 guesses asked, none long
+    const full = steps(scene((w) => w.fill(-60, 30, 50, 60, 110, 51, "oak_leaves"))); assert.ok(full.L !== null && full.n >= 20 && full.n <= 60, `${full.n}`);
     const few = steps(wood(11, 0)), tiers = steps(scene((w) => spruce(w, -3, 64, 64, 8)));
-    assert.ok(few.L !== null && few.n <= 10 && tiers.L !== null && tiers.L.swap !== null && tiers.n <= 10, `${few.n} ${tiers.n}`); assert.ok(Math.max(few.longest, tiers.longest) < 10, `${few.longest} ${tiers.longest}`);   // (well under 1 ms measured; 10: the machine's own pauses)
+    assert.ok(few.L !== null && few.n <= 10 && tiers.L !== null && tiers.L.swap !== null && tiers.n <= 10, `${few.n} ${tiers.n}`); assert.ok(Math.max(full.longest, few.longest, tiers.longest) < 10, `${full.longest} ${few.longest} ${tiers.longest}`);   // (well under 1 ms measured; 10: the machine's own pauses)
 });
 
 test("crowns: a far crown before a far hill: each is where it stands, the hill's steps as without the tree", () => {
