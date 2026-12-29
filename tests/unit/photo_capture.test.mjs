@@ -249,6 +249,25 @@ test("past its reach a ray learns only that land is there: no type read, casts o
     const edge = { ...pose, origin: v(0.5, 65.6, 15.5) }, f = shoot(told(seven()), { ...edge, landReach: 144 }), g = shoot(seven(), edge);
     assert.ok(f.stats.land > 60 && g.stats.land === 0, `${f.stats.land}`); assert.ok(pixels(f).every((k) => f.rec.surfaces[f.rec.sid[k]].tag === LAND || f.words[k] === g.words[k]), "and nothing else changes");
 });
+test("which far land the game draws is asked from the eye, not from where a cast begins: out of a leaf block the eye stands in, and on through the holes of a crown, a ray finds the land an eye in the open finds", () => {
+    // the wall seven chunks ahead again: its chunk's middle is z 120. From an eye at z 7.5 that is 112.5 blocks, half a block outside the square (core/reach.js LAND_SQUARE), and
+    // from z 4.5 more; from z 8.5 it is inside. A ray out of a leaf block the eye stands in is cast again from the block's far face (z 8 for the eye at 7.5), and one that goes on
+    // through a leaf's hole from behind that leaf (z 9 for the eye at 4.5): counted from there the wall would be inside the square, and in the picture
+    const seven = () => ground(createFakeWorld()).fill(-90, 0, 125, 90, 90, 125, "oak_planks"), isLand = (r, k) => r.rec.surfaces[r.rec.sid[k]].tag === LAND, landIn = (r) => pixels(r).filter((k) => isLand(r, k));
+    /** Three photos from z: of the world with `put` in it, asked for far land and not asked, and of the open world, asked. */
+    const three = (z, put, size = {}) => { const pose = { maxReach: 108, origin: v(0.5, 65.6, z), ...size }, asked = { ...pose, landReach: 144 }; return [shoot(put(seven()), asked), shoot(put(seven()), pose), shoot(seven(), asked)]; };
+    const leaf = (z) => (w) => w.set(0, 65, Math.floor(z), "oak_leaves"), sheet = (z) => (w) => w.fill(-9, 58, Math.floor(z) + 4, 9, 73, Math.floor(z) + 4, "oak_leaves"), fine = { w: 120, h: 90 };
+    // the eye in a leaf block: every ray is cast again. Half a block outside nothing is land and the picture is the one that did not ask; a block on it is the open eye's picture
+    let [a, b, open] = three(7.5, leaf(7.5)); assert.ok(a.stats.hops > 400, `${a.stats.hops}`); assert.deepEqual([a.stats.land, landIn(open).length, [...a.words], [...a.rec.sid]], [0, 0, [...b.words], [...b.rec.sid]]);
+    [a, b, open] = three(8.5, leaf(8.5)); assert.ok(landIn(a).length > 100 && landIn(b).length === 0, `${landIn(a).length}`); assert.deepEqual([landIn(a), [...a.words]], [landIn(open), [...open.words]]);
+    // through the holes of a sheet of leaves 3.5 blocks ahead (a finer picture: a hole narrower than a pixel is none): where a ray went on, it is land where the open eye has land
+    const on = (r) => pixels(r).filter((k) => r.rec.surfaces[r.rec.sid[k]].kind !== KIND_BLOCK);
+    [a, b, open] = three(4.5, sheet(4.5), fine); assert.ok(on(a).length > 300, `${on(a).length}`); assert.deepEqual([a.stats.land, landIn(open).length, [...a.words], [...a.rec.sid]], [0, 0, [...b.words], [...b.rec.sid]]);
+    [a, b, open] = three(8.5, sheet(8.5), fine); assert.ok(landIn(a).length > 100 && landIn(b).length === 0, `${landIn(a).length}`); for (const k of on(a)) assert.equal(isLand(a, k), isLand(open, k), `pixel ${k}`);
+    // and from the eye itself, not from the cell it stands in: looking north at a wall whose chunk's middle (z -104) is 112.5 blocks from an eye at z 8.5, and 112 from that eye's cell
+    const north = (z) => shoot(ground(createFakeWorld()).fill(-90, 0, -105, 90, 90, -105, "oak_planks"), { maxReach: 108, landReach: 144, yaw: 180, origin: v(0.5, 65.6, z) }).stats.land;
+    const out = north(8.5), within = north(7.9); assert.ok(out === 0 && within > 60, `${out}, ${within}`);
+});
 test("land past the reach is not asked for from high above all land, nor below the horizon where the chunks end early: there the frame's own ground says more", () => {
     const high = told(createFakeWorld()); shoot(high, { origin: v(0.5, 250.6, 0.5), pitch: -40, maxReach: 108, landReach: 144 }); assert.ok(Math.max(...high.far) <= 108 * Math.sqrt(3) + 1, String(Math.max(...high.far)));
     const gone = Array.from({ length: 40 }, (_, i) => [`${i - 20},2`, `${i - 20},3`]).flat(), cut = () => createFakeWorld({ unloaded: gone }).fill(-90, 0, 66, 90, 90, 66, "oak_planks"), r = shoot(cut(), { maxReach: 108, landReach: 144 }), was = shoot(cut(), { maxReach: 108 });
