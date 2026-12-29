@@ -543,7 +543,7 @@ function leafFaces(S, leafy, X, Y, Z) {
  * (E.face.sid: the side of the block it sees instead of that pixel's), -1: no leaf on its way
  */
 function leafOf(E, L, near, other, d, lo, hi, until) {
-    const T = L.t, rec = E.frame.rec, S = rec.sid; E.face.sid = -1; if (T[near] === 0) { const id = front(rec, near); if (rec.surfaces[id].kind >= KIND_BLOCK && !E.whole[id]) return -1; }   // (a plant, a fence: the nearest pixel tells)
+    const T = L.t, rec = E.frame.rec, S = rec.sid, stem = L.stem; E.face.sid = -1; L.stem = -1; if (T[near] === 0) { const id = front(rec, near); if (rec.surfaces[id].kind >= KIND_BLOCK && !E.whole[id]) return -1; }   // (a plant, a fence: the nearest pixel tells)
     let best = until, at = -1, stop = until, by = -1, sky = -1, all = true;
     for (let n = 0; n < 4; n++) {
         const k = other[n];
@@ -559,8 +559,8 @@ function leafOf(E, L, near, other, d, lo, hi, until) {
         let from = D[n] - NEARER, to = D[n++] + WALK; while (n < count && D[n] - NEARER <= to) to = D[n++] + WALK;
         if (stop < to) { to = stop; n = count; } if (from < to) slot = walk(E, L, d, from < 0 ? 0 : from, to);
     }
-    if (L.stem >= 0) {   // the trunk of a spruce whose tier the shot guessed: bare where the walk finds no leaf before it
-        const c = L.stem, o = E.o; L.stem = -1; if (wayIn(o, d, (c >>> 20) + L.X, ((c >>> 10) & 1023) + L.Y, (c & 1023) + L.Z, stop) >= PROOF && (slot < 0 || came < L.u)) return L.bark;
+    if (stem >= 0) {   // the trunk of a spruce whose tier the shot guessed: bare where the walk finds no leaf before it
+        const o = E.o; if (wayIn(o, d, (stem >>> 20) + L.X, ((stem >>> 10) & 1023) + L.Y, (stem & 1023) + L.Z, stop) >= PROOF && (slot < 0 || came < L.u)) return L.bark;
     }
     if (slot < 0) {
         if (stop < Infinity) return by >= 0 && !wet(rec, by) ? by : -1;   // another thing's square (or a hill: -1)
