@@ -1,5 +1,9 @@
 // Far crowns in 0.3.3's photo: the leaf blocks between the rays (core/photo/enlarge.js leafSteps, leafOf) and what the shot guessed of them (capture.js copySurface: a pixel off
 // the half grid whose grid neighbours met one surface takes it unasked). The truth is the made-up world itself: every ray of the finer picture is walked through it.
+// Choices these tests do not pin (measured or judged by eye beside the game; change one and look at the 22 poses): NEARER 1 (0 gives the same here), STEM beyond 3 and PROOF under 0.05, LOOK
+// beyond 2 (2 to 12 give the same here), that earth beside a crown is cut by the squares while a roof keeps the nearest pixel (trees-far's hill line), that a ray which was not asked proves no cell
+// empty for the layer's rim (it does for a guess: tested), the numbers of the steps (LOOKED, LEAF_LOOK, LEAF_FAR, GUESSES, SOUGHT, ROW_MOST, CROWN_WORK: only that a look is a step, a wall of
+// leaves 65 to 75 and a row beside far leaves two).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { litWorld, run, shot } from "./photo_golden.mjs";
@@ -72,6 +76,10 @@ test("crowns: far away the finer picture shows the leaf blocks that stand there:
         // the film's own table is left alone; a side made for a block is a leaf's, lit as its side is
         const met = S.film.rec.surfaces.length, made = S.now.rec.surfaces.slice(met); assert.ok(made.length > 8, `${made.length}`);
         for (const s of made) { assert.ok(s.type.endsWith("leaves") && s.plane === Math.round(s.plane), s.type); assert.equal(s.fc, [0, 3, 1, 1, 2, 2][s.dir]); }
+        // and it has the light of the pixel it is taken from (here every leaf's is the one full light), no shade of corners nobody read
+        const lit = new Set(); for (let k = 0; k < S.film.rec.sid.length; k++) if (S.film.rec.surfaces[S.film.rec.sid[k]].type?.endsWith("leaves")) lit.add(S.film.rec.light[k] & 255);
+        let sides = 0; for (let k = 0; k < W * H; k++) if (S.now.rec.sid[k] >= met) { sides++; assert.ok(lit.has(S.now.rec.light[k]) && S.now.rec.light[k] !== 0, `${k}: ${S.now.rec.light[k]} of ${[...lit]}`); }
+        assert.ok(lit.size === 1 && sides > 30, `${[...lit]} ${sides}`);
     }
     assert.ok(now.missing < 0.75 * was.missing && now.extra < 0.35 * was.extra, `${JSON.stringify(was)} by the squares, now ${JSON.stringify(now)}`);
     assert.ok(now.right > 0.925 * now.n && now.right > was.right + 0.035 * was.n, `${now.right} of ${now.n} show the side that stands there, by the squares ${was.right}`);
@@ -112,6 +120,9 @@ test("crowns: a spruce's narrow tier that the shot guessed over stands narrow ag
     }
     // a taller one with tiers three blocks wide, off to the side: the tier set in a guess's place has no block where a ray that was asked went through
     const T = scene((w) => spruce(w, -44, 64, 57, 10, 3, 6), 35), was = tally(T, T.was), now = tally(T, T.now); assert.ok(was.extra > 20 && now.extra <= 0.6 * was.extra && now.missing <= 0.5 * was.missing, `${JSON.stringify(was)} by the squares, now ${JSON.stringify(now)}`);
+    // a big one with tiers four blocks wide, 44 blocks away: a guess that is found out there has leaves of its own tier beside it, and what stands behind is looked for farther along its row
+    // (LOOK: with the pixel beside it alone 10 pixels of leaf where none stands, for 3)
+    const B = scene((w) => spruce(w, 10, 64, 44, 12, 4, 8), 10), big = tally(B, B.now); assert.ok(big.n > 1000 && big.extra <= 5 && big.missing < 0.6 * tally(B, B.was).missing, `${JSON.stringify(tally(B, B.was))} by the squares, now ${JSON.stringify(big)}`);
     // straight ahead: every narrow tier is whole again, and so is the trunk between the top ring and the first tier
     const S = scene((w) => spruce(w, -3, 64, 64, 8)), b = tally(S, S.now); assert.equal(b.missing, 0, JSON.stringify(b));
     const bark = (/** @type {any} */ frame) => { let n = 0, m = 0; S.T.forEach((q, k) => { if (q === null || !q.type.endsWith("log") || !q.cell.endsWith(",70,64")) return; n++; if (shown(frame, S.h, k)?.type.endsWith("log")) m++; }); return [m, n]; };
