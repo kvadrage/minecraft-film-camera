@@ -260,17 +260,21 @@ const BED_NEAR = [8, 24], BED_DARK = 0.15, SHALLOW = 1.3, DARKEST = 5, NEAR_DEEP
 const THING_DARK = 0.062;
 /**
  * The faces of the bed under water, by direction. Natural ground (NATURAL) has none of its tile's pattern under water but a grain of its own (grainOf): a bed's steps are what shows there, and
- * the tile hid them. The north and south sides of earth were as light as its tops (1 for the tops' 1.03), and a terraced bed stood in wide upright bars, light and dark in turn: in the game's own views
- * (0.3.3: a lake's and a pond's earth 5 to 15 blocks away, by face) they lie between the tops and the east and west sides, a little nearer the latter.
+ * the tile hid them.
+ * river: what the north and south sides of earth have less where the water is a river's or a lake's deep blue (`lean`: none at its first, wholly from its second on). There they were as light as
+ * the tops, and a terraced bed stood in wide upright bars, light and dark in turn: in the game's own view of a lake's bed 5 to 15 blocks away they lie between the tops and the east and west
+ * sides (L* 31.7, 30.1, 28.8; as drawn 31.8, 31.2, 28.4). In a pond's pale water they stay: there the game's are as light beside the east and west sides as ours (the face's middle tone L* 36.1
+ * and 33.5 in the game, 35.7 and 32.9 here), and a pond's wall of earth lies 0.3 from the border of two of the table's codes, which are 3 L* apart: with 0.95 one block of six took the darker
+ * one, a hard upright seam in mid-wall. Not through the water's side either: nothing was measured there, and the side of falling water is too dark as it is.
  * hue: 1 where only the lightness changes from face to face (oneHue). tint: what the mix of bed and water lacks to the game's: a river, whose water is a deeper blue than a pond's (its blue less its
  * red: none at the first of `lean`, wholly from the second on), is a little bluer; sand by a hair always, or it falls among the palette's pinkish greys. streak: how much stronger the ripple is over
  * it: weaker, most streaks over a pond's sand stayed on the sand's own tone; over a dark bed so strong ones are confetti. grey: how much greyer than the face a dark mark of the grain may be
  * (toneBeside): over sand its own grey shows, and the table has nothing else near a pond's sand; over earth the water is a deep blue, where a greyer speck reads purple. (A light mark is the
  * water's, GREYER: on sand a lighter grey was white dots.) mark: how much of the bed's light a mark adds in night vision.
  */
-const EARTHEN = { face: [1.03, 0.9, 0.95, 0.95, 0.86, 0.86], corner: 0.06, hue: 1, streak: 1, lean: [0.71, 0.85], tint: [0, -0.01, 0.02], grey: 2, mark: 0.3 }, SANDY = { face: [1.2, 1, 1.33, 1.33, 1.12, 1.12], corner: 0, hue: 0, streak: 1.4, lean: [-1, 0], tint: [0, 0, 0.025], grey: 6, mark: 0 };
+const EARTHEN = { face: [1.03, 0.9, 1, 1, 0.86, 0.86], river: 0.95, corner: 0.06, hue: 1, streak: 1, lean: [0.71, 0.85], tint: [0, -0.01, 0.02], grey: 2, mark: 0.3 }, SANDY = { face: [1.2, 1, 1.33, 1.33, 1.12, 1.12], river: 1, corner: 0, hue: 0, streak: 1.4, lean: [-1, 0], tint: [0, 0, 0.025], grey: 6, mark: 0 };
 /** What was built keeps its tile, at BOLD, its own hues, and faces further apart: with earth's the steps in a white pool could not be told from its floor. */
-const BUILT = { ...EARTHEN, face: [1.15, 0.83, 0.96, 0.96, 0.81, 0.81], corner: 0.12, hue: 0, mark: 0 };
+const BUILT = { ...EARTHEN, face: [1.15, 0.83, 0.96, 0.96, 0.81, 0.81], river: 1, corner: 0.12, hue: 0, mark: 0 };
 const SAND = /^(red_)?sand$/, BOLD = 0.5;
 const NATURAL = /^(red_sand|sand|suspicious_sand|gravel|suspicious_gravel|clay|mud|grass_block|dirt|coarse_dirt|dirt_with_roots|podzol|mycelium|stone|andesite|diorite|granite|deepslate|tuff)$/;
 /** A bed's faces and pattern. Its name is asked once a surface, not once a pixel; and the pixel beside one mostly shows the same surface (A.bed: the last one's answer). */
@@ -378,9 +382,13 @@ export function* bedSteps(P) {
     }
     A.beds = beds;
 }
-/** A corner's shade under water, on floors only: on a wall it crossed a step of the palette as a slanting edge. */
-function underShade(P, s, kind, p) {
-    const B = P.state.beds, side = kind.face[s.dir] ?? 1; if (B === null || s.dir > 1 || kind.corner === 0 || !p.seen || !kind.whole) return side;
+/**
+ * A face's shade under water, and a corner's on floors only: on a wall it crossed a step of the palette as a slanting edge. river: how far the water over it is a river's deep blue (0 through
+ * the water's side): there earth's north and south sides are darker (EARTHEN).
+ */
+function underShade(P, s, kind, p, river) {
+    const B = P.state.beds, side = kind.face[s.dir] ?? 1; if (s.dir > 1) return river > 0 && s.dir < 4 ? side * (1 + (kind.river - 1) * river) : side;
+    if (B === null || kind.corner === 0 || !p.seen || !kind.whole) return side;
     const c = cornersOf(P, B, s, p); if (c === 0) return side; const u = p.u, v = p.v;
     return side * (1 - kind.corner * (((c & 3) * (1 - u) + ((c >> 2) & 3) * u) * (1 - v) + (((c >> 4) & 3) * (1 - u) + (c >> 6) * u) * v));
 }
@@ -477,6 +485,8 @@ export function through(P, q, out) {
     const deep = MIDDLE[0], to = MIDDLE[1], way = MIDDLE[2], m = waterShare(to), k = 1 - m / WATER_FULL, c = floor ? q.color : DEEP_FLOOR, M = A.mean; for (let n = 0; n < 3; n++) T[n] = M[n] + (T[n] - M[n]) * WATER_SPREAD;
     const near = !floor || to >= BED_NEAR[1] ? 0 : to <= BED_NEAR[0] ? 1 : smooth((BED_NEAR[1] - to) / (BED_NEAR[1] - BED_NEAR[0])), kind = near > 0 ? bed : null;
     const dark = Math.exp(thing || side ? -THING_DARK * way : -BED_DARK * Math.min(DARKEST, Math.sqrt(deep * deep + SHALLOW * SHALLOW)));
+    // how far the water is a river's deep blue, for a bed that goes by it (lean)
+    const river = kind === null || thing ? 0 : Math.min(1, Math.max(0, (T[2] - T[0] - kind.lean[0]) / (kind.lean[1] - kind.lean[0])));
     // what a pixel of natural ground is in its grain; by night no mark (but night vision has its own)
     const grain = kind !== null && bed.own && !side && deep < GRAIN_DEEP[1] && q.point.seen && (A.levels !== null || !A.night) ? grainOf(q.behind, q.point, GRAIN * near * (deep > GRAIN_DEEP[0] ? (GRAIN_DEEP[1] - deep) / (GRAIN_DEEP[1] - GRAIN_DEEP[0]) : 1)) : 0;
     if (grain !== 0 && A.levels !== null && bed.mark > 0) { const e = 1 + bed.mark / dark; c[0] *= e; c[1] *= e; c[2] *= e; }   // (night vision: a lighter crumb, see GRAIN)
@@ -485,11 +495,11 @@ export function through(P, q, out) {
     }
     if (floor && near < 1) { const e = Math.exp(-WATER_FADE * way); for (let n = 0; n < 3; n++) T1[n] = DEEP_FLOOR[n] + (c[n] - DEEP_FLOOR[n]) * e; }
     if (kind !== null) {
-        const g = way > NEAR_DEEP ? Math.exp(-WATER_FADE * (way - NEAR_DEEP)) : 1, s = thing ? 1 : 1 + (underShade(P, q.behind, kind, q.point) - 1) * near;   // (a thing in the water has the shades of its own sides)
+        const g = way > NEAR_DEEP ? Math.exp(-WATER_FADE * (way - NEAR_DEEP)) : 1, s = thing ? 1 : 1 + (underShade(P, q.behind, kind, q.point, side ? 0 : river) - 1) * near;   // (a thing in the water has the shades of its own sides)
         for (let n = 0; n < 3; n++) { const D = DEEP_FLOOR[n], b = D + (c[n] * s * dark - D) * g; c[n] = near < 1 ? T1[n] + (b - T1[n]) * near : b; }
         if (kind.hue > 0) oneHue(q.base, c, kind.hue * near);
     } else if (floor) { c[0] = T1[0]; c[1] = T1[1]; c[2] = T1[2]; }
-    const crest = ripple(P, q, t), w = (1 + crest * (kind === null ? 1 : 1 + (kind.streak - 1) * near)) * (onLedge(P, q) ? LEDGE + (LEDGE_FAR - LEDGE) * Math.min(1, Math.max(0, (t - FALL_FAR[0]) / (FALL_FAR[1] - FALL_FAR[0]))) : FALL[q.water.dir] ?? 1), lean = kind === null || thing ? 0 : near * Math.min(1, Math.max(0, (T[2] - T[0] - kind.lean[0]) / (kind.lean[1] - kind.lean[0])));
+    const crest = ripple(P, q, t), w = (1 + crest * (kind === null ? 1 : 1 + (kind.streak - 1) * near)) * (onLedge(P, q) ? LEDGE + (LEDGE_FAR - LEDGE) * Math.min(1, Math.max(0, (t - FALL_FAR[0]) / (FALL_FAR[1] - FALL_FAR[0]))) : FALL[q.water.dir] ?? 1), lean = near * river;
     for (let n = 0; n < 3; n++) out[n] = (T[n] * m * w + c[n] * k) * f[n] * (lean === 0 ? 1 : 1 + kind.tint[n] * lean);
     // a mark of the grain has the table's next tone beside the colour's own; never on a streak, nor where the strip of bank is drawn (there its tone was asked of the table for nothing)
     if (!bank(P, q, f, out) && grain !== 0 && crest <= 0 && A.levels === null) { const tone = tonesOf(codeOf(out), kind.grey)[grain > 0 ? 1 : 0]; if (tone !== null) { out[0] = tone[0]; out[1] = tone[1]; out[2] = tone[2]; A.toned = tone; } }

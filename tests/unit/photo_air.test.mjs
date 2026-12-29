@@ -326,14 +326,23 @@ test("air: the bed of near water keeps its faces and darkens with the water over
     const P = aired(pool("stone", 3, 12), { ripple: 0 });
     for (const type of ["minecraft:dirt", "minecraft:sand"]) {
         const at = (/** @type {number} */ dir, /** @type {number} */ t, way = 2) => plain(P, type, dir, t, way);
-        assert.ok(at(0, 5) > at(4, 5) * 1.02 && at(2, 5) > at(4, 5) * 1.025, `${type}: a top and a north side are lighter than an east side`);
+        assert.ok(at(0, 5) > at(4, 5) * 1.02 && at(2, 5) > at(4, 5) * 1.04, `${type}: a top and a north side are lighter than an east side`);
         for (let way = 1; way < 12; way++) assert.ok(at(0, 5, way) > at(0, 5, way + 1), `${type}: ${way} blocks of water`);
         for (const t of [24, 40, 60]) for (let dir = 1; dir < 6; dir++) assert.ok(Math.abs(sum(under(P, type, dir, t, 2)) - sum(under(P, type, 0, t, 2))) < 1e-9, "far away the faces are the painter's alone");
         // between near and far nothing jumps
         for (let t = 2; t < 30; t += 0.25) assert.ok(Math.abs(at(4, t) - at(4, t + 0.25)) < 0.03, `${type}: ${t}`);
     }
-    // earth's north side lies between its top and its east side, about half way (the game's own views of a lake's and a pond's bed): as light as the top, a terraced bed stood in upright bars
-    const [top, north, east] = [0, 2, 4].map((dir) => plain(P, "minecraft:dirt", dir, 5)); assert.ok(top - north > 0.35 * (top - east) && north - east > 0.35 * (top - east), `${top} ${north} ${east}`);
+    // earth's north side is nearly as light as its top in a pond's pale water, as the game's is; in a river's deep blue it lies between its top and its east side, about half way (the game's own
+    // view of a lake's bed): as light as the top there, a terraced bed stood in upright bars. Sand's sides and those of what was built are the same in both
+    const R = watered(aired(pool("stone", 3, 12), { ripple: 0 }), RIVER), faces = (/** @type {any} */ Q, /** @type {string} */ type) => [0, 2, 4].map((dir) => plain(Q, type, dir, 5)), between = (/** @type {number[]} */ v) => (v[0] - v[1]) / (v[0] - v[2]);
+    const pond = between(faces(P, "minecraft:dirt")), river = between(faces(R, "minecraft:dirt")); assert.ok(pond > 0 && pond < 0.25, `a pond's: ${pond}`); assert.ok(river > 0.35 && river < 0.65, `a river's: ${river}`);
+    for (const type of ["minecraft:sand", "minecraft:oak_planks"]) assert.ok(Math.abs(between(faces(R, type)) - between(faces(P, type))) < 0.02, `${type}: ${between(faces(R, type))} ${between(faces(P, type))}`);
+    // only the north and south sides, only earth's: its east side stands where it stood between its top and its underside, and sand's north side as far over its top as it was (0.62 of the way from its east side)
+    const flank = (/** @type {any} */ Q) => { const [top, east, under_] = [0, 4, 1].map((dir) => plain(Q, "minecraft:dirt", dir, 5)); return (top - east) / (top - under_); }; assert.ok(Math.abs(flank(R) - flank(P)) < 0.02, `${flank(R)} ${flank(P)}`);
+    for (const Q of [P, R]) { const [top, north, east] = faces(Q, "minecraft:sand"), over = (north - top) / (north - east); assert.ok(Math.abs(over - 0.62) < 0.03, `sand: ${over}`); }
+    // through the water's side a river's north side stays where a pond's is: nothing was measured there, and the side of falling water is dark enough (a face's own tone: most of six blocks' places, the rest crumbs)
+    const side = { ...P.rec.surfaces.find((/** @type {any} */ v) => v?.type === "minecraft:water"), dir: 3 }, aside = (/** @type {any} */ Q) => [0, 2, 4].map((dir) => { const all = []; for (let cx = 0; cx < 6; cx++) for (let n = 0; n < 256; n++) all.push(sum(under(Q, "minecraft:dirt", dir, 5, 2, undefined, undefined, { water: side, u: ((n & 15) + 0.5) / 16, v: ((n >> 4) + 0.5) / 16, cx }))); return all.sort((x, y) => x - y)[768]; });
+    assert.ok(Math.abs(between(aside(R)) - between(aside(P))) < 0.02 && between(aside(R)) < 0.25, `${between(aside(R))} ${between(aside(P))}`);
     // what was built keeps its painter's pattern: how far a light texel stands from the mean one
     const mark = (/** @type {number} */ t) => sum(under(P, "minecraft:oak_planks", 0, t, 2, [0.6, 0.6, 0.6], [0.5, 0.5, 0.5])) - sum(under(P, "minecraft:oak_planks", 0, t, 2, [0.5, 0.5, 0.5], [0.5, 0.5, 0.5])); assert.ok(mark(5) > 0 && mark(30) > 0, `${mark(5)} ${mark(30)}`);
     const full = sum(under(P, "minecraft:oak_planks", 0, 5, 2, [0.6, 0.6, 0.6])) - sum(under(P, "minecraft:oak_planks", 0, 5, 2)); assert.ok(mark(5) > 0.35 * full && mark(5) < 0.6 * full, `near by at about half its strength: ${mark(5)} of ${full}`);
