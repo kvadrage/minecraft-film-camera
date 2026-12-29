@@ -26,13 +26,26 @@ export const FAR_REACH = 108;
  */
 export const LAND_REACH = 144;
 /**
- * v0.3.2: which of that land the game draws: what lies within a circle of chunks about the player's own, not within a length along the ray. Farther
- * land is there, but on the game's screen its place is sky (0.3.1 set pale hills into clear skies). Nearer than 7 chunks: with 7 itself in it one
- * chunk straight ahead would stand out as a tower. Measured at render distance 7, the only one seen (F201).
+ * v0.3.3: which of that land the game draws. Seen on purpose in the real game (F207: render distance 7, the only one seen; 98 views of two places,
+ * counted by two scripts): it depends only on where the player stands, not on how he came there or on the weather, and it goes by CUBES of 16 blocks
+ * (a chunk column cut into layers 16 high: y 64-79, 80-95 ...), not by whole chunks.
+ * - A cube is drawn when its centre lies within LAND_CUBES blocks of the eye, in 3D: 7 chunks and half a cube's long diagonal, 112 + 8 * sqrt(3) = 125.86.
+ *   Every cube read up to 125.52 blocks was drawn and none from 125.90 on; the number between them is a fit, not a reading. So a far mountain is cut flat
+ *   where its next layer is too far, and LAND_REACH is enough: no corner of a drawn cube is farther than 112 + 16 * sqrt(3) = 139.7 blocks.
+ * - And its chunk must lie in a square about the player himself: the chunk's centre no more than LAND_SQUARE blocks from the eye in x and in z.
+ *   PROVISIONAL. Chunks 7 away were not drawn inside the cube limit, so there is an outer edge, but no square or circle about the player gives all that
+ *   was seen (a column 96 blocks away in x was not drawn at one place, one 106 away was at another). Of the edges tried this one is wrong least often.
+ * 0.3.2 took a circle of chunks about the player's own (dx2 + dz2 < 49, F201): it left out three columns of a mountain the game shows (F204), and drew a
+ * far column however high it stood. Not known: other render distances (no script reads the setting), a real device, the true outer edge.
+ * LAND_CHUNKS is that render distance, in chunks.
  */
 export const LAND_CHUNKS = 7;
 export const REACH_MARGIN = 0.01;
 export const CHUNK_SIZE = 16;
+/** From the eye to the centre of a chunk the game still draws far land in, along x and along z (blocks; provisional, see LAND_CHUNKS). */
+export const LAND_SQUARE = LAND_CHUNKS * CHUNK_SIZE;
+/** From the eye to the centre of a 16-block cube the game still draws, in 3D (blocks). */
+export const LAND_CUBES = LAND_SQUARE + (CHUNK_SIZE / 2) * Math.sqrt(3);
 /** Two boundary distances closer than this count as one corner crossing. */
 const TIE = 1e-9;
 const EPS = 1e-12;
@@ -43,10 +56,20 @@ export const cellSteps = (from, cell) => Math.abs(cell.x - Math.floor(from.x)) +
 /** Chunk column coordinate of a world coordinate (= Math.floor(v) >> 4). @param {number} v @returns {number} */
 export const chunkOf = (v) => Math.floor(v / CHUNK_SIZE);
 
-/** Whether the game draws land in the chunk of `cell` for an eye at `eye` (LAND_CHUNKS). @param {Vec3} eye @param {Vec3} cell @returns {boolean} */
+/** The middle of the 16-block stretch a coordinate lies in: of its chunk along x and z, of its layer along y. @param {number} v @returns {number} */
+const middleOf = (v) => chunkOf(v) * CHUNK_SIZE + CHUNK_SIZE / 2;
+
+/**
+ * Whether the game draws the land of `cell` for an eye at `eye`: by the cell's cube and chunk (LAND_CUBES, LAND_SQUARE), so every cell of a cube has one
+ * answer. Asked for every ray that meets land past its reach: no object, no root. The first cell a ray meets decides for all of the ray: from cube to
+ * cube along a ray from the eye every step moves the centre 16 blocks away from it along one axis, so behind a cube that is not drawn none is.
+ * @param {Vec3} eye @param {Vec3} cell @returns {boolean}
+ */
 export function landDrawn(eye, cell) {
-    const x = chunkOf(cell.x) - chunkOf(eye.x), z = chunkOf(cell.z) - chunkOf(eye.z);
-    return x * x + z * z < LAND_CHUNKS * LAND_CHUNKS;
+    const x = middleOf(cell.x) - eye.x, z = middleOf(cell.z) - eye.z;
+    if (x > LAND_SQUARE || x < -LAND_SQUARE || z > LAND_SQUARE || z < -LAND_SQUARE) return false;
+    const y = middleOf(cell.y) - eye.y;
+    return x * x + y * y + z * z <= LAND_CUBES * LAND_CUBES;
 }
 
 /**
