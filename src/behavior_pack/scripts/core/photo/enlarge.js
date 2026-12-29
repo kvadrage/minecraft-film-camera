@@ -444,7 +444,7 @@ export function* leafSteps(E) {
     if (far.length === 0) return;
     if (far.length >= LEAVES) yield;
     let bits = 6; while ((1 << bits) < 2 * far.length) bits++;
-    const keys = new Int32Array(1 << bits), pix = new Int32Array(1 << bits), L = { leafy, t, cell, /** by pixel, for it and those to its right and below: 1 one of them met far leaves, 3 and the place of one is another's (swap) */ four, /** by pixel: 0, or one more than the pixel that takes its place */ swap: /** @type {Int32Array | null} */ (null), /** of those, the ones bark took: the trunk's cell there; and farOf's word of it to leafOf (-1: none), with that pixel */ stems: /** @type {Map<number, number> | null} */ (null), stem: -1, bark: 0, keys, pix, mask: (1 << bits) - 1, shift: 32 - bits, X, Y, Z, /** walk's answer, and how far away that is */ key: 0, dir: 0, u: 0, /** leafOf's: how far away the four met leaves */ far: new Float64Array(6), /** by surface: the sky, or the haze */ sky: S.map((s) => s.kind < KIND_BLOCK), ...leafFaces(S, leafy, X, Y, Z) };
+    const keys = new Int32Array(1 << bits), pix = new Int32Array(1 << bits), L = { leafy, t, cell, /** by pixel, for it and those to its right and below: 1 one of them met far leaves, 3 and the place of one is another's (swap) */ four, /** by pixel: 0, or one more than the pixel that takes its place */ swap: /** @type {Int32Array | null} */ (null), /** of those, the ones bark took: the trunk's cell there; and farOf's word of it to leafOf (-1: none), with that pixel */ stems: /** @type {Map<number, number> | null} */ (null), stem: -1, bark: 0, keys, pix, mask: (1 << bits) - 1, shift: 32 - bits, X, Y, Z, /** walk's answer, and how far away that is */ key: 0, dir: 0, u: 0, /** leafOf's: how far away the four met leaves, and those four pixels */ far: new Float64Array(6), quad: /** @type {number[] | null} */ (null), /** by surface: the sky, or the haze */ sky: S.map((s) => s.kind < KIND_BLOCK), ...leafFaces(S, leafy, X, Y, Z) };
     const put = (/** @type {number} */ key, /** @type {number} */ k) => { const keys = L.keys; for (let m = Math.imul(key, HASH) >>> L.shift; ; m = (m + 1) & L.mask) { if (keys[m] === 0) { keys[m] = key + 1; L.pix[m] = k; return; } if (keys[m] === key + 1) return; } };
     // first the leaves a ray met, or that stand in a block one met; then the guessed ones
     /** @type {number[]} */ const weak = [];
@@ -550,7 +550,7 @@ function leafFaces(S, leafy, X, Y, Z) {
  * (E.face.sid: the side of the block it sees instead of that pixel's), -1: no leaf on its way
  */
 function leafOf(E, L, near, other, d, lo, hi, until) {
-    const T = L.t, rec = E.frame.rec, S = rec.sid, stem = L.stem; E.face.sid = -1; L.stem = -1; if (T[near] === 0) { const id = front(rec, near); if (rec.surfaces[id].kind >= KIND_BLOCK && !E.whole[id]) return -1; }   // (a plant, a fence: the nearest pixel tells)
+    const T = L.t, rec = E.frame.rec, S = rec.sid, stem = L.stem; E.face.sid = -1; L.stem = -1; L.quad = other; if (T[near] === 0) { const id = front(rec, near); if (rec.surfaces[id].kind >= KIND_BLOCK && !E.whole[id]) return -1; }   // (a plant, a fence: the nearest pixel tells)
     let best = until, at = -1, stop = until, by = -1, sky = -1, all = true, blue = false;
     for (let n = 0; n < 4; n++) {
         const k = other[n];
@@ -603,9 +603,16 @@ function walk(E, L, d, from, to) {
             let a = 0, b = 0; const x = d.x < 0 ? -d.x : d.x, z = d.z < 0 ? -d.z : d.z;
             if (!(x * CROWN_AHEAD < z)) { for (let n = 1; n <= CROWN_DEEP && a === 0; n++) a = leafAt(L, key - n * kx); if (a === 0) continue; }
             if (!(z * CROWN_AHEAD < x)) { for (let n = 1; n <= CROWN_DEEP && b === 0; n++) b = leafAt(L, key - n * kz); if (b === 0) continue; }
+            if (thru(E, L, key)) continue;   // (the ground or the sky behind a crown's far rim, seen by the ray beside this one)
             L.key = key; L.dir = dir; L.u = u; return (a || b) - 1;
         }
     }
+}
+/** Whether one of the four rays round the finer pixel (L.quad; one that was asked) went on through cell `key`: then no leaf stands there, whatever stands before it in its layer. */
+function thru(E, L, key) {
+    const o = E.o, w = E.w, rec = E.frame.rec, four = L.quad, x = (key >>> 20) + L.X, y = ((key >>> 10) & 1023) + L.Y, z = (key & 1023) + L.Z;
+    for (let n = 0; n < 4; n++) { const k = four[n]; if (copied(rec, w, E.h, k) === 0 && wayIn(o, rayInto(E.small, k % w, (k / w) | 0, E.e), x, y, z, wayOf(E, k) + 0.01) >= PROOF) return true; }
+    return false;
 }
 /** The surface of leaves m on a side, `at` from the cells' corner. */
 function leafSide(E, L, m, dir, at) {

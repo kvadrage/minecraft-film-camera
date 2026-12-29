@@ -28,9 +28,9 @@ function round(/** @type {any} */ w, /** @type {number} */ x, /** @type {number}
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if ((a !== 0 || b !== 0) && !(a !== 0 && b !== 0 && r() < 0.6)) w.set(x + a, y0 + 2, z + b, leaf);
     for (const [a, b] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) w.set(x + a, y0 + 3, z + b, leaf);
 }
-/** A made-up scene over a lawn, shot, and enlarged with every step and by the squares alone; and what stands there for every ray of the finer picture. */
-function scene(/** @type {(w: any) => void} */ build, yaw = 0, pitch = -2) {
-    const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), TINT); w.fill(-110, 62, -110, 110, 63, 110, "grass_block"); build(w);
+/** A made-up scene over a lawn (or over what `build` lays, lawn: false), shot, and enlarged with every step and by the squares alone; and what stands there for every ray of the finer picture. */
+function scene(/** @type {(w: any) => void} */ build, yaw = 0, pitch = -2, lawn = true) {
+    const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), TINT); if (lawn) w.fill(-110, 62, -110, 110, 63, 110, "grass_block"); build(w);
     const f = shot("crowns", adapter, 3, { tod: 6000, yaw, pitch, reach: 108 }), film = /** @type {any} */ (run(openFilmSteps(f.px, f.h))), E = startEnlarge(film, f.h, W, H); while (moreTables(E)); run(holeSteps(E)); run(hillSteps(E)); enlargeRows(E, 0, H);
     return { w, h: f.h, film, T: truth(w, f.h), now: enlarge(film, f.h, W, H).frame, was: E.out };
 }
@@ -175,6 +175,24 @@ test("crowns: beside a far crown the haze wins over the crown alone: a roof, a w
         // (one or two the squares give to the haze the nearest pixel met, though the ray meets a roof's square; were the haze's rule the sky's too: 9 and 13)
         assert.ok(built > 1500 && grown <= 3, `${yaw}: ${grown} pixels of ${built} are a house's that are sky or haze by the squares`);
     }
+});
+
+test("crowns: from above and from below a layer goes on behind its rim, but not into a cell a ray went through: no more leaves where none stand than by the squares from above, a few under the far edge from below", () => {
+    // trees in a valley 35 blocks under the eye: the crowns' tops and the ground behind their far rims
+    for (const [pitch, most] of [[20, 1], [12, 1]]) {
+        const S = scene((w) => {
+            w.fill(-110, 28, -110, 110, 29, 110, "grass_block"); const r = random(5);
+            for (const dist of [40, 52, 64, 78]) for (let n = -3; n <= 3; n++) { const side = n * (8 + 3 * r()) + 2 * r(), far = dist + 5 * r() - 2, x = Math.round(-side), z = Math.round(far), k = r(); if (k < 0.3) spruce(w, x, 30, z, 7 + Math.floor(2 * r())); else round(w, x, 30, z, r, k < 0.7 ? "oak" : "birch", 5 + Math.floor(2 * r())); }
+        }, 0, pitch, false), a = tally(S, S.was), b = tally(S, S.now);
+        // (without the proof 334 and 356 for the squares' 293 and 304)
+        assert.ok(a.n > 4000 && b.missing < 0.65 * a.missing && b.extra <= most * a.extra && b.right > a.right + 0.05 * a.n, `pitch ${pitch}: ${JSON.stringify(a)} by the squares, now ${JSON.stringify(b)}`);
+    }
+    // trees on pillars 16 to 18 blocks over the eye: the crowns' undersides. Behind the far edge a row a pixel or two thick is the price that is left: no ray goes through those cells
+    const S = scene((w) => {
+        const r = random(9), a = (20 * Math.PI) / 180, f = [-Math.sin(a), Math.cos(a)], s = [Math.cos(a), Math.sin(a)];
+        for (const dist of [42, 55, 70]) for (let n = -3; n <= 3; n++) { const side = n * (8 + 3 * r()), far = dist + 4 * r(), x = Math.round(f[0] * far - s[0] * side), z = Math.round(f[1] * far - s[1] * side), y = 80 + Math.floor(3 * r()), k = r(); w.fill(x - 1, y - 12, z - 1, x + 1, y - 1, z + 1, "stone"); if (k < 0.3) spruce(w, x, y, z, 8); else round(w, x, y, z, r, k < 0.7 ? "oak" : "birch", 6); }
+    }, 20, -15), a = tally(S, S.was), b = tally(S, S.now);
+    assert.ok(a.n > 3000 && b.missing < 0.45 * a.missing && b.extra < 0.025 * b.n && b.extra + b.missing < 0.55 * (a.extra + a.missing), `from below: ${JSON.stringify(a)} by the squares, now ${JSON.stringify(b)}`);
 });
 
 test("crowns: a far crown before a far hill: each is where it stands, the hill's steps as without the tree", () => {
