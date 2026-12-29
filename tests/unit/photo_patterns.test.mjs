@@ -166,9 +166,9 @@ function contrast(/** @type {string} */ type, /** @type {number} */ dir, /** @ty
 /** About 3, 10, 20, 30, 45, 70 and 100 blocks away. */
 const FEET = [0.02, 0.07, 0.13, 0.2, 0.3, 0.46, 0.65];
 test("patterns: the contrast falls with the distance, as the game's does on a small screen, and is gone where a pixel covers the block", () => {
-    for (const [type, dir, middle] of /** @type {[string, number, number][]} */ ([["stone_bricks", 2, 0.05], ["brick_block", 2, 0.08], ["oak_planks", 2, 0.08], ["cobblestone", 2, 0.12], ["oak_log", 2, 0.08], ["stone", 2, 0.02], ["dirt", 2, 0.05], ["grass_block", 0, 0.045], ["dirt", 0, 0.08], ["sand", 0, 0.02], ["oak_leaves", 2, 0.11], ["birch_leaves", 2, 0.11], ["spruce_leaves", 2, 0.12]])) {
+    for (const [type, dir, middle] of /** @type {[string, number, number][]} */ ([["stone_bricks", 2, 0.05], ["brick_block", 2, 0.08], ["oak_planks", 2, 0.08], ["cobblestone", 2, 0.12], ["oak_log", 2, 0.08], ["stone", 2, 0.02], ["dirt", 2, 0.05], ["grass_block", 0, 0.045], ["dirt", 0, 0.08], ["sand", 0, 0.02], ["oak_leaves", 2, 0.15], ["birch_leaves", 2, 0.15], ["spruce_leaves", 2, 0.12]])) {
         const k = FEET.map((foot) => contrast(type, dir, foot)); assert.ok(k[2] > middle && k[2] < 0.3, `${type} ${dir} at 20 blocks: ${k[2]}`);
-        // a crown averaged over many texels gets some of its contrast back (patterns.js CROWNS), and at 20 blocks it is hardly stronger than the grain that follows from 24 on
+        // a crown averaged over many texels gets some of its contrast back (patterns.js CROWNS). (0.3.3's first try had 0.135 at 20 blocks: such a crown was nearly plain)
         for (let n = 1; n < k.length; n++) assert.ok(k[n] < k[n - 1] * 1.06 + 1e-9, `${type} ${dir}: ${k.map((v) => v.toFixed(3))}`);
         assert.ok(k[4] < 0.62 * k[0], `${type} ${dir}, at 45 blocks: ${k[4]} of ${k[0]}`); assert.ok(k[6] < 0.03 && contrast(type, dir, 1.3) < 1e-6, `${type} ${dir}: gone`);
     }
@@ -450,6 +450,14 @@ test("patterns: a crown a dozen blocks off and more is drawn in three tones, and
         for (let n = 0; n < 144; n++) for (let q = 0; q < 256; q++) { const out = [...BASE]; painter.color(s, point({ cx: n % 12, cy: 60 + Math.floor(n / 12), u: ((q & 15) + 0.5) / 16, v: ((q >> 4) + 0.5) / 16, foot }), BASE, out); const k = (out[1] / BASE[1]).toFixed(3); tones.set(k, (tones.get(k) ?? 0) + 1); }
         const plain = Math.max(...tones.values()) / (144 * 256); assert.ok(tones.size === 3, `${type} at ${foot}: ${[...tones.keys()]}`); assert.ok(plain < 0.92, `${type} at ${foot}: ${plain} in one tone`);
     }
+    for (const type of ["oak_leaves", "birch_leaves"]) {
+        // the light tone is 0.25 to 0.3 over the mean, from a dozen blocks to where the grain begins. A third over it (0.95 of the tile's step) the palette, which has few greens
+        // there, gave it a code half as light again on many a crown: pale specks 13 blocks off in water-low, where the game's lightest leaves are a quarter lighter
+        for (const foot of [0.085, 0.1, 0.12, 0.15]) { const g = wallOf(type, foot, 48, FOLIAGE).flat().map((c) => c[1]), mean = g.reduce((a, b) => a + b, 0) / g.length, light = Math.max(...g) / mean - 1, dark = 1 - Math.min(...g) / mean; assert.ok(light > 0.24 && light < 0.3 && dark > 0.24 && dark < 0.3, `${type} at ${foot}: ${light} over the mean, ${dark} under it`); }
+        // and a crown twenty blocks off is not plain beside one fourteen blocks off: with the last stretch at two thirds of the one before (0.65 after 0.95) its brightness strayed by
+        // 0.58 of the nearer crown's, 0.6 of the game's (water-low: two crowns side by side, one speckled, one flat). The game's two stray alike
+        const [near, far] = [0.09, 0.13].map((foot) => contrast(type, 2, foot)); assert.ok(far > 0.75 * near && far < near, `${type}: ${near} at 14 blocks, ${far} at 20`);
+    }
 });
 test("patterns: a crown at a middle distance is a grain of single pixels, as many light as dark, each unlike the one beside it; far off it is plain", () => {
     // marks two pixels wide looked like camouflage, and an average over the leaves is one flat tone there
@@ -474,7 +482,7 @@ test("patterns: a crown's side seen almost from its edge has the grain too: aver
 test("patterns: a crown nearer than two and a half texels a pixel has the fine grain of its leaves, no wide marks: those look like camouflage there", () => {
     /** Of pixels beside each other, across and down, the share that differ. */
     const grain = (/** @type {string} */ type, /** @type {number} */ foot) => { const n = 72, w = wallOf(type, foot, n, FOLIAGE).map((row) => row.map((c) => c[1].toFixed(5))); let q = 0; for (let y = 1; y < n; y++) for (let x = 1; x < n; x++) q += (w[y][x] !== w[y][x - 1] ? 1 : 0) + (w[y][x] !== w[y - 1][x] ? 1 : 0); return q / (2 * (n - 1) ** 2); };
-    // (in the last stretch before the grain a crown is half plain: 0.3.2, with more marks there, needed 220 signs more for the woods of water-low)
+    // (in the last stretch before the grain half of all neighbours are alike: its box is 1.8 pixels wide, or the woods of water-low need 220 signs more)
     for (const type of ["oak_leaves", "birch_leaves", "acacia_leaves"]) for (const foot of [0.05, 0.065, 0.08, 0.1, 0.13, 0.15]) assert.ok(grain(type, foot) > (foot < 0.12 ? 0.5 : 0.45), `${type} at ${foot}: ${grain(type, foot)}`);
 });
 test("patterns: a crown is no salt and pepper: a pixel is like the one over it and the one beside it, an oak's more than a birch's, and an oak's clump is lit on top", () => {

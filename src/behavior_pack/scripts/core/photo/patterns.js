@@ -92,11 +92,13 @@ const LEAF_WIDE = [1.25, 1.8], LEAF_WIDER = [1.25, 2], WIDE = SUB * LEAF_WIDE[0]
  * blocks off); beyond it every other step, or a forest fills the snapshot. Kept up to a box of 0.8 texels (0.3.3's first try), a crown that fills the picture took three times
  * 0.3.2's signs, 15,500 to 17,100 where a texel is a pixel and a half to two, and the ladder made it simpler (photo_draw.test 'a crown that fills the picture'); the eye sees no
  * difference at 2x zoom. From LEAF_THREE on (a dozen blocks) three tones: a fourth, a dark pixel here and there, is a dot, and with five the woods of water-low took a tenth of the picture; from
- * LEAF_LAST on, the last stretch before the grain (MARKS_FROM). LEAF_FALL: how strong the tones of those last two stretches are. With all at full strength a ring stood where the
- * grain begins, which is weaker; with the stretches before weakened too (0.92, 0.85) an oak a dozen blocks off went from one pixel to the next by two thirds of the game's step
- * (trees-near: 7.7 of 255 against 11.8; so 11.0).
+ * LEAF_LAST on, the last stretch before the grain (MARKS_FROM). LEAF_FALL: how strong the tones of those last two stretches are (the stretch before them is not weakened: at
+ * 0.92 an oak a dozen blocks off went from one pixel to the next by two thirds of the game's step, trees-near: 7.7 of 255 against 11.8; so 11.0). Close together, or of two crowns
+ * side by side one is speckled and one plain (0.95 and 0.65: the far crowns of water-low had 0.6 of the game's contrast); and the first under 0.9: a light tone a third over the mean
+ * falls on a palette code half as light again on many a crown (pale specks: the palette has few greens there, and so few tones change their codes together). With all at full
+ * strength a ring stood where the grain begins, which is weaker: now the strength falls there by a sixth, as in 0.3.2.
  */
-const LEAF_FINE = 0.25 * TEXEL, LEAF_THREE = 2.7 * TEXEL, LEAF_LAST = 7.5 * TEXEL, LEAF_FALL = [0.95, 0.65], [FALL_THREE, FALL_LAST] = LEAF_FALL;
+const LEAF_FINE = 0.25 * TEXEL, LEAF_THREE = 2.7 * TEXEL, LEAF_LAST = 7.5 * TEXEL, LEAF_FALL = [0.85, 0.8], [FALL_THREE, FALL_LAST] = LEAF_FALL;
 /**
  * A crown's leaves in pixel p, as deviation from the mean: the tile averaged over exactly the box the pixel covers, however small. All in one function, as `over`.
  * @param {any} c crowned's @param {number} dir @param {any} p
