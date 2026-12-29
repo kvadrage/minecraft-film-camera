@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { fnv, litWorld, pictureOf, run, shot } from "./photo_golden.mjs";
 import { wayBack, wayTo } from "./rings.mjs";
 import { developSteps } from "../../src/behavior_pack/scripts/core/photo/draw.js";
-import { enlarge, enlargeRows, HOLE, holeSteps, moreTables, startEnlarge } from "../../src/behavior_pack/scripts/core/photo/enlarge.js";
+import { enlarge, enlargeRows, HOLE, holeSteps, leafSteps, moreTables, startEnlarge } from "../../src/behavior_pack/scripts/core/photo/enlarge.js";
 import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
 import { codeRgb } from "../../src/behavior_pack/scripts/core/photo/palette.js";
 import { packSteps } from "../../src/behavior_pack/scripts/core/photo/picture_text.js";
@@ -180,7 +180,8 @@ const LEAFY = Object.fromEntries(["oak", "birch", "spruce", "acacia"].map((t) =>
 /** A flat crown of leaves, 9 blocks wide (2 * half + 1) and 7 high, its near side `z` blocks away; and what else stands there. */
 function crown(/** @type {string} */ type, /** @type {number} */ z, /** @type {(w: any) => void} */ more = () => {}, thick = 2, half = 4) {
     const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), LEAFY); w.fill(-half, 63, z, half, 69, z + thick - 1, type); more(w);
-    const f = shot("crown", adapter, 3, { tod: 6000, yaw: 0, pitch: 0, reach: 96 }), open = /** @type {any} */ (run(openFilmSteps(f.px, f.h))), E = startEnlarge(open, f.h, 240, 180); while (moreTables(E)); enlargeRows(E, 0, 180);
+    // (solid: enlarged without the holes; a far crown's outline is leafSteps' in both)
+    const f = shot("crown", adapter, 3, { tod: 6000, yaw: 0, pitch: 0, reach: 96 }), open = /** @type {any} */ (run(openFilmSteps(f.px, f.h))), E = startEnlarge(open, f.h, 240, 180); while (moreTables(E)); run(leafSteps(E)); enlargeRows(E, 0, 180);
     const e = enlarge(open, f.h, 240, 180), S = open.rec.surfaces, name = (/** @type {any} */ s) => (s.kind === 2 ? s.type.slice(10) : "sky"), solid = Array.from(E.out.rec.sid, (id) => S[id]), shown = Array.from(e.frame.rec.sid, (id) => S[id]);
     /** the pixels where a leaf stood and something else shows, by what shows */ const holes = new Map(); let leaves = 0, closed = 0;
     solid.forEach((s, k) => { if (name(s).endsWith("leaves")) leaves++; if (name(s).endsWith("leaves") && name(shown[k]) !== name(s)) { const q = name(shown[k]); if (!holes.has(q)) holes.set(q, []); holes.get(q).push(k); } else if (!name(s).endsWith("leaves")) { assert.ok(name(shown[k]) === name(s) || name(shown[k]).endsWith("leaves"), `${k}`); if (name(shown[k]) !== name(s)) closed++; } });
