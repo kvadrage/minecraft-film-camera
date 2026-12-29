@@ -104,6 +104,35 @@ export function greenCodeOf(rgb) {
     }
     if (greens.size > MEMO_MAX) greens.clear(); greens.set(m, c); return c;
 }
+/** The bounds of a tone beside a code (toneBeside), and the tones found so far. */
+const TONE_LEAN = 0.8, TONE_STEP = [2, 4], TONE_HUE = 0.25, TONE_ACROSS = 1.5, besides = new Map();
+/** The 4,096 in the order of their whole L*: those of lightness l stand at BY_LIGHT[l] ... BY_LIGHT[l + 1] of LIGHT444. */
+const LIGHT444 = new Uint16Array(4096), BY_LIGHT = new Uint16Array(102);
+{
+    const at = new Uint16Array(101); for (let c = 0; c < 4096; c++) BY_LIGHT[Math.floor(LAB444[3 * c]) + 1]++;
+    for (let l = 0; l < 101; l++) { BY_LIGHT[l + 1] += BY_LIGHT[l]; at[l] = BY_LIGHT[l]; } for (let c = 0; c < 4096; c++) LIGHT444[at[Math.floor(LAB444[3 * c])]++] = c;
+}
+/**
+ * The table's next tone beside a code, lighter (`up`) or darker: what a mark on a plain face can be where the face's own tone is one code and the codes round it lie 3 to 8 apart (air.js: the grain of a
+ * bed under water). It is the nearest code that is lighter (darker) by TONE_LEAN L* at least, a step the eye sees and still reads as the same face (TONE_STEP: CIELAB with the hue's
+ * distance counted TONE_HUE times, for in a mark of a pixel the eye reads light and dark), on the code's own line of hue (no more than TONE_ACROSS beside it: a step to the side is a speck of
+ * another colour, pink or violet on a pond's sand) and no more than `grey` greyer (in a deep blue a greyer speck reads purple). Where the table has none: the code itself.
+ * @param {number} code @param {boolean} up @param {number} grey @returns {number}
+ */
+export function toneBeside(code, up, grey) {
+    const key = (code * 2 + (up ? 1 : 0)) * 16 + grey; let c = besides.get(key); if (c !== undefined) return c;
+    const rgb = codeRgb(code), o = lab(rgb[0], rgb[1], rgb[2]), L = o[0], A = o[1], E = o[2], C = Math.hypot(A, E), sign = up ? 1 : -1; let best = TONE_STEP[1] ** 2; c = code;
+    const take = (/** @type {number} */ l, /** @type {number} */ a, /** @type {number} */ e, /** @type {number} */ who) => {
+        const light = (l - L) * sign, x = a - A, y = e - E, far = light * light + TONE_HUE * (x * x + y * y); if (light < TONE_LEAN || far >= best || far < TONE_STEP[0] ** 2 || who === code) return;
+        if ((C > 0 ? Math.abs(A * y - E * x) / C : Math.hypot(x, y)) > TONE_ACROSS || Math.hypot(a, e) < C - grey) return;
+        best = far; c = who;
+    };
+    // of the 4,096 those as light as a step may make it (among dark ones a tone within reach stands up to six levels off in a channel); of the others the cells round it, as far as a step may go
+    const home = cellOf(L, A, E), from = Math.max(0, Math.floor(up ? L + TONE_LEAN : L - TONE_STEP[1])), to = Math.min(100, Math.floor(up ? L + TONE_STEP[1] : L - TONE_LEAN));
+    for (let i = BY_LIGHT[from], end = BY_LIGHT[to + 1]; i < end; i++) { const k = LIGHT444[i]; take(LAB444[3 * k], LAB444[3 * k + 1], LAB444[3 * k + 2], k); }
+    for (let u = -1; u <= 1; u++) for (let v = -2; v <= 2; v++) { const k = home + (u * SPAN + v) * SPAN; if (k < 2 || k > FROM.length - 4) continue; for (let i = FROM[k - 2], end = FROM[k + 3]; i < end; i++) take(PLACE[3 * i], PLACE[3 * i + 1], PLACE[3 * i + 2], WHO[i]); }
+    besides.set(key, c); return c;
+}
 const lin = (v) => { const x = v <= 0 ? 0 : v >= 1 ? 255 : v * 255, n = x | 0; return n === 255 ? 1 : LIN[n] + (LIN[n + 1] - LIN[n]) * (x - n); };
 let r0 = -1, g0 = -1, b0 = -1, c0 = 0;
 /** Empties the table of colours seen (for timing a first photo). */
