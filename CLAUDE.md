@@ -3035,32 +3035,32 @@ skeptic. No device seen):
   one; views 10 to 20 s after arriving, so land that shows was drawn and land that does not may be late): land shows 6 chunks out in 24 readings at 10 poses
   (at lake-air 6 south and 6 east, 831 of 831 cells, after an arrival from 848 blocks away) and 7 chunks out in none of 6, though all lie inside the square
   (lake-air, 7 south, centres 111.5 blocks away: 52 of 251 cells show, where land 104 to 108 blocks away in chunks 6 out shows in every cell; savanna-forest,
-  7 north, 108.5 away: 26 of 95). So 'six chunks about the player's CHUNK, and a chunk stays drawn when he walks on into the next' gives more of what was seen
-  than the square about the player himself. It needs a memory, and a photo does not know where its player came from: without the memory six chunks about the
-  chunk leaves out the land behind a player who stepped back (522 / 342, below), and the square, which keeps that for 8 blocks past the border, adds a far
-  column before a player who stands in the near half of his chunk. Neither gives the chunks 5 and 6 out that are not drawn: farm-day's two western ones, and
-  four to the north-east of savanna-forest in the walks' views (64 of 296 cells show). THE GRID of 4 x 4 chunks (the player's cell, floor(chunk / 4) in x and
-  in z, and one cell on every side) fits this experiment's two places if chunks are kept along the path (0 wrong of 1,126 cube readings inside the cube limit
-  on the second count, 1 of 689 on the first; no other grid of 1 to 8 chunks comes nearer than 10 / 1), and is not the rule: in the earlier walks' views land
-  5 and 6 chunks out shows outside its window in 26 chunk readings (2,123 cells) at 6 poses, at lake-air, village and water-above after arrivals from more
-  than 600 blocks away. WHAT WOULD PART THEM, none of it run: a fresh arrival 2 blocks west of farm-day's pose, in the west half of its chunk (the column 7
-  chunks west then stands 110.5 blocks away: drawn if the edge goes by the player himself); a fresh arrival 8 to 10 blocks back from the rain pose (the column
-  7 chunks west, 104 to 106 blocks away: drawn there after a walk, and after a far teleport only if the edge goes by the player himself); a minute's wait at
-  lake-air (are the chunks 7 south only late); a look east and a look south. THE SCORES, cell by cell over 19 settled views, on the first count's reading
-  (18,914 readings) and on the second's (19,730): 0.3.2's circle (dx2 + dz2 < 49) is wrong in 4,703 / 4,858; the cube limit alone in 676 / 602; with a square
-  of 6 chunks about the player's chunk 522 / 342; with a square of 112 blocks about the player himself (chunk centre to eye, in x and in z) 395 / 171:
-  LAND_SQUARE, provisional; with a grid of 4 x 4 chunks (the player's cell and one on every side) 608 / 472: that one is right at farm-day's place (7 / 10
-  wrong against the square's 21 / 24) and leaves out 246 / 330 readings of land 14 blocks back from the rain pose, in rows drawn there two minutes after the
-  player arrived (the square 7 / 8). Against the 0.3.1 walk's own cells (F201's, 4,619 with a verdict): the circle 957, cubes and the 112-block square 533; in
-  its seven clear views 437 and 114. THE RAIN POSE: 0.3.1's film (land out to 144 blocks; the probe's distances give each cell its place, and 0.3.2's own film
-  is met in all but 8 cells that way) developed with its far land masked by each rule, against the game's settled views there. With 0.3.2's own film 299 to
-  308 of some 1,200 read cells differ in rain (three peaks for the game's block), with the new rule 6 to 11; against a clear view 304 and 8 on the second
-  count's reading (the first count's takes some 60 low cells of nearer land for sky there: 362 and 73). WHAT ALL 98 VIEWS SHARE: the eye at y 65.5 looking
-  level (pitch 1), far land read in four layers only (y 64 to 127: 6 to 55 blocks above the eye), every view to the west or north, one neighbourhood of one
-  world, a guest of a server with view-distance 32 and tick-distance 4; the render distance was not read in this run (7 is F201's). So land below the eye and
-  higher above it follows LAND_CUBES by the sum's symmetry, not by sight. Not seen: other render distances (the rule is render distance 7's), a real device, a
-  walking player, the east and south edges past the reach (within it: the walks' views above), places of other chunk parity, waits longer than 15 s after a
-  short step.
+  7 north, 108.5 away: 26 of 95; two more chunks 7 out, at village, hold 4 and 2 cells, 4 of the 6 showing: too few to read). So 'six chunks about the
+  player's CHUNK, and a chunk stays drawn when he walks on into the next' gives more of what was seen than the square about the player himself. It needs a
+  memory, and a photo does not know where its player came from: without the memory six chunks about the chunk leaves out the land behind a player who stepped
+  back (522 / 342, below), and the square, which keeps that for 8 blocks past the border, adds a far column before a player who stands in the near half of his
+  chunk. Neither gives the chunks 5 and 6 out that are not drawn: farm-day's two western ones, and four to the north-east of savanna-forest in the walks'
+  views (64 of 296 cells show). THE GRID of 4 x 4 chunks (the player's cell, floor(chunk / 4) in x and in z, and one cell on every side) fits this
+  experiment's two places if chunks are kept along the path (0 wrong of 1,126 cube readings inside the cube limit on the second count, 1 of 689 on the first;
+  no other grid of 1 to 8 chunks comes nearer than 10 / 1), and is not the rule: in the earlier walks' views land 5 and 6 chunks out shows outside its window
+  in 26 chunk readings (2,123 cells) at 6 poses, at lake-air, village and water-above after arrivals from more than 600 blocks away. WHAT WOULD PART THEM,
+  none of it run: a fresh arrival 2 blocks west of farm-day's pose, in the west half of its chunk (the column 7 chunks west then stands 110.5 blocks away:
+  drawn if the edge goes by the player himself); a fresh arrival 8 to 10 blocks back from the rain pose (the column 7 chunks west, 104 to 106 blocks away:
+  drawn there after a walk, and after a far teleport only if the edge goes by the player himself); a minute's wait at lake-air (are the chunks 7 south only
+  late); a look east and a look south. THE SCORES, cell by cell over 19 settled views, on the first count's reading (18,914 readings) and on the second's
+  (19,730): 0.3.2's circle (dx2 + dz2 < 49) is wrong in 4,703 / 4,858; the cube limit alone in 676 / 602; with a square of 6 chunks about the player's chunk
+  522 / 342; with a square of 112 blocks about the player himself (chunk centre to eye, in x and in z) 395 / 171: LAND_SQUARE, provisional; with a grid of 4 x
+  4 chunks (the player's cell and one on every side) 608 / 472: that one is right at farm-day's place (7 / 10 wrong against the square's 21 / 24) and leaves
+  out 246 / 330 readings of land 14 blocks back from the rain pose, in rows drawn there two minutes after the player arrived (the square 7 / 8). Against the
+  0.3.1 walk's own cells (F201's, 4,619 with a verdict): the circle 957, cubes and the 112-block square 533; in its seven clear views 437 and 114. THE RAIN
+  POSE: 0.3.1's film (land out to 144 blocks; the probe's distances give each cell its place, and 0.3.2's own film is met in all but 8 cells that way)
+  developed with its far land masked by each rule, against the game's settled views there. With 0.3.2's own film 299 to 308 of some 1,200 read cells differ in
+  rain (three peaks for the game's block), with the new rule 6 to 11; against a clear view 304 and 8 on the second count's reading (the first count's takes
+  some 60 low cells of nearer land for sky there: 362 and 73). WHAT ALL 98 VIEWS SHARE: the eye at y 65.5 looking level (pitch 1), far land read in four
+  layers only (y 64 to 127: 6 to 55 blocks above the eye), every view to the west or north, one neighbourhood of one world, a guest of a server with
+  view-distance 32 and tick-distance 4; the render distance was not read in this run (7 is F201's). So land below the eye and higher above it follows
+  LAND_CUBES by the sum's symmetry, not by sight. Not seen: other render distances (the rule is render distance 7's), a real device, a walking player, the
+  east and south edges past the reach (within it: the walks' views above), places of other chunk parity, waits longer than 15 s after a short step.
 
 ## Testing
 - The new drawing (0.3, 2026-12-24): `node --test tests/unit/photo_*.test.mjs` and, after a change of the palette or the
