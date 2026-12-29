@@ -268,22 +268,25 @@ function through(E, k, I, J) {
     if (gap && meets(E, sid[leaf], leaf, d) === 0 && (leaf = leafRound(E, k, d)) < 0) return k;
     const s = S[sid[leaf]], a = A0[s.dir], b = A1[s.dir], n = AN[s.dir], z = (s.plane - o[n]) / d[n]; if (!(z > 0)) return gap ? k : leaf;
     // (by the block a hole lies elsewhere: the same notch in every block's edge looked like battlements)
-    const f = z * q.wide, u = (o[a] + d[a] * z) * 16, v = (o[b] + d[b] * z) * 16, X = Math.floor(u), Y = Math.floor(v), bits = Math.imul(X + Y * 57, 0x9e3779b1) >>> 0, sieve = q.sieves[sid[leaf]]; let share = f < FADE[0] ? HOLED : (HOLED * (FADE[1] - f)) / (FADE[1] - FADE[0]);
-    // (on a face seen aslant a texel is a dash already, a pixel high or less: the size that counts is its shorter side's)
-    const aslant = d[a] * d[a] > d[b] * d[b] ? d[a] / d[n] : d[b] / d[n], g = f * Math.sqrt(1 + aslant * aslant);
-    if (g < SLIT[1]) {   // a slit: upright in a spruce, whose holes are upright; in the others either way, and on either side of the texel
-        const part = g <= SLIT[0] ? 0.5 : 0.5 + (0.5 * (g - SLIT[0])) / (SLIT[1] - SLIT[0]), at = sieve === SLITS || (bits & 0x10000) === 0 ? u - X : v - Y;
-        if ((bits & 0x20000) === 0 ? at >= part : at < 1 - part) { q.open = false; return leaf; }
-        if ((gap ? q.t[k] : q.far[k]) >= 1e6) share /= part;
+    const f = z * q.wide, u = (o[a] + d[a] * z) * 16, v = (o[b] + d[b] * z) * 16, X = Math.floor(u), Y = Math.floor(v), sieve = q.sieves[sid[leaf]], hole = sieve[((Y + (X >> 4) * 11) & 15) * 16 + ((X + (Y >> 4) * 7) & 15)]; let share = f < FADE[0] ? HOLED : (HOLED * (FADE[1] - f)) / (FADE[1] - FADE[0]);
+    if (hole >= 2 * share) { q.open = false; return leaf; }   // (no hole whatever follows: a slit has at most twice the share, and most pixels of a crown end here)
+    if (f < SLIT[1]) {
+        // (on a face seen aslant a texel is a dash already, a pixel high or less: the size that counts is its shorter side's)
+        const aslant = d[a] * d[a] > d[b] * d[b] ? d[a] / d[n] : d[b] / d[n], g = f * Math.sqrt(1 + aslant * aslant);
+        if (g < SLIT[1]) {   // a slit: upright in a spruce, whose holes are upright; in the others either way, and on either side of the texel
+            const bits = Math.imul(X + Y * 57, 0x9e3779b1), part = g <= SLIT[0] ? 0.5 : 0.5 + (0.5 * (g - SLIT[0])) / (SLIT[1] - SLIT[0]), at = sieve === SLITS || (bits & 0x10000) === 0 ? u - X : v - Y;
+            if ((bits & 0x20000) === 0 ? at >= part : at < 1 - part) { q.open = false; return leaf; }
+            if ((gap ? q.t[k] : q.far[k]) >= 1e6) share /= part;
+        }
     }
-    if (sieve[((Y + (X >> 4) * 11) & 15) * 16 + ((X + (Y >> 4) * 7) & 15)] >= share) { q.open = false; return leaf; }
+    if (hole >= share) { q.open = false; return leaf; }
     if (gap) return k; if (q.way[k] === 255) return leaf;
     let r = (q.way[k] - 1) * q.t[k] * q.wide * q.deep;
     if (q.far[k] < 1e6) {
         const id = front(E.frame.rec, back), w = S[id]; if (w.dir === 0) return leaf; r *= UNSURE;   // (the ground: hardly lighter than leaves, but a far flower on it was a speck)
         if (E.whole[id] === FULL && w.dir > 1 && q.far[k] < z + CLOSE) { meets(E, id, back, d); const y = (w.plane - o[AN[w.dir]]) / d[AN[w.dir]]; if (y > z && Math.floor(o[A0[w.dir]] + d[A0[w.dir]] * y) === E.ca[back]) r *= f <= BARK[0] ? TRUNK / UNSURE : f >= BARK[1] ? 1 : 1 - ((1 - TRUNK / UNSURE) * (BARK[1] - f)) / (BARK[1] - BARK[0]); }
     }
-    const c = r > LONELY ? 0 : 1 - r / RIM; q.open = c > 0 && (bits >>> 24) / 256 < c * c * c; return q.open ? back : leaf;
+    const c = r > LONELY ? 0 : 1 - r / RIM; q.open = c > 0 && (Math.imul(X + Y * 57, 0x9e3779b1) >>> 24) / 256 < c * c * c; return q.open ? back : leaf;
 }
 
 // ── far hills ───────────────────────────────────────────────────────────────────────
