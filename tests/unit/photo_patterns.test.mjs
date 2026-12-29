@@ -17,7 +17,7 @@ import { enlargeRows, moreTables, startEnlarge } from "../../src/behavior_pack/s
 import { createCompose, endCompose, painterOf, stepCompose } from "../../src/behavior_pack/scripts/core/photo/compose.js";
 import { familyOf, tagger } from "../../src/behavior_pack/scripts/core/photo/families.js";
 import { groundOf, lying } from "../../src/behavior_pack/scripts/core/photo/grounds.js";
-import { AVERAGED, FIXED, FROM, SINGLE, SUB, STRIDE, TILE_NAMES, forget, random, texels, tile, warmSteps } from "../../src/behavior_pack/scripts/core/photo/tiles.js";
+import { AVERAGED, FIXED, FROM, SINGLE, SUB, STRIDE, TILE_NAMES, forget, random, stepOf, texels, tile, warmSteps } from "../../src/behavior_pack/scripts/core/photo/tiles.js";
 import { LEAF_TEXTURE, OWN_TINT, bare } from "../../src/behavior_pack/scripts/core/photo/looks.js";
 import { codeRgb, isGreen, labOf, nearestCode } from "../../src/behavior_pack/scripts/core/photo/palette.js";
 import * as patterns from "../../src/behavior_pack/scripts/core/photo/patterns.js";
@@ -37,12 +37,12 @@ const TILES = `
     ashlar:40fff631 bark:7aadd8c5 benchFoot:348a6100 benchSide:87ec751d benchTop:aba94404 birch:b2808220 blades:ee5c6a25 books:10e2946d
     bricks:e6116191 chestFront:e5c629c9 chestSide:a7a082af chestTop:c010198b cloth:0a34f379 clothBlue:daaad45f clothRed:5f88f0e7 clothYellow:96da0a47
     coal:19a2031c cobbles:faf3617d columns:a7a6629e copper:93c0d89d courses:0d724e1c crate:4744a618 diamond:01b49de4 doorLow:8f404a97 doorUp:11edd026
-    earth:fb510402 emerald:ff7071dc fine:cba478e7 flecks:597bdd59 foliage:09501715 frame0:186b918a frame1:5149bbed frame2:b4ae9fb4 frame3:b499b5d7
+    earth:fb510402 emerald:ff7071dc fine:cba478e7 flecks:597bdd59 foliage:4b423b7f frame0:186b918a frame1:5149bbed frame2:b4ae9fb4 frame3:b499b5d7
     frame4:fb038575 frameWood:12cb1359 fringe:0f921e3d furrows:5c053217 gold:ea728078 gourd:5c2ce473 holes:11c47996 iron:b99abefc lamp:350e3c78
     lapis:dd0e3f18 lattice:f695efe7 lawn:a0eaa6d5 litter:e709d3e1 magma:de83d3ae mossAshlar:3cd132a2 mossCobbles:7d1c50ae mottled:89293ba1
     needles:ae8a1de7 oven:d275ff6d ovenLit:24850075 pebbles:2875d46b planks:1112fcf0 planksPale:8b554a97 plate:5036d72d plates4:b487d354 polished:4d91767f
     powderKeg:6f89ec3f quartz:8580b1e2 redstone:854bc4a4 ribs:b3aac40e rings:cddbf46d rock:090a5339 rubble:4699ed21 sculk:78af3399 setts:17af61f3
-    sheets:8f2bb9a3 slabEdge:fadec98f slabs:f88bed47 slate:1cc63ad9 speckle:d7cf4b9f spikes:25754053 sprigs:41faa83d staves:c708f173 straw:0c8e91de
+    sheets:8f2bb9a3 slabEdge:fadec98f slabs:f88bed47 slate:1cc63ad9 speckle:d7cf4b9f spikes:25754053 sprigs:1a7fefa3 staves:c708f173 straw:0c8e91de
     strawEnd:d28c14f4 streaks:2c79cab6 stripped:8beace80 tableSide:9b66e37b tableTop:cc4e0bc2 trodden:4316262e veins:80039144 window:0d6ae165
 `;
 test("patterns: every block's painter gives a colour at every face, tag, tint and width of a pixel", () => {
@@ -168,7 +168,7 @@ const FEET = [0.02, 0.07, 0.13, 0.2, 0.3, 0.46, 0.65];
 test("patterns: the contrast falls with the distance, as the game's does on a small screen, and is gone where a pixel covers the block", () => {
     for (const [type, dir, middle] of /** @type {[string, number, number][]} */ ([["stone_bricks", 2, 0.05], ["brick_block", 2, 0.08], ["oak_planks", 2, 0.08], ["cobblestone", 2, 0.12], ["oak_log", 2, 0.08], ["stone", 2, 0.02], ["dirt", 2, 0.05], ["grass_block", 0, 0.045], ["dirt", 0, 0.08], ["sand", 0, 0.02], ["oak_leaves", 2, 0.15], ["birch_leaves", 2, 0.15], ["spruce_leaves", 2, 0.12]])) {
         const k = FEET.map((foot) => contrast(type, dir, foot)); assert.ok(k[2] > middle && k[2] < 0.3, `${type} ${dir} at 20 blocks: ${k[2]}`);
-        // a crown averaged over four texels and more gets some of its contrast back (patterns.js GRAINS)
+        // a crown averaged over many texels gets some of its contrast back (patterns.js CROWNS). (0.3.3's first try had 0.135 at 20 blocks: such a crown was nearly plain)
         for (let n = 1; n < k.length; n++) assert.ok(k[n] < k[n - 1] * 1.06 + 1e-9, `${type} ${dir}: ${k.map((v) => v.toFixed(3))}`);
         assert.ok(k[4] < 0.62 * k[0], `${type} ${dir}, at 45 blocks: ${k[4]} of ${k[0]}`); assert.ok(k[6] < 0.03 && contrast(type, dir, 1.3) < 1e-6, `${type} ${dir}: gone`);
     }
@@ -394,29 +394,69 @@ test("patterns: spruce and birch have leaves of their own, spruce a regular weav
         const mean = g.reduce((a, b) => a + b, 0) / 1024, dark = g.filter((v) => v < 0.5 * mean).length / 1024; assert.ok(dark < (foot < 0.05 ? 0.27 : foot < 0.1 ? 0.1 : 0.05), `${type} at ${foot}: ${dark} below half its mean`);
     }
 });
-test("patterns: a crown is green with dark gaps in it, not dark with light bars on it; near by its leaves are softer than another block's marks", () => {
-    for (const name of ["foliage", "sprigs"]) {
-        const t = texels(name)[0], share = (/** @type {(v: number) => boolean} */ is) => t.filter(is).length / 256;
-        /** The longest level run, over the tile's edge as well. */
-        const run = (/** @type {(v: number) => boolean} */ is) => { let most = 0; for (let y = 0; y < 16; y++) for (let x = 0, n = 0; x < 32; x++) { n = is(t[(y << 4) | (x & 15)]) ? n + 1 : 0; most = Math.max(most, n); } return most; };
-        // the drawing before: 57 and 60 of a hundred texels dark, dark bars of 15 and light ones of 10
-        assert.ok(share((v) => v < -0.5) < 0.35 && share((v) => Math.abs(v) <= 0.5) > 0.3, `${name}: ${share((v) => v < -0.5)} dark`); assert.ok(run((v) => v > 0.5) <= 5 && run((v) => v < -0.5) <= 5, `${name}: bars of ${run((v) => v > 0.5)} and ${run((v) => v < -0.5)}`);
+test("patterns: a crown is green with dark gaps in it, not dark with light bars on it; its tones are whole steps that add up to nothing", () => {
+    // measured on the game's near crowns (2x zoom: a texel two pixels wide): 0.36 to 0.38 of a birch is gap, 0.22 to 0.3 of an oak. The drawing before 0.3.1: 57 and 60 of a hundred texels dark, dark bars of 15 and light ones of 10
+    for (const [name, gaps, tones] of /** @type {[string, number, number[]][]} */ ([["foliage", 4 / 16, [-4, -3, -1, 1, 2, 3]], ["sprigs", 6 / 16, [-4, -3, 1, 2, 3, 5]]])) {
+        const t = texels(name)[0], share = (/** @type {(v: number) => boolean} */ is) => t.filter(is).length / 256, step = stepOf(name);
+        /** The longest level run, over the tile's edge as well; up: the longest upright one. */
+        const run = (/** @type {(v: number) => boolean} */ is, up = false) => { let most = 0; for (let y = 0; y < 16; y++) for (let x = 0, n = 0; x < 32; x++) { n = is(up ? t[((x & 15) << 4) | y] : t[(y << 4) | (x & 15)]) ? n + 1 : 0; most = Math.max(most, n); } return most; };
+        assert.equal(share((v) => v < -0.5), gaps, name);
+        for (const up of [false, true]) assert.ok(run((v) => v > 0.5, up) <= 5 && run((v) => v < -0.5, up) <= 4, `${name}: bars of ${run((v) => v > 0.5, up)} and ${run((v) => v < -0.5, up)}`);
+        // whole steps: so a pixel half on a leaf and half on a gap gets a tone the crown has anyway (patterns.js crown puts its tones in these steps)
+        assert.ok(step > 0.3 && step < 0.45, `${name}: ${step}`); assert.deepEqual([...new Set([...t].map((v) => Math.round(v / step)))].sort((a, b) => a - b), tones, name);
+        for (const v of t) assert.ok(Math.abs(v / step - Math.round(v / step)) < 1e-4, `${name}: ${v / step}`);
+        assert.equal(tile(name).unit, step);
     }
-    // at full contrast, as other marks have it close by, they stood out half as strong again as in the game: 1.44 times what is left at a texel a pixel; oak and birch are averaged now
-    for (const type of ["oak_leaves", "birch_leaves", "spruce_leaves"]) { const k = contrast(type, 2, 0.02) / contrast(type, 2, 0.0625); assert.ok(k > 0.999 && k < 1.2, `${type}: ${k}`); }
+    for (const name of TILE_NAMES) if (name !== "foliage" && name !== "sprigs") { assert.equal(stepOf(name), 0, name); assert.equal(tile(name).unit, 0, name); }
+    // a birch has an even share of gaps in every square of four texels each way, wherever it is laid: no hole in the crown, no dark blotch
+    const birch = texels("sprigs")[0]; for (let k = 0; k < 256; k++) { let dark = 0; for (let n = 0; n < 16; n++) if (birch[((((k >> 4) + (n >> 2)) & 15) << 4) | ((k + (n & 3)) & 15)] < -0.5) dark++; assert.ok(dark >= 3 && dark <= 9, `${dark} gaps of 16 at ${k}`); }
 });
-test("patterns: near by a crown is round tufts of several texels, lit in their hearts, and no even weave", () => {
-    for (const name of ["foliage", "sprigs"]) {
-        // a texel is like the one beside it and the one below it: 0.35 and 0.31; the weave of single leaves before had 0.07 and 0.15
-        const near = (likeness(name, (x, y) => (y << 4) | ((x + 1) & 15)) + likeness(name, (x, y) => (((y + 1) & 15) << 4) | x)) / 2; assert.ok(near > 0.25, `${name}: ${near}`);
-        for (const by of [2, 3, 4, 5]) assert.ok(likeness(name, (x, y) => (y << 4) | ((x + by) & 15)) < 0.4, `${name}: comes again every ${by} texels`);
+test("patterns: near by a crown is as strong as the game's, and falls as the game's does where its leaves run into one pixel", () => {
+    // the game's own picture made as small as a photo: a birch's brightness strays by 0.43 of its mean at 2x zoom (a texel two pixels wide) and by 0.30 at a texel a pixel, an oak's by
+    // 0.33 at two thirds of a texel a pixel and by 0.27 at one. 0.3.2 had one strength for both, 0.32 and 0.3: weak near by, and in patches. At a texel a pixel a crown has five
+    // tones where the game has hundreds: for the game's step from one pixel to the next (0.22 of the mean an oak, 0.26 a birch) it strays a little more than the game, 0.33 and 0.32
+    for (const [type, near, one] of /** @type {[string, number, number][]} */ ([["oak_leaves", 0.4, 0.33], ["birch_leaves", 0.45, 0.32]])) {
+        const a = contrast(type, 2, 0.02), b = contrast(type, 2, 0.0625); assert.ok(Math.abs(a - near) < 0.03, `${type}: ${a} near by`); assert.ok(Math.abs(b - one) < 0.02, `${type}: ${b} at a texel a pixel`);
+        /** The mean step from a pixel to the one beside it and the one over it, as a share of the mean. */
+        const step = (/** @type {number} */ foot) => { const n = 72, w = wallOf(type, foot, n, FOLIAGE).map((row) => row.map((c) => c[1])), mean = w.flat().reduce((x, y) => x + y, 0) / (n * n); let sum = 0; for (let y = 1; y < n; y++) for (let x = 1; x < n; x++) sum += Math.abs(w[y][x] - w[y][x - 1]) + Math.abs(w[y][x] - w[y - 1][x]); return sum / (2 * (n - 1) ** 2) / mean; };
+        // a dozen blocks off (0.07 to 0.08): the game's 0.22 and 0.26; 0.3.2's and a weaker middle stretch had two thirds of it
+        assert.ok(Math.abs((step(0.07) + step(0.08)) / 2 - (type === "oak_leaves" ? 0.22 : 0.26)) < 0.03, `${type}: ${step(0.07)}, ${step(0.08)}`);
     }
+    // a spruce's weave is one cell a pixel, not averaged: at full contrast its marks stood out half as strong again as in the game
+    const k = contrast("spruce_leaves", 2, 0.02) / contrast("spruce_leaves", 2, 0.0625); assert.ok(k > 0.999 && k < 1.2, `spruce_leaves: ${k}`);
+});
+test("patterns: a crown has every step of its tile's tones where a texel is two pixels wide and more, and every other one beyond", () => {
+    const tones = (/** @type {string} */ type, /** @type {number} */ foot) => new Set(wallOf(type, foot, 72, FOLIAGE).flat().map((c) => c[1].toFixed(5))).size;
+    // a pixel that lies on a leaf and on a gap has a tone between theirs, one of the tile's own steps: at 2x zoom, or up to five blocks off (half a texel a pixel: 0.03125 of a block).
+    // Kept up to seven blocks (a box of 0.8 texels), a crown that fills the picture took three times 0.3.2's signs and the ladder made it simpler (photo_draw.test), for nothing the eye sees
+    for (const [type, some] of /** @type {[string, number][]} */ ([["oak_leaves", 5], ["birch_leaves", 6]])) {
+        for (const foot of [0.02, 0.03]) assert.ok(tones(type, foot) > some + 1, `${type} at ${foot}: ${tones(type, foot)} tones`);
+        for (const foot of [0.033, 0.04, 0.05, 0.065]) assert.ok(tones(type, foot) <= some, `${type} at ${foot}: ${tones(type, foot)} tones`);
+    }
+});
+test("patterns: near by an oak is clumps and a birch a fine lattice of leaves and gaps, as in the game; neither is an even weave", () => {
+    const beside = (/** @type {string} */ name, by = 1) => likeness(name, (x, y) => (y << 4) | ((x + by) & 15)), below = (/** @type {string} */ name, by = 1) => likeness(name, (x, y) => (((y + by) & 15) << 4) | x);
+    const aslant = (/** @type {string} */ name) => (likeness(name, (x, y) => (((y + 1) & 15) << 4) | ((x + 1) & 15)) + likeness(name, (x, y) => (((y + 1) & 15) << 4) | ((x + 15) & 15))) / 2;
+    // the game's oak, texel by texel (its own view at 2x zoom): like the one beside it 0.1, the one below 0.2, those aslant 0.2, two further on nothing. 0.3.2's clumps, flat inside: 0.34 and 0.41
+    assert.ok(beside("foliage") > 0.1 && beside("foliage") < 0.3 && below("foliage") > 0.1 && below("foliage") < 0.3 && aslant("foliage") > 0.15, `foliage: ${beside("foliage")}, ${below("foliage")}, ${aslant("foliage")}`);
+    // the game's birch: like the one beside and the one below 0.0, those aslant 0.1, the one two further on -0.2: leaves and gaps take turns. 0.3.2's clumps had 0.26 and 0.32, camouflage at 2x zoom
+    assert.ok(Math.abs(beside("sprigs")) < 0.1 && Math.abs(below("sprigs")) < 0.1 && aslant("sprigs") > 0.05, `sprigs: ${beside("sprigs")}, ${below("sprigs")}, ${aslant("sprigs")}`);
+    assert.ok(beside("sprigs", 2) < -0.12 && beside("sprigs", 2) > -0.35 && below("sprigs", 2) < -0.12 && below("sprigs", 2) > -0.35, `sprigs two apart: ${beside("sprigs", 2)}, ${below("sprigs", 2)}`);
+    for (const name of ["foliage", "sprigs"]) for (const by of [2, 3, 4, 5]) assert.ok(beside(name, by) < 0.4 && below(name, by) < 0.4, `${name}: comes again every ${by} texels`);
 });
 test("patterns: a crown a dozen blocks off and more is drawn in three tones, and is not flat: with a fourth and a fifth a wood fills the snapshot, and the ladder takes the picture's steps for them", () => {
     for (const type of ["oak_leaves", "birch_leaves"]) for (const foot of [0.12, 0.17, 0.25]) {
         const painter = patterns.of("minecraft:" + type, false), s = face("minecraft:" + type, 2), tones = new Map();
         for (let n = 0; n < 144; n++) for (let q = 0; q < 256; q++) { const out = [...BASE]; painter.color(s, point({ cx: n % 12, cy: 60 + Math.floor(n / 12), u: ((q & 15) + 0.5) / 16, v: ((q >> 4) + 0.5) / 16, foot }), BASE, out); const k = (out[1] / BASE[1]).toFixed(3); tones.set(k, (tones.get(k) ?? 0) + 1); }
         const plain = Math.max(...tones.values()) / (144 * 256); assert.ok(tones.size === 3, `${type} at ${foot}: ${[...tones.keys()]}`); assert.ok(plain < 0.92, `${type} at ${foot}: ${plain} in one tone`);
+    }
+    for (const type of ["oak_leaves", "birch_leaves"]) {
+        // the light tone is 0.25 to 0.3 over the mean, from a dozen blocks to where the grain begins. A third over it (0.95 of the tile's step) the palette, which has few greens
+        // there, gave it a code half as light again on many a crown: pale specks 13 blocks off in water-low, where the game's lightest leaves are a quarter lighter
+        for (const foot of [0.085, 0.1, 0.12, 0.15]) { const g = wallOf(type, foot, 48, FOLIAGE).flat().map((c) => c[1]), mean = g.reduce((a, b) => a + b, 0) / g.length, light = Math.max(...g) / mean - 1, dark = 1 - Math.min(...g) / mean; assert.ok(light > 0.24 && light < 0.3 && dark > 0.24 && dark < 0.3, `${type} at ${foot}: ${light} over the mean, ${dark} under it`); }
+        // and a crown twenty blocks off is not plain beside one fourteen blocks off: with the last stretch at two thirds of the one before (0.65 after 0.95) its brightness strayed by
+        // 0.58 of the nearer crown's, 0.6 of the game's (water-low: two crowns side by side, one speckled, one flat). The game's two stray alike
+        const [near, far] = [0.09, 0.13].map((foot) => contrast(type, 2, foot)); assert.ok(far > 0.75 * near && far < near, `${type}: ${near} at 14 blocks, ${far} at 20`);
     }
 });
 test("patterns: a crown at a middle distance is a grain of single pixels, as many light as dark, each unlike the one beside it; far off it is plain", () => {
@@ -442,15 +482,22 @@ test("patterns: a crown's side seen almost from its edge has the grain too: aver
 test("patterns: a crown nearer than two and a half texels a pixel has the fine grain of its leaves, no wide marks: those look like camouflage there", () => {
     /** Of pixels beside each other, across and down, the share that differ. */
     const grain = (/** @type {string} */ type, /** @type {number} */ foot) => { const n = 72, w = wallOf(type, foot, n, FOLIAGE).map((row) => row.map((c) => c[1].toFixed(5))); let q = 0; for (let y = 1; y < n; y++) for (let x = 1; x < n; x++) q += (w[y][x] !== w[y][x - 1] ? 1 : 0) + (w[y][x] !== w[y - 1][x] ? 1 : 0); return q / (2 * (n - 1) ** 2); };
-    for (const type of ["oak_leaves", "birch_leaves", "acacia_leaves"]) for (const foot of [0.08, 0.1, 0.13, 0.15]) assert.ok(grain(type, foot) > 0.5, `${type} at ${foot}: ${grain(type, foot)}`);
+    // (in the last stretch before the grain half of all neighbours are alike: its box is 1.8 pixels wide, or the woods of water-low need 220 signs more)
+    for (const type of ["oak_leaves", "birch_leaves", "acacia_leaves"]) for (const foot of [0.05, 0.065, 0.08, 0.1, 0.13, 0.15]) assert.ok(grain(type, foot) > (foot < 0.12 ? 0.5 : 0.45), `${type} at ${foot}: ${grain(type, foot)}`);
 });
-test("patterns: a crown is clumps, not salt and pepper: a pixel is like the one over it, near by and a dozen blocks off, and a clump is lit on top and dark at its foot", () => {
-    /** How alike the pixels over each other are on a wall of crown. */
-    const over = (/** @type {string} */ type, /** @type {number} */ foot) => { const n = 72, w = wallOf(type, foot, n, FOLIAGE).map((row) => row.map((c) => c[1])); return alike(w.slice(1).flat(), w.slice(0, -1).flat()); };
-    // the game has 0.3 to 0.4 there; round tufts had 0.1 to 0.2
-    for (const type of ["oak_leaves", "birch_leaves"]) for (const foot of [0.065, 0.08, 0.1, 0.12]) assert.ok(over(type, foot) > 0.28, `${type} at ${foot}: ${over(type, foot)}`);
-    // rows run from the top down: under a light texel it is darker more often than over it
-    for (const name of ["foliage", "sprigs"]) { const t = texels(name)[0]; let up = 0, down = 0, n = 0; for (let k = 0; k < 256; k++) if (t[k] > 0.9) { n++; up += t[(k + 240) & 255]; down += t[(k + 16) & 255]; } assert.ok(n > 20 && down > up, `${name}: ${up / n} over, ${down / n} under`); }
+test("patterns: a crown is no salt and pepper: a pixel is like the one over it and the one beside it, an oak's more than a birch's, and an oak's clump is lit on top", () => {
+    /** How alike the pixels over each other (beside each other) are on a wall of crown. */
+    const over = (/** @type {string} */ type, /** @type {number} */ foot, side = false) => { const n = 72, w = wallOf(type, foot, n, FOLIAGE).map((row) => row.map((c) => c[1])); return side ? alike(w.flatMap((row) => row.slice(1)), w.flatMap((row) => row.slice(0, -1))) : alike(w.slice(1).flat(), w.slice(0, -1).flat()); };
+    // the game, made as small as the photo, a dozen blocks off: an oak 0.45 to 0.55, a birch 0.3 (with the crown's light and shade in it, which a wall has not); round tufts had 0.1 to 0.2
+    for (const foot of [0.065, 0.08, 0.1, 0.12]) for (const side of [false, true]) assert.ok(over("oak_leaves", foot, side) > (side ? 0.18 : 0.25), `oak_leaves at ${foot}: ${over("oak_leaves", foot, side)}`);
+    // a birch's leaves and gaps take turns texel by texel: averaged, a pixel is like its neighbour where a texel is as wide, and no longer where it covers two; never unlike it (a chequer is dither grain)
+    for (const side of [false, true]) { assert.ok(over("birch_leaves", 0.05, side) > 0.25 && over("birch_leaves", 0.065, side) > 0.15, `birch_leaves: ${over("birch_leaves", 0.05, side)}, ${over("birch_leaves", 0.065, side)}`); for (const foot of [0.08, 0.1, 0.12, 0.15]) assert.ok(over("birch_leaves", foot, side) > -0.1, `birch_leaves at ${foot}: ${over("birch_leaves", foot, side)}`); }
+    // what tells a birch's lattice from patches and from noise: the pixel TWO further on is unlike this one, 8 to 16 blocks off, across and down. The game's own crown a dozen blocks
+    // off has -0.1 (with its light and shade in it); 0.3.2's patches of three and four texels had +0.03 to +0.19 on such a wall, camouflage at 2x zoom; noise has nothing either way
+    const two = (/** @type {number} */ foot, side = false) => { const n = 72, w = wallOf("birch_leaves", foot, n, FOLIAGE).map((row) => row.map((c) => c[1])); return side ? alike(w.flatMap((row) => row.slice(2)), w.flatMap((row) => row.slice(0, -2))) : alike(w.slice(2).flat(), w.slice(0, -2).flat()); };
+    for (const foot of [0.05, 0.065, 0.08, 0.1]) for (const side of [false, true]) assert.ok(two(foot, side) < -0.12, `birch_leaves at ${foot}: ${two(foot, side)} two pixels on`);
+    // rows run from the top down: over an oak's light texel lies the dark between the clumps, under it the clump's own leaves
+    { const t = texels("foliage")[0]; let up = 0, down = 0, n = 0; for (let k = 0; k < 256; k++) if (t[k] > 0.9) { n++; up += t[(k + 240) & 255]; down += t[(k + 16) & 255]; } assert.ok(n > 20 && down > up + 0.3 * n, `foliage: ${up / n} over, ${down / n} under`); }
 });
 test("patterns: near by the inside of a crown is dark, not black: no texel under a quarter of the mean", () => {
     for (const type of ["oak_leaves", "birch_leaves"]) { const g = []; for (let n = 0; n < 1024; n++) g.push(paint(type, 2, { cx: n >> 8, u: ((n & 15) + 0.5) / 16, v: (((n >> 4) & 15) + 0.5) / 16, foot: 0.02 }, { tint: FOLIAGE })[1]); const mean = g.reduce((a, b) => a + b, 0) / 1024, low = Math.min(...g) / mean; assert.ok(low > 0.25, `${type}: ${low}`); }
