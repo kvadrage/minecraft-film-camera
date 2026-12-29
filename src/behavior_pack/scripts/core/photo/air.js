@@ -260,13 +260,14 @@ const BED_NEAR = [8, 24], BED_DARK = 0.15, SHALLOW = 1.3, DARKEST = 5, NEAR_DEEP
 const THING_DARK = 0.062;
 /**
  * The faces of the bed under water, by direction. Natural ground (CRUMBS) has none of its tile's pattern under water but faint crumbs (markUnder; mark: how strong; none from CRUMB_DEEP blocks on):
- * a bed's steps are what shows there, and the tile hid them.
+ * a bed's steps are what shows there, and the tile hid them. The north and south sides of earth were as light as its tops (1 for the tops' 1.03), and a terraced bed stood in wide upright bars, light and
+ * dark in turn: in the game's own views (0.3.3: a lake's and a pond's earth 5 to 15 blocks away, by face) they lie between the tops and the east and west sides, a little nearer the latter.
  * Sand has no crumbs and no corners: the palette's next tone is eight steps of lightness away there. A second layer of faint streaks over it was dark dashes and a lattice for the same reason.
  * hue: 1 where only the lightness changes from face to face (oneHue). tint: what the mix of bed and water lacks to the game's: a river, whose water is a deeper blue than a pond's (its blue less its
  * red: none at the first of `lean`, wholly from the second on), is a little bluer; sand by a hair always, or it falls among the palette's pinkish greys. streak: how much stronger the ripple is over
  * it: weaker, most streaks over a pond's sand stayed on the sand's own tone; over a dark bed so strong ones are confetti.
  */
-const EARTHEN = { face: [1.03, 0.9, 1, 1, 0.86, 0.86], mark: 0.3, corner: 0.06, hue: 1, streak: 1, lean: [0.71, 0.85], tint: [0, -0.01, 0.02] }, SANDY = { face: [1.2, 1, 1.33, 1.33, 1.12, 1.12], mark: 0, corner: 0, hue: 0, streak: 1.4, lean: [-1, 0], tint: [0, 0, 0.025] };
+const EARTHEN = { face: [1.03, 0.9, 0.95, 0.95, 0.86, 0.86], mark: 0.3, corner: 0.06, hue: 1, streak: 1, lean: [0.71, 0.85], tint: [0, -0.01, 0.02] }, SANDY = { face: [1.2, 1, 1.33, 1.33, 1.12, 1.12], mark: 0, corner: 0, hue: 0, streak: 1.4, lean: [-1, 0], tint: [0, 0, 0.025] };
 /** What was built keeps its tile, at BOLD, its own hues, and faces further apart: with earth's the steps in a white pool could not be told from its floor. */
 const BUILT = { ...EARTHEN, face: [1.15, 0.83, 0.96, 0.96, 0.81, 0.81], mark: 0, corner: 0.12, hue: 0 };
 const SAND = /^(red_)?sand$/, BOLD = 0.5, CRUMB_DEEP = 7;
