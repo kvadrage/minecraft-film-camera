@@ -235,6 +235,37 @@ test("draw: a pixel that looks through a hole is marked, and only it; the sun be
     assert.ok([...disc].some((k) => edge[k] !== HOLE && Math.min(...c[k]) > 235), "past the rim the disc is white");
 });
 
+test("draw: an opening between two crowns is no hole in their leaves, however near another leaf is: the sun's disc in it stays white, a far thing in it stays", () => {
+    // a row of crowns `far` blocks off with an opening one block wide and three high, its foot at `low`. near: two more leaves two blocks from the eye, at the picture's sides
+    const row = (/** @type {boolean} */ west, /** @type {boolean} */ near, /** @type {number} */ tod, /** @type {number} */ far, /** @type {number} */ low) => {
+        const { adapter, world: w } = litWorld(() => ({ L: 15, S: 15 }), LEAFY), fill = (/** @type {number[]} */ a, /** @type {number[]} */ b, type = "oak_leaves") => (west ? w.fill(-b[2], a[1], a[0], -a[2], b[1], b[0], type) : w.fill(a[0], a[1], a[2], b[0], b[1], b[2], type));
+        if (far > 0) { fill([-20, 55, far], [-1, 85, far]); fill([1, 55, far], [20, 85, far]); fill([0, 55, far], [0, low - 1, far]); fill([0, low + 3, far], [0, 85, far]); }
+        fill([0, 66, 60], [0, 66, 60], "red_wool"); if (near) { fill([2, 64, 2], [2, 66, 2]); fill([-2, 64, 2], [-2, 66, 2]); }
+        const f = shot("opening", adapter, 3, { tod, yaw: west ? 90 : 0, pitch: 0, reach: 96 }), open = /** @type {any} */ (run(openFilmSteps(f.px, f.h)));
+        assert.equal(open.words.some((/** @type {number} */ word, /** @type {number} */ k) => /leaves$/.test(open.rec.surfaces[open.rec.sid[k]].type ?? "") && depthDistance(depthOf(word)) < 4), near);   // the near leaves are in the picture
+        return { f, open };
+    };
+    // the sun, low in the west. Where its disc stands in the opening, away from the leaves' edges, it is as white as with no tree in the picture, and no pixel there is taken for a hole
+    const white = (/** @type {any} */ f) => { const codes = pictureOf(f, [240, 180], "color").codes, q = new Set(); for (let k = 0; k < 43200; k++) if (Math.min(...codeRgb(codes[k])) > 235) q.add(k); return q; }, whole = white(row(true, false, 12300, 0, 0).f);
+    const disc = (/** @type {boolean} */ near, /** @type {number} */ far, /** @type {number} */ low) => {
+        const { f, open } = row(true, near, 12300, far, low), now = white(f), edge = enlarge(open, f.h, 240, 180).frame.rec.edge, there = [...whole].filter((k) => { const [x, y] = crownAt(k, far); return x > 0.15 && x < 0.85 && y > low + 0.15 && y < low + 2.85; });
+        for (const k of there) assert.ok(now.has(k) && edge[k] !== HOLE, `${far} blocks off${near ? ", a leaf near the eye" : ""}: ${k % 240}, ${(k / 240) | 0}`); return there.length;
+    };
+    // sixteen blocks off the opening is four pixels of the capture wide. The near leaves are so large that the shot's clumps of holes in THEM are six pixels wide: looked for so far round
+    // the far crowns too (by the nearest leaf of the picture), the opening was a hole in those, the disc in it cut in two
+    assert.ok(whole.size > 600, `${whole.size}`); assert.ok(disc(false, 16, 66) > 100); assert.ok(disc(true, 16, 66) > 100);
+    // from 22 to 27 blocks off it is two or three pixels wide, the width of a hole the shot's ray goes through: where the pixels beside it saw the crowns' fronts (27 blocks off; not
+    // where they caught the opening's inner sides) it was marked as one, in 0.3.2 too, and the disc in it was a strip of glow
+    for (const [far, low] of [[24, 67], [26, 68], [27, 69]]) assert.ok(disc(false, far, low) > 20, `${far}`);
+    // one pixel of something far, alone in the opening, became a leaf with the near leaves in the picture: a red block sixty blocks off, of which one pixel of the capture is left
+    const block = (/** @type {boolean} */ near) => {
+        const { f, open } = row(false, near, 6000, 16, 64), { rec, words } = open, S = rec.surfaces, red = (/** @type {number} */ id) => S[id].type === "minecraft:red_wool", [k, ...more] = [...rec.sid.keys()].filter((q) => red(rec.sid[q])); assert.ok(k > 0);
+        let air = k + 120; while (S[rec.sid[air]].kind === 2) air += 120; for (const q of more) { rec.sid[q] = rec.sid[air]; words[q] = words[air]; rec.light[q] = rec.light[air]; }   // (the haze under it)
+        const shown = enlarge(open, f.h, 240, 180).frame.rec; return [0, 1, 240, 241].filter((K) => red(shown.sid[2 * ((k / 120) | 0) * 240 + 2 * (k % 120) + K])).length;
+    };
+    assert.deepEqual([block(false), block(true)], [4, 4]);
+});
+
 test("draw: no single bright speck in a crown: a gap the capture saw alone is leaves again, a hole far from the rim shows nothing, and none shows the ground", () => {
     for (const type of ["oak_leaves", "birch_leaves", "spruce_leaves"]) {
         // a crown the capture saw no gap in, and in the middle of it, each for itself, gaps of one pixel or of two

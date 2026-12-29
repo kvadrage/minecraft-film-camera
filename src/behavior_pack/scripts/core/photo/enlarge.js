@@ -157,6 +157,8 @@ const FADE = [1.6, 2.8];
 const SLIT = [0.5, 0.75];
 /** Texels across of the widest clump of holes the shot's own rays go through (capture.js lace: two texels, and clumps that touch), and the most pixels of the capture one is looked for. */
 const GAPS = 3, REACH = 6;
+/** How many pixels of the capture from a leaf `far` blocks away the other side of a gap in it is looked for: GAPS of its texels (span: so many pixels a block away), two at least. */
+const reachOf = (/** @type {number} */ span, /** @type {number} */ far) => { const r = Math.ceil(span / far); return r < 2 ? 2 : r > REACH ? REACH : r; };
 /** What stands at least so many blocks behind a leaf shows through it; other leaves have to be another crown's. */
 const BEHIND = 0.5, CROWN = 2.5;
 /** A trunk so close behind goes on up and down behind the crown: there the way to the rim counts this much. Of anything else but the sky nobody knows how far it goes on. */
@@ -196,13 +198,15 @@ export function* holeSteps(E) {
         if (j % ROWS === 0) yield;
     }
     if (last < 0) return;
-    // the leaf round a pixel that the capture's own ray saw through a hole: two leaves of one side with it between them, at most `reach` pixels away (two; more where the nearest leaves are so
-    // large that the shot's clumps of holes, up to GAPS texels across, are wider: 2x zoom, or a crown a few blocks off); -1: none
-    const lone = new Int32Array(n), sid = rec.sid, reach = Math.max(2, Math.min(REACH, Math.ceil((GAPS * h) / (least * wide * E.H)))), rows = reach > 2 ? Math.max(1, ((4 * ROWS) / (reach * reach)) | 0) : ROWS;   // (a farther search: fewer rows a step)
+    // the leaf round a pixel that the capture's own ray saw through a hole: two leaves of one side with it between them, each at most GAPS texels OF THAT LEAF away (two pixels; more where
+    // a leaf is so large that the shot's clumps of holes are wider: 2x zoom, or a crown a few blocks off); -1: none. By the leaf's own distance, never by the nearest leaf of the picture:
+    // with one leaf near the eye an opening of eleven pixels between two far crowns of one row was a hole (the moon in it was gone, a far block in it a leaf)
+    const lone = new Int32Array(n), sid = rec.sid, span = (GAPS * h) / (wide * E.H), reach = reachOf(span, least), rows = reach > 2 ? Math.max(1, ((4 * ROWS) / (reach * reach)) | 0) : ROWS;   // (a farther search: fewer rows a step)
     const round = (/** @type {number} */ k, /** @type {number} */ i, /** @type {number} */ j) => {
         for (let a = 1; a <= reach; a++) {
-            const l = k - a, u = k - a * w, left = i >= a && near[l] === LEAF && lone[l] === 0 ? sid[l] : -1, up = j >= a && near[u] === LEAF && lone[u] === 0 ? sid[u] : -1; if (left < 0 && up < 0) continue;
-            for (let b = 1; b <= reach; b++) { if (left >= 0 && i + b < w && sid[k + b] === left) return l; if (up >= 0 && j + b < h && sid[k + b * w] === up) return u; }
+            const l = k - a, u = k - a * w; let left = i >= a && near[l] === LEAF && lone[l] === 0 ? (reach === 2 ? 2 : reachOf(span, t[l])) : 0, up = j >= a && near[u] === LEAF && lone[u] === 0 ? (reach === 2 ? 2 : reachOf(span, t[u])) : 0;
+            if (left < a) left = 0; if (up < a) up = 0; if (left === 0 && up === 0) continue;
+            for (let b = 1, most = left > up ? left : up; b <= most; b++) { if (b <= left && i + b < w && sid[k + b] === sid[l]) return l; if (b <= up && j + b < h && sid[k + b * w] === sid[u]) return u; }
         }
         return -1;
     };
@@ -243,18 +247,18 @@ export function* holeSteps(E) {
         }
         if (j % rows === 0) yield;
     }
-    E.holes = { sieves, near, by, way, far, t, wide, deep, lone, reach, open: false };
+    E.holes = { sieves, near, by, way, far, t, wide, deep, lone, span, open: false };
 }
 /**
- * The leaf a finer ray meets round pixel k, which the capture's own ray saw through a hole: the nearest square of leaves that a pixel up to `reach` away saw; -1: none, the ray passes the
- * crown. (Asked of the one leaf beside it alone, a hole in the next block stayed open whole: where the shot's rays went through a clump of holes, a trunk behind a crown was white blotches
- * of five pixels and more.)
+ * The leaf a finer ray meets round pixel k, which the capture's own ray saw through a hole: the nearest square of leaves that a pixel saw which is no farther from k than the gap's
+ * other side was looked for (reachOf, by the distance of the leaf found beside k); -1: none, the ray passes the crown. (Asked of the one leaf beside it alone, a hole in the next block
+ * stayed open whole: where the shot's rays went through a clump of holes, a trunk behind a crown was white blotches of five pixels and more.)
  */
 function leafRound(E, k, d) {
-    const q = E.holes, { w, h, known, ca, cb, o } = E, S = E.frame.rec.surfaces, sid = E.frame.rec.sid, near = q.near, lone = q.lone, i = k % w, j = (k / w) | 0, far = q.reach; let best = 0, by = -1, last = -1, t = 0, x = 0, y = 0;
+    const q = E.holes, { w, h, known, ca, cb, o } = E, S = E.frame.rec.surfaces, sid = E.frame.rec.sid, near = q.near, lone = q.lone, i = k % w, j = (k / w) | 0, far = reachOf(q.span, q.t[q.by[k]]); let best = 0, by = -1, last = -1, t = 0, x = 0, y = 0;
     for (let v = j < far ? 0 : j - far; v <= j + far && v < h; v++) for (let u = i < far ? 0 : i - far, p = v * w + u; u <= i + far && u < w; u++, p++) {
         if (near[p] !== LEAF || lone[p] !== 0) continue;
-        // (what `meets` asks, but where the ray meets a side's plane is worked out once a side: a search this far asks up to 169 pixels of two or three sides)
+        // (what `meets` asks, but where the ray meets a side's plane is worked out once a side: round the nearest leaves the search asks up to 169 pixels of two or three sides)
         const id = sid[p]; if (id !== last) { const s = S[id], n = AN[s.dir], m = E.whole[id]; last = id; t = (s.plane - o[n]) / d[n]; if (t > 0) { x = Math.floor((o[A0[s.dir]] + d[A0[s.dir]] * t) * m); y = Math.floor((o[A1[s.dir]] + d[A1[s.dir]] * t) * m); } }
         if (!(t > 0) || (by >= 0 && !(t < best - 1e-6))) continue;
         if (known[p] === 0 ? meets(E, id, p, d) > 0 : ca[p] === x && cb[p] === y) { best = t; by = p; }
@@ -265,7 +269,8 @@ function leafRound(E, k, d) {
 function through(E, k, I, J) {
     const q = E.holes, gap = q.near[k] === GAP; q.open = gap;
     const S = E.frame.rec.surfaces, sid = E.frame.rec.sid, d = rayInto(E.rays, I, J, E.d), o = E.o, back = gap ? k : q.by[k]; let leaf = gap ? q.by[k] : q.lone[k] !== 0 ? q.lone[k] - 1 : k;
-    if (gap && meets(E, sid[leaf], leaf, d) === 0 && (leaf = leafRound(E, k, d)) < 0) return k;
+    // (a ray that meets none of the leaves seen round it passes the crown: the pixel shows what it saw itself, and is no hole. Marked as one, the moon in an opening between two crowns was gone)
+    if (gap && meets(E, sid[leaf], leaf, d) === 0 && (leaf = leafRound(E, k, d)) < 0) { q.open = false; return k; }
     const s = S[sid[leaf]], a = A0[s.dir], b = A1[s.dir], n = AN[s.dir], z = (s.plane - o[n]) / d[n]; if (!(z > 0)) return gap ? k : leaf;
     // (by the block a hole lies elsewhere: the same notch in every block's edge looked like battlements)
     const f = z * q.wide, u = (o[a] + d[a] * z) * 16, v = (o[b] + d[b] * z) * 16, X = Math.floor(u), Y = Math.floor(v), sieve = q.sieves[sid[leaf]], hole = sieve[((Y + (X >> 4) * 11) & 15) * 16 + ((X + (Y >> 4) * 7) & 15)]; let share = f < FADE[0] ? HOLED : (HOLED * (FADE[1] - f)) / (FADE[1] - FADE[0]);
