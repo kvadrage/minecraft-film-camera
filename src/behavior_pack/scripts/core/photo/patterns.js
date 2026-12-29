@@ -3,7 +3,7 @@
 //
 // A pixel's cover on a face is a box: its width at that distance (p.foot), drawn out along each of the face's axes by how slantwise the ray meets it. A pattern that is a
 // picture of its block (a barrel's hoops, a table: tiles.js FIXED), a wall, a lawn, bark and broad leaves (AVERAGED) are averaged over that box from prefix sums: four reads, whatever
-// the size; from a texel a pixel on brick walls are ruled (brick walls, below), and far leaves become a grain (MARK). Any other material (earth, stone, wool) is kept in 25 sizes, and the pixel takes one cell of the size nearest to its own box (seek): one read, marks of about a pixel in few
+// the size (a crown's leaves even where the box is smaller than a texel: crown); from a texel a pixel on brick walls are ruled (brick walls, below), and far leaves become a grain (MARK). Any other material (earth, stone, wool) is kept in 25 sizes, and the pixel takes one cell of the size nearest to its own box (seek): one read, marks of about a pixel in few
 // tones, on the block's own rows. No pattern is ever read larger than drawn: 0.3.1's first round did that to keep the marks strong, and bricks and leaves came out three times too big.
 import { familyOf } from "./families.js";
 import { groundOf, lying } from "./grounds.js";
@@ -59,10 +59,7 @@ function over(c, dir, p) {
         if (w >= SUB) { if (h >= SUB) return 0; w = SUB; }
         if (h > SUB) h = SUB;
     }
-    if (c.spin) {
-        const q = p.cx === CX && p.cz === CZ && p.cy === CY ? LIES : lies(p); if ((q & 1) !== 0) u = 1 - u;
-        if (!c.grown) { if ((q & 2) !== 0) v = 1 - v; turn = (q >> 2) & 1; } else { u += ((q >> 1) & 15) / 16; if (u >= 1) u--; v += ((q >> 5) & 15) / 16; if (v >= 1) v--; }
-    }
+    if (c.spin) { const q = p.cx === CX && p.cz === CZ && p.cy === CY ? LIES : lies(p); if ((q & 1) !== 0) u = 1 - u; if ((q & 2) !== 0) v = 1 - v; turn = (q >> 2) & 1; }
     if (turn === 1) { let s = u; u = v; v = s; s = w; w = h; h = s; }
     if (!far || (w === 1 && h === 1)) {
         let x = (u * 16) | 0, y = (v * 16) | 0; if (x > 15) x = 15; if (y > 15) y = 15;
@@ -83,6 +80,49 @@ function over(c, dir, p) {
     A = y + x; B = y + x1; C = y1 + x; D = y1 + x1; E0 = y + SUB; E1 = y1 + SUB; AREA = area; K = k;
     const m = OVER_U || OVER_V ? k * mean(S) : (k * (S[D] - S[C] - S[B] + S[A])) / area;
     return step > 0 ? (((m / step + 512.5) | 0) - 512) * step : m;   // Math.round would be one more call
+}
+/**
+ * A crown's leaves are averaged over what a pixel covers and a quarter more each way (LEAF_WIDE[0]): over just the pixel they were single dots, where the game's picture made small has
+ * leaves of a pixel or two that run into each other. From LEAF_WIDER[0] texels a pixel on more, up to LEAF_WIDE[1] from LEAF_WIDER[1] on: the woods of water-low, twenty blocks off, take
+ * 16,000 signs of the snapshot's 18,000, and with the narrow box 220 more.
+ */
+const LEAF_WIDE = [1.25, 1.8], LEAF_WIDER = [1.25, 2], WIDE = SUB * LEAF_WIDE[0], WIDE_FAR = SUB * LEAF_WIDE[1], WIDER = LEAF_WIDER[0] / 16, WIDEST = LEAF_WIDER[1] / 16, WIDENS = (WIDE_FAR - WIDE) / (WIDEST - WIDER);
+/**
+ * A crown's tones by the box a pixel reads, in texels: up to LEAF_FINE the tile's own steps (2x zoom, or a crown seven blocks off); beyond it every other step, or a forest fills the
+ * snapshot; from LEAF_THREE on (a dozen blocks) three tones: a fourth, a dark pixel here and there, is a dot, and with five the woods of water-low took a tenth of the picture; from
+ * LEAF_LAST on, the last stretch before the grain (MARKS_FROM). LEAF_FALL: how strong the tones of these three stretches are: the clumps and the tones in steps leave more of the
+ * contrast than the game's leaves keep when so many run into one pixel, and the grain that follows is weaker still: with all at full strength a ring stood where it begins.
+ */
+const LEAF_FINE = 0.8 * TEXEL, LEAF_THREE = 2.7 * TEXEL, LEAF_LAST = 7.5 * TEXEL, LEAF_FALL = [0.92, 0.85, 0.65], [FALL_SOME, FALL_THREE, FALL_LAST] = LEAF_FALL;
+/**
+ * A crown's leaves in pixel p, as deviation from the mean: the tile averaged over exactly the box the pixel covers, however small. All in one function, as `over`.
+ * @param {any} c crowned's @param {number} dir @param {any} p
+ */
+function crown(c, dir, p) {
+    const sl = p.slant, S = c.tone, d = p.d, foot = p.foot, Q = foot * (foot <= WIDER ? WIDE : foot >= WIDEST ? WIDE_FAR : WIDE + (foot - WIDER) * WIDENS); let a, b, u = p.u, v = p.v;
+    if (dir < 2) { a = d.x; b = d.z; } else if (dir < 4) { a = d.x; b = d.y; } else if (dir < 6) { a = d.z; b = d.y; } else { a = 0.7071 * (dir === 6 ? d.x + d.z : d.x - d.z); b = d.y; }
+    a /= sl; b /= sl;
+    let w = (Q * Math.sqrt(1 + a * a) + 0.5) | 0, h = (Q * Math.sqrt(1 + b * b) + 0.5) | 0;
+    if (w < 1) w = 1; else if (w > SUB) w = SUB;
+    if (h < 1) h = 1; else if (h > SUB) h = SUB;
+    // the same way up in every block, but moved by the block's hash and mirrored: no block's leaves are its neighbour's
+    const q = p.cx === CX && p.cz === CZ && p.cy === CY ? LIES : lies(p); if ((q & 1) !== 0) u = 1 - u;
+    u += ((q >> 1) & 15) / 16; if (u >= 1) u--; v += ((q >> 5) & 15) / 16; if (v >= 1) v--;
+    let x = (u * SUB + SUB + 0.5 - w * 0.5) | 0, y = (v * SUB + SUB + 0.5 - h * 0.5) | 0;
+    if (x >= SUB) x -= SUB;
+    if (y >= SUB) y -= SUB;
+    let x1 = x + w, y1 = y + h;
+    if ((OVER_U = x1 > SUB)) x1 -= SUB;
+    if ((OVER_V = y1 > SUB)) y1 -= SUB;
+    y *= STRIDE; y1 *= STRIDE;
+    const area = w * h; A = y + x; B = y + x1; C = y1 + x; D = y1 + x1; E0 = y + SUB; E1 = y1 + SUB; AREA = area;
+    let m = c.k * (OVER_U || OVER_V ? mean(S) : (S[D] - S[C] - S[B] + S[A]) / area);
+    if (area <= LEAF_FINE) return (((m / c.fine + 512.5) | 0) - 512) * c.fine;
+    if (area > c.from) m *= area >= c.full ? c.most : Math.sqrt(area / c.from);
+    let n = ((m / c.coarse + 512.5) | 0) - 512;
+    if (area <= LEAF_THREE) return n * c.coarse * FALL_SOME;
+    if (n > 1) n = 1; else if (n < -1) n = -1;
+    return n * c.coarse * (area > LEAF_LAST ? FALL_LAST : FALL_THREE);
 }
 /** How wide a mark must at least be, in pixels: a little less than one, or marks of nearly two pixels stand where the size changes. */
 const LEAST = 0.8;
@@ -165,8 +205,9 @@ const LEAST_DEV = 0.05;
  * Averaged patterns whose single texels the eye still sees from afar: the game's screen has several pixels for one of ours and never averages a leaf or a blade. By tile: from how many
  * texels a pixel covers on the average gets some of its contrast back, how much at most, and the step of its tones as a share of its contrast: without steps the palette's finer codes
  * make the snapshot a tenth longer, and nobody sees them. Single texels, near by, are taken as drawn; but the lawn, which fills half a picture there, in its last number's steps.
+ * (foliage: vines, azaleas and what else wears the oak's tile as a plain coat; a crown's leaves are read by `crown`, with CROWNS.)
  */
-const GRAINS = new Map([["lawn", [1.5, 1.7, 0.8, 0.8]], ["bark", [2, 1.4, 0.62]], ["planks", [2, 1.2, 0.74]], ["planksPale", [2, 1.2, 0.74]], ["foliage", [1.5, 1.35, 0.88]], ["sprigs", [1.5, 1.35, 0.88]], ["birch", [2, 1.5, 0.15]]]), PLAIN = [Infinity, 1, 0];
+const GRAINS = new Map([["lawn", [1.5, 1.7, 0.8, 0.8]], ["bark", [2, 1.4, 0.62]], ["planks", [2, 1.2, 0.74]], ["planksPale", [2, 1.2, 0.74]], ["foliage", [1.5, 1.35, 0.88]], ["birch", [2, 1.5, 0.15]]]), PLAIN = [Infinity, 1, 0];
 /**
  * A crown from where a pixel is MARKS_FROM texels wide on (the mean of its two sides: a face seen from its edge has it nearer): a grain. Each cell about a pixel wide, on the block's own rows, is light,
  * dark or neither, strewn by a hash of its place: in the game's own picture made as small a far leaf is no more like the one beside it than any other. Marks two pixels wide were camouflage, an average of so
@@ -184,22 +225,27 @@ function grain(p, dir, area) {
     let q = Math.imul(Math.floor(x * a), 0x27d4eb2d) ^ Math.imul(Math.floor(y * b), 0x165667b1) ^ Math.imul(z * 8 + dir, 0x9e3779b1); q = Math.imul(q ^ (q >>> 15), 0x85ebca6b); q = (q ^ (q >>> 13)) & 15;
     return q < 5 ? -1 : q > 10 ? 1 : 0;
 }
-/** From a texel a pixel on a crown's leaves are averaged over so many pixels: over just one they were single dots of three tones, where the game has clumps of two or three pixels. */
-const LEAF_WIDE = 1.8;
-/** Averaged over more than three texels each way, about a dozen blocks off, a crown has three tones: a fourth, a dark pixel here and there, is a dot again. */
-const LEAF_TONES = 8 * TEXEL;
-/** Tiles whose marks have an upper end, the same way up in every block. */
-const GROWN = new Set(["foliage", "sprigs"]);
+/**
+ * Broad leaves by tile: how many times the contrast its family names a crown has near by (the family's is what the grain is built on, MARK: a birch 0.45 of its mean, an oak 0.40; the
+ * game's own picture made as small has 0.43 on a birch at 2x zoom and 0.30 at a texel a pixel, and so has this); from how many texels read on the average gets contrast back, and how
+ * much at most. A birch's lattice averages out sooner than an oak's clumps: without it a birch twenty blocks off was nearly plain, then grainy again where the grain begins.
+ */
+const CROWNS = new Map([["foliage", [1.33, 9, 1.7]], ["sprigs", [1.4, 1.6, 3.6]]]);
+/** A coat of broad leaves ready for `crown`. @param {import("./families.js").Coat} c */
+function crowned(c) {
+    const t = tile(c.tile), [near, from, most] = /** @type {number[]} */ (CROWNS.get(c.tile)), contrast = c.contrast * near, fine = contrast * t.unit;
+    return { tone: t.planes[0], k: contrast / t.deviation, fine, coarse: 2 * fine, from: from * TEXEL, most, full: from * TEXEL * most * most };
+}
 /** In steps nothing is left of a tile averaged over a quarter of a block and more: such pixels are not asked. */
 const LAST_AREA = (SUB * SUB) / 4;
-/** @param {import("./families.js").Coat | null} c @param {number} [turn] @param {number} [wide] over how many pixels each way it is averaged */
-function dress(c, turn = 0, wide = 1) {
+/** @param {import("./families.js").Coat | null} c @param {number} [turn] */
+function dress(c, turn = 0) {
     if (c === null) return null;
     const t = tile(c.tile), averaged = AVERAGED.has(c.tile), fixed = averaged || FIXED.has(c.tile), planes = fixed ? t.planes : t.sizes, k = c.contrast / t.deviation, shape = SHAPES.get(c.tile) ?? SQUARE, rows = shape === ROWS;
     const [from, most, step, single = 0] = GRAINS.get(c.tile) ?? PLAIN;
     return {
-        fixed, tone: planes[0], near: averaged ? FADE_WALL[0] : c.tile === "birch" ? FADE_BIRCH[0] : FADE[0], fade: averaged ? FADE_WALL : c.tile === "birch" ? FADE_BIRCH : FADE, from: from * TEXEL, most, full: from * TEXEL * most * most, last: step > 0 ? LAST_AREA : Infinity, step: step * c.contrast, single: single * c.contrast, sub: SUB * wide, mortar: c.tile === "bricks",
-        planes, paint: planes.length === 3, k, hue: c.hue, turn, spin: c.spin, /** moved, not turned */ grown: GROWN.has(c.tile), shape, fall: rows ? STRAIGHT : c.spin ? FALL_GROUND : HILL.has(c.tile) ? FALL_HILL : LUMPS.has(c.tile) ? FALL_LUMPS : FALL,
+        fixed, tone: planes[0], near: averaged ? FADE_WALL[0] : c.tile === "birch" ? FADE_BIRCH[0] : FADE[0], fade: averaged ? FADE_WALL : c.tile === "birch" ? FADE_BIRCH : FADE, from: from * TEXEL, most, full: from * TEXEL * most * most, last: step > 0 ? LAST_AREA : Infinity, step: step * c.contrast, single: single * c.contrast, sub: SUB, mortar: c.tile === "bricks",
+        planes, paint: planes.length === 3, k, hue: c.hue, turn, spin: c.spin, shape, fall: rows ? STRAIGHT : c.spin ? FALL_GROUND : HILL.has(c.tile) ? FALL_HILL : LUMPS.has(c.tile) ? FALL_LUMPS : FALL,
         by: fixed ? null : t.fades.map((f, n) => (n === 24 ? (c.spin ? c.contrast : 0) : k * (n === 0 ? 1 : rows ? LIFT : 1 / Math.max(LEAST_DEV, f)))),
     };
 }
@@ -340,13 +386,13 @@ const KINDS = {
      * At a point that is not the picture's own (prepare) the ground of the pattern is 0.2.1's calibrated product, tint x LEAF_TEXTURE x LEAF_SHADE.
      */
     leaf(f, typeId) {
-        const c = dress(f.up, 0, LEAF_WIDE), by = c.by, S = c.planes[0], name = bare(typeId), T = LEAF_TEXTURE[name] ?? null, olive = OWN_TINT.has(name), more = olive ? 1 : LEAF_RED, marks = LEAF_CALM.map((q) => MARK_OF.map((m) => m * q * f.up.contrast));
+        const broad = CROWNS.has(f.up.tile) ? crowned(f.up) : null, c = broad === null ? dress(f.up) : null, by = c === null ? null : c.by, S = c === null ? null : c.planes[0], spin = c !== null && c.spin, name = bare(typeId), T = LEAF_TEXTURE[name] ?? null, olive = OWN_TINT.has(name), more = olive ? 1 : LEAF_RED, marks = LEAF_CALM.map((q) => MARK_OF.map((m) => m * q * f.up.contrast));
         return {
             color(s, p, b, out) {
                 const t = s.tint, area = p.foot * p.foot * 256; let x = 0;
                 if (area >= MARKS_FROM * MARKS_FROM * p.slant) { const m = marks[s.dir][(area / p.slant) | 0]; if (m !== undefined) x = m * grain(p, s.dir, area); }
-                else if (c.fixed) { x = over(c, s.dir, p); if (AREA > LEAF_TONES) x = x > c.step ? c.step : x < -c.step ? -c.step : x; x *= LEAF_CALM[s.dir]; }
-                else { const n = seek(p, s.dir, 0, c.spin, SQUARE); if (n >= 0) x = by[n] * FALL_LEAF[STEP] * S[AT] * LEAF_CALM[s.dir]; }
+                else if (broad !== null) x = crown(broad, s.dir, p) * LEAF_CALM[s.dir];
+                else { const n = seek(p, s.dir, 0, spin, SQUARE); if (n >= 0) x = by[n] * FALL_LEAF[STEP] * S[AT] * LEAF_CALM[s.dir]; }
                 const y = 1 + x;
                 if (t === null || T === null) { out[0] = b[0] * y; out[1] = b[1] * y; out[2] = b[2] * y; return; }
                 const own = p.green === undefined; let r = b[0], q = b[1], w = b[2];
