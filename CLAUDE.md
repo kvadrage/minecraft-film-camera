@@ -294,7 +294,12 @@ rehearsal's fixes, and this branch's is 0.2.1's; the v0.2.1-beta tag's copy of t
   the near trees and the block patterns hold, far trees and the water's floor do not yet, and it set pale hills into clear skies (F201,
   F203): 0.3.2, in the manifests since then; its second look round (trees, water, blocks, in three worktrees) was joined the same day. It passed every
   server gate and was seen in the real game that day (F204–F206): better than 0.3.1, but a far mountain is cut into three peaks (seen in rain, and the same
-  in any weather: F207): 0.3.3 (src is fixed under 0.3.2: it is imported), in the manifests since 2026-12-28. Not yet: any device.
+  in any weather: F207): 0.3.3 (src is fixed under 0.3.2: it is imported), in the manifests since 2026-12-28. Its look round of 2026-12-29 (near leaves, far
+  crowns' outlines, far land by 16-block cubes, a river's bed, each built in a worktree of its own, reviewed adversarially and fixed; a new placing of the
+  water's colours was built and taken back) was joined on `fix/v0.3.3-look` and merged the same day. The build, `FilmCamera-v0.3.3.mcaddon`, 911,632 B, sha1
+  4452eeba1024e2e60bfd425d2044058d42acef66 (`src/` of 8736fe3; imported into the emulator's game that day, so any src change is 0.3.4), passed every server
+  gate and was seen in the real game (F208–F210): the far mountain is whole and near leaves are better; water and far trees stay borderline by eye. Next:
+  the owner's first look on the iPad (`docs/v0.3-IPAD-TEST-ru.md`, gate 7, which freezes the formats). Not yet: any device.
 v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.1-RN.md`):
 - **Picture size 160×120** (`engine/capture_world.js` CAPTURE_SIZE, one line; the owner asked for samples first — the
   retail walk's pictures go to him with the question); `core/codec.js` FRAME_SIZES also has 120×90, 96×43 and v0.1's
@@ -3138,6 +3143,39 @@ skeptic. No device seen):
   view-distance 32 and tick-distance 4; the render distance was not read in this run (7 is F201's). So land below the eye and higher above it follows
   LAND_CUBES by the sum's symmetry, not by sight. Not seen: other render distances (the rule is render distance 7's), a real device, a walking player, the
   east and south edges past the reach (within it: the walks' views above), places of other chunk parity, waits longer than 15 s after a short step.
+- F208 (0.3.3 in the real game, 2026-12-29: Android 26.71.1 on the emulator as a guest of BDS 1.26.71.1, render distance 7; the 22 poses and a new one in
+  rain, trees-rain; ONE shot a pose, each game view 60.5 to 61.5 s after arriving (F207: the game's far land comes late), so these views are settled where
+  the earlier walks' were not; a judge who saw only the files counted again. The films were shot by the tree before the near-water change, which moves no
+  film; the pictures are the final drawing's.) FAR LAND HOLDS: at farm-rain the mountain behind the farm is one broad block as the game's (cells of 120x90
+  that are land in the game's view and sky in the photo: 278 with 0.3.2's film, 5 with 0.3.3's; the judge's looser count 385 and 12), the strip beside trees
+  and a wall is there (trees-2x 150 -> 0, trees-near 34 -> 0, walls-side 29 -> 0; the judge 119 -> 4 and 36 -> 2), farm-sunset's false land is gone (19 -> 0),
+  trees-rain has its mountain (352 land cells, none missing, none extra). No pale hill stands in a clear sky where the game shows plain sky, but for one
+  place: at lake-air a pale slope stands right of the mountain (about 125 cells by the judge's count, 110 of them in 0.3.2 too: 112 are surfaces met WITHIN
+  the reach in chunks the game does not draw, 13 are far land; the shoot's strict count named 6). THE OUTER EDGE AGAIN, three fresh arrivals by clear noon,
+  61 s each, one quick script, not re-checked: 9 blocks back from the rain pose the column 7 chunks west is NOT drawn (92 of 92 clear readings sky in y
+  80-111, though inside the cube limit and 105 blocks out in x: inside the square); 2 blocks west of farm-day's pose the upper layer of the chunks 7 west is
+  sky in 70 of 77 readings, 110.5 blocks out. So after a fresh arrival the game draws six chunks about the player's CHUNK, as F207's second reading has it,
+  and the square about the player sets a thin column too many. The square stays in 0.3.3 (the lead's choice, reversible): a player who walked keeps the
+  chunks behind him, the settled views of F207's walks score better with it (395 / 171 cells wrong against 522 / 342), and photographs are taken by players
+  who walked there, not by arrivals. Next, not built: the edge by the chunk with a memory of the walk, and the same drawn-or-not test for surfaces met within
+  the reach (lake-air's slope; savanna-forest's pale crowns in the sky, 117 cells, as in 0.3.2).
+- F209 (what holds) Four snapshots developed at the real table (water-low, far-hills, trees-far, farm-rain) equal node's pictures, 0 of 691,200 screen
+  pixels wrong each (the judge matched the saved screens again); one hung in a Photo Frame, opened there and taken down unchanged. First openings 1.2 to
+  1.75 s (seven later ones 3.2 to 4.3 s with the Mac at a load of 40: read as the emulator, not proven); twelve developments 25.6 and 22.9 s; 20 TPS in
+  every span read, longest tick 61 ms; no script error in the server's log. The 22 shots took 9.50 s of script time (0.3.2: 9.43), the longest 677 ms.
+  Android had ended the game in the background before the walk; it was opened from the launcher, nothing was force-stopped. THE FINAL NEAR WATER (the
+  walk's snapshots were drawn by the tree before it) was seen in a second session that day: water-low and cane-pond shot again with the final scripts and
+  developed at the real table equal node's pictures, 0 of 691,200 screen pixels wrong each; the bed's grain is on the screen. THE FILE ITSELF (sha1
+  4452eeba…, checked on the device) was imported once, and in a new world the game hosts ("FC 0.3.3 check", creative): 'Version: 0.3.3'; a far photo by
+  clear day counts as far (108 blocks this way, shot 273 ms), its hill's outline as in the viewfinder, no pale hill in the sky; a colour development 1.41
+  and 2.04 s from the form to the snapshot (514 and 651 ms of script time, the game at 16 to 19 frames a second meanwhile); the snapshot the same in the
+  hand, in a Photo Frame and taken down (screen against screen: no probe there); the world left and opened again with everything there; failures 0.
+- F210 (by eye; the judge's words in short; the pairs are in the ignored dist/examples-20261229-033/) Better than 0.3.2, no pose worse: the mountain in
+  rain and at sunset; near leaves (birch and oak have a crisp light and dark pattern again). As 0.3.2: cane (yes), block patterns (yes), hills by day,
+  night, far trees (borderline: shapes and colours right, the far spruce has its tiers, but crowns are solid and far birch trunks plain grey). Water:
+  borderline, the point most likely to be raised again: from above yes; low along a river the upright bars are softer and there is some grain, still much
+  flatter than the game; a pond's sand floor is one flat blue. No: a brick roof seen at an angle is a maze of dashes, or slanted stripes farther off (as
+  0.3.2). Decided, not a fault: a savanna's planted oaks are green where the game's are olive (the owner, 2026-12-25).
 
 ## Testing
 - The new drawing (0.3, 2026-12-24): `node --test tests/unit/photo_*.test.mjs` and, after a change of the palette or the
@@ -3170,6 +3208,15 @@ skeptic. No device seen):
   were tried on the final tree, each found. The E2E has three towers past the reach for it: seven chunks ahead and land now, in the eighth chunk and sky, tall
   and cut off at a height; all are read standing while their land ticks, and where a pixel over one is sky the game's own ray along that pixel meets the tower.
   The 22 films of the 0.3.2 walk develop to the same pictures as before (the film's format did not change).
+  The look of 0.3.3 (2026-12-29: near leaves, far crowns, far land and near water, each built in its own worktree, reviewed adversarially and fixed, then
+  joined; of the 22 walk films' pixels every one that a single part moved is that part's, 6 that two parts moved are one part's, none else moved): `npm test`
+  1831 (1825 pass, 6 skip in a worktree without the classic `.data-*` folders); the goldens recorded again twice (no film text moved). The joined tree (8736fe3,
+  `src/` as in FilmCamera-v0.3.3.mcaddon, 911,632 B, sha1 4452eeba1024e2e60bfd425d2044058d42acef66): the full suite 1693/1693 on each of 1.26.66.1, 1.26.70.3
+  and 1.26.30.5, `--nocheats` 1519/1519 and `--bots` 55/55 on 1.26.66.1; the upgrade from 0.2.1 and back 155/155 with the bot on 1.26.66.1, 121/121 on
+  1.26.70.3; endurance 101/101 on 1.26.66.1 and on 1.26.70.3 (504 photos each); the real game: F208–F210. As snapshots the 22 films take 262,093 signs
+  (0.3.2: 259,281), none made simpler, the longest water-low's 16,848. By the parts' own measurements (node --jitless, the least time of every step; not
+  measured again on the joined tree) a development takes about 1.6 % longer than 0.3.2's (far crowns +1.4 %, near water +0.5 %, near leaves -0.3 %), a
+  negative about 2.1 %, and no step is longer than it was but the rows of near water in a river (0.50 -> 0.52 ms).
 - A world of 0.2.1 taken to 0.3, back and forward again (0.3, 2026-12-25): `E2E_SLOT=<n> UPGRADE_OUT=<dir>
   E2E_RUN_SH=tests/e2e/run-upgrade.sh tests/e2e/run-locked.sh [--bot]` (about 20 minutes; the bot on 1.26.66.1 only; it takes the
   genuine 0.2.1 from its tag). It found the lost snapshot (Architecture, "A Photo Frame's snapshot waits for a player"): 148
