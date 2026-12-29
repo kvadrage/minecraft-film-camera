@@ -116,12 +116,11 @@ function crown(c, dir, p) {
     let x = (u * SUB + SUB + 0.5 - w * 0.5) | 0, y = (v * SUB + SUB + 0.5 - h * 0.5) | 0;
     if (x >= SUB) x -= SUB;
     if (y >= SUB) y -= SUB;
-    let x1 = x + w, y1 = y + h;
-    if ((OVER_U = x1 > SUB)) x1 -= SUB;
-    if ((OVER_V = y1 > SUB)) y1 -= SUB;
-    y *= STRIDE; y1 *= STRIDE;
-    const area = w * h; A = y + x; B = y + x1; C = y1 + x; D = y1 + x1; E0 = y + SUB; E1 = y1 + SUB; AREA = area;
-    let m = c.k * (OVER_U || OVER_V ? mean(S) : (S[D] - S[C] - S[B] + S[A]) / area);
+    const x1 = x + w, y1 = y + h, area = w * h; let m;
+    if (x1 > SUB || y1 > SUB) {   // over the block's edge the box goes on at the other side: `mean` reads it from the module's variables, which are set for that alone
+        const u1 = x1 > SUB ? x1 - SUB : x1, v1 = (y1 > SUB ? y1 - SUB : y1) * STRIDE; OVER_U = x1 > SUB; OVER_V = y1 > SUB; y *= STRIDE;
+        A = y + x; B = y + u1; C = v1 + x; D = v1 + u1; E0 = y + SUB; E1 = v1 + SUB; AREA = area; m = c.k * mean(S);
+    } else { y *= STRIDE; const v1 = y1 * STRIDE; m = c.k * ((S[v1 + x1] - S[v1 + x] - S[y + x1] + S[y + x]) / area); }
     if (area <= LEAF_FINE) return (((m / c.fine + 512.5) | 0) - 512) * c.fine;
     if (area > c.from) m *= area >= c.full ? c.most : Math.sqrt(area / c.from);
     let n = ((m / c.coarse + 512.5) | 0) - 512;
