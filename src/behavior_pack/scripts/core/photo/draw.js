@@ -5,7 +5,7 @@
 import { settingOf } from "./settings.js";
 import { openFilmSteps } from "./film.js";
 import { frameGround, moreSoft, picturePixels, preparePicture, softPixels } from "./picture.js";
-import { enlargeRows, hillSteps, holeSteps, moreTables, startEnlarge } from "./enlarge.js";
+import { enlargeRows, hillSteps, holeSteps, leafSteps, moreTables, startEnlarge } from "./enlarge.js";
 import { BEST, createCompose, endCompose, painterOf, stepCompose } from "./compose.js";
 import * as patterns from "./patterns.js";
 import { bedSteps, blendSteps, crownSteps, lampSteps } from "./air.js";
@@ -32,7 +32,7 @@ export function* developSteps(px, header, process, size) {
     yield; const ground = how.heat ? null : frameGround(film, header); yield;
     let frame = film, hd = header;
     if (w !== header.w) {
-        const E = startEnlarge(film, header, w, h); do yield; while (moreTables(E)); yield* holeSteps(E); yield* hillSteps(E);
+        const E = startEnlarge(film, header, w, h); do yield; while (moreTables(E)); yield* holeSteps(E); yield* hillSteps(E); yield* leafSteps(E);
         for (let y = 0; y < h; y += ENLARGE_ROWS) { enlargeRows(E, y, Math.min(h, y + ENLARGE_ROWS)); yield; }
         frame = E.out; hd = E.header;
     }

@@ -5,7 +5,7 @@ import { depthDistance, depthOf, FLAG_EMISSIVE } from "../pixel.js";
 import { LEAF_TEXTURE, LEAF_SHADE, MAP_WATER, PLAINS_WATER, NIGHT, OWN_TINT, bare, leaves } from "./looks.js";
 import { calmCode, codeOf, greenCodeOf, labOf } from "./palette.js";
 import { OWNER } from "./compose.js";
-import { HOLE, wholes } from "./enlarge.js";
+import { CROWN_AHEAD, CROWN_DEEP, HOLE, wholes } from "./enlarge.js";
 import { frameOf } from "./patterns.js";
 import { today, baseColor, rayInto } from "./picture.js";
 import { pointOn, createPoint, DIR_NORMAL, KIND_HAZE, LAND } from "./surface.js";
@@ -357,8 +357,8 @@ function underShade(P, s, kind, p) {
 /**
  * Is cell k inside a crown? Of a wide part only the rim is seen; so it is if a leaf that was seen stands before it both along x and along z, up to CROWN_DEEP cells toward the eye, which is x and z
  * from it. A crown straight ahead (CROWN_AHEAD times as far one way as the other) shows its front alone, and that is enough. Asked over and under a side only: the cells beside it are seen themselves.
+ * (The two numbers are enlarge.js's: its walk through a far crown's cells takes a layer to go on behind its rim by the same rule.)
  */
-const CROWN_DEEP = 3, CROWN_AHEAD = 6;
 function before(solid, k, step) { for (let n = 1; n <= CROWN_DEEP; n++) if (solid.has(k + n * step)) return true; return false; }
 const within = (solid, k, x, z) => (Math.abs(x) * CROWN_AHEAD < Math.abs(z) || before(solid, k, x > 0 ? 1048576 : -1048576)) && (Math.abs(z) * CROWN_AHEAD < Math.abs(x) || before(solid, k, z > 0 ? 1 : -1));
 /** The corners' shade of the face under p, as corner_light.js packs it, by the cells the picture saw (B.solid). */

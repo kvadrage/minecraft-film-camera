@@ -1,0 +1,155 @@
+// Far crowns in 0.3.3's photo: the leaf blocks between the rays (core/photo/enlarge.js leafSteps, leafOf) and what the shot guessed of them (capture.js copySurface: a pixel off
+// the half grid whose grid neighbours met one surface takes it unasked). The truth is the made-up world itself: every ray of the finer picture is walked through it.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { litWorld, run, shot } from "./photo_golden.mjs";
+import { enlarge, enlargeRows, hillSteps, holeSteps, leafSteps, moreTables, startEnlarge } from "../../src/behavior_pack/scripts/core/photo/enlarge.js";
+import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
+import { raysOf, rayInto } from "../../src/behavior_pack/scripts/core/photo/picture.js";
+import { pointOn, createPoint } from "../../src/behavior_pack/scripts/core/photo/surface.js";
+import { basisFromRotation, rayCamera } from "../../src/behavior_pack/scripts/core/raymath.js";
+
+const W = 240, H = 180, TINT = Object.fromEntries([["grass_block", [0.573, 0.737, 0.345]], ["oak_leaves", [0.47, 0.74, 0.3]], ["birch_leaves", [0.5, 0.65, 0.33]], ["spruce_leaves", [0.38, 0.6, 0.38]]].map(([t, [red, green, blue]]) => [`minecraft:${t}`, { red, green, blue }]));
+/** Own small random numbers, the same in every run. */
+const random = (/** @type {number} */ seed) => { let s = seed | 0 || 1; return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; }; };
+/** A layer of a spruce: all within `r` of the trunk but the corners; of the narrowest, the four beside it. */
+function ring(/** @type {any} */ w, /** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ z, /** @type {number} */ r) {
+    for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) if ((a !== 0 || b !== 0) && !(Math.abs(a) === r && Math.abs(b) === r)) w.set(x + a, y, z + b, "spruce_leaves");
+}
+/** The game's small spruce: a top leaf, a ring, a block of bare trunk, then `tiers` tiers, one block and `wide` blocks wide in turn. */
+function spruce(/** @type {any} */ w, /** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ z, /** @type {number} */ high, wide = 2, tiers = 5) {
+    for (let n = 0; n < high; n++) w.set(x, y + n, z, "spruce_log");
+    w.set(x, y + high, z, "spruce_leaves"); ring(w, x, y + high - 1, z, 1); for (let n = 3, r = 1; y + high - n > y + 1 && n < 3 + tiers; n++, r = r === 1 ? wide : 1) ring(w, x, y + high - n, z, r);
+}
+/** An oak or a birch: two layers of five by five with a corner gone here and there, three by three, a cross. */
+function round(/** @type {any} */ w, /** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ z, /** @type {() => number} */ r, /** @type {string} */ kind, /** @type {number} */ high) {
+    for (let n = 0; n < high; n++) w.set(x, y + n, z, kind + "_log"); const y0 = y + high - 2, leaf = kind + "_leaves";
+    for (let l = 0; l < 2; l++) for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) if ((a !== 0 || b !== 0) && !(Math.abs(a) === 2 && Math.abs(b) === 2 && r() < 0.5)) w.set(x + a, y0 + l, z + b, leaf);
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if ((a !== 0 || b !== 0) && !(a !== 0 && b !== 0 && r() < 0.6)) w.set(x + a, y0 + 2, z + b, leaf);
+    for (const [a, b] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) w.set(x + a, y0 + 3, z + b, leaf);
+}
+/** A made-up scene over a lawn, shot, and enlarged with every step and by the squares alone; and what stands there for every ray of the finer picture. */
+function scene(/** @type {(w: any) => void} */ build, yaw = 0, pitch = -2) {
+    const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), TINT); w.fill(-110, 62, -110, 110, 63, 110, "grass_block"); build(w);
+    const f = shot("crowns", adapter, 3, { tod: 6000, yaw, pitch, reach: 108 }), film = /** @type {any} */ (run(openFilmSteps(f.px, f.h))), E = startEnlarge(film, f.h, W, H); while (moreTables(E)); run(holeSteps(E)); run(hillSteps(E)); enlargeRows(E, 0, H);
+    return { w, h: f.h, film, T: truth(w, f.h), now: enlarge(film, f.h, W, H).frame, was: E.out };
+}
+/** Three rows of the game's trees, 40, 58 and 72 blocks away. */
+const wood = (/** @type {number} */ seed, /** @type {number} */ yaw) => scene((w) => {
+    const r = random(seed), a = (yaw * Math.PI) / 180, f = [-Math.sin(a), Math.cos(a)], s = [Math.cos(a), Math.sin(a)];
+    for (const dist of [40, 58, 72]) for (let n = -3; n <= 3; n++) {
+        const side = n * (7 + 3 * r()) + 2 * r(), far = dist + 5 * r() - 2, x = Math.round(f[0] * far - s[0] * side), z = Math.round(f[1] * far - s[1] * side), k = r();
+        if (k < 0.4) spruce(w, x, 64, z, 7 + Math.floor(2 * r())); else round(w, x, 64, z, r, k < 0.7 ? "oak" : "birch", 5 + Math.floor(2 * r()));
+    }
+}, yaw);
+/** What each ray of the finer picture meets in the world: its block, the side it comes in by and how far away; null: nothing. */
+function truth(/** @type {any} */ w, /** @type {any} */ h) {
+    const R = raysOf(rayCamera(basisFromRotation(h.yaw, h.pitch), W, H, h.vfov)), d = { x: 0, y: 0, z: 1 }, [ex, ey, ez] = h.eye;
+    return Array.from({ length: W * H }, (_, k) => {
+        rayInto(R, k % W, (k / W) | 0, d); const p = [Math.floor(ex), Math.floor(ey), Math.floor(ez)], v = [d.x, d.y, d.z], e = [ex, ey, ez], s = v.map(Math.sign), t = v.map((q, n) => (q === 0 ? Infinity : ((q > 0 ? p[n] + 1 : p[n]) - e[n]) / q)), dt = v.map((q) => Math.abs(1 / q));
+        for (;;) { const n = t[0] < t[1] ? (t[0] < t[2] ? 0 : 2) : t[1] < t[2] ? 1 : 2; if (t[n] > 108) return null; p[n] += s[n]; const u = t[n]; t[n] += dt[n]; const type = w.get(p[0], p[1], p[2]); if (type !== undefined) return { cell: p.join(), dir: [s[0] > 0 ? 5 : 4, s[1] > 0 ? 1 : 0, s[2] > 0 ? 2 : 3][n], type, t: u }; }
+    });
+}
+/** The same of an enlarged record: the block and the side of the surface a pixel was given. */
+function shown(/** @type {any} */ frame, /** @type {any} */ h, /** @type {number} */ k) {
+    const s = frame.rec.surfaces[frame.rec.sid[k]]; if (s.kind !== 2) return null; const d = rayInto(raysOf_(h), k % W, (k / W) | 0, { x: 0, y: 0, z: 1 }), a = s.dir < 2 ? 1 : s.dir < 4 ? 2 : 0, v = [d.x, d.y, d.z], t = (s.plane - h.eye[a]) / v[a], p = v.map((q, n) => Math.floor(h.eye[n] + q * t)); p[a] = Math.round(s.plane) - (s.dir === 0 || s.dir === 3 || s.dir === 4 ? 1 : 0);
+    return { cell: p.join(), dir: s.dir, type: s.type };
+}
+/** @type {Map<any, any>} */ const RAYS = new Map(), raysOf_ = (/** @type {any} */ h) => { let r = RAYS.get(h); if (r === undefined) RAYS.set(h, r = raysOf(rayCamera(basisFromRotation(h.yaw, h.pitch), W, H, h.vfov))); return r; };
+const leafy = (/** @type {any} */ q) => q !== null && q.type.endsWith("leaves");
+/** Of a picture: how many pixels of a far leaf show none, how many show a leaf where none stands, how many show the very side that stands there; and how many far leaves there are. */
+function tally(/** @type {ReturnType<typeof scene>} */ { h, T }, /** @type {any} */ frame, from = 36) {
+    let missing = 0, extra = 0, right = 0, n = 0;
+    T.forEach((q, k) => { const s = shown(frame, h, k); if (leafy(q) && /** @type {any} */ (q).t > from) { n++; if (!leafy(s)) missing++; else if (s?.cell === q?.cell && s?.dir === q?.dir) right++; } else if (leafy(s) && (q === null || q.t > from)) extra++; });
+    return { missing, extra, right, n };
+}
+
+test("crowns: far away the finer picture shows the leaf blocks that stand there: fewer are missing than by the squares, a leaf stands where none is in a third of the places, more show the side that is seen", () => {
+    const was = { missing: 0, extra: 0, right: 0, n: 0 }, now = { ...was };
+    for (const [seed, yaw] of [[11, 0], [12, 21], [14, 35]]) {
+        const S = wood(seed, yaw), a = tally(S, S.was), b = tally(S, S.now); for (const k of /** @type {const} */ (["missing", "extra", "right", "n"])) { was[k] += a[k]; now[k] += b[k]; }
+        assert.ok(a.n > 2000 && b.missing < a.missing && b.extra < a.extra && b.right > a.right, `${yaw}: ${JSON.stringify(a)} by the squares, now ${JSON.stringify(b)}`);
+        // the film's own table is left alone; a side made for a block is a leaf's, lit as its side is
+        const met = S.film.rec.surfaces.length, made = S.now.rec.surfaces.slice(met); assert.ok(made.length > 8, `${made.length}`);
+        for (const s of made) { assert.ok(s.type.endsWith("leaves") && s.plane === Math.round(s.plane), s.type); assert.equal(s.fc, [0, 3, 1, 1, 2, 2][s.dir]); }
+    }
+    assert.ok(now.missing < 0.75 * was.missing && now.extra < 0.35 * was.extra, `${JSON.stringify(was)} by the squares, now ${JSON.stringify(now)}`);
+    assert.ok(now.right > 0.925 * now.n && now.right > was.right + 0.035 * was.n, `${now.right} of ${now.n} show the side that stands there, by the squares ${was.right}`);
+});
+
+test("crowns: a block that was met is drawn whole: the side beside its front, and from below the underside of a layer behind its rim", () => {
+    // a flat roof of leaves seen from below, at a slant: its front row was met, the cells behind it only here and there
+    const S = scene((w) => w.fill(-6, 72, 40, 6, 72, 46, "oak_leaves"), 25, -8), under = (/** @type {any} */ frame) => { let n = 0, m = 0; S.T.forEach((q, k) => { if (!leafy(q) || q?.dir !== 1) return; n++; const s = shown(frame, S.h, k); if (leafy(s) && s?.dir === 1) m++; }); return [m, n]; };
+    const [now, n] = under(S.now), [was] = under(S.was); assert.ok(n > 150, `${n}`); assert.ok(now > 0.93 * n && now > was + 0.05 * n, `${now} of ${n} pixels of the underside are, by the squares ${was}`);
+    // the sides: a block of leaves up in the sky beside the view's middle, its side toward the eye seen from its edge
+    const C = scene((w) => w.fill(12, 74, 50, 18, 80, 53, "birch_leaves"), 0, -10), side = (/** @type {any} */ frame) => { let n = 0, m = 0; C.T.forEach((q, k) => { if (!leafy(q) || /** @type {any} */ (q).dir < 4) return; n++; const s = shown(frame, C.h, k); if (leafy(s) && s?.dir === q?.dir) m++; }); return [m, n]; };
+    const [west, all] = side(C.now); assert.ok(all > 40 && west > 0.8 * all && west >= side(C.was)[0], `${west} of ${all} pixels of the side, by the squares ${side(C.was)[0]}`);
+    // the price: past the roof's far edge the underside goes on for a pixel (a layer is taken to go on behind its rim), far less than what was missing of it
+    for (const X of [S, C]) { const a = tally(X, X.was), b = tally(X, X.now); assert.ok(b.missing <= a.missing && b.missing + b.extra < 0.7 * (a.missing + a.extra) && b.extra < 0.05 * b.n, `${JSON.stringify(a)} by the squares, now ${JSON.stringify(b)}`); }
+});
+
+/** By pixel of the shot whether its leaf is a guess: a block that stands nowhere. */
+function guesses(/** @type {ReturnType<typeof scene>} */ { w, h, film }) {
+    const rec = film.rec, rays = raysOf(rayCamera(basisFromRotation(h.yaw, h.pitch), h.w, h.h, h.vfov)), o = { x: h.eye[0], y: h.eye[1], z: h.eye[2] }, p = createPoint(), d = { x: 0, y: 0, z: 1 }; let n = 0;
+    for (let k = 0; k < h.w * h.h; k++) { const s = rec.surfaces[rec.sid[k]]; if (s.kind === 2 && s.type.endsWith("leaves") && pointOn(s, o, rayInto(rays, k % h.w, (k / h.w) | 0, d), 1, p, null) && w.get(p.cx, p.cy, p.cz) === undefined) n++; }
+    return n;
+}
+/** How many leaf pixels of the shot were not asked (off the half grid, between grid pixels of one surface) and lie in a block that none of those grid pixels met. */
+function alone(/** @type {ReturnType<typeof scene>} */ { h, film }) {
+    const rec = film.rec, w = h.w, rays = raysOf(rayCamera(basisFromRotation(h.yaw, h.pitch), w, h.h, h.vfov)), o = { x: h.eye[0], y: h.eye[1], z: h.eye[2] }, p = createPoint(), d = { x: 0, y: 0, z: 1 }; let n = 0;
+    const cell = (/** @type {number} */ k) => (pointOn(rec.surfaces[rec.sid[k]], o, rayInto(rays, k % w, (k / w) | 0, d), 1, p, null) ? `${p.cx},${p.cy},${p.cz}` : "");
+    for (let j = 1; j < h.h - 1; j++) for (let i = 1; i < w - 1; i++) {
+        const k = j * w + i, s = rec.surfaces[rec.sid[k]], a = i & 1, b = (j & 1) * w; if (s.kind !== 2 || !s.type.endsWith("leaves") || (a === 0 && b === 0)) continue;
+        const grid = a !== 0 && b !== 0 ? [k - a - b, k + a - b, k - a + b, k + a + b] : [k - a - b, k + a + b]; if (grid.every((q) => rec.sid[q] === rec.sid[k]) && grid.every((q) => cell(q) !== cell(k))) n++;
+    }
+    return n;
+}
+test("crowns: a spruce's narrow tier that the shot guessed over stands narrow again, about its trunk, and the bare trunk under its top shows", () => {
+    // 64 blocks away a tier is hardly more than a pixel high: the narrow ones fall between two rows of the half grid, and the shot fills them with the wide tiers' sides
+    for (const [x, z, yaw, least] of [[-3, 64, 0, 0.45], [-16, 62, 20, 0.2], [-25, 59, 20, 0.2]]) {
+        const S = scene((w) => spruce(w, x, 64, z, 8), yaw), a = tally(S, S.was), b = tally(S, S.now); assert.ok(guesses(S) > 3, `${guesses(S)} guesses in the film`);
+        assert.ok(a.extra > 8, `${yaw}: by the squares the tiers run together: ${JSON.stringify(a)}`); assert.ok(b.extra <= least * a.extra && b.missing <= a.missing, `${x}, ${z}: ${JSON.stringify(a)} by the squares, now ${JSON.stringify(b)}`);
+    }
+    // a taller one with tiers three blocks wide, off to the side: the tier set in a guess's place has no block where a ray that was asked went through
+    const T = scene((w) => spruce(w, -44, 64, 57, 10, 3, 6), 35), was = tally(T, T.was), now = tally(T, T.now); assert.ok(was.extra > 20 && now.extra <= 0.6 * was.extra && now.missing <= 0.5 * was.missing, `${JSON.stringify(was)} by the squares, now ${JSON.stringify(now)}`);
+    // straight ahead: every narrow tier is whole again, and so is the trunk between the top ring and the first tier
+    const S = scene((w) => spruce(w, -3, 64, 64, 8)), b = tally(S, S.now); assert.equal(b.missing, 0, JSON.stringify(b));
+    const bark = (/** @type {any} */ frame) => { let n = 0, m = 0; S.T.forEach((q, k) => { if (q === null || !q.type.endsWith("log") || !q.cell.endsWith(",70,64")) return; n++; if (shown(frame, S.h, k)?.type.endsWith("log")) m++; }); return [m, n]; };
+    const [stem, n] = bark(S.now); assert.ok(n >= 4 && stem >= n - 1 && stem > bark(S.was)[0], `${stem} of ${n} pixels of the bare trunk, by the squares ${bark(S.was)[0]}`);
+});
+
+test("crowns: a guess no ray speaks against stays: a far wall of leaves and a far hedge of spruce keep whole", () => {
+    for (const type of ["oak_leaves", "spruce_leaves"]) for (const yaw of [0, 20]) {
+        const S = scene((w) => { w.fill(-14, 64, 68, 14, 71, 70, type); w.fill(0, 64, 67, 0, 66, 67, "spruce_log"); }, yaw), a = tally(S, S.was), b = tally(S, S.now);
+        // the film is full of pixels the shot did not ask, in blocks of their own: every one of them is there
+        assert.ok(a.n > 1000 && alone(S) > 100 && guesses(S) === 0, `${a.n} ${alone(S)} ${guesses(S)}`);
+        assert.ok(b.missing <= a.missing && b.missing < 0.01 * b.n, `${type}, ${yaw}: ${JSON.stringify(a)} by the squares, now ${JSON.stringify(b)}`);
+    }
+});
+
+test("crowns: from about 33 blocks on, and never a leaf with holes: nearer the crown is the squares' and the holes'", () => {
+    const state = (/** @type {number} */ z, vfov = 60) => { const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), TINT); w.fill(-4, 63, z, 4, 69, z + 1, "oak_leaves"); const f = shot("crown", adapter, 3, { tod: 6000, yaw: 0, pitch: 0, reach: 96 }), E = startEnlarge(run(openFilmSteps(f.px, f.h)), { ...f.h, vfov }, W, H); while (moreTables(E)); run(holeSteps(E)); run(leafSteps(E)); return E; };
+    for (const z of [12, 24, 31]) assert.equal(state(z).leaves, null, `${z}`);
+    for (const z of [35, 60]) { const E = state(z), L = /** @type {any} */ (E.leaves); assert.notEqual(L, null, `${z}`); let n = 0; for (let k = 0; k < L.t.length; k++) if (L.t[k] > 0) { n++; assert.ok(L.t[k] > 32 && (E.holes === null || E.holes.near[k] === 0), `${z}: ${k}`); } assert.ok(n > 50, `${n}`); }
+    // at twice the zoom a pixel is half as wide: twice as far
+    assert.equal(state(60, 32.2).leaves, null);
+});
+
+test("crowns: finding the cells takes a few steps, each short, and none without leaves", () => {
+    const steps = (/** @type {any} */ S) => { const E = startEnlarge(S.film, S.h, W, H); while (moreTables(E)); let n = 0, longest = 0; for (let g = leafSteps(E), t = performance.now(); ; n++) { const q = g.next(), now = performance.now(); longest = Math.max(longest, now - t); t = now; if (q.done) break; } return { n, longest, L: /** @type {any} */ (E.leaves) }; };
+    const none = steps(scene((w) => w.fill(-5, 64, 40, 5, 70, 40, "stone"))); assert.deepEqual([none.n, none.L], [0, null]);
+    // near leaves alone: looked through in one step, and no state is left
+    const near = steps(scene((w) => w.fill(-4, 63, 12, 4, 69, 13, "oak_leaves"))); assert.deepEqual([near.n, near.L], [0, null]);
+    const few = steps(wood(11, 0)), tiers = steps(scene((w) => spruce(w, -3, 64, 64, 8)));
+    assert.ok(few.L !== null && few.n <= 10 && tiers.L !== null && tiers.L.swap !== null && tiers.n <= 10, `${few.n} ${tiers.n}`); assert.ok(Math.max(few.longest, tiers.longest) < 10, `${few.longest} ${tiers.longest}`);   // (well under 1 ms measured; 10: the machine's own pauses)
+});
+
+test("crowns: a far crown before a far hill: each is where it stands, the hill's steps as without the tree", () => {
+    const slope = (/** @type {any} */ w) => { for (let x = -60; x <= 60; x++) for (let z = 70; z < 100; z++) { const y = 62 + Math.floor((z - 70) * 1.2 + 2 * Math.sin(x / 5)); w.fill(x, 60, z, x, y - 1, z, "dirt"); w.set(x, y, z, "grass_block"); } };
+    for (const yaw of [0, 20]) {
+        const S = scene((w) => { slope(w); for (const x of [-20, -8, 5, 17]) round(w, x, 64, 60 + (x & 3), random(x + 40), "oak", 6); }, yaw, -6), a = tally(S, S.was), b = tally(S, S.now);
+        assert.ok(a.n > 400 && b.missing < a.missing && b.extra <= a.extra && b.right > a.right, `${yaw}: ${JSON.stringify(a)} by the squares, now ${JSON.stringify(b)}`);
+        const earth = (/** @type {any} */ frame) => { let n = 0, m = 0; S.T.forEach((q, k) => { if (q === null || !/dirt|grass/.test(q.type) || q.t < 60) return; n++; const s = shown(frame, S.h, k); if (s !== null && s.cell === q.cell && s.dir === q.dir) m++; }); return [m, n]; };
+        const [hill, all] = earth(S.now); assert.ok(all > 5000 && hill >= earth(S.was)[0] - 0.002 * all, `${yaw}: ${hill} of ${all} pixels of the hill, by the squares ${earth(S.was)[0]}`);
+    }
+});

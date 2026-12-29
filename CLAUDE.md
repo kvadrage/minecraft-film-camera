@@ -595,7 +595,7 @@ src/behavior_pack/
                              looks / families (shared names and tables), surface, hit, thin, corner_light, capture (the
                              shot) → film (its text, `F1:`) → draw (developSteps: picture, tiles, grounds, patterns, raster,
                              plants, blocks, mobs, compose, air (light, haze, water and its bed), enlarge (edges, holes in near
-                             leaves); processes: the five processes) → palette,
+                             leaves, far hills, far crowns); processes: the five processes) → palette,
                              picture_text (`P3:`).
                              Import direction: photo_imports.test (outside: engine/ and main.js the facade, core/glyphs the
                              palette, nobody else). Append-only lists: photo_frozen.test. A film's check covers every header
@@ -645,7 +645,8 @@ tests/unit/                ← node:test (npm test): one file per core module, f
                              the film's room), photo_patterns.test (every block's painter at every face, tag, tint and width;
                              86 tiles by hash; no picture data in the sources; trees green, acacias olive over the 25 films),
                              photo_shapes.test (kinds, quads, plant and mob drawings, the owner's heat, which the goldens do not
-                             see; all 1,466 blocks photographed), photo_processes / photo_draw / photo_air.test,
+                             see; all 1,466 blocks photographed), photo_processes / photo_draw / photo_air.test, photo_crowns.test
+                             (0.3.3: far crowns in made-up woods, against what every ray of the finer picture meets there),
                              photo_picture_text.test (`P3:`, the ladder, the palette); rings.mjs (wayBack, wayTo: does an
                              object lead back to itself)
 tests/e2e/                 ← headless BDS 1.26.66.1 by default (Docker): run.sh [--smoke|--nocheats|--bots|--keep], run-filter.sh,
@@ -982,13 +983,31 @@ a middling green, not dark with light leaves on it; a seed is picked so that no 
 photo_patterns.test: with another generator the seed is of a tile nobody draws). LEAVES_LIT and NEEDLES_LIT (`air.js`) correct a leaf's light by direction, measured beside the game; they sit in `factors`, not in the
 base colour, which tests pin to the calibration. **Far crowns**: beyond `A.far` (about 35 blocks) the shot reads no corners, so `air.js` crownSteps gathers the leaf cells the picture saw and they shade each other
 (cornersOf, shared with the bed); that shade is a crown's layers. Of a wide tier only the rim is seen, so a cell over or under a side face counts as leaf too if a seen leaf stands before it, up to CROWN_DEEP 3 cells toward the eye, along x and along z
-(`within`; for a crown nearly straight ahead, CROWN_AHEAD, the front alone is enough): without it a spruce has no dark gaps under its tiers. Not asked for tops: it darkened what lies open (lake-air). Up to pixels of CROWN_MEAN 0.6 blocks the shade runs over the face, dark at the foot,
+(`within`; for a crown nearly straight ahead, CROWN_AHEAD, the front alone is enough; both numbers are `enlarge.js`'s since 0.3.3, whose walk takes a layer to go on by the same rule): without it a spruce has no dark gaps under its tiers. Not asked for tops: it darkened what lies open (lake-air). Up to pixels of CROWN_MEAN 0.6 blocks the shade runs over the face, dark at the foot,
 beyond that the face has its mean. A darker rim where a far crown meets a nearer one was tried and is not visible. FAR_LEAVES is the fallback for the cheaper light and for negatives: these have no step to spare (NEGATIVE_STEPS in the tests). Plants are read once a pixel at every distance; sugar cane is two crossed sheets of four
 flat stalks (`plants.js`), the one seen more from its edge darker from 0.7 to 1.1 texels a pixel on (`compose.js` GAPS: a clump's dark gaps), in the distance whole pixels (`threads`); a lily pad's notch turns by its place (checked on two pads only). Our own table and frame have pictures
 of their own (the films of 0.3.0 do not know which picture hangs: 0). **Holes in near leaves** (`enlarge.js` holeSteps): up to about 27 blocks a leaf near the
 crown's rim shows what the nearest pixel beside the crown saw farther away, none farther in than LONELY; what a ray saw through a crown and no pixel beside it did becomes
 leaf again (one orange speck in a dark crown). Such a pixel carries `rec.edge` HOLE: its surface is a neighbour's, so bedSteps and lampSteps take no cell from it, and the
-sun behind it is its glow, never the white disc. A trunk close behind shows more, up to BARK. **Stairs and slabs** are enlarged by the half square seen (squaresOf), or a roof's risers are two and
+sun behind it is its glow, never the white disc. A trunk close behind shows more, up to BARK. **Far crowns' outlines (0.3.3)** (`enlarge.js` leafSteps, leafOf; from a finer pixel of CROWN_FROM 0.21 block on: about 33
+blocks away, 22 in a negative; never a leaf with holes): out there a block is a pixel or two wide and the squares the rays met leave gaps, the side of a block whose front was met, a block the next ray but one met. A finer ray
+in a gap took the sky or the nearest pixel: two notches in a far birch's top, hooks at the ends of a spruce's tiers, slanting outlines. So the leaf blocks that were met are kept by cell, and where the four squares tell nothing the
+finer ray is walked through the cells, as hillOf walks through earth: from NEARER 1 block before the nearest leaf of the four to WALK 2 behind the farthest, never past another thing's square. A block that was met is drawn whole,
+with every side that shows (a side no ray met is a surface made for the picture, with the light of the pixel it is taken from), and from below or above a layer goes on behind its rim (CROWN_DEEP, CROWN_AHEAD): a tier's
+underside. Beside a far crown the haze counts as sky. **What the shot guessed** shows out there too: capture.js does not ask a pixel off its half grid whose grid neighbours met one surface, it copies. Where a pixel is a block wide,
+such a leaf is a block of its own that no ray met, and between two tiers of a spruce it is wrong: a wide tier, a narrow one and a wide one were one lump (trees-far's left spruce, 72 blocks away: a spike). A guess stays (a far
+hedge keeps whole) unless a ray that was asked, of one of the eight pixels round it, went on through its cell for PROOF 0.05 block or more. A spruce's tiers stand about its trunk, so where one guess of a layer is found out,
+that layer's other guesses within STEM 3 blocks of the nearest trunk in sight (and no more than CROWN_HIGH 12 over the highest bark of it that was met) go too, and the tier one block narrower stands in their place, less the
+blocks a ray that was asked went through. Such a pixel shows what the walk finds, else the bare trunk where its own ray goes through it, else what a pixel of its row met behind it (LOOK 4 to each side). With no trunk in sight only
+the proof counts. The rest is the shot's and stays: a tier with no ray through it, a trunk or a branch one pixel wide between two sky pixels of the half grid (its cure would be in capture.js: not to copy a far leaf or far bark
+into a block of its own). Tried and dropped: counting a block as missed when a finer ray only clips it (slits of sky through a crown wherever a trunk or an unmet leaf stood behind); dropping the ends of a guessed layer by their
+place on the screen (a wrong block stayed in slanting views), or whole layers without a trunk (a tree in slices); the record of the ray that proved a guess wrong as the pixel's own (the notches filled with leaf again); a side seen
+from its edge going on a pixel past the block that was met (three times as many leaves where none stand). In made-up woods, against what every finer ray meets (photo_crowns.test; six woods, 15,769 pixels of far leaves): missing
+5.6 % → 3.4 %, a leaf where none stands 1.9 % → 0.4 %, the very side that stands there 88.5 % → 93.5 %; what is left are blocks no ray met. Cost (node --jitless, the 22 poses): the enlargement 934 → 983 ms, 1.1 % of a
+development (a negative's 480 → 514 of 2.3 s), leafSteps up to 7 steps of at most 1.2 ms (a negative with far crowns takes that many more: NEGATIVE_STEPS is the percentage's measure, and its film has none); 15 signs more over
+the 22 snapshots, none simpler, far-hills 16,774, water-low 16,097. Check trees-far (the left spruce's tiers, the tier ends of the big one, the right birch's top), lake-air (crowns from above), savanna-forest and water-low
+(the most far leaves), and infrared's specks (photo_processes: a wooded mountain from below went from .24 to .252 of the test's measure, bound .26: the leaves that are added warm their squares of the heat's grid).
+**Stairs and slabs** are enlarged by the half square seen (squaresOf), or a roof's risers are two and
 four pixels high in turn. Not in `wholes`: `air.js` asks that which cells are closed to light, and roofs went purple at sunset. **Far hills** (from a pixel of
 0.25 block on, about 39 blocks away): a ray met one face of several, and a mountain was specks. `enlarge.js` hillSteps keeps the earth that was met by columns (EARTH; not BUILT) and
 hillOf walks each finer ray through them, so upright steps have their lit and their dark side; pixels beside a far top keep to the squares met. What is built of the same
@@ -1025,7 +1044,7 @@ there, so try a stronger leaf or bark on it first). Corner shade on leaves goes 
 after a start takes about 60 ms in steps under 2 ms; on emulated BDS 1.26.66.1, the E2E stage, a colour development of 0.3.1 is 449 ms and its text 38.
 Still short of the game: hills are a little darker and browner, with less light on their lit sides, and terraces under a far top stay rough;
 a far bridge one block thick loses about half its underside to the sky, and dirt walls two blocks high in a terrace get some grass; in rain a few outlines still melt into the night's
-sky; near crowns look tiled, single leaves are squares, a crown's holes full squares; far crowns of one kind still run together a little, far birches have less grain than the game's, and a big far spruce is a tenth too light in rain; dark greens jump
+sky; near crowns look tiled, single leaves are squares, a crown's holes full squares; far crowns of one kind that overlap are still one patch (their tones are the same), a far spruce keeps only the tiers a ray went between (the rest is the shot's guess), far birches have less grain than the game's, and a big far spruce is a tenth too light in rain; dark greens jump
 in hue here and there (olive patches); birch marks are the same in every block; brick courses are more regular than the game's, in rain a far roof is more plainly striped, and the dark line under an eave has a few short gaps; stitches
 in wool are single dashes; a pond has fewer streaks than the game's and its lit sand walls are about 3 L* too light, a river's bed (water-low) lacks its fine grain, and at dusk a flat sand floor can change its tone at the edges of blocks; the night lawn close by is a little too rough. Not to be cured in the drawing: the palette's steps (the teal
 in dark beds, the bands in the open sea and in the sunset's glow), and what no ray met (the block on the village's signpost).

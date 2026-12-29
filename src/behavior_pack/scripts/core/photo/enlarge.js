@@ -38,7 +38,7 @@ export function startEnlarge(frame, header, W, H) {
         // by its kind, not its number: 0 is the sky's in a shot's own record only, in a film read from its text it is any
         sky: rec.surfaces.map((s) => s.kind === KIND_SKY),
         // the square a pixel of the capture saw: its two in-plane cell numbers, worked out when first asked for
-        known: new Uint8Array(w * h), /* a pixel and those to its right and below: 1 all alike, 2 not, 3 not, and there is a far hill's side but no far top (hillOf) */ alike: new Uint8Array(w * h), ca: null, cb: null, /* the same of the beds under water */ da: null, db: null, dug: null, /* holes in leaves (holeSteps); null: none in this frame */ holes: null, /* the earth of far hills (hillSteps); null: none */ hills: null, edge: new Uint8Array(N), beside: rec.surfaces.map(cornered),
+        known: new Uint8Array(w * h), /* a pixel and those to its right and below: 1 all alike, else 2, plus 1: there is a far hill's side but no far top (hillOf), plus 4: there are a far crown's leaves (leafOf), plus 8: and one of them is a wrong guess of the shot's */ alike: new Uint8Array(w * h), ca: null, cb: null, /* the same of the beds under water */ da: null, db: null, dug: null, /* holes in leaves (holeSteps); null: none in this frame */ holes: null, /* the earth of far hills (hillSteps); null: none */ hills: null, /* the leaves of far crowns (leafSteps); null: none */ leaves: null, /* the side found last that no ray met (hillOf, leafOf): its surface, else -1, and its corners' shade */ face: { sid: -1, shade: 0 }, edge: new Uint8Array(N), beside: rec.surfaces.map(cornered),
         /** the larger picture, and how many of its tables are made (moreTables) */ out: null, made: 0, header: { ...header, shot: header.shot ?? h, w: W, h: H },
     };
 }
@@ -86,13 +86,14 @@ function missOf(E, id, k, d) {
 }
 /** Which pixel of the capture the finer pixel (I, J) is of. */
 function sourceOf(E, I, J, K) {
-    const { w, cols, lines, alike } = E, i0 = cols.lo[I], j0 = lines.lo[J] * w, a = j0 + i0, i1 = cols.hi[I], j1 = lines.hi[J] * w, near = lines.near[J] * w + cols.near[I]; let q = alike[a];
+    const { w, cols, lines, alike } = E, i0 = cols.lo[I], j0 = lines.lo[J] * w, a = j0 + i0, i1 = cols.hi[I], j1 = lines.hi[J] * w; let near = lines.near[J] * w + cols.near[I], q = alike[a];
     if (q === 1) return near;
     const b = j0 + i1, c = j1 + i0, e = j1 + i1, rec = E.frame.rec;
     if (q === 0) {
         const S = rec.sid, V = rec.over, G = rec.light, X = rec.extra, s = S[a], v = V[a], g = G[a], x = X ? X[a] : 0;
         q = s === S[b] && s === S[c] && s === S[e] && v === V[b] && v === V[c] && v === V[e] && g === G[b] && g === G[c] && g === G[e] && (!X || (x === X[b] && x === X[c] && x === X[e])) ? 1 : 2;
         if (q === 2 && E.hills !== null) { const T = E.hills.t, t = T[a], u = T[b], m = T[c], n = T[e]; if ((t > 0 || u > 0 || m > 0 || n > 0) && t >= 0 && u >= 0 && m >= 0 && n >= 0) q = 3; }
+        if (E.leaves !== null) { const f = E.leaves.four[a]; if (f !== 0 && (q !== 1 || f > 1)) q = (q === 1 ? 2 : q) | (f > 1 ? 12 : 4); }
         alike[a] = q; if (q === 1) return near;
     }
     // all four see through one water: its surface decides nothing, only the beds do
@@ -102,8 +103,10 @@ function sourceOf(E, I, J, K) {
     // say under water) or HOLE
     const d = rayInto(E.rays, I, J, E.d), other = near === a ? [a, b, c, e] : near === b ? [b, a, e, c] : near === c ? [c, e, a, b] : [e, c, b, a]; let best = 0, at = -1, sky = -1, unsure = false;
     if (sea) { E.edge[K] = 1; return bedOf(E, near, other, d); }
+    let sky0 = E.sky;
     if (q === 3) { const k = hillOf(E, E.hills, near, other, d); if (k >= 0) { E.edge[K] = 1; return k; } }
-    const S = rec.sid, V = rec.over, sky0 = E.sky, whole = E.whole;
+    else if (q !== 2) { const k = q === 6 ? leafOf(E, E.leaves, near, other, d, Infinity, 0, Infinity) : farOf(E, q, other, d); if (k >= 0) { E.edge[K] = 1; return k; } near = other[0]; sky0 = E.leaves.sky; }   // (beside a far crown the haze counts as the sky does)
+    const S = rec.sid, V = rec.over, whole = E.whole;
     for (let n = 0; n < 4; n++) {
         const k = other[n], id = V[k] === 0 ? S[k] : front(rec, k);
         if (sky0[id]) { if (sky < 0) sky = k; continue; }
@@ -118,6 +121,18 @@ function sourceOf(E, I, J, K) {
     if (E.whole[id] && missOf(E, id, near, d) <= EDGE_ON) return near;
     let least = Infinity, by = near; for (let n = 0; n < 4; n++) { const k = other[n], q = front(rec, k), m = E.whole[q] ? missOf(E, q, k, d) : Infinity; if (m < least - 1e-6) { least = m; by = k; } }
     return by;
+}
+/**
+ * What a finer ray meets where one of the four pixels round it (other, the nearest first) met the leaves of a far crown, and perhaps another a far hill (q & 1): the nearer of the two.
+ * @returns {number} the pixel of the capture it takes its record from, -1: neither (then `other` holds, in the place of a leaf the shot guessed wrong, what stands behind it)
+ */
+function farOf(E, q, other, d) {
+    const L = E.leaves; let lo = Infinity, hi = 0;
+    if ((q & 8) !== 0) for (let n = 0; n < 4; n++) { const k = other[n], v = L.swap[k]; if (v !== 0) { const u = L.t[k], c = L.stems.get(k); if (u < lo) lo = u; if (u > hi) hi = u; other[n] = v - 1; if (c !== undefined) { L.stem = c; L.bark = v - 1; } } }
+    if ((q & 1) === 0) return leafOf(E, L, other[0], other, d, lo, hi, Infinity);
+    const hill = hillOf(E, E.hills, other[0], other, d); if (hill < 0) return leafOf(E, L, other[0], other, d, lo, hi, Infinity);
+    const side = E.face.sid, shade = E.face.shade, k = leafOf(E, L, other[0], other, d, lo, hi, E.hills.u); if (k >= 0) return k;
+    E.face.sid = side; E.face.shade = shade; return hill;
 }
 /** Whether a surface can hold light that differs from corner to corner: a face of a block on the grid of cells. */
 const cornered = (s) => s.kind === KIND_BLOCK && s.dir < 6 && s.part === 0 && s.cell === null;
@@ -300,7 +315,7 @@ export function* hillSteps(E) {
     /** by column: whether its lowest block's underside was met, so that nothing is under it */ const under = new Uint8Array(SIDE * SIDE); yield;
     for (let m = 0; m < low.length; m += 2) { for (const b of ROUND) { const c = low[m] + b; if (hi[c] !== 0 && lo[c] === low[m + 1] - UNDER) { lo[c] += UNDER; under[c] = 1; } } if (m % (2 * UNDERS) === 2 * UNDERS - 2) yield; }
     const faces = facesOf(S, earth, X, Z, floor); yield;
-    E.hills = { earth, wide, t, at, y, lo, hi, green, under, X, Z, floor, /** faces by material (a surface of it: like), side and plane: the shot's own, and those no ray met */ ...faces, /** the face found last: its surface (-1: the source's own) and its corners' shade */ sid: -1, shade: 0 };
+    E.hills = { earth, wide, t, at, y, lo, hi, green, under, X, Z, floor, /** faces by material (a surface of it: like), side and plane: the shot's own, and those no ray met */ ...faces, /** how far away the face found last is */ u: 0 };
 }
 const faceKey = (/** @type {number} */ m, /** @type {number} */ dir, /** @type {number} */ at) => (m * 6 + dir) * 2048 + at;
 /** The shot's own faces of earth by material, side and plane (counted from the columns' corner), and by surface its material. */
@@ -342,9 +357,9 @@ function holed(E, q, other, dir, u, c, v) {
 }
 /** Whether one of the four rays met block (c, v) itself. */
 const struck = (q, other, c, v) => { for (let n = 0; n < 4; n++) if (q.at[other[n]] === c && q.y[other[n]] === v) return true; return false; };
-/** Walks ray d through the columns near what the four pixels round a finer one met. @returns {number} the pixel of the capture it takes its record from (q.sid, q.shade: what it sees instead of that pixel's face), -1: no earth on its way, or something else stands before it */
+/** Walks ray d through the columns near what the four pixels round a finer one met. @returns {number} the pixel of the capture it takes its record from (E.face.sid, E.face.shade: what it sees instead of that pixel's face), -1: no earth on its way, or something else stands before it */
 function hillOf(E, q, near, other, d) {
-    const { t: T, at, y, lo, hi, under, wide } = q, o = E.o, rec = E.frame.rec; q.sid = -1; if (T[near] === 0) { const id = front(rec, near); if (!E.sky[id] && !E.whole[id]) return -1; }   // (a plant, a fence: the nearest pixel tells)
+    const { t: T, at, y, lo, hi, under, wide } = q, o = E.o, rec = E.frame.rec; E.face.sid = -1; if (T[near] === 0) { const id = front(rec, near); if (!E.sky[id] && !E.whole[id]) return -1; }   // (a plant, a fence: the nearest pixel tells)
     let from = Infinity, to = 0, other0 = 0; for (let n = 0; n < 4; n++) { const k = other[n], u = T[k]; if (u > 0) { if (u < from) from = u; if (u > to) to = u; } else { const id = rec.over[k] === 0 ? rec.sid[k] : front(rec, k); if (!E.sky[id] && E.whole[id]) { const m = meets(E, id, k, d); if (m > 0 && (other0 === 0 || m < other0)) other0 = m; } } }
     from -= WALK; to += WALK; if (other0 > 0 && other0 < to) to = other0; if (to <= from) return -1;
     const px = o.x + d.x * from - q.X, pz = o.z + d.z * from - q.Z; let x = Math.floor(px), z = Math.floor(pz), c = x * SIDE + z;
@@ -365,6 +380,7 @@ function hillOf(E, q, near, other, d) {
         if (dy > 0) { const m = (low - y0) / dy; if (m <= end) { u = m; dir = 1; v = low; break; } }
     }
     if (!(u < to - 1e-6)) return -1;   // (the other thing's distance is worked out in another way: a window flush in a wall lies as far as the wall; no number: a ray along the blocks' edge)
+    q.u = u;
     // whose record: of the pixels round it that met earth the one with the nearest block, in height above all
     let k = -1, least = 1e9; for (let n = 0; n < 4; n++) { const m = other[n]; if (T[m] === 0) continue; const h = y[m] - v, e = (h < 0 ? -2 * h : 2 * h) + (at[m] === c ? 0 : 1); if (e < least) { least = e; k = m; } }
     const id = rec.sid[k], s = rec.surfaces[id], own = q.earth[id];
@@ -372,20 +388,230 @@ function hillOf(E, q, near, other, d) {
     const grass = q.green[c] === 1 && (v === hi[c] - 1 || (dir > 1 && v === lo[c] && under[c] === 0 && hi[c + BEFORE[dir]] === 0)), kind = own === 3 ? 3 : grass ? 1 : 2;
     if (dir === 0 && kind !== 1 && s.dir !== 0) dir = s.dir;   // no one knows the top of this column: its side goes on
     if (at[k] === c && y[k] === v && s.dir === dir) return k;
-    const X = Math.floor(c / SIDE), Z = c % SIDE; q.sid = madeOf(E, q, kind === own ? q.of[id] : kind === 1 ? q.grass : q.dirt, dir, dir === 0 ? v + 1 : dir === 1 ? v : dir === 2 ? Z : dir === 3 ? Z + 1 : dir === 4 ? X + 1 : X); q.shade = 0;
-    if (dir > 1) { const f = c + BEFORE[dir], l = f - RIGHT[dir], g = f + RIGHT[dir], foot = v > lo[f] && v <= hi[f] ? 2 : 0, L = v < hi[l] && v >= lo[l], G = v < hi[g] && v >= lo[g]; q.shade = (L ? 2 + foot / 2 : foot) | ((G ? 2 + foot / 2 : foot) << 2) | ((L ? 1 : 0) << 4) | ((G ? 1 : 0) << 6); }   // (corner_light.js roughly)
+    const X = Math.floor(c / SIDE), Z = c % SIDE; E.face.sid = madeOf(E, q, kind === own ? q.of[id] : kind === 1 ? q.grass : q.dirt, dir, dir === 0 ? v + 1 : dir === 1 ? v : dir === 2 ? Z : dir === 3 ? Z + 1 : dir === 4 ? X + 1 : X); E.face.shade = 0;
+    if (dir > 1) { const f = c + BEFORE[dir], l = f - RIGHT[dir], g = f + RIGHT[dir], foot = v > lo[f] && v <= hi[f] ? 2 : 0, L = v < hi[l] && v >= lo[l], G = v < hi[g] && v >= lo[g]; E.face.shade = (L ? 2 + foot / 2 : foot) | ((G ? 2 + foot / 2 : foot) << 2) | ((L ? 1 : 0) << 4) | ((G ? 1 : 0) << 6); }   // (corner_light.js roughly)
     return k;
+}
+// ── far crowns ──────────────────────────────────────────────────────────────────────
+
+/**
+ * Far away a crown's blocks are a pixel or two wide too, and the squares the rays met leave gaps: the side of a block whose front was met, a block that the next ray but one met. A finer ray on one of
+ * those took the sky beside it or the nearest pixel: notches in a crown's top, hooks at the ends of a spruce's tiers, slanting outlines. So the leaf blocks that were met are kept by cell, and where the
+ * squares tell nothing the finer ray is walked through them (leafOf): a block that was met is drawn whole, with every side of it that shows.
+ * And the shot guesses: a pixel off its half grid whose grid neighbours met one surface is not asked, it takes that surface (capture.js copySurface). Where a pixel is a block wide, such a pixel's leaf is a
+ * block of its own that no ray met (`weak`): the middle one of three in a row. Between two tiers of a spruce that is wrong: a wide tier, a narrow one and a wide one became one lump. A weak leaf through
+ * which a ray that was asked went on is none (it met something behind it). Of a spruce more is known, its tiers stand about its trunk: where one guess of a layer is found out, that layer's other guesses
+ * round the trunk are none either, and in their place stands the tier one block narrower, but for the blocks a ray that was asked went through. A pixel whose leaf is none shows what the walk finds, else
+ * the tree's bare trunk if its ray goes through that, else what a pixel beside it met behind (`swap`).
+ * CROWN_FROM: from a finer pixel of so many blocks on (about 33 blocks away at 240 x 180; the holes of near leaves end at 27, and a pixel with holes is never one of these). NEARER, WALK: so far before
+ * and behind what the four pixels met a ray is walked. PROOF: so long a way through a cell proves it empty. STEM: a guess belongs to the trunk at most so many blocks beside it, CROWN_HIGH: and at most
+ * so many over the highest bark of it that was met. LOOK: so many pixels to each side are asked what stands behind.
+ */
+const CROWN_FROM = 0.21, NEARER = 1, PROOF = 0.05, STEM = 3, CROWN_HIGH = 12, LOOK = 4, HASH = 0x9e3779b1;
+/** A step of leafSteps: so many rows of the capture looked through, so many far leaves put in their cells, so many guessed ones asked. */
+const LEAF_ROWS = 90, LEAVES = 512, GUESSES = 64;
+/** A cell is inside a crown if a leaf that was met stands before it, up to CROWN_DEEP cells toward the eye, both along x and along z; where the eye looks CROWN_AHEAD times as far along one as along the other, along that one. */
+export const CROWN_DEEP = 3, CROWN_AHEAD = 6;
+/** How pixel k of the shot came by its surface: 0 its own ray was asked, 1 it was copied from the grid pixels left and right of it, 2 from those over and under it or from all four. */
+function copied(rec, w, h, k) {
+    const i = k % w, j = (k - i) / w, a = i & 1; if ((a | (j & 1)) === 0 || i + a >= w || j + (j & 1) >= h) return 0;
+    const S = rec.sid, V = rec.over, id = S[k], v = V[k], b = (j & 1) * w;
+    if (S[k - a - b] !== id || V[k - a - b] !== v || S[k + a + b] !== id || V[k + a + b] !== v) return 0;
+    if (a !== 0 && b !== 0 && (S[k + a - b] !== id || V[k + a - b] !== v || S[k - a + b] !== id || V[k - a + b] !== v)) return 0;
+    return b === 0 ? 1 : 2;
+}
+/** Whether cell `key` is in the table (its place plus 1, else 0). */
+function leafAt(L, key) { const keys = L.keys, mask = L.mask; for (let n = Math.imul(key, HASH) >>> L.shift; ; n = (n + 1) & mask) { const v = keys[n]; if (v === 0) return 0; if (v === key + 1) return n + 1; } }
+/** Finds the cells of far leaves. Nothing to do without them. @param {any} E startEnlarge's, after holeSteps */
+export function* leafSteps(E) {
+    const { w, h, frame, o, whole } = E, rec = frame.rec, S = rec.surfaces, wide = (2 * Math.tan((E.header.vfov * Math.PI) / 360)) / E.H, near = E.holes === null ? null : E.holes.near;
+    const leafy = S.map((s, n) => whole[n] === FULL && leaves(s.type)); if (!leafy.includes(true)) return;
+    const n = w * h, t = new Float32Array(n), cell = new Int32Array(n), four = new Uint8Array(n), rays = E.small, d = { x: 0, y: 0, z: 1 }, X = Math.floor(o.x) - 512, Y = Math.floor(o.y) - 512, Z = Math.floor(o.z) - 512, from = CROWN_FROM / wide;
+    /** Marks the four squares of pixels that pixel k is a corner of. */
+    const mark = (/** @type {number} */ k, /** @type {number} */ i, /** @type {number} */ j, /** @type {number} */ v) => { four[k] |= v; if (i > 0) four[k - 1] |= v; if (j > 0) { four[k - w] |= v; if (i > 0) four[k - w - 1] |= v; } };
+    /** the pixels of far leaves */ const far = [];
+    for (let j = 0; j < h; j++) {
+        for (let i = 0, k = j * w; i < w; i++, k++) {
+            const id = rec.sid[k]; if (!leafy[id] || rec.over[k] !== 0 || (near !== null && near[k] !== 0)) continue;
+            const s = S[id], r = rayInto(rays, i, j, d), a = AN[s.dir], u = (s.plane - o[a]) / r[a], p = Math.round(s.plane); if (!(u >= from && u < FARTHEST)) continue;
+            const x = s.dir < 4 ? Math.floor(o.x + r.x * u) : s.dir === 4 ? p - 1 : p, y = s.dir > 1 ? Math.floor(o.y + r.y * u) : s.dir === 0 ? p - 1 : p, z = s.dir < 2 || s.dir > 3 ? Math.floor(o.z + r.z * u) : s.dir === 3 ? p - 1 : p;
+            t[k] = u; cell[k] = ((x - X) * 1024 + (y - Y)) * 1024 + (z - Z); mark(k, i, j, 1); far.push(k);
+        }
+        if (j % LEAF_ROWS === LEAF_ROWS - 1 && j < h - 1) yield;
+    }
+    if (far.length === 0) return;
+    let bits = 6; while ((1 << bits) < 2 * far.length) bits++;
+    const keys = new Int32Array(1 << bits), pix = new Int32Array(1 << bits), L = { leafy, t, cell, /** by pixel, for it and those to its right and below: 1 one of them met far leaves, 3 and the place of one is another's (swap) */ four, /** by pixel: 0, or one more than the pixel that takes its place */ swap: /** @type {Int32Array | null} */ (null), /** of those, the ones bark took: the trunk's cell there; and farOf's word of it to leafOf (-1: none), with that pixel */ stems: /** @type {Map<number, number> | null} */ (null), stem: -1, bark: 0, keys, pix, mask: (1 << bits) - 1, shift: 32 - bits, X, Y, Z, /** walk's answer, and how far away that is */ key: 0, dir: 0, u: 0, /** leafOf's: how far away the four met leaves */ far: new Float64Array(6), /** by surface: the sky, or the haze */ sky: S.map((s) => s.kind < KIND_BLOCK), ...leafFaces(S, leafy, X, Y, Z) };
+    const put = (/** @type {number} */ key, /** @type {number} */ k) => { const keys = L.keys; for (let m = Math.imul(key, HASH) >>> L.shift; ; m = (m + 1) & L.mask) { if (keys[m] === 0) { keys[m] = key + 1; L.pix[m] = k; return; } if (keys[m] === key + 1) return; } };
+    // first the leaves a ray met, or that stand in a block one met; then the guessed ones
+    /** @type {number[]} */ const weak = [];
+    for (let m = 0; m < far.length; m++) {
+        if (m % LEAVES === LEAVES - 1) yield; const k = far[m], c = copied(rec, w, h, k);
+        if (c !== 0) { const i = k % w, a = i & 1, b = (((k - i) / w) & 1) * w, own = cell[k]; if (cell[k - a - b] !== own && cell[k + a + b] !== own && (a === 0 || b === 0 || (cell[k + a - b] !== own && cell[k - a + b] !== own))) { weak.push(k); continue; } }
+        put(cell[k], k);
+    }
+    if (weak.length === 0) { E.leaves = L; return; }
+    yield;
+    // a guessed leaf is none if a ray that was asked went on through its cell: one of the eight pixels round it
+    /** the cells of guessed leaves that are none */ /** @type {Set<number>} */ const open = new Set(), e = E.e;
+    /** Whether a ray that was asked, of a pixel at most `round` beside pixel k, went through cell (x, y, z) and on. */
+    const airy = (/** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ z, /** @type {number} */ k, /** @type {number} */ round) => {
+        const i = k % w, j = (k - i) / w;
+        for (let b = -round; b <= round; b++) for (let a = -round; a <= round; a++) {
+            const q = k + b * w + a; if (i + a < 0 || i + a >= w || j + b < 0 || j + b >= h || copied(rec, w, h, q) !== 0) continue;
+            rayInto(rays, i + a, j + b, e); if (wayIn(o, e, x, y, z, (t[q] > 0 ? t[q] : wayOf(E, q)) + 0.01) >= PROOF) return true;
+        }
+        return false;
+    };
+    for (let m = 0; m < weak.length; m++) {
+        if (m % GUESSES === GUESSES - 1) yield; const k = weak[m], c = cell[k]; if (leafAt(L, c) === 0 && !open.has(c) && airy((c >>> 20) + X, ((c >>> 10) & 1023) + Y, (c & 1023) + Z, k, 1)) open.add(c);
+    }
+    if (open.size === 0) { for (const k of weak) put(cell[k], k); E.leaves = L; return; }
+    yield;
+    // a spruce's tier. Its guessed leaves of one layer were one guess: a wide tier where a narrow one stands between two wide ones. So where one of them is none, none of that layer is, and
+    // in their place stands the tier a spruce has there: one block narrower all round, about the trunk (which the picture shows elsewhere: without one in sight nothing more is known).
+    const swap = new Int32Array(n), gone = new Uint8Array(n), stem = new Int32Array(n), needles = (/** @type {number} */ k) => S[rec.sid[k]].type.includes("spruce");
+    /** by pixel of bark its trunk's column; by pixel whose place a pixel of bark took, the trunk's cell on its own ray */ /** @type {Map<number, number>} */ const stemAt = new Map(), stems = new Map();
+    /** @type {Map<number, number>} */ const tier = new Map(), seeds = []; for (const k of weak) if (needles(k)) { if (open.has(cell[k])) seeds.push(k); else if (copied(rec, w, h, k) === 2 && leafAt(L, cell[k]) === 0) tier.set(cell[k], k); }
+    /** @type {number[]} */ const more = [];
+    if (seeds.length > 0) {
+        // the trunks in sight: by column a pixel of its bark, and from which height to which that was met
+        /** @type {Map<number, number[]>} */ const trunks = new Map(), bark = S.map((s, m) => whole[m] === FULL && s.type.includes("spruce") && /_(?:log|wood)$/.test(s.type));
+        if (bark.includes(true)) for (let k = 0; k < n; k++) {
+            const id = rec.sid[k]; if (!bark[id] || rec.over[k] !== 0) continue; const s = S[id], r = rayInto(rays, k % w, (k / w) | 0, d), u = (s.plane - o[AN[s.dir]]) / r[AN[s.dir]], p = Math.round(s.plane); if (!(u > 0 && u < FARTHEST)) continue;
+            const x = s.dir < 4 ? Math.floor(o.x + r.x * u) : s.dir === 4 ? p - 1 : p, y = s.dir > 1 ? Math.floor(o.y + r.y * u) : s.dir === 0 ? p - 1 : p, z = s.dir < 2 || s.dir > 3 ? Math.floor(o.z + r.z * u) : s.dir === 3 ? p - 1 : p, c = (x - X) * 1024 + z - Z, q = trunks.get(c);
+            if (q === undefined) trunks.set(c, [k, y, y]); else { if (y < q[1]) q[1] = y; if (y > q[2]) q[2] = y; }
+        }
+        yield;
+        for (const k of seeds) {
+            const c = cell[k], x = c >>> 20, y = ((c >>> 10) & 1023) + Y, z = c & 1023; let at = -1, by = -1, least = STEM + 1;
+            for (const [q, v] of trunks) { const far = Math.max(Math.abs((q >>> 10) - x), Math.abs((q & 1023) - z)); if (far < least && y >= v[1] && y <= v[2] + CROWN_HIGH) { least = far; at = q; by = v[0]; } }
+            if (at < 0) continue;
+            // the layer's guesses round that trunk, and how wide the tiers over and under it are
+            const tx = at >>> 10, tz = at & 1023, layer = c - x * 1048576 - z; let wide = least;
+            for (let a = -STEM; a <= STEM; a++) for (let b = -STEM; b <= STEM; b++) { const key = layer + (tx + a) * 1048576 + tz + b; if (tier.delete(key)) { open.add(key); const far = Math.max(Math.abs(a), Math.abs(b)); if (far > wide) wide = far; } }
+            for (let a = 1 - wide; a < wide; a++) for (let b = 1 - wide; b < wide; b++) {
+                if ((a === 0 && b === 0) || (wide > 2 && Math.abs(a) === wide - 1 && Math.abs(b) === wide - 1) || (wide === 2 && a !== 0 && b !== 0)) continue;
+                const key = layer + (tx + a) * 1048576 + tz + b; if (leafAt(L, key) === 0 && !open.has(key) && !airy(tx + a + X, y, tz + b + Z, k, STEM)) more.push(key, k);
+            }
+            stemAt.set(by, at); stem[k] = by + 1; for (const q of weak) if (cell[q] - (cell[q] >>> 20) * 1048576 - (cell[q] & 1023) === layer && Math.max(Math.abs((cell[q] >>> 20) - tx), Math.abs((cell[q] & 1023) - tz)) <= STEM) stem[q] = by + 1;
+            yield;
+        }
+    }
+    // what stands behind a leaf that is none: its tree's trunk if its ray goes through that; the leaf the pixel beside it met farther away, else the nearest pixel of its row that looks past it
+    for (const k of weak) if (open.has(cell[k])) gone[k] = 1;
+    const past = (/** @type {number} */ q, /** @type {number} */ k, /** @type {boolean} */ beside) => {
+        if (gone[q] !== 0) return false; if (t[q] > 0) return beside && t[q] > t[k] + BEHIND && leafAt(L, cell[q]) !== 0;
+        rayInto(rays, q % w, (q / w) | 0, E.e); return wayOf(E, q) > t[k] + BEHIND;
+    };
+    for (const k of weak) {
+        if (gone[k] === 0) continue; const i = k % w, j = (k - i) / w; let by = -1;
+        if (stem[k] !== 0) { const q = stem[k] - 1, c = stemAt.get(q) ?? 0, key = (c >>> 10) * 1048576 + (cell[k] & 1047552) + (c & 1023); if (wayIn(o, rayInto(rays, i, j, e), (key >>> 20) + X, ((key >>> 10) & 1023) + Y, (key & 1023) + Z, Infinity) >= PROOF) { by = q; stems.set(k, key); } }
+        for (let a = 1; a <= LOOK && by < 0; a++) { if (i >= a && past(k - a, k, a === 1)) by = k - a; else if (i + a < w && past(k + a, k, a === 1)) by = k + a; }
+        if (by >= 0) { swap[k] = by + 1; mark(k, i, j, 2); } else gone[k] = 0;
+    }
+    for (const k of weak) if (gone[k] === 0) put(cell[k], k);
+    if (more.length > 0) {
+        // (the table was made for the leaves that were met: with these it may be too full, so a wider one)
+        let all = more.length / 2; for (let m = 0; m < keys.length; m++) if (keys[m] !== 0) all++;
+        if (2 * all > keys.length) { let wider = bits; while ((1 << wider) < 2 * all) wider++; L.keys = new Int32Array(1 << wider); L.pix = new Int32Array(1 << wider); L.mask = (1 << wider) - 1; L.shift = 32 - wider; for (let m = 0; m < keys.length; m++) if (keys[m] !== 0) put(keys[m] - 1, pix[m]); }
+        for (let m = 0; m < more.length; m += 2) put(more[m], more[m + 1]);
+    }
+    L.swap = swap; L.stems = stems; E.leaves = L;
+}
+/** How long ray e from o goes through cell (x, y, z) before it has gone `most` blocks; 0: not at all. (came: how far it had gone when it came in.) */
+let came = 0;
+function wayIn(o, e, x, y, z, most) {
+    let t0 = 0, t1 = most;
+    if (e.x !== 0) { const u = (x - o.x) / e.x, v = (x + 1 - o.x) / e.x; if (u < v) { if (u > t0) t0 = u; if (v < t1) t1 = v; } else { if (v > t0) t0 = v; if (u < t1) t1 = u; } } else if (o.x < x || o.x > x + 1) return 0;
+    if (e.y !== 0) { const u = (y - o.y) / e.y, v = (y + 1 - o.y) / e.y; if (u < v) { if (u > t0) t0 = u; if (v < t1) t1 = v; } else { if (v > t0) t0 = v; if (u < t1) t1 = u; } } else if (o.y < y || o.y > y + 1) return 0;
+    if (e.z !== 0) { const u = (z - o.z) / e.z, v = (z + 1 - o.z) / e.z; if (u < v) { if (u > t0) t0 = u; if (v < t1) t1 = v; } else { if (v > t0) t0 = v; if (u < t1) t1 = u; } } else if (o.z < z || o.z > z + 1) return 0;
+    came = t0; return t1 > t0 ? t1 - t0 : 0;
+}
+/** The shot's own faces of leaves by material, side and plane (counted from the cells' corner), and by surface its material. */
+function leafFaces(S, leafy, X, Y, Z) {
+    const made = new Map(), like = [], of = new Uint16Array(S.length), names = new Map();
+    for (let n = 0; n < S.length; n++) {
+        if (!leafy[n]) continue; const s = S[n], q = s.tint ? `${s.type} ${s.tint}` : s.type; let m = names.get(q); if (m === undefined) { names.set(q, m = like.length); like.push(s); }
+        of[n] = m; const at = Math.round(s.plane) - (s.dir < 2 ? Y : s.dir < 4 ? Z : X), k = faceKey(m, s.dir, at); if (at >= 0 && at < 2048 && !made.has(k)) made.set(k, n);
+    }
+    return { made, like, of };
+}
+/**
+ * The far leaves a finer ray meets: first by the squares of the four pixels round it, and where those tell nothing, by a walk through the cells from NEARER blocks before the nearest of them to WALK
+ * behind the farthest (lo, hi: of those whose place another pixel took), but no farther than `until` or than another thing's square. @returns {number} the pixel of the capture it takes its record from
+ * (E.face.sid: the side of the block it sees instead of that pixel's), -1: no leaf on its way
+ */
+function leafOf(E, L, near, other, d, lo, hi, until) {
+    const T = L.t, rec = E.frame.rec, S = rec.sid; E.face.sid = -1; if (T[near] === 0) { const id = front(rec, near); if (rec.surfaces[id].kind >= KIND_BLOCK && !E.whole[id]) return -1; }   // (a plant, a fence: the nearest pixel tells)
+    let best = until, at = -1, stop = until, by = -1, sky = -1, all = true;
+    for (let n = 0; n < 4; n++) {
+        const k = other[n];
+        if (T[k] > 0) { const m = meets(E, S[k], k, d); if (m > 0 && m < best - 1e-6) { best = m; at = k; } continue; }
+        const id = rec.over[k] === 0 ? S[k] : front(rec, k); all = false;
+        if (L.sky[id]) { if (sky < 0) sky = k; } else if (E.whole[id]) { const m = meets(E, id, k, d); if (m > 0 && m < stop - 1e-6) { stop = m; by = k; } }
+    }
+    if (at >= 0 && best < stop + 1e-6) return at;
+    // by the cells, round every distance at which one of the four met leaves: between two crowns one behind the other nothing is walked
+    const D = L.far; let count = 0, slot = -1; if (hi > 0) { D[0] = lo; count = 1; if (hi > lo) { D[1] = hi; count = 2; } }
+    for (let n = 0; n < 4; n++) { const u = T[other[n]]; if (u > 0) { let m = count++; while (m > 0 && D[m - 1] > u) { D[m] = D[m - 1]; m--; } D[m] = u; } }
+    for (let n = 0; n < count && slot < 0; ) {
+        let from = D[n] - NEARER, to = D[n++] + WALK; while (n < count && D[n] - NEARER <= to) to = D[n++] + WALK;
+        if (stop < to) { to = stop; n = count; } if (from < to) slot = walk(E, L, d, from < 0 ? 0 : from, to);
+    }
+    if (L.stem >= 0) {   // the trunk of a spruce whose tier the shot guessed: bare where the walk finds no leaf before it
+        const c = L.stem, o = E.o; L.stem = -1; if (wayIn(o, d, (c >>> 20) + L.X, ((c >>> 10) & 1023) + L.Y, (c & 1023) + L.Z, stop) >= PROOF && (slot < 0 || came < L.u)) return L.bark;
+    }
+    if (slot < 0) {
+        if (stop < Infinity) return by >= 0 && !wet(rec, by) ? by : -1;   // another thing's square (or a hill: -1)
+        if (sky >= 0) return slipped(E, sky) ? -1 : sky;   // no leaf on its way: what stands behind the crown
+        return all && missOf(E, S[near], near, d) <= EDGE_ON ? near : -1;   // between the cells of a crown: the nearest pixel, as the squares have it
+    }
+    // whose record: of the four the one that met this very side, else one that met the block, else the pixel that did
+    const key = L.key, dir = L.dir; let k = -1; for (let n = 0; n < 4; n++) { const m = other[n]; if (T[m] > 0 && L.cell[m] === key) { if (rec.surfaces[S[m]].dir === dir) return m; if (k < 0) k = m; } }
+    if (k < 0) k = L.pix[slot];
+    const s = rec.surfaces[S[k]]; if (s.dir === dir) return k;
+    E.face.sid = leafSide(E, L, L.of[S[k]], dir, dir < 2 ? ((key >>> 10) & 1023) + (dir === 0 ? 1 : 0) : dir < 4 ? (key & 1023) + (dir === 3 ? 1 : 0) : (key >>> 20) + (dir === 4 ? 1 : 0)); E.face.shade = 0;
+    return E.face.sid < 0 ? -1 : k;
+}
+/** Walks ray d through the cells of far leaves, from..to blocks away. @returns {number} the place in the table of the first one it meets (L.key: its cell, L.dir: the side it comes in by), -1: none */
+function walk(E, L, d, from, to) {
+    const o = E.o, px = o.x + d.x * from, py = o.y + d.y * from, pz = o.z + d.z * from, x = Math.floor(px), y = Math.floor(py), z = Math.floor(pz), keys = L.keys, mask = L.mask, shift = L.shift;
+    const ax = d.x === 0 ? 0 : Math.abs(1 / d.x), ay = d.y === 0 ? 0 : Math.abs(1 / d.y), az = d.z === 0 ? 0 : Math.abs(1 / d.z), kx = d.x > 0 ? 1048576 : -1048576, ky = d.y > 0 ? 1024 : -1024, kz = d.z > 0 ? 1 : -1;
+    let tx = d.x === 0 ? Infinity : from + (d.x > 0 ? x + 1 - px : px - x) * ax, ty = d.y === 0 ? Infinity : from + (d.y > 0 ? y + 1 - py : py - y) * ay, tz = d.z === 0 ? Infinity : from + (d.z > 0 ? z + 1 - pz : pz - z) * az;
+    let key = ((x - L.X) * 1024 + (y - L.Y)) * 1024 + (z - L.Z), u = from, dir = 0;
+    for (;;) {
+        if (tx <= ty && tx <= tz) { u = tx; tx += ax; key += kx; dir = kx > 0 ? 5 : 4; } else if (ty <= tz) { u = ty; ty += ay; key += ky; dir = ky > 0 ? 1 : 0; } else { u = tz; tz += az; key += kz; dir = kz > 0 ? 2 : 3; }
+        if (!(u < to)) return -1;
+        for (let n = Math.imul(key, HASH) >>> shift; ; n = (n + 1) & mask) {
+            const v = keys[n]; if (v === 0) break;
+            if (v === key + 1) { L.key = key; L.dir = dir; L.u = u; return n; }
+        }
+        // from below or from above into a cell no ray met: a layer goes on behind its rim (as air.js `within` has it for the shade)
+        if (dir < 2) {
+            let a = 0, b = 0; const x = d.x < 0 ? -d.x : d.x, z = d.z < 0 ? -d.z : d.z;
+            if (!(x * CROWN_AHEAD < z)) { for (let n = 1; n <= CROWN_DEEP && a === 0; n++) a = leafAt(L, key - n * kx); if (a === 0) continue; }
+            if (!(z * CROWN_AHEAD < x)) { for (let n = 1; n <= CROWN_DEEP && b === 0; n++) b = leafAt(L, key - n * kz); if (b === 0) continue; }
+            L.key = key; L.dir = dir; L.u = u; return (a || b) - 1;
+        }
+    }
+}
+/** The surface of leaves m on a side, `at` from the cells' corner. */
+function leafSide(E, L, m, dir, at) {
+    const k = faceKey(m, dir, at); let n = L.made.get(k);
+    if (n === undefined) { const S = E.out.rec.surfaces; n = S.length; if (n > 65535) return -1; S.push({ ...L.like[m], dir, plane: at + (dir < 2 ? L.Y : dir < 4 ? L.Z : L.X), fc: dir === 0 ? 0 : dir === 1 ? 3 : dir < 4 ? 1 : 2 }); L.made.set(k, n); }
+    return n;
 }
 export function enlargeRows(E, y0, y1) {
     while (E.made < 5) moreTables(E);
-    const { W, H, w, frame, out, edge, cols, lines, hills, alike } = E, rec = frame.rec, R = out.rec, near = E.holes === null ? null : E.holes.near;
+    const { W, H, w, frame, out, edge, cols, lines, alike } = E, rec = frame.rec, R = out.rec, near = E.holes === null ? null : E.holes.near, face = E.hills === null && E.leaves === null ? null : E.face;
     for (let J = y0; J < y1; J++) for (let I = 0, a = lines.lo[J] * w, b = lines.near[J] * w; I < W; I++) {
         const K = J * W + I; let k = alike[a + cols.lo[I]] === 1 ? b + cols.near[I] : sourceOf(E, I, J, K);   // (within one face, as most are, there is nothing to ask)
         if (near !== null && (near[k] & HOLES) !== 0) { k = through(E, k, I, J); if (E.holes.open) edge[K] = HOLE; }
         out.words[K] = frame.words[k]; R.sid[K] = rec.sid[k]; R.over[K] = rec.over[k]; R.light[K] = rec.light[k]; if (R.extra) R.extra[K] = rec.extra[k];
-        if (hills !== null && hills.sid >= 0) { R.sid[K] = hills.sid; R.light[K] = (rec.light[k] & 255) | (hills.shade << 8); hills.sid = -1; continue; }
+        if (face !== null && face.sid >= 0) { R.sid[K] = face.sid; R.light[K] = (rec.light[k] & 255) | (face.shade << 8); face.sid = -1; continue; }   // a side no ray met (hillOf, leafOf)
         if (edge[K] !== 0 || cols.lo[I] === cols.hi[I] || lines.lo[J] === lines.hi[J] || I === 0 || J === 0) R.ends[K] = endsOf(E, k, I, J);
     }
 }
 /** All at once. @returns {{ frame: any, header: any, edge: Uint8Array, ground: any }} the record at W x H; ground: for preparePicture's opt */
-export function enlarge(frame, header, W, H) { const E = startEnlarge(frame, header, W, H); for (const _ of holeSteps(E)); for (const _ of hillSteps(E)); enlargeRows(E, 0, H); return { frame: E.out, header: E.header, edge: E.edge, ground: frameGround(frame, header) }; }
+export function enlarge(frame, header, W, H) { const E = startEnlarge(frame, header, W, H); for (const _ of holeSteps(E)); for (const _ of hillSteps(E)); for (const _ of leafSteps(E)); enlargeRows(E, 0, H); return { frame: E.out, header: E.header, edge: E.edge, ground: frameGround(frame, header) }; }

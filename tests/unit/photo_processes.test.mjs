@@ -313,7 +313,8 @@ test("infrared: the views' far mountains lost their specks", () => {
             if (q === k + 1 && q % 240 === 0) continue; const a = after[k], b = after[q], land = (/** @type {number} */ w) => px.kindOf(w) === px.KIND_BLOCK && px.heatOf(w) > 0 && px.heatOf(w) < px.HEAT_BODY && (px.flagsOf(w) & 7) === 0 && px.depthDistance(px.depthOf(w)) * pix > 0.4;
             if (!land(a) || !land(b) || Math.abs(px.depthOf(a) - px.depthOf(b)) > 1) continue; n++; was += Math.abs(bright(today(a)) - bright(today(b))); is += Math.abs(bright(codes[k]) - bright(codes[q]));
         }
-        assert.ok(n > 1500, `${v}: ${n} pairs`); assert.ok(is < 0.25 * was, `${v}: from pixel to pixel ${(was / n).toFixed(2)}, now ${(is / n).toFixed(2)}`);
+        // (a tenth of it in four of the views; d, a wooded mountain seen from below: .24 by 0.3.2's squares, .252 since 0.3.3 walks a far crown's cells, the leaves it adds warm their squares of the heat's grid)
+        assert.ok(n > 1500, `${v}: ${n} pairs`); assert.ok(is < 0.26 * was, `${v}: from pixel to pixel ${(was / n).toFixed(2)}, now ${(is / n).toFixed(2)}`);
     }
 });
 test("infrared: its two passes stop every 240 words read and every 60 pixels blended", () => {
