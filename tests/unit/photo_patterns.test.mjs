@@ -492,6 +492,10 @@ test("patterns: a crown is no salt and pepper: a pixel is like the one over it a
     for (const foot of [0.065, 0.08, 0.1, 0.12]) for (const side of [false, true]) assert.ok(over("oak_leaves", foot, side) > (side ? 0.18 : 0.25), `oak_leaves at ${foot}: ${over("oak_leaves", foot, side)}`);
     // a birch's leaves and gaps take turns texel by texel: averaged, a pixel is like its neighbour where a texel is as wide, and no longer where it covers two; never unlike it (a chequer is dither grain)
     for (const side of [false, true]) { assert.ok(over("birch_leaves", 0.05, side) > 0.25 && over("birch_leaves", 0.065, side) > 0.15, `birch_leaves: ${over("birch_leaves", 0.05, side)}, ${over("birch_leaves", 0.065, side)}`); for (const foot of [0.08, 0.1, 0.12, 0.15]) assert.ok(over("birch_leaves", foot, side) > -0.1, `birch_leaves at ${foot}: ${over("birch_leaves", foot, side)}`); }
+    // what tells a birch's lattice from patches and from noise: the pixel TWO further on is unlike this one, 8 to 16 blocks off, across and down. The game's own crown a dozen blocks
+    // off has -0.1 (with its light and shade in it); 0.3.2's patches of three and four texels had +0.03 to +0.19 on such a wall, camouflage at 2x zoom; noise has nothing either way
+    const two = (/** @type {number} */ foot, side = false) => { const n = 72, w = wallOf("birch_leaves", foot, n, FOLIAGE).map((row) => row.map((c) => c[1])); return side ? alike(w.flatMap((row) => row.slice(2)), w.flatMap((row) => row.slice(0, -2))) : alike(w.slice(2).flat(), w.slice(0, -2).flat()); };
+    for (const foot of [0.05, 0.065, 0.08, 0.1]) for (const side of [false, true]) assert.ok(two(foot, side) < -0.12, `birch_leaves at ${foot}: ${two(foot, side)} two pixels on`);
     // rows run from the top down: over an oak's light texel lies the dark between the clumps, under it the clump's own leaves
     { const t = texels("foliage")[0]; let up = 0, down = 0, n = 0; for (let k = 0; k < 256; k++) if (t[k] > 0.9) { n++; up += t[(k + 240) & 255]; down += t[(k + 16) & 255]; } assert.ok(n > 20 && down > up + 0.3 * n, `foliage: ${up / n} over, ${down / n} under`); }
 });
