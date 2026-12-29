@@ -11,6 +11,8 @@ import { developSteps } from "../../src/behavior_pack/scripts/core/photo/draw.js
 import { enlarge, enlargeRows, HOLE, holeSteps, moreTables, startEnlarge } from "../../src/behavior_pack/scripts/core/photo/enlarge.js";
 import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
 import { codeRgb } from "../../src/behavior_pack/scripts/core/photo/palette.js";
+import { packSteps } from "../../src/behavior_pack/scripts/core/photo/picture_text.js";
+import { P3_ROOM } from "../../src/behavior_pack/scripts/core/codec.js";
 import { OWNER } from "../../src/behavior_pack/scripts/core/photo/compose.js";
 import { depthDistance, depthOf } from "../../src/behavior_pack/scripts/core/pixel.js";
 import * as px from "../../src/behavior_pack/scripts/core/pixel.js";
@@ -334,4 +336,15 @@ test("draw: a hole in leaves seen large is a slit, half its texel: as much sky s
     // a trunk two blocks behind one layer of leaves: four blocks off it showed on 4 % of the leaves, twice the game's
     const bark = (/** @type {number} */ z) => { const c = crown("oak_leaves", z, (w) => w.fill(-1, 55, z + 2, 0, 69, z + 2, "oak_log"), 1); return (c.holes.get("oak_log") ?? []).length / c.leaves; };
     assert.ok(bark(4) < 0.027 && bark(4) > 2 * bark(8), `${bark(4)} at four blocks, ${bark(8)} at eight`);
+});
+
+test("draw: a crown that fills the picture fits its snapshot with room to spare, in colour and in black and white", () => {
+    // a wall of leaves three blocks thick, 5 to 10 blocks off: nothing but crown in the picture, a texel two pixels wide to one. The room is the snapshot's less its own text, about
+    // 17,100 signs. With every step of the tile's tones up to a box of 0.8 texels (0.3.3's first try) a birch took 15,500 and 17,100 signs 5 and 6 blocks off, three times 0.3.2's,
+    // and in black and white the ladder made both simpler; now 12,700 to 13,900, and 0.3.2's own worst is 14,600 (a birch nine blocks off)
+    for (const [type, z] of /** @type {[string, number][]} */ ([["birch_leaves", 5], ["birch_leaves", 6], ["birch_leaves", 10], ["oak_leaves", 6]])) {
+        const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), LEAFY); w.fill(-60, 20, z, 60, 110, z + 2, type);
+        const f = shot("wall", adapter, 3, { tod: 6000, yaw: 0, pitch: 0, reach: 96 });
+        for (const p of /** @type {const} */ (["color", "bw"])) { const q = pictureOf(f, [240, 180], p), packed = run(packSteps(q.codes, q.w, q.h, P3_ROOM - 900)); assert.equal(packed.step, 0, `${type} ${z} blocks off, ${p}: made simpler`); assert.ok(packed.pic.length < 15000, `${type} ${z} blocks off, ${p}: ${packed.pic.length} signs`); }
+    }
 });

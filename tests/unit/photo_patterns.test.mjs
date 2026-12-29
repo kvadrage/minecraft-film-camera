@@ -425,6 +425,15 @@ test("patterns: near by a crown is as strong as the game's, and falls as the gam
     // a spruce's weave is one cell a pixel, not averaged: at full contrast its marks stood out half as strong again as in the game
     const k = contrast("spruce_leaves", 2, 0.02) / contrast("spruce_leaves", 2, 0.0625); assert.ok(k > 0.999 && k < 1.2, `spruce_leaves: ${k}`);
 });
+test("patterns: a crown has every step of its tile's tones where a texel is two pixels wide and more, and every other one beyond", () => {
+    const tones = (/** @type {string} */ type, /** @type {number} */ foot) => new Set(wallOf(type, foot, 72, FOLIAGE).flat().map((c) => c[1].toFixed(5))).size;
+    // a pixel that lies on a leaf and on a gap has a tone between theirs, one of the tile's own steps: at 2x zoom, or up to five blocks off (half a texel a pixel: 0.03125 of a block).
+    // Kept up to seven blocks (a box of 0.8 texels), a crown that fills the picture took three times 0.3.2's signs and the ladder made it simpler (photo_draw.test), for nothing the eye sees
+    for (const [type, some] of /** @type {[string, number][]} */ ([["oak_leaves", 5], ["birch_leaves", 6]])) {
+        for (const foot of [0.02, 0.03]) assert.ok(tones(type, foot) > some + 1, `${type} at ${foot}: ${tones(type, foot)} tones`);
+        for (const foot of [0.033, 0.04, 0.05, 0.065]) assert.ok(tones(type, foot) <= some, `${type} at ${foot}: ${tones(type, foot)} tones`);
+    }
+});
 test("patterns: near by an oak is clumps and a birch a fine lattice of leaves and gaps, as in the game; neither is an even weave", () => {
     const beside = (/** @type {string} */ name, by = 1) => likeness(name, (x, y) => (y << 4) | ((x + by) & 15)), below = (/** @type {string} */ name, by = 1) => likeness(name, (x, y) => (((y + by) & 15) << 4) | x);
     const aslant = (/** @type {string} */ name) => (likeness(name, (x, y) => (((y + 1) & 15) << 4) | ((x + 1) & 15)) + likeness(name, (x, y) => (((y + 1) & 15) << 4) | ((x + 15) & 15))) / 2;
