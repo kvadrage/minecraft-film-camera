@@ -294,7 +294,7 @@ rehearsal's fixes, and this branch's is 0.2.1's; the v0.2.1-beta tag's copy of t
   the near trees and the block patterns hold, far trees and the water's floor do not yet, and it set pale hills into clear skies (F201,
   F203): 0.3.2, in the manifests since then; its second look round (trees, water, blocks, in three worktrees) was joined the same day. It passed every
   server gate and was seen in the real game that day (F204–F206): better than 0.3.1, but in rain a far mountain is cut into three peaks: 0.3.3
-  (src is fixed under 0.3.2: it is imported). Not yet: any device.
+  (src is fixed under 0.3.2: it is imported), in the manifests since 2026-12-28. Not yet: any device.
 v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.1-RN.md`):
 - **Picture size 160×120** (`engine/capture_world.js` CAPTURE_SIZE, one line; the owner asked for samples first — the
   retail walk's pictures go to him with the question); `core/codec.js` FRAME_SIZES also has 120×90, 96×43 and v0.1's
@@ -554,7 +554,7 @@ Integration choices for the v0.1.2 beta (2026-12-13, the lead's — reversible, 
 ## File structure
 ```
 src/behavior_pack/
-  manifest.json            ← v0.3.2 (its description names it too); metadata (authors, license, url) — store pages
+  manifest.json            ← v0.3.3 (its description names it too); metadata (authors, license, url) — store pages
                              read it
   scripts/main.js          ← events, persistence, isAdmin, wiring; fail-closed init on worldLoad
   scripts/commands.js      ← /filmcam:… custom commands (GameDirectors, cheatsRequired:false, own isAdmin guard)
@@ -2975,6 +2975,12 @@ skeptic. No device seen):
 - F206 (by eye) Hold: cane, water from above, block patterns, hills by day, night. Borderline: low and near water (flat bed), near trees (birch at 2x softer than
   0.3.1's), sunset. Not yet: far trees (crowns run together, a spruce is a thin spike), rain. In four game views the GAME's own mountain had see-through holes (cause
   unknown): compare with the 0.3.1 walk's views there.
+- F207 (why F201 found no rule, and F204's "fault" in rain; fitted on 2026-12-28 to the 0.3.1 walk's eight far views in their real order, NOT yet seen
+  on purpose in the game) The client's far land depends on the player's path. A chunk is drawn once it lay within dx2 + dz2 < 49 of a chunk the player stood in
+  (the load rule: LAND_CHUNKS is right for a fresh arrival), and it STAYS drawn until its centre is about 120 blocks (7.5 chunks) from the player: kept at 113.9
+  to 117.8 blocks in five cases, gone at 121.4 to 129 in eight. Both walks reached the rain pose from the poses beside it, a chunk away, so the game still held
+  the mountain's back chunks (d2 50 and 52), loaded from there. Arriving from far away, the game should show the photo's three peaks. So: no rule by weather,
+  and a walk must reach every far view FRESH (from more than 16 chunks away, then wait for the land), or its game views show what the path left behind.
 
 ## Testing
 - The new drawing (0.3, 2026-12-24): `node --test tests/unit/photo_*.test.mjs` and, after a change of the palette or the
