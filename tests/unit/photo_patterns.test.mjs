@@ -413,9 +413,14 @@ test("patterns: a crown is green with dark gaps in it, not dark with light bars 
 });
 test("patterns: near by a crown is as strong as the game's, and falls as the game's does where its leaves run into one pixel", () => {
     // the game's own picture made as small as a photo: a birch's brightness strays by 0.43 of its mean at 2x zoom (a texel two pixels wide) and by 0.30 at a texel a pixel, an oak's by
-    // 0.33 at two thirds of a texel a pixel and by 0.27 at one. 0.3.2 had one strength for both, 0.32 and 0.3: weak near by, and in patches
-    for (const [type, near, one] of /** @type {[string, number, number][]} */ ([["oak_leaves", 0.4, 0.3], ["birch_leaves", 0.45, 0.3]])) {
-        const a = contrast(type, 2, 0.02), b = contrast(type, 2, 0.0625); assert.ok(Math.abs(a - near) < 0.03, `${type}: ${a} near by`); assert.ok(Math.abs(b - one) < 0.03, `${type}: ${b} at a texel a pixel`);
+    // 0.33 at two thirds of a texel a pixel and by 0.27 at one. 0.3.2 had one strength for both, 0.32 and 0.3: weak near by, and in patches. At a texel a pixel a crown has five
+    // tones where the game has hundreds: for the game's step from one pixel to the next (0.22 of the mean an oak, 0.26 a birch) it strays a little more than the game, 0.33 and 0.32
+    for (const [type, near, one] of /** @type {[string, number, number][]} */ ([["oak_leaves", 0.4, 0.33], ["birch_leaves", 0.45, 0.32]])) {
+        const a = contrast(type, 2, 0.02), b = contrast(type, 2, 0.0625); assert.ok(Math.abs(a - near) < 0.03, `${type}: ${a} near by`); assert.ok(Math.abs(b - one) < 0.02, `${type}: ${b} at a texel a pixel`);
+        /** The mean step from a pixel to the one beside it and the one over it, as a share of the mean. */
+        const step = (/** @type {number} */ foot) => { const n = 72, w = wallOf(type, foot, n, FOLIAGE).map((row) => row.map((c) => c[1])), mean = w.flat().reduce((x, y) => x + y, 0) / (n * n); let sum = 0; for (let y = 1; y < n; y++) for (let x = 1; x < n; x++) sum += Math.abs(w[y][x] - w[y][x - 1]) + Math.abs(w[y][x] - w[y - 1][x]); return sum / (2 * (n - 1) ** 2) / mean; };
+        // a dozen blocks off (0.07 to 0.08): the game's 0.22 and 0.26; 0.3.2's and a weaker middle stretch had two thirds of it
+        assert.ok(Math.abs((step(0.07) + step(0.08)) / 2 - (type === "oak_leaves" ? 0.22 : 0.26)) < 0.03, `${type}: ${step(0.07)}, ${step(0.08)}`);
     }
     // a spruce's weave is one cell a pixel, not averaged: at full contrast its marks stood out half as strong again as in the game
     const k = contrast("spruce_leaves", 2, 0.02) / contrast("spruce_leaves", 2, 0.0625); assert.ok(k > 0.999 && k < 1.2, `spruce_leaves: ${k}`);
