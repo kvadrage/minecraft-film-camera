@@ -268,11 +268,9 @@ const THING_DARK = 0.062;
  * one, a hard upright seam in mid-wall. Not through the water's side either: nothing was measured there, and the side of falling water is too dark as it is.
  * hue: 1 where only the lightness changes from face to face (oneHue). tint: what the mix of bed and water lacks to the game's: a river, whose water is a deeper blue than a pond's (its blue less its
  * red: none at the first of `lean`, wholly from the second on), is a little bluer; sand by a hair always, or it falls among the palette's pinkish greys. streak: how much stronger the ripple is over
- * it: weaker, most streaks over a pond's sand stayed on the sand's own tone; over a dark bed so strong ones are confetti. grey: how much greyer than the face a dark mark of the grain may be
- * (toneBeside): over sand its own grey shows, and the table has nothing else near a pond's sand; over earth the water is a deep blue, where a greyer speck reads purple. (A light mark is the
- * water's, GREYER: on sand a lighter grey was white dots.) mark: how much of the bed's light a mark adds in night vision.
+ * it: weaker, most streaks over a pond's sand stayed on the sand's own tone; over a dark bed so strong ones are confetti. mark: how much of the bed's light a mark adds in night vision.
  */
-const EARTHEN = { face: [1.03, 0.9, 1, 1, 0.86, 0.86], river: 0.95, corner: 0.06, hue: 1, streak: 1, lean: [0.71, 0.85], tint: [0, -0.01, 0.02], grey: 2, mark: 0.3 }, SANDY = { face: [1.2, 1, 1.33, 1.33, 1.12, 1.12], river: 1, corner: 0, hue: 0, streak: 1.4, lean: [-1, 0], tint: [0, 0, 0.025], grey: 6, mark: 0 };
+const EARTHEN = { face: [1.03, 0.9, 1, 1, 0.86, 0.86], river: 0.95, corner: 0.06, hue: 1, streak: 1, lean: [0.71, 0.85], tint: [0, -0.01, 0.02], mark: 0.3 }, SANDY = { face: [1.2, 1, 1.33, 1.33, 1.12, 1.12], river: 1, corner: 0, hue: 0, streak: 1.4, lean: [-1, 0], tint: [0, 0, 0.025], mark: 0 };
 /** What was built keeps its tile, at BOLD, its own hues, and faces further apart: with earth's the steps in a white pool could not be told from its floor. */
 const BUILT = { ...EARTHEN, face: [1.15, 0.83, 0.96, 0.96, 0.81, 0.81], river: 1, corner: 0.12, hue: 0, mark: 0 };
 const SAND = /^(red_)?sand$/, BOLD = 0.5;
@@ -289,28 +287,31 @@ export const drawsBed = (P, s) => s.kind === 2 && kindUnder(P.state, s).own;
  * The grain of a natural bed. The game's water made as small as a photo is nowhere plain: from pixel to pixel it goes by 0.9 to 1.3 L* across and 1.1 to 1.8 down, in specks a pixel or two long, a
  * little lighter or darker than the bed (the bed's own texels and the water's pattern over them, 3 to 15 blocks away); the photo's bed was flat faces with hard edges, a fifth to two thirds as restless. The table of
  * colours has no tone so near a bed's own (its codes lie 3 to 8 apart there), so the grain is drawn in the table's own steps: of the bed's cells GRAIN are a tone darker and as many a tone lighter,
- * the tone being the code's next one that way (palette.js toneBeside; where the table has none, no mark: a pond's sand has no lighter one, its sides often neither). A cell is the block's own texels
+ * the tone being the code's next one that way and of its own colour (palette.js toneBeside; where the table has none, no mark: a pond's sand has none either way, the north and south sides of
+ * its earth no lighter one). A cell is the block's own texels
  * in its own rows, 1, 2, 4 or 8 each way, as many as a pixel covers: a mark is a pixel or two and stays where it is on the block (while the cells are of one size). None where a pixel covers more than the second GRAIN_MOST texels,
  * fewer from the first on; fewer from the first GRAIN_DEEP blocks of depth on and none from the second (a deep floor is as calm as the water round it), and as the bed gives way with the distance
  * (BED_NEAR). Never on a streak: it would cut the line. Not by night: a bed under torches has a tone for every step of their light, each with tones of its own beside it (a pond by a torch-lit
  * farm: 8 colours more for 44 marks, in a picture that had 504 of the 512 a snapshot holds), and the game's water is plain in the dark. Night vision's tones are its greens, where the table's
  * next tone means nothing: there a mark of either kind is the bed lighter by `mark` of its light, as 0.3.2's crumbs were (earth alone: on sand that was confetti), by day and by night.
  * Tried: every texel a little lighter or darker by a hash, left to the table (a pond's floor lies between two of its codes: a camouflage of L* 48 and 56); the nearest code whatever its hue (pink and
- * violet specks on sand); any code in the plane of the water's and the bed's colours (white dots on sand, purple ones in a river); more marks where the tone's step is small, and steps under 2 (weak
- * marks cost the snapshot what strong ones do). GRAIN is what the 22 scenes' snapshots have room for (CLAUDE.md, the snapshot's bytes): a quarter is nearer the game on earth, and grey confetti on a
- * pond's sand. Before 0.3.3 earth had crumbs instead: a quarter of the cells lighter by a share of the bed's light, none on sand, none past six or seven blocks.
+ * violet specks on sand); any code in the plane of the water's and the bed's colours (white dots on sand, purple ones in a river); a tone up to 6 greyer for a dark mark on sand (the only tone the
+ * table has near a pond's sand: brownish specks that read as dirt, where the game has soft bands a little lighter and bluer); a tone up to 3.6 and more richer (petrol specks on a pond's earth,
+ * teal ones on clay and gravel); more marks where the tone's step is small, and steps under 2 (weak marks cost the snapshot what strong ones do). GRAIN is what the 22 scenes' snapshots have
+ * room for (CLAUDE.md, the snapshot's bytes): a quarter is nearer the game on earth. Before 0.3.3 earth had crumbs instead: a quarter of the cells lighter by a share of the bed's light, none
+ * on sand, none past six or seven blocks.
  */
-const GRAIN = 0.125, GRAIN_MOST = [4, 8], GRAIN_DEEP = [4, 7], GREYER = 2;
+const GRAIN = 0.125, GRAIN_MOST = [4, 8], GRAIN_DEEP = [4, 7];
 /**
  * The two marks of a bed's code, the darker and the lighter, each its colour and its code, or null where the table has no such tone: the table's own, so asked once and kept for every picture.
  * The mark's code goes with it to where the colour picture asks for it (code, A.toned): with every mark looked up as any colour, and the bed's own colour found anew by the pixel after it, the
  * water's steps were a twentieth longer (7 of 10 colours of near water lie between two codes, which is the table's slow way).
  */
 const TONES = new Map();
-function tonesOf(own, grey) {
-    const key = own * 16 + grey; let v = TONES.get(key); if (v !== undefined) return v;
+function tonesOf(own) {
+    let v = TONES.get(own); if (v !== undefined) return v;
     // (the code is the one the table gives the tone's colour when asked: two codes may share a colour)
-    const of = (/** @type {number} */ tone) => { if (tone === own) return null; const c = codeRgb(tone).map((x) => x / 255); return [c[0], c[1], c[2], codeOf(c)]; }; TONES.set(key, v = [of(toneBeside(own, false, grey)), of(toneBeside(own, true, GREYER))]); return v;
+    const of = (/** @type {number} */ tone) => { if (tone === own) return null; const c = codeRgb(tone).map((x) => x / 255); return [c[0], c[1], c[2], codeOf(c)]; }; TONES.set(own, v = [of(toneBeside(own, false)), of(toneBeside(own, true))]); return v;
 }
 /** What a pixel of the bed is in the grain: -1 a darker mark, 1 a lighter one, 0 the bed itself. share: how many of the cells have a mark of each kind here. */
 function grainOf(s, p, share) {
@@ -502,7 +503,7 @@ export function through(P, q, out) {
     const crest = ripple(P, q, t), w = (1 + crest * (kind === null ? 1 : 1 + (kind.streak - 1) * near)) * (onLedge(P, q) ? LEDGE + (LEDGE_FAR - LEDGE) * Math.min(1, Math.max(0, (t - FALL_FAR[0]) / (FALL_FAR[1] - FALL_FAR[0]))) : FALL[q.water.dir] ?? 1), lean = near * river;
     for (let n = 0; n < 3; n++) out[n] = (T[n] * m * w + c[n] * k) * f[n] * (lean === 0 ? 1 : 1 + kind.tint[n] * lean);
     // a mark of the grain has the table's next tone beside the colour's own; never on a streak, nor where the strip of bank is drawn (there its tone was asked of the table for nothing)
-    if (!bank(P, q, f, out) && grain !== 0 && crest <= 0 && A.levels === null) { const tone = tonesOf(codeOf(out), kind.grey)[grain > 0 ? 1 : 0]; if (tone !== null) { out[0] = tone[0]; out[1] = tone[1]; out[2] = tone[2]; A.toned = tone; } }
+    if (!bank(P, q, f, out) && grain !== 0 && crest <= 0 && A.levels === null) { const tone = tonesOf(codeOf(out))[grain > 0 ? 1 : 0]; if (tone !== null) { out[0] = tone[0]; out[1] = tone[1]; out[2] = tone[2]; A.toned = tone; } }
     if (g !== null && q.glassPoint.t < t) stain(g, q.glassPoint, f, out);
     return t;
 }

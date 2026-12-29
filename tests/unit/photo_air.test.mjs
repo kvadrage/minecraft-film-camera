@@ -318,7 +318,7 @@ const watered = (/** @type {any} */ P, /** @type {number[]} */ w) => { const v =
 /** Colours by how many pixels have each, the most common first: a face's own tone, then its marks. */
 const tones = (/** @type {number[][]} */ v) => { const n = new Map(); for (const c of v) { const key = c.map((x) => Math.round(x * 1e7)).join(); n.set(key, (n.get(key) ?? 0) + 1); } return [...n].sort((a, b) => b[1] - a[1]).map(([key, count]) => ({ c: key.split(",").map((x) => +x / 1e7), count })); };
 /** The table's tones beside a colour's own code, darker and lighter, as colours (null: the table has none), and whether a colour is one of the table's own. */
-const beside = (/** @type {number[]} */ c, /** @type {number} */ grey) => [false, true].map((up) => { const own = codeOf(c), t = toneBeside(own, up, grey); return t === own ? null : codeRgb(t).map((x) => x / 255); });
+const beside = (/** @type {number[]} */ c) => [false, true].map((up) => { const own = codeOf(c), t = toneBeside(own, up); return t === own ? null : codeRgb(t).map((x) => x / 255); });
 const same = (/** @type {number[] | null} */ a, /** @type {number[]} */ b) => a !== null && a.every((x, n) => Math.abs(x - b[n]) < 1e-6), ofTable = (/** @type {number[]} */ c) => same(codeRgb(codeOf(c)).map((x) => x / 255), c);
 /** A colour of water over a bed: more blue than red (the dry strip of bank over it is the ground's own). */
 const wet = (/** @type {{ c: number[] }} */ t) => t.c[2] > t.c[0];
@@ -390,12 +390,12 @@ test("air: each face of the near bed has one tone, so no step of the palette cut
     for (const bed of ["sand", "dirt"]) for (const yaw of [0, 35]) for (const water of [null, POND]) {
         const f = pool(bed, 3, 3, yaw, 40), with_ = (/** @type {any} */ P) => (water === null ? P : watered(P, water)), still = byFace(with_(aired(f, { ripple: 0 }))), live = byFace(with_(aired(f))); assert.ok(still.length > 12, `${still.length} faces`);
         for (const v of still) {
-            const [own, ...rest] = tones(v), marks = beside(own.c, bed === "sand" ? 6 : 2), l = rest.filter(wet);   // (the rest is the dry strip of bank over the water)
+            const [own, ...rest] = tones(v), marks = beside(own.c), l = rest.filter(wet);   // (the rest is the dry strip of bank over the water)
             assert.ok(own.count > 0.6 * (own.count + l.reduce((n, t) => n + t.count, 0)), `${bed} ${yaw}: ${own.count} of ${v.length} have the face's tone`);
             for (const t of l) assert.ok(marks.some((m) => same(m, t.c)), `${bed} ${yaw}: ${t.c} on a face of ${own.c} is no tone beside it`); if (l.length > 0) grained++;
         }
         for (const v of live) {
-            const [own, ...rest] = tones(v), marks = beside(own.c, bed === "sand" ? 6 : 2), l = rest.filter(wet);
+            const [own, ...rest] = tones(v), marks = beside(own.c), l = rest.filter(wet);
             // (the streaks' mean is taken off by a little less where a pixel grows wider than they are: the bed's tone there is a hair lighter, and has the table's tones of its own beside it)
             assert.ok(own.count + l.filter((t) => Math.abs(sum(t.c) / sum(own.c) - 1) < 0.005).reduce((n, t) => n + t.count, 0) > 0.4 * (own.count + l.reduce((n, t) => n + t.count, 0)), `${bed} ${yaw}: a face's tone is the largest part of it, under marks of two kinds and streaks`);
             for (const t of l) assert.ok(marks.some((m) => same(m, t.c)) || ofTable(t.c) || sum(t.c) > sum(own.c) * 0.995, `${bed} ${yaw}: ${t.c} is darker than the face and no mark of its grain`);
@@ -416,7 +416,7 @@ test("air: light and dark faces of an earthen bed differ in lightness alone: one
 /** How many of 16 blocks' places (4,096) of a face are marks of its grain, and how many kinds of mark the table has for its tone (0 to 2). */
 function grain(/** @type {any} */ P, /** @type {string} */ type, /** @type {number} */ dir, /** @type {number} */ t, /** @type {number} */ way, /** @type {number[]} */ c, more = {}) {
     const all = []; for (let cx = 0; cx < 16; cx++) for (let n = 0; n < 256; n++) all.push(under(P, type, dir, t, way, c, c, { u: ((n & 15) + 0.5) / 16, v: ((n >> 4) + 0.5) / 16, cx, ...more }));
-    const [own, ...rest] = tones(all), marks = beside(own.c, /^minecraft:(red_)?sand$/.test(type) ? 6 : 2); for (const m of rest) assert.ok(marks.some((x) => same(x, m.c)), `${type} ${dir}: ${m.c} beside ${own.c}`);
+    const [own, ...rest] = tones(all), marks = beside(own.c); for (const m of rest) assert.ok(marks.some((x) => same(x, m.c)), `${type} ${dir}: ${m.c} beside ${own.c}`);
     return { own: own.c, marks: rest.reduce((n, m) => n + m.count, 0), kinds: marks.filter((m) => m !== null).length, dark: rest.filter((m) => same(marks[0], m.c)).reduce((n, m) => n + m.count, 0) };
 }
 const BROWN = [0.53, 0.38, 0.26], PALE = [0.82, 0.77, 0.61], STONY = [0.49, 0.49, 0.49];
@@ -472,7 +472,8 @@ test("air: natural ground under water has a grain that belongs to the block: of 
         for (const more of [{ water: side }, { part: OWNER }]) for (let n = 0; n < 256; n++) assert.ok(!ofTable(under(P, "minecraft:dirt", 4, 2, 3, BROWN, BROWN, { u: ((n & 15) + 0.5) / 16, v: ((n >> 4) + 0.5) / 16, ...more })), JSON.stringify(Object.keys(more)));
         for (let n = 0; n < 256; n++) assert.ok(!ofTable(under(P, "minecraft:oak_planks", 4, 2, 3, [0.61, 0.5, 0.31], [0.6, 0.49, 0.3], { u: ((n & 15) + 0.5) / 16, v: ((n >> 4) + 0.5) / 16 })), "a tile keeps its painter's colours");
     }
-    assert.ok(both > 10 && one > 40 && none > 0, `${both} faces with marks both ways, ${one} with one kind, ${none} with none: the table decides`);
+    // (a river's earth has a tone either way or one, a pond's often none, sand hardly ever one: the table decides)
+    assert.ok(both > 4 && one > 40 && none > 20 && none < 70, `${both} faces with marks both ways, ${one} with one kind, ${none} with none`);
     // a mark never stands on a streak, or the line is cut: where planks, which have no grain, show a streak, earth shows that streak, with the water's colour and no colour of the table
     const pool12 = pool("stone", 3, 12), [live, still] = [aired(pool12), aired(pool12, { ripple: 0 })].map((Q) => watered(Q, RIVER)); let cut = 0, kept = 0, left = 0;
     for (let n = 0; n < 3000; n++) {
@@ -482,7 +483,7 @@ test("air: natural ground under water has a grain that belongs to the block: of 
     }
     assert.ok(cut > 20 && kept > 0.9 * left && left > 200, `${cut} marks gave way to a streak, ${kept} of ${left} beside the streaks stayed`);
     // a mark brings its code along (it is not looked up again): the very code the table gives its colour
-    for (const bed of ["sand", "dirt"]) { const Q = watered(aired(pool(bed, 3, 3, 35, 40)), POND), c = [0, 0, 0]; let marks = 0; for (let k = 0; k < Q.w * Q.h; k++) { if (!watery(Q, k)) continue; picturePixel(Q, k % Q.w, (k / Q.w) | 0, c); if (ofTable(c)) marks++; assert.equal(air.code(Q, c, k % Q.w, (k / Q.w) | 0), codeOf(c), `${bed}: pixel ${k}`); } assert.ok(marks > 300, `${bed}: ${marks} marks`); }
+    for (const [bed, water] of /** @type {[string, number[]][]} */ ([["dirt", POND], ["dirt", RIVER], ["gravel", RIVER]])) { const Q = watered(aired(pool(bed, 3, 3, 35, 40)), water), c = [0, 0, 0]; let marks = 0; for (let k = 0; k < Q.w * Q.h; k++) { if (!watery(Q, k)) continue; picturePixel(Q, k % Q.w, (k / Q.w) | 0, c); if (ofTable(c)) marks++; assert.equal(air.code(Q, c, k % Q.w, (k / Q.w) | 0), codeOf(c), `${bed}: pixel ${k}`); } assert.ok(marks > 300, `${bed}: ${marks} marks`); }
     const P = aired(pool("stone", 3, 12), { ripple: 0 });
     const s = { kind: 2, type: "minecraft:dirt", dir: 0, plane: 60, part: 0, tint: null, cell: null }, draws = (/** @type {any} */ change) => air.drawsBed(P, { ...s, ...change });
     assert.equal(draws({}), true); for (const change of [{ type: "minecraft:oak_planks" }, { type: "otheraddo:dirt" }, { plane: 60.5 }, { part: OWNER }, { kind: 3 }, { cell: [0, 0, 0] }]) assert.equal(draws(change), false, JSON.stringify(change));
