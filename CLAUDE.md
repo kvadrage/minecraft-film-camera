@@ -897,7 +897,7 @@ of script time over 19–22 ticks at 20 TPS (v0.1, 80×60 at 5 ms: 0.35–0.66 s
 160×120 picture 28–56 ms by process (IR 2), P2 encode 8–11 ms, decode 2–3, glyph body 4–6. **The viewers' lane** (0.3;
 viewer_flow.js, outside the queue): negatives and P3 pictures are made in ONE list for all players, first come first served,
 one job at a time, LANE_MS 20 ms a tick while the work queue is idle, 10 while it works, 5 at captureLoad light; after 10
-ticks the waiting player reads a percentage (NEGATIVE_STEPS 1745, OPENING_STEPS 105: just over the most steps any of the
+ticks the waiting player reads a percentage (NEGATIVE_STEPS 1747, OPENING_STEPS 105: just over the most steps any of the
 fixture's 25 films takes, engine_viewer.test); one negative a player is made ahead, only while the queue is idle and after
 every picture somebody waits for; the cache holds glyph texts only, 32 entries and at most 8 × 43,200 pixels.
 **The new drawing (0.3; `docs/v0.3-PLAN.md`):** `engine/capture_world.js` PHOTO_CORE "photo" shoots films with `core/photo`;
@@ -1015,11 +1015,21 @@ the proof counts. The rest is the shot's and stays: a tier with no ray through i
 into a block of its own). Tried and dropped: counting a block as missed when a finer ray only clips it (slits of sky through a crown wherever a trunk or an unmet leaf stood behind); dropping the ends of a guessed layer by their
 place on the screen (a wrong block stayed in slanting views), or whole layers without a trunk (a tree in slices); the record of the ray that proved a guess wrong as the pixel's own (the notches filled with leaf again); a side seen
 from its edge going on a pixel past the block that was met (more than twice as many leaves where none stand). In the three made-up woods of photo_crowns.test, against what every finer ray meets (7,910 pixels of far leaves): missing
-5.6 % → 3.3 %, a leaf where none stands 1.4 % → 0.4 %, the very side that stands there 88.4 % → 93.4 % (the finest setting 2.8 → 2.1, 2.3 → 0.3, 92.6 → 96.0; the cheaper 5.0 → 3.0, 1.8 → 0.6, 89.7 → 93.3); what is left are blocks no ray met. Cost (node --jitless, the 22 poses): the enlargement 915 → 959 ms, whole developments about 1 % more
-CPU time (0.4 to 1.2 in four passes, the same code twice ±0.3; by the clock of a loaded machine not to be told; negatives: 477 → 513, 1 to 2 %), leafSteps up to 9 steps of at most 0.7 ms (a step for every 1,024 leaves of the shot looked at, every 512 put in their cells, every 64 guesses asked and every guess of a spruce found out: a view filled by a far wall of leaves takes 70 to 140 short ones, 8 to 11 ms; a negative with far crowns takes that many more steps; NEGATIVE_STEPS is the percentage's measure, and the fixture's film of the most steps, with 11 pixels of far leaves, takes none more); 15 signs more over
-the 22 snapshots, none simpler, far-hills 16,774, water-low 16,097. Check trees-far (the left spruce's tiers, the tier ends of the big one, the right birch's top), village (the roof corners beside the bush and
+5.6 % → 3.3 %, a leaf where none stands 1.4 % → 0.4 %, the very side that stands there 88.4 % → 93.4 % (the finest setting 2.8 → 2.1, 2.3 → 0.3, 92.6 → 96.0; the cheaper 5.0 → 3.0, 1.8 → 0.6, 89.7 → 93.3); what is left are blocks no ray met.
+Cost (node --jitless, the 22 poses, the least time of every step over seven runs, 0.3.2 and 0.3.3 in turn; one run on a loaded machine tells nothing): developments 1.4 % longer in all (3,698 → 3,749 ms; savanna-forest, the most
+far leaves, 6 %), negatives 2.1 % (1,875 → 1,914). **No step is longer than it was**; two were in the first cut. The look through the shot's pixels ran on into the first row's step (0.72 ms for 0.48 in a picture without
+one far leaf): it is a step of its own now, with or without a far leaf, and its tables are made with the first far leaf (LOOKED 14,000 pixels a step, a leaf that is looked at counting as LEAF_LOOK 9 of them and a far one as
+LEAF_FAR 8 more). That is one step more in every picture with leaves: NEGATIVE_STEPS 1745 → 1747 (the fixture's film of the most steps takes 1,746 with its body; it stood at 1,745 of 1,745). And a row beside far leaves was
+up to a half longer than any row before (0.72 ms for 0.51 in water-low's woods: a pixel beside a far leaf asks leafOf, often hillOf first, and a walk costs as much as two squares), so such a row is two steps (`rowSteps`,
+`rowParts`: a row's work is reckoned as its pixels and CROWN_WORK 1/20 times the root of the far leaves in the two rows of the shot round it more, a step holds ROW_MOST 242: at 240 wide every row beside a far leaf, a
+negative's row of 160 from 106 far leaves on, so that one may take what a row of 240 took). The 22 developments take 53,520 → 54,303 steps, the negatives 32,679 → 32,810; the longest step of every pose is within 0.01 ms of
+what it was (0.36 to 0.67), of every negative within 0.03. leafSteps takes up to 10 steps of at most 0.37 ms in the 22 (besides the look a step for every 512 leaves put in their cells, every GUESSES 32 guesses asked, every
+guess of a spruce found out, every SOUGHT 128 found out for which what stands behind is sought); a view filled by a far wall or lattice of leaves takes 70 to 120 short ones, a lattice of spruce with trunks behind 870, none
+over 0.4 ms (the first cut: 0.9 and 2.4 in its last step). A negative with far crowns takes that many more steps and stands at 99 % so much longer. 25 signs more over
+the 22 snapshots (259,306), none simpler, far-hills 16,774, water-low 16,104. Check trees-far (the left spruce's tiers, the tier ends of the big one, the right birch's top), village (the roof corners beside the bush and
 beside the big crown: no notch; the far tree's trunk under its crown), farm-rain (the roof's edge over the bush), lake-air (crowns from above: their far rims over lawn and water), savanna-forest and water-low
-(the most far leaves), and infrared's specks (photo_processes: a wooded mountain from below went from .24 to .252 of the test's measure, bound .26: the leaves that are added warm their squares of the heat's grid).
+(the most far leaves), and infrared's specks (photo_processes: a wooded mountain from below went from .24 to .252 of the test's measure, bound .26: the leaves that are added warm their squares of the heat's grid). After a
+change to a step's size, time every step of all 22 and of their negatives: the longest one hid in the pictures without a far leaf.
 **Stairs and slabs** are enlarged by the half square seen (squaresOf), or a roof's risers are two and
 four pixels high in turn. Not in `wholes`: `air.js` asks that which cells are closed to light, and roofs went purple at sunset. **Far hills** (from a pixel of
 0.25 block on, about 39 blocks away): a ray met one face of several, and a mountain was specks. `enlarge.js` hillSteps keeps the earth that was met by columns (EARTH; not BUILT) and

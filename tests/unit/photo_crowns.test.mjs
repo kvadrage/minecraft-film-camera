@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { litWorld, run, shot } from "./photo_golden.mjs";
-import { enlarge, enlargeRows, hillSteps, holeSteps, leafSteps, moreTables, startEnlarge } from "../../src/behavior_pack/scripts/core/photo/enlarge.js";
+import { enlarge, enlargeRows, hillSteps, holeSteps, leafSteps, moreTables, rowParts, rowSteps, startEnlarge } from "../../src/behavior_pack/scripts/core/photo/enlarge.js";
 import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
 import { raysOf, rayInto } from "../../src/behavior_pack/scripts/core/photo/picture.js";
 import { pointOn, createPoint } from "../../src/behavior_pack/scripts/core/photo/surface.js";
@@ -135,15 +135,39 @@ test("crowns: from about 33 blocks on, and never a leaf with holes: nearer the c
     assert.equal(state(60, 32.2).leaves, null);
 });
 
-test("crowns: finding the cells takes a few steps, each short, and none without leaves", () => {
+test("crowns: finding the cells takes a few steps, each short; none without leaves, and the look through a shot with leaves is a step of its own", () => {
     const steps = (/** @type {any} */ S) => { const E = startEnlarge(S.film, S.h, W, H); while (moreTables(E)); run(holeSteps(E)); let n = 0, longest = 0; for (let g = leafSteps(E), t = performance.now(); ; n++) { const q = g.next(), now = performance.now(); longest = Math.max(longest, now - t); t = now; if (q.done) break; } return { n, longest, L: /** @type {any} */ (E.leaves) }; };
     const none = steps(scene((w) => w.fill(-5, 64, 40, 5, 70, 40, "stone"))); assert.deepEqual([none.n, none.L], [0, null]);
-    // near leaves alone, the picture full of them: the holes' pixels are passed over, so one step and no state is left
-    const near = steps(scene((w) => w.fill(-30, 50, 12, 30, 90, 13, "oak_leaves"))); assert.deepEqual([near.n, near.L], [0, null]);
-    // far leaves over half the picture, a flat wall of them (every other pixel a guess): a step for every 1,024 leaves of the shot looked at, every 512 put in their cells and every 64 guesses asked, none long
-    const full = steps(scene((w) => w.fill(-60, 30, 50, 60, 110, 51, "oak_leaves"))); assert.ok(full.L !== null && full.n >= 20 && full.n <= 60, `${full.n}`);
+    // near leaves alone, the picture full of them: the holes' pixels are passed over and no state is left. One step, the look itself: without it that ran on into the first row of the enlargement, and
+    // that step was the longest of a development (0.72 ms for 0.48 in a picture without one far leaf)
+    const near = steps(scene((w) => w.fill(-30, 50, 12, 30, 90, 13, "oak_leaves"))); assert.deepEqual([near.n, near.L], [1, null]);
+    // far leaves over half the picture, a flat wall of them (every other pixel a guess): a step for every 14,000 pixels of the shot passed, a leaf that is looked at counting as 9 and a far one as 17, for
+    // every 512 leaves put in their cells and every 32 guesses asked, none long
+    const full = steps(scene((w) => w.fill(-60, 30, 50, 60, 110, 51, "oak_leaves"))); assert.ok(full.L !== null && full.n >= 65 && full.n <= 75, `${full.n}`);   // (69; 62 if the look through its 6,000 far leaves were one step)
     const few = steps(wood(11, 0)), tiers = steps(scene((w) => spruce(w, -3, 64, 64, 8)));
-    assert.ok(few.L !== null && few.n <= 10 && tiers.L !== null && tiers.L.swap !== null && tiers.n <= 10, `${few.n} ${tiers.n}`); assert.ok(Math.max(full.longest, few.longest, tiers.longest) < 10, `${full.longest} ${few.longest} ${tiers.longest}`);   // (well under 1 ms measured; 10: the machine's own pauses)
+    assert.ok(few.L !== null && few.n >= 2 && few.n <= 12 && tiers.L !== null && tiers.L.swap !== null && tiers.n >= 2 && tiers.n <= 10, `${few.n} ${tiers.n}`); assert.ok(Math.max(full.longest, few.longest, tiers.longest) < 10, `${full.longest} ${few.longest} ${tiers.longest}`);   // (well under 1 ms measured; 10: the machine's own pauses)
+});
+
+test("crowns: a row of the finer picture beside far leaves is enlarged in two steps, a negative's only beside many; the parts give the picture the whole rows give", () => {
+    const S = wood(11, 0), state = (/** @type {number} */ w, /** @type {number} */ h) => { const E = startEnlarge(S.film, S.h, w, h); while (moreTables(E)); run(holeSteps(E)); run(hillSteps(E)); run(leafSteps(E)); return E; };
+    const E = state(W, H), L = /** @type {any} */ (E.leaves), far = (/** @type {any} */ E, /** @type {number} */ J) => { const lo = E.lines.lo[J], hi = E.lines.hi[J]; return E.leaves.rows[lo] + (hi !== lo ? E.leaves.rows[hi] : 0); };
+    // the far leaves are counted by row of the shot: all of them
+    let all = 0; for (let k = 0; k < L.t.length; k++) if (L.t[k] > 0) all++; assert.equal(L.rows.reduce((/** @type {number} */ a, /** @type {number} */ b) => a + b, 0), all); assert.ok(all > 500, `${all}`);
+    let two = 0; for (let J = 0; J < H; J++) { const n = rowParts(E, J); assert.equal(n, far(E, J) === 0 ? 1 : 2, `row ${J}: ${far(E, J)} far leaves, ${n} steps`); if (n === 2) two++; } assert.ok(two >= 20 && two <= 40, `${two}`);
+    // a development's steps (rowSteps): a row a step, a row that is cut a step a half. After the first half the other is untouched, after the second the row is the whole picture's
+    const whole = state(W, H); enlargeRows(whole, 0, H);
+    const halved = Array.from({ length: H }, (_, J) => J).find((J) => rowParts(E, J) === 2 && whole.out.words.subarray(J * W + W / 2, (J + 1) * W).some((/** @type {number} */ v) => v !== 0)) ?? -1; assert.ok(halved > 0, `${halved}`);
+    let steps = 0, at = 0; for (let J = 0; J < halved; J++) at += rowParts(E, J);
+    for (const _ of rowSteps(E)) {
+        steps++; if (steps !== at + 1 && steps !== at + 2) continue; const row = (/** @type {any} */ X, /** @type {number} */ from, /** @type {number} */ to) => X.out.words.slice(halved * W + from, halved * W + to);
+        assert.deepEqual(row(E, 0, W / 2), row(whole, 0, W / 2)); if (steps === at + 1) assert.ok(row(E, W / 2, W).every((/** @type {number} */ v) => v === 0), "the second half before its step"); else assert.deepEqual(row(E, W / 2, W), row(whole, W / 2, W));
+    }
+    assert.equal(steps, H + two);
+    for (const key of ["sid", "over", "light", "ends"]) assert.deepEqual(E.out.rec[key], whole.out.rec[key], key); assert.deepEqual(E.out.words, whole.out.words); assert.deepEqual(E.edge, whole.edge); assert.deepEqual(E.out.rec.surfaces, whole.out.rec.surfaces);
+    // a negative's row is two thirds as long: one step up to 105 far leaves beside it, and never a third
+    const N = state(160, 120); let most = 0, cut = 0; for (let J = 0; J < 120; J++) { const n = rowParts(N, J), r = far(N, J); most = Math.max(most, r); assert.equal(n, r > 105 ? 2 : 1, `row ${J}: ${r} far leaves, ${n} steps`); if (n === 2) cut++; } assert.ok(most > 105 && cut >= 2 && cut <= 20, `${most} ${cut}`);
+    // without far leaves nothing is cut
+    const plain = scene((w) => w.fill(-5, 64, 40, 5, 70, 40, "stone")), P = startEnlarge(plain.film, plain.h, W, H); while (moreTables(P)); run(holeSteps(P)); run(hillSteps(P)); run(leafSteps(P)); for (let J = 0; J < H; J++) assert.equal(rowParts(P, J), 1);
 });
 
 /** A house: plank walls under two courses of stairs (whole blocks in this world; the enlargement takes a stair's face by its half squares, as it does the game's). */

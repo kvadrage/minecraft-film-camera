@@ -5,7 +5,7 @@
 import { settingOf } from "./settings.js";
 import { openFilmSteps } from "./film.js";
 import { frameGround, moreSoft, picturePixels, preparePicture, softPixels } from "./picture.js";
-import { enlargeRows, hillSteps, holeSteps, leafSteps, moreTables, startEnlarge } from "./enlarge.js";
+import { hillSteps, holeSteps, leafSteps, moreTables, rowSteps, startEnlarge } from "./enlarge.js";
 import { BEST, createCompose, endCompose, painterOf, stepCompose } from "./compose.js";
 import * as patterns from "./patterns.js";
 import { bedSteps, blendSteps, crownSteps, lampSteps } from "./air.js";
@@ -14,8 +14,8 @@ import { PROCESSES } from "./processes.js";
 /** What picture.js asks for a colour, by process. Plain objects: an engine without JIT reads them faster than a module's namespace. */
 const surfaces = { ...patterns }, shapes = { painterOf };
 const DRAWN = Object.freeze(Object.fromEntries(Object.entries(PROCESSES).map(([name, how]) => [name, { surfaces, shapes, air: how.air }])));
-/** Rows and pixels a step takes. */
-const ENLARGE_ROWS = 1, PIXELS = 60;
+/** Pixels a step takes. (Of the enlargement a step is a row, or a part of one beside far crowns: enlarge.js rowSteps.) */
+const PIXELS = 60;
 
 /**
  * A film developed, in small steps.
@@ -32,8 +32,7 @@ export function* developSteps(px, header, process, size) {
     yield; const ground = how.heat ? null : frameGround(film, header); yield;
     let frame = film, hd = header;
     if (w !== header.w) {
-        const E = startEnlarge(film, header, w, h); do yield; while (moreTables(E)); yield* holeSteps(E); yield* hillSteps(E); yield* leafSteps(E);
-        for (let y = 0; y < h; y += ENLARGE_ROWS) { enlargeRows(E, y, Math.min(h, y + ENLARGE_ROWS)); yield; }
+        const E = startEnlarge(film, header, w, h); do yield; while (moreTables(E)); yield* holeSteps(E); yield* hillSteps(E); yield* leafSteps(E); yield* rowSteps(E);
         frame = E.out; hd = E.header;
     }
     const P = preparePicture(frame, hd, DRAWN[process], { ground, air: how.light ?? set.air });
