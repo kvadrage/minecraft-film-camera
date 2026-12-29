@@ -3007,18 +3007,21 @@ skeptic. No device seen):
   Yet the column 6 chunks west of the rain pose was drawn, and it stayed drawn 7 chunks and 104 to 106 blocks away after steps back across a chunk border; and
   in both earlier walks a column 7 chunks and 111.5 blocks north of the trees poses was on the screen some 20 s after a move of 18 to 20 blocks from a place 6
   chunks from it. The one cube read 7 chunks north of the rain pose's chunk (125.2 blocks away, 106 in z, 15 s after the last of three short steps toward it)
-  was not drawn: 0 of 19 cells land on one count, 5 of 22 on the other. No square or circle about the player gives all of it (compare the server's sets by the
-  parity of the player's chunk, F158, F175, F176: not compared; every view looked west or north). THE SCORES, cell by cell over 19 settled views, on the first
-  count's reading (18,914 readings) and on the second's (19,730): 0.3.2's circle (dx2 + dz2 < 49) is wrong in 4,703 / 4,858; the cube limit alone in 676 /
-  602; with a square of 6 chunks about the player's chunk 522 / 342; with a square of 112 blocks about the player himself (chunk centre to eye, in x and in z)
-  395 / 171: LAND_SQUARE, provisional; with a grid of 4 x 4 chunks (the player's cell and one on every side) 608 / 472: that one is right at farm-day's place
-  (7 / 10 wrong against the square's 21 / 24) and leaves out 246 / 330 readings of land 14 blocks back from the rain pose, in rows drawn there two minutes
-  after the player arrived (the square 7 / 8). Against the 0.3.1 walk's own cells (F201's, 4,619 with a verdict): the circle 957, cubes and the 112-block
-  square 533; in its seven clear views 437 and 114. THE RAIN POSE: 0.3.1's film (land out to 144 blocks; the probe's distances give each cell its place, and
-  0.3.2's own film is met in all but 8 cells that way) developed with its far land masked by each rule, against the game's settled views there. With 0.3.2's
-  own film 299 to 308 of some 1,200 read cells differ in rain (three peaks for the game's block), with the new rule 6 to 11; against a clear view 304 and 8 on
-  the second count's reading (the first count's takes some 60 low cells of nearer land for sky there: 362 and 73). Not seen: other render distances (the rule
-  is render distance 7's), a real device, a walking player, the east and south edges, places of other chunk parity, waits longer than 15 s after a short step.
+  was not drawn: 0 of 19 cells land on one count, 5 of 22 on the other. No square or circle about the player gives all of it, and neither do the server's own
+  sets by the parity of the player's chunk (F176; the saved sets at view 7): of 28 readings of a column drawn or not drawn inside the cube limit (the settled
+  views, the steps, the two earlier walks) the 112-block square has 3 wrong, squares of 104, 108, 116 and 120 blocks 4, 4, 7 and 8, the 6-chunk square 4, the
+  4 x 4 grid 4, 0.3.2's circle 13, the server's set as it is 9 and worn down by one chunk 11. Every view looked west or north. THE SCORES, cell by cell over
+  19 settled views, on the first count's reading (18,914 readings) and on the second's (19,730): 0.3.2's circle (dx2 + dz2 < 49) is wrong in 4,703 / 4,858;
+  the cube limit alone in 676 / 602; with a square of 6 chunks about the player's chunk 522 / 342; with a square of 112 blocks about the player himself (chunk
+  centre to eye, in x and in z) 395 / 171: LAND_SQUARE, provisional; with a grid of 4 x 4 chunks (the player's cell and one on every side) 608 / 472: that one
+  is right at farm-day's place (7 / 10 wrong against the square's 21 / 24) and leaves out 246 / 330 readings of land 14 blocks back from the rain pose, in
+  rows drawn there two minutes after the player arrived (the square 7 / 8). Against the 0.3.1 walk's own cells (F201's, 4,619 with a verdict): the circle 957,
+  cubes and the 112-block square 533; in its seven clear views 437 and 114. THE RAIN POSE: 0.3.1's film (land out to 144 blocks; the probe's distances give
+  each cell its place, and 0.3.2's own film is met in all but 8 cells that way) developed with its far land masked by each rule, against the game's settled
+  views there. With 0.3.2's own film 299 to 308 of some 1,200 read cells differ in rain (three peaks for the game's block), with the new rule 6 to 11; against
+  a clear view 304 and 8 on the second count's reading (the first count's takes some 60 low cells of nearer land for sky there: 362 and 73). Not seen: other
+  render distances (the rule is render distance 7's), a real device, a walking player, the east and south edges, places of other chunk parity, waits longer
+  than 15 s after a short step.
 
 ## Testing
 - The new drawing (0.3, 2026-12-24): `node --test tests/unit/photo_*.test.mjs` and, after a change of the palette or the
