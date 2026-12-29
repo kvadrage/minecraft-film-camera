@@ -1,7 +1,9 @@
 // A picture finer than its capture, without a ray more. The record says of every pixel which plane it sees, so a finer pixel in the middle of a face needs
 // nothing new: pose, its own ray and the plane give its point. Only at an edge it has to be decided which of the neighbours' faces it belongs to. That is
 // geometry too: a full block's face is a unit square whose place is known, so the finer ray is tried against the squares its four neighbours saw, and the
-// nearest one it meets wins. Edges of blocks come out where the game has them, to the finer pixel; a thing no ray of the capture met stays missing.
+// nearest one it meets wins. Edges of blocks come out where the game has them, to the finer pixel; a thing no ray of the capture met stays missing, but for what
+// is known of far hills and far crowns (below: the earth of a column between and under the blocks that were met, a block of leaves whose other side was met, a layer of
+// leaves behind its rim, a spruce's tier about its trunk).
 // Stairs and slabs are made of half blocks: theirs are tried by the half square that was seen, or a stair's risers came out two and four pixels high in turn and a
 // roof's courses with them. Any other face that is no whole square (fences, plants, mobs) goes to the nearest pixel of the capture.
 import { depthDistance, depthOf } from "../pixel.js";
@@ -522,6 +524,8 @@ export function* leafSteps(E) {
     }
     L.swap = swap; L.stems = stems; E.leaves = L;
 }
+/** Whether surface `id` is earth, as the hills have it (their table, where there are far hills). */
+const earthen = (E, id) => { if (E.hills !== null) return E.hills.earth[id] !== 0; const type = E.frame.rec.surfaces[id].type; return EARTH.test(type) && !BUILT.test(type); };
 /** How long ray e from o goes through cell (x, y, z) before it has gone `most` blocks; 0: not at all. (came: how far it had gone when it came in.) */
 let came = 0;
 function wayIn(o, e, x, y, z, most) {
@@ -547,12 +551,12 @@ function leafFaces(S, leafy, X, Y, Z) {
  */
 function leafOf(E, L, near, other, d, lo, hi, until) {
     const T = L.t, rec = E.frame.rec, S = rec.sid, stem = L.stem; E.face.sid = -1; L.stem = -1; if (T[near] === 0) { const id = front(rec, near); if (rec.surfaces[id].kind >= KIND_BLOCK && !E.whole[id]) return -1; }   // (a plant, a fence: the nearest pixel tells)
-    let best = until, at = -1, stop = until, by = -1, sky = -1, all = true;
+    let best = until, at = -1, stop = until, by = -1, sky = -1, all = true, blue = false;
     for (let n = 0; n < 4; n++) {
         const k = other[n];
         if (T[k] > 0) { const m = meets(E, S[k], k, d); if (m > 0 && m < best - 1e-6) { best = m; at = k; } continue; }
         const id = rec.over[k] === 0 ? S[k] : front(rec, k); all = false;
-        if (L.sky[id]) { if (sky < 0) sky = k; } else if (E.whole[id]) { const m = meets(E, id, k, d); if (m > 0 && m < stop - 1e-6) { stop = m; by = k; } }
+        if (L.sky[id]) { if (sky < 0) sky = k; if (E.sky[id]) blue = true; } else if (E.whole[id]) { const m = meets(E, id, k, d); if (m > 0 && m < stop - 1e-6) { stop = m; by = k; } }
     }
     if (at >= 0 && best < stop + 1e-6) return at;
     // by the cells, round every distance at which one of the four met leaves: between two crowns one behind the other nothing is walked
@@ -567,7 +571,11 @@ function leafOf(E, L, near, other, d, lo, hi, until) {
     }
     if (slot < 0) {
         if (stop < Infinity) return by >= 0 && !wet(rec, by) ? by : -1;   // another thing's square (or a hill: -1)
-        if (sky >= 0) return slipped(E, sky) ? -1 : sky;   // no leaf on its way: what stands behind the crown
+        // no leaf on its way. The true sky wins, as it does by the squares everywhere. The haze wins over a crown alone: another thing that the nearest pixel met (a roof, a wall, a trunk) keeps
+        // the pixel, as it does without the tree, or a roof's corner beside a crown has a notch and a trunk is cut from its crown. Earth does not keep it: beside a crown a hill's top line is
+        // nearer the game cut by the squares (trees-far).
+        if (sky >= 0 && !blue && T[near] === 0) { const id = front(rec, near); if (E.whole[id] && !earthen(E, id) && !wet(rec, near) && missOf(E, id, near, d) <= EDGE_ON) return near; }
+        if (sky >= 0) return slipped(E, sky) ? -1 : sky;   // what stands behind the crown
         return all && missOf(E, S[near], near, d) <= EDGE_ON ? near : -1;   // between the cells of a crown: the nearest pixel, as the squares have it
     }
     // whose record: of the four the one that met this very side, else one that met the block, else the pixel that did

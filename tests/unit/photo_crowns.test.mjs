@@ -146,6 +146,37 @@ test("crowns: finding the cells takes a few steps, each short, and none without 
     assert.ok(few.L !== null && few.n <= 10 && tiers.L !== null && tiers.L.swap !== null && tiers.n <= 10, `${few.n} ${tiers.n}`); assert.ok(Math.max(full.longest, few.longest, tiers.longest) < 10, `${full.longest} ${few.longest} ${tiers.longest}`);   // (well under 1 ms measured; 10: the machine's own pauses)
 });
 
+/** A house: plank walls under two courses of stairs (whole blocks in this world; the enlargement takes a stair's face by its half squares, as it does the game's). */
+function house(/** @type {any} */ w, /** @type {number} */ x, /** @type {number} */ z, /** @type {number} */ wide, high = 2) { w.fill(x - wide, 64, z - 2, x + wide, 63 + high, z + 2, "oak_planks"); for (let n = 0; n <= 1; n++) w.fill(x - wide - 1 + n, 64 + high + n, z - 3, x + wide + 1 - n, 64 + high + n, z + 3, "oak_stairs"); }
+test("crowns: beside a far crown the haze wins over the crown alone: a roof, a wall and a trunk keep every pixel the squares give them", () => {
+    const kind = (/** @type {any} */ q) => (q === null ? "none" : q.type.endsWith("leaves") ? "leaf" : q.type.endsWith("_log") ? "trunk" : q.type.endsWith("grass_block") ? "earth" : "built");
+    for (const [yaw, pitch] of [[0, 2], [45, 2]]) {
+        // houses and trees 44 to 84 blocks away, seen a little from above: what stands under the horizon stands before the haze, and beside a crown that counts as the sky does
+        const S = scene((w) => {
+            const a = (yaw * Math.PI) / 180, f = [-Math.sin(a), Math.cos(a)], s = [Math.cos(a), Math.sin(a)], r = random(3), at = (/** @type {number} */ far, /** @type {number} */ side) => [Math.round(f[0] * far - s[0] * side), Math.round(f[1] * far - s[1] * side)];
+            for (const [far, side] of [[55, -22], [58, -6], [60, 10], [56, 26], [66, -30], [70, 18]]) { const [x, z] = at(far, side); house(w, x, z, 2 + Math.floor(2 * r())); }
+            for (const [far, side] of [[50, -14], [57, 2], [63, 18], [72, -18], [76, -2], [80, 12], [84, 28], [78, -34], [47, 30], [44, -30], [59, -12], [61, 4], [57, 20]]) { const [x, z] = at(far, side); round(w, x, 64, z, r, r() < 0.5 ? "oak" : "birch", 4 + Math.floor(2 * r())); }
+        }, yaw, pitch);
+        let hazy = 0; for (let k = 0; k < S.film.rec.sid.length; k++) if (S.film.rec.surfaces[S.film.rec.sid[k]].kind === 1) hazy++;
+        let all = 0, kept = 0, lost = 0; S.T.forEach((q, k) => { const a = kind(q); if (a !== "built" && a !== "trunk") return; all++; if (kind(shown(S.was, S.h, k)) !== a) return; kept++; if (shown(S.now, S.h, k) === null) lost++; });
+        assert.ok(hazy > 150 && all > 1000 && kept > 0.85 * all, `${yaw}: ${hazy} pixels of haze in the shot, ${all} of houses and trunks, ${kept} of them right by the squares`);
+        // (with the haze winning over everything, a dozen of them were sky: a notch under a roof's corner, a trunk cut from its crown)
+        assert.equal(lost, 0, `${yaw}: ${lost} pixels of a house or a trunk that the squares show are sky or haze beside a crown`);
+        const a = tally(S, S.was), b = tally(S, S.now); assert.ok(b.missing < a.missing && b.extra < a.extra && b.right > a.right, `${yaw}: ${JSON.stringify(a)} by the squares, now ${JSON.stringify(b)}`);
+    }
+    // before the true sky nothing holds a pixel no square of it was met at, with the tree or without: taller houses seen from below, their roofs over the horizon
+    for (const yaw of [35, 80]) {
+        const S = scene((w) => {
+            const a = (yaw * Math.PI) / 180, f = [-Math.sin(a), Math.cos(a)], s = [Math.cos(a), Math.sin(a)], r = random(3), at = (/** @type {number} */ far, /** @type {number} */ side) => [Math.round(f[0] * far - s[0] * side), Math.round(f[1] * far - s[1] * side)];
+            for (const [far, side] of [[55, -22], [58, -6], [60, 10], [56, 26], [66, -30], [70, 18]]) { const [x, z] = at(far, side); house(w, x, z, 2 + Math.floor(2 * r()), 5); }
+            for (const [far, side] of [[50, -14], [57, 2], [63, 18], [72, -18], [76, -2], [80, 12], [84, 28], [78, -34], [47, 30], [44, -30], [59, -12], [61, 4], [57, 20]]) { const [x, z] = at(far, side); round(w, x, 64, z, r, r() < 0.5 ? "oak" : "birch", 4 + Math.floor(2 * r())); }
+        }, yaw, -3);
+        let built = 0, grown = 0; S.T.forEach((q, k) => { if (kind(q) === "built") built++; const s = shown(S.now, S.h, k); if (shown(S.was, S.h, k) === null && s !== null && kind(s) === "built") grown++; });
+        // (one or two the squares give to the haze the nearest pixel met, though the ray meets a roof's square; were the haze's rule the sky's too: 9 and 13)
+        assert.ok(built > 1500 && grown <= 3, `${yaw}: ${grown} pixels of ${built} are a house's that are sky or haze by the squares`);
+    }
+});
+
 test("crowns: a far crown before a far hill: each is where it stands, the hill's steps as without the tree", () => {
     const slope = (/** @type {any} */ w) => { for (let x = -60; x <= 60; x++) for (let z = 70; z < 100; z++) { const y = 62 + Math.floor((z - 70) * 1.2 + 2 * Math.sin(x / 5)); w.fill(x, 60, z, x, y - 1, z, "dirt"); w.set(x, y, z, "grass_block"); } };
     for (const yaw of [0, 20]) {
