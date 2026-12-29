@@ -56,6 +56,8 @@ test("negative: the nearest code of what is left of white, 160x120 with the chea
     for (const c of [[0, 0, 0], [1, 1, 1], [0.2, 0.5, 0.9], [0.33, 0.41, 0.2]]) { const kept = c.slice(); assert.equal(code(c), codeOf(c.map((x) => 1 - x))); assert.deepEqual(c, kept, "the finished colour is not written on"); }
     assert.deepEqual(NEGATIVE, { size: [160, 120], air: SETTINGS.cheaper.air }); assert.equal(PROCESSES.negative.size, NEGATIVE.size); assert.equal(PROCESSES.negative.light, NEGATIVE.air);
     for (const v of ["torches", "f", "pond"]) { const p = pictureOf(film(v), /** @type {any} */ (undefined), "negative"); assert.deepEqual([p.w, p.h, p.codes.length], [160, 120, 19200], v); }
+    // the air is told that a negative's colours are turned over, and only a negative's: what it draws in the table's own tones (the grain of a bed under water) would be specks of another colour there
+    for (const p of Object.keys(PROCESSES)) assert.equal(prepared(film("pond"), [160, 120], p).P.state.inverse, p === "negative", p);
 });
 test("negative: dark where the picture is light, over whole views", () => {
     for (const v of ["f", "k", "shore"]) {

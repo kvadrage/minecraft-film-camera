@@ -439,7 +439,7 @@ test("air: a mob in near water has one shade on all its sides, that of its own m
     for (const t of [3, 8, 15, 23]) { for (const c of sides(t, { part: OWNER })) assert.deepEqual(c, sides(t, { part: OWNER })[0], `${t}`); if (t < 10) assert.ok(sum(sides(t)[2]) > sum(sides(t)[4]) * 1.03, "a block there has the bed's"); }
 });
 
-test("air: natural ground under water has a grain that belongs to the block: of its cells an eighth is the table's tone darker and an eighth its tone lighter, the bed between them as it is; fewer where a pixel covers many texels and none where more; none on a streak, by night, through the water's side, on a thing; in night vision lighter crumbs on earth; the rest is painted", () => {
+test("air: natural ground under water has a grain that belongs to the block: of its cells an eighth is the table's tone darker and an eighth its tone lighter, the bed between them as it is; fewer where a pixel covers many texels and none where more; none on a streak, on a thing; by night, in night vision, in a negative and through the water's side earth keeps its crumbs instead; the rest is painted", () => {
     let both = 0, one = 0, none = 0;
     for (const water of [POND, RIVER]) {
         const P = watered(aired(pool("stone", 3, 12), { ripple: 0 }), water), wide = (/** @type {number} */ times) => Object.assign(Object.create(P), { pix: P.pix * times });
@@ -459,17 +459,21 @@ test("air: natural ground under water has a grain that belongs to the block: of 
             const slant = dir < 2 ? 0.6 : dir < 4 ? 0.714 : 0.36, six = (6 * slant) / (P.pix * (2 + way) * 16), far = grain(wide(six), type, dir, 2, way, c), gone = grain(wide(2.5 * six), type, dir, 2, way, c);
             if (far.kinds === q.kinds) assert.ok(far.marks < 0.9 * q.marks, `${type} ${dir} ${way}: ${far.marks} of ${q.marks} where a pixel covers six texels`); assert.equal(gone.marks, 0, `${type} ${dir}`);
         }
-        // never where it would have to be told from another thing's tones: the light of a torch by night, night vision's greens, a bed seen through the water's side, a thing in the water, a tile
-        const lit = (/** @type {any} */ change) => Object.assign(Object.create(P), { state: { ...P.state, ...change } }), side = { ...P.rec.surfaces.find((/** @type {any} */ v) => v?.type === "minecraft:water"), dir: 3 };
+        // only where a mark can be told from every other tone and the bed's tone goes by its face: by day, through the water's top, in a picture of the table's own colours. By night (a torch's light has a
+        // tone for every step), in night vision (its tones are greens), in a negative (turned over, the table's next tone is another colour) and through the water's side (a fall before a rock: the tone
+        // goes by the pixel) earth has what it had before 0.3.3: crumbs, a quarter of the places lighter by a share of the bed's light and no colour of the table; sand has none
+        const lit = (/** @type {any} */ change) => Object.assign(Object.create(P), { state: { ...P.state, ...change } }), side = { ...P.rec.surfaces.find((/** @type {any} */ v) => v?.type === "minecraft:water"), dir: 3 }, levels = new Float64Array(16).fill(0.5);
         assert.ok(grain(P, "minecraft:dirt", 4, 2, 3, BROWN).marks > 300);
-        assert.equal(grain(lit({ night: true }), "minecraft:dirt", 4, 2, 3, BROWN).marks, 0);
-        // night vision has greens for tones: there a mark of either kind is the bed a little lighter, a quarter of the places, by day and by night; and sand has none
-        for (const night of [false, true]) for (const [type, c, share] of /** @type {[string, number[], number][]} */ ([["minecraft:dirt", BROWN, 0.25], ["minecraft:sand", PALE, 0]])) {
-            const all = [], Q = lit({ levels: new Float64Array(16).fill(0.5), night }); for (let cx = 0; cx < 16; cx++) for (let n = 0; n < 256; n++) all.push(under(Q, type, 4, 2, 3, c, c, { u: ((n & 15) + 0.5) / 16, v: ((n >> 4) + 0.5) / 16, cx }));
-            const [own, ...rest] = tones(all), light = rest.reduce((m, t) => m + t.count, 0); assert.ok(rest.length < 2 && rest.every((t) => sum(t.c) > sum(own.c) * 1.01 && !ofTable(t.c)), `${type}: ${rest.length} other tones`);
-            assert.ok(Math.abs(light / 4096 - share) < 0.05, `${type} in night vision${night ? " by night" : ""}: ${light} of 4096 places are lighter`);
+        for (const [where, Q, more] of /** @type {[string, any, any][]} */ ([["by night", lit({ night: true }), {}], ["in night vision", lit({ levels }), {}], ["in night vision by night", lit({ levels, night: true }), {}], ["in a negative", lit({ inverse: true }), {}], ["through the water's side", P, { water: side }]])) {
+            for (const [type, c, share] of /** @type {[string, number[], number][]} */ ([["minecraft:dirt", BROWN, 0.25], ["minecraft:sand", PALE, 0]])) {
+                const all = []; for (let cx = 0; cx < 16; cx++) for (let n = 0; n < 256; n++) all.push(under(Q, type, 4, 2, 3, c, c, { u: ((n & 15) + 0.5) / 16, v: ((n >> 4) + 0.5) / 16, cx, ...more }));
+                // (through the side every place has its own way through the water, and its own tone by a hair: a crumb is a twentieth lighter than most and more)
+                const middle = all.map(sum).sort((x, y) => x - y)[2048], light = all.filter((x) => sum(x) > 1.05 * middle).length, dark = all.filter((x) => sum(x) < 0.95 * middle).length;
+                assert.ok(Math.abs(light / 4096 - share) < 0.05 && dark === 0, `${type} ${where}: ${light} of 4096 places are lighter, ${dark} darker`); for (const x of all) assert.ok(!ofTable(x), `${type} ${where}: a colour of the table`);
+                if (!("water" in more)) assert.ok(tones(all).length === (share > 0 ? 2 : 1), `${type} ${where}: ${tones(all).length} tones`);
+            }
         }
-        for (const more of [{ water: side }, { part: OWNER }]) for (let n = 0; n < 256; n++) assert.ok(!ofTable(under(P, "minecraft:dirt", 4, 2, 3, BROWN, BROWN, { u: ((n & 15) + 0.5) / 16, v: ((n >> 4) + 0.5) / 16, ...more })), JSON.stringify(Object.keys(more)));
+        for (let n = 0; n < 256; n++) assert.ok(!ofTable(under(P, "minecraft:dirt", 4, 2, 3, BROWN, BROWN, { u: ((n & 15) + 0.5) / 16, v: ((n >> 4) + 0.5) / 16, part: OWNER })), "a thing in the water");
         for (let n = 0; n < 256; n++) assert.ok(!ofTable(under(P, "minecraft:oak_planks", 4, 2, 3, [0.61, 0.5, 0.31], [0.6, 0.49, 0.3], { u: ((n & 15) + 0.5) / 16, v: ((n >> 4) + 0.5) / 16 })), "a tile keeps its painter's colours");
     }
     // (a river's earth has a tone either way or one, a pond's often none, sand hardly ever one: the table decides)

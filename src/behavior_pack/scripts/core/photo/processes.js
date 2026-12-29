@@ -21,6 +21,8 @@ const greyCode = (/** @type {any} */ _P, /** @type {number[]} */ c) => GREYS + M
 /** An undeveloped frame is looked at, not kept: smaller than the snapshot and with the cheaper light, whatever setting it was shot with. Another size may be asked of developSteps. */
 export const NEGATIVE = Object.freeze({ size: SETTINGS.cheaper.picture, air: SETTINGS.cheaper.air });
 function inverseCode(/** @type {any} */ P, /** @type {number[]} */ c) { const o = P.state.T; o[0] = 1 - c[0]; o[1] = 1 - c[1]; o[2] = 1 - c[2]; return codeOf(o); }
+/** The air is told that its colours are turned over: what it draws in the table's own tones (air.js GRAIN) it leaves out. */
+function prepareInverse(/** @type {any} */ P, /** @type {any} */ options) { air.prepare(P, options); P.state.inverse = true; }
 
 // ---- night ----
 /** 0.2.1's night curve on a brightness 0..1 (develop.js nightCurve). */
@@ -209,5 +211,5 @@ export const PROCESSES = Object.freeze({
     bw: Object.freeze({ air: { ...air, code: greyCode } }),
     night: Object.freeze({ air: night, ahead: edgeSteps }),
     ir: Object.freeze({ air: { ...air }, heat: heatSteps, deep: IR_WATER }),
-    negative: Object.freeze({ air: { ...air, code: inverseCode }, size: NEGATIVE.size, light: NEGATIVE.air }),
+    negative: Object.freeze({ air: { ...air, code: inverseCode, prepare: prepareInverse }, size: NEGATIVE.size, light: NEGATIVE.air }),
 });
