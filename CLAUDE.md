@@ -170,6 +170,12 @@ Owner decisions:
   you separately"): **"Делай все без подтверждения"**. The lead's reading: the work on the stand goes on without asking, the import
   of 0.3 builds into the shared emulator's game (under its lock) and the build of the file included. Still asked first, each
   time: a push, anything public, a message to another person, a deletion, a change of the emulator game's settings or account.
+- 2026-12-28: **"Продолжай"**, to the lead's plan for 0.3.3 (the mountain in rain first, then far trees, birch and the bed of near water; then a new
+  walk in the real game and, if the look holds, the file for the iPad with a short instruction). Done on 2026-12-29: 0.3.3 through its gates and the real
+  game (F207–F210), and the file, `docs/v0.3-IPAD-TEST-ru.md` and eight large pairs handed to the owner in the chat that day, with the weak points named
+  (near water still flat, far trees borderline, a brick roof at an angle) and one question, not blocking: the savanna's oaks, green by his word of
+  2026-12-25, look wrong beside the game's olive ones in a pair: keep or turn olive. Nothing pushed, nothing public. His iPad look (gate 7) freezes the
+  snapshot formats and the table of colours.
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
@@ -707,7 +713,7 @@ docs/                      ← v0.1-SPEC.md (the implementation spec, English: d
                              (icons and textures for the owner), DESIGN.md (problem statement, stage 0, owner decisions — Russian), stage0/ (reviewed
                              frames from the retail client, no player names), release notes
                              vX.Y.Z-RN.md, the beta tester checklist (Russian)
-                             v0.3-IPAD-TEST-ru.md (gate 7: the owner's 20 minutes with 0.3 in a NEW world on the iPad; not handed out yet)
+                             v0.3-IPAD-TEST-ru.md (gate 7: the owner's 20 minutes with 0.3 in a NEW world on the iPad; handed to him with FilmCamera-v0.3.3.mcaddon on 2026-12-29)
 QUESTIONS.md               ← the in-game checklist (only what needs a screen) + open questions
 ```
 
