@@ -124,7 +124,7 @@ test("air: another add-on's water plant is lit as any block; the strip of bank o
 // ── land past the reach ──
 /** A mountain 125 blocks away (or `z`), shot with or without the question whether land is there, and its sky's record. */
 function mountain(/** @type {Record<string, any>} */ how, z = 111, unloaded = /** @type {string[]} */ ([])) {
-    const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), {}); for (const c of unloaded) w.unloaded.add(c); w.fill(-48, 60, z, 63, 100, z, "stone"); // (as wide as the game draws land there: core/reach.js LAND_CHUNKS)
+    const { world: w, adapter } = litWorld(() => ({ L: 15, S: 15 }), {}); for (const c of unloaded) w.unloaded.add(c); w.fill(-48, 60, z, 63, 100, z, "stone"); // (all of it cubes the game draws from there: core/reach.js landDrawn)
     return shot("mountain", adapter, 3, { yaw: 0, pitch: -6, reach: 108, land: 144, tod: 12600, ...how });
 }
 const at = (/** @type {number} */ k) => [k % 120, Math.floor(k / 120)];

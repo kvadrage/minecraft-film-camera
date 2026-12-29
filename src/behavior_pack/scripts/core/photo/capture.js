@@ -82,7 +82,7 @@ import * as cornerLight from "./corner_light.js";
  * }} CaptureParams
  *   origin: the eye or the telephoto location; basis (core/raymath.js), else yaw/pitch from getRotation(); w, h: the setting's rays (settings.js);
  *   vfov: the FOV actually set (degrees); aspect: tan(h/2)/tan(v/2), default w/h; maxReach: 96; landReach: how far a ray goes on only to learn
- *   whether land is there (core/reach.js LAND_REACH, LAND_CHUNKS), default not at all; heightRange: the dimension's build height (max
+ *   whether land is there (core/reach.js LAND_REACH, landDrawn), default not at all; heightRange: the dimension's build height (max
  *   exclusive) for the sky rule and the chunk probe's y; air: the setting's (corner_light.js); sky: the header's hour and weather, for the light
  *   that hides under the sky's at night. Other fields are not read: the old core's rule flags, uw and waterTint (no shutter is raised in water, F116).
  */

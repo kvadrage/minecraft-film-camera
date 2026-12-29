@@ -293,8 +293,8 @@ rehearsal's fixes, and this branch's is 0.2.1's; the v0.2.1-beta tag's copy of t
   drawing makes 0.3.1. That build passed every server gate and was imported into the emulator's game the same day (F202); by eye the cane,
   the near trees and the block patterns hold, far trees and the water's floor do not yet, and it set pale hills into clear skies (F201,
   F203): 0.3.2, in the manifests since then; its second look round (trees, water, blocks, in three worktrees) was joined the same day. It passed every
-  server gate and was seen in the real game that day (F204–F206): better than 0.3.1, but in rain a far mountain is cut into three peaks: 0.3.3
-  (src is fixed under 0.3.2: it is imported), in the manifests since 2026-12-28. Not yet: any device.
+  server gate and was seen in the real game that day (F204–F206): better than 0.3.1, but a far mountain is cut into three peaks (seen in rain, and the same
+  in any weather: F207): 0.3.3 (src is fixed under 0.3.2: it is imported), in the manifests since 2026-12-28. Not yet: any device.
 v0.2 choices of the lead (2026-12-17 — reversible; each is listed for the owner in `docs/v0.2.1-RN.md`):
 - **Picture size 160×120** (`engine/capture_world.js` CAPTURE_SIZE, one line; the owner asked for samples first — the
   retail walk's pictures go to him with the question); `core/codec.js` FRAME_SIZES also has 120×90, 96×43 and v0.1's
@@ -1096,14 +1096,33 @@ more that stand 2 or more farther. The first try's draw was picked from sixty by
 6 blocks away, through the photo's lookup): under the plains' water a sand floor has the codes L* 58.9 and 55.7 and, from 2.3 blocks of depth on, 48.0; its sides 55.7, 48.0, 43.0, 40.2 and 38.5; an earth bed 40.2, 38.5 and 36.3 on top, 36.3, 33.3 and 30.6 on its dark side. Over
 the eight common waters a bed's codes lie so far apart as it deepens: sand 6.2 (its colours 2.75 from their codes), gravel 4.4 (2.1), stone 4.3 (2.0), earth 3.8 (1.65); the open surface's by distance 3.5 (1.6); and a streak's code stands 6 to 12 from the water's own at its
 strongest, 2.6 to 9 at its weakest.
-**Land past the reach (0.3.1).** The game draws land past 108 blocks wholly in the fog's colour; at sunset the photo showed purple sky in its
-place. A ray that finds nothing within its reach goes on to LAND_REACH 144 (`core/reach.js`) in the SAME cast, only to learn THAT land is
-there: the capture hands the adapter `near` (the cell steps of the reach), a hit past it is asked for its place alone (`cellSteps`; no type, no copy,
-nothing woken), and, where the game draws it (0.3.2: `landDrawn`, a chunk nearer than LAND_CHUNKS 7 to the eye's own; farther land is there, but its
-place on the game's screen is sky, F201), the pixel becomes a haze surface with `tag` LAND (`core/photo/surface.js` landId; no new format: older films have tag 0
-there). `air.js` landAt draws it as LAND_TONE under its own fog, night vision under the night's. Asked in the Overworld with a dry eye and a full
-'Capture load' (`asksForLand`; rain and thunder too: no copy is needed), above the horizon, or below it where the reach was past 96; not where
-the copies failed in clear weather (nearCapture: land that near would be a ghost). **Torch light under a dim sky** (`air.js` lampSteps): the engine
+**Land past the reach (0.3.1; which of it the game draws: 0.3.3).** The game draws land past 108 blocks wholly in the fog's colour; at sunset the photo showed
+purple sky in its place. A ray that finds nothing within its reach goes on to LAND_REACH 144 (`core/reach.js`) in the SAME cast, only to learn THAT land is
+there: the capture hands the adapter `near` (the cell steps of the reach), a hit past it is asked for its place alone (`cellSteps`; no type, no copy, nothing
+woken), and, where the game draws it (`landDrawn`, below), the pixel becomes a haze surface with `tag` LAND (`core/photo/surface.js` landId; no new format:
+older films have tag 0 there, and a film of 0.3.1 or 0.3.2 develops as it did: only WHICH pixels get the tag changed). `air.js` landAt draws it as LAND_TONE
+under its own fog, night vision under the night's. Asked in the Overworld with a dry eye and a full 'Capture load' (`asksForLand`; rain and thunder too: no
+copy is needed), above the horizon, or below it where the reach was past 96; not where the copies failed in clear weather (nearCapture: land that near would
+be a ghost). **Which far land the game draws** (`landDrawn(eye, cell)`, 0.3.3; measured on purpose, F207; render distance 7, LAND_CHUNKS, the only one seen):
+it goes by where the player stands alone, and by CUBES of 16 blocks (a chunk column cut into layers 16 high: y 64-79, 80-95 ...). (1) The cube's centre lies
+within LAND_CUBES = 112 + 8 * sqrt(3) = 125.86 blocks of the eye, in 3D: every cube read up to 125.52 was drawn, none from 125.90 on; the number between is a
+fit (the render distance and half a cube's diagonal). So a far mountain is cut flat where its next layer is too far: from an eye at y 65.5 the layer y 96-111
+reaches 119.8 blocks across the ground, y 80-95 123.8, y 112-127 113.5. (2) Its chunk's centre lies within LAND_SQUARE 112 blocks of the eye in x and in z, a
+square about the player himself: PROVISIONAL, and thinly held. There is an outer edge (chunks 7 away were not drawn inside the cube limit), but where it was
+seen those chunks' centres stood 112.5 and 113.5 blocks from the eye: half a block decides, and a square of any size from 106 to 112.4 blocks scores as well.
+No square or circle about the player gives all that was seen; what gives more of it (six chunks about the player's CHUNK, a chunk staying drawn when he walks
+on into the next) needs a memory, and a photo does not know where its player came from. Of the edges a photo can ask this one is wrong in the fewest cells of
+the settled views (F207). LAND_CUBES is counted from the render distance, not from the square: a change of the one must not move the other.
+The first cell a ray meets decides for the whole ray, and rightly:
+from cube to cube along a ray every step moves the centre away from the eye, so nothing drawn lies behind a cube that is not (reach.test). No corner of a
+drawn cube is farther than 139.7 blocks: LAND_REACH is enough. 0.3.2 took a circle of chunks about the player's own (dx2 + dz2 < 49, F201): it left out the
+back columns of a mountain the game shows (three peaks for one broad block, F204) and drew a far column however high. Land a ray MEETS within its reach is
+drawn whatever this rule says: of the 22 walk films 4 pixels lie outside the square, and at farm-day's place 75 pixels a film lie in a chunk the game was
+seen not to draw there; by the two walks' own views some 650 such pixels in 3 of 11 daytime poses are not on the game's screen, 242 of them 7 chunks out and
+inside the square (F207): left so, no edge known would take the right ones away. Still open: the true outer edge (by the player or by his chunk, and what a
+walk leaves drawn behind him), other render distances (no script reads the setting; at a larger one the game draws more than the photo marks), land below the
+eye and more than 55 blocks above it (the views read 6 to 55 blocks above a level eye: there the cubes' limit is the same sum, not a sight), a real device,
+a walking player. **Torch light under a dim sky** (`air.js` lampSteps): the engine
 tells max(block, sky), the game adds the two, so at dusk and in rain a house with torches stood too dark. The light is spread again from the cells that show more
 than the sky, one level a step, never above a level that was read; not by full daylight, not where no sky reaches, not at night (corner_light.js looks for it at the shot).
 Crops are drawn no farther than flowers (`thin.js` CROPS, 55 blocks: the game shows none of a village's 63–93 blocks away). Measured on
@@ -3026,28 +3045,89 @@ skeptic. No device seen):
   server told, land in a chunk with dx² + dz² < 49 from the eye's own is on the game's screen in 954 cells of 1,002, farther land in 356 of 2,326. No
   rule tried (circles of chunks, of blocks, of chunk centres) parts them wholly: land 117–118 blocks away was drawn in two views and not in others,
   and one pose shot four times showed it once. 144 blocks along the ray (0.3.1) set 2,018 cells of false hill into the sky.
+  (The rule came later, F207: by 16-block cubes and the player's place; those views were taken while the land was still coming.)
 - F202 (what holds) 24 snapshots developed at the table equal node's development, no pixel of 691,200 each wrong; one of 17,794 signs opens and
   went twice through a Photo Frame unchanged; first opening 1.2–1.8 s; a development 1.34–1.81 s; the world left and opened again kept every
   picture; 20 TPS, no script error; 22 shots 8.2 s of script time in all (0.3.0: 8.0).
 - F203 (what does not, by eye) Far trees are dark lumps that run together, spruce is too dark; a pond's floor and its light walls are plain; a far
   brick roof and the lawn are blurred; at sunset the glow has bands. Nearer the game than 0.3.0: cane, the crowns' holes, logs, wool, the lake's bed.
 - F204 (0.3.2 in the real game, 2026-12-25: Android 26.71.1, the same 22 poses, re-checked by a skeptic; loaded Mac) False hills in clear skies are gone:
-  2,223 cells -> 98. NEW FAULT, rain: the far mountain is three peaks, the game's is one flat top. 275-294 of its cells are missing in three game views;
-  283 of 294 lie in chunks with dx2 + dz2 = 50 or 52, just past LAND_CHUNKS' 49. Untried idea: up to 52 in rain only (about 61 false cells more there); in clear
-  weather those chunks are 34 real cells against 190 false, so leave the limit there. It rests on ONE rain pose: shoot a second one. Beside
-  trees and a wall a thin strip of real pale mountain is missing (trees-2x, walls-side, trees-near): left so.
+  2,223 cells -> 98. NEW FAULT, seen in rain: the far mountain is three peaks, the game's is one flat top. 275-294 of its cells are missing in three game
+  views; 283 of 294 lie in chunks with dx2 + dz2 = 50 or 52, just past LAND_CHUNKS' 49. Its cause is NOT the rain (F207, 2026-12-29): from that place the game
+  draws those chunks in any weather and however the player came, by 16-block cubes up to y 111, and 0.3.2's circle of chunks leaves them out; against a clear
+  view of the same pose the photo lacks about 300 cells as well. So the idea of a wider circle in rain only is withdrawn (0.3.3: `landDrawn` by cubes). Beside
+  trees and a wall a thin strip of real pale mountain is missing (trees-2x, walls-side, trees-near): the same cause, the columns there lie 6 and 7 chunks
+  away.
 - F205 (what holds) Five snapshots on the screen equal node's, 0 of 691,200 pixels wrong; one went through a Photo Frame unchanged; in a world the game hosts
   everything was the same after leaving and reopening; a development 1.60, 2.01, 2.73 s; two first openings took 3.3 and 5.0 s (the emulator stalled; time again). Beside
   Secret Doors' pack a colour snapshot is whole in both pack orders (their report).
 - F206 (by eye) Hold: cane, water from above, block patterns, hills by day, night. Borderline: low and near water (flat bed), near trees (birch at 2x softer than
   0.3.1's), sunset. Not yet: far trees (crowns run together, a spruce is a thin spike), rain. In four game views the GAME's own mountain had see-through holes (cause
   unknown): compare with the 0.3.1 walk's views there.
-- F207 (why F201 found no rule, and F204's "fault" in rain; fitted on 2026-12-28 to the 0.3.1 walk's eight far views in their real order, NOT yet seen
-  on purpose in the game) The client's far land depends on the player's path. A chunk is drawn once it lay within dx2 + dz2 < 49 of a chunk the player stood in
-  (the load rule: LAND_CHUNKS is right for a fresh arrival), and it STAYS drawn until its centre is about 120 blocks (7.5 chunks) from the player: kept at 113.9
-  to 117.8 blocks in five cases, gone at 121.4 to 129 in eight. Both walks reached the rain pose from the poses beside it, a chunk away, so the game still held
-  the mountain's back chunks (d2 50 and 52), loaded from there. Arriving from far away, the game should show the photo's three peaks. So: no rule by weather,
-  and a walk must reach every far view FRESH (from more than 16 chunks away, then wait for the land), or its game views show what the path left behind.
+- F207 (which far land the client draws. Seen on purpose in the real game on 2026-12-29: Android 26.71.1 on the emulator as a guest of BDS 1.26.71.1, render
+  distance 7, 98 views at the rain pose, around it and at farm-day's place, counted by two separate scripts and scored again by three more with the same
+  numbers; loaded Mac. The path theory fitted on 2026-12-28 is WITHDRAWN) What far land the client draws depends on where the player stands, not on how he
+  came or on the weather: a fresh arrival from 670 blocks away and an arrival from the pose beside it end in the same picture, in rain and in clear weather,
+  and stepping away and back restores it within 6 s. After a far teleport the land comes late (nothing far for 5 to 20 s, the low and near parts first,
+  everything after 10 to 40 s; in between the game itself shows the photo's three peaks for one view), so walk views taken 10 to 20 s after arriving disagreed
+  and F201 found no rule: a walk must wait about 60 s at every far view. THE CUBES: the client draws far land by 16-block cubes (a chunk column cut into
+  layers 16 high). In every settled view a cube was drawn when its centre lay within 125.52 blocks of the eye in 3D and never from 125.90 on. By one count
+  none of 1,345 cube readings is on the wrong side (52 settled views at the rain pose and 2 to 14 blocks back from it; with the three views of the steps
+  toward the mountain its file has 1,418 in 55 and one cube wrong, the one at the outer edge told below); by the other none of 885 (56 settled views away from
+  farm-day's place, cubes of 8 or more read points in columns up to 6 chunks out), and across the ground 268 of those lie between the nearest cube gone and
+  the farthest drawn. 112 + 8 * sqrt(3) = 125.86 would fit and is LAND_CUBES. For an eye at y 65.5 that is 119.8 blocks across the ground for y 96-111, 123.8
+  for y 80-95 and 113.5 for y 112-127, so the game's mountain behind the rain pose is one broad block cut flat at y 112 whose real top appears from 2 to 4
+  blocks nearer. The free camera stood at the eye; counted from the feet the same views give 125.99 to 126.37. In the 0.3.1 walk's eight far views 32 of 4,619
+  cells show land beyond that limit. THE OUTER EDGE is a second limit and NOT understood. At farm-day's place chunk columns 7 away in x or z were not drawn
+  inside the cube limit, and neither were two chunks 6 west, (-49,32) and (-49,31), 96.5 blocks away in x (165 of 165 readings sky in the first, where that
+  place's own film holds 75 pixels of land met within the reach); the chunk beside them in that column, (-49,33), is drawn (42 pixels of the film, all on the
+  game's screen in both earlier walks' views). Yet the column 6 chunks west of the rain pose was drawn, and it stayed drawn 7 chunks and 104 to 106 blocks
+  away after steps back across a chunk border; and in both earlier walks a column 7 chunks and 111.5 blocks north of the trees poses was on the screen some 20
+  s after a move of 18 to 20 blocks from a place 6 chunks from it. The one cube read 7 chunks north of the rain pose's chunk (125.2 blocks away, 106 in z, 15
+  s after the last of three short steps toward it) was not drawn: 0 of 19 cells land on one count, 5 of 22 on the other. No square or circle about the player
+  gives all of it, and neither do the server's own sets by the parity of the player's chunk (F176; the saved sets at view 7): of 28 readings of a column drawn
+  or not drawn inside the cube limit (the settled views, the steps, the two earlier walks) the 112-block square has 3 wrong, squares of 104, 108, 116 and 120
+  blocks 4, 4, 7 and 8, the 6-chunk square 4, the 4 x 4 grid 4, 0.3.2's circle 13, the server's set as it is 9 and worn down by one chunk 11. Every view
+  looked west or north. HOW THIN THE SQUARE'S HOLD IS: of the readings the square sets right where the cube limit alone is wrong (290 on the first count's
+  reading, 437 on the second's; it sets 9 and 6 wrong) 252 and 398 lie in three chunks 7 away at farm-day's place, whose centres stand 112.5 blocks west and
+  113.5 north of the eye: half a block and one and a half outside the square. The rest is one cube 7 chunks west of the rain pose (114.5 blocks away in x,
+  125.6 in 3D: a quarter of a block inside the cube limit). A square of any size from 106 to 112.4 blocks scores within 20 cells of this one (375 to 395 / 158
+  to 171); from 112.5 on the gain is gone (626 / 548), and under 105.8 the column that stayed after the border is lost (104 blocks: 522 / 342). 112 is the
+  render distance, and it lies in the one block of sizes (111.5 to 112.4) that both keep the earlier walks' column at 111.5 and leave out farm-day's at 112.5.
+  BY THE PLAYER OR BY HIS CHUNK: every chunk read 7 chunks from the player's own with its centre inside the square was NOT drawn, unless he had just walked
+  away from it across a chunk border. Not drawn, the player's chunk unchanged: the cube north of the rain pose's chunk above (106.4 blocks away in z), and 6
+  points of a column 110.2 away in x (1 land, 5 sky). Drawn, after a border: the column 104.3 and 105.7 blocks away in x after the steps back, the earlier
+  walks' column 111.5 away in z after a move. And the two earlier walks' own views say the same of land their films met WITHIN the reach, whose cells are
+  known exactly (11 daytime poses with sky to compare, 147 chunk readings a walk, of chunks 4 and more out with 8 or more cells, the two walks alike in every
+  one; views 10 to 20 s after arriving, so land that shows was drawn and land that does not may be late): land shows 6 chunks out in 24 readings at 10 poses
+  (at lake-air 6 south and 6 east, 831 of 831 cells, after an arrival from 848 blocks away) and 7 chunks out in none of 6, though all lie inside the square
+  (lake-air, 7 south, centres 111.5 blocks away: 52 of 251 cells show, where land 104 to 108 blocks away in chunks 6 out shows in every cell; savanna-forest,
+  7 north, 108.5 away: 26 of 95; two more chunks 7 out, at village, hold 4 and 2 cells, 4 of the 6 showing: too few to read). So 'six chunks about the
+  player's CHUNK, and a chunk stays drawn when he walks on into the next' gives more of what was seen than the square about the player himself. It needs a
+  memory, and a photo does not know where its player came from: without the memory six chunks about the chunk leaves out the land behind a player who stepped
+  back (522 / 342, below), and the square, which keeps that for 8 blocks past the border, adds a far column before a player who stands in the near half of his
+  chunk. Neither gives the chunks 5 and 6 out that are not drawn: farm-day's two western ones, and four to the north-east of savanna-forest in the walks'
+  views (64 of 296 cells show). THE GRID of 4 x 4 chunks (the player's cell, floor(chunk / 4) in x and in z, and one cell on every side) fits this
+  experiment's two places if chunks are kept along the path (0 wrong of 1,126 cube readings inside the cube limit on the second count, 1 of 689 on the first;
+  no other grid of 1 to 8 chunks comes nearer than 10 / 1), and is not the rule: in the earlier walks' views land 5 and 6 chunks out shows outside its window
+  in 26 chunk readings (2,123 cells) at 6 poses, at lake-air, village and water-above after arrivals from more than 600 blocks away. WHAT WOULD PART THEM,
+  none of it run: a fresh arrival 2 blocks west of farm-day's pose, in the west half of its chunk (the column 7 chunks west then stands 110.5 blocks away:
+  drawn if the edge goes by the player himself); a fresh arrival 8 to 10 blocks back from the rain pose (the column 7 chunks west, 104 to 106 blocks away:
+  drawn there after a walk, and after a far teleport only if the edge goes by the player himself); a minute's wait at lake-air (are the chunks 7 south only
+  late); a look east and a look south. THE SCORES, cell by cell over 19 settled views, on the first count's reading (18,914 readings) and on the second's
+  (19,730): 0.3.2's circle (dx2 + dz2 < 49) is wrong in 4,703 / 4,858; the cube limit alone in 676 / 602; with a square of 6 chunks about the player's chunk
+  522 / 342; with a square of 112 blocks about the player himself (chunk centre to eye, in x and in z) 395 / 171: LAND_SQUARE, provisional; with a grid of 4 x
+  4 chunks (the player's cell and one on every side) 608 / 472: that one is right at farm-day's place (7 / 10 wrong against the square's 21 / 24) and leaves
+  out 246 / 330 readings of land 14 blocks back from the rain pose, in rows drawn there two minutes after the player arrived (the square 7 / 8). Against the
+  0.3.1 walk's own cells (F201's, 4,619 with a verdict): the circle 957, cubes and the 112-block square 533; in its seven clear views 437 and 114. THE RAIN
+  POSE: 0.3.1's film (land out to 144 blocks; the probe's distances give each cell its place, and 0.3.2's own film is met in all but 8 cells that way)
+  developed with its far land masked by each rule, against the game's settled views there. With 0.3.2's own film 299 to 308 of some 1,200 read cells differ in
+  rain (three peaks for the game's block), with the new rule 6 to 11; against a clear view 304 and 8 on the second count's reading (the first count's takes
+  some 60 low cells of nearer land for sky there: 362 and 73). WHAT ALL 98 VIEWS SHARE: the eye at y 65.5 looking level (pitch 1), far land read in four
+  layers only (y 64 to 127: 6 to 55 blocks above the eye), every view to the west or north, one neighbourhood of one world, a guest of a server with
+  view-distance 32 and tick-distance 4; the render distance was not read in this run (7 is F201's). So land below the eye and higher above it follows
+  LAND_CUBES by the sum's symmetry, not by sight. Not seen: other render distances (the rule is render distance 7's), a real device, a walking player, the
+  east and south edges past the reach (within it: the walks' views above), places of other chunk parity, waits longer than 15 s after a short step.
 
 ## Testing
 - The new drawing (0.3, 2026-12-24): `node --test tests/unit/photo_*.test.mjs` and, after a change of the palette or the
@@ -3073,6 +3153,13 @@ skeptic. No device seen):
   101/101 on 1.26.66.1 and on 1.26.70.3 (504 photos each, the script's memory level); not seen in the real game yet.
   0.3.2's far land (F201's rule): `"capture: far land"` 92/92 on 1.26.66.1; the test now waits for a clear sky itself (a slot's world
   may still have rain from its last run, and in rain no far land is read).
+  0.3.3's far land (F207's rule, 2026-12-29, on its own branch before the join): `npm test` 1815 (1809 pass, 6 skip in a worktree without the classic
+  `.data-*` folders), no recorded picture moved; `"capture: far land"` 95/95 on 1.26.66.1. The rule is pinned by tests/unit/reach.test.mjs; photo_capture.test
+  and far_reader.test hold "land exactly where the cell met is drawn" for every pixel of a wall scene, and photo_capture.test that the rule is asked from the
+  eye itself (not from where a cast begins behind a leaf, not from the eye's cell: half a block decides there). 23 changes of the rule and of its one call
+  were tried on the final tree, each found. The E2E has three towers past the reach for it: seven chunks ahead and land now, in the eighth chunk and sky, tall
+  and cut off at a height; all are read standing while their land ticks, and where a pixel over one is sky the game's own ray along that pixel meets the tower.
+  The 22 films of the 0.3.2 walk develop to the same pictures as before (the film's format did not change).
 - A world of 0.2.1 taken to 0.3, back and forward again (0.3, 2026-12-25): `E2E_SLOT=<n> UPGRADE_OUT=<dir>
   E2E_RUN_SH=tests/e2e/run-upgrade.sh tests/e2e/run-locked.sh [--bot]` (about 20 minutes; the bot on 1.26.66.1 only; it takes the
   genuine 0.2.1 from its tag). It found the lost snapshot (Architecture, "A Photo Frame's snapshot waits for a player"): 148

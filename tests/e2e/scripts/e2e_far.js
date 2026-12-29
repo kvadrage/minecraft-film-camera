@@ -29,19 +29,38 @@ const AT_FEET = Object.freeze({ x: AT.x, y: Y, z: AT.z });
 const STRIPS = [C - 3, C + 3];
 /** The strips' rows; they hold three rows more, D + 8 the last. */
 const ROWS = Object.freeze([D - 1, D + 5]);
-/** The box whose chunks tick while the scene is built, and for the picture of the same land awake. */
+/** The box whose chunks tick while the scene is built, and for the picture of the same land awake (99 chunks: an area holds 100 at most). */
 const VIEW = Object.freeze({ x0: (C - 5) * 16, x1: (C + 5) * 16 + 15, z0: (D - 1) * 16, z1: (D + 7) * 16 + 15 });
+/** … and with it the one chunk of the eighth row that holds a tower (OUTSIDE, below). */
+const EIGHTH = Object.freeze({ x0: (C + 1) * 16, x1: (C + 1) * 16 + 15, z0: (D + 8) * 16, z1: (D + 8) * 16 + 15 });
+/** Both tick. */
+const viewTicks = async () => { const a = await area("view", VIEW.x0, VIEW.z0, VIEW.x1, VIEW.z1); return await area("eighth", EIGHTH.x0, EIGHTH.z0, EIGHTH.x1, EIGHTH.z1) && a; };
+const noView = () => { noArea("view"); noArea("eighth"); };
 /** Wool towers 5 × 5 × 16 round their middle: colour, blocks to the right of and ahead of the photographer (it looks along +z). */
 const TOWERS = Object.freeze([["red", -30, 52], ["yellow", 5, 80], ["blue", -12, 99]]);
 /** One more, 109 blocks out, two by two and tall: past FAR_REACH a ray only learns that land is there (0.3.1) … */
 const PAST = Object.freeze({ r: 54, a: 95 });
-/** … and one 113 blocks out, seven chunks ahead: farther than the game draws land (core/reach.js LAND_CHUNKS), so its place is sky (0.3.2). */
-const BEYOND = Object.freeze({ r: 30, a: 109 });
-/** Both, of a block or taken away. @param {string | null} id */
+/**
+ * … and three more for which land the game draws there (core/reach.js landDrawn, 0.3.3; the photographer stands at 8.5, 15.5 in its chunk).
+ * BEYOND, 113 blocks out and seven chunks ahead by the chunks' count: its chunk's middle is 104.5 blocks ahead, inside the square, so it is land (0.3.2: sky).
+ * OUTSIDE, 117 blocks out in the eighth chunk: the middle of that one is 120.5 blocks ahead, outside the square, so its place is sky, though its cubes are
+ * within their limit. TALL, at the side in the seventh chunk, 46 blocks high: its two lower cubes are 122.3 and 123.7 blocks from the eye, the third 127.0,
+ * past LAND_CUBES 125.9: land up to y -33, sky above.
+ */
+const BEYOND = Object.freeze({ r: 30, a: 109 }), OUTSIDE = Object.freeze({ r: 16, a: 118 }), TALL = Object.freeze({ r: 63, a: 104, top: 45 });
+/** All four as boxes: from and to, to the right of and ahead of the photographer, and the top above the ground. */
+const FOUR = Object.freeze({
+    past: [PAST.r, PAST.a, PAST.r + 1, PAST.a + 1, 39],
+    beyond: [BEYOND.r - 2, BEYOND.a - 2, BEYOND.r + 2, BEYOND.a + 2, 15],
+    outside: [OUTSIDE.r - 2, OUTSIDE.a - 2, OUTSIDE.r + 2, OUTSIDE.a + 2, 15],
+    tall: [TALL.r, TALL.a, TALL.r + 3, TALL.a + 3, TALL.top],
+});
+/** All four, of a block or taken away. @param {string | null} id */
 function farthest(id) {
-    fill(AT.x + PAST.r, Y, AT.z + PAST.a, AT.x + PAST.r + 1, Y + 39, AT.z + PAST.a + 1, id ?? "air");
-    fill(AT.x + BEYOND.r - 2, Y, AT.z + BEYOND.a - 2, AT.x + BEYOND.r + 2, Y + 15, AT.z + BEYOND.a + 2, id ?? "air");
+    for (const [r0, a0, r1, a1, top] of Object.values(FOUR)) fill(AT.x + r0, Y, AT.z + a0, AT.x + r1, Y + top, AT.z + a1, id ?? "air");
 }
+/** Whether a cell lies in one of them. @param {any} l @param {readonly number[]} box */
+const inBox = (l, [r0, a0, r1, a1, top]) => !!l && l.x >= AT.x + r0 && l.x <= AT.x + r1 && l.z >= AT.z + a0 && l.z <= AT.z + a1 && l.y >= Y && l.y <= Y + top;
 const areaName = (/** @type {string} */ n) => `e2e_fl_${n}`;
 const fill = (x0, y0, z0, x1, y1, z1, id) => cmd(`fill ${x0} ${y0} ${z0} ${x1} ${y1} ${z1} ${id}`);
 /**
@@ -91,7 +110,7 @@ const noArea = (name) => cmd(`tickingarea remove ${areaName(name)}`);
 async function sleepingScene() {
     let ok = true;
     for (const [i, cx] of STRIPS.entries()) ok = await area(`strip${i}`, cx * 16, ROWS[0] * 16, cx * 16 + 15, ROWS[1] * 16 + 15) && ok;
-    ok = await area("view", VIEW.x0, VIEW.z0, VIEW.x1, VIEW.z1) && ok;
+    ok = await viewTicks() && ok;
     if (!check("the strips and the view load and tick", ok, grid())) return undefined;
     for (const [colour, r, a] of TOWERS) fill(AT.x + r - 2, Y, AT.z + a - 2, AT.x + r + 2, Y + 15, AT.z + a + 2, `${colour}_wool`);
     farthest("white_wool");
@@ -103,6 +122,9 @@ async function sleepingScene() {
         return { name, type: b?.typeId, states: JSON.stringify(b?.permutation.getAllStates()), key: b?.localizationKey, wet: b?.isWaterlogged, colour: mapColor(b) };
     });
     if (!check("the single blocks stand", awake.every((b, i) => b.type === fullId(CELLS[i][2])), awake)) return undefined;
+    // the four towers past the reach, each at two opposite corners: a picture in which one of them is sky must not owe that to a fill that did nothing
+    const four = Object.entries(FOUR).map(([name, [r0, a0, r1, a1, top]]) => [name, dim.getBlock({ x: AT.x + r0, y: Y, z: AT.z + a0 })?.typeId, dim.getBlock({ x: AT.x + r1, y: Y + top, z: AT.z + a1 })?.typeId]);
+    if (!check("the four towers past the reach stand, the one in the eighth chunk too", four.every(([, low, high]) => low === "minecraft:white_wool" && high === "minecraft:white_wool"), four)) return undefined;
     return awake;
 }
 /** The first hit on a cell among rays from its sides and from above: a door is thin, a flower stands off its cell's middle. */
@@ -115,7 +137,7 @@ function hitOn(adapter, l) {
     return undefined;
 }
 async function cleanScene() {
-    if (await area("view", VIEW.x0, VIEW.z0, VIEW.x1, VIEW.z1)) {
+    if (await viewTicks()) {
         for (const [, r, a] of TOWERS) fill(AT.x + r - 2, Y, AT.z + a - 2, AT.x + r + 2, Y + 15, AT.z + a + 2, "air");
         farthest(null);
         cmd(`setblock ${NEAR_TABLE.x} ${NEAR_TABLE.y} ${NEAR_TABLE.z} air`);
@@ -123,7 +145,7 @@ async function cleanScene() {
         await sleep(5);
         for (const e of dim.getEntities({ type: "minecraft:item", location: { x: AT.x, y: Y, z: AT.z }, maxDistance: 130 })) e.remove();
     }
-    for (const n of ["view", "strip0", "strip1"]) noArea(n);
+    for (const n of ["view", "eighth", "strip0", "strip1"]) noArea(n);
     await sleep(5);
 }
 async function photographer(name) {
@@ -163,13 +185,18 @@ async function shootAll(sims, k = 1, act = (_t) => {}) {
     return { done: !!done, frames, rolls, pending, inShutter, woke, seen, most, left: ourCopies().length, ticks: t, tps: Math.round(t / Math.max(0.001, ms / 1000) * 10) / 10,
         cpuMs: Math.round(q1.ms - q0.ms), rays: q1.rays - q0.rays, errors: engineErrorsSince(e0), last: __captureTest.area()?.last, far: __captureTest.area()?.farStatus(sims[0]) };
 }
-/** The word at the middle of a tower, 8 blocks up. */
-function towerWord(f, [, r, a]) {
+/** The word at the middle of a tower, 8 blocks up (or `up`), and its pixel. */
+function towerWord(f, [, r, a], up = 8) {
     const { header: h, words } = f, eye = { x: h.eye[0], y: h.eye[1], z: h.eye[2] }, c = rayCamera(basisFromRotation(h.yaw, h.pitch), h.w, h.h, h.vfov);
-    const to = { x: AT.x + r + 0.5 - eye.x, y: Y + 8 - eye.y, z: AT.z + a - 2 - eye.z }, len = Math.hypot(to.x, to.y, to.z);
+    const to = { x: AT.x + r + 0.5 - eye.x, y: Y + up - eye.y, z: AT.z + a - 2 - eye.z }, len = Math.hypot(to.x, to.y, to.z);
     let best = -2, at = 0;
     for (let j = 0; j < h.h; j++) for (let i = 0; i < h.w; i++) { const d = rayDir(c, i, j), dot = (d.x * to.x + d.y * to.y + d.z * to.z) / len; if (dot > best) { best = dot; at = j * h.w + i; } }
-    return { word: words[at], len };
+    return { word: words[at], len, at };
+}
+/** The cell the ray of a picture's pixel meets, cast by the game itself from the picture's eye, however far: land asleep names its cell too (and nothing else). */
+function cellMet(f, at) {
+    const h = f.header, c = rayCamera(basisFromRotation(h.yaw, h.pitch), h.w, h.h, h.vfov);
+    try { const l = dim.getBlockFromRay({ x: h.eye[0], y: h.eye[1], z: h.eye[2] }, rayDir(c, at % h.w, Math.floor(at / h.w)), { maxDistance: 250 })?.block.location; return l && { x: l.x, y: l.y, z: l.z }; } catch (e) { return { error: String(e).slice(0, 80) }; }
 }
 const showsTowers = (f) => !!f && TOWERS.every((t) => { const { word, len } = towerWord(f, t); return kindOf(word) === KIND_BLOCK && Math.abs(depthOf(word) - depthCode(len)) <= 1; });
 /** The pixels whose ray only learned that land is there. */
@@ -185,7 +212,7 @@ test("capture: far land — towers 60, 80 and 100 blocks away in chunks that are
         const sim = await photographer("filmcam_far");
         const sky = await settledClearSky(AT_FEET); // no far land in the rain, and a world may still have some from its last run
         check("a settled clear sky first", sky.ok === true, sky);
-        noArea("view");
+        noView();
         await sleep(60);
         const g0 = grid();
         info("chunks: t ticks, a in memory asleep, . not in memory (far row first, the photographer in the middle column)", g0);
@@ -219,10 +246,16 @@ test("capture: far land — towers 60, 80 and 100 blocks away in chunks that are
         info("one picture", brief(a));
         check("one picture: stored, no engine error, no ray threw; no copy in the shutter's tick, some while it exposes, none after", a.done && !!fa && a.errors.length === 0 && a.last?.stats?.throws === 0 && a.inShutter === 0 && a.most > 0 && a.left === 0, brief(a));
         check(`…it shows the three towers, each at its own depth, and its reach is ${FAR_REACH}`, showsTowers(fa) && fa.header.reach === FAR_REACH, fa && { reach: fa.header.reach, top: fa.header.top, at: TOWERS.map((t) => { const { word, len } = towerWord(fa, t); return [t[0], len, unpackPixel(word)]; }) });
-        const past = landPixels(fa), p = towerWord(fa, ["", PAST.r, PAST.a + 2]), b7 = towerWord(fa, ["", BEYOND.r, BEYOND.a]);
-        info("the towers past the reach", { pixels: past.length, word: unpackPixel(p.word), len: p.len, beyond: unpackPixel(b7.word), land: a.last?.stats?.land, casts: a.last?.stats?.casts });
-        check("…of the tower 109 blocks away it knows that land is there and how far, and nothing else", past.length > 20 && kindOf(p.word) === KIND_HAZE && depthOf(p.word) === 31 && past.every((k) => depthOf(fa.words[k]) >= 30), { past: past.length, p: unpackPixel(p.word), len: p.len });
-        check("…the tower 113 blocks away, seven chunks ahead, is sky, as on the game's screen", kindOf(b7.word) === KIND_SKY, { word: unpackPixel(b7.word), len: b7.len });
+        const past = landPixels(fa), p = towerWord(fa, ["", PAST.r, PAST.a + 2]), b7 = towerWord(fa, ["", BEYOND.r, BEYOND.a]), out = [8, 12].map((up) => towerWord(fa, ["", OUTSIDE.r, OUTSIDE.a], up));
+        const tall = [8, 20, 36, 42].map((up) => towerWord(fa, ["", TALL.r + 1.5, TALL.a + 2], up)), isLand = (/** @type {any} */ q) => kindOf(q.word) === KIND_HAZE && depthOf(q.word) === 31 && past.includes(q.at);
+        const said = (/** @type {any} */ q) => ({ ...unpackPixel(q.word), len: q.len, land: past.includes(q.at) });
+        // a pixel that is sky where a tower stands: its own ray does meet the tower (asked of the game now, the land still asleep), so the rule left it out, not a miss
+        const skyOver = (/** @type {any} */ q, /** @type {keyof typeof FOUR} */ t) => kindOf(q.word) === KIND_SKY && inBox(cellMet(fa, q.at), FOUR[t]), metBy = (/** @type {any} */ q) => ({ ...said(q), met: cellMet(fa, q.at) });
+        info("the towers past the reach", { pixels: past.length, word: unpackPixel(p.word), len: p.len, beyond: said(b7), outside: out.map(said), tall: tall.map(said), land: a.last?.stats?.land, casts: a.last?.stats?.casts });
+        check("…of the tower 109 blocks away it knows that land is there and how far, and nothing else", past.length > 20 && isLand(p) && past.every((k) => depthOf(fa.words[k]) >= 30), { past: past.length, p: unpackPixel(p.word), len: p.len });
+        check("…the tower 113 blocks away is land too: seven chunks ahead by the chunks' count, but the middle of its chunk is 104.5 blocks from the photographer, inside the square", isLand(b7), said(b7));
+        check("…the tower 117 blocks away in the eighth chunk is sky, as on the game's screen: outside the square, though its cubes are near enough and the pixels' own rays meet it", out.every((q) => skyOver(q, "outside")), out.map(metBy));
+        check("…the tall tower at the side is land as high as its cubes are near enough (to y -33) and sky above, where the pixels' own rays meet it too", isLand(tall[0]) && isLand(tall[1]) && skyOver(tall[2], "tall") && skyOver(tall[3], "tall"), tall.map(metBy));
         check("…'air' never stood where a ray had hit, no copy was refused, the status page's word is far", a.far?.last === "far" && a.last?.farStats?.air === 0 && a.last.farStats.refused === 0 && a.last.farStats.lost === 0 && a.last.farStats.drawn > 0, a.far);
         check(`…the status page's look ahead: ${FAR_REACH} blocks this way`, a.far?.ahead === FAR_REACH, a.far?.ahead);
         check("…the towers' chunks ticked in no tick of it", a.woke === 0 && a.seen > 1, { woke: a.woke, of: a.seen });
@@ -251,7 +284,7 @@ test("capture: far land — towers 60, 80 and 100 blocks away in chunks that are
         check("…and the chunks are still as before", JSON.stringify(grid()) === JSON.stringify(g0), grid());
 
         // the same view awake
-        if (!check("the whole view ticks", await area("view", VIEW.x0, VIEW.z0, VIEW.x1, VIEW.z1))) return;
+        if (!check("the whole view ticks", await viewTicks())) return;
         await sleep(10);
         const before = __captureTest.area().farStatus(), w = await shootAll([sim]), fw = w.frames[0][0];
         let differ = 0;
