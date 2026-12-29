@@ -26,13 +26,33 @@ export const FAR_REACH = 108;
  */
 export const LAND_REACH = 144;
 /**
- * v0.3.2: which of that land the game draws: what lies within a circle of chunks about the player's own, not within a length along the ray. Farther
- * land is there, but on the game's screen its place is sky (0.3.1 set pale hills into clear skies). Nearer than 7 chunks: with 7 itself in it one
- * chunk straight ahead would stand out as a tower. Measured at render distance 7, the only one seen (F201).
+ * v0.3.3: which of that land the game draws. Seen on purpose in the real game (F207: render distance 7, the only one seen; 98 views of two places,
+ * counted by two scripts): it goes by where the player stands (an arrival from 670 blocks away and one from the place beside it ended in the same
+ * picture, in rain and in clear weather), and by CUBES of 16 blocks (a chunk column cut into layers 16 high: y 64-79, 80-95 ...), not by whole chunks.
+ * - A cube is drawn when its centre lies within LAND_CUBES blocks of the eye, in 3D: 7 chunks and half a cube's long diagonal, 112 + 8 * sqrt(3) = 125.86.
+ *   Every cube read up to 125.52 blocks was drawn and none from 125.90 on; the number between them is a fit, not a reading. So a far mountain is cut flat
+ *   where its next layer is too far, and LAND_REACH is enough: no corner of a drawn cube is farther than 112 + 16 * sqrt(3) = 139.7 blocks. Seen in the
+ *   layers 6 to 55 blocks above an eye that looked level; below the eye and higher above it this is the same sum, not a sight.
+ * - And its chunk must lie in a square about the player himself: the chunk's centre no more than LAND_SQUARE blocks from the eye in x and in z.
+ *   PROVISIONAL, and thinly held. There is an outer edge: chunks 7 away were not drawn inside the cube limit. But where that was seen their centres
+ *   stood 112.5 and 113.5 blocks from the eye: this square leaves them out by half a block and by one and a half, nearly all it gains over the cube
+ *   limit alone lies there, and a square of any size from 106 to 112.4 blocks scores within 20 cells of it. 112 is the render distance, and it also
+ *   keeps a column two earlier walks saw 111.5 blocks away. No square or circle about the player gives all that was seen (a chunk 96 blocks away in
+ *   x was not drawn at one place, one 106 away was at another). What gives more of it needs a memory: six chunks about the player's CHUNK, a chunk
+ *   staying drawn when he walks on into the next (every chunk read 7 chunks out was gone unless he had just left it behind). A photo does not know
+ *   where its player came from; of the edges it can ask (this square, six chunks about his chunk, a grid of 4 x 4 chunks) this one is wrong in the
+ *   fewest cells of the settled views: where it differs from the other two it adds a far column, where they leave land out.
+ * 0.3.2 took a circle of chunks about the player's own (dx2 + dz2 < 49, F201): it left out three columns of a mountain the game shows (F204), and drew a
+ * far column however high it stood. Not known: other render distances (no script reads the setting), a real device, the true outer edge.
+ * LAND_CHUNKS is that render distance, in chunks.
  */
 export const LAND_CHUNKS = 7;
 export const REACH_MARGIN = 0.01;
 export const CHUNK_SIZE = 16;
+/** From the eye to the centre of a 16-block cube the game still draws, in 3D (blocks): the render distance and half a cube's long diagonal. */
+export const LAND_CUBES = LAND_CHUNKS * CHUNK_SIZE + (CHUNK_SIZE / 2) * Math.sqrt(3);
+/** From the eye to the centre of a chunk whose far land is still drawn, along x and along z (blocks). PROVISIONAL (above): LAND_CUBES does not hang on it. */
+export const LAND_SQUARE = LAND_CHUNKS * CHUNK_SIZE;
 /** Two boundary distances closer than this count as one corner crossing. */
 const TIE = 1e-9;
 const EPS = 1e-12;
@@ -43,10 +63,20 @@ export const cellSteps = (from, cell) => Math.abs(cell.x - Math.floor(from.x)) +
 /** Chunk column coordinate of a world coordinate (= Math.floor(v) >> 4). @param {number} v @returns {number} */
 export const chunkOf = (v) => Math.floor(v / CHUNK_SIZE);
 
-/** Whether the game draws land in the chunk of `cell` for an eye at `eye` (LAND_CHUNKS). @param {Vec3} eye @param {Vec3} cell @returns {boolean} */
+/** The middle of the 16-block stretch a coordinate lies in: of its chunk along x and z, of its layer along y. @param {number} v @returns {number} */
+const middleOf = (v) => chunkOf(v) * CHUNK_SIZE + CHUNK_SIZE / 2;
+
+/**
+ * Whether the game draws the land of `cell` for an eye at `eye`: by the cell's cube and chunk (LAND_CUBES, LAND_SQUARE), so every cell of a cube has one
+ * answer. Asked for every ray that meets land past its reach: no object, no root. The first cell a ray meets decides for all of the ray: from cube to
+ * cube along a ray from the eye every step moves the centre 16 blocks away from it along one axis, so behind a cube that is not drawn none is.
+ * @param {Vec3} eye @param {Vec3} cell @returns {boolean}
+ */
 export function landDrawn(eye, cell) {
-    const x = chunkOf(cell.x) - chunkOf(eye.x), z = chunkOf(cell.z) - chunkOf(eye.z);
-    return x * x + z * z < LAND_CHUNKS * LAND_CHUNKS;
+    const x = middleOf(cell.x) - eye.x, z = middleOf(cell.z) - eye.z;
+    if (x > LAND_SQUARE || x < -LAND_SQUARE || z > LAND_SQUARE || z < -LAND_SQUARE) return false;
+    const y = middleOf(cell.y) - eye.y;
+    return x * x + y * y + z * z <= LAND_CUBES * LAND_CUBES;
 }
 
 /**

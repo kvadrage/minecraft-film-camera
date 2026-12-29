@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { run, fnv, pictureOf, SIZES } from "./photo_golden.mjs";
 import { packSteps, openPictureSteps, COLOURS_MAX, PICTURE_PREFIX, SIGNS } from "../../src/behavior_pack/scripts/core/photo/picture_text.js";
-import { CODE_COUNT, EXTRA_COUNT, codeOf, codeRgb, extraCode, greenCodeOf } from "../../src/behavior_pack/scripts/core/photo/palette.js";
+import { CODE_COUNT, EXTRA_COUNT, codeOf, codeRgb, extraCode, greenCodeOf, lab, toneBeside } from "../../src/behavior_pack/scripts/core/photo/palette.js";
 import { P3_TEXTS, F1_FILMS, fnv as fnvE2E } from "../e2e/scripts/e2e_photo_texts.js";
 import { tcChar } from "../../src/behavior_pack/scripts/core/glyphs.js";
 import { P3_ROOM, utf8Bytes } from "../../src/behavior_pack/scripts/core/codec.js";
@@ -108,6 +108,34 @@ test("palette: codes 4864-5119 (page F5, 0.1's own pictures) are never given and
 test("palette: a colour of the palette is its own code's", () => {
     // a code's exact colour asks for the code back, or for another of the same colour (greys are on two pages); this holds the order of the added colours
     for (let n = 0; n < EXTRA_COUNT; n += 1) { const rgb = codeRgb(extraCode(n)), c = codeOf(rgb.map((v) => v / 255)); assert.deepEqual(codeRgb(c), rgb, `added colour ${n}: ${c}`); }
+});
+
+test("palette: the tone beside a code is a step of the table itself: lighter or darker as asked, seen and still soft, of the code's own colour (not beside its line of hue, not much greyer, not much richer, the far side of grey counted as greyer), and the nearest such; where the table has none, the code", () => {
+    /** @type {{ c: number, l: number[] }[]} */
+    const all = []; for (let c = 0; c < CODE_COUNT; c++) if (isCode(c)) { const rgb = codeRgb(c); all.push({ c, l: lab(rgb[0], rgb[1], rgb[2]) }); }
+    const by = new Map(all.map((o) => [o.c, o]));
+    /** How far a tone stands from a code (lightness, and the hue's distance a quarter as much, squared), or -1 where it may not be its mark: across the code's line of hue 1.5 at most, along it 2 greyer to 3 richer. */
+    const fits = (/** @type {{ l: number[] }} */ o, /** @type {{ l: number[] } | undefined} */ t, /** @type {boolean} */ up) => {
+        if (t === undefined) return -1; const light = (t.l[0] - o.l[0]) * (up ? 1 : -1), x = t.l[1] - o.l[1], y = t.l[2] - o.l[2], C = Math.hypot(o.l[1], o.l[2]), far = Math.sqrt(light * light + 0.25 * (x * x + y * y));
+        const along = C > 0 ? (o.l[1] * x + o.l[2] * y) / C : 0, across = C > 0 ? Math.abs(o.l[1] * y - o.l[2] * x) / C : Math.hypot(x, y);
+        return light >= 0.8 && far >= 2 && far < 4 && across <= 1.5 && along >= -2 && along <= 3 ? far : -1;
+    };
+    let some = 0, none = 0;
+    for (const [n, o] of all.entries()) for (const up of [false, true]) {
+        const t = toneBeside(o.c, up), far = fits(o, by.get(t), up); assert.equal(toneBeside(o.c, up), t);
+        if (t === o.c) none++; else { some++; assert.ok(far > 0, `${o.c} ${up ? "up" : "down"}: ${t} is no tone beside it`); }
+        if (n % 5 !== 0) continue;   // against the whole table: the cells it looks through hold every tone that fits
+        let best = Infinity; for (const q of all) { const d = fits(o, q, up); if (d > 0 && d < best) best = d; }
+        if (best === Infinity) assert.equal(t, o.c, `${o.c} ${up ? "up" : "down"}: the table has none`); else assert.ok(Math.abs(far - best) < 1e-9, `${o.c} ${up ? "up" : "down"}: ${t} at ${far}, the nearest at ${best}`);
+    }
+    assert.ok(some > 1500 && none > 8000, `${some} tones, ${none} times none: the table's codes lie far apart`);
+    const tone = (/** @type {number[]} */ rgb, /** @type {boolean} */ up) => { const own = codeOf(rgb.map((v) => v / 255)), t = toneBeside(own, up); return t === own ? null : codeRgb(t); }, tones = (/** @type {number[]} */ rgb) => [tone(rgb, false), tone(rgb, true)];
+    // a pond's sand floor has nothing within reach (the greyer (108, 133, 147) under it is dirt on it); a river's earth a tone either way
+    assert.deepEqual(tones([99, 139, 160]), [null, null]); assert.deepEqual(tones([35, 81, 119]), [[23, 76, 115], [42, 86, 121]]);
+    // a pond's earth: the nearest darker and lighter codes are 3.1 and 3.5 richer, petrol specks; the tone is the next one of its own colour, or none
+    assert.deepEqual(tones([57, 89, 110]), [[49, 81, 99], null]); assert.deepEqual(tones([40, 83, 107]), [[39, 76, 98], [46, 90, 117]]);
+    // a swamp's grey-green gravel has a reddish grey 0.9 darker on its line of hue, on the far side of grey; clay under a pond a teal 4 richer either way
+    assert.deepEqual(tones([70, 76, 73]), [null, null]); assert.deepEqual(tones([44, 94, 127]), [null, null]);
 });
 
 test("tests/e2e/scripts/e2e_photo_texts.js holds exactly this fixture's texts and films (one source, two copies)", () => {

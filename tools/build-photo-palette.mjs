@@ -8,6 +8,11 @@
 //   node tools/build-photo-palette.mjs --stats [<photo_palette_v1.js>...]    the mean CIELAB error by family, over colours nothing was placed on
 // Tried and worse: codes for the sky of any second instead of 48 skies (with a low sun the hue zigzags: rings round the set sun); two groups of codes of their own
 // for sky and land; a* and b* counting 1.3 to 2.6 times (steps in lightness instead of hue); 0.64 of the weight for the sky (the day's land loses more than dusk wins).
+// And in 0.3.3, taken back: the 196 colours the water holds (more than half of the weight nearest to them is the water's, and no colour of the sky above the horizon takes them) placed anew on water as
+// core/photo/air.js draws it (open seas of every water, beds by face and depth, every hour). Near beds by day came a fifth nearer to their codes, but the codes are not free: walked from one block away
+// into the fog at 130 hours and weathers, the open seas of 64 waters take every one of them (the eight common waters' seas 85 of the 1,280 by day, 542 under a low sun), and a calm sea at sunset fell
+// from one tone into two. Whoever tries again: the sky's codes are those a ray in ANY direction takes, under the horizon too (the set sun's glow is drawn there), through palette.js's lookup with its
+// slack; and each water's sea at each hour is looked at by itself, in made-up scenes: a mean hides it, and so do the recorded films. CLAUDE.md, "The table of colours stays 0.3.0's".
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

@@ -1,7 +1,7 @@
 // src/behavior_pack/scripts/core/reach.js — run: node --test tests/unit/reach.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reach, chunkCache, chunkOf, cellSteps, landDrawn, REACH_MAX, FAR_REACH, LAND_REACH, LAND_CHUNKS, REACH_MARGIN, CHUNK_SIZE } from "../../src/behavior_pack/scripts/core/reach.js";
+import { reach, chunkCache, chunkOf, cellSteps, landDrawn, REACH_MAX, FAR_REACH, LAND_REACH, LAND_CHUNKS, LAND_SQUARE, LAND_CUBES, REACH_MARGIN, CHUNK_SIZE } from "../../src/behavior_pack/scripts/core/reach.js";
 
 const E = 1e-9;
 /** @param {number} a @param {number} b @param {number} [e] @param {string} [msg] */
@@ -141,16 +141,70 @@ test("chunkCache: each column is probed once per job; non-true answers count as 
     assert.equal(odd(0, 0), false);
 });
 
-test("cellSteps counts the cells a ray crosses, as the engine's maxDistance does; land is asked for past the far reach, within what a game keeps in memory", () => {
+test("cellSteps counts the cells a ray crosses, as the engine's maxDistance does; land is asked for past the far reach, as far as the farthest corner of a cube the game still draws", () => {
     assert.equal(cellSteps(v(0.9, 64.1, -0.1), v(0, 64, -1)), 0);
     assert.equal(cellSteps(v(-0.5, 64.5, 0.5), v(3, 60, -7)), 4 + 4 + 7);
     assert.equal(LAND_REACH, 144); assert.ok(LAND_REACH > FAR_REACH);
+    assert.ok(LAND_REACH >= LAND_CUBES + (CHUNK_SIZE / 2) * Math.sqrt(3), "the centre's limit and half a cube's diagonal more: 139.7");
 });
 
-test("land the game draws lies nearer than seven chunks, counted from the eye's own chunk, not from the eye; no chunk stands out of the circle", () => {
-    assert.equal(LAND_CHUNKS, 7);
-    const eye = v(-3.5, 70, 15.9), at = (dx, dz) => v((-1 + dx) * 16 + 5, 90, dz * 16 + 15), row = (dz) => { let n = 0; for (let dx = -9; dx <= 9; dx++) if (landDrawn(eye, at(dx, dz))) n++; return n; };
-    assert.deepEqual([-7, -6, -5, -4, -3, 0, 3, 4, 5, 6, 7].map(row), [0, 7, 9, 11, 13, 13, 13, 11, 9, 7, 0]);
-    for (const x of [-16, -0.1]) for (const z of [0, 15.9]) assert.equal(landDrawn(v(x, 70, z), v(-1, 0, 16 * 6 + 15)), true, "the same from every corner of the chunk");
-    assert.equal(landDrawn(eye, v(-1, 0, 16 * 7)), false); assert.equal(landDrawn(eye, v(-1, 300, 16)), true, "however high");
+/** A cell of the cube `a` chunks east, `b` layers up and `c` chunks south of the cube that holds (8, 72, 8): one of its corners, or somewhere inside. */
+const inCube = (a, b, c, at = [5, 3, 11]) => v(a * 16 + at[0], 64 + b * 16 + at[1], c * 16 + at[2]);
+const CORNERS = [0, 15].flatMap((x) => [0, 15].flatMap((y) => [0, 15].map((z) => [x, y, z])));
+
+test("land the game draws goes by 16-block cubes: the cube's centre within 112 + 8 * sqrt(3) blocks of the eye in 3D, so a far column is cut off at a height", () => {
+    assert.deepEqual([LAND_CHUNKS, LAND_SQUARE, CHUNK_SIZE], [7, 112, 16]); near(LAND_CUBES, 125.856406, 1e-6); near(LAND_CUBES, 112 + 8 * Math.sqrt(3), 1e-12);
+    // an eye in the very middle of its cube: a cube's centre is 16 * sqrt(a2 + b2 + c2) away, so 61 is inside (124.96) and 62 is not (125.98)
+    const eye = v(8, 72, 8), drawn = (a, b, c) => landDrawn(eye, inCube(a, b, c));
+    for (const [a, b, c] of [[0, 0, 0], [0, 0, 7], [5, 0, 6], [-6, 0, 5], [6, 0, -5], [0, 3, 7], [4, 3, 6], [-1, 3, -7], [3, 4, 6], [0, -3, 7], [3, -4, -6], [0, 7, 3], [0, -7, 0]]) assert.equal(drawn(a, b, c), true, `${a},${b},${c}`);
+    for (const [a, b, c] of [[4, 0, 7], [7, 0, 4], [6, 0, 6], [5, 1, 6], [2, 3, 7], [-7, 3, 2], [0, 4, 7], [4, 4, 6], [0, -4, 7], [2, 7, 3], [0, 8, 0], [0, -8, 0]]) assert.equal(drawn(a, b, c), false, `${a},${b},${c}`);
+    // the same chunk at two heights: seven chunks ahead the three layers over the eye's own are drawn and the fourth is not ("however high" held in 0.3.2)
+    assert.deepEqual([0, 1, 2, 3, 4, 5, 16].map((b) => drawn(0, b, 7)), [true, true, true, true, false, false, false]);
+    assert.deepEqual([0, 1, 2, 3, 4, 5].map((b) => drawn(3, b, 6)), [true, true, true, true, true, false], "nearer chunks reach higher");
+    // every cell of a cube has the cube's answer: its corners too, in negative coordinates and below zero as well
+    for (const at of CORNERS) {
+        assert.equal(landDrawn(eye, inCube(5, 0, 6, at)), true); assert.equal(landDrawn(eye, inCube(5, 1, 6, at)), false);
+        assert.equal(landDrawn(eye, inCube(-6, -3, -4, at)), true, "36 + 9 + 16 = 61"); assert.equal(landDrawn(eye, inCube(-6, -3, -5, at)), false);
+        assert.equal(landDrawn(v(8, -56, 8), v(5 * 16 + at[0], -64 + at[1], 6 * 16 + at[2])), true, "the layer y -64 … -49"); assert.equal(landDrawn(v(8, -56, 8), v(5 * 16 + at[0], -48 + at[1], 6 * 16 + at[2])), false);
+    }
+    assert.equal(landDrawn(v(8, 8, 8), v(80, -1, 96)), false, "y -1 lies in the layer -16 … -1, not in the eye's"); assert.equal(landDrawn(v(8, 8, 8), v(80, 0, 96)), true);
+    // from the eye itself, to a tenth of a block: the cube 5, 1, 6 (62 above) comes in when the eye steps 0.2 toward it and stays out at 0.1
+    assert.equal(landDrawn(v(8, 72, 8.1), inCube(5, 1, 6)), false, "125.91"); assert.equal(landDrawn(v(8, 72, 8.2), inCube(5, 1, 6)), true, "125.83");
+    // and by the eye's height: a head higher and the fourth layer seven chunks ahead is in
+    assert.equal(landDrawn(v(8, 73.6, 8), inCube(0, 4, 7)), false); assert.equal(landDrawn(v(8, 78.6, 8), inCube(0, 4, 7)), true, "57.4 up, 112 ahead: 125.85");
+});
+
+test("... and its chunk lies in a square about the player himself: the chunk's centre no more than 112 blocks from the eye in x and in z (provisional: F207)", () => {
+    // from the middle of a chunk the centre of the seventh one is 112 blocks away: the last one in, on all four sides; the eighth is out whatever the cube limit says
+    const mid = v(8, 72, 8);
+    for (const [a, c] of [[0, 7], [0, -7], [7, 0], [-7, 0]]) { assert.equal(landDrawn(mid, inCube(a, 0, c)), true, `${a},${c}`); assert.equal(landDrawn(mid, inCube(a * 8 / 7, 0, c * 8 / 7)), false); }
+    // by the eye, not by the eye's chunk: from the chunk's south edge seven chunks to the south and six to the north, from its north edge the other way round.
+    // The cube limit alone would draw every one of them: their centres are 104.1 and 119.9 blocks away
+    const row = (eye, along) => [-8, -7, -6, 6, 7, 8].map((n) => landDrawn(eye, along === "z" ? inCube(0, 0, n) : inCube(n, 0, 0)));
+    assert.deepEqual(row(v(8, 72, 15.9), "z"), [false, false, true, true, true, false]); assert.deepEqual(row(v(8, 72, 0.1), "z"), [false, true, true, true, false, false]);
+    assert.deepEqual(row(v(15.9, 72, 8), "x"), [false, false, true, true, true, false]); assert.deepEqual(row(v(0.1, 72, 8), "x"), [false, true, true, true, false, false]);
+    assert.equal(landDrawn(v(8, 72, 7.99), inCube(0, 0, 7)), false, "112.01"); assert.equal(landDrawn(v(8, 72, 8.01), inCube(0, 0, -7)), false);
+    // 0.3.2's circle of chunks (dx2 + dz2 < 49) is gone both ways: 5, 5 and 6, 4 chunks away are drawn (a mountain's back columns), and a column inside the circle is
+    // drawn as high as its cubes are near enough, from wherever in his chunk the player looks
+    assert.equal(landDrawn(mid, inCube(5, 0, 5)), true); assert.equal(landDrawn(mid, inCube(6, 0, -4)), true); assert.equal(landDrawn(mid, inCube(-4, 1, 6)), true);
+    assert.equal(landDrawn(v(15.9, 72, 0.1), inCube(-6, 0, 3)), true, "103.9 and 55.9 blocks: 118.0"); assert.equal(landDrawn(v(0.1, 72, 15.9), inCube(6, 0, -3)), true);
+    assert.equal(landDrawn(v(0.1, 72, 15.9), inCube(-6, 2, 3)), true, "88.1, 32, 40.1: 101.9"); assert.equal(landDrawn(v(15.9, 72, 0.1), inCube(-6, 3, 4)), false, "103.9, 48, 71.9: 135.2");
+    // in the square and inside the limit only: both must hold
+    assert.equal(landDrawn(v(8, 72, 0.1), inCube(0, 0, 7)), false, "119.9 away: the cubes alone would draw it"); assert.equal(landDrawn(mid, inCube(7, 0, 7)), false, "in the square, 158 away");
+});
+
+test("behind a cube the game does not draw no ray from the eye meets one that it does: the first cell met past the reach decides, with one cast", () => {
+    // from cube to cube along a ray every step moves the centre 16 blocks away from the eye along one axis, never nearer: 20,000 rays, their cubes in the order met
+    const rnd = lcg(33); let rays = 0, ends = 0;
+    for (let i = 0; i < 20000; i++) {
+        const eye = v(rnd() * 64 - 32, 40 + rnd() * 80, rnd() * 64 - 32), d = norm(v(rnd() * 2 - 1, rnd() * 1.2 - 0.4, rnd() * 2 - 1)); let gone = false, last = "";
+        for (let t = 0; t <= LAND_REACH; t += 0.25) {
+            const cell = v(Math.floor(eye.x + d.x * t), Math.floor(eye.y + d.y * t), Math.floor(eye.z + d.z * t)), key = `${chunkOf(cell.x)},${chunkOf(cell.y)},${chunkOf(cell.z)}`;
+            if (key === last) continue; last = key;
+            if (!landDrawn(eye, cell)) gone = true; else assert.equal(gone, false, `ray ${i} at ${t}: drawn behind a cube that is not`);
+        }
+        rays++; if (gone) ends++;
+    }
+    assert.ok(ends > rays * 0.9, `${ends} of ${rays} rays leave what is drawn within LAND_REACH`);
+    assert.equal(landDrawn(v(0.5, 70, 0.5), v(0, 70, 0)), true, "the eye's own cube");
 });

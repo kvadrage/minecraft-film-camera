@@ -12,7 +12,8 @@ import { dimensionAdapter, frameHeader, readSnapshot, CAPTURE_W, CAPTURE_H } fro
 import { createFilmArea } from "../../src/behavior_pack/scripts/engine/film_area.js";
 import { ENGINE } from "../../src/behavior_pack/scripts/engine/registry.js";
 import { FAR_SECTIONS_MAX, FAR_NEIGHBOUR_MAX, FAR_COPY_PREFIX, SECTION } from "../../src/behavior_pack/scripts/core/far_read.js";
-import { FAR_REACH, LAND_REACH, REACH_MAX } from "../../src/behavior_pack/scripts/core/reach.js";
+import { FAR_REACH, LAND_REACH, REACH_MAX, landDrawn } from "../../src/behavior_pack/scripts/core/reach.js";
+import { basisFromRotation, rayBox, rayCamera, rayDir } from "../../src/behavior_pack/scripts/core/raymath.js";
 import { openFilmSteps } from "../../src/behavior_pack/scripts/core/photo/film.js";
 import { LAND } from "../../src/behavior_pack/scripts/core/photo/surface.js";
 import { decodeStoreFrame } from "../../src/behavior_pack/scripts/core/codec.js";
@@ -145,12 +146,22 @@ test("sleeping land gives the words the same land gives awake: every one of them
     assert.equal(s.cap.farStatus().last, "far", "all of it within reach ticks");
 });
 
-test("land past the reach is met and marked, asleep or awake alike, and no copy is made for it", () => {
-    const behind = (w) => w.fill(-90, -61, 126, 130, -20, 126, "stone").fill(-48, -61, 111, -29, -10, 111, "stone").fill(46, -61, 111, 63, -10, 111, "stone"), far = setup(meadow({ add: behind })), g = shoot(far), plain = setup(meadow()), was = shoot(plain);
-    const land = landIn(g); assert.ok(land.length > 300, `${land.length}`); assert.ok(land.every((k) => { const x = k % 120; return x < 40 || x > 80; }), "the wall seven chunks ahead is not in it (core/reach.js LAND_CHUNKS)"); assert.ok(landIn(was).length < 5, "a tower's last edge");
+test("land past the reach is met and marked where the game draws its cube, asleep or awake alike, and no copy is made for it", () => {
+    // two walls 103 blocks ahead at the sides, and one behind them, 118 blocks ahead and seven chunks from the eye's own: x from, x to, top, z, the nearer first.
+    // The far one is in the picture as high as its cubes are near enough: to its top over the three chunks in the middle, a layer less with every chunk to the side
+    const WALLS = [[-48, -29, -10, 111], [46, 63, -10, 111], [-90, 130, -1, 126]], behind = (w) => { for (const [x0, x1, top, z] of WALLS) w.fill(x0, -61, z, x1, top, z, "stone"); return w; };
+    const far = setup(meadow({ add: behind })), g = shoot(far), plain = setup(meadow()), was = shoot(plain), land = new Set(landIn(g)), h = g.header, cam = rayCamera(basisFromRotation(h.yaw, h.pitch), h.w, h.h, h.vfov);
+    const n = { drawn: 0, cut: 0, beside: 0 };
+    for (let k = 0; k < h.w * h.h; k++) {
+        const d = rayDir(cam, k % h.w, Math.floor(k / h.w)); let cell = null, first = Infinity;
+        for (const [x0, x1, top, z] of WALLS) { const q = rayBox(EYE, d, at(x0, -61, z), at(x1 + 1, top + 1, z + 1)); if (q !== null && q.t < first) { first = q.t; cell = at(Math.floor(EYE.x + d.x * (q.t + 1e-6)), Math.floor(EYE.y + d.y * (q.t + 1e-6)), z); } }
+        if (cell === null || g.rec.surfaces[g.rec.sid[k]].kind === KIND_BLOCK) { assert.equal(land.has(k) && cell === null, false, `pixel ${k}: land where no wall stands`); continue; }   // the towers and the meadow stand before the walls
+        assert.equal(land.has(k), landDrawn(EYE, cell), `pixel ${k} met ${JSON.stringify(cell)}`); n[land.has(k) ? "drawn" : landDrawn(EYE, { ...cell, y: -60 }) ? "cut" : "beside"]++;
+    }
+    assert.ok(n.drawn > 2000 && n.cut > 200 && n.beside > 1000, JSON.stringify(n)); assert.ok(landIn(was).length < 5, "a tower's last edge");
     assert.deepEqual([far.structures.made.map((m) => m.from), far.cap.farStatus().stats.lost, far.cap.last.stats.throws], [plain.structures.made.map((m) => m.from), 0, 0]);
     assert.deepEqual([px(g, "stone"), g.header.reach], [0, FAR_REACH], "it is no block of the picture");
-    const awake = shoot(setup(meadow({ add: behind, state: () => "ticks" }))); assert.deepEqual(landIn(awake), land);
+    const awake = shoot(setup(meadow({ add: behind, state: () => "ticks" }))); assert.deepEqual(landIn(awake), [...land]);
 });
 
 test("a ray ends before the first chunk that is not in memory, and a hole hides what lies behind it", () => {

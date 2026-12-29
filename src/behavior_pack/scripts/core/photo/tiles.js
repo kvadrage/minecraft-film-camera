@@ -255,20 +255,54 @@ const rings = () => each(mix(soft(231, 2, 2), 0.18), (x, y, o) => { const d = Ma
 /** Clumps of leaves, by rows of texels: # lit on top, + the leaves under it, - its shaded foot. */
 const CLUMPS = [["_+#_", "+##+", "+#++", "-++-"], ["_##_", "###+", "++++", "-+-_"], ["_+#", "+##", "+++", "-+-"], ["_#+", "##+", "+++", "_--"]];
 /**
- * A crown of broad leaves near by: clumps higher than wide, each with a tone of its own, lit on top and in shade at its foot, over the dark inside of the tree. Round tufts lit in their hearts, as
- * before, were salt and pepper from a texel a pixel on: in the game a pixel is like the one over it (0.4) and those aslant of it (0.15), with them it was 0.2 and nothing. rows, across: how many
- * stand on a block, every other row moved by half a clump. The seeds are picked for that and for no level run of light or dark longer than five texels; the oak's, which draws every far crown, for
- * columns and rows that are alike in the mean, too: else upright or level bars stand there. dark: the inside of the tree; a birch's
- * clumps stand close and leave few gaps, and as dark as the oak's those were black squares.
+ * The tones of broad leaves, in whole steps: [steps, how many of sixteen texels], the gaps first. Each list adds up to nothing, so a crown's mean is a tone itself, and the steps a
+ * pixel's tone is put in (patterns.js crown) are the tile's own: a pixel that lies half on a leaf and half on a gap gets a tone the crown has anyway, and the snapshot no new colour.
+ * Measured on the game's near crowns: a good third of a birch is gap, nearly black, its leaves three close greens and a few bright ones; an oak has fewer and thinner gaps and more
+ * leaves in shade. The seeds (DRAW) are picked, with these very painters (with another generator a seed is of a tile nobody draws): a birch's for no level or upright run of more than
+ * three gaps or four light leaves, three to nine gaps in any square of four texels each way, and neighbours as alike as the game's; an oak's for runs of no more than four and five, rows
+ * and columns alike in the mean, and its neighbours' likeness (photo_patterns.test screens both).
  */
-function tufts(seed, rows, across, dark) {
-    const r = random(seed), t = blank(dark), order = Array.from({ length: rows * across }, (_, i) => i);
-    for (let i = order.length - 1; i > 0; i--) { const q = (r() * (i + 1)) | 0, o = order[i]; order[i] = order[q]; order[q] = o; }
-    for (const i of order) {
-        const row = (i / across) | 0, x0 = Math.round(((i % across) * 16 + (row & 1) * 8) / across + (r() - 0.5) * 1.6), y0 = Math.round((row * 16) / rows + (r() - 0.5) * 1.4), clump = CLUMPS[(r() * CLUMPS.length) | 0], own = (r() - 0.5) * 0.7, turned = r() < 0.5;
-        clump.forEach((line, y) => [...line].forEach((c, x) => { if (c !== "_") t[at(x0 + (turned ? line.length - 1 - x : x), y0 + y)] = c === "-" ? -0.7 : (c === "#" ? 1.2 : 0.2) + own; }));
+const LEAVES = { foliage: [[-4, 2], [-3, 2], [-1, 3], [1, 3], [2, 4], [3, 2]], sprigs: [[-4, 3], [-3, 3], [1, 4], [2, 3], [3, 2], [5, 1]] };
+/** One such step of a tile, in deviations of its tone (the tile's deviation is 1); 0: the tile is not drawn in steps. @param {string} name */
+export const stepOf = (name) => (Object.hasOwn(LEAVES, name) ? 1 / Math.sqrt(LEAVES[name].reduce((s, [v, n]) => s + v * v * n, 0) / 16) : 0);
+/**
+ * Deals a list of tones out by rank: the texels of every square of `side` texels are put in order by `field`, the darkest first, and take the tones in turn. So `field` says only which
+ * texel is lighter than which, and every square has its full share of gaps and of bright leaves: none is a hole, none a blotch (4: a birch; 16: the whole tile, an oak, whose clumps
+ * are larger than such a square).
+ */
+function dealt(field, tones, side) {
+    const t = blank(), many = (side * side) / 16;
+    for (let by = 0; by < 16; by += side) for (let bx = 0; bx < 16; bx += side) {
+        const ks = []; for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) ks.push(at(bx + x, by + y));
+        ks.sort((p, q) => field[p] - field[q] || p - q);   // by place where two are alike: the same tile on every engine
+        let i = 0; for (const [tone, of16] of tones) for (let n = of16 * many; n > 0; n--) t[ks[i++]] = tone;
     }
     return t;
+}
+/**
+ * An oak's leaves near by, as a field for `dealt`: clumps higher than wide, lit on top and in shade at the foot, over the dark inside of the tree; rows, across: how many stand on a
+ * block, every other row moved by half a clump, which is the slanting weave an oak's crown has in the game. own: how much lighter or darker a whole clump is; rough: how much every texel
+ * of it. Without the last a clump is three flat tones, and near by a crown was blotches (0.3.2): in the game a leaf's texel is hardly like the one beside it (0.1), a little like the one
+ * below (0.2) and those aslant (0.2).
+ */
+function clumps(seed, rows, across, own, rough) {
+    const r = random(seed), t = blank(-3), order = Array.from({ length: rows * across }, (_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) { const q = (r() * (i + 1)) | 0, o = order[i]; order[i] = order[q]; order[q] = o; }
+    for (const i of order) {
+        const row = (i / across) | 0, x0 = Math.round(((i % across) * 16 + (row & 1) * 8) / across + (r() - 0.5) * 1.6), y0 = Math.round((row * 16) / rows + (r() - 0.5) * 1.4), clump = CLUMPS[(r() * CLUMPS.length) | 0], mine = (r() - 0.5) * own, turned = r() < 0.5;
+        clump.forEach((line, y) => [...line].forEach((c, x) => { if (c !== "_") t[at(x0 + (turned ? line.length - 1 - x : x), y0 + y)] = c === "-" ? 0 : (c === "#" ? 3 : 1.5) + mine; }));
+    }
+    return each(t, (x, y, o) => o + (r() - 0.5) * rough);
+}
+/**
+ * A birch's leaves near by, as a field for `dealt`: a number drawn for every texel, to which those aslant of it are added (aslant: down to the right, counter: down to the left; leaves
+ * hang in short slanting rows) and those two texels beside, above and below it taken off (apart), with those two aslant added again (again). So leaves and gaps take turns every two
+ * texels or so, each way: the fine, even lattice of light and dark squares a birch's crown is in the game, where a texel is no more like the one beside it than like any other (0.0), but
+ * unlike the one two further on (-0.2). Clumps of three or four texels, as an oak has them, were camouflage patches there (0.3.2).
+ */
+function strewn(seed, aslant, counter, apart, again) {
+    const r = random(seed), n = blank(); for (let k = 0; k < 256; k++) n[k] = r() + r() - 1;
+    return each(blank(), (x, y) => n[at(x, y)] + aslant * (n[at(x + 1, y + 1)] + n[at(x - 1, y - 1)]) + counter * (n[at(x + 1, y - 1)] + n[at(x - 1, y + 1)]) - apart * (n[at(x + 2, y)] + n[at(x - 2, y)] + n[at(x, y + 2)] + n[at(x, y - 2)]) + again * (n[at(x + 2, y + 2)] + n[at(x - 2, y - 2)] + n[at(x + 2, y - 2)] + n[at(x - 2, y + 2)]));
 }
 /** Needles: a regular weave. Upright strokes in a few close greens, and in every other column a short dark gap every fourth row, in the next such column two rows further on; a few are closed, every other one is only half as dark. */
 function needles() {
@@ -483,7 +517,7 @@ function frameFront(pic) {
 /** Every tile by name. */
 const DRAW = {
     lawn, earth, fine, pebbles, furrows, trodden, rock, cobbles, rubble, speckle, polished, slate, veins, columns, courses, slabEdge, bricks, ashlar, setts, slabs,
-    planks: () => plank(0.13, [-2.25, -1.7, -1.2], 2), planksPale: () => plank(-0.2, [-2.3, -2, -1.6], 3), bark, birch, stripped, rings, foliage: () => tufts(3790, 5, 4, -1.5), sprigs: () => tufts(11405, 5, 5, -1), needles, blades, crate, staves, cloth, clothYellow: () => dyed([-0.4, 1.2, 4], [-0.24, 0.72, 2.4]), clothRed: () => dyed([1, 0.3, 0.3]), clothBlue: () => dyed([2.28, 0.2, 1.04], [0.53, 0.4, 1.27]), flecks, lamp, mottled, plate, plates4, sheets, streaks, ribs, spikes, holes, straw, strawEnd, lattice, gourd,
+    planks: () => plank(0.13, [-2.25, -1.7, -1.2], 2), planksPale: () => plank(-0.2, [-2.3, -2, -1.6], 3), bark, birch, stripped, rings, foliage: () => dealt(clumps(18892, 5, 4, 1.5, 1.5), LEAVES.foliage, 16), sprigs: () => dealt(strewn(8307, 0.2, 0.1, 0.12, 0.06), LEAVES.sprigs, 4), needles, blades, crate, staves, cloth, clothYellow: () => dyed([-0.4, 1.2, 4], [-0.24, 0.72, 2.4]), clothRed: () => dyed([1, 0.3, 0.3]), clothBlue: () => dyed([2.28, 0.2, 1.04], [0.53, 0.4, 1.27]), flecks, lamp, mottled, plate, plates4, sheets, streaks, ribs, spikes, holes, straw, strawEnd, lattice, gourd,
     doorUp: () => door(true), doorLow: () => door(false),
     books, chestTop: () => chest("top"), chestSide: () => chest("side"), chestFront: () => chest("front"), tableTop: () => table("top"), tableSide: () => table("side"),
     oven: () => oven(false), ovenLit: () => oven(true), powderKeg,
@@ -558,7 +592,7 @@ function fewTones(P) {
     }
     const d = dev[0]; return dev.map((v) => v / d);
 }
-/** planes: the prefix sums of a tile of FIXED, else []. sizes, fades: a material's 25 sizes and their deviations, else [] and null. @type {Map<string, { planes: Float32Array[], sizes: Float32Array[], fades: Float32Array | null, deviation: number, mean: number }>} */
+/** planes: the prefix sums of a tile of FIXED, else []. sizes, fades: a material's 25 sizes and their deviations, else [] and null. unit: stepOf's. @type {Map<string, { planes: Float32Array[], sizes: Float32Array[], fades: Float32Array | null, deviation: number, mean: number, unit: number }>} */
 const READY = new Map();
 
 /** Prefix sums on quarter texels, v upwards: S[y * 65 + x] = sum of the quarter texels left of x and below y. */
@@ -600,7 +634,7 @@ function* build(name) {
     const less = p.length === 3 && !own ? (q) => q.map((v) => v - 1) : (q) => q;
     for (let i = 0; i < p.length; i++) { planes.push(sums ? prefix(less(p[i])) : sizesOf(less(p[i]))); yield; }
     if (!sums) { fades = fewTones(planes); yield; }
-    READY.set(name, { planes: sums ? planes : [], sizes: sums ? [] : planes, fades, deviation: d, mean: SHARES.has(name) ? p[0].reduce((a, b) => a + b, 0) / 256 : 0 });
+    READY.set(name, { planes: sums ? planes : [], sizes: sums ? [] : planes, fades, deviation: d, mean: SHARES.has(name) ? p[0].reduce((a, b) => a + b, 0) / 256 : 0, unit: stepOf(name) });
 }
 /** A tile ready for patterns.js and its brightness' standard deviation; built on first use, kept for good. @param {string} name */
 export function tile(name) {
