@@ -1,4 +1,15 @@
-# QUESTIONS — status for v0.2.1 (the second beta)
+# QUESTIONS — status for v0.3.3 (the first full release, 2026-12-29)
+
+**0.3.3** (`docs/v0.3.3-RN.md`): no device has run 0.3 yet. What only a person with a device can see is in
+`docs/v0.3-IPAD-TEST-ru.md` (Russian, 15–20 minutes in a NEW world): how long a picture and a full film take to develop
+on the iPad, whether the game stutters meanwhile, the picture on a real screen, and the iPad's render distance (the
+far land and the haze are worked out for 7 chunks). Open with the owner since 0.3.3: the savanna's oaks (green by his
+word of 2026-12-25; beside the game's olive ones in a pair they look wrong: keep or turn olive, one constant); the far
+land's outer edge (by the player's chunk with a memory of the walk: not built); near water (the table of colours is
+frozen now, so only the drawing can still change it).
+
+Everything below is the status as of the beta 0.2.1 and is kept as it was.
+
 
 ## In-game checklist (only what needs a screen)
 
