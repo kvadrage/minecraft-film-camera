@@ -176,6 +176,11 @@ Owner decisions:
   (near water still flat, far trees borderline, a brick roof at an angle) and one question, not blocking: the savanna's oaks, green by his word of
   2026-12-25, look wrong beside the game's olive ones in a pair: keep or turn olive. Nothing pushed, nothing public. His iPad look (gate 7) freezes the
   snapshot formats and the table of colours.
+- 2026-12-29 (evening): **"do full release on gh"** — the owner, after the hand-over above. 0.3.3 is published as the first full release: `feat/v0.3`
+  merged into `main` (`--no-ff --signoff`) and pushed, the tag `v0.3.3` on that merge, `main` the default branch, the GitHub release (Latest) with the very
+  file the gates tested, and its notes (`docs/v0.3.3-RN.md`). The lead's reading of the word: it covers the push of `feat/v0.3` with this file's stand
+  facts F158–F210 (until then local commits) and the public text of the release; it does not cover a message to the beta tester, a store upload or the
+  research branches, which stay local. No device had seen 0.3 that day and the release says so; the savanna oaks' question stayed open.
 - 2026-12-13 (decision 26): the item icons and block textures of P2 are approved as drawn (`docs/p2/looks.png`, the
   judge's "readability-first" set); the in-game look is still checked in the retail walk (R1, P9).
 
@@ -205,6 +210,14 @@ Owner decisions:
 - Other agents (Codex …): `AGENTS.md` + `docs/agents/PROTOCOL.md`.
 
 ## Current version
+**v0.3.3 — the first full release** (GitHub release `v0.3.3`, marked Latest, 2026-12-29, on the owner's word "do full release on gh"; the tag stands on
+the merge commit of `feat/v0.3` into `main`, and `main` is the repository's default branch again). **The build** is `FilmCamera-v0.3.3.mcaddon`, 911,632 B,
+sha1 4452eeba1024e2e60bfd425d2044058d42acef66, `src/` of 8736fe3: THE file of the release, never rebuilt, and `src/` stays as it is under 0.3.3 (any fix is
+0.3.4). Its gates: the battery of that tree (Testing, "The look of 0.3.3"), the real game on the emulator (F207–F210) and a read of everything the push
+carried for paths, names and secrets (none); its notes are `docs/v0.3.3-RN.md`. **With it 0.3's formats are FROZEN**: the film text F1, the snapshot text
+P3 and the table of added colours are read and drawn the same by every later version. **Not seen on any device**: no iPad, console or Windows game has run
+0.3; the release says so. What 0.3 is: the v0.3 item below. The public build before it, and still on the owner's devices, is the beta 0.2.1:
+
 **v0.2.1 — the public beta** (pre-release `v0.2.1-beta`, 2026-12-18; `feat/v0.2`, pushed and the repository's default
 branch during the beta; `integrate/v0.2.1` is the same commits, the local branch the round was merged on). **The build**
 is `FilmCamera-v0.2.1.mcaddon`, 630,300 B, sha1 e52554013146ad00988c0cf9ccf8df4d991e0c64, built from a9d82a8 (the bump,
@@ -648,7 +661,7 @@ tests/unit/                ← node:test (npm test): one file per core module, f
                              fixtures/photo_v03.json holds: 25 films — 22 recorded views and three made-up shots, which guard
                              the capture —, their parts and pictures, eight P3 texts; photo_v03_stored.json: whole store
                              records, a snapshot a process, a hung one; both re-recorded only by the lead, for a
-                             written format decision, and never after 0.3's freeze; until then also for a change of the look, if
+                             written format decision, and never after 0.3's freeze (the release of v0.3.3, 2026-12-29: from now on never); until then also for a change of the look, if
                              somebody has seen the pictures and no film text moves), photo_frozen / photo_looks /
                              photo_imports / photo_damage.test (append-only lists, copied tables, who may import what,
                              damaged texts: none is read as another picture, none that opens throws when drawn);

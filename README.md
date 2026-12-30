@@ -4,7 +4,8 @@ A Minecraft Bedrock Edition add-on: a hand-held analog photo camera. Stand still
 flight), raise the camera and look through its viewfinder — zoom in, switch to night vision or a thermal view — then
 press the shutter. The pictures go onto a film roll you craft from paper. Develop the film at a Darkroom Table with dyes
 (black & white, full colour, night enhancement, infrared) and get snapshots: real pixel pictures of what was in the
-frame, 160×120 in true colour, in colours brought closer to the game's own by measuring them beside the game in the
+frame, 240×180 in more than 5,000 colours, with patterns of their own for blocks, leaves, sugar cane and water and with
+land as far as the game's own fog, in colours brought closer to the game's by measuring them beside the game in the
 Android emulator (its software renderer; no real device was measured) — the sky at every time of day and in rain and
 thunder, its light and fog, blocks, leaves, flowers and water.
 (The game gives add-ons no screenshots: the camera works the picture out itself, block by block, from what the lens
@@ -51,9 +52,8 @@ viewer.
 
 ## Install
 
-Download `FilmCamera-v<version>.mcaddon` from the [latest release](https://github.com/kvadrage/minecraft-film-camera/releases/latest) (betas are
-pre-releases: `/releases/latest` skips them — during the beta take
-[v0.2.1-beta](https://github.com/kvadrage/minecraft-film-camera/releases/tag/v0.2.1-beta)). Or build it:
+Download `FilmCamera-v<version>.mcaddon` from the [latest release](https://github.com/kvadrage/minecraft-film-camera/releases/latest)
+(0.3.3; betas are pre-releases and are not shown there). Or build it:
 `tools/build-mcaddon.sh` → `dist/FilmCamera-v<version>.mcaddon`. Requires Bedrock **1.26.30** or newer. No experiments,
 no cheats.
 
@@ -65,18 +65,20 @@ no cheats.
   *duplicate pack*, that version is already installed — just activate it. Importing a newer version does not replace
   the old one: both stay installed, and a world keeps the version it was made with until you switch it. With an older
   version still installed, *Available* can list one Film Camera per version under the same name: open each one's
-  description (the arrow in its row) and activate the one that reads *Film Camera 0.2.1 — Minecraft Bedrock add-on* (a
-  0.1 pack's description names no version); in the world, `/filmcam:status` shows the version.
-- **Updating a world that already has photos** (the steps as the Android game 26.70 shows them — other devices' screens
-  may differ): copy the world first and import the new version. Then, before you press Play, in that world's settings:
+  description (the arrow in its row) and activate the one that reads *Film Camera 0.3.3 — Minecraft Bedrock add-on* (every
+  version since 0.2.1 names itself there; a 0.1 pack's description names no version); in the world, `/filmcam:status`
+  shows the version.
+- **Updating a world that already has photos** (the steps as the Android game 26.70 showed them when a 0.1.2 world was
+  taken to 0.2.1 — other devices' screens may differ; the update from 0.2.1 to 0.3.3 itself was tested on dedicated
+  servers, not walked again on the game's screens): copy the world first and import the new version. Then, before you press Play, in that world's settings:
   *Behavior packs → Active → Film Camera → Remove* (*Just continue*: the copy exists); *Resource packs → Active → Film
   Camera Resources → Remove* (the game refuses this while the old behavior pack is on); *Behavior packs → Available*
-  shows two Film Camera entries of the same name: open each one's description (the arrow in its row) — the new one reads
-  *Film Camera 0.2.1 — Minecraft Bedrock add-on*, the old one names no version; activate the new one — it asks *Update
-  world?* → *Add the pack anyway* (one that switches on without asking, its description on the *Active* list naming no
-  version, is the old one: remove it and take the other). Exactly one *Film Camera Resources* must be active, the one
-  whose description says 0.2.1 (two draw vertical stripes on every picture: remove the one without a version — the game
-  refuses to remove the one the active Film Camera needs). Before you press Play, look at *Behavior packs → Active* once
+  shows Film Camera entries of the same name, one per installed version: open each one's description (the arrow in its
+  row) — the new one reads *Film Camera 0.3.3 — Minecraft Bedrock add-on*, an older one names its own version (0.1.2
+  names none); activate the new one — it asks *Update world?* → *Add the pack anyway* (one that switches on without
+  asking, its description on the *Active* list naming an older version or none, is the old one: remove it and take the
+  other). Exactly one *Film Camera Resources* must be active, the one whose description says 0.3.3 (two draw vertical
+  stripes on every picture: remove the older one — the game refuses to remove the one the active Film Camera needs). Before you press Play, look at *Behavior packs → Active* once
   more: Film Camera must be listed there — a resource pack stays active when its behavior pack is removed, so the
   resource pack alone proves nothing. Don't open the world in between; in the world, `/filmcam:status` shows the
   version. Never open such a world without the add-on: cameras, films and snapshots in inventories and nearby chests
@@ -84,8 +86,8 @@ no cheats.
   newer one; going back to an older version is not supported — it cannot read newer photos.
 - **Dedicated server (BDS):** unzip the `.mcaddon`, put `FilmCamera_BP` into `development_behavior_packs/` and
   `FilmCamera_RP` into `resource_packs/`, and name both packs with the file's version in the world's pack lists — in
-  `world_behavior_packs.json` an entry `{"pack_id": "ebb0b9c0-142f-4a82-b69e-227e701bd01e", "version": [0, 2, 1]}`, in
-  `world_resource_packs.json` `{"pack_id": "f4e9991c-0edd-4194-9a69-e5c9ba2044fd", "version": [0, 2, 1]}` — with
+  `world_behavior_packs.json` an entry `{"pack_id": "ebb0b9c0-142f-4a82-b69e-227e701bd01e", "version": [0, 3, 3]}`, in
+  `world_resource_packs.json` `{"pack_id": "f4e9991c-0edd-4194-9a69-e5c9ba2044fd", "version": [0, 3, 3]}` — with
   `texturepack-required=true` in `server.properties`. When updating, back up the world and write the new version into
   both lists before the first start: a world whose list names a version that is not installed starts WITHOUT the
   add-on, and cameras, films and snapshots in inventories and nearby chests disappear for good.
