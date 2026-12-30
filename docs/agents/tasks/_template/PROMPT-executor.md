@@ -1,6 +1,6 @@
 # Промт для исполнителя ({{EXECUTOR}}) — вставить целиком
 
-Ты работаешь в локальном репозитории аддона Minecraft Bedrock «Film Camera»: `/Users/alex/Dev/minecraft-film-camera`.
+Ты работаешь в локальном репозитории аддона Minecraft Bedrock «Film Camera»: `~/Dev/minecraft-film-camera`.
 
 **Задача: {{TITLE}}.** (2–3 предложения: что выяснить или сделать и зачем.) Полное задание — в BRIEF.md.
 
@@ -16,10 +16,10 @@
 Порядок работы:
 1. **Рабочая копия и ветка.** Работай в своём worktree и не переключай ветку основной копии — в ней работают другие:
    ```bash
-   git -C /Users/alex/Dev/minecraft-film-camera fetch origin
-   git -C /Users/alex/Dev/minecraft-film-camera worktree add .worktrees/{{SLUG}} -b {{EXECUTOR}}/{{SLUG}} --no-track origin/{{BASE}}
-   cd /Users/alex/Dev/minecraft-film-camera/.worktrees/{{SLUG}}
-   cp -cR /Users/alex/Dev/minecraft-film-camera/node_modules .     # если есть; копия APFS без загрузки. Перед E2E так же tests/e2e/.data-*
+   git -C ~/Dev/minecraft-film-camera fetch origin
+   git -C ~/Dev/minecraft-film-camera worktree add .worktrees/{{SLUG}} -b {{EXECUTOR}}/{{SLUG}} --no-track origin/{{BASE}}
+   cd ~/Dev/minecraft-film-camera/.worktrees/{{SLUG}}
+   cp -cR ~/Dev/minecraft-film-camera/node_modules .     # если есть; копия APFS без загрузки. Перед E2E так же tests/e2e/.data-*
    ```
    В `STATUS.md` задачи поставь `state: researching`, закоммить с подписью (`git commit -s`), запушь ветку
    (`git push -u origin {{EXECUTOR}}/{{SLUG}}`).

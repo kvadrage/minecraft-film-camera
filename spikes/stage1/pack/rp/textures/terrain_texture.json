@@ -1,0 +1,35 @@
+{
+  "resource_pack_name": "filmcam",
+  "texture_name": "atlas.terrain",
+  "padding": 8,
+  "num_mip_levels": 4,
+  "texture_data": {
+    "filmcam_dt_top": {
+      "textures": "textures/blocks/filmcam/dt_top"
+    },
+    "filmcam_dt_side": {
+      "textures": "textures/blocks/filmcam/dt_side"
+    },
+    "filmcam_dt_bottom": {
+      "textures": "textures/blocks/filmcam/dt_bottom"
+    },
+    "filmcam_pf_border": {
+      "textures": "textures/blocks/filmcam/pf_border"
+    },
+    "filmcam_pf_empty": {
+      "textures": "textures/blocks/filmcam/pf_empty"
+    },
+    "filmcam_pf_bw": {
+      "textures": "textures/blocks/filmcam/pf_bw"
+    },
+    "filmcam_pf_color": {
+      "textures": "textures/blocks/filmcam/pf_color"
+    },
+    "filmcam_pf_night": {
+      "textures": "textures/blocks/filmcam/pf_night"
+    },
+    "filmcam_pf_ir": {
+      "textures": "textures/blocks/filmcam/pf_ir"
+    }
+  }
+}

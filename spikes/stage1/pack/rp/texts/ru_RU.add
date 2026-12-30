@@ -1,0 +1,10 @@
+FilmCamera=Фотоаппарат
+FilmRoll=Фотоплёнка
+ExposedFilm=Отснятая плёнка
+Snapshot=Снимок
+DarkroomTable=Проявочный стол
+PhotoFrame=Фоторамка
+NightDeveloper=Ночной проявитель
+InfraredDeveloper=ИК-проявитель
+filmcam.action.camera=Навести / Снять
+filmcam.action.look=Смотреть

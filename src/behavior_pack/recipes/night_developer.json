@@ -1,0 +1,29 @@
+{
+    "format_version": "1.20.10",
+    "minecraft:recipe_shapeless": {
+        "description": {
+            "identifier": "filmcam:night_developer_recipe"
+        },
+        "tags": ["crafting_table"],
+        "ingredients": [
+            {
+                "item": "minecraft:glass_bottle"
+            },
+            {
+                "item": "minecraft:glow_ink_sac"
+            },
+            {
+                "item": "minecraft:golden_carrot"
+            }
+        ],
+        "unlock": [
+            {
+                "item": "filmcam:exposed_film"
+            }
+        ],
+        "result": {
+            "item": "filmcam:night_developer",
+            "count": 3
+        }
+    }
+}

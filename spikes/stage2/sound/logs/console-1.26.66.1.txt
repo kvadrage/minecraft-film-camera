@@ -1,0 +1,8 @@
+[2026-12-13 19:34:03:913 INFO] Played sound 'filmcam.camera.shutter' to SoundSim
+[2026-12-13 19:34:06:080 ERROR] The sound is too far away to be heard
+[2026-12-13 19:34:08:274 INFO] Played sound 'filmcam.no_such_sound' to SoundSim
+[2026-12-13 19:34:10:414 INFO] Played sound 'filmcam.camera.winder' to SoundSim
+[2026-12-13 19:34:42:768 INFO] Played sound 'filmcam.camera.shutter' to SoundSim
+[2026-12-13 19:34:44:938 ERROR] The sound is too far away to be heard
+[2026-12-13 19:34:47:113 INFO] Played sound 'filmcam.no_such_sound' to SoundSim
+[2026-12-13 19:34:49:273 INFO] Played sound 'filmcam.camera.winder' to SoundSim

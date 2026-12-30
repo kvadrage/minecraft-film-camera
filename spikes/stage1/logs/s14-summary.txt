@@ -1,0 +1,128 @@
+S14 World dynamic properties at gallery scale — tables printed from logs/ops-<build>-s14.jsonl (raw op answers),
+logs/s14-restarts-<build>.txt, logs/bots-1.26.66.1-s14.jsonl, logs/s14-dbwatch-<build>.txt. BDS in Docker (amd64 emulated on
+Apple Silicon): timings are ratios, not iPad numbers. 2026-12-13.
+
+==================== BDS 1.26.30.5 ====================
+-- limits (world properties)
+   ascii 32767                                  ok=True  exact=True  byteCountDelta=32784  
+   ascii 32768                                  ok=False exact=-     byteCountDelta=-  Unsupported or out of bounds value passed to function argument [0]: String length for dynamic property 'filmcam_s14:lim'
+   2-byte 16383 + 1 ascii = 32767 B             ok=True  exact=True  byteCountDelta=32784  
+   2-byte 16384 = 32768 B                       ok=False exact=-     byteCountDelta=-  Unsupported or out of bounds value passed to function argument [0]: String length for dynamic property 'filmcam_s14:lim'
+   3-byte (PUA) 10922 + 1 ascii = 32767 B       ok=True  exact=True  byteCountDelta=32784  
+   3-byte (PUA) 10922 + 2 ascii = 32768 B       ok=False exact=-     byteCountDelta=-  Unsupported or out of bounds value passed to function argument [0]: String length for dynamic property 'filmcam_s14:lim'
+   4-byte (emoji) 8191 + 3 ascii = 32767 B      ok=True  exact=True  byteCountDelta=32784  
+   4-byte (emoji) 8191 + 4 ascii = 32768 B      ok=False exact=-     byteCountDelta=-  Unsupported or out of bounds value passed to function argument [0]: String length for dynamic property 'filmcam_s14:lim'
+   3-byte 32767 chars (98,301 B)                ok=False exact=-     byteCountDelta=-  Unsupported or out of bounds value passed to function argument [0]: String length for dynamic property 'filmcam_s14:lim'
+   ascii 26647 (a store record)                 ok=True  exact=True  byteCountDelta=26664  
+   ascii 8000 (a frame record)                  ok=True  exact=True  byteCountDelta=8017  
+   failed write keeps the old value: {'threw': True, 'after': 'old-value'}
+   keys: 14:ok, 30:ok, 31:ok, 32:ok, 64:ok, 100:ok, 128:ok, 200:ok, 255:ok, 256:ok, 257:ok, 512:ok, 1000:ok, 4096:ok, 32767:ok, filmcam:fr|abcd1234|11:ok, filmcam:roll|abcd1234:ok, filmcam:pf|overworld|-30000000|-64|30000000:ok, filmcam:pf|minecraft:the_end|1|2|3:ok, filmcam:é|ключ|∙:ok
+   byte count: key 14 chars, 1000 ascii → +1016; key 30 chars, 1000 ascii → +1032; key 14 chars, 1000 PUA (3000 B UTF-8) → +3016; key 14 chars, 1000 é (2000 B UTF-8) → +2016; key 14 chars, empty string → +16; key 14 chars, number 1.5 → +23; key 14 chars, boolean → +16
+-- prep phase 1: fr 192 × 26647 B, roll 16 × 86–108 B, pf 128 × 8000 B; keys fr 21–22, pf 32 chars
+   captures (core/capture_plan.js on the live Dimension, 80×60): 192 distinct 192, script work per photo ms {'min': 216, 'med': 455, 'max': 603, 'mean': 450.42}, casts {'min': 4800, 'med': 4930, 'max': 6022, 'mean': 4981.43}
+   R1 (4 planes, P1 tokens): chars {'min': 403, 'med': 1906, 'max': 3234, 'mean': 1920.83} vs W1 25,603 → ratio med 0.074 (min 0.016, max 0.126); 4,915,776 → 368,800 chars
+   P1 developed pictures in the frame records: chars {'min': 206, 'med': 6031, 'max': 6439, 'mean': 3398.61}; encodeStoreFrame ms {'min': 19, 'med': 19, 'max': 23, 'mean': 19.57}
+-- prep phase 2: fr 192 × 26647 B, roll 16 × 87–109 B, pf 128 × 8000 B; keys fr 21–22, pf 32 chars
+   phase-2 source: 192 phase-1 store frames read back and decoded in 3010 ms, mirrored
+   R1 (4 planes, P1 tokens): chars {'min': 403, 'med': 1902, 'max': 3223, 'mean': 1921.92} vs W1 25,603 → ratio med 0.074 (min 0.016, max 0.126); 4,915,776 → 369,009 chars
+   P1 developed pictures in the frame records: chars {'min': 137, 'med': 6009, 'max': 6449, 'mean': 3379.5}; encodeStoreFrame ms {'min': 18, 'med': 19, 'max': 23, 'mean': 19.63}
+-- fill phase 1: 336 writes in 42 ticks; per setDynamicProperty avg/max ms: fr 0.198/1, pf 0.141/1, roll 0.313/1; bytes 84 → 6,169,460; ids 3 → 340
+   ticks during: 42 ticks, max 53 ms, p99 53; byte count after every 8 writes: 157,536 … 6,151,036 (getDynamicPropertyTotalByteCount ≤ 0 ms)
+-- fill phase 2: 336 writes in 42 ticks; per setDynamicProperty avg/max ms: fr 0.094/4, pf 0.109/1, roll 0.188/1; bytes 6,169,460 → 12,338,856; ids 340 → 677
+   ticks during: 42 ticks, max 55 ms, p99 55; byte count after every 8 writes: 6,326,912 … 12,320,428 (getDynamicPropertyTotalByteCount ≤ 0 ms)
+-- micro-benchmarks, µs per call (500 calls per figure for 26,647/8,000 B, 2,000 for 150 B; scratch keys)
+   store size                  ids | 26.6 KB new/over/same/read/del   | 8 KB new/over/read   | 150 B new/over | ids() µs
+   empty                         3 | 48/42/28/12/0              | 38/28/6            | 18.5/15       | 5
+   after fill 1 (6.17 MB)      340 | 80/74/74/52/2              | 34/24/6            | 18/12.5     | 70
+   after fill 2 (12.3 MB)      677 | 82/80/82/54/4              | 20/16/8            | 8/7        | 120
+   (the empty-store 26.6 KB figures use 'a'×26,647; later ones a real store record — content, not store size, explains 48→80 µs: 6.17 and 12.34 MB are equal)
+-- info: 84 B, 3 keys, ids() 0 ms avg, byte count 0 ms avg, {'filmcam_s1:*': 1, 'filmcam_test:*': 2}
+-- info: 6,169,460 B, 340 keys, ids() 0.1 ms avg, byte count 0 ms avg, {'filmcam:roll': 16, 'filmcam:pf': 128, 'filmcam:fr': 192, 'filmcam_s14:man|': 1, 'filmcam_test:*': 2, 'filmcam_s1:*': 1}
+-- info: 12,338,856 B, 677 keys, ids() 0.1 ms avg, byte count 0 ms avg, {'filmcam:pf': 256, 'filmcam:fr': 384, 'filmcam_test:*': 2, 'filmcam:roll': 32, 'filmcam_s14:man|': 2, 'filmcam_s1:*': 1}
+-- info: 12,338,856 B, 677 keys, ids() 0.15 ms avg, byte count 0 ms avg, {'filmcam:roll': 32, 'filmcam:fr': 384, 'filmcam:pf': 256, 'filmcam_test:*': 2, 'filmcam_s14:man|': 2, 'filmcam_s1:*': 1}
+-- ticks 06:58:41–06:59:01 [baseline]: 400 ticks, TPS 20, p50 50 p95 52 p99 52 max 53 ms, >70 ms: 0; longest [[53, '06:58:50.178', 7051], [52, '06:58:42.375', 6895], [52, '06:58:42.626', 6900], [52, '06:58:42.776', 6903], [52, '06:58:43.125', 6910]]
+-- ticks 06:59:23–07:03:36 [idle1-start]: 5048 ticks, TPS 20, p50 50 p95 52 p99 55 max 69 ms, >70 ms: 0; longest [[69, '07:01:45.132', 10457], [66, '07:00:50.279', 9360], [66, '07:03:20.378', 12362], [63, '06:59:50.226', 8159], [63, '07:02:20.373', 11162], [63, '07:02:50.375', 11762], [62, '07:01:50.324', 10561]]
+-- ticks 07:03:45–07:04:31 [save1,save1-ready,save1-resumed]: 917 ticks, TPS 20, p50 50 p95 54 p99 55 max 80 ms, >70 ms: 1; longest [[80, '07:04:06.443', 13283], [70, '07:04:16.782', 13490], [62, '07:04:05.824', 13271], [56, '07:04:05.317', 13261], [56, '07:04:09.964', 13354], [56, '07:04:22.413', 13603], [55, '07:03:46.213', 12879]]
+-- ticks 07:05:54–07:09:00 [idle2-start]: 3715 ticks, TPS 20, p50 50 p95 52 p99 53 max 69 ms, >70 ms: 0; longest [[69, '07:07:52.972', 17159], [65, '07:08:23.017', 17760], [64, '07:06:52.917', 15958], [64, '07:07:22.916', 16558], [64, '07:08:53.015', 18360], [61, '07:06:22.913', 15358], [55, '07:06:25.456', 15409]]
+-- ticks 07:09:09–07:09:30 [save2,save2-ready,save2-resumed]: 414 ticks, TPS 20, p50 50 p95 52 p99 52 max 53 ms, >70 ms: 0; longest [[53, '07:09:13.803', 18776], [52, '07:09:10.403', 18708], [52, '07:09:10.703', 18714], [52, '07:09:10.803', 18716], [52, '07:09:11.652', 18733], [52, '07:09:14.903', 18798], [52, '07:09:15.653', 18813]]
+-- verify after restart: 336/336 byte-exact (UTF-8 length + 64-bit hash), mismatched 0, missing 0; read all 6,141,784 B in 16 ms (0.048 ms avg, max 1); extra keys {'filmcam_s1:*': 1, 'filmcam_test:*': 2}; boot: ids 340 in 0 ms, byte count 6,169,460
+-- verify after restart: 672/672 byte-exact (UTF-8 length + 64-bit hash), mismatched 0, missing 0; read all 12,283,584 B in 33 ms (0.049 ms avg, max 1); extra keys {'filmcam_test:*': 2, 'filmcam_s1:*': 1}; boot: ids 677 in 0 ms, byte count 12,338,856
+-- verify after restart: 685/685 byte-exact (UTF-8 length + 64-bit hash), mismatched 0, missing 0; read all 12,603,446 B in 24 ms (0.035 ms avg, max 1); extra keys {'filmcam_test:*': 2, 'filmcam_s1:*': 1}; boot: ids 691 in 0 ms, byte count 12,659,703
+-- 600 cycles every 20 ticks (599999 ms): ms avg/max frSet 0.318/4, rollSet 0.158/1, pfSet 0.077/1, pfDel 0.023/1, develop (12 frames + roll) 0.02/1 ×49
+   bytes min/med/max 12,373,681/12,800,524/12,960,545, last 12,659,703; ticks 12000, TPS 20, p99 56, max 117, >70 ms 1, >100 ms 1; longest [[117, '07:21:20.542', 24956], [69, '07:19:26.592', 22678], [67, '07:25:26.890', 29884], [67, '07:25:56.890', 30484], [67, '07:27:57.040', 32887], [65, '07:24:56.888', 29284]]
+-- restarts (Starting Server → Server started, BDS log timestamps; docker stop -t 300/120):
+   restart after fill 1 (6.17 MB)                       boot  6605 ms; stop    1136 ms (Quit correctly: 1 line(s))
+   restart after fill 2 (12.34 MB)                      boot  6414 ms; stop  300207 ms (Quit correctly: 0 line(s))
+   restart after 600 cycles (12.66 MB)                  boot  6131 ms; stop     877 ms (Quit correctly: 1 line(s))
+
+==================== BDS 1.26.66.1 ====================
+-- limits (world properties)
+   ascii 32767                                  ok=True  exact=True  byteCountDelta=32784  
+   ascii 32768                                  ok=False exact=-     byteCountDelta=-  Unsupported or out of bounds value passed to function argument [0]: String length for dynamic property 'filmcam_s14:lim'
+   2-byte 16383 + 1 ascii = 32767 B             ok=True  exact=True  byteCountDelta=32784  
+   2-byte 16384 = 32768 B                       ok=False exact=-     byteCountDelta=-  Unsupported or out of bounds value passed to function argument [0]: String length for dynamic property 'filmcam_s14:lim'
+   3-byte (PUA) 10922 + 1 ascii = 32767 B       ok=True  exact=True  byteCountDelta=32784  
+   3-byte (PUA) 10922 + 2 ascii = 32768 B       ok=False exact=-     byteCountDelta=-  Unsupported or out of bounds value passed to function argument [0]: String length for dynamic property 'filmcam_s14:lim'
+   4-byte (emoji) 8191 + 3 ascii = 32767 B      ok=True  exact=True  byteCountDelta=32784  
+   4-byte (emoji) 8191 + 4 ascii = 32768 B      ok=False exact=-     byteCountDelta=-  Unsupported or out of bounds value passed to function argument [0]: String length for dynamic property 'filmcam_s14:lim'
+   3-byte 32767 chars (98,301 B)                ok=False exact=-     byteCountDelta=-  Unsupported or out of bounds value passed to function argument [0]: String length for dynamic property 'filmcam_s14:lim'
+   ascii 26647 (a store record)                 ok=True  exact=True  byteCountDelta=26664  
+   ascii 8000 (a frame record)                  ok=True  exact=True  byteCountDelta=8017  
+   failed write keeps the old value: {'threw': True, 'after': 'old-value'}
+   keys: 14:ok, 30:ok, 31:ok, 32:ok, 64:ok, 100:ok, 128:ok, 200:ok, 255:ok, 256:ok, 257:ok, 512:ok, 1000:ok, 4096:ok, 32767:ok, filmcam:fr|abcd1234|11:ok, filmcam:roll|abcd1234:ok, filmcam:pf|overworld|-30000000|-64|30000000:ok, filmcam:pf|minecraft:the_end|1|2|3:ok, filmcam:é|ключ|∙:ok
+   byte count: key 14 chars, 1000 ascii → +1016; key 30 chars, 1000 ascii → +1032; key 14 chars, 1000 PUA (3000 B UTF-8) → +3016; key 14 chars, 1000 é (2000 B UTF-8) → +2016; key 14 chars, empty string → +16; key 14 chars, number 1.5 → +23; key 14 chars, boolean → +16
+-- prep phase 1: fr 192 × 26647 B, roll 16 × 87–109 B, pf 128 × 8000 B; keys fr 21–22, pf 32 chars
+   captures (core/capture_plan.js on the live Dimension, 80×60): 192 distinct 192, script work per photo ms {'min': 155, 'med': 321, 'max': 436, 'mean': 317.86}, casts {'min': 4800, 'med': 4930, 'max': 6022, 'mean': 4981.51}
+   R1 (4 planes, P1 tokens): chars {'min': 403, 'med': 1879, 'max': 3190, 'mean': 1900.05} vs W1 25,603 → ratio med 0.073 (min 0.016, max 0.125); 4,915,776 → 364,810 chars
+   P1 developed pictures in the frame records: chars {'min': 206, 'med': 5993, 'max': 6439, 'mean': 3398.09}; encodeStoreFrame ms {'min': 6, 'med': 7, 'max': 10, 'mean': 7.16}
+-- prep phase 2: fr 192 × 26647 B, roll 16 × 87–109 B, pf 128 × 8000 B; keys fr 21–22, pf 32 chars
+   phase-2 source: 192 phase-1 store frames read back and decoded in 1062 ms, mirrored
+   R1 (4 planes, P1 tokens): chars {'min': 403, 'med': 1887, 'max': 3141, 'mean': 1901.15} vs W1 25,603 → ratio med 0.074 (min 0.016, max 0.123); 4,915,776 → 365,020 chars
+   P1 developed pictures in the frame records: chars {'min': 145, 'med': 6013, 'max': 6449, 'mean': 3381.66}; encodeStoreFrame ms {'min': 6, 'med': 7, 'max': 10, 'mean': 7.31}
+-- fill phase 1: 336 writes in 42 ticks; per setDynamicProperty avg/max ms: fr 0.083/1, pf 0.047/1, roll 0.125/1; bytes 170 → 6,169,566; ids 5 → 342
+   ticks during: 43 ticks, max 56 ms, p99 56; byte count after every 8 writes: 157,622 … 6,151,138 (getDynamicPropertyTotalByteCount ≤ 1 ms)
+-- fill phase 2: 336 writes in 42 ticks; per setDynamicProperty avg/max ms: fr 0.083/1, pf 0.07/1, roll 0.063/1; bytes 6,169,566 → 12,338,962; ids 342 → 679
+   ticks during: 42 ticks, max 56 ms, p99 56; byte count after every 8 writes: 6,327,018 … 12,320,534 (getDynamicPropertyTotalByteCount ≤ 0 ms)
+-- micro-benchmarks, µs per call (500 calls per figure for 26,647/8,000 B, 2,000 for 150 B; scratch keys)
+   store size                  ids | 26.6 KB new/over/same/read/del   | 8 KB new/over/read   | 150 B new/over | ids() µs
+   empty                         5 | 44/38/34/6/0              | 34/34/10           | 15.5/15       | 5
+   after fill 1 (6.17 MB)      342 | 80/72/76/52/0              | 32/16/4            | 13.5/8.5      | 60
+   after fill 2 (12.34 MB)     679 | 82/72/82/58/0              | 30/22/8            | 12/11       | 130
+   (the empty-store 26.6 KB figures use 'a'×26,647; later ones a real store record — content, not store size, explains 48→80 µs: 6.17 and 12.34 MB are equal)
+-- info: 170 B, 5 keys, ids() 0 ms avg, byte count 0 ms avg, {'filmcam_test:*': 2, 'filmcam_s1:*': 3}
+-- info: 6,169,566 B, 342 keys, ids() 0.1 ms avg, byte count 0 ms avg, {'filmcam:roll': 16, 'filmcam:pf': 128, 'filmcam:fr': 192, 'filmcam_s1:*': 3, 'filmcam_s14:man|': 1, 'filmcam_test:*': 2}
+-- info: 12,338,962 B, 679 keys, ids() 0.1 ms avg, byte count 0 ms avg, {'filmcam:pf': 256, 'filmcam:fr': 384, 'filmcam_test:*': 2, 'filmcam:roll': 32, 'filmcam_s14:man|': 2, 'filmcam_s1:*': 3}
+-- ticks 07:34:11–07:37:16 [idle1-start]: 3715 ticks, TPS 20, p50 50 p95 51 p99 52 max 60 ms, >70 ms: 0; longest [[60, '07:35:08.384', 57324], [60, '07:35:38.434', 57925], [58, '07:34:38.332', 56723], [57, '07:36:08.481', 58526], [57, '07:37:08.532', 59727], [56, '07:36:38.531', 59127], [53, '07:34:54.928', 57055]]
+-- ticks 07:37:17–07:37:38 [save1,save1-ready,save1-resumed]: 413 ticks, TPS 20, p50 50 p95 51 p99 52 max 52 ms, >70 ms: 0; longest [[52, '07:37:17.475', 59906], [52, '07:37:17.675', 59910], [52, '07:37:17.775', 59912], [52, '07:37:18.325', 59923], [52, '07:37:19.975', 59956], [52, '07:37:38.075', 60318]]
+-- ticks 07:53:40–07:56:45 [idle2-start]: 3716 ticks, TPS 20, p50 50 p95 52 p99 52 max 63 ms, >70 ms: 0; longest [[63, '07:56:14.925', 74792], [62, '07:53:44.775', 71789], [62, '07:54:44.826', 72990], [62, '07:55:14.826', 73590], [62, '07:56:44.926', 75392], [61, '07:54:14.823', 72390], [61, '07:55:44.872', 74191]]
+-- ticks 07:56:54–07:57:45 [save2,save2-ready,save2-resumed]: 1015 ticks, TPS 20, p50 50 p95 51 p99 52 max 59 ms, >70 ms: 0; longest [[59, '07:57:25.073', 76195], [54, '07:57:28.766', 76269], [53, '07:56:56.816', 75630], [53, '07:57:05.815', 75810], [53, '07:57:31.564', 76325], [52, '07:56:54.664', 75587]]
+-- verify after restart: 336/336 byte-exact (UTF-8 length + 64-bit hash), mismatched 0, missing 0; read all 6,141,800 B in 9 ms (0.027 ms avg, max 1); extra keys {'filmcam_test:*': 2, 'filmcam_s1:*': 3}; boot: ids 342 in 0 ms, byte count 6,169,566
+-- verify after restart: 672/672 byte-exact (UTF-8 length + 64-bit hash), mismatched 0, missing 0; read all 12,283,600 B in 25 ms (0.037 ms avg, max 1); extra keys {'filmcam_test:*': 2, 'filmcam_s1:*': 3}; boot: ids 679 in 0 ms, byte count 12,338,962
+-- verify after restart: 685/685 byte-exact (UTF-8 length + 64-bit hash), mismatched 0, missing 0; read all 12,603,462 B in 31 ms (0.045 ms avg, max 1); extra keys {'filmcam_test:*': 2, 'filmcam_s1:*': 3}; boot: ids 693 in 0 ms, byte count 12,659,809
+-- 600 cycles every 20 ticks (599997 ms): ms avg/max frSet 0.368/4, rollSet 0.127/3, pfSet 0.073/1, pfDel 0.03/1, develop (12 frames + roll) 0.041/1 ×49
+   bytes min/med/max 12,373,787/12,800,630/12,960,651, last 12,659,809; ticks 12000, TPS 20, p99 54, max 110, >70 ms 2, >100 ms 1; longest [[110, '08:04:47.016', 84507], [80, '08:07:02.386', 87215], [69, '08:07:32.426', 87816], [67, '08:04:32.224', 84212], [67, '08:05:02.225', 84812], [65, '07:59:31.872', 78205]]
+-- s14_clear: {'deleted': 688, 'ms': 1, 'totalBytes': 170, 'ids': 5}
+-- restarts (Starting Server → Server started, BDS log timestamps; docker stop -t 300/120):
+   baseline restart, empty store                        boot  5981 ms; stop     616 ms (Quit correctly: 1 line(s))
+   restart after fill 1 (6.17 MB)                       boot  6473 ms; stop  300186 ms (Quit correctly: 0 line(s))
+   restart after fill 2 (12.34 MB)                      boot  6754 ms; stop     870 ms (Quit correctly: 1 line(s))
+   repeat restart 1 at 12.34 MB                         boot  6653 ms; stop     661 ms (Quit correctly: 1 line(s))
+   repeat restart 2 at 12.34 MB                         boot  6934 ms; stop     750 ms (Quit correctly: 1 line(s))
+   restart after 600 cycles (12.66 MB)                  boot  7615 ms; stop    1297 ms (Quit correctly: 1 line(s))
+   same world, store cleared (s14_clear), restart 1     boot  6059 ms; stop     733 ms (Quit correctly: 1 line(s))
+   same world, store cleared (s14_clear), restart 2     boot  6005 ms; stop     690 ms (Quit correctly: 1 line(s))
+   same world, store cleared (s14_clear), restart 3     boot  6033 ms; stop     641 ms (Quit correctly: 1 line(s))
+
+==================== bot (BDS 1.26.66.1, cheats off, 4.5 blocks from the stage) ====================
+-- fill phase 1 (192 store frames + 16 rolls + 128 frame records, 6.15 MB): packets to a bot 4.5 blocks away
+   baseline     20 s: 1109 packets, 26,850 B, max packet 31 B, ≥2 KB: 0; ['current_structure_feature', 'move_entity_delta', 'move_player', 'set_entity_data', 'sync_world_clocks']
+   during      3.8 s: 128 packets, 3,146 B, max packet 31 B, ≥2 KB: 0; ['current_structure_feature', 'move_entity_delta', 'move_player', 'set_entity_data', 'sync_world_clocks']
+   tail         15 s: 600 packets, 15,186 B, max packet 31 B, ≥2 KB: 0; ['current_structure_feature', 'move_entity_delta', 'move_player', 'set_entity_data', 'sync_world_clocks']
+-- fill phase 2 (+192 store frames + 16 rolls + 128 frame records → 12.34 MB): packets to a bot 4.5 blocks away
+   baseline     20 s: 53 packets, 1,003 B, max packet 23 B, ≥2 KB: 0; ['current_structure_feature', 'move_entity_delta', 'set_entity_data', 'sync_world_clocks']
+   during      3.8 s: 1 packets, 17 B, max packet 17 B, ≥2 KB: 0; ['sync_world_clocks']
+   tail         15 s: 38 packets, 731 B, max packet 23 B, ≥2 KB: 0; ['current_structure_feature', 'move_entity_delta', 'set_entity_data', 'sync_world_clocks']
+-- 600 set/delete cycles at 1 Hz on the 12.34 MB store: packets to a bot 4.5 blocks away
+   baseline     20 s: 73 packets, 1,462 B, max packet 23 B, ≥2 KB: 0; ['current_structure_feature', 'move_entity_delta', 'set_entity_data', 'sync_world_clocks']
+   during    600.3 s: 1182 packets, 23,662 B, max packet 23 B, ≥2 KB: 0; ['current_structure_feature', 'move_entity_delta', 'set_entity_data', 'sync_world_clocks']
+   tail         15 s: 0 packets, 0 B, max packet 0 B, ≥2 KB: 0; []

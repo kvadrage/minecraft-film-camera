@@ -1,10 +1,464 @@
-## Film Camera — русский. Те же ключи и столько же %s, что в en_US.lang; только «пиксельные» символы.
+## Film Camera — русский. Те же ключи и столько же %s, что в en_US.lang; только «пиксельные» символы; неразрывный пробел
+## между числом и единицей, перед «×N», перед « ∙ » внутри строки (перенос не начинает строку с «∙»), после «:» метки
+## перед её %s и после слова, которое вводит число («до %s»: значение не уходит от метки на другую строку); счёт как
+## «Метка: N» (без падежей). Ванильные предметы — их точными ванильными именами; «Рамка» — ванильная рамка, наша
+## всегда «Фоторамка».
+## Item and block names: the key is the English name with spaces removed (FilmCamera=Film Camera); a dedicated
+## server prints the key itself in /give receipts. No name equals a vanilla value (tests/unit/lang.test.mjs).
+FilmCamera=Фотоаппарат
+FilmRoll=Фотоплёнка
+ExposedFilm=Отснятая плёнка
+Snapshot=Снимок
+DarkroomTable=Проявочный стол
+PhotoFrame=Фоторамка
+NightDeveloper=Ночной проявитель
+InfraredDeveloper=ИК-проявитель
+CameraHandbook=Справочник фотографа
+## Item buttons (minecraft:interact_button); the handbook uses the vanilla action.interact.read
+filmcam.action.camera=Навести / Снять
+filmcam.action.look=Смотреть
+## Live modes, processes, picture tiers
+filmcam.mode.plain=Обычный вид
+filmcam.mode.night=Ночной вид
+filmcam.mode.thermal=Тепловизор
+filmcam.process.as_shot=Как снято
+filmcam.process.bw=Чёрно-белый
+filmcam.process.color=Цветной
+filmcam.process.night=Ночное усиление
+filmcam.process.ir=Инфракрасный
+filmcam.process.negative=Негатив
+filmcam.tier.fine=Чёткая
+filmcam.tier.text=Текст
+## Viewfinder: status and control hints (actionbar)
+filmcam.msg.vf.status=%s ∙ %s ∙ Плёнка: %s/%s
+filmcam.msg.vf.status_nofilm=%s ∙ %s ∙ Без плёнки
+filmcam.msg.hint.touch=Джойстик: зум, режим ∙ %s: опустить
+filmcam.msg.hint.keyboard=W/S: зум ∙ A/D: режим ∙ Shift: опустить
+filmcam.msg.hint.controller=Левый стик: зум, режим ∙ %s: опустить
+filmcam.msg.hint.first=Меню камеры (кадры, плёнка, режим): %s + «Навести / Снять» ∙ остальное — в Справочнике фотографа
+filmcam.msg.refuse.still=Остановитесь, чтобы навести
+filmcam.msg.refuse.air=Сначала приземлитесь
+filmcam.msg.refuse.water=Сначала выберитесь из воды
+filmcam.msg.refuse.ride=Сначала спешьтесь
+filmcam.msg.refuse.locked=Сейчас камеру не навести
+filmcam.msg.lowered.hurt=Камера опущена: вы получили урон
+filmcam.msg.lowered.moved=Камера опущена: вы сдвинулись
+## Film and shutter
+filmcam.msg.film.loaded=Щёлк! Плёнка заправлена ∙ осталось кадров: %s
+filmcam.msg.film.none=Нет плёнки: положите фотоплёнку в инвентарь
+filmcam.msg.shot.done=Щёлк! Осталось кадров: %s
+filmcam.msg.shot.busy=Камера занята, попробуйте ещё раз
+filmcam.msg.shot.lost_film=Кадр потерян: плёнку сменили
+filmcam.msg.film.finished=Плёнка отснята: проявите её на проявочном столе
+filmcam.msg.film.make_room=Плёнка отснята: освободите место в инвентаре
+filmcam.msg.inv.full=Освободите место в инвентаре
+filmcam.msg.store.full=Хранилище плёнки заполнено: проявите плёнку
+filmcam.msg.store.share=Много непроявленной плёнки: сначала проявите её
+filmcam.msg.store.op_hint=Хранилище плёнки заполнено: /filmcam:status покажет его, /filmcam:prune освободит старую потерянную плёнку
+## Camera menu and eject
+filmcam.msg.menu.title=Фотоаппарат
+filmcam.msg.menu.film=Плёнка: %s/%s ∙ %s
+filmcam.msg.menu.nofilm=Без плёнки ∙ %s
+filmcam.msg.menu.exposing=Последние кадры ещё готовятся: плёнку можно будет вынуть чуть позже
+filmcam.msg.menu.btn.eject=Вынуть плёнку
+filmcam.msg.menu.btn.mode=Режим: %s
+filmcam.msg.menu.btn.zoom=Зум: %s
+filmcam.msg.menu.btn.picture=Картинка: %s
+filmcam.msg.menu.btn.help=Справка
+filmcam.msg.eject.body=Вынуть плёнку? Неотснятые кадры пропадут: %s
+filmcam.msg.eject.body_empty=Вынуть плёнку? Фотоплёнка вернётся.
+filmcam.msg.eject.no=Отмена
+filmcam.msg.eject.yes=Вынуть
+## Hints when a Film Camera item is selected (%s = the item's name)
+filmcam.msg.item.camera=%s: смотреть в видоискатель
+filmcam.msg.item.exposed=%s: негативы ∙ на проявочный стол
+filmcam.msg.item.snapshot=%s: посмотреть ∙ можно повесить в фоторамку
+filmcam.msg.item.handbook=%s: как работает фотоаппарат
+## Item frames (vanilla) and Photo Frames («Рамка» is the vanilla Item Frame: ours is always «Фоторамка»)
+filmcam.msg.vframe.snapshot=Повесьте его в фоторамку, чтобы видеть картинку
+filmcam.msg.vframe.refused=Плёнку с кадрами в рамку не вставить
+filmcam.msg.store.refused=Плёнку с кадрами сюда нельзя: храните в сундуке
+filmcam.msg.frame.empty=Фоторамка пуста
+filmcam.msg.frame.hold=Возьмите снимок, чтобы повесить его сюда
+filmcam.msg.frame.view_only=Здесь можно только смотреть
+filmcam.msg.frame.limit=Достигнут предел фоторамок: %s
+filmcam.msg.frame.handed=Вы получили снимок из сломанной фоторамки
+## Darkroom Table (counts as 'Label: N' or 'Name ×N', so Russian needs no plural forms)
+filmcam.msg.dark.film=Отснятая плёнка ∙ кадров: %s ∙ %s
+filmcam.msg.dark.process=Процесс: %s
+filmcam.msg.dark.costs=Расход: %s
+filmcam.msg.dark.ok=Всё есть.
+filmcam.msg.dark.missing=Не хватает: %s
+filmcam.msg.dark.room=Место для снимков: %s
+filmcam.msg.dark.blank=Пустые кадры: %s
+filmcam.msg.dark.all_blank=Все кадры на этой плёнке пустые
+filmcam.msg.dark.or=%s или %s
+filmcam.msg.dark.choice=Процесс
+filmcam.msg.dark.frame=Кадр %s ∙ %s ∙ %s
+filmcam.msg.dark.btn.develop=Проявить снимки: %s
+filmcam.msg.dark.btn.bw=Проявить в Ч/Б
+filmcam.msg.dark.btn.change=Сменить процесс или кадры
+filmcam.msg.dark.btn.negatives=Смотреть негативы
+filmcam.msg.dark.btn.discard=Выбросить плёнку
+filmcam.msg.dark.developing=Проявка… %s
+filmcam.msg.dark.changed=Что-то изменилось: ничего не проявлено
+filmcam.msg.dark.done=Проявлено снимков: %s
+## Viewers (negatives, snapshots, Photo Frames)
+filmcam.msg.viewer.title=Кадр %s/%s ∙ %s ∙ %s
+filmcam.msg.viewer.title_blank=Кадр %s/%s
+filmcam.msg.viewer.damaged=Снимок повреждён
+filmcam.msg.viewer.blank=Пустой кадр
+filmcam.msg.viewer.btn.next=Следующий
+filmcam.msg.viewer.btn.prev=Предыдущий
+filmcam.msg.viewer.btn.details=Подробно
+filmcam.msg.viewer.btn.take=Забрать снимок
+## Captions (the text tier and Details)
+filmcam.msg.caption.by=Фотограф: %s
+filmcam.msg.caption.day=День: %s ∙ %s
+filmcam.msg.caption.where=Где: %s ∙ %s
+filmcam.msg.caption.coords=Координаты: %s
+filmcam.msg.caption.in=В кадре: %s
+filmcam.msg.caption.tod.morning=утром
+filmcam.msg.caption.tod.day=днём
+filmcam.msg.caption.tod.evening=вечером
+filmcam.msg.caption.tod.night=ночью
+## Commands (players see these; the console gets English lines)
+filmcam.msg.cmd.no_player=Нет такого игрока
+filmcam.msg.cmd.bad_word=Неизвестное слово: %s
+filmcam.msg.cmd.pruned=Удалено плёнок: %s ∙ кадров: %s
+## Camera Handbook: main page and navigation
+filmcam.book.intro=Как устроен фотоаппарат. Выберите главу.
+filmcam.book.camera=Фотоаппарат
+filmcam.book.film=Плёнка и негативы
+filmcam.book.darkroom=Проявка
+filmcam.book.snapshots=Снимки и фоторамки
+filmcam.book.settings=Настройки фотоаппарата
+filmcam.book.page=%s ∙ %s/%s
+filmcam.book.next=Дальше
+filmcam.book.back=Назад
+filmcam.book.other_controls=Другое управление
+## Camera Handbook: controls (%s = the game's own Sneak / Jump)
+filmcam.guide.ctl.header=Управление: %s
+filmcam.guide.kind.touch=Сенсорный экран
+filmcam.guide.kind.keyboard=Клавиатура и мышь
+filmcam.guide.kind.controller=Геймпад
+filmcam.guide.act.shoot=Навести и снять: %s
+filmcam.guide.act.zoom=Зум: %s
+filmcam.guide.act.mode=Сменить режим: %s
+filmcam.guide.act.lower=Опустить: %s
+filmcam.guide.act.menu=Меню (камера опущена): %s
+filmcam.guide.ctl.either=%s или %s
+filmcam.guide.ctl.touch.shoot=кнопка «Навести / Снять»
+filmcam.guide.ctl.touch.zoom=джойстик вперёд / назад
+filmcam.guide.ctl.touch.mode=джойстик влево / вправо
+filmcam.guide.ctl.touch.menu=%s, затем «Навести / Снять»
+filmcam.guide.ctl.touch.look=кнопка «Смотреть» или касание блока
+filmcam.guide.ctl.keyboard.shoot=ПКМ
+filmcam.guide.ctl.keyboard.zoom=W / S
+filmcam.guide.ctl.keyboard.mode=A / D
+filmcam.guide.ctl.keyboard.lower=Shift или Пробел
+filmcam.guide.ctl.keyboard.menu=Shift + ПКМ
+filmcam.guide.ctl.keyboard.look=ПКМ
+filmcam.guide.ctl.controller.shoot=Использовать
+filmcam.guide.ctl.controller.zoom=левый стик вверх / вниз
+filmcam.guide.ctl.controller.mode=левый стик влево / вправо
+filmcam.guide.ctl.controller.menu=%s + Использовать
+filmcam.guide.ctl.controller.look=Использовать
+## Camera Handbook: the camera (vanilla items by their exact vanilla names)
+filmcam.guide.camera.craft=Рецепт: Железный слиток ×4, Редстоуновая пыль, Стеклянная панель
+filmcam.guide.camera.still=Стойте на месте, чтобы навести: от движения камера опустится
+filmcam.guide.camera.zoom=Зум: %s
+filmcam.guide.camera.modes=Режимы: %s
+filmcam.guide.camera.nofilm=Без плёнки это бинокль, прибор ночного видения и тепловизор
+filmcam.guide.camera.lowered=Урон или смена предмета тоже опускают камеру
+filmcam.guide.camera.menu=Меню: смотреть кадры, вынуть плёнку, режим, картинка, справка
+filmcam.guide.camera.shutter=После щелчка плёнка перематывается на следующий кадр ∙ игроки рядом слышат затвор
+## Camera Handbook: film and negatives
+filmcam.guide.film.load=Держите фотоплёнку в инвентаре: первый снимок заправит её
+filmcam.guide.film.frames=Кадров на плёнке: %s
+filmcam.guide.film.finished=После последнего кадра вы получите отснятую плёнку
+filmcam.guide.film.eject=Меню: «Вынуть плёнку» (неотснятые кадры пропадут)
+filmcam.guide.film.full=Инвентарь полон: плёнка ждёт в фотоаппарате, пока не будет места
+filmcam.guide.film.creative=Творческий режим: плёнка не расходуется
+filmcam.guide.film.negatives=Негативы: %s с отснятой плёнкой в руке
+filmcam.guide.film.anyone=Плёнку может смотреть и проявить любой, у кого она в руках
+filmcam.guide.film.store=Непроявленная плёнка хранится в мире ∙ у каждого места для плёнок: %s
+filmcam.guide.film.free=Когда место кончится, проявите плёнку, чтобы снимать дальше
+filmcam.guide.film.blank=В пустом кадре картинки больше нет (потеряна или уже проявлена): за него не платят
+## Camera Handbook: darkroom
+filmcam.guide.dark.table=Коснитесь проявочного стола, когда при вас отснятая плёнка
+filmcam.guide.dark.as_shot=Как снято: каждый кадр проявляется по своему режиму
+filmcam.guide.dark.change=Сменить процесс или кадры: другой процесс или не все кадры
+filmcam.guide.dark.portion=Кадров на одну порцию: %s ∙ одна порция стоит:
+filmcam.guide.dark.cost=%s: %s
+filmcam.guide.dark.creative=Творческий режим: проявка бесплатна
+filmcam.guide.dark.night_dev=Ночной проявитель ×3: Пузырек, Светящийся пузырек с чернилами, Золотая морковь
+filmcam.guide.dark.ir_dev=ИК-проявитель ×3: Пузырек, Огненный порошок, Редстоуновая пыль
+filmcam.guide.dark.room=Снимки не складываются: проявится столько, сколько свободных ячеек
+filmcam.guide.dark.rest=Остальные кадры останутся на плёнке
+filmcam.guide.dark.blank=За пустые кадры не платят
+## Camera Handbook: snapshots and frames
+filmcam.guide.snap.view=Посмотреть снимок: %s со снимком в руке
+filmcam.guide.snap.tiers=Картинка: %s — меняется в любом просмотре
+filmcam.guide.snap.give=Снимки можно дарить и хранить в сундуках
+filmcam.guide.snap.final=Снимок не выцветает
+filmcam.guide.snap.hang=Коснитесь пустой фоторамки со снимком в руке, чтобы повесить его
+filmcam.guide.snap.take=Коснитесь фоторамки со снимком, чтобы посмотреть или забрать его
+filmcam.guide.snap.anyone=Забрать снимок из фоторамки может любой
+filmcam.guide.snap.adventure=Режим приключений: фоторамки только для просмотра
+filmcam.guide.snap.wall=Фоторамка без стены падает вместе со снимком
+filmcam.guide.snap.vframe_icon=В обычной рамке виден только значок снимка
+filmcam.guide.snap.vframe_refused=Отснятую плёнку и фотоаппарат с кадрами в обычную рамку не вставить
+## Settings (the handbook's settings page and /filmcam:set)
+filmcam.settings.caption_coords=Координаты на снимках: %s
+filmcam.settings.telephoto=Телевик 4× и 8×: %s
+filmcam.settings.capture_load=Нагрузка съёмки: %s
+filmcam.settings.on=вкл.
+filmcam.settings.off=выкл.
+filmcam.settings.normal=обычная
+filmcam.settings.light=лёгкая
+filmcam.settings.only_ops=Менять их могут только операторы.
+filmcam.settings.reset=Сбросить настройки
+filmcam.settings.reset_body=Сбросить все настройки фотоаппарата в этом мире?
+filmcam.settings.reset_done=Настройки фотоаппарата сброшены
+## Status and common texts
 filmcam.status.title=Film Camera
-filmcam.status.version=Версия: %s
-filmcam.status.uptime=Работает: %s
-filmcam.status.ok=OK
+filmcam.status.version=Версия: %s
+filmcam.status.uptime=Работает: %s
 filmcam.cmd.no_access=Это могут только операторы.
-filmcam.form.close_chat=Закрой чат, чтобы увидеть страницу.
+filmcam.form.close_chat=Закройте чат, чтобы увидеть страницу.
 filmcam.unit.s=с
 filmcam.unit.min=мин
 filmcam.unit.h=ч
+## Biomes in captions (Bedrock has no biome name keys of its own)
+filmcam.biome.plains=Равнины
+filmcam.biome.sunflower_plains=Подсолнечные равнины
+filmcam.biome.desert=Пустыня
+filmcam.biome.windswept_hills=Ветреные холмы
+filmcam.biome.windswept_forest=Ветреный лес
+filmcam.biome.forest=Лес
+filmcam.biome.flower_forest=Цветочный лес
+filmcam.biome.birch_forest=Берёзовый лес
+filmcam.biome.old_growth_birch_forest=Старый берёзовый лес
+filmcam.biome.dark_forest=Тёмный лес
+filmcam.biome.pale_garden=Бледный сад
+filmcam.biome.dappled_forest=Пёстрый лес
+filmcam.biome.taiga=Тайга
+filmcam.biome.snowy_taiga=Заснеженная тайга
+filmcam.biome.old_growth_pine_taiga=Старая сосновая тайга
+filmcam.biome.old_growth_spruce_taiga=Старая еловая тайга
+filmcam.biome.swamp=Болото
+filmcam.biome.mangrove_swamp=Мангровое болото
+filmcam.biome.jungle=Джунгли
+filmcam.biome.sparse_jungle=Редкие джунгли
+filmcam.biome.bamboo_jungle=Бамбуковые джунгли
+filmcam.biome.savanna=Саванна
+filmcam.biome.windswept_savanna=Ветреная саванна
+filmcam.biome.badlands=Пустошь
+filmcam.biome.wooded_badlands=Лесистая пустошь
+filmcam.biome.eroded_badlands=Выветренная пустошь
+filmcam.biome.snowy_plains=Заснеженные равнины
+filmcam.biome.ice_spikes=Ледяные шипы
+filmcam.biome.mushroom_fields=Грибные поля
+filmcam.biome.beach=Пляж
+filmcam.biome.snowy_beach=Заснеженный пляж
+filmcam.biome.stony_shore=Каменистый берег
+filmcam.biome.river=Река
+filmcam.biome.frozen_river=Замёрзшая река
+filmcam.biome.ocean=Океан
+filmcam.biome.cold_ocean=Холодный океан
+filmcam.biome.lukewarm_ocean=Тепловатый океан
+filmcam.biome.warm_ocean=Тёплый океан
+filmcam.biome.frozen_ocean=Замёрзший океан
+filmcam.biome.deep_ocean=Глубокий океан
+filmcam.biome.deep_cold_ocean=Глубокий холодный океан
+filmcam.biome.deep_lukewarm_ocean=Глубокий тепловатый океан
+filmcam.biome.deep_warm_ocean=Глубокий тёплый океан
+filmcam.biome.deep_frozen_ocean=Глубокий замёрзший океан
+filmcam.biome.meadow=Луг
+filmcam.biome.grove=Роща
+filmcam.biome.snowy_slopes=Заснеженные склоны
+filmcam.biome.jagged_peaks=Зубчатые пики
+filmcam.biome.frozen_peaks=Ледяные пики
+filmcam.biome.stony_peaks=Каменистые пики
+filmcam.biome.cherry_grove=Вишнёвая роща
+filmcam.biome.lush_caves=Пышные пещеры
+filmcam.biome.dripstone_caves=Карстовые пещеры
+filmcam.biome.deep_dark=Глубокая тьма
+filmcam.biome.sulfur_caves=Серные пещеры
+filmcam.biome.nether_wastes=Пустоши Нижнего мира
+filmcam.biome.crimson_forest=Багровый лес
+filmcam.biome.warped_forest=Искажённый лес
+filmcam.biome.soul_sand_valley=Долина песка душ
+filmcam.biome.basalt_deltas=Базальтовые дельты
+filmcam.biome.end_islands=Острова Края
+## foundation (engine glue shared services): item lore
+filmcam.lore.film=Кадров: %s ∙ %s
+## C-viewer
+filmcam.viewer.title=Кадр %s/%s ∙ %s
+filmcam.viewer.back=Назад
+filmcam.dark.choose=Какую плёнку проявить?
+filmcam.dark.free=Творческий режим: проявка бесплатна
+filmcam.dark.discarded=Плёнка выброшена
+filmcam.viewer.frame_damaged=Кадр повреждён
+filmcam.dark.damaged=Повреждённые кадры: %s
+filmcam.dark.wait=Проявка… дождитесь снимков
+## A-viewfinder
+filmcam.vf.hint.sneak_shoots=%s: снимок и опустить ∙ %s: опустить
+## B-capture (area B: capture and film)
+filmcam.capture.lost=Кадр потерян: попробуйте ещё раз
+filmcam.film.ejected=Плёнка вынута: фотоплёнка снова в инвентаре
+## E-book: the Camera Handbook's deliveries, the /filmcam: commands and their status page (area E)
+filmcam.status.raised=Поднято камер: %s
+filmcam.status.raised_by=Подняли: %s
+filmcam.status.queue=Очередь работ: %s ∙ ждут: %s ∙ отложено: %s
+filmcam.status.active=Текущая работа: %s ∙ %s ∙ %s
+filmcam.status.active_none=Текущая работа: нет
+filmcam.status.kind.capture=съёмка
+filmcam.status.kind.develop=проявка
+filmcam.status.captures=Съёмки: %s ∙ в среднем: %s ∙ дольше всего: %s
+filmcam.status.developments=Проявки: %s ∙ в среднем: %s ∙ дольше всего: %s
+filmcam.status.rays=Лучей за последний рабочий тик (при проявке 0): %s ∙ время: %s
+filmcam.status.particles=Частиц тепловизора в секунду: %s
+filmcam.status.frames=Фоторамки: %s/%s ∙ данные: %s
+filmcam.status.store=Непроявленные кадры: %s/%s ∙ плёнок: %s
+filmcam.status.store_old=Плёнок не видно дольше %s: %s ∙ данные хранилища: %s
+filmcam.status.world=Данные в мире: %s
+filmcam.status.debug=Отладочный журнал: %s
+filmcam.status.failures=Сбоев с запуска: %s
+filmcam.status.not_ready=Ещё не готово: %s
+filmcam.status.ms=%s мс
+filmcam.status.kb=%s КБ
+filmcam.status.bytes=%s Б
+filmcam.cmd.not_ready=Film Camera ещё запускается: попробуйте чуть позже
+filmcam.cmd.one_player=Укажите одного игрока
+filmcam.cmd.release.done=%s: камера опущена
+filmcam.cmd.release.none=%s: камера не поднята
+filmcam.cmd.fix.session=Камера опущена: вид снова обычный
+filmcam.cmd.fix.marker=Вид снова обычный
+filmcam.cmd.fix.title=Восстанавливать нечего: видоискатель убран
+filmcam.cmd.fix.wait=Подождите немного и попробуйте снова
+filmcam.cmd.book.done=Справочник фотографа выдан: %s
+filmcam.cmd.book.waiting=%s: инвентарь полон ∙ справочник придёт, когда освободится место
+filmcam.book.got=Вы получили Справочник фотографа: в нём всё о фотоаппарате
+filmcam.book.waiting=Освободите место в инвентаре: вас ждёт Справочник фотографа
+filmcam.cmd.frames.title=Фоторамки
+filmcam.cmd.frames.head=Фоторамки со снимками: %s/%s
+filmcam.cmd.frames.line=%s. %s %s ∙ %s ∙ %s
+filmcam.cmd.frames.none=Ни в одной фоторамке нет снимка
+filmcam.cmd.frames.hint=Забрать снимок: /filmcam:frames <номер>
+filmcam.cmd.frames.bad=Нет фоторамки под номером %s
+filmcam.cmd.frames.taken=Снимок забран из фоторамки %s
+filmcam.cmd.frames.empty=В этой фоторамке сейчас нет снимка
+filmcam.cmd.prune.title=Хранилище плёнки
+filmcam.cmd.prune.dry=Плёнок не видно дольше %s: %s ∙ кадров: %s
+filmcam.cmd.prune.entry=%s ∙ %s ∙ кадров: %s ∙ не видно: %s
+filmcam.cmd.prune.held=у игрока %s (не в игре)
+filmcam.cmd.prune.how=Удалить их: /filmcam:prune %s
+filmcam.cmd.prune.min=Возраст плёнки — не меньше %s
+filmcam.cmd.inspect.title=Предмет в руке
+filmcam.cmd.inspect.none=В руке ничего нет
+filmcam.cmd.inspect.item=Предмет: %s ∙ %s
+filmcam.cmd.inspect.nodata=На нём нет данных фотоаппарата
+filmcam.cmd.inspect.damaged=Его данные повреждены
+filmcam.cmd.inspect.camera=Фотоаппарат: %s ∙ %s ∙ %s
+filmcam.cmd.inspect.nofilm=Плёнки нет
+filmcam.cmd.inspect.film=Плёнка: %s/%s ∙ фотограф: %s
+filmcam.cmd.inspect.exposed=К проявке: %s ∙ отснято: %s ∙ фотограф: %s
+filmcam.cmd.inspect.roll=Код плёнки: %s ∙ кадров в хранилище: %s
+filmcam.cmd.inspect.blank=Номера потерянных (пустых) кадров: %s
+filmcam.cmd.inspect.seen=Последний раз видели: %s назад ∙ у кого: %s
+filmcam.cmd.inspect.nobody=ни у кого
+filmcam.cmd.inspect.not_stored=У этой плёнки нет кадров в хранилище
+filmcam.cmd.inspect.snapshot=Снимок: %s ∙ код плёнки %s ∙ кадр %s
+filmcam.cmd.inspect.developed=Проявил: %s ∙ день: %s
+filmcam.cmd.inspect.picture=Картинка: %s×%s ∙ %s ∙ %s
+filmcam.cmd.inspect.readable=читается
+filmcam.book.menu_zoom=Меню: смотреть кадры, вынуть плёнку, режим, зум, картинка, справка
+filmcam.book.menu_keeps=Режим и зум из меню действуют при следующем наведении
+filmcam.book.ctl.or_menu=%s или меню камеры
+filmcam.book.ctl.touch.shoot_sneak=кнопка «Навести / Снять» наводит, %s снимает и опускает
+filmcam.book.ctl.keyboard.shoot_sneak=ПКМ; Shift снимает и опускает
+filmcam.book.ctl.controller.shoot_sneak=Использовать; %s снимает и опускает
+filmcam.book.ctl.keyboard.space=Пробел
+filmcam.cmd.frames.list_first=Сначала откройте список: /filmcam:frames
+filmcam.cmd.frames.changed=Фоторамка %s изменилась: откройте список заново
+## A-viewfinder beta fixes
+filmcam.vf.status_ready=%s ∙ %s ∙ Плёнка: готова
+filmcam.vf.hint.first_controller=Меню камеры (кадры, плёнка, режим): %s + «Использовать» ∙ остальное — в Справочнике фотографа
+filmcam.vf.hint.first_keyboard=Меню камеры (кадры, плёнка, режим): Shift + ПКМ ∙ остальное — в Справочнике фотографа
+## B-capture beta fixes
+filmcam.film.ejected_shot=Плёнка вынута: проявите её на проявочном столе
+## C-viewer beta fixes
+filmcam.msg.dark.btn.color=Проявить в цвете
+filmcam.dark.color_costs=В цвете: %s
+filmcam.dark.bw_costs=В Ч/Б: %s
+## E-book beta fixes
+filmcam.guide.snap.store_refused=Украшенные горшки, полки, стойки для доспехов и спешики их тоже не берут
+filmcam.cmd.inspect.offline=%s (не в игре)
+filmcam.settings.capture_load_hint=Лёгкая: кадры и снимки готовятся дольше, на снимках нет дальнего плана, игра плавнее
+## A-viewfinder polish
+filmcam.vf.menu_ready=Плёнка: готова ∙ %s
+## C-viewer polish
+filmcam.dark.process_frames=%s — кадров: %s
+## S-shutter v0.2
+filmcam.film.finished_empty=Плёнка отснята: все кадры уже проявлены
+filmcam.film.ejected_empty=Плёнка вынута: все кадры уже проявлены
+## P-picture v0.2
+filmcam.viewer.developed=Кадр уже проявлен
+filmcam.viewer.exposing=Кадр ещё готовится…
+filmcam.dark.cam_film=Плёнка в фотоаппарате ∙ кадров: %s ∙ %s
+filmcam.dark.nothing=Пока нечего проявлять
+## T-viewfinder v0.2
+filmcam.vf.menu_frames=Смотреть кадры
+## book v0.2
+filmcam.guide.camera.fly=Творческий режим: наводить можно и в полёте ∙ сначала остановитесь в воздухе
+filmcam.guide.camera.instant=Затвор срабатывает сразу: кадр готовится сам, а вы снимаете дальше
+filmcam.guide.camera.pending=Готовится кадров за раз: до %s ∙ если больше, камера ненадолго занята
+filmcam.guide.camera.thermal=Тепловизор: мобы и игроки светятся, дальние — одним пятном
+filmcam.guide.camera.xray=Он видит их и сквозь стены: толщина до %s, расстояние до %s (в блоках)
+filmcam.guide.camera.xray_sneak=Пока вы крадётесь, вас сквозь стены не видно
+filmcam.guide.camera.xray_never=Игроков сквозь стены не видно
+filmcam.guide.camera.water=Вода считается стеной: в глубокой воде их не видно
+filmcam.guide.film.cam_frames=Плёнка ещё в фотоаппарате: «%s» в меню камеры
+filmcam.guide.dark.camera=Или с фотоаппаратом в руке: кадры проявятся, плёнка останется в нём — снимайте дальше
+filmcam.cmd.inspect.kept=Номера кадров в хранилище: %s
+filmcam.cmd.inspect.dev=Номера проявленных кадров: %s
+filmcam.cmd.inspect.exposing=Номера кадров, которые ещё готовятся: %s
+filmcam.status.store_est=кадров по оценке: %s
+filmcam.status.exposing=Кадров готовится: %s
+filmcam.status.capture_ms=время съёмки за тик: %s
+## flow v0.2
+filmcam.viewer.again=Посмотреть ещё раз
+## queue v0.2
+filmcam.status.aside=На паузе, пока готовятся кадры: %s ∙ %s ∙ %s
+## menu v0.2
+filmcam.vf.menu_developing=Снимки ещё проявляются на проявочном столе: плёнку можно будет вынуть чуть позже
+## frames v0.2
+filmcam.msg.frame.unreadable=Этой фоторамке нужна новая версия Film Camera
+filmcam.msg.frame.kept=Снимок остался здесь: ждёт новую версию
+filmcam.viewer.newer=Возможно, его покажет новая версия Film Camera: не выбрасывайте
+filmcam.dark.kept=Они останутся на плёнке: их может проявить новая версия Film Camera
+filmcam.cmd.frames.unreadable=%s. %s %s ∙ не читается ∙ %s
+filmcam.cmd.frames.hint_unreadable=Запись, которая не читается, может быть из новой версии Film Camera: оставьте её или удалите командой /filmcam:frames <номер>
+filmcam.cmd.frames.cleared=Запись фоторамки %s, которая не читалась, удалена
+## texts v0.2b
+filmcam.cmd.inspect.data=Данные: %s — %s
+filmcam.dark.developing_paused=Проявка… %s ∙ пауза, пока кадры готовятся
+## far land v0.3
+filmcam.guide.camera.far=Дальний план зависит от дальности прорисовки и загрузки мира: сначала постойте на месте
+filmcam.status.far=Снимков с дальним планом: %s ∙ без него: %s ∙ последний: %s
+filmcam.status.far_ahead=Дальний план в эту сторону: %s
+filmcam.status.far.blocks=%s (в блоках)
+filmcam.status.far.yes=с дальним планом
+filmcam.status.far.missing=мир там не загружен
+filmcam.status.far.weather=непогода
+filmcam.status.far.place=не в этом месте
+filmcam.status.far.near=вдали ничего не видно
+filmcam.status.far.light=нагрузка съёмки — Лёгкая
+filmcam.status.far.error=сбой
+## photo v0.3
+filmcam.viewer.preparing=Негатив готовится… %s
+filmcam.viewer.opening=Снимок открывается… %s
+filmcam.status.last_photo=Последний снимок: съёмка %s, проявка %s
+filmcam.cmd.inspect.formats=Форматы кадров в хранилище: %s

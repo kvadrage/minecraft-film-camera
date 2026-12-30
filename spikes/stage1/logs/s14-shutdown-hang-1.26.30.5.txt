@@ -1,0 +1,43 @@
+# S14, BDS 1.26.30.5, world filmcam-s14 with 12,338,856 B of world dynamic properties (672 records).
+# docker stop -t 300 at 07:09:37 (18 s after a console 'save hold'/'save resume'): BDS printed 'Stopping server...', wrote level.dat
+# (host watcher 07:09:37.827) and then nothing for 300 s → SIGKILL (no 'Quit correctly'). The shutdown's DynamicProperties write
+# never reached db/ (000070.log stayed at the save-hold size). Next boot: all 672 values byte-exact (nothing had changed since the hold).
+# Not reproduced: 3 later stops at the same size (one plain, two 18 s after save hold/resume) quit in 0.57–0.61 s; the 6.17 MB stop in 0.84 s.
+## BDS log
+[2;36mDEBU[0m[0291] Forwarding signal                             [2;36msignal[0m=terminated
+[2;36mDEBU[0m[0291] Sending message on stdin due to SIGTERM       [2;36mmessage[0m=stop
+[2026-12-13 07:09:37:176 INFO] Server stop requested.
+[2026-12-13 07:09:37:231 INFO] Stopping server...
+[2;36mDEBU[0m[0000] Using /data to match uid and gid             
+[2;36mDEBU[0m[0000] Resolved UID=0 from match path               
+[2;36mDEBU[0m[0000] Resolved GID=0 from match path               
+Image info: buildtime=2026-11-27T14:18:38.109Z,version=latest,revision=e5838a09dc04b01c6d36aec6dcba3fae75e627e5
+Using given version 1.26.30.5
+Starting Bedrock server...
+NO LOG FILE! - setting up server logging...
+[2026-12-13 07:14:38:379 INFO] Starting Server
+[2026-12-13 07:14:38:379 INFO] Version: 1.26.30.5
+## host db watcher (s14_dbwatch.py) 07:08:53–07:14:46
+07:08:53.559 level.dat:3102→3102  level.dat_old:3102→3102
+07:08:54.561 db/000068.log:82→12343822
+07:09:07.644 beat db 17321450 B in 7 files
+07:09:10.663 level.dat:3102→3102  level.dat_old:3102→3102
+07:09:14.686 db/000070.log:-→12344518  db/000071.ldb:-→1242426  db/000072.ldb:-→1249387  db/MANIFEST-000051:909→1066
+07:09:18.712 db/000063.ldb:1249388→gone  db/000065.ldb:1242427→gone  db/000067.ldb:1242428→gone  db/000068.log:12343822→gone  db/000069.ldb:1242460→gone  db/000071.ldb:1242426→gone
+07:09:37.827 level.dat:3102→3102  level.dat_old:3102→3102
+07:10:08.011 beat db 13594987 B in 4 files
+07:11:08.407 beat db 13594987 B in 4 files
+07:12:08.776 beat db 13594987 B in 4 files
+07:13:09.116 beat db 13594987 B in 4 files
+07:14:09.499 beat db 13594987 B in 4 files
+07:14:40.666 db/000070.log:12344518→gone  db/000074.ldb:-→1242728  db/CURRENT:16→16  db/MANIFEST-000051:1066→gone  db/MANIFEST-000073:-→159
+07:14:45.687 db/000072.ldb:1249387→gone  db/000074.ldb:1242728→gone  db/000076.ldb:-→1249387  db/MANIFEST-000073:159→244  level.dat:3102→3112  level.dat_old:3102→3112
+## the next stops
+Quit correctly
+2026-12-13T07:15:19.080Z	INFO	mc-server-runner	Done
+[2026-12-13 07:17:31:507 INFO] Server stop requested.
+Quit correctly
+2026-12-13T07:17:31.948Z	INFO	mc-server-runner	Done
+[2026-12-13 07:18:18:905 INFO] Server stop requested.
+Quit correctly
+2026-12-13T07:18:19.328Z	INFO	mc-server-runner	Done

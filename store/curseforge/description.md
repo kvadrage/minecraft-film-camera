@@ -2,7 +2,7 @@
 
 # Film Camera
 
-(English description: what it adds, a "Read this first" warning, how to use it, requirements: Bedrock 1.21.100+.)
+(English description: what it adds, a "Read this first" warning, how to use it, requirements: Bedrock 1.26.30+.)
 
 Contact: kvadrage@gmail.com · Source and issues: https://github.com/kvadrage/minecraft-film-camera
 

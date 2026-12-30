@@ -1,0 +1,30 @@
+# Colour and geometry on retail Android 1.26.70.3 (2400x1080 phone screenshots, adb screencap -p, lossless)
+# analyze.py chart: 48 patches (5x5 px sampled at each centre) vs 17*v; seam fractions = share of px inside the first patch row / column deviating > 40 (sum) from the patch colour
+chart80-e-first (single 0.24): {"box": [711, 155, 1669, 874], "size_px": [959, 720], "px_per_pixel": [11.988, 12.0], "patch_err_max": 47, "patch_err_median": 30, "patches_exact": 12, "patches_le2": 12, "patches": 48, "seam_px_fraction_x": 0.434, "seam_px_fraction_y": 1.0} | worst {'want': [0, 255, 0], 'got': [4, 208, 4], 'err': 47}
+d-chart80-v0 (double 0.24): {"box": [711, 155, 1675, 874], "size_px": [965, 720], "px_per_pixel": [12.062, 12.0], "patch_err_max": 0, "patch_err_median": 0, "patches_exact": 48, "patches_le2": 48, "patches": 48, "seam_px_fraction_x": 0.007, "seam_px_fraction_y": 0.0} | worst {'want': [0, 0, 0], 'got': [0, 0, 0], 'err': 0}
+d-chart80-v1 (double 0.20): {"box": [791, 156, 1594, 755], "size_px": [804, 600], "px_per_pixel": [10.05, 10.0], "patch_err_max": 0, "patch_err_median": 0, "patches_exact": 48, "patches_le2": 48, "patches": 48, "seam_px_fraction_x": 0.003, "seam_px_fraction_y": 0.0} | worst {'want': [0, 0, 0], 'got': [0, 0, 0], 'err': 0}
+chart120-v2 (single 0.16): {"box": [711, 157, 1669, 876], "size_px": [959, 720], "px_per_pixel": [7.992, 8.0], "patch_err_max": 47, "patch_err_median": 0, "patches_exact": 36, "patches_le2": 36, "patches": 48, "seam_px_fraction_x": 0.33, "seam_px_fraction_y": 0.0} | worst {'want': [0, 0, 255], 'got': [4, 4, 208], 'err': 47}
+d-chart120-v3 (double 0.16): {"box": [711, 157, 1673, 876], "size_px": [963, 720], "px_per_pixel": [8.025, 8.0], "patch_err_max": 0, "patch_err_median": 0, "patches_exact": 48, "patches_le2": 48, "patches": 48, "seam_px_fraction_x": 0.0, "seam_px_fraction_y": 0.0} | worst {'want': [0, 0, 0], 'got': [0, 0, 0], 'err': 0}
+d-chart120-v4 (double 0.1333): {"box": [791, 157, 1592, 756], "size_px": [802, 600], "px_per_pixel": [6.683, 6.667], "patch_err_max": 0, "patch_err_median": 0, "patches_exact": 48, "patches_le2": 48, "patches": 48, "seam_px_fraction_x": 0.0, "seam_px_fraction_y": 0.0} | worst {'want': [0, 0, 0], 'got': [0, 0, 0], 'err': 0}
+chart160-v5 (single 0.12): {"box": [710, 158, 1669, 877], "size_px": [960, 720], "px_per_pixel": [6.0, 6.0], "patch_err_max": 0, "patch_err_median": 0, "patches_exact": 48, "patches_le2": 48, "patches": 48, "seam_px_fraction_x": 0.0, "seam_px_fraction_y": 0.0} | worst {'want': [0, 0, 0], 'got': [0, 0, 0], 'err': 0}
+d-chart160-v6 (double 0.12): {"box": [710, 158, 1672, 877], "size_px": [963, 720], "px_per_pixel": [6.019, 6.0], "patch_err_max": 0, "patch_err_median": 0, "patches_exact": 48, "patches_le2": 48, "patches": 48, "seam_px_fraction_x": 0.0, "seam_px_fraction_y": 0.0} | worst {'want': [0, 0, 0], 'got': [0, 0, 0], 'err': 0}
+d-chart160-v7 (double 0.10): {"box": [790, 158, 1591, 757], "size_px": [802, 600], "px_per_pixel": [5.013, 5.0], "patch_err_max": 0, "patch_err_median": 0, "patches_exact": 48, "patches_le2": 48, "patches": 48, "seam_px_fraction_x": 0.0, "seam_px_fraction_y": 0.0} | worst {'want': [0, 0, 0], 'got': [0, 0, 0], 'err': 0}
+d-chart160-v8 (double 0.12 dx=gap): {"box": [710, 158, 1670, 877], "size_px": [961, 720], "px_per_pixel": [6.006, 6.0], "patch_err_max": 0, "patch_err_median": 0, "patches_exact": 48, "patches_le2": 48, "patches": 48, "seam_px_fraction_x": 0.0, "seam_px_fraction_y": 0.0} | worst {'want': [0, 0, 0], 'got': [0, 0, 0], 'err': 0}
+
+# analyze.py picture: every picture pixel sampled at 0.65 of its pitch (inside both labels' ink) vs the source picture; max channel error
+s-scene80-e (single 0.24): {"pixels": 4800, "mean": 0.0, "p50": 0, "p95": 0, "max": 0, "exact": 4800, "le4": 4800}
+d-scene80-v0 (double 0.24): {"pixels": 4800, "mean": 0.0, "p50": 0, "p95": 0, "max": 0, "exact": 4800, "le4": 4800}
+s-scene120-v2 (single 0.16): {"pixels": 10800, "mean": 0.0, "p50": 0, "p95": 0, "max": 0, "exact": 10800, "le4": 10800}
+d-scene120-v3 (double 0.16): {"pixels": 10800, "mean": 0.0, "p50": 0, "p95": 0, "max": 0, "exact": 10800, "le4": 10800}
+s-scene160-v5 (single 0.12): {"pixels": 19200, "mean": 0.0, "p50": 0, "p95": 0, "max": 0, "exact": 19200, "le4": 19200}
+d-scene160-v6 (double 0.12): {"pixels": 19200, "mean": 0.0, "p50": 0, "p95": 0, "max": 0, "exact": 19200, "le4": 19200}
+d-scene160-v7 (double 0.10): {"pixels": 19200, "mean": 0.0, "p50": 0, "p95": 0, "max": 0, "exact": 19200, "le4": 19200}
+d-synth160-v6 (double 0.12): {"pixels": 19200, "mean": 0.0, "p50": 0, "p95": 0, "max": 0, "exact": 19200, "le4": 19200}
+d-grad160-v6 (double 0.12): {"pixels": 19200, "mean": 0.0, "p50": 0, "p95": 0, "max": 0, "exact": 19200, "le4": 19200}
+control: d-scene160-v6 vs synth160 (wrong picture): {"pixels": 19200, "mean": 76.15, "p50": 68, "p95": 187, "max": 255, "exact": 284, "le4": 284}
+control: d-scene160-v6 vs scene160_d (dithered copy): {"pixels": 19200, "mean": 8.41, "p50": 0, "p95": 17, "max": 17, "exact": 9696, "le4": 9696}
+
+# analyze.py search (top-left found by search; full-height views 9 px per pixel)
+form big view v9 (real capture): {"x0": 479, "y0": -5, "pitch": 9.0, "pixels_on_screen": 19200, "of": 19200, "mean": 0.0, "p95": 0, "max": 0, "exact": 19200}
+HUD photo (real capture; touch controls drawn over it): {"x0": 479, "y0": -5, "pitch": 9.0, "pixels_on_screen": 19200, "of": 19200, "mean": 1.08, "p95": 0, "max": 98, "exact": 18692}
+form v6 (real capture): {"x0": 710, "y0": 155, "pitch": 6.0, "pixels_on_screen": 19200, "of": 19200, "mean": 0.0, "p95": 0, "max": 0, "exact": 19200}

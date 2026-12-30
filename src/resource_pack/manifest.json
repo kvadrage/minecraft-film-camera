@@ -2,17 +2,17 @@
     "format_version": 2,
     "header": {
         "name": "Film Camera Resources",
-        "description": "Texts and textures for Film Camera. Comes with the Film Camera behavior pack.",
+        "description": "Film Camera Resources 0.3.3 \u2014 texts and textures for Film Camera",
         "uuid": "f4e9991c-0edd-4194-9a69-e5c9ba2044fd",
         "version": [
             0,
-            1,
-            0
+            3,
+            3
         ],
         "min_engine_version": [
             1,
-            21,
-            100
+            26,
+            30
         ]
     },
     "modules": [
@@ -21,8 +21,8 @@
             "uuid": "2c01944b-cfc6-4f89-b02f-c6f34fd39ce1",
             "version": [
                 0,
-                1,
-                0
+                3,
+                3
             ]
         }
     ],

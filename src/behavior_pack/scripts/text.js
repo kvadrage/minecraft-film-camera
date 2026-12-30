@@ -52,20 +52,16 @@ export function isPixelGlyph(ch) {
 // ── Durations ──────────────────────────────────────────────────────────────────
 export const TICKS_PER_SECOND = 20;
 
-function num(n) {
-    const r = Math.round(n * 10) / 10;
-    return Number.isInteger(r) ? String(r) : r.toFixed(1);
-}
-
 /**
- * [[number, unit], …] — "1.5 s", "2 min 30 s", "1 h 5 min" (hours show h + min only).
+ * [[number, unit], …] — "2 s", "2 min 30 s", "1 h 5 min" (hours show h + min only). Whole seconds only: the server
+ * doesn't know the reader's language, so a decimal point would reach Russian pages too («0.4 с назад», battery
+ * 2026-12-13); 0.4 s reads "0 s", 59.5 s "1 min".
  * @param {number} ticks
  * @returns {[string, "h" | "min" | "s"][]}
  */
 export function durationParts(ticks) {
-    const total = Math.max(0, ticks) / TICKS_PER_SECOND;
-    if (total < 60) return [[num(total), "s"]];
-    const secs = Math.round(total);
+    const secs = Math.round(Math.max(0, ticks) / TICKS_PER_SECOND);
+    if (secs < 60) return [[String(secs), "s"]];
     const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
     /** @type {[string, "h" | "min" | "s"][]} */
     const out = [];
@@ -78,7 +74,8 @@ export function durationParts(ticks) {
 
 /**
  * The same as a RawMessage with unit lang keys: { rawtext: [{text:"1 "},{translate:"<ns>.unit.min"},…] }.
- * The server doesn't know the reader's locale: numbers stay language-neutral, units are lang keys.
+ * The server doesn't know the reader's locale: numbers stay language-neutral (whole, no decimal separator), units
+ * are lang keys.
  * @param {number} ticks
  */
 export function durationRaw(ticks) {

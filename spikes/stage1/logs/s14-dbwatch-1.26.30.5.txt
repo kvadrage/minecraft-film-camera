@@ -1,0 +1,180 @@
+# S14 BDS 1.26.30.5, world filmcam-s14 (UTC times; the BDS log uses the same clock)
+# condensed from s14_dbwatch.py (host-side, 1 s polling of <world>/db and level.dat): every DynamicProperties-sized
+# write into a LevelDB log (a jump > 1 MB), the level.dat saves, compaction lines (.ldb created) and the 60-s size beats.
+
+06:56:03.143 start 9 files, db 31811 B
+06:56:20.258 level.dat
+06:56:50.433 level.dat
+06:57:03.501 beat db 163217 B in 6 files
+06:57:20.580 level.dat
+06:57:50.734 level.dat
+06:58:03.798 beat db 325912 B in 6 files
+06:58:20.885 level.dat
+06:58:51.076 level.dat
+06:59:04.163 beat db 420885 B in 6 files
+06:59:20.269 level.dat
+06:59:21.270 BLOB→db/000025.log 6,610,390 B
+06:59:26.293 new db/000028.ldb 560,313 B
+06:59:50.434 BLOB→db/000027.log 6,215,120 B; level.dat
+06:59:55.455 new db/000030.ldb 548,896 B
+07:00:04.503 beat db 1135440 B in 6 files
+07:00:20.580 BLOB→db/000029.log 6,202,200 B; level.dat
+07:00:25.613 new db/000032.ldb 548,695 B
+07:00:50.754 BLOB→db/000031.log 6,210,905 B; level.dat
+07:00:55.798 new db/000035.ldb 551,714 B
+07:01:04.852 beat db 557080 B in 4 files
+07:01:20.923 BLOB→db/000033.log 6,185,994 B; level.dat
+07:01:25.943 new db/000037.ldb 547,111 B
+07:01:51.092 BLOB→db/000036.log 6,200,161 B; level.dat
+07:01:56.121 new db/000039.ldb 547,387 B
+07:02:05.185 beat db 1650431 B in 6 files
+07:02:21.278 BLOB→db/000038.log 6,178,422 B; level.dat
+07:02:31.338 new db/000041.ldb 546,689 B
+07:02:50.426 level.dat
+07:02:51.429 BLOB→db/000040.log 6,183,968 B
+07:03:01.484 new db/000044.ldb 551,725 B
+07:03:05.505 beat db 555563 B in 4 files
+07:03:20.580 level.dat
+07:03:21.586 BLOB→db/000042.log 6,179,445 B
+07:03:26.617 new db/000046.ldb 546,857 B
+07:03:47.751 level.dat
+07:03:50.775 BLOB→db/000045.log 6,195,756 B
+07:04:00.823 new db/000048.ldb 547,715 B
+07:04:05.840 beat db 1647520 B in 6 files
+07:04:16.908 level.dat
+07:04:20.940 BLOB→db/000047.log 6,175,051 B
+07:04:25.978 new db/000050.ldb 546,380 B
+07:04:44.099 level.dat
+07:04:45.105 BLOB→db/000049.log 6,183,779 B
+07:04:49.124 new db/000054.ldb 551,808 B
+07:04:53.150 level.dat
+07:05:06.213 beat db 554943 B in 4 files
+07:05:23.319 BLOB→db/000053.log 6,174,795 B; level.dat
+07:05:48.444 new db/000056.ldb 546,249 B
+07:05:53.470 BLOB→db/000055.log 12,343,822 B; level.dat
+07:06:06.561 beat db 13442342 B in 5 files
+07:06:18.625 new db/000058.ldb 1,242,431 B
+07:06:23.662 BLOB→db/000057.log 12,343,822 B; level.dat
+07:06:43.767 new db/000060.ldb 1,242,427 B
+07:06:53.828 BLOB→db/000059.log 12,343,822 B; level.dat
+07:07:06.925 beat db 15927322 B in 7 files
+07:07:08.938 new db/000063.ldb 1,249,388 B
+07:07:23.014 level.dat
+07:07:24.021 BLOB→db/000061.log 12,343,822 B
+07:07:34.087 new db/000065.ldb 1,242,427 B
+07:07:53.192 level.dat
+07:07:54.199 BLOB→db/000064.log 12,343,822 B
+07:07:59.236 new db/000067.ldb 1,242,428 B
+07:08:07.298 beat db 3735189 B in 6 files
+07:08:23.372 level.dat
+07:08:24.373 BLOB→db/000066.log 12,343,885 B
+07:08:49.533 new db/000069.ldb 1,242,460 B
+07:08:53.559 level.dat
+07:08:54.561 BLOB→db/000068.log 12,343,822 B
+07:09:07.644 beat db 17321450 B in 7 files
+07:09:10.663 level.dat
+07:09:14.686 BLOB→db/000070.log 12,344,518 B; new db/000071.ldb 1,242,426 B; new db/000072.ldb 1,249,387 B
+07:09:37.827 level.dat
+07:10:08.011 beat db 13594987 B in 4 files
+07:11:08.407 beat db 13594987 B in 4 files
+07:12:08.776 beat db 13594987 B in 4 files
+07:13:09.116 beat db 13594987 B in 4 files
+07:14:09.499 beat db 13594987 B in 4 files
+07:14:40.666 new db/000074.ldb 1,242,728 B
+07:14:45.687 new db/000076.ldb 1,249,387 B; level.dat
+07:15:09.826 beat db 1252380 B in 4 files
+07:15:15.857 BLOB→db/000075.log 12,346,518 B; level.dat
+07:15:18.874 BLOB→db/000077.log 12,344,518 B; new db/000078.ldb 1,243,434 B; level.dat
+07:16:10.186 beat db 14837660 B in 5 files
+07:16:43.399 new db/000080.ldb 1,242,739 B
+07:16:47.427 new db/000082.ldb 1,249,394 B; level.dat
+07:17:08.572 level.dat
+07:17:10.574 beat db 1252433 B in 4 files
+07:17:12.581 BLOB→db/000081.log 12,347,233 B
+07:17:22.653 new db/000084.ldb 1,243,727 B
+07:17:31.713 BLOB→db/000083.log 12,344,600 B; level.dat
+07:17:34.732 new db/000086.ldb 1,242,787 B
+07:17:39.762 new db/000088.ldb 1,249,393 B; level.dat
+07:17:55.866 level.dat
+07:17:59.895 BLOB→db/000087.log 12,347,233 B
+07:18:09.959 new db/000090.ldb 1,243,725 B
+07:18:10.966 beat db 2493563 B in 5 files
+07:18:19.016 level.dat
+07:18:20.021 BLOB→db/000089.log 12,344,600 B
+07:18:23.047 new db/000092.ldb 1,242,784 B
+07:18:27.066 new db/000094.ldb 1,249,394 B; level.dat
+07:18:57.244 level.dat
+07:18:58.250 BLOB→db/000093.log 12,346,518 B
+07:19:03.277 new db/000096.ldb 1,243,435 B
+07:19:11.331 beat db 2493276 B in 5 files
+07:19:27.407 BLOB→db/000095.log 12,698,998 B; level.dat
+07:19:52.591 new db/000098.ldb 1,274,232 B
+07:19:57.633 BLOB→db/000097.log 12,859,008 B; level.dat
+07:20:11.726 beat db 16626495 B in 6 files
+07:20:17.752 new db/000100.ldb 1,290,630 B
+07:20:26.796 level.dat
+07:20:27.804 BLOB→db/000099.log 12,698,935 B
+07:20:42.892 new db/000103.ldb 1,284,095 B
+07:20:56.982 level.dat
+07:20:57.990 BLOB→db/000101.log 12,877,644 B
+07:21:08.050 new db/000105.ldb 1,290,674 B
+07:21:12.082 beat db 2575556 B in 5 files
+07:21:27.193 level.dat
+07:21:28.201 BLOB→db/000104.log 12,717,578 B
+07:21:33.229 new db/000107.ldb 1,275,001 B
+07:21:57.350 level.dat
+07:21:58.361 BLOB→db/000106.log 12,877,707 B
+07:22:12.449 beat db 16728243 B in 6 files
+07:22:27.556 level.dat
+07:22:28.561 BLOB→db/000108.log 12,717,559 B; new db/000109.ldb 1,291,404 B
+07:22:53.734 new db/000112.ldb 1,286,037 B
+07:22:57.771 BLOB→db/000110.log 12,877,644 B; level.dat
+07:23:12.862 beat db 14164665 B in 4 files
+07:23:22.931 new db/000114.ldb 1,290,670 B
+07:23:26.956 level.dat
+07:23:27.958 BLOB→db/000113.log 12,717,578 B
+07:23:48.082 new db/000116.ldb 1,274,998 B
+07:23:57.124 level.dat
+07:23:58.126 BLOB→db/000115.log 12,877,644 B
+07:24:13.194 new db/000118.ldb 1,291,364 B
+07:24:13.194 beat db 5144318 B in 7 files
+07:24:27.281 level.dat
+07:24:28.289 BLOB→db/000117.log 12,717,578 B
+07:24:38.370 new db/000121.ldb 1,286,039 B
+07:24:57.482 level.dat
+07:24:58.488 BLOB→db/000119.log 12,877,644 B
+07:25:03.517 new db/000123.ldb 1,290,670 B
+07:25:13.588 beat db 2578176 B in 5 files
+07:25:27.673 level.dat
+07:25:28.681 BLOB→db/000122.log 12,717,578 B
+07:25:33.711 new db/000125.ldb 1,274,995 B
+07:25:57.879 level.dat
+07:25:58.889 BLOB→db/000124.log 12,877,707 B
+07:26:13.968 beat db 16730857 B in 6 files
+07:26:24.036 new db/000127.ldb 1,291,394 B
+07:26:27.052 level.dat
+07:26:29.068 BLOB→db/000126.log 12,717,578 B
+07:26:49.175 new db/000130.ldb 1,286,040 B
+07:26:57.238 level.dat
+07:26:58.247 BLOB→db/000128.log 12,877,644 B
+07:27:13.336 new db/000132.ldb 1,290,666 B
+07:27:14.345 beat db 2578524 B in 5 files
+07:27:27.448 level.dat
+07:27:28.449 BLOB→db/000131.log 12,721,049 B
+07:27:38.508 new db/000134.ldb 1,275,423 B
+07:27:57.613 level.dat
+07:27:58.616 BLOB→db/000133.log 12,877,644 B
+07:28:03.638 new db/000136.ldb 1,291,362 B
+07:28:14.702 beat db 5145437 B in 7 files
+07:28:27.793 level.dat
+07:28:28.803 BLOB→db/000135.log 12,717,641 B
+07:28:53.943 new db/000139.ldb 1,286,038 B
+07:28:57.968 level.dat
+07:28:58.972 BLOB→db/000137.log 12,877,644 B
+07:29:15.067 beat db 14165714 B in 4 files
+07:29:24.131 new db/000141.ldb 1,290,667 B
+07:29:27.143 level.dat
+07:29:29.153 BLOB→db/000140.log 12,664,781 B
+07:29:36.202 BLOB→db/000142.log 12,665,477 B; new db/000143.ldb 1,270,106 B; level.dat
+07:29:40.212 new db/000145.ldb 1,270,393 B
+07:29:44.236 new db/000147.ldb 1,277,253 B; level.dat

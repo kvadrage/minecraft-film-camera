@@ -1,0 +1,89 @@
+{"id":5103324,"op":"cmd","tick":56946,"result":[{"c":"setblock 99 -60 60 redstone_lamp","success":1},{"c":"setblock 100 -60 60 redstone_block","success":1},{"c":"testforblock 99 -60 60 lit_redstone_lamp","success":0},{"c":"testforblock 99 -60 56 dropper","success":1},{"c":"setblock 99 -60 57 redstone_block","success":1}]}
+{"id":5103571,"op":"cmd","tick":56980,"result":[{"c":"testforblock 99 -60 60 lit_redstone_lamp","success":0},{"c":"gamerule","success":1}]}
+{"id":5106484,"op":"tp","tick":57564,"result":{"loc":{"x":102.5,"y":-60,"z":56.5},"head":{"x":102.5,"y":-58.48,"z":56.5},"rot":{"y":0,"x":0}}}
+{"id":5106574,"op":"cmd","tick":57577,"result":[{"c":"setblock 99 -60 62 redstone_lamp","success":1},{"c":"setblock 100 -60 62 redstone_block","success":1},{"c":"setblock 101 -60 62 piston","success":1},{"c":"setblock 102 -59 62 redstone_block","success":1}]}
+{"id":5106738,"op":"cmd","tick":57633,"result":[{"c":"testforblock 99 -60 62 lit_redstone_lamp","success":0},{"c":"testforblock 99 -60 60 lit_redstone_lamp","success":0},{"c":"testforblock 101 -60 62 piston [\"extended_bit\"=true]","success":0}]}
+{"id":5107653,"op":"tp","tick":57799,"result":{"loc":{"x":24.5,"y":-60,"z":10.5},"head":{"x":24.5,"y":-58.48,"z":10.5},"rot":{"y":0,"x":0}}}
+{"id":5107864,"op":"cmd","tick":57853,"result":[{"c":"setblock 20 -60 14 redstone_lamp","success":1},{"c":"setblock 21 -60 14 redstone_block","success":1}]}
+{"id":5108380,"op":"ping","tick":57950,"result":{"tick":57950,"players":["S16A"],"loadedAt":56471}}
+{"id":5111792,"op":"tp","tick":58625,"result":{"loc":{"x":40.5,"y":-60,"z":30.5},"head":{"x":40.5,"y":-58.48,"z":30.5},"rot":{"y":0,"x":0}}}
+{"id":5112121,"op":"cmd","tick":58699,"result":[{"c":"setblock 37 -60 33 redstone_lamp","success":1},{"c":"setblock 38 -60 33 redstone_block","success":1}]}
+{"id":5112637,"op":"tp","tick":58797,"result":{"loc":{"x":56.5,"y":-60,"z":30.5},"head":{"x":56.5,"y":-58.48,"z":30.5},"rot":{"y":0,"x":0}}}
+{"id":5112994,"op":"cmd","tick":58870,"result":[{"c":"setblock 53 -60 33 redstone_lamp","success":1},{"c":"setblock 54 -60 33 redstone_block","success":1}]}
+{"id":5113463,"op":"tp","tick":58968,"result":{"loc":{"x":64.5,"y":-60,"z":30.5},"head":{"x":64.5,"y":-58.48,"z":30.5},"rot":{"y":0,"x":0}}}
+{"id":5113827,"op":"cmd","tick":59042,"result":[{"c":"setblock 61 -60 33 redstone_lamp","success":1},{"c":"setblock 62 -60 33 redstone_block","success":1}]}
+{"id":5114396,"op":"tp","tick":59141,"result":{"loc":{"x":72.5,"y":-60,"z":30.5},"head":{"x":72.5,"y":-58.48,"z":30.5},"rot":{"y":0,"x":0}}}
+{"id":5114738,"op":"cmd","tick":59215,"result":[{"c":"setblock 69 -60 33 redstone_lamp","success":1},{"c":"setblock 70 -60 33 redstone_block","success":1}]}
+{"id":5115126,"op":"tp","tick":59315,"result":{"loc":{"x":80.5,"y":-60,"z":30.5},"head":{"x":80.5,"y":-58.48,"z":30.5},"rot":{"y":0,"x":0}}}
+{"id":5115519,"op":"cmd","tick":59388,"result":[{"c":"setblock 77 -60 33 redstone_lamp","success":1},{"c":"setblock 78 -60 33 redstone_block","success":1}]}
+{"id":5116061,"op":"tp","tick":59485,"result":{"loc":{"x":96.5,"y":-60,"z":30.5},"head":{"x":96.5,"y":-58.48,"z":30.5},"rot":{"y":0,"x":0}}}
+{"id":5116490,"op":"cmd","tick":59559,"result":[{"c":"setblock 93 -60 33 redstone_lamp","success":1},{"c":"setblock 94 -60 33 redstone_block","success":1}]}
+{"id":5122316,"op":"tp","tick":60740,"result":{"loc":{"x":96.5,"y":-60,"z":37.5},"head":{"x":96.5,"y":-58.48,"z":37.5},"rot":{"y":0,"x":0}}}
+{"id":5122610,"op":"cmd","tick":60814,"result":[{"c":"setblock 96 -60 40 redstone_lamp","success":1},{"c":"setblock 97 -60 40 redstone_block","success":1}]}
+{"id":5123181,"op":"tp","tick":60911,"result":{"loc":{"x":96.5,"y":-60,"z":44.5},"head":{"x":96.5,"y":-58.48,"z":44.5},"rot":{"y":0,"x":0}}}
+{"id":5123501,"op":"cmd","tick":60986,"result":[{"c":"setblock 96 -60 47 redstone_lamp","success":1},{"c":"setblock 97 -60 47 redstone_block","success":1}]}
+{"id":5124013,"op":"tp","tick":61083,"result":{"loc":{"x":96.5,"y":-60,"z":46.5},"head":{"x":96.5,"y":-58.48,"z":46.5},"rot":{"y":0,"x":0}}}
+{"id":5124429,"op":"cmd","tick":61158,"result":[{"c":"setblock 96 -60 49 redstone_lamp","success":1},{"c":"setblock 97 -60 49 redstone_block","success":1}]}
+{"id":5124970,"op":"tp","tick":61256,"result":{"loc":{"x":94.5,"y":-60,"z":53.5},"head":{"x":94.5,"y":-58.48,"z":53.5},"rot":{"y":0,"x":0}}}
+{"id":5125225,"op":"cmd","tick":61329,"result":[{"c":"setblock 94 -60 56 redstone_lamp","success":1},{"c":"setblock 95 -60 56 redstone_block","success":1}]}
+{"id":5125701,"op":"tp","tick":61427,"result":{"loc":{"x":80.5,"y":-60,"z":53.5},"head":{"x":80.5,"y":-58.48,"z":53.5},"rot":{"y":0,"x":0}}}
+{"id":5126168,"op":"cmd","tick":61501,"result":[{"c":"setblock 80 -60 56 redstone_lamp","success":1},{"c":"setblock 81 -60 56 redstone_block","success":1}]}
+{"id":5126641,"op":"tp","tick":61598,"result":{"loc":{"x":64.5,"y":-60,"z":53.5},"head":{"x":64.5,"y":-58.48,"z":53.5},"rot":{"y":0,"x":0}}}
+{"id":5126982,"op":"cmd","tick":61673,"result":[{"c":"setblock 64 -60 56 redstone_lamp","success":1},{"c":"setblock 65 -60 56 redstone_block","success":1}]}
+{"id":5127494,"op":"tp","tick":61770,"result":{"loc":{"x":70.5,"y":-60,"z":63.5},"head":{"x":70.5,"y":-58.48,"z":63.5},"rot":{"y":0,"x":0}}}
+{"id":5127891,"op":"cmd","tick":61844,"result":[{"c":"setblock 70 -60 66 redstone_lamp","success":1},{"c":"setblock 71 -60 66 redstone_block","success":1}]}
+{"id":5134061,"op":"cmd","tick":63086,"result":[{"c":"testforblock 112 -60 61 air","success":1},{"c":"testforblock 112 -61 61 grass_block","success":1}]}
+{"id":5134120,"op":"ping","tick":63101,"result":{"tick":63101,"players":["S16A","S16D","S16E"],"loadedAt":58312}}
+{"id":5135589,"op":"s16_check","tick":63384,"result":{"player":"S16E","items":["inv[0]:filmcam:snapshot_color+dp","inv[1]:filmcam:camera+dp"],"trio":{"all":false,"n":2,"snap":{"where":"inv[0]","ok":true,"bytes":7000},"film":{"ok":false,"why":"missing"},"cam":{"where":"inv[1]","ok":true,"bytes":200},"bytes":7200}}}
+{"id":5137621,"op":"s16_near","tick":63796,"result":[{"typeId":"filmcam:exposed_film","loc":{"x":112.21,"y":-59.93,"z":61.02},"vel":{"x":0.11,"y":-0.3,"z":0.3},"block":"minecraft:air","roll":"rdie1"}]}
+{"id":5146690,"op":"tp","tick":65614,"result":{"loc":{"x":138.5,"y":-60,"z":62.5},"head":{"x":138.5,"y":-58.48,"z":62.5},"rot":{"y":0,"x":0}}}
+{"id":5146784,"op":"cmd","tick":65628,"result":[{"c":"setblock 134 -60 54 stone","success":0},{"c":"setblock 140 -60 62 stone","success":0},{"c":"setblock 150 -60 62 stone","success":0},{"c":"setblock 125 -60 53 stone","success":1}]}
+{"id":5147315,"op":"cmd","tick":65742,"result":[{"c":"setblock 134 -60 54 stone","success":0},{"c":"setblock 140 -60 62 stone","success":0},{"c":"setblock 150 -60 62 stone","success":0},{"c":"setblock 125 -60 53 stone","success":0}]}
+{"id":5221490,"op":"s16_open_log","tick":80407,"result":{"signals":["after.blockContainerOpened: subscribed","after.blockContainerClosed: subscribed","after.entityContainerOpened: subscribed","after.entityContainerClosed: subscribed","before.playerInteractWithBlock: subscribed","after.playerInteractWithBlock: subscribed","after.playerInteractWithEntity: subscribed"],"log":[{"tick":79992,"ev":"before.interactBlock","player":"S16Bot","block":"minecraft:anvil","at":"78,-60,29","first":true,"item":"filmcam:snapshot_color"},{"tick":80047,"ev":"before.interactBlock","player":"S16Bot","block":"minecraft:anvil","at":"78,-60,29","first":true,"item":"filmcam:snapshot_color"},{"tick":80104,"ev":"before.interactBlock","player":"S16Bot","block":"minecraft:anvil","at":"78,-60,29","first":true,"item":"filmcam:snapshot_color"},{"tick":80160,"ev":"before.interactBlock","player":"S16Bot","block":"minecraft:anvil","at":"78,-60,29","first":true,"item":"filmcam:snapshot_color"}]}}
+{"id":5285468,"op":"tp","tick":92917,"result":{"loc":{"x":20.5,"y":-60,"z":11.5},"head":{"x":20.5,"y":-58.48,"z":11.5},"rot":{"y":0,"x":0}}}
+{"id":5285839,"op":"cmd","tick":92992,"result":[{"c":"setblock 20 -60 14 air","success":1},{"c":"setblock 21 -60 14 air","success":1}]}
+{"id":5285945,"op":"cmd","tick":93026,"result":[{"c":"setblock 20 -60 14 redstone_lamp","success":1},{"c":"setblock 21 -60 14 redstone_block","success":1}]}
+{"id":5286442,"op":"tp","tick":93124,"result":{"loc":{"x":50.5,"y":-60,"z":25.5},"head":{"x":50.5,"y":-58.48,"z":25.5},"rot":{"y":0,"x":0}}}
+{"id":5286875,"op":"cmd","tick":93199,"result":[{"c":"setblock 50 -60 28 air","success":0},{"c":"setblock 51 -60 28 air","success":0}]}
+{"id":5287017,"op":"cmd","tick":93233,"result":[{"c":"setblock 50 -60 28 redstone_lamp","success":1},{"c":"setblock 51 -60 28 redstone_block","success":1}]}
+{"id":5287548,"op":"tp","tick":93332,"result":{"loc":{"x":90.5,"y":-60,"z":27.5},"head":{"x":90.5,"y":-58.48,"z":27.5},"rot":{"y":0,"x":0}}}
+{"id":5287829,"op":"cmd","tick":93406,"result":[{"c":"setblock 90 -60 30 air","success":0},{"c":"setblock 91 -60 30 air","success":0}]}
+{"id":5288050,"op":"cmd","tick":93430,"result":[{"c":"setblock 90 -60 30 redstone_lamp","success":1},{"c":"setblock 91 -60 30 redstone_block","success":1}]}
+{"id":5288530,"op":"tp","tick":93528,"result":{"loc":{"x":93.5,"y":-60,"z":30.5},"head":{"x":93.5,"y":-58.48,"z":30.5},"rot":{"y":0,"x":0}}}
+{"id":5288889,"op":"cmd","tick":93603,"result":[{"c":"setblock 93 -60 33 air","success":1},{"c":"setblock 94 -60 33 air","success":1}]}
+{"id":5289027,"op":"cmd","tick":93637,"result":[{"c":"setblock 93 -60 33 redstone_lamp","success":1},{"c":"setblock 94 -60 33 redstone_block","success":1}]}
+{"id":5289533,"op":"tp","tick":93736,"result":{"loc":{"x":96.5,"y":-60,"z":37.5},"head":{"x":96.5,"y":-58.48,"z":37.5},"rot":{"y":0,"x":0}}}
+{"id":5289962,"op":"cmd","tick":93810,"result":[{"c":"setblock 96 -60 40 air","success":1},{"c":"setblock 97 -60 40 air","success":1}]}
+{"id":5290079,"op":"cmd","tick":93844,"result":[{"c":"setblock 96 -60 40 redstone_lamp","success":1},{"c":"setblock 97 -60 40 redstone_block","success":1}]}
+{"id":5290598,"op":"tp","tick":93942,"result":{"loc":{"x":96.5,"y":-60,"z":46.5},"head":{"x":96.5,"y":-58.48,"z":46.5},"rot":{"y":0,"x":0}}}
+{"id":5290971,"op":"cmd","tick":94017,"result":[{"c":"setblock 96 -60 49 air","success":1},{"c":"setblock 97 -60 49 air","success":1}]}
+{"id":5291148,"op":"cmd","tick":94052,"result":[{"c":"setblock 96 -60 49 redstone_lamp","success":1},{"c":"setblock 97 -60 49 redstone_block","success":1}]}
+{"id":5291615,"op":"tp","tick":94150,"result":{"loc":{"x":94.5,"y":-60,"z":53.5},"head":{"x":94.5,"y":-58.48,"z":53.5},"rot":{"y":0,"x":0}}}
+{"id":5291948,"op":"cmd","tick":94224,"result":[{"c":"setblock 94 -60 56 air","success":1},{"c":"setblock 95 -60 56 air","success":1}]}
+{"id":5292156,"op":"cmd","tick":94258,"result":[{"c":"setblock 94 -60 56 redstone_lamp","success":1},{"c":"setblock 95 -60 56 redstone_block","success":1}]}
+{"id":5292638,"op":"tp","tick":94357,"result":{"loc":{"x":64.5,"y":-60,"z":53.5},"head":{"x":64.5,"y":-58.48,"z":53.5},"rot":{"y":0,"x":0}}}
+{"id":5293088,"op":"cmd","tick":94433,"result":[{"c":"setblock 64 -60 56 air","success":1},{"c":"setblock 65 -60 56 air","success":1}]}
+{"id":5293148,"op":"cmd","tick":94467,"result":[{"c":"setblock 64 -60 56 redstone_lamp","success":1},{"c":"setblock 65 -60 56 redstone_block","success":1}]}
+{"id":5293666,"op":"tp","tick":94567,"result":{"loc":{"x":112.5,"y":-60,"z":57.5},"head":{"x":112.5,"y":-58.48,"z":57.5},"rot":{"y":0,"x":0}}}
+{"id":5294064,"op":"cmd","tick":94642,"result":[{"c":"setblock 112 -60 60 air","success":0},{"c":"setblock 113 -60 60 air","success":0}]}
+{"id":5294223,"op":"cmd","tick":94676,"result":[{"c":"setblock 112 -60 60 redstone_lamp","success":1},{"c":"setblock 113 -60 60 redstone_block","success":1}]}
+{"id":5294722,"op":"tp","tick":94775,"result":{"loc":{"x":70.5,"y":-60,"z":63.5},"head":{"x":70.5,"y":-58.48,"z":63.5},"rot":{"y":0,"x":0}}}
+{"id":5295142,"op":"cmd","tick":94850,"result":[{"c":"setblock 70 -60 66 air","success":1},{"c":"setblock 71 -60 66 air","success":1}]}
+{"id":5295206,"op":"cmd","tick":94884,"result":[{"c":"setblock 70 -60 66 redstone_lamp","success":1},{"c":"setblock 71 -60 66 redstone_block","success":1}]}
+{"id":5295720,"op":"tp","tick":94983,"result":{"loc":{"x":120.5,"y":-60,"z":50.5},"head":{"x":120.5,"y":-58.48,"z":50.5},"rot":{"y":0,"x":0}}}
+{"id":5305955,"op":"tp","tick":97011,"result":{"loc":{"x":127.5,"y":-60,"z":50.5},"head":{"x":127.5,"y":-58.48,"z":50.5},"rot":{"y":0,"x":0}}}
+{"id":5316009,"op":"tp","tick":99035,"result":{"loc":{"x":128.5,"y":-60,"z":50.5},"head":{"x":128.5,"y":-58.48,"z":50.5},"rot":{"y":0,"x":0}}}
+{"id":5325936,"op":"ping","tick":101012,"result":{"tick":101012,"players":["S16D","S16E","S16A"],"loadedAt":91235}}
+{"id":5325948,"op":"ping","tick":101026,"result":{"tick":101026,"players":["S16D","S16E","S16A"],"loadedAt":91235}}
+{"id":5326876,"op":"tp","tick":101190,"result":{"loc":{"x":120.5,"y":-60,"z":50.5},"head":{"x":120.5,"y":-58.48,"z":50.5},"rot":{"y":0,"x":0}}}
+{"id":5327157,"op":"cmd","tick":101265,"result":[{"c":"setblock 120 -60 53 air","success":0},{"c":"setblock 120 -60 53 stone","success":1}]}
+{"id":5327248,"op":"tp","tick":101280,"result":{"loc":{"x":127.5,"y":-60,"z":50.5},"head":{"x":127.5,"y":-58.48,"z":50.5},"rot":{"y":0,"x":0}}}
+{"id":5327629,"op":"cmd","tick":101354,"result":[{"c":"setblock 127 -60 53 air","success":0},{"c":"setblock 127 -60 53 stone","success":1}]}
+{"id":5327780,"op":"tp","tick":101369,"result":{"loc":{"x":128.5,"y":-60,"z":50.5},"head":{"x":128.5,"y":-58.48,"z":50.5},"rot":{"y":0,"x":0}}}
+{"id":5328092,"op":"cmd","tick":101443,"result":[{"c":"setblock 128 -60 53 air","success":0},{"c":"setblock 128 -60 53 stone","success":1}]}
+{"id":5328100,"op":"tp","tick":101457,"result":{"loc":{"x":134.5,"y":-60,"z":50.5},"head":{"x":134.5,"y":-58.48,"z":50.5},"rot":{"y":0,"x":0}}}
+{"id":5328577,"op":"cmd","tick":101531,"result":[{"c":"setblock 134 -60 53 air","success":0},{"c":"setblock 134 -60 53 stone","success":1}]}
+{"id":5328559,"op":"tp","tick":101546,"result":{"loc":{"x":140.5,"y":-60,"z":50.5},"head":{"x":140.5,"y":-58.48,"z":50.5},"rot":{"y":0,"x":0}}}
+{"id":5328987,"op":"cmd","tick":101621,"result":[{"c":"setblock 140 -60 53 air","success":0},{"c":"setblock 140 -60 53 stone","success":1}]}
+{"id":5329008,"op":"tp","tick":101635,"result":{"loc":{"x":160.5,"y":-60,"z":50.5},"head":{"x":160.5,"y":-58.48,"z":50.5},"rot":{"y":0,"x":0}}}
+{"id":5329438,"op":"cmd","tick":101710,"result":[{"c":"setblock 160 -60 53 air","success":0},{"c":"setblock 160 -60 53 stone","success":1}]}

@@ -1,0 +1,778 @@
+{
+ "shutter_a_classic.wav": {
+  "samples": 11520,
+  "duration_ms": 240.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -4.15,
+  "dc_offset": -4e-07,
+  "dc_offset_dbfs": -128.2,
+  "rms_active_dbfs": -21.67,
+  "max_rms_10ms_dbfs": -15.17,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 2.06,
+  "last_audible_ms": 77.88,
+  "events_ms": [
+   [
+    "release lever tick",
+    2.0
+   ],
+   [
+    "mirror up (slap)",
+    7.6
+   ],
+   [
+    "curtain 1 travel",
+    13.83
+   ],
+   [
+    "curtain 1 stop",
+    22.83
+   ],
+   [
+    "curtain 2 travel",
+    30.42
+   ],
+   [
+    "curtain 2 stop",
+    39.42
+   ],
+   [
+    "mirror down",
+    61.75
+   ],
+   [
+    "mirror bounce",
+    69.25
+   ],
+   [
+    "aperture reopens",
+    73.25
+   ]
+  ],
+  "about": "Classic 35 mm SLR, cloth focal-plane shutter at 1/60 s: warm two-part 'ka-chunk' (mirror slap, curtains 17 ms apart, mirror return)",
+  "seed": 1001
+ },
+ "shutter_a_classic_t2.wav": {
+  "samples": 11520,
+  "duration_ms": 240.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -3.0,
+  "dc_offset": 0.0,
+  "dc_offset_dbfs": -157.6,
+  "rms_active_dbfs": -21.1,
+  "max_rms_10ms_dbfs": -15.17,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 2.06,
+  "last_audible_ms": 81.56,
+  "events_ms": [
+   [
+    "release lever tick",
+    2.0
+   ],
+   [
+    "mirror up (slap)",
+    8.22
+   ],
+   [
+    "curtain 1 travel",
+    14.28
+   ],
+   [
+    "curtain 1 stop",
+    23.28
+   ],
+   [
+    "curtain 2 travel",
+    31.71
+   ],
+   [
+    "curtain 2 stop",
+    40.71
+   ],
+   [
+    "mirror down",
+    62.42
+   ],
+   [
+    "mirror bounce",
+    69.92
+   ],
+   [
+    "aperture reopens",
+    73.92
+   ]
+  ],
+  "about": "Classic 35 mm SLR, cloth focal-plane shutter at 1/60 s: warm two-part 'ka-chunk' (mirror slap, curtains 17 ms apart, mirror return)",
+  "seed": 1002
+ },
+ "shutter_a_classic_t3.wav": {
+  "samples": 11520,
+  "duration_ms": 240.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -5.04,
+  "dc_offset": 2e-07,
+  "dc_offset_dbfs": -136.0,
+  "rms_active_dbfs": -22.58,
+  "max_rms_10ms_dbfs": -15.17,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 2.12,
+  "last_audible_ms": 78.38,
+  "events_ms": [
+   [
+    "release lever tick",
+    2.0
+   ],
+   [
+    "mirror up (slap)",
+    8.0
+   ],
+   [
+    "curtain 1 travel",
+    13.65
+   ],
+   [
+    "curtain 1 stop",
+    22.65
+   ],
+   [
+    "curtain 2 travel",
+    30.33
+   ],
+   [
+    "curtain 2 stop",
+    39.33
+   ],
+   [
+    "mirror down",
+    61.54
+   ],
+   [
+    "mirror bounce",
+    69.04
+   ],
+   [
+    "aperture reopens",
+    73.04
+   ]
+  ],
+  "about": "Classic 35 mm SLR, cloth focal-plane shutter at 1/60 s: warm two-part 'ka-chunk' (mirror slap, curtains 17 ms apart, mirror return)",
+  "seed": 1003
+ },
+ "shutter_b_crisp.wav": {
+  "samples": 9120,
+  "duration_ms": 190.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -3.06,
+  "dc_offset": 3e-07,
+  "dc_offset_dbfs": -130.6,
+  "rms_active_dbfs": -21.71,
+  "max_rms_10ms_dbfs": -17.47,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 2.04,
+  "last_audible_ms": 56.79,
+  "events_ms": [
+   [
+    "release lever tick",
+    2.0
+   ],
+   [
+    "mirror up (slap)",
+    6.32
+   ],
+   [
+    "curtain 1 travel",
+    12.23
+   ],
+   [
+    "curtain 1 stop",
+    16.03
+   ],
+   [
+    "curtain 2 travel",
+    23.31
+   ],
+   [
+    "curtain 2 stop",
+    27.11
+   ],
+   [
+    "mirror down",
+    44.96
+   ],
+   [
+    "mirror bounce",
+    50.46
+   ],
+   [
+    "aperture reopens",
+    53.46
+   ]
+  ],
+  "about": "Compact SLR, vertical metal-blade shutter at 1/250 s: bright, tight 'tsk-chk' (damped mirror, curtains 11 ms apart, strong 3\u20136 kHz ring)",
+  "seed": 2001
+ },
+ "shutter_b_crisp_t2.wav": {
+  "samples": 9120,
+  "duration_ms": 190.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -3.3,
+  "dc_offset": 0.0,
+  "dc_offset_dbfs": -152.6,
+  "rms_active_dbfs": -21.98,
+  "max_rms_10ms_dbfs": -17.47,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 2.08,
+  "last_audible_ms": 56.1,
+  "events_ms": [
+   [
+    "release lever tick",
+    2.0
+   ],
+   [
+    "mirror up (slap)",
+    6.14
+   ],
+   [
+    "curtain 1 travel",
+    11.95
+   ],
+   [
+    "curtain 1 stop",
+    15.75
+   ],
+   [
+    "curtain 2 travel",
+    23.43
+   ],
+   [
+    "curtain 2 stop",
+    27.23
+   ],
+   [
+    "mirror down",
+    45.6
+   ],
+   [
+    "mirror bounce",
+    51.1
+   ],
+   [
+    "aperture reopens",
+    54.1
+   ]
+  ],
+  "about": "Compact SLR, vertical metal-blade shutter at 1/250 s: bright, tight 'tsk-chk' (damped mirror, curtains 11 ms apart, strong 3\u20136 kHz ring)",
+  "seed": 2002
+ },
+ "shutter_b_crisp_t3.wav": {
+  "samples": 9120,
+  "duration_ms": 190.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -3.0,
+  "dc_offset": -1e-07,
+  "dc_offset_dbfs": -136.8,
+  "rms_active_dbfs": -21.65,
+  "max_rms_10ms_dbfs": -17.47,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 2.04,
+  "last_audible_ms": 54.73,
+  "events_ms": [
+   [
+    "release lever tick",
+    2.0
+   ],
+   [
+    "mirror up (slap)",
+    6.15
+   ],
+   [
+    "curtain 1 travel",
+    12.21
+   ],
+   [
+    "curtain 1 stop",
+    16.01
+   ],
+   [
+    "curtain 2 travel",
+    23.36
+   ],
+   [
+    "curtain 2 stop",
+    27.16
+   ],
+   [
+    "mirror down",
+    45.12
+   ],
+   [
+    "mirror bounce",
+    50.62
+   ],
+   [
+    "aperture reopens",
+    53.62
+   ]
+  ],
+  "about": "Compact SLR, vertical metal-blade shutter at 1/250 s: bright, tight 'tsk-chk' (damped mirror, curtains 11 ms apart, strong 3\u20136 kHz ring)",
+  "seed": 2003
+ },
+ "shutter_c_heavy.wav": {
+  "samples": 14400,
+  "duration_ms": 300.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -3.0,
+  "dc_offset": -2e-07,
+  "dc_offset_dbfs": -136.1,
+  "rms_active_dbfs": -23.64,
+  "max_rms_10ms_dbfs": -16.5,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 2.08,
+  "last_audible_ms": 103.48,
+  "events_ms": [
+   [
+    "release lever tick",
+    2.0
+   ],
+   [
+    "mirror up (slap)",
+    9.05
+   ],
+   [
+    "curtain 1 travel",
+    15.84
+   ],
+   [
+    "curtain 1 stop",
+    26.84
+   ],
+   [
+    "curtain 2 travel",
+    49.4
+   ],
+   [
+    "curtain 2 stop",
+    60.4
+   ],
+   [
+    "mirror down",
+    84.88
+   ],
+   [
+    "mirror bounce",
+    93.88
+   ],
+   [
+    "aperture reopens",
+    98.38
+   ]
+  ],
+  "about": "Heavy professional SLR at 1/30 s: big, slow 'KA-CHUNK' (deep mirror slap, curtains 34 ms apart, loud mirror return)",
+  "seed": 3001
+ },
+ "shutter_c_heavy_t2.wav": {
+  "samples": 14400,
+  "duration_ms": 300.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -7.28,
+  "dc_offset": -2e-07,
+  "dc_offset_dbfs": -134.8,
+  "rms_active_dbfs": -25.11,
+  "max_rms_10ms_dbfs": -16.5,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 2.12,
+  "last_audible_ms": 102.54,
+  "events_ms": [
+   [
+    "release lever tick",
+    2.0
+   ],
+   [
+    "mirror up (slap)",
+    8.96
+   ],
+   [
+    "curtain 1 travel",
+    16.15
+   ],
+   [
+    "curtain 1 stop",
+    27.15
+   ],
+   [
+    "curtain 2 travel",
+    50.61
+   ],
+   [
+    "curtain 2 stop",
+    61.61
+   ],
+   [
+    "mirror down",
+    86.1
+   ],
+   [
+    "mirror bounce",
+    95.1
+   ],
+   [
+    "aperture reopens",
+    99.6
+   ]
+  ],
+  "about": "Heavy professional SLR at 1/30 s: big, slow 'KA-CHUNK' (deep mirror slap, curtains 34 ms apart, loud mirror return)",
+  "seed": 3002
+ },
+ "shutter_c_heavy_t3.wav": {
+  "samples": 14400,
+  "duration_ms": 300.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -5.97,
+  "dc_offset": 0.0,
+  "dc_offset_dbfs": -147.5,
+  "rms_active_dbfs": -23.47,
+  "max_rms_10ms_dbfs": -16.5,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 2.06,
+  "last_audible_ms": 102.77,
+  "events_ms": [
+   [
+    "release lever tick",
+    2.0
+   ],
+   [
+    "mirror up (slap)",
+    9.25
+   ],
+   [
+    "curtain 1 travel",
+    15.68
+   ],
+   [
+    "curtain 1 stop",
+    26.68
+   ],
+   [
+    "curtain 2 travel",
+    49.49
+   ],
+   [
+    "curtain 2 stop",
+    60.49
+   ],
+   [
+    "mirror down",
+    84.48
+   ],
+   [
+    "mirror bounce",
+    93.48
+   ],
+   [
+    "aperture reopens",
+    97.98
+   ]
+  ],
+  "about": "Heavy professional SLR at 1/30 s: big, slow 'KA-CHUNK' (deep mirror slap, curtains 34 ms apart, loud mirror return)",
+  "seed": 3003
+ },
+ "winder_lever.wav": {
+  "samples": 15840,
+  "duration_ms": 330.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -4.25,
+  "dc_offset": 8e-07,
+  "dc_offset_dbfs": -121.5,
+  "rms_active_dbfs": -26.87,
+  "max_rms_10ms_dbfs": -19.73,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 2.04,
+  "last_audible_ms": 273.71,
+  "events_ms": [
+   [
+    "lever start",
+    2.0
+   ],
+   [
+    "end stop",
+    198.0
+   ],
+   [
+    "lever spring-return tick",
+    266.0
+   ],
+   [
+    "ratchet clicks",
+    {
+     "count": 23,
+     "first_ms": 11.0,
+     "last_ms": 191.18
+    }
+   ]
+  ],
+  "about": "Manual lever film advance: ~190 ms ratchet (26 pawl clicks), end stop, spring-return tick (a separate sound, ~0.4 s after the shutter)",
+  "seed": 4001
+ },
+ "winder_lever_t2.wav": {
+  "samples": 15840,
+  "duration_ms": 330.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -3.95,
+  "dc_offset": 1.4e-06,
+  "dc_offset_dbfs": -117.2,
+  "rms_active_dbfs": -27.17,
+  "max_rms_10ms_dbfs": -19.73,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 2.08,
+  "last_audible_ms": 270.85,
+  "events_ms": [
+   [
+    "lever start",
+    2.0
+   ],
+   [
+    "end stop",
+    198.0
+   ],
+   [
+    "lever spring-return tick",
+    266.0
+   ],
+   [
+    "ratchet clicks",
+    {
+     "count": 22,
+     "first_ms": 11.0,
+     "last_ms": 181.04
+    }
+   ]
+  ],
+  "about": "Manual lever film advance: ~190 ms ratchet (26 pawl clicks), end stop, spring-return tick (a separate sound, ~0.4 s after the shutter)",
+  "seed": 4002
+ },
+ "winder_lever_t3.wav": {
+  "samples": 15840,
+  "duration_ms": 330.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -3.0,
+  "dc_offset": 0.0,
+  "dc_offset_dbfs": -147.9,
+  "rms_active_dbfs": -25.92,
+  "max_rms_10ms_dbfs": -19.73,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 2.04,
+  "last_audible_ms": 270.98,
+  "events_ms": [
+   [
+    "lever start",
+    2.0
+   ],
+   [
+    "end stop",
+    198.0
+   ],
+   [
+    "lever spring-return tick",
+    266.0
+   ],
+   [
+    "ratchet clicks",
+    {
+     "count": 23,
+     "first_ms": 11.0,
+     "last_ms": 188.82
+    }
+   ]
+  ],
+  "about": "Manual lever film advance: ~190 ms ratchet (26 pawl clicks), end stop, spring-return tick (a separate sound, ~0.4 s after the shutter)",
+  "seed": 4003
+ },
+ "winder_motor.wav": {
+  "samples": 13920,
+  "duration_ms": 290.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -3.79,
+  "dc_offset": -1.33e-05,
+  "dc_offset_dbfs": -97.5,
+  "rms_active_dbfs": -18.23,
+  "max_rms_10ms_dbfs": -15.37,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 8.75,
+  "last_audible_ms": 221.75,
+  "events_ms": [
+   [
+    "motor on",
+    2.0
+   ],
+   [
+    "sprocket ticks",
+    {
+     "count": 19
+    }
+   ],
+   [
+    "stop clack",
+    199.0
+   ]
+  ],
+  "about": "Motor drive film advance: ~200 ms gear whirr with sprocket ticks and a stop clack (alternative to the lever)",
+  "seed": 5001
+ },
+ "winder_motor_t2.wav": {
+  "samples": 13920,
+  "duration_ms": 290.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -3.28,
+  "dc_offset": -3e-07,
+  "dc_offset_dbfs": -130.4,
+  "rms_active_dbfs": -17.56,
+  "max_rms_10ms_dbfs": -15.37,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 7.62,
+  "last_audible_ms": 216.4,
+  "events_ms": [
+   [
+    "motor on",
+    2.0
+   ],
+   [
+    "sprocket ticks",
+    {
+     "count": 19
+    }
+   ],
+   [
+    "stop clack",
+    199.0
+   ]
+  ],
+  "about": "Motor drive film advance: ~200 ms gear whirr with sprocket ticks and a stop clack (alternative to the lever)",
+  "seed": 5002
+ },
+ "winder_motor_t3.wav": {
+  "samples": 13920,
+  "duration_ms": 290.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "bits": 16,
+  "peak_dbfs": -3.0,
+  "dc_offset": -6e-07,
+  "dc_offset_dbfs": -124.1,
+  "rms_active_dbfs": -17.5,
+  "max_rms_10ms_dbfs": -15.37,
+  "first_sample": 0,
+  "last_sample": 0,
+  "first_audible_ms": 9.69,
+  "last_audible_ms": 216.56,
+  "events_ms": [
+   [
+    "motor on",
+    2.0
+   ],
+   [
+    "sprocket ticks",
+    {
+     "count": 19
+    }
+   ],
+   [
+    "stop clack",
+    199.0
+   ]
+  ],
+  "about": "Motor drive film advance: ~200 ms gear whirr with sprocket ticks and a stop clack (alternative to the lever)",
+  "seed": 5003
+ },
+ "demo_all_variants.wav": {
+  "about": "listening demo at equal loudness (loudest 10 ms = -20.5 dBFS): A, B, C, lever, motor (1 s apart), then A/B/C each followed by the lever winder 0.45 s after the shutter, 6 dB under it",
+  "starts_ms": [
+   [
+    "shutter_a_classic.wav",
+    300
+   ],
+   [
+    "shutter_b_crisp.wav",
+    1540
+   ],
+   [
+    "shutter_c_heavy.wav",
+    2730
+   ],
+   [
+    "winder_lever.wav",
+    4030
+   ],
+   [
+    "winder_motor.wav",
+    5360
+   ],
+   [
+    "shutter_a_classic.wav",
+    6650
+   ],
+   [
+    "winder_lever.wav",
+    7100
+   ],
+   [
+    "shutter_b_crisp.wav",
+    8430
+   ],
+   [
+    "winder_lever.wav",
+    8880
+   ],
+   [
+    "shutter_c_heavy.wav",
+    10210
+   ],
+   [
+    "winder_lever.wav",
+    10660
+   ]
+  ],
+  "duration_ms": 11990
+ }
+}

@@ -1,0 +1,35 @@
+{
+ "total": 1466,
+ "wiki": 1117,
+ "rule": 173,
+ "guess": 176,
+ "bySrc": {
+  "wiki": 1117,
+  "rule:none-visible": 53,
+  "rule:education-hard-glass": 34,
+  "guess": 176,
+  "rule:leaves-java": 9,
+  "rule:wood-family-unlisted": 6,
+  "rule:bamboo-block-side": 1,
+  "rule:copper-stage": 54,
+  "rule:be-copper-trapdoor": 2,
+  "rule:piston-head": 2,
+  "rule:be-none-java-colour": 4,
+  "rule:flame-colour": 2,
+  "rule:be-tint-java-fallback": 3,
+  "rule:pale-moss-family": 1,
+  "rule:bed-colour-unknown": 1,
+  "rule:education-alias": 1
+ },
+ "byKind": {
+  "solid": 1072,
+  "glass": 82,
+  "plant": 251,
+  "emissive": 36,
+  "liquid": 5,
+  "invisible": 20
+ },
+ "hot": 48,
+ "tint": 69,
+ "biome": 26
+}

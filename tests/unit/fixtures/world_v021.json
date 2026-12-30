@@ -1,0 +1,516 @@
+{
+ "_about": [
+  "GENUINE v0.2.1 data: every string of world, before, player, items and blocks was written by the pack of tag v0.2.1-beta",
+  "(18b0ce3) on BDS 1.26.66.1, 2026-12-24, in the walk's step 'make' (tests/e2e/run-upgrade.sh: real shutter, real darkroom,",
+  "real hangs; a simulated player 'SimKid', a real-client bot 'BetaKid') and read back from the world. Nothing is edited.",
+  "world: world dynamic properties at the step's end (a subset: 12 of its 24 frames, four of its five rolls, its four Photo",
+  "Frame records). before: the frames the eight snapshots were made of, as they stood just before that development.",
+  "player: the real client's. items: typeId, raw lore, dynamic properties. blocks: the four Photo Frames' states.",
+  "developed: what the develop.js of that tag makes of each frame here (SHA-1 of the codes, 16 digits).",
+  "Never regenerate with newer code: v0.3 and later must keep reading this."
+ ],
+ "world": {
+  "filmcam:settings": "{\"v\":1,\"captionCoords\":true}",
+  "filmcam:roll|i224d5io": "{\"v\":1,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"next\":5,\"seen\":767,\"hold\":\"\",\"holdName\":\"\"}",
+  "filmcam:roll|gmlqbiqj": "{\"v\":1,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"next\":6,\"seen\":1307,\"hold\":\"\",\"holdName\":\"\"}",
+  "filmcam:roll|aqhb9jzl": "{\"v\":1,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"next\":12,\"seen\":2007,\"hold\":\"\",\"holdName\":\"\"}",
+  "filmcam:roll|2qkmhwcr": "{\"v\":1,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"next\":12,\"seen\":2901,\"hold\":\"\",\"holdName\":\"\"}",
+  "filmcam:fr|i224d5io|0": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"plain\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":0,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":423,\"reach\":55.8,\"top\":[[\"tile.grass.name\",6486],[\"tile.stone.stone.name\",4150],[\"tile.log.oak.name\",687],[\"tile.wool.white.name\",600],[\"tile.water.name\",396],[\"tile.tallgrass.grass.name\",217]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":1000,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A_________________________________________________________________________________________________________________________-G_gr-Cv4L_____0IuI___ZgYj__9kAiP________________________________eVsP_________________________ogej__9OA8Yvo___LAfHx_9GKgP__y4uA9YGCiuj__________-EAlfsA8f_bgID6gfEBgoKC8amC___YAJXQiJXLjpXVkJXBgqsC8aurqZX_7AKrq_GAq__Pj5XoAJX_25GV6YCVxACV-aqV_-qulewAmvC_laeVhJoAlYCa____3QCip6T_7qqk_-yrpKSV_8StpL-V6LCk_-axpL-V5bOk_-K2pP-_lb-V_________________________________________________________________________________________________96_AL8AvwD_________________________________________________________________________________________________________________________4b__v_-________Qi7___9mBv___2QC_________________________________95U__________________________-iBP___04C_iz___8sBv7__0Yq____Li7_1gf-KP____________94Av___2YG_Af__gr-p____2Lu_1b-_v7________________-_v____-GoP__uqj__7Ks_v7_rrT__6LA__-axP7-_5bM__-K2P_-_v7-__________________________________________________________________________________________________96_AL8AvwD_________________________________________________________________________________________________________________________4b_Tv9O_0______cAdXV___ZgdX__9kA1f________________________________eV0v_________________________oAOWA4___0wDljeP____hiOkB7e3__8uI64Dt9YHTAOX__________-0A2P__2IDt-gDlwAPT0-XlwLXT___MANnQiNnLgdkA2InZ1ZDZwYLYAuPY2KnZ7YrZ8QLY2OOA2P_Pj9noANn_247ZgNjVjNiF2cQA2fmR2ZbY5JPYyYDYA9nZ2NjAAtjZ2MAA2NKG2aXY7ADamdgA2YDYANmA2APZ2djYkdm_2J7YhNoA2IDam9gJ2dnY2dnY2dnY2b_Y_7fYAND__7_Y____gdj__7_Y_________________________________________________________________________________________________________________wDYvwC_AL8A_________________________________________________________________________________________________________________________-GhIL8QkxCPII8i4L8QlRDLkiL__8GVIgAgiwDQvxCXEMaWIsyBAP__2QAA___mvxCZEP______9L8QmxD_________________wpwQlfCoEP________________________-BAP__044A____4YoE___LiwT1gRDUhCD__________9AA-P__2IAE_gEQEMKIEP__2IUg1gAo0IgYy4EYAPiJGNWQGMGC6AIA6OiPGIYajSoAGOmOCNWQCMMA2IHoAACA6NWNGtSFCMqPCOgACMKC6MGMCAEKCuiICMiOCID41Yz4hQjEAAjRiwrGAAjNkQiW-OSF-MQA-MCA-MmA2AMKCtjYwALYCtjAAMiFCsqGCKX4-on4A9j62AqAyAAKgNgDCgrY2IcKhwiz-J3o5QX42PrI-vqAyAD6gMgK-goKyAoK2AoKyAqn-L_oieiS-MGAyAD6gMiD-gHI-toB6OGB-aPpt-jBBtj42PjI-PjDAPjAgPgEyPj4yMjPh-iA6f-q6MqA-ADIhviP6ILpgvnhmNjuAOjDAMjAAMiV6ITp_5DY4YPoAMiT6IbphPn_ltjEAtjo2NIAyNCI6ea_2NOL6IHYANmJ6YX5_6DYAsjY2MoAyMAAyMKG2IHZ0QD53ZvIptjDANjAgNjBAOiq2L_IgcjmA9jYyMjfv8iXyNqA2ADImNi_yKfIA9jI2MjSAMjPv8i9yMiJ2L_I_4bIwADIwADIwrfIn7i4yMAA2K_Iubi_yNW_uIu4_8O_uJu49r-4qbjpv7i1uN2_uL-4Abi40r-4_4m4yL64lai-uMCzuLGov7jev6iBqP_Ov6iPqP_Bv6ibqPe_qKeo7L-osajiv6i7qNm_qP-BqNC_qP-LqMe_qP-TqMC_qP-_qNOlmP_qt5j_27-YgZj_z7-YjZj_xL-Yl5j9AZiov5iamAOomKiY2g\"}",
+  "filmcam:fr|i224d5io|1": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"plain\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":12,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":473,\"reach\":63.1,\"top\":[[\"tile.grass.name\",6807],[\"tile.stone.stone.name\",4090],[\"tile.wool.white.name\",656],[\"tile.water.name\",409],[\"tile.glowstone.name\",219],[\"tile.tallgrass.grass.name\",150]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":909,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A___________________________________________________________________________________________________________________rlIL__9mWgv__sYL__7GC__-xgv__soL__5uC________________________________2AFAQOOXsP_OikD________________________JAPGA6P__1IDxiejyipX_zQHx8f___-SPgPmAgono____________3wCCgfEBgoKC8f_MAJX_3auVywCVgYD1hZXBAZWVwr-V1ACVyICV15CVwYOrAvGrq76Vz5CV____hZXGAJX__5KV_9WSlf__wJaV7oaav5WhlcOolf-_lf_____dAKKLpKOV_84AoqOkv5Xpr6T__9i_lf_______86_lf___-u_lf_Iv5X_x7-V_7-V______________________________________________________________________________________S_AL8AvwD__________________________________________________________________________________________________________________-uU____2Zb___-x____sf___7H___-y____m___________________________________AP-XP__________________________nAL-AP___1IC_iT_yir__zQG_v____-SPv_mA_4k_____________3wD_gb8B__-Cv___7au__8a_v-cAv8iAv9e_v7-_________________zb-__7-______8aMP__0pD__6a8____Yv7_________Ov7_____rv7__yL-__8e_v_-_v______________________________________________________________________________________0vwC_AL8A___________________________________________________________________________________________________________________rlNP__9mW0___sdP__7HT__-x0___stP__5vT________________________________2AEBAeOX0v_OigH________________________JA-Hl4-P__9QA5Yvj8orZ______aK64Lt-YDTAeXl____________6QjT5eXj49PT5eX_zwDY_92r2csA2IHt9YXZwQHZ2cK_2dQA2MiA2deQ2cGD2ALj2Ni-2c-Q2f__ygDY-ADZxgDZ1gPY2djY-YzZ16LYx4DYANmA2ALZ2diC2QDY74PZANjKANj8k9gE2djZ2NjqAdnYhNmN2O6G2qfYndmZ2MOo2PCJ2Me_2P-_2P__1gDQsdj_zgDQv9i_2L_Y___________________________________________________________________________________________________________________fvwC_AL8A___________________________________________________________________________________________________________________rhCCNEP__yKcQ__-xEP_YvxCWEP__nhCLIIAiASAg6b8Q55IigTKFMP_4lCLJATAw_64Q3AAi2r8Q______-VEP___9K_EP______lxD___cAIv__8AKwwCCiEJfw_86JsP__2QCw___YAMD__9gAsP__2ADA___YALD__9gAwP__2ACw_8uBAP_GAMD_yowA8oqo___MgYiGmP__zIp4ACCPBPmAEP6KaP__zIhY___BgDLHgUiGWP_ihCDmhkj_jhDBARAQ94o4zAD4_92UKoUojDjLAPiBBPWFGMEBGBjCjRiLGtKMKNQA-MiAGNeQGMGD6AIA6NjZihqEGM0AGM-QGNeQCMIA2MMA6IsIhQrXjhjTAPiLCOoACMGC6AAI1QQK2ArIyIsK55AI15T4wwL46OiC-MeA2AAKgNgCCgrYggoAyMeLCMYACM2DCAD4ygD4_If4A9j6yPqAyAn6yMj6-grICsjI1IcIyQEI-IQIjfj0gOiO-ADIgPqAyAL6yMiA-oDIAPqF-J0ImfjDkfid6MwC2PjIgPjAAvjIyID4wJL4x6f4v-iG6N6k-L_o1gLoyMiA6MAB6OjsjugA4Yvp_8yI6NeA6ADho-nIo9jJAtjoyNmH6MUA6YL5qem_2OGF6O6_2AHY2MAC2MjIgNjlAPn_9YbY04T5__6G2NEA-eWI2KfIxgHIyOCF2MoA-eS_yADI5YLYh_nZv8iWyPGC2L_Ip8jajNi_yLfImti_yL_Ig8jNt8ifuLfIwq_Iubi_yNW_uIu4_8O_uJu49r-4qbjpv7i1uN2_uL-4Abi40r-4_4m4yL64lai-uMCzuLGov7jev6iBqP_Ov6iPqP_Bv6ibqPe_qKeo7L-osajiv6i7qNm_qP-BqNC_qP-LqMe_qP-TqMC_qP-_qNOlmP_qt5j_27-YgZj_z7-YjZj_xL-Yl5j9AZiov5iamAOomKiY2g\"}",
+  "filmcam:fr|i224d5io|2": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"night\",\"zoom\":1.5,\"vfov\":42.1,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":-18,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":581,\"reach\":55.7,\"top\":[[\"tile.stone.stone.name\",5409],[\"tile.grass.name\",5092],[\"tile.wool.white.name\",1475],[\"tile.log.oak.name\",1024],[\"tile.water.name\",742],[\"tile.glowstone.name\",291]],\"mobs\":[[\"entity.chicken.name\",1]],\"who\":[],\"ms\":853,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A___________________________________________________________________________________OioL__ZuC_-2rgv_du4L_zL-C_8m_gv_Jv4L_yL-C_8m_gv-_gv__yAGIiP__y4-I___ZgYj__________________________________________9SksP_________________________________________________kjoD__8aQgP__________________5gCV_8aKlfoAlf_diZX__--Klf__7IuV___ZhpX___8AsIKV___ZpJXRjJXNl5X3g6kBlaneupX3AJXAv5X_2gKplan__________7mV_-KJpLyV3gCb7pukv5XHApuVm-2upPeAm-2_pACi_9a_pICk_9O_pP_Xv6TEqJXDgPDdv6Txh_Dcv6T_o5X_qJWI8LGV__-klf__pZXbqZX_nZX__6WV__-_lf______________________0L-V_9K_lf_XAPO_lf_________________gvwC_AL8A___________________________________________________________________________________Oiv___Zv__-2r___du___zL___8m____Jv___yL___8m___-_____yAG_v___y4-____Zgb___________________________________________9SkP__________________________________________________kjr___8aQv___________________5gC__8aKv___2Z-___-5v___p7___6K_____AD-Cv___2b-__-eDPwG_P___0QC_wL-__9oCP78___________-5v__iiT-8v94A_-6bP7-_xwL_v__trj_3gP_tvz8AP__Wvz__1r8__9e_P8Sov8OAP92_P_GHP9y_P_-jv_-ov4g_sb___6S___-lv9upv_-dv___pb___7-________________________Qv7__0r-__7-___________________u_AL8AvwD__________________________________________________________________________________86K0__9m9P_7avT_9270__Mv9P_yb_T_8m_0__Iv9P_yb_T_7_T_____-aB1f__2YHV___________________________________________UpNL_________________________________________________5I3pAO3__8aL64Lt___________________mANj_xorZ-gDY_92J2f__74rZ___sgtkA2IXZ___Zhtn___8A0oLZ___ZpNnRjNnNhdn_x4PYAdnY3p7ZANiG2f-I2cCz2anY_ALY2djSv9j_x7_Y_YXYyL_Y_86_2LrY__-r2P__v9j_____AtjY0P__v9j______4Dg___Ph-D_____8IPi___OiOL_____6oHg___ViOL____________________________xv9j_0r_Y_9i_2P_________________gvwC_AL8A___________________________________________________________________________________OihD__ZsQ_-2rEP_duxD_zL8Q_8kAIL8Q_8iOIP_5niC_EOqBMKog_9qRMP__6gEAANa_EO6DII8A___ZgQD__-m_EP_______86_EP___8mEIP_________zvxD____________SpPD__________9ynEP______________________________5QAg______aOBP__xpAE___________________mAPj_xoo4-gD4_9CWKP__74Qogxj_84IY04oY0IIYAPiFGP8AEJYY_4gY___CgggA-IUI7YIY-ooI3oYI6ZMYjgjRjAjNhQj2iAjFg9gBCNjenggA-IYI_4gIwLMIqfj8AtgI2NK_-P_Hv_j9hfjIAPjAA_jY-Ni_-P_Gifj_rvj_2IfoAOmC-YPppeiU-POa6IDpyI3pquia-Mmm6IPp2I3pqejKAOjAA-jY6Nip6IXpg_mx6QDhp-juh-n3AOn_04rphPn__8OL6YX58Kjow4Cw0IrYAdnZjOmG-e-K2NqHsMOW2IDZ_9KK2Nem2M4A-e2j2MwAsLHYhPn_ldj8iNj__6XY26nY8qrI_92_yIXIw4XI-b_Iq8jjv8i_yNa_yP-JyP__nsj__________8qjuP_Bn8i_uIW46pvIv7ibuN6SyL-4r7jhv7i_uNK_uP-LuMW_uP-YuP_____1\"}",
+  "filmcam:fr|i224d5io|3": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"night\",\"zoom\":1.5,\"vfov\":42.1,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":28,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":628,\"reach\":64.4,\"top\":[[\"tile.grass.name\",6542],[\"tile.stone.stone.name\",5426],[\"tile.wool.white.name\",369],[\"tile.tallgrass.grass.name\",355],[\"tile.red_flower.poppy.name\",191]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":1051,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A____________________________________________________________________________5YCC___ZiIL__9mHgv__2YiC__-kgv__o4L__6SC__-kgv__pIL__6OC__-kgv__pIL__6CC_______________________________________jhrD_____34pA__udQP________________________________cB6Oj_6oKV5ITxgOj_yp2V7oXo___OAPH____________jAIKO6P___________-q8gqaV8ILx67eV5QCCjPHZv5X_yL-V_86_lf_BhpXFgasA8YCr__CYlcKGqwHxlYGr_-edlcQA8YSr_________4WVAqurlf_________MAZqawYGaAJWBmv__zYSa________v5X_____vpX__5uVwL-V_7-V_______________________________________________________________________________NvwC_AL8A____________________________________________________________________________5YD____ZiP___9mH____2Yj___-k____o____6T___-k____pP___6P___-k____pP___6D________________________________________jhj___________________________________________wL_Pz__6oK_5IS_gD__yp2_7oU____OAL_____________jAP-OP____________-q8_6a_8IK_67e_5QD_jL_Zv7__yL-__86_v__Bv7__x7-__9S_v_______________________________v7_____________________________________________________________________________________________YvwC_AL8A____________________________________________________________________________5YDT___ZiNP__9mH0___2YjT__-k0___o9P__6TT__-k0___pNP__6PT__-k0___pNP__6DT_______________________________________jhtL_____34oB__udAf________________________________cB4eH_6oLZ5ILkgeIA4f_KndntAuTk4oPj___PgOT____________gANOF5f__24Tj_________86806bZ8IDl7bfZ5QDTwAHj44DlAOPfv9n_yL_Z_86_2f_BhtnFgdgA5YDY__CY2cKG2AHj2YHY_-ed2cQA5YTY5QDY___MgdjAB9jY2dnY2NnY___GAdjZgdgB2dmB2IDZwALZ2NjAAdjY_5_ZAtjY2cmm2MC02dq_2KHY5b_Yv9iD2NGi2AHa2sGB2gDYgdr_ntjuhNr_______-_2P____--2P__m9jAv9j_v9j______________________________________________________________________________82_AL8AvwD____________________________________________________________________________lgBD__9mIEP__2YcQ___ZiBD__6QQ__-jEP__pBD__9mIIP__2Ygg__-EEM6KIgAg___HmSIAIP-yEMicIoIygjD__9mEMP_______5cQ______-dIv____-MEP_______________4YQ_9OG8P_____fisD_-4mwkcD_6wAi_____________4Ww_________________8ABAAD_24zAgsjkhvAAAP_Kl6iDuO2A8IMA_8KdmP_7nYj_64EyyZ14__uYaP__ADCDWJdo5AAQhQD_0ZdY74QAy4Yg7ZFI___ZiUj_-5A4_8CMEO2mOP_hiyqQKP4AEIwAy4cgwZ0qqSj_ABCKGJca_-mVGKEalRjxhhjFgegAAIDo_6IYy5gYwoboAQAYgejDigiKCv_HkRiJCMQBANiD6AAIwZAIjQoAyJAKjAjjnQjFhOjZgdjAB9jYCgrY2ArI3ZII_9MB2AqB2AEKCoHYgArAAgrY2MAByMjrhQjmgggC6OgIyZD4gNiA-oHIAfr6gciB-gHIyMCICv_EjvgC6Oj4xAD42gP6-sj6gcgA-oDIgPoDyMj6yJf45aD44oD4wILIwYD4gcip-NGi-OUB-PjDAPjziPj____PlejAgujDAOjAgOjBg-j_yLHo3JLopvi_6PKM6Mq_6P-_6P_____9p9jDANjAgNjBhtj_xrjY147Y6r_Y7orY0r_Y_4_Ywr_Y_7_Y5wDI___aAcjI__yzyP_Uv8iTyPm_yKvI47_Iv8jQv8j_j8jCv8j_v8j_________5qO4_-O_uIW4_8a_uJu487-4r7jhv7i_uNK_uP-LuMS_uP-_uP_____P\"}",
+  "filmcam:fr|i224d5io|4": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"thermal\",\"zoom\":2,\"vfov\":32.2,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":-30,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":739,\"reach\":55.7,\"top\":[[\"tile.stone.stone.name\",7336],[\"tile.grass.name\",3676],[\"tile.log.oak.name\",1614],[\"tile.water.name\",1124],[\"tile.glowstone.name\",528],[\"tile.yellow_flower.dandelion.name\",285]],\"mobs\":[[\"entity.chicken.name\",1]],\"who\":[],\"ms\":964,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A___________________________________________________KAIL__82Jgv__w5OC__udgv_xp4L_57GC_927gv_Tv4L_z7-C_8-_gv_Pv4L_z7-C_8-_gv_Ov4L_z6eCi4j_2auCloj_v4LZAYiI____________________________________________________-4Gw_____________________________________________________________________9aXgP___________________8SFlf__2Y2V___ZjpX__6WV_ACVygCV_____8KHlf__2YSV_______NjZX__9mOlf__64apwIKp___ChqmAlYGpAJWAqQCV7ZGV1p-VyQCVi6kAldqFlcmZlc-ildAAlcCAleSylcCklf-_lf______84bw_________8MBm5v_ApWkov_Ag5vHgJv_AJWLpACiuJXEgJvAAJvPgvPrmKQAov_9pKQAov_HAPPlsaT_5L6k_9i_pIik2Izw47-kjKTKmfDgAKK_pPqblb-k2YKb97-k3IKV94SV__-glf__oZX_57iV_9u_lYKV__-glf__oZX__6CV__-glf__oJX__5uVBaSVpJWklca_AL8AvwD__________________________________________________8oA____zYn____Dk___-53___Gn___nsf__3bv__9O____Pv___z7___8-____Pv___z7___86____Pp_-Lv__Zq_-Wv_-__9kBv7_____________________________________________________7gT______________________________________________________________________1pe_____________________xIW____Zjb___9mOv___v7_wAL______jL___7q______7-_g7___6q____rhj_Agj___8KGP4C_gT8Av4A_AL___4W_iz8Av___0AC_wIC_____________9YY__________8MB____Ar8_P__Ag__HgP__AL-MP7i_xID_wAD__8CZP__9pT__8LE__-S-P__Yvz-IP9iMP-O_P4w_ypk_4L8_-QE_P9u_P9mC_5w_2L8_3IK_94S___-gv___ob__57i__9u_v4K___-gv___ob___6C___-gv___oL___5u_BT-_P78_v8a_AL8AvwD__________________________________________________8oA0___zYnT___Dk9P_-53T__Gn0__nsdP_3bvT_9O_0__Pv9P_z7_T_8-_0__Pv9P_z7_T_86_0__PsdOB1f_Zu9OG1f-_09kB1dX____________________________________________________7gdL_____________________________________________________________________1oTri-mC7f__xonrhO3________________qhdn__9mN2f__2Y7Z__-l2fwA2MoA2P_____Ch9n__9mE2f______zYTZANiF2f__2Y7Z___rhtjAgtj__8KG2IDZgdgA2YDYANntkdnWhdnjANmL2ADZ2oXZyZnZz4jZ6gDZwIDZ5LLZwIrZ_9Sn2IzZ_wHY2b_Yq9jYv9j_ktjBndiG4P__0ADi___ZheT____RAND__6LYANC_2NaC4L_YxADQ__-i2ADQ_4jk_7_Y______yD4P__xpHg6ADQ__q_2P-R4P__yJbk__yc5P__zQDg___IiOCL5L_Y_5Tkv9j____________________ZvwC_AL8A___________________________________________________KABD__82JEP__w5MQ__udEP_xpxD_57EQ_92EILQQ_9ONILUQ_8mXIP_3oSD_7aogthDttCD_2oYwtSD_z5Ew9LcQzpowiiCLAP_ZAUBAojDElgD_zYZA_4IA0rgQ_________9ejMPO5EOqFIP_________9uhD________________xhiDquxD_____8YHw______yiMP______________________8LgQ___________yACD____________________kAED____wlwT__________58w________5IVI___RlTj__9mOOP_-pij8APjKAPjasij___SHKP_mjRjYjhj_ACiuGP_mshj_wYQYAPiFGP__2Y4Y9AEICNiOCP_IhuiACILYkwj_wYQIAPiKCM2FCIbYgAiB2AAIgNgACO2RCNaFCMuJCMkACIvYAAjahQjJmQjPiAjqAAjAgAjksgjAigj_1Kf4jAj_AtgI-MAC-NjYv_ik-NiD-MMA-MCA-AHY-P-_-MGG-NSGsP__________xgH58f_gs-gB6emD-YPpAOGN6Kj4wwDowIDoAtjo6MAD6NjY6Iuw64LphPmM6QDhmOjKhuj_zITp04fpAOGl6OEAsOWH6d2H6f_kiumF-anp_9iM6fGH6diSsN2O6Yf5s-nKn7DIj9gA0ZDp_-eb2IDZ2gD5_ADo-YPZ_8-J2PeE2NoA-fGK2P6E2P__odjMAPn_17jYh_n_0b_Ygtj__6DY__-h2P_RvciO2P8AsL_ImsiC2P__oMjShsj_v8gF6cjpyOnIxg\"}",
+  "filmcam:fr|aqhb9jzl|0": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"plain\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":0,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":1350,\"reach\":55.8,\"top\":[[\"tile.grass.name\",6488],[\"tile.stone.stone.name\",4152],[\"tile.log.oak.name\",687],[\"tile.wool.white.name\",600],[\"tile.water.name\",396],[\"tile.tallgrass.grass.name\",217]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":1014,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A_________________________________________________________________________________________________________________________-G_gr-Cv4L_____0IuI___ZgYj__9kAiP________________________________eVsP_________________________0gej__8uK6IDx___UgvH_woqA___Li4D____eAejoqIL______9wAlfsAgoHxxKmC5oCA_gHxgoLx____wgCV0IiVy46V1ZGVwIKrAvGrq6mV_-wCq6vxgKv_z4-V___FkZXpgJXEAJX5qpX_6q6V7ACa8L-Vp5WEmgCVgJr____dAKKnpP_uqqT_7KukpJX_xK2kv5XosKT_5rGkv5Xls6T_4rak_7-Vv5X_________________________________________________________________________________________________3r8AvwC_AP_________________________________________________________________________________________________________________________hv_-__7_______9CLv___2YG____ZAL_________________________________3lT__________________________9IE____Lij-Av___1IK__8KKv___y4u_____3gE_P6j_________2QD_gb_Eqf__6AG__4K_____wru_1b-_v7________________-_v____-GoP__uqj__7Ks_v7_rrT__6LA__-axP7-_5bM__-K2P_-_v7-__________________________________________________________________________________________________96_AL8AvwD_________________________________________________________________________________________________________________________4b_Tv9O_0______cAdXV___ZgdX__9kA1f________________________________eV0v_________________________0A-Pj5eX__8uG4wbi5ePl4-Ll___VgOP_w4jpAe3t_4Hj_8eI64Dt____3gHl5bTT_______QANj7A9Pj4-XFtdPagO3-A-XT4-OA5f___8IA2dCI2cuB2QDYidnVkdnAgtgC5djYqdntitnxAtjY5YDY_8-P2f__xY7ZgNjVjNiF2cQA2fmR2ZbY5JPYyYDYA9nZ2NjAAtjZ2MAA2NKG2aXY7ADamdgA2YDYANmA2APZ2djYkdm_2J7YhNoA2IDam9gJ2dnY2dnY2dnY2b_Y_7fYAND__7_Y____gdj__7_Y_________________________________________________________________________________________________________________wDYvwC_AL8A_________________________________________________________________________________________________________________________-GhIL8QkxCPII8i4L8QlRDLkiL__8GVIgAgiwDQvxCXEMaWIsyBAP__2QAA___mvxCZEP______9L8QmxD_________________wpwQlfCoEP_________________________JgQD__8uGAADwwQHwAP__1wAA_8OKBP-HAP_BiwT_zoQg___IhxD_______0A-PsAEMiIEP-IBP8AEP__6IUg1gAo0IgYy4EYAPiJGNWRGMCC6AIA6OiPGIYajSoAGOmOCNWRCMIA2IHoAACA6NWNGtSFCMqPCO6C6MGMCAEKCuiICMiOCID41Yz4hQjEAAjRiwrGAAjNkQiW-OSF-MQA-MCA-MmA2AMKCtjYwALYCtjAAMiFCsqGCKX4-on4A9j62AqAyAAKgNgDCgrY2IcKhwiz-J3o5QX42PrI-vqAyAD6gMgK-goKyAoK2AoKyAqn-L_oieiS-MGAyAD6gMiD-gHI-toB6OGB-aPpt-jBBtj42PjI-PjDAPjAgPgEyPj4yMjPh-iA6f-q6MqA-ADIhviP6ILpgvnhmNjuAOjDAMjAAMiV6ITp_5DY4YPoAMiT6IbphPn_ltjEAtjo2NIAyNCI6ea_2NOL6IHYANmJ6YX5_6DYAsjY2MoAyMAAyMKG2IHZ0QD53ZvIptjDANjAgNjBAOiq2L_IgcjmA9jYyMjfv8iXyNqA2ADImNi_yKfIA9jI2MjSAMjPv8i9yMiJ2L_I_4bIwADIwADIwrfIn7i4yMAA2K_Iubi_yNW_uIu4_8O_uJu49r-4qbjpv7i1uN2_uL-4Abi40r-4_4m4yL64lai-uMCzuLGov7jev6iBqP_Ov6iPqP_Bv6ibqPe_qKeo7L-osajiv6i7qNm_qP-BqNC_qP-LqMe_qP-TqMC_qP-_qNOlmP_qt5j_27-YgZj_z7-YjZj_xL-Yl5j9AZiov5iamAOomKiY2g\"}",
+  "filmcam:fr|gmlqbiqj|3": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"night\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":-110,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":1007,\"reach\":49,\"top\":[[\"tile.grass.name\",9112],[\"tile.stone.stone.name\",74],[\"PhotoFrame\",17]],\"mobs\":[],\"who\":[],\"ms\":709,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A_______________________________________________________________________________________________________________________________________________________________________dAUBA___Vq0D_w6RAgoK_QL9A0YWC____________________85aV6oGFAYKFkZXIv5W0lcQAgr-V_9gAhf__k5UBgoL__7-V__________________________________________________________________________________________________________________________________________________________________________2_AL8AvwD_____________________________________________________________________________________________________________________________________________________________________________zoL____Rhf_____________________zlr_qgX8B_3-Rv8i_v7S_xAD_v7__2AB___-TvwH_____v7___________________________________________________________________________________________________________________________________________________________________________b8AvwC_AP______________________________________________________________________________________________________________________________________________________________________3QEBAf__1asB_8OkAYLTvwG_AdGF0_____________________OW2e0C1dPTkdnIv9m02dm_2f___5vZ__-_2f_____________________________Mp9j_27_Ykdj4v9iv2N2_2L_YhdjHv9j_v9j____________________________________________________________________________________________________________________________9vwC_AL8A_______________________________________________________________________________________________________________________________________________________________________dAbCw___VAcDAhbCOoIKQi6D_w6SwgnDpgKCIsJSggrABwMC9sACAhHD____uvrDMj6CDkP___________9MAsNOOoOKWuPCRqMgAqL-Ym5iVqMWGmKmIs3ipiACYxaN4v2iPaJ14w6Fov1iTWKNopFi_SIlIpFgBaGiGWKtIrzirSIZYkki_OLE4kkijOL8ojyiyOL8ovSjMoSi_GJMYsSi_GLsYzacYvwiHCL4YvwitCN2vCKf4rwjGogi_-JH4uAi_-K_43bP4neiz-Men-L_oh-i_-MK_6KHo7L_ot-jXsuij2LLoxanov9iD2L_ox7_Ym9jzv9iv2OC_2L_YAdjYz7PYp8iz2MKq2L_Igci_2Mq_yJfI-b_Ip8jpv8i3yNq_yL_Ig8jNt8ifuLfIwq_Iubi_yNW_uIu4_8O_uJu49r-4qbjpv7i1uN2_uL-4Abi40r-4_4m4yL64lai-uMCzuLGov7jev6iBqP_Ov6iPqP_Bv6ibqPe_qKeo7L-osajiv6i7qNm_qP-BqNC_qP-LqMe_qP-TqMC_qP-_qNOlmP_qt5j_27-YgZj_z7-YjZj_xL-Yl5j9AZiov5iamAOomKiY2g\"}",
+  "filmcam:fr|gmlqbiqj|5": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"thermal\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":-8,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":1159,\"reach\":55.7,\"top\":[[\"tile.grass.name\",6632],[\"tile.stone.stone.name\",4060],[\"tile.wool.white.name\",617],[\"tile.log.oak.name\",567],[\"tile.water.name\",338],[\"tile.glowstone.name\",135]],\"mobs\":[[\"entity.sheep.name\",1],[\"entity.chicken.name\",1]],\"who\":[],\"ms\":909,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A_______________________________________________________________________________________________________________________AgoL_8qaC_86_gve_gve_gv-_gv__iYj__9mAiP__2QGIiP_____________________________XlrD_________________________-ADo___Li-iB8f__04Px_8CKgP______-4DoqoL______9cAlcMAlf_akZX_4ACCg_EAgoPxloKSlc6HlcqMlf__8pKVwwCVw4CV___NgqsC8aurwaiV446V8ADxgqsD8fGrq_anlesFlfHxlauV3oKpv5XwgJXEAZWV1gSplamplf-Klf__v5XBAJr_y5CkAKL5g5oDlZWamv8BlZWnpP_uqqT_xIPw36yk5QCV_8GtpKeV_wCVsKS_leaypP_GgvMB8PCtldq_lcaD84Dwv5WElf_SAPD_v5X__--D8P___________-GH8P_____zv5X____0v5X_1AOVlfPzv5X_l5X________________Gv5X_v5X________________________________________2vwC_AL8A_______________________________________________________________________________________________________________________Agv__8qb__86___e___e___-_____ib___9mAv___2QG_v______________________________Xlj__________________________-AA____Liz-Bv___04O__8CKv_______-4A_qv_______94Av__akb__4AD_g78A_4O_lv-_v4e____yor___7-______-aCP___0wQ_vz8_v_-Kv___v7__0JE____Dpz__7qo__8WCP9-sP__qrT-_v-iwP__msj__xoK_AT8_rb_av7-Mv4A_v7-Ev__SAD__v7___--DP___z4c_________________w7-_____9L-__9S_v_-_v____________________________________________________________9u_AL8AvwD______________________________________________________________________________________________________________________8CC0__yptP_zr_T97_T97_T_7_T___IANX__9mA1f__2QHV1f_____________________________XltL_________________________-ADh___LguOD4YLjAeXl___MguMB4uX_xobrge3_guP_____9oDltdP______8wA2MMA2P_akdn_4ALT4-OB5QLT4-OB5ZbTktnOh9nKgNkA2IjZ___yktnDANnDgNn__82C2ALl2NjBqNnjgtn8AOWC2APl5djY9pbZjtjrBdnj5dnY2d6C2JzZpNjWk9iA2cQB2dnWBNjZ2NjZzrvY5IzY3b_Yr9gA2pTYwgLY2dm_2ALY2ND5g9oD2Nja2r_Yv9j____KguAA5P_0ANjdg-T_tdj__7nY___ahOD__9KC5IDg___WA-Tk4OD__9cB5OT_____________________-7_Y____9L_Y_9QD2Njk5L_Y_5fY________________xr_Y_7_Y________________________________________9r8AvwC_AP______________________________________________________________________________________________________________________wIIg__KVEI4g_865EMwBIiLsgiC_EJcQyIIiyIMwnyC_EOiOMP-7EOGJAP__2YAAy78Q_40A_6cQ___3giDZvxD__7kQ___________KvxD__7sQ_9OW8P_______YMg__________________QAAOUAMP_kjwD__9EA8P_HigT_iQD_____8ogQhSD_______EA-MMA-P_ajDiCKP_gABDDABDDiRDKkijOhxjKgBgA-IgY_8GGINKCGP_LkhjDABjDgBjTkhjSgwjKgAgA-IgI1o4IxYLoAgDo6MGOGIIa44cIyIII84EIwgAAgugDAADo6N2JCMqWCI746wUIAAAI6AjGiwjGAAiC2JwIpPjWk_iACMQBCAjNgQiCCgTYCNjYCM67-OSA-AHo-MIE-Pjo6Pjds_id6Jv4yYn4wgLYCgqA2AT42Nj42KH4gugA6YD5jOkA4bDoxoPozoL4BNj6-tj62o3ogOnPkumr6NQB-PiA2M6V6ILpgvn_leiN-APY-LCwgaAB-Pid6ITp5YnYsujAANjAANiDoJ3ohumD-d6b2KfoAdjo3YDYANmI6YT5-4nY3ADY04jYgNn_odjSAOjDAbCwwqjY2rvYxQDYwADYxQCwr9iUyMCNyLTYwADoxgCw4L_Igciq2N-_yJfI5IKwzb_Ip8jbg7DFv8i3yNq_yL_Ig8jEAMjKssifuLfIANiAyADYh7DlubivyOW_uIu47ZXIv7ibuPa_uKm43YnIv7i1uNIDyMiwsITIv7i_uAG4uI7Iwb-4_4m4yAK4sLC7uJWovrjAgbjvsai3uOa_qIGo_86_qI-o6Ji4v6ibqLe4v6inqOy_qLGo4r-ou6jZv6j_gajQv6j_i6jHv6j_k6jAv6j_v6jTpZj_6reY_9u_mIGY_8-_mI2Y_8S_mJeY_QGYqL-YmpgDqJiomNo\"}",
+  "filmcam:fr|2qkmhwcr|6": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"night\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":-180,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2440,\"reach\":54.4,\"top\":[[\"tile.grass.name\",9196]],\"mobs\":[],\"who\":[],\"ms\":712,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A_______________________________________________________________________________________________________________________________________________________________________dAUBA___Vq0D_w79Av0C_QP___________________8O_lYqV8L-Vv5WWlf__v5X________________________________________________________________________________________________________________________________________________________________________________yvwC_AL8A____________________________________________________________________________________________________________________________________________________________________________________________________77-_ir_wv7-_v5a___-_v_________________________________________________________________________________________________________________________________________________________________________________K_AL8AvwD______________________________________________________________________________________________________________________________________________________________________90BAQH__9WrAf_DvwG_Ab8B____________________w7_Zitnwv9m_2ZbZ__-_2f___________________________________wHZ2afY_9u_2JHY-L_Yr9jdv9i_2IXYx7_Y_7_Y_____________________________________________________________________________________________________________________________b8AvwC_AP______________________________________________________________________________________________________________________________________________________________________3QGwsP__1QGgoJmwjcD_w5Cgj7CEoOmTwJmwi8CCsJOg____________________1oXIv7iCuPCdqL-Ym5iaqMCGmKmIs3ipiIaYo3i_aI9oo3ihaL9Yk1ijaKRYv0iJSKRYAWhohlirSK84q0iGWJJIvzixOJJIozi_KI8osji_KL0ozKEovxiTGLEovxi7GM2nGL8Ihwi-GL8IrQjdrwin-K8IxqIIv_iR-LgIv_iv-N2z-J3os_jHp_i_6Ifov_jCv-ih6Oy_6Lfo17Loo9iy6MWp6L_Yg9i_6Me_2JvY87_Yr9jgv9i_2AHY2M-z2KfIs9jCqti_yIHIv9jKv8iXyPm_yKfI6b_It8jav8i_yIPIzbfIn7i3yMKvyLm4v8jVv7iLuP_Dv7ibuPa_uKm46b-4tbjdv7i_uAG4uNK_uP-JuMi-uJWovrjAs7ixqL-43r-ogaj_zr-oj6j_wb-om6j3v6inqOy_qLGo4r-ou6jZv6j_gajQv6j_i6jHv6j_k6jAv6j_v6jTpZj_6reY_9u_mIGY_8-_mI2Y_8S_mJeY_QGYqL-YmpgDqJiomNo\"}",
+  "filmcam:fr|2qkmhwcr|7": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"night\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":120,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2484,\"reach\":58.6,\"top\":[[\"tile.grass.name\",9216]],\"mobs\":[],\"who\":[],\"ms\":750,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A_______________________________________________________________________________________________________________________________________________________________________dAUBA___Vq0D_w79Av0C_QP__________________6b-VkJXRiJXnv5W_lb-V____________________________________________________________________________________________________________________________________________________________________________________yb8AvwC_AP___________________________________________________________________________________________________________________________________________________________________________________________________9O_v5C_0Yi_57-_v7-_v____________________________________________________________________________________________________________________________________________________________________________________8m_AL8AvwD______________________________________________________________________________________________________________________________________________________________________90BAQH__9WrAf_DvwG_Ab8B___________________pv9mQ2dGI2ee_2b_Zv9n______________________________________9in2P_bv9iR2Pi_2K_Y3b_Yv9iF2Me_2P-_2P____________________________________________________________________________________________________________________________2_AL8AvwD______________________________________________________________________________________________________________________________________________________________________90BwMD__9WowIDQ_8OdsLLAh9CBwIqwjMCasIHA___5ALD___-MwP___________8OhyK640Yi4552ov5ibmJ2ohpipiLN4qYiGmKN4v2iPaKN4oWi_WJNYo2ikWL9IiUikWAFoaIZYq0ivOKtIhliSSL84sTiSSKM4vyiPKLI4vyi9KMyhKL8YkxixKL8YuxjNpxi_CIcIvhi_CK0I3a8Ip_ivCMaiCL_4kfi4CL_4r_jds_id6LP4x6f4v-iH6L_4wr_ooejsv-i36Ney6KPYsujFqei_2IPYv-jHv9ib2PO_2K_Y4L_Yv9gB2NjPs9inyLPYwqrYv8iByL_Yyr_Il8j5v8inyOm_yLfI2r_Iv8iDyM23yJ-4t8jCr8i5uL_I1b-4i7j_w7-4m7j2v7ipuOm_uLW43b-4v7gBuLjSv7j_ibjIvriVqL64wLO4sai_uN6_qIGo_86_qI-o_8G_qJuo97-op6jsv6ixqOK_qLuo2b-o_4Go0L-o_4uox7-o_5OowL-o_7-o06WY_-q3mP_bv5iBmP_Pv5iNmP_Ev5iXmP0BmKi_mJqYA6iYqJja\"}",
+  "filmcam:fr|2qkmhwcr|10": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"thermal\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":-8,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2680,\"reach\":55.7,\"top\":[[\"tile.grass.name\",6572],[\"tile.stone.stone.name\",4097],[\"tile.wool.white.name\",617],[\"tile.log.oak.name\",567],[\"tile.water.name\",338],[\"tile.glowstone.name\",135]],\"mobs\":[[\"entity.sheep.name\",1],[\"entity.chicken.name\",1]],\"who\":[],\"ms\":901,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A_______________________________________________________________________________________________________________________AgoL_8qaC_86_gve_gve_gv-_gv__iYj__9mAiP__2QGIiP_____________________________XlrD_________________________7YPo___SiOj__9kA6P_FioD________________BAJXDAJX2AILikZX_4ofxmIKSlc6HlcqMlf__8pOVx4KV___NgqsC8aurrJXjjpXwAPGCqwOVlaur9qeV64Cy4YKpv5XvgZUBq7LCAbKy1gSplamplf-KlegAlcIBlZX_v5XQAJrqAPDfkKQAovmDmgOVlZqa3IPw3Kek_-6qpP_HApuVm8WA89SspOUAld0Cm5Wb4K2kp5X_AJWwpL-V5rKk_8eJ8ADzppXav5XGi_Dnl5X__7-V87-V_9W_lf_______________________9G_lf-XlQHz8______________________8v5X_v5X_____________________________________3L8AvwC_AP______________________________________________________________________________________________________________________wIL___Km___Ov__3v__3v___v____4m____ZgL___9kBv7______________________________15Y__________________________-2DP___0og____ZAD__xYq_________________yAC_9gD_4pG__-KHv5j_v7-Hv___8qK___-_v_____8Bv7-AP-GCP__vgr8AP8IBPz_WBD-_Pz-__4q_6J6__7-_5QA_35E__-CDP9ynP__uqj__xwL_v__frD__xAL_v__grT-_v-iwP__msj__x4k_p7_av7_GjD-_vwC___-_v_O_v__Vv7_________________________Rv7__v7________________________________________________________________W_AL8AvwD______________________________________________________________________________________________________________________8CC0__yptP_zr_T97_T97_T_7_T___IANX__9mA1f__2QHV1f_____________________________XltL_________________________7QDlguP__9KA5YXh___RhuP_xYbrge3________________BANjDANj2ANPikdn_4wHj5cAA5cCY05LZzofZyoDZANiI2f__8pPZx4LZ___NgtgC49jYrNnjgtn8AOOC2APZ2djY9pbZjtjrgNHhgtic2aTY1pPYgNkB2NHCAdHR1gTY2djY2c672OSM2N2_2K_YANqU2MIC2NnZi9gA4PIA0PmD2gPY2NranNiC4ADkv9j_04Pk___ZgOD_6QDY64Dk_6rY__-_2P__1YPgxL_Y_8qH4P__0onk___Ki-S_2P_MgODDv9j_0Ibk______________________e_2P-X2P_____________________-v9j_v9j_____________________________________3L8AvwC_AP______________________________________________________________________________________________________________________wIIg__KVEI4g_865EMwBIiLsgiC_EJcQyIIiyIMwnyC_EOiOMP-7EOGJAP__2YAAy78Q_40A_6cQ___3giDZvxD__7kQ___________KvxD__7sQ_9OW8P_______YMg_________________-mDAOsAMP_liAD__9kAAP_FigT________HhSD_______EA-MMA-PYAEOKMOIIo_-yLEMqSKM6HGMqAGAD4iBj_wYYg0oIY_8uTGMeCGNOSGNKDCMqACAD4iAjWjgjFgugCAOjokhiCGuOHCMiCCPOCCMEAAILoAwgI6OjdiQjKlgiO-OuBAMiLCMYACILYnAik-NaT-IAIxAEAAM2BCIIKBNgI2NgIzrv45ID4Aej4wgT4-Ojo-N2z-J3om_jJifjCAtgKCoDYBPjY2PjYg_gAsNqC6ADpgPmM6QDhsOjGg-jOgvgE2Pr62PrFg7DMjeiA6c-S6avo1AH4-IDYzpXogumC-f-V6I34Adj4y4CwlOiE6eWJ2LLowADYwAjY2OjY2OjY6OjbhumD-d6b2KfoAdjo3YDYANmI6YT5-4nY3ADY04jYgNn_odjSAujY6Iqwptjau9jFANjAANiMsKnYlMjAjci02MAA6Oq_yIHIqtjLkdi_yJfI6Y3Yv8inyOm_yLfI2r_Iv8iDyMQAyMqyyJ-4t8gA2IDI8Lm4r8jlv7iLuP_Dv7ibuPa_uKm42ozIv7i1uJLIyL-4v7gBuLjSv7j_ibjJvbiVqL64wAG4uPGxqLW46L-ogaj_zr-oj6j_wb-om6jglLi_qKeorLi_qLGo4r-ou6jZv6j_gajQv6j_i6jHv6j_k6jAv6j_v6jTpZj_6reY_9u_mIGY_8-_mI2Y_8S_mJeY_QGYqL-YmpgDqJiomNo\"}",
+  "filmcam:fr|2qkmhwcr|11": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"thermal\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":20,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2728,\"reach\":63.2,\"top\":[[\"tile.grass.name\",7159],[\"tile.stone.stone.name\",3551],[\"tile.wool.white.name\",771],[\"tile.water.name\",288],[\"tile.tallgrass.grass.name\",148],[\"tile.red_flower.poppy.name\",94]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":899,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A____________________________________________________________________________________________________________9YGC___ZjIL__9mMgv__qIL__6eC__-ogv__qIL__6iC__-ngv__n4L__________________________8mGsP_8AUBA2pGw_8qdQP_______________________wKCguiA8QDo___Th-junZX____________________kAIKF8aCCrJX_1L-V_8GClcW_lf6SlQHx8YOrAJWAq__agJX3gav_nZXugLL__9aAlf__2QCa___Zhpr_-JaV__Gnlf-_lf__tpXCv5XohKS_lf_DAKKSpP_5nqS_lf_______86_lf____S_lf___-y_lf_Ov5X_z7-V_7-V________________________________________________________________________________AJW_AL8AvwD____________________________________________________________________________________________________________1gf___9mM____2Yz___-o____p____6j___-o____qP___6f___-f____________________________yYY____ZkT__________________________7AA_gL8AP___04c_7p2_____________________5AD_hb-g_6y__9S_v__Bv7__yb-_-4C___-Zv-6AP___1r-________7v7__yL-__7-______8yEP___w5M___meP7-_________zr-_____9L-_____7L-__86_v__Pv7__v7________________________________________________________________________________8Av78AvwC_AP____________________________________________________________________________________________________________WB0___2YzT___ZjNP__6jT__-n0___qNP__6jT__-o0___p9P__5_T___________________________JhtL__AEBAdqR0v_KnQH_______________________8C09PlgeP__9OA5YTj7p3Z____________________5ADTguMC5ePjoNOs2f_Uv9n_wYLZxb_Z_pLZAePjg9gA2YDY_9qA2feB2P-M2QDYjdnugNHTgNgA2YDYBNnZ2NnYwADYv9noq9iC2YDY7wDY6pTYANqv2LbZ8obatdjWANjDh9jYltj_idjHkdjHp9j_v9j__7bYwr_Y_7_Y9QDQ__-_2P_______________________________________________________________________________________________________________8K_AL8AvwD____________________________________________________________________________________________________________1gRD__9mMEP__2YwQ__-oEP__pxD__6gQ__-hEIQg___ZgyCEIgEgIP__hBDGkSKBMgEwMP__kyLDgzD_____jRD___UAIv_______7UQ________zIbw__wBwMDakfD_yoewk8D______________9wAIv_____0gDL_6YIA___ThwDunaj_-5SIhpj_-514__udaP_7m1j__ZRIhlj_-4g4kkj_gRDFhxCDINCEKgEoKKM4_9SCKJcqlij_y4IYxY0YlxqBGKEo7pIYAQAAg-gAGIDo55EY3oAY2pIIxYHoiQiVCteQGAD4jRjugADTgNgACoDYBAoK2ArYwADIhwqOCJ0YiAjkivjHifjAAPqEyIIKgMjViwjGgAgA-I0I2pT41wH6-sEI-sjI-vrI-sj6h_i2CP_IgPjBAvjIyJz41gD4w4f42I74m-jMAsj4yKP4x5H4x4n4sejAgOjBAujIyIjov_iC-L7o1Yro7L_o7Ijo15DohOnYo9jHAsjoyKXoxYnoAOGS6ce12MEC2MjIhtip6J7pv9jOidj__9mH2P__otjqmNiqyOiF2O-_yIHIqtjcgNi_yJfI_r_Iosjtv8izyNq_yL_Ig8jJgdi3yJ-4t8jCr8i5uL_I1b-4i7j_w7-4m7j2v7ipuOm_uLW43b-4v7gBuLjSv7j_ibjIvriVqL64wLO4sai_uN6_qIGo_86_qI-o_8G_qJuo97-op6jsv6ixqOK_qLuo2b-o_4Go0L-o_4uox7-o_5OowL-o_7-o06WY_-q3mP_bv5iBmP_Pv5iNmP_Ev5iXmP0BmKi_mJqYA6iYqJja\"}",
+  "filmcam:pf|minecraft:overworld|66|-60|44": "{\"v\":1,\"id\":\"filmcam:snapshot_color\",\"snap\":{\"v\":1,\"p\":\"color\",\"roll\":\"2qkmhwcr\",\"fr\":2,\"dev\":{\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"day\":0},\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"plain\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":-18,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2190,\"reach\":55.8,\"top\":[[\"tile.grass.name\",6714],[\"tile.stone.stone.name\",3702],[\"tile.wool.white.name\",658],[\"tile.log.oak.name\",466],[\"tile.water.name\",329],[\"tile.glowstone.name\",122]],\"mobs\":[[\"entity.sheep.name\",1],[\"entity.chicken.name\",1]],\"who\":[],\"ms\":902,\"av\":\"0.2.1\"}},\"pic\":\"P2:FgeFC98IiAzMBokHZAZTC7sP6w3dDLoEcw_WDFQKdASSCqkO7gkzB5YOpQl1B4a_Ab8BvwH__________________________________________________________________________________________________________________9qOAv_6ngL_6q4C_9q-Av_JvwL_yb8C_8m_Av_IvwL_yaACgQUABv_uoAKGBYIG___ZAAb__________________________JcD_______________________igxMBFgD__9GFAP_-ABCACoAJ___WAgoJB4sJ_wACiQj-AAr_____74ECgAf__--CAP__2ZgA__-cAMyFAP-JAv_NAADJiwDwARAQgQqAAgIQChCBCv_YAQAA___zlADjgQwAAIIM1JAAAQgIkADzgA0AANaADMEAAMAAAMqxAPMACoQNAgoKDdWAAP_3AACEDQAK__-LAMIAFf_GggSmAN6BAAENAMQAFdkDEREMD92UBLwAxpAAgA8BAAyAEYIH3KYE7AAL3AAPhQfZrATqhQv3rgTyAAvZgBQAEdOwBKoAxpAAwQIRFBSDDtSCAP_fAAvUhQ4BERGiAP_UkgACEREHxQIHEQetANOtAOABEhKCB7kA95kAggeBEv6_AP__84UH___Qhgf__9i_AP_YvwD_jwD__9yBAAAOvwD_kwAADv_______________8m_AP-_AP_____________________________________________________K\",\"by\":\"SimKid\",\"byId\":\"-8589934588\"}",
+  "filmcam:pf|minecraft:overworld|68|-60|44": "{\"v\":1,\"id\":\"filmcam:snapshot_bw\",\"snap\":{\"v\":1,\"p\":\"bw\",\"roll\":\"2qkmhwcr\",\"fr\":0,\"dev\":{\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"day\":0},\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"plain\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":0,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2093,\"reach\":55.8,\"top\":[[\"tile.grass.name\",6482],[\"tile.stone.stone.name\",4150],[\"tile.log.oak.name\",687],[\"tile.wool.white.name\",600],[\"tile.water.name\",396],[\"tile.tallgrass.grass.name\",217]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":950,\"av\":\"0.2.1\"}},\"pic\":\"P2:DRBcEMoQZRC8EEYQWBA1EOUQVBA_EKgQiBClEGG_Ab8BvwH_________________________________________________________________________________________________________________________4b8CvwK_Av_____QiQQBBgb__9mBBv__2QAG________________________________95UD_________________________-gADIAB___TAgsKCosB___LAQoK_9GKB___y4sH9YECAAz__________-0AAPsAC__bgAf6AAuACgMCAgsLgAqpAv__2AAA0IgAy44A1ZAAwYIIAgoICKkA_-wCCAgKgAj_z48A6AAA_9uRAOmAAMQAAPmqAP_qrgDsAAnwvwCnAIQJAACACf___90ADacF_-6qBf_sqwWkAP_ErQW_AOiwBf_msQW_AOWzBf_itgX_vwC_AP_________________________________________________________________________________________________e\",\"name\":\"Лето у реки\",\"by\":\"SimKid\",\"byId\":\"-8589934588\"}",
+  "filmcam:pf|minecraft:overworld|70|-60|44": "{\"v\":1,\"id\":\"filmcam:snapshot_night\",\"snap\":{\"v\":1,\"p\":\"night\",\"roll\":\"2qkmhwcr\",\"fr\":4,\"dev\":{\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"day\":0},\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"night\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":-30,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2345,\"reach\":56,\"top\":[[\"tile.grass.name\",6957],[\"tile.stone.stone.name\",3213],[\"tile.wool.white.name\",825],[\"tile.log.oak.name\",418],[\"tile.water.name\",359],[\"tile.glowstone.name\",135]],\"mobs\":[[\"entity.chicken.name\",1]],\"who\":[],\"ms\":817,\"av\":\"0.2.1\"}},\"pic\":\"P2:CwKDDfwCkwfXAnIBYgW1C-oCcwnoAVIL-r8BvwG_Af____________________________________________________________________________________________________________KAAv__zIoC___ClAL_-p4C__CoAv_msgL_3LwC_9G_Av_PvwL_z78C_8-_Av_PkgKFBIAF__GbAoYEggX______________8CEAoMI__-TAv_____HjwP__ZsD_______________________diwD_-IAKwIAK________AQICigf______-6DAIcC0YEA__mvAP__owD__-eFAP__5oIA___ZiQD_04EJAACBCdWGAP_wAgkJAMOQAAEEBJAAwpAA24QA_7YA4q8AywAL___VAAuBBv__igDEgACCBv__lACEBr8A_9e_AIoA__-_ANqGC___z4ULhAYABf__yYwG___MAQsLyL8A_8yHBr8A_________________78A_____________________________________________________________________________________8U\",\"by\":\"SimKid\",\"byId\":\"-8589934588\"}",
+  "filmcam:pf|minecraft:overworld|72|-60|44": "{\"v\":1,\"id\":\"filmcam:snapshot_ir\",\"snap\":{\"v\":1,\"p\":\"ir\",\"roll\":\"2qkmhwcr\",\"fr\":8,\"dev\":{\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"day\":0},\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"thermal\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":-110,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2589,\"reach\":49,\"top\":[[\"tile.grass.name\",9112],[\"tile.stone.stone.name\",74],[\"PhotoFrame\",17]],\"mobs\":[],\"who\":[],\"ms\":711,\"av\":\"0.2.1\"}},\"pic\":\"P2:Aw5mAAAFCQkLvwG_Ab8B_______________________________________________________________________________________________________________________________________________________________________dAQIC___VqwL_w6QCggO_Ar8C0YUD____________________85YA8JEAyL8AtADZvwD___-bAP__vwD__________________________________________________________________________________________________________________________________________________________________________w\",\"by\":\"SimKid\",\"byId\":\"-8589934588\"}"
+ },
+ "before": {
+  "filmcam:fr|2qkmhwcr|0": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"plain\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":0,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2093,\"reach\":55.8,\"top\":[[\"tile.grass.name\",6482],[\"tile.stone.stone.name\",4150],[\"tile.log.oak.name\",687],[\"tile.wool.white.name\",600],[\"tile.water.name\",396],[\"tile.tallgrass.grass.name\",217]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":950,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A_________________________________________________________________________________________________________________________-G_gr-Cv4L_____0IuI___ZgYj__9kAiP________________________________eVsP_________________________ogej__9OA8Yvo___LAfHx_9GKgP__y4uA9YGCiuj__________-EAlfsA8f_bgID6gfEBgoKC8amC___YAJXQiJXLjpXVkJXBgqsC8aurqZX_7AKrq_GAq__Pj5XoALL_25GV6AOVlbKyxACy-aqV6gGVlcQAlfWulewAmvC_laeVhJoAlYCa____3QCip6T_7qqk_-yrpKSV_8StpL-V6LCk_-axpL-V5bOk_-K2pP-_lb-V_________________________________________________________________________________________________96_AL8AvwD_________________________________________________________________________________________________________________________4b__v_-________Qi7___9mBv___2QC_________________________________95U__________________________-iBP___04C_iz___8sBv7__0Yq____Li7_1gf-KP____________94Av___2YG_Af__gr-p____2Lu_1b-_v7_____GAD___9gDv78_P8QAP___v7____-_v_____KoP__uqj__7Ks_v7_rrT__6LA__-axP7-_5bM__-K2P_-_v7-__________________________________________________________________________________________________96_AL8AvwD_________________________________________________________________________________________________________________________4b_Tv9O_0______cAdXV___ZgdX__9kA1f________________________________eV0v_________________________oAOWA4___0wDljeP____hiOkB7e3__8uI64Dt9YHTAOX__________-0A2P__2IDt-gDlwAPT0-XlwLXT___MANnQiNnLgdkA2InZ1ZDZwYLYAuPY2KnZ7YrZ8QLY2OOA2P_Pj9noANH_247ZgNjVjNiD2QHR0cQA0fmR2ZbY5JPYyYDYA9nZ2NjAAtjZ2MAA2NKG2aXY7ADamdgA2YDYANmA2APZ2djYkdm_2J7YhNoA2IDam9gJ2dnY2dnY2dnY2b_Y_7fYAND__7_Y____gdj__7_Y_________________________________________________________________________________________________________________wDYvwC_AL8A_________________________________________________________________________________________________________________________-GhIL8QkxCPII8i4L8QlRDLkiL__8GVIgAgiwDQvxCXEMaWIsyBAP__2QAA___mvxCZEP______9L8QmxD_________________wpwQlfCoEP________________________-BAP__044A____4YoE___LiwT1gRDUhCD__________9AA-P__2IAE_gEQEMKIEP__2IUg1gAo0IgYy4EYAPiJGNWQGMGC6AIA6OiPGIYajSoAGOmOCNWQCMMA2IHoAACA6NWNGtSFCMqPCO6C6MGMCAEKCuiICMiOCID41Yz4gwjbiwrGAAjNkQiW-OSF-MQA-MCA-MmA2AMKCtjYwALYCtjAAMiFCsqGCKX4-on4A9j62AqAyAAKgNgDCgrY2IcKhwiz-J3o5QX42PrI-vqAyAD6gMgK-goKyAoK2AoKyAqn-L_oieiS-MGAyAD6gMiD-gHI-toB6OGB-aPpt-jBBtj42PjI-PjDAPjAgPgEyPj4yMjPh-iA6f-q6MqA-ADIhviP6ILpgvnhmNjuAOjDAMjAAMiV6ITp_5DY4YPoAMiT6IbphPn_ltjEAtjo2NIAyNCI6ea_2NOL6IHYANmJ6YX5_6DYAsjY2MoAyMAAyMKG2IHZ0QD53ZvIptjDANjAgNjBAOiq2L_IgcjmA9jYyMjfv8iXyNqA2ADImNi_yKfIA9jI2MjSAMjPv8i9yMiJ2L_I_4bIwADIwADIwrfIn7i4yMAA2K_Iubi_yNW_uIu4_8O_uJu49r-4qbjpv7i1uN2_uL-4Abi40r-4_4m4yL64lai-uMCzuLGov7jev6iBqP_Ov6iPqP_Bv6ibqPe_qKeo7L-osajiv6i7qNm_qP-BqNC_qP-LqMe_qP-TqMC_qP-_qNOlmP_qt5j_27-YgZj_z7-YjZj_xL-Yl5j9AZiov5iamAOomKiY2g\"}",
+  "filmcam:fr|2qkmhwcr|1": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"plain\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":12,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2142,\"reach\":63.1,\"top\":[[\"tile.grass.name\",6806],[\"tile.stone.stone.name\",4090],[\"tile.wool.white.name\",656],[\"tile.water.name\",409],[\"tile.glowstone.name\",219],[\"tile.tallgrass.grass.name\",150]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":910,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A___________________________________________________________________________________________________________________rlIL__9mWgv__sYL__7GC__-xgv__soL__5uC________________________________2AFAQOOXsP_OikD________________________JAPGA6P__1IDxiejyipX_zQHx8f___-SPgPmAgono____________3wCCgfEBgoKC8f_MAJX_3auVywCVgYD1hZXBAZWVwr-V1ACVyICV15CVwYOrAvGrq76Vz5CV____hZXGALL__5KVwwCV_86Slf__wJaV7oaav5WhlcOolf-_lf_____dAKKLpKOV_84AoqOkv5Xpr6T__9i_lf_______86_lf___-u_lf_Iv5X_x7-V_7-V______________________________________________________________________________________S_AL8AvwD__________________________________________________________________________________________________________________-uU____2Zb___-x____sf___7H___-y____m___________________________________AP-XP__________________________nAL-AP___1IC_iT_yir__zQG_v____-SPv_mA_4k_____________3wD_gb8B__-Cv___7au__8a_v-cAv8iAv9e_v7-_____0AA___-_v_______-7-__7-______8aMP__0pD__6a8____Yv7_________Ov7_____rv7__yL-__8e_v_-_v______________________________________________________________________________________0vwC_AL8A___________________________________________________________________________________________________________________rlNP__9mW0___sdP__7HT__-x0___stP__5vT________________________________2AEBAeOX0v_OigH________________________JA-Hl4-P__9QA5Yvj8orZ______aK64Lt-YDTAeXl____________6QjT5eXj49PT5eX_zwDY_92r2csA2IHt9YXZwQHZ2cK_2dQA2MiA2deQ2cGD2ALj2Ni-2c-Q2f__ygDY-ADZxgDR1gPY2djY-YzZ16LYx4DYANmA2ALZ2diC2QDY74PZANjKANj8k9gE2djZ2NjqAdnYhNmN2O6G2qfYndmZ2MOo2PCJ2Me_2P-_2P__1gDQsdj_zgDQv9i_2L_Y___________________________________________________________________________________________________________________fvwC_AL8A___________________________________________________________________________________________________________________rhCCNEP__yKcQ__-xEP_YvxCWEP__nhCLIIAiASAg6b8Q55IigTKFMP_4lCLJATAw_64Q3AAi2r8Q______-VEP___9K_EP______lxD___cAIv__8AKwwCCiEJfw_86JsP__2QCw___YAMD__9gAsP__2ADA___YALD__9gAwP__2ACw_8uBAP_GAMD_yowA8oqo___MgYiGmP__zIp4ACCPBPmAEP6KaP__zIhY___BgDLHgUiGWP_ihCDmhkj_jhDBARAQ94o4zAD4_92UKoUojDjLAPiBBPWFGMEBGBjCjRiLGtKMKNQA-MiAGNeQGMGD6AIA6NjZihqEGM0AGM-QGNeQCMIA2MMA6IsIhQrXjhjTAPiLCOoACMGC6NYECtgKyMiLCueQCNeU-MMC-OjogvjHgNgACoDYAgoK2IIKAMjHiwjGAAjNgwgA-MoA-PyH-APY-sj6gMgJ-sjI-voKyArIyNSHCMkBCPiECI349IDojvgAyID6gMgC-sjIgPqAyAD6hfidCJn4w5H4nejMAtj4yID4wAL4yMiA-MCS-Men-L_ohujepPi_6NYC6MjIgOjAAejo7I7oAOGL6f_MiOjXgOgA4aPpyKPYyQLY6MjZh-jFAOmC-anpv9jhhejuv9gB2NjAAtjIyIDY5QD5__WG2NOE-f_-htjRAPnliNinyMYByMjghdjKAPnkv8gAyOWC2If52b_Ilsjxgti_yKfI2ozYv8i3yJrYv8i_yIPIzbfIn7i3yMKvyLm4v8jVv7iLuP_Dv7ibuPa_uKm46b-4tbjdv7i_uAG4uNK_uP-JuMi-uJWovrjAs7ixqL-43r-ogaj_zr-oj6j_wb-om6j3v6inqOy_qLGo4r-ou6jZv6j_gajQv6j_i6jHv6j_k6jAv6j_v6jTpZj_6reY_9u_mIGY_8-_mI2Y_8S_mJeY_QGYqL-YmpgDqJiomNo\"}",
+  "filmcam:fr|2qkmhwcr|2": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"plain\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":-18,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2190,\"reach\":55.8,\"top\":[[\"tile.grass.name\",6714],[\"tile.stone.stone.name\",3702],[\"tile.wool.white.name\",658],[\"tile.log.oak.name\",466],[\"tile.water.name\",329],[\"tile.glowstone.name\",122]],\"mobs\":[[\"entity.sheep.name\",1],[\"entity.chicken.name\",1]],\"who\":[],\"ms\":902,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A___________________________________________________________________________________________________________________ajoL_-p6C_-qugv_avoL_yb-C_8m_gv_Jv4L_yL-C_8mggoKI_-6ggouI___ZAIj_____________________wwFAQP__2YNA_9KXsP_________________________-hZX__oHxgOj__9YA8Y3o_wCCiYD-APH_____74GCjuj__-GClf__2ZiV__-clcyFlf-Jgv_NAJXJi5Xwg_GAgoTx_9gBlZX___OUleOBqQCVgqnUkJUBgICQlfOAqwCV1oCpwQCVwACVyrGV8wDxhKsC8fGr1YCV__cAlYSrAPH__4uVwgCy_8aBpACippXegZUBq5XEALLZA_DwqZvdlKS8lcaQlYCbAZWphfDcpqTsAJrcAJvhrKTqhZr3rqTyAJrZgPMA8NMAoq-kqpXGkJXBAPCF89SClf_fAJrdAPCilf_UkpWA8McA8K2V062V4oLwuZX3mZWC8P-_lf__9oXw___QhvD__9i_lf_Yv5X_j5X__9yBlQDzv5X_k5UA8________________8m_lf-_lf_____________________________________________________KvwC_AL8A___________________________________________________________________________________________________________________ajv__-p7__-qu___avv__yb___8m____Jv___yL___8mg_4K__-6g_4u____ZAL___________________________Jc___________________________6Fv__-gb-AP___1gC_jT__AP-Jv_4Av______vgf-OP___4YK____ZmL___7O__4n__6i_8IO_gP-_v6G____zmr_dgT8Av4I___GZv4A_wQC_wAC____TgL______0QA__8aCP6a_44W_AD_aAj8__92UP7-_lr-A_8CEP9ymP__KAP_hrD__6q4__82AvwA_07A_v7_IAD-Fv9SCv___AT8_or__qb-AP8cAP62_07-_zoQ_ub__1Ig_v7-_v__________qv7__2L-__4-____cv7__v7_________________________________________________________________________yvwC_AL8A___________________________________________________________________________________________________________________ajtP_-p7T_-qu0__avtP_yb_T_8m_0__Jv9P_yL_T_8mk0wDV_-6p04LV___ZANX_____________________wwEBAf__2YMB_9KX0v_________________________-hdn__gDlg-P__9gA5Yvj_wDThuuA7f______74HTgOX__--C2f__2ZjZ__-c2cyF2f-J0__NANnJi9n2gNMC5ePl_9wB2dn___OU2eOB2ADZgtjUkNkB6-uQ2fOA2ADZ1oDYwQDZwADZyo3ZodjzAOOE2ALj49jVgNnHt9jXAdjY2QDZhNgA49W_2N6M2IXZwgDRz7rYANCm2NaK2ADZxADRmdgB4OC_2L_Y0oDgguT_8gDa3YXk__OF2v__2QDa2YHg0wDQ_-OU2IDgg-TUv9jkANrUheQB4OD_-ZLYAeDgh-QB4OT_sdjlAOT_v9jMi-T____________qv9j_2L_Y_4_Y___cgdgA5L_Y_5PY________________yr_Y_7_Y_____________________________________________________8q_AL8AvwD__________________________________________________________________________________________________________________9qOEP_6nhD_6q4Q_9q-EP_JvxD_yYYgvxD_wJUgvxDyiDCbIP_igkCTMMWCAM2_EN6HQNaLAP__x4EgjAD_____zJMw2r8Q___________qvxDYAbCw___Zg7D_0pfw_8iCIP_______________________-6FqP_-hADLhZj__5EAhXjbADDZiQT_zIVo___Tg1j__oEQzoVY___Rikj__8yjOAEoKP__wJkozIUo_4kQzaEohBjMhhjJixj2gBDUmBjvARgY_qcYAAjMhgjJjQjXlBjjgegACILYiAjJkAgBBASQCNeNCMmA6AAYzYYIgNgACIDYAAjAAAjKjQih-OeECIMAhOgCAADojwjDgAjHt_jXAfj42QEI2IPoAADVgPgE2Nj42Ni8-NmM-IUIwgAAhOjIhfjAAPjngOiA-QHp4ZXojvjWifgB6AjFj_jHAbCwyZPogOnBjemc6J34Aej4xJD4woWgANib6ILpgfmd6Zno7wDo4oTpgvmg6aHoxoXoxofo5Ibp_6voygCwyYfYAdHZh-mD-d6I2LzowACwxpjYygD56InY_QCwotj3h9jghNiAsMcAsK3Y06jYz4zYxoKw1qDI8oXYwpHYgrDRv8iByL7Yy7_Il8j5hbD_n8jpAcjIi7D_p8jahsjKv8ivyM2MyMmcyJ-4t8jCk8jZubi_yMaByACwh8i_uIu4vcjFv7ibuPaBuACwv7ikuOmCuP-wuN2IuP-2uNKNuP-7uMiSuMKkuJWovrjAs7ixqL-43r-ogaj_zr-oj6j_wb-om6j3v6inqOy_qLGo4r-ou6jZv6j_gajQv6j_i6jHv6j_k6jAv6j_v6jTpZj_6reY_9u_mIGY_8-_mI2Y_8S_mJeY_QGYqL-YmpgDqJiomNo\"}",
+  "filmcam:fr|2qkmhwcr|3": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"plain\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":28,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2238,\"reach\":64.5,\"top\":[[\"tile.grass.name\",7486],[\"tile.stone.stone.name\",2896],[\"tile.wool.white.name\",919],[\"tile.tallgrass.grass.name\",137],[\"tile.water.name\",128],[\"tile.red_flower.poppy.name\",78]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":864,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A_________________________________________________________________________________________________________9kBgoL__9mHgv__2YiC___ZiIL__6SC__-jgv__pIL__6SC__-kgv__o4L__6SC__-cgv______________________65uw__sBQECdsP_PqUD_661A____________________2oLo9ZKV_8SD6IHxAOjsrZX4gvH_________yoPo_______fsJXzBILx8ejogvGZgr-V-ITxx7-V_8-_lf_AjZXAgqsA8YCr__iUlcUBq5X__86AssQAsv__j5UCspWVwwCV__-Slf__2YOaApWamv_____RmJX_9KSV_-iwlcS_lb-Vv5X____XAKKEpP__yoyk___Yv5X________Ov5X________Ov5X_17-V_9G_lf-_lf___________________________________________________________________________-O_AL8AvwD_________________________________________________________________________________________________________2QH_____2Yf____ZiP___9mI____pP___6P___-k____pP___6T___-j____pP___5z________________________rmz___5s___________________________KCP_WSv__Egz-BvwA_7K2_-IK__________8qDP_______37C_8wT_v78_P4K_mf-_v_iEv8e_v__Pv7__wL-__9K_v__vgD_EAD___4-_AD-_v__Yv7________m_v__Nv7__zb-__7-______8-FP___yow____Yv7_________Ov7_________Ov7__17-__9G_v_-_v____________________________________________________________________________-O_AL8AvwD_________________________________________________________________________________________________________2QHT0___2YfT___ZiNP__9mI0___pNP__6PT__-k0___pNP__6TT__-j0___pNP__5zT_______________________rm9L_-wEBAZ3S_8-pAf_rrQH____________________aguL1ktn_xIDlhOIA4-yt2fgA5P_________Og-P_____7oTj6bDZ8wLT5ePEmdO_2fgA5c2_2f_Pv9n_wI3ZwILYAOOA2P_4lNnFAdjZ1gHY2P_1gNHEANHNBdjY2dnY2MEB2djAANj_8APZ0dnZqNj_27_Ykdj_wJfYg9oC2Nrav9iC2P__pdjmmNj_odjQpNj_6LDYxL_Yv9i_2P___9cA0P__v9j____________________________________________________________________________________________________________tvwC_AL8A_________________________________________________________________________________________________________9kBEBD__9mHEP__2YgQ___ZiBD__6QQ__-jEP__pBD__54QgyD__5QQiiACIiIg___TjCIAIP__x5EigTKCMP-3ENgAIsWAMP_______6sQ______________-b8P-DIvUBwMCd8KgQ5oGwpcD_64Ww_____________________8CC8PUBuLiQyP_EgACE8AAA7I2Ynaj_66SIhpj_64doo3j_xYMg3YlYoWj4gwDhgDLFhEikWP_0nUiGWPeEAOmbOJJI8wAQxocQz4kqjyijOPaEAMeDKJUqpij_yo0YlRqRGKEo5I0YwILoAACA6PaRGO2HGIoIwQDYgegCCOjoigiHCgHIyIkKiwinGN2TCIEAg-gAAM0F2NgKCtjYwQEK2MAAyNKQCP-JCAIACAjDAvjo6Ir4gvqDyID6gMiB-gAKrgjrkvjTBvjY-Mj6yPqCyAH4-MCX-KII3Zf41IP44Yz4_9GO6AXY6MjoyOjCAejo6Yn45oj4qujHkuin-NCH-Lfo3Iro4Yj4v-jsiOiX-LLok9gDyNjI2MIB2NjAAdjYsujFqeio2MmO2LDoAOGE6c602NqJ2N2M6cS-2OaH2OG_2AXIyNjI2MjGANjnhtj_w6fIs9jvv8iByKrYypLYv8iXyPm_yKfI6b_It8jbv8i_yILI0rLIn7i3yMStyLm4v8jVv7iLuP_Dv7ibuPa_uKm46b-4tbjdv7i_uAG4uNK_uP-JuMi-uJWovrjAs7ixqL-43r-ogaj_zr-oj6j_wb-om6j3v6inqOy_qLGo4r-ou6jZv6j_gajQv6j_i6jHv6j_k6jAv6j_v6jTpZj_6reY_9u_mIGY_8-_mI2Y_8S_mJeY_QGYqL-YmpgDqJiomNo\"}",
+  "filmcam:fr|2qkmhwcr|4": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"night\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":-30,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2345,\"reach\":56,\"top\":[[\"tile.grass.name\",6957],[\"tile.stone.stone.name\",3213],[\"tile.wool.white.name\",825],[\"tile.log.oak.name\",418],[\"tile.water.name\",359],[\"tile.glowstone.name\",135]],\"mobs\":[[\"entity.chicken.name\",1]],\"who\":[],\"ms\":817,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A____________________________________________________________________________________________________________8oCC___MioL__8KUgv_6noL_8KiC_-aygv_cvIL_0b-C_8-_gv_Pv4L_z7-C_8-SgoiI__GbgouI_______________AioL__5mC_____8GPsN-LQP_Nm7D_________________________5ICFwICFyYuV_______nioD______-6DlY2Cj5X_-a-V__-jlf__54WV___mgpX__9mJlf_TgakAlYGp1YaV__ACqamVw5CVAYiIkJXCkJXbhJX_tpXir5XLAPD__9WC8P__yQCbxACb34Gk_-0Em5Wbm5WAm8QB8_PTAKKNpJiV_-2apJmV_9-npL-V0IvwzrKk_8aM8ADzjJWzpP-GldyFleq_ldaclf_5ppX__6CV1L-V_4mV__-hlcS_lf-_lf___4WVAfPzv5X_________________4L-V_7-V_______________________________________________________________EvwC_AL8A____________________________________________________________________________________________________________8oD____Miv___8KU___6nv__8Kj__-ay___cvP__0b___8-____Pv___z7___8-S_4i___Gb_4u________________Aiv___5n______8GPP__9mz__________________________5IB_wIB_yYu________nir_______-6Dv43_j7__-a-___-xv___rr___56___-lv__TgT8Av4E____PAj8_v8O9v9uEv___2a-_ywA____Vgj___8kA_8QA_9-BP__tBP-___-_gP_cjj-Yv__tmj-Zv__fpz-_v9CLP86yP__GjT_Msz__hr_chb_qv7_WnL__-aa___-gv9S_v_-Jv___ob_Ev7__v7____-_v_____________________________________________________________________________________G_AL8AvwD____________________________________________________________________________________________________________ygNP__8yK0___wpTT__qe0__wqNP_5rLT_9y80__Rv9P_z7_T_8-_0__Pv9P_z5rTgNX_8aTTgtX______________8CE04PV__-T0______Hj9LfiwH_zZvS_________________________-YA1cIA1cmL2f______54frgO3______-6D2YfT0YHZ__mv2f__o9n__-eF2f__5oLZ___Zidn_04HYANmB2NWG2f_wAtjY2cOQ2QHT05DZwpDZ24TZ_afY86fZk9gA4LfY_Z_YAOCB5P_oq9iC5P_SAdjYx7XYwgHg4NMA0KjY0r_YhOS_2IjY__-_2NqG4P__z4XgheS_2P_JjeT__8sB4ODIv9j_zIfkv9j_________________m9gB5OS_2P_________________gv9j_v9j______________________________________________________________8S_AL8AvwD____________________________________________________________________________________________________________ygBD__8yKEP__wpQQ__qeEP_wqBD_5rIQ_9y8EP_RgyC_EP_JjSD__wEAAJcg__eEMJkgvxDujjDBiAD_8YVAkDDAiwD__-O_EP______9YEg_-KKQP8AIL8QwoRQjED_____wY_w3wGgoImw_82b8P_________________________5h6iBmP__y4uI___Li3jxigT_zIto___Li1j_94NYzY9I__OSSKA4_-OjOJko_-iwKMuFKP_DoSibGMuFGMqCGP_BrxjliRjnpxiBCIHYAAiB2IgIyoYIyo4I_pMIAtjYCMOQCAEAAJAIwpAI24QYy6EIy6f47IAIhhiiCIX4BdjY-NjY-MCC-ACwt_jenAiU-MiCsP_ooPjQlegD6fn56YHo8QH4-Men-IDoBdjY6NjY6MAB6OiEsJPoAuHp6YH5h-mN6Ij40qT4jejjgunLh-mQ6Ib445jo4IXpgvma6ZHol_ii6AHY2I2wjNiH6d-G6ZLoxanoAdjYjbCM2ADZzAD596Xoi9jchdjqseiV2Myc2ID54IXY4J7YyabY5IbYz6bYyqfIgtjUl9jCqtgAyMm0yOek2InI_4bIxLfYkcj_k8jpmcj_m8japsgBsLC_yJrIzazIyJ-4t8jCr8gDuLiwsLW4v8jVibj3h7j_w5G4_4e49pi4_4646Z64ALC_uJO43b-4v7gBuLjSv7j_ibjIvriVqL64wLO4sai_uN6_qIGo_86_qI-o_8G_qJuo97-op6jsv6ixqOK_qLuo2b-o_4Go0L-o_4uox7-o_5OowL-o_7-o06WY_-q3mP_bv5iBmP_Pv5iNmP_Ev5iXmP0BmKi_mJqYA6iYqJja\"}",
+  "filmcam:fr|2qkmhwcr|5": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"night\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":6,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2391,\"reach\":63.2,\"top\":[[\"tile.grass.name\",6605],[\"tile.stone.stone.name\",4452],[\"tile.wool.white.name\",625],[\"tile.water.name\",423],[\"tile.tallgrass.grass.name\",223],[\"tile.glowstone.name\",191]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":956,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A_______________________________________________________________________________________________________________________FnYL__7-Ch4L__7-Ch4L__7mCgYj_______________________________________GWsP_________________________0gej__8uL6ADx___WgPH_w4mA___JjYD_xLOC___________rAIKB8QGCgoHxtIL____sh5XBAZWVwbSVxIeVzY6V1pGVwIKrAvGrq_eKlf_NAJWBqwDxgKv__8wAssAAsv_WkJXqgJUBq5XBAJX_yJmV_-utle2DmgKVmpryv5WdlcYAmv____8ClZWihKTiAJX_yKqko5X_xqukv5XqrqT_6LCk_-axpL-V5LSk_-K2pP_grKS_leuKpL-V_7-V____________________________________________________________________________________________4L8AvwC_AP______________________________________________________________________________________________________________________xZ3___-__4f___-__4f___-5_4G________________________________________xlj__________________________9IE____Liz8Av___1oC__8OJv___yY2__8Sz____________6wD_gb8B__-Bv7T_____7L-_ir_AqL_Wv7-_v____8cAP8AAP___1L-_______-_v______ehT__7qo__-yrP7-_6q4__-iwP__msT-_v-S0P__itj__4Kw_v7_rij-_v_-_v____________________________________________________________________________________________-C_AL8AvwD______________________________________________________________________________________________________________________8Wd0___v9OH0___v9OH0___udOB1f______________________________________8ZbS__________________________QA5YDj___LAeXliuP____fiOkA7f__yYnrge3_xLPT___________rANOB4wXT0-Xl4-O00____-yH2cEB2dnBtNnEh9nNjtnWkdnAgtgC49jY94rZ_80A2YHYAOOA2P__zADRwADR_9aQ2daa2ADZzgnY2NnZ2NjZ2djYwAHY2OqM2YrY85DYAdnZgNgA2YDYCNnZ2NnZ2NnZ2NKR2ZnY7YPaAtja2qDYmdm_2NwA2qfYx7_Y_7_YzQDQ6QDY_7_Ymdj__7_Y____________________________________________________________________________________________________________________5b8AvwC_AP______________________________________________________________________________________________________________________xZMghxD__9mtEP_gvxCWEI0g__-KEMqTIoIyhDCBAM2_EOKWIv__ASAglyL_uRD-vxD___-XIv-5EPy_EP____________-JEP___9SeEJbw_4Yi________________________64EA___LjAD____fiQT__8mNBP_EhxDegTL_____z4Qg_____9kAEMEBEBDBhxD_____14cYwQEYGMGOGAEaGpoqhCjEhigAGM2OGNaRGMCC6AIA6OjPkRrRihjWhQjWkQjBAAiB6AAAgOiHCNeGGoQY3o4I7gAAz4EIjArdhQjLkAjWlPgB6PjBAAjOCdjYCgrY2AoK2NjAAcjIiwrKigjCjAiK-PMA-MCL-AL6CgqAyAEKyMEG2AoK2AoKyIkKhAgBAACRCJn47oLozwH4-IH6hMiA-oHIz4cIs_id6NmA-MUHyMj6-sjI-siC-gH4-IcIp_i_6Ifoh_jGAfj4gcir-JboAOGE6b_o7oH5pun_xgHo6NqE6AHp6emj2OmG6MWJ6ILpgvn_mdjhj-iE6f-q2OWF6YT54r_YyADY2Ijphfn_7QDYwYHYzYrp6abI64XYwgHY2YvphvnUv8gAyMQAyN2C2ADZyZLYv8iXyN-X2L_Iqsjmv8i4yNm_yP-DyM23yJ-4t8jCr8i5uL_I1b-4i7j_w7-4m7j2v7ipuOm_uLW43b-4v7gBuLjSv7j_ibjIvriVqL64wLO4sai_uN6_qIGo_86_qI-o_8G_qJuo97-op6jsv6ixqOK_qLuo2b-o_4Go0L-o_4uox7-o_5OowL-o_7-o06WY_-q3mP_bv5iBmP_Pv5iNmP_Ev5iXmP0BmKi_mJqYA6iYqJja\"}",
+  "filmcam:fr|2qkmhwcr|8": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"thermal\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":-110,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2589,\"reach\":49,\"top\":[[\"tile.grass.name\",9112],[\"tile.stone.stone.name\",74],[\"PhotoFrame\",17]],\"mobs\":[],\"who\":[],\"ms\":711,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A_______________________________________________________________________________________________________________________________________________________________________dAUBA___Vq0D_w6RAgoK_QL9A0YWC____________________85aV6oGFAYKFkZXIv5W0lcQAgr-V_9gAhf__k5UBgoL__7-V__________________________________________________________________________________________________________________________________________________________________________2_AL8AvwD_____________________________________________________________________________________________________________________________________________________________________________zoL____Rhf_____________________zlr_qgX8B_3-Rv8i_v7S_xAD_v7__2AB___-TvwH_____v7___________________________________________________________________________________________________________________________________________________________________________b8AvwC_AP______________________________________________________________________________________________________________________________________________________________________3QEBAf__1asB_8OkAYLTvwG_AdGF0_____________________OW2e0C1dPTkdnIv9m02dm_2f___5vZ__-_2f_____________________________Mp9j_27_Ykdj4v9iv2N2_2L_YhdjHv9j_v9j____________________________________________________________________________________________________________________________9vwC_AL8A_______________________________________________________________________________________________________________________________________________________________________dAbCw___VAcDAhbCOoIKQi6D_w6SwgnDpgKCIsJSggrABwMC9sACAhHD____uvrDMj6CDkP___________9MAsNOOoOKWuPCRqMgAqL-Ym5iVqMWGmKmIs3ipiACYxaN4v2iPaJ14w6Fov1iTWKNopFi_SIlIpFgBaGiGWKtIrzirSIZYkki_OLE4kkijOL8ojyiyOL8ovSjMoSi_GJMYsSi_GLsYzacYvwiHCL4YvwitCN2vCKf4rwjGogi_-JH4uAi_-K_43bP4neiz-Men-L_oh-i_-MK_6KHo7L_ot-jXsuij2LLoxanov9iD2L_ox7_Ym9jzv9iv2OC_2L_YAdjYz7PYp8iz2MKq2L_Igci_2Mq_yJfI-b_Ip8jpv8i3yNq_yL_Ig8jNt8ifuLfIwq_Iubi_yNW_uIu4_8O_uJu49r-4qbjpv7i1uN2_uL-4Abi40r-4_4m4yL64lai-uMCzuLGov7jev6iBqP_Ov6iPqP_Bv6ibqPe_qKeo7L-osajiv6i7qNm_qP-BqNC_qP-LqMe_qP-TqMC_qP-_qNOlmP_qt5j_27-YgZj_z7-YjZj_xL-Yl5j9AZiov5iamAOomKiY2g\"}",
+  "filmcam:fr|2qkmhwcr|9": "{\"v\":1,\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"thermal\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":45,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2633,\"reach\":64.5,\"top\":[[\"tile.grass.name\",7947],[\"tile.stone.stone.name\",2475],[\"DarkroomTable\",230],[\"tile.tallgrass.grass.name\",131],[\"tile.red_flower.poppy.name\",121],[\"tile.dirt.default.name\",5]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":900,\"av\":\"0.2.1\"},\"px\":\"R1:vwC_AL8A_________________________________________________________________________________________________________9kBgoL__9mEgv__2YSC___ZhYL__9mEgv__oIL__6CC__-ggv__oIL__6CC__-ggv__oIL__________________________-MBQED_76lA_8u_QP___________________8CD6PS_lYqV0Ino_72V_________oCGipAAhv__y4uG____4r-V_86_le8BgvHCgfGSgr-V_Ybxx7-V_8-_lf_LgZXCgasA8YGr__6MlcCFqwCVgKv_-ZCV___XgbL__9UElZWylZX__9aAlf-5lcaWlQKamquCmgCVgJr_v5XPg5r_________0r-V_4-Vwb-V_7-V____________________________________________________________________________________________________________2r8AvwC_AP_________________________________________________________________________________________________________ZAf_____ZhP___9mE____2YX____ZhP___6D___-g____oP___6D___-g____oP___6D______________________________________________________9CDP_S_v4q_0Ik__72__________wG_v4p___-cv____-C_v__Ov7_vAf-_woG_kv-_v_2Gv8e_v__Pv7__y7-__86_v_-_v___wIE___-XvwA_v7__v7___________________________________________________________________________________________________________________________________9-_AL8AvwD_________________________________________________________________________________________________________2QHT0___2YTT___ZhNP__9mF0___2YTT__-g0___oNP__6DT__-g0___oNP__6DT__-g0___________________________4wEBAf_vqQH_y78B____________________wADlguP0v9mK2dCJ4f-92c-A5Ybj________4IDUgNCH0QDT___LidQA0____-O_2f_Ov9nvAdPjwgDlwJLTv9n9AePlzr_Z_8-_2f_LgdnCgdgA44HY__6M2cCF2ADZgNjOgNjACNjY2djY2djZ2P_GANXPkNnaANjEqtj_x4HRzb_YkdjQANXfBNnZ0dnZv9iv2N2_2L_Yg9jGgNmT2ALa2tiC2gDYgNr_v9jPg9r_________0r_Y_4_Ywb_Y_7_Y____________________________________________________________________________________________________________2r8AvwC_AP_________________________________________________________________________________________________________ZARAQ___ZhBD__9mEEP__2YUQ___ZhBD__6AQ__-aEIMg___ZhCD__9iFIv__hhDFjyL__9mAIoEy___ZhDD_8wAQ2QAi____________jxD___________8DAADAwP_vh8CZ0IPA_4IixoWwo8D___-kEP______________74MA9Ke4osjQiQDJgyDdrZidqP_LmHipiIaY_8GAMsSnaKN4_8upWI5og_CIAAFoaP_LpEiTWIzw_8-WOKFIzgFYWP_EvzjQAUhI5oQgy4gqriiQOM4BODiQEMeJEMaUKr8oASgo94YYlhqwGN8BKCjakBj_mBjfgRjCgegAAIDoANjGgwiWCqoI5QEYGMGMGMCF6AAIgOiLCMCA2MAI2NgK2NgKyArI8ZAIwQAAz4YYhwjaAtgKCoDIAQoKgMiA-gHIyIL6nfilCNCOCIIAzIj4ANiC-oHIB_rIyPr4yPjItvjQAADMkggCAAgIxQD4wIv4ANiC-MEC-MjIv_iI-N2J-OYCyOjIm-ix-MaACJP40YPoANiC6MEC6MjItui9-Jfo_47o7Jvo_5no16XoygTY2MjYyJ7YsujFqeiH2MEA2MGy2L_ox5PY-4nY853Y_4_Y4KbYxgLI2Mj_jNjPqNiAyMelyLPYwqrYv8iByL_Yyr_Il8j5v8inyOm_yLfI2r_Iv8iDyM23yJ-4t8jCr8i5uL_I1b-4i7j_w7-4m7j2v7ipuOm_uLW43b-4v7gBuLjSv7j_ibjIvriVqL64wLO4sai_uN6_qIGo_86_qI-o_8G_qJuo97-op6jsv6ixqOK_qLuo2b-o_4Go0L-o_4uox7-o_5OowL-o_7-o06WY_-q3mP_bv5iBmP_Pv5iNmP_Ev5iXmP0BmKi_mJqYA6iYqJja\"}"
+ },
+ "player": {
+  "filmcam:pref.seen": true
+ },
+ "items": {
+  "cameraHalf": {
+   "typeId": "filmcam:camera",
+   "lore": [
+    {
+     "with": {
+      "rawtext": [
+       {
+        "text": "5"
+       },
+       {
+        "text": "12"
+       },
+       {
+        "translate": "filmcam.mode.thermal"
+       }
+      ]
+     },
+     "translate": "filmcam.msg.menu.film"
+    }
+   ],
+   "props": {
+    "filmcam:cam": "{\"v\":1,\"id\":\"8irjkzz4\",\"mode\":\"thermal\",\"zoom\":2,\"film\":{\"roll\":\"i224d5io\",\"n\":5,\"cap\":12,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"m\":\"p1p1nhnht2\"}}"
+   }
+  },
+  "cameraPart": {
+   "typeId": "filmcam:camera",
+   "lore": [
+    {
+     "with": {
+      "rawtext": [
+       {
+        "text": "6"
+       },
+       {
+        "text": "12"
+       },
+       {
+        "translate": "filmcam.mode.thermal"
+       }
+      ]
+     },
+     "translate": "filmcam.msg.menu.film"
+    }
+   ],
+   "props": {
+    "filmcam:cam": "{\"v\":1,\"id\":\"122jng0z\",\"mode\":\"thermal\",\"zoom\":1,\"film\":{\"roll\":\"gmlqbiqj\",\"n\":6,\"cap\":12,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"m\":\"p1p1n1n1t1t1\",\"dev\":[0,1,2,4]}}"
+   }
+  },
+  "film": {
+   "typeId": "filmcam:exposed_film",
+   "lore": [
+    {
+     "with": {
+      "rawtext": [
+       {
+        "text": "12"
+       },
+       {
+        "text": "SimKid"
+       }
+      ]
+     },
+     "translate": "filmcam.lore.film"
+    }
+   ],
+   "props": {
+    "filmcam:film": "{\"v\":1,\"roll\":\"aqhb9jzl\",\"cap\":12,\"shot\":12,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"t0\":1350,\"t1\":2006,\"fr\":[0,1,2,3,4,5,6,7,8,9,10,11],\"m\":\"p1p1p1p1n1n1n1n1t1t1t1t1\"}"
+   }
+  },
+  "filmPartial": {
+   "typeId": "filmcam:exposed_film",
+   "lore": [
+    {
+     "with": {
+      "rawtext": [
+       {
+        "text": "4"
+       },
+       {
+        "text": "SimKid"
+       }
+      ]
+     },
+     "translate": "filmcam.lore.film"
+    }
+   ],
+   "props": {
+    "filmcam:film": "{\"v\":1,\"roll\":\"2qkmhwcr\",\"cap\":12,\"shot\":12,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"t0\":2093,\"t1\":2749,\"fr\":[6,7,10,11],\"m\":\"------------n1n1----t1t1\"}"
+   }
+  },
+  "snapshotBw": {
+   "typeId": "filmcam:snapshot_bw",
+   "lore": [
+    {
+     "rawtext": [
+      {
+       "translate": "filmcam.process.bw"
+      },
+      {
+       "text": " ∙ "
+      },
+      {
+       "translate": "filmcam.mode.plain"
+      },
+      {
+       "text": " ∙ "
+      },
+      {
+       "text": "1×"
+      }
+     ]
+    },
+    {
+     "rawtext": [
+      {
+       "text": "SimKid"
+      },
+      {
+       "text": " ∙ "
+      },
+      {
+       "with": {
+        "rawtext": [
+         {
+          "text": "0"
+         },
+         {
+          "translate": "filmcam.msg.caption.tod.day"
+         }
+        ]
+       },
+       "translate": "filmcam.msg.caption.day"
+      }
+     ]
+    }
+   ],
+   "props": {
+    "filmcam:pic": "P2:FBBcEMoQZRC8EFgQ5RA_EFQQqBCIEKUQYRBeEF8QYBBiEGMQZBBmEGcQ0r8BvwG_Af__________________________________________________________________________________________________________________65QC___ZlgL__7EC__-xAv__sQL__7IC__-bAv________________________________8AApcD_________________________-cDFAoBAfyAAAkMDQ4LDxARAhIT_8oCCQgIiQH1hwD_zQEICP___-SPBfmAAgEKCv___________-kIAgkJCAgCAgkJgAj_zAAA_92rAMsAAIEF9YUAwQEAAMK_ANQAAMiAANeQAMGDBwIIBwe-AM-QAP___4UAxgAA__-SAP_VkgD__8CWAO6GBr8AoQDDqAD_vwD_____3QALiwSjAP_OAAujBL8A6a8E___YvwD________OvwD____rvwD_yL8A_8e_AP-_AP_____________________________________________________________________________________0",
+    "filmcam:snap": "{\"v\":1,\"p\":\"bw\",\"roll\":\"2qkmhwcr\",\"fr\":1,\"dev\":{\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"day\":0},\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"plain\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":12,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2142,\"reach\":63.1,\"top\":[[\"tile.grass.name\",6806],[\"tile.stone.stone.name\",4090],[\"tile.wool.white.name\",656],[\"tile.water.name\",409],[\"tile.glowstone.name\",219],[\"tile.tallgrass.grass.name\",150]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":910,\"av\":\"0.2.1\"}}"
+   }
+  },
+  "snapshotColor": {
+   "typeId": "filmcam:snapshot_color",
+   "lore": [
+    {
+     "rawtext": [
+      {
+       "translate": "filmcam.process.color"
+      },
+      {
+       "text": " ∙ "
+      },
+      {
+       "translate": "filmcam.mode.plain"
+      },
+      {
+       "text": " ∙ "
+      },
+      {
+       "text": "1×"
+      }
+     ]
+    },
+    {
+     "rawtext": [
+      {
+       "text": "SimKid"
+      },
+      {
+       "text": " ∙ "
+      },
+      {
+       "with": {
+        "rawtext": [
+         {
+          "text": "0"
+         },
+         {
+          "translate": "filmcam.msg.caption.tod.day"
+         }
+        ]
+       },
+       "translate": "filmcam.msg.caption.day"
+      }
+     ]
+    }
+   ],
+   "props": {
+    "filmcam:pic": "P2:DQeFC98IiAzMBokN3QxUDLoEcwu7CqkHlgl1CJa_Ab8BvwH_________________________________________________________________________________________________________2QECAv__2YcC___ZiAL__9mIAv__pAL__6MC__-kAv__pAL__6QC__-jAv__pAL__5wC_______________________rmwP__5sD__________________________KCBe2mAIMLAA3zgAmABYEHAAX_mgD4AAr_________zoMF_______fsADzBAIKBwUFggeZAr8A-AAKgwfHvwD_z78A_8CNAMCCBgAHgAb_-JQAxQEGAP__zoAMxAAM__-PAAIMAADDAAD__5IA___ZgwgCAAgI_____9GYAP_0pAD_6LAAxL8AvwC_AP___9eFBP__yowE___YvwD________OvwD________OvwD_178A_9G_AP-_AP___________________________________________________________________________-M",
+    "filmcam:snap": "{\"v\":1,\"p\":\"color\",\"roll\":\"2qkmhwcr\",\"fr\":3,\"dev\":{\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"day\":0},\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"plain\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":28,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2238,\"reach\":64.5,\"top\":[[\"tile.grass.name\",7486],[\"tile.stone.stone.name\",2896],[\"tile.wool.white.name\",919],[\"tile.tallgrass.grass.name\",137],[\"tile.water.name\",128],[\"tile.red_flower.poppy.name\",78]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":864,\"av\":\"0.2.1\"}}"
+   }
+  },
+  "snapshotNight": {
+   "typeId": "filmcam:snapshot_night",
+   "lore": [
+    {
+     "rawtext": [
+      {
+       "translate": "filmcam.process.night"
+      },
+      {
+       "text": " ∙ "
+      },
+      {
+       "translate": "filmcam.mode.night"
+      },
+      {
+       "text": " ∙ "
+      },
+      {
+       "text": "1×"
+      }
+     ]
+    },
+    {
+     "rawtext": [
+      {
+       "text": "SimKid"
+      },
+      {
+       "text": " ∙ "
+      },
+      {
+       "with": {
+        "rawtext": [
+         {
+          "text": "0"
+         },
+         {
+          "translate": "filmcam.msg.caption.tod.day"
+         }
+        ]
+       },
+       "translate": "filmcam.msg.caption.day"
+      }
+     ]
+    }
+   ],
+   "props": {
+    "filmcam:pic": "P2:CQKDDfwCkwfXC-oBYgjoBsYCYgS0vwG_Ab8B_______________________________________________________________________________________________________________________FnQL__78ChwL__78ChwL__7kCgQX_______________________________________GWA__________________________0AAeABv__ywEHB4kGAAf__9aAB__DiQT__8mNBP_EswL__________-sAAoEHBQICCQkHB7QC____7IcAwQEAAMG0AMSHAM2OANaRAMCCAAAHtQDBigD_0QEAB___kAD_2pAA670A05kA_-utAO2DCAIACAi_AL8A2QAI_____-wAAP__mQD__78A____________________________________________________________________________________________________________________5Q",
+    "filmcam:snap": "{\"v\":1,\"p\":\"night\",\"roll\":\"2qkmhwcr\",\"fr\":5,\"dev\":{\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"day\":0},\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"night\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":6,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2391,\"reach\":63.2,\"top\":[[\"tile.grass.name\",6605],[\"tile.stone.stone.name\",4452],[\"tile.wool.white.name\",625],[\"tile.water.name\",423],[\"tile.tallgrass.grass.name\",223],[\"tile.glowstone.name\",191]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":956,\"av\":\"0.2.1\"}}"
+   }
+  },
+  "snapshotIr": {
+   "typeId": "filmcam:snapshot_ir",
+   "lore": [
+    {
+     "rawtext": [
+      {
+       "translate": "filmcam.process.ir"
+      },
+      {
+       "text": " ∙ "
+      },
+      {
+       "translate": "filmcam.mode.thermal"
+      },
+      {
+       "text": " ∙ "
+      },
+      {
+       "text": "1×"
+      }
+     ]
+    },
+    {
+     "rawtext": [
+      {
+       "text": "SimKid"
+      },
+      {
+       "text": " ∙ "
+      },
+      {
+       "with": {
+        "rawtext": [
+         {
+          "text": "0"
+         },
+         {
+          "translate": "filmcam.msg.caption.tod.day"
+         }
+        ]
+       },
+       "translate": "filmcam.msg.caption.day"
+      }
+     ]
+    }
+   ],
+   "props": {
+    "filmcam:pic": "P2:BA5mAAAJCwUJDoO_Ab8BvwH_________________________________________________________________________________________________________2QECAv__2YQC___ZhAL__9mFAv__2YQC__-gAv__oAL__6AC__-gAv__oAL__6AC__-gAv__________________________4wEDA__vqQP_y78D____________________wIME9L8AigDQiQT_vQD________-jgL_______6_AP_OvwDvAALHkgK_AP_OvwD_z78A_8uBAMKBAP__wYwAwL8A_8OQAP__14EC___VAgAAAr8A_9i_ALwAxr8A_78A_____________________________________________________________________________________________________________________________wAA",
+    "filmcam:snap": "{\"v\":1,\"p\":\"ir\",\"roll\":\"2qkmhwcr\",\"fr\":9,\"dev\":{\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"day\":0},\"h\":{\"v\":1,\"w\":160,\"h\":120,\"pal\":1,\"mode\":\"thermal\",\"zoom\":1,\"vfov\":60,\"tele\":0,\"dim\":\"minecraft:overworld\",\"biome\":\"minecraft:plains\",\"tod\":4000,\"day\":0,\"moon\":0,\"wx\":\"clear\",\"uw\":0,\"eye\":[46.5,-58.48,35.5],\"yaw\":45,\"pitch\":0,\"by\":\"SimKid\",\"byId\":\"-8589934588\",\"at\":4000,\"tick\":2633,\"reach\":64.5,\"top\":[[\"tile.grass.name\",7947],[\"tile.stone.stone.name\",2475],[\"DarkroomTable\",230],[\"tile.tallgrass.grass.name\",131],[\"tile.red_flower.poppy.name\",121],[\"tile.dirt.default.name\",5]],\"mobs\":[[\"entity.sheep.name\",1]],\"who\":[],\"ms\":900,\"av\":\"0.2.1\"}}"
+   }
+  }
+ },
+ "blocks": {
+  "66,-60,44": {
+   "typeId": "filmcam:photo_frame",
+   "states": {
+    "filmcam:pic": 2,
+    "minecraft:block_face": "north"
+   }
+  },
+  "68,-60,44": {
+   "typeId": "filmcam:photo_frame",
+   "states": {
+    "filmcam:pic": 1,
+    "minecraft:block_face": "north"
+   }
+  },
+  "70,-60,44": {
+   "typeId": "filmcam:photo_frame",
+   "states": {
+    "filmcam:pic": 3,
+    "minecraft:block_face": "north"
+   }
+  },
+  "72,-60,44": {
+   "typeId": "filmcam:photo_frame",
+   "states": {
+    "filmcam:pic": 4,
+    "minecraft:block_face": "north"
+   }
+  }
+ },
+ "developed": {
+  "filmcam:fr|i224d5io|0": {
+   "color": "c595122dda3de502",
+   "bw": "7e15ede89e608ade",
+   "night": "3dc4084274202812",
+   "ir": "a2f9bbc392a3c594",
+   "negative": "667c1217e47477e2"
+  },
+  "filmcam:fr|i224d5io|1": {
+   "color": "20cb843c9a7c7a10",
+   "bw": "c15f39cd05bad0dc",
+   "night": "7feab0c3a7ff8709",
+   "ir": "9479ef8005f276c2",
+   "negative": "f8495cdbc0b74cbc"
+  },
+  "filmcam:fr|i224d5io|2": {
+   "color": "415c970e4948f8ce",
+   "bw": "150dc6dcdde14293",
+   "night": "8ee1400bbdb787d8",
+   "ir": "e45cf1cee5825b53",
+   "negative": "32c118c3f11cf89c"
+  },
+  "filmcam:fr|i224d5io|3": {
+   "color": "6004142aa694ae87",
+   "bw": "8bc9ce93b56e9394",
+   "night": "6443da5a80a9d977",
+   "ir": "c2f7a21c915f3f3e",
+   "negative": "c31a83cae66a8fe7"
+  },
+  "filmcam:fr|i224d5io|4": {
+   "color": "b99b3f2a6c011be6",
+   "bw": "c522a0af3d7b9014",
+   "night": "dc1926ced2137d3c",
+   "ir": "3595e107c855742b",
+   "negative": "0f0813f66dbb3f9a"
+  },
+  "filmcam:fr|aqhb9jzl|0": {
+   "color": "39c0769088cc2006",
+   "bw": "8b277c736f6c0d7c",
+   "night": "4a7988b09bb3db12",
+   "ir": "4082b5ec4db5ce6c",
+   "negative": "a209bbe5f60a7173"
+  },
+  "filmcam:fr|gmlqbiqj|3": {
+   "color": "4c12dc814f48fb1d",
+   "bw": "4ef8a0a90a6de693",
+   "night": "bc526e06c0736c0e",
+   "ir": "a706d65f0b72ede9",
+   "negative": "c238c258df979873"
+  },
+  "filmcam:fr|gmlqbiqj|5": {
+   "color": "83d81c896c48d685",
+   "bw": "966732f43b092b7d",
+   "night": "a9dca4dba83760c1",
+   "ir": "afe5d142fa712434",
+   "negative": "5e86502fa24e08aa"
+  },
+  "filmcam:fr|2qkmhwcr|6": {
+   "color": "cbc68c9bb2207113",
+   "bw": "baea14e893712bea",
+   "night": "bfd2dd2c2cba1536",
+   "ir": "4ba92c3851aecc01",
+   "negative": "20e9a681cfd32233"
+  },
+  "filmcam:fr|2qkmhwcr|7": {
+   "color": "ee63608f7082226b",
+   "bw": "0c50f9b725d65b38",
+   "night": "e71636658ed54dee",
+   "ir": "7c90e0e41a215235",
+   "negative": "aa65ede360dab070"
+  },
+  "filmcam:fr|2qkmhwcr|10": {
+   "color": "f9c7ca116ccae121",
+   "bw": "b665e6f170b38756",
+   "night": "fe77285c4fbef3ea",
+   "ir": "3050ede0a74f87a8",
+   "negative": "75f3f9c97bfdb420"
+  },
+  "filmcam:fr|2qkmhwcr|11": {
+   "color": "05f606d43e55b00f",
+   "bw": "b2d0e36f4ea90727",
+   "night": "05ad1b8f7b8169a6",
+   "ir": "02bb59ac7aedb8e9",
+   "negative": "2191f10d04877a7a"
+  },
+  "filmcam:fr|2qkmhwcr|0": {
+   "color": "55f3ef88e1ac260c",
+   "bw": "7e15ede89e608ade",
+   "night": "3dc4084274202812",
+   "ir": "6cb7e98998c2dec0",
+   "negative": "01a7a7009ec02d1e"
+  },
+  "filmcam:fr|2qkmhwcr|1": {
+   "color": "831324d7a5274e27",
+   "bw": "c15f39cd05bad0dc",
+   "night": "7feab0c3a7ff8709",
+   "ir": "d2210243ef43f4e4",
+   "negative": "e9caca7fcc7f9cb5"
+  },
+  "filmcam:fr|2qkmhwcr|2": {
+   "color": "e78ad573c4f19206",
+   "bw": "851bdccaba01ad73",
+   "night": "c66754c6e14bdf48",
+   "ir": "797724de921e3a82",
+   "negative": "0456e90b7687015d"
+  },
+  "filmcam:fr|2qkmhwcr|3": {
+   "color": "54295946a11d1700",
+   "bw": "5308c847b020bd9e",
+   "night": "eb26b8549de3db9c",
+   "ir": "bbc8870949881ed4",
+   "negative": "03f7e6c6998079b7"
+  },
+  "filmcam:fr|2qkmhwcr|4": {
+   "color": "2e5fd92d32b4c4ef",
+   "bw": "bd1038708cf5fc67",
+   "night": "33027f911ced1e87",
+   "ir": "5f76dd181aeb24ff",
+   "negative": "d93d6c760cc3e532"
+  },
+  "filmcam:fr|2qkmhwcr|5": {
+   "color": "f393ea2dce5890b6",
+   "bw": "7f8afca18a2fffaa",
+   "night": "6c4519c914bdcd84",
+   "ir": "e5bfa57bb0847daf",
+   "negative": "40a1cccaadefee05"
+  },
+  "filmcam:fr|2qkmhwcr|8": {
+   "color": "4c12dc814f48fb1d",
+   "bw": "4ef8a0a90a6de693",
+   "night": "bc526e06c0736c0e",
+   "ir": "a706d65f0b72ede9",
+   "negative": "c238c258df979873"
+  },
+  "filmcam:fr|2qkmhwcr|9": {
+   "color": "8afdbc4ffa850162",
+   "bw": "ec4cccfb41ad02a9",
+   "night": "31481ab7008a8e9b",
+   "ir": "8e448b57e23b8952",
+   "negative": "e433f5dbe48616f0"
+  }
+ }
+}

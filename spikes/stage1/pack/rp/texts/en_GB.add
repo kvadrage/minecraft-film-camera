@@ -1,0 +1,10 @@
+FilmCamera=Film Camera
+FilmRoll=Film Roll
+ExposedFilm=Exposed Film
+Snapshot=Snapshot
+DarkroomTable=Darkroom Table
+PhotoFrame=Photo Frame
+NightDeveloper=Night Developer
+InfraredDeveloper=Infrared Developer
+filmcam.action.camera=Aim / Shoot
+filmcam.action.look=Look

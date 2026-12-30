@@ -1,0 +1,30 @@
+{
+    "format_version": "1.20.10",
+    "minecraft:recipe_shaped": {
+        "description": {
+            "identifier": "filmcam:darkroom_table_recipe"
+        },
+        "tags": ["crafting_table"],
+        "pattern": ["RB", "##", "##"],
+        "key": {
+            "R": {
+                "item": "minecraft:red_stained_glass_pane"
+            },
+            "B": {
+                "item": "minecraft:glass_bottle"
+            },
+            "#": {
+                "tag": "minecraft:planks"
+            }
+        },
+        "unlock": [
+            {
+                "item": "filmcam:exposed_film"
+            }
+        ],
+        "result": {
+            "item": "filmcam:darkroom_table",
+            "count": 1
+        }
+    }
+}

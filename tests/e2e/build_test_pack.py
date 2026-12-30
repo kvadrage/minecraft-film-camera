@@ -2,22 +2,25 @@
 """Build the TEST variant of the behavior pack into tests/e2e/.build/filmcam_bp.
 
 The test variant is the real pack (src/behavior_pack) plus:
-  * scripts/e2e_entry.js + scripts/e2e_tests.js from tests/e2e/scripts
+  * every tests/e2e/scripts/*.js (e2e_entry.js, the harness, the fixtures, one test file per area)
   * a manifest whose script entry is e2e_entry.js and that also depends on
     @minecraft/server-gametest (needed for simulated players).
+With E2E_ENDURANCE set (run.sh --endurance) the entry also loads e2e_endurance.js, which gets that value as its OPTIONS
+and @minecraft/debug-utilities (the script engine's own memory figures).
 
 Simulated players only show up as real Player objects in packs that themselves bind
 @minecraft/server-gametest, so the tests must live inside the same pack as the addon.
 Never ship this build.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SRC = ROOT / "src" / "behavior_pack"
-OUT = HERE / ".build" / "filmcam_bp"
+OUT = HERE / os.environ.get("E2E_BUILD", ".build") / "filmcam_bp"   # run.sh sets E2E_BUILD per slot
 
 server_version = sys.argv[1] if len(sys.argv) > 1 else None
 
@@ -53,6 +56,14 @@ if server_version:
         if d.get("module_name") == "@minecraft/server":
             d["version"] = server_version
 deps.append({"module_name": "@minecraft/server-gametest", "version": "1.0.0-beta"})
+endurance = os.environ.get("E2E_ENDURANCE")
+if endurance:
+    deps.append({"module_name": "@minecraft/debug-utilities", "version": "1.0.0-beta"})
+    with open(OUT / "scripts" / "e2e_entry.js", "a") as fh:
+        fh.write('import "./e2e_endurance.js";\n')
+    options = OUT / "scripts" / "e2e_endurance_options.js"
+    options.write_text(f"export const OPTIONS = {json.dumps(endurance)};\n")
+    wanted.add(options.resolve())
 (OUT / "manifest.json").write_text(json.dumps(manifest, indent=4))
 wanted.add((OUT / "manifest.json").resolve())
 for f in sorted(OUT.rglob("*"), reverse=True):  # drop files that no longer exist in src

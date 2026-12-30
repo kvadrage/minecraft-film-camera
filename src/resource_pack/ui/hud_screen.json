@@ -1,0 +1,191 @@
+{
+  "namespace": "hud",
+  "root_panel": {
+    "modifications": [
+      {
+        "array_name": "controls",
+        "operation": "insert_back",
+        "value": [
+          {
+            "filmcam_vf@hud.filmcam_vf": {}
+          }
+        ]
+      }
+    ]
+  },
+  "hud_title_text/title_frame/title_background": {
+    "modifications": [
+      {
+        "array_name": "bindings",
+        "operation": "insert_back",
+        "value": [
+          {
+            "binding_name": "#hud_title_text_string"
+          },
+          {
+            "binding_type": "view",
+            "source_property_name": "(not ((#hud_title_text_string = '§f§c§1') or (#hud_title_text_string = '§f§c§2') or (#hud_title_text_string = '§f§c§3') or (#hud_title_text_string = '§r')))",
+            "target_property_name": "#visible"
+          }
+        ]
+      }
+    ]
+  },
+  "hud_title_text/title_frame/title": {
+    "modifications": [
+      {
+        "array_name": "bindings",
+        "operation": "insert_back",
+        "value": [
+          {
+            "binding_name": "#hud_title_text_string"
+          },
+          {
+            "binding_type": "view",
+            "source_property_name": "(not ((#hud_title_text_string = '§f§c§1') or (#hud_title_text_string = '§f§c§2') or (#hud_title_text_string = '§f§c§3') or (#hud_title_text_string = '§r')))",
+            "target_property_name": "#visible"
+          }
+        ]
+      }
+    ]
+  },
+  "filmcam_vf": {
+    "type": "panel",
+    "size": [
+      "100%",
+      "100%"
+    ],
+    "layer": 1,
+    "controls": [
+      {
+        "filmcam_vf_plain@hud.filmcam_vf_plain": {}
+      },
+      {
+        "filmcam_vf_night@hud.filmcam_vf_night": {}
+      },
+      {
+        "filmcam_vf_thermal@hud.filmcam_vf_thermal": {}
+      }
+    ]
+  },
+  "filmcam_vf_mask": {
+    "type": "image",
+    "texture": "textures/ui/filmcam/vf_mask",
+    "size": [
+      "fill",
+      "100%"
+    ],
+    "keep_ratio": false
+  },
+  "filmcam_vf_plain": {
+    "type": "stack_panel",
+    "orientation": "horizontal",
+    "size": [
+      "100%",
+      "100%"
+    ],
+    "controls": [
+      {
+        "filmcam_vf_mask_left@hud.filmcam_vf_mask": {}
+      },
+      {
+        "filmcam_vf_window": {
+          "type": "image",
+          "texture": "textures/ui/filmcam/vf_plain",
+          "size": [
+            "133.33%y",
+            "100%"
+          ],
+          "keep_ratio": false
+        }
+      },
+      {
+        "filmcam_vf_mask_right@hud.filmcam_vf_mask": {}
+      }
+    ],
+    "bindings": [
+      {
+        "binding_name": "#hud_title_text_string"
+      },
+      {
+        "binding_type": "view",
+        "source_property_name": "(#hud_title_text_string = '§f§c§1')",
+        "target_property_name": "#visible"
+      }
+    ]
+  },
+  "filmcam_vf_night": {
+    "type": "stack_panel",
+    "orientation": "horizontal",
+    "size": [
+      "100%",
+      "100%"
+    ],
+    "controls": [
+      {
+        "filmcam_vf_mask_left@hud.filmcam_vf_mask": {}
+      },
+      {
+        "filmcam_vf_window": {
+          "type": "image",
+          "texture": "textures/ui/filmcam/vf_night",
+          "size": [
+            "133.33%y",
+            "100%"
+          ],
+          "keep_ratio": false
+        }
+      },
+      {
+        "filmcam_vf_mask_right@hud.filmcam_vf_mask": {}
+      }
+    ],
+    "bindings": [
+      {
+        "binding_name": "#hud_title_text_string"
+      },
+      {
+        "binding_type": "view",
+        "source_property_name": "(#hud_title_text_string = '§f§c§2')",
+        "target_property_name": "#visible"
+      }
+    ]
+  },
+  "filmcam_vf_thermal": {
+    "type": "stack_panel",
+    "orientation": "horizontal",
+    "size": [
+      "100%",
+      "100%"
+    ],
+    "controls": [
+      {
+        "filmcam_vf_mask_left@hud.filmcam_vf_mask": {}
+      },
+      {
+        "filmcam_vf_window": {
+          "type": "image",
+          "texture": "textures/ui/filmcam/vf_thermal",
+          "size": [
+            "133.33%y",
+            "100%"
+          ],
+          "keep_ratio": false
+        }
+      },
+      {
+        "filmcam_vf_mask_right@hud.filmcam_vf_mask": {}
+      }
+    ],
+    "bindings": [
+      {
+        "binding_name": "#hud_title_text_string"
+      },
+      {
+        "binding_type": "view",
+        "source_property_name": "(#hud_title_text_string = '§f§c§3')",
+        "target_property_name": "#visible"
+      }
+    ]
+  }
+}

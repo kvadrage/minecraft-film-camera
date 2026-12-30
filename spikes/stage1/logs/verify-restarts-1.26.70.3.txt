@@ -1,0 +1,15 @@
+== VERIFY graceful restart (verifier, 1.26.70.3)  (BDS 1.26.70.3, 2026-12-13T09:50:39Z)
+host wall: docker stop 1797155427931→1797155428443 = 512 ms; docker start → FILMCAM_S1_LOADED = 9095 ms
+stop requested:  2026-12-13 09:50:27.971
+stopping:        2026-12-13 09:50:28.024
+runner done:     2026-12-13T09:50:28.319Z	INFO	mc-server-
+quit correctly:  1 line(s)
+starting server: 2026-12-13 09:50:29.343
+level name:      [2026-12-13 09:50:29:350 INFO] Level Name: filmcam-vfy
+server started:  2026-12-13 09:50:36.370
+addon loaded:    2026-12-13 09:50:36.554
+s14 boot:        {"moduleT":1797155433320,"moduleIso":"2026-12-13T09:50:33.320Z","loadIso":"2026-12-13T09:50:36.554Z","msModuleToLoad":3234,"tick":5718,"ids":13,"idsMs":0,"totalBytes":262529,"totalMs":0,"manifests":[]}
+s1 loaded:       2026-12-13 09:50:37.415
+durations: Starting Server → Server started 7027 ms; → worldLoad (S14 boot) 7213 ms; → FILMCAM_S1_LOADED 8072 ms
+db: 420 KB
+

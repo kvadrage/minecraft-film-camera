@@ -1,0 +1,9 @@
+{
+  "format_version": "1.21.100",
+  "minecraft:block": {
+    "description": {"identifier": "filmcam:s1_control_bad_block", "states": {"filmcam:x": {"values": {"min": 0, "max": 1}}}},
+    "components": {"minecraft:geometry": "minecraft:geometry.full_block", "filmcam:unregistered_component": {},
+                   "minecraft:material_instances": {"sideways": {"texture": "stone"}}},
+    "permutations": [{"condition": "q.block_state('filmcam:x') == 1", "components": {"minecraft:transformation": {"rotation": [0, 45, 0]}}}]
+  }
+}

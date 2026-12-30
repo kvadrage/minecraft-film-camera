@@ -1,0 +1,9 @@
+# retail 1.26.70.3 (Android emulator 2400x1080, touch) vs scene BDS 1.26.70.3 — raw measurements (2026-12-13)
+# particle size calibration: cal op, filmcam:heat_b variable.size 0.25/0.5/1.0 at 6 blocks, raised 1x (FOV 60), capture th2-30-cal-heatb-6.png
+size 1.0 disc: visible height 273 px (column x=1274); 1 block at 6 blocks = 155.9 px at FOV 60 on 1080 px
+  -> billboard full width = 2 x variable.size (visible disc ~1.75 blocks of a 2.0-block billboard; heat_b alpha reaches 0 at r 7.5/8)
+{"op":"ptest","result":{"32":"ok","48":"ok","64":"ok","72":"ok","80":"Trying to access location (0.0, -59.0, 80.0) which is not in a chunk currently loaded and ","96":"Trying to access location (0.0, -59.0, 96.0) which is not in a chunk currently loaded and ","128":"Trying to access location (0.0, -59.0, 128.0) which is not in a chunk currently loaded and","32_ticking":true,"48_ticking":true,"64_ticking":true,"72_ticking":true,"80_ticking":false,"96_ticking":false,"128_ticking":false}}
+{"op":"track","result":{"tracking":100,"anchor":{"x":0.5,"y":-49.98,"z":0.5}}}
+{"track":{"maxH":0,"maxV":0,"maxHa":0,"maxVa":0,"flyingTicks":100,"groundTicks":0,"raisedTicks":0,"lowered":{"at":0,"why":"release"},"ys":[0,0,0,0,0,0,0,0,0,0],"tag":"hover-unlocked"},"n":100,"end":{"who":"<p0>","loc":{"x":0.5,"y":-49.98,"z":0.5},"head":{"x":0.5,"y":-48.46,"z":0.5},"rot":{"x":0,"y":-180,"z":0},"gm":"Creative","ground":false,"flying":true,"gliding":false,"sneaking":false,"vel":{"x"
+{"op":"track","result":{"tracking":200,"anchor":{"x":0.5,"y":-49.98,"z":0.5}}}
+{"track":{"maxH":0,"maxV":0,"maxHa":0,"maxVa":0,"flyingTicks":200,"groundTicks":0,"raisedTicks":200,"lowered":null,"ys":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tag":"raised-flying-locked"},"n":200,"end":{"who":"<p0>","loc":{"x":0.5,"y":-49.98,"z":0.5},"head":{"x":0.5,"y":-48.46,"z":0.5},"rot":{"x":0,"y":-180,"z":0},"gm":"Creative","ground":false,"flying":true,"gliding":false,"sneaking":false,"v

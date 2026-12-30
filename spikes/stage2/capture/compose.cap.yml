@@ -1,0 +1,11 @@
+# Stage-2 capture spike override for tests/e2e/docker-compose.yml (E2E slot 4 by default: container filmcam-bds-s4).
+# A separate FLAT creative world (filmcam-cap) and the spike pack mounted as the development BP.
+# Used by spikes/stage2/capture/run.sh: docker compose -p filmcam-e2e-s4 -f tests/e2e/docker-compose.yml -f compose.cap.yml
+services:
+  bds:
+    environment:
+      LEVEL_NAME: "${CAP_LEVEL:-filmcam-cap}"
+      LEVEL_TYPE: "flat"
+      GAMEMODE: "creative"
+    volumes:
+      - "${CAP_BP_DIR:?CAP_BP_DIR must be set by run.sh}:/data/development_behavior_packs/filmcam_bp"

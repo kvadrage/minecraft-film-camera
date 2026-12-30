@@ -1,0 +1,19 @@
+{
+    "format_version": "1.21.120",
+    "minecraft:item": {
+        "description": {
+            "identifier": "filmcam:exposed_film",
+            "menu_category": {
+                "category": "none"
+            }
+        },
+        "components": {
+            "minecraft:icon": "filmcam_exposed_film",
+            "minecraft:display_name": {
+                "value": "ExposedFilm"
+            },
+            "minecraft:max_stack_size": 1,
+            "minecraft:interact_button": "filmcam.action.look"
+        }
+    }
+}

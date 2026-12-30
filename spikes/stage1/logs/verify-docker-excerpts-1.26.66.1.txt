@@ -1,0 +1,76 @@
+# VERIFY (2026-12-13, verifier) BDS 1.26.66.1 (BOTS=1 server: cheats off, raknet), world filmcam-vfy. Excerpts of 'docker logs filmcam-bds'
+# (the full log was not kept). Op answers: logs/ops-1.26.66.1-verify.jsonl; bot records: logs/verify-bots-1.26.66.1.jsonl.
+
+## Boots (Starting Server → Server started) and stops
+[2026-12-13 09:27:15:648 INFO] Starting Server
+[2026-12-13 09:27:18:891 INFO] Starting Server
+[2026-12-13 09:27:26:438 INFO] Server started.
+[2026-12-13 09:32:03:626 INFO] Stopping server...
+Quit correctly
+[2026-12-13 09:32:05:330 INFO] Starting Server
+[2026-12-13 09:32:12:130 INFO] Server started.
+[2026-12-13 09:32:58:255 INFO] Starting Server
+[2026-12-13 09:33:04:661 INFO] Server started.
+[2026-12-13 09:38:51:496 INFO] Stopping server...
+Quit correctly
+[2026-12-13 09:38:53:729 INFO] Starting Server
+[2026-12-13 09:39:01:198 INFO] Server started.
+[2026-12-13 09:39:58:567 INFO] Stopping server...
+Quit correctly
+[2026-12-13 09:40:00:123 INFO] Starting Server
+[2026-12-13 09:40:06:840 INFO] Server started.
+[2026-12-13 09:40:49:019 INFO] Stopping server...
+Quit correctly
+2026-12-13T09:41:09.381Z	WARN	mc-server-runner	Minecraft server failed. Inspect logs above for errors that indicate cause. DO NOT report this line as an error.	
+
+## FILMCAM_S14_BOOT after each start (ids, totalBytes, currentTick at worldLoad)
+2026-12-13T09:27:26.629Z tick 52234 ids 5 totalBytes 170 manifests []
+2026-12-13T09:32:12.361Z tick 57622 ids 351 totalBytes 6431987 manifests ['filmcam_s14:man|1']
+2026-12-13T09:33:04.875Z tick 58213 ids 356 totalBytes 6563244 manifests ['filmcam_s14:man|1']
+2026-12-13T09:39:01.418Z tick 65044 ids 356 totalBytes 6563244 manifests ['filmcam_s14:man|1']
+2026-12-13T09:40:07.059Z tick 66179 ids 5 totalBytes 170 manifests []
+
+## SIGKILL durability test (v_dp_write / v_dp_check answers in ops-1.26.66.1-verify.jsonl)
+write A n 8 x 32767 B ok 8 readBackExact 8 at 2026-12-13T09:31:57.217Z tick 57491 totalBytes 6431987
+check A exact 8 missing 0 mismatched 0 at 2026-12-13T09:31:57.903Z tick 57505 totalBytes 6431987
+check A exact 8 missing 0 mismatched 0 at 2026-12-13T09:32:18.398Z tick 57732 totalBytes 6431987
+write C n 4 x 32767 B ok 4 readBackExact 4 at 2026-12-13T09:32:28.267Z tick 57930 totalBytes 6563244
+write B n 4 x 32767 B ok 4 readBackExact 4 at 2026-12-13T09:32:54.716Z tick 58459 totalBytes 6694501
+check B exact 0 missing 4 mismatched 0 at 2026-12-13T09:33:14.529Z tick 58404 totalBytes 6563244
+check C exact 4 missing 0 mismatched 0 at 2026-12-13T09:33:15.225Z tick 58418 totalBytes 6563244
+check A exact 8 missing 0 mismatched 0 at 2026-12-13T09:33:16.069Z tick 58434 totalBytes 6563244
+check A exact 8 missing 0 mismatched 0 at 2026-12-13T09:39:13.064Z tick 65266 totalBytes 6563244
+check C exact 4 missing 0 mismatched 0 at 2026-12-13T09:39:13.765Z tick 65281 totalBytes 6563244
+docker kill (SIGKILL) at 09:32:55.332 UTC, 0.6 s after set B was written; the last autosave blob before it: 09:32:47.611 (verify-dbwatch-1.26.66.1.txt).
+→ C (written 09:32:28, autosaved 09:32:47) survived 4/4 exact; B (written 09:32:54.7, no autosave before the kill) 0/4, its marker gone;
+  the boot after the kill reports totalBytes 6,563,244 = the value right after C, and currentTick 58213 < 58459 (B's write): the world's
+  tick counter rewound to the last save as well.
+
+## S13 throws: S13_BOOM lines in the console during this run
+count 199 = 1 (throwAt 3) + 197 (every run 3..199 of a 200-run interval) + 1 (clearRun then throw)
+[2026-12-13 09:30:59:015 ERROR] [Scripting] [Film Camera (E2E TEST BUILD)] Error: S13_BOOM Error run 3    at <anonymous> (s13_interval.js:57)
+[2026-12-13 09:31:00:758 ERROR] [Scripting] [Film Camera (E2E TEST BUILD)] Error: S13_BOOM Error run 3    at <anonymous> (s13_interval.js:57)
+[2026-12-13 09:31:00:808 ERROR] [Scripting] [Film Camera (E2E TEST BUILD)] Error: S13_BOOM Error run 4    at <anonymous> (s13_interval.js:57)
+
+## Default watchdog: s13_long {ms 12000, runs 2, interval 1} at 09:40:38
+[2026-12-13 09:40:48:970 ERROR] [Scripting] [Film Camera (E2E TEST BUILD)] InternalError: interrupted    at busy (s13_interval.js:8)
+[2026-12-13 09:40:48:971 ERROR] [Scripting] [Watchdog] 10001 ms hang detected in 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 09:40:48:971 ERROR] [Scripting] [Watchdog] Unhandled critical exception of type 'Hang' in behavior pack 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 09:40:48:972 INFO] [Scripting] Watchdog shutting down server
+[2026-12-13 09:40:48:972 ERROR] [Watchdog] Unhandled critical exception of type 'Hang' in behavior pack 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 09:40:48:972 INFO] Server stop requested.
+[2026-12-13 09:40:49:019 INFO] Stopping server...
+[2026-12-13 09:40:58:974 ERROR] [Scripting] [Film Camera (E2E TEST BUILD)] InternalError: interrupted    at busy (s13_interval.js:8)
+[2026-12-13 09:40:58:974 ERROR] [Scripting] [Watchdog] 10000 ms hang detected in 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 09:40:58:974 ERROR] [Scripting] [Watchdog] Unhandled critical exception of type 'Hang' in behavior pack 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 09:40:58:974 INFO] [Scripting] Watchdog shutting down server
+[2026-12-13 09:40:58:974 ERROR] [Watchdog] Unhandled critical exception of type 'Hang' in behavior pack 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 09:40:58:974 INFO] Server stop requested.
+[2026-12-13 09:41:08:975 ERROR] [Scripting] [Film Camera (E2E TEST BUILD)] InternalError: interrupted    at now (s13_interval.js)
+[2026-12-13 09:41:08:976 ERROR] [Scripting] [Watchdog] 10000 ms hang detected in 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 09:41:08:976 ERROR] [Scripting] [Watchdog] Unhandled critical exception of type 'Hang' in behavior pack 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 09:41:08:976 INFO] [Scripting] Watchdog shutting down server
+[2026-12-13 09:41:08:976 ERROR] [Watchdog] Unhandled critical exception of type 'Hang' in behavior pack 'Film Camera (E2E TEST BUILD)'
+[2026-12-13 09:41:08:976 INFO] Server stop requested.
+Quit correctly
+2026-12-13T09:41:09.381Z	WARN	mc-server-runner	Minecraft server failed. Inspect logs above for errors that indicate cause. DO NOT report this line as an error.	{"exitCode

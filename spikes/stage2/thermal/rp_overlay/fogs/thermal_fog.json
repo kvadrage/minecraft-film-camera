@@ -1,0 +1,22 @@
+{
+  "format_version": "1.16.100",
+  "minecraft:fog_settings": {
+    "description": {
+      "identifier": "filmcam:thermal_fog"
+    },
+    "distance": {
+      "air": {
+        "fog_start": 6,
+        "fog_end": 48,
+        "fog_color": "#0B1030",
+        "render_distance_type": "fixed"
+      },
+      "weather": {
+        "fog_start": 6,
+        "fog_end": 48,
+        "fog_color": "#0B1030",
+        "render_distance_type": "fixed"
+      }
+    }
+  }
+}

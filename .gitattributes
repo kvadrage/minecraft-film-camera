@@ -1,0 +1,3 @@
+# The engine areas (docs/engine-plan.md) each append their own keys at the end of the three lang files, under a
+# "## <area>" comment: a union merge keeps both sides instead of a conflict (the lang tests catch a duplicate key).
+*.lang merge=union

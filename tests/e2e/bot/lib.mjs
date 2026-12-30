@@ -2,7 +2,7 @@
 // does — they type commands (the engine checks rights and cheats for real), get the real server-ui
 // forms (as the client receives them) and answer them, read chat, use items. The scene is set and
 // looked at through the add-on test build's hooks: console `scriptevent filmcam_test:bot {…}` →
-// log line `FILMCAM_BOT {…}` (tests/e2e/scripts/e2e_tests.js, botHook).
+// log line `FILMCAM_BOT {…}` (tests/e2e/scripts/e2e_harness.js, botHook).
 import { createClient } from "bedrock-protocol";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const SERVER = {
     host: "127.0.0.1",
     port: Number(process.env.E2E_BOT_PORT ?? 19143),
-    version: process.env.BOT_PROTOCOL ?? "1.26.10", // protocol 944 = BDS 1.26.13.x
+    version: process.env.BOT_PROTOCOL ?? "1.26.60", // BDS 1.26.66.x (the default E2E build); 1.26.10 = BDS 1.26.13.x
     container: process.env.BDS_CONTAINER ?? "filmcam-bds",
 };
 
@@ -137,8 +137,10 @@ function raw(v) {
 
 // ── the bot ──────────────────────────────────────────────────────────────────
 export class Bot {
-    constructor(name) {
+    /** @param {string} name @param {object} [options] more createClient options (skinData with fixed ids: a player whose data persists, F69) */
+    constructor(name, options = {}) {
         this.name = name;
+        this.options = options;
         this.forms = []; // received, not yet answered
         this.formWaiters = [];
         this.allForms = [];
@@ -166,7 +168,7 @@ export class Bot {
         return new Promise((resolve, reject) => {
             const c = (this.client = createClient({
                 host: SERVER.host, port: SERVER.port, username: this.name, offline: true, version: SERVER.version,
-                raknetBackend: "jsp-raknet", skipPing: true, connectTimeout: ms,
+                raknetBackend: "jsp-raknet", skipPing: true, connectTimeout: ms, ...this.options,
             }));
             const t = setTimeout(() => reject(new Error(`${this.name}: no spawn within ${ms} ms`)), ms + 5000);
             c.on("error", (e) => { this.error = String(e); });

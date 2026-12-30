@@ -1,0 +1,54 @@
+# VERIFY (2026-12-13, verifier) BDS 1.26.30.5 (cheats on), world filmcam-vfy (fresh copy of filmcam-s1, deleted afterwards).
+# Excerpts of 'docker logs filmcam-bds' + the host db watcher; op answers: logs/ops-1.26.30.5-verify.jsonl.
+
+## Boots and stops
+[2026-12-13 09:43:37:701 INFO] Starting Server
+[2026-12-13 09:43:40:821 INFO] Starting Server
+[2026-12-13 09:43:47:778 INFO] Server started.
+[2026-12-13 09:45:27:134 INFO] Stopping server...
+Quit correctly
+[2026-12-13 09:45:28:821 INFO] Starting Server
+[2026-12-13 09:45:35:728 INFO] Server started.
+[2026-12-13 09:46:16:224 INFO] Starting Server
+[2026-12-13 09:46:22:731 INFO] Server started.
+
+## FILMCAM_S14_BOOT after each start
+2026-12-13T09:43:48.021Z tick 3715 ids 3 totalBytes 84
+2026-12-13T09:45:35.970Z tick 5624 ids 63 totalBytes 1098441
+2026-12-13T09:46:22.958Z tick 6216 ids 68 totalBytes 1229697
+
+## SIGKILL durability test
+write A n 8 x 32767 B ok 8 readBackExact 8 at 2026-12-13T09:44:55.325Z tick 5059 totalBytes 262504
+check A exact 8 missing 0 mismatched 0 at 2026-12-13T09:45:40.754Z tick 5710 totalBytes 1098441
+write C n 4 x 32767 B ok 4 readBackExact 4 at 2026-12-13T09:45:48.981Z tick 5874 totalBytes 1229697
+write B n 4 x 32767 B ok 4 readBackExact 4 at 2026-12-13T09:46:12.746Z tick 6349 totalBytes 1360953
+check B exact 0 missing 4 mismatched 0 at 2026-12-13T09:46:24.188Z tick 6243 totalBytes 1229697
+check C exact 4 missing 0 mismatched 0 at 2026-12-13T09:46:24.963Z tick 6257 totalBytes 1229697
+autosave (level.dat + 1.24 MB blob incl. C) 09:46:06.755; B written 09:46:13.0; docker kill (SIGKILL) 09:46:13.307; boot after it: tick 6216 < 6349 (B).
+
+## host db watcher (s14_dbwatch.py, 1 s polling) 09:45:48–09:47:34 — idle blob rewrites at 09:46:53 and 09:47:24 (+1,233,257 B each, no script writes)
+09:45:48.669 start 9 files, db 862469 B
+09:45:51.689 db/000027.log:23063→25888
+09:45:56.711 db/000027.log:25888→33241
+09:46:01.733 db/000027.log:33241→38834
+09:46:06.755 db/000027.log:38834→1279372  level.dat:3102→3102  level.dat_old:3102→3102
+09:46:11.788 db/000027.log:1279372→1285065
+09:46:18.821 db/000024.ldb:6018→gone  db/000026.ldb:553524→gone  db/000027.log:1285065→gone  db/000030.ldb:-→369441  db/CURRENT:16→16  db/MANIFEST-000025:238→gone  db/MANIFEST-000029:-→1
+09:46:22.843 db/000032.ldb:-→372244  level.dat:3102→3112  level.dat_old:3102→3112
+09:46:23.845 db/000028.ldb:279610→gone  db/000030.ldb:369441→gone  db/MANIFEST-000029:155→239
+09:46:33.900 db/000031.log:-→14930
+09:46:38.920 db/000031.log:14930→15004
+09:46:43.940 db/000031.log:15004→24492
+09:46:48.960 db/000031.log:24492→24566
+09:46:48.960 beat db 397065 B in 4 files
+09:46:52.980 level.dat:3112→3112  level.dat_old:3112→3112
+09:46:53.984 db/000031.log:24566→1254998
+09:46:59.017 db/000031.log:1254998→1257914
+09:47:04.045 db/000031.log:1257914→1257988
+09:47:14.105 db/000031.log:1257988→1262530
+09:47:23.147 level.dat:3112→3112  level.dat_old:3112→3112
+09:47:24.158 db/000031.log:1262530→2495787
+09:47:29.192 db/000031.log:2495787→2500384
+09:47:34.218 db/000031.log:2500384→2503154
+09:47:49.300 db/000031.log:2503154→2510297
+09:47:49.300 beat db 2882796 B in 4 files

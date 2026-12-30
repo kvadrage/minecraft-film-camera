@@ -1,0 +1,7 @@
+{
+  "format_version": "1.21.120",
+  "minecraft:item": {
+    "description": {"identifier": "filmcam:s1_control_bad", "menu_category": {"category": "none"}},
+    "components": {"minecraft:not_a_component": {"x": 1}, "minecraft:max_stack_size": "sixteen"}
+  }
+}

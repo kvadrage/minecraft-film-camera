@@ -1,0 +1,39 @@
+{
+  "resource_pack_name": "filmcam",
+  "texture_name": "atlas.items",
+  "texture_data": {
+    "filmcam_camera": {
+      "textures": "textures/items/filmcam/camera"
+    },
+    "filmcam_film": {
+      "textures": "textures/items/filmcam/film"
+    },
+    "filmcam_exposed_film": {
+      "textures": "textures/items/filmcam/exposed_film"
+    },
+    "filmcam_snapshot_bw": {
+      "textures": "textures/items/filmcam/snapshot_bw"
+    },
+    "filmcam_snapshot_color": {
+      "textures": "textures/items/filmcam/snapshot_color"
+    },
+    "filmcam_snapshot_night": {
+      "textures": "textures/items/filmcam/snapshot_night"
+    },
+    "filmcam_snapshot_ir": {
+      "textures": "textures/items/filmcam/snapshot_ir"
+    },
+    "filmcam_night_developer": {
+      "textures": "textures/items/filmcam/night_developer"
+    },
+    "filmcam_ir_developer": {
+      "textures": "textures/items/filmcam/ir_developer"
+    },
+    "filmcam_darkroom_table": {
+      "textures": "textures/items/filmcam/darkroom_table"
+    },
+    "filmcam_photo_frame": {
+      "textures": "textures/items/filmcam/photo_frame"
+    }
+  }
+}

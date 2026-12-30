@@ -1,0 +1,262 @@
+# S11/S12/S15 summaries printed from the op answers in ops-<build>-s11s15.jsonl (2026-12-13). µs per call = ms per 1000 calls.
+
+######## BDS 1.26.66.1
+## S11 (sync = events seen inside the write call; dt = event tick − write tick)
+build 1.26.66.1 subs {'plain': 'ok', 'ignoreQty': 'ok'} selected 0
+sel  inv.getSlot(0).setDynamicProperty             ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  Mainhand slot.setDynamicProperty              ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  inv.getSlot(0).setLore                        ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=same lore=['', 's11 lore 3']
+sel  Mainhand slot.setLore                         ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=same lore=['s11 lore 3', 's11 lore 4']
+sel  inv.getSlot(0).setItem(getItem())             ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+sel  Mainhand slot.setItem(getItem())              ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+sel  container.setItem(0, getItem(0))              ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+sel  getItem copy + setDynamicProperty + setItem   ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  setDynamicProperty(undefined) (delete)        ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  setDynamicProperty "same" (a change)          ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  setDynamicProperty "same" again (no change)   ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+nsel inv.getSlot(3).setDynamicProperty             ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+nsel inv.getSlot(3).setLore                        ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=same lore=['', 's11 lore 7']
+nsel inv.getSlot(3).setItem(getItem())             ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+nsel container.setItem(3, getItem(3))              ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+ctrl dirt amount 1 → 2 (setItem)                   ok=True sync=0 plain=1 ignoreQty=0 dt=[0] minecraft:dirt→minecraft:dirt amt=1→2 camB/A=same lore=
+ctrl dirt amount via slot.amount = 3               ok=True sync=0 plain=1 ignoreQty=0 dt=[0] minecraft:dirt→minecraft:dirt amt=2→3 camB/A=same lore=
+ctrl slot 5 dirt → stone                           ok=True sync=0 plain=1 ignoreQty=1 dt=[0] minecraft:dirt→minecraft:stone amt=3→1 camB/A=same lore=
+ctrl slot 5 cleared                                ok=True sync=0 plain=1 ignoreQty=1 dt=[0] minecraft:stone→- amt=1→- camB/A=same lore=['', None]
+ctrl camera replaced by a new camera (slot 0)      ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=['s11 lore 4', '']
+## S12 accessor cost
+ms per 1000 calls = µs per call (median, min, max of the rounds) calls 10000 rounds 5
+case                                                                  cam200          camEmpty            cam26k            noItem
+camLen                                                                   241              None             26091              None
+calls                                                                  10000             10000              1000             10000
+equippable.getEquipment(Mainhand)                                8.3 [8-8.3]       8 [7.7-8.1]         10 [9-10]     0.6 [0.5-0.7]
+container.getItem(0)                                           7.7 [7.5-7.8]     7.4 [7.1-7.6]          9 [8-10]     0.5 [0.5-0.6]
+getEquipmentSlot(Mainhand).typeId                              2.8 [2.7-2.8]     2.8 [2.7-3.1]           3 [2-3]             threw
+getEquipmentSlot(Mainhand).getDynamicProperty                    5 [4.7-5.2]     2.9 [2.8-3.2]     116 [109-116]     2.8 [2.8-2.9]
+cached Mainhand slot .typeId                                   0.4 [0.4-0.5]     0.4 [0.4-0.4]           1 [0-2]             threw
+cached Mainhand slot .getDynamicProperty                           2 [1.9-2]     0.5 [0.5-0.6]     107 [106-111]     0.5 [0.4-0.5]
+cached Mainhand slot .hasItem()                                0.4 [0.3-0.4]     0.4 [0.3-0.4]           0 [0-1]     0.3 [0.3-0.4]
+container.getSlot(0).typeId                                    2.6 [2.5-2.9]     2.5 [2.5-2.7]           3 [2-3]             threw
+cached inv slot .getDynamicProperty                                2 [2-2.3]     0.5 [0.5-0.5]     105 [104-107]     0.5 [0.4-0.7]
+getItem(0).getDynamicProperty                               10.5 [10.3-10.7]     7.8 [7.8-7.9]     117 [115-118]     0.5 [0.5-0.6]
+player.getComponent(equippable)                                0.7 [0.6-0.9]     0.7 [0.6-0.8]           1 [0-1]     0.6 [0.6-0.7]
+player.selectedSlotIndex                                       0.3 [0.3-0.4]     0.3 [0.3-0.4]           0 [0-1]     0.3 [0.3-0.4]
+full 5-tick check (getComponent+slot+typeId+DP+JSON.parse)    10.8 [10.5-11]     4.8 [4.8-4.9]     169 [165-169]     3.7 [3.6-3.8]
+noItem getEquipmentSlot(Mainhand).typeId The container slot is either empty or is no longer loaded.
+noItem cached Mainhand slot .typeId The container slot is either empty or is no longer loaded.
+noItem container.getSlot(0).typeId The container slot is either empty or is no longer loaded.
+## S12 playerHotbarSelectedSlotChange delivery
+perTick sets (k, tick offset, selRead): [(1, 0, 1), (2, 1, 2), (3, 2, 3), (4, 3, 4), (5, 4, 5), (6, 5, 6), (7, 6, 7), (8, 7, 8), (0, 8, 0)]
+perTick events (dt, from, to, item, camLen, selNow, handlerMs): [(0, 0, 1, 'minecraft:dirt', None, 1, 0), (1, 1, 2, 'minecraft:stone', None, 2, 0), (2, 2, 3, 'minecraft:paper', None, 3, 0), (3, 3, 4, 'filmcam:film', None, 4, 0), (4, 4, 5, 'minecraft:stick', None, 5, 0), (5, 5, 6, 'minecraft:glass', None, 6, 0), (6, 6, 7, 'minecraft:torch', None, 7, 0), (7, 7, 8, 'filmcam:camera', None, 8, 0), (8, 8, 0, 'filmcam:camera', 241, 0, 0)]
+three in one tick: setMs 0 events [(0, 0, 1, 'minecraft:dirt', 3), (0, 1, 2, 'minecraft:stone', 3), (0, 2, 3, 'minecraft:paper', 3)]
+same slot: {'events': []}
+hundred in one tick: {'setMs': 1, 'events': 100, 'handlerMsTotal': 1, 'ticks': [0]} [(3, 4, 0), (4, 5, 0)]
+latency: [{'k': 6, 'events': 1, 'dTick': 0, 'ms': 1}, {'k': 7, 'events': 1, 'dTick': 0, 'ms': 0}, {'k': 6, 'events': 1, 'dTick': 0, 'ms': 1}, {'k': 7, 'events': 1, 'dTick': 0, 'ms': 0}, {'k': 6, 'events': 1, 'dTick': 0, 'ms': 1}]
+## S15 pin (simulated player)
+== synchronous set-back in the handler
+ pin0_set1: pin=0 0->1 selRightAfterSet=1 selAfter6=0 setbacks=1
+    event dt=0 prev=0 new=1 item=minecraft:dirt selNow=1 setback={'to': 0, 'ok': True, 'selAfter': 0}
+    event dt=0 prev=1 new=0 item=filmcam:camera selNow=0 setback=None
+ pin0_wrap0to8: pin=0 0->8 selRightAfterSet=8 selAfter6=0 setbacks=1
+    event dt=0 prev=0 new=8 item=filmcam:camera selNow=8 setback={'to': 0, 'ok': True, 'selAfter': 0}
+    event dt=0 prev=8 new=0 item=filmcam:camera selNow=0 setback=None
+ pin8_wrap8to0: pin=8 8->0 selRightAfterSet=0 selAfter6=8 setbacks=1
+    event dt=0 prev=8 new=0 item=filmcam:camera selNow=0 setback={'to': 8, 'ok': True, 'selAfter': 8}
+    event dt=0 prev=0 new=8 item=filmcam:camera selNow=8 setback=None
+ pin4_jump4to7: pin=4 4->7 selRightAfterSet=7 selAfter6=4 setbacks=1
+    event dt=0 prev=4 new=7 item=minecraft:torch selNow=7 setback={'to': 4, 'ok': True, 'selAfter': 4}
+    event dt=0 prev=7 new=4 item=filmcam:film selNow=4 setback=None
+== deferred
+ pin0_set1: pin=0 0->1 selRightAfterSet=1 selAfter6=0 setbacks=1
+    event dt=0 prev=0 new=1 item=minecraft:dirt selNow=1 setback=None
+    setback {'setback': 'deferred', 'tick': 50338, 'to': 0, 'ok': True, 'selAfter': 0, 'dt': 0}
+    event dt=0 prev=1 new=0 item=filmcam:camera selNow=0 setback=None
+ pin0_wrap0to8: pin=0 0->8 selRightAfterSet=8 selAfter6=0 setbacks=1
+    event dt=0 prev=0 new=8 item=filmcam:camera selNow=8 setback=None
+    setback {'setback': 'deferred', 'tick': 50347, 'to': 0, 'ok': True, 'selAfter': 0, 'dt': 0}
+    event dt=0 prev=8 new=0 item=filmcam:camera selNow=0 setback=None
+ pin8_wrap8to0: pin=8 8->0 selRightAfterSet=0 selAfter6=8 setbacks=1
+    event dt=0 prev=8 new=0 item=filmcam:camera selNow=0 setback=None
+    setback {'setback': 'deferred', 'tick': 50356, 'to': 8, 'ok': True, 'selAfter': 8, 'dt': 0}
+    event dt=0 prev=0 new=8 item=filmcam:camera selNow=8 setback=None
+ pin4_jump4to7: pin=4 4->7 selRightAfterSet=7 selAfter6=4 setbacks=1
+    event dt=0 prev=4 new=7 item=minecraft:torch selNow=7 setback=None
+    setback {'setback': 'deferred', 'tick': 50365, 'to': 4, 'ok': True, 'selAfter': 4, 'dt': 0}
+    event dt=0 prev=7 new=4 item=filmcam:film selNow=4 setback=None
+
+######## BDS 1.26.30.5
+## S11 (sync = events seen inside the write call; dt = event tick − write tick)
+build 1.26.30.5 subs {'plain': 'ok', 'ignoreQty': 'ok'} selected 0
+sel  inv.getSlot(0).setDynamicProperty             ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  Mainhand slot.setDynamicProperty              ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  inv.getSlot(0).setLore                        ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=same lore=['', 's11 lore 3']
+sel  Mainhand slot.setLore                         ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=same lore=['s11 lore 3', 's11 lore 4']
+sel  inv.getSlot(0).setItem(getItem())             ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+sel  Mainhand slot.setItem(getItem())              ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+sel  container.setItem(0, getItem(0))              ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+sel  getItem copy + setDynamicProperty + setItem   ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  setDynamicProperty(undefined) (delete)        ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  setDynamicProperty "same" (a change)          ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  setDynamicProperty "same" again (no change)   ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+nsel inv.getSlot(3).setDynamicProperty             ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+nsel inv.getSlot(3).setLore                        ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=same lore=['', 's11 lore 7']
+nsel inv.getSlot(3).setItem(getItem())             ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+nsel container.setItem(3, getItem(3))              ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+ctrl dirt amount 1 → 2 (setItem)                   ok=True sync=0 plain=1 ignoreQty=0 dt=[0] minecraft:dirt→minecraft:dirt amt=1→2 camB/A=same lore=
+ctrl dirt amount via slot.amount = 3               ok=True sync=0 plain=1 ignoreQty=0 dt=[0] minecraft:dirt→minecraft:dirt amt=2→3 camB/A=same lore=
+ctrl slot 5 dirt → stone                           ok=True sync=0 plain=1 ignoreQty=1 dt=[0] minecraft:dirt→minecraft:stone amt=3→1 camB/A=same lore=
+ctrl slot 5 cleared                                ok=True sync=0 plain=1 ignoreQty=1 dt=[0] minecraft:stone→- amt=1→- camB/A=same lore=['', None]
+ctrl camera replaced by a new camera (slot 0)      ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=['s11 lore 4', '']
+## S12 accessor cost
+ms per 1000 calls = µs per call (median, min, max of the rounds) calls 10000 rounds 5
+case                                                                  cam200          camEmpty            cam26k            noItem
+camLen                                                                   241              None             26091              None
+calls                                                                  10000             10000              1000             10000
+equippable.getEquipment(Mainhand)                              7.4 [7.2-7.7]     6.9 [6.8-7.1]          9 [8-10]     0.7 [0.7-0.8]
+container.getItem(0)                                           7.1 [6.8-7.1]       6.5 [6.2-7]           9 [8-9]     0.7 [0.7-0.8]
+getEquipmentSlot(Mainhand).typeId                              2.9 [2.7-2.9]       2.8 [2.8-3]           3 [2-3]             threw
+getEquipmentSlot(Mainhand).getDynamicProperty                  4.8 [4.7-5.2]     3.1 [2.8-3.1]       98 [96-101]     2.9 [2.8-2.9]
+cached Mainhand slot .typeId                                   0.6 [0.6-0.6]     0.6 [0.6-0.6]           1 [0-1]             threw
+cached Mainhand slot .getDynamicProperty                       2.1 [2.1-2.2]     0.7 [0.7-0.8]        93 [92-95]     0.7 [0.7-0.9]
+cached Mainhand slot .hasItem()                                0.6 [0.5-0.6]     0.6 [0.5-0.7]           1 [0-1]     0.5 [0.5-0.6]
+container.getSlot(0).typeId                                    2.6 [2.5-2.8]     2.6 [2.6-2.6]           3 [2-3]             threw
+cached inv slot .getDynamicProperty                            2.1 [2.1-2.3]     0.7 [0.7-0.7]        93 [92-95]     0.7 [0.6-0.7]
+getItem(0).getDynamicProperty                                 9.9 [9.5-10.4]     7.1 [6.9-7.4]     105 [102-110]     0.8 [0.7-0.8]
+player.getComponent(equippable)                                  0.9 [0.9-1]       0.9 [0.9-1]           1 [1-1]       0.9 [0.9-1]
+player.selectedSlotIndex                                       0.5 [0.5-0.6]     0.6 [0.5-0.6]           0 [0-1]     0.5 [0.5-0.6]
+full 5-tick check (getComponent+slot+typeId+DP+JSON.parse)  10.6 [10.3-11.1]         5 [5-5.3]     152 [151-158]     3.8 [3.7-4.1]
+noItem getEquipmentSlot(Mainhand).typeId The container slot is either empty or is no longer loaded.
+noItem cached Mainhand slot .typeId The container slot is either empty or is no longer loaded.
+noItem container.getSlot(0).typeId The container slot is either empty or is no longer loaded.
+## S12 playerHotbarSelectedSlotChange delivery
+perTick sets (k, tick offset, selRead): [(1, 0, 1), (2, 1, 2), (3, 2, 3), (4, 3, 4), (5, 4, 5), (6, 5, 6), (7, 6, 7), (8, 7, 8), (0, 8, 0)]
+perTick events (dt, from, to, item, camLen, selNow, handlerMs): [(0, 0, 1, 'minecraft:dirt', None, 1, 0), (1, 1, 2, 'minecraft:stone', None, 2, 0), (2, 2, 3, 'minecraft:paper', None, 3, 0), (3, 3, 4, 'filmcam:film', None, 4, 0), (4, 4, 5, 'minecraft:stick', None, 5, 0), (5, 5, 6, 'minecraft:glass', None, 6, 0), (6, 6, 7, 'minecraft:torch', None, 7, 0), (7, 7, 8, 'filmcam:camera', None, 8, 0), (8, 8, 0, 'filmcam:camera', 241, 0, 1)]
+three in one tick: setMs 0 events [(0, 0, 1, 'minecraft:dirt', 3), (0, 1, 2, 'minecraft:stone', 3), (0, 2, 3, 'minecraft:paper', 3)]
+same slot: {'events': []}
+hundred in one tick: {'setMs': 2, 'events': 100, 'handlerMsTotal': 0, 'ticks': [0]} [(3, 4, 0), (4, 5, 0)]
+latency: [{'k': 6, 'events': 1, 'dTick': 0, 'ms': 1}, {'k': 7, 'events': 1, 'dTick': 0, 'ms': 1}, {'k': 6, 'events': 1, 'dTick': 0, 'ms': 1}, {'k': 7, 'events': 1, 'dTick': 0, 'ms': 1}, {'k': 6, 'events': 1, 'dTick': 0, 'ms': 1}]
+## S15 pin (simulated player)
+== synchronous set-back in the handler
+ pin0_set1: pin=0 0->1 selRightAfterSet=1 selAfter6=0 setbacks=1
+    event dt=0 prev=0 new=1 item=minecraft:dirt selNow=1 setback={'to': 0, 'ok': True, 'selAfter': 0}
+    event dt=0 prev=1 new=0 item=filmcam:camera selNow=0 setback=None
+ pin0_wrap0to8: pin=0 0->8 selRightAfterSet=8 selAfter6=0 setbacks=1
+    event dt=0 prev=0 new=8 item=filmcam:camera selNow=8 setback={'to': 0, 'ok': True, 'selAfter': 0}
+    event dt=0 prev=8 new=0 item=filmcam:camera selNow=0 setback=None
+ pin8_wrap8to0: pin=8 8->0 selRightAfterSet=0 selAfter6=8 setbacks=1
+    event dt=0 prev=8 new=0 item=filmcam:camera selNow=0 setback={'to': 8, 'ok': True, 'selAfter': 8}
+    event dt=0 prev=0 new=8 item=filmcam:camera selNow=8 setback=None
+ pin4_jump4to7: pin=4 4->7 selRightAfterSet=7 selAfter6=4 setbacks=1
+    event dt=0 prev=4 new=7 item=minecraft:torch selNow=7 setback={'to': 4, 'ok': True, 'selAfter': 4}
+    event dt=0 prev=7 new=4 item=filmcam:film selNow=4 setback=None
+== deferred
+ pin0_set1: pin=0 0->1 selRightAfterSet=1 selAfter6=0 setbacks=1
+    event dt=0 prev=0 new=1 item=minecraft:dirt selNow=1 setback=None
+    setback {'setback': 'deferred', 'tick': 3300, 'to': 0, 'ok': True, 'selAfter': 0, 'dt': 0}
+    event dt=0 prev=1 new=0 item=filmcam:camera selNow=0 setback=None
+ pin0_wrap0to8: pin=0 0->8 selRightAfterSet=8 selAfter6=0 setbacks=1
+    event dt=0 prev=0 new=8 item=filmcam:camera selNow=8 setback=None
+    setback {'setback': 'deferred', 'tick': 3309, 'to': 0, 'ok': True, 'selAfter': 0, 'dt': 0}
+    event dt=0 prev=8 new=0 item=filmcam:camera selNow=0 setback=None
+ pin8_wrap8to0: pin=8 8->0 selRightAfterSet=0 selAfter6=8 setbacks=1
+    event dt=0 prev=8 new=0 item=filmcam:camera selNow=0 setback=None
+    setback {'setback': 'deferred', 'tick': 3318, 'to': 8, 'ok': True, 'selAfter': 8, 'dt': 0}
+    event dt=0 prev=0 new=8 item=filmcam:camera selNow=8 setback=None
+ pin4_jump4to7: pin=4 4->7 selRightAfterSet=7 selAfter6=4 setbacks=1
+    event dt=0 prev=4 new=7 item=minecraft:torch selNow=7 setback=None
+    setback {'setback': 'deferred', 'tick': 3327, 'to': 4, 'ok': True, 'selAfter': 4, 'dt': 0}
+    event dt=0 prev=7 new=4 item=filmcam:film selNow=4 setback=None
+
+######## BDS 1.26.70.3
+## S11 (sync = events seen inside the write call; dt = event tick − write tick)
+build 1.26.70.3 subs {'plain': 'ok', 'ignoreQty': 'ok'} selected 0
+sel  inv.getSlot(0).setDynamicProperty             ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  Mainhand slot.setDynamicProperty              ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  inv.getSlot(0).setLore                        ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=same lore=['', 's11 lore 3']
+sel  Mainhand slot.setLore                         ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=same lore=['s11 lore 3', 's11 lore 4']
+sel  inv.getSlot(0).setItem(getItem())             ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+sel  Mainhand slot.setItem(getItem())              ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+sel  container.setItem(0, getItem(0))              ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+sel  getItem copy + setDynamicProperty + setItem   ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  setDynamicProperty(undefined) (delete)        ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  setDynamicProperty "same" (a change)          ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+sel  setDynamicProperty "same" again (no change)   ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+nsel inv.getSlot(3).setDynamicProperty             ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=
+nsel inv.getSlot(3).setLore                        ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=same lore=['', 's11 lore 7']
+nsel inv.getSlot(3).setItem(getItem())             ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+nsel container.setItem(3, getItem(3))              ok=True sync=0 plain=0 ignoreQty=0 dt=[]  amt= camB/A= lore=
+ctrl dirt amount 1 → 2 (setItem)                   ok=True sync=0 plain=1 ignoreQty=0 dt=[0] minecraft:dirt→minecraft:dirt amt=1→2 camB/A=same lore=
+ctrl dirt amount via slot.amount = 3               ok=True sync=0 plain=1 ignoreQty=0 dt=[0] minecraft:dirt→minecraft:dirt amt=2→3 camB/A=same lore=
+ctrl slot 5 dirt → stone                           ok=True sync=0 plain=1 ignoreQty=1 dt=[0] minecraft:dirt→minecraft:stone amt=3→1 camB/A=same lore=
+ctrl slot 5 cleared                                ok=True sync=0 plain=1 ignoreQty=1 dt=[0] minecraft:stone→- amt=1→- camB/A=same lore=['', None]
+ctrl camera replaced by a new camera (slot 0)      ok=True sync=0 plain=1 ignoreQty=1 dt=[0] filmcam:camera→filmcam:camera amt=1→1 camB/A=changed lore=['s11 lore 4', '']
+## S12 playerHotbarSelectedSlotChange delivery
+perTick sets (k, tick offset, selRead): [(1, 0, 1), (2, 1, 2), (3, 2, 3), (4, 3, 4), (5, 4, 5), (6, 5, 6), (7, 6, 7), (8, 7, 8), (0, 8, 0)]
+perTick events (dt, from, to, item, camLen, selNow, handlerMs): [(0, 0, 1, 'minecraft:dirt', None, 1, 0), (1, 1, 2, 'minecraft:stone', None, 2, 0), (2, 2, 3, 'minecraft:paper', None, 3, 0), (3, 3, 4, 'filmcam:film', None, 4, 0), (4, 4, 5, 'minecraft:stick', None, 5, 0), (5, 5, 6, 'minecraft:glass', None, 6, 0), (6, 6, 7, 'minecraft:torch', None, 7, 0), (7, 7, 8, 'filmcam:camera', None, 8, 0), (8, 8, 0, 'filmcam:camera', 241, 0, 0)]
+three in one tick: setMs 0 events [(0, 0, 1, 'minecraft:dirt', 3), (0, 1, 2, 'minecraft:stone', 3), (0, 2, 3, 'minecraft:paper', 3)]
+same slot: {'events': []}
+hundred in one tick: {'setMs': 1, 'events': 100, 'handlerMsTotal': 0, 'ticks': [0]} [(3, 4, 0), (4, 5, 0)]
+latency: [{'k': 6, 'events': 1, 'dTick': 0, 'ms': 1}, {'k': 7, 'events': 1, 'dTick': 0, 'ms': 1}, {'k': 6, 'events': 1, 'dTick': 0, 'ms': 1}, {'k': 7, 'events': 1, 'dTick': 0, 'ms': 1}, {'k': 6, 'events': 1, 'dTick': 0, 'ms': 1}]
+## S15 pin (simulated player)
+== synchronous set-back in the handler
+ pin0_set1: pin=0 0->1 selRightAfterSet=1 selAfter6=0 setbacks=1
+    event dt=0 prev=0 new=1 item=minecraft:dirt selNow=1 setback={'to': 0, 'ok': True, 'selAfter': 0}
+    event dt=0 prev=1 new=0 item=filmcam:camera selNow=0 setback=None
+ pin0_wrap0to8: pin=0 0->8 selRightAfterSet=8 selAfter6=0 setbacks=1
+    event dt=0 prev=0 new=8 item=filmcam:camera selNow=8 setback={'to': 0, 'ok': True, 'selAfter': 0}
+    event dt=0 prev=8 new=0 item=filmcam:camera selNow=0 setback=None
+ pin8_wrap8to0: pin=8 8->0 selRightAfterSet=0 selAfter6=8 setbacks=1
+    event dt=0 prev=8 new=0 item=filmcam:camera selNow=0 setback={'to': 8, 'ok': True, 'selAfter': 8}
+    event dt=0 prev=0 new=8 item=filmcam:camera selNow=8 setback=None
+ pin4_jump4to7: pin=4 4->7 selRightAfterSet=7 selAfter6=4 setbacks=1
+    event dt=0 prev=4 new=7 item=minecraft:torch selNow=7 setback={'to': 4, 'ok': True, 'selAfter': 4}
+    event dt=0 prev=7 new=4 item=filmcam:film selNow=4 setback=None
+
+######## S13 (from ops-<build>-s11s15.jsonl)
+
+## BDS 1.26.66.1
+s13_throw kind=error throwAt=3 every=False interval=1: runs=8 keptFiring=True reachedEnd=True
+s13_throw kind=error throwAt=3 every=True interval=1: runs=40 keptFiring=True reachedEnd=True
+s13_throw kind=string throwAt=3 every=False interval=1: runs=8 keptFiring=True reachedEnd=True
+s13_throw kind=type throwAt=3 every=False interval=1: runs=8 keptFiring=True reachedEnd=True
+s13_throw kind=error throwAt=2 every=False interval=5: runs=8 keptFiring=True reachedEnd=True
+s13_clear selfClear {'runs': [1, 2], 'codeAfterClearRan': True} clearThenThrow {'runs': 2} clearTwice ['ok', 'ok'] clearUnknown ok clearFiredTimeout ok
+  firstClearsSecond order ['A98', 'B98', 'A99', 'B99', 'A0', 'A1', 'A2', 'A3'] bRanInClearTick True
+  middleClearsLast ['A10', 'B10', 'C10', 'A11', 'B11', 'B-cleared-C', 'C11', 'A12', 'B12', 'A13', 'B13', 'A14', 'B14']
+  restartInside [{'who': 'old', 'tick': 46015}, {'who': 'new', 'tick': 46016, 'sinceRestart': 1}, {'who': 'new', 'tick': 46017, 'sinceRestart': 2}]
+start from an op (system.run cb): interval first +1 tick (50 ms); system.run +1; runTimeout(0) +0; runTimeout(1) +1
+start inside world.afterEvents.playerHotbarSelectedSlotChange (set tick 46259, handler +0): interval first +1 tick (47 ms); system.run +0; runTimeout(0) +0; runTimeout(1) +1
+start inside system.afterEvents.scriptEventReceive message=from-script: interval first +1 tick (1 ms); system.run +0; runTimeout(0) +0; runTimeout(1) +1
+start inside world.afterEvents.playerHotbarSelectedSlotChange (set tick 46259, handler +0): interval first +1 tick (47 ms); system.run +0; runTimeout(0) +0; runTimeout(1) +1
+start inside system.afterEvents.scriptEventReceive message=from-script: interval first +1 tick (1 ms); system.run +0; runTimeout(0) +0; runTimeout(1) +1
+start inside system.afterEvents.scriptEventReceive message=console1: interval first +1 tick (50 ms); system.run +0; runTimeout(0) +0; runTimeout(1) +1
+start inside system.afterEvents.scriptEventReceive message=console2: interval first +1 tick (49 ms); system.run +0; runTimeout(0) +0; runTimeout(1) +1
+s13_long ms=60 interval=1 runs=8: call tick gaps [1, 1, 1, 1, 1, 1, 1], {'ticks': 8, 'ms': 534, 'msPerTick': 67}, observer skipped ticks 0, observer ms during [54, 47, 61, 61, 61, 61, 61, 61, 61, 61], recovery first gaps [61, 0, 33, 53, 51, 45]
+s13_long ms=120 interval=1 runs=8: call tick gaps [1, 1, 1, 1, 1, 1, 1], {'ticks': 8, 'ms': 1021, 'msPerTick': 128}, observer skipped ticks 0, observer ms during [49, 54, 121, 121, 121, 121, 121, 121, 121, 121], recovery first gaps [121, 0, 1, 46, 50, 50]
+s13_long ms=300 interval=4 runs=5: call tick gaps [4, 4, 4, 4], {'ticks': 20, 'ms': 2107, 'msPerTick': 105}, observer skipped ticks 0, observer ms during [49, 50, 50, 51, 50, 301, 0, 51, 50, 301, 0, 47, 50, 301, 0, 51, 51, 301, 0, 51, 51, 301], recovery first gaps [301, 0, 47, 50, 49, 51]
+s13_long ms=1500 interval=1 runs=2: call tick gaps [1], {'ticks': 2, 'ms': 3053, 'msPerTick': 1527}, observer skipped ticks 0, observer ms during [49, 52, 1501, 1501], recovery first gaps [1501, 0, 1, 52, 50, 49]
+
+## BDS 1.26.30.5
+s13_throw kind=error throwAt=3 every=False interval=1: runs=8 keptFiring=True reachedEnd=True
+s13_throw kind=error throwAt=3 every=True interval=1: runs=20 keptFiring=True reachedEnd=True
+s13_clear selfClear {'runs': [1, 2], 'codeAfterClearRan': True} clearThenThrow {'runs': 2} clearTwice ['ok', 'ok'] clearUnknown ok clearFiredTimeout ok
+  firstClearsSecond order ['A96', 'B96', 'A97', 'B97', 'A98', 'A99', 'A0', 'A1'] bRanInClearTick True
+  middleClearsLast ['A8', 'B8', 'C8', 'A9', 'B9', 'B-cleared-C', 'C9', 'A10', 'B10', 'A11', 'B11', 'A12', 'B12']
+  restartInside [{'who': 'old', 'tick': 2513}, {'who': 'new', 'tick': 2514, 'sinceRestart': 1}, {'who': 'new', 'tick': 2515, 'sinceRestart': 2}]
+start from an op (system.run cb): interval first +1 tick (49 ms); system.run +1; runTimeout(0) +0; runTimeout(1) +1
+start inside world.afterEvents.playerHotbarSelectedSlotChange (set tick 2602, handler +0): interval first +1 tick (46 ms); system.run +0; runTimeout(0) +0; runTimeout(1) +1
+start inside system.afterEvents.scriptEventReceive message=from-script: interval first +1 tick (48 ms); system.run +0; runTimeout(0) +0; runTimeout(1) +1
+start inside world.afterEvents.playerHotbarSelectedSlotChange (set tick 2602, handler +0): interval first +1 tick (46 ms); system.run +0; runTimeout(0) +0; runTimeout(1) +1
+start inside system.afterEvents.scriptEventReceive message=from-script: interval first +1 tick (48 ms); system.run +0; runTimeout(0) +0; runTimeout(1) +1
+start inside system.afterEvents.scriptEventReceive message=console1: interval first +1 tick (45 ms); system.run +0; runTimeout(0) +0; runTimeout(1) +1
+s13_long ms=120 interval=1 runs=8: call tick gaps [1, 1, 1, 1, 1, 1, 1], {'ticks': 8, 'ms': 1014, 'msPerTick': 127}, observer skipped ticks 0, observer ms during [49, 46, 121, 121, 121, 121, 121, 122, 121, 121], recovery first gaps [121, 0, 1, 52, 50, 50]
+s13_long ms=300 interval=4 runs=5: call tick gaps [4, 4, 4, 4], {'ticks': 20, 'ms': 2103, 'msPerTick': 105}, observer skipped ticks 0, observer ms during [51, 50, 50, 51, 47, 301, 1, 50, 51, 302, 0, 50, 51, 301, 0, 52, 49, 302, 0, 45, 50, 301], recovery first gaps [301, 1, 50, 50, 50, 50]
+
+## BDS 1.26.70.3
+s13_throw kind=error throwAt=3 every=False interval=1: runs=8 keptFiring=True reachedEnd=True
+s13_clear selfClear {'runs': [1, 2], 'codeAfterClearRan': True} clearThenThrow {'runs': 2} clearTwice ['ok', 'ok'] clearUnknown ok clearFiredTimeout ok
+  firstClearsSecond order ['A66', 'B66', 'A67', 'B67', 'A68', 'A69', 'A70', 'A71'] bRanInClearTick True
+  middleClearsLast ['A78', 'B78', 'C78', 'A79', 'B79', 'B-cleared-C', 'C79', 'A80', 'B80', 'A81', 'B81', 'A82', 'B82']
+  restartInside [{'who': 'old', 'tick': 2683}, {'who': 'new', 'tick': 2684, 'sinceRestart': 1}, {'who': 'new', 'tick': 2685, 'sinceRestart': 2}]
+start from an op (system.run cb): interval first +1 tick (49 ms); system.run +1; runTimeout(0) +0; runTimeout(1) +1
+start inside world.afterEvents.playerHotbarSelectedSlotChange (set tick 2771, handler +0): interval first +1 tick (49 ms); system.run +0; runTimeout(0) +0; runTimeout(1) +1
+s13_long ms=300 interval=4 runs=5: call tick gaps [4, 4, 4, 4], {'ticks': 20, 'ms': 2111, 'msPerTick': 106}, observer skipped ticks 0, observer ms during [51, 50, 51, 49, 49, 301, 0, 52, 55, 301, 0, 50, 52, 301, 0, 46, 51, 301, 0, 52, 50, 301], recovery first gaps [301, 1, 52, 49, 50, 50]

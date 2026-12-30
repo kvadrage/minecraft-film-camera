@@ -1,0 +1,6 @@
+{"id":9171961,"op":"who","tick":1919,"result":[{"i":0,"loc":{"x":0.5,"y":-60,"z":0.5},"head":{"x":0.5,"y":-58.48,"z":0.5},"rot":{"x":0,"y":0},"view":{"x":0,"y":0,"z":1},"gm":"Creative","flying":false,"ground":true}]}
+{"id":9172512,"op":"quiet","tick":2036,"result":{"time set noon":1,"weather clear":1,"gamerule dodaylightcycle false":1,"gamerule doweathercycle false":1,"stopMusic":"ok"}}
+{"id":9172632,"op":"spot","tick":2049,"result":{"to":{"x":0.5,"y":-60,"z":0.5}}}
+{"id":9172913,"op":"who","tick":2103,"result":[{"i":0,"loc":{"x":0.5,"y":-60,"z":0.5},"head":{"x":0.5,"y":-58.48,"z":0.5},"rot":{"x":0,"y":0},"view":{"x":0,"y":0,"z":1},"gm":"Creative","flying":false,"ground":true}]}
+{"id":9174288,"op":"quiet","tick":2366,"result":{"time set noon":1,"weather clear":1,"gamerule dodaylightcycle false":1,"gamerule doweathercycle false":1,"stopMusic":"ok"}}
+{"id":9174209,"op":"seq","tick":2380,"result":{"scheduled":42,"gap":30,"lead":40,"startTick":2420,"startMs":1797191745190}}

@@ -1,0 +1,9 @@
+# Sound spike override for tests/e2e/docker-compose.yml (E2E slot 7: container filmcam-bds-s7, bot port 19177).
+# A separate world (SOUND_LEVEL, a copy of the slot's E2E world) and the spike RP mounted next to the spike BP.
+# Used by spikes/stage2/sound/bds.sh.
+services:
+  bds:
+    environment:
+      LEVEL_NAME: "${SOUND_LEVEL:-filmcam-sound}"
+    volumes:
+      - "${SOUND_RP_DIR:?SOUND_RP_DIR must be set by spikes/stage2/sound/bds.sh}:/data/development_resource_packs/filmcam_rp"

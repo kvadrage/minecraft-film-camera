@@ -1,0 +1,4 @@
+v02 dense-occluded {"msPerViewerTick": 1.55, "losPerTick": 12, "backPerTick": 9, "spawnsPerTick": 5.67, "refreshMsAvg": 0.233} {"losRays": 3600, "backRays": 2700, "occluded": 1700, "hidden": 1900, "clear": 0, "spawned": 1700, "dropped": 0, "ticks": 300, "ms": 465, "maxMs": 7, "hotMs": 93, "emitMs": 250}
+  cands 24 [8.14, 11.42, 11.42, 12.1, 14.5, 14.5, 16.07, 17.95, 17.95, 20.06, 21.59, 21.59, 24.05, 25.34, 25.34, 28.04, 29.16, 29.16, 32.04, 33.02, 33.02, 36.03, 36.91, 36.91]
+v02 dense-occluded spanCache10 {"msPerViewerTick": 1.65, "losPerTick": 12, "backPerTick": 1.25, "spawnsPerTick": 5.67, "refreshMsAvg": 0.333} {"losRays": 3600, "backRays": 375, "occluded": 1700, "hidden": 1900, "clear": 0, "spawned": 1700, "dropped": 0, "ticks": 300, "ms": 495, "maxMs": 7, "hotMs": 112, "emitMs": 228}
+  cands 24

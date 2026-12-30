@@ -1,0 +1,154 @@
+S16 Storage paths and what the roll sweep can see — BDS 1.26.66.1 (Docker, emulated), world filmcam-s16 (a copy of
+filmcam-s1, deleted afterwards), simulated players + one real-client bot (bedrock-protocol 1.26.60 → 1.26.66.1, cheats off).
+Raw answers: logs/ops-1.26.66.1-s16.jsonl (op ids below), logs/bots-1.26.66.1-s16.jsonl, logs/ops-1.26.66.1-s16-debug.jsonl.
+
+== Test items (op 5080916)
+  filmcam:snapshot_color   props {'filmcam:snap': 1000, 'filmcam:pic': 6000} total 7027 B, stackable False, self-check True, clone True
+  filmcam:exposed_film     props {'filmcam:film': 250} total 264 B, stackable False, self-check True, clone True
+  filmcam:camera           props {'filmcam:cam': 200} total 213 B, stackable False, self-check True, clone True
+
+== Storage paths (each compares typeId, amount, every property id and value, getRawLore, getLore, nameTag)
+  [5082870] shulker box, break (13 ticks), item entity → pickup (10 t) → placed by the sim: byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5083719] shulker box, destroy (0 ticks), item entity → pickup (10 t) → placed by the sim: byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5093020] bundle (ItemInventoryComponent; add: ['added', 'leftover filmcam:exposed_film', 'leftover filmcam:camera']): snapshot in the bundle: object snap ok 7000 B; inventory, item entity, after pickup, in a chest: ok, ok, ok, ok
+  [5097857] hopper → chest (script, 18 ticks): byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5098090] hopper → chest (entities, 26 ticks): byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5110395] dropper (pickup, 3 /setblock pulses, left [2, 1, 0]): byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5110546] dropper (chest, 3 /setblock pulses, left [2, 1, 0]): byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5140557] death drop (kill) → picked up by another sim (20 t): byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5140557]   keepOnDeath film stays with the victim through death + respawn: ok
+  [5141850] /clone chest (copy) — copy / original: byte-exact (7450 B: snapshot 7000 + film 250 + camera 200) / byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5141850] /clone … replace move: byte-exact (7450 B: snapshot 7000 + film 250 + camera 200), source now minecraft:air
+  [5154056] /structure memory: chest / item entities: byte-exact (7450 B: snapshot 7000 + film 250 + camera 200) / byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5154056] /structure disk: chest / item entities: byte-exact (7450 B: snapshot 7000 + film 250 + camera 200) / byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5154056] /structure (StructureManager createFromWorld + place): chest / item entities: byte-exact (7450 B: snapshot 7000 + film 250 + camera 200) / byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5158047] decorated pot (sim useItemInSlotOnBlock), then /setblock destroy: cam: hand empty True, block inventory undefined, drop ok 200 B
+  [5160311] decorated pot (sim useItemInSlotOnBlock), then /setblock destroy: film: hand empty True, block inventory undefined, drop ok 250 B
+  [5159572] oak shelf, front toward the sim, then /setblock destroy: cam: hand empty True, block inventory undefined, drop ok 200 B
+  [5160575] oak shelf, front toward the sim, then /setblock destroy: snap: hand empty True, block inventory undefined, drop ok 7000 B
+  [5166827] armor stand (sim interactWithEntity with the camera), then killed: hand empty True, equippable undefined, hasitem mainhand 1, drop ok 200 B
+
+== Real client (bot) paths (logs/bots-1.26.66.1-s16.jsonl)
+  ender: place hotbar 0 → container 0: status ok
+  ender: script view while inside (ender_inventory + player inventory): ender_inventory snap ok 7000 B
+  ender: place container 0 → hotbar 5: status ok
+  ender: final (byte for byte, back in the inventory): byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  cursor: take hotbar 1 → cursor: status ok
+  cursor: script view (cursor_inventory + inventory): cursor_inventory.item filmcam:exposed_film check {'ok': True, 'bytes': 250}
+  cursor: place cursor → chest 5: status ok
+  cursor: take hotbar 0 (snapshot) → cursor, then close the chest with it: status ok
+  cursor: after closing with the snapshot in the cursor: cursor still holds filmcam:snapshot_color (check {'ok': True, 'bytes': 7000}), nothing dropped (0 item entities near)
+  pot: cam tapped into decorated_pot by a real client, then the block destroyed: left the hand True, block container items [], drop {'where': 'entity@74,-60,28', 'ok': True, 'bytes': 200}
+  pot: film tapped into oak_shelf by a real client, then the block destroyed: left the hand True, block container items [], drop {'where': 'entity@76,-60,30', 'ok': True, 'bytes': 250}
+  anvil: place hotbar 0 → anvil_input 1: status ok
+  anvil: rename request (optional + consume + place created output → hotbar 0): status None — no response, BDS dropped the connection
+  anvil: place hotbar 0 → anvil_input 1: status ok
+  anvil: rename request (optional + consume + take created output → cursor): status None — no response, BDS dropped the connection
+  anvil: place hotbar 0 → anvil_input 1: status ok
+  anvil (control): place anvil_input 1 → hotbar 0, no rename: status ok
+  anvil (control): final: byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+
+== Visibility: placed blocks (s16_vis: getComponent('minecraft:inventory') → write the trio → read)
+  [5081426] chest                component yes       size 27 read byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5081426] trapped_chest        component yes       size 27 read byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5081426] barrel               component yes       size 27 read byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5081426] white_shulker_box    component yes       size 27 read byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5081426] undyed_shulker_box   component yes       size 27 read byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5081426] ender_chest          component undefined 
+  [5081426] copper_chest         component yes       size 27 read byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5081426] decorated_pot        component undefined 
+  [5081426] oak_shelf            component undefined 
+  [5081426] hopper               component yes       size  5 read byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5081426] dropper              component yes       size  9 read byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5081426] dispenser            component yes       size  9 read byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5081426] crafter              component undefined 
+  [5081426] chiseled_bookshelf   component undefined 
+  [5081426] furnace              component yes       size  3 read byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5081426] brewing_stand        component yes       size  5 read byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  [5081426] lectern              component yes       size  1 read snap ok 7000 B, film missing, cam missing
+  [5081426] jukebox              component yes       size  1 read snap ok 7000 B, film missing, cam missing
+  [5081426] flower_pot           component undefined 
+  [5081426] frame                component undefined 
+== Visibility: item stacks (s16_itemvis, op 5082272: ItemStack.getComponent('minecraft:inventory'))
+  white_shulker_box    ItemInventoryComponent undefined
+  undyed_shulker_box   ItemInventoryComponent undefined
+  bundle               ItemInventoryComponent yes container {'size': 64, 'empty': 64, 'weight': 0, 'rules': {'allowed': [], 'banned': ['minecraft:shulker_box', 'minecraft:undyed_shulker_box'], 'nested': True, 'weightLimit': 64}} add ['added', 'leftover filmcam:exposed_film', 'leftover filmcam:camera']
+  red_bundle           ItemInventoryComponent yes container {'size': 64, 'empty': 64, 'weight': 0, 'rules': {'allowed': [], 'banned': ['minecraft:shulker_box', 'minecraft:undyed_shulker_box'], 'nested': True, 'weightLimit': 64}} add ['added', 'leftover filmcam:exposed_film', 'leftover filmcam:camera']
+  chest                ItemInventoryComponent undefined
+  barrel               ItemInventoryComponent undefined
+  ender_chest          ItemInventoryComponent undefined
+  decorated_pot        ItemInventoryComponent undefined
+  oak_shelf            ItemInventoryComponent undefined
+  hopper               ItemInventoryComponent undefined
+  filmcam:camera       ItemInventoryComponent undefined
+  [5082870] a real filled shulker box item (break): as an entity: no ItemInventoryComponent; in the inventory: no ItemInventoryComponent; in a chest: no ItemInventoryComponent
+  [5083719] a real filled shulker box item (destroy): as an entity: no ItemInventoryComponent; in the inventory: no ItemInventoryComponent; in a chest: no ItemInventoryComponent
+== Visibility: entity containers (s16_entvis, op 5242726)
+  minecraft:chest_minecart   container 27 read byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  minecraft:chest_boat       container 27 read byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  minecraft:hopper_minecart  container 5 read byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+== Visibility: ender chest (s16_ender, op 5097230)
+  block ender_chest inventory component: undefined; player component minecraft:ender_inventory: yes {'size': 27, 'empty': 27, 'weight': 0}
+  /replaceitem slot.enderchest → seen in ender_inventory: ['ender[0]:filmcam:snapshot_color']; script-written trio: byte-exact (7450 B: snapshot 7000 + film 250 + camera 200)
+  hasitem selector (location=slot.enderchest): before {'film': 0, 'snap': 0}, after replaceitem {'snap': 1, 'film': 0}, after script write {'film': 1, 'cam': 1}
+
+== Container-open events
+  [5160653 sim reused] sim interactWithBlock minecraft:chest: blockContainerOpened (source S16A, same-tick scan ['b[0]:filmcam:exposed_film+dp']), scan+1 after opened
+  [5160653 sim reused] sim interactWithBlock minecraft:barrel: nothing
+  [5160653 sim reused] sim interactWithBlock minecraft:white_shulker_box: nothing
+  [5160653 sim reused] sim interactWithBlock minecraft:ender_chest: nothing
+  [5162190] sim interactWithBlock minecraft:chest: blockContainerOpened (source S16A, same-tick scan ['b[0]:filmcam:exposed_film+dp']), scan+1 after opened
+  [5162190] sim interactWithBlock minecraft:barrel: nothing
+  [5162190] sim interactWithBlock minecraft:white_shulker_box: blockContainerOpened (source S16A, same-tick scan ['b[0]:filmcam:exposed_film+dp']), scan+1 after opened
+  [5162190] sim interactWithBlock minecraft:ender_chest: blockContainerOpened (source S16A(2), same-tick scan none), scan+1 after opened
+  [5164199] sim interactWithBlock minecraft:barrel: nothing
+  [5164199] sim interactWithBlock minecraft:chest: blockContainerOpened (source S16A(2), same-tick scan ['b[0]:filmcam:exposed_film+dp']), scan+1 after opened
+  [5164199] sim interactWithBlock minecraft:barrel: nothing
+  [5164531] sim interactWithBlock minecraft:barrel: nothing
+  bot open chest empty-handed: client container_open {'window': 2, 'type': 'container', 'at': {'x': 62, 'y': -60, 'z': 29}}; script: before.interactBlock, after.interactBlock, blockContainerOpened, scan+1 after interact, scan+1 after opened; same-tick scan ['b[0]:filmcam:snapshot_color+dp', 'b[1]:filmcam:exposed_film+dp', 'b[2]:filmcam:camera+dp']
+  bot close chest: client container_open -; script: blockContainerClosed
+  bot open barrel empty-handed: client container_open {'window': 3, 'type': 'container', 'at': {'x': 64, 'y': -60, 'z': 29}}; script: before.interactBlock, after.interactBlock, blockContainerOpened, scan+1 after interact, scan+1 after opened; same-tick scan ['b[0]:filmcam:snapshot_color+dp', 'b[1]:filmcam:exposed_film+dp', 'b[2]:filmcam:camera+dp']
+  bot close barrel: client container_open -; script: blockContainerClosed
+  bot open white_shulker_box empty-handed: client container_open {'window': 4, 'type': 'container', 'at': {'x': 66, 'y': -60, 'z': 29}}; script: before.interactBlock, after.interactBlock, blockContainerOpened, scan+1 after interact, scan+1 after opened; same-tick scan ['b[0]:filmcam:snapshot_color+dp', 'b[1]:filmcam:exposed_film+dp', 'b[2]:filmcam:camera+dp']
+  bot close white_shulker_box: client container_open -; script: blockContainerClosed
+  bot open ender_chest empty-handed: client container_open {'window': 5, 'type': 'container', 'at': {'x': 68, 'y': -60, 'z': 29}}; script: before.interactBlock, after.interactBlock, blockContainerOpened, scan+1 after interact, scan+1 after opened; same-tick scan none
+  bot close ender_chest: client container_open -; script: blockContainerClosed
+  bot open trapped_chest empty-handed: client container_open {'window': 6, 'type': 'container', 'at': {'x': 70, 'y': -60, 'z': 29}}; script: before.interactBlock, after.interactBlock, blockContainerOpened, scan+1 after interact, scan+1 after opened; same-tick scan ['b[0]:filmcam:snapshot_color+dp', 'b[1]:filmcam:exposed_film+dp', 'b[2]:filmcam:camera+dp']
+  bot close trapped_chest: client container_open -; script: blockContainerClosed
+  bot open copper_chest empty-handed: client container_open {'window': 7, 'type': 'container', 'at': {'x': 72, 'y': -60, 'z': 29}}; script: before.interactBlock, after.interactBlock, blockContainerOpened, scan+1 after interact, scan+1 after opened; same-tick scan ['b[0]:filmcam:snapshot_color+dp', 'b[1]:filmcam:exposed_film+dp', 'b[2]:filmcam:camera+dp']
+  bot close copper_chest: client container_open -; script: blockContainerClosed
+  bot open hopper empty-handed: client container_open {'window': 8, 'type': 'hopper', 'at': {'x': 80, 'y': -60, 'z': 29}}; script: before.interactBlock, after.interactBlock, blockContainerOpened, scan+1 after interact, scan+1 after opened; same-tick scan ['b[0]:filmcam:snapshot_color+dp', 'b[1]:filmcam:exposed_film+dp', 'b[2]:filmcam:camera+dp']
+  bot close hopper: client container_open -; script: blockContainerClosed
+  bot open decorated_pot empty-handed: client container_open none; script: before.interactBlock, after.interactBlock, scan+1 after interact, before.interactBlock
+  bot open oak_shelf empty-handed: client container_open none; script: before.interactBlock, before.interactBlock, before.interactBlock, before.interactBlock
+  bot open chest holding the exposed film: client container_open {'window': 9, 'type': 'container'}; script: before.interactBlock, after.interactBlock, blockContainerOpened, scan+1 after interact, scan+1 after opened; same-tick scan ['b[0]:filmcam:snapshot_color+dp', 'b[1]:filmcam:exposed_film+dp', 'b[2]:filmcam:camera+dp']
+
+== Costs (Date.now, BDS emulated on this Mac: ratios, not iPad numbers)
+  36-slot scan per player, µs per scan (median of 7 × 300; op 5276863):
+    empty        getSlot_hasItem_typeId 80  cachedSlots_hasItem_typeId 10  getItem_typeId 16.67  withComponentFetch 80  sighting_typeId_then_DP_parse 10
+    trioOnly     getSlot_hasItem_typeId 80  cachedSlots_hasItem_typeId 13.33  getItem_typeId 43.33  withComponentFetch 80  sighting_typeId_then_DP_parse 23.33
+    full36       getSlot_hasItem_typeId 96.67  cachedSlots_hasItem_typeId 23.33  getItem_typeId 276.67  withComponentFetch 100  sighting_typeId_then_DP_parse 36.67
+    full36ours12 getSlot_hasItem_typeId 100  cachedSlots_hasItem_typeId 23.33  getItem_typeId 280  withComponentFetch 100  sighting_typeId_then_DP_parse 100
+    ender27_empty cachedSlots_hasItem_typeId 46.67  withComponentFetch 106.67  getItem_typeId 13.33  (ContainerSlot throws on every ender slot: The container slot is either empty or is no longer loaded.)
+    ender27_full  cachedSlots_hasItem_typeId 46.67  withComponentFetch 106.67  getItem_typeId 160  (ContainerSlot throws on every ender slot: The container slot is either empty or is no longer loaded.)
+  [5156143] item entities within 64 blocks: spawned 0, found 0: getEntities 10 µs; + itemStack.typeId each 10 µs; + DP read + JSON.parse for ours (1 in 5) 10 µs
+  [5156428] item entities within 64 blocks: spawned 30, found 30: getEntities 20 µs; + itemStack.typeId each 290 µs; + DP read + JSON.parse for ours (1 in 5) 340 µs
+  [5156639] item entities within 64 blocks: spawned 150, found 145: getEntities 45 µs; + itemStack.typeId each 1325 µs; + DP read + JSON.parse for ours (1 in 5) 1605 µs
+
+== Death drop timing (item entities within 16 blocks of the death location)
+  [5140557] in entityDie               dt  0  n 3  ['exposed_film@1.12', 'camera@1.12', 'snapshot_color@1.62']
+  [5140557] system.run from entityDie  dt  0  n 3  ['exposed_film@1.12', 'camera@1.12', 'snapshot_color@1.62']
+  [5140557] +1                         dt  1  n 3  ['exposed_film@1.28', 'camera@1.34', 'snapshot_color@1.78']
+  [5140557] +2                         dt  2  n 3  ['exposed_film@1.4', 'camera@1.59', 'snapshot_color@1.9']
+  [5140557] +5                         dt  5  n 3  ['exposed_film@1.5', 'snapshot_color@2.02', 'camera@2.38']
+  [5140557] +20                        dt 20  n 3  ['exposed_film@0.43', 'snapshot_color@0.91', 'camera@5.17']
+
+== Kit note: chunks a simulated player has just entered may not tick yet (logs/ops-1.26.66.1-s16-debug.jsonl, logs/s16-ticking-probe.txt)
+  08:36-08:41 UTC: a dropper 3 blocks from a sim at (99,56) never fired (3 + 3 pulses, ops 5098885-5102093); a redstone lamp next to a
+  /setblock redstone_block stayed unlit at (99,60), (99,62), (96,40), (96,47), (96,49), (94,56), (80,56), (64,56), (70,66) while one at
+  (20,14) and (37..93,33) lit; 08:42: a death-drop film froze mid-flight at (112.2,-59.93,61.0), velocity (0.11,-0.3,0.3), and could not
+  be picked up (op 5130526, s16_near); 09:05: setBlockType at (134,-60,54) threw 'not in a chunk currently loaded and ticking' with the
+  sim 9 blocks away and isChunkLoaded() true (op 5143413), /setblock at x 134-150 failed 5 s after the sim arrived. 09:08-09:16: the same
+  lamp spots all lit and /setblock at x 120-160 worked 3 s after each teleport (s16-ticking-probe.txt). The E2E ticking area 'e2e_area'
+  (x 0..95, z 0..31, preload) ticked every time. Paths that need redstone or item physics ran there: dropper (26..32, 18), death
+  (42..50, 24), structure (55..60, 0..30), pot/shelf (46, 18), sim opens (33..39, 28), bot scene (62..80, 29).

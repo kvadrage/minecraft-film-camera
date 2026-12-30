@@ -1,0 +1,30 @@
+# S14, BDS 1.26.66.1 (BOTS=1 server), world filmcam-s14 with 6,169,566 B of world dynamic properties (336 records + manifest).
+# docker stop -t 300 at 07:37:48 (22 s after a console 'save hold'/'save resume', 11 s after an s14_ticks op): 'Stopping server...',
+# level.dat written (host watcher 07:37:49.075), then nothing for 300 s → SIGKILL (no 'Quit correctly'); the shutdown's
+# DynamicProperties write never reached db/ (000125.log stayed at 32,768 B). Next boot: all 336 values byte-exact (unchanged since the hold).
+# Reproduction attempts on this build and size (stoprace: docker stop -t 45 at a set time before the next predicted 30-s autosave):
+#   no hold: 0.7 / 0.3 / 1.5 / 2.5 s before → 653 / 763 / 641 / 729 ms, Quit correctly
+#   save hold + resume 3 s before reading the cadence: 0.8 / 3.5 / 2 s before → 655 / 658 / 856 ms, Quit correctly
+## BDS log
+[2;36mDEBU[0m[0406] Forwarding signal                             [2;36msignal[0m=terminated
+[2;36mDEBU[0m[0406] Sending message on stdin due to SIGTERM       [2;36mmessage[0m=stop
+[2026-12-13 07:37:48:174 INFO] Server stop requested.
+[2026-12-13 07:37:48:230 INFO] Stopping server...
+[2;36mDEBU[0m[0000] Using /data to match uid and gid             
+[2;36mDEBU[0m[0000] Resolved UID=0 from match path               
+## host db watcher 07:37:13–07:42:51
+07:37:13.893 db/000113.ldb:2469761→gone  db/000114.ldb:534835→gone  db/000116.ldb:547065→gone  db/000118.ldb:546938→gone  db/000119.log:6192469→gone  db/000120.ldb:546041→gone  db/000121.l
+07:37:18.927 db/000121.log:13373→6200721  level.dat:3066→3066  level.dat_old:3066→3066
+07:37:23.947 db/000125.log:-→11155  db/000126.ldb:-→546562  db/MANIFEST-000100:1422→1484
+07:37:26.967 db/000121.log:6200721→gone
+07:37:28.969 db/000125.log:11155→16377
+07:37:33.988 db/000125.log:16377→16451
+07:37:39.011 db/000125.log:16451→24462
+07:37:44.054 db/000125.log:24462→32768
+07:37:49.075 level.dat:3066→3066  level.dat_old:3066→3066
+07:37:57.129 beat db 3585446 B in 6 files
+07:38:57.435 beat db 3585446 B in 6 files
+07:39:57.810 beat db 3585446 B in 6 files
+07:40:58.159 beat db 3585446 B in 6 files
+07:41:58.501 beat db 3585446 B in 6 files
+07:42:50.805 db/000125.log:32768→gone  db/000128.ldb:-→3732  db/CURRENT:16→16  db/MANIFEST-000100:1484→gone  db/MANIFEST-000127:-→336
