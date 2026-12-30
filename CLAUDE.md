@@ -133,8 +133,8 @@ Owner decisions:
   way to a copy of a world the game hosts), put back to Application at its end; up to four new pictures in the
   game's screenshot gallery; one more version of the probe add-on; a gallery picture as the image of one new test
   world. Still open with the owner: who may replay a given-away snapshot (every snapshot since 0.1.2 holds its exact
-  pose whatever the caption setting says), and the other questions of the brief. The account's weekly usage limit
-  stood at 87 % that night, so Stage R3's side experiments wait; the far-chunks measurements go first.
+  pose whatever the caption setting says), and the other questions of the brief. Stage R3's side experiments wait;
+  the far-chunks measurements go first.
 - 2026-12-22 (after the day's stand measurements: far chunks with a game client at render distance 7 and 12, F158–F162;
   step 0 of the far-land design — waking far land removes the animals no player has handled, F171 —; land in memory can
   be read without waking it, F179, F180): the owner allowed ("Разрешаю") (a) the new facts into this file (F158–F183

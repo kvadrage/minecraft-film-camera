@@ -71,7 +71,7 @@ no cheats.
   version since 0.2.1 names itself there; a 0.1 pack's description names no version); in the world, `/filmcam:status`
   shows the version.
 - **Updating a world that already has photos** (the steps as the Android game 26.70 showed them when a 0.1.2 world was
-  taken to 0.2.1 — other devices' screens may differ; the update from 0.2.1 to 0.3.3 itself was tested on dedicated
+  taken to 0.2.0 and 0.2.1 — other devices' screens may differ; the update from 0.2.1 to 0.3.3 itself was tested on dedicated
   servers, not walked again on the game's screens): copy the world first and import the new version. Then, before you press Play, in that world's settings:
   *Behavior packs → Active → Film Camera → Remove* (*Just continue*: the copy exists); *Resource packs → Active → Film
   Camera Resources → Remove* (the game refuses this while the old behavior pack is on); *Behavior packs → Available*
