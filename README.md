@@ -25,7 +25,9 @@ viewer.
   film can view and develop it. Develop your film to free room. Snapshots and Photo Frames carry their own pictures.
 - Removing the add-on leaves that world data in the world (harmless); the items disappear with the pack.
 - Items with pictures are never dropped on the ground by the add-on: with a full inventory it asks you to make room.
-  The one exception: a Photo Frame whose wall is removed pops like an item frame and drops its snapshot.
+  The one exception: a Photo Frame whose wall a player or a command removes pops like an item frame and drops its
+  snapshot; when nobody is near (fire, an explosion, another add-on), the snapshot waits in the world's data for a
+  player to come by.
 
 ## Features
 
@@ -77,8 +79,9 @@ no cheats.
   row) — the new one reads *Film Camera 0.3.3 — Minecraft Bedrock add-on*, an older one names its own version (0.1.2
   names none); activate the new one — it asks *Update world?* → *Add the pack anyway* (one that switches on without
   asking, its description on the *Active* list naming an older version or none, is the old one: remove it and take the
-  other). Exactly one *Film Camera Resources* must be active, the one whose description says 0.3.3 (two draw vertical
-  stripes on every picture: remove the older one — the game refuses to remove the one the active Film Camera needs). Before you press Play, look at *Behavior packs → Active* once
+  other). Exactly one *Film Camera Resources* must be active, the one whose description says 0.3.3 (with two active,
+  pictures can be drawn wrongly — with 0.1.2's pack, vertical stripes: remove the older one; the game refuses to remove
+  the one the active Film Camera needs). Before you press Play, look at *Behavior packs → Active* once
   more: Film Camera must be listed there — a resource pack stays active when its behavior pack is removed, so the
   resource pack alone proves nothing. Don't open the world in between; in the world, `/filmcam:status` shows the
   version. Never open such a world without the add-on: cameras, films and snapshots in inventories and nearby chests
